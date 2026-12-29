@@ -47,7 +47,7 @@
           "requires_fixture": false,
           "requires_isolated_staging": true,
           "spec_file": "docs/spec-notes/ext-vheyes.md",
-          "spec_line": 61,
+          "spec_line": 85,
           "functions_tested": [
             "GetStoredAmmoRounds",
             "GetStoredClip",

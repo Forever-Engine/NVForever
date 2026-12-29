@@ -23,17 +23,41 @@ alpha) — follow-up: not wired yet.
 
 ## 2. Reference 3D refresh
 
-NVForever loads a reference's 3D without the original's background clone queue
-[decision]: GetRefCloneQueueCount reads 0 and IsRefMidClone 0 (the "settled" answers).
+NVForever tracks pending VHeyes `QueueRef3D` clone requests in `vheyes.clone_queue`
+alongside `vheyes.rebuild` (keeping ordinary `Update3D` refreshes separate), drained each
+frame by `Game::take_rebuild_3d` (`nvf-play` `script_draw::collect_refreshes`):
+`GetRefCloneQueueCount` returns `vheyes.clone_queue.len()` and `IsRefMidClone` returns `1`
+when the calling reference is currently in `vheyes.clone_queue` (else `0`) [observed:
+2026-12-29, `tools/capture/nvse/catalogs/vheyes_clone_queue_20261229.json`,
+`vh_cq_01_queue_and_midclone`]. While a reference is mid-clone, `DetachRef3D` and
+`DeferRefUpdate3D` return `0`, duplicate `QueueRef3D` returns `1` without incrementing the
+count, and a second reference increments the count to `2` [observed]. Holding a mid-clone
+reference's `DeferRefUpdate3D` flush in `vheyes_tick` until its own `clone_queue` entry
+clears at `Game::take_rebuild_3d` — rather than waiting for `GetRefCloneQueueCount == 0`
+as documented — is a known `[design]` difference (NVForever has no clone thread to race
+with); exact multi-tick timing and asynchronous rebuild completion remain unverified.
+
+```text
+PROBE|vh_cq_01_queue_and_midclone|q0=0|mid=0,0,0|pre=1,1,0,0|q3d=1,1,1
+PROBE|vh_cq_01b_midclone_guards|det=0,def=0|dup=1,q=1|doc=1,q=2,mdoc=1
+PROBE|vh_cq_01c_settled|q=0|mdr=0,mdoc=0|det=1
+```
+
+Known `[design]` differences for mod authors: `DeferRefUpdate3D` waits per-reference
+instead of waiting until `GetRefCloneQueueCount == 0` globally; and `GetRefCloneQueueCount`
+/ `IsRefMidClone` only reflect `QueueRef3D` entries, so `Update3D`, rebuilds started by
+`DeferRefUpdate3D`, loads, and cell changes still answer `0`.
 
 | Function | NVForever |
 |---|---|
-| DetachRef3D | 1 for a placed reference other than the player: its scene mirror forgotten; else 0 [documented] |
-| QueueRef3D | 1: the reference waits for the engine's rebuild (`Game::take_rebuild_3d`); 0 for the player or no reference [documented] |
+| GetRefCloneQueueCount | `vheyes.clone_queue.len()` (0 when settled [observed]; `Update3D`, `DeferRefUpdate3D` rebuilds, loads, and cell changes still answer 0 [design]) |
+| IsRefMidClone | 1 while the calling reference is in `vheyes.clone_queue`, else 0 [observed]; `Update3D`, `DeferRefUpdate3D` rebuilds, loads, and cell changes still answer 0 [design] |
+| DetachRef3D | 1 for a placed reference other than the player when not mid-clone: its scene mirror forgotten; else 0 [documented; mid-clone 0 observed] |
+| QueueRef3D | 1: the reference enters `vheyes.clone_queue` and `vheyes.rebuild` (deduplicated; drained by `Game::take_rebuild_3d`); 0 for the player or no reference [documented; dedup and count observed] |
 | StampRef | the reference's stamp is its base's model path now; 1, or 0 with no model path [documented] |
 | QueueRefClone | 0 when the stamp matches, 1 when the path changed; first touch stamps and gives 0 [documented]; a reference with no model path 0 [hypothesis] |
 | QueueRefCloneHard | as QueueRefClone, but an unstamped reference gives 1 and is not stamped [documented] |
-| DeferRefUpdate3D `[stampFlag]` | 1 registered (0 for the player, no reference, or a full list of 4096 [hypothesis: the size]); the next frame each still valid reference is rebuilt and, with the flag, stamped [documented] |
+| DeferRefUpdate3D `[stampFlag]` | 1 registered (0 for the player, no reference, mid-clone [observed], or a full list of 4096 [hypothesis: the size]); per-reference gating holds a deferred entry only while that reference is pending in `vheyes.clone_queue` rather than waiting for `GetRefCloneQueueCount == 0` globally, flushing non-mid-clone entries into `vheyes.rebuild` on `vheyes_tick` and, with the flag, stamping them [documented; per-reference wait is a known design difference] |
 | ClearRefStamps | every stamp and the waiting list wiped; 1 [documented] |
 | ArmQueuedConsoleCommand `[delayTicks]` | 1; `delayTicks` (2) frames later the lines (up to 8) of `Data\Config\vheyes-nvse\QueuedCommand.txt` run as console lines, once [documented]; the file is read when they run, NVForever's layer first (`crate::mod_files`) |
 

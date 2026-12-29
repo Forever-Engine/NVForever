@@ -19,6 +19,9 @@ pub struct VheyesState {
     pub deferred: Vec<(FormId, bool)>,
     /// References whose 3D the engine should build again from their base's model.
     pub rebuild: Vec<FormId>,
+    /// References currently queued specifically by VHeyes `QueueRef3D` (separate from
+    /// ordinary `Update3D` refreshes) until `Game::take_rebuild_3d` drains them.
+    pub clone_queue: Vec<FormId>,
     /// ArmQueuedConsoleCommand: the frame the queued lines run at.
     pub armed: Option<u64>,
     /// Stewie's Tweaks `bRememberWeaponAmmos` stored ammo per player weapon base form:

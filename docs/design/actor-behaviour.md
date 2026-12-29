@@ -1133,7 +1133,7 @@ uses, attacks, reaches), `nothing_found`, `uses_at`, `uses_item`, `ambush_waits`
 `ambush_sprung`, `flee_runs`, `flee_safe`; the engine logs them as `ai [h] <actor>:
 escorts …: waits …`, `found …: takes (…)`, `uses … (…)`, `lies in wait, hidden (…)`,
 `springs its ambush on …`, `flees from …: runs …`, `is safe … (…)`. Tests:
-`crates/fnv-ai/tests/errands.rs`; smoke scenarios `package-escort`, `package-find`,
+`crates/fnv-ai/tests/errands.rs` and `tests/errands/`; smoke scenarios `package-escort`, `package-find`,
 `package-use-item-at`, `package-ambush`, `package-flee`.
 
 `fnvtool ai reach` over the ten masters [observed 2026-10-17]: the 362 actor/package

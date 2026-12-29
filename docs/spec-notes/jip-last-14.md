@@ -41,7 +41,7 @@ outlast a load in the session (#9747; aid-items.md §13 item 10).
 | PlaySound3DNode `sound node` | the sound at the node's place [documented]; at the reference while its 3D is not known yet [hypothesis] |
 | SetNoGunWobble `[0/1]` | whether the actor's gun wobbles [documented: ToggleNoGunWobble]: 1 or no argument (the page's example) no wobble, 0 the wobble again [hypothesis: 1 is "no wobble"]; no wobble is no actor spread for its shots [hypothesis: the wobble is the aim's own unsteadiness, NVForever's actor spread] |
 | SetVATSTargetable `0/1` | VATS does not mark such an actor (0), for the session [documented: "targetable again once a saved game is loaded"] |
-| GetVATSTargets | the engine's VATS targets while VATS is up (returns `ar_Null` outside VATS) [documented; observed: Fallout: New Vegas 1.4.0.525 + xNVSE 6.4.9 + JIP LN 57.30, 2026-11-25, `GSDocMitchellHouse` (`0x00103DF9`), 10 official base masters, isolated clean-room staging copy (read-only probe; zero writes to game install or Saves), `w6d2_42_jip14_ref_model_wobble_vats_detonation` (`tools/capture/nvse/catalogs/wave6d2_jip_lutana_observed.json`): `PROBE\|w6d2_42_jip14_ref_model_wobble_vats_detonation\|mLen=28,setEq0=0,clrEq0=0\|vatsSz=-1\|dt=-1.0\|stl=0\|btsSz=-1`; zero DLL, PDB, or third-party source consulted]; NVForever's VATS marks under the crosshair and tells none yet, so no array [decision, follow-up] |
+| GetVATSTargets | the engine's VATS targets while VATS is up (returns `ar_Null` outside VATS) [documented; observed: Fallout: New Vegas 1.4.0.525 + xNVSE 6.4.9 + JIP LN 57.30, 2026-11-25, `GSDocMitchellHouse` (`0x00103DF9`), 10 official base masters, isolated clean-room staging copy (read-only probe; zero writes to game install or Saves), `w6d2_42_jip14_ref_model_wobble_vats_detonation` (`tools/capture/nvse/catalogs/wave6d2_jip_lutana_observed.json`): `PROBE\|w6d2_42_jip14_ref_model_wobble_vats_detonation\|mLen=28,setEq0=0,clrEq0=0\|vatsSz=-1\|dt=-1.0\|stl=0\|btsSz=-1`; zero DLL, PDB, or third-party source consulted]; NVForever lists the classic style's targetable references while targets are being chosen (actors, mines, and destructible objects; projectiles omitted), and returns `ar_Null` in other phases or in the Dead Eye style [decision; see `w2-get-vats-targets.md`] |
 
 ## 4. Models, textures and sequences
 
@@ -82,6 +82,10 @@ outlast a load in the session (#9747; aid-items.md §13 item 10).
 - `ProjectExtraCamera` UI image tile projection (`*path`), `grayscale` shader output, and
   live GPU PiP scope visual verification.
 - A CollisionMarker's primitive as a collider.
-- GetVATSTargets from the engine's VATS.
+- GetVATSTargets outside classic target selection (other VATS phases and the Dead Eye style; classic target selection now lists its targetable references).
 - Actor `.kf` animation sequence frequency playback (drawn object sequences are played by `nvforever::object_anims`).
 - Texture slots other than the diffuse map; GetBlockTextureSet.
+
+## Wave 2 Top-20 Real-Mod Review Live Observation (2026-12-29)
+
+- **`SetRefrModelPath` readback via `GetModelPath` and empty/omitted clear** [observed 2026-12-29, Fallout: New Vegas 1.4.0.525 (`040020D0`) + `xNVSE 6.4.9` + `JIP LN 57.30` + `JohnnyGuitar 528` + `ShowOffNVSE 184`, 10 official base masters, isolated staging in `GSDocMitchellHouse` (`0x00103DF9`), catalog `tools/capture/nvse/catalogs/review_grad_top20_wave2_20261229.json`; no DLL or source consulted]: setting a path on a placed reference returned `0` and immediately updated `ref.GetModelPath` even before `Update3D` (`same(1=0,2=0,can=1)`, discrepancy with NVForever's `GetModelPath` in `nvse.rs` which reads only base `MODL`); `SetRefrModelPath ""` returned `0` without restoring the base path (`restE=0`, discrepancy with NVForever clearing to `None` on empty string), and a 0-argument call compiled and returned `0` (`o=0`) (`PROBE|w2_08_setrefrmodelpath|set=0|same(1=0,2=0,can=1)|clr(e=0,restE=0,o=0)`).

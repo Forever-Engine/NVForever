@@ -1079,6 +1079,14 @@ pub fn host_active(script: Option<Res<crate::script::ScriptState>>) -> bool {
     })
 }
 
+/// [`host_active_or_standalone`], and one run more after the host has ended, for a system that keeps
+/// something of a mod's: the end of the mods' scopes is queued as the host shuts down, and
+/// is taken in that run.
+pub fn host_active_or_ending(script: Option<Res<crate::script::ScriptState>>, mut was: Local<bool>) -> bool {
+    let active = host_active_or_standalone(script);
+    std::mem::replace(&mut *was, active) || active
+}
+
 /// Same as [`host_active`] in live play, while allowing isolated unit-test Bevy apps
 /// that construct a plugin without [`crate::script::ScriptState`] to still step.
 pub(crate) fn host_active_or_standalone(script: Option<Res<crate::script::ScriptState>>) -> bool {

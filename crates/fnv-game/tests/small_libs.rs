@@ -1141,6 +1141,76 @@ fn vheyes_stored_ammo_selects_carried_list_ammo_and_ignores_npc_inventory() {
 }
 
 #[test]
+fn vheyes_clone_queue_count_midclone_and_guards() {
+    let f = fixture();
+    let mut g = game(&f);
+    // At rest: queue count is 0 and IsRefMidClone is 0 on bare, player, and placed refs.
+    assert_eq!(q(&mut g, "SetFunctionValue (GetRefCloneQueueCount)"), n(0.0));
+    assert_eq!(q(&mut g, "SetFunctionValue (IsRefMidClone)"), n(0.0));
+    assert_eq!(q(&mut g, "SetFunctionValue (PlayerREF.IsRefMidClone)"), n(0.0));
+    assert_eq!(q(&mut g, "SetFunctionValue (TestBoxRef.IsRefMidClone)"), n(0.0));
+
+    // QueueRefCloneHard and DeferRefUpdate3D do not enter the active clone queue immediately.
+    assert_eq!(q(&mut g, "SetFunctionValue (TestBoxRef.QueueRefCloneHard)"), n(1.0));
+    assert_eq!(q(&mut g, "SetFunctionValue (TestBoxRef.DeferRefUpdate3D 1)"), n(1.0));
+    assert_eq!(q(&mut g, "SetFunctionValue (GetRefCloneQueueCount)"), n(0.0));
+    assert_eq!(q(&mut g, "SetFunctionValue (TestBoxRef.IsRefMidClone)"), n(0.0));
+
+    // QueueRef3D enqueues the reference, sets IsRefMidClone, and blocks DetachRef3D/DeferRefUpdate3D.
+    assert_eq!(q(&mut g, "SetFunctionValue (TestBoxRef.QueueRef3D)"), n(1.0));
+    assert_eq!(q(&mut g, "SetFunctionValue (GetRefCloneQueueCount)"), n(1.0));
+    assert_eq!(q(&mut g, "SetFunctionValue (TestBoxRef.IsRefMidClone)"), n(1.0));
+    assert_eq!(q(&mut g, "SetFunctionValue (TestBoxRef2.IsRefMidClone)"), n(0.0));
+    assert_eq!(q(&mut g, "SetFunctionValue (TestBoxRef.DetachRef3D)"), n(0.0));
+    assert_eq!(q(&mut g, "SetFunctionValue (TestBoxRef.DeferRefUpdate3D 1)"), n(0.0));
+
+    // Duplicate QueueRef3D returns 1 without incrementing count; a second ref increments to 2.
+    assert_eq!(q(&mut g, "SetFunctionValue (TestBoxRef.QueueRef3D)"), n(1.0));
+    assert_eq!(q(&mut g, "SetFunctionValue (GetRefCloneQueueCount)"), n(1.0));
+    assert_eq!(q(&mut g, "SetFunctionValue (TestBoxRef2.QueueRef3D)"), n(1.0));
+    assert_eq!(q(&mut g, "SetFunctionValue (GetRefCloneQueueCount)"), n(2.0));
+    assert_eq!(q(&mut g, "SetFunctionValue (TestBoxRef2.IsRefMidClone)"), n(1.0));
+
+    // While the clone queue is non-empty, vheyes_tick holds deferred entries until settled.
+    g.tick();
+    assert_eq!(q(&mut g, "SetFunctionValue (GetRefCloneQueueCount)"), n(2.0));
+    assert_eq!(g.take_rebuild_3d(), vec![FormId(BOX_REF), FormId(BOX_REF2)]);
+    assert_eq!(q(&mut g, "SetFunctionValue (GetRefCloneQueueCount)"), n(0.0));
+    assert_eq!(q(&mut g, "SetFunctionValue (TestBoxRef.IsRefMidClone)"), n(0.0));
+    assert_eq!(q(&mut g, "SetFunctionValue (TestBoxRef2.IsRefMidClone)"), n(0.0));
+    assert_eq!(q(&mut g, "SetFunctionValue (TestBoxRef.DetachRef3D)"), n(1.0));
+
+    // Once settled, the next tick flushes the previously deferred entry into rebuild
+    // without re-entering clone_queue.
+    g.tick();
+    assert_eq!(q(&mut g, "SetFunctionValue (GetRefCloneQueueCount)"), n(0.0));
+    assert_eq!(q(&mut g, "SetFunctionValue (TestBoxRef.IsRefMidClone)"), n(0.0));
+    assert_eq!(g.take_rebuild_3d(), vec![FormId(BOX_REF)]);
+    assert_eq!(q(&mut g, "SetFunctionValue (GetRefCloneQueueCount)"), n(0.0));
+
+    // Ordinary Update3D traffic in rebuild must NOT masquerade as a VHeyes clone,
+    // must NOT block DetachRef3D/DeferRefUpdate3D, and must NOT starve deferred flushes.
+    q(&mut g, "TestBoxRef.Update3D");
+    assert_eq!(q(&mut g, "SetFunctionValue (GetRefCloneQueueCount)"), n(0.0));
+    assert_eq!(q(&mut g, "SetFunctionValue (TestBoxRef.IsRefMidClone)"), n(0.0));
+    assert_eq!(q(&mut g, "SetFunctionValue (TestBoxRef.DetachRef3D)"), n(1.0));
+    assert_eq!(q(&mut g, "SetFunctionValue (TestBoxRef2.DeferRefUpdate3D 1)"), n(1.0));
+    g.tick();
+    assert_eq!(g.take_rebuild_3d(), vec![FormId(BOX_REF), FormId(BOX_REF2)]);
+
+    // Per-reference gating: TestBoxRef being in clone_queue must NOT block an
+    // independent reference (TestBoxRef2) from flushing on vheyes_tick without draining.
+    assert_eq!(q(&mut g, "SetFunctionValue (TestBoxRef.QueueRef3D)"), n(1.0));
+    assert_eq!(q(&mut g, "SetFunctionValue (TestBoxRef2.DeferRefUpdate3D 1)"), n(1.0));
+    g.tick();
+    assert_eq!(q(&mut g, "SetFunctionValue (GetRefCloneQueueCount)"), n(1.0));
+    assert_eq!(q(&mut g, "SetFunctionValue (TestBoxRef.IsRefMidClone)"), n(1.0));
+    assert_eq!(q(&mut g, "SetFunctionValue (TestBoxRef2.IsRefMidClone)"), n(0.0));
+    assert_eq!(g.take_rebuild_3d(), vec![FormId(BOX_REF), FormId(BOX_REF2)]);
+    assert_eq!(q(&mut g, "SetFunctionValue (GetRefCloneQueueCount)"), n(0.0));
+}
+
+#[test]
 fn interactive_console_evaluation_prints_compiled_results_before_cleanup() {
     let f = fixture();
     let mut g = game(&f);
