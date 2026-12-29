@@ -751,6 +751,12 @@ impl Awareness {
         self.alarms.iter().max_by(|a, b| a.refreshed.total_cmp(&b.refreshed))
     }
 
+    /// The alarms of hostiles it notices as of their latest measurement: not of one that has
+    /// hidden since, or is measured no more.
+    fn noticed_now(&self) -> impl Iterator<Item = &Alarm> {
+        self.alarms.iter().filter(|a| a.cause == Cause::Noticed && a.quick_drop && a.hidden_since.is_none())
+    }
+
     /// Time alarms and targets out and follow the transitions [documented:
     /// Category:Detection; the timers' lengths: [`Timers`]]. `may_alert`: the actor may
     /// become Alert (its package does not forbid it). Returns the change, if any.
@@ -1778,6 +1784,9 @@ impl Game<'_> {
         if self.neutral_out_of_reach(detector, target, at) {
             return;
         }
+        if self.neutral_only_noticed(detector, target, det) {
+            return;
+        }
         let mut det = *det;
         if cloaked_in_the_open(&det) || self.fights_on_notice(detector, target, &det) {
             // The pair's own record keeps the band measured: GetDetected stays 0.
@@ -1848,9 +1857,16 @@ impl Game<'_> {
     ///
     /// [observed: #9213, jobs p162e, p162i, p162k and p162l, 2026-12-28, 156 trials between
     /// NPCs in the open: a fight in every trial at a value of -19 and above, within 1.0 s and
-    /// mostly before any shot, in none at -21 and below.] Not measured, and left as it was:
-    /// - a player as the target ([`cloaked_in_the_open`] and detection), and the player's
-    ///   teammates as detectors [design];
+    /// mostly before any shot, in none at -21 and below.] The trials had a real enemy as the
+    /// target; a neutral that a Very Aggressive actor would attack is another matter
+    /// ([`Game::neutral_only_noticed`]). Left as it was:
+    /// - a player as the target ([`cloaked_in_the_open`] and detection): one only noticed is
+    ///   gone for at a walk, weapon out, and nobody is called ([`Game::goes_for_noticed`]).
+    ///   **Whether the actor strikes or fires meanwhile is decided by the line on a player
+    ///   below**, and nowhere else: without it the player noticed in a clear line is fought as
+    ///   one detected [hypothesis: that it holds its fire and blows until it detects them; not
+    ///   measured, observer check 9213-noticed-player-and-walls];
+    /// - the player's teammates as detectors [design: not measured];
     /// - with something solid between the two it is looked for, not fought: by the formula an
     ///   actor's own skill reaches through walls [design; observer check
     ///   9213-noticed-player-and-walls].
@@ -1860,6 +1876,55 @@ impl Game<'_> {
     fn fights_on_notice(&mut self, detector: FormId, target: FormId, det: &Detection) -> bool {
         // The band first: most pairs of a round end here.
         det.band == Band::Noticed && det.clear && !self.a_player(target) && !self.is_teammate(detector) && !self.no_combat_alert(detector)
+    }
+
+    /// Whether `target`, an NPC or creature, is only noticed by a `detector` that would attack
+    /// it for no more than its own Very Aggressive nature, the two being neutral to each
+    /// other, and that knows nothing of it yet: it leaves it be until it detects it.
+    ///
+    /// [observed: #10426, 10 walks, 2026-12-29: gang members on their patrol never went from it
+    /// to the grazing animals up the ridge, and turned on one only 12 s or more into their
+    /// chase of the player, 1,400 to 2,500 units from it. Hypothesis: that being detected is
+    /// the mark; the values for the animals were not read.]
+    fn neutral_only_noticed(&mut self, detector: FormId, target: FormId, det: &Detection) -> bool {
+        det.band == Band::Noticed
+            && !self.a_player(target)
+            && !self.awareness.get(detector).is_some_and(|a| a.targets.contains_key(&target) || a.alarms.iter().any(|x| x.owner == target))
+            && self.attacks_as_neutral(detector, target)
+    }
+
+    /// Whether `detector` would attack `target` only as a Very Aggressive actor attacks a
+    /// Neutral: no grudge against it, and no script set the one on the other.
+    fn attacks_as_neutral(&mut self, detector: FormId, target: FormId) -> bool {
+        !self.awareness.forced.contains(&(detector, target))
+            && !self.provocations.holds(detector, target)
+            && self.aggression_kept(detector) == 2
+            && self.relation_in_round(detector, target) == 0
+    }
+
+    /// The player that `actor`, in Alert, notices now without detecting them, and where they
+    /// were at the latest measurement (a few times a second): its combat target, which it
+    /// closes in on at a walk for as long as it notices them (`fnv_ai::alert`). It calls
+    /// nobody and holds its fire ([`Game::fights_on_notice`]).
+    ///
+    /// [observed: #10426, jobs p116a and p116b, 21 trials, the value between -20 and -1,
+    /// GetDetected 0: in all of them the player was the combat target, the weapon out within
+    /// 2 s, and the enemy came on for the whole 25 s at about a walk; the Vipers' walks,
+    /// 24 cases, began at a walk too.] As it was, a search [design: not measured]: in Lost, after
+    /// a fight, and for an NPC noticed with something solid between ([`Game::fights_on_notice`]).
+    /// A wall before the player makes no difference here [design: not measured either].
+    pub fn goes_for_noticed(&self, actor: FormId) -> Option<(FormId, [f32; 3])> {
+        let a = self.awareness.get(actor).filter(|a| a.state == State::Alert)?;
+        a.noticed_now().filter(|x| self.a_player(x.owner)).max_by(|x, y| x.size.total_cmp(&y.size)).map(|x| (x.owner, x.at))
+    }
+
+    /// Whether all `actor` knows of `other` is that it noticed it itself: in Alert about it,
+    /// having neither heard a shot of its, been hurt by it nor been called.
+    pub(crate) fn only_noticed(&self, actor: FormId, other: FormId) -> bool {
+        self.awareness.get(actor).is_some_and(|a| {
+            let mut about = a.alarms.iter().filter(|x| x.owner == other && x.expires > self.time).peekable();
+            a.state == State::Alert && !a.targets.contains_key(&other) && about.peek().is_some() && about.all(|x| x.cause == Cause::Noticed)
+        })
     }
 
     /// Whether `actor` has `other` in its detected band at its latest measurement: not one it
@@ -1931,10 +1996,7 @@ impl Game<'_> {
         {
             return false;
         }
-        if self.awareness.forced.contains(&(detector, target)) || self.provocations.holds(detector, target) {
-            return false;
-        }
-        if self.aggression_kept(detector) != 2 || self.relation_in_round(detector, target) != 0 {
+        if !self.attacks_as_neutral(detector, target) {
             return false;
         }
         let Some(radius) = self.aggro_radius(detector) else { return false };
@@ -3391,6 +3453,10 @@ impl Game<'_> {
                         && self.is_valid_player_combat_target(t)
                 })
                 .map(|(t, _)| t);
+        }
+        // A player it only notices is its combat target already (#10426).
+        if let Some((t, _)) = self.goes_for_noticed(r) {
+            return Some(self.itr_forced_target(r).unwrap_or(t));
         }
         let a = self.awareness.get(r).filter(|a| matches!(a.state, State::Combat | State::Lost))?;
         // ITR's ForceCombatTarget over the actor's own choice (`crate::nvse_itr2`).
