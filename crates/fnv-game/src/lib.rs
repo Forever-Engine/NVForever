@@ -142,6 +142,7 @@ pub mod ext_save;
 pub mod observe_job;
 pub mod functions;
 pub mod hacking;
+pub mod holding;
 pub mod holotapes;
 pub mod game;
 pub mod idles;
