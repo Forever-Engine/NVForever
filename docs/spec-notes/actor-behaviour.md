@@ -252,6 +252,46 @@ detectors at 690 units read fighter 64 / watcher 56; the fighter closing to 610 
 69 (PASS). With both detection.rs files reverted to upstream main, fighter 84-88 /
 watcher 91 in all five pairs (FAIL).
 
+### 2.1b What each term of §2.1 rests on (#9907)
+
+The formula came from one page, which is marked incomplete. The capture jobs det_01 to det_13
+(`tools/capture/jobs/make_detection_jobs.py`) varied its inputs in the running original, three
+runs each [observed: 2026-12-24 and 25, base game with its add-ons, save nvfairport]. "Fits"
+means: `tools/capture/detection_fit.py` works the value out from §2.1 for the distance, light,
+movement and skills recorded with each reading, and the medians are within 1 of the
+original's `GetDetectionValue`.
+
+| Term | In the original |
+|---|---|
+| Distance falloff | fits outdoors from 50 to 5,200 units (det_01) and indoors at 150 to 400 (det_03). An NPC target at 5,200 units read −50, not −35: no cause known |
+| Base −35 | the value beyond the reach (det_01; #7031) |
+| Field of view | seen to 95° off the detector's heading, the same on both sides (det_02). fDetectionViewCone is its full width: at 90 a target 60° off went out of view, and came back into it with the setting (det_10) |
+| Sneak, both levels, start bonus | fits from Sneak 0 up; Sneak counts to 100 at most (det_04) |
+| Perception, armour class | fits (det_04) |
+| Light, Night Eye, Pip-Boy light | fits at five outdoor light levels and in a dark cave (det_05) |
+| Running light bonus | goes by the run mode, standing still too (det_13) |
+| Movement sound, armour weight | walking fits; running is up to about 4 off, the value perhaps lagging behind the changing distance [hypothesis] (det_06, det_10) |
+| Through a wall (0.1) | fits, running and walking (det_03) |
+| Action sound | fits: a shot added what §2.1 gives for the level Normal (9mm Pistol 0x000E3778) and Loud (Hunting Shotgun 0x0008ED0B) at 539, 1,513 and 3,007 units. The detector only had its back turned, so the wall's 0.1 did not apply (det_07, det_07b; at 3,007 units two trials that already read −19 are left out) |
+| A script's noise, its owner unseen | not the formula: −19 whatever its level and distance (det_07; docs/design/detection.md §9) |
+| Cloak | no visual term, whatever fSneakStealthboyMult says (det_08, det_10) |
+| fSneakAlertMod | fits (det_09, det_10; §2.1a) |
+| fSneakCombatMod | §2.1a, and most trials of det_09; the few that do not fit read 2 to 8 too high, no cause known. The setting changed alone gave one usable reading, which fits (det_10) |
+| An NPC as the target | the same formula (det_01, det_05, det_08, det_09). While it sneaks: det_04, det_05 and det_09; in det_01 and det_08 the NPC soon stopped taking the sneak order |
+| The settings, each changed alone (det_10) | fSneakBaseValue, fSneakSkillMult, fSneakMaxDistance, fSneakExteriorDistanceMult, fSneakDistanceAttenuationExponent, fSneakLightMult, fDetectionSneakLightMod, fSneakPerceptionSkillMin and Max, iSneakStartBonus, iSneakStartBonusLevelPenatly, fSneakBootWeightBase, fSneakRunningMult, fSneakSoundsMult, fSneakLightMoveMult, fSneakLightRunMult and fSneakAlertMod move the value as §2.1 says. fDetectionNightEyeBonus, iSneakLevelBonus and fSneakBootWeightMult could not show there (no Night Eye, equal levels, no armour); their terms fit in det_05, det_04 and det_06 |
+| Asleep; the perk entry point for running | not measured |
+| fSneakSeenMin, fSneakNoticedMin | changed in det_10, but the target's value stayed above both, so nothing follows |
+
+`GetDetectionValue` drops the fraction, towards 0: so worked out, all 1,620 readings of a
+target standing still in det_02, det_03, det_04 and det_08 are exact, and rounded only 603 of
+them [observed: #9907]; NVForever does the same. `GetDetectionLevel` read 0 also where `GetDetected`
+read 1.
+
+The first reading after a change (sneaking, light, sight) can still be the old value.
+
+**The value does not decide the reaction alone**: §2.3, "A cloaked hostile". What is left to
+measure: observer check 9907-detection-terms-left.
+
 ### 2.2 Detection events
 
 - An event has an owner (the actor who caused it), an action rating (its loudness, which

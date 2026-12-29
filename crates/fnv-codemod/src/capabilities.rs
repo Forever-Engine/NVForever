@@ -117,7 +117,7 @@ pub const CAPABILITIES: &[CapabilityDescriptor] = &[
     v01(
         "game.write",
         "Change the game world",
-        &["refs", "actors", "inventory", "quests", "globals", "script", "coop-revive-v04", "actor-control-v04"],
+        &["refs", "actors", "inventory", "quests", "globals", "script", "coop-revive-v04", "actor-control-v04", "player-weapons"],
     ),
     v01(
         "events",
@@ -153,13 +153,14 @@ pub const CAPABILITIES: &[CapabilityDescriptor] = &[
             "input-camera-ext",
             "render-ext",
             "second-action-v04",
+            "game-controls",
             "light-input",
         ],
     ),
     v02(
         "anim.play",
         "Play animations",
-        &["animations", "render-ext"],
+        &["animations", "render-ext", "viewmodel"],
     ),
     v02(
         "ui.overlay",
@@ -169,14 +170,14 @@ pub const CAPABILITIES: &[CapabilityDescriptor] = &[
     v02(
         "combat.write",
         "Modify combat damage and spawn projectiles",
-        &["combat-pipeline"],
+        &["combat-pipeline", "player-melee"],
     ),
     v02(
         "content.define",
         "Add items, actors and world objects",
         &["content", "content-v04", "split-premades-v04", "quests-world", "rpg-economy", "status-effects"],
     ),
-    v02("ai.control", "Direct actors and companions", &["ai-patrols"]),
+    v02("ai.control", "Direct actors and companions", &["ai-patrols", "ai-pursuit"]),
     v02("dialogue.write", "Add dialogue", &["dialogue-audio"]),
     v02("vehicles.control", "Spawn and drive vehicles", &["vehicles"]),
     v03(
@@ -187,7 +188,7 @@ pub const CAPABILITIES: &[CapabilityDescriptor] = &[
     v03(
         "world.build",
         "Build interior cells, door portals, navmesh regions, and terrain sculpts",
-        &["world-builder", "world-builder-ext", "world-builder-v04"],
+        &["world-builder", "world-builder-ext", "world-builder-v04", "player-barrier"],
     ),
     v03(
         "render.rtt",
@@ -419,6 +420,12 @@ const V031_GATED: &[&str] = &[
     "actor-query",
     "render-ext",
     "audio-live",
+    "game-controls",
+    "player-melee",
+    "viewmodel",
+    "ai-pursuit",
+    "player-barrier",
+    "player-weapons",
 ];
 
 /// Interfaces in `nvforever:api@0.4.0` that need no manifest token
@@ -621,6 +628,12 @@ pub(crate) fn import_any_permissions(
         "spatial-query-ext" => &["game.read"],
         "world-sim-ext" => &["world.sim"],
         "audio-live" => &["audio.control"],
+        "game-controls" => &["input.bind"],
+        "player-melee" => &["combat.write"],
+        "viewmodel" => &["anim.play"],
+        "ai-pursuit" => &["ai.control"],
+        "player-barrier" => &["world.build"],
+        "player-weapons" => &["game.write"],
         "pose-control" => &["anim.pose"],
         "movement-control" => &["anim.movement"],
         "anim-assets" => &["anim.assets"],

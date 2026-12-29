@@ -41,6 +41,12 @@ are unstable until a named release freezes them.
    `HelloScript_Add 2 3` in the console to get `5`. Its call count follows
    the save. Use `fnvtool codemod list` to inspect discovery.
 
+For a larger example on `api = "0.3.1"`, read
+[bunker-rounds](https://github.com/LootJunkieAzza/NVForever-Codemods/tree/main/mods/bunker-rounds). It is a round-based zombie
+mode that builds its map at run time from the game's own pieces, in a Zero-ESP interior
+with baked navmesh. It uses spawned creatures under AI orders, a key bound by the mod and
+HUD prompts.
+
 After the example works, set your mod's ID, name, author, and description.
 Rename the folder to match the new ID. If you change `function-prefix` to
 `MyScript_`, register `MyScript_Add` in `main.lua` and run
@@ -129,14 +135,14 @@ Wasm link-time import completeness).
   `ref_id` returned by `content.spawn_world_ref` (requires `content.define`).
   The layer follows the alias to the live actor and ends when its owner retires.
   Check the returned result and error. A successful `pcall` alone does not
-  establish that the host accepted a command. For `actors.set_av` use a live
-  actor reference after spawning. Aggression changes do not cancel forced
-  combat or erase grudges.
+  establish that the host accepted a command. Once the spawn is live, `actors.set_av` accepts
+  the same `ref_id`. Aggression changes do not cancel forced combat or erase grudges.
 - Request `game.read` for read operations on `globals`, `quests`,
-  `actors`, and `inventory`, and for `forms.resolve(plugin, local_id)`
+  `actors`, `inventory` and `refs` (`refs.position(id)` and the rest, #8681), and for `forms.resolve(plugin, local_id)`
   and `forms.by_editor_id(name)`. Request `game.write` for operations
   such as `globals.set(id, value)`, `quests.set_stage(id, stage)`,
-  `actors.set_av(id, av, value)`, or `inventory.add(holder, item, count)`.
+  `actors.set_av(id, av, value)`, `refs.set_position(id, {x, y, z})` or
+  `inventory.add(holder, item, count)`.
   Member names follow the [WIT interfaces](../../schemas/codemod/wit/world.wit)
   with underscores in place of hyphens. `forms.value(id)` constructs a
   tagged form value for passing through the script boundary. With
@@ -156,7 +162,8 @@ permission failures, and fuel exhaustion.
 
 ### Luau reference access
 
-[design] The WIT `refs` interface is available to Wasm components. Luau has
-no `refs.position` or `refs.place_at` binding. For Luau spawning, see
-`content.spawn_world_ref`. API 0.4 tables such as `nvf.events_v04` and
-`nvf.world_builder_v04` are fields of `nvf`.
+[design] Luau exposes the WIT `refs` interface directly. Use `refs.position(id)`
+with `game.read` and `refs.place_at(base, at, count)` with `game.write`.
+After the engine creates a reference at its next sync, `refs`, `actors` and
+`inventory` accept the `ref_id` from `content.spawn_world_ref` (#8461).
+API 0.4 tables such as `nvf.events_v04` and `nvf.world_builder_v04` are fields of `nvf`.
