@@ -59,9 +59,16 @@
             "ref rOther = GetFormFromMod \"FalloutNV.esm\" \"00000F\"",
             "ref rSlot = CCCSavedForm 0",
             "ref rNext = CCCSavedForm 1",
+            "int iMate = rActor.GetPlayerTeammate",
+            "int iPackage = rActor.GetCurrentAIPackage",
+            "ref rWeapon = rActor.GetEquippedObject 5",
             "int iOn = rActor.CCCSetFollowState 1",
+            "int iMateOn = rActor.GetPlayerTeammate",
+            "int iPackageOn = rActor.GetCurrentAIPackage",
             "int iOff = rActor.CCCSetFollowState 0",
             "int iEquip = rActor.CCCSetEquipped",
+            "ref rEquipped = rActor.GetEquippedObject 5",
+            "PrintToConsole \"PROBE|rm_ccc_companion_helpers|mate=%.0f,%.0f|package=%.0f,%.0f|weapon=%i,%i\" iMate iMateOn iPackage iPackageOn rWeapon rEquipped",
             "PrintToConsole \"PROBE|rm_ccc_companion_helpers|slots=%i,%i|follow=%.0f,%.0f|equip=%.0f\" rSlot rNext iOn iOff iEquip",
             "rActor.CCCSetNCCS 1",
             "rActor.CCCSetNCCS 0",
@@ -72,7 +79,18 @@
             "PrintToConsole \"PROBE|rm_ccc_companion_helpers|invalid_topic_returned\"",
             "CCCLoadNCCS",
             "ref rLoaded = CCCSavedForm 0",
-            "PrintToConsole \"PROBE|rm_ccc_companion_helpers|loaded=%i\" rLoaded"
+            "PrintToConsole \"PROBE|rm_ccc_companion_helpers|loaded=%i\" rLoaded",
+            "ref rBase = GetFormFromMod \"FalloutNV.esm\" \"104C78\"",
+            "ref rHello = GetFormFromMod \"FalloutNV.esm\" \"0000D2\"",
+            "ref rNpc = Player.PlaceAtMe rBase 1",
+            "int iBefore = rNpc.IsTalking",
+            "rNpc.CCCSayTo Player rHello",
+            "int iAfter = rNpc.IsTalking",
+            "ref rInfo = rNpc.SayTo_GetTopicInfo",
+            "PrintToConsole \"PROBE|rm_ccc_companion_helpers|talk=%.0f,%.0f|info=%i\" iBefore iAfter rInfo",
+            "rNpc.CCCRunResultScripts rHello",
+            "int iAfterResult = rNpc.IsTalking",
+            "PrintToConsole \"PROBE|rm_ccc_companion_helpers|after_result=%.0f\" iAfterResult"
           ]
         }
       ]
