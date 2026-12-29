@@ -6014,6 +6014,33 @@ dependencies = [
 ]
 
 [[package]]
+name = "nvf-play-photo"
+version = "0.10.1"
+dependencies = [
+ "bevy",
+ "fnv-combat",
+ "fnv-esm",
+ "fnv-extender",
+ "fnv-game",
+ "fnv-install",
+ "fnv-nif",
+ "fnv-phys",
+ "fnv-script",
+ "fnv-sim",
+ "fnv-util",
+ "fnv-vfs",
+ "jiff",
+ "nvf-assets",
+ "nvf-play",
+ "png",
+ "rand_core 0.9.5",
+ "rfd",
+ "serde",
+ "serde_json",
+ "toml",
+]
+
+[[package]]
 name = "nvf-rtgi"
 version = "0.10.1"
 
@@ -6085,6 +6112,26 @@ dependencies = [
  "bevy_egui",
  "fnv-util",
  "nvf-ui",
+]
+
+[[package]]
+name = "nvf-touch"
+version = "0.10.1"
+dependencies = [
+ "bevy",
+ "bevy_winit",
+ "fnv-combat",
+ "fnv-esm",
+ "fnv-game",
+ "fnv-install",
+ "fnv-phys",
+ "fnv-sim",
+ "fnv-util",
+ "fnv-world",
+ "nvf-play",
+ "serde_json",
+ "tiny-skia",
+ "uuid",
 ]
 
 [[package]]
@@ -6164,12 +6211,14 @@ dependencies = [
  "nvf-coop-voice",
  "nvf-dlss-files",
  "nvf-play",
+ "nvf-play-photo",
  "nvf-rtgi",
  "nvf-rtgi-live",
  "nvf-shader-types",
  "nvf-signal",
  "nvf-signal-server",
  "nvf-tool-kit",
+ "nvf-touch",
  "objc2 0.6.5",
  "objc2-metal 0.3.2",
  "objc2-metal-fx",
@@ -6183,7 +6232,6 @@ dependencies = [
  "sysinfo",
  "tempfile",
  "texpresso",
- "tiny-skia",
  "toml",
  "tracy-client",
  "ureq",

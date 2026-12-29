@@ -113,7 +113,7 @@ pub fn take_failing() -> Vec<(String, String)> {
 pub(super) const GLOBALS: &[(&str, &str)] = &[
     ("actors", "0.1"), ("config", "0.1"), ("events", "0.1"), ("forms", "0.1"), ("globals", "0.1"),
     ("hooks", "0.1"), ("inventory", "0.1"), ("log", "0.1"), ("quests", "0.1"), ("random", "0.1"),
-    ("script", "0.1"), ("storage", "0.1"), ("ui", "0.1"),
+    ("refs", "0.1"), ("script", "0.1"), ("storage", "0.1"), ("ui", "0.1"),
     ("ai", "0.2"), ("ai_patrols", "0.2"), ("anim", "0.2"), ("audio", "0.2"), ("camera", "0.2"),
     ("combat", "0.2"), ("content", "0.2"), ("dialogue", "0.2"), ("dialogue_audio", "0.2"),
     ("events_v02", "0.2"), ("hud_overlay", "0.2"), ("input", "0.2"), ("mod_scope", "0.2"),
@@ -122,7 +122,8 @@ pub(super) const GLOBALS: &[(&str, &str)] = &[
     ("anim_ik", "0.3"), ("coop_net", "0.3"), ("events_v03", "0.3"), ("mod_interop", "0.3"),
     ("render_fx", "0.3"), ("ui_menus", "0.3"), ("world_builder", "0.3"), ("world_sim", "0.3"),
     ("animations", "0.3.1"), ("assets", "0.3.1"), ("audio_live", "0.3.1"), ("events_v031", "0.3.1"),
-    ("input_camera", "0.3.1"), ("pipboy", "0.3.1"),
+    ("input_camera", "0.3.1"), ("pipboy", "0.3.1"), ("player_barrier", "0.3.1"),
+    ("player_weapons", "0.3.1"), ("viewmodel", "0.3.1"),
 ];
 
 /// Libraries the host takes out of the sandbox [documented: luau-host/src/api.rs
