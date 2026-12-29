@@ -776,7 +776,7 @@ impl App {
             self.manual = Some(manual);
             return;
         }
-        let name = match Self::one_name(&manual.name) {
+        let name = match Self::one_name(&manual.name).and_then(|n| crate::fomod::install_name(&n)) {
             Ok(name) => name,
             Err(e) => {
                 self.message = Some((e, true));
@@ -818,7 +818,8 @@ impl App {
             return Err("Finish the open installer first.".into());
         }
         if !name.trim().is_empty() {
-            Self::one_name(name)?;
+            let n = Self::one_name(name)?;
+            crate::fomod::install_name(&n)?;
         }
         self.clear_held();
         if let Some(ask) = self.root_ask.take() {
@@ -972,6 +973,7 @@ impl App {
 
     /// The mods folder and recycle for a copy named `name`, checked before it starts.
     pub(in crate::app) fn place_dirs(&self, name: &str) -> Result<(PathBuf, PathBuf), String> {
+        crate::fomod::install_name(name)?;
         let home = self.home.clone().ok_or_else(|| "no home folder".to_string())?;
         let mods = home.mods();
         let dest = mods.join(name);
