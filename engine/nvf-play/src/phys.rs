@@ -36,6 +36,7 @@
 //! parts of a jointed object) keeps them keyframed (docs/spec-notes/physics.md §4.3.1;
 //! `NVF_PLAY_TEST_PHYS_TRACE`, `phys/trace.rs`, logs what moves after a cell loads).
 
+mod adrift;
 pub mod cells;
 pub mod deck;
 pub mod deferred;
@@ -149,6 +150,11 @@ pub struct PhysState {
     ref_cell_or_created_rev: u64,
     /// Placed references with one dynamic collision object, in the world now.
     pub placed_dynamic: BTreeMap<u32, PlacedDynamic>,
+    /// Loose bodies asleep over a square that is not loaded ([`adrift`]).
+    adrift: BTreeSet<u32>,
+    /// Placed references put back from under the ground, with the pose the simulation is owed
+    /// ([`PhysState::bring_back`]).
+    brought_back: Vec<(u32, [f32; 3], [f32; 3])>,
     /// Placed references whose pose [`PhysState::settle_placed`] wrote to the simulation
     /// this frame (for `crate::moved`).
     pub moved_now: Vec<u32>,
@@ -334,6 +340,8 @@ impl PhysState {
             ref_cell_or_created_rev: 0,
             moved_in_due: false,
             placed_dynamic: BTreeMap::new(),
+            adrift: BTreeSet::new(),
+            brought_back: Vec::new(),
             moved_now: Vec::new(),
             follow_only: BTreeSet::new(),
             followed: 0,
@@ -1952,8 +1960,11 @@ impl PhysState {
             ids.push(r);
         }
         let n = ids.len();
+        let moved: Vec<u32> = ids.iter().copied().filter(|&r| self.placed_dynamic.contains_key(&r) && ctx.sim.moved_pose(r).is_some()).collect();
         self.cells.insert(cell, LoadedCell { refs: ids, surface });
         self.moved_in_due = true;
+        self.bring_back(ctx, &moved);
+        self.release_adrift(cell);
         let insert_ms = ms_since(t0);
         self.stats.times.add(&times);
         self.stats.times.insert += insert_ms;
@@ -2115,6 +2126,7 @@ impl PhysState {
                 self.bump_ref_cell_or_created();
             }
             self.placed_dynamic.remove(&r);
+            self.adrift.remove(&r);
             self.doors.remove(&r);
             self.animated.remove(&r);
             self.drawn.remove(&r);
@@ -2501,6 +2513,7 @@ impl PhysState {
                 continue;
             }
             self.placed_dynamic.remove(&r);
+            self.adrift.remove(&r);
             self.doors.remove(&r);
             self.animated.remove(&r);
             self.drawn.remove(&r);
@@ -2839,6 +2852,7 @@ impl PhysState {
         // (`sinking`, #2753).
         let mut awake = Vec::new();
         let mut woke = Vec::new();
+        let mut adrift = Vec::new();
         let now = self.world.stepped_secs();
         // Game seconds stepped since: under a slowed clock the steps are shorter, so the steps
         // times the step now would count the ones before at the wrong length.
@@ -2866,6 +2880,9 @@ impl PhysState {
             if pos[2] < cb.start[2] - CREATED_FELL_THROUGH {
                 lost.push(id);
                 continue;
+            }
+            if !b.sleeping && !adrift::over_loaded(self.space, &self.cells, b.translation) {
+                adrift.push(id);
             }
             // Compared through `peek` first, and taken for writing only when the pose
             // differs: `World::get` counts as a change of a created item
@@ -2912,6 +2929,7 @@ impl PhysState {
             }
         }
         self.note_created_sinking(woke, awake);
+        self.hold_adrift(adrift);
         for id in lost {
             let start = self.created.remove(&id).map(|c| c.start);
             if start.is_some() {
@@ -2942,6 +2960,13 @@ impl PhysState {
     pub fn settle_placed(&mut self, sim: &mut World) -> Vec<u32> {
         let mut changed = Vec::new();
         let mut lost = Vec::new();
+        let mut adrift = Vec::new();
+        for (id, pos, rot) in std::mem::take(&mut self.brought_back) {
+            if let Ok(s) = sim.get(FormId(id)) {
+                (s.pos, s.rot) = (pos, rot);
+                changed.push(id);
+            }
+        }
         for (&id, p) in self.placed_dynamic.iter_mut() {
             if self.follow_only.contains(&id) {
                 continue;
@@ -2954,6 +2979,9 @@ impl PhysState {
             if pos[2] < p.added.0[2] - CREATED_FELL_THROUGH {
                 lost.push(id);
                 continue;
+            }
+            if !b.sleeping && !adrift::over_loaded(self.space, &self.cells, b.translation) {
+                adrift.push(id);
             }
             if !p.moved {
                 let dist = (0..3).map(|i| (pos[i] - p.added.0[i]).powi(2)).sum::<f32>().sqrt();
@@ -2978,6 +3006,7 @@ impl PhysState {
                 changed.push(id);
             }
         }
+        self.hold_adrift(adrift);
         // As a dropped item (`settle_created`): what fell out of the world fell for ever, and
         // kept each step looking for what it might meet on its way.
         for id in lost {
