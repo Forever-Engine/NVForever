@@ -10,7 +10,8 @@
 //! nothing else. So a guest gets here what Doc Mitchell has not given it, once.
 //!
 //! - **Who** ([`owed`], from its own game as it was kept on joining): one whose VCG01 is
-//!   neither over nor at its last objective done, and whose opening has begun, or that
+//!   neither over nor at its last objective done, and whose opening has begun (a stage of
+//!   it is done; whatever level the guest has reached in co-op since), or that
 //!   stands where a new game starts, at level 1 with no XP. A character of another start
 //!   (Tale of Two Wastelands', a mod's) that is somewhere else gets nothing.
 //! - **When** ([`host_opening_on`]): once the host's story is known, and not while the
@@ -56,7 +57,9 @@ pub fn owed(data: &GameData, placed: &RefTable, own: &GameSnapshot) -> bool {
     let past = q.is_some_and(|q| {
         q.completed || q.failed || end.stages.last().is_some_and(|s| q.stage() >= *s) || q.objectives.get(&LAST_OBJECTIVE).is_some_and(|o| o.completed)
     });
-    let begun = q.is_some_and(|q| q.running || !q.stages_done.is_empty());
+    // Not whether it runs: it is start-game-enabled, so it does from the first frame of every
+    // game, one of another start too [observed: FalloutNV.esm QUST VCG01, its quest flags].
+    let begun = q.is_some_and(|q| !q.stages_done.is_empty());
     let cell = own.sim.refs.get(&FormId::PLAYER_REF).and_then(|a| a.cell);
     let new = own.player.level.unwrap_or(1) <= 1 && own.player.xp <= 0.0 && cell.is_some() && cell == start_cell(placed);
     !past && (begun || new)

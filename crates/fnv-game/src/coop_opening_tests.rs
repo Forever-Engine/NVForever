@@ -80,21 +80,21 @@ fn fixture() -> Fixture {
 }
 
 impl Fixture {
-    /// A game whose player stands in `cell` with nothing.
+    /// A game whose player stands in `cell` with nothing. VCG01 runs with no stage done, as
+    /// in every game from its first frame (it is start-game-enabled).
     fn game(&self, cell: FormId) -> Game<'_> {
         let mut g = Game::new(&self.data, World::new(&self.forms, &self.refs, SimConfig::default()), GameConfig::default());
         let me = g.world.get(ME).unwrap();
         me.cell = Some(cell);
         me.inventory = Some(Default::default());
+        g.quests.entry(VCG01).or_default().running = true;
         g
     }
 
     /// A new game whose opening took the Pip-Boy: VCG01 begun, the controls held.
     fn in_the_opening(&self) -> Game<'_> {
         let mut g = self.game(DOCS);
-        let q = g.quests.entry(VCG01).or_default();
-        q.running = true;
-        q.stages_done = [0].into();
+        g.quests.get_mut(&VCG01).unwrap().stages_done = [0].into();
         g.run_source("DisablePlayerControls", RunCtx { quest: Some(VCG01), ..Default::default() }).unwrap();
         g.player.in_chargen = true;
         g
@@ -184,6 +184,9 @@ fn a_character_past_the_opening_or_of_another_start_gets_nothing() {
     g.quests.get_mut(&VCG01).unwrap().objectives.insert(LAST_OBJECTIVE, crate::quest::ObjectiveState { displayed: true, completed: true });
     none(&mut g, "his last line was said");
     none(&mut f.game(ELSEWHERE), "another start, elsewhere");
+    let mut g = f.game(ELSEWHERE);
+    g.player.level = Some(8);
+    none(&mut g, "a grown character of another start");
     let mut g = f.game(DOCS);
     g.player.level = Some(9);
     none(&mut g, "a grown character visiting the house");
@@ -192,6 +195,18 @@ fn a_character_past_the_opening_or_of_another_start_gets_nothing() {
     let own = g.snapshot();
     assert_eq!(g.give_opening_kit(&own, None), Some(vec![]));
     assert!(carried(&g).is_empty());
+}
+
+/// Its opening stays unfinished in its own save while it grows beside its hosts.
+#[test]
+fn a_guest_that_grew_in_co_op_is_still_owed_its_unfinished_opening() {
+    let f = fixture();
+    let mut g = f.in_the_opening();
+    g.player.level = Some(8);
+    g.player.xp = 9000.0;
+    let own = join(&mut g);
+    g.give_opening_kit(&own, None).unwrap();
+    assert_eq!(carried(&g), sorted(&KIT));
 }
 
 #[test]
