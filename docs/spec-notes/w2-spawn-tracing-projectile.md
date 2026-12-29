@@ -13,8 +13,9 @@ PROBE|proj|00000000|
 [documented: schemas/script/functions.json] The caller is a projectile
 reference. Arguments are the base to spawn, an optional gravity switch
 and an optional copy-data switch.
-[observed] This combined invalid control returned null. It cannot isolate
-the cause or establish valid projectile motion.
-[review] Weapon fire is not a bare projectile spawn. Hold until a live
-source projectile and valid base can be paired, the returned reference
-tracked, and copy and gravity effects measured independently.
+[observed] This combined invalid control returned null.
+[hypothesis] This control cannot isolate the cause or establish valid
+projectile motion, and weapon fire is not a bare projectile spawn.
+[design] Keep the function a stub until a live source projectile and
+valid base can be paired, the returned reference tracked, and copy and
+gravity effects measured independently.
