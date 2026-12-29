@@ -13,12 +13,18 @@
 //! What a script asks for outright is obeyed at once, as before: EvaluatePackage drops
 //! even a Must Complete package [documented: GECK wiki, EvaluatePackage].
 //!
+//! The end script of the talk's last line may ask for it too. The talk is over then, so the
+//! package is done first and its end script runs, as after a talk with the player
+//! ([`Game::let_go_talked_package`]) [hypothesis; before, the package was dropped with its
+//! end script never run; observer check 9508-package-talk-outlasts-its-condition].
+//!
 //! Nobody is held for longer than the lines are said: whether the talk goes on is read
 //! from the lines themselves ([`Game::speech`]), so whatever ends or cuts them (a side
 //! dead or disabled, the player's talk with either) ends the hold too. A side that fights
 //! or that a script moved is not held at all.
 
-use crate::game::Game;
+use crate::data::InfoDef;
+use crate::game::{Game, Speech};
 use fnv_sim::FormId;
 
 /// A talk an actor's Dialogue package carries ([`Game::begin_package_talk`]).
@@ -29,6 +35,13 @@ pub(crate) struct PackageTalk {
     pub(crate) target: FormId,
     /// The topic of a Say To package's one line, which opens the talk.
     pub(crate) say_to: Option<FormId>,
+}
+
+/// Whether the talk between two actors that `s`'s line belongs to is over with it: a Goodbye
+/// line that leads nowhere ([`Game::next_conversation_line`]). What other lines lead to is
+/// known only once their end script has run.
+pub(crate) fn ends_the_talk(s: &Speech, line: &InfoDef) -> bool {
+    (s.conversation.is_some() || s.leads_on) && line.goodbye && line.choices.is_empty() && line.follow_ups.is_empty()
 }
 
 impl Game<'_> {
@@ -99,6 +112,22 @@ impl Game<'_> {
     pub fn let_go_script_talk(&mut self, actor: FormId) {
         if self.runs_packages() && self.no_hold_after_talk(actor) {
             self.evaluate_package(actor);
+        }
+    }
+
+    /// A script asks `actor` for a new choice (EvaluatePackage) at the moment the script
+    /// Dialogue package it had for a talk with the player is done, as that package's end
+    /// script does: the package goes with that choice, without the hold of
+    /// [`crate::ai::FINISHED_SCRIPT_PACKAGE_HOLD`] [observed: #8343, captures
+    /// `p56h_orris_near_8343` and `p56h_orris_far_8343`: PACK 0x00118AAD, whose end script
+    /// calls it, gave way to the next package 0.06 to 0.08 s after the dialogue menu closed,
+    /// 5 of 5 runs]. A Dialogue package nobody asks for a new choice after, and one asked for
+    /// it later on, keep the hold: neither was measured.
+    pub(crate) fn no_hold_for_asked_choice(&mut self, actor: FormId) {
+        let Some(e) = self.extra.get(&actor).filter(|e| e.package_goal_met_at == Some(self.time)) else { return };
+        let target = e.current_package.and_then(|p| self.package_def(&p)).and_then(|d| d.target).map(|t| t.kind);
+        if target == Some(crate::package::TargetKind::Reference(Some(FormId::PLAYER_REF))) {
+            self.no_hold_after_talk(actor);
         }
     }
 

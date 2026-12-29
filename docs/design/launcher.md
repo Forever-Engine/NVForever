@@ -44,15 +44,15 @@ Graphics, the launcher on High performance [design].
   the tabs, categories, rows and rules) are the launcher's (`src/catalog.rs`): dev builds
   between releases share a version, the stamp keeps one from showing another build's rows.
   Another build's file still lends its words to the built-in copy (below): a row's label,
-  note, kind and default, and a tab's label, where the key is the same and the label is a
-  real name, not the key; the built-in rows, order and rules stay (`Catalog::load`,
-  `with_game_words`).
+  note, and a tab's label, where the key is the same and the label is a
+  real name, not the key; the built-in rows, order, rules, kinds and defaults stay
+  (`Catalog::load`, `with_game_words`).
   Rows are hidden and greyed as the game's page does it, by
   the same tables (`nvf_settings_layout::SHOWN_WITH`, `NEEDS`, `NEEDS_CHOICE`, the
   controller's rows by `[Controls] Input Device`), live as rows are changed on the page; a
   greyed row keeps its value and says why ("Greyed out: Needs Sun Shadows."). A rule's row
   the INI does not hold yet counts as the game's default for it (the menu file's); with no
-  default known (the built-in copy) the rule holds, so the launcher never greys or hides a row
+  default known the rule holds, so the launcher never greys or hides a row
   the game may not. No tab the launcher shows can have every row hidden (only the game's
   Controls tab can). Greying the game decides from the machine (the
   GPU, DLSS's files, a run's command line) is the game's alone. One hint stands in for it
@@ -71,19 +71,35 @@ Graphics, the launcher on High performance [design].
   older than the file, an update not started yet) it shows its built-in copy: the tabs,
   categories and order from the game's own table (`crates/nvf-settings-layout`, `SECTIONS`,
   which the game's pause menu draws from), the labels and notes from
-  `docs/settings-reference.md` (a test in the game holds the reference to the table; a
-  Tweaks row the reference does not name is shown only while the INI holds it, labelled in
-  sentence case from its key, `tweak-aiming-draws-weapon` as "Aiming draws weapon",
-  `readable_tweak`). A row with no kind
-  from the game goes by the value in the INI: `1`/`0` a switch, `0.50` a
+  `docs/settings-reference.md` (a test in the game holds the reference to the table), and
+  each row's kind, choices and default, with a Tweaks row's words, from a generated file
+  (`crates/nvf-settings-layout/default-menu.json`, #9903): the page as a player's start on a
+  fresh install registers it. A test of the game builds that registry without game data and
+  fails when the file is not it, saying how to write it again
+  (`engine/nvforever/src/settings/default_menu.rs`). A row in neither goes by the value in the INI: `1`/`0` a switch, `0.50` a
   slider (as a percentage, or the step's words for Difficulty; the words can be typed into it too), anything else text; Kill camera, V.A.T.S. style and the Display rows (Resolution as a Window and a Full screen
   list of the chosen display's sizes, Monitor from the displays Windows lists, Display sync,
   Frame rate limit; `src/display.rs`, words and values the game's)
   get their choices as a list (a test checks the engine still has them). A
-  row the game has not written yet shows "game default". There is no tab of the launcher's own: a
+  row the INI does not hold shows its control on the game's default, marked "default", and can
+  be changed like any other; one put back to the default is not written. The rows whose value
+  only this PC, the game's files or the player's answer gives (`defaults::LEFT_OUT`: Quality,
+  the display and language where the launcher cannot list them, sending reports) say "set by
+  the game" with the reason until the INI holds them; in particular **the launcher never offers
+  the reports switch before the player has answered the game's question**. There is no tab of the launcher's own: a
   `[Settings]` key the game's menu does not place (an older build's) is not shown. A slider the player
   moves is fitted onto its steps as the game fits it (from 0, to the thousandth); one only
   drawn keeps the INI's value, so opening a tab changes nothing. Save writes only the changed keys over the file as it is on disk then.
+  **The INI at the first launch** [design: #9903]. A launcher started with no `NVForever.ini`
+  in the home makes it (`launch::ensure_ini`) before it reads anything, so the settings can be
+  changed before the game has been started. It is the text the game's own first write makes
+  (`Config::to_ini`: the heading, `Path=`, `FirstStart=1`) and holds no settings: the defaults
+  stay the game's, a Steam Deck's first start still takes its preset, and nothing in it counts
+  as an answer about reports. An INI that is there, even an empty one, is not touched (the
+  file is opened only if none exists). On Windows a home of an earlier build
+  (`%LOCALAPPDATA%\NVForever`) with settings or saves in it is brought over first as the game
+  does it (`adopt_legacy`), which the game no longer does once the INI is there. A home that
+  cannot be written says so in the message line.
 - **Mods**: two panes, the mod list on the left and tabs on the right, with a splitter between
   them (`[Launcher] ModsSplit`: the list's share of the width in percent, written when the drag
   ends and put back by a double-click; a value that is not a finite number is read as the
@@ -193,9 +209,8 @@ Graphics, the launcher on High performance [design].
   prints one `benchmark upload: …` line a run, which the card shows under that run's result for
   the runs of this session.
 - **Code Mods** (shown to everyone, unhidden in #8655; `src/codemods/view.rs`,
-  `view/store.rs`; #8187) [design]: a store page with two tabs. **Browse** is a grid of cards,
-  3 across, or 2 while the page is narrower than 800 points (the 900×560 window): a picture area (the mod's initial until
-  catalogs carry pictures), name, authors, two lines of description, the source badge (a
+  `view/store.rs`, `view/pictures.rs`; #8187, #8189) [design]: a store page with two tabs. **Browse** is a grid of cards,
+  3 across, or 2 while the page is narrower than 800 points (the 900×560 window): a picture area (an optional author picture, or the mod's initial when none is present or ready), name, authors, two lines of description, up to three canonical tags (with `+N` when a mod has more), the source badge (a
   third party's names `owner/repo`) and one status (Hotfix available, Update available, Changed
   without a new version, Installed x.y.z, Needs a newer NVForever, or none). An entry this build
   can't read is greyed and does not open.
@@ -234,11 +249,33 @@ Graphics, the launcher on High performance [design].
   hides the others. **Files**: `codemod_sources.toml` is as before (`deny_unknown_fields`, so a
   launcher from before reads it); which sources are off is `.codemod-browser/sources-off.json`, which
   such a launcher never opens (it then lists a source this one switched off, as it always did) [hypothesis] (no older launcher was run; the registry file is tested byte for byte).
-  **Finding** [design]: search (names, descriptions, authors) and the source and status filters
-  and the order (name or source) are always above the grid; **More filters** opens a pop-up with
-  the tier and the permission: the permissions some mod on the tab has (and the one selected),
-  each with the number of the tab's mods that have it. The filter row is one row at 900x560: the
-  source, status and order boxes have a fixed width and cut their text, shown whole on hover.
+  **Extras: pictures, tags and permission reasons** (#8189; `src/codemods.rs`, `view/pictures.rs`) [design]:
+  each source may publish an optional sidecar `codemods-extras.json` (`schema_version: 1`, at most 1 MiB)
+  beside `codemods-index.json` (which stays unchanged at `schema_version: 1`). A missing (HTTP 404),
+  corrupt or unreadable extras file never fails or hides the catalog. Each mod entry may carry:
+  - an optional **picture** (PNG or JPEG only, at most 512 KiB, 4096 px per side and 8 MP, decoded with
+    a 128 MiB memory budget and shrunk to at most 640 px with EXIF orientation and premultiplied alpha),
+    hosted on the source's own GitHub release and verified against its exact `size_bytes` and `sha256`.
+    Verified bytes are cached in `.codemod-browser/pictures/<sha256>.img` (up to 256 files / 64 MiB),
+    and decoded textures are LRU-capped at 64 in memory. Cards show the picture in the 64 pt frame
+    (`Fit::Contain`) over `p.button`, and Details show it in a 16:9 frame up to 280 pt wide. Offline
+    sources only read the local picture cache and never start remote picture downloads;
+  - up to 5 fixed canonical **tags** (`Visuals`, `Animation`, `Audio`, `Interface`, `Gameplay`, `Combat`,
+    `Companions`, `Quests`, `World`, `Vehicles`, `Tools`, matched case-insensitively with aliases).
+    Unrecognised tags are hidden on cards, counted as `N tag(s) not recognised` in Details, and a mod
+    with no recognised tags matches **Untagged**;
+  - optional **permission reasons** per declared permission, sanitised (whitespace normalised, control
+    and Unicode bidi override characters stripped, capped at 200 characters) and shown indented beneath
+    the launcher's own permission wording as `Author says: …` in Details and in the Turn-on prompt (for
+    browser-installed mods).
+  Saved copies of `codemods-extras.json` live in `.codemod-browser/extras/<owner>~<repo>.json` for
+  offline use and are removed when a source is removed or drops its extras file.
+  **Finding** [design]: search (names, descriptions, authors) and the source, tag (`All tags`,
+  `Untagged` and the 11 canonical tags), status and order (name or source) filters are always above
+  the grid; **More filters** opens a pop-up with the tier and the permission: the permissions some mod
+  on the tab has (and the one selected), each with the number of the tab's mods that have it. The
+  filter row is one row at 900x560: the four combo boxes have fixed widths and cut their text, shown
+  whole on hover.
   **Clear filters** shows while one is set. Official mods come first in every order. A third
   party's mod whose ID an official mod also uses is left out unless that one is installed; the
   page says how many were left out, and **Show third-party copies** (off at every start) lists them.
@@ -339,10 +376,32 @@ Graphics, the launcher on High performance [design].
   the window only polls, never waits. A game that ended for a lost graphics device (the
   engine's own log lines for it, or a crash report it wrote since the start) is said as a
   graphics driver error, in our own words; one that crashed inside an overlay another program
-  put into it (ReShade, RivaTuner) names it and says what to do (#9767). A program the game started that keeps the pipe
+  put into it (ReShade, RivaTuner, GPU Tweak III) names it and says what to do (#9767), and so
+  does one that crashed inside Qualcomm's graphics driver on Windows on Arm (#10017); one that
+  ended with `0xC0000006` says that a file could not be read back from the disk and to check
+  the drive (#9936). A program the game started that keeps the pipe
   open delays the end by at most 2 s. While only the game runs the window is not woken
   every second; the watch asks for a repaint when the game ends (#6520 [hypothesis]: a
   window drawing through OpenGL while the driver is reset for the game may stop answering).
+
+## Spacing
+
+[design] Without a custom style, the launcher keeps little empty space, so that more of a page shows
+at once and all ten entries of the side bar fit in the smallest window (900x560).
+
+- Rows are 6 points apart; a card has 12 points at its sides and 10 above and below.
+- The top bar is one row, the side bar is 180 points wide and the page's margin is 12 by 8.
+- Controls that belong together share one row, which wraps when the window is too narrow
+  (`app::control_row`).
+- The Code Mods page has "Refresh" beside its search box and keeps room there for "Checking…", so that
+  nothing below moves while it shows.
+
+## Style spacing
+
+[design] A built-in style sets its own sizes (its `metrics`): a
+top bar of 64, a side bar of 190 and a page margin of 16 to 20, the least that its frames need. A
+label on a style's button stays 3 points off the frame, or 1 in a row that sets its buttons close
+together (`button_look::room`).
 
 ## Fonts
 
@@ -354,7 +413,7 @@ line-height setting for Markdown text, so the room comes from the font and its s
 
 ## Themes
 
-Three looks, picked from a small dropdown under the top bar's "NVForever" title and switched
+Three looks, picked from a small dropdown beside the top bar's "NVForever" title and switched
 live: **Classic** (the site's gold on dark blue, the default), **Mojave amber** and
 **Phosphor green** (square corners, capital headings, a soft glow and optional scanlines)
 [design: launcher-themes.md, #6749]. The same dropdown holds **Scanlines** (Off, Subtle,
@@ -366,9 +425,47 @@ passes the same contrast tests (`src/theme.rs`); the Android launcher stays Clas
 theme editor: **Simple** (a Background and an Accent; the rest is worked out to stay readable) or
 **Advanced** (every colour and the look switches), **Show** to see the edits across the launcher,
 **Save & Apply** to keep them. Player themes live in `<home>\themes\<name>\theme.json`, are listed
-in the dropdown and kept across updates; `[Launcher] Theme=custom:<name>`. While one is in use a
-**Reset** button beside the dropdown goes back to the built-in it was made from
+in the dropdown and kept across updates; `[Launcher] Theme=custom:<name>`. While one is in use
+**Back to …** in the dropdown goes back to the built-in it was made from
 [design: launcher-custom-themes.md, #6949]. The player page is `docs/launcher-themes.md`.
+
+**Styles** in the same dropdown are looks: frames, bars, buttons and icons, drawn in the colours of
+the theme in use. A theme and a style are picked apart: picking one never changes the other's setting.
+On screen they meet half way, the theme's colours leaning to the style and the style's pictures to
+the theme (launcher-custom-themes.md, "Phase 4"). One style or
+none is on, and clicking the ticked one turns it off: `[Launcher] Style=<id>` (missing, empty or
+unknown: none, the default). The group is hidden while no style is built in (`src/skin.rs`). While
+one is on, a player theme's background and button pictures rest; while the theme editor's **Show** is
+on, the style does [design: #6949].
+
+### Adding to the launcher
+
+What is added to the launcher has to look right in every theme, in every style and without one. That
+works by itself when each thing is made in its one place. The guard is what stops a change that goes
+round it: clippy, the compiler or a test [design: #6949].
+
+| Added | Make it with | Guard |
+|---|---|---|
+| Button, choice, "…" menu | `theme::button`, `theme::selectable`, `theme::selectable_value`, `theme::menu_button` | `clippy.toml` |
+| Text box in one line | `theme::text_line` (one with more lines: add a wrapper beside it) | `clippy.toml` |
+| Page heading | `skin_paint::heading`; `skin_paint::name` for one that is a name, such as a mod's | `clippy.toml` |
+| Colour on a page | `theme::p()` | test `the_pages_have_no_colours_of_their_own` |
+| Colour of the palette | a field of `Palette`, in `fields!` (`src/theme.rs`) and in a group in `blend.rs` | the compiler |
+| Entry of the side bar | `nav_pages` or `NAV_LINKS` (`src/app.rs`) | test `nav_icons_have_a_key_each` |
+| Part of a style | `PARTS` (`src/skin.rs`) and a picture in every built-in style | tests in `src/skin.rs` |
+| Theme or style | `THEMES`, `STYLES` | the tests run over all of them |
+
+- An entry of the side bar without a picture is drawn like the others, in one line and without the
+  picture, so nothing breaks before the art is there. The test asks for the picture or for the entry's
+  name in `WITHOUT_PICTURE`.
+- A choice (`theme::selectable`, `theme::selectable_value`) wears a page button's pictures in a style that
+  has none for a regular button that is on, so the one that is made is the bright one.
+- No guard watches these, so look for them in a review: a card is `skin_paint::card`, the small title
+  over a group `skin_paint::section`, a warning on a page `skin_paint::warning`, and words on a bar go
+  through `skin_paint::words`, which picks a colour that can be read on the bar's picture.
+- A style dresses the pages and the bars only. The same wrappers draw plain in dialogs, menus, popups
+  and the theme editor, so they can be used everywhere.
+- Look at a change without a style and in every style, at the usual window size and at the smallest.
 
 ## Rules it keeps
 

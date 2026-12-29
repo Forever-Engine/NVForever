@@ -142,8 +142,8 @@ The summary's fields:
 | `perf` | per worldspace/interior: frame-time histogram (fixed buckets 0–8, 8–12, 12–16.7, 16.7–25, 25–33, 33–50, 50–100, 100+ ms), p50/p95/p99, hitches > 100 ms count with the top 10 (time into session, cell, the phase that was longest if known), peak RAM and VRAM | performance regressions by place and hardware |
 | `loads` | count and p50/p95 of load times (new game, save load, door, fast travel) | loading regressions |
 | `warnings` | counts of warning/error log lines grouped by their message with numbers stripped (top 50 groups, each with one example line, redacted) | the most common problems without the whole log |
-| `script_stubs` | names of unimplemented script functions/commands called, with counts | what mods and quests still need |
-| `script_misses` | what the scripts asked for and did not get (#7896, `fnv_game::script_misses`, schema `nvf.script-misses/1`): `not_built_calls` and `not_built_functions` with `not_built` (calls by function name, the 100 most called: the dispatcher's unhandled functions and the extender calls the script VM skipped as "not built yet"), `fell_back_units` with `fell_back` (the first 50 unit keys whose source did not compile, which kept their extender bytes); absent before the scripts run. The same object ends the log's `scripts: at exit:` line | a release that raises them is visible (#6809: `script_loop` rose with no known cause) |
+| `script_stubs` | names of unimplemented script functions/commands called, with counts; an opcode the function table does not name goes by its number and the extender plugin whose documented range holds it, `0x3D55 (ShowOff NVSE)`, or by its number alone where no range is documented (#9938) | what mods and quests still need |
+| `script_misses` | what the scripts asked for and did not get (#7896, `fnv_game::script_misses`, schema `nvf.script-misses/1`): `not_built_calls` and `not_built_functions` with `not_built` (calls by function name, the 100 most called: the dispatcher's unhandled functions and the extender calls the script VM skipped as "not built yet"), `fell_back_units` with `fell_back` (the first 50 unit keys whose source did not compile, which kept their extender bytes), `unknown_opcodes` (#9938: the 20 most called opcodes without a name, each with `opcode`, `extender_plugin` (null where not documented), `calls`, `units` (how many units call it) and `called_by`, the 5 units that call it most by their keys, `<plugin file>\|<record> 0x<form ID> …`, with their calls); absent before the scripts run. The same object ends the log's `scripts: at exit:` line | a release that raises them is visible (#6809: `script_loop` rose with no known cause) |
 
 | `events` | the flight recorder's anomaly events of the session (§4.4), up to 500, each with time, cell, position and its context snapshot | soft bugs that never crash: stuck actors, falls through the world, stalled quests |
 | `log` | the whole run log, redacted, zstd-compressed, as a separate part (cap 2 MiB compressed; when its gzip is over that, the first 500 and last 5,000 lines, each cut to 4 KiB, then fewer last lines until the gzip fits, #8617) | the owner wants as much as helps (2026-11-10); the log is the richest source we have |
@@ -192,10 +192,20 @@ collection is still attempted when writing the text fails.
   `nvforever.exe` from it; for ReShade, that it is not supported and how to remove it); the
   next start repeats that line as a warning, and the launcher shows it when the game ends
   (`crates/nvf-launcher/src/watch.rs` `OVERLAY_MARKER`) [documented:
-  `engine/nvforever/src/crash.rs` `KNOWN_OVERLAYS`: RTSS's `RTSSHooks64.dll` (#4958) and
-  ReShade's `reshade64.dll` (#9767) so far; more as the store shows them]. While the game
+  `engine/nvforever/src/crash.rs` `KNOWN_OVERLAYS`: RTSS's `RTSSHooks64.dll` and ASUS GPU
+  Tweak III's `GTIII-OSD64-VK.dll` (#4958), and ReShade's `reshade64.dll` (#9767) so far; more as the store shows them]. While the game
   runs, the log also names each of them once it is loaded, wherever from (`overlay loaded in
   the game: ReShade, in reshade64.dll. …`, `foreign_modules.rs`).
+
+  A crash inside Qualcomm's Vulkan driver for Windows on Arm (`qcvkarm64xum.dll`) [observed in
+  a player's crash, #10017] gets a line naming it, whatever thread it was on (`native crash
+  inside the graphics driver: Qualcomm's driver for Adreno graphics, Snapdragon X, in
+  qcvkarm64xum.dll (Windows on Arm; NVForever is an x64 program and runs under emulation).
+  Update the graphics driver; …`); the next start and the launcher repeat it as they do an
+  overlay's (`DRIVER_CRASH`, the launcher's `DRIVER_MARKER`). On any Windows on Arm PC the run
+  log says at the start how the game runs (`system: Windows on Arm; …`), and a crash report
+  (`crash-….txt`) has the same line (`engine/nvforever/src/arm_pc.rs`). Why the driver fails is
+  a [hypothesis]: a fault of its own, perhaps after a lost device.
 
   Code other programs put into the game (#6058): the handler unwinds the crashing
   thread from the exception's context, and when none of its frames are in
@@ -259,10 +269,17 @@ tells them apart is the process's exit code, which only another process can read
   <run log>`, no window, which waits for the game's process, reads its exit code and, when
   it is not 0, adds a line to the end of that run's log: `run log: the process ended with
   exit code 0xC00000FD (stack overflow)`. Codes named: `0xC00000FD` stack overflow,
-  `0xC0000409` fail-fast, `0xC0000005` access violation, `0xC0000374` heap corruption,
+  `0xC0000409` fail-fast, `0xC0000005` access violation, `0xC0000006` a file could not be
+  read back from the disk (#9936, below), `0xC0000374` heap corruption,
   `0xC0000017` no memory, `0xC000013A` console closed, 1 an error exit or ended from
   outside, 101 a panic in the main thread, 1067 process aborted (Windows'
   ERROR_PROCESS_ABORTED), `0xFFFFFFFF` exit code -1 (#5829). Windows only; `NVF_EXIT_WATCH=0` turns it off.
+- `0xC0000006` is STATUS_IN_PAGE_ERROR: Windows could not read a page of a mapped file (the
+  program, a DLL, an archive) when it was needed [documented: Microsoft, "NTSTATUS Values"];
+  a failing or disconnected drive does that [hypothesis for the one player's run seen]. The
+  exit line, the crash handler's line when it runs, and the launcher's message say to check
+  the drive. The crash handler then names no overlay and no foreign code: whichever code
+  touched the page is not what failed [design].
 - The line is part of the run log, so it is in the log sent with the crash, and the next
   start repeats it (`run log: the previous run's process ended with exit code …`).
 - Something outside that ends the game writes `run log: ended from outside: <key> (<words>)`
@@ -297,6 +314,18 @@ tells them apart is the process's exit code, which only another process can read
     the memory. Fixed names and numbers only: no path and nothing typed. The dump goes only
     with a run that ended uncleanly, so this line is what a report of a stall the game came
     out of has.
+  - The same line names the systems that were running, each with its thread and schedule
+    (`main thread in PostUpdate: nvforever::…`), those found in the most looks first (#9544)
+    [design] (`system_marks.rs`): function paths of the program, nothing of the player's. They
+    are named only when `NVF_SYSTEM_MARKS` asks for it: `loads` while the game starts and
+    under a loading screen, `1` always. Otherwise the line says that they were not marked.
+    It is off because it costs time in play: in the Tops at 20:00 0.36 ms a frame when every
+    frame is marked (12.78 against 12.42 ms), and still 0.32 ms with `loads` (11.34 against
+    11.02 ms) [observed: measured, remote test machine, 2026-12-29].
+  - Under a loading screen the stall is said after a minute, and the player may close the game
+    before that. After 8 s without a frame there the log gets `loading: no frame for 8 s under
+    the loading screen so far` and the looks up to then, once a wait; no dump is asked (#9544)
+    [design].
   - Once a run, it asks the watcher for a minidump by writing `<run log>.hang`, which holds
     the dump's path. The watcher writes the dump from its own process (`crash-<stamp>-<pid>.dmp`,
     a native crash's name), because a dump written inside the frozen process can deadlock on
@@ -548,13 +577,32 @@ per unchanged lock. The detectors are registered only while reports are enabled.
 | controls locked (`controls_locked`) | [design, #2403] unchanged dialogue, menu or scripted control groups for 60 real seconds, with at least 5 key/mouse/controller button press edges in the trailing 60 seconds |
 | path failure | pathfinding fails 3 times in a row for one actor |
 | script loop | one script runs > 5 ms in a frame, or the same script errors 100 times. The event (`script_loop`) says the `script` (its unit: `Plugin.esm\|SCPT 0x…`, or for an extender handler the handler and the function it runs, such as `JIP main-loop callback (Mod.esp\|SCPT 0x…)`), the first `error`, the `last_error` when it differs (each cut to 200 characters, what the store keeps of a trimmed event) and the `function` the error's text names, if it names one (`anomaly.rs` `named_function`) [design, #6809]. A repeated error is logged the 1st, 10th, 100th … time, each line with how many went unsaid (nvf-play `script_error_log.rs`), and those count too [design, #9619]. The > 5 ms rule is not built |
-| hitch | a frame > 250 ms outside a load; frames with the game away (window unfocused, covered or minimised, app suspended, the second after each, or a frame of 30 s or more: the machine slept) count neither as hitches nor in the places' frame times [design, #3043] |
+| hitch | a frame > 250 ms outside a load; frames with the game away (window unfocused, covered or minimised, app suspended, the second after each, or a frame of 30 s or more: the machine slept) count neither as hitches nor in the places' frame times [design, #3043]. The event says where the frame went (below) |
 | slow load | a load longer than 20 s. For the initial new game or save load, time before the window opens counts toward the limit. Those reports include `before_window` (startup phase timings in milliseconds) and `total_ms` (the combined pre-window and loading-screen time in milliseconds). Reports also describe each wait's end, the longest frame, the files read and the time in the reads (docs/design/loading-screen.md §1 step 7, #2407) |
 | memory | RAM or VRAM within 10 % of the budget, once a game is loaded (not at the start, when the RAM in use is other programs') |
 | missing asset | the first failure of each path. For a model or an actor file that a plugin's record names, the event says the `plugin` (the winning record's; a mod's over the game's own when both name it). A file the base game's or an add-on's own record names and no archive has is not reported: it is the data's own dangling name (`meshes\creatures\ghoul\mmm_ghoulvariant_v1.nif`, in FalloutNV.esm creatures' model lists, 11 of 49 installs of build 0.8.0) [observed, #3045; `reports/asset_sources.rs`]. A file of the game's that is there and does not read is still reported. Textures and particles have no record of their own and are reported as before |
 | save trouble | a save that fails to write, or a load that falls back (#1360) |
 | audio | the device lost or a voice file missing for a spoken line (a line with no words, only an ellipsis, has none by design, and a response no voice folder holds a file of was never recorded: intro-slide responses marked not to be recorded, the intercom's bracketed descriptions, Snuffles' written sound, INFO 0x00140E1F [observed, #6810; spec-notes/voice.md §3.2]). The event names the `line`: the speaker (reference and the base it speaks with), the INFO, its quest's and topic's Editor IDs, the response number, the voice type and the path tried (`nvf_play::voice::MissingLine`, #6810). A mod line whose voice archive the player never installed looks the same as a line never recorded, so it is not reported either; the log still says "has no recording in any voice" [design, #6810] |
 | soft lock | the player is held and nothing moves on to let them go: scripts hold the movement controls (or the player is restrained) for 30 s with no story event; a conversation with no line and no choice for 5 s; one response said for 120 s; a menu set under a conversation that never opens (`fnv_game::softlock`, #2365) |
+
+[design, #3043 / file refs: `engine/nvforever/src/frame_parts.rs`, `reports/mod.rs` `detect`]
+A `hitch` event's own fields, all numbers of the one frame or fixed names from the code (no
+file, no person, nothing typed). The frame is the main thread's, from one `First` to the
+next. A part under half a millisecond and a count of nothing are left out. The same fields
+are in the run log, on the line `reports: the long frame's parts:`.
+
+| Field | What |
+|---|---|
+| `ms` | the frame's length |
+| `main_ms` | the main thread's stages, which add up to `ms`: `first`, `pre_update`, `fixed`, `update`, `spawn_scene`, `post_update`, `last` (the frame limit's wait included), `render_wait` (held for the render thread), `extract`, `events` (the window's) |
+| `render_ms` | what the render thread did in the same time, which adds up to `ms` too: `idle`, `prepare` (before the frame is recorded), `record` (recorded, submitted, presented), `cleanup` |
+| `work_ms` | known work inside those, which overlaps and does not add up. On the main schedule: `scripts`, `physics`, `actors` (their choice of what to do and their walks, path searches included), `streaming` (cells, models, distant land). On the render thread: `pipeline_wait` (held for a pipeline), `acquire` and `present` (the window's image), `submit`. All threads together: `paths` (path searches), `files` (disk reads). A call counts whole in the frame it ends in |
+| `cells`, `actors_drawn`, `paths`, `pipelines`, `files`, `files_mb` | how many cells came in, actors were first drawn, path searches ran, pipelines were asked for, files were read, and how much |
+| `during` | slow jobs under way at some time of the frame, by a fixed name: a save, the settings file, the pipeline cache, the ray-traced window, the report form, a screenshot |
+| `cpu_ms` | processor time of the whole process in the frame, in steps of about 16 ms (Windows, Android). Far less than `ms` means that the game waited: for the disk, the driver, or because the system gave it no time |
+
+`main_ms` is absent from builds before this one. The store keeps the fields as they come
+(NVForever-Data `shared/anomalies.ts`, the event's `detail`), so it needs no change.
 
 [design, #2403 / file refs: `reports/controls.rs`, `reports/anomaly.rs`]
 `controls_locked` resets its timer, input window and once-per-lock latch when the dialogue

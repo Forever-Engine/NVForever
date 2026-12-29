@@ -96,7 +96,13 @@ calls are not preflighted at load and remain enforced per call at runtime in the
 mod's store (`Denied: permission <token> is required`; this is not equivalent to
 Wasm link-time import completeness).
 
-- Log with `log.info(text)` and `log.warn(text)`.
+- Log with `log.info(text)` and `log.warn(text)`. The same text again is written
+  three times, then only counted: the log says when it came 10, 100, 1000 times and
+  so on (#10443). A warning or error, a script error included, that comes 10 times
+  tells the player once that the mod is not working. The first
+  `attempt to index nil with 'name'` gets a line saying what the API knows of `name`:
+  a global installed only at a newer API than the manifest declares, or a member of
+  `os`, `io` or `debug`, which mods do not have.
 - Request `save` for `storage.get(key)`, `storage.set(key, bytes)`, and
   `storage.remove(key)`. Lua strings hold the bytes. A missing key yields
   `nil`.
@@ -115,7 +121,10 @@ Wasm link-time import completeness).
 - Request `hooks` for `hooks.register(kind)`. Hook callbacks can read
   permitted data and return an adjusted value. Mutations and random
   draws are forbidden during hooks.
-- Request `ui` for `ui.show_message(text)`.
+- Request `ui` for `ui.show_message(text)`. With `api = "0.4"` also
+  `ui.show_message_box(text, buttons)`, `ui.set_text(path, value)`,
+  `ui.set_float(path, value)`, and `ui.get_float(path)`
+  ([API 0.4](api-0.4.md#12-forms-and-ui-calls-new-to-luau)).
 - [design] Request `ai.control` for `ai_patrols.set_aggression`. Pass the
   `ref_id` returned by `content.spawn_world_ref` (requires `content.define`).
   The layer follows the alias to the live actor and ends when its owner retires.
@@ -130,7 +139,13 @@ Wasm link-time import completeness).
   `actors.set_av(id, av, value)`, or `inventory.add(holder, item, count)`.
   Member names follow the [WIT interfaces](../../schemas/codemod/wit/world.wit)
   with underscores in place of hyphens. `forms.value(id)` constructs a
-  tagged form value for passing through the script boundary.
+  tagged form value for passing through the script boundary. With
+  `api = "0.4"` also `forms.name(id)`, `forms.editor_id(id)`,
+  `forms.form_type(id)`, and `nvf.forms_v04.apparel(id)`
+  ([API 0.4](api-0.4.md#11-apparel-stats-forms-v04-gameread)).
+- `script.call` reaches vanilla gameplay functions, other code mods' functions,
+  and [a short list of extender functions](../design/code-mods.md#85-script-calling-and-adding-script-functions).
+  Any other extender function answers `NotFound`.
 
 Each mod runs in a separate Wasmtime store. It sees only the script files
 supplied at load and uses its own settings, permissions, storage, and

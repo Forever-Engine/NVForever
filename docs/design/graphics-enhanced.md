@@ -705,6 +705,12 @@ this switch says; while the light is under a tenth of its strength in its fade a
 horizon (`SHADOW_FADED`), no shadow maps are drawn. [observed 2026-11-02, i9-14900K, RTX 4070,
 1920 × 1080, 8x MSAA, enhanced] With the day's 3 cascades at 4096² (before #1367) the moon's shadows cost
 about 2.5 ms on the Strip at 22:00 (9.2 ms against 6.7 ms without sun shadows).
+The moon's one cascade fades to unshadowed over its outer fifth (the cascades' overlap share,
+2,400 to 3,000 units) instead of ending in a hard edge across the facades (#8996,
+[engineering choice]; `graphics::ShadowFarFade`, the vendored `shadows.wesl`
+`fetch_directional_shadow`); the day's last cascade keeps its edge, where the terrain's
+shadow-height map takes over (sun_visibility.rs). Whether the original fades its shadows
+out with distance: observer check 8996-night-shadow-far-edge.
 In interiors the sun is the cell's directional light (XCLL) and the clock stands still, so
 it always casts the day's shadows there. The map size (`DirectionalLightShadowMap`) is one
 setting for every directional light, so the first-person arms' shade light (`player_body.rs`
@@ -1124,6 +1130,13 @@ Settings rows that are not improvements and do not change the vanilla picture un
   hundredth of a frame's time at a time. Bevy has no limiter of its own (`bevy_framepace` is a
   separate crate); this plain one is enough to keep a fast GPU from drawing hundreds of
   frames a second in menus [engineering choice].
+- **Menu pacing** (`menu_pace.rs`, no row; #7873, #10478): the Pip-Boy, barter (over a
+  conversation too), containers, the other still menus, the pause menu and the main menu get
+  no more frames a second than play had over about the 5 seconds before, at least 30 and at
+  most the refresh rate. The 3 seconds after a loading screen are not counted, and a menu
+  opened before a second of play was counted after them is held to the refresh rate (60 when
+  it is not known). Conversations are not held: faces and the camera move in them. The log
+  says the cap and why; `NVF_MENU_PACE=0` turns it off [design].
 
 ### 3.11 Light glow (`glow`; on in vanilla too)
 
@@ -1806,7 +1819,9 @@ because there a same-handle republish is the signal of an in-place edit.
 The first frame after the blend turns on always runs it. A pass's own commands can call for one more pass in the next frame, which changes
 nothing. Every frame, pass or not, follows the coverage of the recorded publications
 (`follow_coverage`: one check per publication, a walk over its clones only when its
-coverage changed or it gained a clone). A quiet frame then stores `settled` again and
+coverage changed, it gained a clone or its last walk was cut short by the frame's budget:
+without the last, a coverage that went back before the walk ended left up to all of the
+changed clones with the wrong one, #10554). A quiet frame then stores `settled` again and
 refreshes a ready line a census change deferred (60 frames, `REFRESH_FRAMES`) from the last
 pass's census.
 Before this, the full pass ran every frame: [observed] Tracy, RTX 5070 Ti, 2560x1440,
@@ -1842,6 +1857,12 @@ the same key, `rt-ignore-known-crash=1`, admits the adapter; the test aid does t
   `Blend meshes into ground was on, on a card with a known crash (issue #8607)` in its crash
   report's message, so it is grouped apart from other losses (player-reports.md §3.2). It
   says that the blend was on, not that it was the cause.
+- **Surface weather under the same rule** [design, a stopgap until the shader that hangs is
+  found]: the adapters the rule refuses get no `NVF_SURFACE_WEATHER` code in their shaders, so a
+  mod's wet ground, snow and dust are not drawn there; the same key admits them.
+  [observed: an RX 9070 XT, 26.12.1, Very High, outdoors, 24 Dec 2026] The device was lost 5 and
+  11 s into both runs of the merge of #8632, with no mod loaded, and in neither run of its parent.
+  [hypothesis] The rule's other cards and versions fail alike; only this one was tried.
 
 **Off** [design: `mesh_terrain_blend.rs::BlendGate`, `close_gate`;
 `terrain_surface.rs::SurfaceBakePlugin`; vendored bevy_pbr `MaterialGate` and bevy_render
@@ -3077,7 +3098,9 @@ of it is measured in game yet**:
   1,024-unit cells (larger than 512 units, unbounded or not culled: listed for every light),
   kept up to date from what moved or went; each drawing lamp is tested only against the
   meshes of the cells its sphere (grown by 512) overlaps. The flashlight and the menu
-  scenes' lights keep Bevy's search. Aid `NVF_LIGHT_SHADOW_CASTER_GRID=0`.
+  scenes' lights keep Bevy's search. A lamp whose box holds more cells than have a mesh (its
+  range is the data's, not capped) goes over the filed cells instead, so its search ends
+  (#9544). Aid `NVF_LIGHT_SHADOW_CASTER_GRID=0`.
 - **Fade by distance** (`distance_fade`, `DISTANCE_FADE` 20 %): a light's shadow weakens over
   the last fifth of the reach to none at it, times its time fade, instead of ending there.
   Transients keep full strength. Aid `NVF_LIGHT_SHADOW_DISTANCE_FADE=0`.
@@ -3152,8 +3175,8 @@ measured in game yet.**
   25 MB a lamp. The start line says `static shadow cache on (<n> MB)`.
 - **Log**: the performance line ends `static cache (on) <s> static redraws (faces) a frame,
   <c> dynamic recomposites a frame, <k> layer copies a frame, <p> faces put back after a
-  static redraw, <d> shapes became dynamic, <u> moving casters without bounds kept out of the
-  cache`; the renderer line's events add `static cache
+  static redraw, <d> shapes became dynamic, <m> moving casters (<u> without bounds) kept out
+  of the cache`; the renderer line's events add `static cache
   draws`, `static cache composites` and `static cache misses` (a composite whose cache layer
   held no map of its light: drawn with the dynamic casters only; expected 0).
 - **Aid** `NVF_LIGHT_SHADOW_STATIC_CACHE=0`: no cache, every face drawn with every caster,
@@ -3180,7 +3203,7 @@ measured in game yet.**
   nothing on screen (it lies in no cluster). Their faces out of view go into the static cache
   as any. Within the same 3-s cap; 32 lamps take four frames. When the screen comes down:
   `light shadows: <n> lights pre-drawn under the loading screen (<f> faces, <s> into the
-  static cache); <c> casting, <u> of them not drawn yet; <o> of those pre-drawn out of view`
+  static cache, <m> moving casters kept out of it); <c> casting, <u> of them not drawn yet; <o> of those pre-drawn out of view`
   (`<u>` should now be 0 but for the cap). In play they then sample their held maps when
   seen, with nothing to draw.
 - [hypothesis] Where it should help: a lamp near an idle or walking actor redrew every
@@ -6497,6 +6520,7 @@ The display-value lighting sum (world.md §8) is replaced by linear lighting:
 | `MACRO_FALLOFF_START`, `MACRO_THIN_RISE`, `MACRO_THIN_DECAY` | 0.35, 0.22, 0.55 | [design] |
 | the macro horizon's bias | §3.1's view-ray `DEPTH_BIAS` (0.15 % of the distance), at most 5 % of `MACRO_RADIUS` | [design] since #5168, in place of `MACRO_HORIZON_BIAS` (a cosine bias of 0.04) |
 | `MACRO_FADE_START`, `MACRO_FADE_END` | 3,200, 6,500 units | [design] |
+| the macro horizon's reach on screen | at most 1.6 × §3.1's `MAX_SCREEN_RADIUS` × the picture's height (128 pixels at 1080 lines); under 4 pixels the sky visibility is 1 | [design] since #5373: before it the cap missed the height (0.12 pixels), so the channel was always 1 and darkened nothing |
 | `CONTACT_STEPS`, `CONTACT_LENGTH`, `CONTACT_FADE_START`, `CONTACT_FADE_END` | 12, 24 units (at most 24 px on screen), 160, 380 units | [design] |
 | sky visibility indoors (ssao.rs) | 0.25 | [design] |
 | bent normal texture (ssao.rs `BENT_NORMAL_FORMAT`) | `Rgba8Snorm`, the occlusion texture's half resolution, three of them (raw, between the stages, denoised); view binding 56 | [design, #6076] cost |
@@ -6556,6 +6580,7 @@ limit and occlusion culling.
 | `desert-haze` | dust in the fog, coloured from the weather's fog and sunlight colours (§3.16) | different: while the physical aerial table is bound (`physical_pbr() && !display_clip()`, outdoors, NVForever's own patch of the fog call in place (`shader_in_place()`), the atmosphere table ready, the camera's fog atmospheric, so not underwater; no row is read; the world camera only), a view with `NVF_AERIAL_LUT` has its atmospheric fog call return the table's transmittance and in-scatter in place of `nvf_aerial(nvf_haze(…))`, so the haze is not reached; the def comes from the view's key, so every material the world camera draws through Bevy's mesh pipeline takes it (standard, NIF, terrain, grass, tree, water and glow materials alike). Without the table the haze's path is unchanged (no branch in haze.rs), in a fog coloured from the physical horizon | haze.rs:535; physical_aerial.rs:68-70, :121-123, :220-244, :409-443; physical_aerial_hook.rs:10-21; vendor bevy_pbr mesh.rs:511-513, :3840-3842; material.rs:657-727; sky.rs:3036-3040 |
 | `volumetric-light` | the sun's light in the air; sunlit share from the display terms | different: the composite takes its `AIR_PHYSICAL_HDR` variant (`physical_pbr() && !display_clip()`): linear Mie shafts and shadowed-air dimming replace the display-gamma re-shading and clamp. Nearby point and spot lights (a capped number, within a set distance, their halo radius capped, smaller indoors) and, outdoors only, ground dust and valley mist come from a second froxel volume, which can open the composite while the sun and moon gate is shut (night, interiors). With Cloud shadows off the air still reads the volumetric clouds' light volume for its cloud shadow where a level of it is ready. The sunlit share is still taken from the display terms | medium_air_grid.rs:1362-1369, :1513-1521, :1545-1560; medium_air_compose.rs:152-182, :423-430; medium_air_compose.wesl:401-475; medium_air_local.rs:237-244, :306-314, :362-363, :402-405; medium_air_light.rs:156-165 |
 | `volumetric-light-strength` | the air light's strength | different: it also scales the nearby lamps' scattering and, outdoors, the dust and mist densities; at 0 the second volume is off | medium_air_local.rs:123-152, :306-314, :359 |
+| `interior-beams` | (added with the row, #4698; docs/design/room-beams.md) indoors only: the daylight ray cards give way to fitted shafts, composed into the HDR view after the main pass and before the post-process passes; each shaft's colour is its card's emittance colour cooled toward the cell's ambient, a display value; the composite adds the shafts in display values over the picture raised to the power 1/2.2, holds the sum below the larger of that and 2, and takes it back to linear. High keeps the view HDR | different: the colour is taken to linear light (`powf(2.2)`) before it is handed to the GPU, and the composite (`flags.x`) adds the shafts to the linear HDR picture as they are, with no display-value sum and no hold, so they reach the bloom and Tony McMapface; the fit, the march and its fades are the same under both | room_beam.rs:333, :348-349, :390; room_beam_pass.rs:47-48, :64, :198; room_beam_compose.wesl:24-31, :44-47; graphics.rs:1530 |
 | `aerial-perspective` | far land toward the weather's sky colours (§3.18) | different: while the physical aerial table is bound (the conditions under `desert-haze`; no row is read, so it is made and bound whether this row is on or off), the fog call returns the table's result in place of `nvf_aerial(…)`, so the row's term is not reached; every mesh-pipeline material on the world camera takes the def (see `desert-haze`); the table is shared with the volumetric clouds' trace (not its mirrored clouds). Without the table the row's term runs as under Display (no branch in aerial.rs), in a fog call whose fog colour is the physical horizon's | aerial.rs:676-697; physical_aerial.rs:121-123, :220-244, :409-443; physical_aerial_hook.rs:10-21; physical_aerial.wesl:21-41; medium_trace.wesl:155-174, :198-211, :242-255; sky.rs:3036-3040 |
 | `night-sky-detail` | twinkling stars, moon glow, moonlit clouds, all in the sky shader (§3.19) | different: under Physical lighting the sky shader's physical branch draws every sky part whatever this row says (its clearness is set from `physical_pbr() && !display_clip()`), and adds the three parts there in linear light with no `to_tonemap_input`: the twinkle on the additive stars (which that branch also scales by 1.35, row on or off), the moon's glow on the dome's radiance beside the sun disc, the moonlight on the clouds' radiance. Each part still checks the row's own values (`sky.night`, zero with the row off). Row on or off, that branch also adds its own moonlit scatter to the night dome, brightest round the moon | sky.wesl:356-362, :368-374, :397-473 against :474-508; sky.rs:1738-1742, :3225-3234; night_sky.rs:376-461 |
 | `subsurface-scattering` | not available: needs Physical lighting | its own effect (§3.26); a cast shadow on skin is the plain shadow, warm only at its edge (`nvf_skin_shadow_physical`), in place of the sharpened penumbra term (#6812) | nvf-assets authored.rs:1583-1585; lights.rs:379-392; sss.wesl:203-207, :443-467; nvf-settings-layout lib.rs:1125 |
@@ -6684,6 +6709,13 @@ Community Shaders code was read or used (the clean-room rule of #1503).
   them fogged like the rest, up to 23 to 26 of 255 levels apart on the skin [observed].
   Without the split (multisampling, `NVF_SSSS=0`, Subsurface scattering off) the
   material's step is the one line it was and none of this compiles.
+- **A known crash with multisampling** (#9948) [design, a stopgap until the shader that hangs is
+  found]: on the cards and drivers of §3.14's known-crash rule, a multisampled view draws skin,
+  eyes and hair without their scattering, as with the row off; without multisampling nothing
+  changes. The same key, `rt-ignore-known-crash=1`, admits the adapter. [observed: an RX 9070 XT,
+  26.12.1, outdoors, 24 Dec 2026] The device was lost 3 s after the view went to third person
+  with both on, and not lost with either off. [hypothesis] The rule's other cards and versions
+  fail alike; only this one was tried.
 - **Skin, revision of 2026-11-26** (experimental, the owner to tune by eye; the numbers
   are starting values from the owner's skin research notes, [hypothesis] unless the table
   says otherwise): the shadow is read on skin and hair to 30° past the terminator (the

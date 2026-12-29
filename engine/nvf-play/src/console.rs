@@ -1762,7 +1762,7 @@ fn set_console_open(c: &mut Console, open: bool, held: bool, script: Option<&mut
         }
         c.batches = 0;
     } else if !c.held.is_empty() {
-        c.runs.extend(c.held.drain(..));
+        c.runs.append(&mut c.held);
     }
     let (key, event) = if open { ("itr:onconsoleopen", "ITR:OnConsoleOpen") } else { ("itr:onconsoleclose", "ITR:OnConsoleClose") };
     if let (Some(rt), Some(sim)) = (script.and_then(|s| s.rt.as_mut()).filter(|rt| rt.game.handled(key)), sim) {
@@ -2189,6 +2189,7 @@ fn typing(
             "coc" => match coc(&sim, &play.0, rest) {
                 Ok((t, name)) => {
                     c.print(format!("Travelling to {name}"));
+                    console_cell_move(script.as_deref_mut());
                     travel.write(crate::loading::TravelRequest(t));
                 }
                 Err(e) => c.print(e),
@@ -2205,6 +2206,7 @@ fn typing(
                 match asked.and_then(|(w, x, y)| center_on(&play.0, w, x, y)) {
                     Ok((t, name)) => {
                         c.print(format!("Travelling to {name}"));
+                        console_cell_move(script.as_deref_mut());
                         travel.write(crate::loading::TravelRequest(t));
                     }
                     Err(e) => c.print(e),
@@ -2226,6 +2228,15 @@ fn typing(
     // Clicks asked by the aid go to [`click`] through the console's queue.
     if !clicks.is_empty() || wheel_steps != 0 {
         commands.insert_resource(AidClicks(std::mem::take(&mut *clicks), wheel_steps));
+    }
+}
+
+/// coc and cow lift no script's fast-travel ban, from an interior to outdoors too
+/// [observed: base game, capture p154_fast_travel_ban_10423]: the cell they arrive in is
+/// marked for `fnv_game::Game::player_entered` (#10423).
+fn console_cell_move(script: Option<&mut ScriptState>) {
+    if let Some(rt) = script.and_then(|s| s.rt.as_mut()) {
+        rt.game.other.console_cell_move = true;
     }
 }
 
@@ -3736,19 +3747,19 @@ mod tests {
 
     #[test]
     fn help_matches_names_and_editor_ids_without_case_and_phrases_narrow() {
-        let rifle = Found { id: FormId(1), sig: *b"WEAP", edid: Some("WeapNVVarmintRifle".into()), name: Some("Varmint Rifle".into()) };
-        let ammo = Found { id: FormId(2), sig: *b"AMMO", edid: Some("Ammo556mm".into()), name: Some("5.56mm Round (Varmint)".into()) };
-        assert_eq!(query_terms("VARMINT"), ["varmint"]);
-        assert_eq!(query_terms("\"varmint rifle\""), ["varmint rifle"]);
-        assert!(matches(&rifle, &query_terms("varmint")) && matches(&ammo, &query_terms("Varmint")));
-        assert!(matches(&rifle, &query_terms("\"varmint rifle\"")));
-        assert!(!matches(&ammo, &query_terms("\"varmint rifle\"")));
+        let rifle = Found { id: FormId(1), sig: *b"WEAP", edid: Some("TestBurrowRifle".into()), name: Some("Burrow Rifle".into()) };
+        let ammo = Found { id: FormId(2), sig: *b"AMMO", edid: Some("TestBurrowAmmo".into()), name: Some("4.32mm Round (Burrow)".into()) };
+        assert_eq!(query_terms("BURROW"), ["burrow"]);
+        assert_eq!(query_terms("\"burrow rifle\""), ["burrow rifle"]);
+        assert!(matches(&rifle, &query_terms("burrow")) && matches(&ammo, &query_terms("Burrow")));
+        assert!(matches(&rifle, &query_terms("\"burrow rifle\"")));
+        assert!(!matches(&ammo, &query_terms("\"burrow rifle\"")));
         // By Editor ID: the phrase without its spaces.
         let by_edid = Found { name: None, ..rifle.clone() };
-        assert!(matches(&by_edid, &query_terms("\"Varmint Rifle\"")));
+        assert!(matches(&by_edid, &query_terms("\"Burrow Rifle\"")));
         // Several words: all must be there, in any order.
-        assert!(matches(&ammo, &query_terms("round varmint")));
-        assert!(!matches(&rifle, &query_terms("round varmint")));
+        assert!(matches(&ammo, &query_terms("round burrow")));
+        assert!(!matches(&rifle, &query_terms("round burrow")));
     }
 
     #[test]

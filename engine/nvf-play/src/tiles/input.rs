@@ -318,7 +318,10 @@ impl MenuInputs<'_, '_> {
 
     /// The menus drawn from tiles that take input this frame, back to front: the prompt,
     /// then the message box over it.
-    fn taking(&self, menus: super::vanilla::TileMenus, game: &fnv_game::Game<'_>, inventory_tiled: bool) -> Vec<fnv_ui::TileId> {
+    /// `paused`: the pause menu is open, maybe over the container or barter menu (#8995,
+    /// `crate::pause::OverMenu`), which then takes neither the pointer nor its file's keys,
+    /// nor does its "How many?".
+    fn taking(&self, menus: super::vanilla::TileMenus, game: &fnv_game::Game<'_>, inventory_tiled: bool, paused: bool) -> Vec<fnv_ui::TileId> {
         use super::menus::{message_tiled, quantity_tiled, MESSAGE_MENU, QUANTITY_MENU};
         let mut out = Vec::new();
         if super::tutorial_menu::tiled(menus.tutorial, game) {
@@ -329,15 +332,17 @@ impl MenuInputs<'_, '_> {
             }
             return out;
         }
-        out.extend(super::container_menu::takes_input(self.container.menu, self.quantity().is_some()));
-        out.extend(super::container_menu::takes_input(self.barter.as_ref().and_then(|b| b.menu()), self.quantity().is_some()));
+        if !paused {
+            out.extend(super::container_menu::takes_input(self.container.menu, self.quantity().is_some()));
+            out.extend(super::container_menu::takes_input(self.barter.as_ref().and_then(|b| b.menu()), self.quantity().is_some()));
+        }
         out.extend(self.recipe_takes());
         out.extend(self.repair_services.as_ref().and_then(|r| r.menu));
         if self.trait_hand_built.is_empty() {
             out.extend(self.traits.as_ref().and_then(|t| t.takes()));
             out.extend(self.tags.as_ref().and_then(|t| t.takes()));
         }
-        if quantity_tiled(menus.quantity, game, self.quantity().is_some(), self.container.menu.is_some() || self.barter.as_ref().is_some_and(|b| b.menu().is_some()) || inventory_tiled) {
+        if !paused && quantity_tiled(menus.quantity, game, self.quantity().is_some(), self.container.menu.is_some() || self.barter.as_ref().is_some_and(|b| b.menu().is_some()) || inventory_tiled) {
             out.extend(game.ui_tree.menu(QUANTITY_MENU));
         }
         if message_tiled(menus.message, game) {
@@ -481,7 +486,8 @@ impl MenuInputs<'_, '_> {
                 st.scroll_to(v);
             }
         }
-        let Some((_, Some(to))) = report.over else { return };
+        // With the marker held the pointer may stray over the rows: the drag chooses none (#10129).
+        let Some((_, Some(to))) = report.over.filter(|_| st.drag.is_none()) else { return };
         let Some(RepairServicesTile::Row(index)) = st.clicked(ui, to) else { return };
         let already = st.selected() == Some(index);
         if !row_acted && super::container_menu::hover_selects(moved, holds, already) && st.row_at(index).is_some() {
@@ -634,7 +640,8 @@ impl MenuInputs<'_, '_> {
                 st.scroll_to(list_at, v);
             }
         }
-        let Some((_, Some(to))) = report.over else { return };
+        // With the marker held the pointer may stray over the rows: the drag chooses none (#10129).
+        let Some((_, Some(to))) = report.over.filter(|_| st.drag.is_none()) else { return };
         let Some(RecipeTile::Row(index)) = st.clicked(ui, to) else { return };
         let already = st.selected() == Some(index);
         if !row_acted && super::container_menu::hover_selects(moved, holds, already) && st.row_at(index).is_some() {
@@ -663,7 +670,8 @@ impl MenuInputs<'_, '_> {
             ContainerTile::Title(side) | ContainerTile::Arrow(side, _) => Some(side),
             _ => None,
         });
-        let Some((_, Some(to))) = report.over else { return };
+        // With the marker held the pointer may stray over the rows: the drag chooses none (#10129).
+        let Some((_, Some(to))) = report.over.filter(|_| st.drag.is_none()) else { return };
         let Some(ContainerTile::Row(side, index)) = st.clicked(ui, to) else { return };
         let Some(m) = self.active.as_ref().and_then(|a| a.0.as_ref()).filter(|m| m.quantity.is_none()) else { return };
         let already = m.focus == side && m.selected[side as usize] == index;
@@ -843,7 +851,7 @@ pub(crate) fn check_wait_drawn(ui: &fnv_ui::Ui, check: &mut WaitSliderCheck) {
 
 /// The amount under the pointer on the prompt's meter: the part of the meter's length left
 /// of it, of the stack (`crate::menu::model::amount_at`, as the hand-built meter) [design:
-/// the file's own drag value reads a `dragx` whose units are not known].
+/// the command uses the whole meter, while XML `dragx` is relative to the marker's parent].
 fn amount_under(ui: &fnv_ui::Ui, at: Option<(f64, f64)>, most: i32) -> Option<i32> {
     let (x, _) = at?;
     let b = super::menus::meter_box(ui).filter(|b| b.width > 0.0)?;
@@ -909,7 +917,7 @@ pub(super) fn log_report(ui: &fnv_ui::Ui, report: &fnv_ui::input::Report) {
 /// What else says who takes the frame's input: the pause menu and its page, and the Pip-Boy's
 /// pages drawn from tiles (`super::stats_menu`, `super::inventory_menu`).
 #[derive(bevy::ecs::system::SystemParam)]
-pub(crate) struct Others<'w> {
+pub(crate) struct Others<'w, 's> {
     paused: Option<Res<'w, crate::pause::Paused>>,
     page: Option<Res<'w, crate::pause::Page>>,
     stats: Option<ResMut<'w, super::stats_menu::StatsTiles>>,
@@ -920,6 +928,8 @@ pub(crate) struct Others<'w> {
     /// The weapon mod menu's decision (`super::item_mod_menu`).
     item_mod: Option<ResMut<'w, super::item_mod_menu::ItemModTiles>>,
     pip: Option<Res<'w, crate::pipboy::PipBoy>>,
+    native_mcm: Option<Res<'w, crate::pause::mods_native::NativeMcmState>>,
+    native_buttons: Query<'w, 's, &'static crate::ui_pointer::PointerState, With<crate::pause::mods_native::NativeMcmButton>>,
 }
 
 pub(super) fn hud_input_menu(game: &fnv_game::Game<'_>, tiled: bool, mods_page: bool, test_pointer: bool) -> Option<fnv_ui::TileId> {
@@ -947,7 +957,7 @@ pub(crate) fn feed(
     mut inputs: MenuInputs,
     others: Others,
 ) {
-    let Others { paused, page, mut stats, mut inventory, mut map, repair, modding, mut item_mod, pip } = others;
+    let Others { paused, page, mut stats, mut inventory, mut map, repair, modding, mut item_mod, pip, native_mcm, native_buttons } = others;
     *inputs.normal_event=None;
     *inputs.normal_emitted=false;
     *inputs.service_event=None;*inputs.service_emitted=false;
@@ -1003,7 +1013,7 @@ pub(crate) fn feed(
     // The dialogue menu, under anything over the conversation (it does not take with one up).
     let dialog_menu = inputs.dialog.as_ref().and_then(|d| d.taking(&rt.game, paused_now));
     taking.extend(dialog_menu);
-    taking.extend(inputs.taking(*menus, &rt.game, inventory.as_ref().is_some_and(|i| i.ready.is_some())));
+    taking.extend(inputs.taking(*menus, &rt.game, inventory.as_ref().is_some_and(|i| i.ready.is_some()), paused_now));
     taking.extend(start_root);
     // MCM reads a click in two frames running (`fnv_ui::input::Pointer::click_steps`).
     rt.game.ui_pointer.click_steps = if mods_page { 2 } else { 1 };
@@ -1167,6 +1177,7 @@ pub(crate) fn feed(
     let at = (*inputs.normal_event).map(|n|to_menu_units(n.point,n.frame.size,anchor)).or(service_at).or_else(cursor);
     let mut input = Input {
         at,
+        held,
         press: inputs.normal_event.is_some() || inputs.service_event.is_some() || aid_click || devices.mouse.just_pressed(MouseButton::Left),
         shift: inputs.normal_event.is_none() && inputs.service_event.is_none() && (devices.keys.pressed(KeyCode::ShiftLeft) || devices.keys.pressed(KeyCode::ShiftRight)),
         ..Input::default()
@@ -1184,6 +1195,27 @@ pub(crate) fn feed(
         input.keys.clear();
         input.pads.retain(|p| !matches!(p.as_str(), "xup" | "xdown" | "xleft" | "xright"));
     }
+    // In opt-in Native MCM mode, native Bevy UI is the single keyboard owner on `Page::Mods`
+    // and owns pointer events whenever a native modal/search is active or a native control is
+    // under the pointer, preventing double-dispatch with overlapping custom XML hotrects [design].
+    let native_mods_active = mods_page && rt.game.cfg.native_mcm;
+    if native_mods_active {
+        input.keys.clear();
+        input.pads.clear();
+        let native_modal_or_search = native_mcm.as_deref().is_some_and(|s| {
+            s.modal_open() || s.focus == crate::pause::mods_native::NativeMcmFocus::Search
+        });
+        let native_pointer_owned = native_buttons.iter().any(|p| {
+            matches!(
+                *p,
+                crate::ui_pointer::PointerState::Hovered | crate::ui_pointer::PointerState::Pressed
+            )
+        });
+        if native_modal_or_search || native_pointer_owned {
+            input.press = false;
+            input.at = None;
+        }
+    }
     // The dialogue menu's pointer decides on what was drawn (`super::dialog_menu`).
     if let (Some(_), [_], Some(d)) = (dialog_menu, taking.as_slice(), inputs.dialog.as_ref()) {
         input.resolved = Some(d.hits().to_vec());
@@ -1196,11 +1228,24 @@ pub(crate) fn feed(
     // The Mods page and StartMenu Pause overlays are drawn by the `locus` rule
     // (`super::layout::layout_by_locus`): the pointer is matched against the same places.
     if let (true, [menu]) = (start_root.is_some(), taking.as_slice()) {
-        input.resolved = Some(fnv_ui::input::hit_candidates_by_locus(&rt.game.ui_tree, *menu, &no_measure));
+        let mut candidates = fnv_ui::input::hit_candidates_by_locus(&rt.game.ui_tree, *menu, &no_measure);
+        if native_mods_active {
+            candidates.retain(|c| {
+                !fnv_ui::mcm_virtual::is_virtual_mcm_chrome(&rt.game.ui_tree, c.under)
+                    && !c.event.is_some_and(|e| fnv_ui::mcm_virtual::is_virtual_mcm_chrome(&rt.game.ui_tree, e))
+            });
+        }
+        input.resolved = Some(candidates);
     }
     // A frame's own clicks are for the screen up now; a script's kept theirs when queued.
     rt.game.ui_pointer.stamp = crate::dialogue::stamp_now(&rt.game);
-    let report = fnv_game::ui_input::step(&mut rt.game, &taking, &input, &no_measure);
+    let mut report = fnv_game::ui_input::step(&mut rt.game, &taking, &input, &no_measure);
+    // The lists' menus: beside the narrow scroll marker the press holds it too. Not the Mods page
+    // (placed by another rule), the dialogue menu (its marker is not held) or a finger's event
+    // (it names its own tile).
+    if start_root.is_none() && dialog_menu.is_none() && inputs.normal_event.is_none() && inputs.service_event.is_none() {
+        list::press_beside_marker(&rt.game.ui_tree, &taking, &input, &mut report);
+    }
     let consumed_filter_clicks: Vec<bool> = report
         .clicks
         .iter()

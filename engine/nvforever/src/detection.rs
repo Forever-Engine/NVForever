@@ -106,8 +106,8 @@
 //! **Detection states** (docs/design/alert.md): each measurement goes to
 //! `Game::observe_threat`, which keeps those of actors the detector would attack; the
 //! impacts of shots and CreateDetectionEvent are detection events, owned by the shooter,
-//! measured like a target that makes the event's sound and cannot be seen
-//! (`Game::hear_event`); an actor that is hit is alarmed about whoever hit it
+//! measured like a target that makes the event's sound and cannot be seen, a script's from
+//! an unseen owner as only just noticed (`Game::measure_event`, `Game::hear_event`); an actor that is hit is alarmed about whoever hit it
 //! (`Game::hurt_by`); then `Game::settle_awareness` changes states. Changes and
 //! Detection topic lines are logged here (`alert:` lines); how alerted actors look is
 //! `alert.rs`.
@@ -132,7 +132,8 @@ use crate::world::{bevy_to_game, WorldData};
 use bevy::prelude::*;
 use bevy::tasks::{ComputeTaskPool, ParallelSlice};
 use fnv_combat::data::WeaponStats;
-use fnv_game::awareness::{Change, DetectionEvent, EventType, State};
+use fnv_game::awareness::{Change, DetectionEvent, EventType, State, SHOT_LANDS_BESIDE};
+use fnv_game::holding::{Hold, HoldChange};
 use fnv_game::detection::{Band, Settings, Situation, SoundLevel};
 use fnv_game::sight::in_view;
 use fnv_phys::{layers, Filter, Owner, Queries};
@@ -254,6 +255,9 @@ pub struct DetectionState {
     /// Impacts (where, whose, how loud: [`impact_loudness`]), and actors hit (who, by
     /// whom), since the last measurement.
     impacts: Vec<([f32; 3], u32, f64)>,
+    /// Where shots struck the world, not an actor, just off the surface, and whose they were
+    /// (`Game::shot_landed_beside`, #10122).
+    landings: Vec<([f32; 3], u32)>,
     hits: Vec<(u32, u32)>,
     /// Explosions since the last measurement: where, whose, how loud.
     explosions: Vec<([f32; 3], u32, f64)>,
@@ -262,6 +266,10 @@ pub struct DetectionState {
     flying: HashMap<u64, ([f32; 3], u32, f64, bool)>,
     /// The player's highest band at the last measurement (the meter).
     meter: Option<Band>,
+    /// Who kept the player in combat at the last measurement, and in which state.
+    combat_holders: Vec<(FormId, State)>,
+    /// Which fighters knew of a foe without detecting it at the last measurement.
+    holding: fnv_game::holding::Holding,
     /// Landscape heights of the exterior cells, for sight out of the collision world.
     land: LandCache,
     /// The pairs' lines of sight at the last measurement, for still pairs.
@@ -859,6 +867,9 @@ type Inputs<'w> = (
     Option<Res<'w, Flashlight>>,
 );
 
+/// How far off the surface a shot's landing is looked at, game units [design].
+const LANDING_OFF_SURFACE: f32 = 8.0;
+
 /// A shot, heard at the next measurement: its loudness is the sound level of the weapon
 /// as it was fired, the mods on the message on (`WeaponStats::modded`: a Silence mod
 /// makes it Silent), not of whatever is equipped when the shot is measured; no weapon
@@ -882,6 +893,13 @@ fn impact_loudness(settings: &Settings, own: Option<SoundLevel>, shot: Option<So
         _ => own.or(shot),
     };
     level.map_or(0.0, |l| settings.level_sound(l))
+}
+
+/// Where a shot landed: an impact of a shot on the world, a little off the surface so that a
+/// line of sight to it does not end in it, and the shooter. `None` for a shot that struck an
+/// actor and for what is no shot's (a blow, an explosion's ground, a severed limb).
+fn landing(i: &ImpactFx) -> Option<([f32; 3], u32)> {
+    (i.shot.is_some() && i.actor.is_none() && i.shooter.0 != 0).then(|| (std::array::from_fn(|k| i.point[k] + i.normal[k] * LANDING_OFF_SURFACE), i.shooter.0))
 }
 
 /// How loud a projectile in flight is (docs/design/detection.md §8): its PROJ's sound
@@ -944,6 +962,7 @@ fn measure(
     for i in impacts.read().filter(|i| i.shooter.0 != 0) {
         let own = parse(sfx.as_deref().and_then(|s| s.forms.impacts.get(&i.impact)).and_then(|x| x.sound_level.as_deref()));
         state.impacts.push((i.point, i.shooter.0, impact_loudness(&settings_now, own, i.shot)));
+        state.landings.extend(landing(i));
     }
     for b in booms.read() {
         let (Some(by), Some(c)) = (b.cause, combat.as_deref()) else { continue };
@@ -1188,6 +1207,7 @@ fn measure(
     let check = sight_check();
     let world = world.as_deref();
     let impacts = std::mem::take(&mut state.impacts);
+    let landings = std::mem::take(&mut state.landings);
     let explosions = std::mem::take(&mut state.explosions);
     let flying: Vec<_> = std::mem::take(&mut state.flying).into_values().collect();
     let mut raised = [0usize; 3];
@@ -1198,7 +1218,9 @@ fn measure(
     let mut player_noise = 0.0;
     let mut player_cover = 0.0;
     let first_fighter = &mut state.first_fighter;
-    let (alert_changes, barks, held, companions) = with_world(rt, sim, |rt| {
+    let combat_holders = &mut state.combat_holders;
+    let holding = &mut state.holding;
+    let (alert_changes, holds, barks, held, companions) = with_world(rt, sim, |rt| {
         let g = &mut rt.game;
         // The player's own noise, for the sneak gauges (nvf_play::sneak_gauges).
         let me = &people[0];
@@ -1233,7 +1255,11 @@ fn measure(
         g.begin_detection_round();
         let player_unseen = unseen() || g.toggles.detection_off;
         let ai_off: Vec<bool> = people.iter().enumerate().map(|(i, p)| i != 0 && g.ai_off(FormId(p.id))).collect();
-        let ordered: Vec<(usize, usize)> = ordered.filter(|&(i, j)| !(j == 0 && player_unseen) && !ai_off[i]).collect();
+        // Two in different spaces are in no pair: one was moved this frame and its body is
+        // still drawn where it was (`Game::apart`, #8204).
+        let spaces: Vec<Option<FormId>> = people.iter().map(|p| g.space_of(FormId(p.id))).collect();
+        let apart = |i: usize, j: usize| matches!((spaces[i], spaces[j]), (Some(a), Some(b)) if a != b);
+        let ordered: Vec<(usize, usize)> = ordered.filter(|&(i, j)| !(j == 0 && player_unseen) && !ai_off[i] && !apart(i, j)).collect();
         // Who would attack whom, for every pair an NPC measures, worked out at once on the
         // compute pool and kept for the round (`Game::round_hostility`): nothing the pairs
         // do below changes what it reads, so each pair gets the answer it would have
@@ -1347,6 +1373,9 @@ fn measure(
                 light: light[j],
                 moving: t.moving,
                 running: t.running,
+                // The player's Walk toggle; an NPC's mode standing still is not modelled
+                // [design, #10085].
+                run_mode: if j == 0 { player_run_mode } else { t.running },
                 sneaking: t.sneaking,
                 action_sound: shots.get(&t.id).copied().unwrap_or(0.0),
                 sound_cover: if j == 0 { player_cover } else { 0.0 },
@@ -1388,15 +1417,15 @@ fn measure(
         // Detection events: impacts, projectiles in flight, explosions (the module
         // notes), CreateDetectionEvent.
         for (at, by, level) in impacts {
-            g.queue_detection_event(DetectionEvent { owner: FormId(by), at, level, kind: EventType::Bullet });
+            g.queue_detection_event(DetectionEvent { owner: FormId(by), at, level, kind: EventType::Bullet, scripted: false });
             raised[0] += 1;
         }
         for (at, by, level, beam) in flying {
-            g.queue_detection_event(DetectionEvent { owner: FormId(by), at, level, kind: if beam { EventType::Beam } else { EventType::Bullet } });
+            g.queue_detection_event(DetectionEvent { owner: FormId(by), at, level, kind: if beam { EventType::Beam } else { EventType::Bullet }, scripted: false });
             raised[1] += 1;
         }
         for (at, by, level) in explosions {
-            g.queue_detection_event(DetectionEvent { owner: FormId(by), at, level, kind: EventType::Explosion });
+            g.queue_detection_event(DetectionEvent { owner: FormId(by), at, level, kind: EventType::Explosion, scripted: false });
             raised[2] += 1;
         }
         let evs: Vec<DetectionEvent> = g.take_detection_events().into_iter().filter(|ev| !((unseen() || g.toggles.detection_off) && ev.owner == FormId::PLAYER_REF)).collect();
@@ -1411,6 +1440,20 @@ fn measure(
                 }
             }
         }
+        // Shots that struck the world beside an actor, in its view, and who fired them:
+        // taken up below with the hits.
+        let mut beside: Vec<(usize, usize, f32)> = Vec::new();
+        for (l, &(at, by)) in landings.iter().enumerate().filter(|(_, l)| !(player_unseen && l.1 == FormId::PLAYER_REF.0)) {
+            for (i, d) in people.iter().enumerate().skip(1) {
+                let dist = distance(d.feet, at).min(distance(d.chest(), at));
+                if !ai_off[i] && d.id != by && dist <= SHOT_LANDS_BESIDE {
+                    beside.push((l, i, dist));
+                }
+            }
+        }
+        let asks: Vec<_> = beside.iter().map(|&(l, i, _)| (people[i].eyes, [landings[l].0, landings[l].0])).collect();
+        let in_view_of = sights(phys.as_deref_mut(), land, world, exterior, &asks, &mut counts);
+        beside = beside.into_iter().zip(in_view_of).filter_map(|(b, clear)| clear.then_some(b)).collect();
         let asks: Vec<_> = hearers.iter().map(|&(e, i, _)| (people[i].eyes, [evs[e].at, evs[e].at])).collect();
         let heard_sight = sights(phys.take(), land, world, exterior, &asks, &mut counts);
         events += evs.len();
@@ -1430,8 +1473,7 @@ fn measure(
                     detector_asleep: g.asleep(FormId(d.id)),
                     ..Default::default()
                 };
-                let pair = g.detection_pair(FormId(d.id), ev.owner);
-                let det = settings.evaluate(&pair, &sit);
+                let det = g.measure_event(&settings, FormId(d.id), &ev, &sit);
                 if g.hear_event(FormId(d.id), &ev, &det) {
                     heard.push((d.label.clone(), ev, det.value, dist));
                 }
@@ -1444,15 +1486,22 @@ fn measure(
             // friendly fire; `fnv_game::provocation`).
             g.attacked_by(FormId(id), FormId(by));
             let Some(at) = people.iter().find(|p| p.id == by).map(|p| p.feet) else { continue };
-            if g.hurt_by(FormId(id), FormId(by), at) {
+            // A hit just before one of them left for another space starts no search there.
+            if !g.apart(FormId(id), FormId(by)) && g.hurt_by(FormId(id), FormId(by), at) {
                 hurt += 1;
+            }
+        }
+        for (l, i, dist) in beside {
+            let (id, by) = (FormId(people[i].id), FormId(landings[l].1));
+            let Some(at) = people.iter().find(|p| p.id == by.0).map(|p| p.feet) else { continue };
+            if !g.apart(id, by) && g.shot_landed_beside(id, by, at, dist) {
+                info!("alert: a shot of {} landed {dist:.0} units from {}", g.data.name(by), people[i].label);
             }
         }
         // Allies that see one of their own fighting take up the fight (Assistance).
         g.call_allies();
         g.settle_awareness();
-        // Who started fighting or noticed a hostile alarms its comrades near it
-        // (`fnv_game::combat_group`); only those measured here: drawn (the loaded area).
+        // Who started fighting alarms its comrades near it (`fnv_game::combat_group`); only those measured here: drawn (the loaded area).
         let near: std::collections::BTreeMap<FormId, [f32; 3]> = people.iter().map(|p| (FormId(p.id), p.feet)).collect();
         g.raise_alarms(&near);
         g.end_detection_round();
@@ -1460,6 +1509,12 @@ fn measure(
         for (topic, who, by) in &held {
             debug!("alert: {} does not say {topic}: {} said a line of that kind {:.0} s ago (group cooldown)", g.data.name(*who), g.data.name(*by), g.awareness.said.iter().rev().find(|s| s.speaker == *by).map_or(0.0, |s| g.time - s.time));
         }
+        let holders: Vec<(FormId, State)> = g.player_combat_holders().map(|(id, a)| (id, a.state)).collect();
+        if holders != *combat_holders {
+            info!("player combat: {}", combat_holders_text(g));
+            *combat_holders = holders;
+        }
+        let holds = g.holding_changes(holding);
         let changes = g.awareness.take_changes();
         if let Some(after) = kill_first_after() {
             if first_fighter.is_none() {
@@ -1478,7 +1533,7 @@ fn measure(
         // The detectors with the player (teammates, followers: `Game::with_player`), left
         // out of the meter as the HUD's sneak word leaves them out (#1159, #6106).
         let companions: HashSet<u32> = player_bands.iter().map(|(i, _)| people[*i].id).filter(|&id| g.with_player(FormId(id))).collect();
-        (changes.into_iter().zip(why).collect::<Vec<_>>(), std::mem::take(&mut g.awareness.barks), held.len(), companions)
+        (changes.into_iter().zip(why).collect::<Vec<_>>(), holds, std::mem::take(&mut g.awareness.barks), held.len(), companions)
     });
     if let Some(g) = gauges.as_deref_mut() {
         g.noise = player_noise as f32;
@@ -1545,6 +1600,14 @@ fn measure(
         }
     }
     log_alerts(st, &people, &alert_changes, &barks, &heard, events, hurt);
+    for h in &holds {
+        // About the player at info, as the detection lines above.
+        if h.target == FormId::PLAYER_REF {
+            info!("{}", hold_line(&people, h));
+        } else {
+            debug!("{}", hold_line(&people, h));
+        }
+    }
     for (n, r) in st.raised.iter_mut().zip(raised) {
         *n += r;
     }
@@ -1576,6 +1639,34 @@ fn measure(
             None => info!("detection: the player is {} (only the player's companions within reach)", meter.meter()),
         }
         state.meter = Some(meter);
+    }
+}
+
+/// Who keeps the player in combat (`IsInCombat`), for the log (#9141): each one's state,
+/// how long ago it last detected the player, and what its alarm about the player is.
+fn combat_holders_text(g: &fnv_game::Game) -> String {
+    let player = FormId::PLAYER_REF;
+    let who: Vec<String> = g
+        .player_combat_holders()
+        .map(|(id, a)| {
+            let seen = a.targets.get(&player).map_or("not a target".to_string(), |t| t.detected.map_or("never detected".to_string(), |d| format!("detected {:.1} s ago", g.time - d)));
+            let alarm = a.alarms.iter().filter(|x| x.owner == player).max_by(|x, y| x.refreshed.total_cmp(&y.refreshed));
+            let alarm = alarm.map_or(String::new(), |x| format!(", alarm: {}, {:.1} s left", x.cause.describe(), x.expires - g.time));
+            let calm = if g.hunts_player(id) { "" } else { ", does not hunt the player" };
+            format!("{} {id} ({}, {seen}{alarm}{calm})", g.data.name(id), a.state.name())
+        })
+        .collect();
+    if who.is_empty() { "over, nobody holds it".into() } else { format!("held by {}", who.join("; ")) }
+}
+
+/// The log line of a fighter's knowledge of a foe it does not detect (#9215).
+fn hold_line(people: &[Person], h: &HoldChange) -> String {
+    let label = |id: FormId| people.iter().find(|p| p.id == id.0).map_or_else(|| format!("{:08X}", id.0), |p| p.label.clone());
+    let (who, foe, after) = (label(h.actor), label(h.target), h.after);
+    match h.hold {
+        Hold::Keeps => format!("alert: {who} does not detect {foe} now, but knows of it"),
+        Hold::Regains => format!("alert: {who} detects {foe} again, {after:.1} s after it last did"),
+        Hold::Forgets => format!("alert: {who} knows of {foe} no longer, {after:.1} s after it last detected it"),
     }
 }
 
@@ -1986,5 +2077,16 @@ mod tests {
         assert_eq!(impact_loudness(&d, None, None), 0.0);
         assert_eq!(impact_loudness(&d, Some(SoundLevel::Normal), None), d.level_sound(SoundLevel::Normal));
         assert_eq!(impact_loudness(&d, Some(SoundLevel::Silent), None), d.level_sound(SoundLevel::Silent));
+    }
+
+    /// #10122: a shot that strikes the world is a landing, looked at from just off the
+    /// surface; one that strikes an actor, a blow and an impact nobody caused are none.
+    #[test]
+    fn only_a_shot_that_strikes_the_world_lands() {
+        let shot = ImpactFx { impact: FormId(1), shooter: FormId(7), point: [10.0, 20.0, 30.0], normal: [0.0, 0.0, 1.0], dir: [0.0, 1.0, 0.0], actor: None, no_spray: false, no_decal: false, splatter: false, shot: Some(SoundLevel::Silent), stump: None };
+        assert_eq!(landing(&shot), Some(([10.0, 20.0, 30.0 + LANDING_OFF_SURFACE], 7)));
+        for none in [ImpactFx { actor: Some(9), ..shot }, ImpactFx { shot: None, ..shot }, ImpactFx { shooter: FormId(0), ..shot }] {
+            assert_eq!(landing(&none), None);
+        }
     }
 }

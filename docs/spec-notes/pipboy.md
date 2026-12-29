@@ -481,6 +481,17 @@ root's ECS `Visibility` synchronized with `Rig::shown`.
     and 128 in the list drawn from the menu file; only in the player's inventory, not in a
     container's or a trade's columns [design]. Not observed: a holstered weapon (ours
     treats it as equipped), dropping a dim row or putting it on a hotkey (ours allows both).
+  - **Choosing an ammo row** that the weapon in hand fires loads it, the row already loaded
+    too (#10053): the loaded mark is on it at once, the magazine reads 0 and its rounds are
+    back in the reserve. With the weapon out one reload plays when the Pip-Boy closes, with
+    the last row chosen; put away, none plays, and none within about 5 s of drawing it. A
+    dim row does nothing and shows no message [observed: capture `p58f_ammo_tab_10053`,
+    2026-12-26, base game, .357 Magnum Revolver; results on #10053]. What starts the reload
+    of a weapon emptied while put away was not tried: ours is firing or the reload key
+    [design]. The sound was not heard either: ours is the item's own as it is put on
+    [design]. It is remembered over a weapon switch only under Keep Chosen Ammo [design]
+    (`Combat::load_chosen`, `Cycle::empty_put_away`). Ammo Swap with the weapon put away
+    (a tweak of ours) still reloads once it is out.
   - Added 2026-10-23 (owner's playtest list 7, items 5, 6, 15, 20, 33):
     - **HP** is the STATS page's health out of its whole; **DT** the threshold a hit on
       the player meets (worn armour at its condition plus the Damage Threshold actor
@@ -593,7 +604,9 @@ root's ECS `Visibility` synchronized with `Rig::shown`.
 
     Dim also: the equip action when Enter would do nothing,
     by the game's own checks (`menu::model::enter_acts`: `World::equip_check`, which
-    `World::equip_at` runs, and `World::unequip_check`): misc and ammo, a book that
+    `World::equip_at` runs, and `World::unequip_check`): misc, ammo the weapon in hand
+    cannot fire (bright on the loaded kind, which can be chosen again, #10053 [hypothesis:
+    the original's hint there was not looked at]), a book that
     teaches nothing, a broken weapon not worn, what a script locked; the hotkey on what a
     hotkey cannot hold (misc, ammo; weapon-wheel.md); drop on a quest item or a folder
     row; every hint on an empty tab [design]. [documented: `IM_DropButton`'s X; observed:
@@ -1015,7 +1028,9 @@ not written into `screen()`, because other menus share the tree [design].
   not isolated.
 - 960 / window height (`resolution_converter`) is what the shared tree holds, and the original
   reads the same with the Pip-Boy open, above. So lines differ from the hand-built `THICK` of 2
-  behind the switch.
+  behind the switch. The converter is that while the Pip-Boy is the open menu, and
+  under the live one while its "How many?" prompt is up; otherwise under the live one, and while
+  it goes down, it is the HUD's, divided by the HUD scale (menu-xml.md §4.2, #9909).
 
 **Hand-built value, tile target, what must stay** [design: values come from `Snapshot` and
 `StatsView`; a writer works no figure out again]:
@@ -1298,7 +1313,8 @@ page's:
 | Cancel | `Back` inside a folder; ignored outside one (the button is hidden and does not close the Pip-Boy, #3915) [design] |
 | Equip, Drop (a script's click: not shown) | `One`, `Drop` |
 | Repair, Mod | `RepairInput::Open`, `ModInput::Open` |
-| The bar's arrows, page areas, marker | The list's view, no command of the model's |
+| The bar's arrows, page areas, marker | The list's view, no command of the model's. A press beside the marker at its height, within the bar's width, holds the marker too, in every list drawn from its tiles: its picture is a narrow strip in the middle of the bar. While it is held the pointer chooses no row (`list::press_beside_marker`) [design, #10129] |
+| An item gone or changed (used, sold, bought, repaired) | The selection stays on the same item if it is there under another condition or owner, else goes to the next row that was after it, else to the nearest before it (`menu::model::selection_after`) [design, #10129] |
 
 The keys and the wheel stay `items::keys`', `repair::keys`', `item_mod::keys`' and `pipboy::keys`'
 (`HAND_BUILT_KEYS`): a file's binding acts for a script's tap, not for a physical press, and never
@@ -1334,6 +1350,18 @@ verified when parity is declared.
 rules, tested), `data/read.rs` (records). Sources: `menus\main\map_menu.xml` (places, sizes,
 fonts) and the owner's five DATA screenshots (§1), compared at 1280 × 720 with
 `NVF_PLAY_TEST_SHOTS` runs; px below are those screenshots' pixels, about 0.62 to a unit.
+
+**Social (co-op only, NVForever's own) [design, #6648].** When a co-op session has negotiated
+chat, DATA shows Local Map, World Map, Quests, Social, Misc and Radio (`Page::order`). Social
+uses number 5 (`data::SOCIAL`) so the original tabs keep their numbers. Both tab bars use
+this order, with `_CurrentTab` giving the position in the file's bar. Social itself is drawn
+by hand. The device's knob stays at Quests. Losing chat or leaving the session returns a
+selected Social tab to Quests.
+
+The left list shows the other players. Click Chat or press Y (unless rebound) to open a public line.
+The right pane shows the newest lines that fit, oldest first, with the open line below them. Enter
+sends and Escape closes the line while leaving the Pip-Boy open. Use `NVF_PLAY_TEST_PIPBOY`
+with `page=data` and `tab=5` in a negotiated session.
 
 - **Heading** [documented: map_menu.xml]: the title 70 in after a line of 50; a line from
   180, 470 long; the place right-aligned at 630 and the date and time at 845, both 20 down
@@ -1488,7 +1516,12 @@ fonts) and the owner's five DATA screenshots (§1), compared at 1280 × 720 with
   without it lists all its quests as first seen together [design]. Done quests are drawn at
   half strength [hypothesis: greyed on the
   screenshot]. The active quest's square is filled; a click or Enter on a running quest
-  makes it active [hypothesis: the PC's form of "Make Active Quest"]; until the player
+  makes it active [observed for the click: capture `p58d_active_quest_9935`, 2026-12-26;
+  hypothesis for Enter], and the active one used again stays active, its square filled
+  [observed: the same capture, three quests]. In the original only a script leaves no quest
+  active (`ClearActiveQuest`): then no row has a square, also after a save and a load, until
+  a quest starts or shows an objective, which makes it active [observed: the same and
+  `p58e_no_active_quest_loaded_9935`]. In ours, until the player
   picks one, the newest running quest is active [design]. When the page comes up the
   active quest is selected [hypothesis: the screenshot shows its objectives with the
   pointer elsewhere].
@@ -1726,6 +1759,14 @@ fonts) and the owner's five DATA screenshots (§1), compared at 1280 × 720 with
     empty spot, whether it asks first) is [hypothesis] (docs/handoff/observer-checks.md
     #262). Log: `pipboy map: a click on the <world|local>
     map away from any marker: Place Marker`, then Place Marker's own lines.
+  - **A right click** (#10133) [design; hypothesis: a player reports the original's gesture
+    so]: the right button pressed and let go on a map's window under the same rules (6
+    units, no hint, no question box up) does what X does of the place under the highlight
+    box whatever stands there. On the World Map it so marks a place that has a map marker,
+    explored or not, where the left click asks to travel; it summons no companions, asks no
+    travel, and wins over Enter and a left click of the same frame. A right press moved
+    further does nothing (it pans no map). Log: `pipboy map: a right click on the
+    <world|local> map: Place Marker` (`data.rs::clicked_map`, `take_click`).
   - The words are game settings by name: `sSetMarkerQuestion` (no marker yet),
     `sMoveMarkerQuestion` (one placed), `sYes`, `sNo`, `sMoveMarker`, `sRemoveMarker`,
     `sLeaveMarker` [documented: the GECK wiki's Complete List of GameSettings names
@@ -2248,7 +2289,7 @@ original's code writes there]; ours move by DATA's continuous pane.
   game is paused whatever the menu-pause setting says, and the Pip-Boy's keys and pointer
   take nothing (`crate::pad::PageKeys` reads none). Save, Load and Settings work from it;
   a load or the main menu closes the Pip-Boy, as a load closes any menu
-  (`nvf_play::pause::OverPipBoy`). F1, F2, F3 show STATS, ITEMS, DATA; A/D and
+  (`nvf_play::pause::OverMenu`). F1, F2, F3 show STATS, ITEMS, DATA; A/D and
   Left/Right the tabs [design]. On the controller LT/RT step the pages (round again)
   and the D-pad's left/right the tabs [design: owner 2026-11-02; controller.md §3]. ITEMS: Up/Down (W/S), Page Up/Down, the wheel, Enter or
   Space to equip, unequip or use [design]. A right click on a row drops one (a stack asks
@@ -2380,13 +2421,19 @@ proves them.
 [design: `engine/nvforever/src/pipboy_arm.rs`, `pipboy_ready.rs`, `player_body.rs`]
 The start borrows the real rig and image camera for four render reports, with a 250 ms
 wall-clock budget plus teardown. It does not wait for the global queue to go quiet.
-The existing loading gate waits for the pipelines already requested. If the rig could
-not be submitted in that budget it remains cold. The first real device raise verifies
+The existing loading gate waits for the pipelines already requested. While that gate still
+waits for something else (cells, actors, pipelines, textures) the draw goes on past its
+budget without holding the screen itself (`start_warm_over`, #10436). If the rig could
+not be submitted by then it remains cold. The first real device raise verifies
 submission again, behind the camera with CPU culling disabled, even following a start
 warm-up. It releases only after its own main/prepass pipelines and material bindings
 are ready, or releases at a three-second wall-clock cap with a warning that readiness
 is incomplete. The cap allows cold preparation while bounding failure from a shader,
-upload or lost rig; scheduling and pose restoration can add a frame. A released raise
+upload or lost rig; scheduling and pose restoration can add a frame. While it is held its
+own pipelines are compiled before all others waiting (`PipelineCache::nvf_compile_first`,
+vendor/README.md): behind a backlog a few small ones ran the hold to its cap [observed:
+player logs of 0.10.2, #10436]. One that failed for good is not waited for, and the cap's
+warning names those still compiling. A released raise
 does not hold again during that opening. Tab (and a controller's B, #8986) dispatch Close
 through the normal key handler during the hold; cancellation skips the lowering clip. Later opens reuse
 the prepared rig; a new rig/material resets readiness.
@@ -2598,3 +2645,63 @@ still need runtime checks after this review revision.
     while cold (no previous outline image on screen yet) with `res_scale > 1` scales the
     per-frame budget by `res_scale^2` clamped to `6x` (`1..=6`).
 
+### First-person Pip-Boy blended/additive glow depth-write
+
+- [design] In `nvforever::player_body` (`pipboy_arms_material`),
+  `nvf_assets::nif_material` (`FIRST_PERSON_DEPTH_CUT`), and
+  `nvf_assets::nif_material.wesl`, non-refracting `AlphaMode::Blend` and `AlphaMode::Add`
+  shapes qualify only if a first-person rig has an unbacked `PipBoyPart::Screen`
+  (see below), even if the screen and floating panels are separate parts.
+  A material-backed CRT alone keeps the original depth and alpha cut on soft
+  button glows and other blends. On a transmitting rig, shapes in the Pip-Boy
+  biped slot (`1 << 6`), `PipBoyPart::Glow(_)` and bound glow siblings — excluding `PipBoyPart::Screen` and `PipBoyPart::Glare`, which
+  are handled separately — enable squeezed first-person `depth_write = true`
+  with `alpha_cut = alpha_cut.max(BLEND_DEPTH_CUT)` (`0.05`). On forward first-person
+  depth-writing pipelines (`FIRST_PERSON_DEPTH_CUT`), `AlphaMode::Add` defers the
+  `alpha_cut` test to post-lighting/emissive evaluation (`pow(max(out.color.rgb), 1/2.2) *
+  saturate(add_a) < alpha_cut`, using the final `add_whole`/`falloff` alpha convention),
+  discarding transparent corners while preserving dark lit highlights, reflections, and
+  emissive glows and leaving ordinary world additive materials unchanged.
+- [hypothesis] Original-game depth-write behavior for additive Pip-Boy subshapes is
+  inferred from NIF `BSShaderFlags2::ZBuffer_Write` and visual comparison; no game
+  executable was inspected.
+
+
+### Unbacked device screens (#5474)
+
+- [documented: nif.xml, NiAVObject Properties, NiMaterialProperty Alpha,
+  NiAlphaProperty Flags and BSShaderNoLightingProperty] The shader, material
+  and blend properties are separate references on a shape. Alpha one on
+  an existing material and an absent material can be distinguished.
+- [design] On a claimed first-person menu display only, NVForever treats
+  an unlit surface without either material or alpha property as transmitting
+  the scene. A backed display keeps its opaque undercoat. This is a renderer
+  choice, not a general transparency rule for unlit NIF geometry.
+- [design] Clear the transmitting canvas to transparent black. Retain the
+  actual background, scanline and UI coverage drawn into it. Combine its
+  light with the uncovered share of the opaque scene copy, filtered at the
+  current image-space blur radius. Replace the scene once at the far
+  end of first-person depth before blending the model's other layers.
+  Keep the sharp foreground depth and
+  screen grade marker separate from canvas alpha. The screen has no built-in
+  frame or controls. The model supplies those layers.
+- [design] Evaluate coverage of depth-writing additive cards in the same
+  display units as their blend. Applying a linear-light threshold to their
+  display contribution erased low-coverage edges before blending.
+- [design] For an unbacked display, a separate initially hidden lit
+  shape under the same source parent with the same base texture and
+  no explicit blend is treated as a shade when revealed. Use the
+  background layer's opacity as the shade strength. No sibling is
+  invented and visibility still comes from the model and script.
+- [design] A visible additive sibling of a page glow under the same
+  source parent in an unbacked display part follows the page's visibility
+  and culling policy. It adds no pointer hit target. Hidden inputs and
+  live hide flags stay under script control.
+- [design] The transmitted scene uses a normalized nine-by-nine tent
+  over the blur reach, with a half-texel paired sample footprint to
+  avoid repeating sharp edges on a coarse regular grid.
+- [design] The beam and particle near-eye fade belongs to effects in
+  the world. A first-person page's additive companion retains the
+  texture's coverage at the arm's distance, as does the glare layer.
+  Its material alpha, visibility, depth test and contribution cutoff
+  still apply.

@@ -1,36 +1,28 @@
-# How does a hostile find a player who walks or runs with a Stealth Boy on, and from how near?
+# Is a player who walks with a Stealth Boy on detected, and what does a hostile do after a shot?
 
-Priority: P2
+Priority: P3
 Needs: a save outdoors in daylight with one hostile NPC and nobody else about (one Powder
-Ganger, as in the capture of 2026-12-24), a Stealth Boy, unattended
-Spec: #9149, [actor-behaviour.md](../../spec-notes/actor-behaviour.md) §2.3
+Ganger, as in the captures of 2026-12-24), a Stealth Boy, a gun, unattended
+Spec: #9149, #9881, #10085, [actor-behaviour.md](../../spec-notes/actor-behaviour.md) §2.3
 
-Known [observed: capture of 2026-12-24, one hostile, about 7 s a trial]: with a Stealth Boy
-on, a player standing still was never detected and GetPCDetectionState stayed hidden, down
-to about 170 units; sneaking the same, down to about 100. One running sideways at 600 units
-was detected at once and out to about 1,200, and no fight began in the 4 s it was tried.
+Known [observed, #10085]: a real enemy fights a cloaked player who stands within 1,000 units, and
+one put on in a fight does not end it. The captures of 2026-12-24 (one hostile, its standing to
+the player not recorded) saw no fight with one running, standing still, sneaking or shooting past
+it. The trials meant as a walk moved at the running speed. The tables:
+[detection.md](../../design/detection.md) §9.
 
-Ours [design, `Game::knows_of`]: a hostile that knows nothing of the player yet starts
-neither a search nor a fight over what it perceives of a cloaked one by steps and its own
-skill alone, at any distance, for as long as the cloak lasts. A shot, a hit, or a comrade's
-call ends that. The detection value is the formula's.
+Ours [design, `fnv_game::awareness`, `cloaked_in_the_open`]: noticed in plain view and not
+sneaking, it is fought at any speed. **Record first that the hostile is the player's enemy**
+(`GetShouldAttack player`).
 
 In the original, reading GetDetected, GetDetectionValue, IsInCombat, GetCombatTarget and
 GetPCDetectionState four times a second, not sneaking, the Stealth Boy put on out of the
 hostile's sight:
 
-1. **Walk** (not run) sideways at 1,200, 600, 300 and 150 units, 10 s each.
-2. **Run** sideways at 600 and 300 units for 20 s each: does a fight begin at all, and after
-   how long?
-3. **Stand still** at 100 and 50 units, then touching the hostile, 10 s each.
-4. The hostile already fighting the player, or searching for it: put the Stealth Boy on in
-   its sight, stand still at 600 units for 40 s.
-5. Fire one shot past it at 600 units, standing still, with the Stealth Boy on.
-
-**Answered, but for step 1** [observed: capture job `p53d_stealthboy_walk_9149`, 2026-12-24]:
-no fight began in any trial, running, standing close, in touch or after a shot, and a fight that
-was on ended 1 to 2 s after the Stealth Boy; the table is in
-[detection.md](../../design/detection.md) §9. The walk moved at running speed, so step 1 is open.
+1. **Walk** (the measured speed is the walk's) sideways at 600, 300 and 150 units, 10 s each.
+2. **One shot past it** from 600 units, standing still, 60 s, twice: does it draw its weapon,
+   does it walk to where the shot was fired or where it hit, and when does it go back?
+3. **One shot that hits it** and does not kill it, from 600 units, standing still, 40 s.
 
 Report for each trial the distance, the first sample with GetDetected 1, the first with
 IsInCombat 1 and the values of GetPCDetectionState in between.

@@ -31,8 +31,31 @@ mod use_weapon_heading;
 #[path = "carry/unconscious_sleep.rs"]
 mod unconscious_sleep;
 
+#[path = "carry/bed_entry.rs"]
+mod bed_entry;
+
+#[path = "carry/far_furniture.rs"]
+mod far_furniture;
+
+#[path = "carry/first_place.rs"]
+mod first_place;
+
+#[path = "carry/arrival_searches.rs"]
+mod arrival_searches;
+
 #[path = "carry/door_swing_goal.rs"]
 mod door_swing_goal;
+
+#[path = "carry/unseen_doors.rs"]
+mod unseen_doors;
+#[path = "carry/turn_from_unreachable.rs"]
+mod turn_from_unreachable;
+#[path = "carry/two_banks.rs"]
+mod two_banks;
+#[path = "carry/shut_gate_creature.rs"]
+mod shut_gate_creature;
+#[path = "carry/random_choice.rs"]
+mod random_choice;
 
 // ---- plugin builders ---------------------------------------------------------------
 
@@ -682,6 +705,43 @@ fn a_travel_package_walks_through_the_door_and_meets_its_goal() {
     assert_eq!(s.game.package_held(actor), None);
 }
 
+/// #9863: an actor whose first choice found nothing, its package's hour not come, sets off
+/// for that package's place when the periodic choice takes it up in its hour: the choice is
+/// noticed, named by an event and carried out, from standing without any package. The same
+/// actor rooted chooses it too, and neither walks nor logs, which is how the nightkin of
+/// Novac stood through its hour.
+#[test]
+fn a_package_taken_up_after_a_first_choice_that_found_nothing_is_walked_to() {
+    let mut f = fixture();
+    let actor = FormId(R_TRAVEL);
+    f.data.actors.get_mut(&FormId(N_TRAVEL)).unwrap().packages = vec![FormId(P_TRAVEL_B)];
+    let schedule = &mut f.data.package_defs.get_mut(&FormId(P_TRAVEL_B)).unwrap().schedule;
+    (schedule.hour, schedule.duration) = (0, 0);
+    for rooted in [false, true] {
+        let mut s = sim(&f, &[R_TRAVEL]);
+        let hour = s.game.world.calendar().unwrap().hour;
+        s.game.world.advance_hours(f64::from(23.5 - hour).rem_euclid(24.0)).unwrap();
+        if rooted {
+            s.ai.root(&s.game, actor);
+        }
+        s.run(15.0);
+        assert_eq!(s.game.current_package(actor), None, "before its hour");
+        assert!(s.events(R_TRAVEL).is_empty(), "{:?}", s.events(R_TRAVEL));
+        s.game.world.advance_hours(0.6).unwrap();
+        s.run(12.0);
+        assert_eq!(s.game.current_package(actor), Some(FormId(P_TRAVEL_B)), "in its hour");
+        if rooted {
+            assert!(s.events(R_TRAVEL).is_empty(), "{:?}", s.events(R_TRAVEL));
+            continue;
+        }
+        let ev = s.events(R_TRAVEL);
+        assert!(matches!(ev[0], AiEvent::Package { package: Some(p) } if p.0 == P_TRAVEL_B), "{ev:?}");
+        assert!(matches!(ev[1], AiEvent::Trip { space: B, .. }), "{ev:?}");
+        s.run(30.0);
+        assert_eq!(s.ai.agents[&actor].activity, Activity::There);
+    }
+}
+
 /// #2123: the extender's OnActivate hears an actor the AI walks through a door once a
 /// crossing. Asked on every short step as it comes up to DoorA (no script), it is heard
 /// once; put back before the door and sent through it again with no game time gone (so
@@ -1134,8 +1194,12 @@ fn out_of_sight_an_actor_is_put_at_a_place_no_door_leads_to() {
     s.nav = no_door();
     s.run(1.0);
     let ev = s.events(R_TRAVEL);
-    assert!(matches!(ev[1], AiEvent::Unreachable { package, .. } if package.0 == P_TRAVEL_B), "{ev:?}");
+    assert!(matches!(ev[1], AiEvent::NoDoorInSight { package } if package.0 == P_TRAVEL_B), "{ev:?}");
     assert_eq!(s.feet(R_TRAVEL), START);
+    // Then out of sight: put there at its first update, not after the hour set aside.
+    assert!(s.ai.set_level(&s.game, actor, fnv_ai::ProcessLevel::Low));
+    s.run(out_of_sight * 2.0);
+    assert_eq!(s.ai.agents[&actor].walker.space, B, "{:?}", s.events(R_TRAVEL));
     // Out of sight: put at the package's place in B, arrived, its goal met.
     let mut s = sim(&f, &[R_TRAVEL]);
     s.nav = no_door();
@@ -1159,6 +1223,35 @@ fn out_of_sight_an_actor_is_put_at_a_place_no_door_leads_to() {
     assert!(ev.iter().any(|e| matches!(e, AiEvent::Unreachable { package, .. } if package.0 == P_TRAVEL_B)), "{ev:?}");
     assert!(!ev.iter().any(|e| matches!(e, AiEvent::PutThere { .. })), "{ev:?}");
     assert_eq!(s.ai.agents[&actor].walker.space, A);
+}
+
+/// Put at a place no door leads out of (Malcolm Holmes in his holding cell, #2405), an
+/// actor whose package next sends it out of there is put back where it stood before, out
+/// of sight, and goes on from there. Not into the loaded area.
+#[test]
+fn out_of_sight_an_actor_put_where_no_door_leads_is_put_back_for_its_next_package() {
+    let f = fixture();
+    let actor = FormId(R_TRAVEL);
+    let back = [5150.0, 5150.0, 50.0];
+    for loaded in [false, true] {
+        let a = grid(1, [0.0, 0.0], 4, 0.0);
+        let b = grid(2, [5000.0, 5000.0], 3, 50.0);
+        let mut s = sim(&f, &[R_TRAVEL]);
+        s.nav = NavGraph::assemble(&[(&a, Some(CELL_A), Some(A)), (&b, Some(CELL_B), Some(B))]);
+        s.game.extra.entry(actor).or_default().put_from = Some(fnv_game::game::PutFrom { from: (FormId(CELL_B), back), to: (FormId(CELL_A), START) });
+        if loaded {
+            s.ai.set_loaded(Some(fnv_ai::process::LoadedArea { space: B, cells: Default::default() }));
+        }
+        assert!(s.ai.set_level(&s.game, actor, fnv_ai::ProcessLevel::Low));
+        s.run(fnv_ai::FAR_PROCESS_SECONDS as f64 * 4.0);
+        let ev = s.events(R_TRAVEL);
+        assert_eq!(ev.iter().any(|e| matches!(e, AiEvent::PutBack { package, to, .. } if package.0 == P_TRAVEL_B && to.pos == back)), !loaded, "{ev:?}");
+        if !loaded {
+            assert!(!ev.iter().any(|e| matches!(e, AiEvent::PutThere { .. })), "it walks from there: {ev:?}");
+            assert!(ev.iter().any(|e| matches!(e, AiEvent::Arrived { .. })), "{ev:?}");
+            assert_eq!(s.game.extra[&actor].put_from, None);
+        }
+    }
 }
 
 /// The obstacle poll is skipped while nothing that could change an obstacle's presence or
@@ -1785,6 +1878,14 @@ fn trigger_opens_door_for_reads_the_guards_of_unlock() {
         ("begin OnTriggerEnter\nif IsActionRef TravellerRef\nM3.Unlock\nUnlock\nendif\nend\n", false, false),
         // A variable that is false now.
         ("begin OnTriggerEnter\nif IsActionRef TravellerRef && TestGlobal == 1\nM1.Unlock\nendif\nend\n", false, false),
+        // The action reference kept in a local and compared (#10153); a local that is set
+        // to anything else too, or never, is read as it stands.
+        ("ref who\nbegin OnTriggerEnter\nset who to GetActionRef\nif who == TravellerRef\nM1.SetOpenState 1\nendif\nend\n", true, false),
+        ("ref who\nbegin OnTriggerEnter\nset who to GetActionRef\nset who to LodgerRef\nif who == TravellerRef\nM1.SetOpenState 1\nendif\nend\n", false, false),
+        ("ref who\nbegin OnTriggerEnter\nif who == TravellerRef\nM1.SetOpenState 1\nendif\nend\n", false, false),
+        // Only once something is destroyed: it is whole here.
+        ("begin OnTriggerEnter\nif IsActionRef TravellerRef && M3.GetDestroyed\nM1.SetOpenState 1\nendif\nend\n", false, false),
+        ("begin OnTriggerEnter\nif IsActionRef TravellerRef && M3.GetDestroyed == 0\nM1.SetOpenState 1\nendif\nend\n", true, false),
         // Another event's block.
         ("begin OnActivate\nif IsActionRef TravellerRef\nM1.Unlock\nendif\nend\n", false, false),
     ];
@@ -2978,6 +3079,33 @@ fn a_follower_keeps_its_package_while_its_target_is_off_the_navmesh() {
     assert_eq!(s.game.extra[&mate].current_package, Some(FormId(P_WITH_PLAYER)));
 }
 
+/// #10013: the target stands off the navmesh, near enough for a way to end at the edge: the
+/// follower walks there once and stands, however long that lasts, and follows again when
+/// the target moves on.
+#[test]
+fn a_follower_at_the_edge_of_the_navmesh_stands_there() {
+    let f = fixture();
+    let mut s = sim(&f, &[]);
+    let (mate, player) = (FormId(R_COMPANION), FormId::PLAYER_REF);
+    // The player 450 units past the edge of cell C's navmesh (x 11,000).
+    for (r, x) in [(player, 11450.0), (mate, 10500.0)] {
+        let p = s.game.world.get(r).unwrap();
+        (p.cell, p.pos, p.rot) = (Some(FormId(CELL_C)), [x, 10500.0, 0.0], [0.0; 3]);
+    }
+    s.ai.add(&s.game, mate).unwrap();
+    s.run(fnv_ai::carry::FOLLOW_NO_WAY_GIVE_UP + 30.0);
+    let follows = |s: &Sim<'_>| s.events(R_COMPANION).iter().filter(|e| matches!(e, AiEvent::Follow { .. })).count();
+    assert_eq!(follows(&s), 1, "{:?}", s.events(R_COMPANION));
+    assert!(s.feet(R_COMPANION)[0] > 10900.0, "{:?}", s.feet(R_COMPANION));
+    assert_eq!(s.ai.agents[&mate].activity, Activity::There);
+    assert_eq!(s.game.extra[&mate].current_package, Some(FormId(P_WITH_PLAYER)));
+    // The player goes on, back on the navmesh.
+    s.game.world.get(player).unwrap().pos = [10200.0, 10500.0, 0.0];
+    s.run(20.0);
+    assert_eq!(follows(&s), 2, "{:?}", s.events(R_COMPANION));
+    assert!(dist(s.feet(R_COMPANION), [10200.0, 10500.0, 0.0]) <= 256.0 + 64.0 + 1.0, "{:?}", s.feet(R_COMPANION));
+}
+
 /// A follower whose target never comes back within reach does not stand and search for
 /// good: after `FOLLOW_NO_WAY_GIVE_UP` seconds of failures in a row the package is set
 /// aside as any other way not found (review of #7182).
@@ -3616,6 +3744,55 @@ fn a_sandbox_that_only_wanders_walks_about_inside_its_radius() {
     assert!(allowed.wandering && !allowed.furniture && !allowed.idle_markers && !allowed.eating && !allowed.sleeping && !allowed.conversation);
 }
 
+/// #9931: a hovering creature sandboxing in a small room with furniture standing in it (the
+/// squares taken out of its navmesh) wanders only to spots with room for its body; with no
+/// size known, as before, it goes to the slivers beside the furniture too.
+#[test]
+fn a_hovering_creature_wanders_to_spots_with_room_for_its_body() {
+    // Eight squares of 50 a side round the middle of its area, the pieces two apart.
+    const FURNITURE: [(usize, usize); 5] = [(2, 2), (2, 6), (6, 2), (6, 6), (7, 6)];
+    let mut f = fixture();
+    let base = f.data.actors.get_mut(&FormId(N_HOUND)).unwrap();
+    base.flies = true;
+    let clear = |at: [f32; 3]| {
+        let gap = |v: f32, lo: f32, hi: f32| (lo - v).max(v - hi).max(0.0);
+        let walls = (at[0] - 20300.0).min(20700.0 - at[0]).min(at[1] - 20300.0).min(20700.0 - at[1]);
+        FURNITURE.iter().map(|&(i, j)| {
+            let (x, y) = (20300.0 + 50.0 * i as f32, 20300.0 + 50.0 * j as f32);
+            gap(at[0], x, x + 50.0).hypot(gap(at[1], y, y + 50.0))
+        }).fold(walls, f32::min)
+    };
+    let least = |radius: Option<f32>| {
+        let mut s = sim(&f, &[R_HOUND]);
+        let mut room = grid_of(9, [20300.0, 20300.0], 8, 50.0, 0.0);
+        for (i, j) in FURNITURE {
+            for h in 0..2 {
+                room.triangles[(j * 8 + i) * 2 + h].flags |= tri_flags::DELETED;
+            }
+        }
+        s.nav = NavGraph::assemble(&[(&room, Some(CELL_D), Some(D))]);
+        if let Some(radius) = radius {
+            s.ai.set_nav_body(FormId(R_HOUND), Some(fnv_ai::carry::NavBody { radius, max_slope_deg: None }));
+        }
+        let (mut least, mut spots) = (f32::INFINITY, 0);
+        let mut was = false;
+        for _ in 0..4800 {
+            s.run(0.5);
+            let sandbox = s.ai.agents[&FormId(R_HOUND)].sandbox.as_ref();
+            let going = sandbox.is_some_and(|s| s.walks_to_wander());
+            if was && !going && sandbox.is_some_and(|s| s.doing == Doing::Wandering) {
+                least = least.min(clear(s.feet(R_HOUND)));
+                spots += 1;
+            }
+            was = going;
+        }
+        assert!(spots >= 8, "{radius:?}: {spots}");
+        least
+    };
+    assert!(least(None) < 20.0, "{}", least(None));
+    assert!(least(Some(35.0)) >= 34.0, "{}", least(Some(35.0)));
+}
+
 #[test]
 fn a_sandbox_with_always_run_runs_between_its_spots() {
     // Freeside's chased rat: a Sandbox package with Always Run (#4487). Without the flag
@@ -3677,6 +3854,8 @@ fn a_sandboxer_leaves_furniture_flagged_ignored_by_sandbox() {
     assert!(did.iter().any(|d| matches!(d, Doing::AtIdleMarker(m) if m.0 == IDLE_C)), "{did:?}");
     assert!(!did.iter().any(|d| matches!(d, Doing::Sitting(_))), "{did:?}");
     assert!(s.events(R_SB_OBJECTS).iter().all(|e| !matches!(e, AiEvent::Furniture { furniture: Some(_) })));
+    // The log says why, once (#8893); the idle marker, not furniture, is not told.
+    assert_eq!(eligibility(&s, R_SB_OBJECTS), [(CHAIR_C, "excluded", "ignored-by-sandbox")], "told once");
 }
 
 #[test]
@@ -4904,6 +5083,77 @@ fn a_fighter_keeps_within_reach_of_a_target_backing_away() {
     }
 }
 
+/// A creature (own distance 93, keeping 84 off with `keep_off`) chasing a player who backs
+/// away at `speed` units/s for 2 s and then stands for 1 s: the nearest it came.
+fn nearest_in_a_chase(speed: f32, keep_off: Option<f32>, dt: f32) -> f32 {
+    let f = fixture();
+    let mut s = sim(&f, &[R_SB_NOTHING]);
+    s.run(1.0);
+    let actor = FormId(R_SB_NOTHING);
+    let start = s.feet(R_SB_NOTHING);
+    let to = [POST_TARGET[0] - start[0], POST_TARGET[1] - start[1]];
+    let len = to[0].hypot(to[1]);
+    let dir = [to[0] / len, to[1] / len];
+    assert!(len > 120.0 + speed * 2.0, "room to back away: {len}");
+    let (stops, mut nearest) = ((2.0 / dt) as usize, f32::INFINITY);
+    for i in 0..stops + (1.0 / dt) as usize {
+        let gone = 120.0 + speed * dt * i.min(stops) as f32;
+        let at = [start[0] + dir[0] * gone, start[1] + dir[1] * gone, start[2]];
+        s.game.time += f64::from(dt);
+        fighting(&mut s, R_SB_NOTHING, at);
+        // Its chase distance while the target backs away, its usual one after.
+        s.game.awareness.engage.insert(actor, (if i <= stops { 84.0 / fnv_ai::alert::STOP_SHORT } else { 104.0 }, 110.0));
+        if let Some(k) = keep_off {
+            s.game.awareness.keep_off.insert(actor, k);
+        }
+        s.ai.update_moved(&mut s.game, &s.nav, dt, &mut OnFoot);
+        nearest = nearest.min(dist(s.feet(R_SB_NOTHING), at));
+    }
+    nearest
+}
+
+#[test]
+fn a_creature_keeps_its_length_off_a_target_that_backs_away_and_stops() {
+    // #10552: it ran on into a target that stopped.
+    for speed in [70.0, 150.0] {
+        // At 60, 30 and 15 frames a second alike: no step ends past its distance.
+        for dt in [1.0 / 60.0, 1.0 / 30.0, 1.0 / 15.0] {
+            let nearest = nearest_in_a_chase(speed, Some(84.0), dt);
+            assert!(nearest > 83.9, "backing away at {speed}, {dt} s a frame: came to {nearest}");
+            assert!(nearest < 94.0, "backing away at {speed}, {dt} s a frame: it does close in, to {nearest}");
+        }
+    }
+}
+
+#[test]
+fn within_its_distance_a_creature_goes_no_faster_than_its_target() {
+    use fnv_ai::alert::chase_speed;
+    assert_eq!(chase_speed(400.0, 120.0, 93.0, [0.0, 150.0]), 400.0, "it catches up at its own pace");
+    assert_eq!(chase_speed(400.0, 90.0, 93.0, [0.0, 150.0]), 150.0);
+    assert_eq!(chase_speed(100.0, 90.0, 93.0, [0.0, 150.0]), 100.0, "never faster than it can");
+    assert_eq!(chase_speed(400.0, 90.0, 93.0, [0.0, 20.0]), 400.0, "a target that stands");
+}
+
+/// #10552: a creature's step back from its target keeps it facing it, as a person's or
+/// another's does not.
+#[test]
+fn a_creature_steps_back_facing_its_target() {
+    use fnv_game::combat_group::PostKind;
+    let f = fixture();
+    let start = sim(&f, &[R_SB_NOTHING]).feet(R_SB_NOTHING);
+    let to = [POST_TARGET[0] - start[0], POST_TARGET[1] - start[1]];
+    let len = to[0].hypot(to[1]);
+    let back = [start[0] - to[0] / len * 60.0, start[1] - to[1] / len * 60.0, start[2]];
+    for creature in [true, false] {
+        let mut s = fighter_with_post(&f, 2000.0, back, PostKind::BackOff);
+        if creature {
+            s.game.awareness.keep_off.insert(FormId(R_SB_NOTHING), 0.0);
+        }
+        fight_on(&mut s, 0.5, &mut OnFoot);
+        assert_eq!(s.ai.agents[&FormId(R_SB_NOTHING)].walker.sidestep, creature);
+    }
+}
+
 #[test]
 fn a_fighter_chases_its_detected_target_where_it_is_not_where_it_was_measured() {
     // #2163: detection measures a target a few times a second; the player has moved on
@@ -5268,6 +5518,40 @@ fn a_rooted_actor_in_combat_turns_to_its_target_in_place() {
     assert!(off(heading).abs() < 0.05, "{heading} against {want}");
     assert_eq!(s.feet(R_TRAVEL), start);
     assert_eq!(s.ai.agents[&FormId(R_TRAVEL)].activity, Activity::None);
+}
+
+/// #10064: a seated actor a script sets on a target gets up at once and stands there: it
+/// has its target, and sets off after it, only once it is off its seat, however long the
+/// getting-off clip takes (the test plays the engine's seat).
+#[test]
+fn a_seated_actor_given_startcombat_gets_up_before_it_fights() {
+    use fnv_script::vm::{ArgValue, Value};
+    let f = fixture();
+    let mut s = sim(&f, &[R_TO_CHAIR, R_SB_NOTHING]);
+    let (actor, foe) = (FormId(R_TO_CHAIR), FormId(R_SB_NOTHING));
+    for _ in 0..200 {
+        if s.ai.agents[&actor].using.is_some() {
+            break;
+        }
+        s.run(0.5);
+    }
+    let chair = s.ai.agents[&actor].using.expect("seated");
+    let seat = |state| Some(fnv_game::game::FurnitureUse { reference: chair, marker_id: 11, state });
+    s.game.set_furniture_use(actor, seat(3));
+    let feet = s.feet(R_TO_CHAIR);
+    let opcode = s.game.data.table.by_name("StartCombat").unwrap();
+    let ctx = fnv_game::functions::Ctx { unit: "test".into(), opcode, on: Some(actor), self_ref: Some(actor), action_ref: None, quest: None, inst: None, in_condition: false };
+    s.game.call_function(&ctx, &[ArgValue::Value(Value::Ref(foe.0))]);
+    assert!(s.game.awaits_target(actor));
+    s.run(0.5);
+    assert_eq!(s.ai.agents[&actor].using, None, "it gets up");
+    s.game.set_furniture_use(actor, seat(4));
+    s.run(4.0);
+    assert!(s.game.awareness.state(actor).in_combat() && s.game.combat_target_of(actor).is_none());
+    assert_eq!(s.feet(R_TO_CHAIR), feet, "it stays by its seat");
+    s.game.set_furniture_use(actor, None);
+    s.run(1.0);
+    assert_eq!(s.game.combat_target_of(actor), Some(foe));
 }
 
 /// A rooted actor given a script's UseWeapon (HELIOS One's ARCHIMEDES turret, #2544)
@@ -7010,6 +7294,26 @@ fn an_arriving_actor_whose_package_gives_it_a_chair_is_on_it() {
     // Still on it after the next updates.
     s.run(5.0);
     assert_eq!(s.ai.agents[&actor].using, Some(FormId(CHAIR_C)));
+}
+
+/// #8204: an actor whose package names a chair somebody else is on when it gets there
+/// stands by, and sits down soon after the chair is free, not before.
+#[test]
+fn an_actor_whose_chair_was_taken_when_it_came_sits_once_it_is_free() {
+    let f = fixture();
+    let mut s = sim(&f, &[R_TO_CHAIR]);
+    let actor = FormId(R_TO_CHAIR);
+    // The player sits there, whom the AI does not move.
+    s.game.extra.entry(FormId::PLAYER_REF).or_default().furniture = Some(fnv_game::game::FurnitureUse { reference: FormId(CHAIR_C), marker_id: 0, state: 3 });
+    s.run(60.0);
+    let a = &s.ai.agents[&actor];
+    assert_eq!((a.activity, a.using), (Activity::There, None), "{:?}", s.events(R_TO_CHAIR));
+    s.game.extra.get_mut(&FormId::PLAYER_REF).unwrap().furniture = None;
+    s.run(6.0);
+    let a = &s.ai.agents[&actor];
+    assert_eq!((a.activity, a.using), (Activity::There, Some(FormId(CHAIR_C))));
+    s.run(20.0);
+    assert_eq!(s.events(R_TO_CHAIR).iter().filter(|e| matches!(e, AiEvent::Furniture { .. })).count(), 1, "told once");
 }
 
 #[test]
@@ -9057,6 +9361,13 @@ fn set_package_flag_location_and_travel_to_ref_reach_ai_carry() {
     let mut baseline = sim(&f, &[R_TRAVEL]);
     baseline.run(1.0);
     assert_eq!(trip_running(&baseline), Some(false));
+
+    let mut forced = sim(&f, &[R_TRAVEL]);
+    let ctx = fnv_game::game::RunCtx { self_ref: Some(FormId(R_TRAVEL)), ..Default::default() };
+    forced.game.run_query("Begin Function { }\nSetForceRun 2\nEnd\n", ctx).unwrap();
+    forced.run(1.0);
+    assert_eq!(trip_running(&forced), Some(true));
+    assert!(forced.ai.agents[&FormId(R_TRAVEL)].walker.speed > baseline.ai.agents[&FormId(R_TRAVEL)].walker.speed);
 
     // SetPackageFlag bit 13 (ALWAYS_RUN) + SetPackageLocationReference to MarkA reach Ai::begin and Ai::plan.
     let mut edited = sim(&f, &[R_TRAVEL]);

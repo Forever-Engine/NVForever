@@ -502,7 +502,11 @@ struct Fixture {
 }
 
 fn fixture() -> Fixture {
-    let plugins = vec![Plugin::parse(&plugin_bytes(), "Test.esm".into()).unwrap()];
+    fixture_from_bytes(&plugin_bytes())
+}
+
+fn fixture_from_bytes(bytes: &[u8]) -> Fixture {
+    let plugins = vec![Plugin::parse(bytes, "Test.esm".into()).unwrap()];
     let lo = LoadOrder::new(&plugins).unwrap();
     let schema = schema();
     let (table, j) = catalogue();
@@ -916,7 +920,7 @@ fn snapshots_round_trip() {
     g.provocations.forgiven.insert(FormId(ACT_REF), 7.5);
     // A gate a script opened (PlayGroup Forward) shows and collides open after a load
     // (issue #1396).
-    g.ask_anim(fnv_game::anims::AnimRequest { on: FormId(ACT_REF), group: 1, name: Some("Forward".into()), start: fnv_game::anims::Start::Normal });
+    g.ask_anim(fnv_game::anims::AnimRequest { passes: None, on: FormId(ACT_REF), group: 1, name: Some("Forward".into()), start: fnv_game::anims::Start::Normal });
     let s = g.snapshot();
     let text = serde_json::to_string(&s).unwrap();
     let back: fnv_game::game::GameSnapshot = serde_json::from_str(&text).unwrap();
@@ -1585,6 +1589,13 @@ fn load_only(g: &mut Game, cell: u32) {
     g.set_loaded([FormId(cell)].into_iter().collect());
 }
 
+/// As [`load_only`], the cell no longer kept from an earlier visit: read again, its
+/// references run OnLoad (#10169; a kept one's do not, `kept_cells.rs`).
+fn read_again(g: &mut Game, cell: u32) {
+    g.run_source("PurgeCellBuffers", Default::default()).unwrap();
+    load_only(g, cell);
+}
+
 /// #9615: a script's move of the player is kept with its unit and function for the engine's
 /// log; a move of another reference is not.
 #[test]
@@ -1635,7 +1646,7 @@ fn a_scripted_npc_sent_through_a_door_runs_in_its_destination() {
     assert_eq!(on_loads(&g, npc), 2.0, "no second load while the cell stays loaded");
     load_only(&mut g, CELL);
     assert_eq!(on_loads(&g, npc), 2.0, "the authored cell loads without it");
-    load_only(&mut g, OTHER_CELL);
+    read_again(&mut g, OTHER_CELL);
     assert_eq!(on_loads(&g, npc), 3.0, "once on destination reload");
 
     let saved: fnv_game::game::GameSnapshot = serde_json::from_str(&serde_json::to_string(&g.snapshot()).unwrap()).unwrap();
@@ -1649,7 +1660,7 @@ fn a_scripted_npc_sent_through_a_door_runs_in_its_destination() {
     restored.tick();
     assert_eq!(frames(&restored), Value::Num(3.0));
     assert_eq!(on_loads(&restored, npc), 3.0);
-    load_only(&mut restored, OTHER_CELL);
+    read_again(&mut restored, OTHER_CELL);
     assert_eq!(on_loads(&restored, npc), 4.0);
     restored.tick();
     assert_eq!(frames(&restored), Value::Num(4.0));
@@ -1715,11 +1726,11 @@ fn a_moved_reference_runs_on_load_with_its_new_cell() {
     assert_eq!(on_loads(&g, act), 1.0, "moving into a loaded cell is no cell load");
     load_only(&mut g, CELL);
     assert_eq!(on_loads(&g, act), 1.0, "its old cell loads without it");
-    load_only(&mut g, OTHER_CELL);
+    read_again(&mut g, OTHER_CELL);
     assert_eq!(on_loads(&g, act), 2.0, "its new cell loads with it, once");
     // Moved back, it goes by its first cell again.
     g.run_source("TestActivatorREF.MoveTo TestPatrolPointREF", Default::default()).unwrap();
-    load_only(&mut g, CELL);
+    read_again(&mut g, CELL);
     assert_eq!(on_loads(&g, act), 3.0);
 }
 
@@ -1756,7 +1767,7 @@ fn a_created_reference_runs_on_load_when_its_cell_loads_later() {
     assert_eq!(on_loads(&g, made), 1.0);
     load_only(&mut g, CELL);
     assert_eq!(on_loads(&g, made), 1.0);
-    load_only(&mut g, OTHER_CELL);
+    read_again(&mut g, OTHER_CELL);
     assert_eq!(on_loads(&g, made), 2.0);
 }
 
@@ -1807,7 +1818,7 @@ fn on_load_handlers_hear_a_moved_reference_once_with_its_new_cell() {
     load_only(&mut g, CELL);
     assert_eq!(g.world.global(FormId(GLOBAL)).unwrap(), 10.0, "the trigger stayed; the activator left");
     g.world.set_global(FormId(GLOBAL), 0.0).unwrap();
-    load_only(&mut g, OTHER_CELL);
+    read_again(&mut g, OTHER_CELL);
     assert_eq!(g.world.global(FormId(GLOBAL)).unwrap(), 101.0, "the activator and the unscripted reference, once each");
     assert_eq!(on_loads(&g, FormId(ACT_REF)), 1.0);
 }
@@ -1861,6 +1872,13 @@ fn an_ai_that_runs_packages_runs_their_begin_end_and_change_scripts() {
     assert_eq!(g.evaluate_package(npc), Some(FormId(PACK_IDLE)));
     assert_eq!(global(&g), 23.0);
     assert_eq!(g.current_package(npc), Some(FormId(PACK_IDLE)));
+    // On the furniture a Use Item At names: under way, so no end script (#9793), and what a
+    // met goal lets go it lets go.
+    add(&mut g);
+    g.evaluate_package(npc);
+    g.package_in_use(npc);
+    assert_eq!(global(&g), 21.0);
+    assert!(g.extra[&npc].package_goal_met);
     // Without the interval a choice runs no package script (Layer 5 behaviour).
     let mut quiet = game(&f);
     quiet.extra.entry(npc).or_default().script_package = Some(FormId(PACK_EVENTS));
@@ -2451,6 +2469,62 @@ fn an_actor_whose_traits_come_from_a_leveled_list_speaks_with_the_picked_entrys_
 }
 
 #[test]
+fn the_records_own_voice_says_a_line_bound_to_it_that_the_picked_voice_lacks() {
+    // Issue #10439: a Freeside gambler's greeting is recorded in his record's own voice
+    // only, while his Traits come from a list. #1051 stays: the picked voice first, no
+    // stand-in for a bark, nor for an actor showing the other sex.
+    const LIST: u32 = 0x9F0;
+    const OWN: FormId = FormId(0x9F1);
+    const PICKED: FormId = FormId(0x9F2);
+    struct Sounds {
+        picked_too: bool,
+    }
+    impl fnv_game::voice::VoiceLengths for Sounds {
+        fn response_seconds(&self, info: FormId, _response: usize, speaker_base: Option<FormId>) -> Option<f64> {
+            (self.picked_too && info == FormId(INFO_A) && speaker_base == Some(FormId(NPC_AUTO))).then_some(0.75)
+        }
+        fn response_seconds_in_voice(&self, info: FormId, _response: usize, voice_type: FormId) -> Option<f64> {
+            (info == FormId(INFO_A) && voice_type == OWN).then_some(0.5)
+        }
+    }
+    let run = |bound: bool, by_id: bool, other_sex: bool, picked_too: bool| {
+        let mut f = fixture();
+        f.data.leveled_actors.insert(FormId(LIST), fnv_game::data::LeveledActorDef { entries: vec![(1, FormId(NPC_AUTO))], counts: vec![1], ..Default::default() });
+        let npc = f.data.actors.get_mut(&FormId(NPC)).unwrap();
+        npc.template = Some(FormId(LIST));
+        npc.template_traits = true;
+        npc.voice = Some(OWN);
+        let female = npc.female;
+        let entry = f.data.actors.get_mut(&FormId(NPC_AUTO)).unwrap();
+        entry.voice = Some(PICKED);
+        entry.female = female != other_sex;
+        let line = f.data.infos.get_mut(&FormId(INFO_A)).unwrap();
+        line.conditions.clear();
+        line.speaker = (bound && !by_id).then_some(FormId(NPC));
+        if bound && by_id {
+            line.conditions.push(fnv_game::cond::Condition {
+                cmp: fnv_game::cond::Cmp::Eq,
+                or: false,
+                run_on: fnv_game::cond::RunOn::Subject,
+                function: 0x48,
+                params: vec![fnv_script::vm::ArgValue::Value(fnv_script::vm::Value::Ref(NPC))],
+                rhs: fnv_game::cond::Operand::Value(1.0),
+            });
+        }
+        let mut g = game(&f);
+        g.new_game();
+        g.voice = Some(std::sync::Arc::new(Sounds { picked_too }));
+        g.response_seconds(FormId(NPC_REF), FormId(INFO_A), 0)
+    };
+    let silent = 1.7875;
+    assert_eq!(run(true, false, false, false), 0.5, "bound by ANAM");
+    assert_eq!(run(true, true, false, false), 0.5, "bound by GetIsID");
+    assert_eq!(run(true, false, false, true), 0.75, "the picked voice has a file: it wins");
+    assert_eq!(run(false, false, false, false), silent, "a line anyone can say");
+    assert_eq!(run(true, false, true, false), silent, "the actor shows the other sex");
+}
+
+#[test]
 fn a_templated_actors_combat_style_follows_the_traits_flag() {
     // Issue #2138: the combat style (ZNAM) is on the Traits tab [documented: GECK wiki
     // Traits Tab - NPC, Traits Tab - Creatures], so a templated actor takes it from its
@@ -2673,6 +2747,102 @@ fn saving_functions_ask_the_engine() {
         g.call_function(&ctx, &[]);
     }
     assert_eq!((g.ui.autosaves, g.ui.system_saves, g.ui.force_saves), (2, 2, 2));
+}
+
+/// #10011: an actor a hit leaves with less than 1 point of Health is dead of that hit and
+/// keeps the fraction; with 1 point it lives. The kill is credited once: the next hit is
+/// one on a corpse.
+#[test]
+fn a_hit_that_leaves_less_than_a_point_of_health_kills() {
+    use fnv_game::combat::{health_text, HitInfo};
+    let f = fixture();
+    let npc = FormId(NPC_REF);
+    let by_player = HitInfo { attacker: Some(FormId::PLAYER_REF), ..HitInfo::default() };
+    let new = || {
+        let mut g = game(&f);
+        g.new_game();
+        assert_eq!(g.max_health(npc), 55.0);
+        g
+    };
+    for (damage, left, dead) in [(54.0, 1.0, false), (54.01, 0.99, true), (54.875, 0.125, true), (55.0, 0.0, true), (53.5, 1.5, false)] {
+        let mut g = new();
+        let r = g.hit(npc, damage, by_player);
+        assert!((r.health - left).abs() < 1e-9 && r.died == dead && g.is_dead(npc) == dead, "{damage}: {r:?}");
+        assert_eq!((r.xp, g.player.xp), if dead { (20.0, 20.0) } else { (0.0, 0.0) }, "{damage}");
+        assert_eq!(r.overkill, 0.0, "no more than it had");
+        if dead {
+            let killing = g.extra[&npc].killing_hit;
+            let kills = g.player.dead_count.clone();
+            let again = g.hit(npc, 20.0, by_player);
+            assert!(again.corpse && !again.died && again.dealt == 0.0 && again.xp == 0.0, "{again:?}");
+            assert_eq!((g.player.xp, again.health), (20.0, r.health), "credited once, the fraction kept");
+            assert_eq!((g.extra[&npc].killing_hit, &g.player.dead_count), (killing, &kills));
+        }
+    }
+    // Ten hits that add up to 54, whatever the sum's last digits: 1 left, alive.
+    let mut g = new();
+    for _ in 0..10 {
+        assert!(!g.hit(npc, 5.4, by_player).died);
+    }
+    assert!((g.hit(npc, 0.0, by_player).health - 1.0).abs() < 1e-6 && !g.is_dead(npc));
+    // A fall or a blast: nobody to credit.
+    let mut g = new();
+    let r = g.hit(npc, 54.5, HitInfo { location: -1, ..HitInfo::default() });
+    assert!(r.died && r.xp == 0.0 && g.extra[&npc].killer.is_none());
+    // An effect over time: its caster's kill, once.
+    let mut g = new();
+    g.effect_health_damage(npc, 54.0, Some(FormId::PLAYER_REF));
+    assert!(!g.is_dead(npc));
+    g.effect_health_damage(npc, 0.25, Some(FormId::PLAYER_REF));
+    assert!(g.is_dead(npc) && g.extra[&npc].killer == Some(FormId::PLAYER_REF));
+    g.effect_health_damage(npc, 1.0, Some(FormId::PLAYER_REF));
+    assert_eq!((g.player.xp, fnv_game::functions::actor_value(&mut g, npc, 16)), (20.0, Ok(0.75)));
+    // An essential actor is knocked out with 1 left instead, by a hit and by an effect.
+    for effect in [false, true] {
+        let mut g = new();
+        g.extra.entry(npc).or_default().essential = Some(true);
+        if effect {
+            g.effect_health_damage(npc, 54.5, Some(FormId::PLAYER_REF));
+        } else {
+            assert!(g.hit(npc, 54.5, by_player).knocked_out);
+        }
+        assert!(!g.is_dead(npc) && g.knockout(npc).is_some());
+        assert_eq!(fnv_game::functions::actor_value(&mut g, npc, 16), Ok(1.0));
+    }
+    // The player goes by the same limit.
+    let mut g = new();
+    let p = FormId::PLAYER_REF;
+    let health = fnv_game::functions::actor_value(&mut g, p, 16).unwrap();
+    assert!(!g.hit(p, health - 1.0, HitInfo::default()).died);
+    assert!(g.hit(p, 0.5, HitInfo::default()).died && g.is_dead(p));
+    let texts = [0.125, 0.001, 0.0, 1.0, 24.6].map(health_text);
+    assert_eq!(texts, ["0.12", "0.01", "0", "1", "25"]);
+}
+
+/// #10011: a save from before the rule can hold an actor alive with a fraction of a point.
+/// It loads alive and nobody is credited; neither time nor an effect that does nothing
+/// kills it, the next damage does, as one kill.
+#[test]
+fn an_actor_saved_alive_with_a_fraction_of_health_loads_alive() {
+    use fnv_game::combat::HitInfo;
+    let f = fixture();
+    let mut g = game(&f);
+    g.new_game();
+    let npc = FormId(NPC_REF);
+    // As such a save has it: the damage stands, nobody judged it.
+    fnv_game::functions::add_actor_value_damage(&mut g, npc, 16, 54.5);
+    let s = g.snapshot();
+    let world = World::restore(&f.forms, &f.refs, &s.sim).unwrap();
+    let mut g = fnv_extender::restore(&f.data, world, g.cfg, &s).unwrap();
+    for _ in 0..5 {
+        g.tick();
+    }
+    g.effect_health_damage(npc, 0.0, Some(FormId::PLAYER_REF));
+    assert!(!g.is_dead(npc) && g.player.xp == 0.0 && g.player.dead_count.is_empty());
+    assert_eq!(fnv_game::functions::actor_value(&mut g, npc, 16), Ok(0.5));
+    let r = g.hit(npc, 0.25, HitInfo { attacker: Some(FormId::PLAYER_REF), ..HitInfo::default() });
+    assert!(r.died && r.health == 0.25);
+    assert!(g.hit(npc, 5.0, HitInfo::default()).corpse);
 }
 
 #[test]
@@ -3323,10 +3493,18 @@ fn a_teammate_brought_along_leaves_the_foes_of_the_other_cell_behind() {
     g.awareness.actors.insert(npc, searching.clone());
     g.leave_foes_behind(npc);
     assert_eq!(g.awareness.state(npc), State::Alert);
-    // Left behind in the other cell: forgotten, and the search is over.
+    // Left behind in the other cell: forgotten, with what was measured of it, and the
+    // search is over (#8204: a reading kept here brought the foe back).
+    assert!(!g.apart(npc, foe));
     put(&mut g, foe, CELL);
+    assert!(g.apart(npc, foe) && g.apart(foe, npc) && !g.apart(npc, near));
+    let seen = fnv_game::detection::Detection { value: 50.0, band: Band::Detected, ..Default::default() };
+    for o in [foe, near] {
+        g.detection.record(npc, o, seen, g.time);
+    }
     g.leave_foes_behind(npc);
     assert_eq!(g.awareness.state(npc), State::Normal);
+    assert!(g.detection.get(npc, foe).is_none() && g.detection.get(npc, near).is_some());
     // One left behind, one in the new cell: only the first is forgotten.
     searching.targets.insert(near, target);
     g.awareness.actors.insert(npc, searching);
@@ -3705,6 +3883,8 @@ fn udf_fixture() -> Fixture {
         // Functions that return a lambda (#1088): two in one unit, one in another.
         (0x0000_0906u32, "TestMaker", "scn TestMaker\nint k\nint w\nBegin Function {w}\n  if w\n    SetFunctionValue ({k} => k + 100)\n  else\n    SetFunctionValue ({k} => k * 2)\n  endif\nEnd\n".to_string()),
         (0x0000_0907u32, "TestMaker2", "scn TestMaker2\nint k\nBegin Function {}\n  SetFunctionValue ({k} => k - 1)\nEnd\n".to_string()),
+        (0x0000_0908u32, "TestFlagsA", "scn TestFlagsA\nBegin Function {}\n  SetFunctionValue (GetGameRestarted) * 10 + (GetGameLoaded)\nEnd\n".to_string()),
+        (0x0000_0909u32, "TestFlagsB", "scn TestFlagsB\nBegin Function {}\n  SetFunctionValue (GetGameRestarted) * 10 + (GetGameLoaded)\nEnd\n".to_string()),
     ] {
         // TestFact calls itself: its own name resolves through a seed reference list.
         let c = if edid != "TestAdd" {
@@ -3962,6 +4142,12 @@ fn lambdas_and_the_array_functions_that_take_them() {
     let src = "array_var a\narray_var b\narray_var it\nlet a := Ar_List 1, 2, 3, 4\nlet b := Ar_Filter a, ({it} => *it > 2)\nlet TestGlobal := Ar_Size b";
     assert_eq!(global_after(&f, src), 2.0);
     let src = "array_var a\narray_var b\narray_var it\nlet a := Ar_List 1, 2, 3\nlet b := Ar_MapTo a, ({it} => *it * 10)\nlet TestGlobal := b[2]";
+    for (reverse, expected) in [(0, 123.0), (1, 321.0)] {
+        let sort = format!("array_var a\narray_var b\narray_var x\narray_var y\nlet a := Ar_List 3, 1, 2\nlet b := Ar_CustomSort a, ({{x, y}} => x[0] < y[0]), {reverse}\nlet TestGlobal := b[0] * 100 + b[1] * 10 + b[2]");
+        assert_eq!(global_after(&f, &sort), expected);
+    }
+    let visit = "array_var a\narray_var it\nlet a := Ar_List 1, 2, 3\nlet TestGlobal := 0\nAr_ForEach a, (Begin Function {it}\nlet TestGlobal := TestGlobal + *it\nEnd)";
+    assert_eq!(global_after(&f, visit), 6.0);
     assert_eq!(global_after(&f, src), 30.0);
 }
 
@@ -4471,15 +4657,39 @@ fn set_event_handler_and_alt_deduplicate_identical_registrations() {
 }
 
 #[test]
+fn plugin_queries_match_filenames_without_regard_to_case() {
+    use fnv_script::vm::XVal;
+    let f = udf_fixture();
+    let mut g = game(&f);
+    let mut query = |expr: &str| g.run_query(&format!("Begin Function {{}}\nSetFunctionValue ({expr})\nEnd\n"), Default::default()).unwrap();
+    assert_eq!(query("IsModLoaded \"uDF.ESM\""), XVal::Num(1.0));
+    assert_eq!(query("GetModIndex \"uDF.ESM\""), XVal::Num(0.0));
+    assert_eq!(query("IsModLoaded \"Missing.esp\""), XVal::Num(0.0));
+    assert_eq!(query("GetModIndex \"Missing.esp\""), XVal::Num(255.0));
+}
+
+#[test]
 fn get_game_loaded_and_restarted_are_true_once_per_script() {
     // [documented: GetGameLoaded; GetGameRestarted] once per script after a load / per
     // session; a session's SetEventHandler registrations carry over a load.
     let f = udf_fixture();
     let mut g = game(&f);
+    use fnv_script::vm::XVal;
+    let flags = |g: &mut fnv_game::Game, script: &str| {
+        g.run_query(&format!("Begin Function {{}}\nSetFunctionValue (Call {script})\nEnd\n"), Default::default()).unwrap()
+    };
+    for script in ["TestFlagsA", "TestFlagsB"] {
+        assert_eq!(flags(&mut g, script), XVal::Num(11.0));
+        assert_eq!(flags(&mut g, script), XVal::Num(0.0));
+    }
     g.run_source("SetEventHandler \"NVFTestEvent\" TestSet", Default::default()).unwrap();
     let session = g.take_session();
     let mut g2 = game(&f);
     g2.put_session(session);
+    for script in ["TestFlagsA", "TestFlagsB"] {
+        assert_eq!(flags(&mut g2, script), XVal::Num(1.0), "only GetGameLoaded resets on load");
+        assert_eq!(flags(&mut g2, script), XVal::Num(0.0));
+    }
     g2.run_source("DispatchEventAlt \"NVFTestEvent\" 3", Default::default()).unwrap();
     assert_eq!(g2.world.global(FormId(0x0000_0800)).unwrap(), 3.0, "the handler lasted for the session");
 }
@@ -4801,7 +5011,7 @@ fn message_ex_box_ex_and_debug_print() {
     // Task D4 [documented: MessageEx; MessageBoxEx; DebugPrint; SetDebugMode].
     let f = udf_fixture();
     let mut g = game(&f);
-    g.run_source("MessageEx \"n %g\", 3\nMessageBoxEx \"Pick|Ok|Cancel\"\nDebugPrint \"hidden\"\nSetDebugMode 1\nDebugPrint \"shown\"", Default::default()).expect("compiles");
+    g.run_source("MessageEx \"n %g\", 3\nMessageBoxEx \"Pick|Ok|Cancel\"\nDebugPrint \"hidden\"\nPrintDebug \"off\"\nSetDebugMode 1\nDebugPrint \"shown\"\nPrintDebug \"on\"\nPrintD \"alias\"", Default::default()).expect("compiles");
     let shown: Vec<(Option<String>, Vec<String>)> = g.events.iter().filter_map(|e| match &e.kind {
         EventKind::MessageShown { text, buttons, .. } => Some((text.clone(), buttons.clone())),
         _ => None,
@@ -4812,7 +5022,7 @@ fn message_ex_box_ex_and_debug_print() {
         EventKind::ScriptPrint { text, .. } => Some(text.as_str()),
         _ => None,
     }).collect();
-    assert_eq!(printed, ["shown"]);
+    assert_eq!(printed, ["shown", "on", "alias"]);
 }
 
 #[test]
@@ -5691,7 +5901,7 @@ fn generic_form_lists_and_animation_lists_change_for_the_session() {
 }
 
 // Contested rule, docs/handoff/contested-rules.md (#7902): change it only with newer evidence there.
-// contested-rule: generic-add-form-index [observed: core_13_generic_add_form_split, w4d_04_generic_form_neg_idx, w6t2p3_25_generic_form_real_flst] [hypothesis: which entry a negative GenericDeleteForm takes out]
+// contested-rule: generic-add-form-index [observed: core_13_generic_add_form_split, w4d_04_generic_form_neg_idx, w6t2p3_25_generic_form_real_flst, o45n_generic_form_7902, p89a_generic_form_leveled_spells_7902]
 #[test]
 fn generic_form_lists_validate_target_type_and_past_end_index() {
     // [observed: 2026-11-23, GSDocMitchellHouse (0x00103DF9), Fallout: New Vegas
@@ -6130,6 +6340,7 @@ fn jip_batch_four_reads_the_game_state() {
     q(&mut g, "SetGlobalRef TestRefGlobal TestClass");
     assert_eq!(n(&mut g, "GetGlobalRef TestRefGlobal"), XVal::Ref(0x0000_0A01));
     // The form is the global's own value: its float's bits are the form ID [observed: jip4].
+    assert_eq!(n(&mut g, "GetGlobalVariable TestRefGlobal"), XVal::Num(f64::from(f32::from_bits(0x0000_0A01))));
     assert_eq!(n(&mut g, "GetGlobalValue TestRefGlobal"), XVal::Num(f64::from(f32::from_bits(0x0000_0A01))));
     q(&mut g, "PlayerREF.SetGlobalRef TestRefGlobal");
     assert_eq!(n(&mut g, "GetGlobalRef TestRefGlobal"), XVal::Ref(FormId::PLAYER_REF.0), "the calling reference");
@@ -6363,6 +6574,240 @@ fn console_plm_clm_s1st_setvel_and_the_small_ones() {
     assert_eq!(g.race_menu, fnv_game::game::RaceMenu::Creator);
 }
 
+// #8804. Each quest pays on every GameMode run and counts runs independently.
+fn replay_fixture() -> Fixture {
+    const REWARD_XP: u16 = 0x1177; // schemas/script/functions.json
+    let body = [set(var(b's', 1), ex(&[var(b's', 1), a("1"), a("+")])), call(REWARD_XP, &[n(7)])].concat();
+    let mut subs = vec![sub(b"EDID", z("ReplayScript"))];
+    subs.extend(unit(1, &script(&[(0, None, body)]), &[(1, "runs", 1)], &[]));
+    let scpt = record(b"SCPT", 0, QUEST_SCRIPT, &subs);
+    let quest = |id, name: &str, delay: f32| {
+        let mut fields = vec![
+            sub(b"EDID", z(name)),
+            sub(b"SCRI", QUEST_SCRIPT.to_le_bytes().to_vec()),
+            sub(b"DATA", [vec![0; 4], delay.to_le_bytes().to_vec()].concat()),
+            sub(b"INDX", 10i16.to_le_bytes().to_vec()),
+            sub(b"QSDT", vec![0]),
+            sub(b"INDX", 20i16.to_le_bytes().to_vec()),
+            sub(b"QSDT", vec![fnv_game::quest::STAGE_COMPLETE]),
+        ];
+        if id == QUEST {
+            fields.push(sub(b"INDX", 30i16.to_le_bytes().to_vec()));
+            fields.push(sub(b"QSDT", vec![0]));
+            fields.extend(unit(0, &call(SET_STAGE, &[r(1), n(10)]), &[], &[QUEST + 2]));
+        }
+        record(b"QUST", 0, id, &fields)
+    };
+    let quests = [quest(QUEST, "Slow", 0.5), quest(QUEST + 2, "Fast", 0.25), quest(QUEST + 3, "Live", 0.25)].concat();
+    // One quest completed finishes this challenge (DATA type 11 = a statistic, value1 0 =
+    // Quests Completed); its reward script pays 100 XP.
+    let mut reward = vec![sub(b"EDID", z("ReplayChallengeScript"))];
+    let pay = script(&[(fnv_game::game::event::SCRIPT_EFFECT_START, None, call(REWARD_XP, &[n(100)]))]);
+    reward.extend(unit(0x100, &pay, &[], &[]));
+    let challenge_script = record(b"SCPT", 0, QUEST + 4, &reward);
+    let challenge = record(
+        b"CHAL",
+        0,
+        QUEST + 5,
+        &[sub(b"EDID", z("ReplayChallenge")), sub(b"SCRI", (QUEST + 4).to_le_bytes().to_vec()), sub(b"DATA", [[11u32, 1, 0, 0].map(u32::to_le_bytes).concat(), vec![0; 8]].concat())],
+    );
+    let scripts = [scpt, challenge_script].concat();
+    fixture_from_bytes(&[tes4(), top(b"SCPT", &scripts), top(b"QUST", &quests), top(b"CHAL", &challenge)].concat())
+}
+
+fn replay_stage(g: &mut Game, quest: FormId, stage: i32) {
+    g.player.claims.stages.entry(quest).or_default().push(fnv_game::coop_joint::ClaimedStage { stage, line: None });
+    g.replay_claims();
+}
+
+#[test]
+fn replay_waits_for_each_quest_after_loading_and_menu_mode() {
+    let f = replay_fixture();
+    let mut g = game(&f);
+    g.new_game();
+    g.cfg.frame_seconds = 0.25;
+    let fast = FormId(QUEST + 2);
+    let live = FormId(QUEST + 3);
+    g.start_quest(fast);
+    g.start_quest(live);
+    let xp = g.player.xp;
+    replay_stage(&mut g, q(), 10);
+    replay_stage(&mut g, fast, 10);
+    g.loading = true;
+    g.frames(2);
+    g.loading = false;
+    g.menu = Some(fnv_game::game::menus::INVENTORY);
+    g.frames(2);
+    g.menu = None;
+    g.tick();
+    assert_eq!(g.var(InstKey::Quest { quest: fast }, 1), Value::Num(1.0));
+    assert_eq!(g.player.xp, xp + 7.0, "only the unrelated quest pays");
+    g.tick();
+    assert_eq!(g.var(InstKey::Quest { quest: q() }, 1), Value::Num(1.0));
+    assert_eq!(g.player.xp, xp + 21.0, "fast pays again while slow runs muted");
+    g.frames(2);
+    assert_eq!(g.player.xp, xp + 56.0, "all later runs pay");
+    assert!(!g.coop_replaying);
+}
+
+#[test]
+fn replay_does_not_mute_live_rewards_or_a_restarted_quest() {
+    let f = replay_fixture();
+    let mut g = game(&f);
+    g.new_game();
+    g.cfg.frame_seconds = 0.5;
+    let xp = g.player.xp;
+    g.start_quest(q());
+    assert!(g.replay_claims().is_empty());
+    assert!(!serde_json::to_string(&g.snapshot()).unwrap().contains("coop_replay_hold"));
+    g.tick();
+    assert_eq!(g.player.xp, xp + 7.0);
+    replay_stage(&mut g, q(), 99);
+    g.tick();
+    assert_eq!(g.player.xp, xp + 14.0, "undefined stage");
+    replay_stage(&mut g, q(), 10);
+    g.start_quest(FormId(QUEST + 2));
+    g.tick();
+    assert_eq!(g.player.xp, xp + 21.0, "same frame, different quest");
+    let mut restarted = game(&f);
+    restarted.new_game();
+    replay_stage(&mut restarted, q(), 10);
+    restarted.stop_quest(q());
+    restarted.start_quest(q());
+    let before = restarted.player.xp;
+    restarted.frames(30);
+    assert_eq!(restarted.player.xp, before + 7.0);
+
+    let mut reset = game(&f);
+    reset.new_game();
+    replay_stage(&mut reset, q(), 10);
+    let ctx = Ctx { unit: "test".into(), opcode: 0x11DB, on: None, self_ref: None, action_ref: None, quest: None, inst: None, in_condition: false };
+    reset.call_function(&ctx, &[ArgValue::Value(Value::Ref(QUEST))]); // ResetQuest
+    reset.start_quest(q());
+    let before = reset.player.xp;
+    reset.frames(30);
+    assert_eq!(reset.player.xp, before + 7.0);
+}
+
+#[test]
+fn replay_includes_claims_set_by_an_earlier_result_and_skips_guest_story_ticks() {
+    let f = replay_fixture();
+    let mut g = game(&f);
+    g.new_game();
+    g.cfg.frame_seconds = 0.25;
+    let fast = FormId(QUEST + 2);
+    for (quest, stage) in [(q(), 30), (fast, 10)] {
+        g.player.claims.stages.entry(quest).or_default().push(fnv_game::coop_joint::ClaimedStage { stage, line: None });
+        g.player.claims.order.push(quest);
+    }
+    let xp = g.player.xp;
+    assert_eq!(g.replay_claims().len(), 1, "the first result already set the second stage");
+    g.world_logic_off = true;
+    g.story_plugins = vec![0];
+    g.frames(2);
+    g.world_logic_off = false;
+    g.tick();
+    assert_eq!(g.var(InstKey::Quest { quest: fast }, 1), Value::Num(1.0));
+    assert_eq!(g.player.xp, xp);
+    g.tick();
+    assert_eq!(g.player.xp, xp + 7.0);
+}
+
+#[test]
+fn replay_holds_a_quest_a_result_moves_though_no_claim_names_it() {
+    let f = replay_fixture();
+    let mut g = game(&f);
+    g.new_game();
+    g.cfg.frame_seconds = 0.25;
+    let fast = FormId(QUEST + 2);
+    let xp = g.player.xp;
+    replay_stage(&mut g, q(), 30);
+    assert!(g.quest_state(fast).stages_done.contains(&10), "the first quest's result set it");
+    g.tick();
+    assert_eq!(g.var(InstKey::Quest { quest: fast }, 1), Value::Num(1.0));
+    assert_eq!(g.player.xp, xp, "its first run is part of the replay");
+    // Slow's own first run, muted too, comes on the same frame as this one.
+    g.tick();
+    assert_eq!(g.var(InstKey::Quest { quest: fast }, 1), Value::Num(2.0));
+    assert_eq!(g.player.xp, xp + 7.0);
+}
+
+#[test]
+fn replay_restarts_a_helper_on_a_repeated_stage_without_paying_again() {
+    let mut f = replay_fixture();
+    let fast = FormId(QUEST + 2);
+    f.data.quests.get_mut(&fast).unwrap().flags |= fnv_game::quest::ALLOW_REPEATED_STAGES;
+    let mut g = game(&f);
+    g.new_game();
+    g.cfg.frame_seconds = 0.25;
+    assert!(g.set_stage(fast, 10));
+    assert!(g.stop_quest(fast));
+    let xp = g.player.xp;
+    replay_stage(&mut g, q(), 30);
+    g.tick();
+    assert_eq!(g.var(InstKey::Quest { quest: fast }, 1), Value::Num(1.0));
+    assert_eq!(g.player.xp, xp);
+    g.tick();
+    assert_eq!(g.player.xp, xp + 7.0);
+}
+
+#[test]
+fn replay_pays_no_xp_for_a_challenge_its_completed_quest_finishes() {
+    let f = replay_fixture();
+    let mut live = game(&f);
+    live.new_game();
+    let xp = live.player.xp;
+    live.set_stage(q(), 20);
+    live.tick();
+    assert_eq!(live.player.xp, xp + 100.0, "a quest completed in play pays the challenge");
+
+    let mut g = game(&f);
+    g.new_game();
+    let xp = g.player.xp;
+    replay_stage(&mut g, q(), 20);
+    assert!(g.player.challenges[&FormId(QUEST + 5)].completed);
+    g.loading = true;
+    g.frames(2);
+    g.loading = false;
+    g.tick();
+    assert_eq!(g.player.xp, xp);
+    assert!(!g.coop_replaying);
+}
+
+#[test]
+fn replay_completion_does_not_claim_a_hosts_live_script_xp() {
+    use fnv_game::coop_rewards::SCRIPT_XP;
+    let f = replay_fixture();
+    let mut g = game(&f);
+    g.new_game();
+    g.coop_rewards.on = true;
+    replay_stage(&mut g, q(), 20);
+    assert_eq!(g.coop_rewards.ended, [(q(), false)]);
+    g.start_quest(FormId(QUEST + 3));
+    g.cfg.frame_seconds = 0.25;
+    g.tick();
+    let due: Vec<_> = g.coop_rewards.due(u64::MAX).iter().map(|r| (r.quest, r.xp, r.caps)).collect();
+    assert_eq!(due, [(SCRIPT_XP, 7.0, 0)]);
+}
+
+#[test]
+fn replay_survives_a_save_before_a_waited_hour() {
+    let f = replay_fixture();
+    let mut g = game(&f);
+    g.new_game();
+    replay_stage(&mut g, q(), 10);
+    let snap: fnv_game::game::GameSnapshot = serde_json::from_str(&serde_json::to_string(&g.snapshot()).unwrap()).unwrap();
+    let world = World::restore(&f.forms, &f.refs, &snap.sim).unwrap();
+    let mut back = fnv_extender::restore(&f.data, world, GameConfig::default(), &snap).unwrap();
+    let xp = back.player.xp;
+    back.begin_rest(false, 2);
+    back.run_quests_for_waited_hour(120.0);
+    assert_eq!(back.var(InstKey::Quest { quest: q() }, 1), Value::Num(1.0));
+    assert_eq!(back.player.xp, xp);
+    back.run_quests_for_waited_hour(120.0);
+    assert_eq!(back.player.xp, xp + 7.0);
+}
+
 /// A co-op guest takes a quest's reward the host completed: the XP as
 /// RewardXP gives it. On a host, caps that reach the player count towards the reward of
 /// a quest completed around then (`coop_rewards`). (The fixture has no caps form, so the
@@ -6386,7 +6831,7 @@ fn a_guest_takes_the_hosts_quest_reward() {
     let frame = g.frame;
     g.coop_rewards.completed(frame, FormId(QUEST));
     let due = g.coop_rewards.due(frame + fnv_game::coop_rewards::AFTER);
-    assert_eq!(due, [fnv_game::coop_rewards::QuestReward { quest: FormId(QUEST), xp: 0.0, caps: 40 }]);
+    assert_eq!(due, [fnv_game::coop_rewards::QuestReward { quest: FormId(QUEST), award: 1, xp: 0.0, caps: 40 }]);
 }
 
 // ---- TTW's extender functions (issue #1408, crate::nvse_ttw) -------------------------
@@ -6684,22 +7129,92 @@ fn built_in_plugins_report_installed() {
     let f = udf_fixture();
     let mut g = game(&f);
     let q = |g: &mut fnv_game::Game, body: &str| g.run_query(&format!("Begin Function {{ }}\nSetFunctionValue ({body})\nEnd\n"), Default::default());
-    for name in ["JIP NVSE Plugin", "JohnnyGuitarNVSE", "ShowOffNVSE Plugin", "SUP NVSE Plugin", "JIP PP LN", "CUI", "AnhNVSE", "Extensions for NVSE", "UI Organizer Plugin", "hNVSE", "Improved Console", "sup nvse plugin"] {
+    for name in [
+        "JIP NVSE Plugin",
+        "JohnnyGuitarNVSE",
+        "ShowOffNVSE Plugin",
+        "SUP NVSE Plugin",
+        "JIP PP LN",
+        "CacheUI",
+        "CUI",
+        "AnhNVSE",
+        "Extensions for NVSE",
+        "Plugins+",
+        "UI Organizer Plugin",
+        "hNVSE",
+        "Improved Console",
+        "MLF",
+        "Book Menu Restored",
+        "ttw_nvse",
+        "sup nvse plugin",
+    ] {
         assert_eq!(q(&mut g, &format!("IsPluginInstalled \"{name}\"")), Ok(XVal::Num(1.0)), "{name}");
         let Ok(XVal::Num(v)) = q(&mut g, &format!("GetPluginVersion \"{name}\"")) else { panic!("{name}") };
         assert!(v > 0.0, "{name}: {v}");
     }
-    // A version a mod asks for "at least" is met where none was read in the original.
-    assert_eq!(q(&mut g, "GetPluginVersion \"SUP NVSE Plugin\" >= 250"), Ok(XVal::Num(1.0)));
+    // Climate Control NVSE registers version 0 (distinct from absent -1).
+    assert_eq!(q(&mut g, "IsPluginInstalled \"ClimateControl\""), Ok(XVal::Num(1.0)));
+    assert_eq!(q(&mut g, "GetPluginVersion \"ClimateControl\""), Ok(XVal::Num(0.0)));
+    // Exact observed versions for built-in plugins (JIP LN stays 57.3; JIP PP LN reports
+    // 57.55 [design] so >= 57.54 checks pass while > 57.30 && <= 57.54 checks do not trip).
+    assert_eq!(q(&mut g, "GetPluginVersion \"JIP NVSE Plugin\""), Ok(XVal::Num(57.3)));
+    assert_eq!(q(&mut g, "GetPluginVersion \"JIP PP LN\""), Ok(XVal::Num(57.55)));
+    assert_eq!(q(&mut g, "GetPluginVersion \"JIP PP LN\" > 57.30 && GetPluginVersion \"JIP PP LN\" <= 57.54"), Ok(XVal::Num(0.0)));
+    assert_eq!(q(&mut g, "GetPluginVersion \"JIP PP LN\" >= 57.54"), Ok(XVal::Num(1.0)));
+    assert_eq!(q(&mut g, "GetPluginVersion \"SUP NVSE Plugin\""), Ok(XVal::Num(855.0)));
+    assert_eq!(q(&mut g, "GetPluginVersion \"AnhNVSE\""), Ok(XVal::Num(131.0)));
+    assert_eq!(q(&mut g, "GetPluginVersion \"Extensions for NVSE\""), Ok(XVal::Num(20.0)));
+    assert_eq!(q(&mut g, "GetPluginVersion \"Plugins+\""), Ok(XVal::Num(17600.0)));
+    assert_eq!(q(&mut g, "GetPluginVersion \"CacheUI\""), Ok(XVal::Num(125.0)));
+    assert_eq!(q(&mut g, "GetPluginVersion \"MLF\""), Ok(XVal::Num(7.0)));
+    assert_eq!(q(&mut g, "GetPluginVersion \"ttw_nvse\""), Ok(XVal::Num(333.0)));
+    assert_eq!(q(&mut g, "GetPluginVersion \"Book Menu Restored\""), Ok(XVal::Num(1.0)));
     assert_eq!(q(&mut g, "GetPluginVersion \"CUI\""), Ok(XVal::Num(120.0)));
     assert_eq!(q(&mut g, "GetPluginVersion \"Improved Console\""), Ok(XVal::Num(3.0)));
+    assert_eq!(q(&mut g, "GetPluginVersion \"UI Organizer Plugin\""), Ok(XVal::Num(230.0)));
     // No script functions; the engine does their work itself (#4491).
     assert_eq!(q(&mut g, "GetPluginVersion \"Engine Optimizations\""), Ok(XVal::Num(100.0)));
     assert_eq!(q(&mut g, "GetPluginVersion \"HighResLocalMaps\""), Ok(XVal::Num(12.0)));
-    for name in ["yUI", "NVTF", "No Such Plugin"] {
+    // IsDLLLoaded matches observed bare stems without `.dll` suffix.
+    for stem in [
+        "mlf",
+        "supnvse",
+        "anhnvse",
+        "climatecontrol",
+        "ttw_nvse",
+        "bookmenurestored",
+        "ui_organizer",
+        "improved_console",
+        "hnvse",
+        "engineoptimizations",
+        "highreslocalmaps",
+        "nvse_extender",
+        "vanillapluginsplus",
+        "cacheui",
+    ] {
+        assert_eq!(q(&mut g, &format!("IsDLLLoaded \"{stem}\"")), Ok(XVal::Num(1.0)), "{stem}");
+        assert_eq!(q(&mut g, &format!("IsDLLLoaded \"{stem}.dll\"")), Ok(XVal::Num(0.0)), "{stem}.dll");
+    }
+    // Absent / dynamically-gated / intentional non-installed plugins stay 0 / -1 in vanilla.
+    for name in [
+        "yUI",
+        "pn_nvse",
+        "One One One One",
+        "vheyes-nvse",
+        "NVTF",
+        "NewVegasReloaded",
+        "hot_reload",
+        "No Such Plugin",
+    ] {
         assert_eq!(q(&mut g, &format!("IsPluginInstalled \"{name}\"")), Ok(XVal::Num(0.0)), "{name}");
         assert_eq!(q(&mut g, &format!("GetPluginVersion \"{name}\"")), Ok(XVal::Num(-1.0)), "{name}");
     }
+    assert_eq!(q(&mut g, "IsDLLLoaded \"pn_nvse\""), Ok(XVal::Num(0.0)));
+    // Staging Project Nevada's plugin file activates dynamic pn_nvse reporting (v2).
+    assert!(g.mod_files.write_bytes("NVSE\\Plugins\\pn_nvse.dll", b""));
+    assert_eq!(q(&mut g, "IsPluginInstalled \"pn_nvse\""), Ok(XVal::Num(1.0)));
+    assert_eq!(q(&mut g, "GetPluginVersion \"pn_nvse\""), Ok(XVal::Num(2.0)));
+    assert_eq!(q(&mut g, "IsDLLLoaded \"pn_nvse\""), Ok(XVal::Num(1.0)));
 }
 
 /// The test aid's list of what scripts ask about plugins (`fnv_game::plugin_questions`):

@@ -46,6 +46,7 @@ use bevy::prelude::*;
 use fnv_combat::data::{mod_flag, WeaponStats};
 use fnv_sim::inventory::Extra;
 use fnv_sim::{FormId, World};
+use fnv_util::words::{tr, trf};
 
 /// The list and its rows [documented: `IMM_ItemModList`, the template].
 const LIST: Rect = Rect { min: Vec2::new(-15.0, 75.0), max: Vec2::new(415.0, 543.0) };
@@ -277,18 +278,18 @@ pub fn effect_text(effect: Option<&str>, a: f32) -> Option<String> {
         s.trim_end_matches('0').trim_end_matches('.').to_string()
     };
     Some(match effect? {
-        "Increase Weapon Damage" => format!("Damage + {}", n(a)),
-        "Increase Clip Capacity" => format!("Ammunition capacity + {}", n(a)),
-        "Decrease Spread" => format!("Spread - {}", n(a)),
-        "Decrease Weight" => format!("Weight - {}", n(a)),
-        "Increase Max. Condition" => format!("Maximum condition + {}", n(a)),
-        "Increase Rate of Fire" => format!("Rate of fire + {}%", n(a * 100.0)),
-        "Increase Zoom" => "Zoom increased".to_string(),
-        "Split Beam" => format!("Beams + {}", n(a)),
-        "Silence" | "Suppressor" => "Silenced".to_string(),
-        "Increase Projectile Speed" => format!("Projectile speed x {}", n(a)),
-        "Regenerate Ammo (shots)" => "Every fourth shot is free".to_string(),
-        "Regenerate Ammo (seconds)" => format!("Recharge time + {} s", n(a)),
+        "Increase Weapon Damage" => trf("Damage + {n}", &[("n", &n(a))]),
+        "Increase Clip Capacity" => trf("Ammunition capacity + {n}", &[("n", &n(a))]),
+        "Decrease Spread" => trf("Spread - {n}", &[("n", &n(a))]),
+        "Decrease Weight" => trf("Weight - {n}", &[("n", &n(a))]),
+        "Increase Max. Condition" => trf("Maximum condition + {n}", &[("n", &n(a))]),
+        "Increase Rate of Fire" => trf("Rate of fire + {n}%", &[("n", &n(a * 100.0))]),
+        "Increase Zoom" => tr("Zoom increased").to_string(),
+        "Split Beam" => trf("Beams + {n}", &[("n", &n(a))]),
+        "Silence" | "Suppressor" => tr("Silenced").to_string(),
+        "Increase Projectile Speed" => trf("Projectile speed x {n}", &[("n", &n(a))]),
+        "Regenerate Ammo (shots)" => tr("Every fourth shot is free").to_string(),
+        "Regenerate Ammo (seconds)" => trf("Recharge time + {n} s", &[("n", &n(a))]),
         _ => return None,
     })
 }
@@ -480,14 +481,14 @@ pub fn figure(effect: Option<&str>, w: &WeaponStats, condition: f32) -> Option<(
     let n = |title, v: f32, decimals: bool| Some((title, if decimals { format!("{v:.2}") } else { format!("{v:.0}") }, Some(v)));
     match effect? {
         "Increase Weapon Damage" => n(super::labels::built_in_label("sInventoryDamage"), w.base_damage as f32, false),
-        "Increase Clip Capacity" => n("Clip", w.clip_size as f32, false),
-        "Decrease Spread" => n("Spread", w.min_spread, true),
+        "Increase Clip Capacity" => n(tr("Clip"), w.clip_size as f32, false),
+        "Decrease Spread" => n(tr("Spread"), w.min_spread, true),
         "Decrease Weight" => n(super::labels::built_in_label("sInventoryWeightUpper"), w.weight, true),
-        "Increase Max. Condition" => n("Max CND", w.health as f32, false),
-        "Increase Rate of Fire" => n("DPS", super::items::weapon_dps(w, condition), false),
-        "Increase Zoom" => n("Zoom", w.sight_fov, false),
-        "Split Beam" => n("Beams", w.projectile_count.max(1) as f32, false),
-        "Silence" | "Suppressor" => Some(("Noise", w.sound_level.clone().unwrap_or_default(), None)),
+        "Increase Max. Condition" => n(tr("Max CND"), w.health as f32, false),
+        "Increase Rate of Fire" => n(super::labels::built_in_label("sInventoryDamagePerSecond"), super::items::weapon_dps(w, condition), false),
+        "Increase Zoom" => n(tr("Zoom"), w.sight_fov, false),
+        "Split Beam" => n(tr("Beams"), w.projectile_count.max(1) as f32, false),
+        "Silence" | "Suppressor" => Some((tr("Noise"), w.sound_level.clone().unwrap_or_default(), None)),
         _ => None,
     }
 }
@@ -660,7 +661,7 @@ mod tests {
     /// A world over the pistol and its mods (leaked: a test's world lives as long).
     fn store() -> fnv_sim::World<'static> {
         let mut f = fnv_sim::forms::FormStore::default();
-        for (id, kind, name) in [(GUN, ItemKind::Weapon, "10mm Pistol"), (MAGS, ItemKind::ItemMod, "10mm Pistol Extended Mags"), (SIGHT, ItemKind::ItemMod, "10mm Pistol Laser Sight"), (SILENCER, ItemKind::ItemMod, "10mm Pistol Silencer")] {
+        for (id, kind, name) in [(GUN, ItemKind::Weapon, "11mm Pistol"), (MAGS, ItemKind::ItemMod, "11mm Pistol Longer Magazine"), (SIGHT, ItemKind::ItemMod, "11mm Pistol Laser Sight"), (SILENCER, ItemKind::ItemMod, "11mm Pistol Silencer")] {
             let it = Item { kind, value: Some(10), money: None, auto_worth: None, weight: Some(1.0), slots: None, projectile: None, health: None, non_playable: false, cant_drop: false, armor_class: Default::default(), power_armor: false, armor_dr: None, armor_dt: None, weapon_damage: None, weight_mods: [0.0; 3], drawable: false, not_for_npcs: false, thrown: false, quest_item: false, icon: Some(format!("{name}.dds")), placed_count: None, teaches: None, cant_be_taken: false, modulates_voice: false, weapon_traits: None };
             f.bases.insert(id, BaseForm { id, sig: *b"WEAP", edid: None, name: Some(name.into()), script: None, prompt: None, voice_filter: false, data: BaseData::Item(it) });
         }
@@ -688,7 +689,7 @@ mod tests {
         // name says so.
         let o = offer(&groups, &forms, &pistol(), GUN, Some(1.0), 1, false).unwrap();
         assert_eq!(o.choices.iter().map(|c| (c.item, c.attached)).collect::<Vec<_>>(), vec![(MAGS, true), (SILENCER, false)]);
-        assert_eq!(o.name, "10mm Pistol +");
+        assert_eq!(o.name, "11mm Pistol +");
         // Nothing carried: the menu still opens, empty. A weapon without slots: no offer.
         let bare = vec![(GUN, on, 1)];
         assert!(offer(&bare, &forms, &pistol(), GUN, Some(1.0), 0, true).unwrap().choices.is_empty());
@@ -745,7 +746,7 @@ mod tests {
         let cmp = |selected: usize| compare(&Session { offer: offer.clone(), first: 0, selected }, &pistol());
         let weapon = cmp(0);
         assert_eq!((weapon.now.map(|f| f.1), weapon.after, weapon.gain, weapon.condition), (Some("22".to_string()), None, None, 1.0));
-        let mags = cmp(at("Mags"));
+        let mags = cmp(at("Magazine"));
         assert_eq!((mags.now.map(|f| f.1), mags.after.flatten().map(|f| f.1), mags.gain.as_deref()), (Some("12".into()), Some("16".into()), Some("+4")));
         let sight = cmp(at("Sight"));
         assert_eq!((sight.now.map(|f| f.1), sight.after.flatten().map(|f| f.1), sight.gain.as_deref()), (Some("0.80".into()), Some("0.40".into()), Some("-0.40")));

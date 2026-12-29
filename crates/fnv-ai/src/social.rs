@@ -27,7 +27,10 @@
 //!   another for [`IDLE_LINE_GAP`] seconds, and the actor that said it none for
 //!   [`IDLE_LINE_AGAIN`]. An actor the player comes up to while the area waits has
 //!   missed its hello, as one that has said it (so a crowd does not greet one after
-//!   another once the wait is over). No line said of late is said again, by anyone
+//!   another once the wait is over). So has one in a combat state (Alert, Combat, Lost)
+//!   with the player that close, whoever it fights: it greets neither during the fight
+//!   nor right after it [design: a raider fighting the player said hello as soon as its
+//!   battle cry was over]. No line said of late is said again, by anyone
 //!   (`Game::say_hello_fresh`, `fnv_game::dialogue::IDLE_LINE_MEMORY`) [design: owner's
 //!   playtest 2026-11-11, #2156: NPCs "way too talkative", the same line from everyone
 //!   in the Legion's Fort, idle lines through walls, "the proximity cut down 33%"].
@@ -45,7 +48,7 @@
 //!   nearest actor that may take part, for whom the starter has a HELLO line (Link From
 //!   blank) and to whom it has a way, within `fAISocialRadiusToTriggerConversationInterior`
 //!   (1000) indoors and `fAISocialRadiusToTriggerConversation` outdoors (not in the
-//!   masters: the indoor value stands in). Only an actor the player stands next to
+//!   masters: seeded at the same 1000 [hypothesis]). Only an actor the player stands next to
 //!   starts one: the player within [`CHAT_NEAR_PLAYER`] of the starter or its partner, in
 //!   the same space [owner's playtest list 5 item 28: "NPC idle conversations trigger too
 //!   far away: the player must stand next to them"; the distance is a stand-in].
@@ -196,6 +199,9 @@ pub(crate) struct Social {
     next_chat: BTreeMap<FormId, f64>,
     /// Actors that said hello, or missed it, and wait for the player to go away.
     greeted: BTreeSet<FormId>,
+    /// Actors whose body the last frame turned to a listener, a speaker or a Look's target
+    /// ([`Ai::turned_to_someone`]).
+    turned: BTreeSet<FormId>,
     /// When (`Game::time`) the loaded area may next hear an idle line ([`IDLE_LINE_GAP`]).
     next_idle_line: f64,
     /// Until when each actor that said an idle line says no other ([`IDLE_LINE_AGAIN`]).
@@ -255,6 +261,7 @@ impl Default for Social {
             next_try: None,
             next_chat: BTreeMap::new(),
             greeted: BTreeSet::new(),
+            turned: BTreeSet::new(),
             next_idle_line: 0.0,
             quiet: BTreeMap::new(),
             rng: Rng(0x5EED_C0DE),
@@ -291,7 +298,7 @@ struct Free<'a> {
 }
 
 fn setting(game: &Game, name: &str, default: f32) -> f32 {
-    game.world.forms.setting_f32(name).unwrap_or(default)
+    game.world.setting_f32(name).unwrap_or(default)
 }
 
 /// Whether an actor is in a combat state (Alert, Combat, Lost).
@@ -381,7 +388,17 @@ impl Ai {
         self.face_looks(game, dt);
         let now = game.time;
         let mut free: Vec<Free> = Vec::new();
+        let player = goal::place_of_ref(game, FormId::PLAYER_REF);
         for (&actor, a) in &self.agents {
+            // A moving fighter can finish the fight before it becomes free to greet.
+            if let Some(p) = player.filter(|_| self.is_high(actor) && here(game, actor)) {
+                let away = if a.walker.space == p.space { dist(a.walker.feet, p.pos) } else { f32::INFINITY };
+                if away > HELLO_DISTANCE * HELLO_REARM {
+                    self.social.greeted.remove(&actor);
+                } else if away <= HELLO_DISTANCE && in_combat(game, actor) {
+                    self.social.greeted.insert(actor);
+                }
+            }
             let Some(def) = a.package.and_then(|p| game.package_def(&p)) else { continue };
             let busy = a.activity == Activity::Travelling || a.talk.is_some() || a.chat.is_some() || a.search.is_some() || def.ty == PackageType::Sleep || asleep(game, actor, a);
             // Only actors in the loaded area talk (`crate::process`).
@@ -390,7 +407,6 @@ impl Ai {
             }
             free.push(Free { actor, at: Place { space: a.walker.space, pos: a.walker.feet }, def, seated: a.using.is_some() });
         }
-        let player = goal::place_of_ref(game, FormId::PLAYER_REF);
         let anywhere = self.cfg.chats_anywhere;
         let near_player = |at: &Place| player.is_some_and(|p| p.space == at.space && dist(p.pos, at.pos) <= CHAT_NEAR_PLAYER);
         let near = self.agents.iter().filter(|(id, a)| self.is_high(**id) && here(game, **id) && near_player(&Place { space: a.walker.space, pos: a.walker.feet })).count();
@@ -400,9 +416,6 @@ impl Ai {
         if let Some(p) = player {
             for f in &free {
                 let away = if f.at.space == p.space { dist(f.at.pos, p.pos) } else { f32::INFINITY };
-                if away > HELLO_DISTANCE * HELLO_REARM {
-                    self.social.greeted.remove(&f.actor);
-                }
                 if game.in_menu() || away > HELLO_DISTANCE || self.social.greeted.contains(&f.actor) || !allows(f.def, fallout::HELLOS_TO_PLAYER) || game.is_talking(f.actor) {
                     continue;
                 }
@@ -447,7 +460,7 @@ impl Ai {
             }
             let indoors = matches!(f.at.space, Space::Interior(_));
             let interior = setting(game, "fAISocialRadiusToTriggerConversationInterior", RADIUS);
-            let radius = if indoors { interior } else { setting(game, "fAISocialRadiusToTriggerConversation", interior) };
+            let radius = if indoors { interior } else { setting(game, "fAISocialRadiusToTriggerConversation", RADIUS) };
             let mut near: Vec<(f32, &Free)> = free
                 .iter()
                 .filter(|o| o.actor != f.actor && o.at.space == f.at.space && chats(o.def) && (anywhere || near_player(&f.at) || near_player(&o.at)))
@@ -866,7 +879,11 @@ impl Ai {
     /// partner turns to it as it comes. Not on furniture, on its way, or turning with its
     /// Dialogue package already; nor to one in another interior or worldspace, whose
     /// coordinates are not this space's [design: as a script's Look, #7056].
+    ///
+    /// The heading of the marker it stands at waits meanwhile, and is taken again once the
+    /// line is over, for as long as it stands there [design, #10468].
     fn face_listeners(&mut self, game: &mut Game, dt: f32) {
+        self.social.turned.clear();
         let mut pairs: Vec<(FormId, FormId)> = game.facings().into_iter().filter(|f| f.body).map(|f| (f.who, f.to)).collect();
         pairs.extend(self.agents.iter().filter_map(|(id, a)| match a.chat {
             Some(Chat::Waiting { starter }) => Some((*id, starter)),
@@ -881,9 +898,23 @@ impl Ai {
                 continue;
             }
             if let Some(at) = goal::place_of_ref(game, to).filter(|at| at.space == a.walker.space) {
+                let a = self.agents.get_mut(&who).expect("listed");
+                if a.face_to.is_none() && a.activity == Activity::There {
+                    // Only while it stands as the marker had it: one a script has turned
+                    // since does not go back to the marker's heading.
+                    a.face_to = a.faced.filter(|(h, feet)| *feet == a.walker.feet && heading_delta(a.walker.heading, *h).abs() < 1e-3).map(|(h, _)| h);
+                }
+                self.social.turned.insert(who);
                 self.face(game, who, at, dt);
             }
         }
+    }
+
+    /// Whether `actor`'s body is turned to someone now, so that the heading of the place it
+    /// stands at ([`crate::Agent::face_to`]) has to wait: it says a line to someone, hears
+    /// one in a conversation, waits for a partner, or a script's Look turns it whole.
+    pub(crate) fn turned_to_someone(&self, actor: FormId) -> bool {
+        self.social.turned.contains(&actor) || self.agents.get(&actor).is_some_and(|a| a.talk == Some(Talking::Speaking))
     }
 }
 
@@ -943,6 +974,7 @@ impl Ai {
             // space's, so the body is not turned to them (#7056).
             let Some(at) = goal::place_of_ref(game, to).filter(|at| at.space == a.walker.space) else { continue };
             let (feet, space, walking) = (a.walker.feet, a.walker.space, a.activity == Activity::Travelling);
+            self.social.turned.insert(who);
             let d = [at.pos[0] - feet[0], at.pos[1] - feet[1]];
             if d[0].hypot(d[1]) < 1.0 {
                 continue;

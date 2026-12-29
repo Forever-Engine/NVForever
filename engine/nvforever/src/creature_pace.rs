@@ -702,13 +702,14 @@ mod tests {
                 materials: Vec::new(),
                 free: Vec::new(),
                 free_visibility: Vec::new(),
+                head_track: None,
                 lights: Vec::new(),
             }),
             tracks: Vec::new(),
             root: None,
             root_track: None,
             carried: None,
-            hold_xy: None,
+            hold_xy: None, drifts: None,
             unbound: Default::default(),
         });
         let clip = |speed: f32| crate::locomotion::SetClip { bound: bound.clone(), info: ClipInfo { duration: 1.0, speed, blend_time: 0.1, foot_phase: 0.0 }, path: String::new() };

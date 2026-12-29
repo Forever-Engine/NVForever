@@ -9,8 +9,8 @@
 //! - **Mid-High**: actors in exterior cells not loaded but visited recently and still
 //!   in memory, "processed every ~18 seconds";
 //! - **Mid-Low**: actors in interiors not visited but reached by doors from the loaded
-//!   cells ("unknown at this time");
-//! - **Low**: everyone else, "every ~120 seconds".
+//!   cells ("unknown at this time"; every 36 s [observed: p71d, packages.md §9.1]);
+//! - **Low**: everyone else, "every ~120 seconds" [observed too: p71d].
 //!
 //! An actor whose base has "No Low Level Processing" "does not update its AI unless it
 //! is in the loaded area of the player" [documented: GECK wiki Category:NPC]; and with
@@ -46,7 +46,7 @@
 //!   issue #2445].
 //!
 //!   The original's Mid-Low (interiors reached by doors from the loaded cells, never
-//!   visited, "unknown" rate) is [`ProcessLevel::Low`] here: the engine hands the AI
+//!   visited, every 36 s [observed: p71d]) is [`ProcessLevel::Low`] here: the engine hands the AI
 //!   the actors of those interiors with the loaded cells' own (Boone leaves his room
 //!   for the dinosaur's mouth at 21:00 without the player having been in; owner
 //!   2026-10-26). Actors farther away join when their cell loads, or a script moves
@@ -67,6 +67,9 @@
 //! - a Dialogue package without a wait location goes towards its target out of the high
 //!   process too, on the route planned when it set off (`Ai::talk_step_far`); one with a
 //!   wait location keeps its actor there [hypothesis: Ringo stays in the gas station].
+//!
+//! An actor's first update of all, out of the loaded area and where it was placed, does not
+//! walk it, whatever its level: it is put at its package's place ([`Ai::start_at_place`]).
 //!
 //! An actor whose base has "No Low Level Processing" gets no update at all out of the
 //! loaded area, not even for hours passed in the Wait menu.
@@ -149,6 +152,8 @@ pub struct ProcessStats {
     /// GameMode runs of the scripts of actors out of the loaded cells
     /// ([`Game::run_far_frame`]): at their low-process updates and in each hour of a wait.
     pub far_scripts: usize,
+    /// Actors put at their first package's place, out of sight ([`Ai::start_at_place`]).
+    pub started_there: usize,
 }
 
 /// The loaded area, as the engine has it ([`Ai::set_loaded`]): an interior, or the
@@ -167,6 +172,13 @@ impl LoadedArea {
     }
 }
 
+/// Where `door` stands when it is a door that opens in place: a placed reference that leads
+/// nowhere.
+pub(crate) fn in_place_at(game: &Game, door: FormId) -> Option<(Space, [f32; 3])> {
+    let r = game.world.placed.get(door).filter(|r| r.teleport.is_none())?;
+    Some((crate::goal::space_of_cell(game.world.placed, r.cell?), r.pos))
+}
+
 /// [`crate::Ai::update_low`]'s mover: the walker's own steps, every door open.
 struct Low;
 
@@ -177,6 +189,35 @@ impl Ai {
     /// into the loaded area ([`Ai::low_update`]). `None`: nothing is (headless runs).
     pub fn set_loaded(&mut self, loaded: Option<LoadedArea>) {
         self.loaded = loaded;
+    }
+
+    /// The other places somebody may be looking at: the surroundings of co-op guests away
+    /// from the host, and the far side of a seamless door loaded ahead. A locked door there
+    /// keeps its lock against an actor, as one in the loaded area does ([`Ai::door_unseen`]),
+    /// and nobody is put at its first package's place from or to there ([`Ai::start_at_place`]).
+    pub fn set_also_loaded(&mut self, areas: Vec<LoadedArea>) {
+        self.also_loaded = areas;
+    }
+
+    /// The places last given by [`Ai::set_also_loaded`].
+    pub fn also_loaded(&self) -> &[LoadedArea] {
+        &self.also_loaded
+    }
+
+    /// Whether `door` opens in place (it is no load door) where no player is: in neither the
+    /// loaded area nor the other places of [`Ai::set_also_loaded`]. Its lock does not keep an
+    /// actor out, key or no key, and stays on [observed: base game, door 0x000CE892, runs
+    /// p114b and p115a; docs/spec-notes/packages.md §8.1]. Not while nothing was said to be
+    /// loaded (headless runs, tests) [design].
+    pub(crate) fn door_unseen(&self, game: &Game, door: FormId) -> bool {
+        let Some(loaded) = self.loaded.as_ref() else { return false };
+        in_place_at(game, door).is_some_and(|(space, pos)| !std::iter::once(loaded).chain(&self.also_loaded).any(|l| l.holds(space, pos)))
+    }
+
+    /// Every place somebody may be looking at: the loaded area, then those of
+    /// [`Ai::set_also_loaded`]. `None` while nothing was said to be loaded.
+    pub(crate) fn watched(&self) -> Option<Vec<LoadedArea>> {
+        self.loaded.as_ref().map(|l| std::iter::once(l).chain(&self.also_loaded).cloned().collect())
     }
 
     /// The loaded area last given by [`Ai::set_loaded`].
@@ -414,12 +455,25 @@ impl Ai {
         }
         // Re-check the actor's package before walking a whole low-process interval so a
         // quest flag or schedule change that happened since the last periodic choice takes
-        // effect before path planning (issue #3041) [design].
-        if game.runs_packages() && game.present(actor) && !game.extra.get(&actor).is_some_and(|e| e.dead) && !game.ai_off(actor) {
+        // effect before path planning (issue #3041) [design]. Not one coming into the loaded
+        // area, updated every frame: the periodic choice is often enough for its short steps,
+        // as in sight. Chosen every frame, packages with a random condition were drawn again
+        // each time, until one that keeps the actor at home won (#10408) [documented: GECK
+        // wiki, a change of process level is not among what asks for a choice].
+        self.no_door_out_of_sight(game, actor);
+        let periodic = self.coming.contains(&actor) && game.current_package(actor).is_some();
+        if periodic {
+            game.package_turn_with_loaded(actor);
+        } else if game.runs_packages() && game.present(actor) && !game.extra.get(&actor).is_some_and(|e| e.dead) && !game.ai_off(actor) {
             game.update_package(actor);
+            // This is its periodic choice out here: every 18 s or 120 s (#10481).
+            game.package_chosen(actor);
         }
         let mut left = seconds;
         let package = self.agents.get(&actor).and_then(|a| a.package);
+        if self.start_at_place(game, nav, actor) {
+            return;
+        }
         let far = self.far.contains(&actor);
         let walk = self.calm_speeds(actor).walk;
         while left > 0.0 {

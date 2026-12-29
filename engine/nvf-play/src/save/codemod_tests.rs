@@ -146,7 +146,7 @@ fn inactive_code_mod_records_survive_load_remapping_and_a_second_save() {
         &path,
         &header,
         &[],
-        &serde_json::to_vec(&body).unwrap(),
+        &fnv_game::snapshot_serde::save_body_to_vec(&body).unwrap(),
         false,
     )
     .unwrap();
@@ -309,7 +309,7 @@ fn engine_save_writer_omits_non_finite_vehicle_pose_and_reader_recovers_corrupt_
         spec: RuntimeFormSpec::Misc(MiscDef {
             key: "tin_can".into(),
             clone_from: None,
-            name: "Tin Can".into(),
+            name: "Tin Lid".into(),
             model: None,
             value: Some(1),
             weight: Some(0.1),

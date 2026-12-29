@@ -5,6 +5,7 @@
 
 use crate::common::*;
 use fnv_esm::{LoadOrder, Plugin, Schema};
+use fnv_game::combat_group::OutOfReach;
 use fnv_game::awareness::{Cause, State, Timers};
 use fnv_game::detection::{Band, Detection, Pair, Settings, Situation, SneakState};
 use fnv_game::experience::hunters;
@@ -28,6 +29,13 @@ const THIRD: FormId = FormId(0x303);
 /// Neutral to everyone.
 const BYSTANDER: FormId = FormId(0x304);
 const COMPANION: FormId = FormId(0x305);
+/// Another co-op player's actor.
+const GUEST: FormId = FormId(0x306);
+/// A weapon of 60 damage a blow, and bare hands' own, of none.
+const HAMMER: FormId = FormId(0x920);
+const FISTS: FormId = FormId(0x921);
+/// A weapon of 1 damage a blow.
+const STICK: FormId = FormId(0x922);
 const PLAYER: FormId = FormId::PLAYER_REF;
 
 fn acbs() -> fnv_esm::raw::Subrecord {
@@ -65,12 +73,14 @@ fn plugin_bytes() -> Vec<u8> {
     let npcs = [npc(0x7, "Player", Some(PLAYER_FACTION)), npc(RAIDER, "Raider", Some(RAIDERS)), npc(TOWNSMAN, "Townsman", None)].concat();
     let player = record(b"ACHR", 0x400, PLAYER.0, &[sub(b"NAME", 0x7u32.to_le_bytes().to_vec()), data(100.0)]);
     let pcell = [record(b"CELL", 0, PCELL, &[sub(b"DATA", vec![0])]), group(PCELL.to_le_bytes(), 6, &group(PCELL.to_le_bytes(), 8, &player))].concat();
-    let refs = [placed(FIRST, RAIDER, 300.0), placed(SECOND, RAIDER, 600.0), placed(THIRD, RAIDER, 900.0), placed(BYSTANDER, TOWNSMAN, 1200.0), placed(COMPANION, TOWNSMAN, 200.0)].concat();
+    let refs = [placed(FIRST, RAIDER, 300.0), placed(SECOND, RAIDER, 600.0), placed(THIRD, RAIDER, 900.0), placed(BYSTANDER, TOWNSMAN, 1200.0), placed(COMPANION, TOWNSMAN, 200.0), placed(GUEST, 0x7, 150.0)].concat();
+    let weapon = |id: FormId, edid: &str, damage: i16| record(b"WEAP", 0, id.0, &[sub(b"EDID", z(edid)), sub(b"DATA", [vec![0; 12], damage.to_le_bytes().to_vec(), vec![0]].concat())]);
+    let weapons = [weapon(HAMMER, "TestHammer", 60), weapon(FISTS, "Fists", 0), weapon(STICK, "TestStick", 1)].concat();
     let home = record(b"CELL", 0, HOME, &[sub(b"DATA", vec![0]), sub(b"XCLC", vec![0; 8])]);
     let cells = [home, group(HOME.to_le_bytes(), 6, &group(HOME.to_le_bytes(), 9, &refs))].concat();
     let blocks = group(0i32.to_le_bytes(), 4, &group(0i32.to_le_bytes(), 5, &cells));
     let wrld = [record(b"WRLD", 0, WRLD, &[sub(b"EDID", z("TestWorld"))]), group(WRLD.to_le_bytes(), 1, &[pcell, blocks].concat())].concat();
-    [tes4(), top(b"FACT", &factions), top(b"NPC_", &npcs), top(b"WRLD", &wrld)].concat()
+    [tes4(), top(b"FACT", &factions), top(b"WEAP", &weapons), top(b"NPC_", &npcs), top(b"WRLD", &wrld)].concat()
 }
 
 struct Fixture {
@@ -133,11 +143,13 @@ fn a_dying_enemy_leaves_the_others_of_its_group_in_the_fight() {
     let f = fixture();
     let mut g = game(&f);
     assert_eq!(hunters(&g), 0, "hostile and near, but no fight yet");
-    // The first finds the player and calls the others.
+    // The third half-notices the player and searches; the first finds the player and calls
+    // the others.
+    round(&mut g, 0.25, &[(THIRD, PLAYER, Band::Noticed)]);
     round(&mut g, 0.25, &[(FIRST, PLAYER, Band::Detected)]);
     assert_eq!(g.awareness.state(FIRST), State::Combat);
-    assert!(g.in_players_fight(SECOND) && g.in_players_fight(THIRD), "called: at once in the fight, before they settle");
-    // The second finds the player too; the third only searches.
+    assert!(g.in_players_fight(THIRD));
+    // The second finds the player too; the third still searches.
     round(&mut g, 0.25, &[(FIRST, PLAYER, Band::Detected), (SECOND, PLAYER, Band::Detected)]);
     assert_eq!((g.awareness.state(SECOND), g.awareness.state(THIRD)), (State::Combat, State::Alert));
     assert_eq!(hunters(&g), 3);
@@ -173,17 +185,17 @@ fn an_enemy_called_about_the_players_companion_is_in_the_fight() {
     assert_eq!(g.fighting_target_of(FIRST), Some(COMPANION));
     let called: Vec<_> = g.awareness.get(SECOND).unwrap().alarms.iter().map(|a| (a.owner, a.cause)).collect();
     assert_eq!(called, vec![(COMPANION, Cause::Ally)]);
-    // Not settled yet, as one kept out of Alert by its package.
-    assert_eq!(g.awareness.state(SECOND), State::Normal);
+    // The caller detects the companion, an NPC: the called one is in the fight at once (#9213).
+    assert_eq!(g.awareness.state(SECOND), State::Combat);
     assert!(g.in_players_fight(SECOND));
     g.kill(FIRST, Some(PLAYER));
     round(&mut g, 0.25, &[]);
-    assert_eq!(g.awareness.state(SECOND), State::Alert);
+    assert_eq!(g.awareness.state(SECOND), State::Combat, "it fights on");
     assert!(!g.hunts_player(SECOND) && g.in_players_fight(SECOND));
     assert_ne!(g.player_sneak_state(), (SneakState::Caution, Some(SECOND)));
-    // Beyond the alarms' reach it holds nothing.
+    // Too far from the player it holds nothing.
     let at = g.world.get(SECOND).unwrap().pos;
-    g.world.get(SECOND).unwrap().pos = [100.0 + fnv_game::combat_group::ALARM_RADIUS + 1.0, 0.0, 0.0];
+    g.world.get(SECOND).unwrap().pos = [100.0 + fnv_game::combat_group::FAR_ALARM_RADIUS + 1.0, 0.0, 0.0];
     assert!(!g.in_players_fight(SECOND));
     g.world.get(SECOND).unwrap().pos = at;
     assert!(g.in_players_fight(SECOND));
@@ -226,58 +238,229 @@ fn watches(g: &mut Game, det: &Detection, secs: f64) {
     }
 }
 
-/// #9149, the trials in the original with one hostile: without a Stealth Boy a fight at
-/// once; with one on, standing still or sneaking is hidden from it, and running is detected
-/// without a fight.
+/// #10085, the original's trials with a real enemy: a cloak does not keep it from a player
+/// who stands or runs in its plain view near by, though it does not detect them; farther off
+/// it does, and it mostly hides one who sneaks.
 #[test]
-fn a_hostile_takes_no_notice_of_a_cloaked_player() {
+fn an_enemy_fights_a_cloaked_player_it_has_in_plain_view() {
     let f = fixture();
-    let sneaking = |distance| Situation { distance, sneaking: true, ..Default::default() };
     let still = |distance| Situation { distance, ..Default::default() };
-    let running = |distance| Situation { distance, moving: true, running: true, ..Default::default() };
-    for sit in [still(300.0), still(600.0), still(1200.0), sneaking(600.0)] {
+    for distance in [170.0, 300.0, 600.0, 900.0] {
         let mut g = game(&f);
-        watches(&mut g, &measured(false, sit), 0.25);
-        assert_eq!(g.awareness.state(FIRST), State::Combat, "no Stealth Boy, {sit:?}");
+        let det = measured(true, still(distance));
+        assert_eq!(det.band, Band::Noticed, "{distance}: {det:?}");
+        watches(&mut g, &det, 0.25);
+        assert_eq!(g.awareness.state(FIRST), State::Combat, "{distance}");
+        assert_eq!(g.fighting_target_of(FIRST), Some(PLAYER));
+        assert_eq!(g.detection.get(FIRST, PLAYER).unwrap().band, Band::Noticed, "GetDetected stays 0");
+        assert_eq!(g.player_sneak_state(), (SneakState::Danger, Some(FIRST)));
     }
-    for sit in [still(1200.0), still(600.0), still(170.0), sneaking(600.0), sneaking(100.0)] {
+    let mut g = game(&f);
+    let running = measured(true, Situation { distance: 600.0, moving: true, running: true, ..Default::default() });
+    assert_eq!(running.band, Band::Detected);
+    watches(&mut g, &running, 0.25);
+    assert_eq!(g.awareness.state(FIRST), State::Combat);
+    for sit in [still(2000.0), Situation { sneaking: true, ..still(600.0) }, Situation { sneaking: true, ..still(100.0) }] {
         let mut g = game(&f);
-        let det = measured(true, sit);
-        assert_ne!(det.band, Band::Detected, "{sit:?}: {det:?}");
-        watches(&mut g, &det, 7.0);
+        watches(&mut g, &measured(true, sit), 7.0);
         assert_eq!(g.awareness.state(FIRST), State::Normal, "{sit:?}");
-        assert_eq!(g.awareness.state(SECOND), State::Normal, "{sit:?}: nobody called");
         assert_eq!(g.player_sneak_state().0, SneakState::Hidden, "{sit:?}");
     }
-    let mut g = game(&f);
-    let det = measured(true, running(600.0));
-    assert_eq!(det.band, Band::Detected, "{det:?}");
-    watches(&mut g, &det, 4.0);
-    assert_eq!(g.awareness.state(FIRST), State::Normal);
-    assert_eq!(g.player_sneak_state(), (SneakState::Detected, Some(FIRST)));
 }
 
-/// #9149: the cloak hides nothing from one that has a reason to look: its shot is heard, it
-/// hurt the raider, or the raider is fighting already.
+/// Behind a wall, or behind the enemy's back, a cloaked player it notices is something to
+/// look for; one that is nobody's enemy lets the player be, cloaked or not.
 #[test]
-fn a_cloaked_player_that_gave_itself_away_is_searched_for_and_fought() {
+fn a_cloaked_player_out_of_view_is_looked_for() {
     let f = fixture();
-    let running = Situation { distance: 300.0, moving: true, running: true, ..Default::default() };
-    // A shot, measured with the pair.
+    let mut near = measured(true, Situation { distance: 300.0, ..Default::default() });
+    near.seen = false;
     let mut g = game(&f);
-    watches(&mut g, &measured(true, Situation { action_sound: 100.0, ..running }), 0.25);
-    assert_eq!(g.awareness.state(FIRST), State::Combat);
-    // Hurt: Alert, and in Combat once its steps are heard.
-    let mut g = game(&f);
-    assert!(g.hurt_by(FIRST, PLAYER, [100.0, 0.0, 0.0]));
-    watches(&mut g, &measured(true, running), 0.25);
-    assert_eq!(g.awareness.state(FIRST), State::Combat);
-    // Searching already when the cloak goes on: it still half-notices the player near by.
-    let mut g = game(&f);
-    round(&mut g, 0.25, &[(FIRST, PLAYER, Band::Noticed)]);
+    watches(&mut g, &near, 2.0);
     assert_eq!(g.awareness.state(FIRST), State::Alert);
-    watches(&mut g, &measured(true, Situation { distance: 170.0, ..Default::default() }), 1.0);
-    assert_eq!(g.player_sneak_state(), (SneakState::Caution, Some(FIRST)));
+    near.seen = true;
+    watches(&mut g, &near, 0.25);
+    assert_eq!(g.awareness.state(FIRST), State::Combat, "it has turned round");
+    let mut g = game(&f);
+    g.observe_threat(BYSTANDER, PLAYER, &near, [100.0, 0.0, 0.0]);
+    g.settle_awareness();
+    assert_eq!(g.awareness.state(BYSTANDER), State::Normal);
+}
+
+/// #10085: a cloak put on in a fight does not end it while the player stands; one who sneaks
+/// under it as well gets away.
+#[test]
+fn a_cloak_alone_ends_no_fight() {
+    let f = fixture();
+    let still = Situation { distance: 500.0, ..Default::default() };
+    let mut g = game(&f);
+    watches(&mut g, &measured(false, still), 0.25);
+    watches(&mut g, &measured(true, still), 60.0);
+    assert_eq!(g.awareness.state(FIRST), State::Combat);
+    assert_eq!(g.fighting_target_of(FIRST), Some(PLAYER));
+    let hidden = measured(true, Situation { sneaking: true, ..still });
+    assert_eq!(hidden.band, Band::Hidden, "{hidden:?}");
+    watches(&mut g, &hidden, Timers::default().lost + 0.5);
+    assert_ne!(g.awareness.state(FIRST), State::Combat);
+}
+
+/// #9213 (player report R-FA2WX82G): an enemy that has heard a cloaked gunman and searches
+/// fights it once it notices it, with its back to it too (the original's trials, 2026-12-28).
+#[test]
+fn one_that_heard_a_cloaked_gunman_joins_the_fight() {
+    use fnv_game::awareness::{DetectionEvent, EventType};
+    let f = fixture();
+    let mut g = game(&f);
+    g.extra.entry(COMPANION).or_default().teammate = true;
+    let shot = measured(true, Situation { distance: 600.0, action_sound: 100.0, ..Default::default() });
+    let ev = DetectionEvent { owner: COMPANION, at: [100.0, 0.0, 0.0], level: 100.0, kind: EventType::Bullet, scripted: false };
+    assert!(g.hear_event(FIRST, &ev, &shot));
+    g.settle_awareness();
+    assert_eq!(g.awareness.state(FIRST), State::Alert);
+    let quiet = at_value(-19.0, true, true);
+    assert!(quiet.band == Band::Noticed && !quiet.seen);
+    g.time += 0.25;
+    g.observe_threat(FIRST, COMPANION, &quiet, [100.0, 0.0, 0.0]);
+    g.settle_awareness();
+    assert_eq!(g.fighting_target_of(FIRST), Some(COMPANION));
+}
+
+/// How an actor of Perception 5 beside the target measures it at exactly `value`, looking away.
+fn at_value(value: f64, cloaked: bool, clear: bool) -> Detection {
+    let s = Settings { base_value: value - 25.0, ..Settings::default() };
+    let det = s.evaluate(&Pair { target_invisible: cloaked, ..Pair::default() }, &Situation { exterior: true, line_of_sight: clear, light: 100.0, ..Default::default() });
+    assert_eq!(det.value, value);
+    det
+}
+
+/// `actor` measures `target` for `secs` seconds, a round every quarter of a second, as
+/// `nvforever` detection.rs runs it.
+fn measures(g: &mut Game, pairs: &[(FormId, FormId, Detection)], secs: f64) {
+    let until = g.time + secs;
+    while g.time < until {
+        g.time += 0.25;
+        for (actor, target, det) in pairs {
+            g.detection.record(*actor, *target, *det, g.time);
+            g.observe_threat(*actor, *target, det, [100.0, 0.0, 0.0]);
+        }
+        g.settle_awareness();
+        g.raise_alarms(&BTreeMap::from([(FIRST, [300.0, 0.0, 0.0]), (SECOND, [600.0, 0.0, 0.0]), (COMPANION, [100.0, 0.0, 0.0])]));
+        g.awareness.take_changes();
+    }
+}
+
+/// A game in which the raiders are enemies of the player's companion, an NPC.
+fn with_a_foe(f: &Fixture) -> Game<'_> {
+    let mut g = game(f);
+    g.extra.entry(COMPANION).or_default().teammate = true;
+    assert!(g.would_attack(FIRST, COMPANION) && g.would_attack(SECOND, COMPANION));
+    g
+}
+
+/// #9213, the original's trials between NPCs: an enemy is fought from a detection value just
+/// above -20, cloaked or not, though it does not read as detected.
+#[test]
+fn an_npc_fights_another_it_only_notices() {
+    let f = fixture();
+    for cloaked in [false, true] {
+        for (value, state) in [(-21.0, State::Normal), (-20.0, State::Normal), (-19.0, State::Combat)] {
+            let mut g = with_a_foe(&f);
+            measures(&mut g, &[(FIRST, COMPANION, at_value(value, cloaked, true))], 0.25);
+            assert_eq!(g.awareness.state(FIRST), state, "{value}, cloaked: {cloaked}");
+        }
+        let mut g = with_a_foe(&f);
+        measures(&mut g, &[(FIRST, COMPANION, at_value(-19.0, cloaked, true))], 30.0);
+        assert_eq!(g.fighting_target_of(FIRST), Some(COMPANION), "and goes on");
+        assert_eq!(g.detection.get(FIRST, COMPANION).unwrap().band, Band::Noticed);
+    }
+}
+
+/// Not measured, so as before: a player as the target, an enemy behind a wall, and the
+/// player's companion as the one that notices.
+#[test]
+fn a_noticed_player_or_an_enemy_behind_a_wall_is_looked_for() {
+    let f = fixture();
+    let seen = at_value(-19.0, false, true);
+    let mut g = with_a_foe(&f);
+    measures(&mut g, &[(FIRST, PLAYER, seen)], 2.0);
+    assert_eq!(g.awareness.state(FIRST), State::Alert);
+    let mut g = with_a_foe(&f);
+    measures(&mut g, &[(FIRST, COMPANION, at_value(-19.0, false, false))], 2.0);
+    assert_eq!(g.awareness.state(FIRST), State::Alert);
+    let mut g = with_a_foe(&f);
+    g.start_combat(FIRST, PLAYER);
+    assert!(g.would_attack(COMPANION, FIRST));
+    measures(&mut g, &[(COMPANION, FIRST, seen)], 2.0);
+    assert_eq!(g.awareness.state(COMPANION), State::Alert);
+}
+
+/// #9213, the original's trials: a comrade that fights an NPC it has not detected brings
+/// nobody; once it detects it, the others fight, whether or not they notice that enemy.
+#[test]
+fn a_comrade_calls_against_an_npc_only_once_it_detects_it() {
+    let f = fixture();
+    let far = at_value(-25.0, true, true);
+    for noticed in [far, at_value(-19.0, true, true)] {
+        let mut g = with_a_foe(&f);
+        g.start_combat(SECOND, COMPANION);
+        measures(&mut g, &[(SECOND, COMPANION, noticed), (FIRST, COMPANION, far)], 5.0);
+        assert_eq!((g.awareness.state(SECOND), g.awareness.state(FIRST)), (State::Combat, State::Normal));
+        measures(&mut g, &[(SECOND, COMPANION, at_value(10.0, true, true)), (FIRST, COMPANION, far)], 0.25);
+        assert_eq!(g.awareness.state(FIRST), State::Combat);
+        assert_eq!(g.awareness.get(FIRST).unwrap().combat_target().unwrap().0, COMPANION);
+    }
+}
+
+/// #10085: a script's noise from a sneaking player the raider does not see is only just
+/// noticed, near or far, soft or loud; a shot goes by its loudness; and with the player in
+/// view a script's noise goes by the formula too. Made-up settings.
+#[test]
+fn a_scripts_noise_from_an_unseen_player_never_detects() {
+    use fnv_game::awareness::{DetectionEvent, EventType};
+    let f = fixture();
+    let settings = Settings { noticed_min: -30.0, base_value: -60.0, ..Settings::default() };
+    let unseen = |distance| Situation { distance, exterior: true, line_of_sight: true, sneaking: true, light: 100.0, ..Default::default() };
+    let noise = |scripted, level| DetectionEvent { owner: PLAYER, at: [100.0, 0.0, 0.0], level, kind: EventType::Bullet, scripted };
+    for level in [5.0, 60.0, 200.0] {
+        for distance in [200.0, 4000.0] {
+            let mut g = game(&f);
+            let sit = Situation { action_sound: level, ..unseen(distance) };
+            g.detect(&settings, FIRST, PLAYER, &unseen(distance));
+            assert!(g.detection.get(FIRST, PLAYER).unwrap().value < -60.0);
+            let det = g.measure_event(&settings, FIRST, &noise(true, level), &sit);
+            assert_eq!((det.value, det.band), (-29.0, Band::Noticed), "{level} at {distance}");
+            assert!(g.hear_event(FIRST, &noise(true, level), &det));
+            assert_eq!(g.detection.get(FIRST, PLAYER).unwrap().value, -29.0);
+            g.settle_awareness();
+            assert_eq!(g.awareness.state(FIRST), State::Alert, "it looks, and does not fight");
+            // The engine's own noise of that level.
+            let pair = g.detection_pair(FIRST, PLAYER);
+            assert_eq!(g.measure_event(&settings, FIRST, &noise(false, level), &sit), settings.evaluate(&pair, &sit));
+        }
+    }
+    let mut g = game(&f);
+    let sit = Situation { action_sound: 200.0, ..unseen(200.0) };
+    assert_eq!(g.measure_event(&settings, FIRST, &noise(false, 200.0), &sit).band, Band::Detected);
+    // Nothing to hear, or out of reach.
+    let silent = g.measure_event(&settings, FIRST, &noise(true, 0.0), &unseen(200.0));
+    let far = g.measure_event(&settings, FIRST, &noise(true, 200.0), &Situation { action_sound: 200.0, ..unseen(9000.0) });
+    assert_eq!((silent.band, far.band), (Band::Hidden, Band::Hidden));
+    // In view.
+    g.detect(&settings, FIRST, PLAYER, &Situation { in_view: true, ..unseen(200.0) });
+    assert_eq!(g.measure_event(&settings, FIRST, &noise(true, 200.0), &sit).band, Band::Detected);
+}
+
+/// #10085: a Sneak over 100 hides no better than 100.
+#[test]
+fn sneak_counts_to_100_at_most() {
+    let f = fixture();
+    let mut g = game(&f);
+    for (sneak, over) in [(40, false), (165, true)] {
+        g.run_source(&format!("player.SetActorValue Sneak {sneak}"), Default::default()).unwrap();
+        let has = fnv_game::functions::actor::actor_value(&mut g, PLAYER, fnv_game::actor_values::SNEAK).unwrap();
+        assert_eq!(has > 100.0, over);
+        assert_eq!(g.detection_pair(FIRST, PLAYER).target_sneak, has.min(100.0));
+    }
 }
 
 /// A measurement of the sneaking player with a clear line to it.
@@ -369,24 +552,171 @@ fn a_kill_after_the_others_joined_leaves_them_fighting() {
     }
 }
 
-/// One that waits when the first still fights but has lost the player by then is called: it
-/// searches. One without a clear line is called in the round the fight begins, as before.
+/// One that waits when the first still fights but has lost the player by then joins too.
 #[test]
 fn the_call_reaches_those_that_do_not_detect_the_player() {
     let f = fixture();
     let mut g = game(&f);
     three(&mut g, [Detected; 3]);
-    for _ in 0..7 {
+    for _ in 0..6 {
         assert_eq!(states(&g), [State::Normal; 2]);
         three(&mut g, [Detected, Hidden, Hidden]);
     }
-    assert_eq!(states(&g), [State::Alert; 2]);
+    assert_eq!(states(&g), [State::Combat; 2]);
+}
+
+/// A round of the first raider detecting the player and the others behind a wall.
+fn wall(g: &mut Game, first: Band, sneaking: bool) {
+    g.time += 0.25;
+    g.detection.measures_player = true;
+    let raiders = [(FIRST, 450.0), (SECOND, 1000.0), (THIRD, 1000.0)];
+    for (r, _) in raiders {
+        if !g.is_dead(r) {
+            let band = if r == FIRST { first } else { Hidden };
+            let det = Detection { target_sneaking: sneaking, clear: r == FIRST, ..seen(band) };
+            g.detection.record(r, PLAYER, det, g.time);
+            g.observe_threat(r, PLAYER, &det, [100.0, 0.0, 0.0]);
+        }
+    }
+    let near: BTreeMap<FormId, [f32; 3]> = raiders.into_iter().filter(|(r, _)| !g.is_dead(*r)).map(|(r, x)| (r, [x, 0.0, 0.0])).collect();
+    g.lose_unmeasured(&near.keys().copied().collect());
+    g.settle_awareness();
+    g.raise_alarms(&near);
+}
+
+/// The first raider begins to fight `foe`: whether it calls the others.
+fn calls(g: &mut Game, foe: FormId) -> bool {
+    use fnv_game::combat_group::GroupNote;
+    g.awareness.tactics.notes.clear();
+    round(g, 0.25, &[(FIRST, foe, Detected)]);
+    assert_eq!(g.awareness.state(FIRST), State::Combat);
+    let refused = g.awareness.tactics.notes.iter().any(|n| matches!(n, GroupNote::NoAlarm { sender: FIRST, .. }));
+    let called = g.awareness.tactics.notes.iter().any(|n| matches!(n, GroupNote::Alarm { sender: FIRST, receiver: SECOND, .. }));
+    assert_ne!(called, refused);
+    called
+}
+
+/// #9893: whether the first to fight calls the others goes by both sides as they are then,
+/// not as the player was in an earlier fight.
+#[test]
+fn the_alarm_is_judged_by_the_strengths_of_now() {
+    use fnv_game::combat_group::Strength;
+    let f = fixture();
+    // An earlier fight left the player's strength as nothing, or as that of a giant.
+    for earlier in [None, Some(Strength { health: 100.0, dps: 0.0 }), Some(Strength { health: 1e6, dps: 1e6 })] {
+        for (weapon, called) in [(STICK, false), (HAMMER, true)] {
+            let mut g = game(&f);
+            g.awareness.tactics.strengths.extend(earlier.map(|s| (PLAYER, s)));
+            arm(&mut g, FIRST, HAMMER);
+            arm(&mut g, PLAYER, weapon);
+            assert_eq!(calls(&mut g, PLAYER), called, "{earlier:?} {weapon:?}");
+        }
+    }
+}
+
+/// #9893, observed in the original: a well-armed enemy calls its comrades against a player
+/// with no weapon too, also with a weakly armed companion beside the player.
+#[test]
+fn a_bare_handed_player_never_stops_the_call() {
+    let f = fixture();
+    for fists in [false, true] {
+        let mut g = game(&f);
+        arm(&mut g, FIRST, HAMMER);
+        if fists {
+            arm(&mut g, PLAYER, FISTS);
+        }
+        assert!(calls(&mut g, PLAYER), "the Fists weapon equipped: {fists}");
+    }
     let mut g = game(&f);
-    let behind_a_wall = Detection { clear: false, ..sneaker(Hidden) };
-    g.detection.record(SECOND, PLAYER, behind_a_wall, 0.25);
-    round(&mut g, 0.25, &[(FIRST, PLAYER, Detected)]);
-    round(&mut g, 0.25, &[(FIRST, PLAYER, Detected)]);
-    assert_eq!(g.awareness.state(SECOND), State::Alert);
+    g.extra.entry(COMPANION).or_default().teammate = true;
+    arm(&mut g, FIRST, HAMMER);
+    arm(&mut g, COMPANION, STICK);
+    g.awareness.tactics.notes.clear();
+    round(&mut g, 0.25, &[(FIRST, PLAYER, Detected), (FIRST, COMPANION, Detected)]);
+    use fnv_game::combat_group::GroupNote;
+    assert!(!g.awareness.tactics.notes.iter().any(|n| matches!(n, GroupNote::NoAlarm { .. })));
+}
+
+/// #9893: another co-op player counts by the weapon its game told, bare hands as the
+/// player's do.
+#[test]
+fn the_alarm_counts_what_a_co_op_player_holds() {
+    let f = fixture();
+    for (weapon, called) in [(None, true), (Some(FISTS), true), (Some(STICK), false), (Some(HAMMER), true)] {
+        let mut g = game(&f);
+        g.coop_actors.insert(GUEST, "Guest".into());
+        g.coop_weapons.extend(weapon.map(|w| (GUEST, w)));
+        arm(&mut g, FIRST, HAMMER);
+        assert_eq!(calls(&mut g, GUEST), called, "{weapon:?}");
+    }
+}
+
+fn arm(g: &mut Game, who: FormId, weapon: FormId) {
+    g.world.add_item(who, weapon, 1).unwrap();
+    g.world.equip(who, weapon).unwrap();
+}
+
+/// #9882: comrades behind a wall never search. They join the fight about 2 s after it began,
+/// with the player as their target, and fight on without detecting it while the first does.
+#[test]
+fn comrades_without_a_view_join_the_fight_itself() {
+    let f = fixture();
+    for sneaking in [true, false] {
+        // The first one notices the player for a moment before it detects it, or not.
+        for noticed in [0, 2] {
+            let mut g = game(&f);
+            for _ in 0..noticed {
+                wall(&mut g, Noticed, sneaking);
+                assert_eq!(states(&g), [State::Normal; 2]);
+            }
+            wall(&mut g, Detected, sneaking);
+            let began = g.time;
+            while g.time - began < 1.9 {
+                assert_eq!(states(&g), [State::Normal; 2], "{} s", g.time - began);
+                wall(&mut g, Detected, sneaking);
+            }
+            assert_eq!(states(&g), [State::Combat; 2]);
+            for r in [SECOND, THIRD] {
+                assert_eq!(g.combat_target_of(r), Some(PLAYER));
+            }
+            assert!(g.awareness.take_changes().iter().all(|c| c.to == State::Combat || c.actor == FIRST), "nobody searches");
+            for _ in 0..80 {
+                wall(&mut g, Detected, sneaking);
+                assert_eq!(states(&g), [State::Combat; 2]);
+            }
+            assert_eq!(g.player_sneak_state(), (SneakState::Danger, Some(FIRST)));
+        }
+    }
+}
+
+/// #9882: the first one dead before they joined, they stay out and the word is `[HIDDEN]`.
+#[test]
+fn comrades_without_a_view_stay_out_once_the_first_is_dead() {
+    let f = fixture();
+    for sneaking in [true, false] {
+        for rounds in [3, 6] {
+            let mut g = game(&f);
+            for _ in 0..=rounds {
+                wall(&mut g, Detected, sneaking);
+            }
+            g.kill(FIRST, Some(PLAYER));
+            for _ in 0..160 {
+                wall(&mut g, Hidden, sneaking);
+                assert_eq!(states(&g), [State::Normal; 2]);
+                assert_eq!(g.player_sneak_state().0, SneakState::Hidden);
+            }
+        }
+    }
+}
+
+/// #9882: a player standing in the open is fought by all at once, one that only half-notices
+/// it joining after the delay.
+#[test]
+fn a_standing_player_in_the_open_is_fought_by_all_at_once() {
+    let f = fixture();
+    let mut g = game(&f);
+    round(&mut g, 0.25, &[(FIRST, PLAYER, Detected), (SECOND, PLAYER, Detected), (THIRD, PLAYER, Noticed)]);
+    assert_eq!(states(&g), [State::Combat, State::Normal]);
 }
 
 /// The wait ends at once when the player gives itself away: it stands up, or hurts one.
@@ -422,4 +752,189 @@ fn a_comrade_left_out_attacks_a_player_it_never_loses_after_a_while() {
         assert!(g.time - killed <= Timers::default().alarm + 0.5);
     }
     assert!(g.time - killed >= Timers::default().alarm - 0.5);
+}
+
+/// The player's place in [`round`].
+const AT: [f32; 3] = [100.0, 0.0, 0.0];
+
+/// #10122: a hit an unaware enemy lives through has it in Combat with whoever hit it at once,
+/// undetected; it knows of them for a while, a further hit renews that, and it searches in
+/// the end.
+#[test]
+fn a_hit_starts_a_fight_before_the_shooter_is_detected() {
+    let f = fixture();
+    let mut g = game(&f);
+    round(&mut g, 0.25, &[(FIRST, PLAYER, Band::Hidden)]);
+    assert_eq!(g.awareness.state(FIRST), State::Normal);
+    g.attacked_by(FIRST, PLAYER);
+    assert!(g.hurt_by(FIRST, PLAYER, AT));
+    assert_eq!(g.awareness.state(FIRST), State::Combat);
+    let c = *g.awareness.changes.last().unwrap();
+    assert_eq!((c.actor, c.from, c.about, c.cause), (FIRST, State::Normal, Some(PLAYER), Some(Cause::Hurt)));
+    let foe = |g: &Game| g.awareness.get(FIRST).unwrap().combat_target().map(|(t, x)| (t, x.at));
+    let hidden = |g: &mut Game, seconds: usize| (0..seconds * 4).for_each(|_| round(g, 0.25, &[(FIRST, PLAYER, Band::Hidden)]));
+    hidden(&mut g, 8);
+    assert_eq!((g.awareness.state(FIRST), foe(&g)), (State::Combat, Some((PLAYER, AT))));
+    // Hit again from elsewhere: it knows that place, for as long again.
+    let moved = [100.0, 400.0, 0.0];
+    assert!(g.hurt_by(FIRST, PLAYER, moved));
+    hidden(&mut g, 8);
+    assert_eq!(foe(&g), Some((PLAYER, moved)));
+    hidden(&mut g, 8);
+    assert_eq!((g.awareness.state(FIRST), foe(&g)), (State::Lost, None), "nothing since: it searches");
+    assert!(g.hurt_by(FIRST, PLAYER, AT));
+    assert_eq!((g.awareness.state(FIRST), foe(&g)), (State::Combat, Some((PLAYER, AT))));
+}
+
+/// #10122: a hit on one that detects the shooter already leaves it detected.
+#[test]
+fn a_hit_keeps_a_detected_foe_detected() {
+    let f = fixture();
+    let mut g = game(&f);
+    round(&mut g, 0.25, &[(FIRST, PLAYER, Band::Detected)]);
+    assert!(g.hurt_by(FIRST, PLAYER, AT));
+    let (t, x) = g.awareness.get(FIRST).unwrap().combat_target().unwrap();
+    assert_eq!((t, x.band, x.hidden_since), (PLAYER, Band::Detected, None));
+    // A fighter that knows of its foe does not turn to another that hits it.
+    assert!(g.would_attack(FIRST, GUEST) || g.attacked_by(FIRST, GUEST));
+    g.hurt_by(FIRST, GUEST, [150.0, 0.0, 0.0]);
+    assert_eq!(g.awareness.get(FIRST).unwrap().combat_target().unwrap().0, PLAYER);
+}
+
+/// #10227: a fighter that can neither reach nor strike the foe it has learns of another that
+/// hits it, detected or not, and once it has turned to that one it passes the first over for
+/// as long as it knows of the new one.
+#[test]
+fn a_fighter_out_of_reach_of_its_foe_learns_of_one_that_hits_it() {
+    let f = fixture();
+    let mut g = game(&f);
+    assert!(g.would_attack(FIRST, GUEST) || g.attacked_by(FIRST, GUEST));
+    let foes = [(FIRST, GUEST, Band::Detected), (FIRST, PLAYER, Band::Hidden)];
+    round(&mut g, 0.25, &foes);
+    let target = |g: &Game| g.awareness.get(FIRST).unwrap().combat_target().map(|(t, _)| t);
+    assert_eq!(target(&g), Some(GUEST));
+    // It can strike it: a hit of another changes nothing.
+    let mark = OutOfReach { target: GUEST, since: g.time, probe_at: g.time, helpless: false };
+    g.awareness.tactics.out_of_reach.insert(FIRST, mark);
+    assert!(g.hurt_by(FIRST, PLAYER, AT));
+    assert!(!g.awareness.get(FIRST).unwrap().held.contains(&PLAYER));
+    // It cannot: it knows now where the one that hits it is, and keeps its target until the
+    // AI has found a way to the other.
+    g.awareness.tactics.out_of_reach.insert(FIRST, OutOfReach { helpless: true, ..mark });
+    assert!(g.hurt_by(FIRST, PLAYER, AT));
+    let a = g.awareness.get(FIRST).unwrap();
+    assert!(a.held.contains(&PLAYER) && a.struck_lately(PLAYER, g.time));
+    assert_eq!(target(&g), Some(GUEST));
+    let now = g.time;
+    g.awareness.actors.get_mut(&FIRST).unwrap().turn_from(GUEST, PLAYER, now);
+    for _ in 0..8 {
+        round(&mut g, 1.0, &foes);
+        assert_eq!(target(&g), Some(PLAYER), "still known of, though only the other is detected");
+    }
+    // Lost for good: the other is better than none.
+    for _ in 0..4 {
+        round(&mut g, 1.0, &foes);
+    }
+    assert_eq!(target(&g), Some(GUEST));
+}
+
+/// #10122: one the records would leave the shooter alone turns on it as before: it searches,
+/// and fights once it detects it.
+#[test]
+fn a_neutral_that_is_hit_searches_first() {
+    let f = fixture();
+    let mut g = game(&f);
+    round(&mut g, 0.25, &[(BYSTANDER, PLAYER, Band::Hidden)]);
+    assert!(g.attacked_by(BYSTANDER, PLAYER), "a grudge");
+    assert!(g.hurt_by(BYSTANDER, PLAYER, AT));
+    round(&mut g, 0.25, &[(BYSTANDER, PLAYER, Band::Hidden)]);
+    assert_eq!(g.awareness.state(BYSTANDER), State::Alert);
+    assert!(!g.shot_landed_beside(BYSTANDER, PLAYER, AT, 50.0));
+    round(&mut g, 0.25, &[(BYSTANDER, PLAYER, Band::Detected)]);
+    assert_eq!(g.awareness.state(BYSTANDER), State::Combat);
+}
+
+/// #10122: a shot that lands beside an unaware enemy starts the fight, one farther off does
+/// not; a bystander lets it be, and a cloak makes no difference (#10085).
+#[test]
+fn a_shot_landing_beside_an_enemy_starts_a_fight() {
+    use fnv_game::awareness::{EventType, SHOT_LANDS_BESIDE};
+    let f = fixture();
+    let mut g = game(&f);
+    round(&mut g, 0.25, &[(FIRST, PLAYER, Band::Hidden), (SECOND, PLAYER, Band::Hidden)]);
+    assert!(!g.shot_landed_beside(SECOND, PLAYER, AT, SHOT_LANDS_BESIDE + 1.0));
+    assert!(!g.shot_landed_beside(BYSTANDER, PLAYER, AT, 50.0));
+    assert!(g.shot_landed_beside(FIRST, PLAYER, AT, 150.0));
+    assert!(!g.shot_landed_beside(FIRST, PLAYER, AT, 150.0), "it fights already");
+    assert_eq!([FIRST, SECOND, BYSTANDER].map(|a| g.awareness.state(a)), [State::Combat, State::Normal, State::Normal]);
+    assert_eq!(g.awareness.changes.last().unwrap().cause, Some(Cause::Event(EventType::Bullet)));
+    round(&mut g, 0.25, &[(FIRST, PLAYER, Band::Hidden)]);
+    assert_eq!(g.awareness.get(FIRST).unwrap().combat_target().unwrap().0, PLAYER);
+    // The player unseen by the test aid; then cloaked.
+    let mut g = game(&f);
+    g.detection.measures_player = false;
+    assert!(!g.shot_landed_beside(FIRST, PLAYER, AT, 50.0));
+    let mut g = game(&f);
+    g.detection.measures_player = true;
+    g.run_source("player.SetActorValue Invisibility 100", Default::default()).unwrap();
+    assert!(g.shot_landed_beside(FIRST, PLAYER, AT, 50.0));
+    assert_eq!(g.awareness.state(FIRST), State::Combat);
+}
+
+/// #10122: how much a shot adds to the detection value, against the original's readings
+/// (docs/design/detection.md §8): the level counts twice, by fSneakActionMult, and only once
+/// over that. Ten out of sight at a sneaking player's rest value reach no fight.
+#[test]
+fn a_shot_adds_what_it_adds_in_the_original() {
+    let s = Settings::default();
+    let adds = |level: &str, distance, exterior, line_of_sight| {
+        let quiet = Situation { distance, exterior, line_of_sight, sneaking: true, ..Default::default() };
+        s.evaluate(&Pair::default(), &Situation { action_sound: s.firing_sound(level), ..quiet }).value - s.evaluate(&Pair::default(), &quiet).value
+    };
+    for (level, distance, exterior, clear, read) in [
+        ("Normal", 1000.0, false, true, 60.0),
+        ("Normal", 2000.0, false, true, 7.0),
+        ("Normal", 3000.0, false, true, 0.0),
+        ("Loud", 1000.0, false, true, 112.0),
+        ("Loud", 2000.0, false, true, 12.0),
+        ("Normal", 500.0, true, false, 13.0),
+        ("Normal", 2000.0, true, false, 6.0),
+        ("Loud", 500.0, true, false, 26.0),
+        ("Loud", 2000.0, true, false, 12.0),
+        ("Loud", 500.0, false, false, 20.0),
+    ] {
+        let ours = adds(level, distance, exterior, clear);
+        assert!((ours - read).abs() < 4.0, "{level} at {distance}: {ours} against {read}");
+    }
+}
+
+/// #9215: what the log tells of a fighter that turns its back: it still knows of its foe,
+/// detects it again or forgets it after 10 s; nothing once the fight is over.
+#[test]
+fn a_fighter_that_turns_its_back_tells_what_it_knows() {
+    use fnv_game::awareness::TARGET_HOLD;
+    use fnv_game::holding::{Hold, Holding};
+    let f = fixture();
+    let mut g = game(&f);
+    let mut last = Holding::new();
+    let mut step = |g: &mut Game, band| {
+        round(g, 0.25, &[(FIRST, PLAYER, band)]);
+        g.holding_changes(&mut last).iter().filter(|h| h.actor == FIRST).map(|h| (h.actor, h.target, h.hold, h.after)).collect::<Vec<_>>()
+    };
+    assert_eq!(step(&mut g, Band::Detected), []);
+    assert_eq!(step(&mut g, Band::Hidden), [(FIRST, PLAYER, Hold::Keeps, 0.25)]);
+    assert_eq!(step(&mut g, Band::Noticed), [], "told once");
+    assert_eq!(step(&mut g, Band::Detected), [(FIRST, PLAYER, Hold::Regains, 0.75)]);
+    assert_eq!(step(&mut g, Band::Hidden).len(), 1);
+    let mut told = Vec::new();
+    while told.is_empty() {
+        told = step(&mut g, Band::Hidden);
+    }
+    assert_eq!(told, [(FIRST, PLAYER, Hold::Forgets, TARGET_HOLD)]);
+    assert_eq!(g.awareness.state(FIRST), State::Combat, "it fights on");
+    // Lost, or out of the fight by a script: nothing more is told.
+    step(&mut g, Band::Detected);
+    assert_eq!(step(&mut g, Band::Hidden).len(), 1);
+    g.stop_combat(FIRST);
+    assert_eq!(step(&mut g, Band::Hidden), []);
 }

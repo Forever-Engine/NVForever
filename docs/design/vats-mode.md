@@ -791,13 +791,17 @@ wanted.
   long). No rounds.
 - **Firing**, each mark in order (`fnv_combat::vats::MeleeRun`):
   1. **Teleport**: the player is put on the ground beside the mark
-     (`PhysState::place_player`, the ground looked for from 150 units above to 600
-     below), on the line from where they stand to the mark's point, `stand_off` from it
+     (`vats_mode::melee_feet`, then `PhysState::place_player`: the ground looked for from
+     150 units above the mark, or from just under a ceiling over the mark when one is
+     nearer, to 600 below; #10424, a hovering robot's mark in Old World Blues' X-8 put the
+     player on the room's roof), on the line from where they stand to the mark's point, `stand_off` from it
      across the ground: half the weapon's reach (`damage::melee_reach`: `fCombatDistance`
      107 × the WEAP Reach, combat-rules.md §10, plus the player's capsule radius 22: the reach
-     from the eye) plus 32 units [design]; the view turns to the mark. Nothing
-     checks the spot is free beyond the character's own placing [design: the mark was
-     within 5 m and in sight, so the spot is too in practice].
+     from the eye) plus 32 units [design]; the view turns to the mark. A wall between the
+     mark and the spot (at the height the ground is looked for from), or no ground under
+     it, and the player stays where they are (`vats mode: no free place beside <name>
+     <ref> (<part>), <d> units away: the player stays`) [design, #10424]; beyond that only
+     the character's own placing checks the spot.
   2. **Swing**: the next frame (the mark is within the weapon's reach plus `CLOSE_SLACK`,
      64 units, across the ground; `APPROACH_LIMIT`, 2.5 game s, is the fallback should it
      not be), one tap of Use for combat's own swing (`fnv_combat::melee`: its clip,
@@ -811,7 +815,7 @@ wanted.
      mark. No power attacks and no chained swings [design: one plain swing a mark].
 - `AFTER_LAST` after the last swing the mode ends, as for shots. The player stays where
   the last teleport put them.
-- Log: `vats mode: teleported to <name> <ref> (<part>), <d> units away, now <s>`, then
+- Log: `vats mode: teleported to <name> <ref> (<part>), <d> units away, now <s>; feet <h> in height` (the feet's change in height, #10424), then
   `vats mode: swing <k> of <n> at <name> <ref> (<part>), <d> units across, <cost> AP
   spent`; at the strike `combat: vats mode blow on <ref> (<part>): <d> units across,
   struck` before combat's own hit line.
@@ -1003,10 +1007,25 @@ cone   = the VATS actor spread (below) and the weapon's Min Spread, in degrees, 
   radscorpion's four legs of a side are one choice (`vats_mode::parts_of`). A part without
   a condition actor value, and the held weapon, stand alone. All of a choice's parts are lit on the
   body (`VatsMode::lit_parts`), and marks on any of them count together (the label's "xN",
-  Concentrated Fire, the one "x" Mark and Fire draws). A mark is aimed at one of them
-  (`aim_part`): the part under the crosshair, else the one aimed at before while it is in
-  sight, else the nearest in sight, else the nearest [design: not seen in the original, observer check
-  9449-which-leg-a-vats-shot-is-aimed-at]. The chance shown is that part's.
+  Concentrated Fire, the one "x" Mark and Fire draws). Which of
+  them a mark is aimed at:
+  - **Classic**: the one with the lowest body part type (`fixed_part`), wherever the pointer
+    was, however many attacks are queued and whichever is nearest [observed: captures `p53i`,
+    `p53m`, `p53q` and `p53s` (`…_9449`), 2026-12-24, a radscorpion's legs, a brahmin's heads
+    and legs and a cyber dog's legs, #9886; hypothesis: that the type is what decides]. A post
+    in the line of fire changes neither the part nor the choice's chance [observed: the same].
+    A part the world hides whole (`hidden`: its middle and six points 24 units off it) is
+    passed over for the next type; with all of them hidden the lowest is kept, at 0 %
+    [design: not seen in the original]. A crippled part stays the one aimed at: the parts of
+    a choice share one condition, so another would be as crippled.
+  - **Mark and Fire and Real-Time**, NVForever's own styles, go by the crosshair as before
+    (`aim_part`): the part under it, else the one aimed at before while it is in sight, else
+    the nearest in sight, else the nearest [design].
+  - A part that is gone is left out of its choice in every style, and a choice with none left
+    is not offered; an attack already queued on one is dropped (`drop_dead_marks`) [design,
+    #9886].
+
+  The chance shown is that part's.
 - The figure is the one a mark on that part shows: both come from the same work
   (`vats_mode::spot_on`: the part's BPTD To Hit Chance and size, the to-hit perks seeing
   it as the shot, then `chance_of` every frame: skill, the spread at range, the 95 %
@@ -1285,7 +1304,7 @@ on the player with the target as target, while:
   `fKillCameraCooldown`; 15 the player's death; design: #6910].
 - A GetDistance naming no reference measures to the target [hypothesis].
 - The area functions read the room measured by rays at the moment of the kill
-  (`nvf_play::kill_cam::measure_room`): AreaFree, how far the way is free from the
+  (`nvf_play_photo::kill_cam::measure_room`): AreaFree, how far the way is free from the
   attacker's middle to its right, left, back and front of the level line from the
   attacker to the target; TargetVisible, the same from the target's middle (up to 1024
   units) [hypothesis: from the names; the paths pick a side camera only where these
@@ -1297,7 +1316,7 @@ landed, so its Shoot and Fly shots have passed].
 
 ### 19.4 Playing a shot
 
-`nvf_play::kill_cam`:
+`nvf_play_photo::kill_cam`:
 
 - It plays for its Max Time in real seconds (0.5 to 10, plus `CLASSIC_HOLD + KILL_HOLD`
   on the last shot of a kill camera) [hypothesis: with nothing to cut to sooner, the most
@@ -1373,7 +1392,7 @@ loaded but not played: the death camera is the owner's own design (`death_cam.rs
   <n> skipped, <n> off`
 - Unit: `fnv-game` `camera_paths` (tree order, shot data, hit shots) and the
   `camera_paths` test file (the choice on a synthetic tree; the masters' tree with
-  `FNVLAB_DATA_DIR`), `nvf-assets` `camera_shot`, `nvf-play` `kill_cam` (frame, look
+  `FNVLAB_DATA_DIR`), `nvf-assets` `camera_shot`, `nvf-play-photo` `kill_cam` (frame, look
   point, length, the setting's names, the held requests).
 - Smoke: `vats-kill-cam` (one mark on a Goodsprings dog left with 1 health, the Fiends
   about it killed first: the shot kills it, a path and its shots play, the HUD goes and

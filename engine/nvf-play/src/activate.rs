@@ -143,7 +143,8 @@ pub fn describe(sim: &SimState, index: &fnv_world::WorldIndex, form_id: u32) -> 
     }
     let id = FormId(form_id);
     let base = sim.world.activation_base(sim.base_of(form_id)?)?;
-    let name = sim.name(base.id)?.to_string();
+    let renamed = sim.world.renamed(id).filter(|n| !n.trim().is_empty());
+    let name = renamed.map(str::to_string).or_else(|| sim.name(base.id).map(|n| n.into_owned()))?;
     let state = sim.world.peek(id);
     let placed = sim.refs.get(id);
     // The drinking contest's prop (`fnv_game::drink_table`, an Extra co-op game): the bottle
@@ -184,7 +185,8 @@ pub fn describe(sim: &SimState, index: &fnv_world::WorldIndex, form_id: u32) -> 
         // A door without a name, leading nowhere and given no Activation Prompt, is not
         // for the player (above): no prompt.
         BaseData::Door(_)
-            if base.name.as_deref().is_none_or(|n| n.trim().is_empty())
+            if renamed.is_none()
+                && base.name.as_deref().is_none_or(|n| n.trim().is_empty())
                 && placed.is_none_or(|p| p.teleport.is_none() && p.prompt.is_none())
                 && base.prompt.is_none() =>
         {
@@ -201,13 +203,18 @@ pub fn describe(sim: &SimState, index: &fnv_world::WorldIndex, form_id: u32) -> 
         // player: offered by its prompt alone, no name line (#2160: Hoover Dam's control
         // panel, VHDMainControlPanel1REF, a talking activator with no FULL and the XATO
         // "Activate", where the override chip goes).
-        BaseData::Activator | BaseData::Furniture if base.name.is_none() => {
+        BaseData::Activator | BaseData::Furniture if renamed.is_none() && base.name.is_none() => {
             placed.and_then(|p| p.prompt.as_ref()).or(base.prompt.as_ref())?;
             return Some((String::new(), Action::Activate));
         }
         BaseData::Activator | BaseData::Furniture => Action::Activate,
         BaseData::LeveledItem(_) | BaseData::Projectile { item: None, .. } => return None,
         BaseData::Projectile { item: Some(_), .. } => Action::Disarm,
+        // A named moveable static (#7011: the skeletons outside Nipton): its name
+        // alone, E does nothing [hypothesis: the player's report; reticle.md §9, observer
+        // check 7011-named-moveable-statics]. Only the collision ray names one
+        // ([`TargetPicker::at`] leaves its render box out).
+        BaseData::Static => Action::Name,
     };
     Some((name, action))
 }
@@ -285,7 +292,11 @@ pub struct InPlace<'s> {
     sim: &'s SimState,
 }
 
-impl InPlace<'_> {
+impl<'s> InPlace<'s> {
+    pub fn new(here: crate::Location, sim: &'s SimState) -> InPlace<'s> {
+        InPlace { here, sim }
+    }
+
     /// Whether reference `id` stands in the current place (`pick::in_place`): by its cell in
     /// the simulation now (a reference moved or created in play), else where it was placed.
     pub fn holds(&self, id: u32) -> bool {
@@ -564,8 +575,13 @@ impl TargetPicker<'_,'_,'_>{
         // Asked last: only of the few boxes the ray enters.
         (!intangible(r.0)).then_some((r.0, entry, exit))
     });
+    // A named moveable static (`BaseData::Static`, #7011) is named only where the
+    // collision ray meets it: its render box is no candidate, so a dust cloud's box
+    // (RepConFXDustMyst) takes no crosshair, nor a stool's box the
+    // item lying on it [design].
+    let is_static = |id: u32| sim.base_of(id).and_then(|b| sim.world.activation_base(b)).is_some_and(|f| matches!(f.data, BaseData::Static));
     // An actor's box is rough (`pick::choose_precise_first`, #3125).
-    let bounds: Vec<pick::BoxSpan> = bounds.map(|(id, entry, exit)| (id, entry, exit, sim.is_actor(id))).collect();
+    let bounds: Vec<pick::BoxSpan> = bounds.filter(|b| !is_static(b.0)).map(|(id, entry, exit)| (id, entry, exit, sim.is_actor(id))).collect();
     // The crosshair reference and its prompt preview, published (OnCrosshairOff/On run)
     // only once the prompt's target is known below, so a handler's
     // GetIsActivationPromptShown answers for this frame's target, not the last frame's
@@ -669,6 +685,10 @@ impl TargetPicker<'_,'_,'_>{
     // name where the template supplies it (playtest list 4, item 20). A destroyed door
     // or activator gives no rollover text (`fnv_game::Game::activation_refused`).
     let mut rt = script.as_deref_mut().and_then(|s| s.rt.as_mut());
+    // What stands behind see-through collision, when it is an activator by its base
+    // (ACTI, TACT, TERM; a terminal's prompt is Access and furniture's base is no
+    // activator, so neither passes `see_through::talk_through` below; #8964).
+    let through_activator = through.filter(|b| !b.is_actor).map(|b| b.actor).filter(|&id| sim.base_of(id).and_then(|b| sim.forms.get(b)).is_some_and(|f| matches!(f.data, BaseData::Activator)));
     let mut describe_once = |id: u32| {
         described
             .entry(id)
@@ -706,7 +726,12 @@ impl TargetPicker<'_,'_,'_>{
                         let action = match actor_action(rt.as_deref_mut(), sim, id, talkers) {
                             // Another player talks to it: wait for that one, by name
                             // (`crate::coop_talk`).
-                            Action::HostOnly { host } => Action::HostOnly { host: talk.and_then(|t| t.talkers.get(&id).cloned()).unwrap_or(host) },
+                            // Or, when it is known who, listen to that player's conversation
+                            // (`crate::coop_listen`).
+                            Action::HostOnly { host } => match talk.and_then(|t| t.talker_of(id)) {
+                                Some(player) => Action::Listen { player },
+                                None => Action::HostOnly { host: talk.and_then(|t| t.talkers.get(&id).cloned()).unwrap_or(host) },
+                            },
                             a => a,
                         };
                         (name, action)
@@ -782,7 +807,13 @@ impl TargetPicker<'_,'_,'_>{
     let picked = pick::to_load_twin(picked, plain, twin, |id| describe_once(id).is_some());
     // Nothing offered and the ray stopped on bars: talk to whoever stands behind them
     // (#3233). Only Talk passes; GetCrosshairRef (above) stays the first collision hit.
-    let (picked, through) = see_through::talk_through(picked, through, REACH, |id| matches!(describe_once(id), Some((_, Action::Talk))));
+    // An activator (ACTI, TACT) by its own collision passes too (#8964: Harold's Heart in its
+    // roots); E activates it as usual.
+    let (picked, through) = see_through::talk_through(picked, through, REACH, |id, actor| match describe_once(id) {
+        Some((_, Action::Talk)) => actor,
+        Some((_, Action::Activate)) => !actor && Some(id) == through_activator,
+        _ => false,
+    });
     let chosen = picked.and_then(|p| describe_once(p.form_id).map(|d| (p, d)));
     let game = script.as_deref().and_then(|s| s.rt.as_ref()).map(|rt| &rt.game);
     let chosen = chosen.map(|(Pick { form_id, distance, source }, (name, action))| {
@@ -910,11 +941,38 @@ fn guest_cannot_talk(g: Option<&fnv_game::Game>, sim: &SimState, id: u32) -> boo
 /// The player's Talk While Sneaking tweak: Shift held while sneaking talks instead of
 /// picking a pocket [design: docs/design/tweaks.md]. Set each frame by [`shift_talks`].
 static SHIFT_TALKS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// The player's Quick Use tweak (`bQuickUse` / `bRealtimeQuickUse`): Shift held while
+/// `quick_use` is enabled [design: docs/design/tweaks.md]. Set each frame by [`shift_talks`].
+static QUICK_USE_HELD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-fn shift_talks(keys: Res<ButtonInput<KeyCode>>, tweaks: Option<Res<crate::tweaks::TweakSettings>>, mut sim: ResMut<SimState>) {
+/// Whether Shift is currently held with the Quick Use tweak (`bQuickUse`) enabled.
+pub(crate) fn quick_use_held() -> bool {
+    QUICK_USE_HELD.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// The HUD action verb for Quick Use (`Shift+E`) on `item`, or `None` when Quick Use only
+/// takes it (ammunition, misc, keys, notes, or armour with DT > 0) [design: docs/design/tweaks.md].
+pub(crate) fn quick_use_verb(item: &fnv_sim::forms::Item) -> Option<&'static str> {
+    match item.kind {
+        ItemKind::Weapon => Some("Equip"),
+        ItemKind::Aid => Some("Use"),
+        ItemKind::Book if item.teaches.is_some() => Some("Use"),
+        ItemKind::Armor if item.armor_dt.is_none_or(|dt| dt <= 0.0) => Some("Equip"),
+        _ => None,
+    }
+}
+
+fn shift_talks(
+    keys: Res<ButtonInput<KeyCode>>,
+    tweaks: Option<Res<crate::tweaks::TweakSettings>>,
+    script: Option<Res<crate::script::ScriptState>>,
+    mut sim: ResMut<SimState>,
+) {
     let shift = keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
     let on = tweaks.as_ref().is_some_and(|t| t.shift_talks_sneaking) && shift;
     SHIFT_TALKS.store(on, std::sync::atomic::Ordering::Relaxed);
+    let quick = script.as_ref().and_then(|s| s.rt.as_ref()).is_some_and(|rt| rt.game.tweaks.quick_use) && shift;
+    QUICK_USE_HELD.store(quick, std::sync::atomic::Ordering::Relaxed);
     // The player's tweak: with Shift the lock is picked though the player has its key [design: docs/design/tweaks.md].
     sim.world.set_player_ignores_keys(tweaks.is_some_and(|t| t.pick_locks_with_key) && shift);
 }
@@ -940,7 +998,10 @@ fn actor_action_in(g: &mut fnv_game::Game, creature: bool, id: u32, talkers: &mu
     // buckallobill, in game, NVForever co-op: the Powder Gangers fighting in Goodsprings
     // offered Talk on the guest], and its scripts make factions neutral the guest's table
     // keeps hostile (Hidden Valley's Brotherhood, #8264).
-    if fighting_player || g.would_attack_player_in_view(r) {
+    // One lying pushed down and in no fight with the player can be searched
+    // (unconscious.md §5.2 rule 7), an enemy too (#10202: it still counts as one).
+    let searchable = !g.coop_guest && g.knockout(r).is_some_and(|k| k.pushed && k.lying());
+    if fighting_player || (!searchable && g.would_attack_player_in_view(r)) {
         return Action::Hostile;
     }
     // In a conversation with another player (co-op): no second one, "Wait for <them>"
@@ -1114,12 +1175,15 @@ pub fn water_label(name: &str, h2o: Option<f64>) -> String {
 pub const HOLD_ACTIVATE: f32 = 0.5;
 
 /// Seconds between two sips from a water source (#5896) [hypothesis: the original paces
-/// drinking, about one sip a second; observer check 5896-drinking-pace].
+/// drinking, about one sip a second; observer check 5896-drinking-pace]. Where the drinking
+/// animation plays (about 2.4 s) it holds the player until it ends, and that sets the pace
+/// (#8582); this is the pace where none plays.
 pub const SIP_SECONDS: f32 = 1.0;
 
 /// The pace of drinking from water sources (#5896): a press drinks once, and no sooner
 /// than [`SIP_SECONDS`] after the last sip, so tapping faster drinks no faster; Activate
-/// held on the same water source drinks again every [`SIP_SECONDS`]. Before, every press
+/// held on the same water source drinks again every [`SIP_SECONDS`], or once the drinking
+/// animation has let the player go when that is later (#10051). Before, every press
 /// was a whole drink (presses 0.09 s apart in a report) and holding did nothing.
 #[derive(Debug, Default, Clone, Copy, PartialEq)]
 pub struct SipPace {
@@ -1129,8 +1193,14 @@ pub struct SipPace {
 
 impl SipPace {
     /// Whether the player drinks from `source` now: `pressed` Activate was pressed this
-    /// frame, `down` it is held; `now` in seconds. A sip taken is remembered.
-    pub fn sip(&mut self, source: u32, pressed: bool, down: bool, now: f32) -> bool {
+    /// frame, `down` it is held; `now` in seconds. A sip taken is remembered. While the
+    /// player's movement is `locked` (the last drink's animation, a script) nothing can be
+    /// activated: a held key asks for nothing, and a press goes on to be turned down with
+    /// the lock's reason, no sip.
+    pub fn sip(&mut self, source: u32, pressed: bool, down: bool, locked: bool, now: f32) -> bool {
+        if locked {
+            return pressed;
+        }
         let ready = self.last.is_none_or(|(_, at)| now - at >= SIP_SECONDS);
         let held_on = down && self.last.is_some_and(|(id, _)| id == source);
         let drink = ready && (pressed || held_on);
@@ -1140,7 +1210,27 @@ impl SipPace {
         drink
     }
 
-    /// Activate let go or the crosshair off the water: a hold no longer goes on drinking.
+    /// A script refused the drink (`ShowOff:OnPreActivate`): nothing was drunk, so there is
+    /// no sip to wait out and the hold does not ask again each second [design, #9280: a
+    /// mod that fills a bottle instead does so once a press].
+    pub fn refused(&mut self) {
+        self.last = None;
+    }
+
+    /// The crosshair is on no water. While the last drink's animation holds the player
+    /// (`locked`) and Activate stays `down`, the hold goes on: the animation moves the view,
+    /// and with it the crosshair, so the same water may be the target again when it lets go
+    /// (#10229). Otherwise the hold ends. Returns whether it goes on.
+    pub fn off_water(&mut self, down: bool, locked: bool) -> bool {
+        let goes_on = down && locked;
+        if !goes_on {
+            self.release();
+        }
+        goes_on
+    }
+
+    /// Activate let go, or the crosshair off the water with the player free
+    /// ([`SipPace::off_water`]): a hold no longer goes on drinking.
     pub fn release(&mut self) {
         if let Some((_, at)) = self.last {
             // Keeps the time, so a fresh press waits out the sip in progress.
@@ -1202,17 +1292,24 @@ fn recipe_request_count(script: Option<&crate::script::ScriptState>) -> usize {
 fn log_refused_activation(target: &Targeted, script: Option<&mut crate::script::ScriptState>, sim: &mut SimState, recipes_before: usize) {
     let recipe_queued = recipe_request_count(script.as_deref()) > recipes_before;
     let id = FormId(target.form_id);
-    let (destroyed, intercepted) = script.and_then(|s| s.rt.as_mut()).map_or((false, false), |rt| {
+    let (left, destroyed, intercepted) = script.and_then(|s| s.rt.as_mut()).map_or((false, false, false), |rt| {
         crate::script::with_world(rt, sim, |rt| {
             let game = &rt.game;
+            // Said already, with why (`Runtime::out_of_hand`).
+            if game.left_the_player(id) {
+                return (true, false, false);
+            }
             let destroyed = game.activation_refused(id);
             // For a reference with an OnActivate block, the other refusal is a
             // pre-activation veto. The callback may replay Activate on a later frame.
             let intercepted = !destroyed && !game.parent_activate_only(id)
                 && game.ref_script(id).and_then(|s| game.data.script(s)).is_some_and(|u| u.has_block(fnv_game::game::event::ON_ACTIVATE));
-            (destroyed, intercepted)
+            (false, destroyed, intercepted)
         })
     });
+    if left {
+        return;
+    }
     if destroyed {
         info!("activate 0x{:08X} {}: destroyed or prevented, it cannot be activated", target.form_id, target.name);
         if recipe_queued {
@@ -1245,9 +1342,10 @@ pub(crate) fn activate(
     mut travel: MessageWriter<TravelRequest>,
     mut open: MessageWriter<OpenContainer>,
     mut changed: MessageWriter<RefChanged>,
-    (mut sit, mut sounds, mut terminals, mut lockpicks): (
+    (mut sit, mut sounds, world_sounds, mut terminals, mut lockpicks): (
         MessageWriter<crate::furniture::UseFurniture>,
         MessageWriter<crate::world_sounds::Activated>,
+        Option<Res<crate::world_sounds::WorldSounds>>,
         MessageWriter<crate::terminal::OpenTerminal>,
         MessageWriter<crate::lockpick::OpenLockpick>,
     ),
@@ -1255,7 +1353,7 @@ pub(crate) fn activate(
     script: Option<ResMut<crate::script::ScriptState>>,
     locks: Option<Res<crate::control::ControlLocks>>,
     stats: Option<ResMut<crate::control::LockStats>>,
-    (mut mines, mut disarm_rolls, mut hold, mut used, (match_tables, match_extra, p2c, p3b, player), mut bottles, mut sips, (mut staged, location, staged_phys, real, crossing_hold, idle_hold)): (Option<ResMut<crate::mines::Mines>>, Local<u64>, Local<Option<(u32, f32, bool)>>, Option<ResMut<Messages<crate::ItemUsed>>>, (Option<Res<crate::coop_tables::Tables>>, Option<Res<crate::extra_games::ExtraGames>>, Option<Res<crate::codemod_p2c::Phase2cBridge>>, Option<Res<crate::codemod_p3b::Phase3bBridge>>, Option<Res<Player>>), Option<MessageWriter<crate::drink_world::BottleUsed>>, Local<SipPace>, SeamlessDoor),
+    (mut mines, mut disarm_rolls, mut hold, mut used, (match_tables, match_extra, p2c, p3b, player), mut bottles, mut keys_used, mut sips, (mut staged, location, staged_phys, real, crossing_hold, idle_hold)): (Option<ResMut<crate::mines::Mines>>, Local<u64>, Local<Option<(u32, f32, bool)>>, Option<ResMut<Messages<crate::ItemUsed>>>, (Option<Res<crate::coop_tables::Tables>>, Option<Res<crate::extra_games::ExtraGames>>, Option<Res<crate::codemod_p2c::Phase2cBridge>>, Option<Res<crate::codemod_p3b::Phase3bBridge>>, Option<Res<Player>>), Option<MessageWriter<crate::drink_world::BottleUsed>>, Option<MessageWriter<crate::lockpick::KeyUsed>>, Local<SipPace>, SeamlessDoor),
 ) {
     // A reference queued by a lock just opened, or by the perks' choice list answered
     // with the default action: activated as if E were pressed on it.
@@ -1308,13 +1406,14 @@ pub(crate) fn activate(
         *hold = None;
     }
     // Drinking is paced, and goes on while Activate is held on the water ([`SipPace`],
-    // #5896). After the Hold to Activate tweak: its completed hold is the press.
+    // #5896), also when the drinking animation takes the crosshair off it (#10229). After the Hold to Activate tweak: its completed hold is the press.
+    let locked = locks.as_deref().is_some_and(|l| l.movement);
     match target.0.as_ref().filter(|t| t.action == Action::Drink && queued.is_none() && touched.is_none() && !fired) {
         Some(t) => {
             let down = input.pressed(crate::bindings::Control::Activate);
             let now = elapsed;
             let pressed = pressed_now;
-            pressed_now = sips.sip(t.form_id, pressed, down && needs_hold.is_none(), now);
+            pressed_now = sips.sip(t.form_id, pressed, down && needs_hold.is_none(), locked, now);
             if pressed && !pressed_now {
                 debug!("activate 0x{:08X} {}: still drinking ({SIP_SECONDS} s a sip)", t.form_id, t.name);
             } else if pressed_now && !pressed {
@@ -1329,8 +1428,11 @@ pub(crate) fn activate(
             }
         }
         None => {
-            end_drink_hold(&mut script);
-            sips.release();
+            // A press here is on something else, a new hold.
+            let down = input.pressed(crate::bindings::Control::Activate) && !input.just_pressed(crate::bindings::Control::Activate);
+            if !sips.off_water(down, locked) {
+                end_drink_hold(&mut script);
+            }
         }
     }
     // Quick Loot has Activate while its list shows (it takes); its Wait asks for the
@@ -1358,6 +1460,11 @@ pub(crate) fn activate(
     // lock turning it down, nor counted as one.
     if staged.as_deref().is_some_and(|s| s.crossing()) {
         info!("activate: ignored, a seamless door is moving the player");
+        return;
+    }
+    // Nor while this player listens to another's conversation: E votes there
+    // (`crate::coop_listen`).
+    if crate::coop_listen::holds_input() {
         return;
     }
     // Scripts turned the player's movement off: world objects cannot be activated
@@ -1430,7 +1537,10 @@ pub(crate) fn activate(
         }
     }
     // Code Mods 0.2 Phase 2C: custom `[E]` activator prompts & programmatic dialogue roots.
-    if let Some(ref bridge2c) = p2c {
+    // A teammate keeps its companion wheel instead: E opens the wheel (its authored
+    // commands stay) and the wheel's Talk opens the dialogue root (#9728).
+    let wheel_first = script.as_ref().and_then(|s| s.rt.as_ref()).is_some_and(|rt| rt.game.has_companion_wheel(FormId(t.form_id)));
+    if let Some(bridge2c) = p2c.as_deref().filter(|_| !wheel_first) {
         let base_id = sim.base_of(t.form_id).map(|f| f.0);
         let guest_ref_id = bridge2c.resolve_bridge_ref(t.form_id);
         if let Some(prompt) = bridge2c.activator_prompt(t.form_id, base_id) {
@@ -1473,6 +1583,11 @@ pub(crate) fn activate(
             }
             return;
         }
+    }
+    if let Action::Listen { player } = t.action {
+        info!("activate 0x{:08X} {}: listen to the conversation of player {}", t.form_id, t.name, player + 1);
+        crate::coop_listen::ask(player);
+        return;
     }
     if let Action::HostOnly { host } = &t.action {
         info!("activate 0x{:08X} {}: in another player's conversation, or its talk is the host's: wait for {host}", t.form_id, t.name);
@@ -1614,9 +1729,10 @@ pub(crate) fn activate(
     let before = sim.world.peek(FormId::PLAYER_REF).map(|p| (p.cell, p.pos, p.rot));
     // The player's Quick Use tweak: Shift held as an item is taken [design: docs/design/tweaks.md].
     let quick = script.as_ref().and_then(|s| s.rt.as_ref()).is_some_and(|rt| rt.game.tweaks.quick_use) && input.keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
-    // Picked through bars or a fence (#3233, [`see_through`]): E only opens the
-    // conversation; no OnActivate block, perks' choices, companion wheel or waking.
-    if let Some(bars) = t.through {
+    // Talked to through bars or a fence (#3233, [`see_through`]): E only opens the
+    // conversation; no OnActivate block, perks' choices, companion wheel or waking. An
+    // activator reached through them (#8964) is activated as usual below.
+    if let Some(bars) = t.through.filter(|_| t.action == Action::Talk) {
         match crate::script::talk_by_hand(script.map(|s| s.into_inner()), &mut sim, t.form_id) {
             Ok(crate::script::ByHand::Talk(_)) => info!("activate 0x{:08X} {} (Talk through 0x{bars:08X}): a conversation started", t.form_id, t.name),
             Ok(crate::script::ByHand::Greeted) => info!("activate 0x{:08X} {} (Talk through 0x{bars:08X}): it said its greeting, no conversation", t.form_id, t.name),
@@ -1641,11 +1757,17 @@ pub(crate) fn activate(
     };
     let deferred = matches!(way, Some(Ok(_)));
     let recipes_before = recipe_request_count(script.as_deref());
+    let lock_before = sim.world.lock_of(FormId(t.form_id));
     let done = if deferred {
         crate::script::activate_by_hand_deferred(script.as_deref_mut(), &mut sim, t.form_id)
     } else {
         crate::script::activate_by_hand(script.as_deref_mut(), &mut sim, t.form_id)
     };
+    // Its key opened it, by the default action or one its script gave it: co-op opens it for
+    // everyone (#10433).
+    if let (Some(k), Some(out)) = (crate::lockpick::opened_with_key(&sim.world, FormId(t.form_id), lock_before), keys_used.as_mut()) {
+        out.write(crate::lockpick::KeyUsed { reference: t.form_id, key: k.0 });
+    }
     let a = match done {
         Ok(crate::script::ByHand::Default(a)) => {
             // Locked: nothing opened, so no open or activation sound; the lock's own
@@ -1681,6 +1803,9 @@ pub(crate) fn activate(
             return;
         }
         Ok(crate::script::ByHand::Refused) => {
+            if t.action == Action::Drink {
+                sips.refused();
+            }
             log_refused_activation(t, script.as_deref_mut(), &mut sim, recipes_before);
             return;
         }
@@ -1696,6 +1821,11 @@ pub(crate) fn activate(
         }
     };
     info!("activate 0x{:08X} {} ({}): {:?}", t.form_id, t.name, t.action.label(), a);
+    // "Nothing happens" only when nothing did: no drink, nothing set off, no sequence of its
+    // own and no sound (`outcome::did_something`, #10266).
+    let did_something = t.action == Action::Drink
+        || world_sounds.as_deref().is_some_and(|ws| ws.activation_sounds(&sim, t.form_id))
+        || script.as_deref().and_then(|s| s.rt.as_ref()).is_some_and(|rt| outcome::did_something(&rt.game, &sim.world, &a, FormId(t.form_id)));
     // Quick Use: a weapon taken goes in hand, an aid item is used, apparel but armour goes
     // on, as its hotkey would (`crate::hotkeys::use_slot`) [design: docs/design/tweaks.md].
     if let (true, Outcome::PickedUp { item, .. }) = (quick, &a.outcome) {
@@ -1744,8 +1874,8 @@ pub(crate) fn activate(
     }
     let name_of = |id: FormId| sim.name(id).map_or_else(|| id.to_string(), std::borrow::Cow::into_owned);
     let mut effects = outcome::effects(&a, t.form_id, &t.name, play.index, name_of);
-    if t.action == Action::Drink {
-        outcome::drank(&mut effects);
+    if did_something {
+        outcome::not_nothing(&mut effects);
     }
     // Deferred through a seamless door: the crossing moves the player, so no travel and
     // no loading screen, and the pose stays as it was until then.
@@ -2023,5 +2153,97 @@ mod guest_talk_tests {
         assert_eq!(terminal_action(Some(rt), &mut sim, auto_ref), Action::Access);
         assert_eq!(terminal_action(Some(rt), &mut sim, sibling_ref), Action::UsePassword);
         assert_eq!(terminal_action(Some(rt), &mut sim, refused_ref), Action::UsePassword);
+    }
+
+    #[test]
+    fn describe_prefers_per_reference_rename_and_preserves_nameless_door_rules() {
+        let hedr = [1.34f32.to_le_bytes(), 0u32.to_le_bytes(), 0x2000u32.to_le_bytes()].concat();
+        let cont_base = 0x190u32;
+        let door_base = 0x191u32;
+        let nameless_door_base = 0x192u32;
+        let cell_id = 0x220u32;
+        let cont_a = 0x330u32;
+        let cont_b = 0x331u32;
+        let door_a = 0x332u32;
+        let nameless_door_ref = 0x333u32;
+
+        let mut bytes = record(b"TES4", 0, 1, &[sub(b"HEDR", hedr)]);
+        bytes.extend(grup(
+            *b"CONT",
+            0,
+            &record(b"CONT", cont_base, 0, &[sub(b"EDID", *b"TestCrate\0"), sub(b"FULL", *b"Metal Box\0")]),
+        ));
+        bytes.extend(grup(
+            *b"DOOR",
+            0,
+            &[
+                record(b"DOOR", door_base, 0, &[sub(b"EDID", *b"TestWoodDoor\0"), sub(b"FULL", *b"Wooden Door\0")]),
+                record(b"DOOR", nameless_door_base, 0, &[sub(b"EDID", *b"TestNamelessDoor\0")]),
+            ]
+            .concat(),
+        ));
+        let cell_rec = record(b"CELL", cell_id, 0, &[sub(b"EDID", *b"RenameDescribeCell\0"), sub(b"DATA", [1u8])]);
+        let make_ref = |id: u32, edid: &[u8], base: u32| {
+            record(
+                b"REFR",
+                id,
+                0x0400,
+                &[sub(b"EDID", edid), sub(b"NAME", base.to_le_bytes()), sub(b"DATA", [0u8; 24])],
+            )
+        };
+        let cell_children = grup(
+            cell_id.to_le_bytes(),
+            6,
+            &grup(
+                cell_id.to_le_bytes(),
+                8,
+                &[
+                    make_ref(cont_a, b"CrateRefA\0", cont_base),
+                    make_ref(cont_b, b"CrateRefB\0", cont_base),
+                    make_ref(door_a, b"WoodDoorRefA\0", door_base),
+                    make_ref(nameless_door_ref, b"NamelessDoorRef\0", nameless_door_base),
+                ]
+                .concat(),
+            ),
+        );
+        bytes.extend(grup(*b"CELL", 0, &grup(0u32.to_le_bytes(), 2, &grup(0u32.to_le_bytes(), 3, &[cell_rec, cell_children].concat()))));
+
+        let mut script = ScriptState::over_plugins(&[fnv_esm::Plugin::parse(&bytes, "RenameDescribeTest.esm".into()).unwrap()]);
+        let rt = script.rt.as_mut().unwrap();
+        let mut sim = SimState {
+            forms: rt.game.world.forms,
+            refs: rt.game.world.placed,
+            world: World::new(rt.game.world.forms, rt.game.world.placed, SimConfig::default()),
+        };
+        let index = fnv_world::WorldIndex::default();
+
+        // Before SetRefName: base names appear and the nameless door stays hidden.
+        assert_eq!(describe(&sim, &index, cont_a), Some(("Metal Box".into(), Action::Open)));
+        assert_eq!(describe(&sim, &index, cont_b), Some(("Metal Box".into(), Action::Open)));
+        assert_eq!(describe(&sim, &index, door_a), Some(("Wooden Door".into(), Action::Open)));
+        assert_eq!(describe(&sim, &index, nameless_door_ref), None);
+
+        // SetRefName on one container and one door reaches describe() through World::renamed
+        // while leaving the sibling container and nameless door rules unchanged.
+        crate::script::with_world(rt, &mut sim, |rt| {
+            rt.game
+                .run_query(
+                    "Begin Function { }\nCrateRefA.SetRefName \"Locked Supply Crate\"\nWoodDoorRefA.SetRefName \"Back Exit\"\nEnd\n",
+                    Default::default(),
+                )
+                .unwrap();
+            rt.game.sync_world_names();
+        });
+        assert_eq!(describe(&sim, &index, cont_a), Some(("Locked Supply Crate".into(), Action::Open)));
+        assert_eq!(describe(&sim, &index, cont_b), Some(("Metal Box".into(), Action::Open)));
+        assert_eq!(describe(&sim, &index, door_a), Some(("Back Exit".into(), Action::Open)));
+        assert_eq!(describe(&sim, &index, nameless_door_ref), None);
+
+        // Clearing SetRefName restores the base name in describe().
+        crate::script::with_world(rt, &mut sim, |rt| {
+            rt.game.run_query("Begin Function { }\nCrateRefA.SetRefName \"\"\nEnd\n", Default::default()).unwrap();
+            rt.game.sync_world_names();
+        });
+        assert_eq!(describe(&sim, &index, cont_a), Some(("Metal Box".into(), Action::Open)));
     }
 }

@@ -78,7 +78,7 @@ impl ScriptBlocked {
 
 /// The controller buttons the open menu has for its own keys this frame, which the
 /// controller functions read as up (`crate::pad::menu_taken_buttons`) [hypothesis, #9216];
-/// empty while playing or on the keyboard.
+/// once the World Map closes, also its A until release [design, #10087].
 #[derive(Resource, Default, Debug)]
 pub struct MenuPadButtons(pub Vec<GamepadButton>);
 
@@ -234,9 +234,11 @@ fn physical_downs(physical: &PhysicalMessages, cursors: &mut PhysicalCursors) ->
     last.into_iter().filter_map(|(c, down)| down.then_some(c)).collect()
 }
 
-/// Whether a menu is open and where (`crate::pad::menu_open_at`), and the buttons it has
-/// for its own, written for `tell_player_state`.
-type MenuNow<'w> = (Option<Res<'w, State<crate::PlayState>>>, Option<Res<'w, crate::pause::Paused>>, crate::pad::MenuPages<'w>, Option<ResMut<'w, MenuPadButtons>>);
+/// Menu state, the buttons hidden from tell_player_state and this game's map confirmation latch.
+type MenuNow<'w, 's> = (
+    Option<Res<'w, State<crate::PlayState>>>, Option<Res<'w, crate::pause::Paused>>, crate::pad::MenuPages<'w>,
+    Option<ResMut<'w, MenuPadButtons>>, Local<'s, Vec<Entity>>,
+);
 
 #[allow(clippy::too_many_arguments)]
 fn script_input(
@@ -255,7 +257,7 @@ fn script_input(
     console: Option<Res<crate::console::Console>>,
     physical: PhysicalMessages,
     mut cursors: Local<PhysicalCursors>,
-    (play, paused, pages, mut menu_pad): MenuNow,
+    (play, paused, pages, mut menu_pad, mut map_confirm): MenuNow,
 ) {
     // Last frame's taps end, except where the player's own press holds the input now
     // [design, #7548]: a tap of a key the player already held never joins `tapped` (below),
@@ -320,18 +322,47 @@ fn script_input(
     // bound to them: the Pip-Boy's LT pages it and is no Aim to the scripts, and its own
     // buttons read as up to the controller functions [hypothesis, #9216].
     let controller = bindings.as_deref().is_some_and(|b| b.device == crate::bindings::InputDevice::Controller);
-    let (taken, own) = crate::pad::menu_open_at(play.as_deref(), paused.as_deref(), top_menu, &pages)
-        .filter(|_| controller)
-        .map_or_else(Default::default, |at| crate::pad::menu_taken_buttons(at, pages.wasd()));
+    let menu = crate::pad::menu_open_at(play.as_deref(), paused.as_deref(), top_menu, &pages).filter(|_| controller);
+    let (mut taken, mut own) = menu.map_or_else(Default::default, |at| crate::pad::menu_taken_buttons(at, pages.wasd()));
+    // The World Map takes A for Enter. While it is open scripts read the button as in §3b.
+    // When play resumes that same press must not become their button or Activate
+    // [design, #10087, ext-input.md §3c].
+    // Keep this local to each game's input system. The menu still sees the real pad.
+    let world_map = menu.is_some_and(|at| at.code == Some(fnv_game::game::menus::MAP) && at.tab == crate::pipboy::data::WORLD);
+    let a = GamepadButton::South;
+    if !controller {
+        map_confirm.clear();
+    } else if world_map || !map_confirm.is_empty() {
+        // Release, disconnect or a fresh edge ends this pad's previous press.
+        map_confirm.retain(|&id| pads.iter().any(|g| g.entity() == id && g.pressed(a) && !g.just_pressed(a)));
+        let mut other_down = false;
+        for g in pads.iter().filter(|g| g.pressed(a)) {
+            if world_map && g.just_pressed(a) {
+                map_confirm.push(g.entity());
+            } else if !map_confirm.contains(&g.entity()) {
+                other_down = true;
+            }
+        }
+        // Scripts see one shared A bit. Never hide another pad's independent A.
+        // An open menu's own `taken` list already blocks Activate.
+        if menu.is_none() && !map_confirm.is_empty() && !other_down {
+            if !taken.contains(&a) { taken.push(a); }
+            if !own.contains(&a) { own.push(a); }
+        }
+    }
+    let mut pad_controls = 0u32;
     input.event_controls = bindings.as_deref().map(|b| {
         let keys = !controller || crate::bindings::keys_with_pad();
         GAME_CONTROLS.iter().take(fnv_game::script_input::CONTROLS).enumerate().fold(0, |mask, (c, (control, _, _))| {
             let keyboard = keys && input.bindings.get(c).is_some_and(|(k, m)| [*k, *m].into_iter().flatten().any(|code| input.held.contains(&code)));
             let menu_has = taken.iter().any(|x| crate::bindings::pad_buttons_of(b, *control).1.contains(x));
             let pad = controller && !menu_has && crate::bindings::pad_control_held(b, *control, resolver.as_deref(), &pads, sticks.as_deref());
+            pad_controls |= u32::from(pad) << c;
             mask | (u32::from(keyboard || pad) << c)
         })
     });
+    // IsControlPressed reads the controller too [documented: ext-input.md §2; #9280].
+    input.pad_controls = pad_controls;
     let codes = input.blocked();
     blocked.keys = codes.iter().filter(|&&c| c < MOUSE_BASE).filter_map(|&c| dik_key(c as u8)).collect();
     blocked.mouse = codes.iter().filter_map(|&c| mouse_of(c)).collect();
@@ -339,6 +370,10 @@ fn script_input(
     // (`ControlInput`'s pad path reads them) [documented: ext-input.md §3, §3a; #8723].
     blocked.controls = input.disabled_controls.iter().filter_map(|&c| GAME_CONTROLS[..GAME_INI_CONTROLS].get(usize::from(c)).map(|(c, _, _)| *c)).collect();
     blocked.pad_buttons = rt.game.jip2.told.pad.disabled_buttons;
+    input.pad_closed = bindings.as_deref().map_or(0, |b| {
+        GAME_CONTROLS.iter().take(fnv_game::script_input::CONTROLS).enumerate()
+            .fold(0, |mask, (c, (control, _, _))| mask | (u32::from(crate::bindings::script_closes_pad(b, &blocked, *control)) << c))
+    });
     if let Some(b) = bindings.as_deref() {
         let down = |x: GamepadButton| pads.iter().any(|g| g.pressed(x) || g.just_released(x));
         let latched = std::mem::take(&mut blocked.pad_latched);
@@ -445,6 +480,11 @@ fn script_moves(
         st.grenade_hold = c.grenade_hold;
     }
     st.third_person = control.as_deref().is_some_and(|c| c.pov != crate::control::Pov::First);
+    // Request a gait after movement input, before aiming and encumbrance restrict it.
+    if let Some(mut i) = intent.filter(|_| rt.game.force_run(FormId::PLAYER_REF)) {
+        i.walk = false;
+        i.walk_by_push = false;
+    }
 }
 
 /// SetVelEx's velocity on `who`: "Same as SetVel but accepts all three axes at once"
@@ -632,7 +672,7 @@ fn tell_player_state(
     control: Option<Res<crate::control::PlayerControl>>,
     combat: Option<Res<crate::combat::Combat>>,
     anim: Option<Res<crate::combat::WeaponAnim>>,
-    kill_cam: Option<Res<crate::kill_cam::KillCam>>,
+    kill_cam: Option<Res<crate::camera_hooks::KillCamState>>,
     vats: Option<Res<crate::vats_mode::VatsMode>>,
     phys: Option<Res<crate::phys::PhysState>>,
     (pads, menu_pad): (crate::pad::ActionPads, Option<Res<MenuPadButtons>>),
@@ -762,7 +802,7 @@ mod mcm_page_tests;
 #[cfg(test)]
 mod kill_cam_state_tests {
     use super::*;
-    use crate::kill_cam::KillCam;
+    use crate::camera_hooks::KillCamState as KillCam;
     use crate::script::ScriptState;
     use fnv_game::game::RunCtx;
     use fnv_script::vm::XVal;
@@ -1218,6 +1258,227 @@ mod pad_trigger_event_tests {
         app.update();
         assert!(app.world().resource::<MenuPadButtons>().0.is_empty());
         assert_eq!(trigger_getter(&mut app, "getlefttrigger"), 1.0);
+    }
+
+    /// #10087: cover both paths a vehicle script can poll, without a vehicle mod.
+    #[test]
+    fn world_map_confirm_does_not_become_activate_when_play_resumes() {
+        use crate::pad::{binding::PadBinding, PadInput};
+        use crate::pipboy::{data::WORLD, Page, PipBoy, PipBoyInput};
+        let a = GamepadButton::South;
+        let player = || {
+            let mut app = setup_app(false);
+            app.insert_resource(State::new(crate::PlayState::Playing)).init_resource::<MenuPadButtons>();
+            let mut b = app.world_mut().resource_mut::<Bindings>();
+            b.device = InputDevice::Controller;
+            b.automatic_input_switching = false;
+            b.set_pad_binding(Control::Activate, Some(PadBinding::Press(PadInput::Button(a))));
+            let pad = app.world_mut().spawn(Gamepad::default()).id();
+            app.update();
+            (app, pad)
+        };
+        let check = |app: &mut App, button: bool, activate: bool| {
+            let mut state = app.world_mut().resource_mut::<ScriptState>();
+            let game = &mut state.rt.as_mut().unwrap().game;
+            for (query, down) in [("IsButtonPressed 4096", button), ("IsControlPressed 5", activate)] {
+                let body = format!("Begin Function {{}}\nSetFunctionValue ({query})\nEnd");
+                let expected = XVal::Num(if down { 1.0 } else { 0.0 });
+                assert_eq!(game.run_query(&body, RunCtx::default()).unwrap(), expected, "{query}");
+            }
+            assert_eq!(game.input.event_controls.unwrap() & (1 << 5) != 0, activate);
+        };
+        let (mut app, pad) = player();
+        let mut pip = PipBoy::default();
+        pip.apply(PipBoyInput::Page(Page::Data));
+        pip.apply(PipBoyInput::Tab(WORLD));
+        app.insert_resource(pip).insert_resource(State::new(crate::PlayState::Menu));
+        app.world_mut().resource_mut::<ScriptState>().rt.as_mut().unwrap().game.open_menu(menus::MAP);
+        app.world_mut().get_mut::<Gamepad>(pad).unwrap().digital_mut().press(a);
+        app.update();
+        // A mod may read the button on the open map, but it is no Activate there.
+        check(&mut app, true, false);
+
+        // Clear the press edge but keep A down as the map closes.
+        app.world_mut().get_mut::<Gamepad>(pad).unwrap().digital_mut().clear();
+        app.insert_resource(State::new(crate::PlayState::Playing));
+        app.world_mut().resource_mut::<ScriptState>().rt.as_mut().unwrap().game.menu = None;
+        for _ in 0..3 {
+            app.update();
+            check(&mut app, false, false);
+        }
+
+        let (mut other, other_pad) = player();
+        other.world_mut().get_mut::<Gamepad>(other_pad).unwrap().digital_mut().press(a);
+        other.update();
+        check(&mut other, true, true);
+
+        app.world_mut().get_mut::<Gamepad>(pad).unwrap().digital_mut().release(a);
+        app.update();
+        check(&mut app, false, false);
+        app.world_mut().get_mut::<Gamepad>(pad).unwrap().digital_mut().press(a);
+        app.update();
+        check(&mut app, true, true);
+    }
+
+    // Two physical pads in the same game exercise the shared script mask.
+    fn map_with_two_pads(tab: usize) -> (App, Entity, Entity) {
+        use crate::pad::{binding::PadBinding, PadInput};
+        use crate::pipboy::{Page, PipBoy, PipBoyInput};
+        let mut app = setup_app(false);
+        app.init_resource::<MenuPadButtons>().init_resource::<crate::pad::MenuKeys>()
+            .add_systems(PreUpdate, crate::pad::menu_keys.after(script_input));
+        {
+            let mut b = app.world_mut().resource_mut::<Bindings>();
+            b.device = InputDevice::Controller;
+            b.automatic_input_switching = false;
+            b.set_pad_binding(Control::Activate, Some(PadBinding::Press(PadInput::Button(GamepadButton::South))));
+        }
+        let first = app.world_mut().spawn(Gamepad::default()).id();
+        let second = app.world_mut().spawn(Gamepad::default()).id();
+        let mut pip = PipBoy::default();
+        pip.apply(PipBoyInput::Page(Page::Data));
+        pip.apply(PipBoyInput::Tab(tab));
+        app.insert_resource(pip).insert_resource(State::new(crate::PlayState::Menu));
+        app.world_mut().resource_mut::<ScriptState>().rt.as_mut().unwrap().game.open_menu(menus::MAP);
+        app.update();
+        (app, first, second)
+    }
+
+    fn leave_map(app: &mut App) {
+        app.insert_resource(State::new(crate::PlayState::Playing));
+        app.world_mut().resource_mut::<ScriptState>().rt.as_mut().unwrap().game.menu = None;
+    }
+
+    fn check_map_input(app: &mut App, button: bool, activate: bool) {
+        app.update();
+        let mut state = app.world_mut().resource_mut::<ScriptState>();
+        let game = &mut state.rt.as_mut().unwrap().game;
+        for (query, down) in [("IsButtonPressed 4096", button), ("IsControlPressed 5", activate)] {
+            let body = format!("Begin Function {{}}\nSetFunctionValue ({query})\nEnd");
+            let expected = XVal::Num(if down { 1.0 } else { 0.0 });
+            assert_eq!(game.run_query(&body, RunCtx::default()).unwrap(), expected, "{query}");
+        }
+        assert_eq!(game.input.event_controls.unwrap() & (1 << 5) != 0, activate);
+    }
+
+    #[test]
+    fn world_map_confirm_does_not_hide_another_pads_press() {
+        let (mut app, first, second) = map_with_two_pads(crate::pipboy::data::WORLD);
+        let a = GamepadButton::South;
+        app.world_mut().get_mut::<Gamepad>(first).unwrap().digital_mut().press(a);
+        check_map_input(&mut app, true, false);
+        assert!(app.world().resource::<ButtonInput<KeyCode>>().just_pressed(KeyCode::Enter));
+        app.world_mut().get_mut::<Gamepad>(first).unwrap().digital_mut().clear();
+        leave_map(&mut app);
+        check_map_input(&mut app, false, false);
+
+        // Pad 1 still holds the confirmation. Pad 2 is free to act.
+        app.world_mut().get_mut::<Gamepad>(second).unwrap().digital_mut().press(a);
+        check_map_input(&mut app, true, true);
+        app.world_mut().get_mut::<Gamepad>(second).unwrap().digital_mut().clear();
+        app.world_mut().get_mut::<Gamepad>(second).unwrap().digital_mut().release(a);
+        check_map_input(&mut app, false, false);
+        app.world_mut().despawn(first);
+        check_map_input(&mut app, false, false);
+        app.world_mut().get_mut::<Gamepad>(second).unwrap().digital_mut().press(a);
+        check_map_input(&mut app, true, true);
+    }
+
+    #[test]
+    fn world_map_confirm_releases_each_pad_independently() {
+        let (mut app, first, second) = map_with_two_pads(crate::pipboy::data::WORLD);
+        let a = GamepadButton::South;
+        for pad in [first, second] {
+            app.world_mut().get_mut::<Gamepad>(pad).unwrap().digital_mut().press(a);
+        }
+        check_map_input(&mut app, true, false);
+        for pad in [first, second] {
+            app.world_mut().get_mut::<Gamepad>(pad).unwrap().digital_mut().clear();
+        }
+        leave_map(&mut app);
+        app.world_mut().get_mut::<Gamepad>(first).unwrap().digital_mut().release(a);
+        check_map_input(&mut app, false, false);
+        // Pad 2's old hold must not swallow pad 1's fresh press.
+        app.world_mut().get_mut::<Gamepad>(first).unwrap().digital_mut().press(a);
+        check_map_input(&mut app, true, true);
+        app.world_mut().get_mut::<Gamepad>(first).unwrap().digital_mut().clear();
+        app.world_mut().get_mut::<Gamepad>(first).unwrap().digital_mut().release(a);
+        check_map_input(&mut app, false, false);
+    }
+
+    #[test]
+    fn world_map_confirm_leaves_prior_holds_and_local_map_alone() {
+        use crate::pipboy::data::{LOCAL, WORLD};
+        let a = GamepadButton::South;
+        for tab in [LOCAL, WORLD] {
+            let (mut app, first, second) = map_with_two_pads(tab);
+            if tab == WORLD {
+                // Pad 2 was already holding A before the map opened.
+                let mut pad = app.world_mut().get_mut::<Gamepad>(second).unwrap();
+                pad.digital_mut().press(a);
+                pad.digital_mut().clear();
+            }
+            app.world_mut().get_mut::<Gamepad>(first).unwrap().digital_mut().press(a);
+            check_map_input(&mut app, true, false);
+            app.world_mut().get_mut::<Gamepad>(first).unwrap().digital_mut().clear();
+            leave_map(&mut app);
+            check_map_input(&mut app, true, true);
+            if tab == WORLD {
+                app.world_mut().get_mut::<Gamepad>(second).unwrap().digital_mut().release(a);
+                check_map_input(&mut app, false, false);
+            }
+        }
+    }
+
+    /// #9280: a script polling IsControlPressed sees the controller's hold as the control
+    /// events do: Aim on LT, not in a menu that has LT, not once closed.
+    #[test]
+    fn is_control_pressed_reads_the_controllers_controls() {
+        use crate::pad::{binding::PadBinding, PadInput};
+        let mut app = setup_app(false);
+        app.insert_resource(State::new(crate::PlayState::Playing)).init_resource::<MenuPadButtons>();
+        {
+            let mut b = app.world_mut().resource_mut::<Bindings>();
+            b.device = InputDevice::Controller;
+            b.automatic_input_switching = false;
+            b.set_pad_binding(Control::Block, Some(PadBinding::Press(PadInput::Button(GamepadButton::LeftTrigger2))));
+        }
+        let run = |app: &mut App, body: &str| {
+            let mut state = app.world_mut().resource_mut::<ScriptState>();
+            state.rt.as_mut().unwrap().game.run_query(&format!("Begin Function {{}}\n{body}\nEnd"), RunCtx::default()).unwrap()
+        };
+        let aim = |app: &mut App| run(app, "SetFunctionValue (IsControlPressed 6)") == XVal::Num(1.0);
+        let pad = app.world_mut().spawn(Gamepad::default()).id();
+        app.update();
+        assert!(!aim(&mut app));
+        app.world_mut().get_mut::<Gamepad>(pad).unwrap().digital_mut().press(GamepadButton::LeftTrigger2);
+        app.update();
+        assert!(aim(&mut app), "LT held is Aim held");
+        assert_eq!(run(&mut app, "SetFunctionValue (IsControlPressed 5)"), XVal::Num(0.0));
+
+        // DisableControl 6 closes Aim, for a plain query.
+        run(&mut app, "DisableControl 6");
+        app.update();
+        assert!(!aim(&mut app));
+        assert_eq!(run(&mut app, "SetFunctionValue (IsControlPressed 6 2)"), XVal::Num(1.0), "disabled ones asked for");
+        run(&mut app, "EnableControl 6");
+        app.update();
+        assert!(aim(&mut app));
+
+        // The Pip-Boy has LT for its pages (#9216).
+        app.insert_resource(State::new(crate::PlayState::Menu));
+        app.world_mut().resource_mut::<ScriptState>().rt.as_mut().unwrap().game.open_menu(menus::INVENTORY);
+        app.update();
+        assert!(!aim(&mut app), "paging the Pip-Boy is no Aim");
+        app.insert_resource(State::new(crate::PlayState::Playing));
+        app.world_mut().resource_mut::<ScriptState>().rt.as_mut().unwrap().game.menu = None;
+        app.update();
+        assert!(aim(&mut app));
+
+        // On the keyboard and mouse the controller is not the selected device.
+        app.world_mut().resource_mut::<Bindings>().device = InputDevice::KeyboardMouse;
+        app.update();
+        assert!(!aim(&mut app));
     }
 
     #[test]

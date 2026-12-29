@@ -70,6 +70,9 @@ pub const DOWN_HOLD: f64 = 3.0;
 pub const RELOAD_DELAY: f64 = 0.5;
 /// A guest down with nobody near loads its last save after this long (seconds).
 pub const ALONE_HOLD: f64 = 5.0;
+/// A guest told to load the last shared save is taken to be loading it for this long
+/// (seconds): past it, the load failed, and a guest down alone goes back to its own [design].
+pub const RELOAD_UNDER_WAY: f64 = 30.0;
 /// The last shared save's path, kept across the restart a load makes.
 pub const SHARED_ENV: &str = "NVF_COOP_SHARED_SAVE";
 /// Set on a guest that loads for everyone being down: its new run goes beside the host
@@ -92,7 +95,8 @@ pub enum Role {
 /// Shared progression between the games (nvf-coop `progress::Progress`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Shared {
-    Reward { quest: u32, xp: u32, caps: u32 },
+    /// `award`: the host's number for it (0: none; `fnv_game::coop_rewards::QuestReward`).
+    Reward { quest: u32, award: u64, xp: u32, caps: u32 },
     Save { stamp: u32, kind: SaveKind },
     Reload { stamp: u32 },
     /// A hand-out of the host's scripts (`fnv_game::coop_rewards`):
@@ -126,6 +130,12 @@ pub struct CoopProgress {
     pub inbox: Vec<(u8, Shared)>,
     /// To send.
     pub outbox: Vec<Shared>,
+    /// Host: early quest completion rewards to send immediately on the optional kind-32 lane
+    /// (`nvf_coop::reward_early`, feature 8652); drained by nvforever's `coop::progress`.
+    pub early_outbox: Vec<nvf_coop::reward_early::RewardEarly>,
+    /// Guest: early quest completion rewards heard from the host on the optional kind-32 lane;
+    /// filled by nvforever's `coop::progress`.
+    pub early_inbox: Vec<nvf_coop::reward_early::RewardEarly>,
     pub saves: SharedSaves,
     /// A guest: the hand-out batch being taken, and whether it had Caravan cards before it.
     pub gift_batch: Option<(u32, bool)>,
@@ -144,16 +154,20 @@ pub struct CoopProgress {
     pub joint_told: bool,
     /// A guest: this join's choice came from what was remembered for the host.
     pub joint_restored: bool,
-    /// A guest: the join question is up, for the screen that asks it; and the answer it
-    /// gave ([`joint_question`] takes it). Until a screen asks, [`JOINT_ENV`] or the
-    /// lobby's Quest Sync toggle answer it, and nothing is claimed unanswered.
+    /// A guest: the join question is open, and the answer it got ([`joint_question`]
+    /// takes it). [`joint_box`] asks it; [`JOINT_ENV`] or the lobby's Quest Sync toggle
+    /// answer it too. While it is open the host has the character with sharing off
+    /// ([`joint_choice`]), and nothing is claimed.
     pub joint_ask: bool,
     pub joint_answer: Option<bool>,
+    /// A guest: the message box asking the join question
+    /// (`fnv_game::Game::show_engine_box`), while it is up.
+    pub joint_box: Option<u64>,
+    /// A guest: the question was put off this join, and is not shown again until the next.
+    pub joint_put_off: bool,
     /// The host: the story hold the corner line was shown for (the NPC, when the hold began), so one
     /// hold says it once ([`story_wait_notice`]).
     pub wait_told: Option<(FormId, u64)>,
-    /// A guest: the syncing screen is up (the world sync sets it); the question waits.
-    pub syncing: bool,
     /// The host: each guest's character and choice ([`Shared::JointChoice`]), by id.
     pub joint_peers: std::collections::BTreeMap<u8, (u64, bool)>,
     /// The host: the questlines each guest sits out ([`Shared::JointChoice`]), by id
@@ -219,6 +233,8 @@ struct Away {
     name: String,
     /// It shared quest progress when it dropped.
     on: bool,
+    /// It sat out a questline then.
+    sat_out: bool,
     since: std::time::Instant,
     backlog: Vec<Shared>,
     warned: std::collections::BTreeSet<u32>,
@@ -248,7 +264,7 @@ impl Returns {
             if here(ch).is_none() && !self.away.contains_key(&ch) {
                 let name = names.get(id).cloned().unwrap_or_else(|| trf("Player {n}", &[("n", &(id + 1))]));
                 gone.push(name.clone());
-                self.away.insert(ch, Away { name, on, since: now, backlog: Vec::new(), warned: Default::default() });
+                self.away.insert(ch, Away { name, on, sat_out: false, since: now, backlog: Vec::new(), warned: Default::default() });
             }
         }
         let mut back = Vec::new();
@@ -296,6 +312,16 @@ impl Returns {
         warn
     }
 
+    /// Whether each player away sat out a questline (`sat_out`: masks by id), while its id's
+    /// entries are still there: they go once it has left.
+    pub fn note_sat_out(&mut self, joint: &std::collections::BTreeMap<u8, (u64, bool)>, sat_out: &std::collections::BTreeMap<u8, u64>) {
+        for (id, (ch, _)) in joint {
+            if let Some(a) = self.away.get_mut(ch) {
+                a.sat_out = sat_out.get(id).is_some_and(|m| *m != 0);
+            }
+        }
+    }
+
     /// Players away now.
     pub fn away(&self) -> usize {
         self.away.len()
@@ -305,6 +331,11 @@ impl Returns {
     /// `fnv_game::Game::coop_joint_away`).
     pub fn away_sharing(&self) -> bool {
         self.away.values().any(|a| a.on)
+    }
+
+    /// Whether a player away shared quest progress and sat out a questline.
+    pub fn away_sitting_out(&self) -> bool {
+        self.away.values().any(|a| a.on && a.sat_out)
     }
 }
 
@@ -379,12 +410,16 @@ pub struct SharedSaves {
     last_at: Option<f64>,
     /// The host's all-down watch: since when everyone is down, and when the reload was told.
     down_since: Option<f64>,
-    told_at: Option<f64>,
+    told_at: Option<(f64, PathBuf)>,
     loaded: bool,
     told_no_save: bool,
     /// A guest's watch while down alone: since when, and whether it loaded or said so.
     alone_since: Option<f64>,
     alone_done: bool,
+    /// A guest told to load the last shared save: heard, and since when it is loading
+    /// ([`RELOAD_UNDER_WAY`]).
+    reload_heard: bool,
+    reload_at: Option<f64>,
 }
 
 impl SharedSaves {
@@ -449,6 +484,17 @@ impl SharedSaves {
 
     /// The host's watch, each frame: `all_down` now, at `now` (seconds).
     pub fn down(&mut self, all_down: bool, now: f64) -> DownStep {
+        // Guests can disappear or respawn as soon as they hear the order.
+        // Finish that same reload before considering a change of roster.
+        if let Some((t, path)) = &self.told_at {
+            if now - t < RELOAD_DELAY {
+                return DownStep::Wait;
+            }
+            let path = path.clone();
+            self.told_at = None;
+            self.loaded = true;
+            return DownStep::Load(path);
+        }
         if !all_down {
             self.down_since = None;
             self.told_at = None;
@@ -467,24 +513,21 @@ impl SharedSaves {
             self.told_no_save = true;
             return DownStep::NoSave;
         };
-        match self.told_at {
-            None => {
-                self.told_at = Some(now);
-                DownStep::TellReload
-            }
-            Some(t) if now - t >= RELOAD_DELAY => {
-                self.loaded = true;
-                DownStep::Load(path)
-            }
-            Some(_) => DownStep::Wait,
-        }
+        self.told_at = Some((now, path));
+        DownStep::TellReload
     }
 }
 
 impl SharedSaves {
     /// A guest's watch, each frame: down with nobody near (`alone`) at `now`.
     pub fn alone(&mut self, alone: bool, now: f64) -> DownStep {
-        if !alone {
+        if std::mem::take(&mut self.reload_heard) {
+            self.reload_at = Some(now);
+        }
+        // Everyone's reload is on its way (the host, loading too, is gone for a while):
+        // this game's own save is not loaded over it.
+        let reloading = self.reload_at.is_some_and(|t| now - t < RELOAD_UNDER_WAY);
+        if !alone || reloading {
             self.alone_since = None;
             self.alone_done = false;
             return DownStep::Wait;
@@ -535,7 +578,7 @@ impl Plugin for CoopProgressPlugin {
     fn build(&self, app: &mut App) {
         let mut p = CoopProgress::default();
         p.saves.last = std::env::var_os(SHARED_ENV).map(PathBuf::from).filter(|p| p.exists());
-        app.insert_resource(p).add_systems(Update, (quest_sync_asks, take_inbox, joint_question, joint_notice, rewards, announce_saves, story_wait_notice, all_down, alone_down, quest_sync_view).chain().in_set(crate::PlaySet::Ui)).add_systems(Update, follow_saves.after(crate::PlaySet::Ui)).add_systems(Last, follow_on_exit.before(crate::save::flush_on_exit));
+        app.insert_resource(p).add_systems(Update, (quest_sync_asks, take_inbox, joint_question, joint_box, joint_notice, rewards, announce_saves, story_wait_notice, all_down, alone_down, quest_sync_view).chain().in_set(crate::PlaySet::Ui)).add_systems(Update, follow_saves.after(crate::PlaySet::Ui)).add_systems(Last, follow_on_exit.before(crate::save::flush_on_exit));
     }
 }
 
@@ -611,9 +654,45 @@ fn take_inbox(
         say(&mut corner, trf("Back with {host}: caught up on what you missed", &[("host", &host)]));
         info!("co-op: {caught_up} catch-up messages from the host");
     }
+    // Optional early quest completion rewards from the host (#8652): paid on first receipt
+    // and recorded in CoopAwards so the later reliable Shared::Reward pays only the remainder.
+    let early_inbox = std::mem::take(&mut p.early_inbox);
+    if p.role == Role::Guest {
+        for r in early_inbox {
+            let Some(rt) = script.as_deref_mut().and_then(|s| s.rt.as_mut()) else {
+                warn!("co-op: an early quest reward came before the scripts run: {} XP, {} caps skipped", r.xp, r.caps);
+                continue;
+            };
+            let quest = FormId(r.quest);
+            let name = rt.game.data.name(quest);
+            let host = host_name.as_deref().unwrap_or("The host").to_string();
+            // Sync off still takes every reward (design §3), so the early part is paid then too.
+            if !rt.game.coop_takes_quest_reward((quest != fnv_game::coop_rewards::SCRIPT_XP).then_some(quest)) {
+                info!("co-op: the host's early reward for {name} ({} XP, {} caps): not taken, this player does not sync it", r.xp, r.caps);
+                continue;
+            }
+            if rt.game.coop_reward_done_here(quest) {
+                info!("co-op: the host completed {name} (early, {} XP, {} caps): this player completed it in its own game", r.xp, r.caps);
+                continue;
+            }
+            let caps_i32 = r.caps.min(i32::MAX as u32) as i32;
+            let taken = match sim.as_deref_mut() {
+                Some(sim) => crate::script::with_world(rt, sim, |rt| rt.game.take_coop_early_reward(r.award, f64::from(r.xp), caps_i32)),
+                None => Err("no simulation world".to_string()),
+            };
+            match taken {
+                Ok(None) => info!("co-op: the host's early reward for {name} (award {}, {} XP, {} caps): already taken", r.award, r.xp, r.caps),
+                Ok(Some(gained)) => {
+                    let shown = rt.game.data.quests.get(&quest).and_then(|d| d.name.clone()).filter(|n| !n.trim().is_empty());
+                    say(&mut corner, reward_line(&host, shown.as_deref(), gained, caps_i32 as u32));
+                }
+                Err(e) => warn!("co-op: the early reward for {name} could not be given: {e}"),
+            }
+        }
+    }
     for (id, what) in inbox {
         match what {
-            Shared::Reward { quest, xp, caps } if p.role == Role::Guest && id == 0 => {
+            Shared::Reward { quest, award, xp, caps } if p.role == Role::Guest && id == 0 => {
                 let Some(rt) = script.as_deref_mut().and_then(|s| s.rt.as_mut()) else {
                     warn!("co-op: a quest reward came before the scripts run: {xp} XP, {caps} caps lost");
                     continue;
@@ -635,21 +714,22 @@ fn take_inbox(
                 // Into the played world (`crate::script::with_world`): outside it the
                 // runtime holds a stand-in, whose caps no menu shows (a guest's +50 caps
                 // never reached its Pip-Boy [design: a found bug]).
+                let caps_i32 = caps.min(i32::MAX as u32) as i32;
                 let taken = match sim.as_deref_mut() {
-                    Some(sim) => crate::script::with_world(rt, sim, |rt| rt.game.take_coop_quest_reward(FormId(quest), xp as f64, caps as i32)),
+                    Some(sim) => crate::script::with_world(rt, sim, |rt| rt.game.take_coop_award(FormId(quest), award, xp as f64, caps_i32)),
                     None => Err("no simulation world".to_string()),
                 };
                 match taken {
                     Ok(None) => info!("co-op: the host's reward for {name} ({xp} XP, {caps} caps): already taken for this completion"),
                     // Script XP no completion claimed (`fnv_game::coop_rewards::SCRIPT_XP`).
-                    Ok(Some(gained)) if FormId(quest) == fnv_game::coop_rewards::SCRIPT_XP => say(&mut corner, trf("+{xp} XP, earned with {host}", &[("xp", &gained), ("host", &host)])),
+                    Ok(Some((gained, _))) if FormId(quest) == fnv_game::coop_rewards::SCRIPT_XP => say(&mut corner, trf("+{xp} XP, earned with {host}", &[("xp", &gained), ("host", &host)])),
                     // The host by its character's name (its name in the lobby).
                     // The quest's COMPLETED line came with its own message ([`Shared::QuestEnded`]).
                     // By the quest's shown name (its FULL), never its editor ID ("VMS19" on
                     // screen [design: a found bug]); a quest with none: "a quest".
-                    Ok(Some(gained)) => {
+                    Ok(Some((gained, rem_caps))) => {
                         let shown = rt.game.data.quests.get(&FormId(quest)).and_then(|d| d.name.clone()).filter(|n| !n.trim().is_empty());
-                        say(&mut corner, reward_line(&host, shown.as_deref(), gained, caps))
+                        say(&mut corner, reward_line(&host, shown.as_deref(), gained, rem_caps.max(0) as u32))
                     }
                     Err(e) => warn!("co-op: the reward for {name} could not be given: {e}"),
                 }
@@ -738,6 +818,7 @@ fn take_inbox(
                     // (nvforever `coop::rejoin`).
                     std::env::set_var(REJOIN_ENV, "1");
                     std::env::set_var(SYNC_ENV, "1");
+                    p.saves.reload_heard = true;
                     load.write(LoadRequest { path });
                 }
                 None => say(&mut corner, tr("Everyone is down, and this game has no shared save to go back to").into()),
@@ -877,8 +958,8 @@ fn gift_lines(host: &str, handed: &[(u32, String, i32)]) -> Vec<String> {
 pub const JOINT_ENV: &str = "NVF_COOP_JOINT";
 
 /// A guest's quest progression sync (docs/design/coop-quest-sync.md §1). The join
-/// question (coop-shared-progress.md §3.1), asked once the syncing screen is down
-/// ([`CoopProgress::joint_ask`]) and answered ([`CoopProgress::joint_answer`]), is kept
+/// question (coop-shared-progress.md §3.1), open once the host has let the guest in
+/// ([`CoopProgress::joint_ask`]; [`joint_box`] shows it once the syncing screen is down) and answered ([`CoopProgress::joint_answer`]), is kept
 /// with the character (`QuestSync::on`): a character that answered is not asked again, and
 /// the lobby's toggle ([`quest_sync_asks`]) changes it at any time. A host or a solo game
 /// forgets this run's answer.
@@ -890,12 +971,16 @@ fn joint_question(mut p: ResMut<CoopProgress>, script: Option<ResMut<ScriptState
         p.joint_env_taken = false;
         p.joint_ask = false;
         p.joint_answer = None;
+        p.joint_put_off = false;
         p.joint_told = false;
         p.joint_restored = false;
         return;
     }
     // Nothing is settled before the host has let this guest in: the host's key is known by then.
+    // Between two lobbies an open question is withdrawn, and asked again in the next.
     if p.my_id.is_none() {
+        p.joint_ask = false;
+        p.joint_put_off = false;
         return;
     }
     // Joining a host this character chose for before, with the host's proven key: its choice
@@ -944,7 +1029,7 @@ fn joint_question(mut p: ResMut<CoopProgress>, script: Option<ResMut<ScriptState
     }
     // The answer given before (the Lobby menu's "Share quest progress with the host") is
     // this character's answer to the question, so it is not asked again.
-    if !p.syncing && p.my_id.is_some() && rt.is_some() {
+    if p.my_id.is_some() && rt.is_some() {
         if let Some(on) = lobby.as_deref().filter(|l| l.is_set("quest-sync")).map(|l| l.own_on("quest-sync")) {
             info!("co-op: share quest progress: {} (the lobby settings)", if on { "yes" } else { "no" });
             p.joint_ask = false;
@@ -952,10 +1037,67 @@ fn joint_question(mut p: ResMut<CoopProgress>, script: Option<ResMut<ScriptState
             return;
         }
     }
-    if !p.joint_ask && !p.syncing && p.my_id.is_some() {
+    if !p.joint_ask && p.my_id.is_some() {
         info!("co-op: asking whether to share quest progress this session");
         p.joint_ask = true;
     }
+}
+
+/// The join question's buttons. The first decides nothing: it is the one framed when the
+/// box opens, and the one a box closed from outside answers (`fnv_game::engine_box`).
+const PUT_OFF: usize = 0;
+const YES: usize = 1;
+
+/// Ask the guest the join question ([`CoopProgress::joint_ask`]) in a message box, which
+/// takes the keyboard, the mouse and the controller as every message box does
+/// (`crate::script_hud`): Not now, Yes or No. It opens only over the plain game, so behind
+/// no loading or syncing screen, over no menu, conversation or other box, not under the lobby
+/// screen the guest joined from, and not while the player is down. Put off, it comes back at the next join [design:
+/// coop-quest-sync.md §1].
+fn joint_box(
+    mut p: ResMut<CoopProgress>,
+    script: Option<ResMut<ScriptState>>,
+    state: Option<Res<State<crate::PlayState>>>,
+    downed: Option<Res<crate::coop_downed::DownedScreen>>,
+    syncing: Option<Res<crate::coop_downed::SyncingScreen>>,
+    lobby: Option<Res<crate::lobby::LobbyScreen>>,
+) {
+    if !p.joint_ask && p.joint_box.is_none() {
+        return;
+    }
+    let mut script = script;
+    let Some(rt) = script.as_deref_mut().and_then(|s| s.rt.as_mut()) else {
+        // The game the box was in is gone; the next one gets a new box.
+        p.joint_box = None;
+        return;
+    };
+    use fnv_game::engine_box::EngineBox;
+    if let Some(serial) = p.joint_box {
+        // Answered in the lobby, or this lobby was left.
+        if !p.joint_ask {
+            rt.game.withdraw_engine_box(serial);
+            p.joint_box = None;
+            return;
+        }
+        match rt.game.engine_box(serial) {
+            EngineBox::Waiting => return,
+            EngineBox::Answered(PUT_OFF) => {
+                info!("co-op: share quest progress: not answered, asked again at the next join");
+                p.joint_put_off = true;
+            }
+            EngineBox::Answered(b) => p.joint_answer = Some(b == YES),
+            EngineBox::Gone => {}
+        }
+        p.joint_box = None;
+        return;
+    }
+    let plain = state.is_some_and(|s| *s.get() == crate::PlayState::Playing) && !rt.game.in_menu() && rt.game.boxes.is_empty();
+    let covered = downed.is_some_and(|d| d.0.is_some()) || syncing.is_some_and(|s| s.0) || lobby.is_some_and(|l| l.is_open());
+    if covered || p.joint_put_off || p.joint_answer.is_some() || !plain {
+        return;
+    }
+    let text = tr("Share quest progress with the host? If you do, the quests you do together also count in your own save. If you don't, you still get their rewards. You can change this at any time in the Co-op menu.");
+    p.joint_box = rt.game.show_engine_box(text.into(), vec![tr("Not now").into(), tr("Yes").into(), tr("No").into()]);
 }
 
 /// Keep a guest's answer for its next lobby (`crate::lobby_settings`, `quest-sync`).
@@ -1059,14 +1201,39 @@ fn quest_sync_view(
     view.set_if_neq(next);
 }
 
+/// Whether the host's script XP waits for its quest's completion instead of going to the
+/// guests at once (#8656). A guest with Quest Sync off takes both quest rewards and questless
+/// `SCRIPT_XP` (#8636), so sending at once does not mis-route for it. One with sync on that
+/// sits out a questline refuses that line's quests but takes `SCRIPT_XP`: while one is here,
+/// or is away and gets a catch-up when it is back, the XP must keep its quest.
+fn holds_script_xp(p: &CoopProgress) -> bool {
+    p.returns.away_sitting_out() || p.joint_peers.iter().any(|(id, &(_, on))| on && p.joint_sat_out.get(id).copied().unwrap_or(0) != 0)
+}
+
+/// A new run's ledger. Its award numbers start at a random one: a guest remembers those of
+/// other hosts and of this one's earlier runs.
+fn host_ledger() -> fnv_game::coop_rewards::RewardLedger {
+    let mut l = fnv_game::coop_rewards::RewardLedger::default();
+    l.on = true;
+    l.last_award = nvf_coop::net::new_token();
+    l
+}
+
+/// What a guest tells the host of its join choice; `None` while there is nothing to tell.
+/// With the question still open the host gets the character all the same, with sharing off:
+/// Party mode knows whose companion is whose by it (`crate::coop_companions`), and nothing is
+/// shared before a yes. The answer then goes as a changed choice.
+fn joint_choice(p: &CoopProgress) -> Option<bool> {
+    p.joint_on.or(p.joint_ask.then_some(false))
+}
+
 /// The host: rewards of the quests it completed, for the guests.
 fn rewards(mut p: ResMut<CoopProgress>, script: Option<ResMut<ScriptState>>, mut corner: Option<ResMut<crate::corner_messages::CornerMessages>>) {
     let Some(mut st) = script else { return };
     let Some(rt) = st.rt.as_mut() else { return };
     let host = p.role == Role::Host;
     if rt.game.coop_rewards.on != host {
-        rt.game.coop_rewards = fnv_game::coop_rewards::RewardLedger::default();
-        rt.game.coop_rewards.on = host;
+        rt.game.coop_rewards = if host { host_ledger() } else { fnv_game::coop_rewards::RewardLedger::default() };
     }
     // Joint progression (`fnv_game::coop_joint`): a guest tells the host its choice and
     // character once; the host keeps the game's guest list current and sends its offers.
@@ -1083,7 +1250,7 @@ fn rewards(mut p: ResMut<CoopProgress>, script: Option<ResMut<ScriptState>>, mut
     rt.game.coop_joint_on = p.role == Role::Guest && p.joint_on == Some(true);
     // Sent once, and again whenever the lobby changes it (docs/design/coop-quest-sync.md §5).
     if p.role == Role::Guest && p.my_id.is_some() {
-        if let Some(on) = p.joint_on {
+        if let Some(on) = joint_choice(&p) {
             let sat_out = rt.game.player.quest_sync.mask();
             let now = std::time::Instant::now();
             if joint_choice_due(p.joint_sent, p.joint_sent_as, (on, sat_out), p.joint_sent_at, now) {
@@ -1096,6 +1263,7 @@ fn rewards(mut p: ResMut<CoopProgress>, script: Option<ResMut<ScriptState>>, mut
         }
     }
     if !host {
+        p.early_outbox.clear();
         rt.game.coop_joint_away = false;
         return;
     }
@@ -1104,6 +1272,7 @@ fn rewards(mut p: ResMut<CoopProgress>, script: Option<ResMut<ScriptState>>, mut
     {
         let p = &mut *p;
         let (gone, back) = p.returns.track(&p.joint_peers, &p.connected, &p.peer_names, now);
+        p.returns.note_sat_out(&p.joint_peers, &p.joint_sat_out);
         for n in gone {
             say(&mut corner, trf("{name} dropped: what they miss reaches them when they are back", &[("name", &n)]));
         }
@@ -1164,13 +1333,22 @@ fn rewards(mut p: ResMut<CoopProgress>, script: Option<ResMut<ScriptState>>, mut
         info!("co-op: {} {}: to the guests", rt.game.data.name(q), if failed { "failed" } else { "completed" });
         p.outbox.push(Shared::QuestEnded { quest: q.0, failed });
     }
+    rt.game.coop_rewards.send_loose_now = !holds_script_xp(&p);
     for r in rt.game.coop_rewards.due(rt.game.frame) {
         if r.quest == fnv_game::coop_rewards::SCRIPT_XP {
             info!("co-op: {} XP from the host's scripts, no quest completed: to the guests", r.xp);
         } else {
             info!("co-op: {} completed: {} XP and {} caps to the guests", rt.game.data.name(r.quest), r.xp, r.caps);
         }
-        p.outbox.push(Shared::Reward { quest: r.quest.0, xp: r.xp.max(0.0) as u32, caps: r.caps.max(0) as u32 });
+        p.outbox.push(Shared::Reward { quest: r.quest.0, award: r.award, xp: r.xp.max(0.0) as u32, caps: r.caps.max(0) as u32 });
+    }
+    for r in rt.game.coop_rewards.early(rt.game.frame) {
+        let xp = r.xp.clamp(0.0, f64::from(u32::MAX)).trunc() as u32;
+        let caps = r.caps.max(0) as u32;
+        if xp > 0 || caps > 0 {
+            info!("co-op: {} completed (early, award {}): {} XP and {} caps to the guests", rt.game.data.name(r.quest), r.award, xp, caps);
+            p.early_outbox.push(nvf_coop::reward_early::RewardEarly { quest: r.quest.0, award: r.award, xp, caps });
+        }
     }
     // Kept for the players away, and the host warned while one dropped just now.
     if p.returns.away() > 0 {
@@ -1409,12 +1587,12 @@ mod tests {
 
     #[test]
     fn one_line_per_item_handed_out_with_its_count() {
-        let mut handed = vec![(0x15, "Stimpak".to_string(), 4), (0x0A, "Bobby Pin".to_string(), 6), (0xE3778, "9mm Pistol".to_string(), 1)];
+        let mut handed = vec![(0x15, "Stimlet".to_string(), 4), (0x0A, "Bent Wire".to_string(), 6), (0xE3778, "7mm Pistol".to_string(), 1)];
         // Doc Mitchell's 9mm rounds: one AddItem of 1 each, 25 times.
-        handed.extend(std::iter::repeat_n((0x4241, "9mm Round".to_string(), 1), 25));
+        handed.extend(std::iter::repeat_n((0x4241, "7mm Round".to_string(), 1), 25));
         assert_eq!(
             gift_lines("Host", &handed),
-            ["Host handed out Stimpak (4)", "Host handed out Bobby Pin (6)", "Host handed out 9mm Pistol", "Host handed out 9mm Round (25)"]
+            ["Host handed out Stimlet (4)", "Host handed out Bent Wire (6)", "Host handed out 7mm Pistol", "Host handed out 7mm Round (25)"]
         );
         // An item that comes again later in the same inbox joins its first line.
         let again = [(1, "A".to_string(), 1), (2, "B".to_string(), 2), (1, "A".to_string(), 2)];
@@ -1427,26 +1605,26 @@ mod tests {
         let t0 = std::time::Instant::now();
         let ms = |n: u64| t0 + std::time::Duration::from_millis(n);
         let mut h = HandOuts::default();
-        h.add(t0, 0xE3778, "9mm Pistol".into(), 1);
+        h.add(t0, 0xE3778, "7mm Pistol".into(), 1);
         for _ in 0..7 {
-            h.add(t0, 0x4241, "9mm Round".into(), 1);
+            h.add(t0, 0x4241, "7mm Round".into(), 1);
         }
         // The next frame: still waiting for more.
         assert!(h.due("Host", ms(5)).is_empty());
         for _ in 0..15 {
-            h.add(ms(5), 0x4241, "9mm Round".into(), 1);
+            h.add(ms(5), 0x4241, "7mm Round".into(), 1);
         }
         assert!(h.due("Host", ms(400)).is_empty(), "under HOLD since the last piece");
-        assert_eq!(h.due("Host", ms(505)), ["Host handed out 9mm Pistol", "Host handed out 9mm Round (22)"]);
+        assert_eq!(h.due("Host", ms(505)), ["Host handed out 7mm Pistol", "Host handed out 7mm Round (22)"]);
         assert!(h.due("Host", ms(2000)).is_empty(), "told once");
     }
 
     #[test]
     fn hand_outs_show_the_items_name_not_its_editor_id() {
         let mut full = std::collections::HashMap::new();
-        full.insert(FormId(0x000E3778), "9mm Pistol".to_string());
+        full.insert(FormId(0x000E3778), "7mm Pistol".to_string());
         full.insert(FormId(0x0000000F), String::new());
-        assert_eq!(item_label(&full, FormId(0x000E3778), || "WeapNV9mmPistol".into()), "9mm Pistol");
+        assert_eq!(item_label(&full, FormId(0x000E3778), || "WeapNV9mmPistol".into()), "7mm Pistol");
         // No name to show: the Editor ID, as before.
         assert_eq!(item_label(&full, FormId(0x00001234), || "SomeItem".into()), "SomeItem");
         assert_eq!(item_label(&full, FormId(0x0000000F), || "Caps001".into()), "Caps001");
@@ -1589,6 +1767,18 @@ mod tests {
     }
 
     #[test]
+    fn a_guest_loading_for_everyone_does_not_also_load_as_if_alone() {
+        let mut s = SharedSaves { last: Some(path("q.nvs")), reload_heard: true, ..Default::default() };
+        // The host has left for its own load: the guest is alone, but already loading.
+        assert_eq!(s.alone(true, 100.0), DownStep::Wait);
+        assert_eq!(s.alone(true, 100.0 + ALONE_HOLD), DownStep::Wait);
+        // The load never happened: down alone counts again, from the start.
+        let after = 100.0 + RELOAD_UNDER_WAY;
+        assert_eq!(s.alone(true, after), DownStep::Wait);
+        assert_eq!(s.alone(true, after + ALONE_HOLD), DownStep::Load(path("q.nvs")));
+    }
+
+    #[test]
     fn everyone_down_needs_every_player() {
         assert!(everyone_down(true, [(true, false), (false, true)]), "a lost player cannot revive");
         assert!(!everyone_down(true, [(true, false), (false, false)]));
@@ -1615,6 +1805,18 @@ mod tests {
         assert_eq!(s.down(true, 20.0 + DOWN_HOLD + 0.1), DownStep::Wait, "the message goes out first");
         assert_eq!(s.down(true, 20.0 + DOWN_HOLD + RELOAD_DELAY), DownStep::Load(path("shared.nvs")));
         assert_eq!(s.down(true, 30.0), DownStep::Wait, "once");
+    }
+
+    #[test]
+    fn the_host_finishes_the_reload_it_announced_even_if_the_last_guest_leaves() {
+        let mut s = SharedSaves::default();
+        s.saved(&path("shared.nvs"), false, 0.0);
+        assert_eq!(s.down(true, 0.0), DownStep::Wait);
+        assert_eq!(s.down(true, DOWN_HOLD), DownStep::TellReload);
+        assert_eq!(s.down(false, DOWN_HOLD + 0.1), DownStep::Wait);
+        s.saved(&path("later.nvs"), false, DOWN_HOLD + 0.2);
+        assert_eq!(s.down(false, DOWN_HOLD + RELOAD_DELAY), DownStep::Load(path("shared.nvs")));
+        assert_eq!(s.down(false, DOWN_HOLD + 1.0), DownStep::Wait);
     }
 
     #[test]
@@ -1652,11 +1854,11 @@ mod tests {
         assert!(r.away_sharing(), "its stages are still offered while it is away");
         assert_eq!(r.track(&joint, &only2, &names, t0).0, Vec::<String>::new(), "told once");
         let stage = |s: i32, prior: Vec<i32>| Shared::Stage { quest: 0x21A, stage: s, line: 0, line_end: false, prior, to: 0b100 };
-        let name = |q: u32| (q == 0x21A).then(|| "Bye Bye Love".to_string());
+        let name = |q: u32| (q == 0x21A).then(|| "Two Tin Spoons".to_string());
         let w = r.record(&stage(40, vec![5, 10, 20, 30]), name, t0 + Duration::from_secs(10));
-        assert_eq!(w, vec!["Rowan dropped 10 s ago: they get Bye Bye Love when they are back".to_string()]);
+        assert_eq!(w, vec!["Rowan dropped 10 s ago: they get Two Tin Spoons when they are back".to_string()]);
         assert!(r.record(&stage(50, vec![5, 10, 20, 30, 40]), name, t0 + Duration::from_secs(12)).is_empty(), "once per quest");
-        assert!(r.record(&Shared::Reward { quest: 0x19, xp: 100, caps: 0 }, name, t0 + Duration::from_secs(70)).is_empty(), "past the minute: no warning");
+        assert!(r.record(&Shared::Reward { quest: 0x19, award: 5, xp: 100, caps: 0 }, name, t0 + Duration::from_secs(70)).is_empty(), "past the minute: no warning");
         assert!(r.record(&Shared::Save { stamp: 1, kind: SaveKind::Auto }, name, t0).is_empty());
         // Back with a new id (a new join, same character): all three, in order, for it alone.
         let joint2: BTreeMap<u8, (u64, bool)> = [(3, (0xAAAA, true)), (2, (0xBBBB, true))].into();
@@ -1668,7 +1870,7 @@ mod tests {
         assert_eq!(back[0].id, 3);
         let to3 = |w: Shared| Shared::For { to: 3, what: Box::new(w) };
         let st = |s: i32, prior: Vec<i32>| Shared::Stage { quest: 0x21A, stage: s, line: 0, line_end: false, prior, to: 0b1000 };
-        assert_eq!(back[0].items, vec![to3(st(40, vec![5, 10, 20, 30])), to3(st(50, vec![5, 10, 20, 30, 40])), to3(Shared::Reward { quest: 0x19, xp: 100, caps: 0 })]);
+        assert_eq!(back[0].items, vec![to3(st(40, vec![5, 10, 20, 30])), to3(st(50, vec![5, 10, 20, 30, 40])), to3(Shared::Reward { quest: 0x19, award: 5, xp: 100, caps: 0 })]);
         assert_eq!(r.away(), 0);
         // Back without sharing quest progress: rewards only.
         let (_, _) = r.track(&joint2, &[2].into(), &names2, t0);
@@ -1679,30 +1881,87 @@ mod tests {
         assert_eq!(back[0].items, vec![to3(Shared::QuestEnded { quest: 0x21A, failed: false })]);
     }
 
+    /// A guest that left while it sat out a questline is caught up under the quest that paid,
+    /// which it can refuse, never with the same XP as questless script XP; one that sat
+    /// nothing out, or did not share, holds nothing back.
+    #[test]
+    fn script_xp_keeps_its_quest_for_an_away_guest_that_sat_out_a_questline() {
+        use fnv_game::coop_rewards::{RewardLedger, AFTER};
+        let t0 = std::time::Instant::now();
+        let quest = FormId(0x21A);
+        for (on, mask, held) in [(true, 0b10, true), (true, 0, false), (false, 0b10, false)] {
+            let mut p = CoopProgress::default();
+            p.joint_peers.insert(1, (0xAAAA, on));
+            p.joint_sat_out.insert(1, mask);
+            assert_eq!(holds_script_xp(&p), held, "here: {on} {mask:b}");
+            // It drops, and later its id's entries go.
+            p.returns.track(&p.joint_peers, &p.connected, &p.peer_names, t0);
+            p.returns.note_sat_out(&p.joint_peers, &p.joint_sat_out);
+            p.joint_peers.clear();
+            p.joint_sat_out.clear();
+            p.returns.track(&p.joint_peers, &p.connected, &p.peer_names, t0);
+            p.returns.note_sat_out(&p.joint_peers, &p.joint_sat_out);
+            assert_eq!(holds_script_xp(&p), held, "away: {on} {mask:b}");
+
+            // The line's script pays, and its quest completes a frame later.
+            let mut l = RewardLedger::default();
+            l.on = true;
+            l.send_loose_now = !holds_script_xp(&p);
+            l.paying(Some(quest));
+            l.gain(100, 50.0, 0);
+            l.paying(None);
+            let mut due = l.due(100);
+            l.completed(101, quest);
+            due.extend(l.due(101 + AFTER));
+            assert_eq!(due.iter().map(|r| (r.quest, r.xp)).collect::<Vec<_>>(), vec![(if held { quest } else { fnv_game::coop_rewards::SCRIPT_XP }, 50.0)]);
+
+            // Back: nothing is held for it as an away player any more.
+            p.connected.insert(2);
+            p.joint_peers.insert(2, (0xAAAA, on));
+            p.returns.track(&p.joint_peers, &p.connected, &p.peer_names, t0);
+            assert!(!p.returns.away_sitting_out());
+        }
+    }
+
+    /// Two runs of a host (or two hosts) started at the same moment number the same quest's
+    /// completion apart.
+    #[test]
+    fn two_host_runs_never_give_the_same_award() {
+        let award = || {
+            let mut l = host_ledger();
+            l.gain(1, 100.0, 0);
+            l.completed(1, FormId(0x21A));
+            l.early(1)[0].award
+        };
+        let (a, b) = (award(), award());
+        assert!(a != 0 && b != 0 && a.abs_diff(b) > 1 << 20, "{a:#x} {b:#x}");
+    }
+
     /// A reward's corner line names the quest as the player sees it, never by editor ID.
     #[test]
     fn a_reward_line_names_the_quest_by_its_shown_name() {
-        assert_eq!(reward_line("Host", Some("G.I. Blues"), 1200, 0), "Host completed G.I. Blues: +1200 XP");
-        assert_eq!(reward_line("Host", Some("Bye Bye Love"), 200, 50), "Host completed Bye Bye Love: +200 XP, +50 caps");
+        assert_eq!(reward_line("Host", Some("Soup Night"), 1200, 0), "Host completed Soup Night: +1200 XP");
+        assert_eq!(reward_line("Host", Some("Two Tin Spoons"), 200, 50), "Host completed Two Tin Spoons: +200 XP, +50 caps");
         assert_eq!(reward_line("Host", None, 100, 0), "Host completed a quest: +100 XP");
     }
 
-    /// The join question waits for the syncing screen, takes the answer, and is asked
-    /// again after the guest has left (coop-shared-progress.md §3.1).
+    /// The join question is open once the host has let the guest in, takes the answer, and is
+    /// asked again after the guest has left (coop-shared-progress.md §3.1). Its box waits for
+    /// the syncing screen ([`joint_box`]).
     #[test]
-    fn a_guest_is_asked_once_synced_and_again_after_leaving() {
+    fn a_guest_is_asked_once_let_in_and_again_after_leaving() {
         if std::env::var(JOINT_ENV).is_ok() {
             return;
         }
         let mut app = App::new();
-        app.insert_resource(CoopProgress { role: Role::Guest, my_id: Some(1), syncing: true, ..default() }).add_systems(Update, joint_question);
+        app.insert_resource(CoopProgress { role: Role::Guest, my_id: None, ..default() }).add_systems(Update, joint_question);
         let p = |app: &App| -> (bool, Option<bool>) {
             let p = app.world().resource::<CoopProgress>();
             (p.joint_ask, p.joint_on)
         };
         app.update();
-        assert_eq!(p(&app), (false, None), "not while syncing");
-        app.world_mut().resource_mut::<CoopProgress>().syncing = false;
+        assert_eq!(p(&app), (false, None), "not before the host has let it in");
+        app.world_mut().resource_mut::<CoopProgress>().my_id = Some(1);
         app.update();
         assert_eq!(p(&app), (true, None));
         app.world_mut().resource_mut::<CoopProgress>().joint_answer = Some(false);
@@ -1716,5 +1975,180 @@ mod tests {
         app.world_mut().resource_mut::<CoopProgress>().role = Role::Guest;
         app.update();
         assert!(p(&app).0, "a new join asks again");
+    }
+
+    /// A guest's game with the join question, its message box and the keys that answer one.
+    fn asked_guest() -> App {
+        fn finish_answer(mut script: ResMut<ScriptState>) {
+            script.rt.as_mut().unwrap().finish_answer();
+        }
+        let mut app = App::new();
+        app.insert_resource(CoopProgress { role: Role::Guest, my_id: Some(1), ..default() })
+            .insert_resource(crate::coop_downed::SyncingScreen(true))
+            .init_resource::<crate::lobby::LobbyScreen>()
+            .insert_resource(ScriptState::over_no_plugins())
+            .insert_resource(State::new(crate::PlayState::Playing))
+            .init_resource::<crate::coop_downed::DownedScreen>()
+            .init_resource::<ButtonInput<KeyCode>>()
+            .init_resource::<crate::script_hud::ScriptHud>()
+            .init_resource::<crate::message_menu::MessagePanel>()
+            .add_systems(Update, (crate::script_hud::menu_keys, finish_answer, joint_question, joint_box, rewards).chain());
+        app
+    }
+
+    fn progress(app: &mut App) -> Mut<'_, CoopProgress> {
+        app.world_mut().resource_mut::<CoopProgress>()
+    }
+
+    fn synced(app: &mut App) {
+        app.insert_resource(crate::coop_downed::SyncingScreen(false));
+    }
+
+    fn box_up(app: &App) -> bool {
+        app.world().resource::<ScriptState>().rt.as_ref().unwrap().game.menu == Some(crate::script::MENU_MESSAGE)
+    }
+
+    fn press(app: &mut App, key: KeyCode) {
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(key);
+        app.update();
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().reset(key);
+        app.update();
+    }
+
+    /// The question is a message box of the plain game: it waits for the syncing screen, a
+    /// menu, another box and a revive, and opens once they are over.
+    #[test]
+    fn the_join_question_waits_until_nothing_else_is_up() {
+        if std::env::var(JOINT_ENV).is_ok() {
+            return;
+        }
+        let mut app = asked_guest();
+        app.update();
+        assert!(!box_up(&app), "syncing");
+        app.insert_resource(State::new(crate::PlayState::Menu));
+        synced(&mut app);
+        app.update();
+        app.update();
+        assert!(progress(&mut app).joint_ask && !box_up(&app), "a menu is open");
+        app.insert_resource(State::new(crate::PlayState::Playing));
+        app.world_mut().resource_mut::<crate::lobby::LobbyScreen>().open(crate::lobby::Mode::Join);
+        app.update();
+        assert!(!box_up(&app), "the lobby screen it joined from is open");
+        app.insert_resource(crate::lobby::LobbyScreen::default());
+        app.insert_resource(crate::coop_downed::DownedScreen(Some(crate::coop_downed::Downed::Waiting { seconds: 3 })));
+        app.update();
+        assert!(!box_up(&app), "down");
+        app.insert_resource(crate::coop_downed::DownedScreen(None));
+        let game = |app: &mut App, f: &dyn Fn(&mut fnv_game::Game<'_>)| f(&mut app.world_mut().resource_mut::<ScriptState>().rt.as_mut().unwrap().game);
+        game(&mut app, &|g| g.show_box_buttons(FormId(0x820), 1));
+        app.update();
+        assert_eq!(progress(&mut app).joint_box, None, "another box is up");
+        game(&mut app, &|g| {
+            g.close_menu();
+        });
+        app.update();
+        assert!(box_up(&app) && progress(&mut app).joint_box.is_some());
+    }
+
+    /// Yes and No by a number key, by a click, and by a controller's buttons.
+    #[test]
+    fn the_join_question_takes_keyboard_mouse_and_controller() {
+        if std::env::var(JOINT_ENV).is_ok() {
+            return;
+        }
+        let asked = || {
+            let mut app = asked_guest();
+            synced(&mut app);
+            app.update();
+            assert!(box_up(&app));
+            app
+        };
+        for (key, yes) in [(KeyCode::Digit2, true), (KeyCode::Digit3, false)] {
+            let mut app = asked();
+            press(&mut app, key);
+            assert_eq!((progress(&mut app).joint_on, box_up(&app)), (Some(yes), false), "{key:?}");
+        }
+        for (button, yes) in [(YES, true), (2, false)] {
+            let mut app = asked();
+            app.world_mut().spawn((crate::ui_pointer::PointerState::Pressed, crate::script_hud::BoxButton(button)));
+            app.update();
+            app.update();
+            assert_eq!((progress(&mut app).joint_on, box_up(&app)), (Some(yes), false), "a click on button {button}");
+        }
+        // A controller's buttons stand for keys in a message box (`crate::pad`).
+        let pad = |b| crate::pad::menu_key_at(b, crate::pad::at_menu(crate::script::MENU_MESSAGE)).unwrap();
+        for (downs, yes) in [(1, true), (2, false)] {
+            let mut app = asked();
+            let buttons = ["Not now", "Yes", "No"].map(String::from).to_vec();
+            app.world_mut().resource_mut::<crate::message_menu::MessagePanel>().set(Some(crate::message_menu::PanelView { buttons, ..default() }));
+            for _ in 0..downs {
+                press(&mut app, pad(GamepadButton::DPadDown));
+            }
+            press(&mut app, pad(GamepadButton::South));
+            assert_eq!((progress(&mut app).joint_on, box_up(&app)), (Some(yes), false), "{downs} down, then A");
+        }
+    }
+
+    /// Not now decides nothing: the question stays away for this join and comes back at the
+    /// next. Answered in the lobby meanwhile, its box goes.
+    #[test]
+    fn a_question_put_off_comes_back_at_the_next_join() {
+        if std::env::var(JOINT_ENV).is_ok() {
+            return;
+        }
+        let mut app = asked_guest();
+        synced(&mut app);
+        app.update();
+        press(&mut app, KeyCode::Enter);
+        app.update();
+        assert_eq!((progress(&mut app).joint_on, box_up(&app)), (None, false));
+        assert_eq!(app.world().resource::<ScriptState>().rt.as_ref().unwrap().game.player.quest_sync.on, None, "nothing kept with the character");
+        progress(&mut app).my_id = None;
+        app.update();
+        progress(&mut app).my_id = Some(2);
+        app.update();
+        assert!(box_up(&app), "the next join asks again");
+        app.world_mut().resource_mut::<ScriptState>().rt.as_mut().unwrap().game.player.quest_sync.on = Some(true);
+        app.update();
+        assert_eq!((progress(&mut app).joint_on, box_up(&app)), (Some(true), false), "the lobby's toggle answered");
+    }
+
+    /// The host hears of the character while the question is open, with sharing off, and
+    /// keeps the same character when the answer comes.
+    #[test]
+    fn the_host_knows_the_character_before_the_answer() {
+        if std::env::var(JOINT_ENV).is_ok() {
+            return;
+        }
+        let choices = |app: &mut App| -> Vec<(u64, bool)> {
+            std::mem::take(&mut progress(app).outbox).into_iter().filter_map(|w| match w {
+                Shared::JointChoice { character, on, .. } => Some((character, on)),
+                _ => None,
+            }).collect()
+        };
+        for yes in [true, false] {
+            let mut app = asked_guest();
+            app.update();
+            let first = choices(&mut app);
+            assert!(matches!(first[..], [(c, false)] if c != 0), "{first:?}");
+            assert!(!app.world().resource::<ScriptState>().rt.as_ref().unwrap().game.coop_joint_on, "nothing is claimed yet");
+            assert!(!box_up(&app), "the character is told while the syncing screen is up");
+            synced(&mut app);
+            app.update();
+            assert!(box_up(&app) && choices(&mut app).is_empty());
+            press(&mut app, if yes { KeyCode::Digit2 } else { KeyCode::Digit3 });
+            // The host lets one choice a second through.
+            progress(&mut app).joint_sent_at = None;
+            app.update();
+            assert_eq!(choices(&mut app), if yes { vec![(first[0].0, true)] } else { vec![] });
+
+            let mut host = App::new();
+            host.add_message::<LoadRequest>()
+                .insert_resource(ScriptState::over_no_plugins())
+                .insert_resource(CoopProgress { role: Role::Host, my_id: Some(0), inbox: vec![(1, Shared::JointChoice { character: first[0].0, on: false, sat_out: 0 })], ..default() })
+                .add_systems(Update, take_inbox);
+            host.update();
+            assert_eq!(progress(&mut host).joint_peers.get(&1), Some(&(first[0].0, false)));
+        }
     }
 }

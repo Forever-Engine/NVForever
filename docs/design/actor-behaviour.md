@@ -74,7 +74,9 @@ Two ways of choosing:
   chooses; even a Must Complete package is dropped [documented].
 - **`update_package`** (the game's own periodic choice): leaves the current package
   alone while it is **held**: Must Complete or Must Reach Location and its goal not
-  met, or Continue If PC Near with the player in the actor's cell [documented]. The
+  met, or Continue If PC Near with the player in the actor's cell [documented]. With
+  nothing valid it also keeps an unfinished package whose own begin script made its
+  conditions fail [hypothesis; packages.md §1, #9863]. The
   goal is reported by the layer that carries the package out (`package_goal_met`).
 
 **How long a package runs** (2026-10-13, playtest list 4 item 18; only with
@@ -228,7 +230,9 @@ plan for a second, or slower than 20 units/s), else 64 units inside it; so do th
 a column (below). Before #2122 every follower used that rule, and a run of main
 (bdd4cb8ba) had GoodspringsSettler01Ref on DefaultFollowPlayerFar stop at 404 of 512
 [observed: issue #2122]. A target that is gone or dead
-is not followed. With no way after the target (it stands on a separate navmesh island,
+is not followed. One that stands where its way ends already, its
+target off the navmesh but nearer than those 512 units, stays there and looks again every
+half second, without that counting as a failure [design, #10013]. With no way after the target (it stands on a separate navmesh island,
 more than 512 units off the navmesh, or behind a locked door) the follower stands and
 keeps the package, trying again after 2 seconds, doubled at each failure in a row up to
 16 (`Ai::follow_no_way`, the waits of `alert::NO_WAY_RETRY_SECONDS`); before #7047 one
@@ -272,7 +276,12 @@ speed boost to close the distance, faster than their top speed). A follower more
 the length of its way) goes faster than its own pace, by up to half again (`CATCH_UP_BOOST`), rising
 evenly over the next 1024 units (`CATCH_UP_SPAN`) [our choice]. The boost is worked out
 again at every update while it walks, so it eases off as the gap closes; nearer, in
-step with a moving target, the pace is the target's (Follow, above). The engine
+step with a moving target, the pace is the target's (Follow, above). A person whose way
+leads through a door with more than about 1,400 units to go beyond its distance so comes out of the
+door at 516 units/s (1.5 × 344), a child too (#9312; whether the original does this for
+people is observer check 9312-child-follower-far-behind). Log: the speed ends the `runs after`
+line, and `first second drawn after its way through a load door` (with `(a child)`) gives
+the clips and speeds it was drawn with. The engine
 plays the run clip faster to match (up to its 2.5 rate limit), so the feet do not slide.
 
 ### 5.2 Getting there
@@ -309,7 +318,11 @@ plays the run clip faster to match (up to its 2.5 rate limit), so the feet do no
   to an actor (it waits where it stands meanwhile) and a Find package's walk after one
   [design: the same rule on the sibling walks]; a target that is not an actor keeps the
   set-aside. All three give up and set the package aside after three minutes of
-  failures in a row (§5.1, `FOLLOW_NO_WAY_GIVE_UP`).
+  failures in a row (§5.1, `FOLLOW_NO_WAY_GIVE_UP`). An Escort package is never set aside
+  for it: the actor goes as far as there is a way, stands there and looks again within 16
+  seconds (`Ai::escort_no_way`, #10114; packages.md §3.1). A creature that cannot open
+  doors, a search that ran out of its budget and an actor off the navmesh itself still
+  have it set aside.
 - **Arrival** is reported to the game (`package_goal_met`), which lets a Must Complete
   or Must Reach Location package be replaced and runs the end script. It is reported for
   every type that goes somewhere, not only Travel [hypothesis]. A patrol reports it at
@@ -1019,7 +1032,10 @@ Now (`fnv_ai::process`, the residents' `process_levels`):
     cell is moved every frame, still without the high process's extras, so it comes
     through a load door when it would have in sight [design: the original's rule for
     actors heading to the player's area is not documented]. Smoke scenario
-    `ringo-comes-out`.
+    `ringo-comes-out`. It chooses its package at its periodic turn (about every 20 s), as
+    in sight, not at each of these updates: a random condition was drawn again every frame
+    until a package that kept the actor at home won (#10408). The 18 s and 120 s updates
+    choose before they walk (#3041).
 
   Moving between the two keeps the share of the interval the actor is owed.
 - **No Low Level Processing**: no update at all out of the loaded area, not even for
@@ -1141,8 +1157,8 @@ aggro-radius warnings); packages.md §3.1.
    one settler's nights; reversible in one line.
 2. **The linked-reference rule applies to every package type** that names the actor's
    linked reference, not only Patrol and Ambush.
-3. **10 seconds of real time** between choices, per-actor phases: until a capture
-   measures it (packages.md §6).
+3. **20 seconds of real time** between choices in the loaded area, from the actor's last choice
+   (measured, #10481; 10 s with per-actor phases before; packages.md §3).
 4. **Script packages stay as in Layer 5** (a stack; one stays until removed): the
    documentation says an actor holds one and loses it at the next evaluation unless it
    is Must Complete, but RingoTravelPackage, which is not, ran for 887 samples. To be
@@ -1207,7 +1223,7 @@ Rules that are our choice or a hypothesis (also §6):
 14. Actors far from the player walk the whole way in real time. The game moves unloaded
     actors differently (they were seen standing still for hours and then at their new
     package's location; ai-observer.md §7).
-15. The periodic choice every 10 seconds of real time, phases per actor (step 3); Once
+15. The periodic choice every 20 seconds of real time, from the last one (step 3, #10481); Once
     Per Day, Must Complete and Continue If PC Near follow the documentation and have not
     been seen in a capture; script packages are kept as in Layer 5.
 16. Twelve packages have a starting hour and duration 0: they never run under the window

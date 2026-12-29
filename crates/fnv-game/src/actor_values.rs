@@ -306,6 +306,11 @@ impl<'a> Game<'a> {
         if &def.sig != b"CREA" {
             return None;
         }
+        self.turning_speed_of(id)
+    }
+
+    /// The Turning Speed of the creature definition `id` itself.
+    pub(crate) fn turning_speed_of(&self, id: FormId) -> Option<f32> {
         crate::live_reads::record_value(self, id, "TNAM", "").and_then(|v| v.num().ok()).map(|v| v as f32)
     }
 
@@ -421,13 +426,17 @@ impl<'a> Game<'a> {
     }
 
     /// Whether `r` is a creature flagged "Immobile", "prevents movement" [documented: GECK
-    /// wiki Animation Tab], from the definition supplying its base data, a leveled list's
-    /// pick included, as [`Game::is_fixture`] reads it [hypothesis: the flag goes with
-    /// "Use Base Data"; `can_knock_down` reads the actor's own record and GetIsImmobile
-    /// the spawned base, and those are left as they are] (#7069).
+    /// wiki Animation Tab]: its own record's flag, never an actor template's; a leveled
+    /// list, placed or supplying its base data, stands for its pick (#7069), as for Is
+    /// Ghost and Invulnerable (`Game::own_flags_source`). Yes Man's screen is flagged
+    /// Immobile itself and takes its base data from the walking Securitron [observed:
+    /// FalloutNV.esm, YesManMainframe 0x0016A21D and VMQTopsYesMan 0x001164F9];
+    /// [hypothesis: that the own flag counts, which a template that overruled it would
+    /// leave without effect; the owner's rule is that the screen never turns, #2150]
+    /// (#9900, actor-flags.md §11).
     pub fn is_immobile(&self, r: FormId) -> bool {
         r != FormId::PLAYER_REF
-            && self.base_data_source(r).is_some_and(|(id, d)| &d.sig == b"CREA" && self.acbs_flag(id, d, acbs::IMMOBILE, |d| d.immobile))
+            && base_of(self, r).and_then(|b| self.own_flags_source(b, r)).is_some_and(|(id, d)| &d.sig == b"CREA" && self.acbs_flag(id, d, acbs::IMMOBILE, |d| d.immobile))
     }
 
     /// `r`'s Energy level (AIDT Energy, 0 to 100) as its AI reads it now: the value
@@ -476,7 +485,38 @@ impl<'a> Game<'a> {
         if self.player.tag_skills.contains(&skill) { setting(self, "fAVDTagSkillBonus", 15.0) } else { 0.0 }
     }
 
+    pub(crate) fn duplicated_npc_stats(&self, r: FormId) -> Option<&crate::game::DuplicatedNpcStats> {
+        let stats = &self.forms.duplicated_npc_stats;
+        if stats.is_empty() {
+            return None;
+        }
+        stats.get(&base_of(self, r)?)
+    }
+
+    /// [design] Proxy for class recalculation (actor-flags.md §7). Exclude
+    /// SetAV, damage, player tags and spent skill points.
+    pub(crate) fn npc_stats_for_duplication(&self, r: FormId) -> Option<crate::game::DuplicatedNpcStats> {
+        let level = self.actor_level(r);
+        if let Some(stats) = self.duplicated_npc_stats(r) {
+            return Some(crate::game::DuplicatedNpcStats { level, ..stats.clone() });
+        }
+        let d = self.stats_def(r)?;
+        let attributes = d.attributes?;
+        let values = d.skills.filter(|_| r != FormId::PLAYER_REF);
+        let skills = std::array::from_fn(|i| {
+            if let Some(values) = values {
+                return f64::from(values[i]) + d.skill_offsets.map_or(0.0, |offsets| f64::from(offsets[i]));
+            }
+            let attribute = |code: u16| f64::from(attributes[(code - STRENGTH) as usize]);
+            self.skill_formula(BARTER + i as u16, attribute(GOVERNING[i]), attribute(LUCK))
+        });
+        Some(crate::game::DuplicatedNpcStats { level, attributes, skills })
+    }
+
     fn base_skill(&self, r: FormId, skill: u16) -> f64 {
+        if let Some(stats) = self.duplicated_npc_stats(r) {
+            return stats.skills[(skill - BARTER) as usize];
+        }
         let i = (skill - BARTER) as usize;
         if r == FormId::PLAYER_REF {
             let tag = self.tag_bonus(skill);
@@ -518,6 +558,9 @@ impl<'a> Game<'a> {
     pub(crate) fn inspect_base_actor_value(&self, r: FormId, code: u16) -> Result<f64, String> {
         if SPECIALS.contains(&code) {
             let i = (code - STRENGTH) as usize;
+            if let Some(stats) = self.duplicated_npc_stats(r) {
+                return Ok(f64::from(stats.attributes[i]));
+            }
             return match self.stats_def(r).and_then(|d| d.attributes) {
                 Some(a) => Ok(a[i] as f64),
                 None => self.world.actor_value(r, fnv_sim::forms::SPECIAL[i]).map(|v| v as f64).map_err(|e| e.to_string()),

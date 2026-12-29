@@ -193,6 +193,15 @@ groups FalloutNV.esm's scripts play on which objects.
   the vault door control pod `CG04Vault101ControlPodScript` activates its linked
   `VaultGearDoor` (Open 25 s), whose script runs the default activation for anyone but
   the player]. Log: `activator: <ref> opens|closes (its Open|Close sequence)`.
+- **"Nothing happens"** (issue #10266) [design]: the corner line that follows an
+  activation without a script is NVForever's own. It is shown only when the activation did
+  nothing at all: not when it set off an activate child that is there (traps.md §2; the
+  child may go off a moment later), not for a radio receiver (switched on or off), not when
+  the drawn model has the Open or Close sequence just asked for, and not when the
+  activator has an activation sound (VNAM) and the player's hand plays it. A script's
+  activation goes by the same rule but for the sound, which only the hand plays. Whether
+  the original shows any such line is not known. (`activate::outcome::did_something`; a
+  drink shows none either, §9.)
 - **Enabled at run time** (issue #9139) [design]: a reference that starts disabled and
   is enabled by a script (`nvf_play::script_draw`) gets the same rig as one drawn from
   the start, by the same rule (`script_draw::rig_role`, nvforever `placed_rigs.rs`): an
@@ -217,7 +226,7 @@ groups FalloutNV.esm's scripts play on which objects.
 - Not built: activation of a non-receiver activator playing a group other than Open or
   Close (which group the "simple objects that play animations when activated" play is
   not documented; Open/Close: §3);
-  `LoopGroup` (§5); the slot machines' "Off"; `NiAlphaController`, `NiVisController`,
+  the slot machines' "Off"; `NiAlphaController`, `NiVisController`,
   `SPEC` colour, texture scale and rotate, morph and particle controllers in sequences;
   controllers outside sequences; the Open/Close sound keys (none on the receivers).
 - Capture questions for the owner: the saloon jukebox switched off in game — answered:
@@ -258,11 +267,30 @@ script), and whether that base's model has a sequence named like the group.
   moved him (GetDistance 200) and left him disabled (GetDisabled 1 at once and after
   1 s and 2 s, not drawn), and `PlayIdle` right after the MoveTo did not show him either
   (IsAnimPlaying SpecialIdle 0 while disabled) [observed: o43b]. So MoveTo does not
-  enable an actor, as ours; what shows Montgomery in the vent is not known
-  [hypothesis].
-- `LoopGroup <group> [flags]` loops a group a number of times on an actor, with the same
-  flags [documented: GECK wiki LoopGroup]; no opcode is known for it and no shipped
-  script calls it [observed: script-functions-catalogue.md has no opcode for it].
+  enable an actor, as ours. Nothing has to show Montgomery in the vent: he is never
+  disabled (GetDisabled 0 in every sample from the cliffs to his jump), as the end script of
+  the package that takes him to the cliffs does not run [observed:
+  p118a_montgomery_leaves_9793, p118b_montgomery_early_cave_9793; packages.md §3.1, Use Item
+  At]. Ours ran it on arrival until 0.10.2, and he was gone for good (#9793); a load brings
+  him back (`fnv_game::save_repairs`).
+- [documented: GECK wiki LoopGroup, https://geckwiki.com/index.php/LoopGroup]
+  The actor returns to idle after a specified number of loops. The syntax lists
+  only Idle and flags, as does functions.json. Neither gives a count position.
+  command_opcodes.json assigns 4116 (0x1014). No shipped call in the survey.
+- [hypothesis] LoopGroup group count [flags] uses PlayGroup's bare animation
+  group code, then a tagged integer count and optional tagged flag. Two inputs
+  mean group and count. Check against a GECK-compiled plugin before claiming
+  bytecode parity.
+- [design] Positive counts include the first pass. Missing or nonpositive counts,
+  unknown codes and non-actors queue nothing. Flag 0 waits for the current cycle,
+  1 starts at once, 2 skips the intro. Repeat the marked interval (whole clip
+  without markers), then finish the tail once and release the actor slot (§7).
+  Walking interrupts even the last pass of a finite group. Skipping the intro
+  changes the initial clip position only. The fade still starts at age zero.
+  Like other actor slots, progress is transient. The saved last group is for
+  object redraw only. Idle retains PlayGroup's return-to-normal behavior.
+  The co-op animation message has no count, so finite playback stays local.
+  No original-game probe of count limits or missing markers.
 - The group is compiled as a bare code [observed: crates/fnv-script/data/encodings.json
   `anim_group`]; the names shipped source uses for the codes it uses: 0 Idle, 2
   SpecialIdle, 3 Forward, 4 Backward, 5 Left, 6 Right, 7 FastForward, 8 FastBackward,
@@ -433,7 +461,7 @@ Not checked: flag 2, a loop asked for again while it plays, and actors (§7). On
 
 ### 5.4 Not built, and questions for captures
 
-- Not built: `LoopGroup` (no opcode); particle, refraction and morph controllers in the
+- Not built: particle, refraction and morph controllers in the
   groups (§6); IsAnimPlaying's "sequence type" grouping, if it is broader than the
   group. PlayGroup on actors is §7; alpha and visibility tracks §6; the bear trap's sound
   §8.
@@ -643,7 +671,21 @@ controller type, with the models, bases and references whose sequences have one:
 - The pace (#5896): a press drinks once, and no sooner than 1 s after the last sip, so
   tapping faster drinks no faster; Activate held on the same water source drinks again
   every 1 s (`nvf_play::activate::SipPace`). A drink shows no "nothing happens" line
-  [hypothesis: the pace and the hold; observer check 5896-drinking-pace].
+  [hypothesis: the pace and the hold; observer check 5896-drinking-pace]. Where the
+  drinking animation plays, it sets the pace: it holds the player until it ends, about
+  2.4 s as built, so nothing can be activated (idles.md §16) [observed: 2026-12-19, that
+  the player is held until the drink is over]. A held Activate asks for no sip meanwhile
+  and drinks again when the animation lets go; a tap is turned down (#10051). The
+  animation can take the crosshair off the water for a second or two [observed:
+  NVForever's log, player report, #10229]: with Activate still down that does not end the
+  hold, and if the same water is the target once the player is free, they drink again
+  [design]. Letting go, or looking away once free, ends it. The 1 s is left for a drink
+  with no animation.
+- A script may take the drink's place (#9280): an OnActivate observer and a
+  `ShowOff:OnPreActivate` handler run for a sink with no script of its own as for any
+  hand activation (preactivation-events.md). When the handler refuses the default action
+  nothing is drunk, and Activate held does not ask again a second later: once a press
+  [design: the repeat is the drinking's, and there was no drink].
 - Not built: a drinking sound (no record names one), NPCs drinking.
 
 ### 9.1 Drinking from open water: placed water and cell water (#8372)

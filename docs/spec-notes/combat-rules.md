@@ -210,15 +210,31 @@ each the identity by default. Reading PERK records is a later step.
     reload clips play at 0.5 + 0.1 × Agility (1 at Agility 5, 0.6 at 1, 1.5 at 10)
     times the "Reload Speed" entry point of the player's perks with the weapon's tab
     (Rapid Reload multiplies by 1.25), and the reload, or each part of a round-by-round
-    one, takes 1 ÷ that as long [hypothesis: Agility's part, observer check
-    9672-agility-weapon-handling-times; observed: Rapid
+    one, takes 1 ÷ that as long [observed 2026-12-26: jobs p61g_agility_times_reequipped_9672
+    and p61k_agility_times_at_equip_9672; and Rapid
     Reload's entry, Multiply Value 1.25, as its description's "25% faster"]. Agility is
-    the current value within 1 to 10 [hypothesis: current, as the other derived
-    statistics]. The body sets the reload layer's rate (`WeaponAnim::reload_rate`), so
+    the current value within 1 to 10 [observed: the same]. The body sets the reload layer's rate (`WeaponAnim::reload_rate`), so
     the clip and the cycle end together. Logged `combat: reloads at x<rate> (Agility
     <n>)` when the rate changes. Draws and
-    holsters take the same rate (docs/design/player-body.md). NPCs reload at their clips'
-    own speed.
+    holsters take the same rate, save 0.3 s of each (docs/design/player-body.md). NPCs
+    reload at their own Agility's rate, without the perks (`AttackTimes::reload_rates`).
+  - **What the original does** [observed 2026-12-26: the two jobs above,
+    p61b_agility_times_pistol_9672 and p61c_agility_times_shotgun_npc_9672, `GetAnimAction` 60 times a
+    second]. A 10mm Pistol's reload took 2.17, 1.66, 1.35, 1.06 and 0.94 s at Agility 1, 3,
+    5, 8 and 10 (14 as 10): 1.23 s ÷ the rate + 0.12 s. Its holster took 0.84, 0.73, 0.66,
+    0.59 and 0.55 s, its draw 1.02, 0.86, 0.77, 0.64 and 0.59 s: about 0.3 s of these does
+    not scale. A Hunting Shotgun's three rounds took 3.21 s at 1 and 1.75 at 10, its draw 1.51 and
+    0.80. **The rate is fixed when the weapon is equipped**: Agility changed with the weapon
+    in hand or put away changes nothing until it is equipped again. **NPCs follow it too**: a
+    Powder Ganger's pistol reload took 2.17 s at Agility 1 and 0.94 at 10. Rapid Reload acts
+    at once and on the reload alone. Quick Draw, once the weapon is equipped again, acts on
+    draws and holsters alone; added with the weapon in hand it sped the reload to 0.94 s
+    and left the draws, until the weapon was equipped again. Ours
+    does as much since #10123 (`combat::agility_at_equip`), but for Quick Draw's odd effect
+    when it is added with the weapon in hand. After a load the weapon counts as equipped at
+    the Agility of then [design]; an NPC's rate is taken when the weapon is first drawn on
+    it [hypothesis: fixed as the player's]; creatures and co-op players' stand-ins reload at
+    their clips' speed [design: not measured].
 - **Round by round** (`Timing::rounds`, `RoundReload`). Some reloads load one round at
   a time and can be stopped:
   - The clips [observed: the base meshes archive, 2026-10-11]. Three reload
@@ -453,6 +469,12 @@ between them in the original [observed: owner playtest, #2739].
     settles; a thrown grenade (a fuse, no proximity, not Detonates) rolls instead, below. It explodes when its timer runs out, or, when it has a proximity radius,
     once armed (after the timer) when an actor other than the thrower comes within
     the radius.
+  - **A hit that is not finite** [design, #10431]. A grenade that meets a surface whose
+    place or normal is no number stays where it last was and goes off there on its fuse; a
+    mine or a remote charge settles there; a round that goes off where it lands takes a
+    surface with only its normal missing as facing it, and otherwise goes off where it last
+    was. A blast at a place that is not finite reaches nobody and pushes nothing. The log
+    names the object and the surface of such a hit (`combat: a ray from … met …`).
   - **A thrown grenade rolls** (issue #1785; owner 2026-11-06: only thrown grenades
     roll, launcher rounds go off where they first land). At a contact the speed into the
     surface keeps `fGrenadeRestitution` of itself, out of it (0.01 in FalloutNV.esm
@@ -793,7 +815,7 @@ Examples [observed, seed 1, skill 50, 100 HP target]:
   - Child races and Invulnerable creatures take nothing.
   - Essential actors (base flag or `SetActorRefEssential`) fall unconscious at 1 health
     instead of dying [design]; they get up again (docs/spec-notes/unconscious.md).
-  - At 0 health the actor dies as with `KillActor`: dead flag, killer, GetDeadCount,
+  - With less than 1 Health left (unconscious.md §2.2, #10011) the actor dies as with `KillActor`: dead flag, killer, GetDeadCount,
     OnDeath. `KillActor` now uses the same `Game::kill`.
 - **Kill XP** [documented: Experience Settings]. The target's level picks the class
   (the first `iXPLevelKill…` threshold at or above it), which gives the reward. There is
@@ -1002,6 +1024,28 @@ Examples [observed, seed 1, skill 50, 100 HP target]:
   targets retain 24; widened low creatures can be hit with a short weapon at the
   blocking stop, looking level or down. Candidate lookup expands by the same margin;
   the arc, height limits and first-hit obstruction rays remain unchanged.
+  [observed: 2026-12-26, #10187, original Steam Fallout: New Vegas 1.4.0.525 + xNVSE
+  6.4.9 + JIP LN 57.30, `FalloutNV.esm` only, `GSGasStation`, isolated disposable
+  session, global AI off, god mode on, combat stopped, two restrained actors, committed
+  probe `tools/capture/probes/melee_ordinary_target/` (`gr_melee.txt`, `meleeHit.gek`,
+  `meleeKey.gek`, `meleeTick.gek`, `extra.gek`, `strike.gek`) and printed output
+  `tools/capture/probes/melee_ordinary_target/summary.txt`] 18 standing ordinary lead-pipe swings (12 centered
+  across `±25`/`±32`/`±48` and reversed `±32`, plus 6 aimed `±18°` directly at either
+  actor) each produced one player `OnHit` event and damaged one actor. [observed: p126a_ordinary_swing_two_targets_10187,
+  original base game, maintainer's measurements in #10190] Ordinary super sledge
+  and machete swings also hit one of the two living actors per swing.
+  In the same measurements a super sledge's power attack (4) and a punch (6) at two people
+  side by side each hit one of them; the other lost no health and got no `OnHit` (#10289).
+  [design, #10187, #10289: `projectile::primary_swing_target`,
+  `nvf_play::combat::strikes_one_target`]
+  The player's swings, power attacks and unarmed attacks narrow `swing_reaching`'s eligible
+  hits to one primary target — living actors before dead bodies, then the actor met by the
+  straight-ahead crosshair ray, then most aligned horizontally across the ground with the
+  look direction, then nearest hit distance, then deterministic `ActorId` tie-break —
+  before impacts, weapon wear, `OnHit`, and damage. Not measured in the original, and
+  left as they were (each may strike everyone in reach): unarmed special moves, held
+  automatic melee weapons, and a V.A.T.S. swing that falls back to an ordinary one. NPCs'
+  blows were not measured either and are not changed.
   Measured 2026-11-01 (campaign o14_reach, `nvfairport` runway, god-mode player standing
   still, NCR troopers of the leveled list given one weapon each, every game loop) [observed]:
   the centre-to-centre distance at which a swing starts (GetAnimAction entering 2 or 3;
@@ -1032,7 +1076,8 @@ Examples [observed, seed 1, skill 50, 100 HP target]:
   back (#1070, `nvf_play::combat::Knockback`):
   - **Force to motion** [design; the original's not measured, observer-checks.md #61]:
     the force is the speed it is pushed at, units per second, falling evenly to rest over
-    fKnockbackTime (1 s in FalloutNV.esm [documented: GMST]), so it travels force × time
+    fKnockbackTime (1 s [documented: GECK wiki Melee Knockback Formula]; not a record of
+    the masters [observed: fnvtool esm inventory]), so it travels force × time
     / 2: a Sledgehammer blow of 14 damage on Agility 5 (force 114) 57 units, a punch of 3
     (force 48) 24, the cap (512) 256. A power attack deals more damage and so pushes
     further; nothing else multiplies it.
@@ -1245,10 +1290,10 @@ Goodsprings, read from its log [observed in NVForever, 2026-12-24].
 - **The fire gecko used its own attack only**: all 105 hits came with no weapon beyond the
   bare-handed one, 65 a hit, most with the gecko 200 to 240 units away (centre to centre).
   NVForever's fired `WeapNVFireGeckoFlame` instead in all three fights, bursts of 11.5 a
-  hit, and never struck. Why the original does not use the flame here is not known; a player
-  farther away was not tried.
-  Since #9836 NVForever's closes in as it breathes fire and strikes once in reach
-  [hypothesis for the way in: observer check 9836-fire-gecko-attack-by-distance].
+  hit, and never struck. The original's breathes no fire at a player it can reach, from any
+  distance up to 2,000 units [observed: captures `p53a_fire_gecko_9836` and
+  `p53b_gecko_backing_9836`, 2026-12-24]. Since #9836 NVForever's closes in and strikes, and
+  flames only a player out of its reach (docs/design/combat-ai.md §19).
 - **Seen once in NVForever:** one of its three night stalkers ran up and never struck in
   45 s; the log's last distance for it is 144 units. Not looked into.
 - Not measured: a player who moves or fights back, several creatures at once, other levels.
@@ -1312,6 +1357,11 @@ Goodsprings, read from its log [observed in NVForever, 2026-12-24].
   - is the hit of whoever set it off, with that weapon: the shooter of the projectile
     that exploded, the actor who detonated a placed charge, the attacker whose hit
     reached a destruction stage. A stage reached by burning down has no attacker
+    [design]. In a co-op game it has: burning down is the doing of the hit that took the
+    object to the stage it burns in, and what a hit's scripts do to an object (a gas
+    cloud's OnHitWith) is that hit's, so that the friendly fire setting covers these
+    blasts and their kills have an owner [design, co-op only, #5574]. There too, one a
+    script set burning, or that burned already when the save was made, has no attacker
     [design]. Until 2026-10-19 every blast was the player's, with the player's weapon:
     an NPC's Incinerator or grenade on another NPC gave the player XP and a hit marker,
     ran OnHit with the player as the attacker, and was left out of the `npc hits
@@ -1477,6 +1527,11 @@ the player puts down. Code: `fnv_combat::mine` (rules), `nvf_play::mines` (in pl
     its speed at each bounce [hypothesis: Bouncy Mult multiplies]. It used to keep the
     Bouncy Mult itself, 1.0 for the frag grenade and the frag mine, so they bounced at
     full speed until the fuse ran out (§11 "Checked") or, a mine, for ever.
+- **Placed mines float in the original** [observed: p137_do_placed_mines_settle_8593]: the
+  three frag mines on the bridge north of Primm (0x00172DB5, 0x00172DDA, 0x00172DDC) read
+  6.05 units above their placed height from the first moment they are loaded. They stay there
+  for the 20 s watched, with a gap under them that shows in the pictures. Nothing puts them
+  down. Where the 6.05 comes from, and whether other mines get it too, is not known.
 - **Drawn**: render streaming draws PGRE references (PROJ bases) with their projectile's
   model. The drawing code marks the light meshes (`MineLight`).
 - **Checked** [observed 2026-10-19, smoke `mines-placed` and `mines-thrown`]:
@@ -1667,6 +1722,7 @@ From the ESM audit (gap 5). Code: `fnv_combat::data::ProjectileStats::lands_as_w
   - The clip is the one for where the hit landed: `mt_hithead`, `mt_hittorso`,
     `mt_hitarmleft`/`right` or `mt_hitlegleft`/`right` (`idleanims`, the `_male`
     folder) [observed: the clips exist; design: which location plays which].
+  - Its clip moves the actor, and a wall stops it (#10463; actors.md §8.14).
   - The log names each one ("hit reaction: … staggers").
 - **Power attacks break blocks** (`damage::against_block`) [design: the owner's
   request, 2026-10-16; no page documents the original's rule]: a power attack (the

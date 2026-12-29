@@ -105,6 +105,9 @@ pub(crate) fn call(g: &mut Game, name: &str, subject: Option<FormId>, args: &[XV
             // explicit null (`0`) form falls back to the calling reference's base.
             let original = form(args, 0).or_else(|| subject.and_then(|r| fnv_game::functions::base_of(g, r)));
             let Some(f) = original else { return Some(Ok(XVal::Ref(0))) };
+            if g.is_guest_scene_alias(f) {
+                return Some(Ok(XVal::Ref(0)));
+            }
             let local = args.get(1).is_some_and(XVal::truthy);
             let id = match g.next_clone_identity(local) {
                 Ok(id) => id,

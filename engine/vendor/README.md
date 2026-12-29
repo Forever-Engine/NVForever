@@ -49,6 +49,9 @@ Source: crates.io `bevy_winit` 0.20.1, archive SHA-256
 
 ## gilrs 0.11.2 (Apache-2.0 OR MIT, gilrs authors)
 
+The published crate carries no licence files; `LICENSE-APACHE` and `LICENSE-MIT` here are
+the gilrs repository's own, at the commit the crate was published from (07e286e2).
+
 Gamepad input under bevy_gilrs. One change (#3097), marked `NVForever patch` in
 `src/gamepad.rs` `Gilrs::next_event_priv`: a raw event for a pad id gilrs holds no data
 for (anything but the `Connected` that adds the next pad) is dropped, with one warning
@@ -444,6 +447,29 @@ The game selects this for submerged world marks so the water shades their color
 with the lakebed. Cameras without screen-space transmission use the decal's usual
 alpha blending.
 
+Transmission after readers (#8959), marked `NVForever transmission after readers` in
+`src/material.rs`, `src/extended_material.rs` and `src/transmission/`: a material whose
+`reads_view_transmission_texture_after_readers` is true (on `Material` and on
+`MaterialExtension`, default false; the game's refracting NIF shapes, nvf_assets
+`nif_material::refracts_after_water`) lists a marker draw function,
+`MainPassTransmissiveAfterReadersDrawFunction`, beside its transmissive one (the same
+draw function; `bevy_material`'s `MaterialProperties` is not vendored, so the marker
+carries the flag). Its `Transmissive3d` items get `after_readers` and sort after the other
+readers (sort key: before the copy, after the readers, distance). The transmissive pass
+splits the two groups of readers into ranges of their own (`reader_ranges`), so a fresh
+copy (or resolve) of the main texture is made before the late group and it sees what the
+first readers drew: a refracting shape in front of water bends the water instead of
+repainting it with the frame without it. Upstream's split is unchanged for a phase without
+such items. A reader that draws nothing (`Material::transmission_reader_draws_nothing`,
+marker `MainPassTransmissiveDrawsNothingDrawFunction`, `Transmissive3d::draws_nothing`:
+the game's always-visible transmission anchor) does not count as a first reader
+(`late_group_start`): with only such readers before the late group, all the readers share
+one copy. So the extra copy (or MSAA resolve) is made only when a first reader that draws
+(water) and a late reader (a refracting shape) are in view together. Tests:
+`transmission::node::tests::readers_after_the_others_get_a_copy_of_their_own` and
+`a_reader_that_draws_nothing_costs_no_second_copy` (run as the other node tests, outside
+the workspace).
+
 Decal front fade (#6939), marked `NVForever decal front fade` in `src/decal/forward.rs`
 and `forward.wesl`: `ForwardDecalMaterialExt::front_fade_factor` (`Option<f32>`, `None` by
 default) is how far a surface in front of the decal's plane (the side its normal faces)
@@ -452,6 +478,18 @@ uniform gains `inv_front_fade_factor`, and the shader picks the factor by the si
 surface's offset along the normal. Upstream fades both sides over `depth_fade_factor`, so
 a body lying over a ground decal was painted with it. The game sets 3 units on world
 decals. Not upstream; keep it on an upgrade.
+
+Decal cut (#10155), marked `NVForever decal cut` in `src/decal/forward.rs` and
+`forward.wesl`: `get_forward_decal_info` carries the depth prepass's surface onto the
+decal's square and gives no strength outside UV 0..1 or where nothing is drawn. Upstream
+moves the UV on without an end, by a step that is right only for a decal not turned (it
+takes one turned vector as the scale of both axes), so a decal showed again, by the
+texture's repeat, on far surfaces near its plane; it also moved `world_position` towards the
+camera when the surface is behind the decal, which lit it from the wrong place.
+`ForwardDecalMaterialExt::facing_limit` (`false` by default, as upstream) also fades the
+decal out on surfaces 60 to 75 degrees from its plane, by the screen derivatives of the
+surface's place; the game sets it on world decals and the code mods' decals. Test:
+nvf-shader-tests `decal_cut.rs`. Not upstream; keep it on an upgrade.
 
 Both FSR changes are already in Bevy's `main`, written almost the same way: bevyengine/bevy#26235
 (transmission, merged 2026-10-26) and bevyengine/bevy#26236 (cluster lookup, merged
@@ -833,7 +871,11 @@ marked `NVForever sun visibility`, for nvforever's `sun_visibility.rs`:
   sets `DirectionalLightFlags::NVF_PRIMARY_KEY` (bit 5; `mesh_view_types.wesl`
   `DIRECTIONAL_LIGHT_FLAGS_NVF_PRIMARY_KEY_BIT`) for the scene's primary key directional
   light (outdoor sun/moon or interior key light, never `ArmsShade` or auxiliary lights), so
-  screen-space contact shadows do not assume directional light index 0.
+  screen-space contact shadows do not assume directional light index 0. The companion
+  component `NvfArmsShade` (#5883) sets `DirectionalLightFlags::NVF_ARMS_SHADE` (bit 7;
+  `mesh_view_types.wesl` `DIRECTIONAL_LIGHT_FLAGS_NVF_ARMS_SHADE_BIT`) for the
+  `player_body::ArmsShade` light; `pbr_functions.wesl` skips that light before its shadow
+  fetch and lighting unless the material defines `SHADE_LIGHT`.
 - `src/render/mesh_view_bindings.rs`: the render-world view component
   `NvfSunVisibilityBindings` (a uniform buffer, a filterable float 2D texture for the
   clouds, an unfilterable float 2D texture for the terrain shadow-height map and a
@@ -1291,6 +1333,20 @@ lands goes into its hook here and into the frozen copy alike: the copy's `displa
 carries the flashlight's near ramp on the display sum (#5647, `nvf_flashlight_near_diffuse`
 in `NVF_LIGHTS_DISPLAY`).
 
+Another change (shadow far fade, #8996), each part marked `NVForever shadow far fade`, for
+nvforever's `graphics.rs` `ShadowFarFade` (the moon's one cascade):
+
+- `src/render/light.rs`: the render-world component `NvfShadowFarFade`. `prepare_lights` sets
+  the new `DirectionalLightFlags::NVF_FAR_FADE` (bit 6; `mesh_view_types.wesl`
+  `DIRECTIONAL_LIGHT_FLAGS_NVF_FAR_FADE_BIT`) in the GPU flags of the directional light
+  whose render entity has it.
+- `src/render/shadows.wesl` `fetch_directional_shadow`: on the last cascade (no next one to
+  blend into) of a light with that bit, the shadow is mixed towards 1 (unshadowed) from
+  `(1 - cascades_overlap_proportion) * far_bound` to `far_bound`, the same share over which
+  upstream blends a cascade into the next, instead of ending in a hard edge at the far
+  bound. Without the bit the shadows are as upstream's. nvf-shader-tests
+  `shadow_far_fade.rs` compiles it.
+
 ## Slots NVForever takes
 
 The numbers NVForever adds to Bevy's mesh pipeline and to its own sky material, in one place
@@ -1679,6 +1735,15 @@ envelope (`build_active_ortho_envelope`) when they support it.
 
 ## bevy_render 0.20.1 (MIT OR Apache-2.0, Bevy contributors)
 
+[design] DX12 shader compiler (#10259), marked `NVForever patch (#10259)` in
+`src/settings.rs`: `WgpuSettings::default` takes `dxcompiler.dll` from the folder of the
+running exe (`std::env::current_exe`) and gives wgpu its full path, through the public
+`dx12_compiler_choice` and `dxc_beside`. Upstream looked for the file in the working
+folder, which is whatever folder the program starting the game chose, and passed wgpu the
+bare name. `WGPU_DX12_COMPILER` still comes first and the `statically-linked-dxc` feature
+second, as upstream; without the file it is FXC, as upstream. Tested in nvforever's
+`backend_note.rs` (this crate is no workspace member, so its own tests do not run).
+
 [design] Preserve the fourth global uniform word across Bevy upgrades.
 In `src/globals.rs`, `extract_time` copies the optional `SurfaceWeather` resource
 into the render world each frame. `GlobalsUniform::surface_weather` carries
@@ -1688,13 +1753,16 @@ wetness and rainfall as two packed UNORM16 values. Keep the matching
 original WebGL2 padding. Ordinary views and non-Faithful RTGI looks set
 `NVF_SURFACE_WEATHER` on the material fragment pipeline.
 
-[design] The shared CPU buffer also reserves 4,288 bytes after the 16-byte
+[design] The second 16 bytes hold the extracted `CloakLamp` world position and
+radius, zero when inactive. Keep this vec4 in both the cloak vector and
+weather shader layouts so weather parameters always start at byte 32.
+The shared CPU buffer reserves 4,288 bytes after the 32-byte
 prefix for an optional weather grid. Keep two vec4s for parameters and
 origin, 256 packed uvec4 cells, eight vec4 impulses and two vec4 radius
-groups in that order. The uniform is 4,304 bytes in total even on dry
-frames. Dry frames update only the 16-byte prefix after allocation and
+groups in that order. The uniform is 4,320 bytes in total even on dry
+frames. Dry frames update only the 32-byte prefix after allocation and
 after a one-time reset on deactivation. Only shaders with the weather
-definition read the additional data.
+definition read the weather grid.
 The resource defaults to zero and a zero enable flag selects the original
 packed wetness path. The grid takes 16 rows of 16 cells in world XZ.
 
@@ -1885,6 +1953,10 @@ back. `nvforever/src/perf_overlay/split.rs` takes it out while the performance o
 frame split, the only reader that added the render diagnostics, is not shown. With the
 recorder there (every run that does not take it out) the systems do what upstream does.
 
+`NVForever pass name` (`diagnostic/mod.rs`): `PassSpanGuard::end` drops the name before
+forgetting the guard. Otherwise each fullscreen material pass leaks its owned label even
+without a recorder. Remove this change when Bevy releases owned names on span completion.
+
 `NVForever recorded instant` (`diagnostic/internal.rs`, `diagnostic/mod.rs`): each frame's
 `FrameData` notes when it began recording, `RenderDiagnostics` carries that instant, and
 `sync_diagnostics` keeps the last pair (the import time its measurements carry in the store,
@@ -2054,6 +2126,12 @@ each part marked by a comment starting `NVForever`:
   not on the async compute pool (at most 4 threads, shared with the game's loading). On a
   driver cache that has none of the pipelines (each 0.6-0.8 s), a Novac start's screen waited
   6.1 s for them on the async compute pool and 5.3 s on this pool.
+- `NVForever compile order` (#10436): the tasks of the compile pool wait in a queue of ours
+  (`NvfCompileQueue`), and each turn on the pool runs the first of it, so
+  `PipelineCache::nvf_compile_first(ids)` puts pipelines before the backlog, those already
+  waiting too. nvforever's `pipboy_ready.rs` does so while the first raise of the Pip-Boy is
+  held for its own. With none named the order is the one asked, as upstream. The crate depends
+  on `async-task` for it, which `bevy_tasks::Task` is from (already in the build).
 - `NVForever modules off the lock`: the pipeline tasks take their shader modules from
   bevy_shader's `ShaderCache::prepare` (below) under the lock, then make the ones left to them
   without it (`nvf_modules`: naga's parse, validation and SPIR-V, and `vkCreateShaderModule`)
@@ -2252,12 +2330,39 @@ fallbacks (an empty list, e.g. capabilities not read); upstream panics there (`u
 FIFO is the one present mode every Vulkan surface must offer [documented: Vulkan spec,
 `VkPresentModeKHR`]. Nothing else changes.
 
+Batch sets of this frame (#10442, marked `NVForever batch sets of this frame`): a player's log
+had the shadow pass refused because an indirect draw's count lay at the very end of the draw
+count buffer (byte 9360 of 9360), and everything that submission would have drawn was lost.
+
+- `src/batching/gpu_preprocessing.rs` `batch_and_prepare_binned_render_phase` clears every
+  phase's batch sets (`prepare_for_new_frame`) before it makes the frame's. Upstream leaves
+  that to whoever prepares the views, and drops the phase of a view nobody prepared; the
+  kept shadow phases (above) outlive their views, so one whose light was left out kept an
+  earlier frame's batch sets, with their places in that frame's buffer [hypothesis: that this
+  is what the log shows; the way was read from the code, not seen in game].
+- `src/render_phase/mod.rs`: `BinnedRenderPhase::nvf_batch_set_indices`, for the test
+  (nvforever `light_shadows.rs` `every_shadow_batch_set_lies_inside_this_frames_draw_count_buffer`).
+- bevy_pbr `src/render/mesh.rs`: `DrawMesh` leaves out a draw whose count would lie past the
+  end of the buffer (`nvf_draw_count_fits`, one warning), whatever the cause.
+
+A lost device in the middle of a frame (marked `NVForever (#10017)`; the new
+`src/renderer/nvf_lost.rs`): `RenderDevice::create_buffer_with_data`, the slab allocator's large
+slabs (`src/slab_allocator.rs`) and `GpuShaderBuffer` (`src/storage.rs`) leave a buffer created
+mapped unfilled when the device is lost, and the diagnostics' readback
+(`src/diagnostic/internal.rs`) leaves the value out; upstream panics in each before the error
+handler is asked. The loss callback (`src/error_handler.rs`) notes the loss first. Without a loss
+a failed mapping at creation panics as upstream's does, at most 100 ms later. bevy_pbr's
+clustering readback (`src/cluster/gpu.rs`) skips a range it cannot read in the same way.
+
 Marks for the stall watch (marked `NVForever (#9254)` or by `crate::nvf_waits`; the new
 `src/nvf_waits.rs` holds them): counters around the calls that can hold a frame up
 (`block_on_render_pipeline`, a pipeline's compile task from its asking to its end, the
 swapchain's take and present, the frame's submissions, a screenshot's readback) and where the
 main and the render thread are in their frame (`pipelined_rendering.rs`). Relaxed atomics
 only, read by nvforever's `stall_watch.rs` from a thread of its own; nothing else changes.
+Since #3043 each call and each stage also adds up its time (two clock reads a call, one and an
+uncontended lock a stage), and the render thread's stages are marked too (`RENDER_PART`: before,
+in and after `render_system`), for a long frame's parts (nvforever `frame_parts.rs`).
 
 ## bevy_shader 0.20.1 (MIT OR Apache-2.0, Bevy contributors)
 
@@ -2646,6 +2751,11 @@ origin and 1.0 for the last two); exclusive full screen on it becomes borderless
 window's own monitor [design]. Its refresh rate and video modes were none already. A valid
 handle answers as before. Drop it when winit handles these errors itself.
 
+## wasmtime-internal-fiber 51.0.2 (Apache-2.0 WITH LLVM-exception, Bytecode Alliance)
+
+Both workspaces use `vendor/wasmtime-internal-fiber` at the repository root so Windows
+fibers free the box holding each code mod call's closure. See its `README.nvforever.md`.
+
 ## rapier3d 0.36.1 (Apache-2.0, Dimforge)
 
 Vendored at the repository root (`vendor/rapier3d/`) and wired via `[patch.crates-io]`
@@ -2655,3 +2765,28 @@ physics crate. Carries two bounded zero-dt collision-query refresh fixes in
 `dt <= 0.0` return) and `src/dynamics/island_manager/manager.rs`
 (`commit_sleeping_chunks` after persistent sleep bootstrap). Full baseline SHA-256,
 rationale, and test notes are in `vendor/rapier3d/README.nvforever.md`.
+
+## opus-rs 0.1.42+91f7e865 (BSD-3-Clause, restsend/opus-rs)
+
+Pure-Rust `#![forbid(unsafe_code)]` Opus audio codec used by co-op proximity voice chat
+(`engine/nvf-coop-voice/src/codec.rs`, #9995). Replaces `unsafe-libopus` 0.2.0
+(c2rust-transpiled libopus 1.3.1) so peer-supplied voice packets are decoded entirely in
+safe Rust without introducing a C toolchain or system library.
+
+Vendored from `https://github.com/restsend/opus-rs` at commit
+`91f7e8651f6a758b8a2e892b8641b6b2f53a220c` (post-PR #119, which added
+`#![forbid(unsafe_code)]` and bit-for-bit parity fixes against libopus `f1afc4222a`;
+crates.io `0.1.42` predates PR #119 and `deny.toml` disallows git dependencies).
+`engine/Cargo.toml` excludes `vendor/opus-rs` and `engine/nvf-coop-voice/Cargo.toml` depends
+on it by path (`opus-rs = { path = "../vendor/opus-rs" }`), matching the `wgpu-ffx`
+convention.
+
+- `src/` (143 files) and `COPYING` (Git blob SHA-256
+  `f9116d266d13dfd1350182113b59e007a32180642d158f789becb92bb4abef4b`, LF) are copied verbatim
+  from commit `91f7e8651f6a758b8a2e892b8641b6b2f53a220c`.
+- `Cargo.toml` omits only `[dev-dependencies]` (`criterion`, `proptest`, `opus`,
+  `opusic-sys`) and `[[bench]]` (`benches/opus_bench.rs`), and the repository's non-library
+  directories (`benches/`, `capi/`, `dnn-weights/`, `examples/`, `fixtures/`, `fuzz/`,
+  `scripts/`, `tests/`) are omitted. Default features (`std`, `heap`) do not enable `dnn`.
+- Drop this vendor directory and switch `engine/nvf-coop-voice/Cargo.toml` to a crates.io
+  version once `restsend/opus-rs` publishes a post-`91f7e865` release (`0.1.43+`).

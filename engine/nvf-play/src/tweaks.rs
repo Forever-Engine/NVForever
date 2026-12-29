@@ -45,12 +45,40 @@ const GAME_SOUND: &str = "(the game's own)";
 /// The plugins' interface sounds by Editor ID (those starting `UI`), sorted, after
 /// [`GAME_SOUND`]: what a sound list of the Tweaks tab offers.
 fn sound_names(w: &World) -> Vec<String> {
-    let mut v: Vec<String> = w.get_resource::<crate::sfx::Sfx>().map(|s| s.forms.sounds.values().filter_map(|x| x.edid.clone()).filter(|e| e.starts_with("UI")).collect()).unwrap_or_default();
+    // The settings page asks for these several times a frame while it is open, and the
+    // walk over every SOUN costs about 0.35 ms: it is redone only when the sounds changed
+    // ([`UiSoundNames`]).
+    let sfx = w.get_resource_ref::<crate::sfx::Sfx>();
+    let changed = sfx.as_ref().map(|s| (s.last_changed().get(), s.forms.sounds.len()));
+    if let (Some(cache), Some(changed)) = (w.get_resource::<UiSoundNames>(), changed) {
+        if let Ok(mut kept) = cache.0.lock() {
+            if let Some((_, names)) = kept.as_ref().filter(|(at, _)| *at == changed) {
+                return names.clone();
+            }
+            let names = ui_sound_names(sfx.as_deref());
+            *kept = Some((changed, names.clone()));
+            return names;
+        }
+    }
+    ui_sound_names(sfx.as_deref())
+}
+
+/// [`sound_names`] worked out from the sounds as they are.
+fn ui_sound_names(sfx: Option<&crate::sfx::Sfx>) -> Vec<String> {
+    let mut v: Vec<String> = sfx.map(|s| s.forms.sounds.values().filter_map(|x| x.edid.clone()).filter(|e| e.starts_with("UI")).collect()).unwrap_or_default();
     v.sort();
     v.dedup();
     v.insert(0, GAME_SOUND.to_string());
     v
 }
+
+/// [`sound_names`] as last worked out, with the change tick of [`crate::sfx::Sfx`] and the
+/// number of its sounds it was worked out at.
+#[derive(Resource, Default)]
+struct UiSoundNames(std::sync::Mutex<Option<KeptSoundNames>>);
+
+/// (change tick, number of sounds) of [`crate::sfx::Sfx`], and the names worked out then.
+type KeptSoundNames = ((u32, usize), Vec<String>);
 
 /// A chosen name as kept: empty for [`GAME_SOUND`].
 fn sound_kept(name: &str) -> String {
@@ -761,10 +789,13 @@ pub fn sneak_run_ap_rate(base: f32, endurance_mult: f32, endurance: f32) -> f32 
     (base + endurance_mult * (endurance - 5.0)).max(0.0)
 }
 
-/// Whether `actor` wears power armour on the upper body.
+/// Whether `actor` wears power armour on the upper body, by the armour's flags as they are
+/// now (`SetIsPowerArmor`), as `Game::wears_power_armor`.
 pub fn wears_power_armor(world: &fnv_sim::World, actor: fnv_sim::FormId) -> bool {
     use fnv_sim::forms::ItemKind;
-    world.equipment(actor).unwrap_or_default().into_iter().filter_map(|i| world.forms.item(i)).any(|it| it.kind == ItemKind::Armor && it.power_armor && it.slots.is_some_and(|s| s & fnv_game::detection::UPPER_BODY != 0))
+    world.equipment(actor).unwrap_or_default().into_iter().any(|i| {
+        world.resolve_item(i).is_some_and(|it| it.kind == ItemKind::Armor) && world.effective_power_armor(i) && world.effective_slots(i).is_some_and(|s| s & fnv_game::detection::UPPER_BODY != 0)
+    })
 }
 
 /// The perks-per-level choices (1 to 5) and the S.P.E.C.I.A.L. totals (30 to 70 by 2).
@@ -1112,27 +1143,55 @@ pub fn tweaks(world: &World) -> TweakSettings {
     world.get_resource::<TweakSettings>().cloned().unwrap_or_default()
 }
 
+struct TweakSwitch {
+    key: &'static str,
+    label: &'static str,
+    note: &'static str,
+    get: fn(&World) -> bool,
+    set: fn(&mut World, bool),
+}
+
+#[inline(never)]
+fn get_tweak_bool(w: &World, read: fn(&TweakSettings) -> bool) -> bool {
+    w.get_resource::<TweakSettings>().is_some_and(read)
+}
+
+#[inline(never)]
+fn set_tweak_bool(w: &mut World, on: bool, write: fn(&mut TweakSettings, bool)) {
+    if let Some(mut t) = w.get_resource_mut::<TweakSettings>() {
+        write(&mut t, on);
+    }
+}
+
+#[inline(never)]
+fn add_tweak_switch(app: &mut App, s: &'static TweakSwitch) {
+    add_setting(
+        app,
+        Setting {
+            key: s.key,
+            group: GROUP,
+            label: s.label,
+            note: s.note,
+            switches: "",
+            get: s.get,
+            set: s.set,
+            slider: None,
+        },
+    );
+}
+
 /// An on/off row of the Tweaks tab for the field `$($f).+` of [`TweakSettings`].
 macro_rules! switch {
-    ($app:expr, $key:literal, $label:literal, $note:literal, $($f:ident).+) => {
-        add_setting(
-            $app,
-            Setting {
-                key: concat!("tweak-", $key),
-                group: GROUP,
-                label: $label,
-                note: $note,
-                switches: "",
-                get: |w| w.get_resource::<TweakSettings>().is_some_and(|t| t.$($f).+),
-                set: |w, on| {
-                    if let Some(mut t) = w.get_resource_mut::<TweakSettings>() {
-                        t.$($f).+ = on;
-                    }
-                },
-                slider: None,
-            },
-        )
-    };
+    ($app:expr, $key:literal, $label:literal, $note:literal, $($f:ident).+) => {{
+        const DEF: TweakSwitch = TweakSwitch {
+            key: concat!("tweak-", $key),
+            label: $label,
+            note: $note,
+            get: |w| get_tweak_bool(w, |t| t.$($f).+),
+            set: |w, on| set_tweak_bool(w, on, |t, v| t.$($f).+ = v),
+        };
+        add_tweak_switch($app, &DEF)
+    }};
 }
 
 /// The S.P.E.C.I.A.L. total of choice `i`, and back.
@@ -1268,6 +1327,7 @@ impl Plugin for TweaksPlugin {
         crate::save::add_save_hook(app, ITEM_PLACES_SAVE_HOOK);
         crate::save::add_save_hook(app, HIDE_HUD_SAVE_HOOK);
         app.init_resource::<TweakSettings>()
+            .init_resource::<UiSoundNames>()
             .init_resource::<ItemPlaces>()
             .add_systems(Startup, read_help_console_label)
             .add_systems(PostStartup, apply_modular_stewie_inis.before(crate::settings::apply_stored))
@@ -3107,7 +3167,7 @@ fn keys(
             let tab = tab.unwrap_or(pip.tabs[page.index()]);
             pip.open_at = Some((page, tab));
             inventory.write(crate::menu::OpenInventory);
-            info!("tweaks: Pip-Boy opened on {} tab {} (key)", page.title(), page.tabs()[tab]);
+            info!("tweaks: Pip-Boy opened on {} tab {} (key)", page.log_title(), page.log_tab(tab));
         }
     }
     if input.just_pressed(Control::SmoothCamera) {
@@ -3423,7 +3483,7 @@ pub(crate) fn sync(
     crate::combat::set_broken_kept(tweaks.game.equip_broken_items, tweaks.game.keep_broken_equipped);
     crate::radiation::set_rad_decimals(if tweaks.precise_rad_meter { tweaks.rad_decimals.max(1) } else { 0 });
     crate::combat::set_weapon_volume(tweaks.player_weapon_volume / 100.0, tweaks.npc_weapon_volume / 100.0);
-    crate::kill_cam::set_move_during(tweaks.move_during_kill_cam);
+    crate::camera_hooks::set_move_during(tweaks.move_during_kill_cam);
     crate::console::set_model_details(tweaks.console_model_details);
     crate::reticle::set_stack_figures(tweaks.stack_figures);
     SEATED_WIDE.store(tweaks.seated_wide, std::sync::atomic::Ordering::Relaxed);
@@ -3555,10 +3615,15 @@ pub(crate) fn sync(
             q.hidden = hidden;
         }
     }
-    let Some(rt) = script.as_deref_mut().and_then(|s| s.rt.as_mut()) else { return };
-    if rt.game.tweaks != tweaks.game {
-        info!("tweaks: the game takes {:?}", tweaks.game);
-        rt.game.tweaks = tweaks.game.clone();
+    let npc_mods = crate::script::optional_patch_setting(&mut script, "bNPCWeaponMods", tweaks.game.npc_weapon_mods);
+    let Some(rt) = script.as_deref().and_then(|s| s.rt.as_ref()) else { return };
+    let mut effective = tweaks.game.clone();
+    effective.npc_weapon_mods = npc_mods;
+    if rt.game.tweaks != effective {
+        info!("tweaks: the game takes {:?}", effective);
+        if let Some(rt) = script.as_deref_mut().and_then(|s| s.rt.as_mut()) {
+            rt.game.tweaks = effective;
+        }
     }
 }
 
@@ -4024,6 +4089,47 @@ mod tests {
     }
 
     #[test]
+    fn optional_patch_npc_weapon_mods_override_survives_tweaks_sync() {
+        let mut app = App::new();
+        app.add_plugins(TweaksPlugin);
+        app.insert_resource(crate::script::ScriptState::over_no_plugins());
+        app.world_mut().run_system_cached(sync).unwrap();
+
+        // Setting defaults off; script enables bNPCWeaponMods via SetOptionalPatch.
+        {
+            let mut st = app.world_mut().resource_mut::<crate::script::ScriptState>();
+            let g = &mut st.rt.as_mut().unwrap().game;
+            assert!(!g.get_optional_patch("bNPCWeaponMods"));
+            g.set_optional_patch("bNPCWeaponMods", true);
+            assert!(g.get_optional_patch("bNPCWeaponMods"));
+            assert!(g.tweaks.npc_weapon_mods);
+        }
+
+        // Subsequent tweaks::sync frames must NOT erase the script override.
+        for _ in 0..3 {
+            app.world_mut().run_system_cached(sync).unwrap();
+        }
+        {
+            let st = app.world().resource::<crate::script::ScriptState>();
+            let g = &st.rt.as_ref().unwrap().game;
+            assert!(g.get_optional_patch("bNPCWeaponMods"), "GetOptionalPatch must remain 1 across sync frames");
+            assert!(g.tweaks.npc_weapon_mods, "effective Game::tweaks.npc_weapon_mods must stay true across sync frames");
+        }
+
+        // Conversely, script disabling bNPCWeaponMods overrides an enabled setting across sync frames.
+        app.world_mut().resource_mut::<TweakSettings>().game.npc_weapon_mods = true;
+        {
+            let mut st = app.world_mut().resource_mut::<crate::script::ScriptState>();
+            st.rt.as_mut().unwrap().game.set_optional_patch("bNPCWeaponMods", false);
+        }
+        app.world_mut().run_system_cached(sync).unwrap();
+        let st = app.world().resource::<crate::script::ScriptState>();
+        let g = &st.rt.as_ref().unwrap().game;
+        assert!(!g.get_optional_patch("bNPCWeaponMods"));
+        assert!(!g.tweaks.npc_weapon_mods);
+    }
+
+    #[test]
     fn tweaks_has_no_few_step_sliders_and_four_choice_lists_roundtrip_names_and_legacy_parts() {
         let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
         let root = std::env::temp_dir().join(format!("nvf-play-tweak-choice-lists-{}-{stamp}", std::process::id()));
@@ -4145,6 +4251,35 @@ mod tests {
         let idx = app.world().resource::<crate::settings::Settings>().index("tweak-discovered-sound").unwrap();
         assert!(crate::settings::pick(app.world_mut(), idx, "UILockpickingCylinderSqueakA"));
         assert_eq!(app.world().resource::<TweakSettings>().discovered_sound, "UILockpickingCylinderSqueakA");
+    }
+
+    #[test]
+    fn sound_list_names_are_kept_until_the_sounds_change() {
+        use fnv_combat::fx::{FxForms, Sound};
+        use fnv_sim::FormId;
+        let sound = |edid: &str| Sound { edid: Some(edid.to_string()), ..Default::default() };
+        let mut forms = FxForms::default();
+        forms.sounds.insert(FormId(0x10), sound("UIZeta"));
+        forms.sounds.insert(FormId(0x11), sound("UIAlpha"));
+        forms.sounds.insert(FormId(0x12), sound("NPCHumanFootstep"));
+        let mut app = App::new();
+        app.add_plugins(TweaksPlugin);
+        app.insert_resource(crate::sfx::Sfx::new(forms));
+        let want = |names: &[&str]| std::iter::once(GAME_SOUND).chain(names.iter().copied()).map(String::from).collect::<Vec<_>>();
+        assert_eq!(sound_names(app.world()), want(&["UIAlpha", "UIZeta"]));
+        assert_eq!(sound_names(app.world()), want(&["UIAlpha", "UIZeta"]), "kept");
+        assert_eq!(sound_names(app.world()), ui_sound_names(app.world().get_resource::<crate::sfx::Sfx>()), "the same as worked out afresh");
+
+        // A sound added in the same tick: the count tells.
+        app.world_mut().resource_mut::<crate::sfx::Sfx>().forms.sounds.insert(FormId(0x13), sound("UIMiddle"));
+        assert_eq!(sound_names(app.world()), want(&["UIAlpha", "UIMiddle", "UIZeta"]));
+        // One changed in a later tick: the tick tells.
+        app.world_mut().increment_change_tick();
+        app.world_mut().resource_mut::<crate::sfx::Sfx>().forms.sounds.insert(FormId(0x10), sound("UIOmega"));
+        assert_eq!(sound_names(app.world()), want(&["UIAlpha", "UIMiddle", "UIOmega"]));
+        // No sounds at all: only the game's own.
+        app.world_mut().remove_resource::<crate::sfx::Sfx>();
+        assert_eq!(sound_names(app.world()), want(&[]));
     }
 
     /// Build a playing app with two carried weapons (`W1` equipped, `W2` carried) and
