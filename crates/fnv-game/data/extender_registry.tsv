@@ -643,7 +643,7 @@ forcehitstaggerreaction	nvse_showoff5	partial	Computes eligibility and can retur
 forcejamanim	nvse_showoff	partial	Queues a jam animation for any actor, but combat consumes only player requests.
 forceplayidle	nvse_plugins	implemented	Requests immediate playback of an idle on the actor.
 forcerecoilanim	nvse_showoff5	partial	Computes eligibility and can return success without requesting the animation.
-forcereload	nvse_itr2	stub	Queues a reload request for an actor holding a weapon but nothing consumes the queue so the reload animation never plays.
+forcereload	nvse_itr2	partial	Queues actor reload requests and nvf-play combat drains itr2.reloads in fire(); live probe confirmed acceptance returns (unarmed=0, armed=1), while physical reload completion/ammo parity remains design.
 forcesay	nvse_itr2	implemented	Makes a present actor say the first line of the given dialogue topic optionally to a target and returns whether the line was said.
 forcestopidle	nvse_plugins	partial	Stops playing idles. A view-specific stop leaves pending clip loads queued.
 forceweaponjamanim	nvse_showoff	partial	Queues a jam animation for any actor, but combat consumes only player requests.

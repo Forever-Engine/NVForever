@@ -5274,14 +5274,28 @@ pub(crate) fn fire(
     c.player_spread = None;
     // Scripts' EjectCasing requests (`fnv_extender::nvse_jg10`) are taken every frame, so
     // those made with no gun out (or for other actors) do not pile up or fire later.
-    let (asked, allow_attack, force_jam) = script
+    let (asked, allow_attack, force_jam, itr_reloads) = script
         .as_deref_mut()
         .and_then(|s| s.rt.as_mut())
         .map(|rt| {
+            let reloads = rt.game.take_itr_reload_requests();
+            for &actor in &reloads {
+                if actor != FormId::PLAYER_REF {
+                    let prev = rt.game.anim_state(actor).cloned().unwrap_or_default();
+                    rt.game.set_anim_state(
+                        actor,
+                        fnv_game::anim_state::AnimState {
+                            action: Some(fnv_game::anim_state::AnimAction::Reload),
+                            ..prev
+                        },
+                    );
+                }
+            }
             (
                 rt.game.take_casing_requests(),
                 rt.game.take_allow_attack(),
                 rt.game.take_force_jam_requests().contains(&FormId::PLAYER_REF),
+                reloads.contains(&FormId::PLAYER_REF),
             )
         })
         .unwrap_or_default();
@@ -5428,7 +5442,7 @@ pub(crate) fn fire(
     }
     // The player's tweak: no reload until the magazine is empty [design: docs/design/tweaks.md].
     let empty_only = script.as_ref().and_then(|s| s.rt.as_ref()).is_some_and(|rt| rt.game.tweaks.reload_only_when_empty);
-    let reload = (reload && !(empty_only && cycle.magazine > 0)) || vats_reload;
+    let reload = (reload && !(empty_only && cycle.magazine > 0)) || vats_reload || itr_reloads;
     if c.self_ammo && control.trigger {
         if !c.grenade_held {
             (c.grenade_hold, c.grenade_held) = (0.0, true);
@@ -5471,7 +5485,13 @@ pub(crate) fn fire(
     }
     let own_dt = held_left.map_or(own_dt, |left| (left - 1e-4).max(0.0));
     let trigger = control.trigger && !broken_in_hand(&sim, id);
-    let input = Input { trigger, reload: reload && !god, dt: own_dt, carried };
+    let input = Input { trigger, reload: (reload && !god) || itr_reloads, dt: own_dt, carried };
+    // ITR `ForceReload` forces the player's reload animation even when the magazine is
+    // already full or god mode is active [documented: ForceReload; design].
+    if itr_reloads && !force_jam && !c.self_ammo && !cycle.reloading() && !cycle.jammed() && (cycle.magazine >= cycle.clip_size || carried == 0) {
+        cycle.phase = Phase::Reloading { left: cycle.timing.reload.max(0.05) };
+        anim.reloads += 1;
+    }
     let mut before_rt = vats.as_deref().filter(|v| v.real_time_active()).map(|_| cycle.clone());
     let events = cycle.step(&c.tuning, input);
     // VATS mode's throw that wound up leaves now, at its point; one that no longer winds

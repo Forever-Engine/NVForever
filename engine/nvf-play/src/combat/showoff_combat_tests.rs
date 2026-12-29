@@ -559,3 +559,31 @@ fn a_scripted_holster_waits_for_the_body() {
     assert_eq!(nvse_num(&mut app, "PlayerREF.IsWeaponOut"), 1.0);
     assert_eq!(nvse_num(&mut app, "PlayerREF.AuxVarSize \"*ev\""), 4.0);
 }
+
+#[test]
+fn itr_force_reload_drives_player_reload_and_npc_anim_state() {
+    let mut app = bridge_app();
+    // 1. Partial magazine: ForceReload starts a real player reload cycle.
+    assert_eq!(nvse_num(&mut app, "PlayerREF.ForceReload"), 1.0);
+    step_app(&mut app, 0.05);
+    assert!(app.world().resource::<Combat>().cycle.as_ref().unwrap().reloading());
+    assert!(app.world().resource::<WeaponAnim>().reloads >= 1);
+    assert!(app.world().resource::<ScriptState>().rt.as_ref().unwrap().game.other.itr2.reloads.is_empty());
+
+    // 2. Let reload finish (magazine full), then ForceReload still triggers reload animation.
+    step_app(&mut app, 2.0);
+    assert!(!app.world().resource::<Combat>().cycle.as_ref().unwrap().reloading());
+    let reloads_before = app.world().resource::<WeaponAnim>().reloads;
+    assert_eq!(nvse_num(&mut app, "PlayerREF.ForceReload"), 1.0);
+    step_app(&mut app, 0.05);
+    assert!(app.world().resource::<Combat>().cycle.as_ref().unwrap().reloading(), "ForceReload starts reload even with full mag");
+    assert_eq!(app.world().resource::<WeaponAnim>().reloads, reloads_before + 1);
+
+    // 3. Multi-actor isolation: an NPC reload request updates only that NPC's anim state.
+    let npc = FormId(0x9100);
+    app.world_mut().resource_mut::<ScriptState>().rt.as_mut().unwrap().game.other.itr2.reloads.push(npc);
+    step_app(&mut app, 0.05);
+    let rt = app.world().resource::<ScriptState>().rt.as_ref().unwrap();
+    assert_eq!(rt.game.anim_state(npc).and_then(|s| s.action), Some(AnimAction::Reload));
+    assert!(rt.game.other.itr2.reloads.is_empty());
+}
