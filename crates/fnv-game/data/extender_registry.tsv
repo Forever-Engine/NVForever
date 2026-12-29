@@ -2225,8 +2225,8 @@ listremoveform	call	partial	Removes the first match and returns its index or -1 
 listremoventh	script	implemented	Alias of ListRemoveNthForm: removes and returns the indexed form, removing index 0 for negative or omitted indices and returning 0 on empty or positive OOB lists (live-verified by w6d11_03 and fix_qf_02_listremoventhform).
 listremoventhform	call	implemented	Removes and returns the indexed form, removing index 0 (first element) for negative or omitted indices and returning 0 on empty or positive OOB lists (live-verified by w6d11_03 and fix_qf_02_listremoventhform).
 listreplaceform	nvse_misc	partial	Replaces the first matching member and returns its index, including temporary list clones initialized with their source members; edge-case parity outside probed flows remains partial.
-listreplacenth	script	partial	Replaces an indexed member and returns the old form. Temporary list clones lack inherited members.
-listreplacenthform	nvse_misc	partial	Replaces an indexed member and returns the old form. Temporary list clones lack inherited members.
+listreplacenth	script	partial	Replaces an indexed member and returns the old form, including temporary list clones initialized with their source members; edge-case parity outside probed flows remains partial.
+listreplacenthform	nvse_misc	partial	Replaces an indexed member and returns the old form, including temporary list clones initialized with their source members; edge-case parity outside probed flows remains partial.
 listtoarray	nvse_unlisted	implemented	Returns FLST forms in list order as a List array, and no array (ar_Size -1) for a non-list form. Tested first, last and non-list.
 llistaddform	script	implemented	Prepends an entry with level and count. Item lists reject entries above the player level.
 llistclear	script	implemented	Clears the entries of the supplied leveled list.
