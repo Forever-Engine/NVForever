@@ -2011,3 +2011,28 @@ fn must_reach_location_holds_against_a_failed_condition_until_evaluate_package()
     assert_eq!(g.extra[&k].current_package, Some(id(P_GUARD_REACH)));
     assert_eq!(g.evaluate_package(k), Some(id(P_DEFAULT)));
 }
+
+/// #9505: when an actor's package began is known for a change of package (game hours since
+/// then, a fast travel's included), and for the first package of an actor enabled in play
+/// (no earlier than its enabling); not for the first choice of one there all along.
+#[test]
+fn how_long_a_package_has_run_is_known_from_its_change_or_its_actors_enabling() {
+    let f = fixture();
+    let mut g = game(&f, None);
+    let a = id(REF_A);
+    set(&mut g, G_HOUR, 12.0);
+    assert_eq!(g.update_package(a), Some(id(P_DEFAULT)));
+    assert_eq!(g.package_age_hours(a), None, "there all along");
+    set(&mut g, G_HOUR, 8.0);
+    assert_eq!(g.update_package(a), Some(id(P_MORNING)));
+    assert_eq!(g.package_age_hours(a), Some(0.0));
+    set(&mut g, G_DAYS_PASSED, 5.0 + 2.0 / 24.0);
+    assert!((g.package_age_hours(a).unwrap() - 2.0).abs() < 1e-3, "{:?}", g.package_age_hours(a));
+    // Enabled in play: its first package began no earlier than that.
+    g.extra.remove(&a);
+    g.world.set_enabled(a, false).unwrap();
+    fnv_game::functions::refs::enable_ref(&mut g, a, false).unwrap();
+    set(&mut g, G_DAYS_PASSED, 5.0 + 3.0 / 24.0);
+    assert_eq!(g.update_package(a), Some(id(P_MORNING)));
+    assert!((g.package_age_hours(a).unwrap() - 1.0).abs() < 1e-3, "{:?}", g.package_age_hours(a));
+}

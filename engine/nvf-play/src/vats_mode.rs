@@ -363,7 +363,7 @@ struct Spot {
     /// Use Visibility tweak for a thrown weapon that is no grenade: the chance is times it.
     seen: Option<f32>,
     /// Non-zero once this mark's attack started while its target was alive: monotonic
-    /// serial for `crate::kill_cam` to watch it across early-mark and same-frame kills.
+    /// serial for `nvf_play_photo::kill_cam` to watch it across early-mark and same-frame kills.
     watch_serial: u64,
     /// Pre-rolled hit `(rolled_pct, hit)` for Classic VATS so `shoot()` / `melee_step()`
     /// consumes the exact roll already evaluated by `classic_cameras` (no double-roll).
@@ -502,14 +502,14 @@ pub struct VatsMode {
     /// target had died: the mode ends [`AFTER_KILL`] after it.
     kill_end: Option<f64>,
     /// Monotonic serial assigned in [`start_mark`] to marks whose target was alive before
-    /// `crate::combat` ran (`crate::kill_cam`). Never reset across stays.
+    /// `crate::combat` ran (`nvf_play_photo::kill_cam`). Never reset across stays.
     watch_serial: u64,
     /// A kill camera has played during this `Phase::Firing` stay; once it ends, the mode
     /// exits without waiting another [`AFTER_LAST`] or [`AFTER_KILL`] if no living marks
     /// remain.
     kill_cam_held: bool,
     /// How much faster than the world's clock the player's own attack runs now: the
-    /// playing camera shot's Player time multiplier (`crate::kill_cam`), else 1 (0 before
+    /// playing camera shot's Player time multiplier (`nvf_play_photo::kill_cam`), else 1 (0 before
     /// the first frame).
     player_rate: f32,
     /// The mark shot last, for the scripts (GetVATSValue).
@@ -581,7 +581,7 @@ pub struct VatsMode {
     /// (docs/design/vats-classic.md).
     style: VatsStyle,
     classic: ClassicState,
-    /// The classic style's attack cameras (§8 there): the request `crate::kill_cam` reads
+    /// The classic style's attack cameras (§8 there): the request `nvf_play_photo::kill_cam` reads
     /// with its serial, the stage being waited for (its serial, since when in real
     /// seconds), the mark whose Shoot stage has been asked, and whether they are given up
     /// for this stay.
@@ -617,7 +617,7 @@ pub enum CamStage {
     Hit,
 }
 
-/// A camera the classic style asks `crate::kill_cam` for: for the queue's attack `mark`,
+/// A camera the classic style asks `nvf_play_photo::kill_cam` for: for the queue's attack `mark`,
 /// as the scripts see its shot, with its pre-rolled outcome, reused `CPTH` path (for
 /// `Fly` and `Hit`), and spawned combat projectile id.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -637,7 +637,7 @@ pub struct CameraAsk {
 /// kill/slowmo camera by 1 second", the same day].
 pub const AFTER_KILL: f64 = 2.0;
 
-/// The attack cameras are given up for a stay when `crate::kill_cam` has not taken a
+/// The attack cameras are given up for a stay when `nvf_play_photo::kill_cam` has not taken a
 /// request after this many real seconds (it does not run without the script runtime).
 const CAM_PATIENCE: f64 = 1.0;
 /// An attack leaves this many real seconds into its Shoot camera [design: the shot is
@@ -906,8 +906,8 @@ impl VatsMode {
         Self { phase, style: VatsStyle::DeadEye, ..Default::default() }
     }
 
-    #[cfg(test)]
-    pub(crate) fn set_test_camera_ask(&mut self, mark: usize, stage: CamStage, shot: fnv_game::vats::VatsShot) {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_test_camera_ask(&mut self, mark: usize, stage: CamStage, shot: fnv_game::vats::VatsShot) {
         self.set_test_camera_ask_full(CameraAsk {
             mark,
             stage,
@@ -918,12 +918,25 @@ impl VatsMode {
         });
     }
 
-    #[cfg(test)]
-    pub(crate) fn set_test_camera_ask_full(&mut self, ask: CameraAsk) {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_test_camera_ask_full(&mut self, ask: CameraAsk) {
         self.phase = Phase::Firing;
         self.style = VatsStyle::Classic;
         self.cam_serial += 1;
         self.cam_ask = Some((self.cam_serial, ask));
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn for_test_classic_firing_with_gun() -> Self {
+        let gun = InHand { id: FormId(1), reach: REACH, style: AttackStyle::Single, melee_reach: 0.0, sight_fov: 55.0, skill: 50.0, hit: HitTuning::default(), special: None };
+        let mut vats = VatsMode { phase: Phase::Firing, style: VatsStyle::Classic, weapon: Some(gun), ..Default::default() };
+        vats.spots.push(Spot { point: [300.0, 0.0, 112.0], ..Default::default() });
+        vats
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn add_test_read_keys(app: &mut App) {
+        app.add_systems(Update, read_keys.in_set(VatsReadKeys).after(PlaySet::Input).after(crate::control::enforce_locks).before(PlaySet::Physics));
     }
 
     /// The classic style's header while targets are chosen (vats-classic.md §4): the
@@ -1183,21 +1196,21 @@ impl VatsMode {
         self.spots.get(i).filter(|s| s.special).and(self.weapon.as_ref()?.special).map(|(s, _)| s)
     }
 
-    /// The attack camera asked for now, with its serial (`crate::kill_cam` plays each
+    /// The attack camera asked for now, with its serial (`nvf_play_photo::kill_cam` plays each
     /// serial once).
     pub fn camera_ask(&self) -> Option<(u64, CameraAsk)> {
         self.cam_ask.filter(|_| self.phase == Phase::Firing)
     }
 
     /// Where queued mark `mark` is now (game space), for attack cameras targeting a
-    /// projectile or colliderless object (`crate::kill_cam`).
+    /// projectile or colliderless object (`nvf_play_photo::kill_cam`).
     pub fn mark_point(&self, mark: usize) -> Option<[f32; 3]> {
         self.spots.get(mark).map(|s| s.point)
     }
 
     /// The attack a Shoot camera shows has left whole: let go, no round of its burst still
     /// to come, no throw still in the hand, and no melee approach/swing still in progress.
-    /// `crate::kill_cam` holds the camera till then.
+    /// `nvf_play_photo::kill_cam` holds the camera till then.
     pub fn attack_out(&self) -> bool {
         self.phase != Phase::Firing
             || (self.cam_released
@@ -1288,7 +1301,7 @@ impl VatsMode {
         }
     }
 
-    /// The combat projectile id spawned for the active VATS attack (`crate::kill_cam`).
+    /// The combat projectile id spawned for the active VATS attack (`nvf_play_photo::kill_cam`).
     pub fn active_projectile(&self) -> Option<u64> {
         self.cam_projectile.filter(|_| self.phase == Phase::Firing)
     }
@@ -2144,7 +2157,7 @@ struct ClassicIn<'w, 's> {
     /// The host's V.A.T.S. style lock in a co-op session beats `style` ([`classic::in_use`]).
     lobby: Option<Res<'w, crate::lobby_settings::LobbySettings>>,
     slowdown: Res<'w, VatsSlowdown>,
-    kill_cam: Option<Res<'w, crate::kill_cam::KillCam>>,
+    kill_cam: Option<Res<'w, crate::camera_hooks::KillCamState>>,
     cameras: Query<'w, 's, (&'static Camera, &'static GlobalTransform), With<PlayerCamera>>,
     p4b: Option<Res<'w, crate::codemod_p4b::Phase4bBridge>>,
 }
@@ -2416,6 +2429,12 @@ fn update(
                         AttackStyle::Melee => (Run::Melee(MeleeRun::new(n, MeleeLimits { approach: APPROACH_LIMIT, swing: SWING_LIMIT, after: AFTER_LAST })), "swings"),
                     };
                     v.run = Some(run);
+                    // The camera cuts to the body in this frame ([`turn_to_led_mark`]).
+                    if v.style == VatsStyle::Classic && style != AttackStyle::Melee {
+                        if let Some(p) = v.spots.first().map(|s| s.point) {
+                            face(&mut player, &control, p);
+                        }
+                    }
                     v.kills_at_fire = script.as_deref().and_then(|s| s.rt.as_ref()).map(|rt| rt.game.player_kill_count());
                     sounds.looping(v, false);
                     // Both as E is pressed, none when the last shot is out (§10).
@@ -2499,6 +2518,7 @@ fn update(
                     let helper = helper_first(v, script.as_deref_mut(), &mut sim, &mut phys, &player, &mut sounds);
                     // The classic style's cameras hold the next attack while they play (§8 there).
                     let wait = held || helper || classic_cameras(v, kill_cam.as_deref(), &combat, &parts, script.as_deref_mut(), &mut sim, &player, &control) || blast;
+                    turn_to_led_mark(v, &mut player, &control);
                     if let Some(since) = v.kill_end {
                         // Nothing is left to play: the cameras go on, the mode ends in a moment.
                         if v.now - since >= AFTER_KILL {
@@ -2894,7 +2914,7 @@ fn path_has_action(script: Option<&ScriptState>, path: Option<FormId>, action: f
 /// firing waits this frame.
 ///
 /// For each mark (ranged, burst, thrown, or melee): its outcome is pre-rolled once
-/// ([`preroll_mark`]) and its `Shoot` camera is asked of `crate::kill_cam`; [`SHOOT_LEAD`]
+/// ([`preroll_mark`]) and its `Shoot` camera is asked of `nvf_play_photo::kill_cam`; [`SHOOT_LEAD`]
 /// into it the attack is let go and plays inside it (a burst's rounds, a throw's wind-up,
 /// or a melee approach + swing: `kill_cam` holds the camera until [`VatsMode::attack_out`]
 /// and a moment more). When `Shoot` finishes, if the Mysterious Stranger arrived a
@@ -2905,7 +2925,7 @@ fn path_has_action(script: Option<&ScriptState>, path: Option<FormId>, action: f
 #[allow(clippy::too_many_arguments)]
 fn classic_cameras(
     v: &mut VatsMode,
-    cam: Option<&crate::kill_cam::KillCam>,
+    cam: Option<&crate::camera_hooks::KillCamState>,
     combat: &Combat,
     parts: &ActorParts,
     script: Option<&mut ScriptState>,
@@ -4850,12 +4870,25 @@ fn face(player: &mut Player, control: &PlayerControl, point: [f32; 3]) {
     (player.heading, player.pitch) = Crosshair::aim_at(control.crosshair.as_ref(), eye, point);
 }
 
+/// While an attack camera leads up to a mark of the classic style, the player is turned to
+/// that mark already. The target screen turns the view, and with it the player, from the
+/// eye onto the part looked at, steeply down for a low target close by; that angle was kept
+/// until the shot left, and the attack camera showed the body bent double over the target,
+/// then upright as it fired (#9478). A swing turns in [`melee_step`].
+fn turn_to_led_mark(v: &VatsMode, player: &mut Player, control: &PlayerControl) {
+    let Some(Run::Volley(vo)) = v.run.as_ref().filter(|_| v.phase == Phase::Firing && v.style == VatsStyle::Classic) else { return };
+    let Some(next) = vo.next_mark().filter(|&k| v.cam_led == Some(k)) else { return };
+    if let Some(s) = v.spots.get(next) {
+        face(player, control, s.point);
+    }
+}
+
 /// Mark `i`'s attack starts: its AP is spent (§7.2). The AP spent.
 fn start_mark(v: &mut VatsMode, i: usize, script: Option<&mut ScriptState>, sim: &mut SimState) -> f32 {
     let Some(m) = v.queue.marks().get(i).copied() else { return 0.0 };
     v.started = v.started.max(i + 1);
     // Capture pre-shot target liveness before `crate::combat` runs on this frame, so
-    // same-frame kills and early-mark kills still trigger `crate::kill_cam` (actors only).
+    // same-frame kills and early-mark kills still trigger `nvf_play_photo::kill_cam` (actors only).
     let is_actor = m.target.0 != 0 && v.spots.get(i).is_none_or(|s| s.projectile.is_none() && s.part != "object");
     if is_actor && !crate::combat::is_dead(script.as_deref(), m.target.0) {
         v.watch_serial += 1;
@@ -4959,7 +4992,7 @@ fn melee_step(v: &mut VatsMode, dt: f32, combat: &Combat, mut script: Option<&mu
 }
 
 impl VatsMode {
-    /// Started marks whose target was alive when their attack began (`crate::kill_cam`,
+    /// Started marks whose target was alive when their attack began (`nvf_play_photo::kill_cam`,
     /// §19): each mark's monotonic serial and shot as the scripts see it, in queue order.
     pub fn watched_shots(&self, player: &Player) -> Vec<(u64, fnv_game::vats::VatsShot)> {
         if self.phase != Phase::Firing {
@@ -4990,8 +5023,8 @@ impl VatsMode {
             .collect()
     }
 
-    #[cfg(test)]
-    pub(crate) fn push_test_watched_mark(&mut self, weapon: FormId, target: FormId, point: [f32; 3], started: bool, alive: bool) {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn push_test_watched_mark(&mut self, weapon: FormId, target: FormId, point: [f32; 3], started: bool, alive: bool) {
         self.phase = Phase::Firing;
         if self.weapon.is_none() {
             self.weapon = Some(InHand {
@@ -5338,6 +5371,17 @@ fn tell_scripts(v: &VatsMode, script: Option<&mut ScriptState>, player: &Player,
     });
     if rt.game.vats.mode != mode || rt.game.vats.shot != shot {
         rt.game.set_vats(mode, shot);
+    }
+    // JIP exposes world references in cycle order. Projectile handles are
+    // engine-local, and the classic scan can outlive the selection phase.
+    let targets = &rt.game.other.jip14.vats_targets;
+    if v.style == VatsStyle::Classic && v.phase == Phase::Marking {
+        let refs = v.classic.targets.iter().filter_map(|c| c.target.ref_id().map(FormId));
+        if !targets.iter().copied().eq(refs.clone()) {
+            rt.game.set_vats_targets(refs.collect());
+        }
+    } else if !targets.is_empty() {
+        rt.game.set_vats_targets(Vec::new());
     }
     // The classic style's playback: the player takes a share of a hit (vats-classic.md §7).
     let share = (v.style == VatsStyle::Classic && v.phase == Phase::Firing).then_some(damage_mult);
@@ -5696,11 +5740,11 @@ fn report(mut exit: MessageReader<AppExit>, vats: Res<VatsMode>) {
 }
 
 /// VATS mode's input pass (`read_keys`), for systems that hold player input before it
-/// sets playback state (`crate::kill_cam::hold_input`).
+/// sets playback state (`nvf_play_photo::kill_cam::hold_input`).
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
 pub struct VatsReadKeys;
 
-/// VATS mode's frame (`update`), for systems that read what it decided (`crate::kill_cam`).
+/// VATS mode's frame (`update`), for systems that read what it decided (`nvf_play_photo::kill_cam`).
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
 pub struct VatsUpdate;
 
@@ -6835,44 +6879,6 @@ mod tests {
     }
 
     #[test]
-    fn kill_cam_hold_input_runs_before_vats_read_keys_and_preserves_classic_aiming() {
-        use crate::{bindings::InputDevice, control::LockStats, furniture::PlayerSeat, kill_cam::{KillCam, KillCamPlugin}, pad::device::tests::playing_app};
-        let gun = InHand { id: FormId(1), reach: REACH, style: AttackStyle::Single, melee_reach: 0.0, sight_fov: 55.0, skill: 50.0, hit: HitTuning::default(), special: None };
-        let mut vats = VatsMode { phase: Phase::Firing, style: VatsStyle::Classic, weapon: Some(gun), ..Default::default() };
-        vats.spots.push(Spot { point: [300.0, 0.0, 112.0], ..Default::default() });
-        let (mut app, _) = playing_app(InputDevice::KeyboardMouse);
-        app.add_plugins(KillCamPlugin)
-            .configure_sets(Update, (PlaySet::Input, PlaySet::Physics, PlaySet::Activation).chain())
-            .insert_resource(vats)
-            .init_resource::<ControlLocks>()
-            .init_resource::<LockStats>()
-            .init_resource::<MoveIntent>()
-            .init_resource::<PlayerSeat>()
-            .insert_resource(Player { heading: 0.0, pitch: 0.0, eye_height: 112.0, feet: [0.0; 3], body_eye: None, body_view: None, placed: None })
-            .add_message::<PlaySound>()
-            .add_message::<LoopSound>()
-            .add_message::<ActorFire>()
-            .add_systems(Update, crate::control::enforce_locks.after(crate::control::read_controls))
-            .add_systems(Update, read_keys.in_set(VatsReadKeys).after(PlaySet::Input).after(crate::control::enforce_locks).before(PlaySet::Physics));
-        app.world_mut().resource_mut::<PlayerControl>().weapon_out = true;
-        app.world_mut().resource_mut::<KillCam>().set_test_attack();
-        // With no player input pressed, hold_input runs before read_keys: it must neither
-        // wipe Classic VATS aiming nor falsely count VATS aiming as held player input.
-        for _ in 0..3 {
-            app.update();
-            assert!(app.world().resource::<PlayerControl>().aiming, "Classic VATS aiming survives kill_cam::hold_input");
-            assert_eq!(app.world().resource::<KillCam>().test_held(), Some(0), "no raw player input was held");
-        }
-        // Raw player movement during the attack camera is still stripped and counted by
-        // hold_input, while read_keys still sets Classic VATS aiming afterwards.
-        app.world_mut().resource_mut::<MoveIntent>().forward = 1.0;
-        app.update();
-        assert_eq!(app.world().resource::<MoveIntent>().forward, 0.0);
-        assert_eq!(app.world().resource::<KillCam>().test_held(), Some(1));
-        assert!(app.world().resource::<PlayerControl>().aiming);
-    }
-
-    #[test]
     fn classic_firing_raises_sights_from_frame_one_within_20m_while_dead_eye_keeps_cutoff() {
         use crate::{bindings::InputDevice, control::Pov, pad::device::tests::playing_app};
         let weapon = |style, sight_fov| InHand { id: FormId(1), reach: REACH, style, melee_reach: 75.0, sight_fov, skill: 50.0, hit: HitTuning::default(), special: None };
@@ -7136,7 +7142,7 @@ mod tests {
 
     #[test]
     fn vats_stays_firing_during_kill_cam_and_ends_immediately_when_it_finishes() {
-        use crate::kill_cam::KillCam;
+        use crate::camera_hooks::KillCamState as KillCam;
         use std::time::Duration;
 
         const WEAPON: FormId = FormId(0x600);
@@ -7243,7 +7249,7 @@ End)"#,
 
     #[test]
     fn vats_pauses_next_living_mark_during_kill_cam_then_resumes_after() {
-        use crate::kill_cam::KillCam;
+        use crate::camera_hooks::KillCamState as KillCam;
         use std::time::Duration;
 
         const ENEMY_A: FormId = FormId(0x500);
@@ -8084,7 +8090,7 @@ End)"#,
         assert_eq!(app.world().resource::<VatsMode>().phase, Phase::Off, "QuickSave ends Classic Firing without kill cam");
 
         let (mut app, pad) = menu_key_app(InputDevice::KeyboardMouse, VatsMode::for_test_classic(Phase::Firing, None));
-        app.insert_resource(crate::kill_cam::KillCam::test_with_kill_show());
+        app.insert_resource(crate::camera_hooks::KillCamState::test_with_kill_show());
         control_button(&mut app, pad, InputDevice::KeyboardMouse, Control::QuickSave, true);
         app.update();
         assert_eq!(app.world().resource::<VatsMode>().phase, Phase::Firing, "QuickSave does not cut VATS off mid-kill-cam");
@@ -8098,7 +8104,7 @@ End)"#,
 
     #[test]
     fn melee_step_advances_on_player_rate_pace() {
-        use crate::kill_cam::KillCam;
+        use crate::camera_hooks::KillCamState as KillCam;
         use std::time::Duration;
 
         // Run both normal playback (kill = false) and kill-camera in-flight swing (kill = true):
@@ -8166,7 +8172,7 @@ End)"#,
 
     #[test]
     fn classic_melee_requests_attack_camera_and_holds_until_shoot_lead() {
-        use crate::kill_cam::KillCam;
+        use crate::camera_hooks::KillCamState as KillCam;
         use std::time::Duration;
 
         const BLADE: FormId = FormId(0x660);
@@ -8284,7 +8290,7 @@ End)"#,
 
     #[test]
     fn classic_preroll_hit_and_crit_consumed_once_without_double_roll() {
-        use crate::kill_cam::KillCam;
+        use crate::camera_hooks::KillCamState as KillCam;
         use std::time::Duration;
 
         const GUN: FormId = FormId(0x661);
@@ -8391,7 +8397,7 @@ End)"#,
 
     #[test]
     fn classic_thrown_requests_fly_camera_with_projectile_id() {
-        use crate::kill_cam::KillCam;
+        use crate::camera_hooks::KillCamState as KillCam;
         use fnv_game::camera_paths::{CameraPathDef, CameraShotDef, ShotAction, ShotActor};
         use std::time::Duration;
 
@@ -8512,7 +8518,7 @@ End)"#,
 
     #[test]
     fn melee_target_dying_mid_approach_keeps_released_shoot_camera_and_skips_hit() {
-        use crate::kill_cam::KillCam;
+        use crate::camera_hooks::KillCamState as KillCam;
         use std::time::Duration;
 
         const BLADE: FormId = FormId(0x665);
@@ -9253,6 +9259,31 @@ End)"#,
         assert!(level > 0.9 && up == 0.0 && down < 0.1, "level {level}, down {down}");
     }
 
+    /// #9478: under the camera that leads up to a mark the player is turned to it already;
+    /// before that camera, once the mark's shot is out, and in the dead-eye style, not.
+    #[test]
+    fn the_player_faces_the_mark_its_attack_camera_leads_up_to() {
+        let steep = -0.8;
+        let mark = |x: f32| Spot { point: [x, 300.0, 100.0], ..Default::default() };
+        let pitch_after = |style: VatsStyle, led: Option<usize>, fired: u32| {
+            let mut volley = Volley::new(2, SHOT_INTERVAL, AFTER_LAST);
+            for _ in 0..fired {
+                volley.release();
+                volley.step(0.0);
+            }
+            let v = VatsMode { phase: Phase::Firing, style, run: Some(Run::Volley(volley)), spots: vec![mark(0.0), mark(200.0)], cam_led: led, ..Default::default() };
+            let mut player = Player { heading: 0.0, pitch: steep, eye_height: 112.0, feet: [0.0; 3], body_eye: None, body_view: None, placed: None };
+            turn_to_led_mark(&v, &mut player, &PlayerControl::default());
+            (player.heading, player.pitch)
+        };
+        let (heading, pitch) = pitch_after(VatsStyle::Classic, Some(0), 0);
+        assert!(heading.abs() < 1e-4 && (pitch - (-12f32).atan2(300.0)).abs() < 1e-4, "the first mark: {heading} {pitch}");
+        assert!(pitch_after(VatsStyle::Classic, Some(1), 1).0 > 0.5, "the second mark, to the right");
+        assert_eq!(pitch_after(VatsStyle::Classic, Some(0), 1), (0.0, steep), "the first mark's shot is out: its hit is shown");
+        assert_eq!(pitch_after(VatsStyle::Classic, None, 0), (0.0, steep), "no camera leads up to it");
+        assert_eq!(pitch_after(VatsStyle::DeadEye, Some(0), 0), (0.0, steep), "the dead-eye style");
+    }
+
     #[test]
     fn classic_vats_with_the_detached_camera_takes_targets_where_the_camera_looks() {
         use bevy::camera::{CameraProjection, RenderTargetInfo};
@@ -9463,6 +9494,21 @@ End)"#,
             vec![ClassicTarget::Actor(LEFT), ClassicTarget::Actor(RIGHT)],
             "snapshotted entry_frustum must keep both targets across re-scan after camera zooms/turns"
         );
+        let targets = |app: &App| app.world().resource::<ScriptState>().rt.as_ref().unwrap().game.other.jip14.vats_targets.clone();
+        let count = |app: &mut App| {
+            let mut script = app.world_mut().resource_mut::<ScriptState>();
+            script.rt.as_mut().unwrap().game.run_query(
+                "Begin Function {}\nSetFunctionValue (ar_Size GetVATSTargets)\nEnd\n",
+                Default::default(),
+            ).unwrap()
+        };
+        assert_eq!(targets(&app), [FormId(LEFT), FormId(RIGHT)]);
+        assert_eq!(count(&mut app), fnv_script::vm::XVal::Num(2.0));
+        app.world_mut().resource_mut::<VatsMode>().keys.toggle = true;
+        app.update();
+        assert_eq!(app.world().resource::<VatsMode>().phase, Phase::Off);
+        assert!(targets(&app).is_empty());
+        assert_eq!(count(&mut app), fnv_script::vm::XVal::Num(-1.0));
     }
 
     #[test]
