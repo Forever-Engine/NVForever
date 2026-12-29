@@ -23,7 +23,7 @@
 //! - A wall terminal slides its keyboard and screen out before it is used and back after
 //!   (`nvf_play::terminal`): its picture hangs on the drawn screen's own node
 //!   ([`DoorRig::node`]), and the view follows it there. The still text its model carries on
-//!   cards before the glass ([`Screen::cards`]) is hidden while the picture is up.
+//!   cards before the glass ([`Screen::cards`]) goes as the picture comes.
 //!   Their texture lies upside down on the glass, and the shape holds a lamp at the side
 //!   of the case too [observed: the same]: up is the room's up, whichever way the texture
 //!   runs ([`Frame::turned`]), and only a largest piece of the shape is the glass
@@ -31,6 +31,10 @@
 //! - The picture is drawn on a copy of that shape [`LIFT`] in front of the placed one,
 //!   which is left alone. The glass is seldom as wide for its height as the canvas (1.33),
 //!   so all of the canvas is fitted in and the rest is the screen's own colour ([`Fit`]).
+//! - The picture comes in over the idle screen as the view goes up to it, and goes again on
+//!   the way back ([`fade`]).
+//! - The mouse pointer is not shown and lights nothing before the view has come to the glass
+//!   (`nvf_play::terminal::PointerWait`).
 //! - The camera is put on the way to the glass after `control::place_camera` (as the darts
 //!   camera is) and gives way to the player's own view again once the terminal closes.
 
@@ -47,6 +51,7 @@ use std::sync::Arc;
 use fnv_sim::FormId;
 use nvf_assets::model::ModelCtx;
 use nvf_assets::NifMaterial;
+use nvf_play::fade::queue_presence;
 use nvf_play::script::ScriptState;
 use nvf_play::sim::SimState;
 use nvf_play::terminal::screen::CANVAS;
@@ -108,7 +113,7 @@ impl Plugin for WorldScreenPlugin {
                 )
                     .run_if(in_use),
             )
-            .add_systems(PostUpdate, drive.before(bevy::transform::TransformSystems::Propagate).run_if(in_use));
+            .add_systems(PostUpdate, (drive.before(bevy::transform::TransformSystems::Propagate), fade).chain().run_if(in_use));
     }
 }
 
@@ -264,8 +269,10 @@ struct Mounted {
     world: Affine3A,
     /// The drawn node it hangs on, for a glass that slides.
     node: Option<Entity>,
-    /// The hidden cards, with what they showed as before.
+    /// The cards, with what they showed as before.
     cards: Vec<(Entity, Visibility)>,
+    /// How much of the picture shows over the idle screen, 0 to 1 ([`fade`]).
+    shown: f32,
     glass: Posed,
     frame: Frame,
     fit: Fit,
@@ -286,6 +293,7 @@ impl Mounted {
     fn take_down(self, commands: &mut Commands) {
         commands.entity(self.entity).try_despawn();
         for (e, was) in self.cards {
+            queue_presence(commands, e, None);
             commands.entity(e).try_insert(was);
         }
     }
@@ -418,7 +426,7 @@ fn mount(
 enum On {
     /// The placed reference, here: the glass is where the model has it.
     Place(Affine3A),
-    /// The glass's own drawn node, now here, with the cards to hide.
+    /// The glass's own drawn node, now here, with the cards before it.
     Node { node: Entity, at: Affine3A, cards: Vec<(Entity, Visibility)> },
 }
 
@@ -437,18 +445,8 @@ fn put_up(commands: &mut Commands, models: &mut ModelCtx, (path, shape): (&str, 
         return None;
     }
     let fit = Fit::of(&glass, &frame)?;
-    let mut m = models.materials.get(&s.material).cloned().unwrap_or_default();
-    // As the monitor's glass (`super::spawn_monitor`): the picture as it is, unlit.
-    m.base.base_color = Color::WHITE;
-    m.base.base_color_texture = Some(picture.image.clone());
-    m.base.emissive_texture = None;
-    m.base.emissive = LinearRgba::BLACK;
-    m.base.normal_map_texture = None;
-    m.base.unlit = true;
-    m.base.alpha_mode = AlphaMode::Opaque;
-    m.base.uv_transform = fit.uv_transform();
-    nvf_assets::authored::clear_for_unlit_copy(&mut m);
-    let material = models.materials.add(m);
+    let idle = models.materials.get(&s.material).cloned().unwrap_or_default();
+    let material = models.materials.add(picture_material(idle, picture.image.clone(), fit.uv_transform()));
     let mesh = models.meshes.add(Mesh::clone(&cpu));
     let lifted = Affine3A::from_translation(frame.out() * LIFT) * world;
     let at = if node.is_some() { world.inverse() * lifted } else { lifted };
@@ -458,15 +456,55 @@ fn put_up(commands: &mut Commands, models: &mut ModelCtx, (path, shape): (&str, 
     if let Some(node) = node {
         commands.entity(entity).insert(ChildOf(node));
     }
-    for (e, _) in &cards {
-        commands.entity(*e).insert(Visibility::Hidden);
-    }
-    Some(Mounted { reference, entity, material, picture: picture.image.id(), cpu, world, node, cards, glass, frame, fit })
+    Some(Mounted { reference, entity, material, picture: picture.image.id(), cpu, world, node, cards, shown: 0.0, glass, frame, fit })
 }
 
-/// The window's pointer on the terminal's own glass.
+/// The material of the picture, made of the idle glass's: as the monitor's glass
+/// (`super::spawn_monitor`) the picture as it is, unlit. It is blended over the idle screen,
+/// at first not seen at all ([`fade`]), and stays blended at the glass: a change to an
+/// opaque one there could leave it undrawn for a moment.
+fn picture_material(mut m: NifMaterial, picture: Handle<Image>, uv: Affine2) -> NifMaterial {
+    m.base.base_color = Color::WHITE.with_alpha(0.0);
+    m.base.base_color_texture = Some(picture);
+    m.base.emissive_texture = None;
+    m.base.emissive = LinearRgba::BLACK;
+    m.base.normal_map_texture = None;
+    m.base.unlit = true;
+    m.base.alpha_mode = AlphaMode::Blend;
+    m.base.uv_transform = uv;
+    m.extension.depth_write = false;
+    m.extension.alpha_cut = 0.0;
+    // It lies on the glass: not faded for being near what is behind it.
+    m.extension.soft = Vec4::ZERO;
+    nvf_assets::authored::clear_for_unlit_copy(&mut m);
+    m
+}
+
+/// Let the picture come in over the idle screen, and the cards go, as far as the view is on
+/// its way to the glass; the other way round on the way back [design].
+fn fade(mut commands: Commands, mut zoom: ResMut<Zoom>, mut materials: ResMut<Assets<NifMaterial>>) {
+    let shown = ease(zoom.k);
+    if zoom.at.as_ref().is_none_or(|m| m.shown == shown) {
+        return;
+    }
+    let Some(m) = zoom.at.as_mut() else { return };
+    m.shown = shown;
+    if let Some(mut mat) = materials.get_mut(&m.material) {
+        mat.base.base_color.set_alpha(shown);
+    }
+    for (e, was) in &m.cards {
+        queue_presence(&mut commands, *e, Some(1.0 - shown));
+        commands.entity(*e).try_insert(if shown < 1.0 { *was } else { Visibility::Hidden });
+    }
+}
+
+/// The window's pointer on the terminal's own glass, once the view is there.
 fn point(world: Res<WorldScreen>, zoom: Res<Zoom>, cams: Query<(&Camera, &GlobalTransform), With<PlayerCamera>>, windows: Query<&Window, With<PrimaryWindow>>, mut pointer: ResMut<TerminalPointer>) {
     let Some(m) = zoom.at.as_ref().filter(|_| world.state == WorldScreenState::On) else { return };
+    if !world.there {
+        pointer.canvas = None;
+        return;
+    }
     let (Ok((cam, at)), Ok(window)) = (cams.single(), windows.single()) else { return };
     let ray = window.physical_cursor_position().and_then(|c| map_cursor_to_viewport(c, window, cam)).and_then(|c| cam.viewport_to_world(at, c).ok());
     pointer.canvas = ray.and_then(|r| m.glass.hit(r.origin, Vec3::from(r.direction))).and_then(|(_, uv)| m.fit.canvas(uv));
@@ -477,6 +515,13 @@ fn point(world: Res<WorldScreen>, zoom: Res<Zoom>, cams: Query<(&Camera, &Global
 /// (`crate::split::view`) [observed: a 2560x720 half cut the screen's first lines off].
 fn drawn_fov(fov: f32, half: Option<&HalfAspect>) -> f32 {
     half.and_then(|h| h.0).map_or(fov, |aspect| split_vertical_fov(fov, aspect))
+}
+
+/// Say whether the view has come to the glass.
+fn arrive(world: &mut ResMut<WorldScreen>, there: bool) {
+    if world.there != there {
+        world.there = there;
+    }
 }
 
 /// Put the camera on its way between the player's view and the glass. A glass that is gone,
@@ -494,6 +539,7 @@ fn drive(
     let Zoom { at, k, own, put, began } = &mut *zoom;
     let (Some(m), Ok((mut t, projection))) = (at.as_mut(), cams.single_mut()) else {
         (*k, *own, *put, *began) = (0.0, None, None, None);
+        arrive(&mut world, false);
         return;
     };
     // Where its node was drawn last: one that is gone (its cell left) lets the view go.
@@ -518,6 +564,7 @@ fn drive(
             m.take_down(&mut commands);
         }
         world.state = WorldScreenState::Off;
+        arrive(&mut world, false);
         (*k, *own, *put, *began) = (0.0, None, None, None);
         *t = view;
         return;
@@ -528,6 +575,7 @@ fn drive(
     if gone || moved {
         *k = 0.0;
     }
+    arrive(&mut world, on && *k >= 1.0);
     if was < 1.0 && *k >= 1.0 {
         info!("terminal zoom: at the glass");
     }
@@ -738,7 +786,7 @@ mod tests {
         let at = Posed::new(&mesh, None, Mat4::IDENTITY).unwrap();
         let frame = Frame::of(&at).unwrap();
         let fit = Fit::of(&at, &frame).unwrap();
-        let mut m = Mounted { reference: 1, entity: Entity::PLACEHOLDER, material: default(), picture: default(), cpu: Arc::new(mesh), world: Affine3A::IDENTITY, node: None, cards: Vec::new(), glass: at, frame, fit };
+        let mut m = Mounted { reference: 1, entity: Entity::PLACEHOLDER, material: default(), picture: default(), cpu: Arc::new(mesh), world: Affine3A::IDENTITY, node: None, cards: Vec::new(), shown: 0.0, glass: at, frame, fit };
         m.follow(Affine3A::from_translation(Vec3::new(-8.0, 1.0, 0.0)));
         assert!(m.frame.middle.distance(frame.middle + Vec3::new(-8.0, 1.0, 0.0)) < 1e-3);
         assert!(m.glass.points[0].distance(g.points[0] + Vec3::new(-8.0, 1.0, 0.0)) < 1e-3);
@@ -762,14 +810,92 @@ mod tests {
         let fit = Fit::of(&at, &frame).unwrap();
         let m = Mounted {
             reference: 1, entity, material: default(), picture: default(), cpu: Arc::new(cpu), world: Affine3A::IDENTITY,
-            node: slides.then_some(node), cards: vec![(card, Visibility::Inherited)], glass: at, frame, fit,
+            node: slides.then_some(node), cards: vec![(card, Visibility::Inherited)], shown: 1.0, glass: at, frame, fit,
         };
-        w.insert_resource(WorldScreen { enabled: true, state: WorldScreenState::On });
+        w.insert_resource(WorldScreen { enabled: true, state: WorldScreenState::On, there: false });
         w.insert_resource(Zoom { at: Some(m), k: 1.0, own: None, put: None, began: None });
         w.run_system_cached(drive).unwrap();
         assert!(w.get::<Transform>(camera).unwrap().translation.distance(own.translation) > 1.0, "at the glass");
-        assert!(w.resource::<WorldScreen>().on());
+        assert!(w.resource::<WorldScreen>().on() && w.resource::<WorldScreen>().there);
         (app, [camera, node, entity, card])
+    }
+
+    /// The picture starts unseen over the idle glass, and is drawn as it is.
+    #[test]
+    fn the_picture_starts_unseen_over_the_idle_screen() {
+        let mut idle = NifMaterial::default();
+        idle.base.base_color = Color::BLACK;
+        idle.extension.alpha_cut = 0.5;
+        idle.extension.soft = Vec4::ONE;
+        let m = picture_material(idle, default(), Affine2::IDENTITY);
+        assert_eq!(m.base.base_color, Color::WHITE.with_alpha(0.0));
+        assert!(matches!(m.base.alpha_mode, AlphaMode::Blend) && m.base.unlit);
+        assert!(!m.extension.depth_write && m.extension.alpha_cut == 0.0 && m.extension.soft == Vec4::ZERO);
+    }
+
+    /// The picture comes and the still text goes with the view, and the text is given back
+    /// its own material and look in the end.
+    #[test]
+    fn the_picture_comes_and_the_cards_go_with_the_view() {
+        let (mut app, [_, _, _, card]) = at_a_glass(true);
+        let w = app.world_mut();
+        let mut materials = Assets::<NifMaterial>::default();
+        let picture = materials.add(picture_material(default(), default(), Affine2::IDENTITY));
+        let mut text = NifMaterial::default();
+        text.base.base_color.set_alpha(0.8);
+        text.base.alpha_mode = AlphaMode::Add;
+        let own = materials.add(text);
+        w.insert_resource(materials);
+        w.entity_mut(card).insert(MeshMaterial3d(own.clone()));
+        w.resource_mut::<Zoom>().at.as_mut().unwrap().material = picture.clone();
+        let mut at = |k: f32| {
+            w.resource_mut::<Zoom>().k = k;
+            w.run_system_cached(fade).unwrap();
+            let materials = w.resource::<Assets<NifMaterial>>();
+            let alpha = |h: &Handle<NifMaterial>| materials.get(h).unwrap().base.base_color.alpha();
+            (alpha(&picture), alpha(&w.get::<MeshMaterial3d<NifMaterial>>(card).unwrap().0), *w.get::<Visibility>(card).unwrap())
+        };
+        let near = |a: f32, b: f32| (a - b).abs() < 1e-5;
+        let (p, c, v) = at(0.5);
+        assert!(near(p, 0.5) && near(c, 0.4) && v == Visibility::Inherited, "{p} {c}");
+        let (p, c, v) = at(1.0);
+        assert!(near(p, 1.0) && near(c, 0.0) && v == Visibility::Hidden, "{p} {c}");
+        let (p, c, v) = at(0.25);
+        assert!(near(p, ease(0.25)) && near(c, 0.8 * (1.0 - ease(0.25))) && v == Visibility::Inherited, "{p} {c}");
+        let m = w.resource_mut::<Zoom>().at.take().unwrap();
+        m.take_down(&mut w.commands());
+        w.flush();
+        assert_eq!(w.get::<MeshMaterial3d<NifMaterial>>(card).unwrap().0, own);
+        assert_eq!(w.resource::<Assets<NifMaterial>>().get(&own).unwrap().base.base_color.alpha(), 0.8);
+    }
+
+    /// The pointer waits until the view has come to the glass, and again on the way back.
+    #[test]
+    fn the_pointer_waits_for_the_view() {
+        use nvf_play::terminal::{Page, PointerWait, Session};
+        let (mut app, _) = at_a_glass(false);
+        let w = app.world_mut();
+        w.insert_resource(TerminalScreen(Some(Session { reference: FormId(1), base: FormId(2), page: Page::LockedOut(default()) })));
+        let waits = |w: &mut World| w.run_system_cached(|p: PointerWait| p.waits()).unwrap();
+        let lit = |w: &mut World| {
+            w.insert_resource(TerminalPointer { canvas: Some(Vec2::ONE) });
+            w.run_system_cached(point).unwrap();
+            w.resource::<TerminalPointer>().canvas.is_some()
+        };
+        assert!(!waits(w), "at the glass");
+        // No time goes by in a test: the view stands where it is put.
+        w.resource_mut::<Zoom>().k = 0.9;
+        w.run_system_cached(drive).unwrap();
+        assert!(waits(w) && !lit(w), "on the way");
+        w.resource_mut::<Zoom>().k = 1.0;
+        w.run_system_cached(drive).unwrap();
+        assert!(!waits(w), "there again");
+        w.resource_mut::<WorldScreen>().state = WorldScreenState::Undecided;
+        w.run_system_cached(drive).unwrap();
+        assert!(!w.resource::<WorldScreen>().there, "on the way back");
+        // Nothing holds the pointer of any other menu, nor of the monitor.
+        w.insert_resource(TerminalScreen(None));
+        assert!(!waits(w), "no terminal is open");
     }
 
     /// The glass was let go with its terminal still open: nothing keeps the monitor away.
@@ -777,6 +903,7 @@ mod tests {
         let w = app.world();
         assert_eq!(w.resource::<WorldScreen>().state, WorldScreenState::Off);
         assert!(!w.resource::<WorldScreen>().holds_back(), "the monitor is drawn");
+        assert!(!w.resource::<WorldScreen>().there);
         assert!(w.resource::<Zoom>().at.is_none());
         assert_eq!(*w.get::<Transform>(camera).unwrap(), own, "the view is the player's");
         assert!(w.get_entity(entity).is_err(), "the picture is down");
