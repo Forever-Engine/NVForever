@@ -550,6 +550,45 @@ fn variant_weight(share: f32) -> f32 {
 }
 
 impl CombatPose {
+    /// Load the clips an actor aims, crouches and blocks with for a weapon of the stance
+    /// `prefix` (`2hh`, `1hm` …) from `folder` with `bind`, unless they are that stance's
+    /// already. Returns the stance they replace: the actor had aimed with another weapon
+    /// before (#5856).
+    fn aim_as(&mut self, prefix: &'static str, folder: &str, mut bind: impl FnMut(&str) -> Option<Arc<BoundClip>>) -> Option<&'static str> {
+        if self.aim_of == Some(prefix) {
+            return None;
+        }
+        let was = self.aim_of.replace(prefix);
+        // The sights' forms are loaded only where the stance has sights.
+        (self.aim_is_up, self.aim_is_down, self.sneak_aim_is_up, self.sneak_aim_is_down) = (None, None, None, None);
+        let level = format!("{folder}\\{prefix}aim.kf");
+        self.aim_up = bind(&aim_variant(&level, Aim::Up));
+        self.aim_down = bind(&aim_variant(&level, Aim::Down));
+        // The iron-sights aim, where the stance has one (rifles, pistols, automatics).
+        let is = format!("{folder}\\{prefix}aimis.kf");
+        self.aim_is = bind(&is);
+        if self.aim_is.is_some() {
+            self.aim_is_up = bind(&aim_variant(&is, Aim::Up));
+            self.aim_is_down = bind(&aim_variant(&is, Aim::Down));
+        }
+        // Crouched (`sneak2hraim.kf` …) and the block idle (docs/design/combat-ai.md §14).
+        let sneak = format!("{folder}\\sneak{prefix}aim.kf");
+        self.sneak_aim = bind(&sneak);
+        self.sneak_aim_up = bind(&aim_variant(&sneak, Aim::Up));
+        self.sneak_aim_down = bind(&aim_variant(&sneak, Aim::Down));
+        let sneak_is = format!("{folder}\\sneak{prefix}aimis.kf");
+        self.sneak_aim_is = bind(&sneak_is);
+        if self.sneak_aim_is.is_some() {
+            self.sneak_aim_is_up = bind(&aim_variant(&sneak_is, Aim::Up));
+            self.sneak_aim_is_down = bind(&aim_variant(&sneak_is, Aim::Down));
+        }
+        self.block_idle = None;
+        if fnv_actor::player_clips::blocks(prefix) {
+            self.block_idle = block_clips(Stance::Stand, prefix).iter().find_map(|n| bind(&format!("{folder}\\{n}")));
+        }
+        was
+    }
+
     /// Cross-fade the aim layer (layer 2) when its clip changes in a fight: the block
     /// idle raised or lowered, the crouched aim taken or left, the sights raised. The old
     /// clip fades out on [`AIM_VARIANT_LAYER`] over the new clip's blend time (its
@@ -1048,37 +1087,10 @@ pub(crate) fn start(
         // The aim's up and down forms, for an actor with a weapon drawn on it: once for
         // each stance it draws a weapon of.
         let w = fighters.weapon(id);
-        if hold.is_some() && new_pose.fighting && new_pose.aim_of != Some(weapon_prefix(w)) {
-            if let Some(was) = new_pose.aim_of.replace(weapon_prefix(w)) {
-                info!("attack anims: {id:08X} aims as its {} weapon now, not its {was} one", weapon_prefix(w));
-            }
-            // The sights' forms are loaded only where the stance has sights.
-            (new_pose.aim_is_up, new_pose.aim_is_down, new_pose.sneak_aim_is_up, new_pose.sneak_aim_is_down) = (None, None, None, None);
-            let level = format!("{folder}\\{}aim.kf", weapon_prefix(w));
-            new_pose.aim_up = clips.bind(&mut ctx, id, &rig.skeleton, &skel, &aim_variant(&level, Aim::Up));
-            new_pose.aim_down = clips.bind(&mut ctx, id, &rig.skeleton, &skel, &aim_variant(&level, Aim::Down));
-            // The iron-sights aim, where the stance has one (rifles, pistols, automatics).
-            let is = format!("{folder}\\{}aimis.kf", weapon_prefix(w));
-            new_pose.aim_is = clips.bind(&mut ctx, id, &rig.skeleton, &skel, &is);
-            if new_pose.aim_is.is_some() {
-                new_pose.aim_is_up = clips.bind(&mut ctx, id, &rig.skeleton, &skel, &aim_variant(&is, Aim::Up));
-                new_pose.aim_is_down = clips.bind(&mut ctx, id, &rig.skeleton, &skel, &aim_variant(&is, Aim::Down));
-            }
-            // Crouched (`sneak2hraim.kf` …) and the block idle (docs/design/combat-ai.md §14).
+        if hold.is_some() && new_pose.fighting {
             let prefix = weapon_prefix(w);
-            let sneak = format!("{folder}\\sneak{prefix}aim.kf");
-            new_pose.sneak_aim = clips.bind(&mut ctx, id, &rig.skeleton, &skel, &sneak);
-            new_pose.sneak_aim_up = clips.bind(&mut ctx, id, &rig.skeleton, &skel, &aim_variant(&sneak, Aim::Up));
-            new_pose.sneak_aim_down = clips.bind(&mut ctx, id, &rig.skeleton, &skel, &aim_variant(&sneak, Aim::Down));
-            let sneak_is = format!("{folder}\\sneak{prefix}aimis.kf");
-            new_pose.sneak_aim_is = clips.bind(&mut ctx, id, &rig.skeleton, &skel, &sneak_is);
-            if new_pose.sneak_aim_is.is_some() {
-                new_pose.sneak_aim_is_up = clips.bind(&mut ctx, id, &rig.skeleton, &skel, &aim_variant(&sneak_is, Aim::Up));
-                new_pose.sneak_aim_is_down = clips.bind(&mut ctx, id, &rig.skeleton, &skel, &aim_variant(&sneak_is, Aim::Down));
-            }
-            new_pose.block_idle = None;
-            if fnv_actor::player_clips::blocks(prefix) {
-                new_pose.block_idle = clips.first(&mut ctx, id, &rig.skeleton, &skel, folder, &block_clips(Stance::Stand, prefix)).map(|(_, c)| c);
+            if let Some(was) = new_pose.aim_as(prefix, folder, |path| clips.bind(&mut ctx, id, &rig.skeleton, &skel, path)) {
+                info!("attack anims: {id:08X} aims as its {prefix} weapon now, not its {was} one");
             }
         }
         // The reload clips of the weapon drawn on it, once per weapon (module notes) and
@@ -1541,6 +1553,35 @@ mod tests {
             (r"meshes\X\_male\1hpReloadX v2 start.kf", false),
         ] {
             assert_eq!(super::opens_reload(path), opens, "{path}");
+        }
+    }
+
+    /// #5856, #10532: an actor that aimed with a one-handed weapon and is then given a
+    /// two-handed one aims, crouches and blocks with the new weapon's clips, none of the old
+    /// one's left; the same stance again loads nothing.
+    #[test]
+    fn a_change_of_stance_takes_the_new_weapons_aim_clips() {
+        use super::{aim_variant, Aim, BoundClip, CombatPose};
+        use nvf_assets::anim_play::Clip;
+        use std::sync::Arc;
+        let clip = |path: &str| Some(Arc::new(BoundClip::bind(Arc::new(Clip { name: path.to_string(), start: 0.0, stop: 1.0, frequency: 1.0, cycle_type: 0, tracks: Vec::new(), priorities: Vec::new(), skipped: 0, accum_root: None, text_keys: Vec::new(), visibility: Vec::new(), emitters: Vec::new(), materials: Vec::new(), free: Vec::new(), free_visibility: Vec::new(), head_track: None, lights: Vec::new() }), |_| None)));
+        // Only the pistol's stance has sights here.
+        let load = |path: &str| if path.contains("aimis") && !path.contains("1hp") { None } else { clip(path) };
+        fn held(p: &CombatPose) -> [&Option<Arc<BoundClip>>; 12] {
+            [&p.aim_up, &p.aim_down, &p.aim_is, &p.aim_is_up, &p.aim_is_down, &p.sneak_aim, &p.sneak_aim_up, &p.sneak_aim_down, &p.sneak_aim_is, &p.sneak_aim_is_up, &p.sneak_aim_is_down, &p.block_idle]
+        }
+        let names = |p: &CombatPose| held(p).iter().filter_map(|c| c.as_ref().map(|c| c.clip.name.clone())).collect::<Vec<_>>();
+        for first in ["1hm", "1hp"] {
+            let mut pose = CombatPose::default();
+            assert_eq!(pose.aim_as(first, "f", load), None, "the first weapon replaces no stance");
+            assert!(names(&pose).iter().any(|n| n.contains(first)));
+            assert_eq!(pose.aim_as("2hh", "f", load), Some(first));
+            let now = names(&pose);
+            assert!(now.iter().all(|n| !n.contains(first)), "{first}'s clips stay: {now:?}");
+            let up = pose.aim_up.as_ref().map(|c| c.clip.name.clone());
+            let down = pose.aim_down.as_ref().map(|c| c.clip.name.clone());
+            assert_eq!((up, down), (Some(aim_variant("f\\2hhaim.kf", Aim::Up)), Some(aim_variant("f\\2hhaim.kf", Aim::Down))));
+            assert_eq!(pose.aim_as("2hh", "f", |p| panic!("loaded {p} again")), None);
         }
     }
 
