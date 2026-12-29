@@ -1074,15 +1074,15 @@ pub(crate) fn call(g: &mut Game, ctx: &RunCtx, name: &str, subject: Option<FormI
                 _ => XVal::Ref(0),
             }
         }
-        // `itemOrList [count] [clearOwnership]`: drops up to `count` of `item`
-        // [observed: gaps3, quantity drop]; expanding FormList members, clearing
-        // ownership on created references before `note_created`, and dispatching
-        // `OnDrop` per created reference matching `Drop`/`DropMeAlt` are [design]
-        // (unprobed in live FNV; mixed-stack `Pick::ANY` and standalone temp-FLST
-        // forms remain limitations).
+        // `itemOrList [count] [clearOwnership]`: drops up to `count` (all when omitted
+        // or `<= 0`) of `item` or each member of a FormList, honoring `clearOwnership`
+        // and triggering `OnDrop` [documented: GECK wiki DropAlt; observed: gaps3,
+        // positive quantity drop]; see `docs/spec-notes/jip-drop-alt.md` for [design]
+        // details (repeated FormList entries, pre-`OnDrop` ownership clearing, and
+        // `SetEventHandler` vs item-block dispatch order) and remaining limitations.
         "dropalt" => {
             let (Some(a), Some(target)) = (subject, form(args, 0)) else { return Some(Ok(zero)) };
-            let want = num(args, 1, 1.0).max(1.0) as i32;
+            let want = num(args, 1, 0.0) as i32;
             let clear_owner = num(args, 2, 0.0) != 0.0;
             let items: Vec<FormId> = if g.unclone_checked(target).and_then(|o| g.data.sig(o)) == Some(*b"FLST") {
                 fnv_game::functions::list_members(g, target)
@@ -1090,7 +1090,8 @@ pub(crate) fn call(g: &mut Game, ctx: &RunCtx, name: &str, subject: Option<FormI
                 vec![target]
             };
             for item in items {
-                let n = g.world.item_count(a, item).unwrap_or(0).min(want);
+                let have = g.world.item_count(a, item).unwrap_or(0);
+                let n = if want <= 0 { have } else { want.min(have) };
                 if n > 0 {
                     g.itr_before_weapon_stack_drop(a, item, n, fnv_sim::inventory::Pick::ANY);
                     if let Ok(made) = g.world.drop_item(a, item, n) {
@@ -1104,6 +1105,7 @@ pub(crate) fn call(g: &mut Game, ctx: &RunCtx, name: &str, subject: Option<FormI
                             }
                             fnv_game::functions::objects::note_created(g, r);
                             g.dispatch_event("OnDrop", vec![XVal::Ref(a.0), XVal::Ref(r.0)], Some(a));
+                            g.item_event(a, item, fnv_game::game::event::ON_DROP, Some(fnv_script::vm::Value::Ref(a.0)));
                         }
                     }
                 }
