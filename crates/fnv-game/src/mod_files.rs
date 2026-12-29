@@ -889,6 +889,22 @@ impl ModFiles {
         }
     }
 
+    /// Synchronize session INI caches after the host writes a Data/Config INI directly to
+    /// disk (for example a Native MCM JSON save) so subsequent script `GetINI*`, `SetINI*`,
+    /// and cached INI calls observe the saved bytes instead of stale `self.written` text
+    /// [design].
+    pub(crate) fn sync_external_ini_write(&mut self, rel: &str, bytes: &[u8]) {
+        let key = norm(rel);
+        self.invalidate_plugin_ini_cache(&key);
+        if self.written.contains_key(&key) || self.written_bytes.contains_key(&key) {
+            self.written_bytes.insert(key.clone(), bytes.to_vec());
+            self.written.insert(key.clone(), latin1(bytes));
+        }
+        self.cache.remove(&key);
+        self.generation = self.generation.wrapping_add(1);
+        files_changed();
+    }
+
     /// Read a plugin INI under `Data` (case-insensitive across read roots and VFS
     /// archives), preferring session writes first.
     fn read_plugin_ini(&self, rel: &str) -> Option<String> {

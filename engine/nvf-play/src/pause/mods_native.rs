@@ -766,6 +766,11 @@ pub struct NativeMcmState {
     pub last_session: Option<(u64, u64)>,
     /// Last logged option summary under `NVF_PLAY_TEST_MOD_LOG=1` (change-only) [design].
     pub last_mod_log: String,
+    /// Cached writable `<home>/mods/Config` directory for the active Mods visit so open JSON
+    /// pages perform zero per-frame `home_location::current()` disk reads [design].
+    pub cached_config_dir: Option<Option<std::path::PathBuf>>,
+    /// Cached read-only `<game>/Data/Config` fallback directory for the active Mods visit [design].
+    pub cached_fallback_config_dir: Option<Option<std::path::PathBuf>>,
 }
 
 /// Filter installed code mods down to those that are currently enabled, grant `"config"`,
@@ -807,6 +812,8 @@ impl NativeMcmState {
         self.was_open = false;
         self.last_session = None;
         self.last_mod_log.clear();
+        self.cached_config_dir = None;
+        self.cached_fallback_config_dir = None;
     }
 
     /// Clear transient modal / keybind / INI cache state when leaving `Page::Mods` [design].
@@ -825,6 +832,20 @@ impl NativeMcmState {
         self.ini_cache.clear();
         self.focus = NativeMcmFocus::ModRail;
         self.last_mod_log.clear();
+        self.cached_config_dir = None;
+        self.cached_fallback_config_dir = None;
+    }
+
+    /// Resolve and cache `<home>/mods/Config` once per Mods visit (zero per-frame disk reads) [design].
+    pub(super) fn config_dir(&mut self, cfg: &NativeMcmConfig) -> Option<std::path::PathBuf> {
+        self.cached_config_dir.get_or_insert_with(|| cfg.config_dir()).clone()
+    }
+
+    /// Resolve and cache `<game>/Data/Config` once per Mods visit [design].
+    pub(super) fn fallback_config_dir(&mut self, cfg: &NativeMcmConfig) -> Option<std::path::PathBuf> {
+        self.cached_fallback_config_dir
+            .get_or_insert_with(|| cfg.fallback_config_dir())
+            .clone()
     }
 
     /// Return indices into `self.mods` matching the current `search` filter.
@@ -1256,8 +1277,8 @@ fn reset_active_defaults(
             }
         }
         Some(ModSource::McmJson { json_index, .. }) => {
-            let config_dir = cfg.config_dir();
-            let fallback_config_dir = cfg.fallback_config_dir();
+            let config_dir = state.config_dir(cfg);
+            let fallback_config_dir = state.fallback_config_dir(cfg);
             if let (Some(g), Some(jm)) = (game, state.json_mods.get(json_index).cloned()) {
                 if let Some((_, sm)) = active_json_submenu(&jm, state.selected_submenu) {
                     mcm_json::reset_submenu_defaults_with_fallback(
@@ -1302,8 +1323,8 @@ pub(super) fn activate_selected_option(
     game: Option<&mut fnv_game::Game<'_>>,
     commands: &mut Commands,
 ) {
-    let config_dir = cfg.config_dir();
-    let fallback_config_dir = cfg.fallback_config_dir();
+    let config_dir = state.config_dir(cfg);
+    let fallback_config_dir = state.fallback_config_dir(cfg);
     let active = state.mods.get(state.selected_mod).cloned();
     match active {
         Some(ModSource::LegacyMcm { .. }) => {
@@ -1341,9 +1362,9 @@ pub(super) fn activate_selected_option(
                             McmOptionType::Toggle | McmOptionType::Checkbox => {
                                 let next = if cur != 0.0 { 0.0 } else { 1.0 };
                                 if let Some(g) = game {
-                                    mcm_json::write_option_value_cached_with_fallback(
+                                    mcm_json::write_mod_option_value_cached_with_fallback(
                                         g,
-                                        jm.save_file.as_deref(),
+                                        &jm,
                                         opt,
                                         next,
                                         config_dir.as_deref(),
@@ -1354,9 +1375,9 @@ pub(super) fn activate_selected_option(
                             }
                             McmOptionType::Action => {
                                 if let Some(g) = game {
-                                    mcm_json::write_option_value_cached_with_fallback(
+                                    mcm_json::write_mod_option_value_cached_with_fallback(
                                         g,
-                                        jm.save_file.as_deref(),
+                                        &jm,
                                         opt,
                                         1.0,
                                         config_dir.as_deref(),
@@ -1591,8 +1612,8 @@ fn commit_scale_draft(
     game: Option<&mut fnv_game::Game<'_>>,
     commands: &mut Commands,
 ) {
-    let config_dir = cfg.config_dir();
-    let fallback_config_dir = cfg.fallback_config_dir();
+    let config_dir = state.config_dir(cfg);
+    let fallback_config_dir = state.fallback_config_dir(cfg);
     if let Some((ji, smi, oi)) = committed.json_target {
         if let (Some(g), Some(jm)) = (game, state.json_mods.get(ji)) {
             if let Some(opt) = jm.submenus.get(smi).and_then(|sm| sm.options.get(oi)) {
@@ -1608,9 +1629,9 @@ fn commit_scale_draft(
                         &mut state.ini_cache,
                     )
                 } else {
-                    mcm_json::write_option_value_cached_with_fallback(
+                    mcm_json::write_mod_option_value_cached_with_fallback(
                         g,
-                        jm.save_file.as_deref(),
+                        jm,
                         opt,
                         committed.values[0],
                         config_dir.as_deref(),
@@ -1653,8 +1674,8 @@ fn commit_color_draft(
     committed: ColorDraft,
     game: Option<&mut fnv_game::Game<'_>>,
 ) {
-    let config_dir = cfg.config_dir();
-    let fallback_config_dir = cfg.fallback_config_dir();
+    let config_dir = state.config_dir(cfg);
+    let fallback_config_dir = state.fallback_config_dir(cfg);
     if let Some((ji, smi, oi)) = committed.json_target {
         if let (Some(g), Some(jm)) = (game, state.json_mods.get(ji)) {
             if let Some(opt) = jm.submenus.get(smi).and_then(|sm| sm.options.get(oi)) {
@@ -1702,14 +1723,14 @@ fn commit_keybind_scancode(
     game: Option<&mut fnv_game::Game<'_>>,
     commands: &mut Commands,
 ) {
-    let config_dir = cfg.config_dir();
-    let fallback_config_dir = cfg.fallback_config_dir();
+    let config_dir = state.config_dir(cfg);
+    let fallback_config_dir = state.fallback_config_dir(cfg);
     if let Some((ji, smi, oi)) = state.awaiting_keybind_json.take() {
         if let (Some(g), Some(jm)) = (game, state.json_mods.get(ji)) {
             if let Some(opt) = jm.submenus.get(smi).and_then(|sm| sm.options.get(oi)) {
-                let wrote = mcm_json::write_option_value_cached_with_fallback(
+                let wrote = mcm_json::write_mod_option_value_cached_with_fallback(
                     g,
-                    jm.save_file.as_deref(),
+                    jm,
                     opt,
                     f64::from(dx),
                     config_dir.as_deref(),
@@ -1810,13 +1831,13 @@ fn commit_list_draft(
 ) {
     if let Some((item_id, text, _)) = draft.items.get(draft.cursor) {
         if let Some((ji, smi, oi)) = draft.json_target {
-            let config_dir = cfg.config_dir();
-            let fallback_config_dir = cfg.fallback_config_dir();
+            let config_dir = state.config_dir(cfg);
+            let fallback_config_dir = state.fallback_config_dir(cfg);
             if let (Some(g), Some(jm)) = (game, state.json_mods.get(ji)) {
                 if let Some(opt) = jm.submenus.get(smi).and_then(|sm| sm.options.get(oi)) {
-                    let wrote = mcm_json::write_option_value_cached_with_fallback(
+                    let wrote = mcm_json::write_mod_option_value_cached_with_fallback(
                         g,
-                        jm.save_file.as_deref(),
+                        jm,
                         opt,
                         f64::from(draft.cursor as u32),
                         config_dir.as_deref(),
@@ -3055,8 +3076,8 @@ pub(super) fn sync_native_mcm(
         state.active_json_multi.clear();
         if let Some(ModSource::McmJson { json_index, .. }) = state.mods.get(state.selected_mod).cloned() {
             if let (Some(jm), Some(g)) = (state.json_mods.get(json_index).cloned(), game.as_deref()) {
-                let config_dir = cfg.config_dir();
-                let fallback_config_dir = cfg.fallback_config_dir();
+                let config_dir = state.config_dir(&cfg);
+                let fallback_config_dir = state.fallback_config_dir(&cfg);
                 if let Some((_, sm)) = active_json_submenu(&jm, state.selected_submenu) {
                     for (i, opt) in sm.options.iter().enumerate() {
                         let v = mcm_json::read_option_value_cached_with_fallback(

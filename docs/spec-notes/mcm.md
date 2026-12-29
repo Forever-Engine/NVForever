@@ -381,11 +381,19 @@ for unmodded vanilla or baseline external-XML sessions):
     allowed on read paths (INI reads and `requirements[].file`) so symlinked Data/mod
     installs work and refused strictly on write paths (`ini_write_target_path`,
     `confined_under_root`, `guard_write`); `IniCache` caches resolved read paths once per
-    session (zero per-frame `symlink_metadata`/`canonicalize` work while a JSON page is
-    open) and normalizes Windows case/separators; two-phase multi-channel commits publish
-    INI files atomically via exclusively created temp files (`sync_all`, `hard_link` with
-    `Unsupported`/`PermissionDenied` fallback to kernel-atomic `O_CREAT|O_EXCL`
-    `create_new` for Linux FAT, and guarded transaction-owned rollback); JSON `Action`, `MultiScale`, `Color`, `Text`,
+    session, deduplicates missing/invalid `numVar` read warnings once per visit, and
+    normalizes Windows case/separators; `NativeMcmState` caches `config_dir` and
+    `fallback_config_dir` per Mods visit so open JSON pages perform zero per-frame disk
+    work (`home_location::current()`, `symlink_metadata`, or `canonicalize`); single- and
+    multi-channel INI saves synchronize `ModFiles` (`written`, `written_bytes`, `cache`, and
+    `files_changed()`) so subsequent script `GetINI*`/`SetINI*` calls observe saved values
+    and never clobber them, and publish INI files atomically via exclusively created temp
+    files (`sync_all`, `hard_link` falling back on any non-`AlreadyExists` error including
+    Linux FAT `EPERM` and Windows FAT `ERROR_INVALID_FUNCTION` to kernel-atomic
+    `O_CREAT|O_EXCL` `create_new`, and guarded transaction-owned rollback); editing an option
+    that grows a shared uninitialized `auxVar` vector seeds absent lower-index sibling slots
+    across the mod from their effective INI/fallback/default values rather than zero-filling
+    them; JSON `Action`, `MultiScale`, `Color`, `Text`,
     and per-submenu `Defaults` execute through `script::with_world` against the live
     played `SimState` world.
 - **Native Bevy Mods UI (`engine/nvf-play/src/pause/mods_native.rs`, `pause.rs`):**

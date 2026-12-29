@@ -1080,16 +1080,23 @@ pub struct IniCache {
     files: BTreeMap<PathBuf, BTreeMap<(String, String), f64>>,
     vfs_files: BTreeMap<String, BTreeMap<(String, String), f64>>,
     read_paths: BTreeMap<(PathBuf, String), Option<PathBuf>>,
+    warned_num_vars: std::collections::BTreeSet<(String, String)>,
     loads: usize,
 }
 
 impl IniCache {
-    /// Drop all cached INI contents and resolved read paths (e.g. on closing the Mods page or
-    /// replacing `Runtime`).
+    /// Drop all cached INI contents, resolved read paths, and per-visit warning latches
+    /// (e.g. on closing the Mods page or replacing `Runtime`).
     pub fn clear(&mut self) {
         self.files.clear();
         self.vfs_files.clear();
         self.read_paths.clear();
+        self.warned_num_vars.clear();
+    }
+
+    /// Number of distinct missing/unreadable `numVar` bindings warned during the current visit.
+    pub fn warned_num_var_count(&self) -> usize {
+        self.warned_num_vars.len()
     }
 
     /// Number of times this cache has read an INI file from disk (useful for regression tests).
@@ -1482,17 +1489,13 @@ where
                     Ok(())
                 }
                 Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Err(e),
-                Err(e)
-                    if matches!(
-                        e.kind(),
-                        std::io::ErrorKind::Unsupported | std::io::ErrorKind::PermissionDenied
-                    ) =>
-                {
-                    // Linux FAT/exFAT filesystems return EPERM (PermissionDenied) for hard
-                    // links, and other non-POSIX filesystems return Unsupported. Remove the
-                    // staged temp file and fall back to kernel-atomic `O_CREAT | O_EXCL`
-                    // (`create_new`) so concurrent external creation can never be clobbered,
-                    // removing our newly created file if `write_fn` fails [design].
+                Err(_) => {
+                    // Non-POSIX filesystems (Linux FAT/exFAT EPERM, Windows FAT/exFAT
+                    // ERROR_INVALID_FUNCTION which Rust maps to ErrorKind::Other, or
+                    // Unsupported) reject hard links. Remove the staged temp file and fall
+                    // back to kernel-atomic `O_CREAT | O_EXCL` (`create_new`) so concurrent
+                    // external creation can never be clobbered, removing our newly created
+                    // file if `write_fn` fails [design].
                     let _ = std::fs::remove_file(&tmp);
                     guard_ini_path(path, config_dir, game_root)?;
                     let mut created = std::fs::OpenOptions::new()
@@ -1506,7 +1509,6 @@ where
                     }
                     Ok(())
                 }
-                Err(e) => Err(e),
             },
             ExpectedDiskState::Exact(_) => std::fs::rename(&tmp, path),
         }
@@ -1692,14 +1694,19 @@ fn resolve_numeric_var(
     }
 }
 
-fn read_num_var(g: &Game<'_>, form_s: &str, var_name: &str) -> Option<f64> {
+fn read_num_var(g: &Game<'_>, form_s: &str, var_name: &str, cache: &mut IniCache) -> Option<f64> {
     match resolve_numeric_var(g, form_s, var_name) {
         Ok((key, _, idx)) => {
             let val = g.var(key, idx).num();
             val.is_finite().then_some(val)
         }
         Err(reason) => {
-            tracing::warn!("native MCM JSON numVar read skipped: {reason}");
+            if cache
+                .warned_num_vars
+                .insert((form_s.to_ascii_lowercase(), var_name.to_ascii_lowercase()))
+            {
+                tracing::warn!("native MCM JSON numVar read skipped: {reason}");
+            }
             None
         }
     }
@@ -1747,7 +1754,7 @@ fn read_single_var_cached_with_fallback(
         }
     }
     if let (Some(form_s), Some(num_var_name)) = (&var.form, &var.num_var) {
-        if let Some(v) = read_num_var(g, form_s, num_var_name) {
+        if let Some(v) = read_num_var(g, form_s, num_var_name, cache) {
             return v;
         }
     }
@@ -2066,6 +2073,9 @@ fn write_single_var_cached(
                         tracing::warn!("native MCM JSON failed writing {}: {e}", path.display());
                     }
                     Ok(written_bytes) => {
+                        if let Some(rel) = vfs_rel.as_deref() {
+                            g.mod_files.sync_external_ini_write(rel, &written_bytes);
+                        }
                         cache.record_written_bytes(&path, &written_bytes);
                         cache.record_write(&path, ini_key, value);
                         succeeded += 1;
@@ -2104,6 +2114,52 @@ pub fn write_option_value_cached_with_fallback(
     fallback_config_dir: Option<&Path>,
     cache: &mut IniCache,
 ) -> bool {
+    write_option_value_with_siblings(
+        g,
+        save_file,
+        opt,
+        &[],
+        value,
+        config_dir,
+        fallback_config_dir,
+        cache,
+    )
+}
+
+/// Like [`write_option_value_cached_with_fallback`], preserving lower-index sibling slots of
+/// any shared `auxVar` vector across all options in `jm` before resizing it [design].
+pub fn write_mod_option_value_cached_with_fallback(
+    g: &mut Game<'_>,
+    jm: &McmJsonMod,
+    opt: &McmJsonOption,
+    value: f64,
+    config_dir: Option<&Path>,
+    fallback_config_dir: Option<&Path>,
+    cache: &mut IniCache,
+) -> bool {
+    write_option_value_with_siblings(
+        g,
+        jm.save_file.as_deref(),
+        opt,
+        &jm.submenus,
+        value,
+        config_dir,
+        fallback_config_dir,
+        cache,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn write_option_value_with_siblings(
+    g: &mut Game<'_>,
+    save_file: Option<&str>,
+    opt: &McmJsonOption,
+    sibling_submenus: &[McmJsonSubmenu],
+    value: f64,
+    config_dir: Option<&Path>,
+    fallback_config_dir: Option<&Path>,
+    cache: &mut IniCache,
+) -> bool {
     let ctx = VarWriteCtx {
         save_file,
         config_dir,
@@ -2111,6 +2167,19 @@ pub fn write_option_value_cached_with_fallback(
         decimals: opt.scale.as_ref().map_or(0, |s| s.decimals),
         require_exact_int: false,
     };
+    if !sibling_submenus.is_empty() && !opt.vars.is_empty() {
+        let written_vars: Vec<&McmJsonVar> = opt.vars.iter().collect();
+        let aux_seeds = plan_missing_mod_aux_siblings(
+            g,
+            save_file,
+            &written_vars,
+            sibling_submenus,
+            config_dir,
+            fallback_config_dir,
+            cache,
+        );
+        apply_shared_aux_sibling_plan(g, aux_seeds);
+    }
     let mut any_ok = opt.vars.is_empty();
     for var in &opt.vars {
         any_ok |= write_single_var_cached(g, var, value, ctx, cache);
@@ -2130,6 +2199,93 @@ struct AuxSiblingSeedPlan {
     aux_key: String,
     needed_len: usize,
     sibling_slots: Vec<(usize, f64)>,
+}
+
+/// Compute absent shared AuxVar sibling slots across `sibling_submenus` strictly below the
+/// new length required by `written_vars`, without mutating `g` or `cache`. Existing AuxVar
+/// slots are preserved verbatim [design].
+fn plan_missing_mod_aux_siblings(
+    g: &Game<'_>,
+    save_file: Option<&str>,
+    written_vars: &[&McmJsonVar],
+    sibling_submenus: &[McmJsonSubmenu],
+    config_dir: Option<&Path>,
+    fallback_config_dir: Option<&Path>,
+    cache: &IniCache,
+) -> Vec<AuxSiblingSeedPlan> {
+    let mut target_max: Vec<(u32, String, usize)> = Vec::new();
+    for var in written_vars {
+        if var.key > MAX_VAR_KEY_INDEX {
+            continue;
+        }
+        if let (Some(form_s), Some(aux_name)) = (&var.form, &var.aux_var) {
+            if let Some(fid) = resolve_form(g, form_s) {
+                let key = aux_name.to_ascii_lowercase();
+                if let Some(entry) = target_max.iter_mut().find(|(f, k, _)| *f == fid.0 && k == &key) {
+                    entry.2 = entry.2.max(var.key);
+                } else {
+                    target_max.push((fid.0, key, var.key));
+                }
+            }
+        }
+    }
+    if target_max.is_empty() {
+        return Vec::new();
+    }
+    let mut scratch_cache = cache.clone();
+    let mut plans = Vec::new();
+    for (fid, aux_key, max_written_key) in target_max {
+        let existing_len = g
+            .ext
+            .jip
+            .aux
+            .get(&fid)
+            .and_then(|m| m.get(&aux_key))
+            .map_or(0, Vec::len);
+        let needed_len = max_written_key + 1;
+        if existing_len >= needed_len {
+            continue;
+        }
+        let mut sibling_slots: Vec<(usize, f64)> = Vec::new();
+        for sm in sibling_submenus {
+            for other_opt in &sm.options {
+                for other_var in &other_opt.vars {
+                    if other_var.key < existing_len
+                        || other_var.key >= needed_len
+                        || other_var.key > MAX_VAR_KEY_INDEX
+                    {
+                        continue;
+                    }
+                    let Some(form_s) = &other_var.form else { continue };
+                    let Some(aux_name) = &other_var.aux_var else { continue };
+                    if resolve_form(g, form_s).is_some_and(|f| f.0 == fid)
+                        && aux_name.eq_ignore_ascii_case(&aux_key)
+                        && !sibling_slots.iter().any(|(idx, _)| *idx == other_var.key)
+                    {
+                        let eff = read_single_var_cached_with_fallback(
+                            g,
+                            save_file,
+                            other_var,
+                            false,
+                            config_dir,
+                            fallback_config_dir,
+                            &mut scratch_cache,
+                        );
+                        sibling_slots.push((other_var.key, eff));
+                    }
+                }
+            }
+        }
+        if !sibling_slots.is_empty() {
+            plans.push(AuxSiblingSeedPlan {
+                fid,
+                aux_key,
+                needed_len,
+                sibling_slots,
+            });
+        }
+    }
+    plans
 }
 
 /// Compute absent shared AuxVar sibling slots to seed before growing a shared AuxVar vector
@@ -2405,6 +2561,7 @@ struct ChannelWrite<'a> {
 
 struct StagedIniFile {
     path: PathBuf,
+    vfs_rel: Option<String>,
     orig_bytes: Option<Vec<u8>>,
     staged_bytes: Vec<u8>,
     required_by_channel: bool,
@@ -2420,8 +2577,14 @@ fn same_ini_path(a: &Path, b: &Path) -> bool {
     ini_cache_key(a) == ini_cache_key(b)
 }
 
+struct CommittedIniFile {
+    path: PathBuf,
+    vfs_rel: Option<String>,
+    bytes: Vec<u8>,
+}
+
 struct CommittedIniBatch {
-    files: Vec<(PathBuf, Vec<u8>)>,
+    files: Vec<CommittedIniFile>,
     cache_updates: Vec<(PathBuf, String, f64)>,
 }
 
@@ -2455,6 +2618,9 @@ impl<'a> StagedIniBatch<'a> {
         if let Some(entry) = self.files.iter_mut().find(|f| same_ini_path(&f.path, path)) {
             entry.staged_bytes = patch_ini_bytes(&entry.staged_bytes, section_key, value, decimals)?;
             entry.required_by_channel |= required;
+            if entry.vfs_rel.is_none() {
+                entry.vfs_rel = seed.vfs_rel.map(str::to_string);
+            }
             self.cache_updates.push((entry.path.clone(), section_key.to_string(), value));
             return Ok(());
         }
@@ -2466,6 +2632,7 @@ impl<'a> StagedIniBatch<'a> {
         let staged_bytes = patch_ini_bytes(&base_bytes, section_key, value, decimals)?;
         self.files.push(StagedIniFile {
             path: path.to_path_buf(),
+            vfs_rel: seed.vfs_rel.map(str::to_string),
             orig_bytes,
             staged_bytes,
             required_by_channel: required,
@@ -2481,7 +2648,7 @@ impl<'a> StagedIniBatch<'a> {
 
         let mut tx_written: Vec<WrittenIniRecord> = Vec::new();
         let mut tx_created_dirs: Vec<PathBuf> = Vec::new();
-        let mut committed_files: Vec<(PathBuf, Vec<u8>)> = Vec::new();
+        let mut committed_files: Vec<CommittedIniFile> = Vec::new();
 
         for file in self.files {
             if let Err(e) = guard_ini_path(&file.path, self.config_dir, self.game_root) {
@@ -2533,7 +2700,11 @@ impl<'a> StagedIniBatch<'a> {
                 self.game_root,
             ) {
                 Ok(()) => {
-                    committed_files.push((file.path.clone(), file.staged_bytes.clone()));
+                    committed_files.push(CommittedIniFile {
+                        path: file.path.clone(),
+                        vfs_rel: file.vfs_rel,
+                        bytes: file.staged_bytes.clone(),
+                    });
                     tx_written.push(WrittenIniRecord {
                         path: file.path,
                         orig_bytes: file.orig_bytes,
@@ -2556,7 +2727,7 @@ impl<'a> StagedIniBatch<'a> {
         let updates = self
             .cache_updates
             .into_iter()
-            .filter(|(p, _, _)| committed_files.iter().any(|(c, _)| same_ini_path(c, p)))
+            .filter(|(p, _, _)| committed_files.iter().any(|c| same_ini_path(&c.path, p)))
             .collect();
         Ok(CommittedIniBatch {
             files: committed_files,
@@ -2697,8 +2868,11 @@ fn commit_multichannel_writes(
     for ch in channels {
         write_single_var_memory_only(g, ch.var, ch.value, ch.ctx);
     }
-    for (path, bytes) in committed.files {
-        cache.record_written_bytes(&path, &bytes);
+    for f in committed.files {
+        if let Some(rel) = f.vfs_rel.as_deref() {
+            g.mod_files.sync_external_ini_write(rel, &f.bytes);
+        }
+        cache.record_written_bytes(&f.path, &f.bytes);
     }
     for (path, ini_key, value) in committed.cache_updates {
         cache.record_write(&path, &ini_key, value);
@@ -3566,6 +3740,27 @@ mod tests {
         .expect_err("external creation before fallback create_new must fail");
         assert_eq!(err.kind(), std::io::ErrorKind::AlreadyExists);
         assert_eq!(std::fs::read(&conflict).unwrap(), b"[Main]\nX=external\n");
+
+        // Simulate Windows FAT/exFAT ERROR_INVALID_FUNCTION (mapped to ErrorKind::Other).
+        let win_fat = root.join("WinFatNew.ini");
+        publish_ini_bytes_with_hooks(
+            &win_fat,
+            b"[Main]\nY=7\n",
+            ExpectedDiskState::Absent,
+            Some(&root),
+            None,
+            |f, b| {
+                f.write_all(b)?;
+                f.sync_all()
+            },
+            |_src, _dst| {
+                Err(std::io::Error::other(
+                    "simulated Windows FAT ERROR_INVALID_FUNCTION on hard_link",
+                ))
+            },
+        )
+        .expect("ErrorKind::Other on hard_link must fall back to O_CREAT|O_EXCL when dest is absent");
+        assert_eq!(std::fs::read(&win_fat).unwrap(), b"[Main]\nY=7\n");
 
         let _ = std::fs::remove_dir_all(&tmp);
     }

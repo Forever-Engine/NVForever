@@ -2042,3 +2042,274 @@ fn mid_commit_io_failure_rolls_back_auxvar_global_numvar_uitrait_ini_and_cache()
     let _ = std::fs::set_permissions(&ro_ini, rw_perms);
     let _ = std::fs::remove_dir_all(&tmp);
 }
+
+#[test]
+fn script_ini_write_menu_save_script_read_and_next_script_write_preserve_both_keys_and_numvar_warns_once() {
+    use fnv_game::mcm_json::{
+        parse_mcm_json, read_option_value_cached_with_fallback,
+        write_option_channels_cached_with_fallback, write_option_value_cached_with_fallback,
+        IniCache,
+    };
+
+    let tmp = std::env::temp_dir().join(format!(
+        "nvf-mcm-script-ini-sync-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&tmp);
+    let mods_root = tmp.join("mods");
+    let config_dir = mods_root.join("Config");
+    std::fs::create_dir_all(&config_dir).unwrap();
+
+    // Configure write + config roots just like a live game session so script `SetINIFloat`
+    // writes to `<home>/mods/Config` AND populates `g.mod_files.written`.
+    let plugins = vec![Plugin::parse(&tes4(), "Base.esm".into()).unwrap()];
+    let lo = LoadOrder::new(&plugins).unwrap();
+    let schema = Schema::load_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../../schemas/fnv")).unwrap();
+    let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../schemas/script/functions.json");
+    let j: Json = serde_json::from_str(&std::fs::read_to_string(&p).unwrap()).unwrap();
+    let forms = FormStore::build(&lo, &schema);
+    let refs = RefTable::build(&lo, &schema);
+    let data = GameData::build(&lo, &schema, FunctionTable::load(&p).unwrap(), &j, &refs);
+    let cfg = GameConfig { native_mcm: true, ..GameConfig::default() };
+    let mut g = fnv_extender::new_game(&data, World::new(&forms, &refs, SimConfig::default()), cfg);
+    g.new_game();
+    let prev_roots = fnv_game::mod_files::Roots {
+        read: vec![],
+        write: Some(mods_root.clone()),
+        config: Some(config_dir.clone()),
+        ..Default::default()
+    };
+    fnv_game::mod_files::set_roots(prev_roots);
+
+    let json = r#"{
+        "modName": "SyncMod",
+        "displayName": "Sync Mod",
+        "saveFile": "SyncMod.ini",
+        "submenus": {
+            "0": {
+                "listTitle": "Main",
+                "options": {
+                    "1": {
+                        "title": "Single Toggle",
+                        "type": 5,
+                        "vars": [{ "configINI": "Main:MenuSingle", "default": 0 }]
+                    },
+                    "2": {
+                        "title": "Multi Scale",
+                        "type": 8,
+                        "scales": [
+                            { "title": "A", "valueDecimal": 0, "valueIncrement": 1, "valueMin": 0, "valueMax": 100 },
+                            { "title": "B", "valueDecimal": 0, "valueIncrement": 1, "valueMin": 0, "valueMax": 100 }
+                        ],
+                        "vars": [
+                            { "configINI": "Main:MultiA", "default": 10 },
+                            { "configINI": "Main:MultiB", "default": 20 }
+                        ]
+                    },
+                    "3": {
+                        "title": "Missing NumVar",
+                        "type": 5,
+                        "vars": [{ "form": "00000014", "numVar": "iDoesNotExist", "default": 0 }]
+                    }
+                }
+            }
+        }
+    }"#;
+    let parsed = parse_mcm_json(json, &BTreeMap::new()).expect("parse sync mod");
+    let opts = &parsed.submenus[0].options;
+    let mut cache = IniCache::default();
+
+    // 1. Script writes `Main:ScriptFirst = 11` via SetINIFloat (populates ModFiles::written + disk).
+    assert!(matches!(
+        fnv_game::mod_files::call(
+            &mut g,
+            "setinifloat",
+            &[
+                fnv_script::vm::XVal::Str("Main:ScriptFirst".into()),
+                fnv_script::vm::XVal::Num(11.0),
+                fnv_script::vm::XVal::Str("SyncMod.ini".into()),
+            ]
+        ),
+        Some(Ok(_))
+    ));
+    assert_eq!(
+        fnv_game::mod_files::call(
+            &mut g,
+            "getinifloat",
+            &[
+                fnv_script::vm::XVal::Str("Main:ScriptFirst".into()),
+                fnv_script::vm::XVal::Str("SyncMod.ini".into()),
+            ]
+        ),
+        Some(Ok(fnv_script::vm::XVal::Num(11.0)))
+    );
+
+    // 2. Menu writes `Main:MenuSingle = 1` (single-channel path).
+    assert!(write_option_value_cached_with_fallback(
+        &mut g,
+        parsed.save_file.as_deref(),
+        &opts[0],
+        1.0,
+        Some(&config_dir),
+        None,
+        &mut cache,
+    ));
+
+    // 3. Script immediately reads `Main:MenuSingle` -> must see 1 (not stale pre-menu text!).
+    assert_eq!(
+        fnv_game::mod_files::call(
+            &mut g,
+            "getinifloat",
+            &[
+                fnv_script::vm::XVal::Str("Main:MenuSingle".into()),
+                fnv_script::vm::XVal::Str("SyncMod.ini".into()),
+            ]
+        ),
+        Some(Ok(fnv_script::vm::XVal::Num(1.0))),
+        "script GetINIFloat must see single-channel menu save immediately"
+    );
+
+    // 4. Script writes another key `Main:ScriptSecond = 22` -> must NOT clobber `MenuSingle=1`!
+    assert!(matches!(
+        fnv_game::mod_files::call(
+            &mut g,
+            "setinifloat",
+            &[
+                fnv_script::vm::XVal::Str("Main:ScriptSecond".into()),
+                fnv_script::vm::XVal::Num(22.0),
+                fnv_script::vm::XVal::Str("SyncMod.ini".into()),
+            ]
+        ),
+        Some(Ok(_))
+    ));
+
+    // 5. Menu writes multi-channel `Main:MultiA = 33, Main:MultiB = 44`.
+    assert!(write_option_channels_cached_with_fallback(
+        &mut g,
+        parsed.save_file.as_deref(),
+        &opts[1],
+        [33.0, 44.0, 0.0],
+        [true, true, false],
+        Some(&config_dir),
+        None,
+        &mut cache,
+    ));
+    assert_eq!(
+        fnv_game::mod_files::call(
+            &mut g,
+            "getinifloat",
+            &[
+                fnv_script::vm::XVal::Str("Main:MultiA".into()),
+                fnv_script::vm::XVal::Str("SyncMod.ini".into()),
+            ]
+        ),
+        Some(Ok(fnv_script::vm::XVal::Num(33.0))),
+        "script GetINIFloat must see multi-channel menu save immediately"
+    );
+
+    // 6. Script writes `Main:ScriptThird = 55` -> all six keys must survive on disk!
+    assert!(matches!(
+        fnv_game::mod_files::call(
+            &mut g,
+            "setinifloat",
+            &[
+                fnv_script::vm::XVal::Str("Main:ScriptThird".into()),
+                fnv_script::vm::XVal::Num(55.0),
+                fnv_script::vm::XVal::Str("SyncMod.ini".into()),
+            ]
+        ),
+        Some(Ok(_))
+    ));
+
+    let disk_text = std::fs::read_to_string(config_dir.join("SyncMod.ini")).unwrap();
+    for expected in ["ScriptFirst=11", "MenuSingle=1", "ScriptSecond=22", "MultiA=33", "MultiB=44", "ScriptThird=55"] {
+        assert!(
+            disk_text.contains(expected),
+            "expected {expected:?} in SyncMod.ini after interleaved script+menu writes; got:\n{disk_text}"
+        );
+    }
+
+    // 7. Missing numVar read warns at most once per visit across repeated frames, and resets on clear().
+    assert_eq!(cache.warned_num_var_count(), 0);
+    for _ in 0..5 {
+        let _ = read_option_value_cached_with_fallback(
+            &g,
+            parsed.save_file.as_deref(),
+            &opts[2],
+            Some(&config_dir),
+            None,
+            &mut cache,
+        );
+    }
+    assert_eq!(cache.warned_num_var_count(), 1, "missing numVar must latch once per visit");
+    cache.clear();
+    assert_eq!(cache.warned_num_var_count(), 0, "closing Mods page clears per-visit warning latch");
+
+    // 8. Cross-option shared AuxVar sibling preservation: editing option at key 1 on an
+    //    uninitialized AuxVar preserves sibling option at key 0 from INI/fallback instead of
+    //    zero-filling slot 0!
+    let shared_ini = config_dir.join("SharedAux.ini");
+    std::fs::write(&shared_ini, "[Main]\nFirst=0.6\nSecond=0.4\n").unwrap();
+    let shared_json = r#"{
+        "modName": "SharedAuxMod",
+        "displayName": "Shared Aux Mod",
+        "saveFile": "SharedAux.ini",
+        "submenus": {
+            "0": {
+                "listTitle": "Main",
+                "options": {
+                    "1": {
+                        "title": "Second Slot",
+                        "type": 2.5,
+                        "scale": { "valueDecimal": 1, "valueIncrement": 0.1, "valueMin": 0.0, "valueMax": 2.0 },
+                        "vars": [{ "form": "00000014", "auxVar": "*_Shared_CrossOpt", "key": 1, "configINI": "Main:Second", "default": 0.4 }]
+                    },
+                    "2": {
+                        "title": "First Slot",
+                        "type": 2.5,
+                        "scale": { "valueDecimal": 1, "valueIncrement": 0.1, "valueMin": 0.0, "valueMax": 2.0 },
+                        "vars": [{ "form": "00000014", "auxVar": "*_Shared_CrossOpt", "key": 0, "configINI": "Main:First", "default": 0.6 }]
+                    }
+                }
+            }
+        }
+    }"#;
+    let shared_mod = parse_mcm_json(shared_json, &BTreeMap::new()).expect("parse shared aux mod");
+    let mut shared_cache = IniCache::default();
+    assert!(fnv_game::mcm_json::write_mod_option_value_cached_with_fallback(
+        &mut g,
+        &shared_mod,
+        &shared_mod.submenus[0].options[0],
+        0.5,
+        Some(&config_dir),
+        None,
+        &mut shared_cache,
+    ));
+    assert_eq!(
+        read_option_value_cached_with_fallback(
+            &g,
+            shared_mod.save_file.as_deref(),
+            &shared_mod.submenus[0].options[0],
+            Some(&config_dir),
+            None,
+            &mut shared_cache,
+        ),
+        0.5,
+        "edited option at key 1 must hold 0.5"
+    );
+    assert_eq!(
+        read_option_value_cached_with_fallback(
+            &g,
+            shared_mod.save_file.as_deref(),
+            &shared_mod.submenus[0].options[1],
+            Some(&config_dir),
+            None,
+            &mut shared_cache,
+        ),
+        0.6,
+        "sibling option at key 0 must keep 0.6 instead of being zero-filled when AuxVar grows"
+    );
+
+    fnv_game::mod_files::set_roots(fnv_game::mod_files::Roots::default());
+    let _ = std::fs::remove_dir_all(&tmp);
+}
