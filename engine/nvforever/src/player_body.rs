@@ -84,6 +84,7 @@
 
 use fnv_extender::traits::*;
 use crate::actors::{part_uses, ActorWorld};
+use crate::clip_edits::KeyEdits;
 use crate::idles::{IdleSlot, PlayerIdles};
 use crate::sky::{Sun, ARMS_LAYER, BODY_LAYER, SHADOW_LAYER};
 use crate::world::WorldRoot;
@@ -107,6 +108,7 @@ use fnv_actor::player_clips::{
 };
 use fnv_actor::weapon::AnimType;
 use fnv_actor::Appearance;
+use fnv_extender::nvse_knvse::{ClipAsk, ClipChange};
 use fnv_sim::FormId;
 use nvf_assets::actor::{attach_held_nodes, dismember_mesh, rigid_local, spawn_actor, ActorCtx, ActorParts, LiveBone, PartShape, PartUse, Partition, PreparedSkeleton, SplitMesh};
 #[cfg(test)]
@@ -1073,6 +1075,11 @@ impl ClipMotion {
 impl ClipInfo {
     fn new(path: String, clip: Arc<Clip>, speed: Option<f32>) -> ClipInfo {
         let keys = ClipKeys::parse(&clip.text_keys);
+        ClipInfo::with_keys(path, clip, speed, keys)
+    }
+
+    /// The clip with text keys other than its file's (a script's).
+    fn with_keys(path: String, clip: Arc<Clip>, speed: Option<f32>, keys: ClipKeys) -> ClipInfo {
         let weapon_track = clip.tracks.iter().position(|(n, _)| n.eq_ignore_ascii_case("Weapon"));
         ClipInfo { path, clip, keys, speed, weapon_track, motion: std::sync::OnceLock::new() }
     }
@@ -1183,6 +1190,129 @@ impl PlayerOverrides {
     }
 }
 
+/// What scripts changed about the clips of one of the player's rigs (`clip_edits.rs`).
+#[derive(Default)]
+struct RigScript {
+    /// The player's frequencies (SetAnimSequenceFrequency), by sequence name or path.
+    frequencies: Arc<Vec<(String, f32)>>,
+    /// The text keys scripts gave clips.
+    keys: KeyEdits,
+}
+
+/// The file of `clip`, from a rig's clips (`Rig::clip_info_by_path`, and `Rig::clips` for
+/// the copies made of one: a mirrored step).
+fn path_of<'a>(infos: &'a HashMap<String, Option<Arc<ClipInfo>>>, clips: &'a HashMap<ClipKey, Option<Arc<ClipInfo>>>, clip: &Arc<Clip>) -> Option<&'a str> {
+    infos.values().chain(clips.values()).flatten().find(|c| Arc::ptr_eq(&c.clip, clip)).map(|c| c.path.as_str())
+}
+
+/// The layers of one of the weapon's clips, its up and down forms with it: the attack's or
+/// the reload's (a jam's plays there too).
+fn weapon_layer(tag: u32) -> Option<u32> {
+    match tag {
+        t if (TAG_ATTACK..TAG_ATTACK + 3).contains(&t) => Some(TAG_ATTACK),
+        TAG_RELOAD => Some(TAG_RELOAD),
+        _ => None,
+    }
+}
+
+/// Play `a`'s layers at the frequencies `set` by scripts. An attack's up and down forms go
+/// at the level one's. Script-started sequences keep their own clock.
+fn set_script_frequencies(
+    a: &mut Animator,
+    set: &[(String, f32)],
+    infos: &HashMap<String, Option<Arc<ClipInfo>>>,
+    clips: &HashMap<ClipKey, Option<Arc<ClipInfo>>>,
+) {
+    let own_clock = |tag: u32| tag >= TAG_SPECIAL;
+    let of = |l: &nvf_assets::anim_blend::Layer| {
+        let rate = crate::clip_edits::script_rate(set, &l.clip, path_of(infos, clips, &l.clip).unwrap_or_default())?;
+        Some(if l.clip.frequency > 0.0 { rate * l.clip.frequency } else { rate })
+    };
+    let attack = a.layers.iter().rev().find(|l| l.tag == TAG_ATTACK).map(of);
+    for l in a.layers.iter_mut().filter(|l| !own_clock(l.tag)) {
+        l.script_frequency = if set.is_empty() {
+            None
+        } else if weapon_layer(l.tag) == Some(TAG_ATTACK) && l.tag != TAG_ATTACK {
+            attack.unwrap_or_else(|| of(l))
+        } else {
+            of(l)
+        };
+    }
+}
+
+/// What a script asks of a clip the player's body plays (kNVSE's SetAnimCurrentTime and
+/// SetAnimWeight), on the rig of the view it was asked in. A set time moves the weapon's
+/// clip in the other rig by as much, so the two stay together. The seconds of the weapon's
+/// cycle it skipped, and whether the attack's; of a draw or a holster, the seconds alone.
+fn ask_of_rigs(rigs: [Option<&mut Rig>; 2], ask: &ClipAsk) -> Option<(u32, f32)> {
+    let mut rigs = rigs.into_iter().flatten().collect::<Vec<_>>();
+    let view = rigs.iter().position(|r| (r.view == View::First) == ask.first)?;
+    let rig = &mut *rigs[view];
+    let i = rig.animator.layers.iter().rposition(|l| {
+        l.tag < TAG_SPECIAL && !l.is_leaving() && path_of(&rig.clip_info_by_path, &rig.clips, &l.clip).is_some_and(|p| crate::anim_state::strip_meshes(p).eq_ignore_ascii_case(&ask.path))
+    })?;
+    let tag = rig.animator.layers[i].tag;
+    let same = |t: u32| t == tag || (weapon_layer(t).is_some() && weapon_layer(t) == weapon_layer(tag));
+    match ask.change {
+        ClipChange::Weight(w) => {
+            for l in rig.animator.layers.iter_mut().filter(|l| same(l.tag)) {
+                l.script_weight = Some(w);
+            }
+            None
+        }
+        ClipChange::Time(t) => {
+            let l = &rig.animator.layers[i];
+            let (len, rate) = (l.clip.length(), if l.rate > 0.0 { l.rate } else { 1.0 });
+            let to = (t - l.clip.start).clamp(0.0, len);
+            if l.mode == Mode::Synced {
+                rig.animator.phase = if len > 0.0 { (to / len).rem_euclid(1.0) } else { 0.0 };
+                return None;
+            }
+            let by = to - l.time;
+            if weapon_layer(tag).is_none() {
+                rig.animator.layers[i].time = to;
+                return (tag == TAG_EQUIP).then_some((tag, by / rate));
+            }
+            for l in rigs.iter_mut().flat_map(|r| r.animator.layers.iter_mut()).filter(|l| same(l.tag) && !l.is_leaving()) {
+                l.time = (l.time + by).max(0.0);
+            }
+            Some((tag, by / rate))
+        }
+    }
+}
+
+/// Each frame, before the body is posed: what scripts set for the clips it plays by itself
+/// (`clip_edits.rs`).
+fn apply_script_clips(mut script: Option<ResMut<ScriptState>>, mut state: ResMut<PlayerBody>, mut anim: ResMut<WeaponAnim>, keys: Option<Res<KeyEdits>>) {
+    let Some(rt) = script.as_deref_mut().and_then(|s| s.rt.as_mut()) else { return };
+    let asks = rt.game.take_clip_asks(true);
+    let has = rt.game.has_anim_frequencies();
+    let state = &mut *state;
+    let Some(body) = state.body.as_mut() else { return };
+    let set = if has { rt.game.anim_frequencies(FormId::PLAYER_REF) } else { Vec::new() };
+    for rig in [Some(&mut body.third), body.first.as_mut()].into_iter().flatten() {
+        if *rig.script.frequencies != set {
+            info!("player {:?} rig: scripts set clip frequencies {set:?}", rig.view);
+            rig.script.frequencies = Arc::new(set.clone());
+        }
+        if let Some(k) = keys.as_deref().filter(|k| !k.same(&rig.script.keys)) {
+            // The clips' own key times are read again (`Rig::clip`).
+            let was = std::mem::replace(&mut rig.script.keys, k.clone());
+            let edited = |c: &Option<Arc<ClipInfo>>| c.as_ref().is_some_and(|c| was.has(&c.clip) || k.has(&c.clip));
+            rig.clips.retain(|key, c| !matches!(key, ClipKey::Attack(_, _, _, true) | ClipKey::MoveMirrored(..)) && !edited(c));
+            rig.clip_info_by_path.retain(|p, c| !p.contains("#over:") && !edited(c));
+        }
+    }
+    for ask in &asks {
+        let Some((tag, seconds)) = ask_of_rigs([Some(&mut body.third), body.first.as_mut()], ask) else { continue };
+        if tag == TAG_EQUIP {
+            state.motion.hands.time = (state.motion.hands.time + seconds).max(0.0);
+        } else {
+            anim.script.skip = Some((tag == TAG_ATTACK, seconds + anim.script.skip.map_or(0.0, |s| s.1)));
+        }
+    }
+}
+
 /// One skeleton with its parts, clips and weapon.
 struct Rig {
     view: View,
@@ -1203,6 +1333,8 @@ struct Rig {
     /// kNVSE's replacement files for this view ([`apply_anim_overrides`]): a clip's name, in
     /// lower case, to the paths under meshes of the files that could stand for it.
     overrides: Overrides,
+    /// What scripts changed about its clips ([`apply_script_clips`]).
+    script: RigScript,
     /// The player wears power armour: a weapon clip's `pa*` form plays before it
     /// (`fnv_actor::weapon::power_armor_clip`, [`follow_power_armor`]).
     power_armor: bool,
@@ -1913,7 +2045,11 @@ impl Rig {
             };
             let found = match &apart {
                 Some((a, left)) if *a > mirror_legs::NOT_MIRRORED => self.clip(ctx, set(other_side(dir))).and_then(|c| {
-                    let clip = mirror_legs::mirrored_clip(&c.clip, &self.animator.skel)?;
+                    // A clip of its own, so a script's keys for the way's own go in it, mirrored.
+                    let with_keys = self.script.keys.has(&c.clip).then(|| {
+                        Arc::new(Clip { text_keys: self.script.keys.keys(FormId::PLAYER_REF.0, &c.clip).to_vec(), ..(*c.clip).clone() })
+                    });
+                    let clip = mirror_legs::mirrored_clip(with_keys.as_ref().unwrap_or(&c.clip), &self.animator.skel)?;
                     info!("player {:?} rig: {key:?} plays {} mirrored, the arms its own ({left} faces {a:.0}° off its mirror image)", self.view, c.path);
                     Some(Arc::new(ClipInfo::new(c.path.clone(), Arc::new(clip), c.speed)))
                 }),
@@ -1986,7 +2122,8 @@ impl Rig {
             if let Some(cached) = self.clip_info_by_path.get(&norm) {
                 return cached.clone();
             }
-            let info = ctx.clip(&path).map(|clip| Arc::new(ClipInfo::new(path, clip.clone(), clip.root_speed())));
+            let keys = |clip: &Arc<Clip>| ClipKeys::parse(self.script.keys.keys(FormId::PLAYER_REF.0, clip));
+            let info = ctx.clip(&path).map(|clip| Arc::new(ClipInfo::with_keys(path, clip.clone(), clip.root_speed(), keys(&clip))));
             self.clip_info_by_path.insert(norm, info.clone());
             info
         });
@@ -2023,7 +2160,11 @@ impl Rig {
         if let Some(cached) = self.clip_info_by_path.get(&norm) {
             return cached.clone();
         }
-        let info = sights_shot::over_the_hold(&c.clip, &hold.clip, &self.animator.skel).map(|clip| Arc::new(ClipInfo::new(c.path.clone(), Arc::new(clip), None)));
+        let info = sights_shot::over_the_hold(&c.clip, &hold.clip, &self.animator.skel).map(|mut clip| {
+            // A clip of its own, so a script's keys for the hip clip go in it.
+            clip.text_keys = self.script.keys.keys(FormId::PLAYER_REF.0, &c.clip).to_vec();
+            Arc::new(ClipInfo::new(c.path.clone(), Arc::new(clip), None))
+        });
         if info.is_some() {
             info!("player {:?} rig: {} has no down-the-sights form: its shot is played over {}", self.view, c.path, hold.path);
         }
@@ -2052,6 +2193,11 @@ impl Rig {
         debug!("player {:?} rig: {aim:?} form of {}: {}", self.view, c.path, found.as_ref().map_or("none", |v| v.path.as_str()));
         self.variants.insert(key, found.clone());
         found
+    }
+
+    /// How many times its own speed scripts play clip `c` (1 without).
+    fn script_rate(&self, c: Option<&Arc<ClipInfo>>) -> f32 {
+        c.and_then(|c| crate::clip_edits::script_rate(&self.script.frequencies, &c.clip, &c.path)).unwrap_or(1.0)
     }
 
     /// The draw and holster timings of weapon `prefix` for this rig.
@@ -2646,7 +2792,7 @@ impl PlayerBody {
         let make_rig = |root: Entity, view: View, shown: Option<bool>| Rig {
             view, root, lens: None, folder: String::new(), skeleton: String::new(),
             animator: Animator::new(skel.clone(), vec![root], None),
-            clips: HashMap::new(), clip_info_by_path: HashMap::new(), variants: HashMap::new(), overrides: Arc::default(), power_armor: false, active_clip: None, pipboy_clip: None, head: None,
+            clips: HashMap::new(), clip_info_by_path: HashMap::new(), variants: HashMap::new(), overrides: Arc::default(), power_armor: false, script: RigScript::default(), active_clip: None, pipboy_clip: None, head: None,
             eye_local: Vec3::ZERO, looking: None, camera: None, script_turn: None, posed_root: None,
             script_used: None, translate: None, weapon_node: None, weapon_parent: None, holstered_weapon: None, furniture_logged: None, idle_weapon_logged: None, attached: None,
             weapon_model: None, weapon_emitter: None, weapon_materials: None, weapon_parts: Vec::new(), idle_logged: false, crouch_kept: false, weapon_hidden: false,
@@ -2769,7 +2915,7 @@ impl PlayerBody {
             Rig {
                 view, root, lens: None, folder: String::new(), skeleton: actor.skeleton,
                 animator: Animator::new(actor.skel, actor.nodes, None),
-                clips: HashMap::new(), clip_info_by_path: HashMap::new(), variants: HashMap::new(), overrides: Arc::default(), power_armor: false, active_clip: None, pipboy_clip: None, head: None,
+                clips: HashMap::new(), clip_info_by_path: HashMap::new(), variants: HashMap::new(), overrides: Arc::default(), power_armor: false, script: RigScript::default(), active_clip: None, pipboy_clip: None, head: None,
                 eye_local: Vec3::ZERO, looking: None, camera: None, script_turn: None, posed_root: None, script_used: None, translate: None,
                 weapon_node: None, weapon_parent: None, holstered_weapon: None, furniture_logged: None, idle_weapon_logged: None, attached: None,
                 weapon_model: None, weapon_emitter: None, weapon_materials: None, weapon_parts: Vec::new(),
@@ -3055,7 +3201,7 @@ impl Plugin for PlayerBodyPlugin {
             .add_message::<crate::anim_sounds::PlayerFootstep>()
             .add_systems(Update, (collect_blows, collect_footsteps).in_set(nvf_play::player::BodySet).before(drive_body))
             .init_resource::<crate::script_sequences::PlayerSequences>()
-            .add_systems(Update, (restore_warm_pose, crate::furniture::drive_player, ensure_body, crate::weapon_lower::sense, apply_anim_overrides, follow_power_armor, sync_runtime_extra, crate::script_sequences::prepare, sense_dialogue_zoom, drive_body, sync_third_layers, drive_weapon_emitters, shade_light, draw_warm_pose).chain().in_set(nvf_play::player::BodySet))
+            .add_systems(Update, (restore_warm_pose, crate::furniture::drive_player, ensure_body, crate::weapon_lower::sense, apply_anim_overrides, follow_power_armor, apply_script_clips, sync_runtime_extra, crate::script_sequences::prepare, sense_dialogue_zoom, drive_body, sync_third_layers, drive_weapon_emitters, shade_light, draw_warm_pose).chain().in_set(nvf_play::player::BodySet))
             .add_systems(Update, toggle_iron_sights)
             .add_systems(PostUpdate, sync_dialogue_rig_visibility.before(VisibilitySystems::VisibilityPropagate))
             .add_systems(PostUpdate, sync_hidden_biped_slots.after(crate::nif_mirror::MirrorSystems).before(VisibilitySystems::VisibilityPropagate))
@@ -4570,7 +4716,7 @@ fn build_rig(commands: &mut Commands, parent: Entity, world: &ActorWorld, ctx: &
         clips: HashMap::new(),
         clip_info_by_path: HashMap::new(),
         variants: HashMap::new(),
-        overrides: Arc::default(), power_armor: false,
+        overrides: Arc::default(), power_armor: false, script: RigScript::default(),
         active_clip: None,
         pipboy_clip: None,
         head,
@@ -5464,6 +5610,7 @@ fn pose_rig(rig: &mut Rig, f: &Frame, events: &[HandEvent], posed: Posed, ctx: &
     // player, actors.md §8.13; shots and reloads do not carry [design]).
     let carried = if matches!(f.prefix, "h2h" | "1hm" | "2hm") { a.layers.iter().rev().find(|l| l.tag == TAG_ATTACK && !l.finished()).map(|l| (l.clip.clone(), l.time)) } else { None };
     let carried = carried.filter(|(c, _)| c.root_reach() > nvf_assets::anim_play::CARRY_MIN);
+    set_script_frequencies(a, &rig.script.frequencies, &rig.clip_info_by_path, &rig.clips);
     a.advance(f.dt, rate);
     // Marking in VATS mode the aim's cross-overs run on the real clock (`Frame::aim_dt`).
     let aim_extra = (f.aim_dt - f.dt).max(0.0);
@@ -7098,7 +7245,9 @@ fn drive_body(
         let switch_at = if warped && t.length > 0.0 { length * equip_curve_inv(moved(t.switch_at / t.length)) } else { t.switch_at / eq };
         fnv_actor::player_clips::Transition { length, switch_at }
     };
-    let (draw_t, away_t) = (quick(draw_t, draw_c.as_ref(), draw_eq), quick(away_t, away_c.as_ref(), away_eq));
+    // A script's frequency for the clip too: its layer takes that by itself.
+    let paced = |c: Option<&Arc<ClipInfo>>, eq: f32| (eq * timing_rig.script_rate(c)).max(1e-3);
+    let (draw_t, away_t) = (quick(draw_t, draw_c.as_ref(), paced(draw_c.as_ref(), draw_eq)), quick(away_t, away_c.as_ref(), paced(away_c.as_ref(), away_eq)));
     let want_out = control.weapon_out && stance != Stance::Swim;
     let mut events = std::mem::take(&mut m.events);
     m.hands.update(want_out, dt, draw_t, away_t, &mut events);
@@ -7140,10 +7289,17 @@ fn drive_body(
     let attack_clip = timing_rig.clip(&mut ctx, ClipKey::Attack(stance, prefix, attack, timing_rig.sights_clips(control.aiming)));
     let reload_clip = reload.and_then(|r| timing_rig.clip(&mut ctx, ClipKey::Reload(stance, prefix, r)));
     // A reload keeps a lowered weapon up for its length (`weapon_lower.rs`).
-    let reload_len = reload_clip.as_ref().map_or(0.0, |c| c.clip.length() / if anim.reload_rate > 0.0 { anim.reload_rate } else { 1.0 });
+    let script_reload = timing_rig.script_rate(reload_clip.as_ref());
+    let reload_len = reload_clip.as_ref().map_or(0.0, |c| c.clip.length() / (script_reload * if anim.reload_rate > 0.0 { anim.reload_rate } else { 1.0 }).max(1e-3));
     let reload_open = reload.and_then(|r| timing_rig.clip(&mut ctx, ClipKey::ReloadOpen(stance, prefix, r)));
     let jam = anim.jam.clone().map(|j| m.intern(j));
-    let jam_len = jam.and_then(|j| timing_rig.clip(&mut ctx, ClipKey::Reload(stance, prefix, j))).map(|c| c.clip.length()).filter(|l| *l > 0.0);
+    let jam_clip = jam.and_then(|j| timing_rig.clip(&mut ctx, ClipKey::Reload(stance, prefix, j)));
+    let jam_len = jam_clip.as_ref().map(|c| c.clip.length()).filter(|l| *l > 0.0);
+    // The cycle goes by the clips' speed as scripts set it.
+    anim.script.attack = timing_rig.script_rate(attack_clip.as_ref());
+    anim.script.reload = script_reload;
+    anim.script.reload_open = timing_rig.script_rate(reload_open.as_ref());
+    anim.script.jam = timing_rig.script_rate(jam_clip.as_ref());
     anim.timing = nvf_play::combat::clip_timing(
         attack_clip.as_ref().map(|c| (c.clip.length(), c.keys.hit, c.keys.hit.zip(c.keys.loop_end).filter(|(fire, back)| fire < back).map(|(_, back)| back))),
         reload_clip.as_ref().map(|c| (c.clip.length(), c.keys.hit)),
@@ -8416,6 +8572,53 @@ mod tests {
         assert_eq!(uses[1].1.hidden_shapes, ["Hat"]);
     }
 
+    /// What scripts set for the player's own clips: the frequency on each clip, an attack's
+    /// up and down forms at the level one's; a set time moves the weapon's clip in both
+    /// views and says how much of the cycle it skipped; a weight stays in its view, on the
+    /// clip as it plays now. A sequence a script started keeps its own clock.
+    #[test]
+    fn scripts_reach_the_players_own_clips() {
+        let test_clip = crate::clip_edits::test_clip;
+        let (shot, up, reload, own) = (test_clip("Attack", 1.0), test_clip("AttackUp", 1.0), test_clip("ReloadA", 2.0), test_clip("Own", 1.0));
+        let mut state = PlayerBody::for_extra_camera_test(Entity::PLACEHOLDER, Entity::PLACEHOLDER, true);
+        let body = state.body.as_mut().unwrap();
+        let first = body.first.as_mut().unwrap();
+        for rig in [&mut body.third, &mut *first] {
+            for (clip, path) in [(&shot, "shot"), (&up, "up"), (&reload, "reload")] {
+                let path = format!(r"meshes\{:?}\{path}.kf", rig.view);
+                rig.clip_info_by_path.insert(path.clone(), Some(Arc::new(ClipInfo::new(path, clip.clone(), None))));
+            }
+            rig.animator.restart(&shot, TAG_ATTACK, 1.0, Mode::Once, 0.0);
+            rig.animator.restart(&up, TAG_ATTACK + 1, 1.0, Mode::Once, 0.0);
+            let i = rig.animator.restart(&reload, TAG_RELOAD, 1.0, Mode::Once, 0.0);
+            rig.animator.layers[i].rate = 0.5;
+            rig.animator.restart(&own, TAG_SPECIAL, 1.0, Mode::Once, 0.0);
+        }
+        let frequencies = |rig: &mut Rig, set: &[(String, f32)]| {
+            set_script_frequencies(&mut rig.animator, set, &rig.clip_info_by_path, &rig.clips);
+            rig.animator.layers.iter().map(|l| l.script_frequency).collect::<Vec<_>>()
+        };
+        let set = [("Attack".to_string(), 0.25), (r"First\reload.kf".to_string(), 3.0)];
+        assert_eq!(frequencies(first, &set), [Some(0.25), Some(0.25), Some(3.0), None]);
+        assert_eq!(frequencies(&mut body.third, &set), [Some(0.25), Some(0.25), None, None], "the file of the other view");
+        assert_eq!(frequencies(first, &[("*".to_string(), 0.0)]), [Some(0.0), Some(0.0), Some(0.0), None]);
+        assert_eq!(frequencies(first, &[]), [None; 4]);
+
+        let ask = |first: bool, path: &str, change: ClipChange| ClipAsk { actor: FormId::PLAYER_REF, first, path: path.into(), change };
+        let skipped = ask_of_rigs([Some(&mut body.third), Some(&mut *first)], &ask(true, r"first\reload.kf", ClipChange::Time(1.5)));
+        assert_eq!(skipped, Some((TAG_RELOAD, 3.0)), "1.5 s of the clip at half its speed");
+        assert!(first.animator.layers[2].time == 1.5 && body.third.animator.layers[2].time == 1.5);
+        assert!(first.animator.layers[0].time == 0.0 && first.animator.layers[3].time == 0.0);
+        let skipped = ask_of_rigs([Some(&mut body.third), Some(&mut *first)], &ask(true, r"first\shot.kf", ClipChange::Weight(0.5)));
+        assert_eq!(skipped, None);
+        assert_eq!(first.animator.layers.iter().map(|l| l.script_weight).collect::<Vec<_>>(), [Some(0.5), Some(0.5), None, None]);
+        assert!(body.third.animator.layers.iter().all(|l| l.script_weight.is_none()));
+        first.animator.restart(&shot, TAG_ATTACK, 1.0, Mode::Once, 0.0);
+        assert!(first.animator.layers.iter().filter(|l| l.tag == TAG_ATTACK).all(|l| l.script_weight.is_none()), "whole again as it starts");
+        let none = ask_of_rigs([Some(&mut body.third), Some(first)], &ask(true, r"third\reload.kf", ClipChange::Time(0.5)));
+        assert_eq!(none, None, "a file that view does not play");
+    }
+
     /// A rig of four nodes for the holster tests: the root, `Bip01 Pelvis` (raised and
     /// turned as a biped's pelvis is, its x up the spine), `Bip01 R Hand` and `Weapon`
     /// (made-up places).
@@ -9500,7 +9703,7 @@ mod tests {
         let third_rig = Rig {
             view: View::Third, root: third_root, lens: None, folder: String::new(), skeleton: String::new(),
             animator: Animator::new(skel, vec![third_root, bone], None),
-            clips: HashMap::new(), clip_info_by_path: HashMap::new(), variants: HashMap::new(), overrides: Arc::default(), power_armor: false, active_clip: None, pipboy_clip: None, head: None,
+            clips: HashMap::new(), clip_info_by_path: HashMap::new(), variants: HashMap::new(), overrides: Arc::default(), power_armor: false, script: RigScript::default(), active_clip: None, pipboy_clip: None, head: None,
             eye_local: Vec3::ZERO, looking: None, camera: None, script_turn: None, posed_root: None,
             script_used: None, translate: None, weapon_node: None, weapon_parent: None, holstered_weapon: None, furniture_logged: None, idle_weapon_logged: None, attached: None,
             weapon_model: None, weapon_emitter: None, weapon_materials: None, weapon_parts: Vec::new(), idle_logged: false, crouch_kept: false, weapon_hidden: false,
@@ -9515,7 +9718,7 @@ mod tests {
             animator,
             clips: [(ClipKey::PipBoy(false), Some(pip_clip))].into_iter().collect(),
             clip_info_by_path: HashMap::new(),
-            variants: HashMap::new(), overrides: Arc::default(), power_armor: false, active_clip: None, pipboy_clip: None, head: None,
+            variants: HashMap::new(), overrides: Arc::default(), power_armor: false, script: RigScript::default(), active_clip: None, pipboy_clip: None, head: None,
             eye_local: Vec3::ZERO, looking: None, camera: None, script_turn: None, posed_root: None,
             script_used: None, translate: None, weapon_node: None, weapon_parent: None, holstered_weapon: None, furniture_logged: None, idle_weapon_logged: None, attached: None,
             weapon_model: None, weapon_emitter: None, weapon_materials: None, weapon_parts: Vec::new(), idle_logged: false, crouch_kept: false, weapon_hidden: false,
@@ -9613,7 +9816,7 @@ mod tests {
         let make_rig = |root: Entity, view: View, shown: Option<bool>| Rig {
             view, root, lens: None, folder: String::new(), skeleton: String::new(),
             animator: Animator::new(skel.clone(), vec![root], None),
-            clips: HashMap::new(), clip_info_by_path: HashMap::new(), variants: HashMap::new(), overrides: Arc::default(), power_armor: false, active_clip: None, pipboy_clip: None, head: None,
+            clips: HashMap::new(), clip_info_by_path: HashMap::new(), variants: HashMap::new(), overrides: Arc::default(), power_armor: false, script: RigScript::default(), active_clip: None, pipboy_clip: None, head: None,
             eye_local: Vec3::ZERO, looking: None, camera: None, script_turn: None, posed_root: None,
             script_used: None, translate: None, weapon_node: None, weapon_parent: None, holstered_weapon: None, furniture_logged: None, idle_weapon_logged: None, attached: None,
             weapon_model: None, weapon_emitter: None, weapon_materials: None, weapon_parts: Vec::new(), idle_logged: false, crouch_kept: false, weapon_hidden: false,
@@ -11101,7 +11304,7 @@ mod tests {
         let make_rig = |root: Entity, view: View, shown: Option<bool>| Rig {
             view, root, lens: None, folder: String::new(), skeleton: String::new(),
             animator: Animator::new(skel.clone(), vec![root], None),
-            clips: HashMap::new(), clip_info_by_path: HashMap::new(), variants: HashMap::new(), overrides: Arc::default(), power_armor: false, active_clip: None, pipboy_clip: None, head: None,
+            clips: HashMap::new(), clip_info_by_path: HashMap::new(), variants: HashMap::new(), overrides: Arc::default(), power_armor: false, script: RigScript::default(), active_clip: None, pipboy_clip: None, head: None,
             eye_local: Vec3::ZERO, looking: None, camera: None, script_turn: None, posed_root: None,
             script_used: None, translate: None, weapon_node: None, weapon_parent: None, holstered_weapon: None, furniture_logged: None, idle_weapon_logged: None, attached: None,
             weapon_model: None, weapon_emitter: None, weapon_materials: None, weapon_parts: Vec::new(), idle_logged: false, crouch_kept: false, weapon_hidden: false,

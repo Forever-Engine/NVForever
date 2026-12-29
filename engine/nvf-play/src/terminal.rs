@@ -66,6 +66,7 @@ use crate::ui_sounds::{UiEvent, UiMenu, UiSound};
 use crate::{PlaySet, PlayState};
 use bevy::asset::RenderAssetUsages;
 use bevy::camera::{ImageRenderTarget, RenderTarget};
+use bevy::ecs::system::SystemParam;
 use bevy::image::CompressedImageFormatSupport;
 use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat, TextureUsages};
@@ -261,6 +262,8 @@ pub struct WorldScreen {
     /// The setting: Use real terminal screens (experimental). Off by default.
     pub enabled: bool,
     pub state: WorldScreenState,
+    /// The view has come all the way to the screen ([`PointerWait`]).
+    pub there: bool,
 }
 
 #[derive(Default, Clone, Copy, Debug, PartialEq, Eq)]
@@ -300,6 +303,21 @@ impl WorldScreen {
     /// screen, or may be in a moment.
     pub fn holds_back(&self) -> bool {
         self.enabled && self.state != WorldScreenState::Off
+    }
+}
+
+/// Whether the mouse pointer waits for the view to come to the open terminal's own screen
+/// ([`WorldScreen`]). Until then it is not shown and lights nothing: the rows and characters
+/// move under it with the view, and each one it came over would sound [design].
+#[derive(SystemParam)]
+pub struct PointerWait<'w> {
+    screen: Option<Res<'w, TerminalScreen>>,
+    world: Option<Res<'w, WorldScreen>>,
+}
+
+impl PointerWait<'_> {
+    pub fn waits(&self) -> bool {
+        self.screen.as_ref().is_some_and(|s| s.0.is_some()) && self.world.as_ref().is_some_and(|w| w.holds_back() && !w.there)
     }
 }
 

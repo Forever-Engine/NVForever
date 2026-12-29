@@ -222,7 +222,7 @@ fn tell(
             continue;
         }
         let action = pose
-            .and_then(|p| p.attack.as_ref().and_then(|a| a.action(dt)).or(p.blocking.then_some(AnimAction::Block)))
+            .and_then(|p| p.attack.as_ref().and_then(|a| a.action(dt * p.script_rate.unwrap_or(1.0))).or(p.blocking.then_some(AnimAction::Block)))
             .or(match hold.map(|h| h.anim.stage) {
                 Some(Stage::Equipping) => Some(AnimAction::Equip),
                 Some(Stage::Unequipping) => Some(AnimAction::Unequip),

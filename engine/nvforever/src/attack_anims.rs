@@ -124,6 +124,7 @@ use crate::npc_combat::Fighters;
 use crate::weapons::WeaponHold;
 use bevy::prelude::*;
 use fnv_actor::idle_play::DEFAULT_FADE;
+use fnv_combat::attack::ClipPart;
 use fnv_actor::player_clips::{weapon_group, aim_variant, aim_weights, attack_clips, attack_stem, block_clips, reload_clips, reload_open_clips, Aim, ClipKeys, Stance};
 use fnv_actor::weapon::{AnimType, Stage};
 use fnv_game::anim_state::{shot_action, swing_action, AnimAction, WeaponClip};
@@ -355,6 +356,17 @@ pub struct AttackTimes {
     /// each with the clip in turn it began with: a co-op host tells its guests, whose copies
     /// play the same one ([`SwingPick::turn`]). Taken by `coop.rs`; `None`: nobody asks.
     pub begun: Option<Vec<(PlayAttack, u8)>>,
+    /// What scripts did to the clip each actor plays with its weapon, this frame
+    /// (`clip_edits.rs`).
+    pub script: HashMap<u32, crate::clip_edits::ScriptPace>,
+}
+
+impl AttackTimes {
+    /// How much further than `dt` seconds a script moved actor `id`'s clip of `part` on in
+    /// them (back: negative); 0 when none did, or it plays another.
+    pub fn beyond(&self, id: u32, part: Option<ClipPart>, dt: f32) -> f32 {
+        self.script.get(&id).filter(|p| Some(p.part) == part).map_or(0.0, |p| p.beyond(dt))
+    }
 }
 
 /// One attack clip playing.
@@ -414,7 +426,7 @@ fn head_or_neck(name: &str) -> bool {
 pub fn head_only(bound: &BoundClip, names: &[Option<String>]) -> Option<BoundClip> {
     let head = |i: usize| names.get(i).and_then(|n| n.as_deref()).is_some_and(head_or_neck);
     let tracks: Vec<_> = bound.tracks.iter().filter(|(i, _, _)| head(*i)).cloned().collect();
-    (!tracks.is_empty() && tracks.len() < bound.tracks.len()).then(|| BoundClip { clip: bound.clip.clone(), tracks, root: None, root_track: None, carried: None, hold_xy: None, unbound: Default::default() })
+    (!tracks.is_empty() && tracks.len() < bound.tracks.len()).then(|| BoundClip { clip: bound.clip.clone(), tracks, root: None, root_track: None, carried: None, hold_xy: None, drifts: None, unbound: Default::default() })
 }
 
 impl Attack {
@@ -449,8 +461,8 @@ impl Attack {
 }
 
 /// A clip's repeated part: from its `Fire` key to its `Loop` key, seconds into it.
-fn repeat_of(c: &BoundClip) -> Option<(f32, f32)> {
-    let k = ClipKeys::parse(&c.clip.text_keys);
+fn repeat_of(c: &BoundClip, keys: &[(f32, String)]) -> Option<(f32, f32)> {
+    let k = ClipKeys::parse(keys);
     k.hit.zip(k.loop_end).filter(|(from, to)| from < to).map(|(from, to)| (from - c.clip.start, to - c.clip.start))
 }
 
@@ -521,6 +533,10 @@ pub struct CombatPose {
     /// The lunge reached where its walk would stop ([`carry`]): the rest of this attack's
     /// travel, its later backward travel too, is not applied.
     pub lunge_stopped: bool,
+    /// A script's: how many times its own speed the attack's clip plays, and its share of
+    /// the pose (`clip_edits.rs`).
+    pub script_rate: Option<f32>,
+    pub script_weight: Option<f32>,
     /// The forward travel [`carry`] gave last frame (game units), which the fight's
     /// distance to the target ([`Fighters::lunge_room`]) does not count yet.
     pub lunge_last: f32,
@@ -627,12 +643,13 @@ impl CombatPose {
                 self.held = None;
                 return;
             }
+            let fade = fade * self.script_weight.unwrap_or(1.0);
             player.layers[ATTACK_LAYER] = Some(Layer { clip: clip.clone(), phase: 0.999, weight: fade });
             player.layers[ATTACK_LAYER + 1] = form_of(up, down).filter(|_| w > 1e-3).map(|clip| Layer { clip, phase: 0.999, weight: w * fade });
             return;
         };
         let before = a.t;
-        a.t += dt * a.rate;
+        a.t += dt * a.rate * self.script_rate.unwrap_or(1.0);
         a.since += dt;
         // Its root's travel is the actor's (a carried clip's, `BoundClip::carried`).
         self.travel += a.clip.travel(before, a.t);
@@ -650,7 +667,7 @@ impl CombatPose {
         }
         let fade_in = if a.fade_in { ((a.t - a.repeat.map_or(0.0, |r| r.0)).max(0.0) / FADE_IN).min(1.0) } else { 1.0 };
         // A shot does not fade out at its end: it is held there (module notes).
-        let fade = fade_in * if shot { 1.0 } else { ((a.len - a.t) / FADE_OUT).min(1.0) };
+        let fade = self.script_weight.unwrap_or(1.0) * fade_in * if shot { 1.0 } else { ((a.len - a.t) / FADE_OUT).min(1.0) };
         let phase = (a.t / a.len.max(1e-3)).min(0.999);
         let moving = self.moving;
         let head = *a.head_blow.get_or_insert(a.on_the_move.is_some() && moving);
@@ -662,9 +679,10 @@ impl CombatPose {
     /// The held shot's last frame at full weight, in the frame its clip ended.
     fn layers_held(&mut self, player: &mut BlendPlayer, w: f32, variant: Aim) {
         let Some((clip, up, down, _)) = self.held.as_ref() else { return };
-        player.layers[ATTACK_LAYER] = Some(Layer { clip: clip.clone(), phase: 0.999, weight: 1.0 });
+        let full = self.script_weight.unwrap_or(1.0);
+        player.layers[ATTACK_LAYER] = Some(Layer { clip: clip.clone(), phase: 0.999, weight: full });
         let form = if variant == Aim::Up { up.clone() } else { down.clone() };
-        player.layers[ATTACK_LAYER + 1] = form.filter(|_| w > 1e-3).map(|clip| Layer { clip, phase: 0.999, weight: w });
+        player.layers[ATTACK_LAYER + 1] = form.filter(|_| w > 1e-3).map(|clip| Layer { clip, phase: 0.999, weight: w * full });
     }
 }
 
@@ -688,7 +706,7 @@ impl Plugin for AttackAnimsPlugin {
 /// Bound clips by (skeleton, clip path); `None`: not there. Creature attack clips by
 /// skeleton folder, and whose turn is next.
 #[derive(Resource, Default)]
-struct AttackClips {
+pub(crate) struct AttackClips {
     bound: HashMap<(String, String), Option<Arc<BoundClip>>>,
     /// The blows' clips that carry their actor, by the same key ([`AttackClips::carried`]).
     carried: HashMap<(String, String), Arc<BoundClip>>,
@@ -772,7 +790,7 @@ impl AttackClips {
         let key = (skeleton.to_string(), fnv_vfs::normalize(path));
         self.carried
             .entry(key)
-            .or_insert_with(|| Arc::new(BoundClip { clip: clip.clip.clone(), tracks: clip.tracks.clone(), root: clip.root, root_track: clip.root_track, carried: None, hold_xy: None, unbound: clip.unbound.clone() }.carried()))
+            .or_insert_with(|| Arc::new(BoundClip { clip: clip.clip.clone(), tracks: clip.tracks.clone(), root: clip.root, root_track: clip.root_track, carried: None, hold_xy: None, drifts: None, unbound: clip.unbound.clone() }.carried()))
             .clone()
     }
 
@@ -931,16 +949,23 @@ fn release_time(keys: &[(f32, String)], start: f32) -> Option<f32> {
     keys.iter().find(|(_, k)| k.trim().eq_ignore_ascii_case("release")).map(|(t, _)| (t - start).max(0.0))
 }
 
-/// The `Hit` text key's time into a clip, if it has one.
-fn hit_time(c: &BoundClip) -> Option<f32> {
-    c.clip.text_keys.iter().find(|(_, k)| k.trim().eq_ignore_ascii_case("hit")).map(|(t, _)| (t - c.clip.start).max(0.0))
+/// The `Hit` text key's time into a clip with text keys `keys`, if it has one.
+fn hit_time(c: &BoundClip, keys: &[(f32, String)]) -> Option<f32> {
+    keys.iter().find(|(_, k)| k.trim().eq_ignore_ascii_case("hit")).map(|(t, _)| (t - c.clip.start).max(0.0))
 }
 
 type Rigs<'w> = (Entity, &'w ActorRig, Option<&'w WeaponHold>, Option<&'w mut CombatPose>, Has<Dying>, Option<&'w crate::locomotion::Locomotion>);
 
+/// What changes which attack clip an actor plays: scripts' files, power armour, and edited text keys.
+type ClipChanges<'w> = (
+    Option<Res<'w, crate::anim_paths::ActorAnimFiles>>,
+    Option<Res<'w, crate::anim_paths::PowerArmorWearers>>,
+    Option<Res<'w, crate::clip_edits::KeyEdits>>,
+);
+
 /// Start the attacks asked for, and keep each fighting actor's pose (module notes).
 #[allow(clippy::too_many_arguments)]
-fn start(
+pub(crate) fn start(
     mut commands: Commands,
     mut asked: MessageReader<PlayAttack>,
     fighters: Res<Fighters>,
@@ -952,7 +977,7 @@ fn start(
     mut models: ModelCtx,
     mut rigs: Query<Rigs>,
     blocks: Option<ResMut<nvf_play::blocking::ActorBlocks>>,
-    (files, wearers): (Option<Res<crate::anim_paths::ActorAnimFiles>>, Option<Res<crate::anim_paths::PowerArmorWearers>>),
+    (files, wearers, keys): ClipChanges,
     (mut script, mut sim): (Option<ResMut<nvf_play::script::ScriptState>>, Option<ResMut<nvf_play::sim::SimState>>),
 ) {
     if let Some(f) = files.filter(|f| f.is_changed()) {
@@ -968,6 +993,8 @@ fn start(
             times.people_powers.remove(id);
         }
     }
+    // The clips' text keys, a script's in place of the file's.
+    let keys = keys.map(|k| k.clone()).unwrap_or_default();
     // Who is in an attack now: their body blocks hold still (module notes).
     if let Some(mut b) = blocks {
         let now: std::collections::HashSet<u32> = rigs.iter().filter(|r| r.3.is_some_and(|p| p.attack.as_ref().is_some_and(|a| !a.reload))).map(|r| r.1.reference).collect();
@@ -1066,7 +1093,7 @@ fn start(
             if let Some(r) = reload {
                 if let Some((_, c)) = clips.first(&mut ctx, id, &rig.skeleton, &skel, folder, &reload_clips(Stance::Stand, prefix, &r)) {
                     timing.reload_len = Some(c.clip.length()).filter(|l| *l > 0.0);
-                    timing.reload_hit = hit_time(&c);
+                    timing.reload_hit = hit_time(&c, keys.keys(id, &c.clip));
                 }
                 timing.reload_open_len = clips.first(&mut ctx, id, &rig.skeleton, &skel, folder, &reload_open_clips(Stance::Stand, prefix, &r)).map(|(_, c)| c.clip.length());
             }
@@ -1076,9 +1103,9 @@ fn start(
             if let Some(ws) = semi {
                 let stem = attack_stem(ws.attack_anim.as_deref());
                 if let Some((_, c)) = clips.first(&mut ctx, id, &rig.skeleton, &skel, folder, &attack_clips(Stance::Stand, prefix, &stem, false)) {
-                    (timing.attack_len, timing.next_attack) = attack_keys(c.clip.length(), c.clip.start, &c.clip.text_keys);
+                    (timing.attack_len, timing.next_attack) = attack_keys(c.clip.length(), c.clip.start, keys.keys(id, &c.clip));
                     // When a thrown weapon leaves the hand (`AttackTimes::release`).
-                    timing.hit_time = release_time(&c.clip.text_keys, c.clip.start).or_else(|| hit_time(&c));
+                    timing.hit_time = release_time(keys.keys(id, &c.clip), c.clip.start).or_else(|| hit_time(&c, keys.keys(id, &c.clip)));
                 }
             }
             // The same weapon with other clips keeps the rate it was drawn at.
@@ -1102,7 +1129,7 @@ fn start(
         if creature_rig && !times.powers.contains_key(&id) {
             let found: Vec<(Power, f32)> = Power::CREATURE
                 .into_iter()
-                .filter_map(|p| clips.bind(&mut ctx, id, &rig.skeleton, &skel, &format!("{folder}\\{}", p.clip())).map(|c| (p, hit_time(&c).unwrap_or(DEFAULT_HIT).min(c.clip.length().max(0.05)))))
+                .filter_map(|p| clips.bind(&mut ctx, id, &rig.skeleton, &skel, &format!("{folder}\\{}", p.clip())).map(|c| (p, hit_time(&c, keys.keys(id, &c.clip)).unwrap_or(DEFAULT_HIT).min(c.clip.length().max(0.05)))))
                 .collect();
             times.powers.insert(id, found);
         }
@@ -1123,7 +1150,7 @@ fn start(
                             let custom = over.as_deref().filter(|_| p == Power::Normal).and_then(|o| clips.bind(&mut ctx, id, &rig.skeleton, &skel, &format!("{folder}\\{prefix}{o}.kf")));
                             let c = custom.or_else(|| clips.bind(&mut ctx, id, &rig.skeleton, &skel, &format!("{folder}\\{prefix}{}.kf", p.dir().stem())))?;
                             let len = c.clip.length().max(0.05);
-                            Some(PowerClip { power: p, hit: hit_time(&c).unwrap_or(DEFAULT_HIT).min(len), len })
+                            Some(PowerClip { power: p, hit: hit_time(&c, keys.keys(id, &c.clip)).unwrap_or(DEFAULT_HIT).min(len), len })
                         })
                         .collect()
                 } else {
@@ -1242,15 +1269,14 @@ fn start(
             // this one [design, #6101: after a ghoul's lunge (hit at 0.67 s) its blow on
             // the run was begun 232 units out, by the lunge's hit time, and missed].
             if a.melee && a.power.is_none() {
-                times.hit.insert(id, hit_time(&clip).unwrap_or(DEFAULT_HIT).min(len));
+                times.hit.insert(id, hit_time(&clip, keys.keys(id, &clip.clip)).unwrap_or(DEFAULT_HIT).min(len));
             }
             // A creature's powers need the selected clip's timing too [design, #2535]:
             // its next melee decision uses the interrupt key or end (`NpcSwing::ready_in`).
             // A person's power clip is left unused there (the base timing, #2971).
             if a.melee && a.kind == Move::Attack {
-                let keys = ClipKeys::parse(&clip.clip.text_keys);
-                let chain = keys.next_attack.and_then(|(t, v)| NextAttack::parse(&v).map(|n| ((t - clip.clip.start).clamp(0.0, len), n)));
-                times.swings.insert(id, SwingClip { hit: hit_time(&clip).unwrap_or(DEFAULT_HIT).min(len), chain, len });
+                let chain = ClipKeys::parse(keys.keys(id, &clip.clip)).next_attack.and_then(|(t, v)| NextAttack::parse(&v).map(|n| ((t - clip.clip.start).clamp(0.0, len), n)));
+                times.swings.insert(id, SwingClip { hit: hit_time(&clip, keys.keys(id, &clip.clip)).unwrap_or(DEFAULT_HIT).min(len), chain, len });
                 if a.swing.is_some_and(|p| p.next.is_some()) {
                     clips.stats.chained += 1;
                 }
@@ -1268,12 +1294,12 @@ fn start(
             let name = path.rsplit('\\').next().unwrap_or(&path).to_string();
             let opening = a.kind == Move::Reload && opens_reload(&path);
             if st.logged.insert(path.to_ascii_lowercase()) {
-                info!("attack anims: {id:08X} plays {path} ({len:.2} s{}{}){}", if rate == 1.0 { String::new() } else { format!(" at x{rate:.2}") }, hit_time(&clip).map_or(String::new(), |h| format!(", hit at {h:.2} s")), if new_pose.crouched { ", crouched" } else { "" });
+                info!("attack anims: {id:08X} plays {path} ({len:.2} s{}{}){}", if rate == 1.0 { String::new() } else { format!(" at x{rate:.2}") }, hit_time(&clip, keys.keys(id, &clip.clip)).map_or(String::new(), |h| format!(", hit at {h:.2} s")), if new_pose.crouched { ", crouched" } else { "" });
             }
             *st.clips.entry(name).or_default() += 1;
-            let repeat = repeat_of(&clip).filter(|_| !a.melee && !reloads);
+            let repeat = repeat_of(&clip, keys.keys(id, &clip.clip)).filter(|_| !a.melee && !reloads);
             let t = repeat.map_or(0.0, |(from, _)| from);
-            let hit = if a.melee { hit_time(&clip).unwrap_or(DEFAULT_HIT).min(len) } else { 0.0 };
+            let hit = if a.melee { hit_time(&clip, keys.keys(id, &clip.clip)).unwrap_or(DEFAULT_HIT).min(len) } else { 0.0 };
             // A shot that follows a shot still shown at full weight takes over without a
             // fade in, so the arms stay on the shots (module notes).
             let shot = a.kind == Move::Attack && !a.melee;
@@ -1300,6 +1326,8 @@ fn start(
             let play = weapon_group(&clip.clip.name, &path).map(|g| (clips.plays, Arc::from(g)));
             let path = Arc::from(crate::anim_state::strip_meshes(&path));
             new_pose.attack = Some(Attack { play, path, clip, up, down, t, len, rate, repeat, since: 0.0, fade_in, reload: reloads, kind: a.kind, opening, melee: a.melee, hit, on_the_move, head_blow: None });
+            // A weight a script set was for the clip before (`clip_edits.rs`).
+            new_pose.script_weight = None;
             new_pose.lunge_stopped = false;
             new_pose.lunge_last = 0.0;
         }

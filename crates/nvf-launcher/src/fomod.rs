@@ -1885,10 +1885,10 @@ impl UnpackHooks for FomodHooks {
     }
 }
 
-/// Unpack `src` into `dest`. The built-in zip and tar readers come first, and unpack at most
-/// `limit` bytes. An outside tool (`extract_external`) is used only for a format they do not
-/// read (`.7z`, `.rar`) or a file they cannot read as that format at all; an entry they
-/// refused stays refused.
+/// Unpack `src` into `dest`. The built-in zip, 7z and tar readers come first, and unpack at
+/// most `limit` bytes. An outside tool (`extract_external`) is used only for a format they do
+/// not read (`.rar`), a 7z packed in a way the 7z reader does not decode, or a file they cannot
+/// read as that format at all; an entry they refused stays refused.
 fn extract_archive(src: &Path, dest: &Path, limit: u64) -> Result<(), String> {
     std::fs::create_dir_all(dest).map_err(|e| format!("{}: {e}", dest.display()))?;
     let name = src.file_name().and_then(|n| n.to_str()).unwrap_or("").to_ascii_lowercase();
@@ -1901,6 +1901,18 @@ fn extract_archive(src: &Path, dest: &Path, limit: u64) -> Result<(), String> {
             Err(ReadFail::Unreadable(e)) => match extract_external(src, dest, limit) {
                 Ok(()) => reject_links(dest),
                 Err(_) => Err(e),
+            },
+        };
+    }
+    // A .7z by its first bytes or its name: the launcher's own reader first; one packed in a
+    // way it does not decode (or encrypted) goes to an installed 7-Zip (#10482).
+    if kind == Some("7z") || (kind.is_none() && name.ends_with(".7z")) {
+        return match crate::mod_archive::extract_7z_with(src, dest, limit.max(UNPACK_FLOOR), &mut FomodHooks) {
+            Ok(()) => reject_links(dest),
+            Err(ReadFail::Refused(e)) => Err(e),
+            Err(ReadFail::Unreadable(e)) => match extract_external(src, dest, limit) {
+                Ok(()) => reject_links(dest),
+                Err(outside) => Err(format!("{e}. {outside}")),
             },
         };
     }
@@ -2152,14 +2164,15 @@ fn unpacked_exceeds_limit(root: &Path, limit: u64) -> bool {
     false
 }
 
-/// Floor in bytes below which the external-unpacker `UNPACK_MAX_RATIO` does not reject
-/// small highly-compressible `.7z`/`.rar` archives (e.g., blank DDS textures), matching
-/// `COPY_MIN_BYTES` and `mobile/mods.rs`'s floor pattern [design].
-const EXTERNAL_UNPACK_FLOOR: u64 = 16 * 1024 * 1024;
+/// Floor in bytes below which `UNPACK_MAX_RATIO` does not reject a small, highly compressible
+/// `.7z` or `.rar` (blank DDS textures, for example), in the 7z reader and the outside
+/// unpackers alike. 64 MiB [design]: one real mod unpacks from about 190 KB to about 35 MB
+/// [observed: #10524, the coordinator's run of 1,160 mod archives on Windows].
+const UNPACK_FLOOR: u64 = 64 * 1024 * 1024;
 
 /// Unpack with an outside tool, for a format the built-in readers do not read. Each tool first
 /// lists the archive's entries, and every entry must be a file or a folder, every name go
-/// through `rel_path`, and the declared uncompressed total fit within `limit.max(EXTERNAL_UNPACK_FLOOR)`
+/// through `rel_path`, and the declared uncompressed total fit within `limit.max(UNPACK_FLOOR)`
 /// before anything is unpacked: a link written first could carry a later entry out of the mod
 /// folder before `reject_links` looks, and an archive bomb would otherwise bypass
 /// `UNPACK_MAX_RATIO` [design]. A refused entry, an oversized total, or a listing with no
@@ -2167,7 +2180,7 @@ const EXTERNAL_UNPACK_FLOOR: u64 = 16 * 1024 * 1024;
 /// or cannot open the archive, gives way to the next. Which tools, where they are looked for
 /// and in what order: `archive_tools` (#10482).
 fn extract_external(src: &Path, dest: &Path, limit: u64) -> Result<(), String> {
-    let limit = limit.max(EXTERNAL_UNPACK_FLOOR);
+    let limit = limit.max(UNPACK_FLOOR);
     let src_s = src.display().to_string();
     let dest_s = dest.display().to_string();
     /// How a tool's listing is read.
@@ -3170,10 +3183,10 @@ mod tests {
         assert!(super::rel_path("Mod/Plugin.esp").is_ok());
         assert!(super::rel_path("Mod/connect.txt").is_ok());
 
-        // External unpackers apply EXTERNAL_UNPACK_FLOOR so tiny .7z/.rar archives of blank
-        // textures are not tripped by the 100x ratio below 16 MiB.
-        assert_eq!(1024u64.max(super::EXTERNAL_UNPACK_FLOOR), super::EXTERNAL_UNPACK_FLOOR);
-        assert!(super::check_listed_size(&s7z, 1024u64.max(super::EXTERNAL_UNPACK_FLOOR)).is_ok());
+        // External unpackers apply UNPACK_FLOOR so tiny .7z/.rar archives of blank
+        // textures are not tripped by the 100x ratio below 64 MiB.
+        assert_eq!(1024u64.max(super::UNPACK_FLOOR), super::UNPACK_FLOOR);
+        assert!(super::check_listed_size(&s7z, 1024u64.max(super::UNPACK_FLOOR)).is_ok());
     }
 
     #[test]
@@ -3268,6 +3281,64 @@ mod tests {
         let e = stage_error(&archive);
         assert!(e.ends_with(&super::not_file_or_folder("Mod/link")), "{e}");
         assert_eq!(std::fs::read_dir(t.join("inside")).unwrap().count(), 1, "only the archive");
+        let _ = std::fs::remove_dir_all(&t);
+    }
+
+    /// A .7z installs with the launcher's own reader, whatever is installed; a damaged one ends
+    /// the install with a message (#10482).
+    #[test]
+    fn a_7z_mod_installs_without_7_zip_and_a_damaged_one_does_not() {
+        use sevenz_rust2::{ArchiveEntry, ArchiveWriter};
+        let t = std::env::temp_dir().join(format!("nvf-fomod-7z-own-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&t);
+        std::fs::create_dir_all(&t).unwrap();
+        let archive = t.join("Mod.7z");
+        let body: Vec<u8> = (0..60_000u32).map(|i| (i.wrapping_mul(2_654_435_761) >> 13) as u8).collect();
+        let mut w = ArchiveWriter::create(&archive).unwrap();
+        w.push_archive_entry(ArchiveEntry::new_file("Data/Plugin.esp"), Some(&body[..])).unwrap();
+        w.finish().unwrap();
+        let facts = || FactsInput { active: HashSet::new(), present: HashSet::new(), paths: HashSet::new() };
+        let Staged::Tree { from, temp, .. } = stage(&archive, facts()).unwrap() else { panic!("one plugin is not a choice") };
+        assert_eq!(std::fs::read(from.join("Plugin.esp")).unwrap(), body, "{}", from.display());
+        discard(&temp);
+        let mut bytes = std::fs::read(&archive).unwrap();
+        for b in &mut bytes[200..400] {
+            *b ^= 0xA5;
+        }
+        std::fs::write(&archive, &bytes).unwrap();
+        let e = stage_error(&archive);
+        assert!(e.contains("Mod.7z"), "{e}");
+        assert_eq!(std::fs::read_dir(&t).unwrap().count(), 1, "only the archive");
+        let _ = std::fs::remove_dir_all(&t);
+    }
+
+    /// A small .7z that unpacks to more than 100 times its size installs while it stays under
+    /// `UNPACK_FLOOR`, and one past the floor is still refused (#10524).
+    #[test]
+    fn a_small_compressible_7z_installs_under_the_floor_and_not_past_it() {
+        use sevenz_rust2::{ArchiveEntry, ArchiveWriter};
+        let t = std::env::temp_dir().join(format!("nvf-fomod-7z-floor-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&t);
+        std::fs::create_dir_all(&t).unwrap();
+        let make = |name: &str, len: u64| {
+            let archive = t.join(name);
+            let mut w = ArchiveWriter::create(&archive).unwrap();
+            let zeros = std::io::Read::take(std::io::repeat(0), len);
+            w.push_archive_entry(ArchiveEntry::new_file("Textures/blank.dds"), Some(zeros)).unwrap();
+            w.finish().unwrap();
+            archive
+        };
+        let under = make("Under.7z", 8 << 20);
+        let limit = unpack_limit(&under);
+        assert!(limit < 8 << 20, "the test archive unpacks to more than {} times its size", crate::mod_archive::UNPACK_MAX_RATIO);
+        let out = t.join("out-under");
+        extract_archive(&under, &out, limit).unwrap();
+        assert_eq!(std::fs::metadata(out.join("Textures/blank.dds")).unwrap().len(), 8 << 20);
+        let over = make("Over.7z", UNPACK_FLOOR + (1 << 20));
+        let out = t.join("out-over");
+        let e = extract_archive(&over, &out, unpack_limit(&over)).unwrap_err();
+        assert!(e.ends_with(&crate::mod_archive::too_big()), "{e}");
+        assert!(!out.join("Textures").exists(), "nothing unpacked");
         let _ = std::fs::remove_dir_all(&t);
     }
 

@@ -93,6 +93,7 @@ mod extra_camera;
 #[path = "../../../crates/fnv-game/tests/common/mod.rs"]
 mod authored_test_records;
 mod anim_paths;
+mod clip_edits;
 mod actor_feet;
 mod tumble;
 mod menu_view;
@@ -148,6 +149,7 @@ mod decals;
 mod deferred_present;
 mod dismember;
 mod distant_lights;
+mod get_ups;
 mod knockouts;
 mod coop;
 mod emote_play;
@@ -2544,6 +2546,7 @@ fn run_with_args(line: Vec<String>) -> AppExit {
             app.add_plugins(extra_camera::ExtraCameraPlugin);
             // kNVSE's replacement animations on the drawn actors (anim_paths.rs).
             app.add_plugins(anim_paths::AnimPathsPlugin);
+            app.add_plugins(clip_edits::ClipEditsPlugin);
         }
     }
     #[cfg(any(test, debug_assertions, feature = "dev-aids"))]

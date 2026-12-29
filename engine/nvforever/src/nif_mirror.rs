@@ -746,8 +746,11 @@ pub(crate) type NodeQuery<'w, 's> = Query<
     ),
 >;
 
-/// The actors' rigs and both built player models.
-pub(crate) type Rigs<'w, 's> = (Query<'w, 's, (Entity, &'static ActorRig)>, Option<Res<'w, crate::player_body::PlayerBody>>);
+/// The actors' rigs (excluding draw-only full-detail copies) and both built player models.
+pub(crate) type Rigs<'w, 's> = (
+    Query<'w, 's, (Entity, &'static ActorRig), Without<nvf_play::DrawOnly>>,
+    Option<Res<'w, crate::player_body::PlayerBody>>,
+);
 
 pub(crate) fn concrete_view(r: u32, view: ModelView) -> ModelView {
     if r != FormId::PLAYER_REF.0 { ModelView::Reference }
@@ -2427,6 +2430,24 @@ fn mirror_game_impl(
                 _ => None,
             });
         game.scene.set_vertices(r, &node, verts);
+    }
+    // Report every live actor rig's 3D lifecycle to code mods, not only references
+    // watched by NIF-block scripts [design, #10521]. Skipped when no code-mod host
+    // is attached so sessions without code mods pay zero per-frame work.
+    if game.scene.tracks_code_mod_transitions() {
+        let player_third = rigs
+            .1
+            .as_deref()
+            .and_then(|p| p.script_rig_ref(false))
+            .map(|(root, _, _)| root)
+            .filter(|&root| nodes.get(root).is_ok())
+            .map(|root| (FormId::PLAYER_REF, root.to_bits()));
+        let actors = rigs
+            .0
+            .iter()
+            .filter(|&(root, _)| nodes.get(root).is_ok())
+            .map(|(root, rig)| (FormId(rig.reference), root.to_bits()));
+        game.scene.sync_actor_3d(actors.chain(player_third));
     }
 }
 
