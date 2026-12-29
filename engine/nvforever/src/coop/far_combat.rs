@@ -179,7 +179,8 @@ pub(super) fn far_fights(
     let mut still = HashSet::new();
     for (r, _, space, feet, _, _) in undrawn {
         let me = FormId(r);
-        if game.is_dead(me) {
+        // A knockdown can leave a remembered target through the get-up.
+        if game.is_dead(me) || game.is_out_cold(me) {
             continue;
         }
         let dist = |f: [f32; 3]| ((f[0] - feet[0]).powi(2) + (f[1] - feet[1]).powi(2) + (f[2] - feet[2]).powi(2)).sqrt();
