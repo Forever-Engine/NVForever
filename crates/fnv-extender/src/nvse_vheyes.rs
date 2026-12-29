@@ -275,7 +275,7 @@ pub(crate) fn call(g: &mut Game, _ctx: &RunCtx, name: &str, subject: Option<Form
                 .and_then(|(_, item)| g.stored_ammo_of(item).map(|(_, rounds)| rounds));
             XVal::Num(f64::from(rounds.unwrap_or(-1)))
         }
-        "getstoredammotype" | "getstoredammoform" => {
+        "getstoredammotype" | "getstoredammoform" | "getstoredammo" => {
             let ammo = subject
                 .and_then(|r| g.temp_item(r))
                 .filter(|&(owner, _)| owner == FormId::PLAYER_REF && g.remember_weapon_ammos_enabled())

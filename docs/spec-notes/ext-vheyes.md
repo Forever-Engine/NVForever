@@ -39,16 +39,21 @@ NVForever loads a reference's 3D without the original's background clone queue
 
 ## 3. Stored ammunition
 
-`GetStoredAmmoRounds` (alias `GetStoredClip`) and `GetStoredAmmoType` (wiki alias
-`GetStoredAmmoForm`; `vheyes-nvse.dll` 2.2 registers short alias `GetStoredAmmo` at
-opcode `0x3701`) read Stewie's Tweaks `bRememberWeaponAmmos` stored clip rounds and ammo
-form on a player weapon inventory reference, returning `-1` and `0` when disabled, on bare
-or non-weapon references, on NPC inventory references, or before a weapon has been equipped
-[observed: 2026-12-29, `tools/capture/nvse/catalogs/vheyes_stored_ammo_20261229.json`,
-`vh_sa_01_stored_ammo_lifecycle`]. NVForever records per-weapon `(ammo, rounds)` in
-`vheyes.stored_ammo` on player `EquipItem` when `bRememberWeaponAmmos` is enabled (via
-Stewie INI or `Game::set_remember_weapon_ammos`) and persists it across `UnequipItem`;
-`nvf-play` live reload/ammo-switch sync is not wired yet.
+`GetStoredAmmoRounds` (alias `GetStoredClip`) and `GetStoredAmmoType` (live-observed
+short alias `GetStoredAmmo`, plus wiki alias `GetStoredAmmoForm`) read Stewie's Tweaks
+`bRememberWeaponAmmos` stored clip rounds and ammo form on a player weapon inventory
+reference, returning `-1` and `0` when disabled, on unprefixed `SetGameMainLoopCallback`
+(`PlayerREF`) calls, on explicit `Player`/NPC/door references, on NPC weapon inventory
+references, or before a weapon has been equipped [observed: 2026-12-29,
+`tools/capture/nvse/catalogs/vheyes_stored_ammo_20261229.json`,
+`vh_sa_01_stored_ammo_lifecycle`; true absent-subject (`GetSelf == 0`) behavior remains
+unverified]. NVForever records per-weapon `(ammo, rounds)` in `vheyes.stored_ammo` on
+first player `EquipItem` when `bRememberWeaponAmmos` is enabled (explicit host override
+via `Game::set_remember_weapon_ammos` takes precedence over Stewie INI files), picking
+the first carried compatible ammo and `min(clip_size, carried)` when no runtime clip
+state exists yet, preserving any existing stored entry on re-equip, persisting across
+`UnequipItem`, and clearing when the player no longer carries the weapon
+[design/partial: `nvf-play` live reload/ammo-switch sync is not wired yet].
 
 With `bRememberWeaponAmmos = 1`:
 

@@ -219,6 +219,9 @@ fn remove_item_now(g: &mut Game, ctx: &Ctx, a: &Args) -> Result<Value, String> {
     for item in items(g, a.form(0)?) {
         let n = g.world.remove_item(from, item, count).map_err(|e| e.to_string())?;
         if n > 0 {
+            if from == FormId::PLAYER_REF && g.world.item_count(from, item).unwrap_or(0) == 0 {
+                g.vheyes.stored_ammo.remove(&item);
+            }
             g.emit(EventKind::ItemRemoved { from, item, count: n, silent });
         }
     }

@@ -25,18 +25,20 @@
     {
       "id": "vheyes_stored_ammo_20261229",
       "title": "VHeyes NVSE 2.2 Stored Ammo Getters",
-      "extender": "xNVSE 6.4.9 + JIP LN 57.30 + VHeyes NVSE 2.2",
+      "extender": "xNVSE 6.4.9 + JIP LN 57.30 + lStewieAl's Tweaks 10.00 + VHeyes NVSE 2.2",
       "required_plugins": [
         "jip_nvse.dll",
+        "nvse_stewie_tweaks.dll",
         "vheyes-nvse.dll"
       ],
       "probes": [
         {
           "id": "vh_sa_01_stored_ammo_lifecycle",
           "bucket": "A",
-          "extender": "xNVSE 6.4.9 + JIP LN 57.30 + VHeyes NVSE 2.2",
+          "extender": "xNVSE 6.4.9 + JIP LN 57.30 + lStewieAl's Tweaks 10.00 + VHeyes NVSE 2.2",
           "required_plugins": [
             "jip_nvse.dll",
+            "nvse_stewie_tweaks.dll",
             "vheyes-nvse.dll"
           ],
           "optional_extender": false,
@@ -45,14 +47,15 @@
           "requires_fixture": false,
           "requires_isolated_staging": true,
           "spec_file": "docs/spec-notes/ext-vheyes.md",
-          "spec_line": 56,
+          "spec_line": 61,
           "functions_tested": [
             "GetStoredAmmoRounds",
             "GetStoredClip",
-            "GetStoredAmmoType"
+            "GetStoredAmmoType",
+            "GetStoredAmmo"
           ],
-          "claim": "Verify GetStoredAmmoRounds/GetStoredClip and GetStoredAmmoType/GetStoredAmmo return -1/0 on bare, Player, NPC, door, never-equipped player weapon inventory ref, and NPC-equipped weapon inventory ref; and when bRememberWeaponAmmos=1 is active, return stored clip count and ammo FormID on the player weapon inventory ref both while equipped and after unequipping (or -1/0 when bRememberWeaponAmmos=0).",
-          "expected": "Bare/non-weapon/pre-equip/NPC return -1 and 0; with bRememberWeaponAmmos=1, player weapon inventory ref returns 12 and 00004241 both while equipped and after unequipping; with bRememberWeaponAmmos=0, all return -1 and 0.",
+          "claim": "Verify GetStoredAmmoRounds/GetStoredClip and GetStoredAmmoType/GetStoredAmmo return -1/0 on unprefixed SetGameMainLoopCallback (PlayerREF) calls, explicit Player/NPC/door refs, never-equipped player weapon inventory ref, and NPC-equipped weapon inventory ref; across two Stewie INI runs, return stored clip count and ammo FormID on the player weapon inventory ref while equipped and after unequipping when bRememberWeaponAmmos=1, and -1/0 throughout when bRememberWeaponAmmos=0.",
+          "expected": "Unprefixed/non-weapon/pre-equip/NPC return -1 and 0 in both runs; with bRememberWeaponAmmos=1, player weapon inventory ref returns 12 and 00004241 both while equipped and after unequipping; with bRememberWeaponAmmos=0, player weapon inventory ref returns -1 and 0 throughout.",
           "script_lines": [
             "ref rDoc = GetFormFromMod \"FalloutNV.esm\" \"104C0F\"",
             "ref rDoor = GetFormFromMod \"FalloutNV.esm\" \"103E61\"",

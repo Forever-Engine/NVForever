@@ -24,23 +24,34 @@ pub struct VheyesState {
     /// Stewie's Tweaks `bRememberWeaponAmmos` stored ammo per player weapon base form:
     /// weapon base `FormId` -> `(ammo_form, clip_rounds)`.
     pub stored_ammo: HashMap<FormId, (FormId, i32)>,
-    /// Whether `bRememberWeaponAmmos` (`keep_chosen_ammo`) is enabled by the host.
-    pub remember_weapon_ammos: bool,
+    /// Optional host override for `bRememberWeaponAmmos` (`keep_chosen_ammo`):
+    /// `Some(v)` overrides Stewie INI files; `None` defers to Stewie INI files.
+    pub remember_weapon_ammos: Option<bool>,
 }
 
 impl Game<'_> {
-    /// Whether Stewie's Tweaks `bRememberWeaponAmmos` is active (explicitly set on
-    /// `VheyesState` or enabled via Stewie INI files in `mod_files`).
+    /// Whether Stewie's Tweaks `bRememberWeaponAmmos` is active: an explicit host
+    /// override (`set_remember_weapon_ammos`) takes precedence over Stewie INI files in
+    /// `mod_files`.
     pub fn remember_weapon_ammos_enabled(&self) -> bool {
-        self.vheyes.remember_weapon_ammos
-            || crate::stewie_inis::query_value(&self.mod_files, "bRememberWeaponAmmos", "Tweaks")
+        match self.vheyes.remember_weapon_ammos {
+            Some(enabled) => enabled,
+            None => crate::stewie_inis::query_value(&self.mod_files, "bRememberWeaponAmmos", "Tweaks")
                 .and_then(|v| crate::stewie_inis::parse_ini_bool(&v))
-                .unwrap_or(false)
+                .unwrap_or(false),
+        }
     }
 
-    /// Enable or disable `bRememberWeaponAmmos` tracking for VHeyes stored-ammo getters.
+    /// Explicitly override `bRememberWeaponAmmos` tracking for VHeyes stored-ammo
+    /// getters (`true` or `false` takes precedence over Stewie INI files).
     pub fn set_remember_weapon_ammos(&mut self, enabled: bool) {
-        self.vheyes.remember_weapon_ammos = enabled;
+        self.vheyes.remember_weapon_ammos = Some(enabled);
+    }
+
+    /// Clear any explicit host override so `remember_weapon_ammos_enabled` defers to
+    /// Stewie INI files again.
+    pub fn clear_remember_weapon_ammos_override(&mut self) {
+        self.vheyes.remember_weapon_ammos = None;
     }
 
     /// Record stored ammo `(ammo, rounds)` for a player weapon base form.
@@ -53,12 +64,18 @@ impl Game<'_> {
         self.vheyes.stored_ammo.get(&weapon).copied()
     }
 
-    /// Snapshot the player's loaded ammo type and clip rounds when equipping `weapon`
+    /// Snapshot the player's loaded ammo type and clip rounds on first equip of `weapon`
     /// while `bRememberWeaponAmmos` is enabled [observed: 2026-12-29,
     /// `tools/capture/nvse/catalogs/vheyes_stored_ammo_20261229.json`,
-    /// `vh_sa_01_stored_ammo_lifecycle`].
+    /// `vh_sa_01_stored_ammo_lifecycle`; design/partial: preserves any existing stored
+    /// entry on re-equip rather than overwriting a partial clip, and when no runtime clip
+    /// state exists yet falls back to the first carried compatible ammo and
+    /// `min(clip_size, carried)`].
     pub(crate) fn record_stored_ammo_on_equip(&mut self, weapon: FormId) {
         if !self.remember_weapon_ammos_enabled() {
+            return;
+        }
+        if self.vheyes.stored_ammo.contains_key(&weapon) {
             return;
         }
         if !self.world.resolve_item(weapon).is_some_and(|it| it.kind == fnv_sim::forms::ItemKind::Weapon) {
