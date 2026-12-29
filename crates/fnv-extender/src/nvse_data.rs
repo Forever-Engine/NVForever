@@ -116,6 +116,7 @@ pub(crate) fn call(g: &mut Game, name: &str, subject: Option<FormId>, args: &[XV
             g.snapshot_combat_style(f, id);
             g.snapshot_sound_traits(f, id);
             g.snapshot_explosion_traits(f, id);
+            g.snapshot_impact_decal(f, id);
             g.snapshot_sound_flags(f, id);
             g.snapshot_magic_traits(f, id);
             g.snapshot_magic_effects(f, id);

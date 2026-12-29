@@ -38,15 +38,6 @@ the bullet and note the ruling in the spec it links to.
   ordinary blow; (c) leave it, if the original is the same. Observer check 253 asks the
   original. Until you rule, nothing changes
   ([combat rules](spec-notes/combat-rules.md), "Knockback").
-- **How often should creatures and melee fighters strike (#9452, #6083)?** Measured in the
-  original against a player standing still [observed: campaign `creature_blows`,
-  2026-12-24]: a mole rat every 3.4 s, a gecko 2.6 s, a radscorpion 2.4 s, a super mutant
-  with a sledge 2.2 s, a deathclaw 1.6 s, with uneven pauses. Ours: 1.2, 0.7, 1.5, 1.2 and
-  1.5 s. Each blow does the same damage as in the original, so a mole rat hurts you 2.4
-  times and a gecko 2.6 times as fast. Options: (a) the original's pace per creature; (b) the
-  recovery after a run of blows in PR #7297, whose mutant struck every 2.2 to 2.4 s;
-  (c) leave it. Until you rule, nothing changes ([combat rules](spec-notes/combat-rules.md)
-  §10.2).
 - **Should hits on a foe already fighting you stop being sneak criticals for 10 s after it
   last detected you (#9215)?** Your rule of 2026-10-25, "all unseen hits from a sneaking
   player are criticals", stands and nothing about it changed: a foe that turns its back in
@@ -56,14 +47,6 @@ the bullet and note the ruling in the spec it links to.
   knew it to be, and goes on firing at one in its plain view that it does not detect (a
   Stealth Boy, the dark; #9213). What the original does with such a hit is observer check
   9215-fighter-that-turns-its-back ([alert](design/alert.md) §2).
-- **Should a cloaked foe who does not sneak start and hold a fight (#10085)?** Ours: being
-  detected under a cloak starts no fight, and a foe that keeps quiet is lost 10 s after its
-  last shot (#9149, #9881, #9213; from player reports and captures with a Stealth Boy).
-  [observed: #9907, det_11 and det_12] In 48 of 48 later trials (Chameleon 75, set on the
-  player or an NPC by script) a hostile attacked such a target, and the cloak alone ended no
-  fight within 28 s; only with sneaking did it hide them. The two sets of captures
-  contradict each other, and why is not known; both sides are on the issue. Until you rule,
-  nothing changes ([detection](design/detection.md) §9).
 - **Automatic device switching (#2200).** [design, #2200] Switch the saved two-device
   choice on fresh use, default ON with a Controls/INI opt-out; ignore only the switching
   press edge, preserve all releases, and require the old device idle at frame start with
@@ -437,6 +420,14 @@ the bullet and note the ruling in the spec it links to.
   the console. ([shared progress §6](design/coop-shared-progress.md),
   `crates/fnv-game/src/story_guards.rs`)
 
+- **An NPC's greeting through a wall (#10301): keep your rule of 2026-10-23?** Your rule: an
+  NPC does not start a conversation through a wall or a closed door (Davison, Harland). In
+  the original Chris Haversam does: he opened it 371 units away behind a wall, a second after
+  the player came in, within his package's target distance [observed:
+  p146_chris_after_both_intercoms_10301]. Ours keeps the rule, so he walks up until nothing
+  is between and greets then. Rule for the original's way and every NPC with such a package
+  greets from behind walls again, those two among them.
+  ([packages §3](spec-notes/packages.md))
 - **A package's end idle can hold an NPC back from its next walk (#9506): two exceptions to
   your rule of 2026-10-31.** Your rule: an NPC breaks out of an idle as soon as it has
   somewhere to go. (1) The end idle of a Must Complete package plays to its end first, as in

@@ -8,7 +8,7 @@ paths = [
   "engine/nvforever/src/world*.rs", "engine/nvf-terrain/src/grass*", "engine/nvforever/src/terrain_bridge/grass*", "engine/nvforever/src/grass*", "engine/nvf-terrain/src/tree*", "engine/nvforever/src/terrain_bridge/tree*",
   "engine/nvf-terrain/src/water*", "engine/nvforever/src/terrain_bridge/water*", "engine/nvforever/src/imposters.rs", "engine/nvforever/src/reflection.rs",
   "engine/nvforever/src/emittance.rs", "engine/nvf-terrain/src/underwater.rs", "engine/nvforever/src/terrain_bridge/underwater.rs", "engine/nvf-terrain/src/ripples.rs", "engine/nvforever/src/terrain_bridge/ripples.rs",
-  "engine/nvforever/src/particles.rs", "engine/nvforever/src/fly.rs", "engine/nvforever/src/main.rs",
+  "engine/nvforever/src/particles.rs", "engine/nvforever/src/fly.rs", "engine/nvforever/src/main.rs", "engine/nvf-cli/src/**", "engine/nvforever/src/cli.rs",
   "crates/fnv-nif/", "crates/fnv-dds/", "crates/fnv-spt/", "crates/fnv-bsa/", "crates/fnv-vfs/",
   "crates/fnv-world/src/land.rs", "crates/fnv-world/src/grass.rs", "crates/fnv-world/src/imposter.rs",
   "crates/fnv-world/src/index.rs", "crates/fnv-world/src/placed.rs",

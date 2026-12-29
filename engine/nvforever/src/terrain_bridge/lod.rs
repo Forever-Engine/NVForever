@@ -168,6 +168,20 @@ impl BlockContents {
     }
 }
 
+/// [design] The share of [`REBUILD_BUDGET_MS`] object blocks get for themselves when terrain
+/// has spent the frame's budget (1 ms at 60 fps). Most blocks take a small part of a
+/// millisecond, so one block a frame, as before, left a row of new squares waiting a frame
+/// for each square nearer than them: up to 43 frames in a row on a GTX 1050 (#10534).
+const BLOCK_SHARE: f32 = 0.25;
+
+/// Whether an object block waits for a later frame: `blocks` were built in this one, taking
+/// `blocks_ms`, and terrain and blocks together have taken `spent_ms` of `budget_ms`. The
+/// first block always goes through; the next ones while the frame's budget lasts, or their
+/// own share of it ([`BLOCK_SHARE`]).
+fn block_waits(blocks: usize, blocks_ms: f32, spent_ms: f32, budget_ms: f32) -> bool {
+    blocks > 0 && spent_ms >= budget_ms && blocks_ms >= budget_ms * BLOCK_SHARE
+}
+
 impl LodState {
     pub fn new(world: &WorldData, settings: LodSettings, enabled: bool, gen: Option<GenState>) -> LodState {
         // A child with Use LOD Data shows its parent's files (`WorldIndex::lod_world`, #2345).
@@ -381,6 +395,7 @@ pub fn update_lod(
     }
     lod.chosen = chosen;
     let squares = std::mem::take(&mut lod.squares);
+    let ms = |t: std::time::Instant| t.elapsed().as_secs_f32() * 1000.0;
     let blocks_started = std::time::Instant::now();
     let mut blocks_this_frame = 0usize;
     let mut waiting = 0usize;
@@ -416,8 +431,9 @@ pub fn update_lod(
                 // main-thread time too), and wait for a later frame. New squares used to
                 // skip the budget (#1038); waiting costs a little more pop-in at the
                 // view's edge, nearest squares first (`squares` is sorted). The first
-                // block of the frame goes through whatever terrain spent above (#1058).
-                if blocks_this_frame > 0 && over_budget(rebuilt) {
+                // block of the frame goes through whatever terrain spent above (#1058),
+                // and more of them within the blocks' own share (`block_waits`, #10534).
+                if block_waits(blocks_this_frame, ms(blocks_started), ms(started), budget_ms) {
                     if models.data.vfs.exists(&bp) {
                         models.request_model_with_cpu(&bp);
                     }
@@ -462,7 +478,6 @@ pub fn update_lod(
     if rebuilt > 0 {
         pace.spent(started.elapsed());
     }
-    let ms = |t: std::time::Instant| t.elapsed().as_secs_f32() * 1000.0;
     let (blocks_ms, update_ms) = (ms(blocks_started), ms(update_started));
     let st = &mut lod.block_stats;
     st.most_in_frame = st.most_in_frame.max(blocks_this_frame);
@@ -745,6 +760,21 @@ mod tests {
 
     fn square(lo: Grid, hi: Grid) -> HashSet<Grid> {
         (lo.0..=hi.0).flat_map(|x| (lo.1..=hi.1).map(move |y| (x, y))).collect()
+    }
+
+    #[test]
+    fn blocks_keep_a_share_of_the_frame_when_terrain_spent_the_budget() {
+        // The first block of a frame goes through whatever terrain took (#1058).
+        assert!(!block_waits(0, 0.0, 9.0, 4.0));
+        // Terrain took everything: blocks go on until their own share is used (#10534).
+        assert!(!block_waits(1, 0.1, 6.0, 4.0));
+        assert!(!block_waits(12, 0.9, 6.0, 4.0));
+        assert!(block_waits(13, 1.0, 6.0, 4.0));
+        // Terrain took little: blocks have what is left of the whole budget.
+        assert!(!block_waits(40, 3.0, 3.9, 4.0));
+        assert!(block_waits(40, 3.0, 4.0, 4.0));
+        // A smaller budget (stream_pace.rs, above 60 fps) makes the share smaller too.
+        assert!(block_waits(2, 0.25, 1.0, 1.0));
     }
 
     #[test]
@@ -1188,6 +1218,7 @@ mod tests {
             missing_diffuse: None,
             block: 0,
             skin: None,
+            hidden_at_rest: false,
         };
         let white = mat(&mut materials, None);
         let textured = mat(&mut materials, Some(images.add(Image::default())));

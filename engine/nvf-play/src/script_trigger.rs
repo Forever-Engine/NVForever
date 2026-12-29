@@ -63,11 +63,24 @@
 //!   without a Leave; an actor that is disabled, dies or leaves the loaded cells leaves
 //!   its triggers with one [hypothesis]. A trigger whose cell unloads is left without a
 //!   Leave by the actors still in it (they stay inside, the cell only went out of reach),
-//!   but **the player** leaves it with one: the cell unloads because the player went
-//!   away (fast travel, a door, a script's MoveTo) [design, #2449: the Boomers'
-//!   NellisArtilleryScript counts the actors in its field in and out, and a player who
-//!   fast-travelled out of the field stayed counted, so the barrage never stopped after
-//!   the Boomers took the player in; [`leave_reported`]].
+//!   **the player included**: the player who went away (a door, fast travel, a script's
+//!   MoveTo) is kept inside while away and settled on coming back ([`Triggers::away`],
+//!   "The player away" below, #10248). Another player's actor in co-op still leaves with
+//!   a Leave as its cell unloads behind it [design, #2449, not measured; [`settle`]].
+//! - **The player away** (#10248) [observed: p129a_leave_of_a_box_in_another_cell_10248,
+//!   2026-12-27, two ordinary boxes of FalloutNV.esm, the player moved by `coc` and
+//!   MoveTo]: while the player is in another cell, the trigger runs nothing for them.
+//!   On the first frame its cell is loaded again, one back outside the volume leaves it
+//!   then, with its OnTriggerLeave; one back inside it gets neither a Leave nor a new
+//!   Enter, and is inside as before. A second place in between, and a save made while
+//!   away, keep it so (the away pair is saved). Until #10248 the player left with a Leave
+//!   as the cell unloaded [design, #2449]: going from the Temple of the Union's yard into
+//!   a house turned the Temple hostile in TTW, whose MS06TempleBorderScript treats the
+//!   player's leaving its box as leaving the yard. A trigger whose cell was purged from
+//!   memory meanwhile is settled the same way [hypothesis: not measured]. Touching only a
+//!   side with the body counts as entering, stepping back as one leave [observed:
+//!   p129b_touching_the_edge_of_a_box_10248: the enter came with the player's centre 28
+//!   units from the side, the leave at 32], which the capsule test already does.
 //! - **Co-op**: another player's actor (`Game::coop_actors`) that is dead or disabled because
 //!   that player is down, out of touch or loading stays in the triggers it was in
 //!   ([`kept_by_stand_ins`]); one whose player left the game leaves them.
@@ -130,9 +143,9 @@ pub struct Triggers {
     actors_by_cell: HashMap<FormId, Vec<FormId>>,
     /// (trigger, actor) pairs touching after the last frame.
     pub inside: BTreeSet<(FormId, FormId)>,
-    /// (trigger, actor) pairs that were inside when the trigger's cell unloaded, the
-    /// player's left out: still inside as far as the scripts know, judged again when the
-    /// cell loads (module notes, "Away").
+    /// (trigger, actor) pairs that were inside when the trigger's cell unloaded: still
+    /// inside as far as the scripts know, judged again when the cell loads (module notes,
+    /// "Away" and "The player away"). Another player's actor in co-op is not kept.
     pub away: BTreeSet<(FormId, FormId)>,
     /// A save from before the away pairs were kept was loaded: once the first frame's
     /// triggers have run, actors a lost Leave left undressed are dressed
@@ -843,9 +856,11 @@ pub fn update(rt: &mut Runtime, play: &PlayWorld, phys: &PhysState, assets: Opti
             now.extend(objects.iter().copied().filter(|(t, o)| (rt.triggers.from_model.contains(t) || rt.triggers.named.names.contains_key(t)) && rt.game.present(*o)));
         }
     }
-    // The pairs kept while their trigger's cell was out of reach: those whose cell is
+    // The pairs kept while their trigger's cell was out of reach: an NPC's whose cell is
     // loaded again come back now (below: a Leave, then an Enter for one still touching);
-    // the rest still count as inside, so their trigger's cell staying away keeps them.
+    // the player's stay in `before` and are judged as any pair inside (a Leave if not
+    // touching, nothing if touching, #10248); the rest still count as inside, so their
+    // trigger's cell staying away keeps them.
     let back = returning(&mut rt.triggers.away, |t| trigger_cell_loaded(&rt.game, t));
     let mut before: BTreeSet<(FormId, FormId)> = rt.triggers.inside.union(&rt.triggers.away).copied().collect();
     // [design] Losing permission is not a physical exit. Neither a held
@@ -931,9 +946,20 @@ pub fn update(rt: &mut Runtime, play: &PlayWorld, phys: &PhysState, assets: Opti
     for &(t, a) in &ch.left {
         let loaded = trigger_cell_loaded(g, t);
         let present = g.present(t);
-        // Another player goes away as the host's own does (`as_player`): it leaves with a
-        // Leave though the cell unloads behind it.
+        // Another player's actor goes away as the host's own did before #10248
+        // (`as_player`): it leaves with a Leave though the cell unloads behind it.
         let side = g.as_player(a);
+        let end = settle(a, side, present, loaded);
+        // The player went where the trigger's cell is not loaded: kept inside, settled on
+        // coming back (module notes, "The player away", #10248). Before the players'
+        // rules below: it has not left, so it takes no other player's Leave.
+        if a == FormId::PLAYER_REF && end == Gone::KeepAway {
+            if !rt.triggers.away.contains(&(t, a)) {
+                bevy::log::info!("script: player kept inside trigger {} while its cell is not loaded", g.data.name(t));
+            }
+            away.insert((t, a));
+            continue;
+        }
         // One that left the game inside a trigger the players set off as one side leaves
         // it as the player: its actor is no player's any more.
         let gone = rt.triggers.stand_ins.contains(&a) && !g.is_coop_actor(a) && g.coop_shared_triggers().contains(&t);
@@ -956,7 +982,7 @@ pub fn update(rt: &mut Runtime, play: &PlayWorld, phys: &PhysState, assets: Opti
             }
             continue;
         }
-        if leave_reported(side, present, loaded) {
+        if end == Gone::Leave {
             #[cfg(test)]
             {
                 rt.triggers.left += 1;
@@ -966,7 +992,7 @@ pub fn update(rt: &mut Runtime, play: &PlayWorld, phys: &PhysState, assets: Opti
         } else if rt.triggers.named.names.get(&t).is_some_and(|n| n.contains(&a)) {
             // An object is not kept: back with the cell it would enter a second time.
             continue;
-        } else if kept_away(side, present, loaded) {
+        } else if end == Gone::KeepAway {
             if !rt.triggers.away.contains(&(t, a)) {
                 bevy::log::info!("script: {} kept inside trigger {} while its cell is not loaded", who(g, a), g.data.name(t));
             }
@@ -1084,29 +1110,45 @@ fn trigger_cell_loaded(g: &fnv_game::Game, t: FormId) -> bool {
     g.cell_of(t).is_some_and(|c| g.loaded_cells.contains(&c))
 }
 
-/// Takes out of `away` the pairs whose trigger's cell `loaded` says is back, and returns
-/// them: each is left with an OnTriggerLeave and, if still touching, entered again on
-/// this frame (module notes, "Away"); the pairs still away stay kept.
+/// Takes out of `away` the pairs of NPCs whose trigger's cell `loaded` says is back, and
+/// returns them: each is left with an OnTriggerLeave and, if still touching, entered
+/// again on this frame (module notes, "Away"); the pairs still away stay kept. The
+/// player's pairs stay too: they count as inside on this frame, so one touching the
+/// volume again gets neither a Leave nor an Enter, and one that is not leaves it with
+/// its Leave (module notes, "The player away", #10248).
 fn returning(away: &mut BTreeSet<(FormId, FormId)>, loaded: impl Fn(FormId) -> bool) -> Vec<(FormId, FormId)> {
-    let back: Vec<_> = away.iter().copied().filter(|&(t, _)| loaded(t)).collect();
+    let back: Vec<_> = away.iter().copied().filter(|&(t, a)| a != FormId::PLAYER_REF && loaded(t)).collect();
     for p in &back {
         away.remove(p);
     }
     back
 }
 
-/// Whether `actor` leaving trigger `t` runs its OnTriggerLeave (module notes): not when
-/// the trigger was disabled or deleted (`present` false); when the trigger's cell is no
-/// longer loaded, only for the player, who is the one that went away (#2449).
-fn leave_reported(actor: FormId, present: bool, loaded: bool) -> bool {
-    present && (loaded || actor == FormId::PLAYER_REF)
+/// How a pair that no longer touches its trigger ends this frame ([`settle`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Gone {
+    /// It leaves, with the trigger's OnTriggerLeave.
+    Leave,
+    /// It is kept as inside while the trigger's cell is not loaded ([`Triggers::away`]).
+    KeepAway,
+    /// It is forgotten without a Leave: the trigger was disabled or deleted.
+    Drop,
 }
 
-/// Whether `actor`, no longer touching trigger `t`, is kept as inside it
-/// ([`Triggers::away`]): the trigger is still there but its cell is not loaded, and the
-/// actor is not the player (who left it with a Leave, [`leave_reported`]).
-fn kept_away(actor: FormId, present: bool, loaded: bool) -> bool {
-    present && !loaded && actor != FormId::PLAYER_REF
+/// How `actor` (`side`: `Game::as_player`'s answer for it), no longer touching a trigger
+/// that is `present` and whose cell is `loaded` or not, ends (module notes): without a
+/// Leave when the trigger was disabled or deleted; with one when its cell is loaded; kept
+/// as inside when it is not, the player included (#10248), except another player's actor
+/// in co-op, which goes away as the player did before #10248 and leaves (#2449) [design:
+/// the other players were not measured].
+fn settle(actor: FormId, side: FormId, present: bool, loaded: bool) -> Gone {
+    if !present {
+        Gone::Drop
+    } else if loaded || (side == FormId::PLAYER_REF && actor != FormId::PLAYER_REF) {
+        Gone::Leave
+    } else {
+        Gone::KeepAway
+    }
 }
 
 #[cfg(test)]
@@ -1173,37 +1215,44 @@ mod tests {
         assert_eq!(trigger_changes(&BTreeSet::new(), &now).entered, vec![(field, player)]);
     }
 
-    /// #2449: the player fast-travelling out of the Boomers' artillery field (its cell
-    /// unloads) leaves the trigger with an OnTriggerLeave, so the script counts the
-    /// player out; an NPC left behind in an unloaded cell is still inside; a disabled
-    /// trigger reports no leave.
+    /// #10248 (p129a): the player no longer touching a trigger whose cell is not loaded
+    /// is kept inside, as an NPC is (#8724); with the cell loaded both leave with a
+    /// Leave; a disabled trigger gives none. Another player's actor in co-op still leaves
+    /// as its cell unloads behind it (#2449, not measured, left as it was).
     #[test]
-    fn the_player_leaves_a_trigger_whose_cell_unloads() {
-        let npc = FormId(0x0010_0000);
-        assert!(leave_reported(FormId::PLAYER_REF, true, true));
-        assert!(leave_reported(npc, true, true));
-        assert!(leave_reported(FormId::PLAYER_REF, true, false), "the player went away: the leave runs");
-        assert!(!leave_reported(npc, true, false), "an NPC in an unloaded cell stays inside");
-        assert!(!leave_reported(FormId::PLAYER_REF, false, true), "a disabled trigger reports none");
-        assert!(!leave_reported(FormId::PLAYER_REF, false, false));
+    fn who_leaves_who_is_kept_and_who_is_dropped() {
+        let (p, npc, guest) = (FormId::PLAYER_REF, FormId(0x0010_0000), FormId(0xFF00_0801));
+        // (actor, its side, present, loaded) -> the end.
+        let rows = [
+            ((p, p, true, true), Gone::Leave),
+            ((p, p, true, false), Gone::KeepAway),
+            ((p, p, false, true), Gone::Drop),
+            ((p, p, false, false), Gone::Drop),
+            ((npc, npc, true, true), Gone::Leave),
+            ((npc, npc, true, false), Gone::KeepAway),
+            ((npc, npc, false, false), Gone::Drop),
+            ((guest, p, true, true), Gone::Leave),
+            ((guest, p, true, false), Gone::Leave),
+            ((guest, p, false, false), Gone::Drop),
+        ];
+        for ((a, side, present, loaded), end) in rows {
+            assert_eq!(settle(a, side, present, loaded), end, "{a} present {present} loaded {loaded}");
+        }
     }
 
     /// #8724, #9127: an NPC inside a trigger whose cell unloads is kept as inside; when
     /// the cell is loaded again every kept one leaves it (its OnTriggerLeave, run with
     /// the package it has by then) and one still touching is entered again after it
-    /// (o46a, o43g). The player is not kept (it left with a Leave), nor anyone in a
-    /// trigger that was disabled.
+    /// (o46a, o43g). Nobody in a trigger that was disabled is kept. (The player is kept
+    /// too, but settled otherwise when back: [`returning`] leaves its pairs out, #10248.)
     #[test]
     fn an_npc_in_a_trigger_whose_cell_unloads_leaves_and_reenters_when_the_cell_is_back() {
         let (dorm, gone, stays) = (FormId(0x000E_297E), FormId(0x000E_2975), FormId(0x000E_2979));
         let (elsewhere, far) = (FormId(0x0001_0000), FormId(0x0001_0001));
+        let kept_away = |a: FormId, present: bool, loaded: bool| settle(a, a, present, loaded) == Gone::KeepAway;
         assert!(kept_away(gone, true, false));
         assert!(!kept_away(gone, true, true), "its cell loaded: it left, with a Leave");
         assert!(!kept_away(gone, false, false), "a disabled trigger keeps no one");
-        assert!(!kept_away(FormId::PLAYER_REF, true, false), "the player left it with a Leave");
-        for (present, loaded) in [(true, true), (true, false), (false, true), (false, false)] {
-            assert!(!(leave_reported(gone, present, loaded) && kept_away(gone, present, loaded)), "never both");
-        }
         // The cell unloads with both inside: nobody touches anything, both are kept.
         let inside = BTreeSet::from([(dorm, gone), (dorm, stays)]);
         let ch = trigger_changes(&inside, &BTreeSet::new());
@@ -1220,6 +1269,10 @@ mod tests {
         assert_eq!(ch.entered, vec![(dorm, stays)], "the one still touching is entered again after its Leave");
         assert_eq!(ch.left, vec![(elsewhere, far)], "the one still away is judged as before");
         assert!(kept_away(far, true, false), "and stays kept");
+        // The player's pair in a trigger whose cell is back is not one of them.
+        let mut away = BTreeSet::from([(dorm, FormId::PLAYER_REF), (dorm, gone)]);
+        assert_eq!(returning(&mut away, |t| t == dorm), vec![(dorm, gone)]);
+        assert_eq!(away, BTreeSet::from([(dorm, FormId::PLAYER_REF)]), "judged as one inside (#10248)");
         // Until #9127: the pairs counted as inside, so the one still there got neither.
         let ch = trigger_changes(&inside, &now);
         assert!(ch.entered.is_empty());
@@ -1262,6 +1315,8 @@ mod tests {
 
         const CELL_A: FormId = FormId(0xA00);
         const CELL_B: FormId = FormId(0xA01);
+        /// A second place for the player to go on to while away (#10248).
+        const CELL_C: FormId = FormId(0xA02);
         const SCPT_HIT: FormId = FormId(0xA10);
         const SCPT_HIT_WITH: FormId = FormId(0xA11);
         const ACTI_BASE: FormId = FormId(0xA20);
@@ -1382,7 +1437,7 @@ mod tests {
                 placed_rec(b"REFR", NAMED_REF, "NamedRef", ACTI_NAMED_BASE, NAMED_AT, Some([50.0, 50.0, 50.0]), None),
             ]
             .concat();
-            let cells_inner = [cell_entry(CELL_A, "CacheCellA", &cell_a_refs), cell_entry(CELL_B, "CacheCellB", &cell_b_refs)].concat();
+            let cells_inner = [cell_entry(CELL_A, "CacheCellA", &cell_a_refs), cell_entry(CELL_B, "CacheCellB", &cell_b_refs), cell_entry(CELL_C, "CacheCellC", &[])].concat();
             let cell_top = grup(*b"CELL", 0, &grup(0i32.to_le_bytes(), 2, &grup(0i32.to_le_bytes(), 3, &cells_inner)));
             let raw = [
                 header,
@@ -1864,6 +1919,161 @@ mod tests {
             assert_eq!(frame(rt, &mut sim, &play, &phys), (0, 1), "left, not entered");
             assert!(rt.triggers.away.is_empty() && !rt.triggers.inside.contains(&(TRIG_REF, NPC_REF)));
             assert_eq!(frame(rt, &mut sim, &play, &phys), (0, 0));
+        }
+
+        /// The player goes to `cell`: its cells load, the others unload.
+        fn player_goes(rt: &mut Runtime, sim: &mut SimState, cell: FormId) {
+            with_world(rt, sim, |rt| {
+                rt.game.world.get(FormId::PLAYER_REF).unwrap().cell = Some(cell);
+                rt.game.player_entered(Some(cell));
+            });
+        }
+
+        /// One update with the player's feet at `feet`: the frame's (entered, left) counts.
+        fn frame_at(rt: &mut Runtime, sim: &mut SimState, play: &PlayWorld, phys: &PhysState, feet: [f32; 3]) -> (u64, u64) {
+            let (e, l) = (rt.triggers.entered, rt.triggers.left);
+            let cap = Capsule { feet, radius: 20.0, height: 128.0 };
+            with_world(rt, sim, |rt| update(rt, play, phys, None, Some(cap), false, &[]));
+            (rt.triggers.entered - e, rt.triggers.left - l)
+        }
+
+        const IN_BOX: [f32; 3] = TRIG_AT;
+        /// Beside the trigger's 50-unit box, clear of it (the capsule's radius is 20).
+        const BESIDE: [f32; 3] = [TRIG_AT[0] + 120.0, TRIG_AT[1], TRIG_AT[2]];
+        const PLAYER_IN: (FormId, FormId) = (TRIG_REF, FormId::PLAYER_REF);
+
+        /// The player enters the box and goes to another cell from inside it: no Leave as
+        /// the box's cell unloads, nothing while away, kept as inside.
+        fn in_and_away(rt: &mut Runtime, sim: &mut SimState, play: &PlayWorld, phys: &PhysState) {
+            assert_eq!(frame_at(rt, sim, play, phys, IN_BOX), (1, 0), "the player enters the box");
+            assert_eq!(frame_at(rt, sim, play, phys, IN_BOX), (0, 0));
+            player_goes(rt, sim, CELL_B);
+            // The player's feet in the other place happen to share the box's coordinates
+            // (two interiors): the box is not loaded, so they touch nothing.
+            assert_eq!(frame_at(rt, sim, play, phys, IN_BOX), (0, 0), "no Leave as the box's cell unloads (p129a)");
+            assert!(rt.triggers.away.contains(&PLAYER_IN) && !rt.triggers.inside.contains(&PLAYER_IN));
+            for _ in 0..3 {
+                assert_eq!(frame_at(rt, sim, play, phys, [0.0; 3]), (0, 0), "nothing while away (p129a)");
+            }
+        }
+
+        /// #10248 (p129a, row "back into the box"): back in the box, the player gets
+        /// neither a Leave nor a new Enter, and is inside as before.
+        #[test]
+        fn the_player_back_into_a_box_after_another_cell_gets_neither_leave_nor_enter() {
+            let (mut state, mut sim, play, phys) = build_harness();
+            let rt = state.rt.as_mut().unwrap();
+            in_and_away(rt, &mut sim, &play, &phys);
+            player_goes(rt, &mut sim, CELL_A);
+            assert_eq!(frame_at(rt, &mut sim, &play, &phys, IN_BOX), (0, 0), "no Leave, no Enter on coming back into the box");
+            assert!(rt.triggers.inside.contains(&PLAYER_IN) && rt.triggers.away.is_empty());
+            assert_eq!(frame_at(rt, &mut sim, &play, &phys, IN_BOX), (0, 0));
+            // Inside as before: walking out is one Leave.
+            assert_eq!(frame_at(rt, &mut sim, &play, &phys, BESIDE), (0, 1), "walking out afterwards leaves once");
+        }
+
+        /// #10248 (p129a, rows "back beside the box", both ways between outdoors and a
+        /// house): back beside the box, the player leaves it then, once, with no Enter.
+        #[test]
+        fn the_player_back_beside_a_box_after_another_cell_leaves_it_then() {
+            let (mut state, mut sim, play, phys) = build_harness();
+            let rt = state.rt.as_mut().unwrap();
+            in_and_away(rt, &mut sim, &play, &phys);
+            player_goes(rt, &mut sim, CELL_A);
+            assert_eq!(frame_at(rt, &mut sim, &play, &phys, BESIDE), (0, 1), "the Leave comes on the first frame back");
+            assert!(!rt.triggers.inside.contains(&PLAYER_IN) && rt.triggers.away.is_empty());
+            assert_eq!(frame_at(rt, &mut sim, &play, &phys, BESIDE), (0, 0), "once");
+        }
+
+        /// #10248 (p129a, row "out of the box, same cell"): leaving the box in its own
+        /// cell is a Leave at once, and coming back an Enter at once, as ever.
+        #[test]
+        fn the_player_out_of_a_box_and_back_in_its_cell_leaves_and_enters_at_once() {
+            let (mut state, mut sim, play, phys) = build_harness();
+            let rt = state.rt.as_mut().unwrap();
+            assert_eq!(frame_at(rt, &mut sim, &play, &phys, IN_BOX), (1, 0));
+            assert_eq!(frame_at(rt, &mut sim, &play, &phys, BESIDE), (0, 1), "a Leave at once");
+            assert_eq!(frame_at(rt, &mut sim, &play, &phys, IN_BOX), (1, 0), "an Enter at once");
+            assert!(rt.triggers.away.is_empty());
+        }
+
+        /// #10248: a second place in between (a house, then another) keeps the player
+        /// inside the box all along; the return settles it as from one place.
+        #[test]
+        fn a_second_place_in_between_keeps_the_player_inside() {
+            for back_in in [true, false] {
+                let (mut state, mut sim, play, phys) = build_harness();
+                let rt = state.rt.as_mut().unwrap();
+                in_and_away(rt, &mut sim, &play, &phys);
+                player_goes(rt, &mut sim, CELL_C);
+                assert_eq!(frame_at(rt, &mut sim, &play, &phys, [0.0; 3]), (0, 0), "on to a second place: still nothing");
+                assert!(rt.triggers.away.contains(&PLAYER_IN));
+                player_goes(rt, &mut sim, CELL_A);
+                let (feet, ends) = if back_in { (IN_BOX, (0, 0)) } else { (BESIDE, (0, 1)) };
+                assert_eq!(frame_at(rt, &mut sim, &play, &phys, feet), ends, "back in the box: {back_in}");
+            }
+        }
+
+        /// #10248: a save made while away keeps the player inside the box (the away pair
+        /// is saved), so the return after the load settles it as without the load; a save
+        /// from before #8724 (the inside pairs alone) loads as before: the player, in no
+        /// pair, is entered when back in the box.
+        #[test]
+        fn a_save_made_while_away_keeps_the_player_inside() {
+            for back_in in [true, false] {
+                let (mut state, mut sim, play, phys) = build_harness();
+                let rt = state.rt.as_mut().unwrap();
+                in_and_away(rt, &mut sim, &play, &phys);
+                let saved = serde_json::from_str::<serde_json::Value>(&occupancy_to_save(&rt.triggers.inside, &rt.triggers.away).to_string()).unwrap();
+                // The load, as `loading` and the save hook put it back.
+                rt.triggers.inside.clear();
+                rt.triggers.away.clear();
+                let (inside, away) = occupancy_from_save(&saved);
+                (rt.triggers.inside, rt.triggers.away) = (inside, away.unwrap());
+                assert!(rt.triggers.away.contains(&PLAYER_IN), "the away pair came back with the save");
+                assert_eq!(frame_at(rt, &mut sim, &play, &phys, [0.0; 3]), (0, 0), "nothing after the load while away");
+                player_goes(rt, &mut sim, CELL_A);
+                let (feet, ends) = if back_in { (IN_BOX, (0, 0)) } else { (BESIDE, (0, 1)) };
+                assert_eq!(frame_at(rt, &mut sim, &play, &phys, feet), ends, "back in the box: {back_in}");
+            }
+            // An old save, made while away under the old rule: the player had left already.
+            let (mut state, mut sim, play, phys) = build_harness();
+            let rt = state.rt.as_mut().unwrap();
+            player_goes(rt, &mut sim, CELL_B);
+            let (inside, away) = occupancy_from_save(&serde_json::json!([]));
+            assert_eq!(away, None, "the old form has no away pairs");
+            rt.triggers.inside = inside;
+            player_goes(rt, &mut sim, CELL_A);
+            assert_eq!(frame_at(rt, &mut sim, &play, &phys, IN_BOX), (1, 0), "back in the box: entered, as before");
+        }
+
+        /// #10248: a trigger disabled while the player is away keeps nobody: back in its
+        /// place, the player gets no Leave (as for an NPC, #8724).
+        #[test]
+        fn a_trigger_disabled_while_the_player_is_away_gives_no_leave() {
+            let (mut state, mut sim, play, phys) = build_harness();
+            let rt = state.rt.as_mut().unwrap();
+            in_and_away(rt, &mut sim, &play, &phys);
+            with_world(rt, &mut sim, |rt| rt.game.world.set_enabled(TRIG_REF, false).unwrap());
+            player_goes(rt, &mut sim, CELL_A);
+            assert_eq!(frame_at(rt, &mut sim, &play, &phys, BESIDE), (0, 0), "no Leave from a disabled trigger");
+            assert!(rt.triggers.away.is_empty() && !rt.triggers.inside.contains(&PLAYER_IN));
+        }
+
+        /// #10248 (p129b): touching only a side of the box with the body enters it, and
+        /// stepping back is one Leave, the player's centre never in the box. The capsule
+        /// (radius 20) against the 50-unit box: its side 15 units into the box, then 5
+        /// units clear of it.
+        #[test]
+        fn touching_a_side_of_a_box_enters_it_and_stepping_back_leaves_it() {
+            let (mut state, mut sim, play, phys) = build_harness();
+            let rt = state.rt.as_mut().unwrap();
+            let at = |dx: f32| [TRIG_AT[0] + dx, TRIG_AT[1], TRIG_AT[2]];
+            assert_eq!(frame_at(rt, &mut sim, &play, &phys, at(80.0)), (0, 0), "clear of the side");
+            assert_eq!(frame_at(rt, &mut sim, &play, &phys, at(65.0)), (1, 0), "the body touches the side: an Enter");
+            assert_eq!(frame_at(rt, &mut sim, &play, &phys, at(65.0)), (0, 0), "once, nothing more while there");
+            assert_eq!(frame_at(rt, &mut sim, &play, &phys, at(75.0)), (0, 1), "a step back: one Leave");
+            assert_eq!(frame_at(rt, &mut sim, &play, &phys, at(75.0)), (0, 0));
         }
 
         /// A guest's stand-in made in the host's world, as the network makes one: a created
