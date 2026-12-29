@@ -2281,8 +2281,11 @@ impl<'a> Game<'a> {
         self.emit(EventKind::DialogueEnded { actor: c.actor, reason, lines: c.lines });
         self.jip_menu_event("menuclose", crate::game::menus::DIALOGUE);
         // Its Dialogue package is done with the conversation (#6807), unless that went
-        // through a talking activator (#10301).
-        self.let_go_talked_package(c.actor, c.through);
+        // through a talking activator (#10301) or the world cut it short (#10678).
+        let cut = matches!(reason, ended::BROKEN | ended::COMBAT | ended::ACTOR_GONE);
+        if !(cut && self.offer_cut_talk_again(c.actor, c.through)) {
+            self.let_go_talked_package(c.actor, c.through);
+        }
         // A force greet held by the last line's end script ([`Game::hold_force_greet`]),
         // only when that line closed the conversation: not when the end script itself ended
         // it some other way (a ForceFlee after the StartConversation) [design]. Refusals (the

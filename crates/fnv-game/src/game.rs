@@ -3668,6 +3668,9 @@ pub struct Game<'a> {
     /// said has finished ([`Game::break_off_after_line`]: the player walked away); taken
     /// when the line ends or the conversation does. Not saved.
     pub(crate) break_after_line: Option<&'static str>,
+    /// Actors whose talk with the player the world cut short, and when
+    /// ([`Game::offer_cut_talk_again`]). Not saved.
+    pub(crate) cut_talks: BTreeMap<FormId, f64>,
     /// The actor that last answered the player's own talk with its Goodbye greeting, and
     /// the package it was in then ([`Game::greeted_in`]). Not saved.
     pub(crate) greeted_in: Option<(FormId, Option<FormId>)>,
@@ -5420,6 +5423,7 @@ impl<'a> Game<'a> {
             conversation_restarts: BTreeMap::new(),
             last_line_said: None,
             break_after_line: None,
+            cut_talks: BTreeMap::new(),
             greeted_in: None,
             coop_talk_kill: true,
             coop_listen_boost: BTreeMap::new(),

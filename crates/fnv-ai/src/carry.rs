@@ -3693,6 +3693,11 @@ impl Ai {
         if needs_sight && game.story_gate_npc(actor) {
             return;
         }
+        // Nor soon after the world cut its talk short (`Game::offer_cut_talk_again`, #10678),
+        // nor with the player down, which would cut it at once.
+        if needs_sight && !talk.say_to && (game.talk_just_cut(actor) || (game.coop_game && game.is_dead(FormId::PLAYER_REF))) {
+            return;
+        }
         // Nor while it is in a talk that a Dialogue package carries, its own or the other
         // side's: the greeting would cut it (`Game::in_package_talk`, #9508) [hypothesis].
         if needs_sight && game.in_package_talk(actor) {
