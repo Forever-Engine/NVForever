@@ -956,6 +956,17 @@ fn vheyes_clone_queue_count_midclone_and_guards() {
     assert_eq!(q(&mut g, "SetFunctionValue (TestBoxRef2.DeferRefUpdate3D 1)"), n(1.0));
     g.tick();
     assert_eq!(g.take_rebuild_3d(), vec![FormId(BOX_REF), FormId(BOX_REF2)]);
+
+    // Per-reference gating: TestBoxRef being in clone_queue must NOT block an
+    // independent reference (TestBoxRef2) from flushing on vheyes_tick without draining.
+    assert_eq!(q(&mut g, "SetFunctionValue (TestBoxRef.QueueRef3D)"), n(1.0));
+    assert_eq!(q(&mut g, "SetFunctionValue (TestBoxRef2.DeferRefUpdate3D 1)"), n(1.0));
+    g.tick();
+    assert_eq!(q(&mut g, "SetFunctionValue (GetRefCloneQueueCount)"), n(1.0));
+    assert_eq!(q(&mut g, "SetFunctionValue (TestBoxRef.IsRefMidClone)"), n(1.0));
+    assert_eq!(q(&mut g, "SetFunctionValue (TestBoxRef2.IsRefMidClone)"), n(0.0));
+    assert_eq!(g.take_rebuild_3d(), vec![FormId(BOX_REF), FormId(BOX_REF2)]);
+    assert_eq!(q(&mut g, "SetFunctionValue (GetRefCloneQueueCount)"), n(0.0));
 }
 
 #[test]

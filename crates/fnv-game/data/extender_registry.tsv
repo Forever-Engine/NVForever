@@ -449,7 +449,7 @@ debugtextsetpos	nvse_sup6	review	Sets debug text pos, defaulting missing/non-num
 debugtextsetstring	nvse_sup6	implemented	Replaces the named debug text's string so the engine redraws it. Silently does nothing for an unknown name.
 debugtextsetzoom	nvse_sup6	review	Sets debug text zoom clamped >= 0, defaulting missing/non-numeric to current. Zoom as letter height in pixels (default 16) is [hypothesis].
 decompilescript	nvse_rest	intentional	Returns an empty list. The project avoids writing decompiled scripts beside the game.
-deferrefupdate3d	nvse_vheyes	partial	Refuses mid-clone references (0) and queues others into vheyes.deferred, flushing to vheyes.rebuild (drained by nvf-play script_draw::collect_refreshes) once vheyes.clone_queue settles. Exact multi-tick settlement timing and save/load persistence are unverified.
+deferrefupdate3d	nvse_vheyes	partial	Refuses mid-clone references (0) and queues others into vheyes.deferred; per-reference gating holds an entry only while that reference is pending in vheyes.clone_queue, flushing others into vheyes.rebuild (drained by nvf-play script_draw::collect_refreshes) on vheyes_tick. Exact multi-tick settlement timing and save/load persistence are unverified.
 degtorad	script	implemented	Converts an angle from degrees to radians.
 delanimation	nvse_lists	partial	Removes the named animation from the base actor session KFFZ list ignoring case, storing it for GetNthAnimation. Animation playback still uses the record KFFZ lists.
 delanimations	nvse_lists	partial	Clears the base actor session KFFZ list, storing the empty list for GetNthAnimation. Animation playback still uses the record KFFZ lists.

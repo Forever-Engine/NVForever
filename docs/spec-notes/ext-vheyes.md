@@ -45,14 +45,14 @@ PROBE|vh_cq_01c_settled|q=0|mdr=0,mdoc=0|det=1
 
 | Function | NVForever |
 |---|---|
-| GetRefCloneQueueCount | `vheyes.clone_queue.len()` (0 when settled; excludes ordinary `Update3D`) [observed] |
+| GetRefCloneQueueCount | `vheyes.clone_queue.len()` (0 when settled [observed]; excludes ordinary `Update3D` [design]) |
 | IsRefMidClone | 1 while the calling reference is in `vheyes.clone_queue`, else 0 [observed] |
 | DetachRef3D | 1 for a placed reference other than the player when not mid-clone: its scene mirror forgotten; else 0 [documented; mid-clone 0 observed] |
 | QueueRef3D | 1: the reference enters `vheyes.clone_queue` and `vheyes.rebuild` (deduplicated; drained by `Game::take_rebuild_3d`); 0 for the player or no reference [documented; dedup and count observed] |
 | StampRef | the reference's stamp is its base's model path now; 1, or 0 with no model path [documented] |
 | QueueRefClone | 0 when the stamp matches, 1 when the path changed; first touch stamps and gives 0 [documented]; a reference with no model path 0 [hypothesis] |
 | QueueRefCloneHard | as QueueRefClone, but an unstamped reference gives 1 and is not stamped [documented] |
-| DeferRefUpdate3D `[stampFlag]` | 1 registered (0 for the player, no reference, mid-clone [observed], or a full list of 4096 [hypothesis: the size]); flushed into `vheyes.rebuild` on `vheyes_tick` once `vheyes.clone_queue` settles and, with the flag, stamped [documented; tick timing design/hypothesis] |
+| DeferRefUpdate3D `[stampFlag]` | 1 registered (0 for the player, no reference, mid-clone [observed], or a full list of 4096 [hypothesis: the size]); per-reference gating holds a deferred entry only while that reference is pending in `vheyes.clone_queue`, flushing non-mid-clone entries into `vheyes.rebuild` on `vheyes_tick` and, with the flag, stamping them [documented; per-reference tick timing design/hypothesis] |
 | ClearRefStamps | every stamp and the waiting list wiped; 1 [documented] |
 | ArmQueuedConsoleCommand `[delayTicks]` | 1; `delayTicks` (2) frames later the lines (up to 8) of `Data\Config\vheyes-nvse\QueuedCommand.txt` run as console lines, once [documented]; the file is read when they run, NVForever's layer first (`crate::mod_files`) |
 
