@@ -2081,8 +2081,18 @@ pub(crate) fn call(g: &mut Game, ctx: &RunCtx, name: &str, subject: Option<FormI
                 _ => XVal::Ref(0),
             }
         }
-        // An unknown patch [observed: gaps2 and gaps4, 0 for both].
-        "getoptionalpatch" | "setoptionalpatch" => zero,
+        // JIP LN optional game patches: case-insensitive lookup of known `[GamePatches]`
+        // keys; unknown keys return 0 and are ignored by SetOptionalPatch; SetOptionalPatch
+        // always returns 0 and coerces non-zero to 1 [documented: GetOptionalPatch /
+        // SetOptionalPatch; observed: 2026-12-28, FNV 1.4.0.525 + xNVSE 6.4.9 + JIP LN
+        // 57.30, sb_04_optional_patch_get_and_set: bIgnoreDTDRFix=1, bProjImpactDmgFix=1,
+        // bHardcoreNeedsFix=1, bEnableFO3Repair=0, bLocalizedDTDR=0, bNPCWeaponMods=0,
+        // NoSuchPatchXYZ=0->0, SetOptionalPatch returns 0 and coerces 2->1].
+        "getoptionalpatch" => yes(g.get_optional_patch(&text(args, 0))),
+        "setoptionalpatch" => {
+            g.set_optional_patch(&text(args, 0), num(args, 1, 0.0) != 0.0);
+            zero
+        }
         _ => return None,
     };
     Some(Ok(v))
