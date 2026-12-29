@@ -51,10 +51,16 @@ time (Vulkan, X11, Wayland, xkbcommon, ALSA, udev, GL). `nix build` builds them 
 package); `nix run` starts the launcher, `nix run .#nvforever -- --data ~/FalloutNV` the
 game, `.#nvf-viewer` and `.#fnvtool` the others; `nix develop` opens a shell with the
 toolchain, `pkg-config` and those libraries for the `cargo` commands above. The package runs
-no tests (CI does), and no CI job builds the flake yet: a full `nix build` of the engine half
-has not been seen to pass. It needs much memory: `nvf-play` and `nvforever` compile side by
-side at about 7 GB each, and two builds with 14 GB ran out (2026-12-29). With 16 GB or less,
-try `nix build --max-jobs 1 --cores 1`, which compiles one crate at a time.
+no tests (CI does), and no CI job builds the flake. The build needs much memory and disk:
+`nvf-play` and `nvforever` compile side by side at about 7 GB each, which ran out at 14 GB
+(2026-12-29). With 16 GB or less, use `nix build --max-jobs 1 --cores 1`: one crate at a time
+the engine half took under 11 GB, 25 GB of free disk and just under two hours. If `nix build`
+itself is stopped for memory (it held 4 GB beside the compiler), build the evaluated package
+without it: `nix-store --realise $(nix path-info --derivation .) --max-jobs 1 --cores 1`.
+Outside NixOS the programs find no graphics driver by themselves (the launcher stops with
+`NoGlutinConfigs`): start them through a wrapper that adds the driver, such as nixGL.
+The launcher's own update cannot replace a Nix package (the store is read-only): update the
+flake instead.
 `flake.lock` pins nixpkgs and rust-overlay; `nix flake update` moves them. After a new Rust in
 `rust-toolchain.toml`, run `nix flake update rust-overlay`: an older lock does not know it.
 
