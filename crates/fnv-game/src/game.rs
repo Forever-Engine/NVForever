@@ -13796,16 +13796,13 @@ impl Host for Exec<'_, '_> {
             g.traits_source(f).filter(|(_, def)| &def.sig == b"NPC_").map(|_| g.actor_female(f))
         } else {
             // Unplaced base form: check NPC_ directly and read female flag through
-            // face_from_base / base_template_source + acbs_flag so female, cloned, and
-            // templated NPC_ base forms resolve accurately [observed: w6d5p4_format_pronouns;
+            // base_template_source + acbs_flag so female, cloned, and templated NPC_
+            // base forms resolve accurately [observed: w6d5p4_format_pronouns;
+            // BaseCopyFaceGenFrom does not change sex, w2_11_basecopyfacegenfrom;
             // cloned/templated base inheritance is hypothesis].
             let orig = g.unclone(f);
             if g.data.sig(orig) == Some(*b"NPC_") {
-                let src = g
-                    .face_from_base
-                    .get(&f)
-                    .copied()
-                    .unwrap_or_else(|| g.data.base_template_source(orig, |d| d.template_traits));
+                let src = g.data.base_template_source(orig, |d| d.template_traits);
                 let flag_id = if src == orig { f } else { src };
                 let female = g.data.actors.get(&src).is_some_and(|a| {
                     &a.sig == b"NPC_"

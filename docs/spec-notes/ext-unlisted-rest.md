@@ -623,3 +623,7 @@ are constants.
   writes until unique again. The pair lives on the saved stack independently of
   condition and owner. Losing the stack discards it. Missing values read zero
   or null, and invalid or non-finite writes leave both fields alone.
+
+## Live Observation: `BaseCopyFaceGenFrom` (2026-12-29)
+
+- **`BaseCopyFaceGenFrom` validation, return value, and copied traits** [observed 2026-12-29, Fallout: New Vegas 1.4.0.525 (`040020D0`) + `xNVSE 6.4.9` + `JIP LN 57.30` + `ShowOffNVSE 184`, 10 official base masters, isolated staging in `GSDocMitchellHouse` (`0x00103DF9`), catalog `tools/capture/nvse/catalogs/fix_base_copy_facegen_from_20261229.json`; no DLL or source consulted]: valid `(NPC_, NPC_)` (including `TempCloneForm` NPCs) and same-NPC calls return `1`, while non-NPC `to`, non-NPC `from`, and null `0` all return `0`; race, hair, and eyes copy (`rc=0->1`, `hr=0->1`, `ey=0->1`), while `GetIsSex` and carried item count do not change (`sex=0->0`, `it=6->6`): `PROBE|fix_bcfg_01_basecopyfacegenfrom|r=1,s=1,b=0/0/0|sex=0->0|rc=0->1|hr=0->1|ey=0->1|it=6->6`. NVForever returns `1` only for two `NPC_` base forms (uncloning `TempCloneForm` forms) and `0` otherwise, reads `face_from_base` in `GetRace`/`GetHair`/`GetEyes` and race queries, and keeps `GetIsSex` and pronouns independent of `face_from_base`.
