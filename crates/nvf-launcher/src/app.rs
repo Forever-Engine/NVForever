@@ -15,7 +15,18 @@ use crate::theme;
 use crate::tools::{self, Tool};
 use crate::update::{self, Msg, Phase};
 
+mod mods;
 mod mods_warning;
+use mods::{
+    byte_size, coming_tab, resolve_existing, sweep_parts, DOWNLOADS, HeldInstall, InstallDone,
+    InstallJob, InstallStep, KeepJob, ManualAsk, OwnClose, PlaceFrom, PROFILE_LOCKS, QuickAsk,
+    QUIT_UNPACK_WAIT, RootAsk, TOOL_ACKS, TOOLS,
+};
+#[cfg(test)]
+use mods::{
+    dir_is_under, download_files, keep_copy, log_tail, overwrite_files, part_owner, part_path,
+    row_after_remove, source_file, write_dropped_bytes,
+};
 mod parts;
 pub(crate) mod pictures;
 mod styles;
@@ -714,16 +725,8 @@ const MOD_COL_GAP: f32 = 6.0;
 /// A row's inner margin at its sides (`Frame::inner_margin`), which the header lines up with.
 const MOD_COL_MARGIN: f32 = 6.0;
 
-/// The side file of a profile's locked mods, beside its `modlist.txt` (MO2 has no lock mark).
-const PROFILE_LOCKS: &str = "locks.txt";
 /// Each mod's tags, in the launcher home: the same file for every profile.
 const MOD_TAGS: &str = "mod-tags.txt";
-/// The Tools tab's outside programs, in the launcher home.
-const TOOLS: &str = "tools.txt";
-/// The tools whose first Run was confirmed, in the launcher home (`tools::read_acks`).
-const TOOL_ACKS: &str = "tools-ack.txt";
-/// The Downloads tab's archives, in the launcher home: a copy of each installed archive.
-const DOWNLOADS: &str = "downloads";
 /// The side file of the home list's locked mods, beside `mod-order.txt`.
 const HOME_LOCKS: &str = "mod-locks.txt";
 
@@ -795,49 +798,11 @@ enum HomeAct {
     Cancel,
 }
 
-/// What a click on a Tools tab row asked for. Applied after the rows are drawn.
-enum ToolAct {
-    Run(usize),
-    Locate(usize),
-    Edit(usize),
-    Remove(usize),
-}
 
-/// What the tool editor window ended a frame with.
-enum ToolEditAct {
-    Save,
-    Cancel,
-}
 
-/// An install held back until the player has seen which loose files would lose.
-enum HeldInstall {
-    Tree { name: String, from: PathBuf, temp: Option<PathBuf>, source: PathBuf },
-    Plan { plan: crate::fomod::Plan, source: PathBuf },
-}
 
-struct RootAsk {
-    name: String,
-    roots: Vec<PathBuf>,
-    temp: Option<PathBuf>,
-    source: PathBuf,
-}
 
-/// Quick Install. Nothing is written until OK or Manual.
-struct QuickAsk {
-    source: PathBuf,
-    name: String,
-    suggestions: Vec<String>,
-}
 
-/// Manual install. `<data>` is the folder that becomes the mod.
-struct ManualAsk {
-    source: PathBuf,
-    temp: Option<PathBuf>,
-    top: PathBuf,
-    data_rel: PathBuf,
-    tree: crate::fomod::ManFile,
-    name: String,
-}
 
 /// Where the game reads a plugin from on a start through the launcher: the plugin list's
 /// Origin column, "Open Origin in Explorer", and the mod a picked plugin marks
@@ -996,13 +961,6 @@ enum PluginAct {
     All(bool),
 }
 
-/// What a right-click on a profile asked for.
-enum ProfileAct {
-    Open,
-    Duplicate,
-    Rename,
-    DeleteAsk,
-}
 
 pub(crate) struct Clash {
     pub(crate) other: String,
@@ -2257,43 +2215,6 @@ impl eframe::App for App {
     }
 }
 
-/// The ticked rows of a manual install. A folder can be set as `<data>`.
-fn manual_nodes(ui: &mut egui::Ui, node: &mut crate::fomod::ManFile, prefix: &str, pick: &mut Option<String>, depth: u8, shown: &mut usize) {
-    for child in &mut node.children {
-        if *shown > 400 {
-            ui.label(RichText::new("The rest of the archive stays ticked.").small().color(theme::p().weak));
-            return;
-        }
-        *shown += 1;
-        let rel = if prefix.is_empty() { child.name.clone() } else { format!("{prefix}/{}", child.name) };
-        let dir = child.dir;
-        let row = ui.horizontal(|ui| {
-            if ui.checkbox(&mut child.checked, "").changed() {
-                let on = child.checked;
-                crate::fomod::set_branch(child, on);
-            }
-            if dir {
-                ui.label(RichText::new(&child.name).strong());
-            } else {
-                ui.label(&child.name);
-            }
-        });
-        if dir {
-            let rel_pick = rel.clone();
-            row.response.context_menu(|ui| {
-                if ui.add(theme::button(theme::Kind::Regular, "Set as data folder")).clicked() {
-                    *pick = Some(rel_pick);
-                    ui.close();
-                }
-            });
-            if depth > 0 {
-                ui.indent(rel.clone(), |ui| {
-                    manual_nodes(ui, child, &rel, pick, depth - 1, shown);
-                });
-            }
-        }
-    }
-}
 
 pub(crate) fn fit_to_screen(ctx: &egui::Context) -> Vec2 {
     let size = ctx.viewport_rect().size();
@@ -2724,16 +2645,6 @@ impl App {
 
 const REPO: &str = "https://github.com/LootJunkieAzza/NVForever";
 
-/// A drop that did not come with a real path (the name only). The bytes are written
-/// aside and installed from there, so a name alone never becomes an empty mod folder.
-/// The folder is a new private one (`fomod::make_temp`), so no other user can have put a
-/// link or another file there first.
-fn write_dropped_bytes(name: &str, bytes: &[u8]) -> Result<PathBuf, String> {
-    let dir = crate::fomod::make_temp()?;
-    let path = dir.join(name);
-    std::fs::write(&path, bytes).map_err(|e| format!("{}: {e}", path.display()))?;
-    Ok(path)
-}
 
 /// How Play Co-Op starts the game: the same program and main menu start as Play, nothing
 /// co-op on the command line, so co-op stays as the game's own Co-op switch has it [design].
@@ -2849,47 +2760,7 @@ pub(crate) fn mod_file_keys(folder: &Path) -> Vec<String> {
     out
 }
 
-/// Every file below the overwrite folder: its path with forward slashes and the case it has on
-/// disk, and its size in bytes. Symlinks are left out, as in [`mod_file_keys`].
-fn overwrite_files(dir: &Path) -> Vec<(String, u64)> {
-    let mut out = Vec::new();
-    let mut stack = vec![dir.to_path_buf()];
-    while let Some(folder) = stack.pop() {
-        let Ok(rd) = std::fs::read_dir(&folder) else { continue };
-        for entry in rd.flatten() {
-            let path = entry.path();
-            if path.is_symlink() {
-                continue;
-            }
-            if path.is_dir() {
-                stack.push(path);
-                continue;
-            }
-            let Ok(rel) = path.strip_prefix(dir) else { continue };
-            let name = rel.to_string_lossy().replace('\\', "/");
-            let size = entry.metadata().map(|m| m.len()).unwrap_or(0);
-            out.push((name, size));
-        }
-    }
-    out.sort_by_key(|(name, _)| name.to_ascii_lowercase());
-    out
-}
 
-/// One archive copy into the Downloads folder running off the UI thread (`keep_download`).
-struct KeepJob {
-    /// The mod the archive was installed as, for the message when the copy fails.
-    mod_name: String,
-    /// Where the copy goes: `<home>/downloads/<archive name>`.
-    dest: PathBuf,
-    /// A different archive of that name was there before.
-    replaced: bool,
-    /// The copy's result: true when copied, false when an archive of that size was there.
-    rx: Receiver<Result<bool, String>>,
-    /// Bytes copied so far, written by the copy's thread.
-    done: Arc<AtomicU64>,
-    /// The archive's size, for the progress shown while it copies.
-    total: u64,
-}
 
 impl KeepJob {
     /// The archive's file name.
@@ -2906,228 +2777,24 @@ impl KeepJob {
     }
 }
 
-/// One install step running off the UI thread (#5396): an archive unpacked, or a mod copied into
-/// the mods folder. The thread only works out the result; what the page needs to go on with it
-/// stays here (`step`).
-struct InstallJob {
-    /// The archive or mod, for the strip above the list.
-    label: String,
-    /// How far it is, and its Stop.
-    progress: crate::fomod::Progress,
-    rx: Receiver<InstallDone>,
-    step: InstallStep,
-}
 
-/// What an install step was started from.
-enum InstallStep {
-    /// Quick Install's OK: the window comes back when the unpack fails.
-    Unpack { quick: QuickAsk },
-    /// Quick Install's Manual: unpacking so Manual can list the files.
-    Open { quick: QuickAsk },
-    /// A copy into the mods folder.
-    Place { from: PlaceFrom, source: PathBuf },
-}
 
-/// Which installer a copy into the mods folder came from: each takes a failure its own way.
-enum PlaceFrom {
-    /// Quick Install, the loose-file question, the folder pick: a message.
-    Quick,
-    /// The FOMOD wizard: its error line; the wizard and its files stay for another try.
-    Wizard,
-    /// Manual: the window comes back with its ticks. Boxed: the other two carry nothing.
-    Manual(Box<ManualAsk>),
-}
 
-/// An install step's result, sent by its thread. One a step, so its size does not matter
-/// (`fomod::Staged` allows the same).
-#[allow(clippy::large_enum_variant)]
-enum InstallDone {
-    Staged(Result<crate::fomod::Staged, String>),
-    Opened(Result<(Option<PathBuf>, PathBuf, crate::fomod::ManFile), String>),
-    /// The mod's folder name, or why not; and what removing the temporary folder left, if anything.
-    Placed(Result<String, String>, Option<String>),
-}
 
-/// How long Quit anyway waits for a stopped unpack to remove its temporary folder.
-const QUIT_UNPACK_WAIT: Duration = Duration::from_secs(3);
 
-/// An archive's file name, for the strip above the list.
-fn file_label(path: &Path) -> String {
-    path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| path.display().to_string())
-}
 
-/// The temporary folder an unpacked archive is in.
-fn staged_temp(staged: &crate::fomod::Staged) -> Option<PathBuf> {
-    match staged {
-        crate::fomod::Staged::Tree { temp, .. } | crate::fomod::Staged::ChooseRoot { temp, .. } => temp.clone(),
-        crate::fomod::Staged::Plan(plan) => plan.temp.clone(),
-        crate::fomod::Staged::Wizard(w) => w.temp_path(),
-    }
-}
 
-/// The message for a stopped install: its own words when undoing it left something.
-fn stopped_text(error: &str) -> String {
-    if error == crate::fomod::STOPPED {
-        "Install stopped. Nothing was added.".into()
-    } else {
-        error.to_string()
-    }
-}
 
-/// The launcher's own close held while a Downloads copy runs (`close_self`).
-enum OwnClose {
-    /// Asking the player: close now, or when the copy ends. The text says why it closes.
-    Ask { why: &'static str, other_open: bool },
-    /// Closing when the last copy ends; `other_open` when another launcher already runs.
-    Wait { other_open: bool },
-}
 
-/// `path` resolved as far as it exists: its nearest existing folder made canonical, with the
-/// rest of the path after it. `None` when the rest climbs out (`..`) or nothing of it exists.
-fn resolve_existing(path: &Path) -> Option<PathBuf> {
-    let mut rest = Vec::new();
-    let mut at = path;
-    loop {
-        if let Ok(real) = at.canonicalize() {
-            if rest.iter().any(|c: &std::path::Component| !matches!(c, std::path::Component::Normal(_) | std::path::Component::CurDir)) {
-                return None;
-            }
-            return Some(rest.iter().rev().fold(real, |p, c| p.join(c)));
-        }
-        rest.push(at.components().next_back()?);
-        at = at.parent()?;
-    }
-}
 
-/// Whether `path` is `root` or inside it, for refusing a write there. A path that does not
-/// exist yet is judged by its nearest existing folder; one that cannot be judged (the rest
-/// climbs out with `..`, or `root` cannot be resolved while the paths match as written)
-/// counts as inside, so the write is refused (#4589, STRCMP-003).
-fn dir_is_under(path: &Path, root: &Path) -> bool {
-    if root.as_os_str().is_empty() {
-        return false;
-    }
-    match (resolve_existing(path), root.canonicalize()) {
-        (Some(path), Ok(root)) => path == root || path.starts_with(&root),
-        (None, Ok(_)) => true,
-        (_, Err(_)) => path.starts_with(root),
-    }
-}
 
-/// `<dest>.nvf<pid>.part`: where a Downloads copy is written before it is renamed into place.
-/// The launcher's process id in the name tells [`sweep_parts`] whose copy it is.
-fn part_path(dest: &Path) -> PathBuf {
-    let mut part = dest.as_os_str().to_owned();
-    part.push(format!(".nvf{}.part", std::process::id()));
-    PathBuf::from(part)
-}
 
-/// The launcher that writes a `.part` file: the pid in `<name>.nvf<pid>.part` ([`part_path`]),
-/// `Some(None)` for a plain `<name>.part` (launchers before #5395's sweep), `None` for a name
-/// that is no `.part` at all.
-fn part_owner(name: &str) -> Option<Option<u32>> {
-    let stem = name.strip_suffix(".part")?;
-    let pid = stem.rsplit_once(".nvf").map(|(_, pid)| pid).filter(|pid| !pid.is_empty() && pid.bytes().all(|b| b.is_ascii_digit())).and_then(|pid| pid.parse().ok());
-    Some(pid)
-}
 
-/// On start (#5395): removes the `.part` files of Downloads copies cut short, in `dir` only
-/// (not its subfolders): those of a launcher that is gone (`alive` says no), and plain ones
-/// from launchers before the pid was in the name. Never this launcher's own, never a folder
-/// or a link. Returns what was removed; each one is also said in a line.
-fn sweep_parts(dir: &Path, alive: impl Fn(u32) -> bool) -> Vec<PathBuf> {
-    let Ok(rd) = std::fs::read_dir(dir) else { return Vec::new() };
-    let mut removed = Vec::new();
-    for entry in rd.flatten() {
-        let Some(owner) = entry.file_name().to_str().and_then(part_owner) else { continue };
-        if owner.is_some_and(|pid| pid == std::process::id() || alive(pid)) {
-            continue;
-        }
-        let path = entry.path();
-        if !path.symlink_metadata().is_ok_and(|m| m.is_file()) {
-            continue;
-        }
-        if std::fs::remove_file(&path).is_ok() {
-            eprintln!("launcher: removed a Downloads copy cut short: {}", path.display());
-            removed.push(path);
-        }
-    }
-    removed
-}
 
-/// Copies `src` to `dest` through `<dest>.part`, renamed into place once the copy is whole,
-/// so a copy cut short is never taken for an archive; a failed copy's `.part` is removed.
-/// A kept file of the same size is taken as the same archive: nothing is copied and the
-/// result is false, even when its bytes differ. One of another size (a newer archive under
-/// the same name) is replaced, so Install… installs what was installed last. The copy goes
-/// 1 MiB at a time and adds each piece to `done`, so the window can show how far it is.
-fn keep_copy(src: &Path, dest: &Path, done: &AtomicU64) -> Result<bool, String> {
-    let same = dest.metadata().ok().zip(src.metadata().ok()).is_some_and(|(kept, new)| kept.len() == new.len());
-    if same {
-        return Ok(false);
-    }
-    let part = part_path(dest);
-    copy_counted(src, &part, done).and_then(|_| std::fs::rename(&part, dest)).map(|_| true).map_err(|e| {
-        let _ = std::fs::remove_file(&part);
-        format!("{}: {e}", dest.display())
-    })
-}
 
-/// Copies `src` to a new `dest`, 1 MiB at a time, adding each piece's size to `done`.
-fn copy_counted(src: &Path, dest: &Path, done: &AtomicU64) -> std::io::Result<()> {
-    use std::io::{Read, Write};
-    let mut from = std::fs::File::open(src)?;
-    let mut to = std::fs::File::create(dest)?;
-    let mut buf = vec![0u8; 1 << 20];
-    loop {
-        let n = match from.read(&mut buf) {
-            Ok(0) => break,
-            Ok(n) => n,
-            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
-            Err(e) => return Err(e),
-        };
-        to.write_all(&buf[..n])?;
-        done.fetch_add(n as u64, Ordering::Relaxed);
-    }
-    to.sync_all()
-}
 
-/// Every file in a downloads folder, with its size, in name order. Only the folder itself is
-/// read: a subfolder there is not an archive.
-fn download_files(dir: &Path) -> Vec<(String, u64)> {
-    let Ok(rd) = std::fs::read_dir(dir) else { return Vec::new() };
-    let mut out: Vec<(String, u64)> = rd
-        .flatten()
-        .filter_map(|entry| {
-            let name = entry.file_name().to_str()?.to_string();
-            if name.to_ascii_lowercase().ends_with(".part") {
-                return None; // a copy cut short (`keep_copy`), not an archive
-            }
-            let size = entry.metadata().ok().filter(|m| m.is_file())?.len();
-            Some((name, size))
-        })
-        .collect();
-    out.sort_by_key(|(name, _)| name.to_ascii_lowercase());
-    out
-}
 
-/// The file a mod's install record names: `from <file> · <when>` ([`scan::source_line`]).
-fn source_file(source: &str) -> Option<&str> {
-    source.strip_prefix("from ")?.split(" · ").next()
-}
 
-/// A size in bytes, as the Overwrite and Downloads tabs show it.
-fn byte_size(bytes: u64) -> String {
-    if bytes < 1024 {
-        format!("{bytes} B")
-    } else if bytes < 1024 * 1024 {
-        format!("{:.1} KB", bytes as f64 / 1024.0)
-    } else if bytes < 1024 * 1024 * 1024 {
-        format!("{:.1} MB", bytes as f64 / 1_048_576.0)
-    } else {
-        format!("{:.1} GB", bytes as f64 / 1_073_741_824.0)
-    }
-}
 
 /// The tags a mod's files suggest: `root` for files that sit beside the game's program,
 /// `ini` for an `.ini`, and `engine` for a `.dll` or an `.exe`. The Tags window shows them
@@ -4846,52 +4513,6 @@ impl App {
         ui.add_enabled_ui(!busy, |ui| self.mods_page_body(ui));
     }
 
-    /// The strip above the Mods page while an install runs off the UI thread: what it is, how far
-    /// (a bar), and Stop.
-    fn install_strip(&mut self, ui: &mut egui::Ui) {
-        let Some(job) = &self.install_job else { return };
-        let p = &job.progress;
-        let stopping = p.stop.load(Ordering::Relaxed);
-        let phase = p.phase.load(Ordering::Relaxed);
-        let doing = if stopping {
-            "Stopping…"
-        } else {
-            match phase {
-                crate::fomod::PHASE_INNER => "Unpacking the archive inside",
-                crate::fomod::PHASE_COPY => "Copying into the mods folder",
-                _ => "Unpacking",
-            }
-        };
-        let done = p.done.load(Ordering::Relaxed);
-        let total = p.total.load(Ordering::Relaxed);
-        let file = if phase == crate::fomod::PHASE_COPY { p.file.lock().map(|f| f.clone()).unwrap_or_default() } else { String::new() };
-        let mut stop = false;
-        ui.horizontal(|ui| {
-            ui.label(RichText::new(format!("Installing {}", job.label)).strong());
-            ui.label(RichText::new(doing).small().color(theme::p().weak));
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if ui.add_enabled(!stopping, theme::button(theme::Kind::Regular, "Stop")).on_hover_text("Ends the install. What it copied so far is removed, and a mod it was replacing is put back.").clicked() {
-                    stop = true;
-                }
-            });
-        });
-        let bar = if total > 0 {
-            let fraction = (done.min(total) as f64 / total as f64) as f32;
-            egui::ProgressBar::new(fraction).text(format!("{} of {}", byte_size(done.min(total)), byte_size(total)))
-        } else if done > 0 {
-            egui::ProgressBar::new(0.0).animate(true).text(format!("{} so far", byte_size(done)))
-        } else {
-            egui::ProgressBar::new(0.0).animate(true)
-        };
-        ui.add(bar.desired_width(ui.available_width()));
-        if !file.is_empty() {
-            ui.add(egui::Label::new(RichText::new(file).small().color(theme::p().weak)).truncate());
-        }
-        ui.separator();
-        if stop {
-            p.stop.store(true, Ordering::Relaxed);
-        }
-    }
 
     fn mods_page_body(&mut self, ui: &mut egui::Ui) {
         // From the last folder scan and the rows as they are now: no file is read here.
@@ -5072,718 +4693,25 @@ impl App {
         }
     }
 
-    /// Which mod wins each loose file both it and another enabled mod have. A lower mod wins.
-    fn conflicts_tab(&mut self, ui: &mut egui::Ui) {
-        ui.horizontal(|ui| {
-            ui.label(RichText::new("Winner").small().color(theme::p().winner));
-            ui.label(RichText::new("beats").small().color(theme::p().weak)).on_hover_text("A lower mod in the list wins a loose file it shares with a higher one. Expand a line for the files.");
-            ui.label(RichText::new("losers").small().color(theme::p().loser));
-            ui.checkbox(&mut self.conflicts_selected_only, "Selected mods only").on_hover_text("Only the mods selected in the list (Ctrl-click adds one, Shift-click picks a range).");
-        });
-        let order: Vec<&str> = self.mod_rows.iter().map(|r| r.name.as_str()).collect();
-        let place = |m: &str| order.iter().position(|n| *n == m).unwrap_or(usize::MAX);
-        let mut winners: Vec<&String> = self.clashes.iter().filter(|(_, notes)| notes.iter().any(|n| n.wins)).map(|(name, _)| name).collect();
-        winners.sort_by_key(|m| place(m));
-        let only: Option<HashSet<String>> = self.conflicts_selected_only.then(|| {
-            self.mod_selected.selected.clone()
-        });
-        let mut copied: Option<String> = None;
-        egui::ScrollArea::both().id_salt("conflict-rows").auto_shrink([false, false]).show(ui, |ui| {
-            let mut shown = 0usize;
-            for winner in winners {
-                let notes = &self.clashes[winner];
-                let losers: Vec<&Clash> = {
-                    let mut l: Vec<_> = notes.iter().filter(|n| n.wins).collect();
-                    l.sort_by_key(|n| place(&n.other));
-                    l
-                };
-                if let Some(only) = &only {
-                    if !only.contains(winner) && !losers.iter().any(|n| only.contains(&n.other)) {
-                        continue;
-                    }
-                }
-                shown += 1;
-                let names: Vec<&str> = losers.iter().map(|n| n.other.as_str()).collect();
-                let files: usize = losers.iter().flat_map(|n| n.files.iter()).collect::<HashSet<_>>().len();
-                let title = RichText::new(format!("{winner}  beats  {}", names.join(", "))).color(theme::p().winner);
-                let head = egui::CollapsingHeader::new(title).id_salt(("conflict", winner)).show(ui, |ui| {
-                    for n in &losers {
-                        for f in &n.files {
-                            ui.label(RichText::new(format!("{f}  (also in {})", n.other)).small().color(theme::p().weak));
-                        }
-                    }
-                });
-                head.header_response.on_hover_text(format!("{files} shared files. The copies in {} are not used.", names.join(", "))).context_menu(|ui| {
-                    if ui.add(theme::button(theme::Kind::Regular, "Copy file paths")).clicked() {
-                        let paths: Vec<String> = losers.iter().flat_map(|n| n.files.iter().cloned()).collect();
-                        copied = Some(paths.join("\n"));
-                        ui.close();
-                    }
-                });
-            }
-            if shown == 0 {
-                ui.label(RichText::new("No conflicts between enabled mods.").small().color(theme::p().weak));
-            }
-        });
-        if let Some(text) = copied {
-            ui.ctx().copy_text(text);
-        }
-    }
 
-    /// The mod manager's log (`mods.log` in the logs folder), newest last.
-    fn log_tab(&mut self, ui: &mut egui::Ui) {
-        if self.mod_log.is_none() {
-            let text = self.home.as_ref().and_then(|h| std::fs::read_to_string(h.logs().join("mods.log")).ok()).unwrap_or_default();
-            self.mod_log = Some(log_tail(&text, LOG_LINES));
-        }
-        ui.horizontal(|ui| {
-            ui.label(RichText::new("Mod manager log").small().color(theme::p().accent_text)).on_hover_text("Installs, removals and other changes this page made.");
-            if ui.add(theme::button(theme::Kind::Regular, "Reload").small()).clicked() {
-                self.mod_log = None;
-            }
-            if let Some(h) = &self.home {
-                if ui.add(theme::button(theme::Kind::Regular, "Open logs folder").small()).clicked() {
-                    launch::open_folder(&h.logs());
-                }
-            }
-        });
-        let text = self.mod_log.clone().unwrap_or_default();
-        egui::ScrollArea::both().id_salt("mod-log").auto_shrink([false, false]).stick_to_bottom(true).show(ui, |ui| {
-            if text.is_empty() {
-                ui.label(RichText::new("Nothing logged yet.").small().color(theme::p().weak));
-            } else {
-                ui.label(RichText::new(text).small().monospace());
-            }
-        });
-    }
 
-    /// The overwrite folder: loose files the game or a tool wrote, outside any mod.
-    fn overwrite_tab(&mut self, ui: &mut egui::Ui) {
-        let Some(dir) = self.overwrite_dir() else {
-            ui.label(RichText::new("Overwrite is off: its folder would be inside the game folder or the original game's Documents folder.").small().color(theme::p().weak));
-            return;
-        };
-        if self.overwrite_list.is_none() {
-            self.overwrite_list = Some(overwrite_files(&dir));
-        }
-        let files = self.overwrite_list.clone().unwrap_or_default();
-        let total: u64 = files.iter().map(|(_, size)| *size).sum();
-        ui.horizontal_wrapped(|ui| {
-            ui.label(RichText::new("Overwrite").small().color(theme::p().accent_text)).on_hover_text("The launcher's overwrite folder. The game does not load it, so these files win over no mod until you make a mod from them.");
-            let count = if files.len() == 1 { "1 file".to_string() } else { format!("{} files", files.len()) };
-            ui.label(RichText::new(count).small().color(theme::p().weak));
-            if total > 0 {
-                ui.label(RichText::new(byte_size(total)).small().color(theme::p().weak));
-            }
-            if ui.add(theme::button(theme::Kind::Regular, "Reload").small()).clicked() {
-                self.overwrite_list = None;
-            }
-            if ui.add(theme::button(theme::Kind::Regular, "Open the folder").small()).clicked() {
-                // Made on first use: the system opener refuses a folder that is not there.
-                let _ = std::fs::create_dir_all(&dir);
-                launch::open_folder(&dir);
-            }
-            let running = self.running();
-            let can_make = !running && !files.is_empty();
-            let make = ui.add_enabled(can_make, theme::button(theme::Kind::Regular, "Make a mod from it"));
-            let make = if can_make {
-                make.on_hover_text("Moves everything here into a new mod at the bottom of the list, where its files win.")
-            } else if running {
-                make.on_disabled_hover_text("The game is running.")
-            } else {
-                make.on_disabled_hover_text("Nothing to move yet: Overwrite is empty.")
-            };
-            if make.clicked() {
-                self.make_mod_from_overwrite(None);
-            }
-        });
-        egui::ScrollArea::both().id_salt("overwrite-files").auto_shrink([false, false]).show(ui, |ui| {
-            if files.is_empty() {
-                ui.label(RichText::new("Nothing here. The game and tools do not write here yet: a file put in this folder can be made into a mod.").small().color(theme::p().weak));
-                return;
-            }
-            egui::Grid::new("overwrite-grid").striped(true).num_columns(2).spacing([16.0, 2.0]).show(ui, |ui| {
-                for (rel, size) in files.iter().take(OVERWRITE_LINES) {
-                    ui.add(egui::Label::new(RichText::new(rel).small().monospace()).truncate()).on_hover_text(format!("{rel}: {}", byte_size(*size)));
-                    ui.label(RichText::new(byte_size(*size)).small().color(theme::p().weak));
-                    ui.end_row();
-                }
-            });
-            if files.len() > OVERWRITE_LINES {
-                ui.label(RichText::new(format!("…and {} more files.", files.len() - OVERWRITE_LINES)).small().color(theme::p().weak));
-            }
-        });
-    }
 
-    /// The Tools tab: outside programs the player sets (plan item 33), each with its own
-    /// arguments and folder. A tool sees the game folder's Data as it is; the mod list's
-    /// layers are not visible to it.
-    fn tools_tab(&mut self, ui: &mut egui::Ui) {
-        ui.label(RichText::new("Programs started here see the game folder's Data as it is: files a mod adds are not visible to them yet.").small().color(theme::p().weak)).on_hover_text("Nothing is downloaded or bundled: every path is one the player picked.");
-        ui.add_space(6.0);
-        ui.horizontal(|ui| {
-            let width = (ui.available_width() - 190.0).max(80.0);
-            ui.add(theme::text_line(&mut self.tool_name).hint_text("Name the tool").desired_width(width));
-            let hover = if cfg!(windows) { "Pick a program, a .sh file or an AppImage. Nothing is copied." } else { "Pick a program, a .sh file or an AppImage in a file dialog, or type its path when the system has none. Nothing is copied." };
-            if ui.add(theme::button(theme::Kind::Regular, "Add a tool…")).on_hover_text(hover).clicked() {
-                if cfg!(windows) {
-                    if let Some(path) = pick_file("Add a tool") {
-                        self.add_tool(&path);
-                    }
-                } else {
-                    self.ask_path(PathBox::new("Add a tool", PathKind::File, PathFor::AddTool));
-                }
-            }
-        });
-        ui.add_space(6.0);
-        if self.tools.is_empty() {
-            ui.label(RichText::new("No tools yet. FNVEdit, BSArch, bsatool and an archive tool can be added here; each keeps its own arguments and folder.").small().color(theme::p().weak));
-            return;
-        }
-        let mut act: Option<ToolAct> = None;
-        let game_root = self.game().map(|g| g.root);
-        egui::ScrollArea::vertical().id_salt("tools-list").auto_shrink([false, false]).show(ui, |ui| {
-            for (index, tool) in self.tools.iter().enumerate() {
-                let path = tools::resolved_path(&tool.path, game_root.as_deref());
-                let found = path.is_file();
-                ui.horizontal_wrapped(|ui| {
-                    ui.label(RichText::new(&tool.name).strong());
-                    let shown = if tool.path.trim().is_empty() { path.display().to_string() } else { tool.path.clone() };
-                    ui.add(egui::Label::new(RichText::new(shown).small().color(theme::p().weak)).truncate()).on_hover_text(path.display().to_string());
-                    if !found {
-                        ui.label(RichText::new("not found").small().color(theme::p().bad));
-                    }
-                    if ui.add_enabled(found, theme::button(theme::Kind::Regular, "Run")).on_hover_text("Starts the program with the arguments on its row.").clicked() {
-                        act = Some(ToolAct::Run(index));
-                    }
-                    let locate = if found { None } else { Some(ui.add(theme::button(theme::Kind::Regular, "Locate…"))) };
-                    let locate = if cfg!(windows) { locate } else { locate.map(|b| b.on_hover_text("Pick where the program is now in a file dialog, or type its path when the system has none.")) };
-                    if locate.is_some_and(|b| b.clicked()) {
-                        act = Some(ToolAct::Locate(index));
-                    }
-                    if ui.add(theme::button(theme::Kind::Regular, "Edit…")).clicked() {
-                        act = Some(ToolAct::Edit(index));
-                    }
-                    if ui.add(theme::button(theme::Kind::Regular, "Remove")).clicked() {
-                        act = Some(ToolAct::Remove(index));
-                    }
-                });
-                let mut parts = Vec::new();
-                if !tool.args.trim().is_empty() {
-                    parts.push(tool.args.trim().to_string());
-                }
-                if !tool.workdir.trim().is_empty() {
-                    parts.push(format!("in {}", tool.workdir.trim()));
-                }
-                if tool.close {
-                    parts.push("closes the launcher".to_string());
-                }
-                if !parts.is_empty() {
-                    ui.label(RichText::new(parts.join(" · ")).small().color(theme::p().weak));
-                }
-                ui.separator();
-            }
-        });
-        match act {
-            Some(ToolAct::Run(index)) => self.ask_or_run_tool(ui.ctx(), index),
-            Some(ToolAct::Locate(index)) => {
-                if cfg!(windows) {
-                    if let Some(path) = pick_file("Locate the tool") {
-                        self.set_tool_path(index, &path);
-                    }
-                } else {
-                    let stored = self.tools.get(index).map(|t| t.path.trim().to_string()).unwrap_or_default();
-                    self.ask_path(PathBox::new("Locate the tool", PathKind::File, PathFor::LocateTool(index, stored)));
-                }
-            }
-            Some(ToolAct::Edit(index)) => self.begin_tool_edit(index),
-            Some(ToolAct::Remove(index)) => self.remove_tool(index),
-            None => {}
-        }
-        self.tool_ask_window(ui.ctx());
-    }
 
-    /// The tool editor, its own window while a tool's Edit… is open: Name, Program, Arguments,
-    /// Start in and the close box, with Save and Cancel at the bottom. Escape or
-    /// the close button is Cancel (Escape only while no path box is open over it).
-    fn tool_edit_window(&mut self, ctx: &egui::Context) {
-        let Some(index) = self.tool_edit else { return };
-        if index >= self.tools.len() {
-            self.tool_edit = None;
-            return;
-        }
-        let game_root = self.game().map(|g| g.root);
-        let mut open = true;
-        let mut act: Option<ToolEditAct> = None;
-        let title = self.tools[index].name.clone();
-        egui::Window::new(format!("Edit {title}"))
-            .collapsible(false)
-            .resizable(false)
-            .constrain(true)
-            .max_size(fit_to_screen(ctx))
-            .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
-            .open(&mut open)
-            .show(ctx, |ui| {
-                ui.set_min_width(480.0);
-                let field = 320.0;
-                egui::Grid::new("tool-edit-grid").num_columns(2).spacing([10.0, 8.0]).show(ui, |ui| {
-                    ui.label(RichText::new("Name").small().color(theme::p().weak));
-                    ui.add(theme::text_line(&mut self.tool_edit_name).desired_width(field));
-                    ui.end_row();
 
-                    ui.label(RichText::new("Program").small().color(theme::p().weak));
-                    ui.horizontal(|ui| {
-                        ui.add(theme::text_line(&mut self.tool_edit_path).desired_width(field));
-                        if ui.add(theme::button(theme::Kind::Regular, "Locate…")).clicked() {
-                            if cfg!(windows) {
-                                if let Some(path) = pick_file("Locate the tool") {
-                                    self.tool_edit_path = tools::stored_path(&path, game_root.as_deref());
-                                }
-                            } else {
-                                // The box takes full paths: a stored path relative to the game folder is shown resolved.
-                                let shown = if self.tool_edit_path.trim().is_empty() { String::new() } else { tools::resolved_path(&self.tool_edit_path, game_root.as_deref()).display().to_string() };
-                                self.ask_path(PathBox::new("Locate the tool", PathKind::File, PathFor::ToolEditPath(index)).with_text(&shown));
-                            }
-                        }
-                    });
-                    ui.end_row();
 
-                    ui.label(RichText::new("Arguments").small().color(theme::p().weak));
-                    ui.add(theme::text_line(&mut self.tool_edit_args).hint_text("for example -FNV -edit").desired_width(field));
-                    ui.end_row();
 
-                    ui.label(RichText::new("Start in").small().color(theme::p().weak));
-                    ui.horizontal(|ui| {
-                        ui.add(theme::text_line(&mut self.tool_edit_work).hint_text("the program's own folder when empty").desired_width(field));
-                        if ui.add(theme::button(theme::Kind::Regular, "Browse…")).clicked() {
-                            if cfg!(windows) {
-                                if let Some(path) = pick_folder("Start the tool in") {
-                                    self.tool_edit_work = tools::stored_path(&path, game_root.as_deref());
-                                }
-                            } else {
-                                let shown = if self.tool_edit_work.trim().is_empty() { String::new() } else { tools::resolved_path(&self.tool_edit_work, game_root.as_deref()).display().to_string() };
-                                self.ask_path(PathBox::new("Start the tool in", PathKind::Folder, PathFor::ToolEditWorkdir(index)).with_text(&shown));
-                            }
-                        }
-                    });
-                    ui.end_row();
-                });
-                ui.add_space(4.0);
-                ui.checkbox(&mut self.tool_edit_close, "Close the launcher when it starts");
-                if let Some(error) = &self.tool_edit_error {
-                    ui.label(RichText::new(error).small().color(theme::p().bad));
-                }
-                ui.add_space(6.0);
-                ui.horizontal(|ui| {
-                    if ui.add(gold_button("Save", true)).clicked() {
-                        act = Some(ToolEditAct::Save);
-                    }
-                    if ui.add(theme::button(theme::Kind::Regular, "Cancel")).clicked() {
-                        act = Some(ToolEditAct::Cancel);
-                    }
-                });
-            });
-        if !open || (self.path_box.is_none() && ctx.input(|i| i.key_pressed(egui::Key::Escape))) {
-            act = Some(ToolEditAct::Cancel);
-        }
-        match act {
-            Some(ToolEditAct::Save) => self.save_tool_edit(),
-            Some(ToolEditAct::Cancel) => self.tool_edit = None,
-            None => {}
-        }
-    }
 
-    /// Adds a tool the player picked, under the typed name or the program's own.
-    fn add_tool(&mut self, path: &Path) {
-        let name = if self.tool_name.trim().is_empty() {
-            path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "Tool".to_string())
-        } else {
-            self.tool_name.trim().to_string()
-        };
-        let game_root = self.game().map(|g| g.root);
-        self.tools.push(Tool { name: name.clone(), path: tools::stored_path(path, game_root.as_deref()), args: String::new(), workdir: String::new(), ..Tool::default() });
-        self.tool_name.clear();
-        self.after_tools(format!("Added {name}. Set its arguments on its row."));
-    }
 
-    fn begin_tool_edit(&mut self, index: usize) {
-        let Some(tool) = self.tools.get(index).cloned() else { return };
-        self.tool_edit_name = tool.name;
-        self.tool_edit_path = tool.path;
-        self.tool_edit_args = tool.args;
-        self.tool_edit_work = tool.workdir;
-        self.tool_edit_close = tool.close;
-        self.tool_edit_error = None;
-        self.tool_edit = Some(index);
-    }
 
-    fn save_tool_edit(&mut self) {
-        let Some(index) = self.tool_edit else { return };
-        let name = self.tool_edit_name.trim().to_string();
-        let path = self.tool_edit_path.trim().to_string();
-        if name.is_empty() || path.is_empty() {
-            self.tool_edit_error = Some("A tool needs a name and a program.".into());
-            return;
-        }
-        let Some(tool) = self.tools.get_mut(index) else {
-            self.tool_edit = None;
-            return;
-        };
-        tool.name = name.clone();
-        tool.path = path;
-        tool.args = self.tool_edit_args.trim().to_string();
-        tool.workdir = self.tool_edit_work.trim().to_string();
-        tool.close = self.tool_edit_close;
-        self.tool_edit = None;
-        self.after_tools(format!("Saved {name}."));
-    }
 
-    fn remove_tool(&mut self, index: usize) {
-        if index >= self.tools.len() {
-            return;
-        }
-        let tool = self.tools.remove(index);
-        // The rows below the removed one move up by one: the editor and an open path box or file
-        // dialog for a tool follow theirs, and close when it is the removed one.
-        self.tool_edit = self.tool_edit.and_then(|i| row_after_remove(i, index));
-        let path_row = match self.path_box.as_mut().map(|b| &mut b.purpose) {
-            Some(PathFor::LocateTool(i, _) | PathFor::ToolEditPath(i) | PathFor::ToolEditWorkdir(i)) => Some(i),
-            _ => None,
-        };
-        if let Some(i) = path_row {
-            match row_after_remove(*i, index) {
-                Some(moved) => *i = moved,
-                None => self.path_box = None,
-            }
-        }
-        let dialog_row = match self.path_dialog.as_mut().map(|(_, b)| &mut b.purpose) {
-            Some(PathFor::LocateTool(i, _) | PathFor::ToolEditPath(i) | PathFor::ToolEditWorkdir(i)) => Some(i),
-            _ => None,
-        };
-        if let Some(i) = dialog_row {
-            match row_after_remove(*i, index) {
-                Some(moved) => *i = moved,
-                None => self.path_dialog = None,
-            }
-        }
-        self.after_tools(format!("Removed {}. The program was not deleted.", tool.name));
-    }
 
-    fn set_tool_path(&mut self, index: usize, path: &Path) {
-        let game_root = self.game().map(|g| g.root);
-        let Some(tool) = self.tools.get_mut(index) else { return };
-        tool.path = tools::stored_path(path, game_root.as_deref());
-        let (name, path) = (tool.name.clone(), tool.path.clone());
-        self.after_tools(format!("Found {name} at {path}."));
-    }
 
-    /// Run on a tool's row. A program not started from here before (by its stored path, so a
-    /// moved or replaced one counts as new) first gets the notice that it may change files in
-    /// the game's `Data` folder (owner's decision on #5315, 2026-12-07); a program that is not
-    /// found is not asked about, `run_tool` says so.
-    fn ask_or_run_tool(&mut self, ctx: &egui::Context, index: usize) {
-        let Some(tool) = self.tools.get(index) else { return };
-        let game_root = self.game().map(|g| g.root);
-        let found = tools::resolved_path(&tool.path, game_root.as_deref()).is_file();
-        if !found || self.tool_acks.contains(tool.path.trim()) {
-            self.run_tool(ctx, index);
-        } else {
-            self.tool_ask = Some((index, tool.path.trim().to_string()));
-        }
-    }
 
-    /// The notice before a tool's first Run. Run it starts the program and remembers it in
-    /// `tools-ack.txt` once it started; Cancel or closing the window starts nothing.
-    fn tool_ask_window(&mut self, ctx: &egui::Context) {
-        let Some((index, asked)) = self.tool_ask.clone() else { return };
-        let Some(tool) = self.tools.get(index).filter(|t| t.path.trim() == asked).cloned() else {
-            self.tool_ask = None;
-            return;
-        };
-        let mut open = true;
-        let mut answer = None;
-        egui::Window::new(format!("Before {} runs", tool.name))
-            .collapsible(false)
-            .resizable(false)
-            .constrain(true)
-            .max_size(fit_to_screen(ctx))
-            .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
-            .open(&mut open)
-            .show(ctx, |ui| {
-                ui.set_min_width(380.0);
-                ui.label(format!("{} may change files in the game's Data folder.", tool.name));
-                ui.label(RichText::new("That is up to the program you picked: NVForever itself writes nothing there, and it cannot undo what the program changes. Keep a copy of Data if you want to go back.").small().color(theme::p().weak));
-                ui.label(RichText::new("Asked once for each program. A tool moved to another path asks again.").small().color(theme::p().weak));
-                ui.horizontal(|ui| {
-                    if ui.add(theme::button(theme::Kind::Regular, "Run it")).clicked() {
-                        answer = Some(true);
-                    }
-                    if ui.add(theme::button(theme::Kind::Regular, "Cancel")).clicked() {
-                        answer = Some(false);
-                    }
-                });
-            });
-        if answer.is_some() || !open {
-            self.tool_ask = None;
-        }
-        if answer == Some(true) && self.run_tool(ctx, index) {
-            self.tool_acks.insert(tool.path.trim().to_string());
-            if let Err(e) = self.write_tool_acks() {
-                self.message = Some((format!("Started {}. Not remembered, so its next Run asks again: {e}", tool.name), true));
-            }
-        }
-    }
 
-    /// Writes `tools-ack.txt` whole, through a temporary file beside it, as `write_tools` does.
-    fn write_tool_acks(&self) -> Result<(), String> {
-        let Some(home) = self.home.clone() else { return Ok(()) };
-        let path = home.root.join(TOOL_ACKS);
-        guard_write(&path, self.game().as_ref()).map_err(|e| e.to_string())?;
-        let temp = home.root.join(format!("{TOOL_ACKS}.tmp"));
-        std::fs::write(&temp, tools::acks_text(&self.tool_acks)).map_err(|e| format!("{}: {e}", temp.display()))?;
-        std::fs::rename(&temp, &path).map_err(|e| {
-            let _ = std::fs::remove_file(&temp);
-            format!("{}: {e}", path.display())
-        })
-    }
 
-    /// Starts a tool with its arguments, in its folder or its own. Nothing waits on it: it keeps
-    /// running beside the launcher, and a thread reaps it when it ends. A tool with its close box
-    /// ticked closes the launcher once it started, as Play does with CloseOnPlay. Says whether it started.
-    fn run_tool(&mut self, ctx: &egui::Context, index: usize) -> bool {
-        let Some(tool) = self.tools.get(index).cloned() else { return false };
-        let game_root = self.game().map(|g| g.root);
-        let path = tools::resolved_path(&tool.path, game_root.as_deref());
-        if !path.is_file() {
-            self.message = Some((format!("{} is not at {}. Use Locate… to set it.", tool.name, path.display()), true));
-            return false;
-        }
-        let workdir = tools::resolved_path(&tool.workdir, game_root.as_deref());
-        let workdir = (!tool.workdir.trim().is_empty() && workdir.is_dir()).then_some(workdir);
-        let mut command = tools::tool_command(&tool, &path, workdir.as_deref());
-        match command.spawn() {
-            Ok(mut child) => {
-                std::thread::spawn(move || {
-                    let _ = child.wait();
-                });
-                self.message = Some((format!("Started {}.", tool.name), false));
-                if tool.close {
-                    self.close_self(ctx, "A tool started, and its \"Close the launcher when it starts\" is on.", false);
-                }
-                true
-            }
-            Err(e) => {
-                self.message = Some((format!("{}: {e}", path.display()), true));
-                false
-            }
-        }
-    }
 
-    /// Writes the whole tools file: a temporary file beside it is renamed over it, so a failed
-    /// write leaves the old list in place.
-    fn write_tools(&self) -> Result<(), String> {
-        let Some(home) = self.home.clone() else { return Ok(()) };
-        let path = home.root.join(TOOLS);
-        guard_write(&path, self.game().as_ref()).map_err(|e| e.to_string())?;
-        let temp = home.root.join(format!("{TOOLS}.tmp"));
-        std::fs::write(&temp, tools::tools_text(&self.tools)).map_err(|e| format!("{}: {e}", temp.display()))?;
-        std::fs::rename(&temp, &path).map_err(|e| {
-            let _ = std::fs::remove_file(&temp);
-            format!("{}: {e}", path.display())
-        })
-    }
 
-    /// Saves the tools file and says so, or reports why it was not saved.
-    fn after_tools(&mut self, done: String) {
-        match self.write_tools() {
-            Ok(()) => self.message = Some((done, false)),
-            Err(e) => self.message = Some((e, true)),
-        }
-    }
 
-    /// The Downloads tab: the archives kept in the launcher's `downloads` folder (plan item 23).
-    /// A copy of each archive is kept after it installs; nothing is downloaded here.
-    fn library_tab(&mut self, ui: &mut egui::Ui) {
-        let Some(home) = self.home.clone() else {
-            ui.label(RichText::new("No launcher home folder, so no downloads.").small().color(theme::p().weak));
-            return;
-        };
-        let dir = home.root.join(DOWNLOADS);
-        if self.downloads_list.is_none() {
-            self.downloads_list = Some(download_files(&dir));
-        }
-        let files = self.downloads_list.clone().unwrap_or_default();
-        ui.horizontal_wrapped(|ui| {
-            ui.label(RichText::new("Downloads").small().color(theme::p().accent_text)).on_hover_text("Archives that were installed, kept so they can be installed again. Nothing is downloaded from the internet.");
-            let count = if files.len() == 1 { "1 archive".to_string() } else { format!("{} archives", files.len()) };
-            ui.label(RichText::new(count).small().color(theme::p().weak));
-            if ui.add(theme::button(theme::Kind::Regular, "Reload").small()).clicked() {
-                self.downloads_list = None;
-                self.library_remove = None;
-            }
-            if ui.add(theme::button(theme::Kind::Regular, "Open the folder").small()).clicked() {
-                let _ = std::fs::create_dir_all(&dir);
-                launch::open_folder(&dir);
-            }
-        });
-        let copying: Vec<String> = self.keep_jobs.iter().map(KeepJob::name).collect();
-        for job in &self.keep_jobs {
-            let done = job.done.load(Ordering::Relaxed).min(job.total);
-            ui.label(RichText::new(format!("Copying {}… {} of {}", job.name(), byte_size(done), byte_size(job.total))).small().color(theme::p().weak));
-            ui.add(egui::ProgressBar::new(job.fraction()).desired_height(4.0));
-        }
-        if files.is_empty() {
-            ui.add_space(6.0);
-            ui.label(RichText::new("Nothing kept yet. A copy of an archive is put here after it installs, so it can be installed again.").small().color(theme::p().weak));
-            return;
-        }
-        // A mod's own record names the archive it came from (`note_install`).
-        let installed: Vec<(String, String)> = self.mod_sources.iter().map(|(name, source)| (name.clone(), source.clone())).collect();
-        let mut act: Option<(String, bool)> = None;
-        egui::ScrollArea::vertical().id_salt("downloads-list").auto_shrink([false, false]).show(ui, |ui| {
-            for (name, size) in &files {
-                ui.horizontal_wrapped(|ui| {
-                    ui.label(RichText::new(name).strong());
-                    ui.label(RichText::new(byte_size(*size)).small().color(theme::p().weak));
-                    let from = installed.iter().find(|(_, source)| source_file(source).is_some_and(|file| file.eq_ignore_ascii_case(name)));
-                    match from {
-                        Some((mod_name, _)) => {
-                            ui.label(RichText::new(format!("installed as {mod_name}")).small().color(theme::p().good)).on_hover_text("Installing it again under the same name replaces that mod (the old one goes to recycle); under another name it adds a second one.");
-                        }
-                        None => {
-                            ui.label(RichText::new("not installed").small().color(theme::p().weak));
-                        }
-                    }
-                    if ui.add_enabled(!self.running(), theme::button(theme::Kind::Regular, "Install…")).on_hover_text("Opens the installer with this archive. Nothing is written to Data.").clicked() {
-                        act = Some((name.clone(), false));
-                    }
-                    if self.library_remove.as_deref() == Some(name.as_str()) {
-                        if ui.add_enabled(!copying.contains(name), theme::button(theme::Kind::Regular, "Remove it?")).on_hover_text("Deletes this archive from the downloads folder. Mods made from it stay.").on_disabled_hover_text("A copy of this archive is still being made.").clicked() {
-                            act = Some((name.clone(), true));
-                        }
-                        if ui.add(theme::button(theme::Kind::Regular, "Cancel").small()).clicked() {
-                            self.library_remove = None;
-                        }
-                    } else if ui.add_enabled(!copying.contains(name), theme::button(theme::Kind::Regular, "Remove")).on_disabled_hover_text("A copy of this archive is still being made.").clicked() {
-                        self.library_remove = Some(name.clone());
-                    }
-                });
-                ui.separator();
-            }
-        });
-        match act {
-            Some((name, true)) => self.remove_download(&dir, &name),
-            Some((name, false)) => self.begin_install(dir.join(&name)),
-            None => {}
-        }
-    }
-
-    /// Deletes one kept archive, after the row asked twice. Mods made from it are not touched.
-    fn remove_download(&mut self, dir: &Path, name: &str) {
-        let path = dir.join(name);
-        if self.keep_jobs.iter().any(|job| job.dest == path) {
-            self.message = Some((format!("{name} is still being copied into Downloads; remove it when the copy ends."), true));
-            return;
-        }
-        if guard_write(&path, self.game().as_ref()).is_err() {
-            self.message = Some((format!("{}: the launcher does not delete there.", path.display()), true));
-            return;
-        }
-        match std::fs::remove_file(&path) {
-            Ok(()) => {
-                self.library_remove = None;
-                self.downloads_list = None;
-                self.message = Some((format!("Removed {name} from Downloads. Mods made from it stay."), false));
-            }
-            Err(e) => self.message = Some((format!("{}: {e}", path.display()), true)),
-        }
-    }
-
-    /// Keeps a copy of an archive whose install succeeded, so the Downloads tab can install it
-    /// again. The copy runs off the UI thread, so a large archive does not freeze the window;
-    /// `poll_keeps` reports how it ended. A file already in the folder with the same size is
-    /// left as it is. While a copy of the same name still runs, this one is skipped.
-    fn keep_download(&mut self, mod_name: &str, path: &Path) {
-        let Some(home) = self.home.clone() else { return };
-        let dir = home.root.join(DOWNLOADS);
-        if path.starts_with(&dir) {
-            return;
-        }
-        let Some(name) = path.file_name() else { return };
-        let dest = dir.join(name);
-        if self.library_remove.as_deref() == name.to_str() {
-            self.library_remove = None; // a Remove asked for the archive this copy replaces
-        }
-        if self.keep_jobs.iter().any(|job| job.dest == dest) {
-            self.log_mod(&format!("{} not kept: a copy of that name is still running", name.to_string_lossy()));
-            self.keep_note = Some(format!("{} was not kept in Downloads: a copy of that name is still running.", name.to_string_lossy()));
-            return;
-        }
-        let replaced = dest.exists();
-        let total = path.metadata().map(|m| m.len()).unwrap_or(0);
-        let done = Arc::new(AtomicU64::new(0));
-        let (tx, rx) = channel();
-        let ready = guard_write(&dest, self.game().as_ref()).map_err(|e| e.to_string()).and_then(|_| std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display())));
-        match ready {
-            // Sent through the channel too, so the message comes after the install's own.
-            Err(e) => {
-                let _ = tx.send(Err(e));
-            }
-            Ok(()) => {
-                let (src, to, counter) = (path.to_path_buf(), dest.clone(), done.clone());
-                std::thread::spawn(move || {
-                    let _ = tx.send(keep_copy(&src, &to, &counter));
-                });
-            }
-        }
-        self.keep_jobs.push(KeepJob { mod_name: mod_name.to_string(), dest, replaced, rx, done, total });
-    }
-
-    /// Picks up the Downloads copies that ended (`keep_download`). A copy whose thread stopped
-    /// without an answer counts as failed, and its `.part` file is removed.
-    fn poll_keeps(&mut self, ctx: &egui::Context) {
-        use std::sync::mpsc::TryRecvError;
-        if let Some(note) = self.keep_note.take() {
-            self.message = Some(match self.message.take() {
-                Some((said, bad)) => (format!("{said} {note}"), bad),
-                None => (note, false),
-            });
-        }
-        if self.keep_jobs.is_empty() {
-            return;
-        }
-        let mut ended = Vec::new();
-        self.keep_jobs.retain(|job| match job.rx.try_recv() {
-            Ok(result) => {
-                ended.push((job.mod_name.clone(), job.dest.clone(), job.replaced, result));
-                false
-            }
-            Err(TryRecvError::Empty) => true,
-            Err(TryRecvError::Disconnected) => {
-                let _ = std::fs::remove_file(part_path(&job.dest));
-                ended.push((job.mod_name.clone(), job.dest.clone(), job.replaced, Err("the copy stopped before it finished".into())));
-                false
-            }
-        });
-        for (mod_name, dest, replaced, result) in ended {
-            let name = dest.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-            match result {
-                Ok(true) => {
-                    self.downloads_list = None;
-                    self.log_mod(&format!("{} {name} in downloads", if replaced { "replaced" } else { "kept" }));
-                }
-                Ok(false) => {}
-                Err(e) => {
-                    self.log_mod(&format!("{name} not kept in downloads: {e}"));
-                    self.message = Some((format!("Installed {mod_name}. Its archive was not kept in Downloads: {e}"), true));
-                }
-            }
-        }
-        if !self.keep_jobs.is_empty() {
-            // Nothing else wakes the window when a copy ends.
-            ctx.request_repaint_after(std::time::Duration::from_millis(250));
-        }
-    }
 
     /// Closes the window for the launcher's own reasons (Close the launcher when the game
     /// starts, an update or roll back that started the other launcher). With a Downloads copy
@@ -5800,189 +4728,8 @@ impl App {
         }
     }
 
-    /// Asks before the window closes while a Downloads copy runs (`keep_download`). The install
-    /// itself is done; quitting only loses the kept copy. The player's question goes away by
-    /// itself when the copies end; a held own close (`close_self`) then closes the window.
-    fn keep_quit_window(&mut self, ctx: &egui::Context) {
-        // Quit anyway during an install: the window closes once the install has stopped (an
-        // unpack waits at most QUIT_UNPACK_WAIT; a copy until its undo is done).
-        if let Some(at) = self.install_quitting {
-            let unpacking = self.install_job.as_ref().is_some_and(|job| !matches!(job.step, InstallStep::Place { .. }));
-            if self.install_job.is_none() || (unpacking && at.elapsed() >= QUIT_UNPACK_WAIT) {
-                self.install_quitting = None;
-                self.drop_pending_install();
-                self.keep_quit_ok = true;
-                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-                return;
-            }
-            egui::Window::new("Stopping the install")
-                .collapsible(false)
-                .resizable(false)
-                .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
-                .show(ctx, |ui| {
-                    ui.label("The launcher closes when the install has stopped and removed what it copied.");
-                });
-            ctx.request_repaint_after(Duration::from_millis(100));
-            return;
-        }
-        if !self.jobs_busy() {
-            self.keep_quit_ask = false;
-            if self.own_close.take().is_some() {
-                // A question the install left open (wizard, folder pick) is dropped with its files.
-                self.drop_pending_install();
-                self.keep_quit_ok = true;
-                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-            }
-            return;
-        }
-        let installing = self.install_running();
-        let progress = |ui: &mut egui::Ui, jobs: &[KeepJob], install: Option<&InstallJob>| {
-            if let Some(job) = install {
-                let (done, total) = (job.progress.done.load(Ordering::Relaxed), job.progress.total.load(Ordering::Relaxed));
-                let how = if total > 0 { format!("{:.0}%", done.min(total) as f64 * 100.0 / total as f64) } else { "under way".into() };
-                ui.label(RichText::new(format!("Installing {}: {how}", job.label)).small().color(theme::p().weak));
-            }
-            for job in jobs {
-                ui.label(RichText::new(format!("{}: {:.0}%", job.name(), job.fraction() * 100.0)).small().color(theme::p().weak));
-            }
-        };
-        let (title, running_text) = match (installing, self.keep_jobs.is_empty()) {
-            (true, true) => ("An install is still running", "An install is still running."),
-            (true, false) => ("An install is still running", "An install is still running. A copy of an archive into Downloads is too."),
-            _ => ("A copy is still running", "A copy into Downloads is still running."),
-        };
-        let lost = if installing {
-            "The install is stopped first: what it copied into the mods folder is removed, and a mod it was replacing is put back. A partly unpacked copy may stay in the system's temporary folder."
-        } else {
-            "The mod stays installed. Its archive is not kept in Downloads, and a partly copied file is left in the downloads folder."
-        };
-        let ends = if installing { "Close when it ends" } else { "Close when the copy ends" };
-        let mut quit = false;
-        match self.own_close {
-            Some(OwnClose::Ask { why, other_open }) => {
-                let mut wait = false;
-                egui::Window::new(title)
-                    .collapsible(false)
-                    .resizable(false)
-                    .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
-                    .show(ctx, |ui| {
-                        ui.set_min_width(340.0);
-                        ui.label(why);
-                        ui.label(format!("{running_text} If it ends before you choose, the launcher closes then."));
-                        progress(ui, &self.keep_jobs, self.install_job.as_ref());
-                        ui.horizontal(|ui| {
-                            if ui.add(theme::button(theme::Kind::Regular, "Close now")).on_hover_text(lost).clicked() {
-                                quit = true;
-                            }
-                            if ui.add(theme::button(theme::Kind::Regular, ends)).on_hover_text("This window stays open until then.").clicked() {
-                                wait = true;
-                            }
-                        });
-                    });
-                if wait {
-                    self.own_close = Some(OwnClose::Wait { other_open });
-                }
-            }
-            Some(OwnClose::Wait { other_open }) => {
-                egui::Window::new("Closing when the work ends")
-                    .collapsible(false)
-                    .resizable(false)
-                    .anchor(egui::Align2::RIGHT_BOTTOM, Vec2::new(-12.0, -12.0))
-                    .show(ctx, |ui| {
-                        ui.label(RichText::new(if installing { "The launcher closes when the install ends." } else { "The launcher closes when the copy into Downloads ends." }).small());
-                        if other_open {
-                            ui.label(RichText::new("The other launcher is open on this home: change nothing here, or one may write over the other.").small().color(theme::p().bad));
-                        }
-                        progress(ui, &self.keep_jobs, self.install_job.as_ref());
-                        if ui.add(theme::button(theme::Kind::Regular, "Close now")).on_hover_text(lost).clicked() {
-                            quit = true;
-                        }
-                    });
-            }
-            None if self.keep_quit_ask => {
-                let mut open = true;
-                egui::Window::new(title)
-                    .collapsible(false)
-                    .resizable(false)
-                    .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
-                    .open(&mut open)
-                    .show(ctx, |ui| {
-                        ui.set_min_width(340.0);
-                        ui.label(format!("{running_text} Quit anyway?"));
-                        ui.label(RichText::new(lost).small().color(theme::p().weak));
-                        progress(ui, &self.keep_jobs, self.install_job.as_ref());
-                        ui.horizontal(|ui| {
-                            if ui.add(theme::button(theme::Kind::Regular, "Quit anyway")).clicked() {
-                                quit = true;
-                            }
-                            if ui.add(theme::button(theme::Kind::Regular, "Keep the launcher open")).clicked() {
-                                self.keep_quit_ask = false;
-                            }
-                        });
-                    });
-                if !open {
-                    self.keep_quit_ask = false;
-                }
-            }
-            None => {}
-        }
-        if quit {
-            self.keep_quit_ask = false;
-            self.own_close = None;
-            match &self.install_job {
-                // The install is stopped first; the window closes once it has (see the top).
-                Some(job) => {
-                    job.progress.stop.store(true, Ordering::Relaxed);
-                    self.install_quitting = Some(std::time::Instant::now());
-                }
-                None => {
-                    self.keep_quit_ok = true;
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-                }
-            }
-        }
-    }
 
-    /// Finish what an install that ended between its two renames left (a crash, a kill), and clear
-    /// out dead installs' copies off the UI thread. True when something could not be put right:
-    /// the message then says what and where.
-    fn recover_installs(&mut self) -> bool {
-        let Some(home) = self.home.clone() else { return false };
-        let mods = home.mods().to_path_buf();
-        if !mods.join(crate::fomod::STAGING).is_dir() {
-            return false;
-        }
-        let recycle = self.recycle_dir().ok();
-        let found = crate::fomod::recover_installs(&mods, recycle.as_deref());
-        for line in &found.done {
-            self.log_mod(line);
-        }
-        for line in &found.failed {
-            self.log_mod(line);
-        }
-        let failed = !found.failed.is_empty();
-        if failed {
-            self.message = Some((found.failed.join(" "), true));
-        }
-        std::thread::spawn(move || crate::fomod::sweep_staging(&mods));
-        failed
-    }
 
-    /// Drop an install that waits for the player (Quick Install, the wizard, Manual, the
-    /// loose-file question, the folder pick) with its temporary files: the window is closing.
-    fn drop_pending_install(&mut self) {
-        self.quick = None;
-        self.clear_held();
-        if let Some(ask) = self.root_ask.take() {
-            crate::fomod::discard(&ask.temp);
-        }
-        if let Some(w) = self.wizard.take() {
-            w.discard();
-        }
-        if let Some(manual) = self.manual.take() {
-            crate::fomod::discard(&manual.temp);
-        }
-    }
 
     fn mods_buttons(&mut self, ui: &mut egui::Ui, h: f32) {
         let running = self.running();
@@ -6656,56 +5403,7 @@ impl App {
         }
     }
 
-    /// Add a folder, a loose plugin, or an archive. An installer that needs a choice opens a window.
-    fn installer_window(&mut self, ctx: &egui::Context) {
-        // While the wizard's copy runs, the strip above the list shows it; the window comes back
-        // if the copy fails.
-        if self.install_running() {
-            return;
-        }
-        let decision = {
-            let Some(w) = self.wizard.as_mut() else { return };
-            crate::fomod::draw(ctx, w)
-        };
-        match decision {
-            Some(crate::fomod::Decision::Cancel) => {
-                if let Some(w) = self.wizard.take() {
-                    w.forget_images(ctx);
-                    w.discard();
-                }
-            }
-            Some(crate::fomod::Decision::Install) => {
-                let Some(home) = self.home.clone() else { return };
-                let mods = home.mods().to_path_buf();
-                let recycle = self.recycle_dir().ok();
-                let Some(w) = self.wizard.as_mut() else { return };
-                let plan = match w.take_plan() {
-                    Ok(plan) => plan,
-                    Err(e) => {
-                        w.error = Some(e);
-                        return;
-                    }
-                };
-                w.error = None;
-                // The wizard and its files stay until the copy has worked: a failed one can be tried again.
-                let source = self.install_source.clone().unwrap_or_default();
-                let label = plan.name.clone();
-                let step = InstallStep::Place { from: PlaceFrom::Wizard, source };
-                self.spawn_install(label, step, move || {
-                    let placed = match recycle {
-                        Some(recycle) => crate::fomod::replace_plan(&mods, &plan, &recycle),
-                        None => crate::fomod::place_plan(&mods, &plan),
-                    };
-                    InstallDone::Placed(placed, None)
-                });
-            }
-            None => {}
-        }
-    }
 
-    fn ask_new_profile(&mut self) {
-        self.save_as_profile();
-    }
 
     /// Asks for a path off Windows: the desktop's file dialog on a thread of its own, or `ask`
     /// itself (the path box) where there is none (macOS; `system_dialog.rs`). While a dialog is
@@ -6827,16 +5525,6 @@ impl App {
     }
 
 
-    fn install_facts(&self) -> crate::fomod::FactsInput {
-        let active = self.mods.as_ref().map(|l| l.entries.iter().filter(|e| e.active).map(|e| e.name.clone()).collect()).unwrap_or_default();
-        let mut paths = HashSet::new();
-        for files in self.folder_files.values() {
-            for file in files {
-                paths.insert(file.clone());
-            }
-        }
-        crate::fomod::FactsInput { active, present: self.mods_present.clone(), paths }
-    }
 
     /// Plugins of a folder just added get a line. A new folder is on, so those plugins are on.
     /// Without this the folder shows in Mod Order and the plugin list does not change.
@@ -6890,580 +5578,25 @@ impl App {
         }
     }
 
-    fn take_dropped(&mut self, ctx: &egui::Context) {
-        let n = ctx.input(|i| i.raw.dropped_files.len());
-        if n == 0 {
-            return;
-        }
-        // While the theme editor is open, every drop goes to it (src/app/themes.rs).
-        if self.drop_on_editor(ctx) {
-            return;
-        }
-        // A folder dropped on the Profiles box is a profile folder, not a mod to install.
-        let over_profile = ctx.input(|i| i.pointer.interact_pos()).is_some_and(|p| self.profile_rect.contains(p));
-        if over_profile {
-            let path = ctx.input(|i| {
-                i.raw.dropped_files.iter().find_map(|f| {
-                    let path = f.path();
-                    path.exists().then(|| path.to_path_buf())
-                })
-            });
-            match path {
-                Some(_) => {
-                    self.message = Some(("Profiles are saved next to the mods folder. That drop was not used as a save location.".into(), false));
-                }
-                None => self.message = Some(("That drop had no file path.".into(), true)),
-            }
-            return;
-        }
-        if let Some(why) = self.install_refused() {
-            self.message = Some((why.into(), true));
-            return;
-        }
-        // An install rewrites the lists from the page's rows, so they are read first.
-        if self.page != Page::Mods {
-            self.page = Page::Mods;
-            self.enter_mods();
-        }
-        if self.warning.pending() {
-            self.message = Some(("Dismiss the warning on Mods, then drop the files again.".into(), false));
-            return;
-        }
-        let mut sources = Vec::new();
-        for i in 0..n {
-            let path = ctx.input(|input| input.raw.dropped_files.get(i).map(|f| f.path().to_path_buf()));
-            let Some(path) = path else { continue };
-            if path.exists() {
-                sources.push(Ok(path));
-                continue;
-            }
-            let loaded = ctx.input(|input| input.raw.dropped_files.get(i).and_then(|f| f.bytes().ok()));
-            match loaded {
-                Some(bytes) if !bytes.is_empty() => {
-                    let name = path.file_name().and_then(|n| n.to_str()).filter(|s| !s.is_empty() && !s.contains("..") && !s.contains('/') && !s.contains('\\')).unwrap_or("dropped.mod");
-                    sources.push(write_dropped_bytes(name, &bytes));
-                }
-                _ => sources.push(Err("That drop had no file path.".into())),
-            }
-        }
-        let mut first = None;
-        let mut extra = 0usize;
-        let mut failed = None;
-        for source in sources {
-            match source {
-                Ok(path) => {
-                    if first.is_none() {
-                        first = Some(path);
-                    } else {
-                        extra += 1;
-                    }
-                }
-                Err(e) => failed = Some(e),
-            }
-        }
-        if let Some(path) = first {
-            self.page = Page::Mods;
-            self.begin_install(path);
-        }
-        if extra > 0 {
-            self.message = Some(("Install this one first. Drop the next after it.".into(), false));
-        } else if let Some(e) = failed {
-            self.message = Some((e, true));
-        }
-    }
 
-    /// Opens Quick Install. OK and Manual are the only ways anything is copied; the archive is
-    /// kept in Downloads only once its install succeeds (`note_install`).
-    fn begin_install(&mut self, path: PathBuf) {
-        if let Some(why) = self.install_refused() {
-            self.message = Some((why.into(), true));
-            return;
-        }
-        if path.as_os_str().is_empty() || !path.exists() {
-            self.message = Some(("That path was not found.".into(), true));
-            return;
-        }
-        let typed = std::mem::take(&mut self.install_name);
-        let stem = path.file_stem().and_then(|s| s.to_str()).filter(|s| !s.is_empty()).unwrap_or("mod").to_string();
-        let name = if typed.trim().is_empty() { stem.clone() } else { typed.trim().to_string() };
-        let mut suggestions = Vec::new();
-        if !name.eq_ignore_ascii_case(&stem) {
-            suggestions.push(name.clone());
-        }
-        suggestions.push(stem);
-        self.quick = Some(QuickAsk { source: path, name, suggestions });
-    }
 
-    fn quick_window(&mut self, ctx: &egui::Context) {
-        if self.quick.is_none() {
-            return;
-        }
-        let mut open = true;
-        let mut manual = false;
-        let mut ok = false;
-        let mut cancel = false;
-        egui::Window::new("Quick Install")
-            .collapsible(false)
-            .resizable(false)
-            .constrain(true)
-            .max_size(fit_to_screen(ctx))
-            .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
-            .open(&mut open)
-            .show(ctx, |ui| {
-                ui.set_min_width(420.0);
-                let quick = self.quick.as_mut().unwrap();
-                ui.horizontal(|ui| {
-                    ui.label("Name");
-                    ui.add(theme::text_line(&mut quick.name).desired_width(300.0));
-                });
-                let suggestions = quick.suggestions.clone();
-                let current = quick.name.clone();
-                if suggestions.len() > 1 {
-                    egui::ComboBox::from_id_salt("quick-name").width(300.0).selected_text(&current).show_ui(ui, |ui| {
-                        for name in suggestions {
-                            if ui.add(theme::selectable(theme::Kind::Regular,current == name, &name)).clicked() {
-                                self.quick.as_mut().unwrap().name = name;
-                            }
-                        }
-                    });
-                }
-                ui.horizontal(|ui| {
-                    if ui.add(theme::button(theme::Kind::Regular, "Manual")).on_hover_text("Shows the archive. You choose the data folder. Nothing is copied until OK.").clicked() {
-                        manual = true;
-                    }
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if ui.add(theme::button(theme::Kind::Regular, "Cancel")).clicked() {
-                            cancel = true;
-                        }
-                        if ui.add(theme::button(theme::Kind::Regular, "OK")).clicked() {
-                            ok = true;
-                        }
-                    });
-                });
-            });
-        if manual {
-            self.open_manual_from_quick();
-        } else if ok {
-            self.accept_quick();
-        } else if cancel || !open {
-            self.quick = None;
-        }
-    }
 
-    /// Quick Install's OK: the checks here, then the archive is unpacked off the UI thread
-    /// (`after_stage` goes on with it).
-    fn accept_quick(&mut self) {
-        let Some(quick) = self.quick.take() else { return };
-        let facts = match self.prepare_stage(&quick.source, &quick.name) {
-            Ok(facts) => facts,
-            Err(e) => {
-                self.quick = Some(quick);
-                self.message = Some((e, true));
-                return;
-            }
-        };
-        let src = quick.source.clone();
-        let label = file_label(&src);
-        self.spawn_install(label, InstallStep::Unpack { quick }, move || InstallDone::Staged(crate::fomod::stage(&src, facts)));
-    }
 
-    /// Quick Install's Manual: the archive is unpacked off the UI thread, then Manual opens.
-    fn open_manual_from_quick(&mut self) {
-        let Some(quick) = self.quick.take() else { return };
-        let src = quick.source.clone();
-        let label = file_label(&src);
-        self.spawn_install(label, InstallStep::Open { quick }, move || InstallDone::Opened(crate::fomod::open_manual(&src)));
-    }
 
-    /// An install's work runs on a thread of its own; `poll_install` takes its result.
-    fn spawn_install(&mut self, label: String, step: InstallStep, work: impl FnOnce() -> InstallDone + Send + 'static) {
-        let progress = crate::fomod::Progress::default();
-        let (tx, rx) = std::sync::mpsc::channel();
-        let theirs = progress.clone();
-        std::thread::spawn(move || {
-            let done = crate::fomod::with_progress(&theirs, work);
-            let _ = tx.send(done);
-        });
-        self.install_job = Some(InstallJob { label, progress, rx, step });
-    }
 
-    /// An install step running off the UI thread.
-    fn install_running(&self) -> bool {
-        self.install_job.is_some()
-    }
 
-    /// An install is under way: running, or waiting for the player (Quick Install, the wizard,
-    /// Manual, the loose-file question, the folder pick). A second one is not started meanwhile.
-    fn install_pending(&self) -> bool {
-        self.install_running() || self.quick.is_some() || self.manual.is_some() || self.wizard.is_some() || self.held.is_some() || self.root_ask.is_some()
-    }
 
-    /// Work off the UI thread that closing the window would cut short: an install, a Downloads copy.
-    fn jobs_busy(&self) -> bool {
-        !self.keep_jobs.is_empty() || self.install_running()
-    }
 
-    /// Why no install can start now, if one cannot.
-    fn install_refused(&self) -> Option<&'static str> {
-        if self.install_running() {
-            Some("An install is running. Wait for it to end.")
-        } else if self.install_pending() {
-            Some("Finish the open installer first.")
-        } else if self.upd.refuses_close() {
-            Some("The launcher is installing its update. Install the mod when it is done.")
-        } else {
-            None
-        }
-    }
 
-    /// Takes the result of the running install step, if it has ended, and goes on with it.
-    fn poll_install(&mut self, ctx: &egui::Context) {
-        use std::sync::mpsc::TryRecvError;
-        let Some(job) = &self.install_job else {
-            self.install_quitting = None;
-            return;
-        };
-        let done = match job.rx.try_recv() {
-            Ok(done) => Some(done),
-            Err(TryRecvError::Empty) => None,
-            Err(TryRecvError::Disconnected) => {
-                let job = self.install_job.take().expect("checked above");
-                self.log_mod(&format!("install of {} stopped unexpectedly", job.label));
-                // A copy that died may have been between its two renames: put things right now,
-                // as a launcher start would (its lock went with the thread).
-                let failed = self.recover_installs();
-                let what = if failed { "The install stopped unexpectedly. See the message in the mods log.".to_string() } else { "The install stopped unexpectedly. Nothing was added.".to_string() };
-                self.message = Some((what, true));
-                return;
-            }
-        };
-        let Some(done) = done else {
-            // Nothing else wakes the window when the step ends; the bar moves meanwhile.
-            ctx.request_repaint_after(Duration::from_millis(100));
-            return;
-        };
-        let job = self.install_job.take().expect("checked above");
-        // Quit anyway was chosen: an unpack that ended anyway starts nothing more (no copy, no
-        // wizard); its temporary folder goes and the window closes. A copy that ended is kept.
-        if self.install_quitting.is_some() {
-            match done {
-                InstallDone::Staged(Ok(staged)) => crate::fomod::discard(&staged_temp(&staged)),
-                InstallDone::Opened(Ok((temp, ..))) => crate::fomod::discard(&temp),
-                InstallDone::Placed(result, left) => {
-                    if let Some(left) = left {
-                        self.log_mod(&left);
-                    }
-                    if let (InstallStep::Place { from, source, .. }, Ok(name)) = (job.step, &result) {
-                        if let PlaceFrom::Manual(manual) = &from {
-                            crate::fomod::discard(&manual.temp);
-                        }
-                        self.placed(name, &source);
-                    }
-                }
-                InstallDone::Staged(Err(_)) | InstallDone::Opened(Err(_)) => {}
-            }
-            return;
-        }
-        match (job.step, done) {
-            (InstallStep::Unpack { quick }, InstallDone::Staged(result)) => self.after_stage(quick, result),
-            (InstallStep::Open { quick }, InstallDone::Opened(result)) => match result {
-                Ok((temp, top, tree)) => {
-                    self.manual = Some(ManualAsk { source: quick.source, temp, top, data_rel: PathBuf::new(), tree, name: quick.name });
-                }
-                Err(e) if crate::fomod::is_stopped(&e) => self.message = Some((stopped_text(&e), false)),
-                Err(e) => {
-                    self.quick = Some(quick);
-                    self.message = Some((e, true));
-                }
-            },
-            (InstallStep::Place { from, source, .. }, InstallDone::Placed(result, left)) => {
-                if let Some(left) = left {
-                    self.log_mod(&left);
-                }
-                self.after_place(ctx, from, source, result);
-            }
-            _ => self.message = Some(("The install ended in a way the launcher did not expect. Nothing was added.".into(), true)),
-        }
-    }
 
-    /// The unpack ended: go on as the archive asks (a copy, the wizard, a question), or say why not.
-    fn after_stage(&mut self, quick: QuickAsk, result: Result<crate::fomod::Staged, String>) {
-        let staged = match result {
-            Ok(staged) => staged,
-            Err(e) if crate::fomod::is_stopped(&e) => {
-                self.message = Some((stopped_text(&e), false));
-                return;
-            }
-            Err(e) => {
-                self.quick = Some(quick);
-                self.message = Some((e, true));
-                return;
-            }
-        };
-        // An empty name keeps the archive's own, as before the install ran off the UI thread.
-        let preferred = match quick.name.trim() {
-            "" => Ok(String::new()),
-            name => Self::one_name(name),
-        };
-        let preferred = match preferred {
-            Ok(name) => name,
-            Err(e) => {
-                self.message = Some((e, true));
-                crate::fomod::discard(&staged_temp(&staged));
-                return;
-            }
-        };
-        match self.use_staged(staged, preferred, quick.source) {
-            Ok(()) => {
-                if self.install_warn.is_empty() && self.root_ask.is_none() && self.wizard.is_some() {
-                    self.message = Some(("Choose what to install.".into(), false));
-                }
-            }
-            Err(e) => self.message = Some((e, true)),
-        }
-    }
 
-    /// A copy into the mods folder ended.
-    fn after_place(&mut self, ctx: &egui::Context, from: PlaceFrom, source: PathBuf, result: Result<String, String>) {
-        match (from, result) {
-            (PlaceFrom::Wizard, Ok(name)) => {
-                if let Some(w) = self.wizard.take() {
-                    if let Err(e) = self.store_choices(&w) {
-                        eprintln!("launcher: the installer's choices were not kept: {e}");
-                    }
-                    w.forget_images(ctx);
-                    w.discard();
-                }
-                self.install_source = None;
-                self.placed(&name, &source);
-            }
-            (PlaceFrom::Wizard, Err(e)) => match self.wizard.as_mut() {
-                Some(w) if crate::fomod::is_stopped(&e) => w.error = Some(stopped_text(&e)),
-                Some(w) => w.error = Some(e),
-                None => self.message = Some((e, true)),
-            },
-            (PlaceFrom::Manual(manual), Ok(name)) => {
-                crate::fomod::discard(&manual.temp);
-                self.placed(&name, &source);
-            }
-            (PlaceFrom::Manual(manual), Err(e)) => {
-                let stopped = crate::fomod::is_stopped(&e);
-                self.message = Some((if stopped { stopped_text(&e) } else { e }, !stopped));
-                self.manual = Some(*manual);
-            }
-            (PlaceFrom::Quick, Ok(name)) => self.placed(&name, &source),
-            (PlaceFrom::Quick, Err(e)) if crate::fomod::is_stopped(&e) => self.message = Some((stopped_text(&e), false)),
-            (PlaceFrom::Quick, Err(e)) => self.message = Some((e, true)),
-        }
-    }
 
-    /// A mod is in the mods folder: what every installer does then.
-    fn placed(&mut self, name: &str, source: &Path) {
-        if !source.as_os_str().is_empty() {
-            self.note_install(name, source);
-        }
-        self.log_mod(&format!("installed {name}"));
-        self.finish_import(Ok(name.to_string()));
-    }
 
-    fn manual_window(&mut self, ctx: &egui::Context) {
-        if self.manual.is_none() {
-            return;
-        }
-        let mut open = true;
-        let mut ok = false;
-        let mut cancel = false;
-        let mut pick: Option<String> = None;
-        let mut up = false;
-        let valid = self.manual.as_ref().is_some_and(|m| crate::fomod::data_valid(&m.tree));
-        let can_up = self.manual.as_ref().is_some_and(|m| !m.data_rel.as_os_str().is_empty());
-        let list_h = (ctx.viewport_rect().height() * 0.45).clamp(140.0, 420.0);
-        egui::Window::new("Install Mods")
-            .collapsible(false)
-            .resizable(true)
-            .constrain(true)
-            .default_width(520.0)
-            .max_size(fit_to_screen(ctx))
-            .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
-            .open(&mut open)
-            .show(ctx, |ui| {
-                ui.set_min_width(460.0);
-                ui.set_min_height(280.0);
-                let manual = self.manual.as_mut().unwrap();
-                ui.horizontal(|ui| {
-                    ui.label("Name");
-                    ui.add(theme::text_line(&mut manual.name).desired_width(340.0));
-                });
-                ui.label(RichText::new("Content").small().color(theme::p().weak));
-                egui::ScrollArea::vertical().id_salt("manual-files").max_height(list_h).show(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        if ui.checkbox(&mut manual.tree.checked, "").changed() {
-                            let on = manual.tree.checked;
-                            crate::fomod::set_branch(&mut manual.tree, on);
-                        }
-                        ui.label(RichText::new("<data>").strong());
-                        if can_up && ui.add(theme::button(theme::Kind::Regular, "Folder above").small()).on_hover_text("Move <data> up one folder.").clicked() {
-                            up = true;
-                        }
-                    });
-                    let mut shown = 0usize;
-                    manual_nodes(ui, &mut manual.tree, "", &mut pick, 4, &mut shown);
-                });
-                if valid {
-                    ui.label(RichText::new("The content of <data> looks valid.").small().color(theme::p().good));
-                } else {
-                    ui.label(RichText::new("The content of <data> does not look valid.").small().color(theme::p().bad));
-                }
-                ui.horizontal(|ui| {
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if ui.add(theme::button(theme::Kind::Regular, "Cancel")).clicked() {
-                            cancel = true;
-                        }
-                        if ui.add(theme::button(theme::Kind::Regular, "OK")).on_hover_text("Copies the ticked files into the mods folder. The game Data folder is not used.").clicked() {
-                            ok = true;
-                        }
-                    });
-                });
-            });
-        if let Some(rel) = pick {
-            self.set_manual_data(PathBuf::from(rel));
-        } else if up {
-            if let Some(manual) = self.manual.as_ref() {
-                let parent = manual.data_rel.parent().map(|p| p.to_path_buf()).unwrap_or_default();
-                self.set_manual_data(parent);
-            }
-        } else if ok {
-            self.accept_manual();
-        } else if cancel || !open {
-            self.discard_manual();
-        }
-    }
 
-    fn set_manual_data(&mut self, rel: PathBuf) {
-        let Some(manual) = self.manual.as_mut() else { return };
-        let dir = manual.top.join(&rel);
-        if !dir.is_dir() {
-            return;
-        }
-        manual.tree = crate::fomod::scan_manual(&dir);
-        manual.data_rel = rel;
-    }
 
-    fn discard_manual(&mut self) {
-        if let Some(manual) = self.manual.take() {
-            crate::fomod::discard(&manual.temp);
-        }
-    }
 
-    fn accept_manual(&mut self) {
-        let Some(manual) = self.manual.take() else { return };
-        if !manual.tree.children.iter().any(|c| c.checked) {
-            self.message = Some(("Nothing was ticked, so nothing was copied.".into(), true));
-            self.manual = Some(manual);
-            return;
-        }
-        let name = match Self::one_name(&manual.name) {
-            Ok(name) => name,
-            Err(e) => {
-                self.message = Some((e, true));
-                self.manual = Some(manual);
-                return;
-            }
-        };
-        let Some(home) = self.home.clone() else {
-            self.message = Some(("No launcher home, so nothing was copied.".into(), true));
-            self.manual = Some(manual);
-            return;
-        };
-        let mods = home.mods().to_path_buf();
-        let dest = mods.join(&name);
-        if dest.exists() {
-            self.message = Some(("That folder is already in the mods folder.".into(), true));
-            self.manual = Some(manual);
-            return;
-        }
-        if let Err(e) = guard_write(&dest, None) {
-            self.message = Some((e.to_string(), true));
-            self.manual = Some(manual);
-            return;
-        }
-        let data = manual.top.join(&manual.data_rel);
-        let tree = manual.tree.clone();
-        let source = manual.source.clone();
-        let step = InstallStep::Place { from: PlaceFrom::Manual(Box::new(manual)), source };
-        self.spawn_install(name.clone(), step, move || {
-            // place_manual checks again that the folder is free: something may have made it since.
-            InstallDone::Placed(crate::fomod::place_manual(&mods, &name, &data, &tree), None)
-        });
-    }
 
-    /// The checks before an archive is unpacked (on the UI thread): the name, the path, not the
-    /// game folder or the mods folder; and what the installer's conditions read.
-    fn prepare_stage(&mut self, src: &Path, name: &str) -> Result<crate::fomod::FactsInput, String> {
-        if self.wizard.is_some() || self.manual.is_some() {
-            return Err("Finish the open installer first.".into());
-        }
-        if !name.trim().is_empty() {
-            Self::one_name(name)?;
-        }
-        self.clear_held();
-        if let Some(ask) = self.root_ask.take() {
-            crate::fomod::discard(&ask.temp);
-        }
-        if src.as_os_str().is_empty() || !src.exists() {
-            return Err("That path was not found.".into());
-        }
-        let home = self.home.clone().ok_or("no home folder")?;
-        let mods = home.mods().to_path_buf();
-        std::fs::create_dir_all(&mods).map_err(|e| format!("{}: {e}", mods.display()))?;
-        if let Some(game) = self.game() {
-            if let (Ok(s), Ok(g)) = (src.canonicalize(), game.root.canonicalize()) {
-                if s == g || s.starts_with(&g) {
-                    return Err("That path is in the game folder. It is not copied.".into());
-                }
-            }
-        }
-        if let Ok(mods_c) = mods.canonicalize() {
-            if let Ok(s) = src.canonicalize() {
-                if s == mods_c || s.starts_with(&mods_c) {
-                    return Err("That folder is already in the mods folder.".into());
-                }
-            }
-        }
-        Ok(self.install_facts())
-    }
 
-    /// Go on with an unpacked archive: copy it (after the loose-file question, if it asks one),
-    /// open the wizard, or ask which folder is the mod. `preferred` is the name Quick Install had.
-    fn use_staged(&mut self, staged: crate::fomod::Staged, preferred: String, source: PathBuf) -> Result<(), String> {
-        match staged {
-            crate::fomod::Staged::Tree { name, from, temp } => {
-                let name = if preferred.is_empty() { name } else { preferred };
-                self.offer_tree(name, from, temp, source)
-            }
-            crate::fomod::Staged::Plan(mut plan) => {
-                if !preferred.is_empty() {
-                    plan.name = preferred;
-                }
-                self.offer_plan(plan, source)
-            }
-            crate::fomod::Staged::Wizard(mut w) => {
-                if !preferred.is_empty() {
-                    w.folder_name = preferred;
-                }
-                self.prime_wizard(&mut w);
-                self.install_source = Some(source);
-                self.wizard = Some(w);
-                Ok(())
-            }
-            crate::fomod::Staged::ChooseRoot { name, roots, temp } => {
-                let name = if preferred.is_empty() { name } else { preferred };
-                self.root_ask = Some(RootAsk { name, roots, temp, source });
-                self.message = Some(("That archive has more than one folder that could be the mod. Pick one.".into(), false));
-                Ok(())
-            }
-        }
-    }
 
     fn write_mod_order(&self) -> Result<(), String> {
         let home = self.home.as_ref().ok_or("no home folder")?;
@@ -8082,42 +6215,12 @@ impl App {
         }
     }
 
-    fn profile_menu(ui: &mut egui::Ui, owned: bool, act: &mut Option<ProfileAct>) {
-        if ui.add(theme::button(theme::Kind::Regular, "Open folder")).clicked() {
-            *act = Some(ProfileAct::Open);
-            ui.close();
-        }
-        if ui.add_enabled(owned, theme::button(theme::Kind::Regular, "Duplicate")).on_hover_text("Copies the four list files. A dropped folder is left as it was.").clicked() {
-            *act = Some(ProfileAct::Duplicate);
-            ui.close();
-        }
-        if ui.add_enabled(owned, theme::button(theme::Kind::Regular, "Rename to the typed name")).on_hover_text("Uses the name in the box. A dropped folder is left as it was.").clicked() {
-            *act = Some(ProfileAct::Rename);
-            ui.close();
-        }
-        if ui.add_enabled(owned, theme::button(theme::Kind::Regular, "Delete…")).on_hover_text("Removes this profile folder. Mod folders stay.").clicked() {
-            *act = Some(ProfileAct::DeleteAsk);
-            ui.close();
-        }
-    }
 
     fn profile_owned(&self, dir: &Path) -> bool {
         let Some(home) = &self.home else { return false };
         Self::profile_is_under(dir, &home.root.join("profiles"))
     }
 
-    fn run_profile_act(&mut self, act: ProfileAct) {
-        match act {
-            ProfileAct::Open => self.open_picked_profile(),
-            ProfileAct::Duplicate => self.duplicate_picked_profile(),
-            ProfileAct::Rename => self.rename_picked_profile(),
-            ProfileAct::DeleteAsk => {
-                if self.profile_pick.is_some() {
-                    self.profile_delete_ask = true;
-                }
-            }
-        }
-    }
 
     fn picked_profile_dir(&self) -> Option<PathBuf> {
         let name = self.profile_pick.as_ref()?;
@@ -8239,103 +6342,6 @@ impl App {
         }
     }
 
-    fn profile_row(&mut self, ui: &mut egui::Ui) {
-        let rows: Vec<(String, bool)> = self.profile_choices.iter().map(|(n, p)| (n.clone(), self.profile_owned(p))).collect();
-        let pick_owned = self.profile_pick.as_ref().and_then(|n| rows.iter().find(|(name, _)| name == n).map(|(_, owned)| *owned)).unwrap_or(false);
-        let mut act: Option<ProfileAct> = None;
-        let mut target: Option<String> = None;
-        let block = ui.vertical(|ui| {
-            ui.set_width(ui.available_width());
-            ui.spacing_mut().item_spacing.y = 2.0;
-            let heading = ui.add(egui::Label::new(RichText::new("Profiles").small().color(theme::p().accent_text)).sense(Sense::click()));
-            heading.on_hover_text("Pick a profile in the list below; right-click one for the rest.").context_menu(|ui| Self::profile_menu(ui, pick_owned, &mut act));
-            ui.horizontal_wrapped(|ui| {
-                let name_w = (ui.available_width() - 120.0).clamp(80.0, 420.0);
-                let name_edit = ui.add(theme::text_line(&mut self.profile_name).hint_text("Name this profile").desired_width(name_w));
-                if name_edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-                    self.ask_new_profile();
-                }
-                if ui.add(theme::button(theme::Kind::Regular, "Add profile")).on_hover_text("Saves this mod list and load order under that name, in the profiles folder next to mods. Nothing is copied into Data.").clicked() {
-                    self.ask_new_profile();
-                }
-            });
-            if let Some(name) = self.profile_replace.clone() {
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new(format!("{name} already has a mod list.")).small().color(theme::p().bad));
-                    if ui.add(theme::button(theme::Kind::Regular, "Replace")).clicked() {
-                        self.write_profile_named(&name);
-                    }
-                    if ui.add(theme::button(theme::Kind::Regular, "Cancel")).clicked() {
-                        self.profile_replace = None;
-                    }
-                });
-            }
-            // The Profile tab has the room for a list: a left click picks a profile, a double
-            // click loads it, and the buttons under it act on the picked one (right-click too).
-            if self.profile_choices.is_empty() {
-                ui.label(RichText::new("No profiles yet. Name one above and press Add profile.").small().color(theme::p().weak));
-            }
-            let mut load = false;
-            for (name, owned) in &rows {
-                let resp = ui.add(theme::selectable(theme::Kind::Regular,self.profile_pick.as_deref() == Some(name.as_str()), name));
-                if resp.clicked() {
-                    self.profile_pick = Some(name.clone());
-                    self.profile_name = name.clone();
-                    self.profile_delete_ask = false;
-                }
-                if resp.double_clicked() {
-                    load = true;
-                }
-                let item_name = name.clone();
-                let item_owned = *owned;
-                resp.on_hover_text("Click to pick, double-click to load. Right-click for the rest.").context_menu(|ui| {
-                    target = Some(item_name);
-                    Self::profile_menu(ui, item_owned, &mut act);
-                });
-            }
-            ui.add_space(4.0);
-            ui.horizontal_wrapped(|ui| {
-                let picked = self.profile_pick.is_some();
-                if ui.add_enabled(picked, theme::button(theme::Kind::Regular, "Load")).on_hover_text("Puts that profile's mod list and load order on the page. Files stay in the mods folder.").clicked() {
-                    load = true;
-                }
-                if ui.add_enabled(picked, theme::button(theme::Kind::Regular, "Open folder")).clicked() {
-                    act = Some(ProfileAct::Open);
-                }
-                if ui.add_enabled(pick_owned, theme::button(theme::Kind::Regular, "Duplicate")).on_hover_text("Copies the four list files. A dropped folder is left as it was.").clicked() {
-                    act = Some(ProfileAct::Duplicate);
-                }
-                if ui.add_enabled(pick_owned, theme::button(theme::Kind::Regular, "Rename to the typed name")).on_hover_text("Uses the name in the box. A dropped folder is left as it was.").clicked() {
-                    act = Some(ProfileAct::Rename);
-                }
-                if ui.add_enabled(pick_owned, theme::button(theme::Kind::Regular, "Delete…")).on_hover_text("Removes this profile folder. Mod folders stay.").clicked() {
-                    act = Some(ProfileAct::DeleteAsk);
-                }
-            });
-            if load && target.is_none() && act.is_none() {
-                self.load_chosen_profile();
-            }
-            if let Some(name) = target.take() {
-                self.profile_pick = Some(name);
-            }
-            if let Some(act) = act.take() {
-                self.run_profile_act(act);
-            }
-            if self.profile_delete_ask {
-                let name = self.profile_pick.clone().unwrap_or_default();
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new(format!("Delete profile {name}?")).small().color(theme::p().bad));
-                    if ui.add(theme::button(theme::Kind::Regular, "Delete")).clicked() {
-                        self.delete_picked_profile();
-                    }
-                    if ui.add(theme::button(theme::Kind::Regular, "Cancel")).clicked() {
-                        self.profile_delete_ask = false;
-                    }
-                });
-            }
-        });
-        self.profile_rect = block.response.rect;
-    }
 
     /// Lists profiles in the launcher's profiles folder, next to mods.
     fn refresh_owned_profiles(&mut self) {
@@ -8345,103 +6351,8 @@ impl App {
         self.profile_choices = Self::profile_folders(&parent);
     }
 
-    /// Writes the open profile when one is open. Otherwise only the launcher home lists. Data is not linked.
-    fn save_open_profile(&mut self) {
-        if let Some(dir) = self.picked_profile_dir() {
-            if !self.profile_owned(&dir) {
-                match self.save_mods() {
-                    Ok(()) => {
-                        self.mods_dirty = false;
-                        self.saved_lists = self.lists_text();
-                        self.message = Some(("That profile is only read. The home lists were saved. Nothing was linked into Data.".into(), false));
-                    }
-                    Err(e) => self.message = Some((e, true)),
-                }
-                return;
-            }
-        }
-        let Some(name) = self.profile_pick.clone() else {
-            match self.save_mods() {
-                Ok(()) => {
-                    self.mods_dirty = false;
-                    self.saved_lists = self.lists_text();
-                    self.message = Some(("Lists saved in the launcher home. No profile is open. Nothing was linked into Data.".into(), false));
-                }
-                Err(e) => self.message = Some((e, true)),
-            }
-            return;
-        };
-        self.write_profile_named(&name);
-    }
 
-    fn save_as_profile(&mut self) {
-        let name = match Self::profile_folder_name(&self.profile_name) {
-            Ok(name) => name,
-            Err(e) => {
-                self.message = Some((e, true));
-                return;
-            }
-        };
-        let Some(home) = self.home.clone() else {
-            self.message = Some(("No home folder yet.".into(), true));
-            return;
-        };
-        let dir = home.root.join("profiles").join(&name);
-        if dir.join("modlist.txt").is_file() && self.profile_replace.as_deref() != Some(name.as_str()) {
-            self.profile_replace = Some(name);
-            return;
-        }
-        self.write_profile_named(&name);
-    }
 
-    fn write_profile_named(&mut self, name: &str) {
-        let Some(home) = self.home.clone() else {
-            self.message = Some(("No home folder yet.".into(), true));
-            return;
-        };
-        if self.mod_rows.is_empty() && self.mods.as_ref().is_none_or(|list| list.entries.is_empty()) {
-            self.message = Some(("Nothing to save.".into(), true));
-            return;
-        }
-        let parent = home.root.join("profiles");
-        let dir = parent.join(name);
-        if self.profile_dir_refused(&dir, &home) {
-            return;
-        }
-        if dir.exists() && !self.profile_owned(&dir) {
-            self.message = Some(("That profile is only read. It was not written.".into(), true));
-            return;
-        }
-        if self.mods.is_some() {
-            if let Err(e) = self.save_mods() {
-                self.message = Some((e, true));
-                return;
-            }
-        }
-        if dir.join("modlist.txt").is_file() {
-            if let Err(e) = crate::modlist::keep_history(&dir, 5) {
-                self.message = Some((e, true));
-                return;
-            }
-        }
-        if let Err(e) = Self::write_profile_lists(&dir, &self.mod_rows, self.mods.as_ref()) {
-            self.message = Some((e, true));
-            return;
-        }
-        if let Err(e) = self.write_profile_side(&dir) {
-            self.message = Some((e, true));
-            return;
-        }
-        self.profile_name = name.to_string();
-        self.profile_choices = Self::profile_folders(&parent);
-        self.profile_pick = Some(name.to_string());
-        self.profile_replace = None;
-        self.saved_lists = self.lists_text();
-        self.mods_dirty = false;
-        self.remember_profile(name);
-        self.log_mod(&format!("saved profile {name}"));
-        self.message = Some((format!("Saved profile {name} next to the mods folder. Nothing was copied into Data."), false));
-    }
 
     fn write_profile_side(&self, dir: &Path) -> Result<(), String> {
         std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
@@ -8463,15 +6374,7 @@ impl App {
         false
     }
 
-    fn dir_is_under(&self, path: &Path, root: &Path) -> bool {
-        dir_is_under(path, root)
-    }
 
-    /// True when `path` is the original game's documents folder, or inside it.
-    fn under_original_documents(path: &Path) -> bool {
-        let parts: Vec<String> = path.components().map(|c| c.as_os_str().to_string_lossy().to_ascii_lowercase()).collect();
-        parts.windows(2).any(|pair| pair[0] == "my games" && pair[1] == "falloutnv")
-    }
 
     fn load_chosen_profile(&mut self) {
         let Some(name) = self.profile_pick.clone() else {
@@ -8558,31 +6461,6 @@ impl App {
         self.message = Some((format!("Loaded {name}: {folders} mods in the list, {missing} missing from the mods folder. Nothing was linked or copied."), false));
     }
 
-    /// The mod folder named `name`: beside the profile, in the mods folder, or inside a folder there.
-    fn find_mod_dir(profile_dir: &Path, name: &str, home_mods: Option<&Path>) -> Option<PathBuf> {
-        let mut found = Vec::new();
-        if let Some(mods) = home_mods {
-            // The first place looked at, before the folder is listed for the others: a long
-            // profile asks this for every row, and almost every mod is right here.
-            let direct = mods.join(name);
-            if direct.is_dir() {
-                return Some(direct);
-            }
-            if let Ok(rd) = std::fs::read_dir(mods) {
-                // A dot folder is never a mod or a group of mods (the install staging folder).
-                for entry in rd.flatten().filter(|e| !e.file_name().to_string_lossy().starts_with('.')) {
-                    found.push(entry.path().join(name));
-                }
-            }
-        }
-        if let Some(instance) = profile_dir.parent().and_then(|p| p.parent()) {
-            if let Some(dir) = Self::instance_subdir(instance, "mod_directory", "mods") {
-                found.push(dir.join(name));
-            }
-            found.push(instance.join("mods").join(name));
-        }
-        found.into_iter().find(|p| p.is_dir())
-    }
 
     fn instance_subdir(instance: &Path, key: &str, default: &str) -> Option<PathBuf> {
         let rd = std::fs::read_dir(instance).ok()?;
@@ -8604,90 +6482,11 @@ impl App {
         fallback.is_dir().then_some(fallback)
     }
 
-    fn profile_folders(root: &Path) -> Vec<(String, PathBuf)> {
-        let mut dirs = vec![root.to_path_buf(), root.join("profiles")];
-        if let Some(extra) = Self::profiles_dir_from_settings(root) {
-            dirs.push(extra);
-        }
-        let mut found = Vec::new();
-        let mut seen = HashSet::new();
-        for dir in dirs {
-            if dir.join("modlist.txt").is_file() && seen.insert(dir.clone()) {
-                let label = dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "profile".into());
-                found.push((label, dir));
-                continue;
-            }
-            let Ok(rd) = std::fs::read_dir(&dir) else { continue };
-            for entry in rd.flatten() {
-                let path = entry.path();
-                if path.is_dir() && path.join("modlist.txt").is_file() && seen.insert(path.clone()) {
-                    found.push((entry.file_name().to_string_lossy().into_owned(), path));
-                }
-            }
-        }
-        found.sort_by_key(|row| row.0.to_ascii_lowercase());
-        found
-    }
 
-    fn profiles_dir_from_settings(root: &Path) -> Option<PathBuf> {
-        let rd = std::fs::read_dir(root).ok()?;
-        for entry in rd.flatten() {
-            let path = entry.path();
-            if !path.extension().is_some_and(|e| e.eq_ignore_ascii_case("ini")) {
-                continue;
-            }
-            let Ok(text) = std::fs::read_to_string(&path) else { continue };
-            let Some(raw) = Self::ini_setting(&text, "Settings", "profiles_directory") else { continue };
-            let raw = raw.replace("%BASE_DIR%", &root.to_string_lossy());
-            let dir = PathBuf::from(&raw);
-            let dir = if dir.is_absolute() { dir } else { root.join(dir) };
-            if dir.is_dir() {
-                return Some(dir);
-            }
-        }
-        None
-    }
 
-    fn ini_setting(text: &str, section: &str, key: &str) -> Option<String> {
-        let mut here = false;
-        for line in text.lines() {
-            let t = line.trim();
-            if let Some(name) = t.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
-                here = name.eq_ignore_ascii_case(section);
-                continue;
-            }
-            if !here {
-                continue;
-            }
-            let Some((k, v)) = t.split_once('=') else { continue };
-            if !k.trim().eq_ignore_ascii_case(key) {
-                continue;
-            }
-            let v = v.trim();
-            let v = v.strip_prefix("@ByteArray(").and_then(|s| s.strip_suffix(')')).unwrap_or(v);
-            return Some(v.replace("\\\\", "\\"));
-        }
-        None
-    }
 
-    /// A profile's rows, separators included, the winning folder last on the page. `locks`
-    /// is its lock side file's text.
-    fn profile_page_rows(text: &str, locks: &str) -> Vec<ModRow> {
-        let mut rows = fnv_install::mod_order::read_modlist(text);
-        fnv_install::mod_order::apply_side_file(&mut rows, locks);
-        rows
-    }
 
-    fn lists_text(&self) -> String {
-        let mods = format!("{}{}", Self::modlist_text(&self.mod_rows), Self::locks_text(&self.mod_rows));
-        let (plugins_text, order) = Self::plugin_list_text(self.mods.as_ref());
-        let archives = self.profile_archives.join("\n");
-        format!("{mods}\n{plugins_text}\n{order}\n{}\n{archives}", self.profile_note)
-    }
 
-    fn remember_profile(&mut self, name: &str) {
-        self.set_launcher_key("Profile", name);
-    }
 
     fn log_mod(&self, line: &str) {
         let Some(home) = &self.home else { return };
@@ -8727,25 +6526,6 @@ impl App {
         self.adopt_present(Some(present));
     }
 
-    /// Reads the profile folders again. Returns the open profile's name when its folder went
-    /// away, after closing it so that nothing recreates it.
-    fn refresh_profile_list(&mut self) -> Option<String> {
-        let root = self.home.as_ref()?.root.join("profiles");
-        // By the path as written: a folder that is gone cannot be resolved on disk.
-        let mine = |path: &Path| path.starts_with(&root);
-        // Lists read from a dropped folder are not the launcher's own: left as they are.
-        if !self.profile_choices.is_empty() && !self.profile_choices.iter().any(|(_, path)| mine(path)) {
-            return None;
-        }
-        let dir = self.picked_profile_dir().filter(|dir| mine(dir));
-        self.refresh_owned_profiles();
-        if dir?.join("modlist.txt").is_file() {
-            return None;
-        }
-        self.profile_delete_ask = false;
-        self.profile_replace = None;
-        self.profile_pick.take()
-    }
 
     fn merge_found_mods(&mut self, home: &EngineHome) {
         let first = !home.root.join("mod-order.txt").is_file();
@@ -8832,24 +6612,6 @@ impl App {
         self.mod_recycle = None;
     }
 
-    fn install_warn_row(&mut self, ui: &mut egui::Ui) {
-        if self.install_warn.is_empty() {
-            return;
-        }
-        ui.label(RichText::new("These loose files are already in a ticked mod. The lower mod would win.").small().color(theme::p().bad));
-        for line in self.install_warn.iter().take(8) {
-            ui.label(RichText::new(line).small().color(theme::p().weak));
-        }
-        ui.horizontal(|ui| {
-            if ui.add(theme::button(theme::Kind::Regular, "Install anyway")).clicked() {
-                self.confirm_held();
-            }
-            if ui.add(theme::button(theme::Kind::Regular, "Cancel install")).clicked() {
-                self.clear_held();
-                self.message = Some(("Install cancelled. Nothing was copied.".into(), false));
-            }
-        });
-    }
 
     /// Above the lists: each enabled plugin that does what an NVForever feature that is on does
     /// (#8682). A warning only: nothing is turned off.
@@ -8864,21 +6626,6 @@ impl App {
         }
     }
 
-    fn root_ask_row(&mut self, ui: &mut egui::Ui) {
-        let Some(ask) = &self.root_ask else { return };
-        let labels: Vec<String> = ask.roots.iter().map(|p| p.file_name().and_then(|n| n.to_str()).unwrap_or("folder").to_string()).collect();
-        ui.label(RichText::new("Which folder holds the plugin or the meshes?").small().color(theme::p().weak));
-        ui.horizontal_wrapped(|ui| {
-            for (i, label) in labels.iter().enumerate() {
-                if ui.add(theme::button(theme::Kind::Regular, label)).clicked() {
-                    self.pick_root(i);
-                }
-            }
-            if ui.add(theme::button(theme::Kind::Regular, "Cancel")).clicked() {
-                self.cancel_root();
-            }
-        });
-    }
 
     fn mod_note_row(&mut self, ui: &mut egui::Ui) {
         let Some(name) = self.mod_note_for.clone() else { return };
@@ -8894,61 +6641,10 @@ impl App {
         });
     }
 
-    fn clear_held(&mut self) {
-        if let Some(held) = self.held.take() {
-            match held {
-                HeldInstall::Tree { temp, .. } => crate::fomod::discard(&temp),
-                HeldInstall::Plan { plan, .. } => crate::fomod::discard(&plan.temp),
-            }
-        }
-        self.install_warn.clear();
-        self.install_ready = None;
-    }
 
-    fn loose_clashes(&self, incoming: &[String]) -> Vec<String> {
-        let enabled: Vec<(&str, &[String])> = self.mod_rows.iter().filter(|r| r.on && !r.separator).filter_map(|r| self.folder_files.get(&r.name).map(|files| (r.name.as_str(), files.as_slice()))).collect();
-        crate::modlist::clashes_with(incoming, &enabled)
-    }
 
-    fn offer_tree(&mut self, name: String, from: PathBuf, temp: Option<PathBuf>, source: PathBuf) -> Result<(), String> {
-        let warn = self.loose_clashes(&mod_file_keys(&from));
-        if warn.is_empty() {
-            self.commit_tree(name, from, temp, source)
-        } else {
-            self.install_warn = warn;
-            self.install_ready = Some(source.clone());
-            self.held = Some(HeldInstall::Tree { name, from, temp, source });
-            self.message = Some(("Those loose files are already in a ticked mod. Install anyway to copy them, or cancel.".into(), true));
-            Ok(())
-        }
-    }
 
-    fn offer_plan(&mut self, plan: crate::fomod::Plan, source: PathBuf) -> Result<(), String> {
-        let warn = self.loose_clashes(&crate::fomod::plan_loose_files(&plan));
-        if warn.is_empty() {
-            self.commit_plan(plan, source)
-        } else {
-            self.install_warn = warn;
-            self.install_ready = Some(source.clone());
-            self.held = Some(HeldInstall::Plan { plan, source });
-            self.message = Some(("Those loose files are already in a ticked mod. Install anyway to copy them, or cancel.".into(), true));
-            Ok(())
-        }
-    }
 
-    fn confirm_held(&mut self) {
-        let Some(held) = self.held.take() else { return };
-        self.install_warn.clear();
-        let ready = self.install_ready.take();
-        let result = match held {
-            HeldInstall::Tree { name, from, temp, source } => self.commit_tree(name, from, temp, source),
-            HeldInstall::Plan { plan, source } => self.commit_plan(plan, source),
-        };
-        let _ = ready;
-        if let Err(e) = result {
-            self.message = Some((e, true));
-        }
-    }
 
     /// Copy an unpacked mod into the mods folder, off the UI thread. A folder of that name already
     /// there is moved to recycle first and put back when the copy fails or is stopped. The
@@ -8988,62 +6684,10 @@ impl App {
         Ok(())
     }
 
-    /// The mods folder and recycle for a copy named `name`, checked before it starts.
-    fn place_dirs(&self, name: &str) -> Result<(PathBuf, PathBuf), String> {
-        let home = self.home.clone().ok_or_else(|| "no home folder".to_string())?;
-        let mods = home.mods();
-        let dest = mods.join(name);
-        if dest.exists() {
-            Self::mod_dir_is_inside(&dest, &mods)?;
-        }
-        Ok((mods, self.recycle_dir()?))
-    }
 
-    fn recycle_dir(&self) -> Result<PathBuf, String> {
-        let home = self.home.as_ref().ok_or_else(|| "no home folder".to_string())?;
-        let recycle = home.root.join("recycle");
-        if self.game().as_ref().is_some_and(|g| self.dir_is_under(&home.root, &g.root)) || Self::under_original_documents(&home.root) || self.dir_is_under(&home.root, &home.mods()) {
-            return Err("Recycle was not used. The home is in the game folder, the original game's documents, or the mods folder.".into());
-        }
-        Ok(recycle)
-    }
 
-    fn note_install(&mut self, name: &str, source: &Path) {
-        if Self::one_name(name).is_err() {
-            return;
-        }
-        let Some(home) = &self.home else { return };
-        let dir = home.root.join("mod-meta").join(name);
-        let _ = std::fs::create_dir_all(&dir);
-        let when = backup_stamp();
-        let _ = std::fs::write(dir.join("source.txt"), format!("{}\n{when}\n", source.display()));
-        if source.is_file() {
-            self.keep_download(name, source);
-        }
-    }
 
-    fn prime_wizard(&self, wizard: &mut crate::fomod::Wizard) {
-        let Some(home) = &self.home else { return };
-        if Self::one_name(&wizard.folder_name).is_err() {
-            return;
-        }
-        let path = home.root.join("mod-meta").join(&wizard.folder_name).join("choices.txt");
-        if let Ok(text) = std::fs::read_to_string(path) {
-            wizard.apply_choices(&text);
-        }
-    }
 
-    /// Keeps the installer's choices in `mod-meta/<mod>/choices.txt`, for the next install of
-    /// the same mod. An error is only said in a line: the install itself is done (#4589).
-    fn store_choices(&self, wizard: &crate::fomod::Wizard) -> Result<(), String> {
-        if Self::one_name(&wizard.folder_name).is_err() {
-            return Ok(());
-        }
-        let Some(home) = &self.home else { return Ok(()) };
-        let dir = home.root.join("mod-meta").join(&wizard.folder_name);
-        let path = dir.join("choices.txt");
-        std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(&path, wizard.choices_text())).map_err(|e| format!("{}: {e}", path.display()))
-    }
 
     fn mod_note_path(&self, name: &str) -> Option<PathBuf> {
         if Self::one_name(name).is_err() {
@@ -9144,44 +6788,8 @@ impl App {
 
 
 
-    fn saves_tab(&mut self, ui: &mut egui::Ui) {
-        ui.label(RichText::new("Saves").small().color(theme::p().accent_text)).on_hover_text("The save Continue uses.");
-        if self.saves.is_empty() {
-            ui.label(RichText::new("No saves found.").small().color(theme::p().weak));
-            return;
-        }
-        let current = self.newest.as_ref().map(|n| n.path.clone());
-        let mut pick = None;
-        egui::ScrollArea::both().id_salt("save-rows").auto_shrink([false, false]).show(ui, |ui| {
-            for (i, save) in self.saves.iter().enumerate() {
-                let on = current.as_ref().is_some_and(|p| p == &save.path);
-                if ui.add(theme::selectable(theme::Kind::Regular,on, format!("{} · {}", save.name, save.detail))).clicked() {
-                    pick = Some(i);
-                }
-            }
-        });
-        if let Some(i) = pick {
-            self.newest = self.saves.get(i).cloned();
-        }
-    }
 
-    fn pick_root(&mut self, index: usize) {
-        let Some(ask) = self.root_ask.take() else { return };
-        let Some(root) = ask.roots.get(index).cloned() else {
-            crate::fomod::discard(&ask.temp);
-            return;
-        };
-        if let Err(e) = self.offer_tree(ask.name, root, ask.temp, ask.source) {
-            self.message = Some((e, true));
-        }
-    }
 
-    fn cancel_root(&mut self) {
-        if let Some(ask) = self.root_ask.take() {
-            crate::fomod::discard(&ask.temp);
-        }
-        self.message = Some(("Install cancelled. Nothing was copied.".into(), false));
-    }
 
     /// Unused from the page. The load-order button was removed. The rule stays for a later pass.
     #[allow(dead_code)]
@@ -9226,17 +6834,6 @@ impl App {
         self.game().and_then(|g| g.data_file(name))
     }
 
-    fn overwrite_dir(&self) -> Option<PathBuf> {
-        let home = self.home.as_ref()?;
-        let dir = home.root.join("overwrite");
-        if Self::under_original_documents(&dir) {
-            return None;
-        }
-        if self.game().as_ref().is_some_and(|g| dir.starts_with(&g.root)) {
-            return None;
-        }
-        Some(dir)
-    }
 
     /// Loose files in Overwrite become a mod under the row that was right-clicked.
     fn make_mod_below(&mut self, index: usize) {
@@ -9375,48 +6972,9 @@ impl App {
         self.message = Some((format!("Restored {label} into profile {name}. Nothing was linked."), false));
     }
 
-    /// A mod list as on and off folders. Separators are skipped. The test reads a saved profile this way.
-    #[allow(dead_code)]
-    fn profile_mod_rows(text: &str) -> Vec<(String, bool)> {
-        fnv_install::mod_order::read_modlist(text).into_iter().filter(|r| !r.separator).map(|r| (r.name, r.on)).collect()
-    }
 
-    fn profile_plugin_names(text: &str) -> Vec<String> {
-        let mut names = Vec::new();
-        for line in text.lines() {
-            let t = line.trim().trim_start_matches('\u{feff}');
-            if t.is_empty() || t.starts_with('#') {
-                continue;
-            }
-            let name = t.strip_prefix('*').unwrap_or(t).trim();
-            if name.is_empty() || names.iter().any(|n: &String| n.eq_ignore_ascii_case(name)) {
-                continue;
-            }
-            names.push(name.to_string());
-        }
-        names
-    }
 
-    /// A profile folder name: one plain name, not a path.
-    fn profile_folder_name(raw: &str) -> Result<String, String> {
-        let name = raw.trim();
-        let bad = name.is_empty()
-            || name.len() > 80
-            || name.starts_with('.')
-            || name.chars().any(|c| c.is_control() || matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|'));
-        if bad {
-            return Err(if name.is_empty() { "Name the profile first.".into() } else { "That profile name cannot be used.".into() });
-        }
-        Ok(name.to_string())
-    }
 
-    /// True when `dir` is a real folder under `profiles_root`, not the root itself.
-    fn profile_is_under(dir: &Path, profiles_root: &Path) -> bool {
-        match (dir.canonicalize(), profiles_root.canonicalize()) {
-            (Ok(dir), Ok(root)) => dir != root && dir.starts_with(&root),
-            _ => false,
-        }
-    }
 
     /// One folder name. Not a path.
     fn one_name(raw: &str) -> Result<String, String> {
@@ -9434,36 +6992,7 @@ impl App {
         }
     }
 
-    /// Copies the four list files (the three lists and the locks). Any other file stays where it was.
-    fn copy_profile_lists(from: &Path, to: &Path) -> Result<(), String> {
-        if to.exists() {
-            return Err("That profile is already there.".into());
-        }
-        std::fs::create_dir_all(to).map_err(|e| format!("{}: {e}", to.display()))?;
-        let mut any = false;
-        for file_name in ["modlist.txt", "plugins.txt", "loadorder.txt", PROFILE_LOCKS] {
-            let src = from.join(file_name);
-            if !src.is_file() {
-                continue;
-            }
-            std::fs::copy(&src, to.join(file_name)).map_err(|e| format!("{}: {e}", src.display()))?;
-            any |= file_name != PROFILE_LOCKS;
-        }
-        if !any {
-            let _ = std::fs::remove_dir_all(to);
-            return Err("That profile has no lists.".into());
-        }
-        Ok(())
-    }
 
-    /// Removes a profile folder. A link is not followed.
-    fn remove_profile_dir(dir: &Path) -> Result<(), String> {
-        let meta = std::fs::symlink_metadata(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-        if meta.file_type().is_symlink() {
-            return Err("That profile is a link. It was not deleted.".into());
-        }
-        std::fs::remove_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))
-    }
 
     /// Renames a mod folder inside `mods`. A link outside that folder is left alone.
     fn rename_mod_dir(mods: &Path, from: &str, to: &str) -> Result<(), String> {
@@ -9528,47 +7057,9 @@ impl App {
         }
     }
 
-    /// Writes the three list files and the lock side file. An existing profile keeps every other file. Returns whether the lists replaced older ones.
-    fn write_profile_lists(dir: &Path, rows: &[ModRow], list: Option<&plugins::PluginList>) -> Result<bool, String> {
-        let replaced = dir.join("modlist.txt").is_file();
-        std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-        let modlist = Self::modlist_text(rows);
-        let (plugins_text, order_text) = Self::plugin_list_text(list);
-        for (file_name, body) in [("modlist.txt", modlist), ("plugins.txt", plugins_text), ("loadorder.txt", order_text), (PROFILE_LOCKS, Self::locks_text(rows))] {
-            let path = dir.join(file_name);
-            std::fs::write(&path, body).map_err(|e| format!("{}: {e}", path.display()))?;
-        }
-        Ok(replaced)
-    }
 
-    /// The rows in MO2's `modlist.txt` form (`fnv_install::mod_order`).
-    fn modlist_text(rows: &[ModRow]) -> String {
-        fnv_install::mod_order::modlist_text(rows)
-    }
 
-    /// The locked mods, for the side file beside a list.
-    fn locks_text(rows: &[ModRow]) -> String {
-        fnv_install::mod_order::locks_text(rows)
-    }
 
-    fn plugin_list_text(list: Option<&plugins::PluginList>) -> (String, String) {
-        let mut active = String::new();
-        let mut order = String::new();
-        let Some(list) = list else { return (active, order) };
-        for entry in &list.entries {
-            if entry.name.is_empty() || entry.name.contains('/') || entry.name.contains('\\') {
-                continue;
-            }
-            order.push_str(&entry.name);
-            order.push('\n');
-            if entry.active {
-                active.push('*');
-                active.push_str(&entry.name);
-                active.push('\n');
-            }
-        }
-        (active, order)
-    }
 
     fn backup_row(&mut self, ui: &mut egui::Ui) {
         let Some(home) = self.home.clone() else { return };
@@ -10916,15 +8407,6 @@ fn preview(body: &str, open: bool) -> (&str, bool) {
     }
 }
 
-/// Where row `row` of a list is after row `removed` was taken out: one up when it was below,
-/// gone when it was that row.
-fn row_after_remove(row: usize, removed: usize) -> Option<usize> {
-    match row.cmp(&removed) {
-        std::cmp::Ordering::Less => Some(row),
-        std::cmp::Ordering::Equal => None,
-        std::cmp::Ordering::Greater => Some(row - 1),
-    }
-}
 
 #[cfg(test)]
 mod tests {
@@ -12212,17 +9694,7 @@ fn split_width(total: f32, split: f32) -> f32 {
     (total * split).clamp(floor, (total - floor).max(floor))
 }
 
-/// The last `n` lines of `text`, in order.
-fn log_tail(text: &str, n: usize) -> String {
-    let lines: Vec<&str> = text.lines().collect();
-    lines[lines.len().saturating_sub(n)..].join("\n")
-}
 
-/// A tab whose feature has not landed yet: what it will hold, and that it is coming.
-fn coming_tab(ui: &mut egui::Ui, what: &str) {
-    ui.label(RichText::new(what).small().color(theme::p().weak));
-    ui.label(RichText::new("Not built yet.").small().color(theme::p().weak));
-}
 
 const BACKUP_MAX: &[u32] = &[1, 3, 5, 10, 20];
 const BACKUP_MAX_DEFAULT: u32 = 5;
