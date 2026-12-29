@@ -86,8 +86,7 @@
             "int iBefore = rNpc.IsTalking",
             "rNpc.CCCSayTo Player rHello",
             "int iAfter = rNpc.IsTalking",
-            "ref rInfo = rNpc.SayTo_GetTopicInfo",
-            "PrintToConsole \"PROBE|rm_ccc_companion_helpers|talk=%.0f,%.0f|info=%i\" iBefore iAfter rInfo",
+            "PrintToConsole \"PROBE|rm_ccc_companion_helpers|talk=%.0f,%.0f\" iBefore iAfter",
             "rNpc.CCCRunResultScripts rHello",
             "int iAfterResult = rNpc.IsTalking",
             "PrintToConsole \"PROBE|rm_ccc_companion_helpers|after_result=%.0f\" iAfterResult"
