@@ -11,9 +11,11 @@
 //!
 //! - **Who** ([`owed`], from its own game as it was kept on joining): one whose VCG01 is
 //!   neither over nor at its last objective done, and whose opening has begun (a stage of
-//!   it is done; whatever level the guest has reached in co-op since), or that
-//!   stands where a new game starts, at level 1 with no XP. A character of another start
-//!   (Tale of Two Wastelands', a mod's) that is somewhere else gets nothing.
+//!   it is done), or that stands in the cell a new game starts in. Its level and XP say
+//!   nothing: its own save keeps what it earned in co-op, and its own place. A character
+//!   of another start (Tale of Two Wastelands', a mod's) that is somewhere else gets
+//!   nothing; one whose own game stands in Doc Mitchell's house looks the same as a new
+//!   game there and gets the things.
 //! - **When** ([`host_opening_on`]): once the host's story is known, and not while the
 //!   host is itself in the opening in Doc Mitchell's house: his lines there hand the same
 //!   things to every player (`crate::coop_rewards`), so waiting keeps them from coming twice.
@@ -61,8 +63,8 @@ pub fn owed(data: &GameData, placed: &RefTable, own: &GameSnapshot) -> bool {
     // game, one of another start too [observed: FalloutNV.esm QUST VCG01, its quest flags].
     let begun = q.is_some_and(|q| !q.stages_done.is_empty());
     let cell = own.sim.refs.get(&FormId::PLAYER_REF).and_then(|a| a.cell);
-    let new = own.player.level.unwrap_or(1) <= 1 && own.player.xp <= 0.0 && cell.is_some() && cell == start_cell(placed);
-    !past && (begun || new)
+    let at_the_start = cell.is_some() && cell == start_cell(placed);
+    !past && (begun || at_the_start)
 }
 
 /// Whether the host, in the interior `host_in`, is still in Doc Mitchell's opening (module

@@ -186,10 +186,8 @@ fn a_character_past_the_opening_or_of_another_start_gets_nothing() {
     none(&mut f.game(ELSEWHERE), "another start, elsewhere");
     let mut g = f.game(ELSEWHERE);
     g.player.level = Some(8);
+    g.player.xp = 9000.0;
     none(&mut g, "a grown character of another start");
-    let mut g = f.game(DOCS);
-    g.player.level = Some(9);
-    none(&mut g, "a grown character visiting the house");
     // A game that is no guest's is left alone.
     let mut g = f.in_the_opening();
     let own = g.snapshot();
@@ -207,6 +205,30 @@ fn a_guest_that_grew_in_co_op_is_still_owed_its_unfinished_opening() {
     let own = join(&mut g);
     g.give_opening_kit(&own, None).unwrap();
     assert_eq!(carried(&g), sorted(&KIT));
+}
+
+/// A new game that never began its opening has no stage done to tell by, and its own save
+/// keeps the XP and levels of the host's game: it is owed the kit each time it joins.
+#[test]
+fn a_never_begun_game_that_earned_xp_in_co_op_is_owed_the_kit_again() {
+    let f = fixture();
+    for (level, xp) in [(1, 10.0), (2, 200.0), (9, 9000.0)] {
+        let mut g = f.game(DOCS);
+        let own = join(&mut g);
+        g.give_opening_kit(&own, None).unwrap();
+        // It plays on in the host's world, elsewhere, and saves there.
+        g.world.get(ME).unwrap().cell = Some(ELSEWHERE);
+        g.player.level = Some(level);
+        g.player.xp = xp;
+        let mut now = g.snapshot();
+        g.coop_story_to_undo().undo_on(&mut now);
+        let mut again = f.load(&own.with_character_of(&now));
+        assert_eq!((again.player.level, again.player.xp), (Some(level), xp));
+        assert!(carried(&again).is_empty(), "its own save has none of it");
+        let own = join(&mut again);
+        again.give_opening_kit(&own, None).unwrap();
+        assert_eq!(carried(&again), sorted(&KIT), "level {level}");
+    }
 }
 
 #[test]
