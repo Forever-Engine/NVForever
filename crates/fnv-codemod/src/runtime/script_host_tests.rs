@@ -932,11 +932,6 @@ end
     assert!(h.gameplay_active("v02-weather-dyn"));
 }
 
-fn call(game: &mut Game<'_>, name: &str, args: Vec<XVal>) -> XVal {
-    game.run_function(&XVal::Str(name.into()), None, args, None, RunCtx::default())
-        .unwrap()
-}
-
 /// A script mod kept outside this repository, played over stand-ins for the game: its
 /// `tests/stubs.luau`, its own scripts in the manifest's order, then `tests/drive.luau`,
 /// which stores "ok" as `result`. Bunker Rounds (#8460) in NVForever-Codemods has them:
