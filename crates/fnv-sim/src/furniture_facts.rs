@@ -26,6 +26,17 @@ pub enum ActorKind {
     Unresolved,
 }
 
+/// A work spot ([`FurnitureFacts::work_spot`]).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct WorkSpot {
+    /// The way its marker faces, radians added to the piece's own heading.
+    pub heading: f32,
+    /// The ways the idle tree has to a clip for it, to get on or to stay on: each the
+    /// idles from the root down to the one that names the clip. An actor has a clip when
+    /// the conditions of every idle of one way hold for it. Empty: no clip for anyone.
+    pub ways: Vec<Vec<FormId>>,
+}
+
 /// Facts that do not change during a run. Answers are looked up, never read from files
 /// while choosing.
 pub trait FurnitureFacts: Send + Sync {
@@ -37,12 +48,10 @@ pub trait FurnitureFacts: Send + Sync {
     /// fits a furniture base. An empty `skeleton` has not been resolved.
     fn fit(&self, kind: ActorKind, skeleton: &str, furniture_base: FormId) -> Fit;
 
-    /// A work spot nobody gets onto: every marker the furniture base enables is a standing
-    /// work spot's (ID 22) and the idles have no clip for it, neither to get on nor to
-    /// stay on. The answer is the way its marker faces, radians added to the piece's own
-    /// heading. `None`: it has a clip, it is another kind of furniture, or nothing is known
+    /// What is known of a work spot: a furniture base whose enabled markers are all
+    /// standing work spots (ID 22). `None`: another kind of furniture, or nothing is known
     /// (docs/spec-notes/furniture.md §7, Work spots; #7147).
-    fn spot_without_clips(&self, furniture_base: FormId) -> Option<f32> {
+    fn work_spot(&self, furniture_base: FormId) -> Option<&WorkSpot> {
         let _ = furniture_base;
         None
     }

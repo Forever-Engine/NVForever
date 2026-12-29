@@ -3,6 +3,7 @@
 
 use super::*;
 use fnv_game::trace::EventKind;
+use fnv_sim::furniture_facts::WorkSpot;
 
 const LEVER: u32 = 0x900;
 const BREW: u32 = 0x901;
@@ -241,7 +242,11 @@ fn with_allow_killing_it_fights_for_one_and_takes_it_from_the_body() {
 }
 
 /// The chair of the first fixture as a work spot nobody gets onto, turned a quarter.
-struct Spot;
+struct Spot(WorkSpot);
+
+fn no_clip() -> Arc<Spot> {
+    Arc::new(Spot(WorkSpot { heading: std::f32::consts::FRAC_PI_2, ways: Vec::new() }))
+}
 
 impl FurnitureFacts for Spot {
     fn marker_ids(&self, _: FormId) -> Option<&[u8]> {
@@ -250,8 +255,8 @@ impl FurnitureFacts for Spot {
     fn fit(&self, _: ActorKind, _: &str, _: FormId) -> Fit {
         Fit::Supported
     }
-    fn spot_without_clips(&self, base: FormId) -> Option<f32> {
-        (base.0 == CHAIR).then_some(std::f32::consts::FRAC_PI_2)
+    fn work_spot(&self, base: FormId) -> Option<&WorkSpot> {
+        (base.0 == CHAIR).then_some(&self.0)
     }
 }
 
@@ -260,7 +265,7 @@ impl FurnitureFacts for Spot {
 fn a_work_spot_without_a_clip_is_stood_at_when_named_and_passed_over_when_searched_for() {
     let f = fixture();
     let mut s = sim(&f, &[R_SITTER_NAMED]);
-    s.ai.set_furniture_facts(Arc::new(Spot));
+    s.ai.set_furniture_facts(no_clip());
     s.run(15.0);
     let actor = FormId(R_SITTER_NAMED);
     assert_eq!(s.ai.agents[&actor].using, None);
@@ -271,7 +276,7 @@ fn a_work_spot_without_a_clip_is_stood_at_when_named_and_passed_over_when_search
     assert!(s.goal_met(R_SITTER_NAMED));
 
     let mut s = sim(&f, &[R_SITTER]);
-    s.ai.set_furniture_facts(Arc::new(Spot));
+    s.ai.set_furniture_facts(no_clip());
     s.run(15.0);
     assert_eq!(s.ai.agents[&FormId(R_SITTER)].using, Some(FormId(R_CHAIR_FAR)));
 }

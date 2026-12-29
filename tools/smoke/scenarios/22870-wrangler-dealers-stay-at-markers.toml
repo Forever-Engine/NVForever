@@ -19,11 +19,11 @@ expect = [
   { text = "furniture: 0011A4EC is on 00161504", label = "the blackjack dealer deals from it" },
   { gap = ["AtomicWranglerDealerREF: waits 38s at patrol point 0x00161504", "AtomicWranglerDealerREF: leaves its furniture"], range = [30.0, 45.0], label = "he holds on it about 0.32 game hours (38.4 s) before going round" },
   { text = "AtomicWranglerDealer2REF: waits 38s at patrol point 0x00161507", label = "the roulette dealer holds at his marker's point" },
-  { text = "actor=00161506 furniture=00161507 decision=excluded reason=work-spot-without-clip", label = "his marker is a work spot the idles have no clip for: his Travel packages do not put him on it" },
+  { text = "actor=00161506 furniture=00161507 decision=excluded reason=work-spot-without-clip", label = "his marker is a work spot whose one clip asks for a value of his own: his first Travel package, before his script raises it, does not put him on it" },
 ]
 forbid = [
   { re = 'AtomicWranglerDealer2REF: walks to .*\(patrol point 0x00119E7E\)', label = "the roulette dealer does not walk on to the table point (his marker script's RouletteDealerPackage0/1 come and go, and the patrol holds him at his marker between them)" },
   { text = "AtomicWranglerDealer2REF: is to use furniture 0x00161507", label = "the roulette dealer does not get on his marker" },
-  { text = "no clip for getting onto marker 22", label = "so no roulette-marker clip is looked for (he stands at the marker, a work spot without a clip)" },
+  { text = "no clip for getting onto marker 22", label = "so no roulette-marker clip is looked for (he stands at the marker)" },
   { text = "panicked", label = "no panic" },
 ]

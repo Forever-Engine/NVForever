@@ -836,13 +836,16 @@ impl Ai {
         let centre = u.area.centre.unwrap_or(feet);
         let held = self.held(game, actor);
         let sit = |game: &Game, r: FormId| fnv_game::functions::base_of(game, r).and_then(|b| game.data.furniture.get(&b)).is_some_and(|f| f & furniture::SIT != 0);
+        if let Wanted::Reference(r) = u.wanted {
+            self.furniture.weigh_spot(game, actor, r);
+        }
         let thing = match u.wanted {
             // It carries one: taken to the location and used there (`use_it`).
             w if Self::carries_to_use(game, actor, w).is_some() => None,
             // Furniture it has no clips for is nothing to use: it goes to the package's
             // place and its goal is met, as when a search finds nothing (`crate::furniture`).
-            // A work spot nobody gets onto it stands at, as at a marker (#7147).
-            Wanted::Reference(r) => Some(r).filter(|r| self.furniture.fits_assigned(game, actor, *r) || self.furniture.spot_heading(game, *r).is_some()),
+            // A work spot it is kept off it stands at, as at a marker (#7147).
+            Wanted::Reference(r) => Some(r).filter(|r| self.furniture.fits_assigned(game, actor, *r) || self.furniture.standing_at(actor) == Some(*r)),
             Wanted::Nothing => None,
             w => {
                 let area = Area { centre: Some(centre), radius: u.area.radius };
@@ -857,7 +860,7 @@ impl Ai {
                 open.into_iter().find(|r| self.furniture.fits_assigned(game, actor, *r))
             }
         };
-        if let Some(f) = thing.filter(|r| self.gets_onto(game, *r)) {
+        if let Some(f) = thing.filter(|r| self.gets_onto(game, actor, *r)) {
             // Kept for it from now [as `crate::sandbox`'s furniture].
             self.reserve(actor, f);
         }
@@ -881,9 +884,9 @@ impl Ai {
         }
     }
 
-    /// Whether `r` is furniture an actor gets onto, not a work spot without a clip (#7147).
-    fn gets_onto(&self, game: &Game, r: FormId) -> bool {
-        fnv_game::functions::base_of(game, r).is_some_and(|b| game.data.furniture.contains_key(&b)) && self.furniture.spot_heading(game, r).is_none()
+    /// Whether `r` is furniture `actor` gets onto, not a work spot it is kept standing at (#7147).
+    fn gets_onto(&self, game: &Game, actor: FormId, r: FormId) -> bool {
+        fnv_game::functions::base_of(game, r).is_some_and(|b| game.data.furniture.contains_key(&b)) && self.furniture.standing_at(actor) != Some(r)
     }
 
     /// The item `actor` carries that `wanted` names and that is used up (an ingestible).
@@ -932,12 +935,12 @@ impl Ai {
             }
             return;
         }
-        let on_furniture = self.gets_onto(game, t);
+        let on_furniture = self.gets_onto(game, actor, t);
         if on_furniture {
             self.set_using(game, actor, Some(t));
         } else {
             let h = game.world.peek(t).map(|s| s.rot[2]).or_else(|| game.world.placed.get(t).map(|p| p.rot[2]));
-            self.agents.get_mut(&actor).expect("listed").face_to = self.furniture.spot_heading(game, t).or(h);
+            self.agents.get_mut(&actor).expect("listed").face_to = self.furniture.spot_heading(game, actor, t).or(h);
         }
         if let Some(b) = base {
             game.extra.entry(actor).or_default().used_item = Some(b);

@@ -2710,6 +2710,8 @@ impl Ai {
                     self.log(game, actor, AiEvent::TalkOver { package });
                 }
             }
+            let stood = current.and_then(|p| self.stands_at_place_of(game, actor, p));
+            self.furniture.package_changes(actor, stood);
             self.log(game, actor, AiEvent::Package { package: current });
             // The old package's walk closer to the player is no part of the new one's.
             self.closed_in.remove(&actor);
@@ -3959,6 +3961,10 @@ impl Ai {
             }
             return;
         }
+        let named = def.location.and_then(|l| goal::named_reference(game, actor, l.kind));
+        if let Some(r) = named {
+            self.furniture.weigh_spot(game, actor, r);
+        }
         // At the furniture it was sent to from farther off ([`Ai::go_to_furniture`]): taken
         // if it is still the package's choice, by the package's own place and radius. If
         // not (someone sat down meanwhile), the package goes on from its own place.
@@ -3998,7 +4004,7 @@ impl Ai {
             // heading he walked in with and taught the wall.
             self.agents.get_mut(&actor).expect("listed").face_to = Some(heading);
             self.log(game, actor, AiEvent::ArrivalFacing { heading });
-        } else if let Some(spot) = def.location.and_then(|l| goal::named_reference(game, actor, l.kind)) {
+        } else if let Some(spot) = named {
             self.face_spot(game, actor, spot);
         }
         let a = &self.agents[&actor];
@@ -5483,6 +5489,7 @@ impl Ai {
                 if last {
                     self.use_patrol_furniture(game, actor, point);
                 } else {
+                    self.furniture.holds_at(game, actor, point);
                     self.face_spot(game, actor, point);
                 }
                 let scale = game.world.time_scale().filter(|s| *s > 0.0).unwrap_or(30.0);
@@ -5582,7 +5589,8 @@ impl Ai {
         self.log(game, actor, AiEvent::ArrivalFacing { heading });
     }
 
-    fn use_patrol_furniture(&mut self, game: &Game, actor: FormId, point: FormId) {
+    fn use_patrol_furniture(&mut self, game: &mut Game, actor: FormId, point: FormId) {
+        self.furniture.weigh_spot(game, actor, point);
         let furniture = game.world.placed.get(point).is_some_and(|p| game.data.furniture.contains_key(&p.base));
         if furniture && self.open_to(game, actor, point) && self.furniture.fits_assigned(game, actor, point) {
             self.set_using(game, actor, Some(point));
@@ -5591,12 +5599,24 @@ impl Ai {
         }
     }
 
-    /// At `spot`, when it is a work spot nobody gets onto
+    /// The work spot `actor` stands at, kept off it by the package it has, when `next` is a
+    /// Travel package that sends it to that spot and finds it there already (#7147; `crate::furniture`).
+    fn stands_at_place_of(&self, game: &Game, actor: FormId, next: FormId) -> Option<FormId> {
+        let a = &self.agents[&actor];
+        let def = game.package_def(&next).filter(|d| d.ty == PackageType::Travel)?;
+        let spot = self.furniture.standing_at(actor).filter(|_| a.package.is_some() && a.using.is_none())?;
+        let location = def.location?;
+        let named = goal::named_reference(game, actor, location.kind) == Some(spot);
+        let feet = Place { space: a.walker.space, pos: a.walker.feet };
+        goal::place_of_ref(game, spot).filter(|p| named && self.within(feet, *p, location.radius as f32)).map(|_| spot)
+    }
+
+    /// At `spot`, when it is a work spot the actor is kept standing at
     /// ([`crate::furniture::Eligibility::spot_heading`], #7147): the actor stands there
     /// turned the way it faces, as one that got on would [design: which way the original's
     /// roulette dealer faced was not recorded].
     fn face_spot(&mut self, game: &Game, actor: FormId, spot: FormId) {
-        if let Some(heading) = self.furniture.spot_heading(game, spot) {
+        if let Some(heading) = self.furniture.spot_heading(game, actor, spot) {
             self.agents.get_mut(&actor).expect("listed").face_to = Some(heading);
             self.log(game, actor, AiEvent::ArrivalFacing { heading });
         }
