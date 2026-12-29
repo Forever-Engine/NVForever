@@ -1664,7 +1664,7 @@ fn hold_line(people: &[Person], h: &HoldChange) -> String {
     let label = |id: FormId| people.iter().find(|p| p.id == id.0).map_or_else(|| format!("{:08X}", id.0), |p| p.label.clone());
     let (who, foe, after) = (label(h.actor), label(h.target), h.after);
     match h.hold {
-        Hold::Keeps => format!("alert: {who} no longer detects {foe}, and still knows of it"),
+        Hold::Keeps => format!("alert: {who} does not detect {foe} now, but knows of it"),
         Hold::Regains => format!("alert: {who} detects {foe} again, {after:.1} s after it last did"),
         Hold::Forgets => format!("alert: {who} knows of {foe} no longer, {after:.1} s after it last detected it"),
     }

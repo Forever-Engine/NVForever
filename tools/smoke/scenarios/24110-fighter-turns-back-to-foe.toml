@@ -11,9 +11,9 @@ order = [[
   { re = 'alert: \S+ 00104F03 \S+ → Combat', label = "the settler fights the player" },
   { text = "test aid calls SetAngle on GoodspringsSettler01Ref", label = "a script turns it away" },
   { re = 'detection: \S+ 00104F03 → the player: detected → (noticed|hidden) .*out of view', label = "its back turned, it does not detect the player" },
-  { re = 'alert: \S+ 00104F03 no longer detects the player, and still knows of it', label = "it still knows of the player" },
+  { re = 'alert: \S+ 00104F03 does not detect the player now, but knows of it', label = "it still knows of the player" },
   { re = 'alert: \S+ 00104F03 detects the player again, [0-3]\.\d s after', label = "it turns back and detects the player" },
-  { re = 'alert: \S+ 00104F03 no longer detects the player, and still knows of it', label = "the player hides from it" },
+  { re = 'alert: \S+ 00104F03 does not detect the player now, but knows of it', label = "the player hides from it" },
   { re = 'alert: \S+ 00104F03 knows of the player no longer, 10\.[0-5] s after it last detected it', label = "it knows of the player for 10 s" },
 ]]
 forbid = [

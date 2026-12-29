@@ -15,7 +15,8 @@ pub type Holding = BTreeMap<FormId, (FormId, f64)>;
 /// What became of a fighter's knowledge of its foe.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Hold {
-    /// It detects its foe no longer and still knows of it.
+    /// It does not detect its foe now and knows of it: it did a moment ago, or a comrade
+    /// called it to the fight.
     Keeps,
     /// It detects it again.
     Regains,

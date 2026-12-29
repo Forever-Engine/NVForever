@@ -919,7 +919,7 @@ fn a_fighter_that_turns_its_back_tells_what_it_knows() {
     let mut last = Holding::new();
     let mut step = |g: &mut Game, band| {
         round(g, 0.25, &[(FIRST, PLAYER, band)]);
-        g.holding_changes(&mut last).iter().map(|h| (h.actor, h.target, h.hold, h.after)).collect::<Vec<_>>()
+        g.holding_changes(&mut last).iter().filter(|h| h.actor == FIRST).map(|h| (h.actor, h.target, h.hold, h.after)).collect::<Vec<_>>()
     };
     assert_eq!(step(&mut g, Band::Detected), []);
     assert_eq!(step(&mut g, Band::Hidden), [(FIRST, PLAYER, Hold::Keeps, 0.25)]);

@@ -98,8 +98,8 @@ Tags as in the spec notes: [documented: source], [observed], [hypothesis], and
   fighters kept the player as their target with GetDetected 0 were shorter [observed:
   npc-behaviour-compare.md §11]. Whether a hit is then a sneak attack in the
   original: observer check 9215-fighter-that-turns-its-back.
-  The log tells when a fighter detects its foe no longer and still knows of it, detects it
-  again or knows of it no longer (`fnv_game::holding`; smoke
+  The log tells when a fighter does not detect its foe but knows of it, detects it again
+  or knows of it no longer (`fnv_game::holding`; smoke
   `fighter-turns-back-to-foe`).
   **In its plain view** (a clear line, within its field of view) it knows where that foe is
   now, follows it there and fires at it (`Awareness::perceives`, `Game::fighter_sees`)
