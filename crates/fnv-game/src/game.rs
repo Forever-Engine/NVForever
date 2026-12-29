@@ -6951,6 +6951,8 @@ impl<'a> Game<'a> {
                     return Err(format!("{text:?}: more than {} distinct texts in one game", crate::ext_state::nvse_pp::EVALUATE_MAX));
                 }
                 let src = format!("Begin Function {{ }}\nif {text}\nSetFunctionValue 1\nendif\nEnd\n");
+                // [design] Shares `compile_source` with `CompileScript`, so it also
+                // receives a compiled `SCPT` handle (probe verified `CompileScript` only).
                 let id = self.compile_source("EvaluateString", src);
                 self.pp.evaluated.insert(text.to_string(), id);
                 id
