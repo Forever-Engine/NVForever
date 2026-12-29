@@ -14,7 +14,9 @@ PROBE|during|1053,0,0,0,0|
 [observed] The last two fields of the first line are the active menu
 and vendor read. The next callback records the menu, global and vendor
 reads, the vendor read after removal, and an invalid item-kind control.
-[review] No positive getter was observed even in the barter menu.
-The existing setter stores flags, but exposing them as the getter would
-contradict these reads. The probe does not prove visual hiding or success
-of the setter. Verify a visibly hidden tradable item before generalizing.
+No positive getter was observed even in the barter menu.
+[hypothesis] The probe does not prove visual hiding or success of the
+setter, and exposing the flags stored by the existing setter as the
+getter would contradict these reads.
+[design] Keep the function a stub and verify a visibly hidden tradable
+item before generalizing.
