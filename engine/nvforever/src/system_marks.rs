@@ -3,6 +3,9 @@
 //! that of the last system that logged, and the stage or render set a thread is in
 //! (bevy_render `nvf_waits.rs`) holds hundreds of systems.
 //!
+//! Off unless `NVF_SYSTEM_MARKS` asks for it: `loads` marks while the game starts and under a
+//! loading screen, `1` always. A player whose game hangs is asked to set it.
+//!
 //! [`install`] puts every system of the schedules it is given in a [`Marked`], which notes on
 //! a [`Slot`] of its own that the system runs, or that its commands are being applied (spawns,
 //! component hooks and observers run there, not in the system), with the thread and how deep
@@ -12,22 +15,23 @@
 //! - **What is not marked**: a system's run conditions and what Bevy itself does between two
 //!   systems; systems added after [`install`]. While a condition hangs, its thread shows the
 //!   system it runs under, or none.
-//! - **When it marks** [design]: while the game starts and under a loading screen ([`keep`],
-//!   from the stall watch's frame), where the hang of #9544 was. In play a wrapped system reads
+//! - **With `loads`** ([`keep`], from the stall watch's frame) a wrapped system in play reads
 //!   one flag for each run and each applying of its commands, and the stall's line says that
 //!   nothing was marked ([`unmarked`]).
 //! - **What marking costs**: two relaxed stores and two thread-local reads for each run and
 //!   each applying of commands, no clock and no lock. Done in every frame that was 0.36 ms of
 //!   12.8 in the Tops at 20:00 (12.78 ms against 12.42, the runs do not overlap), and 0.18 ms
 //!   in Goodsprings at noon, inside the spread [observed: measured, remote test machine (GTX
-//!   1050, i7-7700HQ, 640x360), 2026-12-29]; hence only while it can matter. Names are made
-//!   once, at the start. Nobody reads the marks until no frame has come for a second.
+//!   1050, i7-7700HQ, 640x360), 2026-12-29]. Names are made once, at the start. Nobody reads
+//!   the marks until no frame has come for a second.
+//! - **Why it is off** [design]: with `loads` the Tops still took 11.34 ms a frame in play
+//!   against 11.02 with no system wrapped, five launches each, and the runs do not overlap
+//!   [observed: measured, the same machine, 2026-12-29]. So the wrapper costs that much even
+//!   when it marks nothing.
 //! - **The change-over**: a system that marked itself takes its mark away when it ends, whatever
 //!   the flag says by then, and one that began unmarked touches none. So no mark outlives its
 //!   system; what began in the frame before a loading screen is not named.
 //! - The names are paths of functions in this program and Bevy's: nothing of the player's.
-//! - `NVF_SYSTEM_MARKS=1` marks always, to hunt a stall in play; `NVF_SYSTEM_MARKS=0` leaves
-//!   the wrapper out, for measuring.
 
 use bevy::ecs::change_detection::{CheckChangeTicks, Tick};
 use bevy::ecs::schedule::{InternedSystemSet, Schedules, SystemWithAccess};
@@ -44,20 +48,20 @@ use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 /// When systems are marked (`NVF_SYSTEM_MARKS`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum When {
-    /// While the game starts or loads.
+    /// `loads`: while the game starts or loads.
     Loads,
     /// `1`
     Always,
-    /// `0`: the systems are not even wrapped.
+    /// Unset: the systems are not even wrapped.
     Never,
 }
 
 impl When {
     fn of(value: Option<&str>) -> When {
         match value.map(str::trim) {
-            Some("0") => When::Never,
+            Some("loads") => When::Loads,
             Some("1") => When::Always,
-            _ => When::Loads,
+            _ => When::Never,
         }
     }
 
@@ -73,7 +77,7 @@ impl When {
     /// Why no system is named, when none is marked.
     fn unmarked(self, on: bool) -> Option<&'static str> {
         match self {
-            When::Never => Some("not marked (NVF_SYSTEM_MARKS=0)"),
+            When::Never => Some("not marked (NVF_SYSTEM_MARKS=1 marks them)"),
             _ if on => None,
             _ => Some("not marked in play (NVF_SYSTEM_MARKS=1 marks always)"),
         }
@@ -405,8 +409,8 @@ mod tests {
     }
 
     #[test]
-    fn marked_while_the_game_starts_or_loads_unless_told() {
-        for (value, when) in [(None, When::Loads), (Some("1"), When::Always), (Some(" 0 "), When::Never), (Some(""), When::Loads)] {
+    fn nothing_is_marked_unless_asked_for() {
+        for (value, when) in [(None, When::Never), (Some("1"), When::Always), (Some(" loads "), When::Loads), (Some("0"), When::Never), (Some(""), When::Never)] {
             assert_eq!(When::of(value), when, "{value:?}");
         }
         assert_eq!([true, false].map(|loads| When::Loads.marks(loads)), [true, false]);
@@ -414,7 +418,7 @@ mod tests {
         assert_eq!([true, false].map(|loads| When::Never.marks(loads)), [false, false]);
         assert_eq!(When::Loads.unmarked(true), None);
         assert!(When::Loads.unmarked(false).unwrap().contains("NVF_SYSTEM_MARKS=1"));
-        assert!(When::Never.unmarked(true).unwrap().contains("NVF_SYSTEM_MARKS=0"));
+        assert!(When::Never.unmarked(true).unwrap().contains("NVF_SYSTEM_MARKS=1"));
     }
 
     #[test]

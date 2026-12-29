@@ -50,8 +50,8 @@
 //! The names are fixed texts: no path, no name and nothing typed is in it.
 //! `systems running` names the systems themselves, each with its thread (system_marks.rs,
 //! #9544), those found most often first: one found in every look is the one that hangs. They
-//! are marked while the game starts and under a loading screen ([`marks_needed`]); in play the
-//! line says that they are not, unless `NVF_SYSTEM_MARKS=1`.
+//! are marked only when `NVF_SYSTEM_MARKS` asks for it (`1`, or `loads`: [`marks_needed`]);
+//! otherwise the line says that they are not.
 //! While frames come it costs a dozen atomic stores a frame, and a few for each system run;
 //! the processor times and the memory are read only in a stall, by this thread.
 //!

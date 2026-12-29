@@ -317,11 +317,11 @@ tells them apart is the process's exit code, which only another process can read
   - The same line names the systems that were running, each with its thread and schedule
     (`main thread in PostUpdate: nvforever::…`), those found in the most looks first (#9544)
     [design] (`system_marks.rs`): function paths of the program, nothing of the player's. They
-    are marked while the game starts and under a loading screen; for a stall in play the line
-    says that they were not marked. Marking them in every frame cost 0.36 ms (12.78 against
-    12.42 ms) in the Tops at 20:00 and 0.18 ms, inside the spread, in Goodsprings at noon
-    [observed: measured, remote test machine, 2026-12-29]. `NVF_SYSTEM_MARKS=1` marks always,
-    `=0` never.
+    are named only when `NVF_SYSTEM_MARKS` asks for it: `loads` while the game starts and
+    under a loading screen, `1` always. Otherwise the line says that they were not marked.
+    It is off because it costs time in play: in the Tops at 20:00 0.36 ms a frame when every
+    frame is marked (12.78 against 12.42 ms), and still 0.32 ms with `loads` (11.34 against
+    11.02 ms) [observed: measured, remote test machine, 2026-12-29].
   - Under a loading screen the stall is said after a minute, and the player may close the game
     before that. After 8 s without a frame there the log gets `loading: no frame for 8 s under
     the loading screen so far` and the looks up to then, once a wait; no dump is asked (#9544)
