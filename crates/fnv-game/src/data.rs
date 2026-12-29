@@ -1458,6 +1458,8 @@ pub struct GameData {
     pub source_units: Vec<crate::source_compile::SourceUnit>,
     /// [`GameData::scripts_use_nif_blocks`], found the first time it is asked.
     nif_block_scripts: OnceLock<bool>,
+    /// [`GameData::scripts_use_ni_bounds`], found the first time it is asked.
+    ni_bound_scripts: OnceLock<bool>,
     /// [`GameData::story_reads`], found the first time it is asked.
     story_reads: OnceLock<crate::coop::StoryReads>,
     /// [`GameData::quest_tools`], found the first time it is asked.
@@ -2517,6 +2519,7 @@ impl GameData {
             read_issues: ReadIssues::default(),
             source_units: Vec::new(),
             nif_block_scripts: OnceLock::new(),
+            ni_bound_scripts: OnceLock::new(),
             story_reads: OnceLock::new(),
             quest_tools: OnceLock::new(),
             divided_factions: OnceLock::new(),
@@ -2973,6 +2976,20 @@ impl GameData {
     pub fn scripts_use_nif_blocks(&self) -> bool {
         *self.nif_block_scripts.get_or_init(|| {
             let finder = crate::nif_blocks::NifCallFinder::new(&self.table);
+            self.units.par_iter().any(|c| finder.program(&c.program))
+        })
+    }
+
+    /// Whether any compiled unit of the load order calls JohnnyGuitar's `GetNiBound`,
+    /// the sole script reader of per-node bounding spheres (`NodeInfo::bound`): when
+    /// false, the engine mirror skips computing per-node bounds every frame
+    /// (`SceneMirror::needs_bounds`) [design, #10864].
+    pub fn scripts_use_ni_bounds(&self) -> bool {
+        *self.ni_bound_scripts.get_or_init(|| {
+            if !self.scripts_use_nif_blocks() {
+                return false;
+            }
+            let finder = crate::nif_blocks::NifCallFinder::for_bounds(&self.table);
             self.units.par_iter().any(|c| finder.program(&c.program))
         })
     }
