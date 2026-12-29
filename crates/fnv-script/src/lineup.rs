@@ -134,6 +134,7 @@ mod tests {
                 body: vec![Stmt::Let {
                     expr: XExpr::Assign {
                         op: XAssign::Set,
+                        classic: false,
                         target: Box::new(XExpr::Var { var, form }),
                         value: Box::new(XExpr::Binary { op, l: Box::new(XExpr::Num { value: 2.0, text: n.into() }), r: Box::new(XExpr::Num { value: 1.0, text: "1".into() }) }),
                     },

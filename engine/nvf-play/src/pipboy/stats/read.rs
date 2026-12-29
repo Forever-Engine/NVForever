@@ -6,6 +6,7 @@ use super::model::{self, Change, EffectLine, Hints, Row, RowKey, Snapshot, Stand
 use crate::script::ScriptState;
 use crate::sim::SimState;
 use fnv_esm::{LoadOrder, Schema};
+use fnv_game::abilities::SPELL_ABILITY;
 use fnv_game::actor_values::{self as av, SKILLS, SPECIALS};
 use fnv_game::functions as gf;
 use fnv_game::game::ActiveEffect;
@@ -188,6 +189,23 @@ impl Forms {
         }
         self.enchs.insert(id, out.clone());
         out
+    }
+
+    /// [`Forms::ench`] with the effects as scripts changed them (#9747).
+    pub fn live_ench(&mut self, game: Option<&fnv_game::Game<'_>>, id: u32) -> Ench {
+        let mut e = self.ench(id);
+        if let Some(g) = game.filter(|g| g.effects_edited(FormId(id))) {
+            (e.changes, e.effects) = g.modifier_effects(FormId(id)).into_iter().map(|(i, code, amount, detrimental)| ((code, amount, detrimental), i)).unzip();
+        }
+        e
+    }
+
+    /// [`Forms::item_ench`], or the one a script gave the item (`SetObjectEffect`, #9747).
+    pub fn live_item_ench(&mut self, game: Option<&fnv_game::Game<'_>>, item: u32) -> Option<u32> {
+        match game.and_then(|g| g.object_effect_override(FormId(item))) {
+            Some(set) => set.map(|e| e.0),
+            None => self.item_ench(item),
+        }
     }
 
     /// The hints' DOBJ entries ([`HINT_PLACES`]), read once.
@@ -385,7 +403,8 @@ pub fn snapshot(forms: &mut Forms, sim: &mut SimState, script: Option<&mut Scrip
                 continue;
             }
             let mut t = forms.text(perk.0).clone();
-            // A perk no plugin has (NVForever's co-op perks, `fnv_game::coop_perks`): its
+            // A perk no plugin has (NVForever's co-op perks, `fnv_game::coop_perks`, and
+            // the ones code mods register): its
             // words and picture from the game's data.
             if t.name.is_empty() {
                 if let Some(p) = g.data.perk(perk) {
@@ -461,28 +480,35 @@ pub fn snapshot(forms: &mut Forms, sim: &mut SimState, script: Option<&mut Scrip
         // [hypothesis: the order]. An effect whose conditions fail (a Stimpak's Hardcore
         // heal outside Hardcore, radiation poisoning's Regen without Rad Child) is held
         // inactive and changes nothing: not listed (#1438). A spell (Well Rested cast by
-        // a bed, a disease such as radiation poisoning, an addiction, an ability) is
-        // listed by its FULL as an aid item is, with its values and the names of its
+        // a bed, a disease such as radiation poisoning, an addiction; of the
+        // abilities only some, `listed_source`) is listed by its FULL as an aid item is, with its values and the names of its
         // effects shown by name (Well Rested's "+10% XP") [hypothesis: the original's
         // line shape is not checked, #7352]; one with no name, or nothing to show (only
         // script effects without Display Name Only), is left out.
         let mut seen: Vec<FormId> = Vec::new();
         for e in g.effects.iter().filter(|e| e.target == p && !e.inactive && e.worn.is_none()) {
             let sig = g.data.sig(e.source);
-            if seen.contains(&e.source) || !listed_source(sig) {
+            if seen.contains(&e.source) || !listed_source(sig, g.spell_type(e.source), g.spell_flags(e.source)) {
                 continue;
             }
             seen.push(e.source);
             if sig == Some(*b"SPEL") && forms.text(e.source.0).name.trim().is_empty() {
                 continue;
             }
+            let edited = g.effects_edited(e.source);
             let changes: Vec<Change> = g
                 .effects
                 .iter()
                 .filter(|x| x.target == p && x.source == e.source && !x.inactive && x.worn.is_none())
                 .filter_map(|x| {
                     let (modifier, detrimental) = forms.effect(x.effect.0);
-                    let code = forms.ench_code(e.source.0, x.index)?;
+                    // Of an item whose effects a script changed, the value the game changes:
+                    // the record's entry may be another one (#9747). A save keeps the effect
+                    // that started so, not the scripts' changes.
+                    let code = match x.change.filter(|_| edited || x.scripted) {
+                        Some(c) => c.code,
+                        None => forms.ench_code(e.source.0, x.index)?,
+                    };
                     // The amount the game applied (potency included, `fnv_game::aid`).
                     let amount = x.change.map_or(x.magnitude as f64, |c| c.amount.abs());
                     (modifier && shown_change(code, amount)).then(|| Change { value: short(forms, code), amount, detrimental: fnv_game::aid::written_minus(code, detrimental) })
@@ -511,11 +537,26 @@ pub fn snapshot(forms: &mut Forms, sim: &mut SimState, script: Option<&mut Scrip
 
 /// Whether the EFF list takes a line from active effects of a source of this signature:
 /// aid items (ALCH, #1438) and actor effects (SPEL: actor effects, diseases, addictions,
-/// abilities, #7352). Worn enchantments (ENCH) have their own lines, and ingredients
-/// (INGR) none [hypothesis].
-fn listed_source(sig: Option<[u8; 4]>) -> bool {
-    matches!(sig.as_ref().map(|s| &s[..]), Some(b"ALCH" | b"SPEL"))
+/// #7352), `kind` and `flags` being the SPEL's SPIT type and flags. Worn enchantments (ENCH)
+/// have their own lines, and ingredients (INGR) none [hypothesis].
+///
+/// An actor effect of type Ability only with the flag [`PC_START_EFFECT`] (#10476). The
+/// original lists none of nine abilities of perks, traits and implants, Bloody Mess's among
+/// them, and lists Well Rested's `0x00062696` [observed: `p163b_eff_list_abilities_10476`];
+/// only that one of the ten has the flag [observed: `fnvtool esm decode`, FalloutNV.esm].
+/// Nor does it list `EDERadioBroadcast`, without the flag, for an effect shown by its name
+/// [observed: `p163c_eff_list_unflagged_10476`]. That the flag is what the original goes by
+/// is a [hypothesis] these eleven fit (docs/spec-notes/pipboy.md §5.1).
+fn listed_source(sig: Option<[u8; 4]>, kind: Option<i64>, flags: u8) -> bool {
+    match sig.as_ref().map(|s| &s[..]) {
+        Some(b"ALCH") => true,
+        Some(b"SPEL") => kind != Some(SPELL_ABILITY) || flags & PC_START_EFFECT != 0,
+        _ => false,
+    }
 }
+
+/// SPEL SPIT flag bit 2, "PC Start Effect" [documented: xEdit wbDefinitionsFNV.pas SPEL].
+const PC_START_EFFECT: u8 = 1 << 2;
 
 /// The hidden actor values Variable01 to Variable10 (codes 62 to 71) [documented: GECK
 /// wiki Stats List; `fnv_script::table::AV_NAMES`].

@@ -76,6 +76,33 @@ documented** in our sources. What the data shows:
   line; its one pair names the line of `VMS38VMS38RedLucyTopic004`, a topic of the same
   name, whose responses answer that question [observed: `fnvtool dialogue topics
   --topic …`].
+- Veronica's `VDialogueVeronicaVeronicaTopic009` (0x0014679D), added by the lines of the
+  player's answers `…Topic007` and `…Topic008`, has a name and no line of its own; its one
+  pair names 0x001467B2, the line of `…Topic006` [observed:
+  FalloutNV.esm, #10550]. The original offers it beside Goodbye after those answers, in that
+  talk and in later ones [observed: p168na-p168nd]. Here it is offered the same way, through
+  the line it shares (`GameData::lines_tried`; test `topic_without_lines`). That choosing it
+  says that line is [hypothesis: probe p212]. If p212 shows another line, the place to
+  change is `GameData::lines_tried`, the one list of lines a topic is said with.
+- Its Add Topics are learned only once the answer's line is heard out (`Game::finish_line`).
+  A talk that ends while that line is said cut it, so `…Topic009` was never learned and
+  later talks offered only Goodbye [observed: in our game, the coordinator's run of
+  `veronica-come-back` on #10805, its first walkthrough ending the talk right after the
+  choice]. Now a line the player chose that the talk's end cuts still teaches its Add
+  Topics; its end script does not run, as before (`Game::end_dialogue_as`) [design;
+  observer check p213 asks the original]. Not in a co-op guest's talk the host runs, whose
+  lines teach nothing there (`Game::party_line_over`).
+  - What ends the player's talk during a line in our game: the engine's Shift+Tab (only
+    with the debug switch), an unattended run's time limit, a script's `ForceFlee` on the
+    speaker, the player going through a seamless door without the speaker, the runner's
+    `end_talk` step and the pilot's test aids. Tab, a hit or a fight in single player do
+    not: Tab acts only while the player chooses, and a speaker killed or in combat finishes
+    its line first. In co-op: the player down or a loading screen at once; walking away
+    after the line.
+- How many player topics this concerns: `fnvtool dialogue topics` counts the named player
+  topics with no line of their own that share one
+  (`player_topics_with_a_name_and_only_shared_lines`, offered through it) and those that
+  share none either (`player_topics_with_a_name_and_no_line_at_all`, never offered).
 - Of the 7,325 player lines (type Topic) with choices, 2,499 link to at least one
   topic without a line of its own, and in 257 every choice is such a topic. Counting
   shared lines, 59 and 7 remain [observed: the scratch survey; the real-data test
@@ -101,11 +128,11 @@ after the quest's last own line when none follows; shared lines that meet at one
 keep index order, then QSTI order. A quest with no own line in the topic (Powder
 Gangers in HELLO) has its shared lines appended after all own lines, quests in QSTI
 order, each quest's lines in index order, so the Powder Ganger Random pool still comes
-before their plain line. The list then gets the stable priority sort of §4, using each
-INFO's **owning** quest, even when that differs from the listing quest. Since the own
-lines never move, own lines of equal priority are tried in the same order as in a
-topic without shared lines (`GameData::lines_by_priority`, "within one priority the
-stored order", §4), also when two quests' own lines are interleaved. Hash-map
+before their plain line. The list then gets the stable sort of §4 (priority, then the
+quest's place in the topic's quest list), using each
+INFO's **owning** quest, even when that differs from the listing quest. So the own lines
+are tried in the same order as in a topic without shared lines
+(`GameData::lines_by_priority`). Hash-map
 iteration never decides the order. Missing INFOs are skipped; an INFO already present
 is not inserted again (the first pair in stable index order wins). If a valid pair
 lacks QSTI, the entire topic retains the previous topic-wide merge as a malformed-data
@@ -166,7 +193,10 @@ open for the in-game check.
 [documented: xEdit wbDefinitionsFNV.pas INFO record, for names, layouts and order;
 observed: the masters' records follow that order, scratch parse.] A line defined by
 several plugins (37 lines) is read from its winning record and keeps the place of its
-first definition.
+first definition. A line whose winning record is deleted (header flag 0x20, esm.md) is in no
+topic; a deleted topic goes with its lines [hypothesis: the original drops deleted records,
+issue #10470; the ten masters delete neither, observed: count of the flag by record type]. An
+added line whose PNAM names a deleted line keeps the place behind it [design].
 
 Flags (`InfoDef::flags`: flags 1 in bits 0–7, flags 2 in bits 8–15, the combined value
 the wiki's GetDialogueInfoFlags page lists) [documented: xEdit for the names;
@@ -575,8 +605,8 @@ One rule for greetings, chosen topics and the script functions SayTo and Say (`G
    lines [observed: jobs p65a_greeting_order_248, p65b_greeting_order_ttw_248,
    p65c_greeting_order_more_248, 2026-12-26; §7 item A has the pairs]. Inside one quest
    the stored order of §3.1 stays. Which record's list counts when several plugins change
-   the topic is not known. The runtime still keeps the stored order here
-   [owner statement 2026-10-10]; Engine: see #3061 and #3199.
+   the topic is not known. This replaces the stored order of the owner's statement of
+   2026-10-10 [owner decision 2026-12-26, #10127]. Engine: below.
 3. **Inside one quest: first eligible line from the top**, unless lines carry the
    Random flag [owner statement 2026-10-10, from GECK use; not yet captured; observed
    for SayTo: Doc Mitchell's VCG01Intro lines, layer5-captures.md §10.3].
@@ -594,7 +624,53 @@ One rule for greetings, chosen topics and the script functions SayTo and Say (`G
    matter of where the lines sit, not of which qualify. Before this ruling the runtime
    skipped a plain line the actor could not say and let the pool run on across it.
 
-Implementation: a stable sort of the stored order by quest priority, highest first;
+**The quest list in the engine** (rule 2; `GameData::topic_quest_order`, #3061, #3199),
+for every topic with lines of more than one quest, not GREETING alone:
+
+- *Several plugins change the topic.* Each story add-on's GREETING lists FalloutNV.esm's 209
+  quests, in the same order, and its own (2 to 13), and no other add-on's [observed: the
+  retail files' DIAL records]. We take the winning record's list, as for every other
+  field of a topic (§1.1) [hypothesis], and put the quests that only earlier plugins'
+  lists name behind it, in load order [design]: with the last add-on's list alone, the
+  other add-ons' quests would be in no list.
+- *A quest no list names* goes after the listed ones of its priority; several of them keep
+  the stored order among themselves [design].
+- **The measured pairs do not tell whether the first or the last plugin's list counts**
+  [observed: records]: the two agree on every pair, in the load order it was measured on. A
+  list between them does not decide: for the dam's panel on TTW (below) four plugins in the
+  middle list the losing quest first. Observer check 3199-which-plugins-quest-list has a pair
+  on which first and last differ.
+- *Retail lists fall by quest priority, with FalloutNV.esm's equal quests in one order in all four
+  add-ons; sorted by FormID* are the lists of FalloutNV.esm and OldWorldBlues.esm in "Fixed
+  ESMs" and in TTW 3.4, and of most of TTW's own masters. "Fixed ESMs" leaves
+  Lonesome Road's list in retail order, so loaded last its list puts the dam's
+  panel (VHDHouseBattle) before House's generic line. In TTW, YUPTTW.esm's sorted list
+  wins, so there the panel says the generic line 0x00125EBD and All or Nothing stays at stage
+  10 on House's path [observed in NVForever: `house.actions.json` on the TTW load order]. The
+  original says House's generic greetings on that data too, three talks of three, and the
+  quest does not move [observed: job p81a_house_at_the_dam_ttw_3199, 2026-12-26; staged in
+  Goodsprings with the dam quest at stage 0, #3199]. The same three talks here: generic
+  greetings on TTW; on the retail files the dam line, then two generic ones, as in p65a
+  [observed in NVForever: Lucky38MrHouseREF, `fnvtool script run`]. So the stop is TTW's data, not the engine.
+- *How much it changes* against the stored order [observed: the topics summary's
+  `quest_order`, 2026-12-26]: on the base game with its story add-ons 73 of the 102 topics
+  with several quests are tried in another order; for 3 speakers the first line that names
+  them, other conditions aside, is another quest's (Mr. House, Ranger Andy, one in
+  GOODBYE). On TTW 79 of 167 topics and 45 speaker entries, most of them a quest
+  before its follow-up (MS08 before MS08Fin, MQ01 before MQ11).
+- *Lines it hides* [observed: records]: where a repeatable line newly ahead asks for no more
+  than the line behind it, the data stops the earlier quest in time (a StopQuest in its own
+  or its follow-up's scripts), but for two: Bigsley's once-a-day line of DLC03WQ03
+  (0x0D0071D9, TTW, behind DLC03WQ's Random greetings) and Dennis Crocker's goodbye of
+  vFreeformTheStreet02 (0x0015C891, base game, behind VMS23's). The original
+  hides Bigsley's too: with DLC03WQ running it says that quest's general lines, six talks of
+  six over three game days, then 0x0D0071D9 at the next talk once DLC03WQ is stopped
+  [observed: job p81e_bigsley_opening_line_3199, TTW 3.4; a copy of him placed in
+  Goodsprings, DLC03WQ at stage 0, where in play it would be at 2; the general lines have no
+  stage condition]. Crocker's is by rule 2 [hypothesis; not run].
+
+Implementation: a stable sort of the stored order by quest priority, highest first, then by
+the quest's place in that list;
 then down the list over items, an item being a plain line or a pool; the first item
 the speaker can say. A pool is a run in that sorted order, so lines of two quests of
 equal priority that sit together can share a pool [hypothesis]. The Random pick uses
@@ -617,7 +693,9 @@ A speaker **can say** a line when:
   again, its begin script with it [design, #7170: Sunny Smiles' Say Once greeting at
   Ghost Town Gunfight stage 65 is the one way to stage 70]. The player leaving, or a
   script ending the conversation, still spends it [hypothesis; observer check
-  7170-say-once-left];
+  7170-say-once-left]. The speaker's Dialogue package at the player is then not over
+  either: while its conditions pass it greets again 5 s later (`Game::offer_cut_talk_again`)
+  [design, #10678]; a talk whose lines already failed those conditions is not offered again;
 - it is the line's fixed speaker, if the line has one [documented: Category:Dialogue] —
   unless the line, or the quest the line belongs to, has a condition on the speaker
   naming who says it, which then decides
@@ -665,7 +743,25 @@ A speaker **can say** a line when:
     (GREETING, Hit, Death, Dog's kitchen barks), so they pick as before. Only the two
     script functions do this: combat barks, package and patrol topics keep the check,
     so an actor with no Hit line does not say Mobius's. Calls whose speaker is the
-    script's own reference (no reference before the dot) were not surveyed.
+    script's own reference (no reference before the dot) were not surveyed;
+  - **Say's Actor argument** (`Game::say_by_script_as`, `Speech::speaks_as`, #10224) names an
+    actor base, and what it does depends on the caller:
+    - *An NPC or a creature:* nothing. It says its own line for as long as that lasts,
+      whoever is named, and nothing if it has none [observed: capture
+      p123b_say_as_another_actor_10224 and its second round].
+    - *An activator, talking or plain:* the named actor's line is said, and its result script
+      runs at once [observed: captures p134_say_from_a_talking_activator_10224, 2 of 2, and
+      p135_say_from_two_kinds_of_activator_10224, 6 of 6 over three activators, with Tale of
+      Two Wastelands and a line that only the named NPC has]; with nobody named nothing is
+      said and no script runs [observed: p134]. Tale of Two Wastelands' hallucination scripts
+      (SCPT 0A0107AF and 0A0107B0 to 0A0107B3) have a plain one say lines naming
+      DLC04MisterBurke, one of which (INFO 0A01072C) tests GetIsID on him [observed].
+
+    For an activator this check, the conditions on the speaker (GetIsID, faction, voice type)
+    and the voice are the named base's, while the sound, the result scripts and the
+    SayToDone blocks stay the caller's [hypothesis for the voice, its place and whom the
+    scripts run on; observer check 10224-say-as-another-actor]. A named actor with no line of the topic
+    leaves the call as it is without the argument [design].
 - the line's quest is running **and the quest's own conditions pass**
   [owner statement 2026-10-10: "every actor has the line as long as the quest is active
   and the conditions are met on both the topic and the quest itself"; not yet captured;
@@ -710,6 +806,11 @@ All of it is in `GameSnapshot`.
   actor says when spoken to; StartConversation: a named topic replaces the greeting].
   An actor with no such line cannot be talked to [hypothesis]; nor a dead, disabled or
   deleted one. One conversation at a time [hypothesis].
+  Nor, by the player's own hand, one that is known to be in another space than the
+  player: it went through a load door since it was the target [design, #10267:
+  `Game::left_the_player`]. Nothing is activated then, so its OnActivate block does not
+  run and a co-op guest asks its host nothing. A script's `Activate` or StartConversation
+  goes by its own rules.
 - **A greeting with the Goodbye flag starts no conversation.** When the line picked from
   GREETING carries the flag, the actor says it at the player and that is all: no
   dialogue menu, no pause, nothing to choose or to leave, and the player is not held
@@ -1012,8 +1113,10 @@ All of it is in `GameSnapshot`.
 - **Leaving** (`Game::end_dialogue`). The line being said is cut without its end result
   [hypothesis]. When the game lets the player leave is the screen's business (D4:
   docs/design/dialogue-play.md §2).
+- **Between responses** a pause of 0.5 s [hypothesis, #9017; voice.md §8 "The pause
+  between responses", observer check 9017-pause-between-responses]; none after the last.
 - **Skipping** (`Game::skip_response`, added for the screen). The response being said
-  ends at once: the next response of the line starts, and after the last one the line
+  ends at once, with the pause after it: the next response of the line starts, and after the last one the line
   ends exactly as a line said to the end (end result, Add Topics, Goodbye, follow-ups,
   choices) [hypothesis: skipping only shortens a line; the other reading, a skipped
   line running no end script as a cut line does, would stop every quest whose stages
@@ -1227,7 +1330,9 @@ Jason Bright remains open in observer check 8646-jason-bright-player-below.
   9508-package-talk-outlasts-its-condition asks the original. Not held: a side that
   fights, or that a script moved. What a script asks for outright (EvaluatePackage,
   AddScriptPackage, ResetAI) is obeyed at once, as before [documented for EvaluatePackage:
-  GECK wiki; design: the others]. The hold is read from the lines being said, so whatever
+  GECK wiki; design: the others]. Asked for by the end script of the talk's last line (a
+  Goodbye line that leads nowhere), the talk is over: the package is done first and its end
+  script runs [hypothesis]. The hold is read from the lines being said, so whatever
   cuts them (above, and **Cut**) ends it. A Say To line that leads on is the start of such
   a talk: its package lasts until the talk is over [hypothesis; before, for its own line
   only].
@@ -1254,6 +1359,29 @@ Player`), some for another actor. 1,047 are one line; 27 link on (Link To) into
 exchanges of 2 to 6 lines, e.g. GenericFiend's (two to four lines between Fiends) and
 a five-line exchange at Nellis. 1,065 have Link From blank, so can start one
 [documented: "The starting HELLO must have 'Link From' left blank"].
+
+- **A wall blocks a force greet (#8637).** A Dialogue package moves the actor
+  toward its target to start dialogue [documented: GECK wiki, Dialogue Package].
+  A greet needs a clear line [owner statement 2026-10-23, `Game::greet_sight`].
+  In Primm, a wall blocked ED-E after repair. Both players lost control.
+  In the fixed run the greet (INFO 0x001579D7) restored controls [observed: NVForever
+  local play and logs, solo and co-op, 2026-12-17, #8637].
+  [design] Even within activation range, a mobile greeter aims for the player's
+  position (zero package distance) while sight is blocked. Seated or restrained
+  actors stay put. Plan once per spot while the player stays within
+  `REPLAN_DISTANCE` and the greeter within `arrive` of its starting point.
+  Failed searches keep the usual retry delay but never set the package aside:
+  the greeter is near enough to greet once the line clears. Clear sight or a new
+  wait after the player leaves ends that attempt.
+  **A blocked view of a moment is no wall (#10491).** The line is measured four times a
+  second, so after a wait the last measurement is from before it. Malcolm Holmes, at his
+  talking distance after an hour's wait, set off on one such measurement and talked from
+  39 units instead of 103 [observed: NVForever, smoke `wait-greeter-stops-short`, builds
+  v0.10.2 and 6c56938c51]. [design] The greeter first stands for 1 s with its view blocked
+  (`UNSEEN_STAND`), each update counted as at most 0.25 s, so slow frames do not use it up;
+  time that passes in a wait, or a gap of more than 0.5 s, starts the count again. Closing
+  in, it stops where the line clears, before its next step, and talks from there; not with
+  the player out of a trigger location its talk is due in: then it goes back to wait (#10422).
 
 - **A hello to the player** (`Game::say_hello`): the actor's HELLO line for the player as
   the conditions' target, Link From blank, said in the world (`LineKind::Hello`): no
@@ -1393,8 +1521,9 @@ lines --all` against `fnvtool script coverage`, 2026-10-24].
   started last: same winners), not Say Once first (Zimmer's later talks), not the quests'
   FormIDs. The rewritten masters (TTW's, "Fixed ESMs") group each quest's lines and sort the
   quest list by FormID, which puts VDialogueMrHouse before VHDHouseBattle; the retail file
-  lists the quests by falling priority [observed: records]. So by this rule the panel would
-  say House's generic line there [hypothesis; not run].
+  lists the quests by falling priority [observed: records]. By this rule the panel says
+  House's generic greetings there, and on TTW's data the original does [observed: job
+  p81a_house_at_the_dam_ttw_3199].
 - B. A conversation with the player pauses the game (GameMode, game time); SayTo and Say
   lines do not (§5, §6). Game time and an attacker were seen to hold while the menu is
   open [observed 2026-10-19, owner-decision-captures.md §7].
@@ -1488,11 +1617,16 @@ home (output with texts is never committed).
 
 **`dialogue topics [--quest Q] [--topic T] [--speaker A] [--top-level] [--type T]
 [--all] [--text]` → `fnv.dialogue.topics/1`**: `load_order`; `summary` (the counts of
-§1.3, `quest_mix` of §3.2, `subrecords`: per record type the signatures read, ignored
+§1.3, `player_topics_with_a_name_and_only_shared_lines` and
+`player_topics_with_a_name_and_no_line_at_all` of §1.2, `quest_mix` of §3.2, `quest_order` of §4 rule 2: the topics whose quest list changes
+the order of their lines, `subrecords`: per record type the signatures read, ignored
 and unread over every plugin); `listed`; `topics`: for each selected topic `form`,
 `edid`, `type`, `flags`, `priority`, `name_chars` (`name` with `--text`), `quests`,
 `lines`, `line_quests`, `shared_infos`, `definitions`; with `--topic` also
-`line_forms` (the order lines are tried in), `shared_info_list` and `removed_quests`.
+`line_forms` (the order lines are tried in), `quest_order` (null when the stored order
+stays; else the speakers for whom the first line that names them, other conditions aside,
+is another quest's: `speaker`, `stored_first`, `listed_first`), `shared_info_list` and
+`removed_quests`.
 Without a filter or `--all` only the summary is printed. `--quest` and `--speaker`
 select topics that have such lines.
 

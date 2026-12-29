@@ -34,7 +34,7 @@ use bevy::prelude::*;
 
 pub mod binding;
 pub mod capture;
-pub(crate) mod device;
+pub mod device;
 pub mod resolver;
 pub mod pointer;
 pub use device::{ActionButtons, LiveKeys, PageKeys, TakingKeys, ActionPads, InputSwitchPlugin, InputSwitchSystems, SwitchingInput, TouchDeviceSwitch, PlatformInputGate, PlatformInputSystems};
@@ -1151,12 +1151,8 @@ pub const POKER_BETWEEN_HANDS: usize = 1;
 #[derive(bevy::ecs::system::SystemParam)]
 pub(crate) struct MenuPages<'w> {
     pip: Option<Res<'w, crate::pipboy::PipBoy>>,
-    caravan: Option<Res<'w, crate::caravan::CaravanScreen>>,
-    blackjack: Option<Res<'w, crate::blackjack::BlackjackScreen>>,
-    roulette: Option<Res<'w, crate::roulette::RouletteScreen>>,
-    slots: Option<Res<'w, crate::slots::SlotsScreen>>,
+    minigames: Option<Res<'w, crate::minigame_hooks::MinigameState>>,
     lockpick: Option<Res<'w, crate::lockpick::LockpickScreen>>,
-    poker: Option<Res<'w, crate::poker::PokerScreen>>,
     stats: Option<Res<'w, crate::pipboy::stats::StatsView>>,
     items: Option<Res<'w, crate::menu::ActiveMenu>>,
     hotkey: Option<Res<'w, crate::pipboy::hotkey_panel::HotkeyHold>>,
@@ -1171,15 +1167,13 @@ impl MenuPages<'_> {
 
     /// Where the menus are, the game's top menu being `code`.
     pub fn at(&self, code: Option<u16>) -> MenuAt {
-        if let Some(s) = self.poker.as_ref().and_then(|p| p.0.as_ref()) {
-            return s.hint_at();
+        if let Some(at) = self.minigames.as_ref().and_then(|m| m.poker_hint) {
+            return at;
         }
-        if let Some(s) = self.caravan.as_ref().and_then(|c| c.0.as_ref()).filter(|_| code == Some(crate::caravan::MENU_CARAVAN)) {
-            return s.hint_at();
+        if let Some(at) = self.minigames.as_ref().and_then(|m| m.caravan_hint).filter(|_| code == Some(crate::minigame_hooks::MENU_CARAVAN)) {
+            return at;
         }
-        let help = self.blackjack.as_ref().is_some_and(|b| b.0.as_ref().is_some_and(|s| s.help.is_some()))
-            || self.roulette.as_ref().is_some_and(|b| b.0.as_ref().is_some_and(|s| s.help.is_some()))
-            || self.slots.as_ref().is_some_and(|b| b.0.as_ref().is_some_and(|s| s.help.is_some()))
+        let help = self.minigames.as_ref().is_some_and(|m| m.casino_help_open)
             || self.lockpick.as_ref().is_some_and(|b| b.0.as_ref().is_some_and(|s| s.help.is_some()))
             // "How many?" over an item menu: the D-pad steps the amount, LT and RT by ten, A
             // is Ok and B Cancel, its keys through the shared buttons, not the menu's own
@@ -1630,8 +1624,31 @@ thread_local! {
     static LABELS: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
 }
 
+#[cfg(any(test, feature = "test-support"))]
+thread_local! {
+    static OWN_LABELS: std::cell::Cell<Option<Labels>> = const { std::cell::Cell::new(None) };
+}
+
+/// Until the guard drops, this thread has labels of its own, which [`set_labels`] on this
+/// thread changes: for another crate's tests, where [`labels`] is one value for them all.
+/// The app's systems must run on this thread.
+#[cfg(any(test, feature = "test-support"))]
+pub fn labels_at(l: Labels) -> impl Drop {
+    struct Restore(Option<Labels>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            OWN_LABELS.set(self.0);
+        }
+    }
+    Restore(OWN_LABELS.replace(Some(l)))
+}
+
 /// The names hints use now ([`Labels`]).
 pub fn labels() -> Labels {
+    #[cfg(any(test, feature = "test-support"))]
+    if let Some(l) = OWN_LABELS.get() {
+        return l;
+    }
     #[cfg(not(test))]
     {
         Labels::of(LABELS.load(std::sync::atomic::Ordering::Relaxed))
@@ -1644,6 +1661,11 @@ pub fn labels() -> Labels {
 
 /// Set the names hints use (by [`sync_labels`] each frame; by a test on its own thread).
 pub fn set_labels(l: Labels) {
+    #[cfg(any(test, feature = "test-support"))]
+    if OWN_LABELS.get().is_some() {
+        OWN_LABELS.set(Some(l));
+        return;
+    }
     #[cfg(not(test))]
     LABELS.store(l.code(), std::sync::atomic::Ordering::Relaxed);
     #[cfg(test)]
@@ -2645,5 +2667,20 @@ mod tests {
         ] {
             assert!(fields.contains(&required), "{guid} missing {required} in {line}");
         }
+    }
+
+    /// A guard's labels change on their own thread alone and end with it (#10210).
+    #[test]
+    fn a_threads_own_labels_stay_its_own() {
+        set_labels(Labels::Xbox);
+        {
+            let _labels = labels_at(Labels::Keys);
+            assert_eq!(labels(), Labels::Keys);
+            set_labels(Labels::PlayStation);
+            assert_eq!(labels(), Labels::PlayStation);
+            assert_eq!(std::thread::spawn(labels).join().unwrap(), Labels::Keys);
+        }
+        assert_eq!(labels(), Labels::Xbox);
+        set_labels(Labels::Keys);
     }
 }

@@ -182,6 +182,8 @@ pub mod v04 {
         world: "code-mod-host-v04",
         imports: {
             "nvforever:api/forms-v04@0.4.0": async | trappable,
+            "nvforever:api/world-read-v04@0.4.0": async | trappable,
+            "nvforever:api/actor-control-v04@0.4.0": async | trappable,
         },
         exports: { default: async },
         with: {
@@ -244,6 +246,12 @@ pub mod v04 {
             "nvforever:api/spatial-query-ext@0.3.1": crate::v031::nvforever::api0_3_1::spatial_query_ext,
             "nvforever:api/world-sim-ext@0.3.1": crate::v031::nvforever::api0_3_1::world_sim_ext,
             "nvforever:api/audio-live@0.3.1": crate::v031::nvforever::api0_3_1::audio_live,
+            "nvforever:api/game-controls@0.3.1": crate::v031::nvforever::api0_3_1::game_controls,
+            "nvforever:api/player-melee@0.3.1": crate::v031::nvforever::api0_3_1::player_melee,
+            "nvforever:api/viewmodel@0.3.1": crate::v031::nvforever::api0_3_1::viewmodel,
+            "nvforever:api/ai-pursuit@0.3.1": crate::v031::nvforever::api0_3_1::ai_pursuit,
+            "nvforever:api/player-barrier@0.3.1": crate::v031::nvforever::api0_3_1::player_barrier,
+            "nvforever:api/player-weapons@0.3.1": crate::v031::nvforever::api0_3_1::player_weapons,
             "nvforever:api/actor-query@0.3.1": crate::v031::nvforever::api0_3_1::actor_query,
             "nvforever:api/render-ext@0.3.1": crate::v031::nvforever::api0_3_1::render_ext,
         },

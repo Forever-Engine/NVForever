@@ -188,6 +188,24 @@ declare actors: {
     start_combat: (id: FormId, target: FormId) -> (),
 }
 
+-- `refs` (game.read; the moves game.write): the WIT `refs` interface. A reference or
+-- actor's base form, place and state; ids `content.spawn_world_ref` gave work too.
+declare refs: {
+    base: (r: FormId) -> FormId,
+    position: (r: FormId) -> Vec3,
+    angle: (r: FormId) -> Vec3,
+    cell: (r: FormId) -> FormId,
+    is_disabled: (r: FormId) -> boolean,
+    is_3d_loaded: (r: FormId) -> boolean,
+    distance: (a: FormId, b: FormId) -> number,
+    move_to: (r: FormId, target: FormId, offset: Vec3?) -> (),
+    set_position: (r: FormId, p: Vec3) -> (),
+    enable: (r: FormId, fade: boolean?) -> (),
+    disable: (r: FormId, fade: boolean?) -> (),
+    place_at: (base: FormId, at: FormId, count: number?) -> FormId,
+    player: () -> FormId,
+}
+
 declare inventory: {
     count: (holder: FormId, item: FormId) -> number,
     items: (holder: FormId) -> { InventoryStack },
@@ -561,6 +579,36 @@ declare input: {
     just_released: (name: string) -> boolean,
     axis: (kind: AxisKind) -> number,
     consume_control: (control_name: string) -> (boolean?, HostError?),
+    -- api 0.3.1 (`game-controls`): a game control by its INI name ("Activate", "Use"),
+    -- through the player's own bindings. All false outside play.
+    control_state: (name: string) -> (ControlState?, HostError?),
+    set_control_blocked: (name: string, blocked: boolean) -> (boolean?, HostError?),
+}
+
+export type ControlState = { pressed: boolean, just_pressed: boolean, just_released: boolean }
+export type MeleeStrikeSpec = { damage: number, reach: number?, delay: number? }
+export type ViewMotionKey = { time: number, offset: Vec3, turn: Vec3 }
+export type ViewMotionSpec = { keys: { ViewMotionKey }, settle: number? }
+
+-- api 0.3.1 (`player-barrier`, `world.build`): upright walls only the player is stopped
+-- by (actors, projectiles and rays pass), named by the mod's own keys.
+declare player_barrier: {
+    set_wall: (key: string, a: Vec3, b: Vec3, bottom: number, top: number) -> (boolean?, HostError?),
+    remove_wall: (key: string) -> (boolean?, HostError?),
+}
+
+-- api 0.3.1 (`player-weapons`, `game.write`): the player swaps weapons as a hotkey does
+-- (the weapon in hand put away, the item brought out).
+declare player_weapons: {
+    swap_to: (item: FormId) -> (boolean?, HostError?),
+}
+
+-- api 0.3.1 (`viewmodel`, `anim.play`): move the first-person weapon and arms through a
+-- keyframed motion (offset in game units, view frame x right / y ahead / z up; turn in
+-- degrees x pitch / y roll / z yaw), eased from rest through the keys and back to rest.
+declare viewmodel: {
+    play_motion: (spec: ViewMotionSpec) -> (boolean?, HostError?),
+    stop_motions: () -> (boolean?, HostError?),
 }
 
 export type BodyVisibility = "inherit" | "hide-third-person" | "hide-all"
@@ -676,6 +724,9 @@ declare combat: {
     unsubscribe_pre_damage: () -> (boolean?, HostError?),
     on_pre_damage: (cb: (event: PreDamageEvent) -> DamageDecision?) -> (boolean?, HostError?),
     spawn_projectile: (spec: ProjectileSpec) -> (OwnedHandle?, HostError?),
+    -- api 0.3.1 (`player-melee`): the player strikes once, with no weapon, through the
+    -- engine's own swing; every actor struck takes `damage` as a melee blow (a `hit` event).
+    melee_strike: (spec: MeleeStrikeSpec) -> (boolean?, HostError?),
 }
 
 export type RuntimeFormResult = { handle: OwnedHandle, form_id: FormId }
@@ -721,6 +772,7 @@ declare ai_patrols: {
     order_move_to: (actor: FormId, pos: Vec3, speed: MoveSpeed?) -> (OwnedHandle?, HostError?),
     order_sandbox: (actor: FormId, pos: Vec3, radius: number) -> (OwnedHandle?, HostError?),
     order_attack: (actor: FormId, target: FormId) -> (OwnedHandle?, HostError?),
+    set_approach: (actor: FormId, ring: number) -> (boolean?, HostError?),
     clear_orders: (actor: FormId) -> (boolean?, HostError?),
     set_companion: (actor: FormId, enabled: boolean) -> (boolean?, HostError?),
     set_aggression: (spec: LayerSpec, actor: FormId, value: number) -> (boolean?, HostError?),
@@ -1811,6 +1863,80 @@ declare nvf: {
     forms_v04: {
         --- Requires `game.read`. The figures as the game uses them now.
         apparel: (id: FormId) -> (ApparelStats?, HostError?),
+    },
+
+    -- A co-op revive (the revive itself is the engine's). Its events come to the
+    -- global function on_coop_revive_event(e), with e.kind one of "player_downed" /
+    -- "player_up" ({ peer_id }), "revive_given" ({ target_peer, item }) and
+    -- "revived" ({ by_peer }).
+    coop_revive_v04: {
+        -- This player's revives use `item` (an ingestible carried) instead of a
+        -- Stimpak; nil takes the claim back.
+        set_revive_item: (item: number?) -> (boolean?, HostError?),
+        downed_peers: () -> { number },
+        subscribe: (kind: "player-downed" | "player-up" | "revive-given" | "revived") -> (),
+        unsubscribe: (kind: "player-downed" | "player-up" | "revive-given" | "revived") -> (),
+    },
+
+    -- A second action beside an object's own activation (input.bind). The press of
+    -- Ready Item on the claimed reference calls the global on_second_action(target).
+    second_action_v04: {
+        set: (target: number, word: string, activate_word: string?) -> (boolean?, HostError?),
+        clear: () -> (),
+    },
+
+    -- The mod's own words in the player's language: assets/lang/<id>.toml in the
+    -- package, [words] "English" = "translation". No permission.
+    lang_v04: {
+        language: () -> string,
+        translate: (text: string) -> string,
+    },
+
+    -- A premade character for split screen's player 2 (content.define): seven
+    -- S.P.E.C.I.A.L. values, three tagged skills by actor value code, one trait by
+    -- the perk's Editor ID (or none).
+    split_premades_v04: {
+        register: (spec: { name: string, special: { number }, tags: { number }, trait: string? }) -> (boolean?, HostError?),
+    },
+
+    -- Laying an actor down, the player (0x14) included (game.write).
+    actor_control_v04: {
+        -- False when it cannot be knocked down now. shove: game units a second.
+        knock_down: (actor: number, shove: { x: number, y: number, z: number }?) -> (boolean?, HostError?),
+        -- Held, it stays down until this is called with false, or the mod unloads.
+        set_held_down: (actor: number, held: boolean) -> (boolean?, HostError?),
+    },
+
+    -- The screen's size in logical pixels, the unit of a stroke's width and a
+    -- circle's radius (ui.overlay). nil before there is a window.
+    screen_v04: {
+        size: () -> { width: number, height: number }?,
+    },
+
+    -- Two reads of the world (game.read).
+    world_read_v04: {
+        -- The enabled references in `of`'s cell within `radius`, nearest first,
+        -- whether or not they have a physics body. form_types: {"LIGH", ...}.
+        refs_near: (of: number, radius: number, form_types: { string }?, max_count: number?) -> ({ number }?, HostError?),
+        -- The forms the base's script names.
+        script_forms: (base: number) -> ({ number }?, HostError?),
+    },
+
+    content_v04: {
+        -- content.define_perk's fields (key, name, description, clone_from, min_level,
+        -- ranks, playable) plus a picture, requirements and "only in co-op".
+        define_perk: (spec: {
+            key: string,
+            name: string,
+            description: string?,
+            clone_from: number?,
+            min_level: number?,
+            ranks: number?,
+            playable: boolean?,
+            icon: string?,
+            requirements: { { actor_value: number, at_least: number } }?,
+            coop_only: boolean?,
+        }) -> (RuntimeFormResult?, HostError?),
     },
 
     events_v04: {

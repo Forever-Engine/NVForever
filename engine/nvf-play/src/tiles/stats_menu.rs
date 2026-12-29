@@ -1315,8 +1315,7 @@ fn write_geometry(ui: &mut Ui, p: &Paths, list: TileId, rows: &[MadeRow], g: &Ge
 /// The model's scroll over the file's own count of the clicks, as the prefab asks of code that
 /// sets the value [observed: pipboy.md §5.1.1; design: as `super::tutorial_menu::write_scroll`].
 pub fn write_scroll(ui: &mut Ui, bar: TileId, steps: usize) {
-    ui.set_trait(bar, "_current_value", Value::Num(steps as f64));
-    ui.set_trait(bar, "_SetInCode", Value::Num(1.0));
+    list::write_bar_value(ui, bar, steps as f64);
 }
 
 /// Whether a rectangle has a size and lies wholly on the canvas.
@@ -2481,6 +2480,7 @@ pub(crate) fn feed(
     let at = pointer.map(|p| (f64::from(p.x), f64::from(p.y)));
     let mut input = fnv_ui::input::Input {
         at,
+        held,
         press: mobile.press() || aid_press || devices.mouse.just_pressed(MouseButton::Left),
         shift: devices.keys.pressed(KeyCode::ShiftLeft) || devices.keys.pressed(KeyCode::ShiftRight),
         ..Default::default()
@@ -2489,8 +2489,9 @@ pub(crate) fn feed(
     let pad_menu = crate::pad::MenuAt { code: Some(fnv_game::game::menus::STATS), tab: pad_tab };
     let physical = frame_keys(&mut input, &devices, game, pad_menu);
     let hardcore = game.hardcore();
-    let report = fnv_game::ui_input::step(game, &[menu], &input, &fnv_ui::input::no_measure);
+    let mut report = fnv_game::ui_input::step(game, &[menu], &input, &fnv_ui::input::no_measure);
     let ui = &game.ui_tree;
+    list::press_beside_marker(ui, &[menu], &input, &mut report);
     // What is under the pointer itself, whatever a key moved the highlight to; looked for again
     // only when the pointer moved or the step's own look changed something.
     let pointer_moved = at != state.last_at;
@@ -2527,7 +2528,7 @@ pub(crate) fn feed(
     let in_sight = tiles.written.geometry.as_ref().map_or(0..usize::MAX, |g| g.top..g.top + g.visible);
     let under_row = row_to_hover(under_row, &in_sight);
     // Only a real change touches the view, which the page's other readers watch.
-    match if mobile.control { None } else { follow_hover(&mut state.acted, under_row, settled) } {
+    match if mobile.control || state.drag.is_some() { None } else { follow_hover(&mut state.acted, under_row, settled) } {
         Some(HoverAct::Select(i)) => {
             view.select(tab, i);
             view.highlight = true;

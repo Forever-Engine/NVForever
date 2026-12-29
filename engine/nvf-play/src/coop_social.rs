@@ -17,7 +17,7 @@
 //!   menu's own screen, keys and mouse ([`barter`]).
 //!
 //! - **Play Caravan**: the Caravan menu against the other player, both games opened at the
-//!   bet (`crate::caravan`, the stake in `crate::stake`). The slice is greyed on the wheel
+//!   bet (`crate::caravan`, the stake in `nvf_minigames::stake`). The slice is greyed on the wheel
 //!   while the player owns too few cards. This module carries the menu's messages
 //!   ([`caravan_bridge`], `crate::caravan::PvpWire`): the stake, each deck, every move,
 //!   and the end of the session (leaving, a lost link).
@@ -25,8 +25,8 @@
 //! The messages ride the players' actions ([`wire`], `crate::coop_tables`); nvforever
 //! `coop.rs` fills [`SocialMates`] with where the others are each frame. The loser's own
 //! game knocks it down and throws it (`Social::fall`); the other players see it lying
-//! through its ordinary state (`nvforever::coop`), not thrown the same: the
-//! throw's velocity is told ([`wire::Msg::Thrown`]) and logged, and nothing more.
+//! through its ordinary state (`nvforever::coop`), its body thrown there with the velocity
+//! [`wire::Msg::Thrown`] tells.
 //!
 //! An invitation is answered with Y or N (Enter and Esc too; on a controller Y and X),
 //! as the pause menu's questions are.
@@ -177,6 +177,10 @@ pub struct Social {
     /// the knockdown's camera follows the body (`nvforever::player_knockdown`) and takes
     /// this.
     pub thrown: Option<[f32; 3]>,
+    /// The others' throws heard ([`wire::Msg::Thrown`]), by player: when (real seconds) and
+    /// the velocity. Each waits [`duel::OVER_SECONDS`] for that player's body to lie here,
+    /// which `nvforever::coop` takes it for; it knocks nobody down itself.
+    pub throws: std::collections::BTreeMap<u8, (f32, [f32; 3])>,
     /// Attacks begun by this player as last seen (`combat::WeaponAnim::attacks`).
     attacks: Option<u32>,
     /// Caps to give back (buys the other could not honour), and sales to carry out.
@@ -355,7 +359,9 @@ fn input(
 ) {
     let now = real.elapsed_secs();
     let s = &mut *social;
-    let playing = *state.get() == PlayState::Playing;
+    // While listening in on a conversation (`crate::coop_listen`) the questions wait, not
+    // drawn and not answered, until it ends.
+    let playing = *state.get() == PlayState::Playing && !crate::coop_listen::holds_input();
     let mut out: Vec<(u8, Msg)> = Vec::new();
     let keys = &input.keys;
     // The story offer on screen (under an invitation, which goes first): holding the
@@ -742,7 +748,7 @@ fn start(s: &mut Social, with: u8, kind: Kind, nonce: u16, inviter: bool, mates:
 }
 
 /// The social state and combat `target` reads.
-type TargetState<'w> = (ResMut<'w, Social>, Option<Res<'w, crate::combat::Combat>>, Option<Res<'w, crate::script::ScriptState>>, Option<Res<'w, crate::extra_games::ExtraGames>>);
+type TargetState<'w> = (ResMut<'w, Social>, Option<Res<'w, crate::combat::Combat>>, Option<Res<'w, crate::script::ScriptState>>, Option<Res<'w, crate::extra_games::ExtraGames>>, Option<Res<'w, crate::coop_talk::TalkGuard>>, Option<Res<'w, crate::coop_listen::Listen>>);
 
 /// Whether `t` is the world's targeting of another player's stand-in as a person (Talk or
 /// Interact), which the social layer takes over or drops. Not the Revive a downed player's
@@ -777,7 +783,7 @@ impl MenuUp {
 
 /// The Interact prompt on another player in reach, and E on it opens the wheel.
 #[allow(clippy::too_many_arguments)]
-fn target(
+pub(crate) fn target(
     input: ControlInput,
     real: Res<Time<Real>>,
     player: Option<Res<Player>>,
@@ -785,7 +791,7 @@ fn target(
     control: Res<crate::control::PlayerControl>,
     mates: Res<SocialMates>,
     mut found: ResMut<crate::activate::Target>,
-    (mut social, combat, script, extra): TargetState,
+    (mut social, combat, script, extra, talk, listen): TargetState,
     vats: Option<Res<crate::vats_mode::VatsMode>>,
     (state, menu, weapon_wheel): MenusUp,
 ) {
@@ -809,7 +815,8 @@ fn target(
     // activation (`crate::activate`): no Talk prompt and no wheel on the other player
     // then [observed: buckallobill, in game, NVForever co-op: the host's Accept also
     // opened the wheel on the guest while the attacks played].
-    if mates.me.is_none() || social.holds_input() || vats.is_some_and(|v| v.holds_input()) {
+    // Nor while this player listens to a conversation (`crate::coop_listen`).
+    if mates.me.is_none() || social.holds_input() || vats.is_some_and(|v| v.holds_input()) || crate::coop_listen::holds_input() {
         return;
     }
     let (eye, dir) = crate::control::Crosshair::ray(control.crosshair.as_ref(), player.eye(), player.look_dir());
@@ -838,11 +845,21 @@ fn target(
     if found.0.as_ref().is_some_and(|t| t.distance + 8.0 < d && t.form_id != m.reference) {
         return;
     }
-    let t = crate::activate::Targeted { form_id: m.reference, name: m.name.clone(), action: crate::activate::outcome::Action::Player, distance: d, source: crate::activate::pick::Source::Collision, crime: false, empty: false, through: None };
+    // A player in a conversation: "Listen to Conversation" in the wheel's place (none of
+    // its games could be answered meanwhile) (`crate::coop_listen`). The wheel as before on a
+    // player whose game has no listening.
+    let talking = talk.as_deref().and_then(|t| t.talk_of(m.id)).is_some() && listen.is_some_and(|l| l.has_listening(m.id, real.elapsed_secs()));
+    let action = if talking { crate::activate::outcome::Action::Listen { player: m.id } } else { crate::activate::outcome::Action::Player };
+    let t = crate::activate::Targeted { form_id: m.reference, name: m.name.clone(), action, distance: d, source: crate::activate::pick::Source::Collision, crime: false, empty: false, through: None };
     if found.0.as_ref() != Some(&t) {
         found.0 = Some(t);
     }
     if !input.just_pressed(Control::Activate) || social.frozen() || social.wheel_had_input {
+        return;
+    }
+    if talking {
+        info!("co-op social: {} (player {}) is in a conversation: listening in instead of the wheel", m.name, m.id + 1);
+        crate::coop_listen::ask(m.id);
         return;
     }
     let now = real.elapsed_secs();
@@ -890,7 +907,7 @@ fn pistol_in_hand(combat: Option<&crate::combat::Combat>) -> bool {
 
 /// The duel's countdown holds the player still; the trade panel too (its keys are the
 /// panel's).
-fn hold(social: Res<Social>, mut intent: ResMut<MoveIntent>, mut control: ResMut<crate::control::PlayerControl>) {
+pub(crate) fn hold(social: Res<Social>, mut intent: ResMut<MoveIntent>, mut control: ResMut<crate::control::PlayerControl>) {
     if !social.frozen() && !social.trade.as_ref().is_some_and(|t| t.closing.is_none()) {
         return;
     }
@@ -908,6 +925,8 @@ fn talk(real: Res<Time<Real>>, mut tables: ResMut<Tables>, mut social: ResMut<So
     let mut out: Vec<(u8, Msg)> = Vec::new();
     let Some(me) = tables.me.filter(|_| tables.on) else {
         // Out of co-op: everything ends.
+        s.throws.clear();
+        s.thrown = None;
         if s.duel.is_some() || s.trade.is_some() || s.caravan.is_some() || s.wheel.is_some() || s.invites.out.is_some() || !s.invites.asked.is_empty() {
             info!("co-op social: the session ended: everything with the others is off");
             if s.caravan.as_ref().is_some_and(|c| !c.gone) {
@@ -955,8 +974,7 @@ fn talk(real: Res<Time<Real>>, mut tables: ResMut<Tables>, mut social: ResMut<So
                 s.invites.withdrawn(from, nonce);
             }
             Msg::Thrown { velocity, .. } => {
-                let velocity = velocity.map(|v| v as f32);
-                info!("co-op social: player {} was thrown at ({:.0}, {:.0}, {:.0}) units/s in its own game", from + 1, velocity[0], velocity[1], velocity[2]);
+                s.throws.insert(from, (now, velocity.map(|v| v as f32)));
             }
             m @ (Msg::Quit { .. } | Msg::DuelReady { .. } | Msg::DuelFreeze { .. } | Msg::DuelHit { .. } | Msg::DuelOver { .. }) if s.duel.as_ref().is_some_and(|d| d.nonce == nonce && d.with == from) => {
                 let d = s.duel.as_mut().unwrap();
@@ -992,6 +1010,8 @@ fn talk(real: Res<Time<Real>>, mut tables: ResMut<Tables>, mut social: ResMut<So
     }
     // A player gone (left, lost): its sessions end.
     let gone = |id: u8| mate(&mates, id).is_none_or(|m| m.lost);
+    // A throw whose fall was never seen is not a later fall's.
+    s.throws.retain(|&id, (at, _)| !gone(id) && now - *at < duel::OVER_SECONDS);
     // A duel ends when either player goes. A link lost looks the same from both ends, so
     // the session decides: the host stays, and a guest that has lost the host for
     // DROPPED_SECONDS (or has no session left) is the one who disconnected.
@@ -1194,7 +1214,7 @@ fn duel_step(
             if down {
                 let nonce = s.duel.as_ref().map_or(0, |d| d.nonce);
                 for m in mates.mates.iter().filter(|m| Some(m.id) != mates.me) {
-                    out.push((m.id, Msg::Thrown { nonce, velocity: shove.map(|v| v.round() as i32) }));
+                    out.push((m.id, Msg::Thrown { nonce, velocity: shove.map(|v| v as i32) }));
                 }
             }
         }
@@ -1811,6 +1831,24 @@ mod caravan_link_tests {
 
     fn hear(app: &mut App, from: u8, me: u8, m: Msg) {
         app.world_mut().resource_mut::<Tables>().actions_in.push((from, u32::from(me), game::SOCIAL, m.encode()));
+    }
+
+    /// A throw told to this player is kept for the thrower's body, whichever of the host
+    /// and a guest this is; one told to another player is not, and an old one goes.
+    #[test]
+    fn a_throw_heard_waits_for_the_body_and_then_lapses() {
+        for (me, from) in [(0, 1), (1, 0)] {
+            let mut app = app(me);
+            hear(&mut app, from, me, Msg::Thrown { nonce: 7, velocity: [-226, 226, 180] });
+            hear(&mut app, from, from, Msg::Thrown { nonce: 7, velocity: [0; 3] });
+            frame(&mut app);
+            let kept = |app: &App| app.world().resource::<Social>().throws.iter().map(|(id, t)| (*id, t.1)).collect::<Vec<_>>();
+            assert_eq!(kept(&app), vec![(from, [-226.0, 226.0, 180.0])]);
+            for _ in 0..10 {
+                frame(&mut app);
+            }
+            assert!(kept(&app).is_empty());
+        }
     }
 
     #[test]

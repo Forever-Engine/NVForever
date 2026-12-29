@@ -107,7 +107,7 @@ fn bin(op: XOp, l: XExpr, r: XExpr) -> XExpr {
     XExpr::Binary { op, l: Box::new(l), r: Box::new(r) }
 }
 fn assign(op: XAssign, t: XExpr, v: XExpr) -> XExpr {
-    XExpr::Assign { op, target: Box::new(t), value: Box::new(v) }
+    XExpr::Assign { op, target: Box::new(t), value: Box::new(v), classic: false }
 }
 
 fn run(bytes: &[u8]) -> (Program, fnv_script::Report) {
@@ -374,7 +374,7 @@ fn encode(e: &XExpr) -> Vec<u8> {
         XExpr::Ref { r } => cat(&[b"R", &u16le(r.0)[..]]),
         XExpr::Unary { op, e } => cat(&[&encode(e), &[code(xnvse::XOperator::Unary(*op))]]),
         XExpr::Binary { op, l, r } => cat(&[&encode(l), &encode(r), &[code(xnvse::XOperator::Binary(*op))]]),
-        XExpr::Assign { op, target, value } => cat(&[&encode(target), &encode(value), &[code(xnvse::XOperator::Assign(*op))]]),
+        XExpr::Assign { op, target, value, .. } => cat(&[&encode(target), &encode(value), &[code(xnvse::XOperator::Assign(*op))]]),
         other => panic!("not in the test encoder: {other:?}"),
     }
 }

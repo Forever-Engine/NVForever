@@ -15,8 +15,12 @@
 //!   a limb's values finite, its health 0 to 100 percent; `weapon` 0 or one the host's
 //!   [`crate::guard::FormCheck::carriable`] takes; and `weapon` the guest's weapon in hand by its last
 //!   accepted state, or the one it held before for [`WEAPON_SWITCH_GRACE`] after a
-//!   switch (a shot fired before it may land after it). A guest with no accepted state
-//!   has no hits. What it names beyond its damage must be what it says: `ammo` 0 or an
+//!   switch (a shot fired before it may land after it). A blast's hit may name any weapon:
+//!   a charge goes off long after it left the hand, with its detonator there instead, and a
+//!   fuse can outlast the switch; what the blast deals is the game side's to bound. A guest
+//!   with no accepted state has no hits. A gas cloud's hit ([`hit_flag::GAS`]) is on an
+//!   object, deals nothing itself and names no limb; [`hit_flag::SPARK`] goes only with it.
+//!   What a hit names beyond its damage must be what it says: `ammo` 0 or an
 //!   ammunition ([`crate::guard::FormCheck::ammo`]), `blast` 0 or an explosion, `poison`
 //!   0 or an item a player can carry, and where it struck within [`BLAST_REACH`] of the
 //!   guest's feet. Whether the weapon loads that ammunition is the game side's, which
@@ -51,8 +55,9 @@
 //!   pose finite and within [`DROP_REACH`] of the guest's feet) and its disarm requests.
 //!   Only the host can confirm a disarm, return an item or start a fuse.
 //! - **Effects**: a guest's effects item holds the syncing screen's ask
-//!   (`Effect::Sync { done: false }`) alone; any other effect is the host's only. The
-//!   ask's rate is the guard's (one per 5 seconds).
+//!   (`Effect::Sync { done: false }`) or the end of a loading screen (the same with serial
+//!   0) alone; any other effect is the host's only. The rates are the guard's (an ask per
+//!   5 seconds; loading screens' ends apart, a burst of 4, one a second).
 //! - **Digest**: at most [`DIGEST_REFS_MAX`] references an item.
 //! - **Revive**: `by` is the sender (the session takes the sender as the reviver either
 //!   way; one that names another is a bad message). Another guest's revive is the host
@@ -71,7 +76,7 @@ use std::time::Duration;
 
 use crate::guard::{Ctx, Kind, LastState, Reason, Rule, Subject, Verdict};
 use crate::loot::{self, Loot};
-use crate::net::{HitView, Msg};
+use crate::net::{hit_flag, HitView, Msg};
 use crate::repl::{self, kind, Blast, Carry, Effect, Impact, Loose, Trap};
 
 /// The most damage one hit may deal [design: well above any vanilla weapon's critical
@@ -111,6 +116,7 @@ pub mod why {
     pub const HIT_BLAST_FORM: &str = "hit blast not an explosion";
     pub const HIT_POISON_FORM: &str = "hit poison not an item";
     pub const HIT_POINT: &str = "hit point out of reach";
+    pub const HIT_GAS: &str = "hit on gas that is none";
     pub const CARRY_REACH: &str = "carry out of reach";
     pub const DROP_COUNT: &str = "drop count out of bounds";
     pub const DROP_REACH: &str = "drop out of reach";
@@ -179,6 +185,10 @@ pub fn check_hit(ctx: &Ctx, hit: &HitView) -> Verdict {
             return rule(why::HIT_LIMB);
         }
     }
+    let (gas, spark) = (hit.flags & hit_flag::GAS != 0, hit.flags & hit_flag::SPARK != 0);
+    if (spark && !gas) || (gas && (hit.location != HitView::OBJECT || hit.dealt != 0.0 || hit.limb.is_some())) {
+        return rule(why::HIT_GAS);
+    }
     if hit.weapon != 0 && ctx.forms.is_some_and(|f| !f.carriable(hit.weapon)) {
         return rule(why::HIT_WEAPON_FORM);
     }
@@ -194,7 +204,7 @@ pub fn check_hit(ctx: &Ctx, hit: &HitView) -> Verdict {
         }
     }
     let Some(last) = ctx.last else { return rule(why::NO_STATE) };
-    if !holds(&last, hit.weapon, ctx.now) {
+    if hit.blast == 0 && !holds(&last, hit.weapon, ctx.now) {
         return rule(why::HIT_WEAPON_HELD);
     }
     if hit.at.is_some_and(|at| distance(at.point, last.feet) > BLAST_REACH) {
@@ -652,6 +662,37 @@ mod tests {
         assert_eq!(at(WEAPON_SWITCH_GRACE + Duration::from_millis(1)), refused(why::HIT_WEAPON_HELD));
     }
 
+    /// #5574: a charge set off with the detonator in hand, long after it was laid.
+    #[test]
+    fn a_blast_may_come_long_after_its_weapon_left_the_hand() {
+        let now = Instant::now();
+        let c = ctx(Kind::Hit, Some(last(KNIFE, now)), now, Some(&Forms));
+        let blast = HitView { blast: 0x0001_540D, ..hit() };
+        assert_eq!(check_hit(&c, &blast), Verdict::Accept);
+        assert_eq!(check_hit(&c, &HitView { location: HitView::OBJECT, limb: None, ..blast }), Verdict::Accept);
+        assert_eq!(check_hit(&c, &hit()), refused(why::HIT_WEAPON_HELD), "a shot is of the hand");
+        assert_eq!(check_hit(&c, &HitView { weapon: BAD, ..blast }), refused(why::HIT_WEAPON_FORM));
+        assert_eq!(check_hit(&c, &HitView { blast: BAD, ..hit() }), refused(why::HIT_BLAST_FORM));
+    }
+
+    /// #5574: a gas cloud's hit is what the feature says and nothing else.
+    #[test]
+    fn a_gas_hit_is_on_an_object_and_deals_nothing() {
+        let now = Instant::now();
+        let c = ctx(Kind::Hit, Some(last(GUN, now)), now, Some(&Forms));
+        let gas = HitView { location: HitView::OBJECT, dealt: 0.0, limb: None, flags: hit_flag::GAS, ..hit() };
+        assert_eq!(check_hit(&c, &gas), Verdict::Accept);
+        assert_eq!(check_hit(&c, &HitView { flags: hit_flag::GAS | hit_flag::SPARK, blast: 0x0001_540D, ..gas }), Verdict::Accept);
+        for bad in [
+            HitView { flags: hit_flag::SPARK, ..gas },
+            HitView { dealt: 1.0, ..gas },
+            HitView { location: HitView::NO_PART, ..gas },
+            HitView { limb: hit().limb, ..gas },
+        ] {
+            assert_eq!(check_hit(&c, &bad), refused(why::HIT_GAS), "{bad:?}");
+        }
+    }
+
     #[test]
     fn a_carry_must_be_near_the_guest() {
         let now = Instant::now();
@@ -780,6 +821,8 @@ mod tests {
         assert_eq!(check_effects(&[Effect::Lobby { rows: vec![("friendly-fire".into(), "1".into())] }]), Verdict::Drop(Reason::HostOnly), "a guest cannot set the party's lobby settings");
         assert_eq!(check_effects(&[Effect::Standing { shared: true, reps: vec![(0x0011_E662, [0.0, 0.0])] }]), Verdict::Drop(Reason::HostOnly), "a guest cannot set the party's faction standing");
         assert_eq!(check_effects(&[Effect::Summon { interior: 1, world: 0, pos: [0.0; 3], yaw: 0.0 }]), Verdict::Drop(Reason::HostOnly));
+        assert_eq!(check_effects(&[Effect::Shader { on: 1, shader: 2, millis: 0 }]), Verdict::Drop(Reason::HostOnly));
+        assert_eq!(check_effects(&[Effect::ShaderStop { on: 1, shader: 2 }]), Verdict::Drop(Reason::HostOnly));
         // What a host's script shows or plays for one player alone is the host's to send.
         assert_eq!(check_effects(&[Effect::Shown { message: 0x0017_4AC6 }]), Verdict::Drop(Reason::HostOnly));
         assert_eq!(check_effects(&[Effect::Heard { sound: 0x0016_1FC6, system: false }]), Verdict::Drop(Reason::HostOnly));
@@ -969,6 +1012,27 @@ mod tests {
         assert_eq!(g.admit_item(1, &ask(1), now + Duration::from_secs(31)), Verdict::Accept);
         // Another guest has its own.
         assert_eq!(g.admit_item(2, &ask(1), now + Duration::from_secs(31)), Verdict::Accept);
+    }
+
+    /// A joining guest's loading screen ends and half a second later it asks for the host's
+    /// world: both reach the host, whichever came first and after several screens.
+    #[test]
+    fn a_loading_screens_end_does_not_use_up_the_syncing_ask() {
+        let now = Instant::now();
+        let mut g = guard(0, now);
+        let sync = |serial: u32| repl::pack_effects(&[Effect::Sync { serial, done: false }], 1100).remove(0);
+        let at = |s: f32| now + Duration::from_secs_f32(s);
+        // Its own save's screen, the trip beside the host, then the ask.
+        assert_eq!(g.admit_item(1, &sync(0), at(0.0)), Verdict::Accept);
+        assert_eq!(g.admit_item(1, &sync(0), at(2.5)), Verdict::Accept);
+        assert_eq!(g.admit_item(1, &sync(1), at(3.0)), Verdict::Accept);
+        // A door right after the ask.
+        assert_eq!(g.admit_item(1, &sync(0), at(4.0)), Verdict::Accept);
+        // The ask keeps its own cooldown, and the ends have a limit too.
+        assert_eq!(g.admit_item(1, &sync(2), at(5.0)), Verdict::Drop(Reason::Rate));
+        let passed = (0..100).filter(|_| g.admit_item(1, &sync(0), at(60.0)) == Verdict::Accept).count();
+        assert_eq!(passed, crate::guard::default_rate(Kind::LoadingEnded).unwrap().burst as usize);
+        assert_eq!(g.admit_item(1, &sync(3), at(60.0)), Verdict::Accept);
     }
 
     // ---- through the session -----------------------------------------------------

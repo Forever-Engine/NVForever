@@ -22,11 +22,6 @@ macro_rules! eprintln {
 }
 
 pub mod after_combat;
-pub mod armwrestle;
-pub mod armwrestle_coop;
-pub mod drink_coop;
-pub mod drink_contest;
-pub mod drink_world;
 pub mod mem_status;
 pub mod game_files;
 pub mod activate;
@@ -41,8 +36,10 @@ pub mod audio_probe;
 pub mod audio_out;
 pub mod bindings;
 pub mod blocking;
+pub mod codemod_barrier;
 pub mod bullet_snap;
 pub mod campfire;
+pub mod codemod_second_action;
 pub mod chargen;
 pub mod clutter_pose;
 pub mod collision_view;
@@ -59,6 +56,10 @@ pub mod codemod_p2b1;
 pub mod codemod_p2c;
 pub mod codemod_p2c1;
 pub mod codemod_p2d;
+pub mod minigame_hooks;
+pub mod caravan {
+    pub use crate::minigame_hooks::caravan_pvp::*;
+}
 mod vehicle_prompt;
 pub mod codemod_p3a;
 pub mod codemod_p3_1_assets;
@@ -88,14 +89,10 @@ pub mod coop_skip;
 pub mod coop_mates;
 pub mod coop_subtitles;
 pub mod coop_social;
+pub mod coop_audio;
+pub mod coop_listen;
 pub mod coop_tables;
 pub mod coop_party;
-pub mod darts_foes;
-pub mod match_lobby;
-pub mod minigames;
-pub mod pool;
-pub mod stake;
-pub mod table_spots;
 pub mod coop_talk;
 pub mod extra_games;
 pub mod coop_progress;
@@ -134,14 +131,8 @@ pub mod swing_traps;
 pub mod flashlight;
 pub mod free_cam;
 pub mod script_camera;
-pub mod camera_path;
-pub mod photo_folder;
-pub mod photo_lights;
-pub mod photo_path;
-pub mod photo_path_tab;
-pub mod photo_mode;
+pub mod camera_hooks;
 pub mod live_tool;
-pub mod tool_kit;
 pub mod shake;
 pub mod sprint;
 pub mod game_start;
@@ -177,19 +168,11 @@ pub mod menu_scale;
 pub mod menu_readability;
 pub mod location_markers;
 pub mod lockpick;
-pub mod roulette;
-pub mod slots;
 pub mod smooth_terrain;
 pub mod softlock;
-pub mod blackjack;
 pub mod borders;
 pub mod companion_wheel;
-pub mod caravan;
 pub mod challenges;
-pub mod poker;
-pub mod flourish;
-pub mod casino_hud;
-pub mod poker_tables;
 pub mod menu;
 pub mod menu_shapes;
 pub mod mod_log;
@@ -265,7 +248,7 @@ pub mod ui_pointer;
 pub mod credits;
 mod test_aid;
 pub use test_aid::melee_knockback::MeleeKnockbackAid;
-pub use test_aid::{drives_run, AidPad, MEASURING_AIDS};
+pub use test_aid::{drives_run, timed, AidPad, MEASURING_AIDS};
 pub mod sfx;
 pub mod start_read;
 pub mod sneak_gauges;
@@ -277,7 +260,6 @@ pub mod ui_sounds;
 pub mod stress;
 pub mod vats_classic;
 pub mod vats_mode;
-pub mod kill_cam;
 pub mod weapon_wheel;
 pub mod window_shot;
 pub mod coop_voice;
@@ -582,6 +564,11 @@ impl Plugin for PlayPlugin {
             .add_message::<OpenContainer>()
             .add_message::<RefChanged>()
             .add_message::<ItemUsed>()
+            .add_message::<minigame_hooks::OpenPoker>()
+            .add_message::<minigame_hooks::BottleUsed>()
+            .init_resource::<minigame_hooks::MinigameState>()
+            .init_resource::<coop_tables::Tables>()
+            .init_resource::<caravan::PvpWire>()
             .add_message::<furniture::UseFurniture>()
             .add_message::<world_sounds::Activated>()
             .add_message::<world_sounds::DoorPassed>()
@@ -596,14 +583,13 @@ impl Plugin for PlayPlugin {
             .add_plugins((sim::SimPlugin, phys::PhysPlugin, player::PlayerPlugin, activate::ActivatePlugin, menu::MenuPlugin, dropped::DroppedPlugin, moved::MovedPlugin, pause::PausePlugin, wait::WaitPlugin, flashlight::FlashlightPlugin))
             .add_plugins((script::ScriptPlugin, codemod_p2a::CodemodPhase2aPlugin, codemod_audio_live::CodemodAudioLivePlugin, hitvol::HitVolumePlugin, combat::CombatPlugin, bullet_snap::BulletSnapPlugin, sfx::SfxPlugin, music::MusicPlugin, ambient::AmbientPlugin))
             .add_plugins((radio::RadioPlugin, voice::VoicePlugin, holotape::HolotapePlugin, loading::LoadingPlugin, dialogue_look::DialogueLookPlugin, hud::HudPlugin, compass::CompassPlugin))
-            .add_plugins(coop_voice::CoopVoicePlugin)
             .add_plugins((world_sounds::WorldSoundsPlugin, effect_sounds::EffectSoundsPlugin, reticle::ReticlePlugin, quick_loot::QuickLootPlugin, xp_meter::XpMeterPlugin, radiation::RadiationPlugin, borders::BordersPlugin))
             .add_plugins((ui_sounds::UiSoundsPlugin, pad::PadPlugin, key_repeat::KeyRepeatPlugin, rumble::RumblePlugin, shake::ShakePlugin, script_input::ScriptInputPlugin, aim_assist::AimAssistPlugin))
             .add_plugins(script_switches::ScriptSwitchesPlugin)
             .add_plugins(script_texture_filter::ScriptTextureFilterPlugin)
             .add_plugins((chargen::ChargenPlugin, creator::CreatorPlugin, fade::FadePlugin))
             .add_plugins((levelup::LevelUpPlugin, sneak_gauges::SneakGaugesPlugin, sound_cover::SoundCoverPlugin))
-            .add_plugins((campfire::CampfirePlugin, seamless::SeamlessPlugin, door_handoff::ChildWorldHandoffPlugin))
+            .add_plugins((campfire::CampfirePlugin, codemod_second_action::SecondActionPlugin, seamless::SeamlessPlugin, door_handoff::ChildWorldHandoffPlugin))
             .add_plugins(perk_marks::PerkMarksPlugin)
             .add_plugins(softlock::SoftlockPlugin)
             .add_plugins(sup_screen::SupScreenPlugin)
@@ -614,16 +600,13 @@ impl Plugin for PlayPlugin {
             .add_plugins((coop_hold::CoopHoldPlugin, coop_downed::CoopDownedPlugin, coop_mates::CoopMatesPlugin, coop_subtitles::CoopSubtitlesPlugin, coop_skip::CoopSkipPlugin))
             // Co-op text chat: the line, the host's checks, the bubbles' text (#8124).
             .add_plugins(coop_chat::CoopChatPlugin)
+            // Listen to Conversation (#5218).
+            .add_plugins(coop_listen::CoopListenPlugin)
             .add_plugins(tutorial_menu::TutorialMenuPlugin)
             .add_plugins(book_menu::BookMenuPlugin)
             .add_plugins(credits::CreditsPlugin)
             .add_plugins(lockpick::LockpickPlugin)
-            .add_plugins(roulette::RoulettePlugin)
-            .add_plugins(slots::SlotsPlugin)
-            .add_plugins(blackjack::BlackjackPlugin)
             .add_plugins(companion_wheel::CompanionWheelPlugin)
-            .add_plugins(caravan::CaravanPlugin)
-            .add_plugins(poker::PokerPlugin)
             .add_plugins((crime::CrimePlugin, reputation::ReputationPlugin, knockouts::KnockoutsPlugin, after_combat::AfterCombatPlugin))
             .add_plugins((console::ConsolePlugin, soft_keyboard::SoftKeyboardPlugin))
             .add_plugins(editor::EditorPlugin)
@@ -632,7 +615,6 @@ impl Plugin for PlayPlugin {
             .add_plugins(free_cam::FreeCamPlugin)
             .add_plugins(script_camera::ScriptCameraPlugin)
             .add_plugins(dialogue_orbit::DialogueOrbitPlugin)
-            .add_plugins(photo_mode::PhotoModePlugin)
             // Which live in-game tool (nvforever's visual preset editor) has the screen.
             .init_resource::<live_tool::LiveTool>()
             .add_systems(PreUpdate, live_tool::settle)
@@ -640,17 +622,9 @@ impl Plugin for PlayPlugin {
             .add_plugins(save::SavePlugin)
             .add_plugins(main_menu::MainMenuPlugin)
             .add_plugins(lobby::LobbyPlugin)
-            // Arm wrestling at the saloon's table (an Extra co-op game, `extra_games`).
-            .add_plugins((armwrestle::ArmWrestlePlugin, armwrestle_coop::ArmCoopPlugin))
-            // The drinking contest at the saloon's bar (an Extra co-op game): the game, its stake page and
-            // co-op, and its bottle in the world.
-            .add_plugins((drink_contest::DrinkContestPlugin, drink_coop::DrinkCoopPlugin, drink_world::DrinkWorldPlugin))
             // Co-op's social layer: the interaction wheel, one conversation per NPC, name
             // tags and pings, emotes (nothing runs outside a session but the emote wheel).
-            .add_plugins((coop_social::CoopSocialPlugin, coop_companions::CoopCompanionsPlugin, coop_talk::CoopTalkPlugin, extra_games::ExtraGamesPlugin, coop_party::CoopPartyPlugin, lobby_settings::LobbySettingsPlugin, world_marks::WorldMarksPlugin, emotes::EmotesPlugin, safe_zone::SafeZonePlugin))
-            // Co-op matches: darts, pool, Five Finger Fillet (extra games, sessions only).
-            .add_plugins((coop_tables::matches::MatchViewsPlugin, minigames::MinigamesPlugin, pool::PoolPlugin, match_lobby::MatchLobbyPlugin, table_spots::TableSpotsPlugin))
-
+            .add_plugins((coop_social::CoopSocialPlugin, coop_audio::CoopAudioPlugin, coop_companions::CoopCompanionsPlugin, coop_talk::CoopTalkPlugin, extra_games::ExtraGamesPlugin, coop_party::CoopPartyPlugin, lobby_settings::LobbySettingsPlugin, world_marks::WorldMarksPlugin, emotes::EmotesPlugin, safe_zone::SafeZonePlugin))
             .add_plugins(ui_pointer::UiPointerPlugin)
             .add_plugins(intro::IntroPlugin)
             .add_plugins(screen_splatter::ScreenSplatterPlugin)
@@ -668,14 +642,12 @@ impl Plugin for PlayPlugin {
             .add_plugins(repair::RepairPlugin)
             .add_plugins(container_anim::ContainerAnimPlugin)
             .add_plugins(vats_mode::VatsModePlugin)
-            .add_plugins(kill_cam::KillCamPlugin)
             .add_plugins(weapon_wheel::WeaponWheelPlugin)
             .add_plugins(grab::GrabPlugin)
             .add_plugins(difficulty::DifficultyPlugin)
             .add_plugins(tweaks::TweaksPlugin)
             .add_plugins(hardcore::HardcorePlugin)
             .add_plugins((ui_colour::UiColourPlugin, language::LanguagePlugin))
-            .add_plugins((casino_hud::CasinoHudPlugin, flourish::FlourishPlugin, poker_tables::PokerTablesPlugin))
             .add_plugins(codemod_p2b::CodemodPhase2bPlugin)
             .add_plugins(codemod_p2b1::CodemodPhase2b1Plugin)
             .add_plugins(codemod_p2c::Phase2cPlugin)
@@ -725,6 +697,9 @@ mod tests {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
         let mut texts = Vec::new();
         sources(&root.join("src"), &mut texts);
+        sources(&root.join("../nvf-minigames/src"), &mut texts);
+        sources(&root.join("../nvf-play-photo/src"), &mut texts);
+        sources(&root.join("../nvf-touch/src"), &mut texts);
         sources(&root.join("../nvforever/src"), &mut texts);
         let plugins: Vec<String> = texts
             .iter()

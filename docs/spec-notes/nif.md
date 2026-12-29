@@ -365,7 +365,14 @@ quaternions [documented: nif.xml hkQuaternion vs Quaternion].
   still tests at the cutoff, so every pixel it has written depth for is fully covered and
   nothing behind a shape is wrongly hidden; Bevy's own alpha-to-coverage mode was not
   used because it centres the edge on the cutoff and its depth prepass drops the alpha
-  test. A shape's outline grows by at most a pixel. Not softened: object LOD geometry,
+  test. A shape's outline grows by at most a pixel. A DXT1's clear texels are black
+  [documented: dds.md], so a filtered texel is the shape's colour times its alpha, and the
+  added pixel was mostly all black: a hard dark ring round every fleck of the worn line on
+  Camp McCarran's kerb, much thinner without multisampling; the original shows a faint edge
+  there at most [observed, #10198]. On such a texture the edge, on both sides of the cutoff,
+  takes the shape's own colour: the texel's divided by its alpha, with coarser mip levels
+  where it holds none of the shape (`NifSurface::clear_black`, `edge_own_colour`) [chosen];
+  not where the vertices' alpha cuts too. Not softened: object LOD geometry,
   whose atlases hold near-black colour where the alpha is 0 [observed], so a soft edge
   would outline every cut-out in black; and blended shapes, which have no edge to
   soften. Grass uses a wider rule of its own (grass.md §5). Without multisampling
@@ -478,6 +485,17 @@ quaternions [documented: nif.xml hkQuaternion vs Quaternion].
   and `Update`, which calls the rule's own code]. Other blended shapes still write no depth (some have a core while the
   light in the air is drawn; observer check 6174-aer14-blend-writes-depth asks the original).
 
+  Worn shapes of that kind have a core as well. The placed shapes' cores leave everything under an actor's rig out,
+  so an outfit, hat or creature part that blends over a mostly solid texture wrote no depth and drew see-through: its far
+  side over its near side. An actor's part now gets its core when it is put on (`nif_spawn::worn_core`, nvforever
+  `actors.rs` `worn_cores`): the texels from 0.88 on as a cut-out, in the depth prepass and casting a shadow, and the shape's
+  own blend over it, as a hair model is drawn, so lenses and soft edges stay see-through [engineering choice; that the
+  original writes depth there is a hypothesis]. In the base game's archives such are Jason Bright's outfit
+  (`armor\jasonbright\brightbody.nif`) and the goggles of `goggleswastelandclothing03.nif`, both flags 4333, threshold 0, no
+  environment map [observed 2026-12-27: a survey with `blend_opaque_survey`'s rules]. An optimised mesh pack stores the same
+  property (flags 4845, threshold 0) on many more outfits [observed]. Not the Pip-Boy, whose screen layers have an
+  order of their own.
+
   One kind of shape is cut by alpha without a NiAlphaProperty: object LOD blocks, whose
   shader sets BSShaderFlags2 bit 2 "LOD_Building" [documented: nif.xml]. The renderers
   alpha-test those at alpha above 128 [hypothesis; evidence in world.md §7 "Objects"].
@@ -572,6 +590,30 @@ quaternions [documented: nif.xml hkQuaternion vs Quaternion].
   `pbr_input_from_standard_material` fills the emissive light in only for lit materials
   [observed: bevy_pbr 0.19 `pbr_fragment.wgsl`], so an unlit shape's stayed black. The
   shader now reads the material's emissive light for unlit shapes itself.
+- **Missing textures** (2026-12-27, #9218). A mod's model can name a texture that is in no
+  archive or folder. [observed: player report R-8XV32ZCA] a mod's `ashpile01.nif` names
+  four that did not load (the pile's diffuse, normal and glow map, and the smoke's own
+  texture), and the pile was a flat glowing patch under a white puff. For what has been
+  measured, the original shows a missing texture as white with full alpha, and the
+  material's own colour, alpha and blending still apply; ours does the same:
+  - **a glow map** (slot 2): the whole surface glows by its emissive colour [observed: the
+    original, `p94b_missing_glow_map_9218`, `p94a_missing_glow_map_9218`]. The heated Cosmic
+    Knife (`NVDLC01WeapSpaceAgeKnifeHeated`), whose glow map is in no archive, glows all
+    over in a black room, its surface texture's pattern still showing;
+  - **an effect shape's own texture** (BSShaderNoLightingProperty): a solid patch with hard
+    edges [observed: the original, `p96a_missing_effect_texture_9218`, two blended shapes:
+    the window cover of `dlc05spacewindowcover01.nif` and the rays of Dead Money's
+    fireworks]. An additive one, the laser detonator's (`p94b_missing_glow_map_9218`),
+    agrees, matched to its shape by place and colour only;
+  - **a particle system's texture**: ours is white too [hypothesis: as the effect shapes; a
+    run on the Dead Money fireworks, `p96b_missing_particle_texture_9218`, could not settle
+    it]; observer check
+    [9218-missing-textures](../handoff/observer-checks/9218-missing-textures.md);
+  - **a lit shape's diffuse**: ours is white under the scene's light [hypothesis: as the
+    others] (distant terrain has its own fallback colour, world.md §7).
+  A pile whose textures are all missing is therefore a white, glowing patch in the original
+  too, as far as its material has an emissive colour [hypothesis: from the rules above, not
+  seen]. What helps such a player is finding the textures.
 - **Unlit shapes that are pictures, and cut-out signs** (2026-11-06, #1540).
   [observed: the original and NVForever compared at matching 1280×720
   views, private jobs `ov_strip_n`, `ov_strip_d`, `ui_talk_house`]: House's screen and
@@ -917,6 +959,43 @@ quaternions [documented: nif.xml hkQuaternion vs Quaternion].
   changed; every other lit alpha blend, glass and not glass alone, since #5910 (next
   entry). Open: no frame
   was measured against the game's yet.
+
+  **A particle system's squares lie on one another**, and √alpha was fitted for one sheet
+  (#10052). In display values a stack of n layers of one colour comes to colour × (1 − (1 −
+  alpha)^n) + what is behind × (1 − alpha)^n, so a deep stack comes to the colour itself;
+  with √alpha on every layer it comes to colour × √alpha, about a third of the linear
+  colour at alpha 0.1. No factor on the colour alone mends it: in linear light the share of
+  the frame that a layer hides, as seen, also depends on how bright the layer is (a cover
+  of 0.25 reads as 0.20 for display 20 of 255 and as 0.57 for display 100, over a textured
+  ground of display 60).
+
+  So a square of a blended system reads the opaque frame behind it, as an additive shape
+  does, and takes the colour and the alpha with which n such squares in linear light come
+  to what the display-value blend of n squares comes to (`nif_material.wesl`
+  `stacked_blend`, CPU mirror `nif_material::stacked_blend`) [design; no fitted number].
+  Root mean square error against the display-value blend, over the grid above: none for
+  greys with n right, 0.02 or less with n wrong by a factor of two; √alpha comes to 0.22 for
+  32 layers at alpha 0.1. Squares beyond the depth at which less than one display step
+  (1/255) of the frame is left are not counted: with n far too high (REPCONN's rocket smoke
+  was taken for about 700 deep, the emitter's own movement not being in the estimate) that
+  share was lost in 32-bit floats and the smoke drew as solid lumps. With it, 4 layers
+  taken for 400 come within 0.04 (root mean square). The frame read holds opaque surfaces only, so other smoke or
+  water behind the system is not in it. Additive systems and single sheets (mist, smoke
+  wisps) are not touched.
+
+  n is estimated once, as the file is read (`ParticleSystemDef::squares_deep`; its negative
+  is `NifSurface::emissive_rule` z) [design]: 48 particles of evenly spread ages start and
+  move by the file's emitter, gravity and drag, and the share of each square that the
+  others cover, seen from the side, is taken times the number alive (the births of the
+  life in which the emitter gives the most, by its on/off and rate keys, at most what the
+  system holds). Each starts where the sequence that drives the emitter had moved it when
+  the particle was born, so a rocket's smoke is as deep as it lies along the rocket's way.
+  What moves the whole model is not in it (a missile's trail: the limit above holds
+  there), and a system has one depth for all its squares: `repbay.nif`'s `PCloud02` is
+  about 630 deep, as its rocket smokes on for 10 s where it is parked out of sight. The log
+  says it per file: the middle system's depth, the deepest and its name. How much the
+  smoke hides:
+  particles.md §2 "Alpha counted twice".
 - **Alpha blend of lit glass** (#5910, player report: the Prospector Saloon's drinking
   glasses and a "broken pane" read milky). The glasses on the bar are `DrinkingGlass02`
   (`clutter\junk\drinkingglass01.nif`, e.g. 0x00107CBF) [observed: `fnvtool world refs`]:
@@ -1375,6 +1454,28 @@ quaternions [documented: nif.xml hkQuaternion vs Quaternion].
   were always on in world-only runs and the dust tube never hid. Those two appliers are
   now this one. The original's timing of the blink was not compared with game frames
   [hypothesis: the keys play at the sequence's rate, as the transform keys do].
+  - **Weapon parts that lie hidden (#10622).** About 30 of the 362 files under
+    `meshes\weapons` of `Fallout - Meshes.bsa` hold a `##` node whose own `NiVisController`
+    (Active, not manager controlled, clamped) ends hidden: the plasma rifle's bolts
+    (`##PLRInvis` of `plasmarifle.nif`), the round of `fatman.nif` and
+    `missilelauncher.nif` (`##NifRound`), the lighter of `dynamite.nif`, the flame of
+    `shishkebab.nif`, the laser beam of the 10mm pistols, the speed loaders of
+    `rangersequoia.nif` and `32snubnose.nif`. The three mines' end shown [observed:
+    `fnvtool nif decode`, 2026-12-29]. The original draws no bolts in a plasma rifle on the
+    ground, by day and in the dark [observed: observer job
+    `p166_plasma_glow_planes_8837`]; that the other parts follow the same rule is
+    [hypothesis]. Dropped dynamite (0x000BA0F3) never showed its lighter: it is drawn from
+    a ground model of its own, `dynamite_go.nif`, one shape and no `##` parts [observed in
+    NVForever, 2026-12-29].
+    Built: `model::parts_hidden_at_rest` finds those nodes when the model is prepared, and
+    marks the shapes at or below them (`PreparedShape::hidden_at_rest`). A model nobody
+    holds is drawn without them (`PreparedModel::shapes_at_rest`: placed, dropped, enabled
+    by a script); in a rig their node starts hidden, unless one of the file's sequences
+    has a track for it. The controller is still not played, so a mine or a gun stays as
+    it was, and one that loops, is not Active or ends shown changes nothing. In a hand the
+    holder's clips show and hide the parts (animation.md §9.7); a dropped weapon is drawn
+    from its model again, so nothing its last clip showed stays. Log: `model: <path>:
+    part(s) hidden while nobody holds it: <names>`.
 - **Unlit vertex colours as display values.** An unlit shape (BSShaderNoLightingProperty)
   draws texture × vertex colour; its vertex colours are taken as display values and
   converted to linear before the renderer's linear product (`nif_spawn::unlit_vertex_colors`)
@@ -1442,6 +1543,41 @@ quaternions [documented: nif.xml hkQuaternion vs Quaternion].
   not all the same (nvf-assets nif_spawn.rs `blended_vertex_fade`) [hypothesis: nothing else
   gives that blend an alpha; no frame of the original was compared]. How many shapes that is
   was not counted: `baked_shadow_survey.rs` lists them first.
+  The **additive light beams** (#8837) take it too: an unlit shape without the flag that adds
+  SRC_ALPHA / ONE, has a view-angle falloff (bit 6) and whose stored alphas are all numbers from
+  0 to 1 and not all the same (nvf-assets nif_spawn.rs `additive_beam_fade`); its texture is not
+  asked about. The case is a mesh replacer, MAC-10 15.0 (Nexus Mods, New Vegas, mod 83815)
+  [observed 2026-12-28, its files and the base game's decoded and compared, shape by shape]:
+  - in `meshes\scol\freesidelightbeam.nif` (the Freeside street lamps) and
+    `meshes\scol\scolstripmaplanter.nif` (the planter of #8837) the beam shapes have shader
+    flags 0xA0000140 where the base game's have 0xA2000148: bits 3 (Vertex_Alpha) and 25 are
+    clear. The NiAlphaProperty (0x100D), textures, falloff bit and vertex alphas (0 to 0.25) are
+    the base game's;
+  - with the alpha taken as 1 the Freeside beams were near-solid cones with a hard edge in
+    NVForever 0.10.2, and setting bit 3 alone in the file brought the fade back [observed: a
+    player's install, 2026-12].
+  That the original fades them with the flag clear is a [hypothesis]: the same player saw soft
+  beams in the original with the mod installed, but with other mods and extender plugins
+  running and no capture kept (observer check 8837-light-beam-without-vertex-alpha).
+  Census of the base game's and the add-ons' mesh archives [observed 2026-12-28, visible shapes]:
+  49 shapes meet the rule, none a lamp's beam: 22 of electric arcs and Tesla coil effects, 19 of
+  the plasma weapons' own models (no bolt in flight), 5 flames of missiles and shells, Lonesome
+  Road's two light cracks (`meshes\nvdlc04\effects\nvdlc04lightcracks.nif`, `…02.nif`) and an
+  alien pistol's muzzle flash. All but the cracks have shader flags 0x82000140, the cracks
+  0xA2000140. They are drawn fainter where their vertex alpha is low than before.
+  `baked_shadow_survey.rs` lists them second.
+  The original fades two of them with the flag clear [observed 2026-12-28, Steam's unedited game
+  1.4.0.525 without mods, xNVSE 6.4.8 with JIP LN NVSE 57.30 and a console helper plugin; its own
+  screenshots beside NVForever's from the same cameras]:
+  - `meshes\effects\ambient\fxelectricarc01.nif` in SecuritronVault (camera 276, 278, 20318,
+    heading 43.5, level): at five moments of the arc's 8.77 s loop, the bolts that the vertex
+    alpha hides are absent in the original too, and the ones it keeps are there;
+  - `nvdlc04lightcracks.nif` in NVDLC04DivideStartBldg (camera -60, 0, 480, heading 0, level,
+    12:00): soft shafts that die away, not solid wedges (compared by eye).
+  For the other shapes the fade stays a [hypothesis].
+  Left alone: the untextured beam-shaped shapes without a NiAlphaProperty in the same files
+  ("Unlit shapes faded by vertex alpha alone" below), which the replacer leaves without the flag
+  and which that rule therefore draws opaque.
 - **Normal maps** use DirectX-style green: +G points *down* the image (towards
   increasing v), +R to the right [observed]. Seven texture sets in `Fallout -
   Textures.bsa` ship a parallax height map (`_p`) beside the normal map (`_n`): McCarran
@@ -2078,7 +2214,49 @@ quaternions [documented: nif.xml hkQuaternion vs Quaternion].
   window flag ("N shape(s) with an environment map, no window flag: …", model.rs); smoke
   `env-maps-saloon`, `env-maps-saloon-before`.
 
+### Initially hidden actor part shapes (`NiAVObject` flags bit 0)
+
+- [documented: nif.xml `NiAVObject` flags bit 0 = Hidden; GECK wiki `SetNifBlockFlag`]
+  Actor armor and equipment NIFs may include non-editor-marker shapes whose own or
+  ancestor `NiAVObject` flags have bit `0` (`Hidden`) set so scripts can reveal or hide
+  them at runtime.
+- [design] `nvf_assets::actor` separates editor-marker filtering (`is_editor_marker`)
+  from bit-0 hidden geometry: non-editor-marker hidden shapes are preserved with
+  `PartShape::initial_hidden` (when bit 0 is set on the shape block itself) and
+  `PartShape::hidden_ancestors` (`Vec<HiddenAncestor>`, retaining source NIF block index
+  and optional name, outermost first), excluded from all first-person upper-body arm
+  selection passes (`ByName`, `ByPartition`, `ByWeights`) and visible kept counts
+  (`player_body::select_upper_body_arms` / `prepare_first_person_upper_body` via
+  `PartShape::is_initially_hidden`), and spawned with `(NifHidden, Visibility::Hidden)`
+  on own-hidden shapes and/or `(Name?, Transform::IDENTITY, NifHidden, Visibility::Hidden)`
+  parent wrappers keyed by `(part_index, attachment_parent, source_block)` so duplicate-named
+  and unnamed hidden sibling `NiNode`s remain distinct entities while sibling shapes under
+  the same hidden block and attachment base share one wrapper. Each wrapper is recorded in
+  `SpawnedActor::hidden_wrappers` (so equipment removal/reload in `outfits.rs` despawns
+  owned wrappers alongside drawn shapes) and carries a unique per-spawn
+  `NifHiddenGroup { actor_root, part_instance, block }` so `nvforever::nif_mirror` `Flags`
+  / `ChildFlags` edits synchronize visibility across all replicas of one source block
+  spanning distinct bone attachment bases without ever colliding across incremental outfit
+  rebuilds.
+- [design] Named rigid ancestors own their hidden bit and group directly on the
+  transform chain so flag edits by name reach the node hiding the descendants.
+  Only ancestors absent from that chain need wrappers. When a severed part
+  falls without a ragdoll, omit meshes hidden by their own visibility or by
+  a live ancestor, including wrappers whose flags scripts can edit.
+
 ## 7. Coverage status
 
 Measured with `fnvtool nif coverage` (exact consumption of every block's stored size and
 byte-identical re-encoding). See `docs/design/layer2.md` for current numbers.
+
+### Shared actor material edits (#5474)
+
+- [documented: nif.xml, NiAVObject Properties and NiMaterialProperty]
+  Shapes reference property blocks independently of their textures.
+- [design] NVForever associates primary shapes referencing one material
+  block within a single spawned equipment part. A live material edit
+  updates those shapes together, keeping each draw's texture, shader,
+  blend state and fade ownership. A second instance of the part, an
+  extra layer, or a different property block is independent. Unlit
+  additive emission uses the authored color and multiplier in the
+  same display transfer as static emission.

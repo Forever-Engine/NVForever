@@ -278,9 +278,9 @@ pub enum GetOn {
 ///   `GetSitting` condition, names one for every phase) [observed: the tree];
 /// - a work spot with only a loop is got onto by the loop, as the BarKeep's one clip
 ///   does both ways [design: The Pitt's `DLCPittSlaveDynamicIdle`, `GetSitting == 1`];
-/// - a work spot with neither is stepped onto [design: the original keeps its bartenders
-///   on their spots for hours, npc-behaviour-compare.md §15.8; how it gets them there is
-///   observer check 5550-work-spot-step-on];
+/// - a work spot with neither is stepped onto [design]. The AI sends nobody onto one since
+///   #7147 (`fnv_ai::furniture`): this is for who is put there otherwise (`--npc-sit`, a
+///   run without the facts), or whose clip this picker does not see;
 /// - anything else with no getting-on clip: `None`, refused.
 pub fn get_on_by(marker_id: u8, on: Option<Pick>, stay: Option<&Pick>) -> Option<GetOn> {
     match (on, stay) {
@@ -513,8 +513,31 @@ impl UseIdles {
     /// whoever gets on and whatever the game's state: only the conditions about the piece
     /// and the phase are asked, the others may hold.
     pub fn clips_for_getting_on(&self, marker_id: u8, base: FormId) -> Vec<&str> {
+        self.ways(state::GETTING_ON, marker_id, base).into_iter().filter_map(|w| self.nodes[*w.last()?].clip.as_deref()).collect()
+    }
+
+    /// The ways the tree has to a clip for a work spot of a furniture base, to get on it or
+    /// to stay on it ([`fnv_sim::furniture_facts::WorkSpot::ways`]), asked as
+    /// [`UseIdles::clips_for_getting_on`] does: what else a way's idles ask is for whoever
+    /// knows the actor.
+    pub fn spot_ways(&self, base: FormId) -> Vec<Vec<FormId>> {
+        let mut out: Vec<Vec<FormId>> = Vec::new();
+        for s in [state::GETTING_ON, state::LOOP] {
+            for way in self.ways(s, WORK_SPOT_MARKER, base) {
+                let way = way.into_iter().map(|n| self.nodes[n].id).collect();
+                if !out.contains(&way) {
+                    out.push(way);
+                }
+            }
+        }
+        out
+    }
+
+    /// The nodes with a clip whose conditions about the piece and the phase hold, theirs
+    /// and those above them: each as the nodes from the root down to it.
+    fn ways(&self, state: u8, marker_id: u8, base: FormId) -> Vec<Vec<usize>> {
         let user = User {
-            state: state::GETTING_ON,
+            state,
             marker_id,
             furniture_ref: FormId(0),
             furniture_base: base,
@@ -528,21 +551,25 @@ impl UseIdles {
         };
         let mut out = Vec::new();
         for &r in &self.roots {
-            self.gather(r, &user, &mut out);
+            self.gather(r, &user, &mut Vec::new(), &mut out);
         }
         out
     }
 
-    fn gather<'a>(&'a self, n: usize, user: &User, out: &mut Vec<&'a str>) {
+    fn gather(&self, n: usize, user: &User, path: &mut Vec<usize>, out: &mut Vec<Vec<usize>>) {
         let node = &self.nodes[n];
         let about_the_piece = |c: &Cond| matches!(c.function, func::GET_SITTING | func::GET_SLEEPING | func::GET_FURNITURE_MARKER_ID | func::IS_CURRENT_FURNITURE_OBJ);
         if !runs_hold(&node.conds, |c| !about_the_piece(c) || c.holds(user, &|_, _| None)) {
             return;
         }
-        out.extend(node.clip.as_deref());
-        for &c in &node.children {
-            self.gather(c, user, out);
+        path.push(n);
+        if node.clip.is_some() {
+            out.push(path.clone());
         }
+        for &c in &node.children {
+            self.gather(c, user, path, out);
+        }
+        path.pop();
     }
 
     /// The clip for a user: siblings are tried in their stored order and the first whose
@@ -686,6 +713,16 @@ impl ClipEnds {
     pub fn of(seq: &fnv_nif::anim::Sequence) -> ClipEnds {
         ClipEnds { start: BodyAt::of(seq, seq.start_time), stop: BodyAt::of(seq, seq.stop_time) }
     }
+}
+
+/// How far a child is raised on furniture: `size` is its height (1 a grown person's),
+/// `start` its pelvis's height above its root at the getting-on clip's start and `now` that
+/// height at this point of the clip, both at full size. The more a clip lowers the body, the
+/// higher the child's root goes, so it lies on the bed and not in it [hypothesis: fitted to
+/// one clip at 0.8, docs/spec-notes/furniture.md §4, #10014; it also gives the 4.3 units
+/// measured for a child of 0.85 on a couch, #8727].
+pub fn child_lift(size: f32, start: f32, now: f32) -> f32 {
+    (1.0 - size) * (start - now)
 }
 
 /// The frames an actor's root takes while using furniture [observed in the clips,
@@ -1150,6 +1187,12 @@ mod tests {
         assert_eq!(by(loop_only, 22).as_deref(), Some("work_loop"));
         // Nothing for this spot: stepped onto.
         assert_eq!(by(bench, 22).as_deref(), Some("step"));
+        // What the AI's facts ask before anyone is sent onto one (#7147): the idles down to
+        // each clip, whatever else they ask of the actor.
+        assert_eq!([bar, loop_only, bench].map(|b| t.spot_ways(b)), [vec![vec![FormId(4), FormId(3), FormId(1)]], vec![vec![FormId(4), FormId(3), FormId(2)]], vec![]]);
+        let mut gated = t.clone();
+        gated.nodes[0].conds.push(cond(0x0E, 2, 1.0));
+        assert_eq!(gated.spot_ways(bar), t.spot_ways(bar));
         // A seat with no clip is still refused.
         assert_eq!(by(bench, 14), None);
         assert!(is_work_spot(WORK_SPOT_MARKER) && !is_work_spot(14) && !is_bed(WORK_SPOT_MARKER));
@@ -1333,6 +1376,17 @@ mod tests {
         // The type bits are not markers.
         assert!(!bed.marker_enabled(31) && !chair_r.marker_enabled(30));
         assert!(f(None).marker_enabled(5) && !f(None).sit());
+    }
+
+    /// Made-up heights: a child's root goes up by its missing share of what the clip lowers
+    /// the body by, a grown person's does not (#10014, #8727).
+    #[test]
+    fn a_child_is_raised_as_the_clip_lowers_the_body() {
+        let lift = |size, now| child_lift(size, 60.0, now);
+        assert_eq!(lift(0.75, 60.0), 0.0, "standing, at the clip's start");
+        assert_eq!(lift(0.75, 20.0), 10.0);
+        assert_eq!(lift(0.5, 20.0), 20.0);
+        assert_eq!(lift(1.0, 20.0), 0.0, "grown");
     }
 
     #[test]

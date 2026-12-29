@@ -208,7 +208,7 @@ fn expression(c: &mut Ctx<'_>, b: &[u8], base: usize, arrow_ok: bool) -> Result<
             _ => match operator(t) {
                 Some(XOperator::Assign(op)) => {
                     let ((target, td), (value, vd)) = pop2(&mut stack, at, "assignment")?;
-                    push_node(&mut stack, at, XExpr::Assign { op, target: Box::new(target), value: Box::new(value) }, td.max(vd) + 1)?;
+                    push_node(&mut stack, at, XExpr::Assign { op, target: Box::new(target), value: Box::new(value), classic: false }, td.max(vd) + 1)?;
                 }
                 Some(XOperator::Binary(op)) => {
                     let ((l, ld), (rr, rd)) = pop2(&mut stack, at, "operator")?;
