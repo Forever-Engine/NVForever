@@ -20,6 +20,8 @@ pub enum PipBoyPart {
     /// The glare sheet (`glare:0`), drawn over the menus (`glare_material`).
     Glare,
     Glow(Page),
+    /// A visible additive sibling. It follows the page without overriding script flags.
+    GlowLayer(Page),
     Button(Page),
     /// The rad meter's needle (`RadNeedle:0`, `:1`), the tab knob and the scroll wheel
     /// (`pipboy_controls.rs`).

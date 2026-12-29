@@ -64,6 +64,7 @@ use nvf_touch::fixtures::{model_control_fixture, square};
 use bevy::mesh::{VertexAttributeValues, skinning::SkinnedMesh};
 use bevy::prelude::*;
 use bevy::ecs::system::SystemParam;
+use bevy::render::globals::CloakLamp;
 #[cfg(test)]
 use bevy::window::PrimaryWindow;
 use nvf_assets::nif_material::{Falloff, NifMaterial};
@@ -75,7 +76,6 @@ use nvf_play::pipboy::{Frame, Page, Phase, PipBoy, PipBoyScreen, Warming, CANVAS
 use nvf_play::script::ScriptState;
 use nvf_play::PlayerCamera;
 use std::sync::Arc;
-
 
 /// The part a shape of the Pip-Boy model is, by its name.
 pub fn part(name: &str) -> Option<PipBoyPart> {
@@ -139,9 +139,12 @@ impl Plugin for PipBoyArmPlugin {
         install_screen_and_pointer(app);
         app.init_resource::<crate::pipboy_controls::ControlAngles>()
             .init_resource::<MenusWorn>()
+            .init_resource::<CloakLamp>()
+            .init_resource::<nvf_play::pipboy::TransmittingDisplay>()
             // The look after the frame's page change and its transition are decided, so the
             // new page never shows a frame under the last look (`upload_look`).
-            .add_systems(Update, upload_look.after(nvf_play::pipboy::transition::run).after(show_screen))
+            .add_systems(PostUpdate, cloak_lamp.after(TransformSystems::Propagate))
+            .add_systems(Update, upload_look.after(nvf_play::pipboy::transition::run).after(show_screen).after(crate::stealth_field::apply))
             .add_systems(Update, (show_screen.in_set(nvf_touch::seams::ScreenShown), crate::pipboy_controls::turn_controls.run_if(|pip: Res<PipBoy>| pip.warming.is_none())).chain()
                 .after(follow_pointer).after(nvf_play::PlaySet::Scripts).before(nvf_play::PlaySet::Ui))
             .add_systems(Update, measure_raise.in_set(nvf_play::pipboy::WarmSet))
@@ -157,6 +160,20 @@ impl Plugin for PipBoyArmPlugin {
 /// [design: this file] A render-frame floor covers extraction and the second skin variant.
 const WARM_FRAMES: u32 = 4;
 const START_WARM_CAP_SECS: f64 = 0.25;
+
+/// Whether the start's hidden draw is given up: over its cap, and nothing else holds the
+/// loading screen. While something does, it goes on beside it at no cost to the start: given up
+/// at the cap on a slow start (its meshes not uploaded yet, long frames), its pipelines were
+/// asked for by the first raise instead, which waited for them in play [hypothesis for the
+/// player logs of #10436].
+fn start_warm_over(elapsed: f64, screen_waits: bool) -> bool {
+    elapsed >= START_WARM_CAP_SECS && !screen_waits
+}
+
+/// Whether the start's screen still waits for something but the Pip-Boy.
+fn screen_waits(loading: &nvf_play::loading::Loading) -> bool {
+    loading.starting() && !loading.settling() && (loading.render_busy || loading.actors_busy || loading.pipelines_busy || loading.textures_busy)
+}
 /// [design: this file] Allow cold preparation, but bound a failed shader/upload or lost rig.
 const FIRST_RAISE_CAP_SECS: f64 = 3.0;
 
@@ -251,7 +268,7 @@ fn warm_up(params: WarmUp) {
         let ready = submitted && posed && gate.frames().wrapping_sub(w.frames) >= WARM_FRAMES;
         // [design: this file] Closing a held raise cancels without playing the lowering clip.
         let cancelled = !w.covered && pip.phase != Phase::Raising;
-        let capped = elapsed >= if w.covered { START_WARM_CAP_SECS } else { FIRST_RAISE_CAP_SECS };
+        let capped = if w.covered { start_warm_over(elapsed, screen_waits(&loading)) } else { elapsed >= FIRST_RAISE_CAP_SECS };
         if ready || capped || cancelled {
             let w = pip.warming.take().expect("warming");
             let asked = gate.asked().saturating_sub(w.asked_at);
@@ -261,7 +278,8 @@ fn warm_up(params: WarmUp) {
             if !w.covered {
                 state.raise_released = !cancelled;
                 if capped && !ready && !cancelled {
-                    warn!("pipboy: first raise cap reached after {ms:.0} ms; raising with incomplete readiness");
+                    let missing = if own.missing.is_empty() { "none".to_string() } else { own.missing.join(", ") };
+                    warn!("pipboy: first raise cap reached after {ms:.0} ms; raising with incomplete readiness (posed={posed}, shapes={}, ready={}; pipelines still compiling: {missing})", own.shapes, own.ready);
                 }
                 info!("pipboy: first raise held {ms:.0} ms for {asked} pipelines");
             }
@@ -284,7 +302,10 @@ fn warm_up(params: WarmUp) {
                 state.teardown_frames = 0;
             }
         }
-        loading.pipboy_warming = pip.warming.is_some() || state.teardown;
+        // Past its cap the draw goes on without holding the screen, or the screen's own caps
+        // (`nvf_play::loading` `cap_pipelines`) would not start.
+        let holds = pip.warming.as_ref().is_some_and(|w| w.since.elapsed().as_secs_f64() < START_WARM_CAP_SECS);
+        loading.pipboy_warming = holds || state.teardown;
         return;
     }
     let world_drained = streamer.as_deref().is_none_or(|s| s.settled)
@@ -428,6 +449,7 @@ pub(crate) fn glare_material(own: &NifMaterial) -> NifMaterial {
     m.extension.add_linear = true;
     m.extension.add_whole = 0.0;
     m.extension.alpha_cut = 0.0;
+    m.extension.depth_write = false;
     m.extension.falloff = Falloff::NONE.params;
     m.extension.soft = Vec4::ZERO;
     nvf_assets::authored::clear_for_unlit_copy(&mut m);
@@ -444,7 +466,15 @@ pub(crate) fn menus_material(own: &NifMaterial, image: Handle<Image>) -> NifMate
     m.base.emissive_texture = None;
     m.base.normal_map_texture = None;
     m.base.unlit = true;
-    m.base.alpha_mode = AlphaMode::Opaque;
+    // Only the menu binding of a bare unlit display reads the scene copy.
+    // A material-backed CRT, dialogue camera or external app stays opaque.
+    let transmit = own.extension.first_person && own.extension.unbacked && own.base.alpha_mode == AlphaMode::Opaque;
+    m.base.alpha_mode = if transmit { AlphaMode::Blend } else { AlphaMode::Opaque };
+    m.extension.depth_write = transmit;
+    if transmit {
+        m.base.depth_bias = nvf_assets::nif_material::sort_first(0.0);
+        m.base.fog_enabled = false;
+    }
     m.base.uv_transform = bevy::math::Affine2::from_scale(scale);
     m.extension.pipboy_screen = true;
     (m.extension.pipboy_a, m.extension.pipboy_b) = ScreenLook::default().surface();
@@ -457,21 +487,89 @@ pub(crate) fn menus_material(own: &NifMaterial, image: Handle<Image>) -> NifMate
 #[derive(Resource, Default)]
 pub(crate) struct MenusWorn(Option<Handle<NifMaterial>>);
 
-/// Put the screen's look on the menus' copy, each frame after nvf-play's page change and its
-/// transition ran (`pipboy::transition::run`, in `PlaySet::Ui`): put on in `show_screen`, which
-/// runs before that set, a new page was drawn for a frame under the last look (unwashed) and
-/// the end of a change came a frame late.
-fn upload_look(worn: Res<MenusWorn>, look: Option<Res<ScreenLook>>, mut materials: ResMut<Assets<NifMaterial>>) {
-    if let (Some(menus), Some(look)) = (worn.0.as_ref(), look) {
-        put_look(menus, &look, &mut materials);
+/// Estimate the active lamp from the posed cap, in the same world space as the
+/// casing fragments. No visible glow or missing geometry means no spill [hypothesis].
+fn cloak_lamp(
+    field: Option<Res<StealthField>>,
+    worn: Res<MenusWorn>,
+    parts: PointerParts<'_, '_>,
+    visible: Query<&Visibility>,
+    globals: Query<Ref<GlobalTransform>>,
+    binds: Res<Assets<SkinnedMeshInverseBindposes>>,
+    mut lamp: ResMut<CloakLamp>,
+) {
+    let posed_lamp = worn.0.as_ref().filter(|_| field.as_deref().is_some_and(|f| f.on)).and_then(|_| {
+        let page = parts.iter().find_map(|(e, part, ..)| match part {
+            PipBoyPart::Glow(page) if visible.get(e).is_ok_and(|v| *v != Visibility::Hidden) => Some(*page),
+            _ => None,
+        })?;
+        let (_, _, mesh, gt, skin, _) = parts.iter().find(|(_, p, ..)| **p == PipBoyPart::Button(page))?;
+        let joints = if let Some(s) = skin {
+            let inv = binds.get(&s.inverse_bindposes)?;
+            Some(s.joints.iter().zip(inv.iter()).map(|(j, ib)| globals.get(*j).ok().map(|g| g.to_matrix() * *ib)).collect::<Option<Vec<_>>>()?)
+        } else { None };
+        let posed = Posed::new(&mesh.0, joints.as_deref(), gt.to_matrix())?;
+        let centre = posed.middle()?;
+        let radius = posed.points.iter().map(|p| centre.distance(*p)).fold(0.0_f32, f32::max);
+        (radius > 0.0 && radius.is_finite()).then_some(centre.extend(radius))
+    }).unwrap_or(Vec4::ZERO);
+    lamp.set_if_neq(CloakLamp(posed_lamp));
+}
+
+/// Screen refraction strength on the worn menu copy [hypothesis].
+const STEALTH_SCREEN_REFRACTION: f32 = 0.004 / nvf_assets::nif_material::REFRACTION_SCREEN;
+
+/// Put the screen's look (and Stealth Boy semi-transparent glass state) on the menus' copy,
+/// each frame after nvf-play's page change and its transition ran (`pipboy::transition::run`,
+/// in `PlaySet::Ui`): put on in `show_screen`, which runs before that set, a new page was
+/// drawn for a frame under the last look (unwashed) and the end of a change came a frame late.
+fn upload_look(
+    grades: Query<&crate::imagespace::ImageSpaceGrade, Without<crate::imagespace::LensGrade>>,
+    worn: Res<MenusWorn>,
+    look: Option<Res<ScreenLook>>,
+    field: Option<Res<StealthField>>,
+    mut materials: ResMut<Assets<NifMaterial>>,
+) {
+    if let Some(menus) = worn.0.as_ref() {
+        if let Some(look) = look {
+            let blur = grades.iter().find(|g| g.sharp > 0.0).map_or(0.0, |g| g.blur);
+            put_look(menus, &look, blur, &mut materials);
+        }
+        let stealth_on = field.as_deref().is_some_and(|f| f.on);
+        put_stealth_screen(menus, stealth_on, &mut materials);
     }
+}
+
+/// Toggle semi-transparent refracted CRT glass on the worn menus material while the
+/// player's Stealth Field is active, without mutating the source material [design].
+fn put_stealth_screen(menus: &Handle<NifMaterial>, stealth_on: bool, materials: &mut Assets<NifMaterial>) -> bool {
+    let want_trans = if stealth_on { 1.0 } else { 0.0 };
+    let want_refract = if stealth_on { STEALTH_SCREEN_REFRACTION } else { 0.0 };
+    let Some(m) = materials.get(menus) else { return false };
+    // menus_material reserves Blend for transmitting panels. Keep their depth
+    // writes when the cloak releases the screen back to the ordinary pass.
+    let depth_write = stealth_on || m.base.alpha_mode == AlphaMode::Blend;
+    if m.base.specular_transmission == want_trans
+        && m.extension.refraction == want_refract
+        && m.extension.depth_write == depth_write
+    {
+        return false;
+    }
+    let Some(mut m) = materials.get_mut(menus) else { return false };
+    m.base.specular_transmission = want_trans;
+    m.extension.refraction = want_refract;
+    m.extension.depth_write = depth_write;
+    true
 }
 
 /// The screen's picture as `look` says it is now (nvf-play `pipboy/transition.rs`: the page
 /// change's roll and wash, the softening and the noise), on the menus' copy of the material,
 /// written only when it changed: a material changed is sent to the GPU again with its slab.
-fn put_look(menus: &Handle<NifMaterial>, look: &ScreenLook, materials: &mut Assets<NifMaterial>) -> bool {
-    let (a, b) = look.surface();
+fn put_look(menus: &Handle<NifMaterial>, look: &ScreenLook, blur: f32, materials: &mut Assets<NifMaterial>) -> bool {
+    let (a, mut b) = look.surface();
+    if materials.get(menus).is_some_and(|m| m.extension.unbacked) {
+        b.w = blur;
+    }
     if materials.get(menus).is_none_or(|m| (m.extension.pipboy_a, m.extension.pipboy_b) == (a, b)) {
         return false;
     }
@@ -506,6 +604,7 @@ fn wear_materials((on, eligible, projected): (bool, impl Fn(Entity, PipBoyPart) 
         return false;
     }
     let before = [&swapped.menus, &swapped.glass].map(|c| c.as_ref().map(|c| c.source.id()));
+    let shown = swapped.menus.as_ref().and_then(|c| c.image.clone());
     if let (None, Some((e, mut own))) = (&swapped.screen, model_screen) {
         // Under a Stealth Boy the screen wears the field's see-through copy: take the real
         // material back, so neither the menus nor the screen afterwards refract.
@@ -530,6 +629,11 @@ fn wear_materials((on, eligible, projected): (bool, impl Fn(Entity, PipBoyPart) 
                 m.0 = menus;
             }
         }
+    }
+    // Told in the warm-up too: the first raise wears it there. Smoke tests read it, since a
+    // screen left on an old picture shows in no other line (#10435).
+    if swapped.screen.is_some() && shown.is_some_and(|i| i != *image) {
+        info!("pipboy: the arm's screen takes another image");
     }
     if let (None, Some((e, mut own))) = (&swapped.glare, model_glare) {
         if let Some(original) = field.take_original(e, &own, materials) {
@@ -612,6 +716,11 @@ type PartVisibility<'a> = (
     Option<&'a crate::nif_mirror::NifHiddenRevision>,
 );
 
+/// Whether menus with nowhere to show are worth a warning: the arm is all the way up.
+fn nowhere_counts(pip: &PipBoy) -> bool {
+    pip.phase == Phase::Up && pip.clip_time >= nvf_play::pipboy::HOLD_SECONDS
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn show_screen(
     mut commands: Commands,
@@ -626,6 +735,7 @@ pub(crate) fn show_screen(
     mut materials: ResMut<Assets<NifMaterial>>,
     mut swapped: Local<Swapped>,
     worn: Option<ResMut<MenusWorn>>,
+    transmitting: Option<ResMut<nvf_play::pipboy::TransmittingDisplay>>,
     (fx, bridge): (Option<Res<crate::codemod_render_fx::CodemodRenderFxState>>, Option<Res<nvf_play::codemod_p3c::Phase3cBridge>>),
     (projected, claim): (Option<Res<crate::ui_project::BoundSurfaces>>, Option<Res<ModelScreenClaim>>),
 ) {
@@ -667,21 +777,31 @@ pub(crate) fn show_screen(
                     );
                     material.base.base_color = Color::WHITE;
                     material.extension.pipboy_screen = false;
+                    material.extension.depth_write = false;
+                    material.base.depth_bias = 0.0;
+                    material.base.alpha_mode = AlphaMode::Opaque;
                 }
             }
         }
     }
+    let now = swapped.menus.as_ref().filter(|_| image == &screen.image && swapped.screen.is_some()).map(|c| c.worn.clone());
+    if let Some(mut transmitting) = transmitting {
+        let active = now.as_ref().and_then(|h| materials.get(h)).is_some_and(|m| m.extension.unbacked && m.base.alpha_mode == AlphaMode::Blend);
+        transmitting.set_if_neq(nvf_play::pipboy::TransmittingDisplay(active));
+    }
     if let Some(mut worn) = worn {
-        let now = swapped.menus.as_ref().filter(|_| image == &screen.image && swapped.screen.is_some()).map(|c| c.worn.clone());
         if worn.0 != now {
+            field.set_menu_layer(now.is_some(), &mut materials);
             worn.0 = now;
         }
     }
     // Said once each time the Pip-Boy comes up when the menus have nowhere to show, so a
-    // player's log says why the arm came up blank or not at all (#1330).
+    // player's log says why the arm came up blank or not at all (#1330). Not on its way down:
+    // put away before the arm was drawn (in third person the arms come a frame or more after
+    // the key), it jumps to the clip's way down, which is past the hold (#10435).
     if !pip.on_arm() {
         swapped.warned = false;
-    } else if !swapped.warned && pip.clip_time >= nvf_play::pipboy::HOLD_SECONDS {
+    } else if !swapped.warned && nowhere_counts(&pip) {
         let why = if !body.first_person_drawn() {
             Some("the first-person arms are not drawn")
         } else if !model_has_screen {
@@ -705,7 +825,7 @@ pub(crate) fn show_screen(
     let mut keep_unhidden: std::collections::HashSet<Entity> = default();
     for (e, p, _) in &parts {
         let shown = match *p {
-            PipBoyPart::Glow(page) => glow_lit(&pip, page),
+            PipBoyPart::Glow(page) | PipBoyPart::GlowLayer(page) => glow_lit(&pip, page),
             PipBoyPart::ScreenLit => !screen.on_model,
             _ => continue,
         };
@@ -1034,6 +1154,32 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn the_starts_hidden_draw_goes_on_while_the_screen_waits_for_something_else() {
+        assert!(!start_warm_over(0.1, false) && !start_warm_over(0.1, true));
+        assert!(start_warm_over(START_WARM_CAP_SECS, false));
+        assert!(!start_warm_over(20.0, true));
+        use nvf_play::loading::Loading;
+        assert!(screen_waits(&Loading { pipelines_busy: true, ..Loading::starting_for_test(false) }));
+        assert!(!screen_waits(&Loading::starting_for_test(false)), "nothing else to wait for");
+        assert!(!screen_waits(&Loading { pipelines_busy: true, ..Loading::starting_for_test(true) }), "about to come down without them");
+        assert!(!screen_waits(&Loading { pipelines_busy: true, ..default() }), "no start's screen");
+    }
+
+    /// #10435: 32 of the warnings in the 0.10.2 logs came with the Pip-Boy going down.
+    #[test]
+    fn the_menus_with_nowhere_to_show_are_not_reported_on_the_way_down() {
+        let mut pip = PipBoy::default();
+        pip.frame = Frame::Device;
+        pip.raise();
+        assert!(!nowhere_counts(&pip), "coming up");
+        pip.lower();
+        assert!(pip.on_arm() && pip.clip_time >= nvf_play::pipboy::HOLD_SECONDS, "straight to the way down");
+        assert!(!nowhere_counts(&pip), "going down");
+        (pip.phase, pip.clip_time) = (Phase::Up, nvf_play::pipboy::HOLD_SECONDS);
+        assert!(nowhere_counts(&pip));
+    }
+
+    #[test]
     fn a_cold_raise_can_cancel_before_the_cap() {
         let mut app = capped_warm_app(false, true);
         app.world_mut().resource_mut::<PipBoy>().warming.as_mut().unwrap().since = std::time::Instant::now();
@@ -1157,6 +1303,29 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn cloak_restores_the_depth_policy_of_each_menu_copy() {
+        for unbacked in [false, true] {
+            let mut own = surface(Color::WHITE);
+            own.base.alpha_mode = AlphaMode::Opaque;
+            own.extension.first_person = true;
+            own.extension.unbacked = unbacked;
+            let mut materials = Assets::<NifMaterial>::default();
+            let menus = materials.add(menus_material(&own, Handle::default()));
+            for active in [true, false] {
+                assert!(put_stealth_screen(&menus, active, &mut materials));
+                assert!(!put_stealth_screen(&menus, active, &mut materials));
+                let m = materials.get(&menus).unwrap();
+                let key = nvf_assets::nif_material::NifSurfaceKey::from(&m.extension);
+                assert_eq!(key.field_layer, active);
+                assert_eq!(key.depth_write, active || unbacked);
+                assert_eq!(key.may_discard, active || unbacked);
+                assert_eq!(m.base.specular_transmission > 0.0, active);
+                assert_eq!(m.base.alpha_mode == AlphaMode::Blend, unbacked);
+            }
+        }
+    }
+
+    #[test]
     fn the_menus_copy_wears_the_screen_look_and_takes_its_changes_once() {
         let own = surface(Color::WHITE);
         let m = menus_material(&own, Handle::default());
@@ -1164,11 +1333,11 @@ pub(crate) mod tests {
         assert_eq!((own.extension.pipboy_a, own.extension.pipboy_b), (Vec4::ZERO, Vec4::ZERO), "the source left alone");
         let mut materials = Assets::<NifMaterial>::default();
         let menus = materials.add(m);
-        assert!(!put_look(&menus, &ScreenLook::default(), &mut materials), "the same look writes nothing");
+        assert!(!put_look(&menus, &ScreenLook::default(), 0.0, &mut materials), "the same look writes nothing");
         let washed = ScreenLook::during(nvf_play::pipboy::transition::Kind::VerticalHold, 100.0);
-        assert!(put_look(&menus, &washed, &mut materials));
+        assert!(put_look(&menus, &washed, 0.0, &mut materials));
         assert_eq!((materials.get(&menus).unwrap().extension.pipboy_a, materials.get(&menus).unwrap().extension.pipboy_b), washed.surface());
-        assert!(!put_look(&menus, &washed, &mut materials));
+        assert!(!put_look(&menus, &washed, 0.0, &mut materials));
     }
 
     #[test]

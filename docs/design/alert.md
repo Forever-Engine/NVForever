@@ -41,6 +41,8 @@ Tags as in the spec notes: [documented: source], [observed], [hypothesis], and
   size. While the hostile stays noticed the alarm follows it and does not run out (the
   documented re-centring). Normal → **Alert**.
 - A hostile **detected** (above 0) goes on the target list. From any state → **Combat**.
+  Between NPCs and creatures one that is **noticed** with nothing solid between counts as
+  detected here (`Game::fights_on_notice`, #9213; actor-behaviour.md §2.3) [observed].
 - **Events** (§4) the actor hears and **hurts** from a hostile are alarms too.
   Two attacks go **straight to Combat** [observed: `p60c_hit_from_range_out_9445` and `_in`,
   `p60e_far_hits_and_wide_shots_9445`, `p60b_gunfire_at_range_out_9445` and `_in`,
@@ -66,8 +68,7 @@ Tags as in the spec notes: [documented: source], [observed], [hypothesis], and
   - **Left as they were** [design, none of these was measured]: whoever turns on the
     shooter only for the attack (neutrals, bystanders, friends) and the player's
     companions search first; a fighter keeps the foe it knows of; for a landing alone,
-    a cloaked shooter (its shot has the hostile search, #9881), one waiting in ambush and
-    a neutral that keeps to its ground.
+    one waiting in ambush and a neutral that keeps to its ground.
 - [design: `Awareness::alarm`] An alarm (noticed, hurt, an ally's call, an event
   heard) runs out `alarm` seconds after refresh. With no alarm left, Alert → Normal.
 - [design, #2010; documented: GECK wiki Combat Search] A previously detected target
@@ -97,6 +98,9 @@ Tags as in the spec notes: [documented: source], [observed], [hypothesis], and
   fighters kept the player as their target with GetDetected 0 were shorter [observed:
   npc-behaviour-compare.md §11]. Whether a hit is then a sneak attack in the
   original: observer check 9215-fighter-that-turns-its-back.
+  The log tells when a fighter does not detect its foe but knows of it, detects it again
+  or knows of it no longer (`fnv_game::holding`; smoke
+  `fighter-turns-back-to-foe`).
   **In its plain view** (a clear line, within its field of view) it knows where that foe is
   now, follows it there and fires at it (`Awareness::perceives`, `Game::fighter_sees`)
   [design, #9213]. A cloak takes the whole visual term away
@@ -104,8 +108,9 @@ Tags as in the spec notes: [documented: source], [observed], [hypothesis], and
   heard: by the formula's defaults a fighter of Perception 5 has it at about -10 at 400
   units outdoors and -21 at 1,636. Its opponents lost it every quarter of a second, their
   reaction time began again, and they never fired back. Of two such foes a fighter keeps
-  the one it turned to for `TARGET_COMMIT`, not whichever fired last. A foe that keeps
-  quiet under its cloak is lost 10 s after its last shot.
+  the one it turned to for `TARGET_COMMIT`, not whichever fired last. Since #10085 one that
+  stands there without sneaking, noticed, counts as detected all along, however quiet it is
+  (detection.md §9); beyond that it is lost 10 s after its last shot.
 - Both timers count a target as detected while a member of the actor's combat group in
   Combat still detects it (#972, docs/spec-notes/combat-groups.md §3) [hypothesis].
 - **A target no longer measured** counts as hidden [design, #3390: `Game::lose_unmeasured`].

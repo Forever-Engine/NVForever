@@ -34,7 +34,7 @@ use bevy::prelude::*;
 
 pub mod binding;
 pub mod capture;
-pub(crate) mod device;
+pub mod device;
 pub mod resolver;
 pub mod pointer;
 pub use device::{ActionButtons, LiveKeys, PageKeys, TakingKeys, ActionPads, InputSwitchPlugin, InputSwitchSystems, SwitchingInput, TouchDeviceSwitch, PlatformInputGate, PlatformInputSystems};

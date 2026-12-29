@@ -51,6 +51,8 @@ const SOUN2: u32 = 0xA21;
 const CREA_REF: u32 = 0xA22;
 const AMMO: u32 = 0xA25;
 const HAIR: u32 = 0xA26;
+const SHARED_NPC: u32 = 0xA27;
+const LEVELED_NPC: u32 = 0xA28;
 
 fn f32b(v: f32) -> Vec<u8> {
     v.to_le_bytes().to_vec()
@@ -101,7 +103,8 @@ fn watr_dnam() -> Vec<u8> {
 
 fn plugin_bytes() -> Vec<u8> {
     let npcs = [
-        record(b"NPC_", 0, 0x7, &[sub(b"EDID", z("Player"))]),
+        edid(b"NPC_", 0x7, "Player", &[sub(b"MODL", z("shared.nif"))]),
+        edid(b"NPC_", SHARED_NPC, "SharedNpc", &[sub(b"ACBS", acbs(0, 1, 0, 0)), sub(b"MODL", z("shared.nif"))]),
         // Female (bit 0), level 5, 2-10; a faction rank 2; one actor effect; a death item,
         // a template; a skeleton.
         edid(b"NPC_", NPC, "TestNPC", &[sub(b"ACBS", acbs(1, 5, 2, 10)), snam(FACT, 2), sub(b"SPLO", u32s(&[SPEL])), sub(b"INAM", u32s(&[MISC])), sub(b"TPLT", u32s(&[TEMPLATE])), sub(b"MODL", z("characters\\_male\\skeleton.nif"))]),
@@ -143,14 +146,17 @@ fn plugin_bytes() -> Vec<u8> {
     // IDLE DATA: section, loop 1-3, unused, replay delay, flags, unused.
     let idle = edid(b"IDLE", IDLE, "TestIdle", &[sub(b"DATA", vec![0, 1, 3, 0, 0, 0, 0, 0])]);
     // Two parts: the torso named "Body" with a limb model, the head (by BPNN, no name).
+    let shared = |id, name, target| edid(b"BPTD", id, name, &[sub(b"MODL", z("shared.nif")), sub(b"BPTN", z("Joint")), sub(b"BPNT", z(target)), bpnd(5)]);
     let bptd = [
+        shared(0x1C, "PlayerParts", "PlayerJoint"),
+        shared(0x1D, "OtherParts", "NpcJoint"),
         edid(
             b"BPTD",
             BPTD,
             "TestBodyParts",
-            &[sub(b"BPTN", z("Body")), sub(b"BPNN", z("Bip01 Spine")), bpnd(0), sub(b"NAM1", z("torso_rep.nif")), sub(b"BPNN", z("Bip01 Head")), bpnd(1)],
+            &[sub(b"BPTN", z("Body")), sub(b"BPNN", z("Bip01 Spine")), sub(b"BPNT", z("AimRoot")), bpnd(0), sub(b"NAM1", z("torso_rep.nif")), sub(b"BPNN", z("Bip01 Head")), bpnd(1)],
         ),
-        edid(b"BPTD", BPTD2, "TestBodyParts2", &[sub(b"BPTN", z("Torso")), sub(b"BPNN", z("Bip01")), bpnd(0)]),
+        edid(b"BPTD", BPTD2, "TestBodyParts2", &[sub(b"MODL", z("Characters/_Male/Skeleton.NIF")), sub(b"BPTN", z("Torso")), sub(b"BPNN", z("Bip01")), sub(b"BPNT", z("SecondRoot")), bpnd(0)]),
     ]
     .concat();
     // Interior (bit 0) and has water (bit 1); LNAM ambient colour (bit 0); a water and climate.
@@ -160,7 +166,11 @@ fn plugin_bytes() -> Vec<u8> {
         CELL,
         &[sub(b"EDID", z("TestCell")), sub(b"DATA", vec![0x03]), sub(b"LNAM", u32s(&[1])), sub(b"XCWT", u32s(&[WATR])), sub(b"XCCM", u32s(&[CLMT]))],
     );
+    let entry = [le16(1), le16(0), u32s(&[SHARED_NPC]), le16(1), le16(0)].concat();
+    let list = edid(b"LVLN", LEVELED_NPC, "SharedList", &[sub(b"LVLD", vec![0]), sub(b"LVLF", vec![0]), sub(b"LVLO", entry)]);
     let placed_refs = [
+        edid(b"ACHR", 0xA29, "SharedRef", &[sub(b"NAME", u32s(&[SHARED_NPC])), sub(b"DATA", vec![0; 24])]),
+        edid(b"ACHR", 0xA2A, "LeveledRef", &[sub(b"NAME", u32s(&[LEVELED_NPC])), sub(b"DATA", vec![0; 24])]),
         record(b"ACHR", 0, NPC_REF, &[sub(b"EDID", z("TestNpcRef")), sub(b"NAME", u32s(&[NPC])), sub(b"DATA", vec![0; 24])]),
         record(b"REFR", 0, BOX_REF, &[sub(b"EDID", z("TestBoxRef")), sub(b"NAME", u32s(&[CONT])), sub(b"DATA", vec![0; 24])]),
         record(b"ACRE", 0, CREA_REF, &[sub(b"EDID", z("TestCreatureRef")), sub(b"NAME", u32s(&[CREA])), sub(b"DATA", vec![0; 24])]),
@@ -200,6 +210,7 @@ fn plugin_bytes() -> Vec<u8> {
         top(b"WEAP", &weap),
         top(b"IMOD", &imod),
         top(b"IDLE", &idle),
+        top(b"LVLN", &list),
         top(b"BPTD", &bptd),
         top(b"CLMT", &clmt),
         top(b"SOUN", &soun),
@@ -593,6 +604,13 @@ fn weapons() {
     q(&mut g, "SetWeaponReloadAnim 4 CalcGun\nSetWeaponAttackAnimation 32 CalcGun");
     assert_eq!(n(&mut g, "GetWeaponReloadAnim CalcGun"), 4.0);
     assert_eq!(n(&mut g, "GetWeaponAttackAnimation CalcGun"), 9.0);
+    // The number the getter answers sets it too, and the grip's 0 is its default (#2272).
+    q(&mut g, "SetWeaponAttackAnimation 1 CalcGun\nSetWeaponHandGrip 2 CalcGun");
+    assert_eq!((n(&mut g, "GetWeaponAttackAnimation CalcGun"), n(&mut g, "GetWeaponHandGrip CalcGun")), (1.0, 2.0));
+    q(&mut g, "SetWeaponAttackAnimation 0 CalcGun\nSetWeaponHandGrip 0 CalcGun");
+    assert_eq!((n(&mut g, "GetWeaponAttackAnimation CalcGun"), n(&mut g, "GetWeaponHandGrip CalcGun")), (0.0, 0.0));
+    q(&mut g, "SetWeaponAttackAnimation 32 CalcGun\nSetWeaponHandGrip 235 CalcGun");
+    assert_eq!((n(&mut g, "GetWeaponAttackAnimation CalcGun"), n(&mut g, "GetWeaponHandGrip CalcGun")), (9.0, 6.0));
     assert_eq!(n(&mut g, "GetWeaponType CalcGun"), 3.0);
     assert_eq!(n(&mut g, "GetWeapType CalcGun"), 3.0);
     q(&mut g, "SetWeaponSkill 42 CalcGun\nSetWeaponRequiredSkill 25 CalcGun");
@@ -673,6 +691,36 @@ fn weapons() {
     q(&mut g, "SetEmbeddedWeaponAV TestGun Luck");
     assert_eq!(g.num_field(FormId(WEAP), "DNAM", "embedded_weapon_actor_value"), 6.0);
     q(&mut g, "SetEmbeddedWeaponNode TestGun \"ProjectileNode_R\"");
+}
+
+#[test]
+fn body_part_vats_target_reserves_player_data_on_shared_skeleton() {
+    let f = fixture();
+    let mut g = game(&f);
+    assert_eq!(s(&mut g, "PlayerREF.GetBodyPartVATSTarget 5"), "PlayerJoint");
+    assert_eq!(s(&mut g, "SharedRef.GetBodyPartVATSTarget 5"), "NpcJoint");
+}
+
+#[test]
+fn body_part_vats_target_resolves_leveled_npc_only_for_actors() {
+    let f = fixture();
+    let mut g = game(&f);
+    assert_eq!(s(&mut g, "LeveledRef.GetBodyPartVATSTarget 5"), "NpcJoint");
+    assert_eq!(s(&mut g, "TestBoxRef.GetBodyPartVATSTarget 5"), "");
+}
+
+#[test]
+fn body_part_vats_target_uses_actor_and_target_node() {
+    let f = fixture();
+    let mut g = game(&f);
+    assert_eq!(s(&mut g, "TestCreatureRef.GetBodyPartVATSTarget 0"), "AimRoot");
+    assert_eq!(s(&mut g, "TestCreatureRef.GetBodyPartVATSTarget 1"), "");
+    assert_eq!(s(&mut g, "TestCreatureRef.GetBodyPartVATSTarget 256"), "");
+    assert_eq!(s(&mut g, "TestCreatureRef.GetBodyPartVATSTarget -1"), "");
+    assert_eq!(s(&mut g, "TestBoxRef.GetBodyPartVATSTarget 0"), "");
+    assert_eq!(s(&mut g, "TestNpcRef.GetBodyPartVATSTarget 0"), "SecondRoot");
+    q(&mut g, "SetBodyPartData TestCreature TestBodyParts2");
+    assert_eq!(s(&mut g, "TestCreatureRef.GetBodyPartVATSTarget 0"), "SecondRoot");
 }
 
 #[test]

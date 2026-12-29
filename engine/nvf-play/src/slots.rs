@@ -237,9 +237,9 @@ pub struct Session {
     rng: ChaCha8Rng,
     /// At a machine the host rolls for (co-op, docs/spec-notes/coop-shared-tables.md §10).
     pub coop: Option<Coop>,
-    /// The player's Luck tilt, read as the menu opens (`fnv_game::casino::luck_tilt`,
+    /// The player's Luck level, read as the menu opens (`fnv_game::casino::luck_level`,
     /// casino-luck.md §5).
-    luck_tilt: f64,
+    luck: u8,
 }
 
 /// What a menu at a machine of a co-op session keeps.
@@ -665,8 +665,8 @@ fn open(
         info!("slots: at the shared machine {table_id:08X}: the host rolls the spins");
         Coop { id: table_id, seen: None, asked: None }
     });
-    let luck_tilt = crate::script::with_world(rt, &mut sim, |rt| fnv_game::casino::player_luck_tilt(&mut rt.game));
-    info!("slots: Luck tilt {luck_tilt:+.2} (casino-luck.md)");
+    let luck = crate::script::with_world(rt, &mut sim, |rt| fnv_game::casino::player_luck_level(&mut rt.game));
+    info!("slots: played at Luck {luck} (casino-luck.md)");
     screen.0 = Some(Session {
         casino: asked.casino,
         machine,
@@ -693,7 +693,7 @@ fn open(
         increases: 0,
         rng,
         coop,
-        luck_tilt,
+        luck,
     });
     next.set(PlayState::Menu);
 }
@@ -869,7 +869,7 @@ fn apply(
                 let to = match forced {
                     // The test aid's line: the first stop showing each symbol.
                     Some(l) => s.stops_of(l),
-                    None => rules::spin_with_luck(&mut s.rng, &s.reel, s.luck_tilt),
+                    None => rules::spin_with_luck(&mut s.rng, &s.reel, s.luck),
                 };
                 spin_out.write(s.begin(to, now));
                 stats.spins += 1;
@@ -1159,7 +1159,7 @@ pub fn report_progress_fixture(step: usize) -> SlotsScreen {
         increases: step,
         rng: ChaCha8Rng::seed_from_u64(step as u64),
         coop: None,
-        luck_tilt: 0.0,
+        luck: 5,
         machine: None,
         stance: None,
         celebrating: None,
