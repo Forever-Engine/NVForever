@@ -114,7 +114,8 @@ impl Game<'_> {
     /// with `voice_base`'s voice ([`Game::voice_base`]). The fixed speaker's file stands in
     /// only for a line said by another actor: a fixed speaker that is the placed base
     /// itself is no other actor, and its file (in the record's own voice type) would bring
-    /// back the voice the actor does not have (issue #1051).
+    /// back the voice the actor does not have (issue #1051). The record's own voice stands
+    /// in last, for the few lines [`Game::record_voice`] allows.
     pub fn response_seconds_voiced(&self, placed_base: Option<FormId>, voice_base: Option<FormId>, info: FormId, response: usize) -> f64 {
         if self.cfg.fast_silent_voice {
             return SILENT_PILOT_SECONDS;
@@ -128,6 +129,7 @@ impl Game<'_> {
             let fixed = self.dialogue_view().info(&info).and_then(|d| d.speaker).filter(|s| Some(*s) != voice_base && Some(*s) != placed_base)?;
             voice?.response_seconds(info, response, Some(fixed))
         });
+        let sound = sound.or_else(|| voice?.response_seconds_in_voice(info, response, self.record_voice(placed_base, voice_base, info)?));
         let chars = || self.dialogue_view().info(&info).and_then(|d| d.response_chars.get(response)).copied().unwrap_or(0);
         match sound {
             Some(s) => seconds_with_sound(s, chars()),
@@ -155,6 +157,24 @@ impl Game<'_> {
         said_seconds(&later, self.response_pause())
     }
 
+    /// The voice type that stands in when neither the voice of `voice_base` nor the fixed
+    /// speaker's has a file of a line: the own `VTCK` of the record `placed_base` whose
+    /// Traits come from another (`voice_base`), for a line bound to that very record (its
+    /// `ANAM`, or a `GetIsID` of it on the subject), while both are of one sex
+    /// [hypothesis: #10439; observed: 52 responses of 9 actors in the ten masters have
+    /// their file in the record's own voice but not in every voice its template can pick,
+    /// all of them bound to the record and of the picks' sex; voice.md §7]. A bark any
+    /// actor can say never gets it, nor an actor showing the other sex (issue #1051).
+    pub fn record_voice(&self, placed_base: Option<FormId>, voice_base: Option<FormId>, info: FormId) -> Option<FormId> {
+        let (placed, from) = (placed_base?, voice_base?);
+        if placed == from || placed == FormId::PLAYER_BASE {
+            return None;
+        }
+        let bound = self.dialogue_view().info(&info).is_some_and(|d| crate::holotapes::names(d, placed));
+        let (own, picked) = (self.data.actors.get(&placed)?, self.data.actors.get(&from)?);
+        own.voice.filter(|_| bound && own.female == picked.female)
+    }
+
     /// The length of each response of a line, in record order. A line without responses
     /// lasts as one empty response does ([`Game::line_seconds`] is their sum).
     pub fn response_lengths(&self, speaker: FormId, info: FormId) -> Vec<f64> {
@@ -172,6 +192,16 @@ impl Game<'_> {
     /// ([`Game::voice_base`] of its base).
     pub fn speaker_voice_base(&self, speaker: FormId) -> Option<FormId> {
         crate::functions::base_of(self, speaker).map(|b| self.voice_base(b, speaker))
+    }
+
+    /// The placed base and the base whose voice it is ([`Game::response_seconds_voiced`]) of
+    /// a line being said: the speaker's, or the actor's Say had it speak as
+    /// ([`crate::game::Speech::speaks_as`]).
+    pub fn speech_bases(&self, s: &crate::game::Speech) -> (Option<FormId>, Option<FormId>) {
+        match s.speaks_as {
+            Some(b) => (Some(b), Some(self.voice_base(b, s.speaker))),
+            None => (crate::functions::base_of(self, s.speaker), self.speaker_voice_base(s.speaker)),
+        }
     }
 
     /// The voice type (VTYP) actor `r` speaks with: the player's by sex

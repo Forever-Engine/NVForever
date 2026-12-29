@@ -2,6 +2,7 @@
 //! with or without its installed mods, and the last saved catalog shown when a fetch fails.
 
 use super::toggle::unless_running;
+use crate::skin_paint;
 use crate::theme;
 use super::*;
 
@@ -107,7 +108,7 @@ impl Browser {
         };
         let response = egui::Modal::new(egui::Id::unique("manage-codemod-sources")).show(ctx, |ui| {
             ui.set_width(520.0f32.min(ui.ctx().content_rect().width() - 48.0));
-            ui.heading("Manage sources");
+            skin_paint::heading(ui, "Manage sources");
             if let Some(Some(words)) = locked {
                 ui.colored_label(theme::p().gold, words);
             }
@@ -123,7 +124,7 @@ impl Browser {
             ui.strong("Add a source");
             ui.label("Paste a GitHub owner/repo or an add-source link, then check it.");
             ui.add(
-                egui::TextEdit::singleline(&mut panel.input)
+                theme::text_line(&mut panel.input)
                     .desired_width(ui.available_width())
                     .char_limit(512),
             );
@@ -200,7 +201,22 @@ impl Browser {
         panel.checking = Some((typed, receive));
         let ctx = ctx.clone();
         std::thread::spawn(move || {
-            let result = fetch_index(&repo).map(|(catalog, index)| Checked { repo, catalog, index });
+            let result = fetch_index(&repo).map(|(catalog, index)| {
+                let (extras, extras_bytes) = match fetch_extras_raw(&repo) {
+                    Ok(Some(raw)) => match SourceExtras::parse(&raw, &repo) {
+                        Ok(parsed) => (parsed, Some(raw)),
+                        Err(_) => (SourceExtras::default(), None),
+                    },
+                    Ok(None) | Err(_) => (SourceExtras::default(), None),
+                };
+                Checked {
+                    repo,
+                    catalog,
+                    index,
+                    extras,
+                    extras_bytes,
+                }
+            });
             let _ = send.send(result);
             ctx.request_repaint();
         });
@@ -222,7 +238,15 @@ impl Browser {
         match install::add_repo(home, found.repo.clone()) {
             Ok(()) => {
                 let kept = install::save_catalog(home, &found.repo, &found.index, &install::today());
+                match &found.extras_bytes {
+                    Some(bytes) => {
+                        let _ = install::save_extras(home, &found.repo, bytes);
+                    }
+                    None => install::remove_extras(home, &found.repo),
+                }
                 panel.input.clear();
+                self.pictures.clear_failed_for(&found.repo);
+                self.upsert_extras(found.repo.clone(), found.extras);
                 self.sources.push(found.repo.clone());
                 self.catalogs.push((found.repo, Ok(found.catalog)));
                 self.note = Some(match kept {
@@ -253,10 +277,12 @@ impl Browser {
         }
         self.off.retain(|r| !r.matches(repo));
         if on {
+            self.pictures.clear_failed_for(repo);
             self.fetch_sources(home, ctx, vec![repo.clone()]);
         } else {
             self.off.push(repo.clone());
             self.catalogs.retain(|(r, _)| !r.matches(repo));
+            self.extras.retain(|(r, _)| !r.matches(repo));
             self.offline.retain(|(r, _)| !r.matches(repo));
             self.source_filter = self.source_filter.take().filter(|r| !r.matches(repo));
             self.selected = self.selected.take().filter(|(r, _)| !r.matches(repo));
@@ -298,7 +324,7 @@ impl Browser {
         let (mut keep, mut both, mut cancel) = (false, false, false);
         egui::Modal::new(egui::Id::unique("remove-codemod-source")).show(ctx, |ui| {
             ui.set_max_width(420.0);
-            ui.heading("Remove source");
+            skin_paint::heading(ui, "Remove source");
             ui.label(&removal.repo.0);
             if ids.is_empty() {
                 ui.label("No code mods are installed from it.");

@@ -776,11 +776,15 @@ mod tests {
     #[test]
     fn list_choices_match_the_engines_names() {
         let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../engine/nvf-play/src/");
-        for (key, file) in [("kill-camera", "kill_cam.rs"), ("vats-style", "vats_classic.rs"), ("split-layout", "split_screen.rs"), ("smooth-terrain", "smooth_terrain.rs"), ("detached-camera-sneak", "control.rs")] {
+        for (key, file) in [("vats-style", "vats_classic.rs"), ("split-layout", "split_screen.rs"), ("smooth-terrain", "smooth_terrain.rs"), ("detached-camera-sneak", "control.rs")] {
             let src = std::fs::read_to_string(format!("{root}{file}")).unwrap();
             for name in list_choices()[key] {
                 assert!(src.contains(&format!("=> \"{name}\"")), "{key}: {name} is no longer a choice in {file}");
             }
+        }
+        let kill_cam_src = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../engine/nvf-play-photo/src/kill_cam.rs")).unwrap();
+        for name in list_choices()["kill-camera"] {
+            assert!(kill_cam_src.contains(&format!("=> \"{name}\"")), "kill-camera: {name} is no longer a choice in kill_cam.rs");
         }
         // The Difficulty row's: the engine's level names (fnv-game difficulty.rs `name`).
         let src = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../fnv-game/src/difficulty.rs")).unwrap();

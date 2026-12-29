@@ -14,7 +14,7 @@
 //!   built-in preset it opens a notice that says why and offers Duplicate (#7667). **Duplicate** writes a new file in the
 //!   Tonemapping folder under a new name and makes it active through the Graphics row, so
 //!   the pick is kept as the row keeps it.
-//! - **The panel** (`panel`, drawn with `nvf_play::tool_kit` on the tool panel,
+//! - **The panel** (`panel`, drawn with `nvf_tool_kit` on the tool panel,
 //!   `crate::tool_panel`) only asks: it pushes [`Intent`]s, which [`apply_intents`]
 //!   carries out at the next frame's `Update`, so every consumer sees a change in the same
 //!   frame. Its tabs come from one table ([`Tab`], [`rows`], `draft::field_mut` by the
@@ -248,8 +248,8 @@ struct Screen<'w> {
     menu: Option<Res<'w, nvf_play::menu::ActiveMenu>>,
     loading: Option<Res<'w, nvf_play::loading::Loading>>,
     free_cam: Option<Res<'w, nvf_play::free_cam::FreeCam>>,
-    kill_cam: Option<Res<'w, nvf_play::kill_cam::KillCam>>,
-    photo: Option<Res<'w, nvf_play::photo_mode::PhotoMode>>,
+    kill_cam: Option<Res<'w, nvf_play_photo::kill_cam::KillCam>>,
+    photo: Option<Res<'w, nvf_play_photo::photo_mode::PhotoMode>>,
     combat: Option<Res<'w, nvf_play::after_combat::AfterCombat>>,
     wheel: Option<Res<'w, nvf_play::weapon_wheel::WeaponWheel>>,
     glance: Option<Res<'w, nvf_play::pipboy::glance::Glance>>,

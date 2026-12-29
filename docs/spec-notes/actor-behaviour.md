@@ -304,33 +304,55 @@ watcher 91 in all five pairs (FAIL).
     events on the alert list.
   - Lost → Combat: any target detected again. Lost → Normal: every target below −20 and
     the alert timer run out.
-- **A cloaked hostile** (Invisibility or Chameleon at least 1, so no visual term) starts no
-  fight by being detected, and is no reason to search to an actor that knows nothing of it
-  and hears no shot of its (`Game::fights_cloaked`, `Game::knows_of`, `Detection::cloaked`)
-  [design, #9149, #9881: the simplest rule that fits every trial of the original]. The
-  trials [observed: captures of 2026-12-24, one Powder Ganger in daylight; the tables are in
-  docs/design/detection.md §9]:
-  - a player standing still with a Stealth Boy was not detected and GetPCDetectionState
-    stayed hidden, down to about 170 units, sneaking down to about 100; standing against
-    the hostile it was detected for 2.7 s;
-  - one running was detected at once out to about 1,200 units, from 600, 300 and 150, and no
-    fight began; without a Stealth Boy combat began within 0.4 s at 300 to 1,200;
-  - one shot past the hostile from 600 units, standing still: detected for about 5 s with
-    GetPCDetectionState 2, the hostile came within 148 units, no fight.
-  By the formula alone the standing player is *noticed* near the hostile (above −20): the
-  visual term is 0, but the detector's skill term stands with no target skill against it,
-  as the player does not sneak. That put the hostile on Alert, and the running player
-  straight into a fight. The detection value itself is left as the formula gives it, so
-  GetDetected and the sneak word's `[DETECTED]` still read a running one as detected, also
-  while the hostile searches after a shot.
-  - A shot, or knowing of it from before, has the actor search (Alert), whatever band it is
-    in. An actor that fights already (Combat, Lost), was hurt by the hostile, was called by
-    an ally or was set on it by a script fights it as before [hypothesis for the hit and the
-    call: not tried].
-  - Applies to every target, not the player alone [hypothesis: only the player was tried].
-  - Different here: a cloak put on in a fight ended it 1 to 2 s later in the original; ours
-    keeps the target for 10 s (alert.md §2, #9213). After the shot GetPCDetectionState was 0
-    once the player was no longer detected; ours reads 1 while the hostile searches.
+- **An NPC fights another NPC from the alert threshold, not from detection** [observed: #9213,
+  156 trials between NPCs of the base game, 2026-12-28, Searchlight Airport's runway, the
+  player far off; A an Aggressive NPC, C its real enemy, half the trials with C cloaked
+  (Chameleon 75)]:
+
+  | A's value for C | Does A fight? |
+  |---|---|
+  | -13 (700 units, C uncloaked and in front: 89) | 20 of 20, within 0.9 s (`p162e`) |
+  | -18 (1,200 units, looking away) | 16 of 16, within 1.0 s (`p162k`) |
+  | -21, -25, -29 (1,600, 2,200 and 2,900 units, looking away) | 0 of 18 (`p162i`) |
+  | rising, C coming nearer from 1,600 and 2,200 units | 24 of 24, within 0.7 s of passing -20, 20 of them before C's first shot (`p162l`) |
+
+  - So the limit lies between -21 and -19; that it is fSneakNoticedMin (-20) is a [hypothesis],
+    and so is what happens at exactly -20.
+  - The cloak does not matter for the fight. It keeps C from being detected (above 0) until C
+    fires; at the first shot it was detected within 0.1 s in 20 of 20 (`p162f`).
+  - This differs from the page's "Alert → Combat: any hostile detected" above.
+  - **NVForever** (`Game::fights_on_notice`): an NPC or creature that would attack another fights
+    it as soon as it notices it (above fSneakNoticedMin, so not at exactly -20) with nothing
+    solid between them. GetDetected keeps the measured band. As before [design]: behind a wall,
+    for the player's teammates, and with a player as the target, none of them measured (observer
+    check 9213-noticed-player-and-walls); and for a package with No Combat Alert, which fights
+    "only on full detection" [documented: §1.2]. Creatures were not tried either; they follow
+    the NPCs [hypothesis].
+- **A cloaked hostile** (Invisibility or Chameleon at least 1, so no visual term) that does
+  not sneak is fought by an actor that would attack it, detected or not [observed: #9907,
+  det_11, 48 of 48 at 300 and 1,000 units, the player and an NPC, 19 of them never read as
+  detected; p68a, p68c, p68d, p68f, p68h_0 and _2 to _5, p68i_0 to _6, all `_10085`,
+  2026-12-27: from 500 units in 30 of 30 trials within 1 s, whichever cloak (Stealth Boy,
+  Chameleon 75 or 100, Invisibility 100), before the player read as detected; from 1,500, the
+  value between -20 and 0, in 8 of 24, none of the five with Chameleon 100].
+  - Put on in a fight, no cloak ended it within 25 s (0 of 41) or 28 s (0 of 12, det_12),
+    though the player was then undetected most of the time [observed].
+  - Sneaking as well mostly keeps a fight from beginning (7 of 48) and ended 11 of 12 after
+    about 19 to 25 s [observed: det_11, det_12].
+  - The item and `SetAV Chameleon 75` read and act the same [observed].
+  - A ganger that is not the player's enemy never fought, cloaked or not [observed: the same
+    captures].
+  - **NVForever** (owner decision 2026-12-27, #10085; `cloaked_in_the_open`) [design]: in
+    plain view, not sneaking and noticed (above fSneakNoticedMin) is enough to begin the fight
+    and to hold it; GetDetected still reads the measured band. Out of view it is looked for, as
+    anyone is. It holds for every target. A shot landing beside an actor counts under a cloak
+    too [hypothesis: observer check 10122-how-near-a-shot-lands].
+  - Earlier captures, one Powder Ganger in daylight, 2026-12-24, showed no fight with a
+    standing or running player under a Stealth Boy, nor after a shot past the hostile, and one
+    under way over 1 to 2 s after the cloak went on [observed: `p52e_stealthboy_9149`,
+    `p53d_stealthboy_walk_9149`; the tables are in docs/design/detection.md §9]. They did not
+    record how the ganger stood to the player, which may be the difference [hypothesis].
+    NVForever followed them until #10085 (#9149, #9881).
   - Not known: a walk (observer check 9149-stealth-boy-walk-and-distance).
 - **Target list**: a target that drops below −20 starts a timer; when it runs out and the
   target is still undetected and not being searched for, it leaves the list [documented].

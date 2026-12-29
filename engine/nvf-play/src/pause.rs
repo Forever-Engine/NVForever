@@ -295,6 +295,7 @@ use crate::settings_view::{ControlRow, Folding, Found, RailItem, RowId, Settings
 use fnv_util::words::{tr, tr_str, trf};
 
 mod fos_import;
+pub use fos_import::{FosImporter, FosInputs, FosOutput};
 pub mod left_out_notice;
 pub mod restart_prompt;
 use crate::start_menu::{color, highlight_colors, text as sm_text, Faces, Shade, BASE, COLUMN, ITEM, LINE, RIGHT, SUB_RIGHT, SUB_WIDTH};
@@ -368,30 +369,9 @@ pub fn picture_held_in_coop(mode: MenuPause, paused: bool, state: PlayState, run
     }
 }
 
-/// Real time spent while the virtual clock stood still, and this frame's share of it.
-#[derive(Resource, Default, Debug)]
-pub struct PlayClock {
-    stopped: f32,
-    frame: Option<f32>,
-}
 
-impl PlayClock {
-    /// Real seconds spent so far while the virtual clock stood still.
-    pub fn stopped_secs(&self) -> f32 {
-        self.stopped
-    }
-
-    /// This frame's real time while the virtual clock stands still (capped at 0.25 s).
-    pub fn frame_secs(&self) -> Option<f32> {
-        self.frame
-    }
-
-    /// A clock whose frame stood still for `secs` of real time (tests).
-    #[cfg(any(test, feature = "test-fixtures"))]
-    pub fn frozen_frame(secs: f32) -> PlayClock {
-        PlayClock { stopped: 0.0, frame: Some(secs) }
-    }
-}
+// In `nvf-base` (#9334), under their old names here.
+pub use nvf_base::clock::{Paused, PlayClock};
 
 /// The clock of what goes on while a menu holds the picture: timed test aids, menu
 /// timers, the scripts' frame time.
@@ -405,7 +385,7 @@ pub struct AidTime<'w> {
 impl AidTime<'_> {
     /// Seconds since the start: the virtual clock's, plus the real time it stood still.
     pub fn elapsed_secs(&self) -> f32 {
-        self.time.elapsed_secs() + self.clock.stopped
+        self.time.elapsed_secs() + self.clock.stopped_secs()
     }
 
     /// The clock of the test aids that act on the world ([`WorldAidClock`]): the aids'
@@ -431,7 +411,7 @@ impl AidTime<'_> {
     /// The frame's time: the virtual clock's, or real time (at most 0.25 s, the virtual
     /// clock's own cap) while it stands still.
     pub fn delta_secs_f64(&self) -> f64 {
-        self.clock.frame.map_or_else(|| self.time.delta_secs_f64(), f64::from)
+        self.clock.frame_secs().map_or_else(|| self.time.delta_secs_f64(), f64::from)
     }
 }
 
@@ -634,22 +614,23 @@ pub fn stands_still(paused: bool, relative_speed: f32) -> bool {
 /// The start's loading screen (`crate::loading::StartCover`) counts on neither clock: the
 /// test aids count from when it comes down, as if the run began then.
 pub(crate) fn tick_play_clock(virt: Res<Time<Virtual>>, real: Res<Time<Real>>, loading: Option<Res<crate::loading::Loading>>, mut clock: ResMut<PlayClock>) {
-    clock.frame = virt.is_paused().then(|| real.delta_secs().min(0.25));
+    clock.begin_frame(virt.is_paused().then(|| real.delta_secs().min(0.25)));
     if loading.is_some_and(|l| l.starting()) {
         return;
     }
-    clock.stopped += clock.frame.unwrap_or(0.0);
+    let frame = clock.frame_secs().unwrap_or(0.0);
+    clock.count_stopped(frame);
     // A clock running at no speed (the classic VATS style's full stop, `crate::vats_mode`)
     // stands still too, but nothing takes the picture: the frame's time stays the
     // world's, none, and only the aids' clock goes on, so a timed key still comes.
     if stands_still(virt.is_paused(), virt.relative_speed()) {
-        clock.stopped += real.delta_secs().min(0.25);
+        clock.count_stopped(real.delta_secs().min(0.25));
     }
 }
 
 /// Pause the virtual clock while the picture is held ([`picture_held`]), while the
 /// console's free camera holds the world (`crate::free_cam`, mode 1), while photo mode
-/// does (`crate::photo_mode`, which stands the picture still), or while a seamless door's
+/// does (`nvf_play_photo::photo_mode`, which stands the picture still), or while a seamless door's
 /// black holds the game as a loading screen does (`crate::seamless::Staged::holds_world`),
 /// and let it run again after. Nothing else pauses it.
 #[allow(clippy::too_many_arguments)]
@@ -658,7 +639,7 @@ fn freeze_picture(
     paused: Res<Paused>,
     state: Res<State<PlayState>>,
     free_cam: Option<Res<crate::free_cam::FreeCam>>,
-    photo: Option<Res<crate::photo_mode::PhotoMode>>,
+    photo: Option<Res<crate::camera_hooks::PhotoModeState>>,
     hold: Res<crate::coop_hold::CoopHold>,
     seamless: Option<Res<crate::seamless::Staged>>,
     mut clock: ResMut<Time<Virtual>>,
@@ -739,9 +720,6 @@ fn fire(due: &mut Vec<f32>, now: f32) -> bool {
     due.len() < before
 }
 
-/// Whether the pause menu is the open menu.
-#[derive(Resource, Default, Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Paused(pub bool);
 
 /// The menu the pause menu is open over: the Pip-Boy (#8986), the container or the barter
 /// menu (#8995); owner requests: Esc in them pauses (`crate::pipboy::esc_pauses`,
@@ -1212,7 +1190,7 @@ enum Entry {
     Continue,
     Save,
     Load,
-    /// Back to the world in photo mode (`crate::photo_mode`), the way a controller opens it
+    /// Back to the world in photo mode (`nvf_play_photo::photo_mode`), the way a controller opens it
     /// [design].
     Photo,
     /// Co-op: the Co-op screen, `crate::lobby` (its switch and the lobby) [design].
@@ -4244,7 +4222,7 @@ struct DetailLine;
 
 
 type PauseOpenBlocks<'w> = (
-    Option<Res<'w, crate::photo_mode::PhotoMode>>,
+    Option<Res<'w, crate::camera_hooks::PhotoModeState>>,
     Option<Res<'w, crate::live_tool::LiveTool>>,
     Option<Res<'w, crate::codemod_p3f::Phase3fBridge>>,
     Option<Res<'w, crate::codemod_p3g::Phase3gBridge>>,
@@ -4294,7 +4272,7 @@ fn open(
             _ => None,
         };
     }
-    // Esc closes the weapon wheel (`crate::weapon_wheel`), photo mode (`crate::photo_mode`),
+    // Esc closes the weapon wheel (`crate::weapon_wheel`), photo mode (`nvf_play_photo::photo_mode`),
     // a live tool (`crate::live_tool`, also in the frame it closed), or an open modal
     // `ui-menus` panel (`crate::codemod_p3f`), not the game.
     // A form such as the co-op join error keeps Esc through its dismissal frame.
@@ -5120,18 +5098,34 @@ fn collect_search_keys(
     paused: Option<Res<Paused>>,
     page: Option<Res<Page>>,
     view: Option<Res<PauseView>>,
+    (native_cfg, native_state): (Option<Res<mods_native::NativeMcmConfig>>, Option<Res<mods_native::NativeMcmState>>),
     (form, live_tool, creator, chat): TypingOver,
     mut out: ResMut<SearchKeys>,
     mut capture: ResMut<crate::bindings::KeyboardCapture>,
 ) {
     let keys = keys.snapshot();
     let events: Vec<KeyboardInput> = typed.read().filter(|e| switching.as_ref().is_none_or(|s| s.allows(e))).cloned().collect();
-    // The settings page's search or typed value, or the load page's rename prompt (module notes).
-    let open = paused.is_some_and(|p| p.0) && page.zip(view).is_some_and(|(p, v)| match *p {
-        Page::Settings { .. } => v.scope == SettingsScope::Search || v.focus == SettingsFocus::SearchText || v.typed.is_some() || (v.scope == codemod_settings::SCOPE && v.code_mods.editing()),
-        Page::Load { .. } => v.rename.is_some(),
-        _ => false,
-    });
+    let native_typing = native_cfg.is_some_and(|c| c.enabled)
+        && native_state.is_some_and(|s| {
+            matches!(
+                s.focus,
+                mods_native::NativeMcmFocus::Search | mods_native::NativeMcmFocus::TextModal
+            )
+        });
+    // The settings page's search or typed value, the load page's rename prompt, or the opt-in
+    // Native MCM search / text modal (module notes).
+    let open = paused.is_some_and(|p| p.0)
+        && page.as_deref().is_some_and(|p| match *p {
+            Page::Settings { .. } => view.as_deref().is_some_and(|v| {
+                v.scope == SettingsScope::Search
+                    || v.focus == SettingsFocus::SearchText
+                    || v.typed.is_some()
+                    || (v.scope == codemod_settings::SCOPE && v.code_mods.editing())
+            }),
+            Page::Load { .. } => view.as_deref().is_some_and(|v| v.rename.is_some()),
+            Page::Mods => native_typing,
+            _ => false,
+        });
     let modifiers = keys.any_pressed([KeyCode::ControlLeft, KeyCode::ControlRight, KeyCode::AltLeft, KeyCode::AltRight, KeyCode::SuperLeft, KeyCode::SuperRight]);
     out.0 = if open { search_keys(&events, modifiers) } else { Vec::new() };
     // A live tool's text field (nvforever's visual preset editor) or the character creator's
@@ -5352,7 +5346,7 @@ fn choose(
         Option<ResMut<ReportEntry>>,
         Option<ResMut<crate::pad::capture::PadCapture>>,
         touch::Input,
-        Option<ResMut<crate::photo_mode::PhotoRequest>>,
+        Option<ResMut<crate::camera_hooks::PhotoRequest>>,
         fos_import::Inputs,
     ),
 ) {
@@ -10107,7 +10101,7 @@ mod tests {
             let mut h = SaveHeader::new(if name == "autosave" { SaveKind::Auto } else { SaveKind::Manual });
             h.saved_unix = t;
             h.player_name = "Courier".into();
-            h.location = "Goodsprings".into();
+            h.location = "Dustyhollow".into();
             list.saves.push((PathBuf::from(format!("{name}.nvfsave")), h));
         }
         app.insert_resource(list);
@@ -11026,11 +11020,11 @@ mod tests {
     #[test]
     fn save_page_lists_new_save_and_manual_slots_only_and_creates_new_slot() {
         let dir = temp_save_dir("list");
-        write_test_save(&dir, "Save 1", SaveKind::Manual, 100, 3, "Goodsprings", b"old1");
-        write_test_save(&dir, "Save 3", SaveKind::Manual, 200, 5, "Primm", b"old3");
-        write_test_save(&dir, fnv_save::AUTO_NAME, SaveKind::Auto, 300, 6, "Novac", b"auto");
-        write_test_save(&dir, fnv_save::QUICK_NAME, SaveKind::Quick, 400, 7, "Novac", b"quick");
-        write_test_save(&dir, fnv_save::SYSTEM_NAME, SaveKind::System, 500, 8, "Novac", b"sys");
+        write_test_save(&dir, "Save 1", SaveKind::Manual, 100, 3, "Dustyhollow", b"old1");
+        write_test_save(&dir, "Save 3", SaveKind::Manual, 200, 5, "Brack", b"old3");
+        write_test_save(&dir, fnv_save::AUTO_NAME, SaveKind::Auto, 300, 6, "Tully", b"auto");
+        write_test_save(&dir, fnv_save::QUICK_NAME, SaveKind::Quick, 400, 7, "Tully", b"quick");
+        write_test_save(&dir, fnv_save::SYSTEM_NAME, SaveKind::System, 500, 8, "Tully", b"sys");
 
         let mut app = resume_app();
         app.insert_resource(crate::save::SaveConfig::with_dir(Some(dir.clone())));
@@ -11058,8 +11052,8 @@ mod tests {
     #[test]
     fn save_page_overwrite_cancel_preserves_existing_file_and_accept_overwrites_for_load() {
         let dir = temp_save_dir("overwrite");
-        let save1 = write_test_save(&dir, "Save 1", SaveKind::Manual, 100, 3, "Goodsprings", b"{\"v\":1}");
-        write_test_save(&dir, "Save 2", SaveKind::Manual, 200, 5, "Primm", b"{\"v\":2}");
+        let save1 = write_test_save(&dir, "Save 1", SaveKind::Manual, 100, 3, "Dustyhollow", b"{\"v\":1}");
+        write_test_save(&dir, "Save 2", SaveKind::Manual, 200, 5, "Brack", b"{\"v\":2}");
         let orig_bytes = std::fs::read(&save1).unwrap();
 
         let mut app = resume_app();
@@ -11116,11 +11110,11 @@ mod tests {
 
         // Perform the overwrite through the regular fnv_save::write safeguard and verify
         // the Load page lists it newest-first and loads the updated file.
-        write_test_save(&dir, &reqs[0].name, reqs[0].kind, 300, 12, "Novac", b"{\"v\":99}");
+        write_test_save(&dir, &reqs[0].name, reqs[0].kind, 300, 12, "Tully", b"{\"v\":99}");
         assert!(!save1.with_extension(format!("{}.tmp", fnv_save::EXTENSION)).exists());
         let reread = fnv_save::read(&save1).unwrap();
         assert_eq!(reread.header.level, 12);
-        assert_eq!(reread.header.location, "Novac");
+        assert_eq!(reread.header.location, "Tully");
         assert_eq!(reread.body, b"{\"v\":99}");
 
         press_only(&mut app, KeyCode::KeyL);

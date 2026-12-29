@@ -607,6 +607,16 @@ pub fn skin_textures<'a>(part: &nvf_assets::actor::PreparedPart, given: Option<&
     (worn_skin, lookup)
 }
 
+/// The solid cores of a part's blended shapes ([`ActorCtx::worn_cores`]); none with the debug
+/// aid of the placed shapes' cores off (`NVF_PLAY_DEBUG_SOLID_CORES=off`, solid_cores.rs).
+fn worn_cores(ctx: &mut ActorCtx, part: &nvf_assets::actor::PreparedPart, materials: &mut [Handle<nvf_assets::NifMaterial>]) -> Vec<Option<Handle<nvf_assets::NifMaterial>>> {
+    static OFF: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if *OFF.get_or_init(crate::solid_cores::aid_off) {
+        return Vec::new();
+    }
+    ctx.worn_cores(part, materials)
+}
+
 /// The parts of a resolved actor ready to assemble, each with its index in `a.parts`:
 /// models loaded, textures, FaceGen, body skin and hair colour applied, the hair's hat
 /// variant chosen. Parts whose model cannot be loaded are left out (counted in `stats`).
@@ -759,6 +769,11 @@ pub fn part_uses(a: &Appearance, world: &ActorWorld, ctx: &mut ActorCtx, stats: 
                     materials[i] = ctx.models.materials.add(m);
                 }
             }
+        } else if !is_internal_head_part(&p.role) && world.actors.armors.get(&p.form).is_none_or(|ar| ar.slots & fnv_actor::resolve::slot::PIPBOY == 0) {
+            // Clothes, hats and glasses that blend are drawn over a solid core too. Not the
+            // Pip-Boy, whose screen layers have an order of their own (player_body.rs), nor the
+            // teeth, which blend on every actor and hide behind the lips.
+            layers = worn_cores(ctx, &part, &mut materials);
         }
         // The hair model holds a `NoHat` and a `Hat` shape (actors.md §2.4).
         let mut hidden_shapes = if p.role == "hair" { vec![if a.hat { "NoHat" } else { "Hat" }.to_string()] } else { Vec::new() };
@@ -828,9 +843,9 @@ pub fn spawn_body(
     let uses_span = info_span!("actor::part_uses").entered();
     let (part_index, uses): (Vec<usize>, Vec<PartUse>) = part_uses(&a, world, ctx, stats).into_iter().unzip();
     drop(uses_span);
-    // The race's height scales the actor [hypothesis, actors.md §3], times its own (NAM6,
-    // docs/spec-notes/actor-flags.md §5) [hypothesis].
-    let rt = rt * Affine3A::from_scale(Vec3::splat((a.race_height * a.height) as f32));
+    // Its own height (NAM6) scales the actor, else its race's [observed:
+    // docs/spec-notes/actor-flags.md §5, #8727].
+    let rt = rt * Affine3A::from_scale(Vec3::splat(a.height as f32));
     let spawned = info_span!("actor::spawn_entities").in_scope(|| spawn_actor(commands, parent, Transform::from_matrix(Mat4::from(rt)), &skel, &uses));
     crate::codemod_visual::worn_model_extras(commands, &spawned, reference, &uses, |i| {
         let part = &a.parts[part_index[i]];
@@ -849,6 +864,9 @@ pub fn spawn_body(
         // What it wears and holds follows its inventory (`outfits.rs`).
         crate::outfits::Dressed::new(world, &a, &part_index, &spawned),
     ));
+    if world.actors.races.get(&a.race).is_some_and(|r| r.child) {
+        commands.entity(spawned.root).insert(crate::furniture::ChildSize(a.height as f32));
+    }
     for e in &spawned.drawn {
         commands.entity(*e).insert(RefVisual(reference));
     }
@@ -984,9 +1002,10 @@ pub fn spawn_creature_body(
             playing.push((p.model.clone(), part));
             continue;
         }
-        let materials = part.shapes.iter().map(|s| s.material.clone()).collect();
+        let mut materials: Vec<_> = part.shapes.iter().map(|s| s.material.clone()).collect();
+        let layers = worn_cores(ctx, &part, &mut materials);
         let meshes = vec![None; part.shapes.len()];
-        uses.push(PartUse { shaped: Vec::new(), meshes, part, materials, layers: Vec::new(), hidden_shapes: Vec::new(), hidden_indices: Vec::new(), allow_partial_skin: false, by_ancestor: true, no_shadow: false });
+        uses.push(PartUse { shaped: Vec::new(), meshes, part, materials, layers, hidden_shapes: Vec::new(), hidden_indices: Vec::new(), allow_partial_skin: false, by_ancestor: true, no_shadow: false });
     }
     // A creature with no body-part models (an empty NIFZ) whose skeleton file holds its
     // skinned body is drawn from that file (#9511: Vault 87's FEVSubject, CREA
@@ -1001,9 +1020,10 @@ pub fn spawn_creature_body(
             if first_creature_report(base, &c.skeleton) {
                 info!("creature parts: {} ({base:08X}): no body-part models; {} shape(s) drawn from its skeleton {}", c.edid.as_deref().unwrap_or(""), part.shapes.len(), c.skeleton);
             }
-            let materials = part.shapes.iter().map(|s| s.material.clone()).collect();
+            let mut materials: Vec<_> = part.shapes.iter().map(|s| s.material.clone()).collect();
+            let layers = worn_cores(ctx, &part, &mut materials);
             let meshes = vec![None; part.shapes.len()];
-            uses.push(PartUse { shaped: Vec::new(), meshes, part, materials, layers: Vec::new(), hidden_shapes: Vec::new(), hidden_indices: Vec::new(), allow_partial_skin: false, by_ancestor: true, no_shadow: false });
+            uses.push(PartUse { shaped: Vec::new(), meshes, part, materials, layers, hidden_shapes: Vec::new(), hidden_indices: Vec::new(), allow_partial_skin: false, by_ancestor: true, no_shadow: false });
         }
     }
     // The creature's base scale (BNAM) on top of the reference's [hypothesis, §10.1].
@@ -1224,10 +1244,11 @@ pub(crate) fn arm_weapon(
     let bones = part.upb.clone();
     let held: Vec<&nvf_assets::anim_play::Clip> = [fnv_actor::weapon::EquipClip::Aim, fnv_actor::weapon::EquipClip::Equip].iter().filter_map(|c| stance.clips.get(c)).map(|c| &*c.clip).collect();
     let shapes = crate::weapons::spawn_model(commands, spawned, skel, stance.weapon_node, &part, &bones, &stance.holstered_off, &held);
+    // `try_`: with the body gone the shapes went with it (`weapons::attach`, #10440).
     for &e in &shapes.all {
-        commands.entity(e).insert(RefVisual(reference));
+        commands.entity(e).try_insert(RefVisual(reference));
         if let Some(weapon) = weapon {
-            commands.entity(e).insert(crate::weapons::HeldWeapon { reference, weapon });
+            commands.entity(e).try_insert(crate::weapons::HeldWeapon { reference, weapon });
         }
     }
     // Where its shots leave (`npc_combat`): the part's `ProjectileNode`.

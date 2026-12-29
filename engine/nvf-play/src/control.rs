@@ -214,12 +214,16 @@ pub struct PlayerControl {
     pub crosshair: Option<Crosshair>,
     /// The character creator's camera, while it is open.
     pub portrait: Option<Portrait>,
-    /// A kill camera has the view (`crate::kill_cam`): it counts as a third-person view,
+    /// A kill camera has the view (`nvf_play_photo::kill_cam`): it counts as a third-person view,
     /// so the body is drawn and the first-person arms are not.
     pub cinematic: bool,
     /// A minigame's camera has the view (the slot machine's, nvforever `slots_view.rs`):
     /// counted as a third-person view, as [`Self::cinematic`] is.
     pub scene_cam: bool,
+    /// The player lies knocked down or gets up, seen from outside (nvforever
+    /// `player_knockdown.rs`): counted as a third-person view, as [`Self::cinematic`] is,
+    /// while the held controls ([`ControlLocks::ALL`]) keep [`Self::pov`] in first person.
+    pub knockdown_cam: bool,
     /// A conversation's close-up from third person (`crate::dialogue_zoom`): how far the
     /// camera has travelled from its place behind the player to the first-person eye, 0 to 1.
     /// [`Self::pov`] stays the player's own.
@@ -257,6 +261,7 @@ impl Default for PlayerControl {
             portrait: None,
             cinematic: false,
             scene_cam: false,
+            knockdown_cam: false,
             talk_camera: 0.0,
             talk_orbit: false,
         }
@@ -304,9 +309,10 @@ impl PlayerControl {
 
     /// Whether the camera shows the player from outside: the player's own view, unless a
     /// conversation's close-up has come so close that the body goes
-    /// ([`TALK_CAMERA_CLOSE`]), or a camera that does (the creator's, a kill camera).
+    /// ([`TALK_CAMERA_CLOSE`]), or a camera that does (the creator's, a kill camera, a
+    /// knockdown's).
     pub fn third_person_view(&self) -> bool {
-        self.portrait.is_some() || self.cinematic || self.scene_cam || self.talk_orbit || (self.own_third_person() && self.talk_camera < TALK_CAMERA_CLOSE)
+        self.portrait.is_some() || self.cinematic || self.scene_cam || self.knockdown_cam || self.talk_orbit || (self.own_third_person() && self.talk_camera < TALK_CAMERA_CLOSE)
     }
 
     /// The heading the view looks along for a player facing `heading`: turned by the
@@ -393,32 +399,6 @@ impl Crosshair {
     }
 }
 
-/// The control groups scripts have turned off with `DisablePlayerControls` and not yet
-/// back on with `EnablePlayerControls` (docs/spec-notes/controls.md §5): the script
-/// runtime's seven flags, copied here after each frame's scripts (`script::sync_locks`).
-/// What each stops [documented: GECK wiki DisablePlayerControls, "Flag Definitions"]:
-///
-/// - `movement`: moving (and jumping, Auto Move [hypothesis]), activating world objects,
-///   and the crosshair (`activate.rs`) and health (`combat.rs`) on the HUD.
-/// - `pipboy`: opening the Pip-Boy (`menu.rs`).
-/// - `fighting`: bringing up a weapon; a weapon that is out is put away.
-/// - `pov`: third person; a third-person view goes back to first person.
-/// - `looking`: turning the view (`player::mouse_look`).
-/// - `rollover`: the prompt on world objects (`activate.rs`).
-/// - `sneaking`: sneaking; a sneaking player stands up.
-///
-/// The keys are still read; [`enforce_locks`] strikes what is locked from the frame's
-/// requests, so test aids that press controls are held like the keys.
-#[derive(Resource, Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct ControlLocks {
-    pub movement: bool,
-    pub pipboy: bool,
-    pub fighting: bool,
-    pub pov: bool,
-    pub looking: bool,
-    pub rollover: bool,
-    pub sneaking: bool,
-}
 
 /// The player's weapon, view and stance as they were when an activation idle (a drink)
 /// began (#8933): unlike [`ControlLocks::apply`] for fighting, POV and sneaking, which
@@ -563,47 +543,22 @@ pub fn drink_frozen(hold: Option<&IdleHold>) -> bool {
     hold.is_some_and(|h| h.frozen.is_some())
 }
 
-/// The groups' places in the functions' parameter lists (and in [`LockStats::held`]).
-pub mod group {
-    pub const MOVEMENT: usize = 0;
-    pub const PIPBOY: usize = 1;
-    pub const FIGHTING: usize = 2;
-    pub const POV: usize = 3;
-    pub const LOOKING: usize = 4;
-    pub const ROLLOVER: usize = 5;
-    pub const SNEAKING: usize = 6;
-    pub const NAMES: [&str; 7] = ["movement", "Pip-Boy", "fighting", "POV", "looking", "rollover text", "sneaking"];
-}
 
-impl ControlLocks {
-    /// Every group locked.
-    pub const ALL: ControlLocks = ControlLocks { movement: true, pipboy: true, fighting: true, pov: true, looking: true, rollover: true, sneaking: true };
 
-    /// From the runtime's flags, in the functions' parameter order: movement, Pip-Boy,
-    /// fighting, POV, looking, rollover text, sneaking.
-    pub fn from_flags(f: [bool; 7]) -> ControlLocks {
-        let [movement, pipboy, fighting, pov, looking, rollover, sneaking] = f;
-        ControlLocks { movement, pipboy, fighting, pov, looking, rollover, sneaking }
-    }
+// In `nvf-base` (#9334), under their old names here.
+pub use nvf_base::locks::{group, ControlLocks};
 
-    pub fn flags(&self) -> [bool; 7] {
-        [self.movement, self.pipboy, self.fighting, self.pov, self.looking, self.rollover, self.sneaking]
-    }
-
-    pub fn any(&self) -> bool {
-        *self != ControlLocks::default()
-    }
-
-    /// The locked groups by name, in parameter order.
-    pub fn names(&self) -> Vec<&'static str> {
-        self.flags().into_iter().zip(group::NAMES).filter(|(on, _)| *on).map(|(_, n)| n).collect()
-    }
-
+/// What the locks do to a frame's requests (the locks themselves are `nvf-base`'s).
+pub trait ApplyLocks {
     /// Strike from the frame's requests what is locked; returns the groups (by
     /// [`group`] index) that had something to strike. Nothing comes back by itself when
     /// a group is enabled again: the weapon stays away, the view in first person and the
     /// player standing [hypothesis: not captured].
-    pub fn apply(&self, intent: &mut MoveIntent, control: &mut PlayerControl) -> [bool; 7] {
+    fn apply(&self, intent: &mut MoveIntent, control: &mut PlayerControl) -> [bool; 7];
+}
+
+impl ApplyLocks for ControlLocks {
+    fn apply(&self, intent: &mut MoveIntent, control: &mut PlayerControl) -> [bool; 7] {
         let mut struck = [false; 7];
         if self.movement {
             let before = (*intent, *control);
@@ -1337,6 +1292,8 @@ pub fn read_controls(
     let wheel = switches.is_none_or(|s| s.vanity_wheel);
     // The player's tweak: the wheel moves the camera only with Toggle View held [design: docs/design/tweaks.md].
     let wheel = wheel && !(tweaks.as_ref().is_some_and(|t| t.camera_wheel_needs_pov) && !input.pressed(Control::TogglePov));
+    // Nor while the player is knocked down: every control is held.
+    let wheel = wheel && !c.knockdown_cam;
     if wheel && !input.wheel_consumed(scroll.delta.y) && c.third_person_view() && scroll.delta.y != 0.0 && !input.suppressed() && !input.hold.as_deref().is_some_and(|h| h.glance) && !crate::quick_loot::holds_input() && !vats.as_deref().is_some_and(|v| v.holds_view()) {
         c.distance = zoom(c.distance, scroll.delta.y);
     }
@@ -1950,6 +1907,13 @@ pub(crate) fn add_detached_camera(app: &mut App) {
         ),
     );
 }
+
+/// How high above the feet the head counts as at least for the third-person camera while the
+/// player gets up from a knockdown, game units [design]. The camera starts from the head, and
+/// a lying head is about a dozen units up: the spot at its shoulder is then so near the ground
+/// that [`place_camera`]'s wall test takes the ground for a wall and leaves the camera at the
+/// head. High enough to clear uneven ground, low enough to keep the lying body in the picture.
+pub const KNOCKDOWN_HEAD: f32 = 55.0;
 
 /// The camera: at the eye in first person; behind the shoulder in third person (turned by
 /// the orbit while circling), in front of whatever collision lies between the pivot and
@@ -3118,6 +3082,55 @@ mod tests {
         // Everything at once.
         let (mut i, mut c) = (i0, c0);
         assert_eq!(ControlLocks::ALL.apply(&mut i, &mut c), [true, false, true, true, false, false, true]);
+    }
+
+    #[test]
+    fn a_knockdown_keeps_the_outside_view_while_every_control_is_held() {
+        for pov in [Pov::First, Pov::Third] {
+            let (mut i, mut c) = (MoveIntent::default(), PlayerControl { pov, knockdown_cam: true, ..Default::default() });
+            for _ in 0..2 {
+                ControlLocks::ALL.apply(&mut i, &mut c);
+                assert!(c.pov == Pov::First && c.third_person_view());
+            }
+            c.knockdown_cam = false;
+            assert!(!c.third_person_view());
+        }
+    }
+
+    /// How far north of the player the get-up camera is, the head `head` above the feet, on
+    /// ground that rises gently to the player's right (east).
+    fn get_up_camera(head: f32) -> f32 {
+        let rise = 0.13;
+        let mut heights = [0.0; 33 * 33];
+        for (i, h) in heights.iter_mut().enumerate() {
+            *h = (i % 33) as f32 * 128.0 * rise;
+        }
+        let mut phys = PhysState::default();
+        phys.world.add_terrain((0, 0), &heights);
+        phys.world.update_queries();
+        let feet = [2048.0, 2048.0, 2048.0 * rise];
+        let mut app = App::new();
+        app.init_resource::<Time>()
+            .insert_resource(phys)
+            .insert_resource(BodyView { pivot: Some([feet[0], feet[1], feet[2] + head + 5.0]) })
+            .insert_resource(PlayerControl { knockdown_cam: true, ..Default::default() })
+            .insert_resource(Player { heading: 0.0, pitch: 0.0, eye_height: 112.0, feet, body_eye: None, body_view: None, placed: None })
+            .add_systems(Update, place_camera);
+        let camera = app.world_mut().spawn((PlayerCamera, Transform::default())).id();
+        app.update();
+        space::to_game(app.world().get::<Transform>(camera).unwrap().translation)[1] - feet[1]
+    }
+
+    #[test]
+    fn the_ground_beside_a_lying_player_is_no_wall_for_the_get_up_camera() {
+        // From the lying head itself the camera stays beside it.
+        let at = get_up_camera(12.0);
+        assert!(at > -60.0, "{at}");
+        // With the least height it is behind the player, and stays there as the head rises.
+        for head in [KNOCKDOWN_HEAD, 80.0, 112.0] {
+            let at = get_up_camera(head);
+            assert!((at + DEFAULT_DISTANCE).abs() < 1.0, "head {head}: {at}");
+        }
     }
 
     fn locked_app(locks: ControlLocks) -> App {

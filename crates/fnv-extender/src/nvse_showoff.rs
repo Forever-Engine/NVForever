@@ -20,13 +20,17 @@ pub const ON_EXPLOSION_HIT: &str = "showoff:onexplosionhit";
 pub const ON_EXPLOSION_HIT_ANY_REF: &str = "showoff:onexplosionhitanyref";
 pub const ON_PRE_PROJECTILE_EXPLODE: &str = "showoff:onpreprojectileexplode";
 pub const ON_PROJECTILE_IMPACT: &str = "showoff:onprojectileimpact";
+pub const ON_PROJECTILE_CREATE: &str = "showoff:onprojectilecreate";
+pub const ON_PROJECTILE_DESTROY: &str = "showoff:onprojectiledestroy";
 pub const ON_PRE_SCRIPTED_ACTIVATE: &str = "showoff:onprescriptedactivate";
 pub const ON_PRE_ACTIVATE_INVENTORY_ITEM: &str = "showoff:onpreactivateinventoryitem";
 pub const ON_POV_CHANGE: &str = "showoff:onpovchange";
 pub const ON_COMPLETE_OBJECTIVE: &str = "showoff:oncompleteobjective";
 pub const ON_DISPLAY_OBJECTIVE: &str = "showoff:ondisplayobjective";
 pub const ON_WEAPON_UNHOLSTER: &str = "showoff:onweaponunholster";
+pub const ON_WEAPON_HOLSTER: &str = "showoff:onweaponholster";
 pub const ON_FIRE_WEAPON: &str = "showoff:onfireweapon";
+pub const ON_SHOW_CORNER_MESSAGE: &str = "showoff:onshowcornermessage";
 
 /// Safety cap on unconsumed `ForceWeaponJamAnim` requests in headless runs where no engine
 /// drains `ShowOffState::force_jam_requests` [design].
@@ -41,6 +45,8 @@ fn num(args: &[XVal], k: usize, dflt: f64) -> f64 {
 
 /// What this module adds to `Game`.
 pub trait NvseShowoffGame {
+    fn has_showoff_player_jump_handlers(&self) -> bool;
+    fn showoff_player_jump(&mut self);
     fn explosion_hit_with_context(
         &mut self,
         explosion_ref: Option<FormId>,
@@ -72,6 +78,16 @@ pub trait NvseShowoffGame {
 }
 
 impl NvseShowoffGame for Game<'_> {
+    fn has_showoff_player_jump_handlers(&self) -> bool {
+        self.handled("showoff:onplayerjump")
+    }
+
+    fn showoff_player_jump(&mut self) {
+        if self.has_showoff_player_jump_handlers() {
+            self.dispatch_event("ShowOff:OnPlayerJump", vec![], Some(FormId::PLAYER_REF));
+        }
+    }
+
     /// ShowOff:OnExplosionHit, before a blast's damage reaches an actor: calling
     /// reference (`GetSelfAlt`) is the live `EXPL` reference (whose `GetBaseObject` is
     /// the `EXPL` form), argument 1 is the hit actor, and argument 2 is the source actor
@@ -281,8 +297,34 @@ pub(crate) trait NvseShowoffOwn {
     fn showoff_on_complete_objective(&mut self, quest: FormId, index: i32);
     fn showoff_begin_unholster(&mut self, actor: FormId);
     fn showoff_on_weapon_unholster(&mut self, actor: FormId);
+    fn showoff_on_weapon_holster(&mut self, actor: FormId);
+    fn showoff_projectile_create(&mut self, projectile: FormId);
+    fn showoff_projectile_destroy(&mut self, projectile: FormId);
     fn showoff_on_fire_weapon(&mut self, actor: FormId, weapon: FormId, dedup_same_frame: bool) -> usize;
     fn aux_timer_stopped(&mut self, owner: FormId, name: &str);
+}
+
+/// The weapon an actor has equipped, or the one the engine holds for it; 0 when unarmed.
+fn weapon_in_use(g: &mut Game, actor: FormId) -> FormId {
+    fnv_game::functions::items::equipped_weapon(g, actor)
+        .or_else(|| g.extra.get(&actor).and_then(|e| e.held_weapon))
+        .unwrap_or(FormId(0))
+}
+
+/// A placed projectile has no owner or weapon. A retired shot can still have a PROJ
+/// base, so never treat its reference as a placed projectile (ext-showoff.md §2a).
+fn projectile_event(g: &mut Game, key: &str, event: &str, projectile: FormId) {
+    if !g.handled(key) {
+        return;
+    }
+    let (owner, weapon) = if let Some(s) = g.gaps.projs.shots.get(&projectile) {
+        (s.source, s.weapon)
+    } else if g.world.peek(projectile).is_some_and(|s| !s.shot && !s.deleted() && g.data.sig(s.base) == Some(*b"PROJ")) {
+        (FormId(0), FormId(0))
+    } else {
+        return;
+    };
+    g.dispatch_event(event, vec![XVal::Ref(owner.0), XVal::Ref(weapon.0)], Some(projectile));
 }
 
 impl NvseShowoffOwn for Game<'_> {
@@ -317,6 +359,20 @@ impl NvseShowoffOwn for Game<'_> {
             vec![XVal::Ref(owner.0), XVal::Ref(weapon.0), XVal::Ref(what.0)],
             Some(projectile),
         );
+    }
+
+    /// `ShowOff:OnProjectileCreate`, once for each projectile of a shot (a shotgun's
+    /// pellets each): calling reference the projectile, arguments `(owner, weapon)`
+    /// [documented: GECK wiki ShowOff:OnProjectileCreate, ShowOff 1.50].
+    fn showoff_projectile_create(&mut self, projectile: FormId) {
+        projectile_event(self, ON_PROJECTILE_CREATE, "ShowOff:OnProjectileCreate", projectile);
+    }
+
+    /// `ShowOff:OnProjectileDestroy`, before a projectile's reference goes, so its getters
+    /// still read: calling reference and arguments as for its creation [documented: GECK
+    /// wiki ShowOff:OnProjectileDestroy, ShowOff 1.50, "about to be destroyed"].
+    fn showoff_projectile_destroy(&mut self, projectile: FormId) {
+        projectile_event(self, ON_PROJECTILE_DESTROY, "ShowOff:OnProjectileDestroy", projectile);
     }
 
     /// `ShowOff:OnPreActivateInventoryItemAlt` for scripted `EquipItem` / `UseAidItem`
@@ -485,10 +541,21 @@ impl NvseShowoffOwn for Game<'_> {
         if !self.handled(ON_WEAPON_UNHOLSTER) {
             return;
         }
-        let weapon = fnv_game::functions::items::equipped_weapon(self, actor)
-            .or_else(|| self.extra.get(&actor).and_then(|e| e.held_weapon))
-            .unwrap_or(FormId(0));
+        let weapon = weapon_in_use(self, actor);
         self.dispatch_event("ShowOff:OnWeaponUnholster", vec![XVal::Ref(weapon.0)], Some(actor));
+    }
+
+    /// `ShowOff:OnWeaponHolster`, as a weapon that was out is put away: calling reference
+    /// the actor, single argument the weapon [documented: GECK wiki
+    /// ShowOff:OnWeaponHolster, ShowOff 1.80; hypothesis: as for the unholster event,
+    /// IsWeaponOut still reads its old value inside, and the weapon is 0 when unarmed].
+    /// A dead actor's weapon leaving its hand is no holstering [design].
+    fn showoff_on_weapon_holster(&mut self, actor: FormId) {
+        if !self.handled(ON_WEAPON_HOLSTER) || self.is_dead(actor) {
+            return;
+        }
+        let weapon = weapon_in_use(self, actor);
+        self.dispatch_event("ShowOff:OnWeaponHolster", vec![XVal::Ref(weapon.0)], Some(actor));
     }
 
     /// `ShowOff:OnFireWeapon`: fired when an actor fires a ranged weapon. Calling

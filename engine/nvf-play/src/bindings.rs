@@ -115,7 +115,7 @@ pub enum Control {
     /// Run faster for AP while held (NVForever's own; acts only with NVF Features ›
     /// Advanced Movement › Sprint on, `crate::stance`).
     Sprint,
-    /// Open or close photo mode (NVForever's own; not in the game's INI, `crate::photo_mode`).
+    /// Open or close photo mode (NVForever's own; not in the game's INI, `nvf_play_photo::photo_mode`).
     PhotoMode,
     /// The Pip-Boy glance's previous and next tab (NVForever's own; they act only while the
     /// glance is up and are Q and E there, [`Control::in_glance`]).
@@ -2056,8 +2056,8 @@ pub struct ControlInput<'w, 's> {
     pub resolver: Option<Res<'w, crate::pad::resolver::PadResolver>>,
     /// Keys and buttons scripts disabled (DisableKey, DisableControl; task D6).
     pub blocked: Option<Res<'w, crate::script_input::ScriptBlocked>>,
-    /// A playing kill camera holds the gameplay controls (`crate::kill_cam`).
-    pub kill_cam: Option<Res<'w, crate::kill_cam::KillCam>>,
+    /// A playing kill camera holds the gameplay controls (`nvf_play_photo::kill_cam`).
+    pub kill_cam: Option<Res<'w, crate::camera_hooks::KillCamState>>,
     /// The Pip-Boy glance's hold on the controls ([`ControlHold`]).
     pub hold: Option<Res<'w, ControlHold>>,
     /// A text field has the keyboard ([`KeyboardCapture`]).
@@ -2065,8 +2065,8 @@ pub struct ControlInput<'w, 's> {
     pub platform_capture: Option<Res<'w, crate::pad::PlatformInputGate>>,
     pub touch_movement: Option<Res<'w, crate::touch_movement::TouchMovementInput>>,
     pub touch_switch: Option<Res<'w, crate::pad::TouchDeviceSwitch>>,
-    /// Photo mode has the keys (`crate::photo_mode`).
-    pub photo: Option<Res<'w, crate::photo_mode::PhotoMode>>,
+    /// Photo mode has the keys (`nvf_play_photo::photo_mode`).
+    pub photo: Option<Res<'w, crate::camera_hooks::PhotoModeState>>,
     /// A live tool has the screen (`crate::live_tool`).
     pub live_tool: Option<Res<'w, crate::live_tool::LiveTool>>,
     /// A screen in the world has its controls' keys and buttons ([`AskHold`]), paired with
@@ -2399,7 +2399,7 @@ pub(crate) fn pad_control_held(b: &Bindings, c: Control, resolver: Option<&crate
     }
 }
 
-pub(crate) fn pad_binding_held(binding: Option<PadInput>, pads: &crate::pad::ActionPads, sticks: Option<&crate::pad::StickButtons>) -> bool {
+pub fn pad_binding_held(binding: Option<PadInput>, pads: &crate::pad::ActionPads, sticks: Option<&crate::pad::StickButtons>) -> bool {
     match binding {
         Some(PadInput::Button(b)) => pads.iter().any(|g| g.pressed(b)),
         Some(PadInput::Stick(d)) => sticks.is_some_and(|s| s.pressed(d) && pads.iter().any(|g| d.amount(g.left_stick()) >= crate::pad::STICK_PRESS)),
@@ -2433,7 +2433,7 @@ impl ControlInput<'_, '_> {
     }
 
     /// A playing kill camera holds `c`: every control but those that open a menu or
-    /// save, so the game can still be paused or left (`crate::kill_cam`, module notes).
+    /// save, so the game can still be paused or left (`nvf_play_photo::kill_cam`, module notes).
     pub fn held(&self, c: Control) -> bool {
         self.held_by_game(c) || self.ask.1.as_ref().is_some_and(|m| m.is_consumed(c))
     }
@@ -2448,7 +2448,7 @@ impl ControlInput<'_, '_> {
         (self.kill_cam.as_ref().is_some_and(|k| k.active())
             && !matches!(c, Control::MenuMode | Control::Rest | Control::QuickSave | Control::QuickLoad)
             // The player's tweak leaves walking and running (docs/design/tweaks.md).
-            && !(crate::kill_cam::move_during() && matches!(c, Control::Forward | Control::Back | Control::SlideLeft | Control::SlideRight | Control::Run | Control::AlwaysRun | Control::AutoMove)))
+            && !(crate::camera_hooks::move_during() && matches!(c, Control::Forward | Control::Back | Control::SlideLeft | Control::SlideRight | Control::Run | Control::AlwaysRun | Control::AutoMove)))
             // The glance's own buttons on a controller ([`ControlHold`]).
             || self.hold.as_ref().is_some_and(|h| h.holds(c, self.controller()))
             || self.hold.as_ref().is_some_and(|h| h.pad_back && self.controller() && on_button(self.bindings.pad_binding(c), GamepadButton::East))
@@ -2520,7 +2520,7 @@ impl ControlInput<'_, '_> {
 
     /// Controller gesture ownership excludes physical keyboard/mouse contributions
     /// admitted by Keys With Pad. It retains the same device/action/capture gates.
-    pub(crate) fn pad_pressed(&self, c:Control)->bool {
+    pub fn pad_pressed(&self, c:Control)->bool {
         self.controller() && !self.suppressed() && !self.held(c) && self.pad_is(c,Ask::Pressed)
     }
     pub(crate) fn pad_just_pressed(&self, c:Control)->bool {
@@ -3120,6 +3120,56 @@ mod tests {
         let mut back = Bindings::game_defaults();
         read_controls(&free, &mut back, &mut vec![]);
         assert_eq!(back.get(Control::Chat), y);
+    }
+
+    /// Push to Talk takes a controller binding of any kind and keeps it in the INI (#9351); an INI
+    /// with no controller line for it leaves it unbound, so it never opens on a button another
+    /// control uses.
+    #[test]
+    fn push_to_talk_takes_a_controller_binding_and_keeps_it_in_the_ini() {
+        use GamepadButton::*;
+        let ptt = Control::VoicePushToTalk;
+        assert_eq!(Bindings::game_defaults().pad_binding(ptt), None, "no controller input is free for a default");
+        for bind in [PadBinding::Press(PadInput::Button(RightThumb)), PadBinding::Hold(Select), PadBinding::Combo { modifier: LeftTrigger, button: RightThumb }] {
+            let mut b = Bindings::game_defaults();
+            b.rebind_pad_binding(ptt, bind);
+            assert_eq!(b.pad_binding(ptt), Some(bind));
+            let text = with_controls("", &b);
+            let mut back = Bindings::game_defaults();
+            let mut bad = Vec::new();
+            read_controls(&text, &mut back, &mut bad);
+            assert!(bad.is_empty(), "{bad:?}");
+            assert_eq!(back.pad_binding(ptt), Some(bind), "{text}");
+            // Another control's binding that was on it is handed on, never shared.
+            assert!(back.pad_bindings().iter().all(|(c, x)| *x != bind || *c == ptt), "{bind:?} is no other control's too");
+        }
+        // An INI written before this has no line for it under [Controller]: still unbound.
+        let old: String = with_controls("", &Bindings::game_defaults()).lines().filter(|l| !l.starts_with("Voice: Push to Talk=None")).map(|l| format!("{l}\n")).collect();
+        let mut back = Bindings::game_defaults();
+        read_controls(&old, &mut back, &mut Vec::new());
+        assert_eq!(back.pad_binding(ptt), None);
+    }
+
+    /// Every controller input (the buttons, the D-pad, the left stick's directions; Start is the
+    /// pause menu's) is one control's by default, none twice and none overlapping, so a new
+    /// control has no free input to start on: Push to Talk, like Ping and Emote, starts
+    /// unbound on a controller and is bound under Controls (#9351; docs/design/controller.md §2).
+    #[test]
+    fn the_default_controller_inputs_are_all_used_once_and_clash_nowhere() {
+        let b = Bindings::game_defaults();
+        assert_eq!(overlaps(&b), Vec::new());
+        let presses: Vec<PadInput> = b.pad_bindings().into_iter().filter_map(|(_, x)| match x {
+            PadBinding::Press(p) => Some(p),
+            _ => None,
+        }).collect();
+        for (i, p) in presses.iter().enumerate() {
+            assert!(!presses[i + 1..].contains(p), "{p:?} is a default of two controls");
+        }
+        for (p, name) in crate::pad::PAD_NAMES {
+            if !crate::pad::RESERVED_PAD.contains(p) {
+                assert!(presses.contains(p), "{name} is free: a default for Push to Talk could go there");
+            }
+        }
     }
 
     /// Photo Mode's one binding, its opener (#3634, the maintainer's decision): no key and no

@@ -112,9 +112,54 @@ pub struct PartShape {
     /// (`fnv_nif::scene::geometry_order`): what a record's alternate textures name it by
     /// besides its name (docs/spec-notes/texture-swaps.md §2).
     pub geometry_index: usize,
+    /// `NiAVObject` bit 0 (`AppCulled`) was set on this shape block itself in the NIF:
+    /// spawned with `NifHidden` + `Visibility::Hidden` so scripts can unhide it via
+    /// `SetNifBlockFlag` while leaving it hidden and non-shadow-casting by default [design].
+    pub initial_hidden: bool,
+    /// Ancestor `NiNode`s (outermost first) whose `NiAVObject` bit 0 (`AppCulled`) was set
+    /// in the NIF, keyed by source NIF block index so duplicate-named and unnamed sibling
+    /// nodes remain distinct entities [design].
+    pub hidden_ancestors: Vec<HiddenAncestor>,
+}
+
+/// Shared logical identity for hidden-ancestor `NiNode` wrapper replicas spawned for the
+/// same `(actor_root, part_instance, source_block)` when one NIF ancestor spans distinct
+/// attachment bases. `part_instance` is monotonically allocated per spawned [`PartUse`] so
+/// incremental outfit rebuilds never collide across unrelated equipment parts [design].
+#[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NifHiddenGroup {
+    pub actor_root: Entity,
+    pub part_instance: u64,
+    pub block: usize,
+}
+
+/// Primary surfaces referencing one material block in one spawned actor part.
+#[derive(Component, Clone)]
+pub struct SharedMaterialBlock {
+    pub members: Arc<[Entity]>,
+    pub colour: [f32; 3],
+    pub mult: f32,
+}
+
+static NEXT_PART_INSTANCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+/// A hidden ancestor `NiNode` recorded during NIF preparation, retaining source block
+/// identity alongside its optional display name [design].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HiddenAncestor {
+    /// Position in the named rigid chain, excluding folded unnamed nodes.
+    pub rigid_depth: Option<usize>,
+    pub block: usize,
+    pub name: Option<String>,
 }
 
 impl PartShape {
+    /// Whether this shape is initially hidden in the NIF either on itself or via an
+    /// ancestor `NiNode` [design].
+    pub fn is_initially_hidden(&self) -> bool {
+        self.initial_hidden || !self.hidden_ancestors.is_empty()
+    }
+
     /// For tests in other crates (nvforever player_body.rs): a skinned shape named `name`
     /// drawing mesh `cpu` (its `mesh` handle the default) with `partitions` and bones
     /// `bones`, no material, no transform.
@@ -126,6 +171,7 @@ impl PartShape {
             props: Props::default(), cpu: Arc::new(cpu), skin: Some((Handle::default(), bones)), skin_blocks: Vec::new(),
             transform: Affine3A::IDENTITY, cap: false, partitions: Arc::new(partitions),
             ancestors: Vec::new(), own: Affine3A::IDENTITY, geometry_index: 0,
+            initial_hidden: false, hidden_ancestors: Vec::new(),
         }
     }
 
@@ -133,6 +179,21 @@ impl PartShape {
     pub fn stored_look(&self) -> crate::material_anim::StoredLook {
         let (emissive, mult) = self.props.emissive_parts();
         crate::material_anim::StoredLook(crate::material_anim::Look::stored(emissive, mult, self.props.alpha_part()))
+    }
+
+    /// The display binding uses source properties before replacing the texture.
+    pub fn unbacked_display(&self) -> bool {
+        self.props.unbacked()
+    }
+
+    /// Extra page art must not acquire the main glow's hidden-bit override.
+    pub fn visible_glow_sibling(&self, glow: &Self) -> bool {
+        !self.is_initially_hidden() && self.props.glow_sibling(&glow.props)
+    }
+
+    /// Only an authored hidden sibling can shade an unbacked menu display.
+    pub fn shades_display(&self, display: &Self) -> bool {
+        self.initial_hidden && self.props.shades(&display.props)
     }
 
     /// The diffuse texture the model names (NIF texture path), if any.
@@ -170,6 +231,8 @@ impl PartShape {
             ancestors: Vec::new(),
             own: Affine3A::IDENTITY,
             geometry_index: 0,
+            initial_hidden: false,
+            hidden_ancestors: Vec::new(),
         }
     }
 }
@@ -211,6 +274,8 @@ pub struct PreparedPart {
     pub extra_data: Arc<crate::NifExtraData>,
     /// `Prn`: the bone rigid shapes hang from.
     pub prn: Option<String>,
+    /// The root node's name, when the NIF gives it one (e.g. `"PipBoyArm"`).
+    pub root_name: Option<String>,
     /// The root node's own transform (NIF space).
     pub root: Affine3A,
     /// The part's `ProjectileNode…` nodes (where a creature's body weapon fires from)
@@ -288,6 +353,24 @@ impl PreparedPart {
     }
 }
 
+/// The core of `source` ([`crate::nif_spawn::worn_core`]) another actor still draws, else a
+/// new one, noted in `cores`; `None` when it has none. Cores that are gone leave the notes
+/// when a new one is made.
+fn shared_core(
+    cores: &mut HashMap<AssetId<NifMaterial>, AssetId<NifMaterial>>,
+    materials: &mut Assets<NifMaterial>,
+    source: &Handle<NifMaterial>,
+    solid: crate::texture::SolidTexels,
+) -> Option<Handle<NifMaterial>> {
+    if let Some(core) = cores.get(&source.id()).and_then(|&id| materials.get_strong_handle(id)) {
+        return Some(core);
+    }
+    let core = materials.add(crate::nif_spawn::worn_core(materials.get(source)?, solid)?);
+    cores.retain(|_, id| materials.contains(*id));
+    cores.insert(source.id(), core.id());
+    Some(core)
+}
+
 /// Prepared skeletons and parts by archive path; `None` remembers a failure. Materials
 /// with a replaced base texture are cached by (path, shape, texture).
 #[derive(Resource, Default)]
@@ -295,6 +378,10 @@ pub struct ActorParts {
     skeletons: HashMap<String, Option<Arc<PreparedSkeleton>>>,
     parts: HashMap<String, Option<Arc<PreparedPart>>>,
     materials: HashMap<(String, usize, String), Handle<NifMaterial>>,
+    /// The solid core made of a worn blended material ([`ActorCtx::worn_cores`]), by its
+    /// source, so everyone in the same outfit draws one core material. Weak: the actors
+    /// hold the cores, and one nobody wears any more is made again when asked for.
+    cores: HashMap<AssetId<NifMaterial>, AssetId<NifMaterial>>,
     clips: HashMap<String, Option<Arc<Clip>>>,
     /// Skeletons read and parsed on a worker thread ([`ActorCtx::parts_ready`]), waiting
     /// for [`ActorCtx::skeleton`], with when they came in; and the reads under way.
@@ -304,7 +391,7 @@ pub struct ActorParts {
     /// taken in by [`ActorParts::take_fetched`].
     preparing: HashMap<String, Task<PartPrepared>>,
     /// KF clips being read on a worker thread ([`ActorCtx::clip_ready`]).
-    clip_reads: HashMap<String, Task<Result<Clip, String>>>,
+    clip_reads: HashMap<String, Task<Result<Arc<Clip>, String>>>,
     /// Textures an actor's materials name beyond its parts' own (a part's or the race's
     /// skin texture and the normal map beside it) being read on a worker thread
     /// ([`ActorCtx::textures_ready`]), by resolved path; and those whose read gave
@@ -327,6 +414,11 @@ fn read_clip(data: &GameData, path: &str) -> Result<Clip, String> {
         clip.check()?;
         Ok(clip)
     })
+}
+
+/// The clip at `path` (normalized), one copy for every reader ([`GameData::shared_clip`]).
+fn shared_clip(data: &GameData, path: &str) -> Result<Arc<Clip>, String> {
+    data.shared_clip(path, || read_clip(data, path))
 }
 
 /// The first controller sequence of the KF file at `path`, read now and not cached
@@ -374,7 +466,7 @@ impl ClipSource for ClipReader {
     fn clip(&mut self, path: &str) -> Option<Arc<Clip>> {
         let key = fnv_vfs::normalize(path);
         let data = &self.data;
-        self.clips.entry(key).or_insert_with_key(|key| read_clip(data, key).ok().map(Arc::new)).clone()
+        self.clips.entry(key).or_insert_with_key(|key| shared_clip(data, key).ok()).clone()
     }
 }
 
@@ -514,7 +606,7 @@ impl ActorParts {
             return;
         }
         let (data, job) = (data.clone(), key.clone());
-        let task = crate::read_pool::read_pool().spawn(async move { read_clip(&data, &job) });
+        let task = crate::read_pool::read_pool().spawn(async move { shared_clip(&data, &job) });
         self.clip_reads.insert(key, task);
     }
 
@@ -536,7 +628,7 @@ impl ActorParts {
 
     /// Synchronous callers join an existing read. Frame-sensitive callers check
     /// readiness first so an unfinished read can complete between frames.
-    fn resolve_clip(&mut self, key: String, read: impl FnOnce(&str) -> Result<Clip, String>) -> Option<Arc<Clip>> {
+    fn resolve_clip(&mut self, key: String, read: impl FnOnce(&str) -> Result<Arc<Clip>, String>) -> Option<Arc<Clip>> {
         if let Some(cached) = self.clips.get(&key) {
             return cached.clone();
         }
@@ -549,9 +641,9 @@ impl ActorParts {
 
     /// Keep a clip read (or its failure) under `key`. A KF file the game does not have is
     /// no failure: callers ask for clips an actor may or may not have (#2277).
-    fn store_clip(&mut self, key: String, read: Result<Clip, String>) -> Option<Arc<Clip>> {
+    fn store_clip(&mut self, key: String, read: Result<Arc<Clip>, String>) -> Option<Arc<Clip>> {
         let c = match read {
-            Ok(c) => Some(Arc::new(c)),
+            Ok(c) => Some(c),
             Err(e) if e == ABSENT => {
                 debug!("{key}: no such clip");
                 None
@@ -597,6 +689,19 @@ pub struct ActorCtx<'a, 'w> {
     pub models: &'a mut ModelCtx<'w>,
 }
 
+/// Log each base texture whose worn shapes have a solid core ([`ActorCtx::worn_cores`]) once a
+/// run (the smoke scenario `worn-blend-solid-core` reads the line).
+fn note_worn_core(texture: &str) {
+    static SEEN: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+    let t = texture.to_ascii_lowercase();
+    if let Ok(mut seen) = SEEN.lock() {
+        if !seen.contains(&t) {
+            info!("worn blended shape drawn over its solid core: {t}");
+            seen.push(t);
+        }
+    }
+}
+
 /// One part to assemble, with its per-actor choices.
 #[derive(Debug, Clone)]
 pub struct PartUse {
@@ -605,7 +710,8 @@ pub struct PartUse {
     pub materials: Vec<Handle<NifMaterial>>,
     /// Per shape, a second material the shape is drawn with again, from an entity of its
     /// own beside the first (the blended layer of a hair model over its solid core,
-    /// `nif_spawn::hair_model_layer`); empty or `None`: drawn once.
+    /// `nif_spawn::hair_model_layer`, or a worn blended shape over its own,
+    /// [`ActorCtx::worn_cores`]); empty or `None`: drawn once.
     pub layers: Vec<Option<Handle<NifMaterial>>>,
     /// Per shape, a replacement mesh (e.g. FaceGen-morphed), or `None` for the prepared one.
     pub meshes: Vec<Option<Handle<Mesh>>>,
@@ -925,6 +1031,26 @@ impl ActorCtx<'_, '_> {
         p
     }
 
+    /// Give the blended shapes of `part` that have solid texels their solid core
+    /// (`nif_spawn::worn_core`): `materials` gets the core and the returned list
+    /// ([`PartUse::layers`]) the blended material drawn over it. Empty when no shape has one.
+    /// Dismemberment caps are left as they are.
+    pub fn worn_cores(&mut self, part: &PreparedPart, materials: &mut [Handle<NifMaterial>]) -> Vec<Option<Handle<NifMaterial>>> {
+        let mut layers = Vec::new();
+        for (i, handle) in materials.iter_mut().enumerate() {
+            if part.shapes.get(i).is_none_or(|s| s.cap) {
+                continue;
+            }
+            let Some(texture) = self.models.materials.get(&*handle).and_then(|m| m.extension.solid_core.as_ref()).map(|s| s.texture.clone()) else { continue };
+            let solid = self.models.textures.worker_textures().solid_texels(&texture, &self.models.data);
+            let Some(core) = shared_core(&mut self.cache.cores, &mut self.models.materials, handle, solid) else { continue };
+            note_worn_core(&texture);
+            layers.resize(part.shapes.len(), None);
+            layers[i] = Some(std::mem::replace(handle, core));
+        }
+        layers
+    }
+
     /// The part at `path` with a record's alternate textures on the shapes they name
     /// (`fnv_world::alt_textures`, docs/spec-notes/texture-swaps.md): a copy whose shapes'
     /// properties and materials carry the texture sets, cached by the list. No list: the
@@ -967,7 +1093,7 @@ impl ActorCtx<'_, '_> {
         let ready = self.cache.poll_clip(&key);
         if !ready && !self.cache.clip_reads.contains_key(&key) {
             let (data, job) = ((*self.models.data).clone(), key.clone());
-            let task = crate::read_pool::read_pool().spawn(async move { read_clip(&data, &job) });
+            let task = crate::read_pool::read_pool().spawn(async move { shared_clip(&data, &job) });
             self.cache.clip_reads.insert(key, task);
         }
         ready
@@ -975,7 +1101,7 @@ impl ActorCtx<'_, '_> {
 
     /// The first controller sequence of the KF file at `path` (loaded on first use).
     pub fn clip(&mut self, path: &str) -> Option<Arc<Clip>> {
-        self.cache.resolve_clip(fnv_vfs::normalize(path), |key| read_clip(&self.models.data, key))
+        self.cache.resolve_clip(fnv_vfs::normalize(path), |key| shared_clip(&self.models.data, key))
     }
 
     /// The material of shape `i` of the part at `path` with its base texture replaced by
@@ -1084,10 +1210,8 @@ pub(crate) fn prepare_part_into(sink: &mut impl ModelSink, path: &str, nif: Nif,
     let objects = scene_objects(&file, &dec);
     let by_block: HashMap<usize, &SceneObject> = objects.iter().map(|o| (o.block, o)).collect();
     let shaded = shaded_model(&file, &dec);
-    let hidden_self = |b: usize| {
-        dec.blocks[b].as_ref().ok().and_then(|s| s.int("flags")).unwrap_or(0) & 1 != 0
-            || is_editor_marker(by_block.get(&b).and_then(|o| o.name.as_deref()))
-    };
+    let is_marker = |b: usize| is_editor_marker(by_block.get(&b).and_then(|o| o.name.as_deref()));
+    let hidden_flag = |b: usize| dec.blocks[b].as_ref().ok().and_then(|s| s.int("flags")).unwrap_or(0) & 1 != 0;
     let mut out = PreparedPart {
         extra_data: Arc::new(crate::NifExtraData::from_decoded(&file, &dec)),
         ..default()
@@ -1098,6 +1222,7 @@ pub(crate) fn prepare_part_into(sink: &mut impl ModelSink, path: &str, nif: Nif,
     // `Prn` on the root node (actors.md §1.2).
     if let Some(r) = objects.iter().find(|o| o.parent.is_none()) {
         out.root = affine(&r.transform);
+        out.root_name = r.name.clone().filter(|n| !n.is_empty());
     }
     if let Some(root) = objects.iter().find(|o| o.parent.is_none()).and_then(|o| dec.blocks[o.block].as_ref().ok()) {
         for &e in root.refs("extra_data").unwrap_or_default() {
@@ -1143,7 +1268,10 @@ pub(crate) fn prepare_part_into(sink: &mut impl ModelSink, path: &str, nif: Nif,
         let own = if o.parent.is_some() { affine(&o.transform) } else { Affine3A::IDENTITY };
         let mut t = own;
         let mut ancestors = Vec::new();
-        let mut hidden = hidden_self(o.block);
+        let mut marker = is_marker(o.block);
+        let initial_hidden = hidden_flag(o.block);
+        let mut hidden_ancestors = Vec::new();
+        let mut named_count = 0;
         let mut cur = o.parent;
         let mut depth = 0;
         while let Some(p) = cur {
@@ -1152,19 +1280,32 @@ pub(crate) fn prepare_part_into(sink: &mut impl ModelSink, path: &str, nif: Nif,
                 t = affine(&po.transform) * t;
                 ancestors.push((po.name.clone(), affine(&po.transform)));
             }
-            hidden |= hidden_self(p);
+            marker |= is_marker(p);
+            if hidden_flag(p) {
+                let rigid_depth = po.name.as_ref().filter(|n| !n.is_empty()).map(|_| named_count);
+                hidden_ancestors.push(HiddenAncestor { block: p, name: po.name.clone(), rigid_depth });
+            }
+            if po.name.as_ref().is_some_and(|n| !n.is_empty()) {
+                named_count += 1;
+            }
             cur = po.parent;
             depth += 1;
             if depth > 512 {
                 break;
             }
         }
-        if hidden {
+        hidden_ancestors.reverse();
+        // Convert leaf-first offsets to root-first chain depths. Names can repeat.
+        for anc in &mut hidden_ancestors {
+            anc.rigid_depth = anc.rigid_depth.map(|below| named_count - 1 - below);
+        }
+        if marker {
             continue;
         }
         let Ok(shape) = &dec.blocks[o.block] else { continue };
         let Some(data) = shape.block_ref("data").and_then(|r| dec.get(r)) else { continue };
         let mut props = shape_props(&file, &dec, o, &by_block);
+        props.actor_parent = o.parent;
         if props.is_helper(shaded) {
             continue;
         }
@@ -1270,6 +1411,8 @@ pub(crate) fn prepare_part_into(sink: &mut impl ModelSink, path: &str, nif: Nif,
             ancestors,
             own,
             geometry_index: order.get(&o.block).copied().unwrap_or(usize::MAX),
+            initial_hidden,
+            hidden_ancestors,
         });
     }
     out.skin_nodes = Arc::new(skin_nodes);
@@ -1493,6 +1636,55 @@ pub fn creature_rigid_chain(skel: &PreparedSkeleton, part: &PreparedPart, s: &Pa
     (bone, chain, shape_local.unwrap_or(acc))
 }
 
+/// The named node chain and shape-local transform for a rigid (non-creature) part shape
+/// under its attachment bone, preserving the NIF's root and intermediate named `NiNode`s
+/// so `GetChildBlocks` and scripted `SetNifBlock*` transforms on the part root (such as
+/// `"PipBoyArm"` under `"Bip01 L ForeTwist"`) move the entire part together rather than
+/// detaching the first leaf shape (`PipBoyArm:0`) from its siblings [observed: `fnvtool
+/// nif decode` on `Fallout - Meshes.bsa`, `pipboy3000\pipboyarm.nif` has identity root
+/// `PipBoyArm`, direct leaves `PipBoyArm:0` / `PipBoyArm:1`, and named child `NiNode`s
+/// `pipboyscreen`, `RadNeedle`, `TabKnob`, `ScrollKnob`, `StatsGlow`, `ItemsGlow`,
+/// `DataGlow` (`docs/spec-notes/actors.md` §1.2); design: unnamed intermediate nodes fold
+/// into the child node or leaf below them, and parts with no `root_name` and no named
+/// ancestors keep an empty chain].
+///
+/// The product of `chain` transforms followed by the returned shape-local transform equals
+/// `frame * s.transform`.
+pub fn rigid_part_chain(part: &PreparedPart, frame: Affine3A, s: &PartShape) -> (Vec<(Option<String>, Affine3A)>, Affine3A) {
+    let mut named: Vec<(String, Affine3A)> = Vec::new();
+    let mut acc = if s.ancestors.is_empty() { s.transform } else { s.own };
+    let mut shape_local = None;
+    for (name, t) in &s.ancestors {
+        match name.as_ref().filter(|n| !n.is_empty()) {
+            Some(n) => {
+                match named.last_mut() {
+                    Some(last) => last.1 = acc,
+                    None => shape_local = Some(acc),
+                }
+                named.push((n.clone(), Affine3A::IDENTITY));
+                acc = *t;
+            }
+            None => acc = *t * acc,
+        }
+    }
+    if let Some(root_name) = part.root_name.as_ref().filter(|n| !n.is_empty()).cloned() {
+        match named.last_mut() {
+            Some(last) => last.1 = acc,
+            None => shape_local = Some(acc),
+        }
+        let mut chain: Vec<(Option<String>, Affine3A)> = Vec::with_capacity(1 + named.len());
+        chain.push((Some(root_name), frame));
+        chain.extend(named.into_iter().rev().map(|(n, t)| (Some(n), t)));
+        (chain, shape_local.unwrap_or(acc))
+    } else if let Some(last) = named.last_mut() {
+        last.1 = frame * acc;
+        let chain = named.into_iter().rev().map(|(n, t)| (Some(n), t)).collect();
+        (chain, shape_local.unwrap_or(acc))
+    } else {
+        (Vec::new(), frame * acc)
+    }
+}
+
 /// Make a skinned shape that is drawn rigidly (a weapon's or a held object's shape hung
 /// from a bone, or a part whose bones the skeleton lacks) a valid skinned draw: a skin of
 /// `joints` joints that are all the shape's own entity `e`, with identity inverse bind
@@ -1531,6 +1723,13 @@ pub struct SpawnedActor {
     /// name, entity and local transform, for the actor's clips to drive
     /// (`BlendPlayer::add_part_node`).
     pub part_nodes: Vec<(String, Entity, Transform)>,
+    /// Hidden-ancestor `NiNode` entities (rigid nodes or wrappers) spawned for each part `(part_index, entity)`
+    /// so equipment removal/reload despawns owned wrappers alongside drawn shapes [design].
+    pub hidden_wrappers: Vec<(usize, Entity)>,
+    /// Top-level named rigid part root entities spawned directly under a skeleton bone
+    /// ([`rigid_part_chain`]), paired with their part index so outfit replacement can
+    /// despawn removed rigid part subtrees without leaving empty `NiNode` entities behind.
+    pub rigid_roots: Vec<(usize, Entity)>,
 }
 
 /// Spawn an actor under `parent`: the skeleton's nodes (root at `transform`), then every
@@ -1547,7 +1746,17 @@ pub fn spawn_actor(commands: &mut Commands, parent: Entity, transform: Transform
     for (i, p) in skel.parents.iter().enumerate().skip(1) {
         commands.entity(nodes[p.unwrap_or(0)]).add_child(nodes[i]);
     }
-    let mut out = SpawnedActor { root: nodes[0], nodes, drawn: Vec::new(), part_of: Vec::new(), shape_of: Vec::new(), unbound: 0, part_nodes: Vec::new() };
+    let mut out = SpawnedActor {
+        root: nodes[0],
+        nodes,
+        drawn: Vec::new(),
+        part_of: Vec::new(),
+        shape_of: Vec::new(),
+        unbound: 0,
+        part_nodes: Vec::new(),
+        hidden_wrappers: Vec::new(),
+        rigid_roots: Vec::new(),
+    };
     commands.entity(out.root).insert(LiveSkeleton::new(skel, &out.nodes));
     spawn_parts(commands, skel, parts, &mut out);
     out
@@ -1839,7 +2048,15 @@ pub fn spawn_parts(commands: &mut Commands, skel: &PreparedSkeleton, parts: &[Pa
     // The part nodes spawned so far ([`creature_rigid_chain`]), by part and the way down
     // to them, so that a part's shapes under one node share it.
     let mut chains: HashMap<(usize, Vec<Option<String>>), Entity> = HashMap::new();
+    // Include the parent and hidden source block so equal names cannot merge flags.
+    let mut rigid_nodes = HashMap::new();
+    // Identity hidden-ancestor `NiNode` wrappers keyed by `(part_index, parent_entity,
+    // source_block)` so sibling shapes under the same hidden NIF block share one entity
+    // while duplicate-named and unnamed sibling nodes stay distinct [design].
+    let mut hidden_wrappers: HashMap<(usize, Entity, usize), Entity> = HashMap::new();
     for (pi, u) in parts.iter().enumerate() {
+        let mut blocks: HashMap<i32, (usize, Vec<Entity>)> = HashMap::new();
+        let part_instance = NEXT_PART_INSTANCE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let mut skin_attachment = SkinAttachment::default();
         let bone = skel.by_name.get(u.part.attach_bone()).copied();
         let rigid_frame = bone.filter(|_| !u.by_ancestor).map(|b| rigid_part_frame(skel, b, &u.part));
@@ -1872,9 +2089,34 @@ pub fn spawn_parts(commands: &mut Commands, skel: &PreparedSkeleton, parts: &[Pa
             // The shape, and its second layer where it has one (`PartUse::layers`): the
             // same mesh at the same place under the same bones.
             let layer = u.layers.get(i).cloned().flatten();
-            for material in std::iter::once(material).chain(layer) {
+            for (layer_index, material) in std::iter::once(material).chain(layer).enumerate() {
+                let rigid = s.skin.is_none() && rigid_frame.is_some();
+                let mut wrap_hidden = |commands: &mut Commands, mut base: Entity, wrappers: &mut Vec<(usize, Entity)>| -> Entity {
+                    for anc in &s.hidden_ancestors {
+                        if rigid && anc.rigid_depth.is_some() {
+                            continue;
+                        }
+                        base = *hidden_wrappers.entry((pi, base, anc.block)).or_insert_with(|| {
+                            let mut ec = commands.spawn((
+                                Transform::IDENTITY,
+                                crate::NifHidden,
+                                Visibility::Hidden,
+                                NifHiddenGroup { actor_root: out.root, part_instance, block: anc.block },
+                                ChildOf(base),
+                            ));
+                            if let Some(name) = &anc.name {
+                                ec.insert(Name::new(name.clone()));
+                            }
+                            let id = ec.id();
+                            wrappers.push((pi, id));
+                            id
+                        });
+                    }
+                    base
+                };
                 let e = match (&s.skin, joints.clone()) {
                     (Some((binds, _)), Some(joints)) => {
+                        let parent = wrap_hidden(commands, nodes[0], &mut out.hidden_wrappers);
                         let e = commands
                             .spawn((
                                 Mesh3d(mesh.clone()),
@@ -1884,13 +2126,14 @@ pub fn spawn_parts(commands: &mut Commands, skel: &PreparedSkeleton, parts: &[Pa
                                 DynamicSkinnedMeshBounds,
                             ))
                             .id();
-                        commands.entity(nodes[0]).add_child(e);
+                        commands.entity(parent).add_child(e);
                         e
                     }
                     (Some((_, names)), None) => {
                         // Bones missing from the skeleton: draw the bind pose at the root.
+                        let parent = wrap_hidden(commands, nodes[0], &mut out.hidden_wrappers);
                         let e = commands.spawn((Mesh3d(mesh.clone()), MeshMaterial3d(material), Transform::from_matrix(Mat4::from(s.transform)))).id();
-                        commands.entity(nodes[0]).add_child(e);
+                        commands.entity(parent).add_child(e);
                         skin_in_place(commands, e, names.len());
                         e
                     }
@@ -1913,11 +2156,36 @@ pub fn spawn_parts(commands: &mut Commands, skel: &PreparedSkeleton, parts: &[Pa
                                 }
                                 (at, local)
                             }
-                            Some(b) => (nodes[b], rigid_frame.unwrap() * s.transform),
+                            Some(b) => {
+                                let (chain, local) = rigid_part_chain(&u.part, rigid_frame.unwrap(), s);
+                                let mut at = nodes[b];
+                                for (depth, (name, t)) in chain.into_iter().enumerate() {
+                                    let hidden = s.hidden_ancestors.iter().find(|a| a.rigid_depth == Some(depth));
+                                    let key = (pi, at, name.clone(), hidden.map(|a| a.block));
+                                    at = *rigid_nodes.entry(key).or_insert_with(|| {
+                                        let local = Transform::from_matrix(Mat4::from(t));
+                                        let e = match name {
+                                            Some(n) => commands.spawn((Name::new(n), local, Visibility::Inherited, ChildOf(at))).id(),
+                                            None => commands.spawn((local, Visibility::Inherited, ChildOf(at))).id(),
+                                        };
+                                        if let Some(anc) = hidden {
+                                            let group = NifHiddenGroup { actor_root: out.root, part_instance, block: anc.block };
+                                            commands.entity(e).insert((crate::NifHidden, Visibility::Hidden, group));
+                                            out.hidden_wrappers.push((pi, e));
+                                        }
+                                        if depth == 0 {
+                                            out.rigid_roots.push((pi, e));
+                                        }
+                                        e
+                                    });
+                                }
+                                (at, local)
+                            }
                             None => (nodes[0], s.transform),
                         };
+                        let parent = wrap_hidden(commands, at, &mut out.hidden_wrappers);
                         let e = commands.spawn((Mesh3d(mesh.clone()), MeshMaterial3d(material), Transform::from_matrix(Mat4::from(local)))).id();
-                        commands.entity(at).add_child(e);
+                        commands.entity(parent).add_child(e);
                         e
                     }
                 };
@@ -1934,12 +2202,26 @@ pub fn spawn_parts(commands: &mut Commands, skel: &PreparedSkeleton, parts: &[Pa
                 if u.no_shadow {
                     commands.entity(e).insert(bevy::light::NotShadowCaster);
                 }
+                if s.initial_hidden {
+                    commands.entity(e).insert((crate::NifHidden, Visibility::Hidden));
+                }
                 if uses_extra {
                     skin_attachment.owners.push(e);
+                }
+                if let (0, Some(block)) = (layer_index, s.props.material_block) {
+                    blocks.entry(block).or_insert_with(|| (i, Vec::new())).1.push(e);
                 }
                 out.drawn.push(e);
                 out.part_of.push(pi);
                 out.shape_of.push(i);
+            }
+        }
+        for (index, entities) in blocks.into_values() {
+            if entities.len() < 2 { continue; }
+            let (colour, mult) = u.part.shapes[index].props.emissive_parts();
+            let shared = SharedMaterialBlock { members: entities.into(), colour, mult };
+            for &entity in shared.members.iter() {
+                commands.entity(entity).insert(shared.clone());
             }
         }
         skin_attachment.finish(commands, out.root, skel, &nodes);
@@ -1982,8 +2264,39 @@ pub fn probe_skeleton(data: &GameData, path: &str) -> Result<PreparedSkeleton, S
 }
 
 #[cfg(test)]
+#[path = "actor_rigid_hierarchy_tests.rs"]
+mod rigid_hierarchy_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Everyone in the same outfit draws one core material; one that is gone is made again,
+    /// and leaves no note behind.
+    #[test]
+    fn actors_share_the_core_of_a_worn_material() {
+        use crate::texture::SolidTexels;
+        let (mut cores, mut materials) = (HashMap::new(), Assets::<NifMaterial>::default());
+        let mut blend = NifMaterial::default();
+        blend.base.alpha_mode = AlphaMode::Blend;
+        let image = Handle::<Image>::default();
+        blend.extension.solid_core = Some(crate::nif_material::SolidCoreSource { texture: "textures\\armor\\a.dds".into(), image: image.id(), animated: false });
+        blend.base.base_color_texture = Some(image);
+        let (a, b) = (materials.add(blend.clone()), materials.add(blend));
+        let first = shared_core(&mut cores, &mut materials, &a, SolidTexels::Whole).expect("a core");
+        assert_eq!(shared_core(&mut cores, &mut materials, &a, SolidTexels::Whole), Some(first.clone()));
+        let other = shared_core(&mut cores, &mut materials, &b, SolidTexels::Whole).expect("a core");
+        assert_ne!(other, first, "another material has its own");
+        assert_eq!(materials.len(), 4);
+        materials.remove(&first);
+        let again = shared_core(&mut cores, &mut materials, &a, SolidTexels::Whole).expect("made again");
+        assert!(materials.contains(&again) && again != first);
+        materials.remove(&other);
+        materials.remove(&again);
+        shared_core(&mut cores, &mut materials, &a, SolidTexels::Whole).expect("made again");
+        assert_eq!(cores.len(), 1, "the other's note is gone");
+        assert!(shared_core(&mut HashMap::new(), &mut materials, &a, SolidTexels::None).is_none(), "glass");
+    }
 
     #[test]
     fn missing_pauldron_vertices_follow_their_own_arm() {
@@ -2010,6 +2323,7 @@ mod tests {
             props: Props::default(), cpu: Arc::new(mesh), skin: None, skin_blocks: Vec::new(),
             transform: Affine3A::IDENTITY, cap: false, partitions: Arc::default(),
             ancestors: Vec::new(), own: Affine3A::IDENTITY, geometry_index: 0,
+            initial_hidden: false, hidden_ancestors: Vec::new(),
         }
     }
 
@@ -2396,6 +2710,8 @@ mod tests {
             ancestors,
             own,
             geometry_index: 0,
+            initial_hidden: false,
+            hidden_ancestors: Vec::new(),
         };
         let mut part = PreparedPart::default();
         // Screen01 (not a bone) under the part's copy of Bip01 Head: hangs from the head
@@ -2441,6 +2757,8 @@ mod tests {
             ancestors,
             own,
             geometry_index: 0,
+            initial_hidden: false,
+            hidden_ancestors: Vec::new(),
         };
         let product = |b: usize, chain: &[(Option<String>, Affine3A)], local: Affine3A| (b, chain.iter().fold(Affine3A::IDENTITY, |acc, (_, t)| acc * *t) * local);
         let close = |a: Affine3A, b: Affine3A| Mat4::from(a).abs_diff_eq(Mat4::from(b), 1e-4);
@@ -2507,6 +2825,8 @@ mod tests {
             ancestors: Vec::new(),
             own: Affine3A::IDENTITY,
             geometry_index: 0,
+            initial_hidden: false,
+            hidden_ancestors: Vec::new(),
         };
         let (b, local) = creature_rigid_attach(&skel, &part, &shape);
         assert_eq!(b, 1);
@@ -2754,6 +3074,182 @@ mod tests {
         app.world_mut().flush();
         let casts: Vec<bool> = spawned.drawn.iter().map(|&e| !app.world().entity(e).contains::<bevy::light::NotShadowCaster>()).collect();
         assert_eq!(casts, [false, true, false, true]);
+    }
+
+    #[test]
+    fn shared_material_is_per_part_and_excludes_layers_and_distinct_blocks() {
+        let mut shape = head_shape(vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]]);
+        shape.props.material_block = Some(8);
+        let mut other = shape.clone();
+        other.props.material_block = Some(12);
+        let mut renamed = shape.clone();
+        renamed.name = Some("Lumière".into());
+        renamed.props.textures = vec!["alternate.dds".into()];
+        let part = PartUse {
+            part: Arc::new(PreparedPart { shapes: vec![shape, renamed, other], ..Default::default() }),
+            layers: vec![Some(Handle::default())],
+            shaped: Vec::new(), materials: Vec::new(), meshes: Vec::new(),
+            hidden_shapes: Vec::new(), hidden_indices: Vec::new(),
+            allow_partial_skin: false, by_ancestor: false, no_shadow: false,
+        };
+        let mut world = World::new();
+        let root = world.spawn(Transform::IDENTITY).id();
+        let spawned = spawn_actor(&mut world.commands(), root, Transform::IDENTITY, &rotated_head(), &[part.clone(), part]);
+        world.flush();
+        assert_eq!(spawned.drawn.len(), 8);
+        for group in spawned.drawn.as_chunks::<4>().0 {
+            for &member in &[group[0], group[2]] {
+                assert_eq!(&*world.get::<SharedMaterialBlock>(member).unwrap().members, &[group[0], group[2]]);
+            }
+            assert!(world.get::<SharedMaterialBlock>(group[1]).is_none());
+            assert!(world.get::<SharedMaterialBlock>(group[3]).is_none());
+        }
+    }
+
+    #[test]
+    fn initial_hidden_shapes_spawn_with_nif_hidden_and_hidden_visibility() {
+        let skel = rotated_head();
+        let mut hidden_shape = head_shape(vec![[10.0, -2.0, -3.0], [16.0, 2.0, 3.0], [13.0, 0.0, 0.0]]);
+        hidden_shape.name = Some("Backdrop:0".into());
+        hidden_shape.initial_hidden = true;
+        let mut visible_shape = head_shape(vec![[10.0, -2.0, -3.0], [16.0, 2.0, 3.0], [13.0, 0.0, 0.0]]);
+        visible_shape.name = Some("Frame:0".into());
+        let mut ancestor_hidden_a = head_shape(vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]]);
+        ancestor_hidden_a.name = Some("HiddenChildA:0".into());
+        ancestor_hidden_a.hidden_ancestors = vec![HiddenAncestor { block: 10, rigid_depth: None, name: Some("HiddenGroup".into()) }];
+        let mut ancestor_hidden_b = head_shape(vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]]);
+        ancestor_hidden_b.name = Some("HiddenChildB:0".into());
+        ancestor_hidden_b.hidden_ancestors = vec![HiddenAncestor { block: 10, rigid_depth: None, name: Some("HiddenGroup".into()) }];
+        // Duplicate-named sibling (distinct NIF block 20, same name "HiddenGroup") must NOT collapse onto block 10.
+        let mut dup_named_sibling = head_shape(vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]]);
+        dup_named_sibling.name = Some("DupNamedChild:0".into());
+        dup_named_sibling.hidden_ancestors = vec![HiddenAncestor { block: 20, rigid_depth: None, name: Some("HiddenGroup".into()) }];
+        // Two unnamed hidden siblings (blocks 30 and 31) + nested hidden ancestor (30 -> 32).
+        let mut unnamed_a = head_shape(vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]]);
+        unnamed_a.name = Some("UnnamedChildA:0".into());
+        unnamed_a.hidden_ancestors = vec![
+            HiddenAncestor { block: 30, rigid_depth: None, name: None },
+            HiddenAncestor { block: 32, rigid_depth: None, name: Some("NestedInner".into()) },
+        ];
+        let mut unnamed_b = head_shape(vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]]);
+        unnamed_b.name = Some("UnnamedChildB:0".into());
+        unnamed_b.hidden_ancestors = vec![HiddenAncestor { block: 31, rigid_depth: None, name: None }];
+        assert!(hidden_shape.is_initially_hidden());
+        assert!(ancestor_hidden_a.is_initially_hidden());
+        assert!(!visible_shape.is_initially_hidden());
+
+        let part = PartUse {
+            shaped: Vec::new(),
+            part: Arc::new(PreparedPart {
+                shapes: vec![
+                    hidden_shape,
+                    visible_shape,
+                    ancestor_hidden_a,
+                    ancestor_hidden_b,
+                    dup_named_sibling,
+                    unnamed_a,
+                    unnamed_b,
+                ],
+                ..Default::default()
+            }),
+            materials: Vec::new(),
+            meshes: Vec::new(),
+            layers: Vec::new(),
+            hidden_shapes: Vec::new(),
+            hidden_indices: Vec::new(),
+            allow_partial_skin: false,
+            by_ancestor: false,
+            no_shadow: false,
+        };
+        let mut app = App::new();
+        let parent = app.world_mut().spawn(Transform::IDENTITY).id();
+        let spawned = spawn_actor(&mut app.world_mut().commands(), parent, Transform::IDENTITY, &skel, &[part]);
+        app.world_mut().flush();
+        assert_eq!(spawned.drawn.len(), 7);
+        let hidden_e = spawned.drawn[0];
+        let visible_e = spawned.drawn[1];
+        let anc_a = spawned.drawn[2];
+        let anc_b = spawned.drawn[3];
+        let dup_e = spawned.drawn[4];
+        let un_a = spawned.drawn[5];
+        let un_b = spawned.drawn[6];
+        assert!(app.world().entity(hidden_e).contains::<crate::NifHidden>());
+        assert_eq!(app.world().get::<Visibility>(hidden_e), Some(&Visibility::Hidden));
+        assert!(!app.world().entity(visible_e).contains::<crate::NifHidden>());
+        assert_ne!(app.world().get::<Visibility>(visible_e), Some(&Visibility::Hidden));
+        // Ancestor-hidden children do not carry NifHidden themselves; siblings under the
+        // same NIF block share one hidden wrapper, while duplicate-named and unnamed
+        // sibling blocks stay distinct entities.
+        assert!(!app.world().entity(anc_a).contains::<crate::NifHidden>());
+        assert!(!app.world().entity(anc_b).contains::<crate::NifHidden>());
+        let wrap_a = app.world().get::<ChildOf>(anc_a).expect("wrapped").parent();
+        let wrap_b = app.world().get::<ChildOf>(anc_b).expect("wrapped").parent();
+        let wrap_dup = app.world().get::<ChildOf>(dup_e).expect("dup wrapped").parent();
+        assert_eq!(wrap_a, wrap_b, "sibling shapes under block 10 share one hidden ancestor NiNode");
+        assert_ne!(wrap_a, wrap_dup, "duplicate-named sibling block 20 must remain a distinct entity");
+        assert_eq!(app.world().get::<Name>(wrap_a).map(Name::as_str), Some("HiddenGroup"));
+        assert_eq!(app.world().get::<Name>(wrap_dup).map(Name::as_str), Some("HiddenGroup"));
+        assert!(app.world().entity(wrap_a).contains::<crate::NifHidden>());
+        assert!(app.world().entity(wrap_dup).contains::<crate::NifHidden>());
+
+        // Independent runtime flag edit on block 10 leaves duplicate-named sibling block 20 hidden.
+        app.world_mut().entity_mut(wrap_a).remove::<crate::NifHidden>().insert(Visibility::Inherited);
+        assert_eq!(app.world().get::<Visibility>(wrap_a), Some(&Visibility::Inherited));
+        assert_eq!(app.world().get::<Visibility>(wrap_dup), Some(&Visibility::Hidden));
+        assert!(app.world().entity(wrap_dup).contains::<crate::NifHidden>());
+
+        // Nested hidden ancestors chain inner -> outer, and distinct unnamed blocks stay separate.
+        let wrap_inner = app.world().get::<ChildOf>(un_a).expect("nested inner").parent();
+        let wrap_outer_30 = app.world().get::<ChildOf>(wrap_inner).expect("nested outer").parent();
+        let wrap_outer_31 = app.world().get::<ChildOf>(un_b).expect("unnamed sibling").parent();
+        assert_eq!(app.world().get::<Name>(wrap_inner).map(Name::as_str), Some("NestedInner"));
+        assert_eq!(app.world().get::<Name>(wrap_outer_30), None);
+        assert_eq!(app.world().get::<Name>(wrap_outer_31), None);
+        assert_ne!(wrap_outer_30, wrap_outer_31, "unnamed hidden sibling blocks must stay distinct");
+        assert!(app.world().entity(wrap_inner).contains::<crate::NifHidden>());
+        assert!(app.world().entity(wrap_outer_30).contains::<crate::NifHidden>());
+        assert!(app.world().entity(wrap_outer_31).contains::<crate::NifHidden>());
+        // All 5 distinct wrapper entities are recorded in `hidden_wrappers` for outfit despawn.
+        assert_eq!(spawned.hidden_wrappers.len(), 5);
+        for &w in &[wrap_a, wrap_dup, wrap_inner, wrap_outer_30, wrap_outer_31] {
+            assert!(spawned.hidden_wrappers.contains(&(0, w)));
+        }
+
+        // Incremental second `spawn_parts` call on the same actor root gets a distinct `part_instance`
+        // so unrelated newly equipped parts with the same NIF block number never collide.
+        let mut second_shape = head_shape(vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]]);
+        second_shape.name = Some("SecondPartChild:0".into());
+        second_shape.hidden_ancestors = vec![HiddenAncestor { block: 10, rigid_depth: None, name: Some("HiddenGroup".into()) }];
+        let second_part = PartUse {
+            shaped: Vec::new(),
+            part: Arc::new(PreparedPart { shapes: vec![second_shape], ..Default::default() }),
+            materials: Vec::new(),
+            meshes: Vec::new(),
+            layers: Vec::new(),
+            hidden_shapes: Vec::new(),
+            hidden_indices: Vec::new(),
+            allow_partial_skin: false,
+            by_ancestor: false,
+            no_shadow: false,
+        };
+        let mut second_spawned = SpawnedActor {
+            root: spawned.root,
+            nodes: spawned.nodes.clone(),
+            drawn: Vec::new(),
+            part_of: Vec::new(),
+            shape_of: Vec::new(),
+            unbound: 0,
+            part_nodes: Vec::new(),
+            hidden_wrappers: Vec::new(),
+            rigid_roots: Vec::new(),
+        };
+        spawn_parts(&mut app.world_mut().commands(), &skel, &[second_part], &mut second_spawned);
+        app.world_mut().flush();
+        let wrap_second = app.world().get::<ChildOf>(second_spawned.drawn[0]).expect("second wrapped").parent();
+        let g1 = *app.world().get::<NifHiddenGroup>(wrap_a).expect("first group");
+        let g2 = *app.world().get::<NifHiddenGroup>(wrap_second).expect("second group");
+        assert_eq!((g1.actor_root, g1.block), (g2.actor_root, g2.block));
+        assert_ne!(g1.part_instance, g2.part_instance, "incremental spawn_parts must allocate a distinct part_instance");
     }
 }
 
