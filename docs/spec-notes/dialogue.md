@@ -166,7 +166,10 @@ open for the in-game check.
 [documented: xEdit wbDefinitionsFNV.pas INFO record, for names, layouts and order;
 observed: the masters' records follow that order, scratch parse.] A line defined by
 several plugins (37 lines) is read from its winning record and keeps the place of its
-first definition.
+first definition. A line whose winning record is deleted (header flag 0x20, esm.md) is in no
+topic; a deleted topic goes with its lines [hypothesis: the original drops deleted records,
+issue #10470; the ten masters delete neither, observed: count of the flag by record type]. An
+added line whose PNAM names a deleted line keeps the place behind it [design].
 
 Flags (`InfoDef::flags`: flags 1 in bits 0–7, flags 2 in bits 8–15, the combined value
 the wiki's GetDialogueInfoFlags page lists) [documented: xEdit for the names;

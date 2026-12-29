@@ -22,7 +22,11 @@ form version u16, version-control u16. The data that follows is `data size` byte
   [documented][observed: 33,179 compressed records in FalloutNV.esm].
 - Flag 0x1 on the first record (TES4) marks a master file [documented][observed].
 - Flag 0x20 marks a deleted record [documented: xEdit wbFlagsList names bit 5 "Deleted"
-  for every record type].
+  for every record type]. A form whose winning record has it is no form to the
+  engine, even when the record still has its data [hypothesis: as the loaders of base
+  forms, actors and sounds already did; `GameData::build` since #10470]. In the ten
+  masters 67 placed references (all empty) and one voice type nothing in its file names
+  (its data left in) are deleted [observed: count over the record headers, 2026-12-28].
 
 **Record header flags per record type.** The other bits of the flags field mean
 different things per record type. xEdit gives each record type its own list of named

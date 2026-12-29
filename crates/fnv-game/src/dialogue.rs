@@ -441,7 +441,9 @@ impl<'a> Game<'a> {
             return Err(Blocked::Speaker(s));
         }
         if let Some(q) = def.quest {
-            if !self.quests.get(&q).is_some_and(|s| s.running) {
+            // A save can hold a running quest that no plugin defines any more (deleted, or its
+            // plugin gone): its conditions, which said whose the line is, are gone too.
+            if !data.quests.contains_key(&q) || !self.quests.get(&q).is_some_and(|s| s.running) {
                 return Err(Blocked::QuestNotRunning(q));
             }
             // A list a script changed (One111's SetConditionFormThree… with −1, `crate::nvse_one111`).
