@@ -1819,7 +1819,9 @@ because there a same-handle republish is the signal of an in-place edit.
 The first frame after the blend turns on always runs it. A pass's own commands can call for one more pass in the next frame, which changes
 nothing. Every frame, pass or not, follows the coverage of the recorded publications
 (`follow_coverage`: one check per publication, a walk over its clones only when its
-coverage changed or it gained a clone). A quiet frame then stores `settled` again and
+coverage changed, it gained a clone or its last walk was cut short by the frame's budget:
+without the last, a coverage that went back before the walk ended left up to all of the
+changed clones with the wrong one, #10554). A quiet frame then stores `settled` again and
 refreshes a ready line a census change deferred (60 frames, `REFRESH_FRAMES`) from the last
 pass's census.
 Before this, the full pass ran every frame: [observed] Tracy, RTX 5070 Ti, 2560x1440,
@@ -3171,8 +3173,8 @@ measured in game yet.**
   25 MB a lamp. The start line says `static shadow cache on (<n> MB)`.
 - **Log**: the performance line ends `static cache (on) <s> static redraws (faces) a frame,
   <c> dynamic recomposites a frame, <k> layer copies a frame, <p> faces put back after a
-  static redraw, <d> shapes became dynamic, <u> moving casters without bounds kept out of the
-  cache`; the renderer line's events add `static cache
+  static redraw, <d> shapes became dynamic, <m> moving casters (<u> without bounds) kept out
+  of the cache`; the renderer line's events add `static cache
   draws`, `static cache composites` and `static cache misses` (a composite whose cache layer
   held no map of its light: drawn with the dynamic casters only; expected 0).
 - **Aid** `NVF_LIGHT_SHADOW_STATIC_CACHE=0`: no cache, every face drawn with every caster,
@@ -3199,7 +3201,7 @@ measured in game yet.**
   nothing on screen (it lies in no cluster). Their faces out of view go into the static cache
   as any. Within the same 3-s cap; 32 lamps take four frames. When the screen comes down:
   `light shadows: <n> lights pre-drawn under the loading screen (<f> faces, <s> into the
-  static cache); <c> casting, <u> of them not drawn yet; <o> of those pre-drawn out of view`
+  static cache, <m> moving casters kept out of it); <c> casting, <u> of them not drawn yet; <o> of those pre-drawn out of view`
   (`<u>` should now be 0 but for the cap). In play they then sample their held maps when
   seen, with nothing to draw.
 - [hypothesis] Where it should help: a lamp near an idle or walking actor redrew every

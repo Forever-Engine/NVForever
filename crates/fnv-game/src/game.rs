@@ -393,7 +393,7 @@ pub struct GameConfig {
     /// change scripts run when it starts, finishes and is replaced. `None` (the
     /// default): packages change only when a script or an input asks
     /// (`EvaluatePackage`, the runner's `package` input), as in Layer 5. The game's
-    /// interval is about 10 seconds [documented: GECK wiki, How Are Packages Evaluated].
+    /// is [`crate::ai::PACKAGE_INTERVAL`].
     #[serde(default)]
     pub package_interval: Option<f64>,
     /// A Goodbye line the player chooses closes the conversation at once and the actor
@@ -1126,6 +1126,12 @@ pub struct ActiveEffect {
     /// magnitude, duration and base effect are its own (aid-items.md §13 item 10).
     #[serde(skip_serializing_if = "std::ops::Not::not", default)]
     pub scripted: bool,
+    /// Raw 32-bit ActiveEffect flags (preserved from `.fos` saves and round-tripped via
+    /// JIP PP LN `GetActiveEffectsInfo` / `SetActiveEffectsInfo`) [observed: 2026-12-28
+    /// FNV 1.4.0.525 + JIP PP LN 57.54, probe `jippp_02_active_effects_info_flags` in
+    /// `tools/capture/nvse/catalogs/jippp_5754_opcodes_observed.json`].
+    #[serde(skip_serializing_if = "is_zero_u32", default)]
+    pub flags: u32,
     #[serde(skip)]
     pub aid_state: AidEffectState,
 }
@@ -3897,6 +3903,11 @@ pub struct Game<'a> {
     empty_ref_traced: BTreeSet<(u32, u16)>,
     /// Game time of the next scan for actors whose package choice is due (`crate::ai`).
     pub(crate) package_scan_due: f64,
+    /// The turns of the periodic package choice that come before that scan: the time (its
+    /// bits, which sort as the times do) and the actor.
+    pub(crate) package_queue: BTreeSet<(u64, FormId)>,
+    /// What the periodic package choice did, for the exit log.
+    pub package_stats: crate::ai::PackageStats,
     /// Actors choosing their package now (`Game::select_package`): a condition of one
     /// of their packages that asks for the current package gets the one they had
     /// rather than starting the choice again (`Game::current_package`). Not saved.
@@ -5464,6 +5475,8 @@ impl<'a> Game<'a> {
             runtime_error_dispatching: false,
             empty_ref_traced: BTreeSet::new(),
             package_scan_due: 0.0,
+            package_queue: BTreeSet::new(),
+            package_stats: Default::default(),
             choosing_package: Vec::new(),
             softlock_seen: Default::default(),
             player_moved_by: None,
@@ -10904,6 +10917,7 @@ impl<'a> Game<'a> {
             self.cell_reset_blocks(c);
         }
         // Actors of the new cells choose their package at the next tick, and dress now.
+        self.cells_loaded_choose(&new);
         self.package_scan_due = 0.0;
         self.outfit_loaded_actors();
         // Disabled references run OnLoad here too, with one exception: a disabled *actor*
@@ -12024,6 +12038,7 @@ impl<'a> Game<'a> {
                 scripted: data.effect_items.get(&self.unclone(source)).and_then(|own| own.get(index)).is_none_or(|own| {
                     (own.effect, own.magnitude, own.duration) != (e.effect, e.magnitude, e.duration)
                 }),
+                flags: 0,
                 aid_state: proof,
             });
             self.emit(EventKind::EffectStarted { id, target, source, effect: e.effect });
@@ -14526,6 +14541,7 @@ mod effect_lookup_tests {
             worn: None,
             inactive: false,
             scripted: false,
+            flags: 0,
             aid_state: Default::default(),
         }
     }

@@ -1990,6 +1990,33 @@ fn added_topics_follow_ups_and_the_topic_list() {
     assert!(g.events.iter().any(|e| matches!(e.kind, EventKind::TopicAdded { topic, by: Some(by) } if topic == FormId(T_ADDED) && by == FormId(B_ASK))));
 }
 
+/// Issue #10550: a topic an answer added is offered again in the next conversation, with the
+/// game saved and loaded in between, and the known topics keep their order (newest first).
+#[test]
+fn a_topic_an_answer_added_is_offered_again_after_a_save_and_a_load() {
+    let f = fixture();
+    let mut g = game(&f);
+    g.start_dialogue(actor(), None).unwrap();
+    listen(&mut g);
+    pick(&mut g, T_ASK);
+    listen(&mut g);
+    assert!(g.player.topics.contains(&FormId(T_ADDED)));
+    pick(&mut g, GOODBYE);
+    listen(&mut g);
+    assert!(g.dialogue.is_none(), "the conversation is over");
+    let text = serde_json::to_string(&g.snapshot()).unwrap();
+    let back: GameSnapshot = serde_json::from_str(&text).unwrap();
+    let world = World::restore(&f.forms, &f.refs, &back.sim).unwrap();
+    let mut h = fnv_extender::restore(&f.data, world, g.cfg, &back).unwrap();
+    assert_eq!(h.player.topics, g.player.topics);
+    for game in [&mut g, &mut h] {
+        game.start_dialogue(actor(), None).unwrap();
+        listen(game);
+    }
+    assert!(offered(&h).contains(&T_ADDED), "{:X?}", offered(&h));
+    assert_eq!(offered(&h), offered(&g), "the same choices as without the save");
+}
+
 /// A follow-up whose first responses repeat, word for word, one the line before it said
 /// passes them over (Ranger Ghost's question to the player, INFO 0015E605 → 0015E608): only the
 /// rest is said; with nothing left it is said silently, its end script still runs and the
@@ -5668,6 +5695,32 @@ fn a_line_that_links_from_its_own_topic_does_not_answer_itself() {
     let lines: Vec<u32> = g.events.iter().filter_map(|e| if let EventKind::LineStarted { info, .. } = e.kind { Some(info.0) } else { None }).collect();
     assert_eq!(lines, vec![0xF83, 0xF84], "the chain runs to its last line, said once");
     assert!(g.events.iter().any(|e| matches!(e.kind, EventKind::ActorConversationEnded { reason: "no_links", lines: 2, .. })));
+}
+
+/// At the end of a conversation between two actors both choose their package at once, not
+/// at their next turn [observed: job p150a_random_package_beside_10408] (#10481).
+#[test]
+fn the_sides_of_an_actor_conversation_choose_again_as_it_ends() {
+    let f = leaving_speaker_fixture();
+    let (a, b) = (FormId(NPC1_REF), FormId(NPC2_REF));
+    let mut g = game(&f);
+    // No turn of the periodic choice comes in between.
+    g.cfg.package_interval = Some(10_000.0);
+    g.evaluate_package(a);
+    g.frames(60);
+    assert_eq!(current_package(&g), Some(FormId(P_STAY)));
+    g.start_actor_conversation(a, b, Some(FormId(T_ARGUE))).unwrap();
+    g.extra.entry(a).or_default().script_package = Some(FormId(P_LEAVE));
+    for _ in 0..20_000 {
+        g.tick();
+        if !g.in_actor_conversation(a) {
+            break;
+        }
+        assert_eq!(current_package(&g), Some(FormId(P_STAY)), "while they talk");
+    }
+    assert!(!g.in_actor_conversation(a));
+    g.frames(2);
+    assert_eq!(current_package(&g), Some(FormId(P_LEAVE)));
 }
 
 /// The talk of [`leaving_speaker_fixture`]'s NPC1 with NPC2, carried by its package P_STAY
