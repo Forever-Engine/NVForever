@@ -25,8 +25,12 @@ form version u16, version-control u16. The data that follows is `data size` byte
   for every record type]. A form whose winning record has it is no form to the
   engine, even when the record still has its data [hypothesis: as the loaders of base
   forms, actors and sounds already did; `GameData::build` since #10470]. In the ten
-  masters 67 placed references (all empty) and one voice type nothing in its file names
-  (its data left in) are deleted [observed: count over the record headers, 2026-12-28].
+  masters 67 placed references (all empty: DeadMoney.esm 51, HonestHearts.esm 10,
+  LonesomeRoad.esm 6) and one voice type nothing in its file names (OldWorldBlues.esm, its
+  data left in) are deleted, none in FalloutNV.esm [observed: `flags` of `fnvtool esm
+  inventory`, the data sizes in the record headers and a search of the file for the voice
+  type's FormID, 2026-12-29; English Steam release, each file's SHA-1 the one in Steam's depot
+  manifest, so changed by no tool].
 
 **Record header flags per record type.** The other bits of the flags field mean
 different things per record type. xEdit gives each record type its own list of named
