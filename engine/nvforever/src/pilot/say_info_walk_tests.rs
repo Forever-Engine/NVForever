@@ -438,3 +438,18 @@ fn finishing_the_old_approach_replans_when_the_speaker_changes_floors() {
         assert!(matches!(pilot.phase, Phase::SayInfoWait { .. }));
     });
 }
+
+#[test]
+fn the_words_on_a_death_name_the_place_and_the_killer() {
+    with_speaker(false, |_, hands, _| {
+        hands.put(Place { space: SPACE, pos: [10.0, 20.0, 0.0] });
+        hands.game(|g| {
+            let words = death_words(g, &[]);
+            assert!(words.contains("(10, 20, 0) in 0x00000803"), "{words}");
+            assert!(words.contains("no killer named"), "{words}");
+            assert!(words.ends_with("counting the player in: none"), "{words}");
+            g.extra.entry(FormId::PLAYER_REF).or_default().killer = Some(NPC);
+            assert!(death_words(g, &[]).contains("killer 0x00000802"));
+        });
+    });
+}

@@ -241,7 +241,8 @@
 //! `step_timed_out` finding and the chain goes on. A chain with [`FAILED_IN_A_ROW`]
 //! failed steps one after the other is abandoned (`chain_abandoned`): what is left of it
 //! would only fail the same way; a campaign goes on with the next chain. So is a chain
-//! whose player dies (`player_died`): a player would load a save there. The pilot's
+//! whose player dies (`player_died`; the finding says where, the killer the game names and
+//! the collar speakers still counting the player in): a player would load a save there. The pilot's
 //! clock runs only while it can act (in play, in a conversation, in a menu the scripts
 //! opened); when it has not been able to for [`HELD_SECS`] s of real time (a menu of the
 //! engine's own, a loading screen that does not end), the run ends with a `pilot_held`
@@ -3794,6 +3795,27 @@ fn beeping_speaker(g: &Game, speakers: &[FormId], feet: [f32; 3]) -> Option<Form
         .filter_map(|r| where_is(g, *r).map(|(_, pos)| (*r, hdist(pos, feet))))
         .min_by(|a, b| a.1.total_cmp(&b.1))
         .map(|(r, _)| r)
+}
+
+/// What is known of the player's death, in words: where it was, who the game names as the
+/// killer, and every speaker of `speakers` still counting the player into its radius (the
+/// collar is one thing that kills through god mode, #5176).
+fn death_words(g: &Game, speakers: &[FormId]) -> String {
+    let place = where_is(g, FormId::PLAYER_REF);
+    let here = place.and_then(|(cell, _)| cell);
+    let at = place.map_or("nowhere".into(), |(cell, pos)| format!("({:.0}, {:.0}, {:.0}) in {}", pos[0], pos[1], pos[2], cell.map_or("no cell".into(), |c| c.to_string())));
+    let killer = g.extra.get(&FormId::PLAYER_REF).and_then(|e| e.killer).map_or("no killer named".into(), |k| format!("killer {k}"));
+    let counting: Vec<String> = speakers
+        .iter()
+        .filter(|r| g.ref_var_named(**r, "binradius") == Some(1.0))
+        .map(|r| {
+            let destroyed = g.extra.get(r).is_some_and(|e| e.destroyed);
+            let away = where_is(g, *r).is_none_or(|(cell, _)| cell != here);
+            format!("{r}{}{}", if destroyed { " (cannot be switched off)" } else { "" }, if away { " (in another cell)" } else { "" })
+        })
+        .collect();
+    let counting = if counting.is_empty() { "none".into() } else { counting.join(", ") };
+    format!("At {at}; {killer}; collar speakers counting the player in: {counting}")
 }
 
 /// Every other speaker still counting the player in, switched off where it is: the
@@ -8480,7 +8502,9 @@ fn drive(
     // [observed]); the death is the finding.
     if p.given_applied && p.i < p.actions.len() && h.game(|g| g.is_dead(FormId::PLAYER_REF)) == Some(true) {
         let left = p.actions.len() - p.i;
-        p.finding("player_died", format!("the player died at step {} of chain {}: the {left} steps left of it are not played (a player loads a save here)", p.i, p.chain));
+        let list = p.speakers.clone().unwrap_or_default();
+        let how = h.game(|g| death_words(g, &list)).unwrap_or_default();
+        p.finding("player_died", format!("the player died at step {} of chain {}: the {left} steps left of it are not played (a player loads a save here). {how}", p.i, p.chain));
         p.i = p.actions.len();
         (p.phase, p.part, p.step_from) = (Phase::Begin, 0, p.now);
         return;
