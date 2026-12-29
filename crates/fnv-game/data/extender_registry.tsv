@@ -321,7 +321,7 @@ cleardeadactors	nvse_jip11	implemented	Disables dead actors in loaded cells exce
 cleardialoguetopicoverrides	nvse_itr2	implemented	Removes the hidden and order rules and returns how many rules were removed which the next dialogue list then reflects.
 cleareyemesh	nvse_itr1	partial	Removes the stored eye mesh pair for an EYES form; appearance::sync_eye_meshes syncs to ActorWorld and fnv_actor::resolve restores race default eye meshes on the actor's next Update3D; live visual eye-mesh reload parity remains [design]/[hypothesis].
 clearfalldamagemult	nvse_itr1	implemented	Clears the named actor override, or every override plus the global multiplier with no actor. The fall damage path reads the remaining multiplier.
-clearfilecacheshowoff	mod_files	partial	Evicts matching INI (toClearType 0, Data\Config\ INI base) or JSON (toClearType 1, Data\ JSON base) ShowOff cache entries by exact canonical key [documented: GECK wiki ClearFileCacheShowOff; observed 2026-12-29]; other types return 0 (unprobed path-normalization edge cases remain partial).
+clearfilecacheshowoff	mod_files	partial	Evicts matching INI (toClearType 0, Data\Config\ INI base) or JSON (toClearType 1, game root folder) ShowOff cache entries by exact canonical key [documented: GECK wiki ClearFileCacheShowOff; observed 2026-12-29]; other types return 0 (unprobed path-normalization edge cases remain partial).
 clearhotkey	nvse_other	partial	Clears a script hotkey without changing the live hotkey wheel.
 clearjipsaveddata	nvse_jip10	partial	Variable and link cleanup spans all owners. Only aux variables and RefMaps have scoped filtering.
 clearmedialocationcontrolleroverride	nvse_unlisted2	stub	Always returns 1 without reading arguments or changing state.
@@ -344,7 +344,7 @@ climateaddweathertype	nvse_jip7	partial	WLST insertion or update. Scripts read t
 climateremoveweathertype	nvse_jip7	partial	WLST removal. Scripts read the edit immediately. The sky picks it up on RefreshCurrentClimate or climate change.
 clipboardtostring	nvse_sup5	intentional	Desktop or host integration disabled. Returns a neutral result.
 closeactivemenu	nvse_jip9	implemented	Closes the active menu as the player OK button does, and every open menu when the argument is nonzero.
-closefileso	script	partial	Alias for ClearFileCacheShowOff; evicts matching INI (toClearType 0, Data\Config\ INI base) or JSON (toClearType 1, Data\ JSON base) ShowOff cache entries by exact canonical key [documented: GECK wiki ClearFileCacheShowOff; observed 2026-12-29] (unprobed path-normalization edge cases remain partial).
+closefileso	script	partial	Alias for ClearFileCacheShowOff; evicts matching INI (toClearType 0, Data\Config\ INI base) or JSON (toClearType 1, game root folder) ShowOff cache entries by exact canonical key [documented: GECK wiki ClearFileCacheShowOff; observed 2026-12-29] (unprobed path-normalization edge cases remain partial).
 coca	nvse_itr2	stub	Reports success by forwarding to CenterOnCell but performs no cell travel in the game layer.
 comparenames	nvse_misc	partial	Compares firstForm (args[1] or calling ref when omitted) against secondForm (args[0]) lowercased full names (base of ref, including overrides and clones), returning -1/0/1; returns 0 when args[0] is null or either form is unnamed, and -2 when args[0] is non-null and firstForm is null (ext-last-core.md). Case-only renaming and SetRefName reference-name vs base-name precedence remain unverified [hypothesis].
 comparenifblocks	nvse_unlisted2	stub	Allocates an empty list regardless of input.
