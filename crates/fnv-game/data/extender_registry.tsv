@@ -3586,7 +3586,7 @@ update3d	nvse_amata	partial	Queues a live 3D model refresh via g.vheyes.rebuild 
 update3dalt	nvse_jg_nif	implemented	Returns 0 for flags 0 and 1 otherwise. Bits 1/2/4/8 queue an appearance redraw and 16/32/64 are left to per-frame engine updates.
 updatecheckercheckforupdates	nvse_unlisted2	intentional	Returns 0 without invoking the plugin service or utility.
 updatecheckerreturnarray	nvse_unlisted2	intentional	Returns 0 without invoking the plugin service or utility.
-updatecrosshairprompt	nvse_jg10	implemented	Reticle rebuilds visible prompt text on a new refresh count even when the prompt compares equal. Requests within a frame coalesce.
+updatecrosshairprompt	nvse_jg10	review	Observed return 0 with no reticle target (before=00000000|after=00000000). Visible redraw timing is [design]. A new refresh count rebuilds visible prompt text even when unchanged. Requests within a frame coalesce.
 updateminimap	nvse_unlisted2	stub	Shared fallback returns 0 without reading arguments or changing state.
 updateplayer3d	nvse_jip14	implemented	Queues a transient one-shot full player 3D rebuild for the next engine frame and refreshes anim folders immediately.
 updaterepairmenu	nvse_jg10	stub	Only increments the repair_refreshes counter. No engine code reads ui_refreshes() (settled in #2018), so the repair menu list is never recomputed or redrawn.
