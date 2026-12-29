@@ -194,6 +194,56 @@ fn hardcore_tracking_reads_off_outside_hardcore() {
 }
 
 #[test]
+fn toggle_hardcore_tracking_pauses_and_resumes_needs_accumulation() {
+    let f = fixture();
+    let mut g = game(&f);
+    g.set_hardcore(true);
+    g.cfg.frame_seconds = 60.0;
+
+    let read_needs = |g: &mut Game| {
+        [
+            source(g, "PlayerREF.GetAV Dehydration"),
+            source(g, "PlayerREF.GetAV Hunger"),
+            source(g, "PlayerREF.GetAV SleepDeprevation"),
+        ]
+        .map(|v| match v {
+            XVal::Num(n) => n,
+            other => panic!("expected numeric AV, got {other:?}"),
+        })
+    };
+
+    // Baseline: Hardcore needs accumulate over both real-time ticks and passed hours.
+    g.tick();
+    let _ = g.pass_hours(1.0, false);
+    let after_active = read_needs(&mut g);
+    assert!(after_active.iter().all(|&v| v > 0.0), "active Hardcore tracking should accumulate all three needs: {after_active:?}");
+
+    // Pausing tracking stops both tick and pass_hours accumulation without clearing values.
+    query(&mut g, "ToggleHardcoreTracking 0");
+    assert_eq!(source(&mut g, "GetHardcoreTracking"), XVal::Num(0.0));
+    g.tick();
+    g.tick();
+    let paused_wait = g.pass_hours(2.0, false);
+    assert!(paused_wait.needs.is_empty(), "paused Hardcore tracking should not report need deltas during wait");
+    assert_eq!(read_needs(&mut g), after_active, "paused Hardcore tracking must not accumulate or clear needs");
+
+    // Save/load preserves accumulated needs cleanly and restores default active tracking for the new session.
+    let mut loaded = restored(&f, &g);
+    assert_eq!(read_needs(&mut loaded), after_active);
+    assert_eq!(source(&mut loaded, "GetHardcoreTracking"), XVal::Num(1.0));
+
+    // Re-enabling resumes accumulation on the live session.
+    query(&mut g, "ToggleHardcoreTracking 1");
+    assert_eq!(source(&mut g, "GetHardcoreTracking"), XVal::Num(1.0));
+    let _ = g.pass_hours(1.0, false);
+    let after_resume = read_needs(&mut g);
+    assert!(
+        after_resume.iter().zip(after_active.iter()).all(|(a, b)| a > b),
+        "re-enabling Hardcore tracking should resume accumulation: before={after_active:?}, after={after_resume:?}"
+    );
+}
+
+#[test]
 fn disabling_hardcore_eligibility_persists_without_changing_mode_or_needs_toggle() {
     let f = fixture();
     let mut g = game(&f);

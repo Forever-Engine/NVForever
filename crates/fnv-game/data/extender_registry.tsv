@@ -3525,7 +3525,7 @@ toggledepthclear	nvse_unlisted2	stub	Shared fallback returns 0 without reading a
 toggledetectionfix	nvse_unlisted	partial	Records a per-reference switch. No simulation code reads it.
 toggledisablesaves	nvse_jg7	implemented	Disables saving for the calling script's plugin until that plugin re-enables it or a save is loaded.
 togglefirstperson	nvse_gaps	implemented	Requests first-person (1) or third-person (0) view, applied by the engine on its next frame.
-togglehardcoretracking	nvse_jip2	partial	Changes the reported tracking flag but does not pause Hardcore needs accumulation.
+togglehardcoretracking	nvse_jip2	implemented	Toggles Hardcore needs tracking (pausing/resuming H2O/FOD/SLP accumulation without clearing accumulated values) and updates GetHardcoreTracking.
 togglehiteffects	nvse_unlisted2	partial	Updates and returns the previous switch value. No effects renderer consumes it.
 togglehudcursor	nvse_jip9	implemented	Returns the previous HUD cursor state and can enable it outside menus.
 toggleignorelockeddoors	nvse_unlisted	partial	Records a per-reference switch. No simulation code reads it.

@@ -138,9 +138,16 @@ impl Game<'_> {
         }
     }
 
+    /// Whether Hardcore needs (dehydration, hunger, sleep deprivation) are currently
+    /// accumulating: Hardcore mode is enabled and `ToggleHardcoreTracking 0` has not
+    /// paused tracking.
+    pub fn hardcore_tracking_active(&self) -> bool {
+        self.hardcore() && !self.jip2.hardcore_tracking_off
+    }
+
     /// One frame of game-mode time for the player's needs and stages.
     pub(crate) fn tick_needs(&mut self, dt: f64) {
-        if self.hardcore() && dt > 0.0 {
+        if self.hardcore_tracking_active() && dt > 0.0 {
             for (code, _, _) in NEEDS {
                 let rate = self.need_rate(code);
                 self.shift_need(code, dt / rate);
@@ -200,7 +207,7 @@ impl Game<'_> {
         self.age_radiation_zones(seconds);
         let effects_ended = started.iter().filter(|id| !self.effects.iter().any(|e| e.id == **id)).count();
         let mut needs = Vec::new();
-        if self.hardcore() {
+        if self.hardcore_tracking_active() {
             let from: Vec<f64> = NEEDS.iter().map(|n| fa::actor_value(self, p, n.0).unwrap_or(0.0)).collect();
             let mut left = hours.max(0.0);
             while left > 0.0 {
