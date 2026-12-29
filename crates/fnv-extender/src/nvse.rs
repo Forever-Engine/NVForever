@@ -1025,13 +1025,18 @@ pub fn call(g: &mut Game, ctx: &RunCtx, name: &str, on: Option<FormId>, args: &[
         "getrace" => {
             // The argument first: `GetRace rF` on a base form [observed: nvse-forms].
             let a = as_form(args.first()).or(subject).unwrap_or(FormId(0));
-            // A base form: its Traits template's through NPC records; a chain ending at a
-            // list keeps the record's own (actors.md §2.2).
+            // A base form: its BaseCopyFaceGenFrom source if set [observed:
+            // fix_bcfg_01_basecopyfacegenfrom], else its Traits template through NPC records;
+            // a chain ending at a list keeps the record's own (actors.md §2.2).
             let own = fnv_game::functions::base_of(g, a)
                 .is_none()
-                .then(|| match record_value(g, g.data.base_template_source(a, |d| d.template_traits), "RNAM", "") {
-                    Some(XVal::Ref(r)) if r != 0 => Some(FormId(r)),
-                    _ => None,
+                .then(|| {
+                    let face = g.face_from_base.get(&a).copied().unwrap_or(a);
+                    let src = g.data.base_template_source(g.unclone(face), |d| d.template_traits);
+                    match record_value(g, if src == g.unclone(face) { face } else { src }, "RNAM", "") {
+                        Some(XVal::Ref(r)) if r != 0 => Some(FormId(r)),
+                        _ => None,
+                    }
                 })
                 .flatten();
             XVal::Ref(own.or_else(|| g.actor_race(a)).map_or(0, |r| r.0))
@@ -1080,7 +1085,11 @@ pub fn call(g: &mut Game, ctx: &RunCtx, name: &str, on: Option<FormId>, args: &[
                 _ => XVal::Num(nth.map_or(0.0, |x| f64::from(x.1))),
             }
         }
-        "gethair" | "geteyes" => form_of(record_value(g, item(g, 0).unwrap_or(FormId(0)), if name == "gethair" { "HNAM" } else { "ENAM" }, "")),
+        "gethair" | "geteyes" => {
+            let a = item(g, 0).unwrap_or(FormId(0));
+            let face = g.face_from_base.get(&a).copied().unwrap_or(a);
+            form_of(record_value(g, face, if name == "gethair" { "HNAM" } else { "ENAM" }, ""))
+        }
         "gethairlength" | "getnpcheight" | "getnpcweight" => {
             let sub = match name {
                 "gethairlength" => "LNAM",
