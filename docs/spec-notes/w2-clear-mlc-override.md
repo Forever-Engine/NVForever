@@ -10,7 +10,10 @@ Call the long spelling once and the registered short spelling twice without inst
 PROBE|mlc|1,1,1|
 ```
 
-[review] Repeated success provides no evidence of a media transition.
-The setter currently returns a constant in nvse_unlisted2. A flag without
-a media selection consumer would be dead state. Hold until an active
-controller can be set and the return to regional selection observed.
+[observed] Calling both the long spelling and the registered short
+spelling without an installed override returned 1 on every call.
+[hypothesis] Repeated success provides no evidence of a media transition;
+the setter currently returns a constant in nvse_unlisted2, and a flag
+without a media selection consumer would be dead state.
+[design] Keep the function a stub until an active controller can be set
+and the return to regional selection observed.
