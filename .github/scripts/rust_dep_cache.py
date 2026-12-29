@@ -2,7 +2,7 @@
 
 Supports two immutable cache namespaces controlled by `CACHE_FORMAT_VERSION`:
 - Workspace-library mode (`--cache-workspace-libs`, default in composite actions):
-  4-level key (`<ver>-dep-<job>-<os>-<arch>-<env>-<dep>-<vendor>-<head12>`) with 3-tier
+  4-level key (`<ver>-dep-<job>-<os>-<arch>-<env>-<dep>-<vendor>-<ws12>`) with 3-tier
   `restore-keys` cascade. Retains external, vendored, and content-validated workspace
   library/build-script units while pruning test, binary, example, and bench executables.
   Inspects Cargo binary `dep-*` and `run-build-script-*.json` metadata to hash and
@@ -60,6 +60,7 @@ MANIFEST_VERSION = 3
 # - workspace-lib mode: `<CACHE_FORMAT_VERSION>-dep-...`
 # - vendor-only mode:   `<CACHE_FORMAT_VERSION>v-dep-...`
 CACHE_FORMAT_VERSION = "v3"
+DEFAULT_MIN_REBUILT_LIBS_TO_SAVE = 8
 
 SAVE_TARGET_KINDS = {"lib", "cdylib", "dylib", "rlib", "staticlib", "proc-macro"}
 LIB_FINGERPRINT_KEEP_PREFIXES = (
@@ -81,7 +82,7 @@ LIB_FINGERPRINT_PRUNE_PREFIXES = (
 )
 LEGACY_LIB_DEPS_SUFFIXES = {".rlib", ".rmeta", ".so", ".dll", ".dylib", ".a", ".lib", ".d"}
 HEX16_RE = re.compile(r"^[0-9a-fA-F]{16}$")
-ENV_PREFIXES = ("CARGO", "CC", "CFLAGS", "CXX", "CMAKE", "RUST")
+ENV_PREFIXES = ("CARGO", "CC", "CFLAGS", "CLIPPY", "CXX", "CMAKE", "RUST")
 IGNORED_ENV_KEYS = {
     "CARGO_HOME",
     "CARGO_INCREMENTAL",
@@ -448,10 +449,13 @@ def hash_watched_directory_tree(root_dir: Path) -> str:
     unreadable/non-regular entries.
     """
     if not _path_exists_or_link(root_dir):
-        raise UnsafeVendorTreeError(f"watched directory missing: {root_dir}")
+        raise FileNotFoundError(f"watched directory missing: {root_dir}")
     if is_reparse_or_symlink(root_dir):
         raise UnsafeVendorTreeError(f"watched directory is symlink/reparse point: {root_dir}")
-    if not root_dir.is_dir():
+    root_st = os.lstat(root_dir)
+    if stat.S_ISREG(root_st.st_mode):
+        raise NotADirectoryError(f"watched path is a regular file, not a directory: {root_dir}")
+    if not stat.S_ISDIR(root_st.st_mode):
         raise UnsafeVendorTreeError(f"watched path is not a directory: {root_dir}")
 
     root_resolved = root_dir.resolve()
@@ -513,10 +517,12 @@ def hash_watched_directory_tree(root_dir: Path) -> str:
 def hash_regular_file(fpath: Path) -> str:
     """Deterministic SHA-256 of a single regular, non-link file (mode bit + bytes)."""
     if not _path_exists_or_link(fpath):
-        raise UnsafeVendorTreeError(f"file missing: {fpath}")
+        raise FileNotFoundError(f"file missing: {fpath}")
     if is_reparse_or_symlink(fpath):
         raise UnsafeVendorTreeError(f"file is symlink/reparse point: {fpath}")
     st = os.lstat(fpath)
+    if stat.S_ISDIR(st.st_mode):
+        raise IsADirectoryError(f"expected regular file, got directory: {fpath}")
     if not stat.S_ISREG(st.st_mode):
         raise UnsafeVendorTreeError(f"non-regular file: {fpath}")
     hasher = hashlib.sha256()
@@ -1105,45 +1111,362 @@ def collect_pkg_external_deps(
     return extra_files, extra_dirs, sorted(absent_paths)
 
 
-def compute_workspace_head_hash(workspaces: list[tuple[Path, Path]], repo_root: Path) -> str:
-    """Compute Level-4 cache key suffix for workspace-library caching.
+EXT_INCLUDE_RE = re.compile(
+    r'(?:include_str!|include_bytes!|include!)\s*\(\s*"(/?\.\.(?:/[^"\r\n]+)+)"'
+)
+EXT_ATTR_PATH_RE = re.compile(r'#\[\s*path\s*=\s*"(\.\.(?:/[^"\r\n]+)+)"\s*\]')
+EXT_BINDGEN_PATH_RE = re.compile(r'\bpath\s*:\s*"(\.\.(?:/[^"\r\n]+)+)"')
+EXT_BUILD_REL_RE = re.compile(r'"(?:cargo:rerun-if-changed=)?(/?\.\.(?:/[^"\r\n]+)+)"')
 
-    Uses `git rev-parse --short=12 HEAD` when available (fast, unique per main commit so
-    main publishes fresh workspace libraries while PRs fall back via restore-keys), with
-    an offline source-hash fallback for non-git fixtures.
+
+def _pkg_has_cacheable_lib_or_build(
+    pkg: dict[str, Any] | None, pdir: Path, parsed_toml: dict[str, Any] | None
+) -> bool:
+    if pkg is not None:
+        for tgt in pkg.get("targets", []):
+            kinds = set(tgt.get("kind", []))
+            if kinds & (SAVE_TARGET_KINDS | {"custom-build"}):
+                return True
+        return False
+    build_disabled = False
+    if parsed_toml is not None:
+        if "lib" in parsed_toml:
+            return True
+        pkg_sec = parsed_toml.get("package")
+        if isinstance(pkg_sec, dict):
+            build_val = pkg_sec.get("build")
+            if build_val is False:
+                build_disabled = True
+            elif build_val is not None:
+                return True
+    if _path_exists_or_link(pdir / "src" / "lib.rs"):
+        return True
+    if not build_disabled and _path_exists_or_link(pdir / "build.rs"):
+        return True
+    return False
+
+
+def _collect_toml_path_deps(
+    manifest_dir: Path,
+    parsed_toml: dict[str, Any],
+    ws_dep_paths: dict[str, Path],
+    *,
+    include_dev: bool,
+) -> list[Path]:
+    found: list[Path] = []
+    dep_keys = ("dependencies", "build-dependencies", "dev-dependencies") if include_dev else (
+        "dependencies",
+        "build-dependencies",
+    )
+    dep_tables: list[dict[str, Any]] = []
+    for key in dep_keys:
+        tbl = parsed_toml.get(key)
+        if isinstance(tbl, dict):
+            dep_tables.append(tbl)
+    targets_tbl = parsed_toml.get("target")
+    if isinstance(targets_tbl, dict):
+        for tspec in targets_tbl.values():
+            if not isinstance(tspec, dict):
+                continue
+            for key in dep_keys:
+                tbl = tspec.get(key)
+                if isinstance(tbl, dict):
+                    dep_tables.append(tbl)
+    for tbl in dep_tables:
+        for dep_name, dep_val in tbl.items():
+            if not isinstance(dep_val, dict):
+                continue
+            raw_path = dep_val.get("path")
+            if isinstance(raw_path, str) and raw_path:
+                found.append(Path(os.path.normpath(os.path.join(str(manifest_dir), raw_path))))
+            elif dep_val.get("workspace") is True and dep_name in ws_dep_paths:
+                found.append(ws_dep_paths[dep_name])
+    return found
+
+
+def _load_workspace_dep_tables(
+    workspaces: list[tuple[Path, Path]], repo_root: Path
+) -> dict[Path, dict[str, Path]]:
+    repo_resolved = repo_root.resolve()
+    ws_candidates = sorted(
+        {repo_resolved, *(ws_root.resolve() for ws_root, _ in workspaces)},
+        key=lambda p: p.as_posix(),
+    )
+    tables: dict[Path, dict[str, Path]] = {}
+    for ws_dir in ws_candidates:
+        ws_toml = ws_dir / "Cargo.toml"
+        if not _path_exists_or_link(ws_toml) or is_reparse_or_symlink(ws_toml) or not ws_toml.is_file():
+            continue
+        try:
+            ws_parsed = tomllib.loads(ws_toml.read_text(encoding="utf-8"))
+        except Exception:
+            continue
+        wdeps = (ws_parsed.get("workspace") or {}).get("dependencies")
+        if isinstance(wdeps, dict):
+            dep_map: dict[str, Path] = {}
+            for dname, dval in sorted(wdeps.items()):
+                if isinstance(dval, dict) and isinstance(dval.get("path"), str) and dval["path"]:
+                    dep_map[dname] = Path(
+                        os.path.normpath(os.path.join(str(ws_dir), dval["path"]))
+                    )
+            tables[ws_dir] = dep_map
+    return tables
+
+
+def _owner_workspace_deps(
+    pdir: Path, repo_resolved: Path, ws_dep_tables: dict[Path, dict[str, Path]]
+) -> dict[str, Path]:
+    cur = pdir
+    while True:
+        if cur in ws_dep_tables:
+            return ws_dep_tables[cur]
+        if cur == repo_resolved or cur.parent == cur:
+            break
+        cur = cur.parent
+    return ws_dep_tables.get(repo_resolved, {})
+
+
+def _discover_workspace_lib_dirs(
+    workspaces: list[tuple[Path, Path]],
+    repo_root: Path,
+    vendor_roots: list[Path],
+) -> tuple[list[Path], set[str]]:
+    """Offline discovery of non-vendor workspace library & build-script crate dirs.
+
+    Follows direct workspace members (including their dev-dependencies) and transitive
+    cross-workspace path dependencies (excluding transitive dev-dependencies), checking
+    lexical paths for symlinks/junctions before resolving and scoping `[workspace.dependencies]`
+    strictly per owning workspace.
     """
-    try:
-        res = subprocess.run(
-            ["git", "rev-parse", "--short=12", "HEAD"],
-            cwd=repo_root,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            check=True,
-        )
-        sha = res.stdout.strip()
-        if sha and all(c in "0123456789abcdefABCDEF" for c in sha):
-            return sha[:12].lower()
-    except (OSError, subprocess.CalledProcessError):
-        pass
+    repo_resolved = repo_root.resolve()
+    ws_dep_tables = _load_workspace_dep_tables(workspaces, repo_root)
 
-    hasher = hashlib.sha256()
-    seen: set[Path] = set()
+    pkg_by_dir: dict[Path, dict[str, Any]] = {}
+    direct_members: set[Path] = set()
+    unsafe_rels: set[str] = set()
+    queue: deque[tuple[Path, bool]] = deque()
+
+    def _enqueue_lexical(raw_dir: Path, is_direct: bool) -> None:
+        lex_dir = Path(os.path.normpath(str(raw_dir)))
+        if not lex_dir.is_relative_to(repo_resolved):
+            return
+        try:
+            _assert_no_link_components(repo_resolved, lex_dir)
+        except UnsafeTargetPathError:
+            unsafe_rels.add(lex_dir.relative_to(repo_resolved).as_posix())
+            return
+        queue.append((lex_dir, is_direct))
+
     for ws_root, _ in workspaces:
         try:
             ws_meta = run_cargo_metadata(ws_root, no_deps=True)
         except (OSError, subprocess.CalledProcessError):
             continue
         for p in sorted(ws_meta.get("packages", []), key=lambda x: x.get("manifest_path", "")):
-            pdir = Path(p["manifest_path"]).parent.resolve()
-            if pdir in seen or not pdir.is_dir():
+            mpath = Path(p["manifest_path"])
+            if vendor_unit_dir(mpath, vendor_roots) is not None:
                 continue
-            seen.add(pdir)
-            rel = normalize_rel_posix(pdir, repo_root) if pdir.is_relative_to(repo_root.resolve()) else pdir.as_posix()
+            pdir_lex = Path(os.path.normpath(str(mpath.parent)))
+            if not pdir_lex.is_relative_to(repo_resolved):
+                continue
             try:
-                hasher.update(f"WS:{rel}:{hash_directory_tree(pdir)}\0".encode("utf-8"))
-            except (UnsafeVendorTreeError, OSError):
-                hasher.update(f"WS:{rel}:UNSAFE\0".encode("utf-8"))
+                _assert_no_link_components(repo_resolved, pdir_lex)
+            except UnsafeTargetPathError:
+                unsafe_rels.add(pdir_lex.relative_to(repo_resolved).as_posix())
+                continue
+            pdir = pdir_lex.resolve()
+            if not pdir.is_relative_to(repo_resolved):
+                continue
+            pkg_by_dir[pdir] = p
+            direct_members.add(pdir)
+            queue.append((pdir, True))
+            for dep in p.get("dependencies", []):
+                dpath_raw = dep.get("path")
+                if isinstance(dpath_raw, str) and dpath_raw:
+                    _enqueue_lexical(Path(dpath_raw), False)
+
+    visited: set[Path] = set()
+    lib_dirs: list[Path] = []
+    while queue:
+        cand_dir, is_direct = queue.popleft()
+        if not cand_dir.is_relative_to(repo_resolved):
+            continue
+        try:
+            _assert_no_link_components(repo_resolved, cand_dir)
+        except UnsafeTargetPathError:
+            unsafe_rels.add(cand_dir.relative_to(repo_resolved).as_posix())
+            continue
+        if not _path_exists_or_link(cand_dir) or not cand_dir.is_dir():
+            continue
+        pdir = cand_dir.resolve()
+        if not pdir.is_relative_to(repo_resolved):
+            continue
+        if pdir in visited:
+            continue
+        visited.add(pdir)
+        mpath = pdir / "Cargo.toml"
+        if not _path_exists_or_link(mpath):
+            continue
+        if is_reparse_or_symlink(mpath) or not mpath.is_file():
+            unsafe_rels.add(pdir.relative_to(repo_resolved).as_posix())
+            continue
+        if vendor_unit_dir(mpath, vendor_roots) is not None:
+            continue
+        parsed_toml: dict[str, Any] | None = None
+        try:
+            parsed_toml = tomllib.loads(mpath.read_text(encoding="utf-8"))
+        except Exception:
+            parsed_toml = None
+        if parsed_toml is not None:
+            owner_ws_deps = _owner_workspace_deps(pdir, repo_resolved, ws_dep_tables)
+            for dep_dir in _collect_toml_path_deps(
+                pdir, parsed_toml, owner_ws_deps, include_dev=(is_direct or pdir in direct_members)
+            ):
+                _enqueue_lexical(dep_dir, False)
+        if _pkg_has_cacheable_lib_or_build(pkg_by_dir.get(pdir), pdir, parsed_toml):
+            lib_dirs.append(pdir)
+
+    sorted_libs = sorted(set(lib_dirs), key=lambda p: p.relative_to(repo_resolved).as_posix())
+    return sorted_libs, unsafe_rels
+
+
+def _collect_external_compile_inputs(
+    lib_dirs: list[Path],
+    repo_root: Path,
+    vendor_roots: list[Path],
+) -> tuple[list[Path], list[Path], set[str]]:
+    """Discover repo-contained files/dirs outside `lib_dirs`/`vendor_roots` referenced at compile time.
+
+    Scans non-test `.rs` sources in `lib_dirs` for `include_str!`/`include_bytes!`/`include!`,
+    `#[path = ...]`, `bindgen!` `path:`, and `build.rs` relative `../` paths so edits to external
+    inputs (such as `schemas/**` or embedded docs) rotate `ws_hash` instead of hitting an immutable
+    exact cache key.
+    """
+    repo_resolved = repo_root.resolve()
+    vendor_resolved = [v.resolve() for v in vendor_roots if _path_exists_or_link(v) and not is_reparse_or_symlink(v)]
+    ext_files: set[Path] = set()
+    ext_dirs: set[Path] = set()
+    ext_unsafe: set[str] = set()
+
+    def _record_candidate(base: Path, raw_rel: str) -> None:
+        cleaned = raw_rel.lstrip("/")
+        lex = Path(os.path.normpath(os.path.join(str(base), cleaned)))
+        if lex == repo_resolved or not lex.is_relative_to(repo_resolved):
+            return
+        rel_parts = lex.relative_to(repo_resolved).parts
+        if any(_is_git_component(part) for part in rel_parts):
+            return
+        try:
+            _assert_no_link_components(repo_resolved, lex)
+        except UnsafeTargetPathError:
+            ext_unsafe.add(lex.relative_to(repo_resolved).as_posix())
+            return
+        if not _path_exists_or_link(lex):
+            return
+        resolved = lex.resolve()
+        if resolved == repo_resolved or not resolved.is_relative_to(repo_resolved):
+            return
+        if any(resolved == ld or resolved.is_relative_to(ld) for ld in lib_dirs):
+            return
+        if any(resolved == vr or resolved.is_relative_to(vr) for vr in vendor_resolved):
+            return
+        st = os.lstat(resolved)
+        if stat.S_ISDIR(st.st_mode):
+            ext_dirs.add(resolved)
+        elif stat.S_ISREG(st.st_mode):
+            ext_files.add(resolved)
+        else:
+            ext_unsafe.add(resolved.relative_to(repo_resolved).as_posix())
+
+    skip_subdirs = {"target", "tests", "examples", "benches"}
+    for pdir in lib_dirs:
+        if not _path_exists_or_link(pdir) or is_reparse_or_symlink(pdir) or not pdir.is_dir():
+            continue
+        for dirpath, dirnames, filenames in os.walk(pdir, followlinks=False):
+            dp = Path(dirpath)
+            kept: list[str] = []
+            for d in sorted(dirnames):
+                if _is_git_component(d) or d in skip_subdirs:
+                    continue
+                if not is_reparse_or_symlink(dp / d):
+                    kept.append(d)
+            dirnames[:] = kept
+            for fname in sorted(filenames):
+                if not fname.endswith(".rs"):
+                    continue
+                fpath = dp / fname
+                if is_reparse_or_symlink(fpath) or not fpath.is_file():
+                    continue
+                try:
+                    text = fpath.read_text(encoding="utf-8", errors="ignore")
+                except OSError:
+                    continue
+                is_build = fname == "build.rs" and dp == pdir
+                for rx, default_base in (
+                    (EXT_INCLUDE_RE, dp),
+                    (EXT_ATTR_PATH_RE, dp),
+                    (EXT_BINDGEN_PATH_RE, pdir),
+                ):
+                    for m in rx.finditer(text):
+                        raw_rel = m.group(1)
+                        base = pdir if raw_rel.startswith("/") else default_base
+                        _record_candidate(base, raw_rel)
+                if is_build:
+                    for m in EXT_BUILD_REL_RE.finditer(text):
+                        _record_candidate(pdir, m.group(1))
+
+    sorted_files = sorted(ext_files, key=lambda p: p.relative_to(repo_resolved).as_posix())
+    sorted_dirs = sorted(ext_dirs, key=lambda p: p.relative_to(repo_resolved).as_posix())
+    return sorted_files, sorted_dirs, ext_unsafe
+
+
+def compute_workspace_lib_hash(
+    workspaces: list[tuple[Path, Path]],
+    repo_root: Path,
+    vendor_roots: list[Path],
+    discovered: tuple[list[Path], set[str]] | None = None,
+) -> str:
+    """Compute Level-4 cache key suffix from workspace library & build-script sources.
+
+    Hashes non-vendor workspace crates (including local cross-workspace path dependencies
+    discovered offline) plus repo-contained compile-time external inputs referenced by
+    those crates (e.g. `schemas/**`, embedded docs), instead of `HEAD`, so commits touching
+    unrelated docs, smoke scenarios, tooling, or other workspaces achieve an exact cache
+    hit and skip redundant saves.
+    """
+    repo_resolved = repo_root.resolve()
+    lib_dirs, unsafe_rels = (
+        discovered
+        if discovered is not None
+        else _discover_workspace_lib_dirs(workspaces, repo_root, vendor_roots)
+    )
+
+    hasher = hashlib.sha256()
+    for rel_u in sorted(unsafe_rels):
+        hasher.update(f"WS:{rel_u}:UNSAFE\0".encode("utf-8"))
+    for pdir in lib_dirs:
+        rel = pdir.relative_to(repo_resolved).as_posix()
+        try:
+            hasher.update(f"WS:{rel}:{hash_directory_tree(pdir)}\0".encode("utf-8"))
+        except (UnsafeVendorTreeError, OSError):
+            hasher.update(f"WS:{rel}:UNSAFE\0".encode("utf-8"))
+
+    ext_files, ext_dirs, ext_unsafe = _collect_external_compile_inputs(lib_dirs, repo_root, vendor_roots)
+    for rel_u in sorted(ext_unsafe):
+        hasher.update(f"EXT:{rel_u}:UNSAFE\0".encode("utf-8"))
+    for fpath in ext_files:
+        rel = fpath.relative_to(repo_resolved).as_posix()
+        try:
+            hasher.update(f"EXT_FILE:{rel}:{hash_regular_file(fpath)}\0".encode("utf-8"))
+        except (UnsafeVendorTreeError, OSError):
+            hasher.update(f"EXT_FILE:{rel}:UNSAFE\0".encode("utf-8"))
+    for dpath in ext_dirs:
+        rel = dpath.relative_to(repo_resolved).as_posix()
+        try:
+            hasher.update(f"EXT_DIR:{rel}:{hash_watched_directory_tree(dpath)}\0".encode("utf-8"))
+        except (UnsafeVendorTreeError, OSError):
+            hasher.update(f"EXT_DIR:{rel}:UNSAFE\0".encode("utf-8"))
+
     return hasher.hexdigest()[:12]
 
 
@@ -1207,7 +1530,29 @@ def reverse_dep_closure_pkgs(
     return [pkg_by_id[pid] for pid in sorted(visited) if pid in pkg_by_id]
 
 
-def compute_env_hash() -> str:
+def _hash_clippy_configs_in_dir(cdir: Path, label_prefix: str, hasher: hashlib._Hash) -> None:
+    for cfg_name in (".clippy.toml", "clippy.toml"):
+        cfg_path = cdir / cfg_name
+        rel_cfg = cfg_name if label_prefix == "." else f"{label_prefix}/{cfg_name}"
+        try:
+            if not _path_exists_or_link(cfg_path):
+                hasher.update(f"CLIPPY_CFG:{rel_cfg}:ABSENT\0".encode("utf-8"))
+            elif is_reparse_or_symlink(cfg_path) or not cfg_path.is_file():
+                hasher.update(f"CLIPPY_CFG:{rel_cfg}:UNSAFE\0".encode("utf-8"))
+            else:
+                hasher.update(f"CLIPPY_CFG:{rel_cfg}:PRESENT\0".encode("utf-8"))
+                hasher.update(cfg_path.read_bytes())
+                hasher.update(b"\0")
+        except OSError:
+            hasher.update(f"CLIPPY_CFG:{rel_cfg}:UNSAFE\0".encode("utf-8"))
+
+
+def compute_env_hash(
+    workspaces: list[tuple[Path, Path]] | None = None,
+    repo_root: Path | None = None,
+    vendor_roots: list[Path] | None = None,
+    lib_dirs: list[Path] | None = None,
+) -> str:
     hasher = hashlib.sha256()
     for cmd in (["rustc", "-vV"], ["cargo", "-V"]):
         out = subprocess.check_output(cmd, text=True, encoding="utf-8")
@@ -1220,6 +1565,44 @@ def compute_env_hash() -> str:
             v = os.environ.get(k, "")
             if v:
                 hasher.update(f"{k}={v}\0".encode("utf-8"))
+    clippy_conf_dir = os.environ.get("CLIPPY_CONF_DIR", "").strip()
+    if clippy_conf_dir:
+        cdir_path = Path(clippy_conf_dir)
+        try:
+            if _path_exists_or_link(cdir_path) and not is_reparse_or_symlink(cdir_path) and cdir_path.is_dir():
+                _hash_clippy_configs_in_dir(cdir_path, "$CLIPPY_CONF_DIR", hasher)
+            else:
+                hasher.update(b"CLIPPY_CONF_DIR:UNSAFE\0")
+        except OSError:
+            hasher.update(b"CLIPPY_CONF_DIR:UNSAFE\0")
+    if repo_root is not None:
+        repo_resolved = repo_root.resolve()
+        candidate_dirs: set[Path] = {repo_resolved}
+
+        def _add_ancestors(start_dir: Path) -> None:
+            cur = start_dir
+            while True:
+                if cur.is_relative_to(repo_resolved):
+                    candidate_dirs.add(cur)
+                if cur == repo_resolved or cur.parent == cur:
+                    break
+                cur = cur.parent
+
+        for ws_root, _ in workspaces or []:
+            _add_ancestors(ws_root.resolve())
+
+        discovered_libs = lib_dirs
+        if discovered_libs is None and workspaces:
+            discovered_libs, _ = _discover_workspace_lib_dirs(
+                workspaces, repo_root, vendor_roots or []
+            )
+        for pdir in discovered_libs or []:
+            if pdir.parent != pdir:
+                _add_ancestors(pdir.parent.resolve())
+
+        for cdir in sorted(candidate_dirs, key=lambda p: p.relative_to(repo_resolved).as_posix()):
+            rel_dir = cdir.relative_to(repo_resolved).as_posix()
+            _hash_clippy_configs_in_dir(cdir, rel_dir, hasher)
     return hasher.hexdigest()[:8]
 
 
@@ -2012,7 +2395,20 @@ def write_github_outputs(outputs: dict[str, str]) -> None:
         return
     with open(gh_out, "a", encoding="utf-8", newline="\n") as fh:
         for k, v in outputs.items():
-            if "\n" in v:
+            if "\n" in v or "\r" in v:
+                delim = "__NVF_EOF__"
+                fh.write(f"{k}<<{delim}\n{v}\n{delim}\n")
+            else:
+                fh.write(f"{k}={v}\n")
+
+
+def write_github_env(env_vars: dict[str, str]) -> None:
+    gh_env = os.environ.get("GITHUB_ENV")
+    if not gh_env:
+        return
+    with open(gh_env, "a", encoding="utf-8", newline="\n") as fh:
+        for k, v in env_vars.items():
+            if "\n" in v or "\r" in v:
                 delim = "__NVF_EOF__"
                 fh.write(f"{k}<<{delim}\n{v}\n{delim}\n")
             else:
@@ -2028,14 +2424,19 @@ def cmd_keys(args: argparse.Namespace) -> int:
     os_tag = platform.system()
     arch_tag = platform.machine()
     job_tag = args.job or os.environ.get("GITHUB_JOB", "job")
-    env_hash = compute_env_hash()
+    discovered_libs = _discover_workspace_lib_dirs(workspaces, repo_root, vendor_roots)
+    env_hash = compute_env_hash(
+        workspaces, repo_root, vendor_roots=vendor_roots, lib_dirs=discovered_libs[0]
+    )
     dep_hash = compute_dep_hash(workspaces, repo_root)
     vendor_hash, _ = compute_vendor_hashes(workspaces, repo_root, vendor_roots)
 
     fmt_ver = CACHE_FORMAT_VERSION if cache_ws_libs else f"{CACHE_FORMAT_VERSION}v"
     compat_prefix = f"{fmt_ver}-dep-{job_tag}-{os_tag}-{arch_tag}-{env_hash}"
     if cache_ws_libs:
-        ws_hash = compute_workspace_head_hash(workspaces, repo_root)
+        ws_hash = compute_workspace_lib_hash(
+            workspaces, repo_root, vendor_roots, discovered=discovered_libs
+        )
         primary_key = f"{compat_prefix}-{dep_hash}-{vendor_hash}-{ws_hash}"
         restore_keys = (
             f"{compat_prefix}-{dep_hash}-{vendor_hash}-\n"
@@ -2065,6 +2466,13 @@ def cmd_keys(args: argparse.Namespace) -> int:
     if ws_hash:
         outputs["workspace-hash"] = ws_hash
     write_github_outputs(outputs)
+    write_github_env(
+        {
+            "NVF_DEP_CACHE_KEY": primary_key,
+            "NVF_DEP_CACHE_DEP_HASH": dep_hash,
+            "NVF_DEP_CACHE_VENDOR_HASH": vendor_hash,
+        }
+    )
     return 0
 
 
@@ -2350,11 +2758,54 @@ def cmd_restore(args: argparse.Namespace) -> int:
 
     exact_cache_hit = str(getattr(args, "cache_hit", "") or "").strip().lower() == "true"
     cache_ws_libs = bool(getattr(args, "cache_workspace_libs", False))
+    expected_dep_hash = str(getattr(args, "dep_hash", "") or "").strip()
+    expected_vendor_hash = str(getattr(args, "vendor_hash", "") or "").strip()
+    cache_key = str(getattr(args, "key", "") or "").strip()
+    min_rebuilt_libs = max(
+        0, int(getattr(args, "min_rebuilt_libs_to_save", DEFAULT_MIN_REBUILT_LIBS_TO_SAVE))
+    )
+
+    force_save_reasons: list[str] = []
+    ws_invalidated_pkgs: set[str] = set()
 
     def _finish(valid: bool, exit_code: int) -> int:
         if exact_cache_hit and not valid:
             _emit_exact_hit_warning()
-        write_github_outputs({"cache-valid": "true" if valid else "false"})
+        if exit_code != 0 or exact_cache_hit:
+            save_rec = False
+        elif force_save_reasons:
+            save_rec = True
+            print(
+                f"[rust-dep-cache] save-recommended=true "
+                f"({', '.join(sorted(set(force_save_reasons)))})"
+            )
+        elif cache_ws_libs:
+            save_rec = len(ws_invalidated_pkgs) >= min_rebuilt_libs
+            if save_rec:
+                print(
+                    f"[rust-dep-cache] save-recommended=true "
+                    f"({len(ws_invalidated_pkgs)} workspace lib(s) invalidated >= threshold {min_rebuilt_libs})"
+                )
+            else:
+                print(
+                    f"[rust-dep-cache] warm cache retained ({len(ws_invalidated_pkgs)} workspace lib(s) "
+                    f"invalidated < threshold {min_rebuilt_libs}, deps+vendor unchanged) -> save-recommended=false"
+                )
+        else:
+            save_rec = True
+        write_github_outputs(
+            {
+                "cache-valid": "true" if valid else "false",
+                "save-recommended": "true" if save_rec else "false",
+            }
+        )
+        if cache_key:
+            write_github_env(
+                {
+                    "NVF_DEP_CACHE_SAVE_RECOMMENDED_KEY": cache_key,
+                    "NVF_DEP_CACHE_SAVE_RECOMMENDED": "true" if save_rec else "false",
+                }
+            )
         return exit_code
 
     def _discard_all_targets(reason: str) -> bool:
@@ -2375,6 +2826,7 @@ def cmd_restore(args: argparse.Namespace) -> int:
     try:
         vendor_roots = parse_vendor_roots(args.vendor_roots, repo_root)
     except Exception as exc:
+        force_save_reasons.append("restore-fault")
         if not _discard_all_targets(f"vendor-root validation failed ({exc})"):
             return _finish(False, 1)
         return _finish(False, 0)
@@ -2402,6 +2854,7 @@ def cmd_restore(args: argparse.Namespace) -> int:
             assert_safe_target_for_mutation(ws_root, target_dir, repo_root)
             if not _path_exists_or_link(target_dir):
                 print(f"[rust-dep-cache] cold target dir (no restore needed): {target_dir}")
+                force_save_reasons.append("cold-target")
                 all_valid = False
                 continue
             if not target_dir.is_dir():
@@ -2417,6 +2870,8 @@ def cmd_restore(args: argparse.Namespace) -> int:
             manifest_unbuilt: set[str] = set()
             manifest_uncacheable: set[str] = set()
             manifest_ws_libs: bool | None = None
+            manifest_dep_hash: str | None = None
+            manifest_vendor_hash: str | None = None
             if _path_exists_or_link(manifest_path):
                 if not manifest_path.is_file():
                     raise ValueError(f"manifest path is not a regular file: {manifest_path}")
@@ -2436,10 +2891,15 @@ def cmd_restore(args: argparse.Namespace) -> int:
                 manifest_unbuilt = set(loaded.get("unbuilt", []))
                 manifest_uncacheable = set(loaded.get("uncacheable", []))
                 manifest_ws_libs = loaded["cache_workspace_libs"]
+                if isinstance(loaded.get("dep_hash"), str):
+                    manifest_dep_hash = loaded["dep_hash"]
+                if isinstance(loaded.get("vendor_hash"), str):
+                    manifest_vendor_hash = loaded["vendor_hash"]
 
             if manifest_crates is None or manifest_ws_libs is None:
                 # Intentional missing-manifest fallback (e.g. older/unmanifested cache):
                 # conservatively invalidate vendor + project packages and their reverse dependencies.
+                force_save_reasons.append("missing-manifest")
                 dirty_ids = {p["id"] for p in vendor_pkgs + project_pkgs}
                 if dirty_ids:
                     to_wipe = reverse_dep_closure_pkgs(dirty_ids, info["rev_deps"], info["pkg_by_id"])
@@ -2451,6 +2911,11 @@ def cmd_restore(args: argparse.Namespace) -> int:
                 all_valid = False
                 continue
 
+            if expected_dep_hash and manifest_dep_hash != expected_dep_hash:
+                force_save_reasons.append("dep-hash-changed")
+            if expected_vendor_hash and manifest_vendor_hash != expected_vendor_hash:
+                force_save_reasons.append("vendor-hash-changed")
+
             dirty_ids = set()
             misses: list[str] = []
 
@@ -2458,6 +2923,7 @@ def cmd_restore(args: argparse.Namespace) -> int:
             # and when vendor-only mode is active verify no stray project artifacts contradict it.
             mode_mismatch = manifest_ws_libs != cache_ws_libs
             if mode_mismatch:
+                force_save_reasons.append("mode-mismatch")
                 for ppkg in project_pkgs:
                     dirty_ids.add(ppkg["id"])
                 misses.append(f"mode-mismatch(manifest={manifest_ws_libs},caller={cache_ws_libs})")
@@ -2481,8 +2947,8 @@ def cmd_restore(args: argparse.Namespace) -> int:
                     dir_hashes[pdir] = hash_directory_tree(pdir)
                 by_dir.setdefault(pdir, []).append((kind, pkg, prel))
 
-            extra_file_cache: dict[str, str] = {}
-            extra_dir_cache: dict[str, str] = {}
+            extra_file_cache: dict[str, str | None] = {}
+            extra_dir_cache: dict[str, str | None] = {}
 
             vendor_hits: list[str] = []
             ws_hits: list[str] = []
@@ -2561,9 +3027,8 @@ def cmd_restore(args: argparse.Namespace) -> int:
                             if rel_f not in extra_file_cache:
                                 try:
                                     extra_file_cache[rel_f] = hash_regular_file(fpath)
-                                except FileNotFoundError:
-                                    extra_ok = False
-                                    break
+                                except (FileNotFoundError, IsADirectoryError, NotADirectoryError):
+                                    extra_file_cache[rel_f] = None
                             if extra_file_cache[rel_f] != exp_sha:
                                 extra_ok = False
                                 break
@@ -2581,9 +3046,8 @@ def cmd_restore(args: argparse.Namespace) -> int:
                                 if rel_d not in extra_dir_cache:
                                     try:
                                         extra_dir_cache[rel_d] = hash_watched_directory_tree(dpath)
-                                    except FileNotFoundError:
-                                        extra_ok = False
-                                        break
+                                    except (FileNotFoundError, IsADirectoryError, NotADirectoryError):
+                                        extra_dir_cache[rel_d] = None
                                 if extra_dir_cache[rel_d] != exp_sha:
                                     extra_ok = False
                                     break
@@ -2692,7 +3156,14 @@ def cmd_restore(args: argparse.Namespace) -> int:
                         dirty_ids.add(pkg["id"])
 
             if dirty_ids:
+                vendor_id_set = {p["id"] for p in vendor_pkgs}
+                project_id_set = {p["id"] for p in project_pkgs}
+                if dirty_ids & vendor_id_set:
+                    force_save_reasons.append("vendor-invalidated")
                 to_wipe = reverse_dep_closure_pkgs(dirty_ids, info["rev_deps"], info["pkg_by_id"])
+                for p in to_wipe:
+                    if p["id"] in project_id_set:
+                        ws_invalidated_pkgs.add(f"{ws_root}::{p['id']}")
                 removed = remove_packages_from_target(target_dir, to_wipe)
                 manifest_path.unlink(missing_ok=True)
                 all_valid = False
@@ -2720,6 +3191,7 @@ def cmd_restore(args: argparse.Namespace) -> int:
             # A cache is only an optimization: on restore errors, safely discard the restored
             # target directory (without following links) and let the job build cleanly from
             # scratch. Stop with a non-zero exit ONLY if removing target_dir itself fails.
+            force_save_reasons.append("restore-fault")
             try:
                 _discard_restored_target(
                     ws_root, target_dir, repo_root, f"restore failed in {ws_root} ({exc})"
@@ -2788,6 +3260,7 @@ def cmd_restore(args: argparse.Namespace) -> int:
     except Exception as exc:
         # Timestamp normalization failed after validation; discard restored targets so Cargo
         # builds cleanly from scratch, stopping ONLY if target removal itself fails.
+        force_save_reasons.append("restore-fault")
         if not _discard_all_targets(f"timestamp normalization failed ({exc})"):
             return _finish(False, 1)
         all_valid = False
@@ -3023,6 +3496,12 @@ def cmd_prune(args: argparse.Namespace) -> int:
                 "crates": manifest_crates,
                 "unbuilt": sorted(set(manifest_unbuilt)),
             }
+            prune_dep_hash = str(getattr(args, "dep_hash", "") or "").strip()
+            prune_vendor_hash = str(getattr(args, "vendor_hash", "") or "").strip()
+            if prune_dep_hash:
+                manifest_doc["dep_hash"] = prune_dep_hash
+            if prune_vendor_hash:
+                manifest_doc["vendor_hash"] = prune_vendor_hash
             if manifest_uncacheable:
                 manifest_doc["uncacheable"] = sorted(manifest_uncacheable)
             manifest_path.write_text(
@@ -3109,6 +3588,15 @@ def main(argv: list[str] | None = None) -> int:
         default="",
         help="Exact cache-hit flag from actions/cache/restore (emits ::warning:: if true and cache-valid=false)",
     )
+    p_restore.add_argument("--key", default="", help="Primary cache key computed by keys step")
+    p_restore.add_argument("--dep-hash", default="", help="Current Level-2 dependency hash computed by keys step")
+    p_restore.add_argument("--vendor-hash", default="", help="Current Level-3 vendor hash computed by keys step")
+    p_restore.add_argument(
+        "--min-rebuilt-libs-to-save",
+        type=int,
+        default=DEFAULT_MIN_REBUILT_LIBS_TO_SAVE,
+        help="Minimum invalidated workspace libraries required to recommend saving a new cache when deps+vendor are unchanged",
+    )
 
     p_prune = sub.add_parser("prune", help="Prune non-retained artifacts & write manifest before save")
     add_common(p_prune)
@@ -3117,6 +3605,8 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="Prune unneeded entries from CARGO_HOME/registry (intended for disposable CI runners only)",
     )
+    p_prune.add_argument("--dep-hash", default="", help="Level-2 dependency hash to record in manifest")
+    p_prune.add_argument("--vendor-hash", default="", help="Level-3 vendor hash to record in manifest")
 
     args = parser.parse_args(argv)
     if args.command == "keys":

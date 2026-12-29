@@ -26,6 +26,9 @@ outputs:
   cache-valid:
     description: Whether restored sources and artifacts passed manifest validation (`true` or `false`).
     value: ${{ steps.validate.outputs.cache-valid }}
+  save-recommended:
+    description: Whether saving a new cache is recommended (`false` on exact hit or when deps+vendor match and few workspace libs drifted).
+    value: ${{ steps.validate.outputs.save-recommended }}
 runs:
   using: composite
   steps:
@@ -59,8 +62,11 @@ runs:
         NVF_VENDOR_ROOTS: ${{ inputs.vendor-roots }}
         NVF_CACHE_WS_LIBS: ${{ inputs.cache-workspace-libs }}
         NVF_CACHE_HIT: ${{ steps.restore.outputs.cache-hit }}
+        NVF_KEY: ${{ steps.keys.outputs.key }}
+        NVF_DEP_HASH: ${{ steps.keys.outputs.dep-hash }}
+        NVF_VENDOR_HASH: ${{ steps.keys.outputs.vendor-hash }}
       run: |
         if python3 -c 'import tomllib' >/dev/null 2>&1; then PY=python3; elif python -c 'import tomllib' >/dev/null 2>&1; then PY=python; else echo "Python 3.11+ (with tomllib) required" >&2; exit 1; fi
         extra_flags=()
         if [ "$NVF_CACHE_WS_LIBS" = "true" ]; then extra_flags+=(--cache-workspace-libs); fi
-        "$PY" .github/scripts/rust_dep_cache.py restore --workspaces "$NVF_WORKSPACES" --vendor-roots "$NVF_VENDOR_ROOTS" --cache-hit "$NVF_CACHE_HIT" "${extra_flags[@]}"
+        "$PY" .github/scripts/rust_dep_cache.py restore --workspaces "$NVF_WORKSPACES" --vendor-roots "$NVF_VENDOR_ROOTS" --cache-hit "$NVF_CACHE_HIT" --key "$NVF_KEY" --dep-hash "$NVF_DEP_HASH" --vendor-hash "$NVF_VENDOR_HASH" "${extra_flags[@]}"

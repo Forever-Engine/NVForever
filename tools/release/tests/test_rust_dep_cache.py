@@ -2956,6 +2956,62 @@ class WorkspaceLibCacheV3(unittest.TestCase):
             self.assertNotIn("shared_proj", rebuilt_m4)
             empty_in_pkg.rmdir()
 
+            # 3c. Maintainer fix #2 regression: deleting an included file (`schemas/data.txt`) OR
+            #     a watched directory (`schemas/wit_dir`) must selectively invalidate ONLY `mid_lib`
+            #     + `app` (`extra-dep-changed`), NOT discard the whole `target/`!
+            data_orig = (repo / "schemas" / "data.txt").read_text(encoding="utf-8")
+            shutil.rmtree(target_dir)
+            unpack_tar(archive, engine_dir)
+            (repo / "schemas" / "data.txt").unlink()
+            buf_del_f = io.StringIO()
+            with contextlib.redirect_stdout(buf_del_f):
+                self.assertEqual(
+                    rdc.main(
+                        [
+                            "restore",
+                            "--repo-root",
+                            str(repo),
+                            "--workspaces",
+                            "engine -> target",
+                            "--cache-workspace-libs",
+                        ]
+                    ),
+                    0,
+                )
+            out_del_f = buf_del_f.getvalue()
+            self.assertTrue(target_dir.is_dir(), "deleted extra_file must NOT discard whole target/")
+            self.assertIn("mid_lib(extra-dep-changed)", out_del_f)
+            self.assertNotIn("removed restored", out_del_f)
+            self.assertIn("1 workspace-lib hit(s)", out_del_f)
+            write_file(repo / "schemas" / "data.txt", data_orig)
+
+            # Now delete the entire watched directory `schemas/wit_dir`
+            wit_a_orig = (repo / "schemas" / "wit_dir" / "a.wit").read_text(encoding="utf-8")
+            shutil.rmtree(target_dir)
+            unpack_tar(archive, engine_dir)
+            shutil.rmtree(repo / "schemas" / "wit_dir")
+            buf_del_d = io.StringIO()
+            with contextlib.redirect_stdout(buf_del_d):
+                self.assertEqual(
+                    rdc.main(
+                        [
+                            "restore",
+                            "--repo-root",
+                            str(repo),
+                            "--workspaces",
+                            "engine -> target",
+                            "--cache-workspace-libs",
+                        ]
+                    ),
+                    0,
+                )
+            out_del_d = buf_del_d.getvalue()
+            self.assertTrue(target_dir.is_dir(), "deleted extra_dir must NOT discard whole target/")
+            self.assertIn("mid_lib(extra-dep-changed)", out_del_d)
+            self.assertNotIn("removed restored", out_del_d)
+            self.assertIn("1 workspace-lib hit(s)", out_del_d)
+            write_file(repo / "schemas" / "wit_dir" / "a.wit", wit_a_orig)
+
             # 4. Warm BACKDATED edit to external `schemas/data.txt`:
             #    must invalidate mid_lib + app ONLY, keeping shared_proj + all vendor crates cached!
             shutil.rmtree(target_dir)
@@ -3050,6 +3106,506 @@ class WorkspaceLibCacheV3(unittest.TestCase):
             self.assertIn("app", rebuilt5)
             for v in ("ext_vendor", "patched_a", "patched_b", "sub_one", "sub_two"):
                 self.assertNotIn(v, rebuilt5)
+
+
+class MaintainerReviewV3UnitTests(unittest.TestCase):
+    def test_clippy_toml_presence_and_content_rotate_compat_prefix_and_restore_keys(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            repo = make_fixture_repo(root / "repo")
+            root_ws = rdc.parse_workspaces(". -> target", repo)
+            eng_ws = rdc.parse_workspaces("engine -> target", repo)
+
+            def get_keys(ws_spec: str) -> dict[str, str]:
+                gh_out = root / f"keys_{time.time_ns()}.txt"
+                with mock.patch.dict(os.environ, {"GITHUB_OUTPUT": str(gh_out)}):
+                    rc = rdc.main(
+                        [
+                            "keys",
+                            "--repo-root",
+                            str(repo),
+                            "--workspaces",
+                            ws_spec,
+                            "--job",
+                            "clippy-test",
+                            "--cache-workspace-libs",
+                        ]
+                    )
+                self.assertEqual(rc, 0)
+                parsed: dict[str, str] = {}
+                lines = gh_out.read_text(encoding="utf-8").splitlines()
+                i = 0
+                while i < len(lines):
+                    line = lines[i]
+                    if "<<" in line:
+                        k, delim = line.split("<<", 1)
+                        val_lines = []
+                        i += 1
+                        while i < len(lines) and lines[i] != delim:
+                            val_lines.append(lines[i])
+                            i += 1
+                        parsed[k] = "\n".join(val_lines)
+                    elif "=" in line:
+                        k, v = line.split("=", 1)
+                        parsed[k] = v
+                    i += 1
+                return parsed
+
+            base_root_env = rdc.compute_env_hash(root_ws, repo)
+            base_eng_env = rdc.compute_env_hash(eng_ws, repo)
+            base_eng_keys = get_keys("engine -> target")
+
+            # 1. Adding clippy.toml at repo root rotates env_hash, compat-prefix, AND every restore-key!
+            root_clippy = repo / "clippy.toml"
+            write_file(root_clippy, "cognitive-complexity-threshold = 15\n")
+            env_root_after = rdc.compute_env_hash(root_ws, repo)
+            env_eng_after = rdc.compute_env_hash(eng_ws, repo)
+            keys_eng_after = get_keys("engine -> target")
+            self.assertNotEqual(base_root_env, env_root_after)
+            self.assertNotEqual(base_eng_env, env_eng_after)
+            self.assertNotEqual(base_eng_keys["compat-prefix"], keys_eng_after["compat-prefix"])
+            for rk in keys_eng_after["restore-keys"].splitlines():
+                self.assertTrue(
+                    rk.startswith(keys_eng_after["compat-prefix"] + "-"),
+                    f"restore-key must carry rotated compat-prefix: {rk}",
+                )
+                self.assertNotIn(base_eng_keys["compat-prefix"], rk)
+
+            # 2. Editing clippy.toml rotates compat-prefix again.
+            write_file(root_clippy, "cognitive-complexity-threshold = 10\n")
+            env_eng_edit = rdc.compute_env_hash(eng_ws, repo)
+            self.assertNotEqual(env_eng_after, env_eng_edit)
+
+            # 3. Removing clippy.toml restores the original baseline env_hash.
+            root_clippy.unlink()
+            self.assertEqual(rdc.compute_env_hash(eng_ws, repo), base_eng_env)
+
+            # 4. Adding .clippy.toml in engine/ rotates engine's compat-prefix without rotating root's.
+            eng_dot_clippy = repo / "engine" / ".clippy.toml"
+            write_file(eng_dot_clippy, "too-many-arguments-threshold = 5\n")
+            self.assertEqual(rdc.compute_env_hash(root_ws, repo), base_root_env)
+            self.assertNotEqual(rdc.compute_env_hash(eng_ws, repo), base_eng_env)
+            eng_dot_clippy.unlink()
+
+            # 5. Adding crates/clippy.toml or crates/.clippy.toml (immediate parent of crates/* such as
+            #    test=false crates/fnv-extender) rotates BOTH root AND engine compat-prefix + restore-keys!
+            for cfg_name in ("clippy.toml", ".clippy.toml"):
+                crates_clippy = repo / "crates" / cfg_name
+                write_file(crates_clippy, "cognitive-complexity-threshold = 7\n")
+                self.assertNotEqual(rdc.compute_env_hash(root_ws, repo), base_root_env)
+                self.assertNotEqual(rdc.compute_env_hash(eng_ws, repo), base_eng_env)
+                keys_after = get_keys("engine -> target")
+                self.assertNotEqual(keys_after["compat-prefix"], base_eng_keys["compat-prefix"])
+                for rk in keys_after["restore-keys"].splitlines():
+                    self.assertTrue(rk.startswith(keys_after["compat-prefix"] + "-"))
+                crates_clippy.unlink()
+
+            # 6. CLIPPY_CONF_DIR rotates env_hash both when set and when its clippy.toml changes.
+            conf_dir = root / "clippy_conf"
+            conf_dir.mkdir()
+            with mock.patch.dict(os.environ, {"CLIPPY_CONF_DIR": str(conf_dir)}):
+                env_cdir_empty = rdc.compute_env_hash(eng_ws, repo)
+                self.assertNotEqual(env_cdir_empty, base_eng_env)
+                write_file(conf_dir / "clippy.toml", "cognitive-complexity-threshold = 12\n")
+                env_cdir_v1 = rdc.compute_env_hash(eng_ws, repo)
+                self.assertNotEqual(env_cdir_v1, env_cdir_empty)
+                write_file(conf_dir / "clippy.toml", "cognitive-complexity-threshold = 4\n")
+                env_cdir_v2 = rdc.compute_env_hash(eng_ws, repo)
+                self.assertNotEqual(env_cdir_v2, env_cdir_v1)
+
+            # 7. Unreadable clippy.toml rotates compat-prefix safely (:UNSAFE) without crashing cmd_keys.
+            write_file(root_clippy, "cognitive-complexity-threshold = 9\n")
+            real_read_bytes = Path.read_bytes
+
+            def fail_clippy_read(self_path: Path):
+                if self_path.name == "clippy.toml":
+                    raise PermissionError("unreadable clippy.toml")
+                return real_read_bytes(self_path)
+
+            with mock.patch.object(Path, "read_bytes", fail_clippy_read):
+                env_unreadable = rdc.compute_env_hash(eng_ws, repo)
+            self.assertNotEqual(env_unreadable, base_eng_env)
+            root_clippy.unlink()
+
+    def test_workspace_lib_hash_ignores_docs_and_tracks_cross_workspace_libs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            repo = make_fixture_repo(root / "repo")
+            # Add external compile-time inputs referenced by engine/app (include_str! + build.rs dir watch)
+            write_file(repo / "schemas" / "data.txt", "SCHEMA_V1\n")
+            write_file(repo / "schemas" / "wit_dir" / "a.wit", "world a {}\n")
+            app_rs = repo / "engine" / "app" / "src" / "lib.rs"
+            write_file(
+                app_rs,
+                app_rs.read_text(encoding="utf-8")
+                + '\nconst _SCHEMA: &str = include_str!("../../../schemas/data.txt");\n',
+            )
+            write_file(
+                repo / "engine" / "app" / "build.rs",
+                'fn main() { println!("cargo:rerun-if-changed=../../schemas/wit_dir"); }\n',
+            )
+            vroots = rdc.parse_vendor_roots("vendor,engine/vendor", repo)
+            eng_ws = rdc.parse_workspaces("engine -> target", repo)
+            root_ws = rdc.parse_workspaces(". -> target", repo)
+
+            h_eng_1 = rdc.compute_workspace_lib_hash(eng_ws, repo, vroots)
+            h_root_1 = rdc.compute_workspace_lib_hash(root_ws, repo, vroots)
+
+            # Editing docs or smoke scenarios outside workspace crates must NOT change either key!
+            write_file(repo / "docs" / "readme.md", "updated docs\n")
+            self.assertEqual(rdc.compute_workspace_lib_hash(eng_ws, repo, vroots), h_eng_1)
+            self.assertEqual(rdc.compute_workspace_lib_hash(root_ws, repo, vroots), h_root_1)
+
+            # Editing an engine crate changes engine's key, NOT root's key!
+            orig_app = app_rs.read_text(encoding="utf-8")
+            write_file(app_rs, orig_app + "\n// leaf edit\n")
+            self.assertNotEqual(rdc.compute_workspace_lib_hash(eng_ws, repo, vroots), h_eng_1)
+            self.assertEqual(rdc.compute_workspace_lib_hash(root_ws, repo, vroots), h_root_1)
+            write_file(app_rs, orig_app)
+
+            # Editing cross-workspace path dep `crates/shared_proj` rotates BOTH root and engine!
+            sp_rs = repo / "crates" / "shared_proj" / "src" / "lib.rs"
+            orig_sp = sp_rs.read_text(encoding="utf-8")
+            write_file(sp_rs, orig_sp + "\n// shared edit\n")
+            self.assertNotEqual(rdc.compute_workspace_lib_hash(eng_ws, repo, vroots), h_eng_1)
+            self.assertNotEqual(rdc.compute_workspace_lib_hash(root_ws, repo, vroots), h_root_1)
+            write_file(sp_rs, orig_sp)
+
+            # Editing external compile-time inputs referenced by engine libs (`schemas/data.txt`
+            # and `schemas/wit_dir/a.wit`) rotates engine's ws_hash (NOT root's!) so schema-only
+            # commits do NOT hit an immutable exact cache key!
+            data_txt = repo / "schemas" / "data.txt"
+            orig_data = data_txt.read_text(encoding="utf-8")
+            write_file(data_txt, "SCHEMA_EDITED\n")
+            self.assertNotEqual(rdc.compute_workspace_lib_hash(eng_ws, repo, vroots), h_eng_1)
+            self.assertEqual(rdc.compute_workspace_lib_hash(root_ws, repo, vroots), h_root_1)
+            write_file(data_txt, orig_data)
+
+            wit_a = repo / "schemas" / "wit_dir" / "a.wit"
+            orig_wit = wit_a.read_text(encoding="utf-8")
+            write_file(wit_a, orig_wit + "\n// wit edit\n")
+            self.assertNotEqual(rdc.compute_workspace_lib_hash(eng_ws, repo, vroots), h_eng_1)
+            self.assertEqual(rdc.compute_workspace_lib_hash(root_ws, repo, vroots), h_root_1)
+            write_file(wit_a, orig_wit)
+
+            # package.build = false must NOT treat an existing build.rs as a cacheable build script.
+            no_build_dir = root / "no_build_crate"
+            write_file(no_build_dir / "build.rs", "fn main() {}\n")
+            self.assertFalse(
+                rdc._pkg_has_cacheable_lib_or_build(None, no_build_dir, {"package": {"build": False}})
+            )
+
+    def test_restore_save_recommended_throttling_and_force_reasons(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            repo = root / "repo"
+            target = repo / "engine" / "target"
+
+            # Create 3 workspace crates: lib_a (unchanged), lib_b (changed), lib_c (depends on lib_b).
+            pkgs = {}
+            for name in ("lib_a", "lib_b", "lib_c"):
+                pdir = repo / "engine" / name
+                write_file(pdir / "Cargo.toml", f'[package]\nname = "{name}"\nversion = "0.1.0"\n')
+                write_file(pdir / "src" / "lib.rs", f"pub fn {name}() -> u32 {{ 1 }}\n")
+                pkgs[name] = {
+                    "id": f"id-{name}",
+                    "name": name,
+                    "targets": [{"name": name, "kind": ["lib"]}],
+                    "manifest_path": str(pdir / "Cargo.toml"),
+                }
+
+            fake_info = {
+                "external": [],
+                "vendor": [],
+                "project": [pkgs["lib_a"], pkgs["lib_b"], pkgs["lib_c"]],
+                "rev_deps": {"id-lib_b": {"id-lib_c"}},
+                "pkg_by_id": {p["id"]: p for p in pkgs.values()},
+            }
+
+            def setup_cached_target(dep_h: str = "dep111", ven_h: str = "ven222") -> None:
+                if target.exists():
+                    shutil.rmtree(target)
+                crates_map = {}
+                for name, pkg in pkgs.items():
+                    pdir = repo / "engine" / name
+                    write_file(target / "release" / "deps" / f"lib{name}-1111111111111111.rlib", f"rlib-{name}")
+                    write_file(
+                        target / "release" / ".fingerprint" / f"{name}-1111111111111111" / f"lib-{name}",
+                        "fp",
+                    )
+                    art_sha = rdc.hash_pkg_artifacts(target, pkg)
+                    src_sha = rdc.hash_directory_tree(pdir)
+                    crates_map[name] = {
+                        "kind": "workspace",
+                        "rel_dir": f"engine/{name}",
+                        "sha256": src_sha,
+                        "artifacts_sha256": art_sha,
+                        "mtime_sec": 1_700_000_000,
+                        "extra_files": {},
+                        "extra_dirs": {},
+                        "absent_paths": [],
+                    }
+                write_file(
+                    target / rdc.MANIFEST_NAME,
+                    json.dumps(
+                        {
+                            "version": rdc.MANIFEST_VERSION,
+                            "cache_workspace_libs": True,
+                            "dep_hash": dep_h,
+                            "vendor_hash": ven_h,
+                            "crates": crates_map,
+                            "unbuilt": [],
+                            "uncacheable": [],
+                        }
+                    ),
+                )
+
+            def run_restore_case(dep_h: str, ven_h: str, threshold: int, cache_hit: str = "false"):
+                gh_out = root / f"out_{time.time_ns()}.txt"
+                gh_env = root / f"env_{time.time_ns()}.txt"
+                buf = io.StringIO()
+                with (
+                    mock.patch.dict(os.environ, {"GITHUB_OUTPUT": str(gh_out), "GITHUB_ENV": str(gh_env)}),
+                    mock.patch.object(rdc, "classify_workspace", return_value=fake_info),
+                    mock.patch.object(rdc, "collect_pkg_external_deps", return_value=({}, {}, [])),
+                    contextlib.redirect_stdout(buf),
+                ):
+                    rc = rdc.main(
+                        [
+                            "restore",
+                            "--repo-root",
+                            str(repo),
+                            "--workspaces",
+                            "engine -> target",
+                            "--cache-workspace-libs",
+                            "--cache-hit",
+                            cache_hit,
+                            "--key",
+                            "v3-dep-test-key",
+                            "--dep-hash",
+                            dep_h,
+                            "--vendor-hash",
+                            ven_h,
+                            "--min-rebuilt-libs-to-save",
+                            str(threshold),
+                        ]
+                    )
+                self.assertEqual(rc, 0)
+                return gh_out.read_text(encoding="utf-8"), gh_env.read_text(encoding="utf-8"), buf.getvalue()
+
+            # 1. Change lib_b (invalidates lib_b + lib_c = 2 libs) with threshold=8 -> save-recommended=false!
+            setup_cached_target()
+            write_file(repo / "engine" / "lib_b" / "src" / "lib.rs", "pub fn lib_b() -> u32 { 2 }\n")
+            out1, env1, _ = run_restore_case("dep111", "ven222", threshold=8)
+            self.assertIn("save-recommended=false", out1)
+            self.assertIn("NVF_DEP_CACHE_SAVE_RECOMMENDED=false", env1)
+            self.assertIn("NVF_DEP_CACHE_SAVE_RECOMMENDED_KEY=v3-dep-test-key", env1)
+
+            # 2. Same 2 invalidated libs with threshold=2 -> save-recommended=true!
+            write_file(repo / "engine" / "lib_b" / "src" / "lib.rs", "pub fn lib_b() -> u32 { 1 }\n")
+            setup_cached_target()
+            write_file(repo / "engine" / "lib_b" / "src" / "lib.rs", "pub fn lib_b() -> u32 { 2 }\n")
+            out2, env2, _ = run_restore_case("dep111", "ven222", threshold=2)
+            self.assertIn("save-recommended=true", out2)
+            self.assertIn("NVF_DEP_CACHE_SAVE_RECOMMENDED=true", env2)
+
+            # 3. dep_hash changed even with 0 libs changed -> save-recommended=true!
+            write_file(repo / "engine" / "lib_b" / "src" / "lib.rs", "pub fn lib_b() -> u32 { 1 }\n")
+            setup_cached_target(dep_h="dep_old", ven_h="ven222")
+            out3, _, _ = run_restore_case("dep_new", "ven222", threshold=8)
+            self.assertIn("save-recommended=true", out3)
+
+            # 4. Exact cache hit -> save-recommended=false always!
+            setup_cached_target(dep_h="dep111", ven_h="ven222")
+            out4, _, _ = run_restore_case("dep111", "ven222", threshold=0, cache_hit="true")
+            self.assertIn("save-recommended=false", out4)
+
+            # 5. vendor_hash changed -> save-recommended=true!
+            setup_cached_target(dep_h="dep111", ven_h="ven_old")
+            out5, _, _ = run_restore_case("dep111", "ven_new", threshold=8)
+            self.assertIn("save-recommended=true", out5)
+
+            # 6. Cold target -> save-recommended=true!
+            shutil.rmtree(target)
+            out6, _, _ = run_restore_case("dep111", "ven222", threshold=8)
+            self.assertIn("save-recommended=true", out6)
+
+            # 7. Missing manifest -> save-recommended=true!
+            setup_cached_target()
+            (target / rdc.MANIFEST_NAME).unlink()
+            out7, _, _ = run_restore_case("dep111", "ven222", threshold=8)
+            self.assertIn("save-recommended=true", out7)
+
+            # 8. Mode mismatch -> save-recommended=true!
+            setup_cached_target()
+            mdoc = json.loads((target / rdc.MANIFEST_NAME).read_text(encoding="utf-8"))
+            mdoc["cache_workspace_libs"] = False
+            write_file(target / rdc.MANIFEST_NAME, json.dumps(mdoc))
+            out8, _, _ = run_restore_case("dep111", "ven222", threshold=8)
+            self.assertIn("save-recommended=true", out8)
+
+            # 9. cmd_prune --dep-hash / --vendor-hash writes both into manifest for restore round-trip!
+            setup_cached_target(dep_h="old", ven_h="old")
+            with (
+                mock.patch.object(rdc, "classify_workspace", return_value=fake_info),
+                mock.patch.object(rdc, "collect_pkg_external_deps", return_value=({}, {}, [])),
+            ):
+                rc_p = rdc.main(
+                    [
+                        "prune",
+                        "--repo-root",
+                        str(repo),
+                        "--workspaces",
+                        "engine -> target",
+                        "--cache-workspace-libs",
+                        "--dep-hash",
+                        "dep_rt_999",
+                        "--vendor-hash",
+                        "ven_rt_888",
+                    ]
+                )
+            self.assertEqual(rc_p, 0)
+            saved_manifest = json.loads((target / rdc.MANIFEST_NAME).read_text(encoding="utf-8"))
+            self.assertEqual(saved_manifest.get("dep_hash"), "dep_rt_999")
+            self.assertEqual(saved_manifest.get("vendor_hash"), "ven_rt_888")
+            out9, _, _ = run_restore_case("dep_rt_999", "ven_rt_888", threshold=8)
+            self.assertIn("save-recommended=false", out9)
+
+    def test_deleted_extra_file_and_watched_dir_do_not_discard_target(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            repo = root / "repo"
+            target = repo / "engine" / "target"
+            extra_f = repo / "schemas" / "spec.wit"
+            extra_d = repo / "schemas" / "wit_dir"
+            write_file(extra_f, "package test:a;\n")
+            write_file(extra_d / "x.wit", "world x {}\n")
+            f_sha = rdc.hash_regular_file(extra_f)
+            d_sha = rdc.hash_watched_directory_tree(extra_d)
+
+            keep_dir = repo / "engine" / "keep_lib"
+            wit_dir = repo / "engine" / "wit_lib"
+            write_file(keep_dir / "Cargo.toml", '[package]\nname = "keep_lib"\nversion = "0.1.0"\n')
+            write_file(wit_dir / "Cargo.toml", '[package]\nname = "wit_lib"\nversion = "0.1.0"\n')
+            keep_pkg = {"id": "id-keep", "name": "keep_lib", "targets": [{"name": "keep_lib", "kind": ["lib"]}], "manifest_path": str(keep_dir / "Cargo.toml")}
+            wit_pkg = {"id": "id-wit", "name": "wit_lib", "targets": [{"name": "wit_lib", "kind": ["lib"]}], "manifest_path": str(wit_dir / "Cargo.toml")}
+            fake_info = {
+                "external": [],
+                "vendor": [],
+                "project": [keep_pkg, wit_pkg],
+                "rev_deps": {},
+                "pkg_by_id": {"id-keep": keep_pkg, "id-wit": wit_pkg},
+            }
+
+            def seed_target():
+                if target.exists():
+                    shutil.rmtree(target)
+                for pkg in (keep_pkg, wit_pkg):
+                    n = pkg["name"]
+                    write_file(target / "release" / "deps" / f"lib{n}-1111111111111111.rlib", f"rlib-{n}")
+                    write_file(target / "release" / ".fingerprint" / f"{n}-1111111111111111" / f"lib-{n}", "fp")
+                write_file(
+                    target / rdc.MANIFEST_NAME,
+                    json.dumps(
+                        {
+                            "version": rdc.MANIFEST_VERSION,
+                            "cache_workspace_libs": True,
+                            "crates": {
+                                "keep_lib": {
+                                    "kind": "workspace",
+                                    "rel_dir": "engine/keep_lib",
+                                    "sha256": rdc.hash_directory_tree(keep_dir),
+                                    "artifacts_sha256": rdc.hash_pkg_artifacts(target, keep_pkg),
+                                    "mtime_sec": 1_700_000_000,
+                                    "extra_files": {},
+                                    "extra_dirs": {},
+                                    "absent_paths": [],
+                                },
+                                "wit_lib": {
+                                    "kind": "workspace",
+                                    "rel_dir": "engine/wit_lib",
+                                    "sha256": rdc.hash_directory_tree(wit_dir),
+                                    "artifacts_sha256": rdc.hash_pkg_artifacts(target, wit_pkg),
+                                    "mtime_sec": 1_700_000_000,
+                                    "extra_files": {"schemas/spec.wit": f_sha},
+                                    "extra_dirs": {"schemas/wit_dir": d_sha},
+                                    "absent_paths": [],
+                                },
+                            },
+                            "unbuilt": [],
+                            "uncacheable": [],
+                        }
+                    ),
+                )
+
+            # Case 1: Delete included file `schemas/spec.wit`
+            seed_target()
+            extra_f.unlink()
+            buf1 = io.StringIO()
+            with (
+                mock.patch.object(rdc, "classify_workspace", return_value=fake_info),
+                mock.patch.object(rdc, "collect_pkg_external_deps", return_value=({}, {}, [])),
+                contextlib.redirect_stdout(buf1),
+            ):
+                rc = rdc.main(["restore", "--repo-root", str(repo), "--workspaces", "engine -> target", "--cache-workspace-libs"])
+            self.assertEqual(rc, 0)
+            self.assertTrue((target / "release" / "deps" / "libkeep_lib-1111111111111111.rlib").is_file())
+            self.assertFalse((target / "release" / "deps" / "libwit_lib-1111111111111111.rlib").exists())
+            self.assertIn("wit_lib(extra-dep-changed)", buf1.getvalue())
+            self.assertNotIn("removed restored", buf1.getvalue())
+
+            # Case 2: Restore file, delete watched directory `schemas/wit_dir`
+            write_file(extra_f, "package test:a;\n")
+            seed_target()
+            shutil.rmtree(extra_d)
+            buf2 = io.StringIO()
+            with (
+                mock.patch.object(rdc, "classify_workspace", return_value=fake_info),
+                mock.patch.object(rdc, "collect_pkg_external_deps", return_value=({}, {}, [])),
+                contextlib.redirect_stdout(buf2),
+            ):
+                rc = rdc.main(["restore", "--repo-root", str(repo), "--workspaces", "engine -> target", "--cache-workspace-libs"])
+            self.assertEqual(rc, 0)
+            self.assertTrue((target / "release" / "deps" / "libkeep_lib-1111111111111111.rlib").is_file())
+            self.assertFalse((target / "release" / "deps" / "libwit_lib-1111111111111111.rlib").exists())
+            self.assertIn("wit_lib(extra-dep-changed)", buf2.getvalue())
+            self.assertNotIn("removed restored", buf2.getvalue())
+
+            # Case 3: Replace included file with a directory AND watched dir with a regular file ->
+            # must selectively invalidate wit_lib(extra-dep-changed), NOT discard whole target/!
+            extra_f.unlink()
+            extra_f.mkdir(parents=True)
+            write_file(extra_f / "inner.wit", "inner")
+            write_file(extra_d, "now a regular file")
+            seed_target()
+            buf3 = io.StringIO()
+            with (
+                mock.patch.object(rdc, "classify_workspace", return_value=fake_info),
+                mock.patch.object(rdc, "collect_pkg_external_deps", return_value=({}, {}, [])),
+                contextlib.redirect_stdout(buf3),
+            ):
+                rc = rdc.main(["restore", "--repo-root", str(repo), "--workspaces", "engine -> target", "--cache-workspace-libs"])
+            self.assertEqual(rc, 0)
+            self.assertTrue((target / "release" / "deps" / "libkeep_lib-1111111111111111.rlib").is_file())
+            self.assertFalse((target / "release" / "deps" / "libwit_lib-1111111111111111.rlib").exists())
+            self.assertIn("wit_lib(extra-dep-changed)", buf3.getvalue())
+            self.assertNotIn("removed restored", buf3.getvalue())
+
+            # Case 4: Delete entire parent directory `schemas/` -> selective invalidation, keep target/.
+            shutil.rmtree(repo / "schemas")
+            seed_target()
+            buf4 = io.StringIO()
+            with (
+                mock.patch.object(rdc, "classify_workspace", return_value=fake_info),
+                mock.patch.object(rdc, "collect_pkg_external_deps", return_value=({}, {}, [])),
+                contextlib.redirect_stdout(buf4),
+            ):
+                rc = rdc.main(["restore", "--repo-root", str(repo), "--workspaces", "engine -> target", "--cache-workspace-libs"])
+            self.assertEqual(rc, 0)
+            self.assertTrue((target / "release" / "deps" / "libkeep_lib-1111111111111111.rlib").is_file())
+            self.assertFalse((target / "release" / "deps" / "libwit_lib-1111111111111111.rlib").exists())
+            self.assertIn("wit_lib(extra-dep-changed)", buf4.getvalue())
+            self.assertNotIn("removed restored", buf4.getvalue())
 
 
 if __name__ == "__main__":
