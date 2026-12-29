@@ -555,9 +555,12 @@ No plugin DLL or C++ source code was consulted.
   Pick the containing triangle with the nearest surface
   within 64 game units vertically and use its zero-based record index.
   With no matching triangle, return a null navmesh and triangle -1.
-- [design] NVForever does not keep an ITR-compatible cover procedure state.
-  Report no cover and no procedure with state -1. A missing or non-actor
-  caller returns state -1 and an empty StringMap.
+- [design] `fnv_game::itr_cover::actor_cover_state` queries combat AI tactical
+  cover posts lazily when an actor is in combat, returning `-1` outside cover
+  (or for missing/non-actor callers) and positive cover state codes `0`/`1`/`2`
+  [hypothesis] when in cover; `GetActorCoverInfo` mirrors `state`, `hasCover`,
+  and `hasProcedure`.
+- [observed] Live probe (`tools/capture/nvse/catalogs/itr_actor_cover_state.json`, 2026-12-29, fresh start in `GSDocMitchellHouse`, FNV 1.4.0.525, xNVSE 6.4.9, JIP LN 57.30, ITR NVSE 2.3.0): `PROBE|itr_actor_cover_state|cover=-1`
 
 ## 9. Paths, navmeshes, ground, doors, references (batch 2)
 

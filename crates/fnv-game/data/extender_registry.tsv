@@ -693,8 +693,8 @@ getactiveuicomponentname	ui_functions	implemented	Returns the highlighted tile n
 getactoralpha	nvse_jip11	implemented	Returns SetActorAlpha's value for the subject, 1 opaque by default. Tested.
 getactorbaseflagshigh	call	implemented	Returns the high 16 bits of the actor base's ACBS flags, including session setter changes, resolving placed references through leveled carriers to the spawned base.
 getactorbaseflagslow	nvse_plugins	implemented	Returns the low 16 bits of the actor base's ACBS flags, including session setter changes, resolving placed references through leveled carriers to the spawned base.
-getactorcoverinfo	nvse_itr2	partial	Locates a navmesh and triangle. Both cover flags stay false and state stays -1.
-getactorcoverstate	nvse_itr2	stub	Returns -1 for every actor.
+getactorcoverinfo	nvse_itr2	partial	Locates a navmesh and triangle and derives state, hasCover, and hasProcedure from combat AI tactical cover state (-1 confirmed outside combat cover; positive state codes 0/1/2 and procedure-flag parity remain hypothesis pending live combat-cover probe).
+getactorcoverstate	nvse_itr2	partial	Queries combat AI tactical cover posts lazily (-1 confirmed outside combat cover; positive cover state codes 0/1/2 remain hypothesis pending live combat-cover probe).
 getactordivebreath	nvse_jip11	intentional	Player breath synced from the engine each frame, full breath on land. NPCs return 0 by design, NPCs do not drown.
 getactoreffecttype	nvse_jg5	implemented	Returns SPEL SPIT type via spell_type (follows clones), -1 for non-effects, tested
 getactorfadestate	nvse_showoff4	partial	Returns 0 for loaded present actors and -1 for unloaded actors or non-actor references (observed fd=0,-1,-1 in rg26_06_showoff_reset_fade_vats). Non-zero actor fade states are not yet tracked in NVForever.
