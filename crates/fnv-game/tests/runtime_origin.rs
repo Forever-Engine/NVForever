@@ -95,6 +95,27 @@ struct Fixture {
     refs: RefTable,
 }
 
+fn ref_extra_data_fn(table: &FunctionTable, id: u32, name: &str) -> Vec<u8> {
+    let src = format!(
+        "scn {name}\nfloat val\nBegin Function {{val}}\nplayer.SetRefExtraData 0 val\nSetFunctionValue (player.GetRefExtraData 0)\nEnd\n"
+    );
+    let compiled = fnv_script::compile::compile(&src, table, &Names, None);
+    assert!(compiled.errors().next().is_none(), "{name}: {:?}", compiled.diags);
+    let vars: Vec<_> = compiled.variables.iter().map(|v| (v.index, v.name.as_str(), u8::from(v.ty == VarType::Int))).collect();
+    let refs: Vec<_> = compiled
+        .refs
+        .iter()
+        .map(|r| match r {
+            RefSlot::Form(f) => *f,
+            other => panic!("owned fixture has an unexpected reference slot: {other:?}"),
+        })
+        .collect();
+    let mut fields = vec![sub(b"EDID", z(name))];
+    fields.extend(unit(0, &compiled.bytes, &vars, &refs));
+    fields.push(sub(b"SCTX", src.into_bytes()));
+    record(b"SCPT", 0, id, &fields)
+}
+
 fn fixture() -> Fixture {
     files();
     let schema =
@@ -140,6 +161,7 @@ fn fixture() -> Fixture {
             &[
                 function(&table, 0x0100_0900, "OwnBSet", true),
                 function(&table, 0x0100_0901, "OwnBGet", false),
+                ref_extra_data_fn(&table, 0x0100_0902, "OwnBExtra"),
             ]
             .concat(),
         ),
@@ -177,6 +199,11 @@ fn files() {
         std::fs::write(
             udfs.join("CurrentOuter.gek"),
             "ref rCur\nref rSub\nref rSubCur\nBegin Function {}\nlet rCur := GetCurrentScript\nlet rSub := CompileScript \"OwnOrigin\\CurrentInner.gek\"\nlet rSubCur := Call rSub\nSetFunctionValue (sv_Construct \"%i|%i|%i|%g|%g\" rCur rSub rSubCur (GetType rCur) (GetType rSubCur))\nEnd\n",
+        )
+        .unwrap();
+        std::fs::write(
+            udfs.join("ExtraData.gek"),
+            "ref rCur\nBegin Function {}\nlet rCur := GetCurrentScript\nplayer.SetRefExtraData 0 42\nSetFunctionValue (sv_Construct \"%i|%g|%g|%g|%g\" rCur (player.GetRefExtraData 0) (player.RefHasExtraData) (player.GetRefExtraData 0 254) (player.RefHasExtraData 254))\nEnd\n",
         )
         .unwrap();
         root
@@ -360,4 +387,36 @@ fn get_current_script_returns_compiled_scpt_for_compile_script_and_nested_udfs()
     assert_ne!(cur, sub_cur, "nested UDF must have a distinct FormID from outer UDF");
     assert_eq!(parts[3], "17", "outer GetCurrentScript must report SCPT type 17");
     assert_eq!(parts[4], "17", "nested GetCurrentScript must report SCPT type 17");
+}
+
+#[test]
+fn compiled_script_handle_cannot_store_ref_extra_data() {
+    let f = fixture();
+    let mut g = game(&f);
+
+    let handle = match q(&mut g, "SetFunctionValue (CompileScript \"OwnOrigin\\ExtraData.gek\")") {
+        XVal::Ref(id) => id,
+        other => panic!("expected Ref, got {other:?}"),
+    };
+    assert!(
+        (fnv_game::game::COMPILED_BASE..fnv_game::game::TEMP_REF_BASE).contains(&handle),
+        "expected compiled handle in COMPILED_BASE..TEMP_REF_BASE, got {handle:#x}"
+    );
+    let out = match q(&mut g, "SetFunctionValue (Call (CompileScript \"OwnOrigin\\ExtraData.gek\"))") {
+        XVal::Str(s) => s,
+        other => panic!("expected Str, got {other:?}"),
+    };
+    let parts: Vec<&str> = out.split('|').collect();
+    assert_eq!(parts.len(), 5, "unexpected format: {out}");
+    let cur = u32::from_str_radix(parts[0], 16).unwrap();
+    assert_eq!(cur, handle, "GetCurrentScript inside compiled UDF must return its handle");
+    assert_eq!(parts[1], "0", "SetRefExtraData in compiled UDF must not read back via default mod");
+    assert_eq!(parts[2], "0", "RefHasExtraData in compiled UDF must remain 0");
+    assert_eq!(parts[3], "0", "SetRefExtraData in compiled UDF must not store under 0xFE");
+    assert_eq!(parts[4], "0", "RefHasExtraData(0xFE) must remain 0");
+
+    // Positive control: a normal plugin script (mod index 0x01) still stores and reads back.
+    assert_eq!(q(&mut g, "SetFunctionValue (Call OwnBExtra 77)"), XVal::Num(77.0));
+    assert_eq!(q(&mut g, "SetFunctionValue (player.GetRefExtraData 0 1)"), XVal::Num(77.0));
+    assert_eq!(q(&mut g, "SetFunctionValue (player.RefHasExtraData 1)"), XVal::Num(1.0));
 }
