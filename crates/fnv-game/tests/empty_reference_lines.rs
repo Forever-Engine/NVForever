@@ -1,6 +1,5 @@
 //! A call on an empty reference (#10586; docs/spec-notes/scripts.md §4.2): on a line of its
-//! own it stops a quest script and a function without a calling object, and in an object's
-//! script it acts on another reference; in a `set` or an `if` every script goes on
+//! own it stops a quest script and a function without a calling object; in a `set` or an `if` every script goes on
 //! [observed: captures p169 to p172 and p180]. Made-up plugin, scripts from source.
 
 use crate::common::*;
@@ -75,13 +74,13 @@ Begin GameMode
   if iLine == 1
     rNone.Disable
   elseif iLine == 2
-    rNone.AuxiliaryVariableSetFloat \"*_mark\" 5
+    rNone.SetRefCount 5
   elseif iLine == 3
     set fX to player.GetPos X
     rNone.Disable
   elseif iLine == 4
     player.GetDisabled
-    rNone.AuxiliaryVariableSetFloat \"*_mark\" 5
+    rNone.SetRefCount 5
   elseif iLine == 5
     set rOther to LinesOther
     rOther.GetDisabled
@@ -90,6 +89,10 @@ Begin GameMode
     Call LinesGameFunction
   elseif iLine == 7
     Call LinesExtenderFunction
+  elseif iLine == 8
+    LinesOther.GetDisabled
+    set rOther to GetLinkedRef
+    rOther.Disable
   endif
   set iAfter to iAfter + 1
 End
@@ -110,7 +113,7 @@ const EXTENDER_FUNCTION: &str = "scn LinesExtenderFunction
 ref rNone
 Begin Function {}
   set LinesEntered to LinesEntered + 1
-  rNone.AuxiliaryVariableSetFloat \"*_mark\" 5
+  rNone.SetRefCount 5
   set LinesPassed to LinesPassed + 1
 End
 ";
@@ -299,52 +302,49 @@ fn a_function_a_quest_script_calls_stops_and_its_caller_goes_on() {
 }
 
 #[test]
-fn a_function_goes_on_after_its_callers_call_on_a_reference() {
-    // [observed: captures w4g_05 and w4g_06, called from a function a plugin ran;
-    // hypothesis: from a quest's script too, and that the call acts on that reference]
+fn a_function_is_as_it_was_after_its_callers_call_on_a_reference() {
+    // The original goes on there [observed: captures w4g_05 and w4g_06]; on what the call
+    // acts is not known, so ours acts on nothing. An extender's still stops the function.
     let f = fixture();
-    for line in [10, 11] {
+    for (line, goes_on) in [(10, true), (11, false)] {
         let mut g = game(&f);
         let (before, after, _, _) = quest_line(&mut g, line);
         assert!(before >= 3.0 && after == before, "line {line}: {before} {after}");
-        assert_eq!(number(&mut g, "LinesPassed"), number(&mut g, "LinesEntered"), "line {line}");
-        let acted = number(&mut g, "LinesOther.GetDisabled") + number(&mut g, "LinesOther.AuxiliaryVariableGetFloat \"*_mark\"");
-        assert!(acted > 0.0, "line {line}");
+        assert_eq!(number(&mut g, "LinesPassed"), if goes_on { number(&mut g, "LinesEntered") } else { 0.0 }, "line {line}");
+        acted_on(&mut g, None, line);
+    }
+}
+
+/// The one of the placed references and the player that `Disable` or the count reached.
+fn acted_on(g: &mut Game<'_>, on: Option<&str>, line: u32) {
+    for r in ["LinesBox", "LinesOther", "player"] {
+        let acted = number(g, &format!("{r}.GetDisabled")) + number(g, &format!("{r}.GetRefCount == 5"));
+        assert_eq!(acted > 0.0, on == Some(r), "line {line}: {r}");
     }
 }
 
 #[test]
-fn an_objects_script_goes_on_and_the_call_acts_on_another_reference() {
+fn an_objects_script_is_as_it_was() {
+    // Not the original's behaviour: captures p169 to p172 show its object scripts go on and
+    // the call act on the last reference called on, else on the object. Held back (#10586),
+    // as line 8, the shape of the script of a trigger in Cass's quest, would disable Cass by
+    // that rule. Once the original has been asked, this test takes the measured result: for
+    // lines 1 to 7 the reference each acts on is known or likely (box, box, box, player,
+    // other box, box, box).
     let f = fixture();
-    let mark = |g: &mut Game<'_>, r: &str| number(g, &format!("{r}.AuxiliaryVariableGetFloat \"*_mark\""));
-    // The line, then whether the box, the other box and the player are the one acted on.
-    for (line, disables, on) in [
-        (1, true, "LinesBox"),
-        (2, false, "LinesBox"),
-        (3, true, "LinesBox"),
-        (4, false, "player"),
-        // [hypothesis] only that neither the box nor the player is meant was observed.
-        (5, true, "LinesOther"),
-        // The functions an object's script calls act on it.
-        (6, true, "LinesBox"),
-        (7, false, "LinesBox"),
-    ] {
+    for line in 1..=8 {
+        // An extender's function stops the script, or the function that calls it.
+        let (goes_on, passes) = (!matches!(line, 2 | 4), line == 6);
         let mut g = game(&f);
         g.frames(2);
         let was = number(&mut g, "LinesBox.iAfter");
         function(&mut g, &format!("set LinesBox.iLine to {line}")).unwrap();
         g.frames(1);
-        assert_eq!(number(&mut g, "LinesBox.iAfter") - was, 1.0, "line {line}: the script goes on");
-        assert_eq!(number(&mut g, "LinesBox.iSecond"), number(&mut g, "LinesBox.iAfter"), "line {line}: its second block too");
-        for r in ["LinesBox", "LinesOther", "player"] {
-            let hit = if r == on { 1.0 } else { 0.0 };
-            assert_eq!(number(&mut g, &format!("{r}.GetDisabled")), if disables { hit } else { 0.0 }, "line {line}: {r}");
-            assert_eq!(mark(&mut g, r), if disables { 0.0 } else { 5.0 * hit }, "line {line}: {r}");
+        assert_eq!(number(&mut g, "LinesBox.iAfter") - was, f64::from(u8::from(goes_on)), "line {line}");
+        acted_on(&mut g, None, line);
+        if matches!(line, 6 | 7) {
+            assert_eq!(number(&mut g, "LinesPassed"), f64::from(u8::from(passes)), "line {line}");
         }
-        if line >= 6 {
-            assert_eq!(number(&mut g, "LinesPassed"), 1.0, "line {line}: the function goes on");
-        }
-        assert_eq!(call_failed(&g), 0, "line {line}");
     }
 }
 
@@ -353,7 +353,7 @@ fn a_function_no_script_calls_stops_unless_a_call_on_a_reference_came_before() {
     let f = fixture();
     for (call, error) in [
         ("rNone.Disable", "Disable called on an empty reference"),
-        ("rNone.AuxiliaryVariableSetFloat \"*_mark\" 5", "auxiliaryvariablesetfloat called on no reference"),
+        ("rNone.SetRefCount 5", "setrefcount called on no reference"),
     ] {
         let mut g = game(&f);
         for before in ["", "set fX to player.GetPos X"] {
@@ -363,7 +363,7 @@ fn a_function_no_script_calls_stops_unless_a_call_on_a_reference_came_before() {
         }
         function(&mut g, &format!("ref rNone\nLinesOther.GetDisabled\n{call}\nset LinesPassed to 1")).unwrap();
         assert_eq!(number(&mut g, "LinesPassed"), 1.0, "{call}");
-        let acted = number(&mut g, "LinesOther.GetDisabled") + number(&mut g, "LinesOther.AuxiliaryVariableGetFloat \"*_mark\"");
+        let acted = number(&mut g, "LinesOther.GetDisabled") + number(&mut g, "LinesOther.GetRefCount == 5");
         assert!(acted > 0.0, "{call} acts on the reference of the call before");
     }
 }

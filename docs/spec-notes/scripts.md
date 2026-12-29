@@ -593,18 +593,24 @@ function does. Tests run the VM in strict mode; the game runs it in lenient mode
   That a call after one on a live *variable* acts on that variable's reference is
   [hypothesis]: neither the script's object nor the player was turned, and its own heading
   could not be read. NVForever follows the table (`Exec::empty_line_call`,
-  `Vm::line_call`; #10586), except the `let`, which stops the script until #9364 is in.
-  What it adds:
-  - A function goes on after its caller's last call on a line of its own, too [observed:
-    captures w4g_05 and w4g_06, where a function that names an empty reference goes on
-    after the function that called it called on the player; hypothesis: that it acts on
-    that reference, and that it is the same for a quest's script].
-  - Each block starts with no such call before it, and one with no calling reference
-    changes nothing [hypothesis].
-  - Not measured, and left as they were: result, stage, dialogue, terminal, effect, item
-    and console scripts, a function a plugin runs with a calling object, and a calling
-    reference that is itself an expression (`a[0].Disable`). There one of the game's
-    functions gives 0 and the script goes on, an extender's called by name stops it.
+  `Vm::line_call`; #10586) but for these, which are as they were before it: one of the
+  game's functions gives 0 and the script goes on, an extender's called by name stops it.
+  - **Object scripts and the functions called from them**, held back. The script of a
+    trigger in Cass's quest (0x001618C4, placed as 0x0017463E and 0x0017463F, which have
+    no linked reference) calls on Cass on a line of its own, sets a variable to its own
+    linked reference and disables the variable. By the table that disables Cass, which
+    breaks the quest (`mq-companion-cass`). Either the `set`, which calls on the script's
+    own object without naming it, or `Disable` makes a difference the captures did not
+    cover [hypothesis]; the original is to be asked.
+  - A function called after its caller called on a reference on a line of its own. The
+    original goes on there [observed: captures w4g_05 and w4g_06, whose caller had called
+    on the player]; on what the call acts is not known.
+  - Not measured: result, stage, dialogue, terminal, effect, item and console scripts, a
+    function a plugin runs with a calling object, and a calling reference that is itself an
+    expression (`a[0].Disable`).
+  - A `let`, which stops the script until #9364 is in.
+
+  And what it adds to the table:
   - Functions measured to take an empty reference themselves (`SetClass`, `ProjectUITile`
     and the others of `Host::allows_null_receiver`) still do, in every script.
   - One of the game's functions called so is traced as `call_failed`, once per (script

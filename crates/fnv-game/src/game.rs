@@ -3919,9 +3919,9 @@ pub struct Game<'a> {
     /// traced: a record's script runs every frame, so the failure is traced the first
     /// time only (`Exec::call`). Not part of the saved state.
     empty_ref_traced: BTreeSet<(u32, u16)>,
-    /// The function call being made: the reference its caller's last call on a line of its
-    /// own named (`Exec::line_ref`).
-    caller_line_ref: Option<FormId>,
+    /// The function call being made: its caller called on a reference on a line of its own
+    /// before it (`Exec::line_ref`).
+    caller_called: bool,
     /// Game time of the next scan for actors whose package choice is due (`crate::ai`).
     pub(crate) package_scan_due: f64,
     /// The turns of the periodic package choice that come before that scan: the time (its
@@ -5502,7 +5502,7 @@ impl<'a> Game<'a> {
             runtime_error_dispatching: false,
             mcm_script_errors: BTreeMap::new(),
             empty_ref_traced: BTreeSet::new(),
-            caller_line_ref: None,
+            caller_called: false,
             package_scan_due: 0.0,
             package_queue: BTreeSet::new(),
             package_stats: Default::default(),
@@ -7379,12 +7379,15 @@ impl<'a> Game<'a> {
             }
             _ => (None, None),
         };
-        let line_ref = self.caller_line_ref.take();
+        let caller_called = std::mem::take(&mut self.caller_called);
         let mut guard = FunctionRunGuard::enter(self, UdfFrame { value: None, caller, shared_capture });
         let ctx = RunCtx { self_ref, ..ctx };
         let mut ex = Exec::new(&mut guard, unit, locals, ctx, seconds).profiled();
-        ex.stands = Stands::Function;
-        ex.line_ref = line_ref;
+        // After its caller's call on a reference a function goes on in the original
+        // [observed: captures w4g_05 and w4g_06]; what the call acts on there is not known.
+        if self_ref.is_none() && !caller_called {
+            ex.stands = Stands::Function;
+        }
         let mut vm = Vm::new(&data.table, &mut ex, opts);
         let mut result = Ok(());
         let mut lambda_value = None;
@@ -13550,13 +13553,13 @@ impl<'a> Game<'a> {
 enum Stands {
     /// A quest's script: it stops there, whatever came before.
     Quest,
-    /// The script of a placed reference: the call acts on the reference the last call on a
-    /// line of its own named, else on its own.
-    Object,
-    /// A user-defined function: as an object's script where it has a calling object or such
-    /// a call came before, else as a quest's.
+    /// A user-defined function without a calling object: the call acts on the reference the
+    /// last call on a line of its own named, else it stops as a quest's script does.
     Function,
-    /// Result, stage, dialogue, terminal, effect, item and console scripts: not measured.
+    /// The rest, as before #10586: an object's script and the functions called from it, held
+    /// back until the original has been asked about Cass's quest (scripts.md §4.2); result,
+    /// stage, dialogue, terminal, effect, item and console scripts, not measured; a function
+    /// whose caller called on a reference before it.
     Other,
 }
 
@@ -13567,10 +13570,7 @@ struct Exec<'g, 'a> {
     locals: Locals,
     ctx: RunCtx,
     stands: Stands,
-    /// The reference the last call on a line of its own named: in this run, else in the
-    /// script that called this function [observed: captures w4g_05 and w4g_06, a function
-    /// that names an empty reference goes on after its caller called on the player;
-    /// hypothesis: that it acts on the player, and that a quest's script is no other].
+    /// The reference the last call on a line of its own named, in this run.
     line_ref: Option<FormId>,
     /// A call on an empty reference stopped the run.
     stopped: bool,
@@ -13586,7 +13586,6 @@ impl<'g, 'a> Exec<'g, 'a> {
         }
         let stands = match &locals {
             Locals::Instance(InstKey::Quest { .. }) => Stands::Quest,
-            Locals::Instance(InstKey::Ref { .. }) => Stands::Object,
             _ => Stands::Other,
         };
         Self { game, unit, locals, ctx, stands, line_ref: None, stopped: false, seconds, profiled: None }
@@ -14051,7 +14050,7 @@ impl Host for Exec<'_, '_> {
                     // (NellisArtilleryScript) calls CurrentActor2.GetDead with the variable
                     // unset every frame one actor is inside, and the original's barrage
                     // fires (owner, issue #1600)]. On a line of its own it does so only in
-                    // the scripts nobody has measured (`Stands::Other`); the others never
+                    // the scripts of `Stands::Other`; the others never
                     // come here (`Exec::empty_line_call`, scripts.md §4.2). Traced as
                     // `call_failed`. Classic `&&` and `||` evaluate both sides, so a
                     // reference guarded by `&&` (EDEScript) still makes this call every
@@ -14088,7 +14087,7 @@ impl Host for Exec<'_, '_> {
         let target = match self.stands {
             Stands::Other => return EmptyLine::Unmeasured,
             Stands::Quest => None,
-            Stands::Object | Stands::Function => self.line_ref.or(self.ctx.self_ref),
+            Stands::Function => self.line_ref,
         };
         match target {
             Some(form) => EmptyLine::ActsOn(form.0),
@@ -14333,9 +14332,9 @@ impl Host for Exec<'_, '_> {
             }
             _ => None,
         };
-        self.game.caller_line_ref = self.line_ref;
+        self.game.caller_called = self.line_ref.is_some();
         let r = self.game.run_function_with_seconds(f, on, args, caller, (ctx, self.seconds));
-        self.game.caller_line_ref = None;
+        self.game.caller_called = false;
         if let Some(slot) = console_slot {
             if let Some(c) = self.game.lambda_captures.get(slot).and_then(Option::as_ref).map(|c| c.vars.clone()) {
                 self.game.console_locals.values = c;

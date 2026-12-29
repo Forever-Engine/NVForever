@@ -266,7 +266,7 @@ pub const MAX_ARRAYS_WALKED: usize = 100_000;
 /// What a call on an empty reference, on a line of its own, does ([`Host::empty_line_call`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EmptyLine {
-    /// Not measured for this kind of script: one of the game's functions gives 0 and the
+    /// Not settled for this kind of script: one of the game's functions gives 0 and the
     /// script goes on, an extender's called by name stops it.
     Unmeasured,
     /// The run ends there.
