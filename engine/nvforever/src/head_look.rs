@@ -61,7 +61,7 @@ use nvf_play::combat::{is_dead, Combat};
 use nvf_play::player::Player;
 use nvf_play::script::ScriptState;
 use nvf_play::space;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 /// Heads are turned only on actors this near the camera, game units (about 36 m)
 /// [design]; further away a head eases back to its animation and rests.
@@ -257,10 +257,101 @@ impl Plugin for HeadLookPlugin {
             // After a conversation has turned its actor (dialogue_look.rs), whose head is
             // left to it, and after the lines said to someone set their heads' targets
             // (speech_look.rs).
-            .add_systems(Update, (attach, track).chain().after(crate::locomotion::drive).after(nvf_play::player::BodySet).after(crate::dialogue_look::turn_speaker).after(crate::speech_look::face).after(crate::script_look::turn_bodies))
+            .add_systems(Update, (attach, track, apply_itr_gestures).chain().after(crate::locomotion::drive).after(nvf_play::player::BodySet).after(crate::dialogue_look::turn_speaker).after(crate::speech_look::face).after(crate::script_look::turn_bodies))
             .add_systems(Last, report);
         if self.force_point.is_some() {
             app.add_systems(Update, force_point.before(track));
+        }
+    }
+}
+
+/// Compute the local head-bone rotation offset for an active ITR `Gesture` (`nod`,
+/// `shake`, or `tilt`) at game time `now`, or `None` once expired or invalid [design].
+pub(crate) fn itr_gesture_offset(g: &fnv_game::ext_state::nvse_itr2::Gesture, now: f64) -> Option<Quat> {
+    let elapsed = now - g.started;
+    if elapsed < 0.0 || g.duration <= 0.0 || elapsed >= g.duration || g.speed <= 0.0 || !g.amplitude.is_finite() {
+        return None;
+    }
+    let phase = std::f64::consts::TAU * (elapsed / g.speed);
+    let t = (elapsed / g.duration).clamp(0.0, 1.0);
+    let env = (t * 5.0).min(1.0).min(((1.0 - t) * 5.0).min(1.0));
+    let rad = (g.amplitude * phase.sin() * env).to_radians() as f32;
+    if !rad.is_finite() {
+        return None;
+    }
+    match g.kind.as_str() {
+        "nod" => Some(Quat::from_rotation_x(rad)),
+        "shake" => Some(Quat::from_rotation_z(rad)),
+        "tilt" => Some(Quat::from_rotation_y(rad)),
+        _ => None,
+    }
+}
+
+/// Apply active ITR `Gesture` head-bone animations (`Itr2State::gestures`) to living
+/// actors' `Bip01 Head` bones (including the player's third-person rig) after
+/// `head_look::track`, prune expired entries, and restore head rotations on expiry [design].
+fn apply_itr_gestures(
+    mut script: Option<ResMut<ScriptState>>,
+    actors: Query<(&ActorRig, &InheritedVisibility, Has<Dying>, Has<Corpse>)>,
+    player_body: Option<Res<crate::player_body::PlayerBody>>,
+    mut transforms: Query<&mut Transform>,
+    mut written: Local<HashMap<Entity, (Quat, Quat)>>,
+) {
+    let Some(rt) = script.as_deref_mut().and_then(|s| s.rt.as_mut()) else { return };
+    if rt.game.other.itr2.gestures.is_empty() && written.is_empty() {
+        return;
+    }
+    let now = rt.game.time;
+    rt.game.other.itr2.gestures.retain(|_, g| now - g.started < g.duration);
+
+    let mut active_nodes: Vec<(Entity, Quat)> = Vec::new();
+    for (rig, vis, dying, corpse) in &actors {
+        if !vis.get() || dying || corpse || rt.game.is_dead(FormId(rig.reference)) {
+            continue;
+        }
+        let Some(gesture) = rt.game.other.itr2.gestures.get(&FormId(rig.reference)) else { continue };
+        let Some(offset) = itr_gesture_offset(gesture, now) else { continue };
+        let Some(&head_idx) = rig.skel.by_name.get(HEAD_BONE) else { continue };
+        let Some(&node) = rig.nodes.get(head_idx) else { continue };
+        active_nodes.push((node, offset));
+    }
+    if !rt.game.is_dead(FormId::PLAYER_REF) {
+        if let Some(gesture) = rt.game.other.itr2.gestures.get(&FormId::PLAYER_REF) {
+            if let Some(offset) = itr_gesture_offset(gesture, now) {
+                if let Some((_, skel, nodes)) = player_body.as_deref().and_then(|b| b.script_rig_ref(false)) {
+                    if let Some(&head_idx) = skel.by_name.get(HEAD_BONE) {
+                        if let Some(&node) = nodes.get(head_idx) {
+                            active_nodes.push((node, offset));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Restore any head bone whose gesture ended or was cleared, if no animation clip overwrote it.
+    let mut still_active = std::collections::HashSet::with_capacity(active_nodes.len());
+    for &(node, _) in &active_nodes {
+        still_active.insert(node);
+    }
+    written.retain(|&node, &mut (base, prev)| {
+        if still_active.contains(&node) {
+            return true;
+        }
+        if let Ok(mut t) = transforms.get_mut(node) {
+            if t.rotation.abs_diff_eq(prev, 1e-6) {
+                t.rotation = base;
+            }
+        }
+        false
+    });
+
+    for (node, offset) in active_nodes {
+        if let Ok(mut t) = transforms.get_mut(node) {
+            let base = animated_rotation(t.rotation, written.get(&node).copied());
+            let next = base * offset;
+            t.rotation = next;
+            written.insert(node, (base, next));
         }
     }
 }
@@ -989,5 +1080,114 @@ mod tests {
         let posed = Quat::from_rotation_x(0.31);
         assert_eq!(animated_rotation(posed, Some((base, wrote))), posed);
         assert_eq!(animated_rotation(posed, None), posed);
+    }
+
+    #[test]
+    fn itr_gesture_offset_animates_nod_shake_tilt_and_expires() {
+        let make = |kind: &str| fnv_game::ext_state::nvse_itr2::Gesture {
+            kind: kind.into(),
+            amplitude: 20.0,
+            duration: 2.0,
+            speed: 0.4,
+            started: 10.0,
+        };
+        // At t = 10.5 -> elapsed = 0.5, phase = 2*pi*(0.5/0.4) = 2.5*pi -> sin = +1, env = 1.0 -> +20 deg.
+        let nod = itr_gesture_offset(&make("nod"), 10.5).expect("nod active");
+        let shake = itr_gesture_offset(&make("shake"), 10.5).expect("shake active");
+        let tilt = itr_gesture_offset(&make("tilt"), 10.5).expect("tilt active");
+        assert!(nod.abs_diff_eq(Quat::from_rotation_x(20f32.to_radians()), 1e-4));
+        assert!(shake.abs_diff_eq(Quat::from_rotation_z(20f32.to_radians()), 1e-4));
+        assert!(tilt.abs_diff_eq(Quat::from_rotation_y(20f32.to_radians()), 1e-4));
+
+        // Expired or unknown kind returns None.
+        assert!(itr_gesture_offset(&make("nod"), 12.0).is_none());
+        assert!(itr_gesture_offset(&make("nod"), 9.5).is_none());
+        assert!(itr_gesture_offset(&make("wave"), 10.5).is_none());
+    }
+
+    #[test]
+    fn itr_gesture_system_rotates_only_target_actors_head_bone() {
+        let mut app = App::new();
+        app.insert_resource(ScriptState::over_plugins(&[]));
+        app.add_systems(Update, apply_itr_gestures);
+
+        let make_skel = || {
+            let mut by_name = HashMap::new();
+            by_name.insert(HEAD_BONE.to_string(), 0);
+            std::sync::Arc::new(nvf_assets::actor::PreparedSkeleton {
+                names: vec![Some(HEAD_BONE.to_string())],
+                by_name,
+                ..Default::default()
+            })
+        };
+        let spawn_actor = |world: &mut World, id: u32| -> Entity {
+            let head = world.spawn(Transform::IDENTITY).id();
+            world.spawn((
+                ActorRig {
+                    reference: id,
+                    base: 0,
+                    body: 0,
+                    skeleton: String::new(),
+                    skel: make_skel(),
+                    nodes: vec![head],
+                    base_scale: 1.0,
+                },
+                InheritedVisibility::VISIBLE,
+            ));
+            head
+        };
+        let head_a = spawn_actor(app.world_mut(), 0x8001);
+        let head_b = spawn_actor(app.world_mut(), 0x8002);
+        let player_root = app.world_mut().spawn(Transform::IDENTITY).id();
+        let player_head = app.world_mut().spawn(Transform::IDENTITY).id();
+        let mut player_body = crate::player_body::PlayerBody::default();
+        player_body.set_third_rig_for_test(player_root, make_skel(), vec![player_head]);
+        app.insert_resource(player_body);
+
+        {
+            let mut script = app.world_mut().resource_mut::<ScriptState>();
+            let g = &mut script.rt.as_mut().unwrap().game;
+            g.time = 10.5;
+            g.other.itr2.gestures.insert(
+                FormId(0x8001),
+                fnv_game::ext_state::nvse_itr2::Gesture {
+                    kind: "nod".into(),
+                    amplitude: 15.0,
+                    duration: 2.0,
+                    speed: 0.4,
+                    started: 10.0,
+                },
+            );
+            g.other.itr2.gestures.insert(
+                FormId::PLAYER_REF,
+                fnv_game::ext_state::nvse_itr2::Gesture {
+                    kind: "shake".into(),
+                    amplitude: 12.0,
+                    duration: 2.0,
+                    speed: 0.4,
+                    started: 10.0,
+                },
+            );
+        }
+        app.update();
+
+        let rot_a = app.world().get::<Transform>(head_a).unwrap().rotation;
+        let rot_b = app.world().get::<Transform>(head_b).unwrap().rotation;
+        let rot_p = app.world().get::<Transform>(player_head).unwrap().rotation;
+        assert!(rot_a.abs_diff_eq(Quat::from_rotation_x(15f32.to_radians()), 1e-4), "actor A nodded: {rot_a:?}");
+        assert!(rot_b.abs_diff_eq(Quat::IDENTITY, 1e-5), "actor B untouched: {rot_b:?}");
+        assert!(rot_p.abs_diff_eq(Quat::from_rotation_z(12f32.to_radians()), 1e-4), "player third-person head shook: {rot_p:?}");
+
+        // Repeating at the same timestamp must not compound rotations.
+        app.update();
+        let rot_p2 = app.world().get::<Transform>(player_head).unwrap().rotation;
+        assert!(rot_p2.abs_diff_eq(rot_p, 1e-5), "player gesture does not compound: {rot_p2:?}");
+
+        // Once expired, gestures are pruned and both NPC and player head rotations restore to base.
+        app.world_mut().resource_mut::<ScriptState>().rt.as_mut().unwrap().game.time = 13.0;
+        app.update();
+        assert!(app.world().resource::<ScriptState>().rt.as_ref().unwrap().game.other.itr2.gestures.is_empty());
+        assert!(app.world().get::<Transform>(head_a).unwrap().rotation.abs_diff_eq(Quat::IDENTITY, 1e-5), "actor A head restored");
+        assert!(app.world().get::<Transform>(player_head).unwrap().rotation.abs_diff_eq(Quat::IDENTITY, 1e-5), "player head restored");
     }
 }

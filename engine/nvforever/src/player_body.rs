@@ -2583,6 +2583,8 @@ pub struct PlayerBody {
     /// The third-person head's eye this frame, game space, while the view is from
     /// outside; `None` in first person or without a body.
     head_eye: Option<[f32; 3]>,
+    #[cfg(test)]
+    test_third_rig: Option<(Entity, Arc<nvf_assets::actor::PreparedSkeleton>, Vec<Entity>)>,
     /// The weapon muzzle position and barrel forward unit vector (game space) in the rig
     /// in view while a weapon is drawn in hand; `None` when holstered or unarmed.
     weapon_aim: Option<([f32; 3], [f32; 3])>,
@@ -2885,12 +2887,23 @@ impl PlayerBody {
         Some((r.root, rig))
     }
 
+    #[cfg(test)]
+    pub(crate) fn set_third_rig_for_test(&mut self, root: Entity, skel: Arc<nvf_assets::actor::PreparedSkeleton>, nodes: Vec<Entity>) {
+        self.test_third_rig = Some((root, skel, nodes));
+    }
+
     /// Borrowed view of a built player rig `(root, skel, nodes)` without cloning
     /// `ActorRig` per frame, for `nif_mirror`'s per-frame index [design].
     pub(crate) fn script_rig_ref(
         &self,
         first_person: bool,
     ) -> Option<(Entity, &Arc<nvf_assets::actor::PreparedSkeleton>, &[Entity])> {
+        #[cfg(test)]
+        if !first_person {
+            if let Some((root, skel, nodes)) = self.test_third_rig.as_ref() {
+                return Some((*root, skel, nodes.as_slice()));
+            }
+        }
         let body = self.body.as_ref()?;
         let r = if first_person { body.first.as_ref()? } else { &body.third };
         Some((r.root, &r.animator.skel, &r.animator.nodes))

@@ -405,7 +405,7 @@ Nexus pages could not be reached from the session that built this.
 | GetDisplayedDialogueInfos | the lines of the entries shown; no array (0) with the menu closed [documented; observed] |
 | ForceSay `topic [target]` | the topic's first line (`GameData::topics`' order), whatever its conditions, said as Say or SayTo; 0 for an actor not present [documented] |
 | IsSaying `topicOrInfo` | the line the actor says (Say, SayTo, or its line in the conversation with the player) is of the topic or is the line [documented] |
-| Gesture `type amplitude duration [speed]` | nod, shake or tilt in any case, speed 0.4 when 0 or left out, one per actor, 32 actors [documented; observed: "wave" 0, "Nod" 1]; kept for the engine's head bone (`Itr2State::gestures`): follow-up |
+| Gesture `type amplitude duration [speed]` | nod, shake or tilt in any case, speed 0.4 when 0 or left out, one per actor, 32 actors [documented; observed: "wave" 0, "Nod" 1]; `nvforever` `head_look::apply_itr_gestures` animates living NPCs' and the player's third-person `Bip01 Head` bone with a smoothed sinusoidal nod/shake/tilt offset, prunes expired gestures, and restores the base rotation on expiry [design]. Live probe (`tools/capture/nvse/catalogs/itr_actor_gesture.json`, 2026-12-28 in `GSDocMitchellHouse`, FNV 1.4.0.525, xNVSE 6.4.9, JIP LN 57.30, ITR NVSE 2.3.0): `PROBE|itr_gesture|nod=1 shake=1 tilt=1 bad=0` [observed] |
 
 ### GetCurrentDialogue (#5696)
 
