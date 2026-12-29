@@ -19,6 +19,9 @@ pub struct ScriptInputPlugin;
 #[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) struct ScriptInputSet;
 
+#[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+struct ScriptPadBlockSet;
+
 impl Plugin for ScriptInputPlugin {
     fn build(&self, app: &mut App) {
         crate::ScriptStep::Handover.configure(app);
@@ -36,8 +39,8 @@ impl Plugin for ScriptInputPlugin {
             .add_systems(
                 PreUpdate,
                 sync_script_pad_block
+                    .in_set(ScriptPadBlockSet)
                     .after(crate::codemods::FrameBegin)
-                    .after(crate::script_cursor::refresh)
                     .after(crate::script_draw::collect_refreshes)
                     .before(ScriptInputSet)
                     .before(crate::pad::menu_keys)
@@ -61,6 +64,8 @@ impl Plugin for ScriptInputPlugin {
             // the controls once they are read and before the player's body steps on them;
             // after the step, the next frame's controls would overwrite them (#7899).
             .add_systems(Update, script_moves.in_set(crate::player::MoveStep::Scripts).after(crate::PlaySet::Input).before(crate::PlaySet::Physics));
+        #[cfg(target_os = "windows")]
+        app.configure_sets(PreUpdate, ScriptPadBlockSet.after(crate::script_cursor::refresh));
     }
 }
 
