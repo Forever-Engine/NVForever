@@ -48,17 +48,106 @@
           "claim": "Read VATS targets by body-part type. Compare several parts and invalid records.",
           "expected": "Record console results and check for script errors.",
           "script_lines": [
-            "ref rData = GetFormFromMod \"FalloutNV.esm\" \"00001D\"",
-            "ref rOther = GetFormFromMod \"FalloutNV.esm\" \"00000F\"",
-            "string_var sZero = GetBodyPartVATSTarget rData 0",
-            "string_var sHead = GetBodyPartVATSTarget rData 1",
-            "string_var sArm = GetBodyPartVATSTarget rData 3",
-            "PrintToConsole \"PROBE|rm_get_body_part_vats_target|zero=%z|head=%z|arm=%z\" sZero sHead sArm",
-            "string_var sOther = GetBodyPartVATSTarget rOther 1",
-            "string_var sActor = GetBodyPartVATSTarget Player 1",
-            "string_var sNeg = GetBodyPartVATSTarget rData -1",
-            "string_var sBig = GetBodyPartVATSTarget rData 256",
-            "PrintToConsole \"PROBE|rm_get_body_part_vats_target|other=%z|actor=%z|negative=%z|large=%z\" sOther sActor sNeg sBig"
+            "int iOp = GetCommandOpcode \"GetBodyPartVATSTarget\"",
+            "PrintToConsole \"PROBE|rm_get_body_part_vats_target|opcode=%.0f\" iOp"
+          ],
+          "extra_steps": [
+            {
+              "suffix": "zero",
+              "wait_frames": 1,
+              "script_lines": [
+                "ref rData = GetFormFromMod \"FalloutNV.esm\" \"00001D\"",
+                "ref rOther = GetFormFromMod \"FalloutNV.esm\" \"00000F\"",
+                "string_var sValue",
+                "let sValue := GetBodyPartVATSTarget rData 0",
+                "PrintToConsole \"PROBE|rm_get_body_part_vats_target|zero=%z\" sValue",
+                "sv_Destruct sValue"
+              ]
+            },
+            {
+              "suffix": "head",
+              "wait_frames": 1,
+              "script_lines": [
+                "ref rData = GetFormFromMod \"FalloutNV.esm\" \"00001D\"",
+                "ref rOther = GetFormFromMod \"FalloutNV.esm\" \"00000F\"",
+                "string_var sValue",
+                "let sValue := GetBodyPartVATSTarget rData 1",
+                "PrintToConsole \"PROBE|rm_get_body_part_vats_target|head=%z\" sValue",
+                "sv_Destruct sValue"
+              ]
+            },
+            {
+              "suffix": "omitted",
+              "wait_frames": 1,
+              "script_lines": [
+                "ref rData = GetFormFromMod \"FalloutNV.esm\" \"00001D\"",
+                "ref rOther = GetFormFromMod \"FalloutNV.esm\" \"00000F\"",
+                "string_var sValue",
+                "let sValue := GetBodyPartVATSTarget rData",
+                "PrintToConsole \"PROBE|rm_get_body_part_vats_target|omitted=%z\" sValue",
+                "sv_Destruct sValue"
+              ]
+            },
+            {
+              "suffix": "negative",
+              "wait_frames": 1,
+              "script_lines": [
+                "ref rData = GetFormFromMod \"FalloutNV.esm\" \"00001D\"",
+                "ref rOther = GetFormFromMod \"FalloutNV.esm\" \"00000F\"",
+                "string_var sValue",
+                "let sValue := GetBodyPartVATSTarget rData -1",
+                "PrintToConsole \"PROBE|rm_get_body_part_vats_target|negative=%z\" sValue",
+                "sv_Destruct sValue"
+              ]
+            },
+            {
+              "suffix": "large",
+              "wait_frames": 1,
+              "script_lines": [
+                "ref rData = GetFormFromMod \"FalloutNV.esm\" \"00001D\"",
+                "ref rOther = GetFormFromMod \"FalloutNV.esm\" \"00000F\"",
+                "string_var sValue",
+                "let sValue := GetBodyPartVATSTarget rData 256",
+                "PrintToConsole \"PROBE|rm_get_body_part_vats_target|large=%z\" sValue",
+                "sv_Destruct sValue"
+              ]
+            },
+            {
+              "suffix": "other",
+              "wait_frames": 1,
+              "script_lines": [
+                "ref rData = GetFormFromMod \"FalloutNV.esm\" \"00001D\"",
+                "ref rOther = GetFormFromMod \"FalloutNV.esm\" \"00000F\"",
+                "string_var sValue",
+                "let sValue := GetBodyPartVATSTarget rOther 1",
+                "PrintToConsole \"PROBE|rm_get_body_part_vats_target|other=%z\" sValue",
+                "sv_Destruct sValue"
+              ]
+            },
+            {
+              "suffix": "actor",
+              "wait_frames": 1,
+              "script_lines": [
+                "ref rData = GetFormFromMod \"FalloutNV.esm\" \"00001D\"",
+                "ref rOther = GetFormFromMod \"FalloutNV.esm\" \"00000F\"",
+                "string_var sValue",
+                "let sValue := GetBodyPartVATSTarget Player 1",
+                "PrintToConsole \"PROBE|rm_get_body_part_vats_target|actor=%z\" sValue",
+                "sv_Destruct sValue"
+              ]
+            },
+            {
+              "suffix": "subject",
+              "wait_frames": 1,
+              "script_lines": [
+                "ref rData = GetFormFromMod \"FalloutNV.esm\" \"00001D\"",
+                "ref rOther = GetFormFromMod \"FalloutNV.esm\" \"00000F\"",
+                "string_var sValue",
+                "let sValue := Player.GetBodyPartVATSTarget 1",
+                "PrintToConsole \"PROBE|rm_get_body_part_vats_target|subject=%z\" sValue",
+                "sv_Destruct sValue"
+              ]
+            }
           ]
         }
       ]
