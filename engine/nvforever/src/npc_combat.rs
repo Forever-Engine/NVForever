@@ -3942,6 +3942,8 @@ pub(crate) fn fight(
                         info!("npc combat: {me_name} has spent its {}'s magazine", ws.edid.as_deref().unwrap_or("?"));
                     }
                     let rounds = cycle.timing.rounds;
+                    // Its clip moved by a script, the cycle goes with it (`clip_edits.rs`).
+                    cycle.move_clip(times.beyond(id, cycle.clip_part(), dt));
                     let events = cycle.step(&c.tuning, Input { trigger, reload: empty && !reloading, dt, carried: u32::MAX / 2 });
                     let (magazine, reload_secs) = ((cycle.magazine, cycle.clip_size), cycle.timing.reload);
                     for e in events {
@@ -4015,6 +4017,7 @@ pub(crate) fn fight(
                                 let gait = shot_gait(loco.map(|l| (l.velocity, l.pace, l.blend.cur.mv)));
                                 let st = shot_stance(fighter.sights, crouched, gait, skill, strength, [left_arm_crippled, right_arm_crippled, head_crippled]);
                                 let actor_spread = shot_spread(&c.rules, &c.tuning, ws, &st, g.gun_wobble_off(me));
+                                let actor_spread = g.other.unlisted2.npc_spread(me, actor_spread);
                                 g.other.jg9.spreads.insert(me, actor_spread);
                                 let cone = spread::cone_deg(actor_spread, 0.0, ws, &[]) + settling(fighter.firing_for);
                                 fire.write(ActorFire { shooter: me, weapon: *w, origin, aim, cone, muzzle, harmless: false, sure: None });
@@ -4087,17 +4090,19 @@ pub(crate) fn fight(
                         p.contact = gap.map(|gap| away - gap);
                     }
                     f.stats.melee_closest = Some(f.stats.melee_closest.map_or(away, |c| c.min(away)));
-                    fighter.strike_in = (fighter.strike_in - dt).max(0.0);
+                    // The blow's own time: its clip's, which a script may have moved.
+                    let blow_dt = dt + times.beyond(id, Some(fnv_combat::attack::ClipPart::Attack), dt);
+                    fighter.strike_in = (fighter.strike_in - blow_dt).max(0.0);
                     let near = in_melee_reach(&arm, away, gap, radii, reach);
                     // The last blow's clip, once started: its blow lands at its own `Hit`
                     // key, and the next decision comes at its `a:` key (module notes).
                     if let Some(sw) = fighter.swing.as_mut() {
-                        sw.t += dt;
+                        sw.t += blow_dt;
                         if let Some(clip) = times.swings.remove(&id).filter(|_| sw.clip.is_none() && sw.takes_clip()) {
                             sw.clip = Some(clip);
                             // (Before this frame's countdown below.)
                             if let Some(b) = fighter.blows.last_mut() {
-                                b.0 = (clip.hit - sw.t + dt).max(0.0);
+                                b.0 = (clip.hit - sw.t + blow_dt).max(0.0);
                             }
                             fighter.strike_in = sw.ready_in(fighter.strike_in);
                         }
@@ -4108,7 +4113,7 @@ pub(crate) fn fight(
                     // Blows whose clip has reached its `Hit` key land, if the target is
                     // still within reach.
                     for b in &mut fighter.blows {
-                        b.0 -= dt;
+                        b.0 -= blow_dt;
                     }
                     let (due, wait): (Vec<_>, Vec<_>) = std::mem::take(&mut fighter.blows).into_iter().partition(|b| b.0 <= 0.0);
                     fighter.blows = wait;

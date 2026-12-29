@@ -2727,7 +2727,8 @@ table in `crates/nvf-settings-layout/src/lib.rs`, which the launcher follows too
 
 Who can skip scenes (`coop-skip-scenes`, below) is the one host's choice on this page: the host's row decides
 for its session. The host's other choices for a lobby (friendly fire, extra co-op games, players killing NPCs in conversation, asking before
-players join, the difficulty lock, sharing quest progress) are not rows of this page or of the launcher: they are the Lobby menu's, on its
+players join, the difficulty lock, sharing quest progress, whether listeners' skills count in conversations) and each player's own
+switch to listen in on conversations (Listen to Conversation, #5218) are not rows of this page or of the launcher: they are the Lobby menu's, on its
 Gameplay, Progression and Social tabs (the pause menu's Lobby entry, between Co-op and Photo Mode, with Co-op on), and are kept in `coop-lobby.ini` beside
 `NVForever.ini` (module notes of `engine/nvf-play/src/lobby_settings.rs`).
 
@@ -2905,8 +2906,21 @@ Gameplay, Progression and Social tabs (the pause menu's Lobby entry, between Co-
   40 % AP, faster under 20 % (the low-health heartbeat wins). The speed and AP perks apply to the sprint
   (docs/design/player-body.md §1.4a.4).
 - Command-line switches: `--sprint`, `--no-sprint`
+- INI-only `[Settings]` tuning keys in `NVForever.ini` (all default to the values above and survive Settings menu saves; `NVF_SPRINT_SPEED` and `NVF_SPRINT_AP_PER_SECOND` environment variables override when set):
+  - `sprint-speed`: base sprint speed multiplier (`1.0`–`3.0`, default `1.45`).
+  - `sprint-agility-bonus`: percentage points added per Agility point above 5 and subtracted per point below 5 (`0`–`15`, default `0`; effective speed never drops below `1.0`).
+  - `sprint-ap-cost`: Action Points spent per second (`0`–`1000`, default `10`; `0` for free sprinting).
+  - `sprint-min-ap`: minimum Action Points required to start sprinting when AP drain applies (`0`–`500`, default `0`).
+  - `sprint-while-reloading`: `1`/`true` allows sprinting while reloading (default `0`).
+  - `sprint-while-swapping`: `1`/`true` allows sprinting while holstering/swapping weapons (default `0`).
 - Off by default.
 - Registered in `engine/nvf-play/src/player.rs`
+
+### `sprint-ap-combat-only`: Sprint AP cost in combat only
+
+- On the page: On: sprinting only drains Action Points while in combat, allowing free sprinting while exploring. Off: always drains AP.
+- Off by default. Greyed while Sprint or the Global Toggle is off.
+- Registered in `engine/nvf-play/src/sprint.rs`
 
 ### `poker-tables`: Poker tables
 
@@ -2962,6 +2976,17 @@ Gameplay, Progression and Social tabs (the pause menu's Lobby entry, between Co-
   so it is the same size at any field of view and aspect. The pointer follows the resized
   screen. Not in the original (#6621).
 - Registered in `engine/nvf-play/src/pipboy/glance.rs`
+
+### `real-terminals`: Use real terminal screens (experimental)
+
+- On the page: On: using a terminal moves the view up to its own screen in the world. Off: a
+  close-up monitor is shown, as in the original.
+- In full: Experimental, off by default. On: the view moves up to the glass of the terminal you
+  use, which shows its live screen, and back to you when you close it. Menus, hacking, sounds
+  and controls are the same. The close-up monitor is still shown from behind the terminal or
+  far to its side, with touch controls, and for a terminal model NVForever does not know (a
+  mod's own). In co-op another player standing before the terminal can block your view of it.
+- Registered in `engine/nvf-play/src/terminal.rs`
 
 ## NVF Features › Visual Only
 

@@ -1100,6 +1100,33 @@ fn describe(game: &Game, idle: FormId, play: &IdlePlay) -> String {
     format!("{} ({:.2} s{range}{loops}, fades {:.2} / {:.2} s)", game.data.name(idle), k.length, k.blend_in, k.blend_out)
 }
 
+/// What `clip` says of the weapon in the hand it plays over, for the log (#9284): whether
+/// it moves the `Weapon` node, the smallest scale it gives it, and the nodes it switches
+/// off at any time. So a report where the weapon shows through a mod's idle tells whether
+/// the clip itself asked for it to be hidden.
+fn weapon_word(clip: &Clip) -> String {
+    let node = crate::weapons::WEAPON_NODE;
+    let mut said = Vec::new();
+    match clip.tracks.iter().find(|(n, _)| n == node) {
+        Some((_, track)) => {
+            let steps = 30;
+            let scale = (0..=steps).filter_map(|i| track.scale.sample(clip.start + clip.length() * i as f32 / steps as f32)).map(|[s]| s).reduce(f32::min);
+            said.push(scale.map_or("it moves the Weapon node".to_string(), |s| format!("it moves the Weapon node, scale down to {s:.2}")));
+        }
+        None => said.push("it leaves the Weapon node alone".into()),
+    }
+    let mut off: Vec<&str> = clip.visibility.iter().filter(|(_, _, t)| if t.keys.is_empty() { t.value == Some(false) } else { t.keys.iter().any(|(_, on)| !on) }).map(|(n, ..)| n.as_str()).collect();
+    // A weapon type's clip names the parts of every weapon of the type (animation.md §9.8).
+    let more = off.len().saturating_sub(8);
+    off.truncate(8);
+    said.push(match (off.is_empty(), more) {
+        (true, _) => "it switches no node off".into(),
+        (false, 0) => format!("it switches off {}", off.join(", ")),
+        (false, n) => format!("it switches off {} and {n} more", off.join(", ")),
+    });
+    said.join("; ")
+}
+
 /// Dead, knocked out (a knockdown too) or set unconscious: no fidget starts on it, as no
 /// collection's idle does (#7043). A creature's idle tree can hold its
 /// knock-down clip under its calm idles (ED-E's `EDECloneKnockDownFaceUp`): picked for a
@@ -2151,6 +2178,7 @@ pub fn drive(
                 // B42 Loot) holds nothing either: a position hold needs movement locked
                 // in this same frame [design, #5506].
                 let movement_locked = game.controls_locked()[nvf_play::control::group::MOVEMENT];
+                let says_of_weapon = (source == IdleSource::Script).then(|| weapon_word(&clip));
                 let started = if first { &mut pi.first } else { &mut pi.third }.start_file(idle.0, source, owner, clip, play, file);
                 if first {
                     if let Some(current) = pi.first.cur.as_mut() {
@@ -2172,6 +2200,9 @@ pub fn drive(
                 });
                 let again = if started { "" } else { " again: not started over" };
                 info!("idle: the player plays {what}{again} on the {} rig ({source:?}){facing}", if first { "first-person" } else { "third-person" });
+                if let Some(word) = says_of_weapon.filter(|_| first) {
+                    info!("idle: {} says of the held weapon: {word}", game.data.name(idle));
+                }
                 continue;
             }
             let Ok((e, _, rig, slot, lo, _)) = actors.get_mut(drawn[&actor.0]) else { continue };
@@ -3391,6 +3422,25 @@ mod tests {
             assert_eq!(idle.gameplay_overlay, overlay, "{path}");
             assert_eq!(idles.holds_camera(), !overlay, "{path}");
         }
+    }
+
+    #[test]
+    fn a_script_idle_s_word_on_the_held_weapon_is_told() {
+        use fnv_nif::anim::{BoolTrack, Channel, TransformTrack};
+        let mut clip = (*inspect_test_clip()).clone();
+        assert_eq!(weapon_word(&clip), "it leaves the Weapon node alone; it switches no node off");
+        let mut track = TransformTrack { translation: Channel::Static(None), rotation: Channel::Static(None), euler: None, scale: Channel::Static(None), per_cycle: None };
+        clip.tracks = vec![("Weapon".into(), Arc::new(track.clone()))];
+        clip.visibility = vec![
+            ("##OwnShown".into(), 0, BoolTrack { value: Some(true), keys: vec![] }),
+            ("Weapon".into(), 0, BoolTrack { value: None, keys: vec![(0.0, true), (0.4, false)] }),
+        ];
+        assert_eq!(weapon_word(&clip), "it moves the Weapon node; it switches off Weapon");
+        track.scale = Channel::Static(Some([0.0]));
+        clip.tracks = vec![("Weapon".into(), Arc::new(track))];
+        clip.visibility = (0..10).map(|i| (format!("##OwnPart{i}"), 0, BoolTrack { value: Some(false), keys: vec![] })).collect();
+        let word = weapon_word(&clip);
+        assert!(word.starts_with("it moves the Weapon node, scale down to 0.00; it switches off ##OwnPart0, ") && word.ends_with(" and 2 more"), "{word}");
     }
 
     fn inspect_test_clip() -> Arc<Clip> {

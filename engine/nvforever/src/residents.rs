@@ -64,6 +64,7 @@ use crate::world::{CellKey, StagedRoot, StagedStreamer, Streamer, WorldData, Wor
 use bevy::prelude::*;
 use fnv_actor::furniture_retry as retry;
 use fnv_ai::{Activity, Ai, AiConfig, AiEvent, Doing, Mover};
+use fnv_game::ai::PACKAGE_INTERVAL;
 use fnv_game::game::{Game, GameConfig};
 use fnv_game::GameData;
 use fnv_nav::follow::{arc_step, heading_delta, heading_of, turn_towards, Advice, Unstuck};
@@ -80,13 +81,11 @@ use std::f32::consts::FRAC_PI_4;
 
 mod guard_wander;
 mod knock_run;
+mod stagger_run;
 mod leaf_round;
 pub(crate) mod melee_knockback;
 mod sandbox_interrupt;
 mod walk_stall;
-
-/// The game's periodic package choice, seconds [documented: GECK wiki; packages.md §3].
-const PACKAGE_INTERVAL: f64 = 10.0;
 
 /// Actors drawn for the first time per frame at most (drawing one loads its parts).
 const SPAWNS_PER_FRAME: usize = 3;
@@ -608,6 +607,8 @@ struct PhysMover<'a> {
     stats: &'a mut [usize; 6],
     /// Actors on furniture, or getting off it: they do not walk yet.
     held: &'a HashSet<u32>,
+    /// Actors a hit reaction moves ([`Core::stagger_runs`]).
+    staggered: &'a HashMap<u32, stagger_run::StaggerRun>,
     /// Stuck actors there was nowhere to move on to ([`skip_spot`]).
     refusals: &'a mut SkipRefusals,
     /// Walks round the open leaves of doors.
@@ -731,6 +732,18 @@ const FALL_REACH: f32 = 4000.0;
 /// A fall is given up after this long, seconds (caught on something it cannot stand on).
 const FALL_MAX: f32 = 8.0;
 
+/// A stagger looks for ground this far past where it moves the feet, game units [design].
+const EDGE_AHEAD: f32 = 8.0;
+
+/// Whether moving feet on the ground by `by` takes them over a drop deeper than a step: a
+/// stagger stops there (#10463) [design]. One already off the ground (a hovering creature)
+/// has no edge to stop at.
+fn steps_off(phys: &mut PhysState, feet: [f32; 3], by: [f32; 2]) -> bool {
+    let step = fnv_phys::CharacterParams::default().step_height;
+    let k = 1.0 + EDGE_AHEAD / by[0].hypot(by[1]).max(1e-3);
+    phys.ground_below(feet, step, step).is_some() && phys.ground_below([feet[0] + by[0] * k, feet[1] + by[1] * k, feet[2]], step, step).is_none()
+}
+
 fn in_loaded_space(walker: &Walker, phys: &PhysState) -> bool {
     loaded_space(walker.space, phys)
 }
@@ -777,7 +790,8 @@ impl Mover for PhysMover<'_> {
             // an actor staggering mid-walk slid on at its walking speed [observed: Cook-Cook
             // in a smoke run, 2026-10-25].
             let was = stop_body(self.phys.as_deref_mut(), id);
-            if was > 0.0 {
+            // (What its stagger moves it by is set anew each frame, after this.)
+            if was > 0.0 && !self.staggered.contains_key(&id) {
                 info!("actor {id:08X} held (staggering, seated or talking): its character stops (was walking at {was:.0} units/s)");
             }
             walker.moving = false;
@@ -1801,6 +1815,10 @@ struct Core {
     /// This frame's knockback travel (game x, y), kept apart from the attack clips'
     /// [`Core::travel`]: a hit reaction ends a clip's carry but not a knockback.
     knock_travel: HashMap<u32, [f32; 2]>,
+    /// This frame's movement of the hit reactions playing (`BoundClip::drift`, game x, y),
+    /// and where each has its actor by now (`residents/stagger_run.rs`, #10463).
+    stagger_travel: HashMap<u32, stagger_run::Step>,
+    stagger_runs: HashMap<u32, stagger_run::StaggerRun>,
     /// Actors on furniture this frame (their bodies drawn in the seat): no knockback.
     on_furniture: HashSet<u32>,
     /// Knockbacks begun and their distance in all (asked), for the summary.
@@ -1872,6 +1890,19 @@ struct Trip {
     /// Who took longest to look at, and the milliseconds: one actor's path search can take
     /// more than a frame's budget, and the line that ends the arrival names it.
     longest: Option<(String, f64)>,
+}
+
+impl Trip {
+    /// Whether `actor`, not drawn yet, is kept from being drawn until this trip has looked at
+    /// it: the player is there, the place around it still loads, and the AI has the actor on
+    /// its furniture already (the low process brought it there). Drawn before the look, it
+    /// was told to walk up to its seat and then counted as on its way to it, so the look
+    /// left it to that (the Goodsprings settler's bar stool in the Prospector Saloon, #10399).
+    /// Only behind the loading screen, which the caller checks: with the screen gone nobody
+    /// is kept away [design]. Not one the trip leaves as it is ([`Trip::before`]).
+    fn looks_first(&self, actor: FormId, agent: &fnv_ai::Agent) -> bool {
+        self.travelled && agent.using.is_some() && agent.activity == Activity::There && !self.before.contains(&actor) && !self.seen.contains(&actor)
+    }
 }
 
 impl Trip {
@@ -2452,6 +2483,8 @@ impl Residents {
             knocks_over: Vec::new(),
             knock_trace: std::env::var_os(nvf_play::MeleeKnockbackAid::ENV).is_some(),
             knock_travel: HashMap::new(),
+            stagger_travel: HashMap::new(),
+            stagger_runs: HashMap::new(),
             on_furniture: HashSet::new(),
             knocked: (0, 0.0),
             door_uses: Vec::new(),
@@ -2564,12 +2597,26 @@ impl Residents {
         self.core.list.iter().filter(|r| r.present && !r.spawned && !r.failed).filter_map(at).collect()
     }
 
+    /// Keep driving the current body until its replacement is built. A stale
+    /// request must not take a different body after a door handoff.
+    pub(crate) fn refresh_body(&mut self, actor: u32, old: Entity, build: impl FnOnce(u32, bool, f32) -> Option<Entity>) -> Option<bool> {
+        let r = self.core.list.iter_mut().find(|r| r.actor.0 == actor)?;
+        if r.root != Some(old) {
+            return Some(false);
+        }
+        let Some(new) = build(r.base, r.creature, r.scale) else { return Some(false) };
+        r.root = Some(new);
+        r.last_drawn = None;
+        r.seat = Seat::None;
+        Some(true)
+    }
+
     /// Draw `actor` anew (a resurrected corpse, `resurrect.rs`): its body is taken away and
     /// [`drive`] spawns a fresh one where its walker stands. Whether it is a resident.
     pub fn redraw(&mut self, commands: &mut Commands, actor: u32) -> bool {
         let Some(r) = self.core.list.iter_mut().find(|r| r.actor.0 == actor) else { return false };
         if let Some(e) = r.root.take() {
-            commands.entity(e).despawn();
+            crate::stray_commands::despawn(commands, e, "residents::redraw");
         } else if r.spawned {
             // Diagnostic for #2461: a body spawned and not yet found is not taken away.
             warn!("ai: {} drawn anew before its body spawned earlier was found: that body is not taken away", r.label);
@@ -2611,7 +2658,7 @@ fn clear_other_place_body(
     if !roots.get(body).is_ok_and(|(_, _, p)| p.parent() == other) {
         return false;
     }
-    commands.entity(body).despawn();
+    crate::stray_commands::despawn(commands, body, "residents::clear_other_place_body");
     *spawned = false;
     *root = None;
     true
@@ -3628,7 +3675,8 @@ impl Core {
     /// dinosaur on a fast travel to Novac at 5am, Cass at the Mojave Outpost's bar on
     /// entering) [observed, owner; the placing itself: hypothesis]. They join the AI and
     /// are drawn under the screen, so the screen waits for their bodies
-    /// (`readahead::actors_waiting`). They are put once the cells around the player have
+    /// (`readahead::actors_waiting`); one already on its furniture is drawn only once it
+    /// was looked at here ([`Trip::looks_first`]). They are put once the cells around the player have
     /// all loaded (`Streamer::settled`, which the screen waits for too), each resident
     /// looked at once; the others are not touched (the low process keeps them). A
     /// resident a script moved this frame (MoveTo) stays where it was put. The trip ends
@@ -4083,28 +4131,34 @@ impl Core {
     fn carry(&mut self, game: &mut Game, phys: Option<&mut PhysState>, dt: f32) {
         let mut travel = std::mem::take(&mut self.travel);
         let pushes = std::mem::take(&mut self.knock_travel);
+        let staggers = std::mem::take(&mut self.stagger_travel);
         let Some(phys) = phys else {
             self.carried.clear();
+            self.stagger_runs.clear();
             return;
         };
         let last = std::mem::take(&mut self.carried);
         let last_mod = std::mem::replace(&mut self.mod_carried_last, self.mod_carried.clone());
         for (&id, &(from, asked)) in &last {
             let Some(feet) = phys.npcs.get(&id).map(|b| b.ch.feet) else { continue };
-            if let Some(a) = self.ai.agents.get_mut(&FormId(id)).filter(|a| a.activity != Activity::Travelling) {
+            if let Some(a) = self.ai.agents.get_mut(&FormId(id)).filter(|a| a.activity != Activity::Travelling || self.stagger_runs.contains_key(&id)) {
+                // (A staggering actor's walk is held and does not read its character.)
                 a.walker.feet = feet;
                 a.walker.tri = fnv_nav::graph::NONE;
                 let place = fnv_nav::path::Place { space: a.walker.space, pos: feet };
                 let cell = fnv_ai::goal::cell_of_place(game.world.placed, &place);
                 let _ = game.set_actor_place(FormId(id), cell, feet, a.walker.heading);
             }
-            if !travel.contains_key(&id) {
+            if !travel.contains_key(&id) && !staggers.contains_key(&id) {
                 let _ = stop_body(Some(&mut *phys), id);
+                if let Some(run) = self.stagger_runs.get(&id) {
+                    info!("ai [{}] {} {id:08X}: its stagger ends, moved up to {:.0} units, to ({:.0}, {:.0}), kept back by up to {:.0}", self.clock_text, game.data.name(FormId(id)), run.far, run.far_at[0], run.far_at[1], run.short);
+                }
                 info!(
                     "ai [{}] {} {id:08X}: {} carried it {:.0} units of {asked:.0}, from ({:.0}, {:.0}, {:.0}) to ({:.0}, {:.0}, {:.0})",
                     self.clock_text,
                     game.data.name(FormId(id)),
-                    if last_mod.contains(&id) { "a code mod's root motion" } else { "its attack clip" },
+                    if last_mod.contains(&id) { "a code mod's root motion" } else if self.stagger_runs.contains_key(&id) { "its stagger" } else { "its attack clip" },
                     (feet[0] - from[0]).hypot(feet[1] - from[1]),
                     from[0],
                     from[1],
@@ -4129,6 +4183,26 @@ impl Core {
                 info!("ai [{}] {} {id:08X}: a hit reaction ends its attack clip's carry", self.clock_text, game.data.name(FormId(id)));
             }
             self.carries[1] += 1;
+        }
+        // A hit reaction moves its actor as its clip moves the body, so a wall stops both
+        // (#10463). On furniture its body stays in the seat.
+        self.stagger_runs.retain(|id, _| staggers.contains_key(id));
+        for (id, step) in staggers {
+            if self.on_furniture.contains(&id) {
+                self.stagger_runs.remove(&id);
+                continue;
+            }
+            let Some(a) = self.ai.agents.get(&FormId(id)) else { continue };
+            let feet = phys.npcs.get(&id).map_or(a.walker.feet, |b| b.ch.feet);
+            let run = self.stagger_runs.entry(id).or_insert_with(|| stagger_run::StaggerRun::new(&step, feet));
+            let push = pushes.get(&id).copied().unwrap_or_default();
+            let mut by = run.advance(&step, push, feet);
+            if by != [0.0; 2] && steps_off(phys, feet, by) {
+                by = [0.0; 2];
+            }
+            let t = travel.entry(id).or_default();
+            t[0] += by[0];
+            t[1] += by[1];
         }
         // A knockback on a walking actor adds to its walk (the walk set the velocity this
         // frame and follows its character), so a punched actor still closes in or gets
@@ -4388,7 +4462,7 @@ impl Core {
         let searching: HashSet<u32> = self.ai.agents.iter().filter(|(_, a)| a.search.is_some()).map(|(f, _)| f.0).collect();
         let creatures_fighting: HashSet<u32> = self.list.iter().filter(|r| r.creature && game.awareness.get(r.actor).is_some_and(|x| x.state == fnv_game::awareness::State::Combat)).map(|r| r.actor.0).collect();
         let wandering: HashSet<u32> = self.list.iter().filter(|r| r.creature && self.ai.agents.get(&r.actor).and_then(|a| a.sandbox.as_ref()).is_some_and(|s| s.walks_to_wander())).map(|r| r.actor.0).collect();
-        let mut mover = PhysMover { doors, phys: phys.as_deref_mut(), unstuck: &mut self.unstuck, skip_until: &mut self.skip_until, hopped: &mut self.hopped, leaps: &mut self.leaps, barred: &mut self.barred, now, stats: &mut moved, held: &held, refusals: &mut self.skip_refusals, rounds: &mut self.leaf_rounds, coasting: &mut self.coasting, fighting: &self.aims, searching: &searching, creatures_fighting: &creatures_fighting, wandering: &wandering, wander_ends: &mut self.wander_ends };
+        let mut mover = PhysMover { doors, phys: phys.as_deref_mut(), unstuck: &mut self.unstuck, skip_until: &mut self.skip_until, hopped: &mut self.hopped, leaps: &mut self.leaps, barred: &mut self.barred, now, stats: &mut moved, held: &held, staggered: &self.stagger_runs, refusals: &mut self.skip_refusals, rounds: &mut self.leaf_rounds, coasting: &mut self.coasting, fighting: &self.aims, searching: &searching, creatures_fighting: &creatures_fighting, wandering: &wandering, wander_ends: &mut self.wander_ends };
         {
             // Every high-process actor's update and the low-process ones due (package,
             // goal and walk; path searches are `nav::find_path` inside).
@@ -4465,7 +4539,7 @@ impl Core {
         if let Some(p) = phys.as_deref_mut() {
             self.fall(game, &nav.graph, p, now);
         }
-        self.tell_stalls(game, phys.as_deref(), &held, now);
+        self.tell_stalls(game, phys.as_deref_mut(), &held, dt);
         // No character is kept for an actor that is not on its way, nor for one that is
         // dead, restrained or out cold: the AI no longer walks it (`fnv_ai`), so its
         // character would go on at the velocity of its last step, the body drawn gliding
@@ -4669,7 +4743,8 @@ impl Core {
         let Some(hour) = game.world.calendar().ok().map(|c| c.hour.floor() as i32) else { return };
         match self.hour_told {
             Some((h, _)) if h == hour => {}
-            // Two seconds over the interval: every actor's own turn in it has passed.
+            // Two seconds over the interval: the turn of every actor in the loaded area has
+            // passed (one out of it may take longer).
             Some(_) => self.hour_told = Some((hour, Some(game.time + PACKAGE_INTERVAL + 2.0))),
             None => self.hour_told = Some((hour, None)),
         }
@@ -4691,8 +4766,9 @@ impl Core {
         }
     }
 
-    /// Log who is on its way and goes nowhere, with the reason (`walk_stall`, #9214).
-    fn tell_stalls(&mut self, game: &Game, phys: Option<&PhysState>, held: &HashSet<u32>, now: f32) {
+    /// Log who is on its way and goes nowhere, with the reason, and who of them gets on
+    /// (`walk_stall`, #9214, #10285).
+    fn tell_stalls(&mut self, game: &Game, mut phys: Option<&mut PhysState>, held: &HashSet<u32>, dt: f32) {
         let mut on_way = HashSet::new();
         for r in self.list.iter().filter(|r| r.joined && !r.failed && r.present && self.ai.is_high(r.actor)) {
             let Some(a) = self.ai.agents.get(&r.actor).filter(|a| a.activity == Activity::Travelling && a.walker.follower.is_some()) else { continue };
@@ -4701,10 +4777,17 @@ impl Core {
             }
             let (id, w) = (r.actor.0, &a.walker);
             on_way.insert(id);
-            if !self.stalls.step(id, w.feet, now) {
-                continue;
-            }
-            let why = walk_stall::reason(&walk_stall::Facts {
+            let doing = walk_stall::Doing::of(id, w, a.waiting_at, held.contains(&id), phys.as_deref());
+            let detours = self.unstuck.get(&id).map_or(0, |u| u.detours);
+            let stood = match self.stalls.step(id, w.feet, doing, detours, dt) {
+                None => continue,
+                Some(walk_stall::Tell::GoesOn(from, stood)) => {
+                    info!("ai [{}] {} {id:08X}: gets on after {:.1} s, from ({:.0}, {:.0}, {:.0}) where it came to a stop to ({:.0}, {:.0}, {:.0}): {}", self.clock_text, r.label, stood.seconds, from[0], from[1], from[2], w.feet[0], w.feet[1], w.feet[2], stood.spent());
+                    continue;
+                }
+                Some(walk_stall::Tell::Stands(stood)) => stood,
+            };
+            let holds = walk_stall::holds(&walk_stall::Facts {
                 line: game.in_say_to_between_actors(r.actor),
                 talk: held_by_talk(game, &self.ai, r.actor),
                 furniture: matches!(r.seat, Seat::Ordered(..) | Seat::GettingUp(_)),
@@ -4713,11 +4796,18 @@ impl Core {
                 idle: self.posed.contains(&id),
                 held: held.contains(&id),
                 speed: w.moving_speed(),
-                physics: phys.is_some_and(|p| in_loaded_space(w, p) && p.ready_at(w.feet)),
+                physics: phys.as_deref().is_some_and(|p| in_loaded_space(w, p) && p.ready_at(w.feet)),
             });
+            let why = holds.map_or_else(
+                || {
+                    let ahead = phys.as_deref_mut().zip(w.follower.as_ref()).and_then(|(p, f)| walk_stall::ahead(p, id, f, |who| walk_stall::ref_name(game, who)));
+                    stood.cause(ahead.as_deref())
+                },
+                String::from,
+            );
             let state = game.awareness.state(r.actor).name();
             let package = game.extra.get(&r.actor).and_then(|e| e.current_package).map_or("no package".to_string(), |p| game.data.name(p));
-            info!("ai [{}] {} {id:08X}: stands still on its way at ({:.0}, {:.0}, {:.0}), {state}, package {package}: {why}", self.clock_text, r.label, w.feet[0], w.feet[1], w.feet[2]);
+            info!("ai [{}] {} {id:08X}: stands still on its way at ({:.0}, {:.0}, {:.0}), {state}, package {package}: {why} ({})", self.clock_text, r.label, w.feet[0], w.feet[1], w.feet[2], stood.spent());
         }
         self.stalls.keep(&on_way);
     }
@@ -4787,10 +4877,12 @@ impl Core {
                         | AiEvent::FollowNoWay { .. }
                         | AiEvent::RoundTrip { .. }
                         | AiEvent::Talk { .. }
+                        | AiEvent::TalkOver { .. }
                         | AiEvent::NoTalk { .. }
                         | AiEvent::TalkUnseen { .. }
                         | AiEvent::AwaitsTrigger { .. }
                         | AiEvent::TalkTargetLeft { .. }
+                        | AiEvent::TalkTargetOutOfTrigger { .. }
                         | AiEvent::WalkUp { .. }
                         | AiEvent::WalkedUp { .. }
                         | AiEvent::PushedBack { .. }
@@ -5188,6 +5280,7 @@ fn describe(data: &GameData, world: &WorldData, e: &AiEvent) -> String {
         AiEvent::NoTalk { package, why } => format!("does not talk ({}): {why}", n(package)),
         AiEvent::AwaitsTrigger { package, away } => format!("waits for the player to step into its trigger location ({}): {away:.0} units away; the player is not walked", n(package)),
         AiEvent::TalkTargetLeft { package, target } => format!("stops walking up to {}, who left for another space; back to its wait location ({})", n(target), n(package)),
+        AiEvent::TalkTargetOutOfTrigger { package, target, away } => format!("does not talk to {} {away:.0} units away, who is not in its trigger location; back to its wait location ({})", n(target), n(package)),
         AiEvent::TalkUnseen { package, target, away } => format!("waits to talk to {} ({}): {away:.0} units away, with something solid between", n(target), n(package)),
         AiEvent::Hello { line, away } => format!("says hello to the player from {away:.0} units, line {line}"),
         AiEvent::IdleChatter { line, away } => format!("chatters ({away:.0} units from the player), line {line}"),
@@ -5502,7 +5595,7 @@ type Moves<'w, 's> = (
 type Held<'w, 's> = (
     Query<'w, 's, &'static RefVisual, With<OnFurniture>>,
     Option<MessageReader<'w, 's, nvf_play::wait::HourPassed>>,
-    Query<'w, 's, (&'static RefVisual, &'static crate::locomotion::Flinch)>,
+    Query<'w, 's, (&'static RefVisual, &'static crate::locomotion::Flinch, &'static GlobalTransform)>,
     Option<Res<'w, crate::npc_combat::Fighters>>,
     Option<ResMut<'w, crate::idles::IdleHolds>>,
     Query<'w, 's, &'static mut SitRefused>,
@@ -5635,7 +5728,12 @@ pub fn drive(
     res.core.on_furniture.clear();
     res.core.on_furniture.extend(seated.iter().map(|v| v.0));
     res.core.staggering.clear();
-    res.core.staggering.extend(flinches.iter().filter(|(_, f)| now < f.at + f.clip.clip.length()).map(|(v, _)| v.0));
+    res.core.stagger_travel.clear();
+    for (v, f, gt) in flinches.iter().filter(|(_, f, _)| now < f.at + f.clip.clip.length()) {
+        res.core.staggering.insert(v.0);
+        // Its body's movement of this frame is the actor's (#10463).
+        res.core.stagger_travel.insert(v.0, stagger_run::Step::of(f, now, gt));
+    }
     // So does a creature drawing its stance (#2686), from the frame before.
     let drawing: HashSet<u32> = stances.iter().filter(|(_, s)| s.holds_in_place()).map(|(v, _)| v.0).collect();
     for id in drawing.difference(&res.core.drawing) {
@@ -5801,6 +5899,7 @@ pub fn drive(
     // Reuse `core.on_furniture` already populated from `seated` above instead of allocating a duplicate HashSet [design].
     // Above 60 fps a frame gets the same share of itself (stream_pace.rs).
     let mut budget = pace.count(SPAWNS_PER_FRAME);
+    let behind_screen = screen.as_deref().is_some_and(|l| l.active());
     let lying: HashSet<u32> = knocked_out.iter().filter(|(_, k)| k.stays_put()).map(|(v, _)| v.0).collect();
     // Getting up where the ground under the body is not as high as where it will stand:
     // drawn this far over its feet's ground, less and less ([`KnockedOut::lift`]).
@@ -5878,6 +5977,11 @@ pub fn drive(
             (Some(Root::Staged), Some((e, _))) => e,
             _ => root,
         };
+        // On its furniture for the AI, and the arrival has not looked at it yet: drawn once
+        // it has, so on its seat at once ([`Trip::looks_first`]).
+        if visible && !r.spawned && behind_screen && core.trip.as_ref().is_some_and(|t| t.looks_first(r.actor, agent)) {
+            continue;
+        }
         if visible && !r.spawned && !r.at_once {
             if budget == 0 {
                 continue;
@@ -6248,6 +6352,15 @@ pub fn report(
         p.coming_updates,
         p.reached_loaded
     );
+    let c = &game.package_stats;
+    info!(
+        "package choice summary: {} periodic choices, at most {} in one tick, the longest tick of them {:.2} ms; at most {} first choices in one tick, the longest scan with them {:.2} ms",
+        c.turns,
+        c.most_turns,
+        c.longest_turns * 1000.0,
+        c.most_first,
+        c.longest_scan * 1000.0
+    );
     info!("far script summary: {} GameMode runs of residents out of the loaded cells (at their low-process updates and in waited hours)", p.far_scripts);
     info!(
         "arrival summary: {} residents put at their package's place behind a loading screen, {} seated at once on their furniture; {} left where they were (in the loaded area before the trip)",
@@ -6325,6 +6438,47 @@ mod start_clock_tests;
 
 #[cfg(test)]
 pub(crate) mod tests {
+    #[test]
+    fn update3d_resident_rebuilds_once_with_its_equipped_weapon() {
+        use super::{Clock, Residents};
+        use crate::outfits::tests::{empty_world_data, game, spawn_fixture, OTHER};
+        use crate::weapons::HeldWeapon;
+        use bevy::prelude::{Entity, PreUpdate, Update};
+        use nvf_play::script::ScriptState;
+        use nvf_play::script_draw::{collect_refreshes, ModelRefresh};
+        let (mut app, old, _files) = spawn_fixture(false);
+        let w = app.world_mut();
+        let (held, weapon) = w.query::<(Entity, &HeldWeapon)>().single(w).map(|(e, h)| (e, h.weapon)).unwrap();
+        let id = FormId(w.get::<crate::limbs::ActorRig>(old).unwrap().reference);
+        let sim = w.resource::<nvf_play::sim::SimState>();
+        let mut g = game(fnv_sim::World::new(sim.forms, sim.refs, Default::default()));
+        assert_eq!(g.world.place(OTHER, None, [0.0; 3], [0.0; 3], 1).unwrap(), id);
+        g.run_query("Begin Function {}\nUpdate3D\nUpdate3D\nEnd", fnv_game::game::RunCtx { self_ref: Some(id), ..Default::default() }).unwrap();
+        assert_eq!(g.vheyes.rebuild, [id]);
+        g.appearance_changes.push(fnv_game::appearance::AppearanceChange { actor: id, reset: false });
+        let mut script = ScriptState::over_plugins(&[]);
+        script.rt.as_mut().unwrap().game = g;
+        let world = empty_world_data();
+        let mut residents = Residents::build(&world, &[], Clock { hour: Some(12.0), days_passed: Some(1.0), rate: 0.0 }, 100.0, true).unwrap();
+        residents.core.add_resident(id, OTHER.0, false, 1.0, [0.0; 3], "fixture".into(), false);
+        residents.core.list[0].root = Some(old);
+        residents.core.list[0].spawned = true;
+        assert_eq!(residents.refresh_body(id.0, old, |_, _, _| None), Some(false));
+        assert_eq!(residents.core.list[0].root, Some(old));
+        app.insert_resource(world).insert_resource(script).insert_resource(residents)
+            .init_resource::<ModelRefresh>().add_systems(PreUpdate, collect_refreshes)
+            .add_systems(Update, crate::appearance::show_changes);
+        app.update();
+        let w = app.world_mut();
+        let new = w.resource::<Residents>().core.list[0].root.unwrap();
+        assert_ne!(new, old);
+        assert!(w.get_entity(old).is_err() && w.get_entity(held).is_err());
+        assert_eq!(w.query::<&HeldWeapon>().single(w).unwrap().weapon, weapon);
+        assert_eq!(w.query::<&crate::limbs::ActorRig>().iter(w).count(), 1);
+        app.update();
+        assert_eq!(app.world().resource::<Residents>().core.list[0].root, Some(new));
+    }
+
     #[test]
     fn a_guest_holds_its_actors_even_before_the_first_host_pose() {
         assert!(super::follows_host(true, false));
@@ -8040,3 +8194,7 @@ mod wait_door_tests;
 #[cfg(test)]
 #[path = "residents/moved_seat_tests.rs"]
 mod moved_seat_tests;
+
+#[cfg(test)]
+#[path = "residents/arrival_seat_tests.rs"]
+mod arrival_seat_tests;
