@@ -1,3 +1,3 @@
 # GetBodyPartVATSTarget
 
-[design] Read VATS targets by body-part type. Compare several parts and invalid records.
+[design] Read VATS target names from the calling actor by body-part type. Check missing parts, out-of-range indices and a placed non-actor.
