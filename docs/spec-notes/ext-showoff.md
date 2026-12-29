@@ -384,7 +384,7 @@ their titles have a space where the name has an underscore).
 | SetShowOffOnCornerMessageEventHandler (SetOnCornerMessageEventHandler) `1/0 handler [flag]` | each corner message queued (ShowMessage, MessageEx…) reaches the handlers with its text, icon type 0, icon path, sound path and seconds, an empty string as "<void>" [documented; observed: o49e, 2026-12-22]; run in the frame the message is queued, MessageExAlt's too, and not for quest notices [observed: o49b, o49e, #9310; ours: inside the queueing call]; ours always pass "<void>" for the sound [design], where the original passes one for an item's notice [observed: o49e]; the lines `nvf-play`'s systems push straight into the corner (a challenge, a critical hit, a note) too, once each, not a repeat the corner leaves out [design, #9041]; a handler's SetUIString on the shown message's icon (`HUDMainMenu/Messages/*:2` `filename`) holds until the next message in ours [design, #9217]; in the original the message's own icon replaces it when the message comes on (hud.md §14.11) [observed: o49g, 2026-12-22; observer check 9217-corner-message-icon-tile] |
 | FreezeAmmoRegen `[toggle]` | whether it was frozen; while frozen no regenerating weapon gains rounds (`fnv_combat::attack::Cycle::regen_frozen`) [documented] |
 | PatchFreezeTime | nothing to do: NVForever never stops loading cells while FreezeTime holds the clock [documented: the patch's only effect] |
-| ResetInteriorAlt (IWantThisRoomCleanRightNow) `cell` | ResetInterior that also brings back dead actors flagged to respawn (`FormChanges::expired_cells_full`, `crate::respawn`) [documented]; returns `1` for an interior cell and `0` for a non-cell `WEAP` or null form [observed: 2026-11-24, Fallout: New Vegas 1.4.0.525, xNVSE 6.4.9, ShowOffNVSE 184, `GSDocMitchellHouse` (`0x00103DF9`) / `GSMapMarker` (`0x000CDF51`), 10 official base masters, `tools/capture/nvse/catalogs/wave6d1_showoff_xnvse_events_observed.json` probes `w6d1_34_showoff_toggle_quest_msg_and_reset_int` (`ri=1,0`) and `w6d1p3_34_ext_cell_and_quat_neg` (`ext(t=0,isInt=0,ri=0)`); no DLL, PDB, or third-party source consulted]; an exterior cell refused (0) [hypothesis, as ResetInterior] |
+| ResetInteriorAlt (IWantThisRoomCleanRightNow) `cell` | ResetInterior that also brings back dead actors flagged to respawn (`FormChanges::expired_cells_full`, `crate::respawn`) [documented]; returns `1` for an interior cell and `0` for an exterior `CELL` (`0x000DDF1C`), non-cell `WEAP`/`ALCH`, or null form [observed: 2026-11-24, Fallout: New Vegas 1.4.0.525, xNVSE 6.4.9, ShowOffNVSE 184, `GSDocMitchellHouse` (`0x00103DF9`) / `GSMapMarker` (`0x000CDF51`), 10 official base masters, `tools/capture/nvse/catalogs/wave6d1_showoff_xnvse_events_observed.json` probes `w6d1_34_showoff_toggle_quest_msg_and_reset_int` (`ri=1,0`) and `w6d1p3_34_ext_cell_and_quat_neg` (`ext(t=0,isInt=0,ri=0)`); 2026-12-28, Fallout: New Vegas 1.4.0.525 (`040020D0`) + xNVSE 6.4.9 + JIP LN 57.30 + JohnnyGuitarNVSE 528 + ShowOffNVSE 184, `tools/capture/nvse/catalogs/review_grad_jg_jip_showoff_20261228.json`, `rg26_06_showoff_reset_fade_vats`: `ri=0,1,0,0`; no DLL, PDB, or third-party source consulted]; next-load respawn revival remains [documented], and interior acceptance for alias `IWantThisRoomCleanRightNow` is inferred from the shared handler |
 | SetOwnershipTemp `[newOwner] [cell]` | SetOwnership or SetCellOwnership for the session: a save writes the owner from before (`Game::snapshot`); SetOwnership / SetCellOwnership afterwards is saved as usual [documented] |
 | ClearShowoffSavedData `0 auxTimers` | 1 the calling mod's private permanent aux timers, 2 every public permanent one, gone without their stop event [documented]. "*" starts a temporary timer's name and "_" a public one's [hypothesis: the aux variables' naming; the timers' own page is not in the export] |
 | DisableAlt (SnigOff), EnableAlt (SnigOn) `[fade]` | Disable and Enable that also work on a reference with an enable parent: from then on its own flag counts (`World::keep_own_enable`) [documented: "Ignores Disable's limitation"; hypothesis: until SetEnableParent] |
@@ -770,3 +770,42 @@ PROBE|lastpin_after_exit|mm=0 locked=1 pins=0 c1i=1 cpbrk=1 cmc=2
 opening and explicit Exit. Use the session target, never the object's identity.
 Practice uses a null caller throughout (only Exit probed). Generic teardown and
 unlocks outside the menu do not synthesize a ShowOff action.
+
+## Review Graduation Batch (2026-12-28)
+
+Clean-room black-box observation in Fallout: New Vegas 1.4.0.525 (`040020D0`) + xNVSE
+6.4.9 + JIP LN 57.30 + JohnnyGuitarNVSE 528 + ShowOffNVSE 184, `GSDocMitchellHouse`
+(`0x00103DF9`), 10 official base masters, isolated staging copy (`harness.py emit` on
+`tools/capture/nvse/catalogs/review_grad_jg_jip_showoff_20261228.json`, probe
+`rg26_06_showoff_reset_fade_vats`; zero DLL, PDB, or third-party source
+consulted):
+
+```text
+PROBE|rg26_06_showoff_reset_fade_vats|ri=0,1,0,0|fd=0,-1,-1|vt=1,0,0
+PROBE|rg26_06b_showoff_sayto_status_clear|st=1,1|cmb=0|st3=0,0,0|clr2=1,0,0|clr1=1,0
+```
+
+- **`ResetInteriorAlt` / `IWantThisRoomCleanRightNow`**: exterior `CELL` (`0x000DDF1C`)
+  returns `0`, interior `CELL` (`0x000B9352`) returns `1`, and non-`CELL` (`0x00015169`)
+  returns `0` (`ri=0,1,0,0`), confirming exterior-cell refusal [observed]; next-load
+  respawn revival remains [documented], and interior acceptance for alias
+  `IWantThisRoomCleanRightNow` is inferred from the shared handler.
+- **`GetActorFadeState`**: loaded actor (`DocMitchellRef` `0x00104C0F`) returns `0`,
+  unloaded actor (`Trudy` `0x00104C6D`) returns `-1`, and non-actor reference (`0x00103E61`)
+  returns `-1` (`fd=0,-1,-1`) [observed]; non-zero fade states remain unbuilt in NVForever.
+- **`GetVATSTargetable`**: loaded living actor returns `1`, unloaded actor returns `0`,
+  and non-actor door reference without destruction data returns `0` (`vt=1,0,0`)
+  [observed]; engage range and LOS remain unchecked in NVForever.
+- **`SayTo_GetTopic` / `SayTo_GetTopicInfo`**, **`GetNumCombatActorsFromActor`**,
+  **`IsPlayerLookingAround`**, **`PlayerIsDrinkingPlacedWater`**, and
+  **`PlayerHasNightVisionActive`**: all return `0` in their silent / out-of-combat /
+  stationary / not-drinking / unscoped-daytime baselines (`st=1,1|cmb=0|st3=0,0,0`)
+  [observed]; active-speech, combat-ally, turn-threshold, drink-window, and night-window
+  edge cases remain [hypothesis].
+- **`ClearShowOffSavedData`** (kept in `review`): after calling `AuxTimerStart` for
+  `"*rg26_tmp"`, `"_rg26_pub"`, and `"rg26_prv"` on `Player` and then calling
+  `ClearShowOffSavedData 0 2` followed by `ClearShowOffSavedData 0 1`, post-call
+  `AuxTimerTimeLeft > 0` read `clr2=1,0,0` (only `"*rg26_tmp"` active) and `clr1=1,0`
+  (pre-call existence of the persistent timers was not printed and `"rg26_prv"` was not
+  restarted before mode `1`, so timer deletion is not yet independently proven; row stays
+  in `review` pending a follow-up probe with pre-call checks).
