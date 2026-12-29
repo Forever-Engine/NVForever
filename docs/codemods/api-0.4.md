@@ -36,7 +36,8 @@ checks.
 | `vfx.draw` / `render.material` / `assets.preload` *(0.2+/0.3+/0.3.1+)* | `vfx-render-v04` | Static prop batches, local reflection probes, GPU texture capability queries |
 | `anim.rig` / `combat.vats` *(0.3+/0.4)* | `anim-ik-v04` | `NavGraph` rig locomotion and joint-bound physics/VATS hit proxies |
 | `dialogue.scene` | `dialogue-v04` | Authored modal dialogue scenes (list/wheel choices, optional voice lip-sync) |
-| `game.read` *(0.1+)* | `forms-v04` | Apparel stats of an ARMO form in one call |
+| `game.read` *(0.1+)* | `forms-v04` | Apparel (`ARMO`) and weapon (`WEAP`) stats in one call |
+| `game.read` *(0.1+)* | `item-card-v04` | Extra stat tiles contributed to item cards via `on-item-card` |
 | `content.define` *(0.2+)* | `content-v04` | A registered perk's picture, requirements and "only in co-op" |
 | `game.write` / `game.read` *(0.1+)* | `coop-revive-v04` | The item a co-op revive uses; who is down |
 | `input.bind` *(0.2+)* | `second-action-v04` | A second action on an object, beside its own |
@@ -126,6 +127,7 @@ permissions = ["events", "audio.radio"]
 | `split-premades-v04` | `nvf.split_premades_v04` | `v04::split_premades_v04` |
 | `actor-control-v04` | `nvf.actor_control_v04` | `v04::actor_control_v04` |
 | `screen-v04` | `nvf.screen_v04` | `v04::screen_v04` |
+| `item-card-v04` | global `on_item_card(item, condition)` | `v04::item_card_v04`, `CodeModV04::on_item_card` |
 | `events-v04` | `nvf.events_v04` | `v04::events_v04` |
 
 API `0.4` adds the `on_event_v04(event)` Luau callback (`CodeModV04::on_event_v04`
@@ -264,11 +266,16 @@ are Wasm-only.
 - Subscribe to `events-v04::dialogue-choice` and `dialogue-closed`. Modal input
   leases always release cleanly on close, `Esc`, interrupt, or mod unload.
 
-### 11. Apparel stats (`forms-v04`, `game.read`)
+### 11. Apparel & weapon stats (`forms-v04`, `game.read`)
 - `apparel(form)` answers for an ARMO form: `damage-threshold`,
   `damage-resistance` (percent), `slots`, `full-condition` (item health in full
   repair) and `bonuses`. The figures are the ones the game uses now, so a change
   that a script made to the form this session shows.
+- `weapon(form)` answers for a WEAP form: `base-damage`, `crit-damage`,
+  `crit-mult`, `fire-rate`, `attack-shots-per-sec`, `automatic`, `strength-req`,
+  `skill-req`, `clip-size`, `ammo-use`, and `ap-cost`. Like `apparel`, live
+  session script overrides are reflected. An unknown form answers `not-found`,
+  a non-weapon form `wrong-type`.
 - Each entry of `bonuses` is one actor value that the piece's enchantment holds
   changed while it is worn: `actor-value` (a name that `actors.get-av` takes),
   `magnitude` (negative for a detrimental effect) and `conditional` (the effect
@@ -430,3 +437,13 @@ with no mod at all. A mod can do two things around it.
   of the screen but their widths and radii in logical pixels; with the size you can
   convert between the two, for example to place a dot at a given distance inside a circle.
 - Luau: `local s = nvf.screen_v04.size()` then `s.width`, `s.height`.
+
+### 21. Extra item-card stat tiles (`item-card-v04`, `game.read`)
+- Export `on-item-card(item: u32, condition: f32) -> list<item-card-tile>`
+  (`CodeModV04::on_item_card` in Rust; global `on_item_card(item, condition)` in
+  Luau) to contribute extra stat tiles (`{ title, value, span }`, `span` in `1..=3`
+  grid columns) to item cards across Pip-Boy, Container, Barter, Crafting, and
+  Quick View.
+- At most `6` tiles per mod and `12` total across all mods (`title` trimmed to
+  24 chars, `value` trimmed to 64 chars); zero runtime overhead when no loaded
+  mod exports `on-item-card`.

@@ -95,7 +95,7 @@ pub use bindings::nvforever::api0_4_0::{
     coop_revive_v04, dialogue_v04,
     events_v04, external_bridge, forms_v04, motion_debug, motion_kernels, motion_types, movement_control,
     physical_rig, pose_control, procedural_gfx, radio_audio, vfx_render_v04, world_builder_v04,
-    world_destruct, second_action_v04, world_read_v04, lang_v04, split_premades_v04, actor_control_v04, screen_v04,
+    world_destruct, second_action_v04, world_read_v04, lang_v04, split_premades_v04, actor_control_v04, screen_v04, item_card_v04,
 };
 pub use split_premades_v04::PremadeDef;
 pub use anim_ik_v04::{ProxyShape, RigProxySpec};
@@ -114,7 +114,8 @@ pub use events_v04::{
     NetWsMessageEvent, NetWsPayload, PropFractureEvent, RadioQuestNewsEvent, RadioTrackEvent,
     VatsPartHitEvent,
 };
-pub use forms_v04::{ApparelBonus, ApparelStats, BipedSlots};
+pub use forms_v04::{ApparelBonus, ApparelStats, BipedSlots, WeaponStats};
+pub use item_card_v04::ItemCardTile;
 pub use external_bridge::{HttpHeader, HttpMethod, HttpRequestSpec, WsMessage};
 pub use procedural_gfx::{
     BlitOp, CanvasOp, CircleOp, LineOp, ProceduralMeshSpec, RectOp, Rgba8, TextOp,
@@ -274,6 +275,12 @@ pub trait CodeModV04 {
     /// Ready Item was pressed on the reference this mod claimed a second action on
     /// (`second_action_v04::set_second_action`).
     fn on_second_action(_target: u32) {}
+
+    /// Extra stat tiles shown on item cards (Pip-Boy, Container, Barter, Crafting,
+    /// Quick View) for `item` at `condition` (`0.0..=1.0`).
+    fn on_item_card(_item: u32, _condition: f32) -> Vec<ItemCardTile> {
+        Vec::new()
+    }
 }
 
 /// Export one API 0.4 guest entry point from a `cdylib`. Keep the invocation
@@ -376,6 +383,9 @@ macro_rules! export_codemod_v04 {
             }
             fn on_second_action(target: u32) {
                 <$guest as $crate::v04::CodeModV04>::on_second_action(target);
+            }
+            fn on_item_card(item: u32, condition: f32) -> Vec<$crate::v04::ItemCardTile> {
+                <$guest as $crate::v04::CodeModV04>::on_item_card(item, condition)
             }
         }
 

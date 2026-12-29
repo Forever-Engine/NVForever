@@ -29,7 +29,7 @@ pub(super) use wit_v04::nvforever::api0_4_0::{
     physical_rig, pose_control, procedural_gfx, radio_audio, vfx_render_v04, world_builder_v04,
     world_destruct,
 };
-pub(super) use wit_v04::nvforever::api0_4_0::{actor_control_v04, coop_revive_v04, lang_v04, screen_v04, second_action_v04, split_premades_v04, world_read_v04};
+pub(super) use wit_v04::nvforever::api0_4_0::{actor_control_v04, coop_revive_v04, item_card_v04, lang_v04, screen_v04, second_action_v04, split_premades_v04, world_read_v04};
 pub(super) use wit_v04::{CodeModHostV04, CodeModHostV04Pre};
 
 /// `on-event-v04`: `(event) -> ()`.
@@ -2454,6 +2454,8 @@ const BIPED_SLOTS: [forms_v04::BipedSlots; 20] = [
     forms_v04::BipedSlots::BODY_ADDON3,
 ];
 
+impl item_card_v04::Host for Data {}
+
 impl forms_v04::Host for Data {
     async fn apparel(
         &mut self,
@@ -2464,6 +2466,50 @@ impl forms_v04::Host for Data {
         }
         Ok(self.inspect(move |g| apparel_stats(g, FormId(f))).await)
     }
+
+    async fn weapon(
+        &mut self,
+        f: u32,
+    ) -> wasmtime::Result<Result<forms_v04::WeaponStats, types::Error>> {
+        if let Err(e) = self.v04_api("forms-v04") {
+            return Ok(Err(e));
+        }
+        Ok(self.inspect(move |g| weapon_stats(g, FormId(f))).await)
+    }
+}
+
+/// What [`forms_v04`]'s `weapon` answers: the live weapon figures (including session
+/// script overrides via `Game::weapon_number`).
+pub(super) fn weapon_stats(
+    g: &super::Game<'_>,
+    item: FormId,
+) -> Result<forms_v04::WeaponStats, types::Error> {
+    let Some(base) = g.world.resolve_item(item) else {
+        let known = g.data.sig(item).is_some() || g.world.forms.get(item).is_some();
+        return Err(if known {
+            gameplay::error(ErrorCode::WrongType, "form is not a weapon")
+        } else {
+            gameplay::error(ErrorCode::NotFound, "unknown form")
+        });
+    };
+    if base.kind != ItemKind::Weapon {
+        return Err(gameplay::error(ErrorCode::WrongType, "form is not a weapon"));
+    }
+    let num = |sub: &str, path: &str| g.weapon_number(item, sub, path);
+    let flags1 = num("DNAM", "flags1").unwrap_or(0.0) as u32;
+    Ok(forms_v04::WeaponStats {
+        base_damage: num("DATA", "base_damage").unwrap_or(0.0).round() as i32,
+        crit_damage: num("CRDT", "critical_damage").unwrap_or(0.0).round() as i32,
+        crit_mult: num("CRDT", "crit_percent_mult").unwrap_or(1.0) as f32,
+        fire_rate: num("DNAM", "fire_rate").unwrap_or(0.0) as f32,
+        attack_shots_per_sec: num("DNAM", "attack_shots_per_sec").unwrap_or(0.0) as f32,
+        automatic: (flags1 & 0x02) != 0,
+        strength_req: num("DNAM", "strength_req").unwrap_or(0.0).max(0.0).round() as u32,
+        skill_req: num("DNAM", "skill_req").unwrap_or(0.0).max(0.0).round() as u32,
+        clip_size: num("DATA", "clip_size").unwrap_or(0.0).max(0.0).round() as u32,
+        ammo_use: num("DNAM", "ammo_use").unwrap_or(1.0).max(0.0).round() as u32,
+        ap_cost: num("DNAM", "override_action_points").unwrap_or(0.0) as f32,
+    })
 }
 
 /// What [`forms_v04`]'s `apparel` answers: the figures the game itself uses now, so a

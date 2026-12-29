@@ -120,6 +120,7 @@ mod bindings {
             "nvforever:api/split-premades-v04@0.4.0": nvforever_codemod::v04::split_premades_v04,
             "nvforever:api/actor-control-v04@0.4.0": nvforever_codemod::v04::actor_control_v04,
             "nvforever:api/screen-v04@0.4.0": nvforever_codemod::v04::screen_v04,
+            "nvforever:api/item-card-v04@0.4.0": nvforever_codemod::v04::item_card_v04,
             "nvforever:api/events-v04@0.4.0": nvforever_codemod::v04::events_v04,
         },
     });
@@ -536,6 +537,49 @@ impl Guest for GuestHost {
                     |_, _| Ok(()),
                 )
             }));
+        }
+    }
+
+    fn on_item_card(
+        item: u32,
+        condition: f32,
+    ) -> Vec<nvforever_codemod::v04::item_card_v04::ItemCardTile> {
+        if !is_v04() {
+            return Vec::new();
+        }
+        match with_host(|host| {
+            host.callback(
+                "on_item_card",
+                move |_| {
+                    Ok(MultiValue::from_iter([
+                        LuaValue::Number(f64::from(item)),
+                        LuaValue::Number(f64::from(condition)),
+                    ]))
+                },
+                |_, value| {
+                    let mut out = Vec::new();
+                    if let LuaValue::Table(list) = value {
+                        for entry in list.sequence_values::<mlua::Table>() {
+                            let row = entry?;
+                            let title: String = row.get("title").unwrap_or_default();
+                            let val: String = row.get("value").unwrap_or_default();
+                            let span: u8 = row.get("span").unwrap_or(1);
+                            out.push(nvforever_codemod::v04::item_card_v04::ItemCardTile {
+                                title,
+                                value: val,
+                                span,
+                            });
+                        }
+                    }
+                    Ok(out)
+                },
+            )
+        }) {
+            Ok(tiles) => tiles,
+            Err(err) => {
+                log_error(Err(err));
+                Vec::new()
+            }
         }
     }
 

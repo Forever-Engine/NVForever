@@ -1095,6 +1095,38 @@ interface forms-v04 {
 
     // not-found for an unknown form, wrong-type for one that is no armour (ARMO).
     apparel: func(f: form-id) -> result<apparel-stats, error>;
+
+    // Live weapon figures (WEAP DATA, DNAM, CRDT), including session script overrides.
+    record weapon-stats {
+        base-damage: s32,
+        crit-damage: s32,
+        crit-mult: f32,
+        fire-rate: f32,
+        attack-shots-per-sec: f32,
+        automatic: bool,
+        strength-req: u32,
+        skill-req: u32,
+        clip-size: u32,
+        ammo-use: u32,
+        ap-cost: f32,
+    }
+
+    // not-found for an unknown form, wrong-type for one that is no weapon (WEAP).
+    weapon: func(f: form-id) -> result<weapon-stats, error>;
+}
+
+// Gated by `game.read` (api = "0.4"). Gameplay tier (Wasm). Extra stat tiles a code mod
+// contributes to item cards (Pip-Boy, Container, Barter, Crafting, Quick View) via the
+// optional export `on-item-card`.
+interface item-card-v04 {
+    record item-card-tile {
+        // Short uppercase heading (e.g. "CRIT %"), at most 24 bytes.
+        title: string,
+        // Formatted value (e.g. "15%"), at most 64 bytes.
+        value: string,
+        // Width in 3-column grid cells (1, 2, or 3; 0 defaults to 1).
+        span: u8,
+    }
 }
 
 // Gated by `content.define` (api = "0.4"). Gameplay tier (Wasm & Luau).
@@ -1303,6 +1335,7 @@ world code-mod-host-v04 {
     import split-premades-v04;
     import actor-control-v04;
     import screen-v04;
+    import item-card-v04;
     import events-v04;
 }
 
@@ -1335,9 +1368,11 @@ world code-mod-v04 {
     import split-premades-v04;
     import actor-control-v04;
     import screen-v04;
+    import item-card-v04;
     import events-v04;
     use motion-types.{actor-frame-in, motion-out, actor-post, pose-out};
     use events-v04.{event-v04};
+    use item-card-v04.{item-card-tile};
     // Motion tier (docs/design/code-mods-0.4-animation.md §4-5). Only called on
     // the motion instance, with every actor the mod holds a pose claim on.
     export on-motion-prepare: func(dt: f32, frames: list<actor-frame-in>) -> list<motion-out>;
@@ -1350,4 +1385,7 @@ world code-mod-v04 {
     // Ready Item was pressed on the reference this mod claimed with
     // `second-action-v04.set-second-action`. Optional, as every export.
     export on-second-action: func(target: u32);
+    // Optional export: extra stat tiles shown on item cards (Pip-Boy, Container,
+    // Barter, Crafting, Quick View) for `item` at `condition` (0..=1).
+    export on-item-card: func(item: u32, condition: f32) -> list<item-card-tile>;
 }

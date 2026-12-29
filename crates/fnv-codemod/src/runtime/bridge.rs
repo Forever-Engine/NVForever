@@ -254,6 +254,7 @@ pub(super) enum GuestOutput {
     PreDamage(super::v02::combat_pipeline::DamageDecision),
     DialogueChoice(super::v02::dialogue_audio::DialogueResponse),
     InteropCall(Result<Vec<u8>, types::Error>),
+    ItemCard(Vec<super::v04::item_card_v04::ItemCardTile>),
 }
 
 pub(super) enum GuestCall<'a> {
@@ -268,6 +269,7 @@ pub(super) enum GuestCall<'a> {
     EventV04(super::v04::events_v04::EventV04),
     CoopReviveEvent(super::v04::coop_revive_v04::CoopReviveEvent),
     SecondAction(u32),
+    ItemCard(u32, f32),
     PreDamage(super::v02::combat_pipeline::PreDamageEvent),
     DialogueChoice(super::v02::dialogue_audio::DialogueChoiceEvent),
     Hook(hooks::Hook, Vec<u8>),
@@ -350,6 +352,12 @@ impl GuestCall<'_> {
             Self::SecondAction(target) => {
                 if let Some(f) = tier.on_second_action {
                     f.call_async(&mut tier.store, (target,)).await?;
+                }
+            }
+            Self::ItemCard(item, condition) => {
+                if let Some(f) = tier.on_item_card {
+                    let (tiles,) = f.call_async(&mut tier.store, (item, condition)).await?;
+                    return Ok(GuestOutput::ItemCard(tiles));
                 }
             }
             Self::PreDamage(event) => {

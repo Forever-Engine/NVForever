@@ -78,6 +78,65 @@ fn effects_heading(ui: &mut Ui, root: &str, ammo: bool) {
     }
 }
 
+/// Dynamic extra cards injected under `root` for Code Mod `Info::extra_tiles` [design].
+const MAX_EXTRA_CARDS: usize = 12;
+
+fn extra_card_name(idx: usize) -> String {
+    format!("NVF_ExtraCard{idx}")
+}
+
+fn ensure_extra_card(ui: &mut Ui, root: &str, name: &str) {
+    if ui.find_tile(&format!("{root}/{name}")).is_some() {
+        return;
+    }
+    // Lightweight `card_info.xml`-equivalent rect using vanilla shared line textures.
+    // Intentionally omits `<systemcolor>` so `tiles::draw::base_colour` inherits the
+    // enclosing `<menu>`'s `<systemcolor>` (`&pipboy;` in Pip-Boy, `&hudmain;` in
+    // Container/Barter/Crafting) instead of copying a missing parent trait as 0 (white).
+    let xml = format!(
+        r#"<rect name="{name}">
+            <visible>&false;</visible>
+            <x>0</x><y>0</y><width>142</width><height>40</height>
+            <_Title></_Title><_Value></_Value>
+            <image name="CI_TopLine">
+                <filename>Interface\Shared\solid.dds</filename>
+                <x>0</x><y>0</y>
+                <width><copy src="parent()" trait="width"/></width>
+                <height>3</height>
+            </image>
+            <image name="CI_RightLine">
+                <filename>Interface\Shared\Line\fade_to_bottom.dds</filename>
+                <x><copy src="parent()" trait="width"/><sub>3</sub></x>
+                <y>0</y><width>3</width>
+                <height><copy src="parent()" trait="height"/></height>
+            </image>
+            <text name="CI_TitleText">
+                <font>3</font>
+                <string><copy src="parent()" trait="_Title"/></string>
+                <justify>&left;</justify>
+                <x>5</x><y>12</y>
+            </text>
+            <text name="CI_ValueText">
+                <font>3</font>
+                <string><copy src="parent()" trait="_Value"/></string>
+                <justify>&right;</justify>
+                <x><copy src="parent()" trait="width"/><sub>10</sub></x>
+                <y>12</y>
+            </text>
+        </rect>"#
+    );
+    ui.inject_text(&fnv_ui::MemSource::default(), root, &xml);
+}
+
+fn hide_extra_cards(ui: &mut Ui, root: &str, from: usize) {
+    for idx in from..MAX_EXTRA_CARDS {
+        let name = extra_card_name(idx);
+        if ui.find_tile(&format!("{root}/{name}")).is_some() {
+            show(ui, root, &name, None);
+        }
+    }
+}
+
 /// Write what the cards under `root` show of `info`, or the empty state with `None`. Every
 /// card is written, so nothing stays of the item before.
 pub fn write(ui: &mut Ui, root: &str, info: Option<&Info>) {
@@ -86,6 +145,7 @@ pub fn write(ui: &mut Ui, root: &str, info: Option<&Info>) {
         for card in CARDS.into_iter().chain([EFFECTS]) {
             show(ui, root, card, None);
         }
+        hide_extra_cards(ui, root, 0);
         set(ui, root, "AmmoInfo", "_Title", Value::Str(String::new()));
         set(ui, root, "ConditionInfo", "user5", Value::Num(0.0));
         set(ui, root, "ConditionInfo", "user6", Value::Num(0.0));
@@ -123,7 +183,41 @@ pub fn write(ui: &mut Ui, root: &str, info: Option<&Info>) {
     show(ui, root, "AmmoInfo", i.beside.as_ref().map(|_| ""));
     set(ui, root, "AmmoInfo", "_Title", Value::Str(i.beside.clone().unwrap_or_default()));
     show(ui, root, EFFECTS, i.effects.as_deref());
-    let row = if i.condition.is_some() || i.beside.is_some() { 2.0 } else { 1.0 };
+    let mut row = if i.condition.is_some() || i.beside.is_some() { 2.0 } else { 1.0 };
+    if !i.extra_tiles.is_empty() {
+        let card_w = ui.get_float(&format!("{root}/WeightInfo/width")).filter(|w| *w > 20.0).unwrap_or(142.0);
+        let gap = 10.0;
+        let card_h = if high > 10.0 { high } else { 40.0 };
+        let mut col_used: u8 = 0;
+        for (idx, extra) in i.extra_tiles.iter().take(MAX_EXTRA_CARDS).enumerate() {
+            let span = extra.span.clamp(1, 3);
+            if col_used + span > 3 {
+                row += 1.0;
+                col_used = 0;
+            }
+            let name = extra_card_name(idx);
+            ensure_extra_card(ui, root, &name);
+            let x = f64::from(col_used) * (card_w + gap);
+            let w = f64::from(span) * card_w + f64::from(span - 1) * gap;
+            set(ui, root, &name, "x", Value::Num(x));
+            set(ui, root, &name, "y", Value::Num(row * card_h));
+            set(ui, root, &name, "width", Value::Num(w));
+            set(ui, root, &name, "height", Value::Num(card_h));
+            set(ui, root, &name, "_Title", Value::Str(extra.title.clone()));
+            show(ui, root, &name, Some(&extra.value));
+            col_used += span;
+            if col_used >= 3 {
+                row += 1.0;
+                col_used = 0;
+            }
+        }
+        if col_used > 0 {
+            row += 1.0;
+        }
+        hide_extra_cards(ui, root, i.extra_tiles.len());
+    } else {
+        hide_extra_cards(ui, root, 0);
+    }
     set(ui, root, EFFECTS, "y", Value::Num(row * high));
 }
 
@@ -138,6 +232,15 @@ pub fn describe(ui: &Ui, root: &str) -> String {
             } else {
                 ui.get_string(&format!("{path}/_Title")).unwrap_or_default()
             };
+            let value = ui.get_string(&format!("{path}/_Value")).unwrap_or_default();
+            out.push(format!("{title} {value}").trim().to_string());
+        }
+    }
+    for idx in 0..MAX_EXTRA_CARDS {
+        let name = extra_card_name(idx);
+        let path = format!("{root}/{name}");
+        if ui.get_float(&format!("{path}/visible")).is_some_and(|v| v != 0.0) {
+            let title = ui.get_string(&format!("{path}/_Title")).unwrap_or_default();
             let value = ui.get_string(&format!("{path}/_Value")).unwrap_or_default();
             out.push(format!("{title} {value}").trim().to_string());
         }
@@ -354,5 +457,37 @@ mod tests {
         ui.update();
         assert_eq!(at(&ui, "StrengthReqInfo/visible"), 0.0);
         assert_eq!(at(&ui, "CritDAMInfo/visible"), 0.0);
+    }
+
+    #[test]
+    fn extra_tiles_inject_inherit_menu_systemcolor_and_shift_effects() {
+        use crate::pipboy::items::ExtraTile;
+        let mut ui = ui();
+        let mut gun = pistol();
+        gun.effects = Some("HP +5".into());
+        gun.extra_tiles = vec![
+            ExtraTile { title: "CRIT %".into(), value: "15%".into(), span: 1 },
+            ExtraTile { title: "CRIT DMG".into(), value: "+18".into(), span: 2 },
+        ];
+        write(&mut ui, ROOT, Some(&gun));
+        ui.update();
+        assert_eq!(at(&ui, "NVF_ExtraCard0/visible"), 1.0);
+        assert_eq!(at(&ui, "NVF_ExtraCard0/y"), 80.0);
+        assert_eq!(at(&ui, "NVF_ExtraCard1/visible"), 1.0);
+        assert_eq!(at(&ui, "NVF_ExtraCard1/y"), 80.0);
+        assert_eq!(at(&ui, "EffectsInfo/y"), 120.0, "extra tile row pushes EffectsInfo down");
+        assert!(describe(&ui, ROOT).contains("CRIT % 15%"));
+        assert!(describe(&ui, ROOT).contains("CRIT DMG +18"));
+        // No local systemcolor override so tiles::draw inherits enclosing menu's &pipboy;/&hudmain;.
+        let card0 = ui.find_tile(&format!("{ROOT}/NVF_ExtraCard0")).unwrap();
+        assert!(ui.tile(card0).get("systemcolor").is_none(), "extra card inherits menu systemcolor");
+        let title0 = ui.find_tile(&format!("{ROOT}/NVF_ExtraCard0/CI_TitleText")).unwrap();
+        assert!(ui.tile(title0).get("systemcolor").is_none(), "extra card title inherits menu systemcolor");
+        // Switching to an item without extra tiles hides the injected cards and restores EffectsInfo y.
+        write(&mut ui, ROOT, Some(&pistol()));
+        ui.update();
+        assert_eq!(at(&ui, "NVF_ExtraCard0/visible"), 0.0);
+        assert_eq!(at(&ui, "NVF_ExtraCard1/visible"), 0.0);
+        assert_eq!(at(&ui, "EffectsInfo/y"), 80.0);
     }
 }
