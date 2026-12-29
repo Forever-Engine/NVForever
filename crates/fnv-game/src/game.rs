@@ -698,6 +698,14 @@ pub struct RefExtra {
     /// Once Per Day packages: GameDaysPassed when the actor last chose each.
     #[serde(skip_serializing_if = "BTreeMap::is_empty", default)]
     pub package_chosen_at: BTreeMap<FormId, f32>,
+    /// GameDaysPassed when its current package began, when that is known: a change of
+    /// package, or the first one of an actor enabled in play ([`Game::package_age_hours`],
+    /// #9505). `None`: chosen first out of nowhere (it may have run since the game began).
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub package_since: Option<f32>,
+    /// GameDaysPassed when it was last enabled in play (`Enable`).
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub enabled_at: Option<f32>,
     /// Game time ([`Game::time`]) of the actor's next periodic package choice.
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub package_due: Option<f64>,
@@ -10566,6 +10574,9 @@ impl<'a> Game<'a> {
     /// Enable and were there one frame later, layer5-captures.md §8.3 d].
     pub fn note_enabled(&mut self, r: FormId) {
         // The extender's OnLoad handlers hear every reference whose 3D loads, scripted or not.
+        if let Ok(c) = self.world.calendar() {
+            self.extra.entry(r).or_default().enabled_at = Some(c.days_passed);
+        }
         let has = self.has_onload(r) || self.handled("onload");
         // Enabled out of the loaded cells, it runs it when they come back, kept or not.
         self.kept.untell(r);

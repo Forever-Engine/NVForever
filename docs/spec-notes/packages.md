@@ -1953,6 +1953,55 @@ PLAYERLAYMINE 56; the other PLAYER… topics have none.
   load door from indoors out; and the first package without an hour jump (expected within the Low level's 120 s,
   §9.1 [hypothesis]), and the player walking up to the town.
 
+### 8.2 Walks not skipped on arrival (issue #9505)
+
+Three TTW player reports (R-4VJ3KLF2, R-ME75EUE2 on 0.10.2, and R-GV8EPM2N). In our game, from
+their logs: the arrival put two kinds of actor where the original most likely does not.
+
+- **Colonel Autumn** (MQ05, Project Purity): he was enabled by stage 75 just before the player
+  came in. His `MQ05.AutumnTrigger` was still 2, so his scene packages did not apply yet and
+  his fallback `ColonelAutumnBaseWander` was current. The arrival put him at a wander spot 214
+  units from his placed spot. His script then chose the interrogation of Dad, and he held it
+  from 365 units, across the room.
+  - **What is built** [design]: a sandbox's or wander's walk to a spot of its own area
+    (`Doing::Wandering`) is not skipped. The actor is in its area already, and where in it is
+    a random choice of ours, not a place the original was seen to show.
+  - Unchanged: a walk into the area, and one to furniture or an idle marker (Cass at the bar,
+    the settler on his stool, §8). So Autumn stays where the data has him.
+  - Not built: a rule for "enabled just now, its script not run yet". The wander rule covers
+    the cases seen. A fallback package that sends an actor to furniture in that frame would
+    still be taken up [hypothesis: whether the original runs such an actor's script before
+    its first package choice is not known].
+- **MS01's super mutants** (Big Town, after a fast travel from Little Lamplight): on
+  `MS01SuperMutantTravelToBigTown`, they were put in the town, 6,167 to 8,201 units from
+  where they stood.
+  - Until #9505 the arrival did nothing with time. A fast travel's hours walk nobody; the
+    arrival put whoever was near the player at the end of their walk.
+  - **What is built** [design: the original walks an actor out of sight at about a walk's
+    pace, Malcolm Holmes, `fnv_ai::process`]: on the player's own trip behind a loading
+    screen (`Ai::arrive_after`), a walk is skipped only when the actor could have walked it
+    since its package began. That is the game hours since then, as seconds of play at the
+    TimeScale, at its walking speed, against the length of the way. Otherwise it walks from
+    where it is, in sight, and the log says `walks it on arrival (…)`.
+  - When the package began (`Game::package_age_hours`):
+    - a change of package: the time of the change;
+    - an actor enabled in play: its first package began no earlier than the enabling;
+    - a package that changes in the arrival itself began while the player was away, so the
+      trip's hours bound it (0 through a load door);
+    - an actor there all along on its first package: not known, and it is put at the place
+      as before (§8).
+  - Not timed: a script's jump of the clock (§9, the original puts the far ones at the new
+    place at once), the first update of an actor never seen (§8.1), and the far side of a
+    seamless door.
+  - It does not keep the raid out of the town [observed: in our game, the coordinator's run of
+    smoke `ttw-big-town-raid-marches` on #10625]. With MS01 started (`MS01.trained` 1) and a
+    fast travel to Big Town's marker (0x0A0032F3), the trip took 10.33 game hours. That is
+    enough for 6,000 to 8,200 units at a walk, so the mutants were put in the town as in the
+    report.
+  - **Open**: whether the original walks far actors for a fast travel's hours at all. The
+    observer was asked (#9505). The rule stays as built until the answer comes, and the
+    scene's two checks are marked known-failing.
+
 ## 9. A script moving the clock (issue #2353)
 
 - **The case** [documented: `fnvtool script decompile`, FalloutNV.esm]: Doc Mitchell's last

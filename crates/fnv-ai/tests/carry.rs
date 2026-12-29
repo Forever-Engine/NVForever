@@ -7237,6 +7237,55 @@ fn an_arriving_actor_is_put_at_its_packages_place_without_walking() {
     assert_eq!(s.ai.agents[&actor].walker.travelled, 0.0);
 }
 
+/// #9505: a walk longer than the actor could have walked since its package began is not
+/// skipped on arrival; it walks from where it is (MS01's super mutants, enabled for their
+/// march on Big Town, stood in the town after a fast travel there). With the time it had,
+/// it is put there as before.
+#[test]
+fn an_arrival_skips_only_as_much_walk_as_the_time_since_the_package_began_allows() {
+    let f = fixture();
+    let actor = FormId(R_TRAVEL);
+    let now = 5.0_f32;
+    // (when it began, the player's trip in game hours, put there): not known, a package just
+    // begun through a load door, one begun an hour ago, and one changed in the arrival
+    // itself after a trip too short for the walk, then after a long one.
+    let cases = [(Some(None), 0.0, true), (Some(Some(now)), 0.0, false), (Some(Some(now - 1.0 / 24.0)), 0.0, true), (None, 0.001, false), (None, 2.0, true)];
+    for (since, away, put) in cases {
+        let mut s = sim(&f, &[R_TRAVEL]);
+        s.run(0.5);
+        assert_eq!(s.game.current_package(actor), Some(FormId(P_TRAVEL_B)));
+        let at = s.feet(R_TRAVEL);
+        match since {
+            Some(since) => s.game.extra.get_mut(&actor).unwrap().package_since = since,
+            // Another package until the arrival chooses again.
+            None => s.game.extra.get_mut(&actor).unwrap().current_package = Some(FormId(P_SB_WANDER)),
+        }
+        let arr = s.ai.arrive_after(&mut s.game, &s.nav, actor, &|_| true, away);
+        assert_eq!(arr.is_some(), put, "began {since:?}, away {away}: {arr:?}");
+        if put {
+            assert!(dist(s.feet(R_TRAVEL), [5250.0, 5250.0, 50.0]) < 5.0);
+        } else {
+            assert_eq!(s.feet(R_TRAVEL), at, "where it was");
+            assert!(s.events(R_TRAVEL).iter().any(|e| matches!(e, AiEvent::ArrivalWalks { package, length, allowed } if package.0 == P_TRAVEL_B && *length > *allowed)));
+            assert_eq!(s.ai.agents[&actor].activity, Activity::Travelling, "walks it");
+        }
+    }
+}
+
+/// #9505: a wanderer already in its area is not put at a spot of it on arrival (TTW's Colonel
+/// Autumn, on his fallback wander, was put 214 units from where the data has him, then held
+/// his scene across the room); a sandboxer still goes to what it chose (below).
+#[test]
+fn an_arriving_wanderer_in_its_area_stays_where_it_is() {
+    let f = fixture();
+    let mut s = sim(&f, &[R_SB_WANDER]);
+    let actor = FormId(R_SB_WANDER);
+    let at = s.feet(R_SB_WANDER);
+    assert_eq!(s.ai.arrive(&mut s.game, &s.nav, actor, &|_| true), None);
+    assert_eq!(s.feet(R_SB_WANDER), at);
+    assert_eq!(s.ai.agents[&actor].walker.travelled, 0.0);
+}
+
 #[test]
 fn an_arriving_actor_whose_package_gives_it_a_chair_is_on_it() {
     let f = fixture();

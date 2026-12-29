@@ -1655,8 +1655,9 @@ Mitchell's house, acted at once [decision]. **Reads take one frame**
 pause only after steps that change the game (`capture_steps.py`).
 
 Names: `player`, a hex FormID, an Editor ID of any record, `scripted:<SCPT>[#n]` (the
-n-th placed reference whose base runs that script) and `placed:<base>` (the first placed
-reference of a base form).
+n-th placed reference whose base runs that script), `placed:<base>` (the first placed
+reference of a base form) and `door-to:<cell>` (the load door nearest the player, in its
+interior or worldspace, that leads into the cell) [design: test aids].
 
 Output: `observations`; `steps` (frame and error of each action); `given_errors`;
 `events` (§3.8 kinds: `quest_started/stopped/completed/failed`, `stage_set` with the

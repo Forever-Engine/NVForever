@@ -448,7 +448,11 @@ impl<'a> Game<'a> {
             self.conversation_held.insert(actor, package);
             return;
         }
+        let now = self.world.calendar().ok().map(|c| c.days_passed);
         let e = self.extra.entry(actor).or_default();
+        // When it began: now for a change of package; for the first one of an actor enabled in
+        // play, no earlier than its enabling; not known for one there all along (#9505).
+        e.package_since = if package.is_none() { None } else if old.is_some() { now } else { e.enabled_at };
         e.current_package = package;
         e.package_invalidated = false;
         e.package_goal_met = false;
@@ -1509,6 +1513,15 @@ impl<'a> Game<'a> {
         if due < self.package_scan_due {
             self.package_queue.insert((due.to_bits(), actor));
         }
+    }
+
+    /// Game hours since `actor`'s current package began, when known (`Extra::package_since`):
+    /// how long it has had for the package's walk, a fast travel's hours included. `None`:
+    /// not known (its first package, chosen out of nowhere, or a save from before #9505).
+    pub fn package_age_hours(&self, actor: FormId) -> Option<f64> {
+        let since = self.extra.get(&actor)?.package_since?;
+        let now = self.world.calendar().ok()?.days_passed;
+        Some((f64::from(now) - f64::from(since)).max(0.0) * 24.0)
     }
 
     /// `actor` has just chosen its package: its next periodic choice counts from here. For

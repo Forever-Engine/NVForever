@@ -365,6 +365,10 @@ pub enum AiEvent {
     /// Out of sight and not updated before: it is at the place of its first package, the
     /// walk there skipped (docs/spec-notes/packages.md §8.1).
     StartedThere { package: FormId, from: Place, to: Place },
+    /// On arrival, a walk of `package` was not skipped: its `length` (game units) is more
+    /// than it could have walked since the package began (`allowed`), so it walks it in sight
+    /// (#9505).
+    ArrivalWalks { package: FormId, length: f32, allowed: f32 },
     /// Out of sight, put back where it stood before a [`AiEvent::PutThere`]: `package`,
     /// which it has now, leads out of the place no door leads out of.
     PutBack { package: FormId, from: Place, to: Place },

@@ -1890,6 +1890,11 @@ struct Trip {
     /// Who took longest to look at, and the milliseconds: one actor's path search can take
     /// more than a frame's budget, and the line that ends the arrival names it.
     longest: Option<(String, f64)>,
+    /// The player's own trip behind a loading screen: the game's clock (hours) as it set off.
+    /// Its arrival skips a walk only as far as the time since the package began allows, the
+    /// trip's hours included (`fnv_ai::Ai::arrive_after`, #9505). `None`: a place staged
+    /// ahead or a guest's arrival.
+    began: Option<f64>,
 }
 
 impl Trip {
@@ -1938,7 +1943,7 @@ impl StagedArrival {
             return None;
         }
         self.dest = render.dest;
-        self.trip = render.dest.map(|_| Trip { travelled: true, before: before(), seen: HashSet::new(), settled: 0, put: [0; 2], doors: None, ms: [0.0; 2], frames: 0, longest: None });
+        self.trip = render.dest.map(|_| Trip { travelled: true, before: before(), seen: HashSet::new(), settled: 0, put: [0; 2], doors: None, ms: [0.0; 2], frames: 0, longest: None, began: None });
         render.dest
     }
 
@@ -3671,7 +3676,7 @@ impl Core {
         let before = recently_loaded(&self.loaded_at, self.clock_hours);
         info!("ai [{}] trip behind a loading screen: {} residents in the loaded area in the last {RECENTLY_LOADED_HOURS} game hour(s) stay where they are", self.clock_text, before.len());
         self.arrivals[2] += before.len();
-        self.trip = Some(Trip { travelled, before, seen: HashSet::new(), settled: 0, put: [0; 2], doors: None, ms: [0.0; 2], frames: 0, longest: None });
+        self.trip = Some(Trip { travelled, before, seen: HashSet::new(), settled: 0, put: [0; 2], doors: None, ms: [0.0; 2], frames: 0, longest: None, began: Some(self.clock_hours) });
     }
 
     /// While a trip is under way: the residents near the player (in the loaded area, the
@@ -3777,7 +3782,7 @@ impl Core {
     fn begin_guest_arrival(&mut self, player: u8, area: fnv_ai::LoadedArea, others: Vec<fnv_ai::LoadedArea>) {
         let before = recently_loaded(&self.loaded_at, self.clock_hours);
         self.guest_arrivals.retain(|a| a.player != player);
-        self.guest_arrivals.push(GuestArrival { player, area, others, trip: Trip { travelled: true, before, seen: HashSet::new(), settled: 0, put: [0; 2], doors: None, ms: [0.0; 2], frames: 0, longest: None } });
+        self.guest_arrivals.push(GuestArrival { player, area, others, trip: Trip { travelled: true, before, seen: HashSet::new(), settled: 0, put: [0; 2], doors: None, ms: [0.0; 2], frames: 0, longest: None, began: None } });
     }
 
     /// A guest's arrival away from the host gets what the host's own does ([`Core::arrive`]):
@@ -3841,6 +3846,9 @@ impl Core {
         how: &str,
     ) -> bool {
         let mut worked = false;
+        // The game hours the player was away, for the trip behind a loading screen.
+        let clock = game.world.calendar().map_or(self.clock_hours, |c| f64::from(c.days_passed) * 24.0);
+        let away = trip.began.map(|b| (clock - b).max(0.0));
         for r in self.list.iter_mut().filter(|r| r.joined && !r.failed) {
             // Each resident once; those seen shortly before, and one a script has just
             // moved (MoveTo), are left as they are.
@@ -3860,7 +3868,11 @@ impl Core {
             }
             worked = true;
             let began = std::time::Instant::now();
-            let arrival = self.ai.arrive_unseen(game, &nav.graph, r.actor, near, lands);
+            let arrival = match away {
+                // `lands` is everywhere there.
+                Some(hours) => self.ai.arrive_after(game, &nav.graph, r.actor, near, hours),
+                None => self.ai.arrive_unseen(game, &nav.graph, r.actor, near, lands),
+            };
             trip.took(&r.label, began.elapsed().as_secs_f64() * 1e3);
             r.present = game.present(r.actor);
             let Some(arr) = arrival else {
@@ -4871,6 +4883,7 @@ impl Core {
                         | AiEvent::Unreachable { .. }
                         | AiEvent::PutThere { .. }
                         | AiEvent::StartedThere { .. }
+                        | AiEvent::ArrivalWalks { .. }
                         | AiEvent::PutBack { .. }
                         | AiEvent::NoDoorInSight { .. }
                         | AiEvent::DoorsClosedToIt { .. }
@@ -5220,6 +5233,10 @@ fn describe(data: &GameData, world: &WorldData, e: &AiEvent) -> String {
             from.pos[1],
             from.pos[2],
             nav::space_name(world, from.space)
+        ),
+        AiEvent::ArrivalWalks { package, length, allowed } => format!(
+            "walks it on arrival ({}): {length:.0} units, more than the {allowed:.0} it could have walked since its package began",
+            n(package)
         ),
         AiEvent::PutBack { package, from, to } => format!(
             "put back out of sight at ({:.0}, {:.0}, {:.0}) in {}, for {}, no door leading out of {}",
