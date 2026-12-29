@@ -327,20 +327,12 @@ pub(crate) fn call(g: &mut Game<'_>, name: &str, subject: Option<FormId>, args: 
             }
             zero
         }
-        "cccrunresultscripts" => {
-            if let (Some(speaker), Some(XVal::Ref(topic))) = (subject, args.first()) {
-                let topic = FormId(*topic);
-                if g.data.sig(topic) == Some(*b"DIAL") {
-                    g.run_topic_results(speaker, FormId::PLAYER_REF, topic);
-                }
-            }
-            zero
-        }
         "cccsavedform" => XVal::Ref(0),
         "cccsetfollowstate"
         | "cccsetequipped"
         | "cccsetnccs"
         | "cccsms"
+        | "cccrunresultscripts"
         | "cccloadnccs" => zero,
         _ => return None,
     };

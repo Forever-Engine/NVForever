@@ -41,7 +41,7 @@
           "requires_fixture": false,
           "requires_isolated_staging": true,
           "spec_file": "docs/spec-notes/ccc-companion-helpers.md",
-          "spec_line": 3,
+          "spec_line": 12,
           "functions_tested": [
             "CCCSavedForm",
             "CCCSayTo",

@@ -292,7 +292,7 @@ cccinfaction	nvse_unlisted	implemented	1 when a script-set faction rank is 0 or 
 cccloadnccs	nvse_unlisted	stub	Returns 0 and does nothing with its arguments. The NCCS load has not been probed with the CC&C mod loaded.
 ccclocationname	nvse_unlisted	intentional	Names the interior cell, the exterior region map name or the nearest map marker with NVForever's own prefix words (inside, around, near) and no compass direction, or somewhere unknown with no cell.
 ccconload	nvse_unlisted	implemented	Injects the CC&C HUD prefab when absent and reloads config/ccc_avatars.ini, answering 0. Idempotent and tested, including cold-load reinjection by later CCC calls.
-cccrunresultscripts	nvse_unlisted	partial	Executes begin and end results for a selected INFO without speaking. Listener and phase policy unverified.
+cccrunresultscripts	nvse_unlisted	stub	Returns 0 and runs no result scripts, ignoring subject and arguments.
 cccsavedform	nvse_unlisted	stub	Always returns form 0, ignoring its argument. No saved companion form is retrieved.
 cccsayto	nvse_unlisted	partial	Uses scripted speech for the caller, target and winning topic. Companion-specific line selection unverified.
 cccsetequipped	nvse_unlisted	stub	Returns 0 and equips nothing, ignoring subject and arguments.

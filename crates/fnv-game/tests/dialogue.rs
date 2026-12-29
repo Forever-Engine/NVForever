@@ -4601,14 +4601,9 @@ mod say_to_done_event {
     }
 
     #[test]
-    fn ccc_dialogue_uses_the_selected_info_and_keeps_result_only_calls_silent() {
+    fn ccc_say_to_starts_the_selected_line_and_reports_completion() {
         let f = fixture();
         let mut g = game(&f);
-        query(&mut g, "TalkerREF.CCCRunResultScripts TopicNow");
-        assert_eq!(out(&g), 21.0, "the selected line runs begin then end");
-        assert!(!g.events.iter().any(|e| matches!(e.kind, EventKind::LineStarted { .. })));
-        query(&mut g, "TalkerREF.CCCRunResultScripts TestOut");
-        assert_eq!(out(&g), 21.0);
         watch(&mut g);
         query(&mut g, "TalkerREF.CCCSayTo Player TopicAsk");
         assert!(g.events.iter().any(|e| matches!(e.kind, EventKind::LineStarted { info, .. } if info == FormId(B_ASK))));

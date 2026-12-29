@@ -21,4 +21,8 @@ PROBE|rm_ccc_companion_helpers|identity=00000000|updated=00000000
 
 A valid topic started speech. The other calls completed without a companion-control plugin. Avatar assignment did not populate saved slots. The process exited with an access violation after the console marker.
 
-[design] Use ordinary scripted speech for CCCSayTo. For CCCRunResultScripts choose an eligible line with the player as listener and run both result blocks without starting speech. The live probe does not establish listener choice, phase order or whether a result executed. Saved forms, follow, equipment, NCCS and SMS still need positive observations with a configured companion. No state is inferred from the slot number alone.
+[design] CCCSayTo uses ordinary scripted speech. The change in talking state does not establish companion-specific line selection.
+
+[design] CCCRunResultScripts remains a stub. The talking state after the call cannot show whether either result block ran. A positive live probe needs separate, observable begin and end effects and a control without the call. Listener choice and phase order remain open.
+
+[design] Saved forms, follow, equipment, NCCS and SMS also remain stubs pending positive observations with a configured companion.
