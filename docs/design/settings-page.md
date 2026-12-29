@@ -508,7 +508,7 @@ does not write that over the stored choice (`KeptRows`); the log says `settings:
 Download DLSS... (an action; nothing kept)`, or `... not taken` where it is not offered. The
 test aids name it `upscaler=Download DLSS...`. The dialog and its test aid
 `NVF_PLAY_TEST_DLSS_DOWNLOAD` are described in docs/dlss.md and
-`engine/nvforever/src/dlss_download/`.
+`engine/nvf-platform/src/dlss_download/`.
 
 **A list that took over from an older row** [design: #2198's play-test]: the Upscaler and
 Upscaling mode rows replaced the one `fsr-upscaling` row. `set_older_key` lets a list read
@@ -785,7 +785,7 @@ never the game folder. Code and tests: `engine/nvf-play/src/pause/restart_prompt
 ## Performance usage availability (#2249)
 
 [design, #2249: `engine/nvforever/src/perf_overlay/{usage,readings,mod}.rs`,
-`engine/nvforever/src/settings.rs`] The existing switches and defaults stay the same.
+`engine/nvf-platform/src/settings.rs`] The existing switches and defaults stay the same.
 CPU and GPU rows each say **Not available** when their reading is missing, including
 while an initial rate awaits its second sample. A CPU row can still show the game's
 cores when the machine reading is missing. These are NVForever's own words; the new

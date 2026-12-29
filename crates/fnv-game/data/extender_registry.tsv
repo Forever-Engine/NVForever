@@ -111,7 +111,7 @@ arraytostring	script	review	Returns PrintVar brief form ([1, 2], key: value for 
 asciitochar	script	partial	Returns the character for a byte code, but codes 128-255 produce a Latin-1 character where the original gives empty/ASCII (observed: AsciiToChar 200 is ASCII-only). 0 and codes above 255 give empty.
 asmbreak	nvse_jg7	intentional	Returns 0 without exposing process addresses or breaking into a debugger.
 assert	script	implemented	Reports a script error when the assertion is falsy and returns 0. The script continues (observed).
-assignkeyword	nvse_jip2	partial	Assigns a keyword to a form or authored list members but does not expand a temporary list clone.
+assignkeyword	nvse_jip2	partial	Assigns a keyword to a form or list members, including temporary list clones; edge-case parity outside probed flows remains partial.
 attachashpileex	nvse_ttw	implemented	Attaches an ash pile using an activator registered as an ash pile base.
 attachextracamera	nvse_jip14	implemented	Attaches or detaches a named session-transient camera anchored at the parent node or root, up to a design cap of 8, for the engine consumer.
 attachformmodel	nvse_jippp	partial	Stores canonical [*suffix*]model entries, composes nested suffixes, copies source runtime nodes, and emits legacy SceneEdit::Attach on mode 3 for drawn references without enrolling the per-reference nif_attachments producer; form-side drawn detachment/replay remains a follow-up. Tested.
@@ -321,7 +321,7 @@ cleardeadactors	nvse_jip11	implemented	Disables dead actors in loaded cells exce
 cleardialoguetopicoverrides	nvse_itr2	implemented	Removes the hidden and order rules and returns how many rules were removed which the next dialogue list then reflects.
 cleareyemesh	nvse_itr1	partial	Removes the stored eye mesh pair for an EYES form; appearance::sync_eye_meshes syncs to ActorWorld and fnv_actor::resolve restores race default eye meshes on the actor's next Update3D; live visual eye-mesh reload parity remains [design]/[hypothesis].
 clearfalldamagemult	nvse_itr1	implemented	Clears the named actor override, or every override plus the global multiplier with no actor. The fall damage path reads the remaining multiplier.
-clearfilecacheshowoff	mod_files	partial	Evicts matching INI and JSON cache entries together, ignoring toClearType.
+clearfilecacheshowoff	mod_files	partial	Evicts matching INI (toClearType 0, Data\Config\ INI base) or JSON (toClearType 1, game root folder) ShowOff cache entries by exact canonical key [documented: GECK wiki ClearFileCacheShowOff; observed 2026-12-29]; other types return 0 (unprobed path-normalization edge cases remain partial).
 clearhotkey	nvse_other	partial	Clears a script hotkey without changing the live hotkey wheel.
 clearjipsaveddata	nvse_jip10	partial	Variable and link cleanup spans all owners. Only aux variables and RefMaps have scoped filtering.
 clearmedialocationcontrolleroverride	nvse_unlisted2	stub	Always returns 1 without reading arguments or changing state.
@@ -344,7 +344,7 @@ climateaddweathertype	nvse_jip7	partial	WLST insertion or update. Scripts read t
 climateremoveweathertype	nvse_jip7	partial	WLST removal. Scripts read the edit immediately. The sky picks it up on RefreshCurrentClimate or climate change.
 clipboardtostring	nvse_sup5	intentional	Desktop or host integration disabled. Returns a neutral result.
 closeactivemenu	nvse_jip9	implemented	Closes the active menu as the player OK button does, and every open menu when the argument is nonzero.
-closefileso	script	partial	Evicts matching INI and JSON cache entries together, ignoring toClearType.
+closefileso	script	partial	Alias for ClearFileCacheShowOff; evicts matching INI (toClearType 0, Data\Config\ INI base) or JSON (toClearType 1, game root folder) ShowOff cache entries by exact canonical key [documented: GECK wiki ClearFileCacheShowOff; observed 2026-12-29] (unprobed path-normalization edge cases remain partial).
 coca	nvse_itr2	partial	Alias of CenterOnCellAlt; resolves cell by EditorID/FormID and emits ConsoleRequest::CenterOnCell into nvf-play coc travel (live ITR 2.3.0 returned 1 on unknown cell names; arrival parity remains unverified live).
 comparenames	nvse_misc	partial	Compares firstForm (args[1] or calling ref when omitted) against secondForm (args[0]) lowercased full names (base of ref, including overrides and clones), returning -1/0/1; returns 0 when args[0] is null or either form is unnamed, and -2 when args[0] is non-null and firstForm is null (ext-last-core.md). Case-only renaming and SetRefName reference-name vs base-name precedence remain unverified [hypothesis].
 comparenifblocks	nvse_unlisted2	stub	Allocates an empty list regardless of input.
@@ -390,7 +390,7 @@ createidleanimform	nvse_unlisted2	intentional	Returns a null form to avoid the c
 createoclightclone	nvse_small	partial	Clones the light without applying a heat-dependent color.
 createtempref	nvse_items	implemented	Creates a containerless temporary inventory reference for the base form of the item, usable within the frame it is created.
 creaturehasmodel	nvse_jip6	implemented	1 when the CREA NIFZ list holds the path turned on, case-insensitive, including the calling-reference form. A toggled-off model counts as not had. Tested.
-cripplelimb	nvse_gaps	partial	Sets the named limb's condition to 0 for indexes 0-6 (out-of-range does nothing), but does not fire SetOnCrippledLimbEventHandler handlers.
+cripplelimb	nvse_gaps	partial	Sets the named limb's condition to 0 for indexes 0-6 (out-of-range does nothing) and fires SetOnCrippledLimbEventHandler on transition to crippled; live FNV event parity for CrippleLimb remains unprobed.
 crossfadeanims	nvse_knvse	implemented	When the source plays and the destination does not and exists, starts the destination at the given weight, ease, priority and startOver with optional timeSync and stops the source, otherwise returns 0. Tested including view, priority, weight and timeSync forwarding.
 crosshairrefinlist	nvse_lutana	implemented	Returns 1 when the reference under the crosshair is in the list, 2 when its base is, and 0 otherwise.
 cui	script	implemented	Caches the tile at a path under the calling plugin's index and returns 1 when the tile is there, otherwise 0.
@@ -733,7 +733,7 @@ getallattachedmods	nvse_pp	implemented	Returns a string map of slot name to item
 getallattachedweaponmods	nvse_pp	implemented	Returns the item mod attached in the named slot (case-insensitive), 0 when the slot is empty or unnamed.
 getallgameradios	nvse_jg6	implemented	Returns FormIDs sorted by FormID of placed references whose base has the Radio Station header flag.
 getallitemrefs	nvse_amata	partial	Returns temporary references filtered by item type and flags. Copies sharing a base item are grouped even when differently equipped.
-getallitems	nvse_gaps	partial	Returns distinct inventory base forms by type. Ignores the non-playable, quest and equipped item exclusions.
+getallitems	nvse_gaps	partial	Returns distinct inventory base forms filtered by optional type code and non-playable, quest-item (including cloned quest items), and equipped-item exclusions; multi-copy equipped edge cases remain unprobed.
 getallmodlocaldata	nvse_data	implemented	Returns a string map of all session mod-local entries under their original key case. The values are not saved with the game.
 getallmodsinslot	nvse_pp	implemented	Returns a string map of slot to item mod for the object's vanilla WMI slots, its Devkit-registered compatible extended mods, and any mod attached in an extended slot, filtered to the slot when one is given.
 getallperks	nvse_jip10	partial	Returns player or teammate perks (hidden only when asked) and Ar_Null when empty; empty player/NPC (-1) and post-AddPerk count (1) observed in rg26_04b_jip_all_perks. Non-player base/teammate perk inclusion remains [hypothesis].
@@ -1167,7 +1167,7 @@ gethairlength	call	implemented	Returns the NPC base LNAM hair length for the arg
 gethandgrip	script	partial	Alias of GetWeaponHandGrip (canonical partial): maps WEAP DNAM grip_animation codes 230-235 to 1-6 and others (default 255) to 0. SetWeaponHandGrip stores raw values, so script-written 1-6 read back as 0; grip table mapping is [hypothesis] with no getter test.
 gethardcorestageeffect	nvse_jip11	implemented	Session override or NEEDS record spell for the stage form, 0 for an unknown stage. Tested.
 gethardcorestagethreshold	nvse_jip2	implemented	Returns the session threshold overriding the authored hardcore need stage threshold, else 0.
-gethardcoretracking	nvse_gaps	implemented	Returns 1 only while Hardcore mode is on and hardcore tracking has not been toggled off, else 0.
+gethardcoretracking	nvse_gaps	implemented	Returns 1 only while Hardcore mode is on and tracking has been paused via ToggleHardcoreTracking 0, else 0 (observed in FNV 1.4.0.525 + JIP 57.30: w6d7p2_25b_hardcore_tracking_toggle 2026-11-25 and w4_toggle_hc_polarity 2026-12-29).
 gethascontact	nvse_jip13	implemented	Tests contact against a reference or form list expanded from the engine physics view.
 gethascontactbase	nvse_jip13	implemented	Tests contact by the contacting reference's base form or list, from the engine physics view.
 gethascontacttype	nvse_jip13	partial	Tests contact using nvse_jip9::type_code (only 19 record types), not GetType's full 121-type form_type_code table; misses STAT (32), SCOL (33), MSTT (34), CLOT (26), TREE (37), PROJ (51), ARMA (24), etc. CREA 43 is also a hypothesis and this spelling is untested in jip13.rs.
@@ -2145,7 +2145,7 @@ isradioref	nvse_lu2	implemented	Returns 1 when the calling placed reference has 
 isradiorefplaying	nvse_jg8	intentional	Returns 0. The source records crash avoidance for this query.
 isreference	script	partial	Tests the form type even in compiler-override blocks, where the documented result is always 1.
 isreferencecloned	nvse_showoff2	implemented	1 when the calling reference's mod index is 0xFF (made in play), else 0.
-isrefinlist	nvse_misc	partial	Finds a reference first and then its base, but an untouched temporary list clone omits its source members.
+isrefinlist	nvse_misc	partial	Finds a reference first and then its base across authored lists and temporary list clones; edge-case parity outside probed flows remains partial.
 isrefmidclone	nvse_vheyes	partial	Returns 1 when the calling reference is pending in vheyes.clone_queue until Game::take_rebuild_3d drains to nvf-play script_draw::collect_refreshes, else 0; known [design] difference: Update3D, DeferRefUpdate3D rebuilds, loads, and cell changes still return 0. Asynchronous model-rebuild completion and save/load persistence are not tracked.
 isriding	script	partial	Returns 1 when the subject drives a tracked living mount. Vehicle type is never set live, tracking leaves it unknown, so it reads 0 outside seeded state.
 isrigidbodyatrest	nvse_itr2	partial	Actors read 0 (observed for the player). NodeName and bRecursive args are ignored and every non-actor reads 1 regardless of any body
@@ -2211,22 +2211,22 @@ leveledlistclear	nvse_leveled	implemented	Clears the entries of the supplied lev
 leveledlisthasformdeep	nvse_leveled	review	Returns 1 if the target form appears in the leveled list or a nested leveled list (alias LListHasFormDeep, opcode 10458), else 0. Live probe w2_17_leveledlisthasformdeep verified shallow direct/nested/sub-list/absent/non-LVLI/null controls, while the depth > 16 cutoff and lack of a visited set in nvse_leveled.rs remain unverified against original FNV.
 leveledlistremoveform	nvse_leveled	implemented	Removes every entry holding the form from the session list and returns how many were removed. Item and actor list resolvers read the edited list.
 leveledlistreplaceform	nvse_leveled	implemented	Replaces every entry holding the old form in the given leveled list, keeping each entry's level, count and condition. Actor-list edits are not saved.
-listaddarray	nvse_plugins	partial	Inserts array forms into a list. An untouched temporary list clone loses the original members.
-listaddarray_old	nvse_unlisted2	partial	OLD spelling forwards to ListAddArray: inserts the array's forms into the form list at the index (-2 appends, 1 on success, 0 past the end). An untouched temporary list clone loses the original members.
-listaddform	call	partial	Inserts or appends for the session, but adding to an untouched temporary clone omits the original members.
-listaddlist	nvse_plugins	partial	Inserts members from another list. Temporary list clones lack inherited members.
-listaddref	script	partial	Alias of ListAddReference: inserts the calling reference into the FLST at the observed index semantics where -2 appends, 0 to len inserts and dupes or bad indices return -1, tested, but an untouched TempCloneForm list loses its inherited members and the non-FLST -1 return is a hypothesis by analogy.
-listaddreference	nvse_misc	partial	Inserts the calling reference into the FLST at the observed index semantics (-2 append, 0..len insert, dupes/bad indices -1, tested), but an untouched TempCloneForm list loses its inherited members and the non-FLST -1 return is a hypothesis by analogy.
+listaddarray	nvse_plugins	partial	Inserts array forms into a list, including temporary list clones initialized with their source members; edge-case parity outside probed flows remains partial.
+listaddarray_old	nvse_unlisted2	partial	OLD spelling forwards to ListAddArray: inserts the array's forms into the form list at the index (-2 appends, 1 on success, 0 past the end), including temporary list clones initialized with their source members; edge-case parity outside probed flows remains partial.
+listaddform	call	partial	Inserts or appends for the session across authored lists and temporary list clones with clone isolation; edge-case parity outside probed flows remains partial.
+listaddlist	nvse_plugins	partial	Inserts members from another list, including temporary list clones initialized with their source members; edge-case parity outside probed flows remains partial.
+listaddref	script	partial	Alias of ListAddReference: inserts the calling reference into the FLST at the observed index semantics where -2 appends, 0 to len inserts and dupes or bad indices return -1 (tested, including temporary list clones initialized with their source members), while the non-FLST -1 return is a hypothesis by analogy.
+listaddreference	nvse_misc	partial	Inserts the calling reference into the FLST at the observed index semantics (-2 append, 0..len insert, dupes/bad indices -1, tested, including temporary list clones initialized with their source members), while the non-FLST -1 return is a hypothesis by analogy.
 listclear	call	implemented	Clears all entries in the edited form list.
-listgetcount	script	partial	Counts authored lists with session edits but returns zero for a temporary clone even after ListAddForm.
-listgetformindex	call	partial	Returns the first exact match or -1, but an untouched temporary list clone omits its source members.
-listgetnthform	call	partial	Reads by zero-based index, but an untouched temporary clone does not expose the original members.
-listremoveform	call	partial	Removes the first match and returns its index or -1, but an untouched temporary clone omits the original members.
+listgetcount	script	partial	Counts authored lists and temporary list clones with session edits; edge-case parity outside probed flows remains partial.
+listgetformindex	call	partial	Returns the first exact match or -1 across authored lists and temporary list clones; edge-case parity outside probed flows remains partial.
+listgetnthform	call	partial	Reads by zero-based index across authored lists and temporary list clones; edge-case parity outside probed flows remains partial.
+listremoveform	call	partial	Removes the first match and returns its index or -1 across authored lists and temporary list clones; edge-case parity outside probed flows remains partial.
 listremoventh	script	implemented	Alias of ListRemoveNthForm: removes and returns the indexed form, removing index 0 for negative or omitted indices and returning 0 on empty or positive OOB lists (live-verified by w6d11_03 and fix_qf_02_listremoventhform).
 listremoventhform	call	implemented	Removes and returns the indexed form, removing index 0 (first element) for negative or omitted indices and returning 0 on empty or positive OOB lists (live-verified by w6d11_03 and fix_qf_02_listremoventhform).
-listreplaceform	nvse_misc	partial	Replaces the first matching member and returns its index. Temporary list clones lack inherited members.
-listreplacenth	script	partial	Replaces an indexed member and returns the old form. Temporary list clones lack inherited members.
-listreplacenthform	nvse_misc	partial	Replaces an indexed member and returns the old form. Temporary list clones lack inherited members.
+listreplaceform	nvse_misc	partial	Replaces the first matching member and returns its index, including temporary list clones initialized with their source members; edge-case parity outside probed flows remains partial.
+listreplacenth	script	partial	Replaces an indexed member and returns the old form, including temporary list clones initialized with their source members; edge-case parity outside probed flows remains partial.
+listreplacenthform	nvse_misc	partial	Replaces an indexed member and returns the old form, including temporary list clones initialized with their source members; edge-case parity outside probed flows remains partial.
 listtoarray	nvse_unlisted	implemented	Returns FLST forms in list order as a List array, and no array (ar_Size -1) for a non-list form. Tested first, last and non-list.
 llistaddform	script	implemented	Prepends an entry with level and count. Item lists reject entries above the player level.
 llistclear	script	implemented	Clears the entries of the supplied leveled list.
@@ -2691,7 +2691,7 @@ setarmorconditionpenalty	nvse_jip7	partial	Returns the prior value and the scrip
 setarmordt	call	partial	Changes script-visible armor DT. Worn armor calculations and Pip-Boy displays use static values.
 setarmorrct	nvse_jip7	partial	GetArmorRCT reads BMCT. Engine ragdoll templates still load the ESM BMCT path
 setattackanim	script	implemented	Alias of SetWeaponAttackAnimation. Sets the attack animation for this session by its place in the getter's list or by the record code. The attack clip played follows it, for the player and NPCs.
-setattackdamage	call	partial	Updates the weapon damage field for script queries and calculated damage. The simulation's base damage is unchanged.
+setattackdamage	call	partial	Updates the weapon base damage for script queries, calculated damage, simulation item overrides, and live combat weapon stats; session-only persistence and unprobed edge cases remain partial.
 setautomove	nvse_jg9	implemented	Sets the player's auto move for the engine controls and reads back through GetAutoMove in the same frame. A non-integer argument returns 0.
 setavalt	nvse_jg6	implemented	Alias of SetActorValueAlt: sets the coded actor value's base via the watched vanilla SetAV handler and records the pre-first-set base for UnsetAV. Out-of-range codes are rejected without change.
 setbarterpricemult	nvse_jip12	implemented	Sets the buying or selling multiplier for the open trade only, with buying at least 1 and selling at most 1. The menu reprices with it and closing clears it. Tested.
@@ -2842,7 +2842,7 @@ seteffectshadertexturepath	nvse_jg3	partial	Stores ICON/ICO2/NAM7 override in fi
 seteffectshadertraitnumeric	nvse_jg3	partial	Stores DATA trait override returning 1, read back by the getter and tested. Engine shaders and particles ignore it, and setter traits 53-60 plus sibling colour wrap are hypothesis.
 setembeddedweaponav	nvse_jip8	partial	Sets the WEAP embedded weapon actor value (PerceptionCondition to BrainCondition) for the session. The engine's embedded weapon keeps the authored value.
 setembeddedweaponnode	nvse_jip8	partial	Sets the WEAP NNAM embedded weapon node for the session. The engine's embedded weapon keeps the authored node.
-setenableparent	nvse_showoff4	review	Changes the session enable parent, clears independent enable state and fires change events. Live probe w2_15_setenableparent confirmed return 0, GetParentRef update, and 1-arg max arity, but caught a Rust discrepancy: passing 0 did not clear GetParentRef (NVF clears on 0) and same-frame parent Disable 0 left child GetDisabled at 0.
+setenableparent	nvse_showoff4	partial	Sets the session enable parent (returns 0), clears independent enable state, and fires enable-change events; omitted arg clears to 0 while explicit null 0 or non-ref leaves existing parent intact, and self-parent binds safely (ext-showoff.md). [known difference]: live FNV kept the child's prior GetDisabled state on the same frame as parent Disable/Enable and updated on subsequent ticks, whereas NVForever propagates synchronously. Persistence and pop-in/opposite-state preservation remain unverified.
 setenemyshowoff	nvse_showoff3	implemented	Alias of SetEnemyTemp: sets session-only enemy/neutral reactions both ways, overridden by a later SetEnemy/SetAlly on the pair.
 setenemytemp	nvse_showoff3	implemented	Sets session-only enemy/neutral reactions (flag 0 enemy, 1 neutral) both ways. Not save-baked and overridden by a later SetEnemy/SetAlly on the pair.
 seteqcurhealth	script	implemented	Sets the equipped item in the given slot to the given health points (condition clamped to 0-1). No item in the slot means no change.
@@ -3158,7 +3158,7 @@ setpackagelocationreference	nvse_other	implemented	Sets the package location to 
 setpackagetargetcount	nvse_rest	implemented	Sets the package target's count/distance value on the session package copy for every reader including the AI. It is the same single field SetPackageTargetDistance writes, as the data decodes it.
 setpackagetargetdistance	nvse_rest	implemented	Sets the package target's count/distance value on the session package copy for every reader including the AI. It is the same single field SetPackageTargetCount writes, as the data decodes it.
 setpackagetargetreference	nvse_other	implemented	Changes the package target to the supplied or calling reference while preserving count or distance.
-setparentref	nvse_showoff4	review	Alias of SetEnableParent: sets or removes session enable parent (self-parent becomes none) with enable-change events. Session-only non-persistence is [hypothesis].
+setparentref	nvse_showoff4	partial	Alias of SetEnableParent: sets session enable parent, clears only on omitted arg (explicit null 0 keeps existing parent), and binds self-parent safely (ext-showoff.md). [known difference]: live FNV kept the child's prior GetDisabled state on the same frame as parent Disable/Enable and updated on subsequent ticks, whereas NVForever propagates synchronously. Session-only persistence remains unverified.
 setparticleemitterspawnrate	nvse_jg_nif	partial	Writes the spawn rate to the live particle system and returns 1 on a match. Pc is ignored.
 setpasswordnote	nvse_lutana	implemented	Stores the terminal password note for this session, and terminal opening and PlayerHasKey read the stored note, with a null note clearing it.
 setpccanstealeqitems	nvse_showoff4	implemented	Sets the pickpocket.worn_items switch consulted by Game::pickpocket_worn. Round-trip tested.
@@ -3442,7 +3442,7 @@ startnewgame	nvse_itr2	partial	Sets a request flag and returns 1. No engine code
 stewiegetvalue	nvse_small	implemented	Reads a Stewie Tweaks setting from the effective configuration.
 stewval	nvse_small	implemented	Reads a Stewie Tweaks setting from the effective configuration.
 stopholotape	nvse_jg9	review	Stops the playing holotape via engine holotape player with stop sound unless arg is 0 (tested in jg9.rs). Stopping without running a Voice note's end script remains [hypothesis].
-stopidle	nvse_plugins	partial	Stops the actor's idles together even when a specific idle form is supplied.
+stopidle	nvse_plugins	implemented	Stops the actor's active and pending idles unconditionally, with or without a trailing form argument, matching live FNV 1.4.0.525 + JIP LN 57.30 probe w4_stopidle_specific_form.
 stopscriptwaiting	nvse_ttw	review	Drops waiting entry from g.jip.waits so the block runs from its start next cycle. Whether the original runs the rest of the block instead is [hypothesis] and unverified.
 stopsound	nvse_sound	implemented	Stops outstanding plays of the specified sound, leaving later requests unaffected.
 stopsound3dfrompath	nvse_jg9	review	Stops sounds played from a Data path at the calling ref with fade; live probes w6d3_39, rg26_03, and w2_18_rad_region_sound3d confirmed return 0 across idle, after a play call that returned 1 on the calling ref, other ref, and fade calls. Audible cessation, other-ref isolation, and fade-out behavior remain [hypothesis].
@@ -3525,7 +3525,7 @@ toggledepthclear	nvse_unlisted2	stub	Shared fallback returns 0 without reading a
 toggledetectionfix	nvse_unlisted	partial	Records a per-reference switch. No simulation code reads it.
 toggledisablesaves	nvse_jg7	implemented	Disables saving for the calling script's plugin until that plugin re-enables it or a save is loaded.
 togglefirstperson	nvse_gaps	implemented	Requests first-person (1) or third-person (0) view, applied by the engine on its next frame.
-togglehardcoretracking	nvse_jip2	partial	Changes the reported tracking flag but does not pause Hardcore needs accumulation.
+togglehardcoretracking	nvse_jip2	review	Pauses/resumes Hardcore H2O/FOD/SLP accumulation (session-only, preserving sleep recovery [design]) and flips GetHardcoreTracking (1 only in Hardcore while paused, per w6d7p2_25b_hardcore_tracking_toggle and w4_toggle_hc_polarity); post-chargen needs-delta/sleep-recovery verification remains open.
 togglehiteffects	nvse_unlisted2	partial	Updates and returns the previous switch value. No effects renderer consumes it.
 togglehudcursor	nvse_jip9	implemented	Returns the previous HUD cursor state and can enable it outside menus.
 toggleignorelockeddoors	nvse_unlisted	partial	Records a per-reference switch. No simulation code reads it.
