@@ -1151,7 +1151,6 @@ pub(crate) fn call(g: &mut Game, _ctx: &RunCtx, name: &str, subject: Option<Form
         "getactorcoverinfo" => {
             let pairs = actor.map_or_else(Vec::new, |r| {
                 let state = fnv_game::itr_cover::actor_cover_state(g, r);
-                let has_cover = state >= 0;
                 let nav = g
                     .data
                     .itr_cover_meshes
@@ -1159,9 +1158,11 @@ pub(crate) fn call(g: &mut Game, _ctx: &RunCtx, name: &str, subject: Option<Form
                         fnv_game::itr_cover::CoverMeshes::build(&g.data.itr_cover_source, &g.data.sigs)
                     })
                     .locate(g, r);
+                // Keep hasCover/hasProcedure 0 alongside state -1 until a live combat-cover
+                // probe establishes both the positive state numbers and when the two flags differ.
                 vec![
-                    ("hasCover", XVal::Num(f64::from(u8::from(has_cover)))),
-                    ("hasProcedure", XVal::Num(f64::from(u8::from(has_cover)))),
+                    ("hasCover", XVal::Num(0.0)),
+                    ("hasProcedure", XVal::Num(0.0)),
                     ("navmesh", XVal::Ref(nav.map_or(0, |(mesh, _)| mesh.0))),
                     ("state", XVal::Num(f64::from(state))),
                     ("triangle", XVal::Num(nav.map_or(-1.0, |(_, index)| index as f64))),

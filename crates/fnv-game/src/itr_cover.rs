@@ -163,36 +163,18 @@ fn height_at(point: [f32; 3], [a, b, c]: [[f32; 3]; 3]) -> Option<f32> {
         .then_some(weights[0] * a[2] + weights[1] * b[2] + weights[2] * c[2])
 }
 
-/// Derive an actor's ITR cover state from NVForever's combat AI tactical posts
-/// (`Game::awareness.tactics.posts`) without building the lazy NAVM index [design;
-/// state integer codes are hypothesis pending a live combat-cover probe]:
-/// - `-1`: not in cover / no cover post / non-actor
-/// - `0`: moving to a cover post (`Cover`, `Hide`, `Advance` beyond arrival radius)
-/// - `1`: hunkered in cover (arrived at `Cover`/`Hide`/`Advance`, or `Duck`)
-/// - `2`: peeking / firing from cover (`Peek`)
-pub fn actor_cover_state(g: &Game, actor: FormId) -> i32 {
-    use crate::combat_group::{PostKind, POST_ARRIVAL};
-    let Some(post) = g.awareness.tactics.posts.get(&actor) else {
-        return -1;
-    };
-    let arrived = crate::awareness::position(g, actor).is_some_and(|pos| {
-        let dx = pos[0] - post.at[0];
-        let dy = pos[1] - post.at[1];
-        dx.hypot(dy) <= POST_ARRIVAL
-    });
-    match post.kind {
-        PostKind::Cover | PostKind::Hide | PostKind::Advance => {
-            if arrived { 1 } else { 0 }
-        }
-        PostKind::Duck => 1,
-        PostKind::Peek => 2,
-        PostKind::Flank
-        | PostKind::Sidestep
-        | PostKind::BackOff
-        | PostKind::Shift
-        | PostKind::Guard
-        | PostKind::Dodge
-        | PostKind::Withdraw
-        | PostKind::Evade => -1,
-    }
+/// Return an actor's ITR cover state without building the lazy NAVM index.
+///
+/// Outside cover `-1` is confirmed by the committed live probe
+/// (`tools/capture/nvse/catalogs/itr_actor_cover_state.json`). Positive in-cover state
+/// numbers and the distinction between `GetActorCoverInfo`'s `hasCover` and
+/// `hasProcedure` fields have no public documentation and have not yet been probed in a
+/// live gunfight near cover in the original game, so this honestly keeps `-1` until a
+/// combat-cover probe establishes them [design; observed: -1 outside cover].
+///
+/// Note: NVForever's combat AI removes tactical posts (`Game::awareness.tactics.posts`)
+/// when an actor stops fighting, flees, or dies; any future in-cover mapping will rely
+/// on that cleanup rather than checking an in-combat flag here.
+pub fn actor_cover_state(_g: &Game, _actor: FormId) -> i32 {
+    -1
 }

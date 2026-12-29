@@ -189,37 +189,26 @@ fn resolves_navm_from_containing_cell_for_zero_and_unmapped_data_cells() {
 }
 
 #[test]
-fn actor_cover_state_reflects_combat_tactics_posts_and_isolates_actors() {
+fn actor_cover_state_keeps_minus_one_until_probed_and_stays_lazy() {
     use fnv_game::combat_group::{Post, PostKind};
     with_cover_game(CELL.0, |g| {
         load_cell(g);
         let actor_a = FormId(0x301);
         g.world.get(actor_a).unwrap().pos = [10.0, 10.0, 0.0];
 
-        // 1. Moving to cover (beyond arrival radius) -> 0; player remains -1.
-        g.awareness.tactics.posts.insert(actor_a, Post { at: [300.0, 10.0, 0.0], kind: PostKind::Cover, run: true });
-        assert_eq!(query(g, "TestActor.GetActorCoverState"), XVal::Num(0.0));
+        // Even when combat AI posts exist, GetActorCoverState stays lazy and honestly returns -1
+        // until a live combat-cover probe establishes positive state numbers.
+        for kind in [PostKind::Cover, PostKind::Duck, PostKind::Peek, PostKind::Flank] {
+            g.awareness.tactics.posts.insert(actor_a, Post { at: [300.0, 10.0, 0.0], kind, run: false });
+            assert_eq!(query(g, "TestActor.GetActorCoverState"), XVal::Num(-1.0));
+        }
         assert_eq!(query(g, "PlayerREF.GetActorCoverState"), XVal::Num(-1.0));
         assert!(!g.data.itr_cover_meshes_initialized(), "GetActorCoverState stays lazy");
 
-        // 2. Arrived at cover -> 1; GetActorCoverInfo reports hasCover=1, hasProcedure=1, state=1.
-        g.world.get(actor_a).unwrap().pos = [300.0, 10.0, 0.0];
-        assert_eq!(query(g, "TestActor.GetActorCoverState"), XVal::Num(1.0));
-        g.clear_console_locals();
-        g.run_console_line("array_var info", Default::default()).unwrap();
-        g.run_console_line("let info := TestActor.GetActorCoverInfo", Default::default()).unwrap();
-        let map = g.ext.arrays.values().next().unwrap();
-        assert!(map.entries.contains(&(XKey::Str("hasCover".into()), XVal::Num(1.0))));
-        assert!(map.entries.contains(&(XKey::Str("hasProcedure".into()), XVal::Num(1.0))));
-        assert!(map.entries.contains(&(XKey::Str("state".into()), XVal::Num(1.0))));
+        // GetActorCoverInfo keeps hasCover=0, hasProcedure=0, state=-1 alongside live NAVM lookup.
+        assert_info(g, "TestActor.GetActorCoverInfo", MESH, 0.0);
 
-        // 3. Duck -> 1, Peek -> 2, non-cover Flank -> -1, cleared -> -1.
-        g.awareness.tactics.posts.insert(actor_a, Post { at: [300.0, 10.0, 0.0], kind: PostKind::Duck, run: false });
-        assert_eq!(query(g, "TestActor.GetActorCoverState"), XVal::Num(1.0));
-        g.awareness.tactics.posts.insert(actor_a, Post { at: [300.0, 10.0, 0.0], kind: PostKind::Peek, run: false });
-        assert_eq!(query(g, "TestActor.GetActorCoverState"), XVal::Num(2.0));
-        g.awareness.tactics.posts.insert(actor_a, Post { at: [300.0, 10.0, 0.0], kind: PostKind::Flank, run: true });
-        assert_eq!(query(g, "TestActor.GetActorCoverState"), XVal::Num(-1.0));
+        // Removing the post after combat ends also returns -1.
         g.awareness.tactics.posts.remove(&actor_a);
         assert_eq!(query(g, "TestActor.GetActorCoverState"), XVal::Num(-1.0));
     });
