@@ -2254,8 +2254,8 @@ fn update(
     };
     match (v.phase, stop) {
         (Phase::Off, _) => {
-            // Not while sprinting: a sprint's AP do not come back during it (`crate::sprint`).
-            let sprinting = stance.as_deref().is_some_and(|s| s.sprinting);
+            // Not while sprinting drains AP: a sprint's AP do not come back while spending (`crate::sprint`).
+            let sprinting = stance.as_deref().is_some_and(|s| s.sprint_draining_ap);
             // Nor while a menu holds game logic: under `--menu-pause living` the virtual
             // clock runs in the Pip-Boy, a container or barter, which hold the runtime's
             // effects, radiation and needs (`Game::tick`); the AP waits with them (#7009).
