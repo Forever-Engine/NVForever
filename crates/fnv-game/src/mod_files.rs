@@ -175,6 +175,9 @@ pub fn data_files(folder: &str) -> Vec<(String, PathBuf)> {
         let Ok(rd) = std::fs::read_dir(&dir) else { continue };
         for e in rd.flatten() {
             let n = e.file_name().to_string_lossy().to_string();
+            if is_mo_hidden(&n) {
+                continue;
+            }
             if e.path().is_file() && !out.iter().any(|(x, _)| x.eq_ignore_ascii_case(&n)) {
                 out.push((n, e.path()));
             }
@@ -348,8 +351,19 @@ fn cell_text(v: &XVal) -> String {
 /// part must be a plain name (`Component::Normal`), so a script's path stays under the
 /// folder it is meant for (CLAUDE.md charter; PR #1291 review). A part that Windows
 /// would not take as a file of that name is refused too ([`windows_safe_part`], #7911).
+/// Whether a file or folder name ends in `.mohidden` (case-insensitive; MO2 hidden-file
+/// convention, maintainer decision on #7235, 2026-12-29).
+fn is_mo_hidden(name: &str) -> bool {
+    name.len() >= 9 && name.as_bytes()[name.len() - 9..].eq_ignore_ascii_case(b".mohidden")
+}
+
+/// Whether any component of a Data-relative path ends in `.mohidden`.
+fn path_has_mo_hidden(rel: &str) -> bool {
+    rel.split(['\\', '/']).any(is_mo_hidden)
+}
+
 pub(crate) fn on_disk(base: &Path, rel: &str) -> Option<PathBuf> {
-    if rel.starts_with(['\\', '/']) || rel.contains(':') {
+    if rel.starts_with(['\\', '/']) || rel.contains(':') || path_has_mo_hidden(rel) {
         return None;
     }
     let mut p = base.to_path_buf();
@@ -421,6 +435,9 @@ pub fn entries_in(rel: &str) -> Vec<String> {
         let Ok(rd) = std::fs::read_dir(&dir) else { continue };
         for e in rd.flatten() {
             let name = e.file_name().to_string_lossy().to_string();
+            if is_mo_hidden(&name) {
+                continue;
+            }
             if seen.insert(name.to_ascii_lowercase()) {
                 out.push(name);
             }
@@ -450,6 +467,9 @@ fn walk_files(dir: &Path, prefix: &str, deep: bool, open: &mut Vec<PathBuf>, see
     let Ok(rd) = std::fs::read_dir(dir) else { return };
     for e in rd.flatten() {
         let name = e.file_name().to_string_lossy().to_string();
+        if is_mo_hidden(&name) {
+            continue;
+        }
         let rel = if prefix.is_empty() { name } else { format!("{prefix}\\{name}") };
         let path = e.path();
         // The listing already says what a plain file or folder is; only a link's target
@@ -3052,5 +3072,53 @@ mod on_disk_tests {
 
         assert_eq!(super::ini_remove_section("[OnlySec]\nk=1\n", "onlysec").as_deref(), Some(""));
         assert_eq!(super::ini_remove_section("[OnlySec]\r\nk=1", "onlysec").as_deref(), Some(""));
+    }
+
+    #[test]
+    fn mohidden_paths_are_skipped_by_disk_queries() {
+        let root = std::env::temp_dir().join(format!("nvf-modfiles-mohidden-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("Config/sub.mohidden")).unwrap();
+        std::fs::create_dir_all(root.join("Config/SUB.MOHIDDEN")).unwrap();
+        std::fs::create_dir_all(root.join("Config/sub")).unwrap();
+        std::fs::write(root.join("Config/visible.ini"), b"ok").unwrap();
+        std::fs::write(root.join("Config/hidden.ini.mohidden"), b"no").unwrap();
+        std::fs::write(root.join("Config/sub.mohidden/a.ini"), b"no").unwrap();
+        std::fs::write(root.join("Config/SUB.MOHIDDEN/b.ini"), b"no").unwrap();
+        std::fs::write(root.join("Config/sub/keep.ini"), b"ok").unwrap();
+
+        let mut prev = None;
+        super::update_roots(|r| {
+            prev = Some(r.clone());
+            *r = super::Roots { read: vec![root.clone()], ..Default::default() };
+        });
+        struct Guard(Option<super::Roots>);
+        impl Drop for Guard {
+            fn drop(&mut self) {
+                if let Some(r) = self.0.take() {
+                    super::set_roots(r);
+                }
+            }
+        }
+        let _guard = Guard(prev);
+
+        assert!(super::exists("Config\\visible.ini"));
+        assert!(!super::exists("Config\\hidden.ini.mohidden"));
+        assert!(!super::exists("Config\\sub.mohidden\\a.ini"));
+        assert!(!super::exists("Config\\SUB.MOHIDDEN\\b.ini"));
+        assert_eq!(super::read_loose_data_file("Config\\visible.ini").as_deref(), Some(&b"ok"[..]));
+        assert!(super::read_loose_data_file("Config\\hidden.ini.mohidden").is_none());
+        assert!(super::read_loose_data_file("Config\\sub.mohidden\\a.ini").is_none());
+
+        let df: Vec<String> = super::data_files("Config").into_iter().map(|(n, _)| n).collect();
+        assert_eq!(df, ["visible.ini"]);
+        let mut ei = super::entries_in("Config");
+        ei.sort();
+        assert_eq!(ei, ["sub", "visible.ini"]);
+        let mut fu = super::files_under("Config");
+        fu.sort();
+        assert_eq!(fu, ["sub\\keep.ini", "visible.ini"]);
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 }
