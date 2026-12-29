@@ -722,6 +722,7 @@ mod tests {
         let mut texts = Vec::new();
         sources(&root.join("src"), &mut texts);
         sources(&root.join("../nvf-play-photo/src"), &mut texts);
+        sources(&root.join("../nvf-touch/src"), &mut texts);
         sources(&root.join("../nvforever/src"), &mut texts);
         let plugins: Vec<String> = texts
             .iter()
