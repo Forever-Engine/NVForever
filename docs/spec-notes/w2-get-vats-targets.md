@@ -10,7 +10,7 @@ Check VATS mode and the size of the target array outside selection.
 PROBE|vats|0,-1|
 ```
 
-[documented: jip-last-14.md] The command lists VATS targets.
+[documented: GECK wiki GetVATSTargets] Returns an array of all targetable references in the current VATS mode.
 [observed] The inactive result is a null array.
 [decision] During classic target selection publish the existing ordered
 candidate list to scripts. Only actors and objects have reference IDs.
