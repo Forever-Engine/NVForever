@@ -1329,6 +1329,7 @@ impl Game<'_> {
     /// clears it [design: scripts use it for lasting hostility]; off
     /// clears the flag, whoever set it.
     pub(crate) fn script_enemy_of(&mut self, faction: FormId, on: bool) {
+        let before = self.player.enemy_of.contains(&faction);
         if on {
             self.player.enemy_of_script.insert(faction);
             self.player.enemy_of.insert(faction);
@@ -1336,7 +1337,9 @@ impl Game<'_> {
         } else {
             self.clear_enemy_of(faction);
         }
-        crate::functions::actor::forget_relations(self);
+        if self.player.enemy_of.contains(&faction) != before {
+            crate::functions::actor::forget_relations(self);
+        }
     }
 
     /// The player is no longer an enemy of `faction`, set by a crime or a script
