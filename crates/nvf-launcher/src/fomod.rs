@@ -462,7 +462,7 @@ fn stage_tree(tree: &Path, temp: Option<PathBuf>, fallback: &str, facts: Facts) 
         return Ok(Staged::Wizard(wizard));
     }
     let from = hoist(tree);
-    let name = clean_name(fallback).unwrap_or_else(|_| "mod".into());
+    let name = default_install_name(fallback).unwrap_or_else(|| "mod".into());
     // One nested folder is already unwrapped. Several folders that each look like a mod stay a choice.
     if !has_top_files(&from) {
         let roots: Vec<PathBuf> = subdirs(&from).into_iter().filter(|p| has_game_files(p)).collect();
@@ -579,8 +579,27 @@ fn lock_mods(mods: &Path, wait: std::time::Duration) -> Result<Option<ModsLock>,
 /// moved into `recycle` (when given; refused otherwise) after the copy is complete, with a journal
 /// written first so a launcher that ends between the two renames puts it back at its next start
 /// ([`recover_installs`]). Stop and errors remove the staging folder; `mods/<name>` is untouched.
+/// Validates a mod folder name for installation: rejects unusable path characters
+/// ([`clean_name`]) and names reserved for the game's own folders or separators
+/// (`fnv_install::plugins::not_a_mod_folder`, #7235 M0 follow-up).
+pub fn install_name(raw: &str) -> Result<String, String> {
+    let name = clean_name(raw)?;
+    if fnv_install::plugins::not_a_mod_folder(&name) {
+        return Err(format!("{name} is a name the game uses for its own folders in the mods folder. Pick another name."));
+    }
+    Ok(name)
+}
+
+fn default_install_name(raw: &str) -> Option<String> {
+    let name = clean_name(raw).ok()?;
+    if !fnv_install::plugins::not_a_mod_folder(&name) {
+        return Some(name);
+    }
+    install_name(&format!("{name} Mod")).ok()
+}
+
 fn place_staged(mods: &Path, name: &str, fill: Fill, recycle: Option<&Path>) -> Result<String, String> {
-    let name = clean_name(name)?;
+    let name = install_name(name)?;
     let dest = mods.join(&name);
     if dest.exists() && recycle.is_none() {
         return Err("That folder is already in the mods folder.".into());
@@ -1157,7 +1176,7 @@ impl Wizard {
                 }
             }
         }
-        clean_name(&self.folder_name).err()
+        install_name(&self.folder_name).err()
     }
 }
 
@@ -1399,7 +1418,7 @@ fn parse_wizard(text: &str, root: &Path, temp: Option<PathBuf>, fallback: &str, 
     let config = find_el(&doc, "config").ok_or("The installer has no config.")?;
     paths_fit(config)?;
     let title = el_text(config, "moduleName").filter(|s| !s.trim().is_empty()).unwrap_or_else(|| fallback.to_string());
-    let folder_name = clean_name(&title).unwrap_or_else(|_| clean_name(fallback).unwrap_or_else(|_| "mod".into()));
+    let folder_name = default_install_name(&title).or_else(|| default_install_name(fallback)).unwrap_or_else(|| "mod".into());
     let image = el_child(config, "moduleImage").and_then(|el| attr(el, "path")).and_then(|p| resolve_rel(root, p));
     let required = el_child(config, "requiredInstallFiles").map(parse_items).unwrap_or_default();
     let mut steps = Vec::new();
@@ -4704,5 +4723,50 @@ mod tests {
         assert!(present("Data\\ON.ESP") && !file_state("on.esp", "Inactive", &facts));
         assert!(file_state("off.esm", "Inactive", &facts) && !present("off.esm") && !file_state("off.esm", "Missing", &facts));
         assert!(file_state("gone.esp", "Missing", &facts) && !present("gone.esp"));
+    }
+
+    #[test]
+    fn install_name_refuses_reserved_and_separator_folders() {
+        for bad in ["Config", "config", "Sound", "GameRoot", "NVSE", "fomod", "Meshes", "Textures", "Foo_separator"] {
+            let err = install_name(bad).unwrap_err();
+            assert!(err.contains("game uses for its own folders"), "{bad}: {err}");
+        }
+        assert_eq!(install_name("My Mod"), Ok("My Mod".to_string()));
+        assert_eq!(install_name("Config Mod"), Ok("Config Mod".to_string()));
+    }
+
+    #[test]
+    fn place_and_wizard_refuse_non_mod_folder_names() {
+        let t = scratch("reserved-names");
+        let (src, mods, recycle) = (t.join("src"), t.join("mods"), t.join("recycle"));
+        std::fs::create_dir_all(&src).unwrap();
+        std::fs::create_dir_all(&mods).unwrap();
+        std::fs::write(src.join("a.esp"), b"").unwrap();
+        for bad in ["Config", "Sound", "Foo_separator"] {
+            assert!(place_tree(&mods, bad, &src).unwrap_err().contains("game uses for its own folders"));
+            assert!(replace_tree(&mods, bad, &src, &recycle).unwrap_err().contains("game uses for its own folders"));
+            let plan = Plan { name: bad.into(), root: src.clone(), items: Vec::new(), temp: None };
+            assert!(place_plan(&mods, &plan).unwrap_err().contains("game uses for its own folders"));
+            let tree = ManFile { name: "src".into(), dir: true, checked: true, children: Vec::new() };
+            assert!(place_manual(&mods, bad, &src, &tree).unwrap_err().contains("game uses for its own folders"));
+            assert!(!mods.join(bad).exists(), "{bad} must not be created");
+        }
+        // Auto-derived default names avoid reserved names.
+        let xml = r#"<config><moduleName>Config</moduleName><installSteps><installStep name="S"><optionalFileGroups><group name="G" type="SelectAny"><plugins><plugin name="P"><description>d</description><typeDescriptor><type name="Optional"/></typeDescriptor></plugin></plugins></group></optionalFileGroups></installStep></installSteps></config>"#;
+        let empty = || FactsInput { active: HashSet::new(), present: HashSet::new(), paths: HashSet::new() };
+        let facts = Facts::from_input(empty());
+        let mut w = parse_wizard(xml, &src, None, "Config", facts).unwrap();
+        assert_eq!(w.folder_name, "Config Mod");
+        assert!(w.validate_all().is_none());
+        w.folder_name = "Config".into();
+        assert!(w.validate_all().unwrap().contains("game uses for its own folders"));
+        w.folder_name = "Config Fixed".into();
+        assert!(w.validate_all().is_none());
+        // stage_tree() fallback for a reserved archive stem.
+        let Staged::Tree { name, .. } = stage_tree(&src, None, "Config", Facts::from_input(empty())).unwrap() else {
+            panic!("expected tree");
+        };
+        assert_eq!(name, "Config Mod");
+        let _ = std::fs::remove_dir_all(&t);
     }
 }
