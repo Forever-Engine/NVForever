@@ -1,0 +1,404 @@
+//! A call on an empty reference (#10586; docs/spec-notes/scripts.md §4.2): on a line of its
+//! own it stops a quest script and a function without a calling object, and in an object's
+//! script it acts on another reference; in a `set` or an `if` every script goes on
+//! [observed: captures p169 to p172 and p180]. Made-up plugin, scripts from source.
+
+use crate::common::*;
+use fnv_esm::{LoadOrder, Plugin, Schema};
+use fnv_game::{game::RunCtx, trace::EventKind, Game, GameConfig, GameData};
+use fnv_script::{vm::XVal, FunctionTable};
+use fnv_sim::{FormId, FormStore, RefTable, SimConfig, World};
+
+const ROOM: FormId = FormId(0x900);
+const BOX: FormId = FormId(0x920);
+const OTHER: FormId = FormId(0x921);
+
+/// One line under test per value of `iLine`; 0 is none. `iBefore` and `iAfter` count the
+/// runs that reach the lines around it, `iSecond` those of the second block.
+const QUEST: &str = "scn LinesScript
+ref rNone
+ref rOther
+int iLine
+int iBefore
+int iAfter
+int iSecond
+int iValue
+Begin GameMode
+  set iBefore to iBefore + 1
+  set iValue to 7
+  if iLine == 1
+    rNone.Disable
+  elseif iLine == 2
+    rNone.TogglePurgeOnUnload 1
+  elseif iLine == 3
+    player.GetDisabled
+    rNone.Disable
+  elseif iLine == 4
+    set rOther to LinesOther
+    rOther.GetDisabled
+    rNone.TogglePurgeOnUnload 1
+  elseif iLine == 5
+    set iValue to rNone.IsInventoryRef
+  elseif iLine == 6
+    if rNone.IsInventoryRef == 0
+      set iValue to 8
+    endif
+  elseif iLine == 7
+    set iValue to rNone.GetDisabled
+  elseif iLine == 8
+    Call LinesGameFunction
+  elseif iLine == 9
+    Call LinesExtenderFunction
+  elseif iLine == 10
+    LinesOther.GetDisabled
+    Call LinesGameFunction
+  elseif iLine == 11
+    LinesOther.GetDisabled
+    Call LinesExtenderFunction
+  endif
+  set iAfter to iAfter + 1
+End
+Begin GameMode
+  set iSecond to iSecond + 1
+End
+";
+
+/// The same for the script of a placed box.
+const OBJECT: &str = "scn LinesBoxScript
+ref rNone
+ref rOther
+float fX
+int iLine
+int iAfter
+int iSecond
+Begin GameMode
+  if iLine == 1
+    rNone.Disable
+  elseif iLine == 2
+    rNone.AuxiliaryVariableSetFloat \"*_mark\" 5
+  elseif iLine == 3
+    set fX to player.GetPos X
+    rNone.Disable
+  elseif iLine == 4
+    player.GetDisabled
+    rNone.AuxiliaryVariableSetFloat \"*_mark\" 5
+  elseif iLine == 5
+    set rOther to LinesOther
+    rOther.GetDisabled
+    rNone.Disable
+  elseif iLine == 6
+    Call LinesGameFunction
+  elseif iLine == 7
+    Call LinesExtenderFunction
+  endif
+  set iAfter to iAfter + 1
+End
+Begin GameMode
+  set iSecond to iSecond + 1
+End
+";
+
+const GAME_FUNCTION: &str = "scn LinesGameFunction
+ref rNone
+Begin Function {}
+  set LinesEntered to LinesEntered + 1
+  rNone.Disable
+  set LinesPassed to LinesPassed + 1
+End
+";
+const EXTENDER_FUNCTION: &str = "scn LinesExtenderFunction
+ref rNone
+Begin Function {}
+  set LinesEntered to LinesEntered + 1
+  rNone.AuxiliaryVariableSetFloat \"*_mark\" 5
+  set LinesPassed to LinesPassed + 1
+End
+";
+
+/// A quest that resets itself in its first run.
+const RESETS: &str = "scn ResetsScript
+int iKept
+int iRuns
+Begin GameMode
+  set iRuns to iRuns + 1
+  if ResetsBegun == 0
+    set ResetsBegun to 1
+    set iKept to 5
+    ResetQuest ResetsQuest
+    set ResetsEnded to 1
+  endif
+End
+";
+
+/// An encounter from a levelled list that holds nobody.
+const ENCOUNTER: &str = "scn EncounterScript
+ref rActor
+int iWanted
+int iPlaced
+Begin GameMode
+  if iWanted == 1
+    set rActor to player.PlaceLeveledActorAtMe LinesNobody
+    set iPlaced to iPlaced + 1
+    rActor.SetOwnership
+    set iWanted to 0
+  endif
+End
+";
+
+struct Fixture {
+    data: GameData,
+    forms: FormStore,
+    refs: RefTable,
+}
+
+fn scpt(id: u32, name: &str, source: &str) -> Vec<u8> {
+    let vars: Vec<(&str, u8)> = source
+        .lines()
+        .take_while(|l| !l.starts_with("Begin"))
+        .filter_map(|l| l.split_once(' '))
+        .filter(|(kind, _)| *kind != "scn")
+        .map(|(kind, name)| (name, u8::from(kind == "int")))
+        .collect();
+    let vars: Vec<(u32, &str, u8)> = (1..).zip(vars).map(|(i, (name, int))| (i, name, int)).collect();
+    let mut fields = vec![sub(b"EDID", z(name))];
+    // The bytes hold a function the table does not know, so the script runs from its source.
+    fields.extend(unit(0, &script(&[(0, None, st(0x7FFF, &le16(0)))]), &vars, &[]));
+    fields.push(sub(b"SCTX", source.as_bytes().to_vec()));
+    record(b"SCPT", 0, id, &fields)
+}
+
+fn fixture() -> Fixture {
+    let edid = |s: &str| sub(b"EDID", z(s));
+    let glob = |id: u32, name: &str| record(b"GLOB", 0, id, &[edid(name), sub(b"FNAM", vec![b'f']), sub(b"FLTV", 0f32.to_le_bytes().to_vec())]);
+    let quest = |id: u32, name: &str, script: u32| {
+        record(b"QUST", 0, id, &[edid(name), sub(b"SCRI", u32s(&[script])), sub(b"DATA", [vec![1, 0, 0, 0], 0.01f32.to_le_bytes().to_vec()].concat())])
+    };
+    let placed = |id: FormId, name: &str, base: u32| record(b"REFR", 0, id.0, &[edid(name), sub(b"NAME", u32s(&[base])), sub(b"DATA", vec![0; 24])]);
+    let scripts = [
+        scpt(0x811, "LinesScript", QUEST),
+        scpt(0x813, "ResetsScript", RESETS),
+        scpt(0x815, "EncounterScript", ENCOUNTER),
+        scpt(0x821, "LinesBoxScript", OBJECT),
+        scpt(0x830, "LinesGameFunction", GAME_FUNCTION),
+        scpt(0x831, "LinesExtenderFunction", EXTENDER_FUNCTION),
+    ];
+    let count = scripts.len();
+    let room = [record(b"CELL", 0, ROOM.0, &[edid("LinesRoom"), sub(b"DATA", vec![1])]), {
+        let refs = [placed(BOX, "LinesBox", 0x820), placed(OTHER, "LinesOther", 0x822)].concat();
+        group(ROOM.0.to_le_bytes(), 6, &group(ROOM.0.to_le_bytes(), 8, &refs))
+    }]
+    .concat();
+    let bytes = [
+        tes4(),
+        top(b"GLOB", &[glob(0x840, "LinesEntered"), glob(0x841, "LinesPassed"), glob(0x842, "ResetsBegun"), glob(0x843, "ResetsEnded")].concat()),
+        top(b"SCPT", &scripts.concat()),
+        top(b"ACTI", &[record(b"ACTI", 0, 0x820, &[edid("LinesBoxBase"), sub(b"SCRI", u32s(&[0x821]))]), record(b"ACTI", 0, 0x822, &[edid("LinesOtherBase")])].concat()),
+        top(b"NPC_", &record(b"NPC_", 0, 7, &[edid("Player")])),
+        top(b"LVLN", &record(b"LVLN", 0, 0x850, &[edid("LinesNobody"), sub(b"LVLD", vec![0]), sub(b"LVLF", vec![0])])),
+        top(b"QUST", &[quest(0x810, "LinesQuest", 0x811), quest(0x812, "ResetsQuest", 0x813), quest(0x814, "EncounterQuest", 0x815)].concat()),
+        top(b"CELL", &group(0i32.to_le_bytes(), 2, &group(0i32.to_le_bytes(), 3, &room))),
+    ]
+    .concat();
+    let plugins = [Plugin::parse(&bytes, "Lines.esm".into()).unwrap()];
+    let order = LoadOrder::new(&plugins).unwrap();
+    let schemas = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../schemas");
+    let schema = Schema::load_dir(schemas.join("fnv")).unwrap();
+    let functions = schemas.join("script/functions.json");
+    let catalogue = serde_json::from_str(&std::fs::read_to_string(&functions).unwrap()).unwrap();
+    let forms = FormStore::build(&order, &schema);
+    let refs = RefTable::build(&order, &schema);
+    let data = GameData::build(&order, &schema, FunctionTable::load(&functions).unwrap(), &catalogue, &refs);
+    assert_eq!(data.issues.count("script_source_does_not_compile"), 0, "{:?}", data.issues.to_json());
+    assert_eq!(data.issues.count("script_compiled_from_source"), count as u64, "{:?}", data.issues.to_json());
+    Fixture { data, forms, refs }
+}
+
+fn game(f: &Fixture) -> Game<'_> {
+    let cfg = GameConfig { strict: false, frame_seconds: 0.1, ..Default::default() };
+    let mut g = fnv_extender::new_game(&f.data, World::new(&f.forms, &f.refs, SimConfig::default()), cfg);
+    g.new_game();
+    g.player_entered(Some(ROOM));
+    g
+}
+
+fn function(g: &mut Game<'_>, body: &str) -> Result<XVal, String> {
+    g.run_query(&format!("Begin Function {{}}\n{body}\nEnd"), RunCtx::default())
+}
+
+fn number(g: &mut Game<'_>, expression: &str) -> f64 {
+    match function(g, &format!("SetFunctionValue ({expression})")).unwrap() {
+        XVal::Num(n) => n,
+        v => panic!("{expression}: {v:?}"),
+    }
+}
+
+/// `quest`'s script runs with the line `line` for some frames: how many more runs came
+/// before the line, after it and into the second block, and `iValue`.
+fn quest_line(g: &mut Game<'_>, line: u32) -> (f64, f64, f64, f64) {
+    let read = |g: &mut Game<'_>| ["iBefore", "iAfter", "iSecond", "iValue"].map(|v| number(g, &format!("LinesQuest.{v}")));
+    function(g, &format!("set LinesQuest.iLine to {line}")).unwrap();
+    let was = read(g);
+    g.frames(5);
+    let now = read(g);
+    (now[0] - was[0], now[1] - was[1], now[2] - was[2], now[3])
+}
+
+fn call_failed(g: &Game<'_>) -> usize {
+    g.events.iter().filter(|e| matches!(&e.kind, EventKind::CallFailed { error, .. } if error.contains("empty reference"))).count()
+}
+
+#[test]
+fn a_quest_script_stops_at_the_line_and_starts_again_at_its_next_run() {
+    let f = fixture();
+    for line in [1, 2, 3, 4] {
+        let mut g = game(&f);
+        let (before, after, second, value) = quest_line(&mut g, line);
+        assert!(before >= 3.0, "line {line}: the script runs again from its top: {before}");
+        assert_eq!((after, second), (0.0, 0.0), "line {line}: neither the rest nor the second block runs");
+        assert_eq!(value, 7.0, "line {line}: what was set before the line stays set");
+        let (before, after, second, _) = quest_line(&mut g, 0);
+        assert!(before >= 3.0 && after == before && second == before, "without the line all of it runs: {before} {after} {second}");
+        for r in ["player", "LinesBox", "LinesOther"] {
+            assert_eq!(number(&mut g, &format!("{r}.GetDisabled")), 0.0, "line {line}: nothing was disabled: {r}");
+        }
+    }
+}
+
+#[test]
+fn a_stop_at_one_of_the_games_functions_is_traced_once() {
+    let f = fixture();
+    let mut g = game(&f);
+    quest_line(&mut g, 1);
+    quest_line(&mut g, 8);
+    assert_eq!(call_failed(&g), 2, "the quest's script once, the function's once");
+    let noise = g.events.iter().filter(|e| matches!(e.kind, EventKind::ScriptError { .. } | EventKind::Skipped { .. } | EventKind::SkippedAt { .. })).count();
+    assert_eq!(noise, 0, "{:?}", g.events);
+}
+
+#[test]
+fn in_a_set_or_an_if_a_quest_script_goes_on() {
+    let f = fixture();
+    let mut g = game(&f);
+    for (line, expected) in [(5, 0.0), (6, 8.0), (7, 0.0)] {
+        let (before, after, second, value) = quest_line(&mut g, line);
+        assert!(before >= 3.0 && after == before && second == before, "line {line}: {before} {after} {second}");
+        assert_eq!(value, expected, "line {line}");
+    }
+}
+
+#[test]
+fn a_function_a_quest_script_calls_stops_and_its_caller_goes_on() {
+    let f = fixture();
+    for line in [8, 9] {
+        let mut g = game(&f);
+        let (before, after, second, _) = quest_line(&mut g, line);
+        assert!(before >= 3.0 && after == before && second == before, "line {line}: {before} {after} {second}");
+        assert!(number(&mut g, "LinesEntered") >= 3.0, "line {line}");
+        assert_eq!(number(&mut g, "LinesPassed"), 0.0, "line {line}");
+    }
+}
+
+#[test]
+fn a_function_goes_on_after_its_callers_call_on_a_reference() {
+    // [observed: captures w4g_05 and w4g_06, called from a function a plugin ran;
+    // hypothesis: from a quest's script too, and that the call acts on that reference]
+    let f = fixture();
+    for line in [10, 11] {
+        let mut g = game(&f);
+        let (before, after, _, _) = quest_line(&mut g, line);
+        assert!(before >= 3.0 && after == before, "line {line}: {before} {after}");
+        assert_eq!(number(&mut g, "LinesPassed"), number(&mut g, "LinesEntered"), "line {line}");
+        let acted = number(&mut g, "LinesOther.GetDisabled") + number(&mut g, "LinesOther.AuxiliaryVariableGetFloat \"*_mark\"");
+        assert!(acted > 0.0, "line {line}");
+    }
+}
+
+#[test]
+fn an_objects_script_goes_on_and_the_call_acts_on_another_reference() {
+    let f = fixture();
+    let mark = |g: &mut Game<'_>, r: &str| number(g, &format!("{r}.AuxiliaryVariableGetFloat \"*_mark\""));
+    // The line, then whether the box, the other box and the player are the one acted on.
+    for (line, disables, on) in [
+        (1, true, "LinesBox"),
+        (2, false, "LinesBox"),
+        (3, true, "LinesBox"),
+        (4, false, "player"),
+        // [hypothesis] only that neither the box nor the player is meant was observed.
+        (5, true, "LinesOther"),
+        // The functions an object's script calls act on it.
+        (6, true, "LinesBox"),
+        (7, false, "LinesBox"),
+    ] {
+        let mut g = game(&f);
+        g.frames(2);
+        let was = number(&mut g, "LinesBox.iAfter");
+        function(&mut g, &format!("set LinesBox.iLine to {line}")).unwrap();
+        g.frames(1);
+        assert_eq!(number(&mut g, "LinesBox.iAfter") - was, 1.0, "line {line}: the script goes on");
+        assert_eq!(number(&mut g, "LinesBox.iSecond"), number(&mut g, "LinesBox.iAfter"), "line {line}: its second block too");
+        for r in ["LinesBox", "LinesOther", "player"] {
+            let hit = if r == on { 1.0 } else { 0.0 };
+            assert_eq!(number(&mut g, &format!("{r}.GetDisabled")), if disables { hit } else { 0.0 }, "line {line}: {r}");
+            assert_eq!(mark(&mut g, r), if disables { 0.0 } else { 5.0 * hit }, "line {line}: {r}");
+        }
+        if line >= 6 {
+            assert_eq!(number(&mut g, "LinesPassed"), 1.0, "line {line}: the function goes on");
+        }
+        assert_eq!(call_failed(&g), 0, "line {line}");
+    }
+}
+
+#[test]
+fn a_function_no_script_calls_stops_unless_a_call_on_a_reference_came_before() {
+    let f = fixture();
+    for (call, error) in [
+        ("rNone.Disable", "Disable called on an empty reference"),
+        ("rNone.AuxiliaryVariableSetFloat \"*_mark\" 5", "auxiliaryvariablesetfloat called on no reference"),
+    ] {
+        let mut g = game(&f);
+        for before in ["", "set fX to player.GetPos X"] {
+            let ran = function(&mut g, &format!("ref rNone\nfloat fX\n{before}\n{call}\nset LinesPassed to 1"));
+            assert_eq!(ran.unwrap_err(), error, "{before}");
+            assert_eq!(number(&mut g, "LinesPassed"), 0.0, "{call} after {before:?}");
+        }
+        function(&mut g, &format!("ref rNone\nLinesOther.GetDisabled\n{call}\nset LinesPassed to 1")).unwrap();
+        assert_eq!(number(&mut g, "LinesPassed"), 1.0, "{call}");
+        let acted = number(&mut g, "LinesOther.GetDisabled") + number(&mut g, "LinesOther.AuxiliaryVariableGetFloat \"*_mark\"");
+        assert!(acted > 0.0, "{call} acts on the reference of the call before");
+    }
+}
+
+#[test]
+fn a_result_script_is_as_it_was() {
+    // Not measured: one of the game's functions is skipped, an extender's stops the script.
+    let f = fixture();
+    let mut g = game(&f);
+    g.run_source("ref rNone\nLinesOther.GetDisabled\nrNone.Disable\nset LinesPassed to 1", RunCtx::default()).unwrap();
+    assert_eq!((number(&mut g, "LinesPassed"), number(&mut g, "LinesOther.GetDisabled")), (1.0, 0.0));
+    g.run_source("ref rNone\nrNone.TogglePurgeOnUnload 1\nset LinesPassed to 2", RunCtx::default()).unwrap();
+    assert_eq!(number(&mut g, "LinesPassed"), 1.0);
+}
+
+#[test]
+fn a_quest_that_resets_itself_finishes_its_run_and_keeps_running() {
+    let f = fixture();
+    let mut g = game(&f);
+    g.frames(3);
+    assert_eq!(number(&mut g, "ResetsEnded"), 1.0, "the run it reset itself in goes on");
+    assert_eq!(number(&mut g, "ResetsQuest.iKept"), 0.0, "its variables are 0 afterwards");
+    let runs = number(&mut g, "ResetsQuest.iRuns");
+    g.frames(3);
+    assert!(number(&mut g, "ResetsQuest.iRuns") > runs, "it runs again");
+}
+
+#[test]
+fn an_encounter_whose_list_gives_nobody_is_placed_once() {
+    // In the original a script like this one would place its encounter again on every run
+    // should the list give nobody and the variable stay empty. Ours always makes the
+    // reference, an actor or not, so the script gets past the line.
+    let f = fixture();
+    let mut g = game(&f);
+    function(&mut g, "set EncounterQuest.iWanted to 1").unwrap();
+    g.frames(5);
+    assert_eq!((number(&mut g, "EncounterQuest.iPlaced"), number(&mut g, "EncounterQuest.iWanted")), (1.0, 0.0));
+}

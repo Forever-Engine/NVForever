@@ -574,24 +574,46 @@ function does. Tests run the VM in strict mode; the game runs it in lenient mode
   §2.6 runs the same statements as a jump by the stored count [hypothesis, from 5A].
 - Calls: the explicit reference (`Ref.Func`, the `0x001C` prefix or `r` before `X`) is
   resolved first, then every argument (references through the reference list; `SCRV`
-  entries read the local variable), then `Host::call`. **A call on an empty reference
-  variable, on a line of its own, stops a quest script, and a function it calls; an object
-  script goes on.** That holds for the game's own functions and an extender's alike; in a
-  `set`, `if` or `let` line every script goes on [observed: capture
-  p169_empty_reference_calls_10551; observer check
-  10551-extender-call-on-an-empty-reference]. Where the script goes on, the call acts on
-  the reference the last call on a line of its own used, else on the object the script runs
-  on; a function called from an object script has that object, and one that a plugin runs
-  through CallFunction has none and stops, unless such a call came before (o5_00's had a
-  `player.` call) [observed: captures p170, p171, p172, the same check]. A quest script
-  stops whatever came before, its later blocks of the event too. NellisArtilleryScript's
-  call stands in an `if` (#1600). **NVForever does not follow this yet**: a game function called so gives 0 and
-  every script goes on (since 2026-11-05), traced as `call_failed`, once per (script
-  record, function): a record's script runs every frame, so a repeated failure would trace
-  every frame (#1112); result, stage and console scripts trace every time [design]. An
-  extender's function called so stops every script, traced as a script error, inside a
-  `let` too (#9364). Issue #10586 is
-  to bring in the measured rule.
+  entries read the local variable), then `Host::call`. A call on an empty
+  reference is the next point.
+- **A call on an empty reference**, for the game's own functions and an extender's alike
+  [observed: captures p169_empty_reference_calls_10551, p170_empty_reference_self_10551,
+  p171_empty_reference_last_10551 and p172_empty_reference_player_10551 (#10551), p180
+  (#10586); 1.4.0.525, xNVSE 6.4.9, JIP LN 57.30]:
+
+  | Where the call stands | What happens |
+  |---|---|
+  | Quest script, a line of its own | the script stops for this run, whatever came before: the rest of the block and its later blocks of the event do not run. What was set before stays set, and the next run starts from the top. The same for a variable whose reference was deleted, which reads 0 |
+  | Object script, a line of its own | goes on; the call acts on the reference the last call on a line of its own used, else on the script's own object |
+  | Function called from a quest script | the function stops, the script that called it goes on (tried only with no call before) |
+  | Function called from an object script | goes on, and acts on the calling object |
+  | Function a plugin runs (CallFunction, no calling object) | stops; after a `player.` call on a line of its own it goes on and acts on the player. A `set … to player.X` does not count as such a call |
+  | In a `set`, `if` or `let`, any script | goes on: a `set` gives 0, an `if` reads 0, a `let` leaves its variable as it was |
+
+  That a call after one on a live *variable* acts on that variable's reference is
+  [hypothesis]: neither the script's object nor the player was turned, and its own heading
+  could not be read. NVForever follows the table (`Exec::empty_line_call`,
+  `Vm::line_call`; #10586), except the `let`, which stops the script until #9364 is in.
+  What it adds:
+  - A function goes on after its caller's last call on a line of its own, too [observed:
+    captures w4g_05 and w4g_06, where a function that names an empty reference goes on
+    after the function that called it called on the player; hypothesis: that it acts on
+    that reference, and that it is the same for a quest's script].
+  - Each block starts with no such call before it, and one with no calling reference
+    changes nothing [hypothesis].
+  - Not measured, and left as they were: result, stage, dialogue, terminal, effect, item
+    and console scripts, a function a plugin runs with a calling object, and a calling
+    reference that is itself an expression (`a[0].Disable`). There one of the game's
+    functions gives 0 and the script goes on, an extender's called by name stops it.
+  - Functions measured to take an empty reference themselves (`SetClass`, `ProjectUITile`
+    and the others of `Host::allows_null_receiver`) still do, in every script.
+  - One of the game's functions called so is traced as `call_failed`, once per (script
+    record, function), as a record's script runs every frame (#1112); result, stage and
+    console scripts trace every time. An extender's that stops a script is traced as a
+    script error [design].
+
+  NellisArtilleryScript's call stands in an `if`, so its script goes on (#1600). The quest
+  scripts the rule can reach: `fnvtool script empty-refs`.
 - **Return ends the script for this run**, not just its block: a later block of the same
   event does not run [documented: GECK wiki Adding an Options Menu, owner export 2026-10-09; script-language.md
   §7.3 row 2, which lists the five shipped units where this can matter].

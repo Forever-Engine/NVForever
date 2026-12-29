@@ -11,7 +11,7 @@ use crate::quest::{QuestState, STAGE_COMPLETE, STAGE_FAIL};
 use crate::trace::{Event, EventKind};
 use fnv_script::ir::{Arg, Block, RefIndex, Stmt, VarRef, VarSlot};
 use fnv_script::unit::{RefSlot, VarType};
-use fnv_script::vm::{to_int_storage, ArgValue, Host, RunOpts, Value, Vm, VmError};
+use fnv_script::vm::{to_int_storage, ArgValue, EmptyLine, Host, RunOpts, Value, Vm, VmError};
 use fnv_sim::world::{Outcome, Snapshot};
 use fnv_sim::{FormId, World};
 use rand_chacha::ChaCha8Rng;
@@ -3919,6 +3919,9 @@ pub struct Game<'a> {
     /// traced: a record's script runs every frame, so the failure is traced the first
     /// time only (`Exec::call`). Not part of the saved state.
     empty_ref_traced: BTreeSet<(u32, u16)>,
+    /// The function call being made: the reference its caller's last call on a line of its
+    /// own named (`Exec::line_ref`).
+    caller_line_ref: Option<FormId>,
     /// Game time of the next scan for actors whose package choice is due (`crate::ai`).
     pub(crate) package_scan_due: f64,
     /// The turns of the periodic package choice that come before that scan: the time (its
@@ -5499,6 +5502,7 @@ impl<'a> Game<'a> {
             runtime_error_dispatching: false,
             mcm_script_errors: BTreeMap::new(),
             empty_ref_traced: BTreeSet::new(),
+            caller_line_ref: None,
             package_scan_due: 0.0,
             package_queue: BTreeSet::new(),
             package_stats: Default::default(),
@@ -6259,13 +6263,16 @@ impl<'a> Game<'a> {
         };
         let wait = vm.take_wait();
         drop(vm);
+        let stopped = ex.stopped;
         drop(ex);
         drop(guard);
         match r {
             Ok(exit) => (exit == fnv_script::vm::Exit::Returned, wait),
+            // Traced where it happened (`Exec::empty_line_call`).
+            Err(VmError::EmptyReference(_)) => (stopped, None),
             Err(e) => {
                 self.emit(EventKind::ScriptError { unit: unit.key(), error: e.to_string() });
-                (false, None)
+                (stopped, None)
             }
         }
     }
@@ -6871,6 +6878,11 @@ impl<'a> Game<'a> {
         let mut run = FunctionRunGuard::enter(&mut budget, UdfFrame { value: None, caller: None, shared_capture: None });
         let seconds = Some(run.stateless_udf_seconds());
         let mut ex = Exec::new(&mut run, unit, Locals::Temp(BTreeMap::new()), ctx, seconds).profiled();
+        // A function a plugin runs. Every capture of one had no calling object: with one it
+        // stays as it was (#10586).
+        if ctx.self_ref.is_none() {
+            ex.stands = Stands::Function;
+        }
         let result = {
             let mut vm = Vm::new(&data.table, &mut ex, opts);
             let mut bound = Ok(());
@@ -7367,9 +7379,12 @@ impl<'a> Game<'a> {
             }
             _ => (None, None),
         };
+        let line_ref = self.caller_line_ref.take();
         let mut guard = FunctionRunGuard::enter(self, UdfFrame { value: None, caller, shared_capture });
         let ctx = RunCtx { self_ref, ..ctx };
         let mut ex = Exec::new(&mut guard, unit, locals, ctx, seconds).profiled();
+        ex.stands = Stands::Function;
+        ex.line_ref = line_ref;
         let mut vm = Vm::new(&data.table, &mut ex, opts);
         let mut result = Ok(());
         let mut lambda_value = None;
@@ -13529,12 +13544,36 @@ impl<'a> Game<'a> {
     }
 }
 
+/// What kind of script an [`Exec`] runs, for a call on an empty reference on a line of its
+/// own (docs/spec-notes/scripts.md §4.2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Stands {
+    /// A quest's script: it stops there, whatever came before.
+    Quest,
+    /// The script of a placed reference: the call acts on the reference the last call on a
+    /// line of its own named, else on its own.
+    Object,
+    /// A user-defined function: as an object's script where it has a calling object or such
+    /// a call came before, else as a quest's.
+    Function,
+    /// Result, stage, dialogue, terminal, effect, item and console scripts: not measured.
+    Other,
+}
+
 /// The host the VM runs against for one script run.
 struct Exec<'g, 'a> {
     game: &'g mut Game<'a>,
     unit: &'a Compiled,
     locals: Locals,
     ctx: RunCtx,
+    stands: Stands,
+    /// The reference the last call on a line of its own named: in this run, else in the
+    /// script that called this function [observed: captures w4g_05 and w4g_06, a function
+    /// that names an empty reference goes on after its caller called on the player;
+    /// hypothesis: that it acts on the player, and that a quest's script is no other].
+    line_ref: Option<FormId>,
+    /// A call on an empty reference stopped the run.
+    stopped: bool,
     seconds: Option<f64>,
     /// The script profiler times this run ([`Exec::profiled`]); its Drop ends the run.
     profiled: Option<crate::script_profile::Shared>,
@@ -13545,7 +13584,25 @@ impl<'g, 'a> Exec<'g, 'a> {
         if let Locals::Shared(slot) = locals {
             game.pin_lambda_capture(slot);
         }
-        Self { game, unit, locals, ctx, seconds, profiled: None }
+        let stands = match &locals {
+            Locals::Instance(InstKey::Quest { .. }) => Stands::Quest,
+            Locals::Instance(InstKey::Ref { .. }) => Stands::Object,
+            _ => Stands::Other,
+        };
+        Self { game, unit, locals, ctx, stands, line_ref: None, stopped: false, seconds, profiled: None }
+    }
+
+    /// One of the game's functions called on an empty reference, traced: a script record's
+    /// once per function, not every frame.
+    fn trace_empty_call(&mut self, opcode: u16) {
+        if let fnv_script::UnitOwner::Script { form } = self.unit.unit.owner {
+            if !self.game.empty_ref_traced.insert((form, opcode)) {
+                return;
+            }
+        }
+        let name = self.game.data.table.get(opcode).map(|f| f.name.clone()).unwrap_or_default();
+        let unit = self.unit.key();
+        self.game.emit(EventKind::CallFailed { opcode: format!("0x{opcode:04X}"), name, unit, error: "called on an empty reference".into() });
     }
 
     /// This Exec runs the VM over the unit: the script profiler, when on, counts it as a
@@ -13988,32 +14045,19 @@ impl Host for Exec<'_, '_> {
                     if matches!(opcode, 0x1001 | 0x1005 | 0x1023 | 0x102E | 0x1174) {
                         return Ok(Value::ZERO);
                     }
-                    // A call on an empty reference variable is skipped: it gives 0 and
-                    // the script goes on [observed: o5_00, a function script went on to
-                    // its next line, alone and in an `if`; the Nellis artillery's trigger
-                    // script (NellisArtilleryScript) calls CurrentActor2.GetDead with the
-                    // variable unset every frame one actor is inside, and the original's
-                    // barrage fires (owner, issue #1600). The GECK wiki's Ref Variable,
-                    // Eval and Let pages say it stops the script: until 2026-11-05 it did
-                    // here, and the barrage never came; script-language.md §7.3 row 1].
-                    // Traced as `call_failed`. Classic `&&` and `||` evaluate both sides,
-                    // so a reference guarded by `&&` (EDEScript) still makes this call
-                    // every frame, in the original too [observed: o5_01, observer-checks.md
-                    // check 51]. A script record's failure is traced once per function,
-                    // not every frame.
-                    if let fnv_script::UnitOwner::Script { form } = self.unit.unit.owner {
-                        if !self.game.empty_ref_traced.insert((form, opcode)) {
-                            return Ok(Value::ZERO);
-                        }
-                    }
-                    let name = self.game.data.table.get(opcode).map(|f| f.name.clone()).unwrap_or_default();
-                    let unit = self.unit.key();
-                    self.game.emit(EventKind::CallFailed {
-                        opcode: format!("0x{opcode:04X}"),
-                        name,
-                        unit,
-                        error: "called on an empty reference".into(),
-                    });
+                    // In an expression a call on an empty reference gives 0 and the script
+                    // goes on, whatever script it is [observed: captures o5_00 and p169, a
+                    // `set` and an `if`; the Nellis artillery's trigger script
+                    // (NellisArtilleryScript) calls CurrentActor2.GetDead with the variable
+                    // unset every frame one actor is inside, and the original's barrage
+                    // fires (owner, issue #1600)]. On a line of its own it does so only in
+                    // the scripts nobody has measured (`Stands::Other`); the others never
+                    // come here (`Exec::empty_line_call`, scripts.md §4.2). Traced as
+                    // `call_failed`. Classic `&&` and `||` evaluate both sides, so a
+                    // reference guarded by `&&` (EDEScript) still makes this call every
+                    // frame, in the original too [observed: o5_01, observer-checks.md
+                    // check 51].
+                    self.trace_empty_call(opcode);
                     return Ok(Value::ZERO);
                 }
             },
@@ -14038,6 +14082,28 @@ impl Host for Exec<'_, '_> {
             in_condition: false,
         };
         Ok(self.game.dispatch_function(&ctx, args, self.seconds).unwrap_or(Value::ZERO))
+    }
+
+    fn empty_line_call(&mut self, opcode: Option<u16>) -> EmptyLine {
+        let target = match self.stands {
+            Stands::Other => return EmptyLine::Unmeasured,
+            Stands::Quest => None,
+            Stands::Object | Stands::Function => self.line_ref.or(self.ctx.self_ref),
+        };
+        match target {
+            Some(form) => EmptyLine::ActsOn(form.0),
+            None => {
+                self.stopped = true;
+                if let Some(opcode) = opcode {
+                    self.trace_empty_call(opcode);
+                }
+                EmptyLine::Stop
+            }
+        }
+    }
+
+    fn line_call_on(&mut self, form: u32) {
+        self.line_ref = Some(FormId(form));
     }
 
     fn no_reference_call(&mut self, name: &str, on: Option<Value>, call: &fnv_script::ir::XCall) {
@@ -14267,7 +14333,9 @@ impl Host for Exec<'_, '_> {
             }
             _ => None,
         };
+        self.game.caller_line_ref = self.line_ref;
         let r = self.game.run_function_with_seconds(f, on, args, caller, (ctx, self.seconds));
+        self.game.caller_line_ref = None;
         if let Some(slot) = console_slot {
             if let Some(c) = self.game.lambda_captures.get(slot).and_then(Option::as_ref).map(|c| c.vars.clone()) {
                 self.game.console_locals.values = c;
