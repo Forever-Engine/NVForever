@@ -7451,17 +7451,19 @@ fn aimed_blow<T>(real_time: bool, lands: bool, trace: impl FnOnce() -> Option<T>
     Some(if lands { vec![hit] } else { Vec::new() })
 }
 
-/// Whether a player melee strike is an ordinary (non-power, non-automatic, non-VATS,
-/// non-unarmed-special) melee weapon swing that selects a single primary target (#10187).
+/// Whether a player melee strike takes the one-target choice (#10187, #10289):
+/// ordinary weapon swings, power attacks and unarmed swings do; automatic melee,
+/// queued special attacks and VATS do not.
 fn is_ordinary_melee_weapon_swing(
-    unarmed: bool,
     automatic: bool,
-    power: Option<fnv_combat::melee::PowerDir>,
     special: bool,
     vats_mark: bool,
     vats_special: bool,
 ) -> bool {
-    !unarmed && !automatic && power.is_none() && !special && !vats_mark && !vats_special
+    // #10289: power attacks and unarmed swings join the ordinary weapon swing in the
+    // one-target choice (the original hit one person with each); automatic melee,
+    // queued special attacks and V.A.T.S. blows stay as they were (not measured).
+    !automatic && !special && !vats_mark && !vats_special
 }
 
 /// Melee and unarmed attacks (see the module notes).
@@ -7619,11 +7621,6 @@ fn melee(
         }
     }
     if let Some(power) = strike {
-        let unarmed = Some(id) == c.fists
-            || script.as_deref().and_then(|s| s.rt.as_ref()).is_some_and(|rt| {
-                rt.game.data.weapon_skills.get(&id).copied() == Some(fnv_game::actor_values::UNARMED as i64)
-            })
-            || w.skill.as_deref().is_some_and(|s| s.eq_ignore_ascii_case("Unarmed"));
         // The special move chosen as the swing started (its clip is playing).
         let special = c.special_swing.take();
         let power_mult = power.map_or(1.0, |d| d.damage(&c.rules));
@@ -7681,7 +7678,7 @@ fn melee(
                 if hits.len() > fan {
                     info!("combat: swing reaches {} actors (reach {reach:.0}), {} of them out of the fan of rays at eye height", hits.len(), hits.len() - fan);
                 }
-                if is_ordinary_melee_weapon_swing(unarmed, w.automatic, power, special.is_some(), vats_mark.is_some(), vats_special.is_some()) {
+                if is_ordinary_melee_weapon_swing(w.automatic, special.is_some(), vats_mark.is_some(), vats_special.is_some()) {
                     let straight_ahead = world
                         .ray(eye, vec::add(eye, vec::scale(player.look_dir(), reach)), &[PLAYER])
                         .and_then(|h| h.actor);
@@ -11147,14 +11144,13 @@ mod tests {
 
     #[test]
     fn ordinary_melee_weapon_swing_predicate_excludes_special_and_non_ordinary_attacks() {
-        use fnv_combat::melee::PowerDir;
-        assert!(is_ordinary_melee_weapon_swing(false, false, None, false, false, false));
-        assert!(!is_ordinary_melee_weapon_swing(true, false, None, false, false, false));
-        assert!(!is_ordinary_melee_weapon_swing(false, true, None, false, false, false));
-        assert!(!is_ordinary_melee_weapon_swing(false, false, Some(PowerDir::Stand), false, false, false));
-        assert!(!is_ordinary_melee_weapon_swing(false, false, None, true, false, false));
-        assert!(!is_ordinary_melee_weapon_swing(false, false, None, false, true, false));
-        assert!(!is_ordinary_melee_weapon_swing(false, false, None, false, false, true));
+        // Ordinary weapon swings, unarmed swings and power attacks all take the
+        // one-target choice (#10289); automatic, special and V.A.T.S. do not.
+        assert!(is_ordinary_melee_weapon_swing(false, false, false, false));
+        assert!(!is_ordinary_melee_weapon_swing(true, false, false, false));
+        assert!(!is_ordinary_melee_weapon_swing(false, true, false, false));
+        assert!(!is_ordinary_melee_weapon_swing(false, false, true, false));
+        assert!(!is_ordinary_melee_weapon_swing(false, false, false, true));
     }
 
     #[test]
