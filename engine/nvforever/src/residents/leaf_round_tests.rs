@@ -122,6 +122,7 @@ impl Yard {
             now: self.now,
             stats: &mut stats,
             held: &held,
+            staggered: &HashMap::new(),
             refusals: &mut self.refusals,
             rounds: &mut self.rounds,
             coasting: &mut coasting,

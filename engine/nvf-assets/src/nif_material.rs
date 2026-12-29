@@ -1026,6 +1026,11 @@ pub struct NifSurface {
     pub decal: bool,
     /// An alpha-tested shape whose edges stay hard ([`soft_edges`] is not applied).
     pub hard_edges: bool,
+    /// An alpha-tested shape whose base texture is black wherever it is clear (a DXT1 with
+    /// clear texels, `nif_spawn::clear_texels_black`): its soft edge ([`soft_edges`]) takes
+    /// the shape's colour from the texels around it instead of running to black (#10198,
+    /// nif_material.wesl `edge_own_colour`).
+    pub clear_black: bool,
     /// The shape's sun shadows are those of the shade light (module docs, "Shade light"),
     /// where the view has one.
     pub shade_light: bool,
@@ -1209,6 +1214,7 @@ pub struct NifSurfaceUniform {
     pub emissive_rule: Vec4,
     pub holes: Vec4,
     pub holes_edge: Vec4,
+    /// [`NifSurface::soft`], w [`NifSurface::clear_black`].
     pub soft: Vec4,
     /// [`NifSurface::pipboy_a`], [`NifSurface::pipboy_b`].
     pub pipboy_a: Vec4,
@@ -1232,7 +1238,7 @@ pub const REFRACTION_SCREEN: f32 = 0.1;
 
 impl From<&NifSurface> for NifSurfaceUniform {
     fn from(s: &NifSurface) -> Self {
-        NifSurfaceUniform { falloff: s.falloff, alpha_cut: s.alpha_cut, add_whole: s.add_whole, refraction: s.refraction * REFRACTION_SCREEN, fire_period: s.fire_period, emissive_rule: s.emissive_rule, holes: s.holes, holes_edge: s.holes_edge, soft: s.soft, pipboy_a: s.pipboy_a, pipboy_b: s.pipboy_b, terrain: Vec4::new(if crate::terrain_sampling::repeat_valid(s.terrain_repeat) { s.terrain_repeat } else { 0.0 }, s.metal_gain, s.outfit_kind, if s.skin_body { 1.0 } else { 0.0 }), env: s.env, env_how: s.env_how }
+        NifSurfaceUniform { falloff: s.falloff, alpha_cut: s.alpha_cut, add_whole: s.add_whole, refraction: s.refraction * REFRACTION_SCREEN, fire_period: s.fire_period, emissive_rule: s.emissive_rule, holes: s.holes, holes_edge: s.holes_edge, soft: s.soft.with_w(if s.clear_black { 1.0 } else { 0.0 }), pipboy_a: s.pipboy_a, pipboy_b: s.pipboy_b, terrain: Vec4::new(if crate::terrain_sampling::repeat_valid(s.terrain_repeat) { s.terrain_repeat } else { 0.0 }, s.metal_gain, s.outfit_kind, if s.skin_body { 1.0 } else { 0.0 }), env: s.env, env_how: s.env_how }
     }
 }
 
@@ -1390,6 +1396,7 @@ impl Default for NifSurface {
             refract: false,
             decal: false,
             hard_edges: false,
+            clear_black: false,
             shade_light: false,
             depth_write: false,
             first_person: false,
@@ -2918,6 +2925,28 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// #10198: on a texture whose clear texels are black, a filtered texel is the shape's
+    /// colour times its alpha, so the sum of some divided by its alpha is that colour, also
+    /// past the cutoff and where the nearest texel is all black. The shader has the rule, in
+    /// both ways of drawing a soft edge, where the texel is not wholly the shape's.
+    #[test]
+    fn a_soft_edge_over_black_clear_texels_takes_the_shapes_own_colour() {
+        let own = |samples: &[(f32, f32)]| {
+            let (rgb, a) = samples.iter().fold((0.0, 0.0), |(c, a), (w, alpha)| (c + w * 0.4 * alpha, a + w * alpha));
+            rgb / f32::max(a, 0.00001)
+        };
+        for samples in [&[(1.0, 0.3), (0.05, 0.4)][..], &[(1.0, 0.0), (0.05, 0.0), (0.01, 0.0), (0.002, 0.1)]] {
+            assert!((own(samples) - 0.4).abs() < 1e-5, "{samples:?}");
+        }
+        let shader = include_str!("nif_material.wesl");
+        assert!(shader.contains("return sum.rgb / max(sum.a, 0.00001);"));
+        for def in ["SOFT_EDGES", "PREPASS_COVERAGE"] {
+            assert!(shader.contains(&format!("@if({def} && VERTEX_UVS_A) if surface.soft.w > 0.0 && edge_texel_alpha < 1.0 {{")), "{def}");
+        }
+        assert_eq!(NifSurfaceUniform::from(&NifSurface { clear_black: true, ..default() }).soft, Vec4::W);
+        assert_eq!(NifSurfaceUniform::from(&NifSurface::default()).soft, Vec4::ZERO);
     }
 
     #[test]

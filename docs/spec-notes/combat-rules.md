@@ -1722,6 +1722,7 @@ From the ESM audit (gap 5). Code: `fnv_combat::data::ProjectileStats::lands_as_w
   - The clip is the one for where the hit landed: `mt_hithead`, `mt_hittorso`,
     `mt_hitarmleft`/`right` or `mt_hitlegleft`/`right` (`idleanims`, the `_male`
     folder) [observed: the clips exist; design: which location plays which].
+  - Its clip moves the actor, and a wall stops it (#10463; actors.md §8.14).
   - The log names each one ("hit reaction: … staggers").
 - **Power attacks break blocks** (`damage::against_block`) [design: the owner's
   request, 2026-10-16; no page documents the original's rule]: a power attack (the

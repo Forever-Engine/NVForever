@@ -204,6 +204,42 @@ mod steady_sights_tests;
 /// The shooter's id for projectiles (the player has no hit volume).
 const PLAYER: ActorId = u64::MAX;
 
+/// How many times their own speed scripts play the player's weapon clips
+/// (SetAnimSequenceFrequency), and where a script's set time moved one (nvforever
+/// `clip_edits.rs`); set by the body, 1 without.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ScriptClips {
+    pub attack: f32,
+    pub reload_open: f32,
+    pub reload: f32,
+    pub jam: f32,
+    /// Seconds of the cycle skipped (back: negative), and whether the attack's clip did
+    /// rather than a reload's or a jam's. Combat takes it.
+    pub skip: Option<(bool, f32)>,
+}
+
+impl Default for ScriptClips {
+    fn default() -> Self {
+        ScriptClips { attack: 1.0, reload_open: 1.0, reload: 1.0, jam: 1.0, skip: None }
+    }
+}
+
+impl ScriptClips {
+    /// How much further than `dt` seconds scripts moved the clip of `part` on in them.
+    pub fn take_beyond(&mut self, part: Option<fnv_combat::attack::ClipPart>, dt: f32) -> f32 {
+        use fnv_combat::attack::ClipPart;
+        let skip = self.skip.take();
+        let Some(part) = part else { return 0.0 };
+        let rate = match part {
+            ClipPart::Attack => self.attack,
+            ClipPart::ReloadOpen => self.reload_open,
+            ClipPart::Reload => self.reload,
+            ClipPart::Jam => self.jam,
+        };
+        dt * (rate - 1.0) + skip.filter(|(attack, _)| *attack == (part == ClipPart::Attack)).map_or(0.0, |s| s.1)
+    }
+}
+
 /// What the player body and the combat systems tell each other.
 #[derive(Resource, Default, Debug, Clone)]
 pub struct WeaponAnim {
@@ -227,6 +263,8 @@ pub struct WeaponAnim {
     /// weapon's Animation and Animation Attack multipliers and the Modify Attack Speed
     /// perks; the shot cycle takes the same share of time. 0 before combat has set it.
     pub attack_rate: f32,
+    /// Set by the body: what scripts do to these clips.
+    pub script: ScriptClips,
     /// Set by combat: how fast the draw and holster clips play (the Equip Speed perks:
     /// Quick Draw); the draw and holster take the same share of time. 0: read as 1.
     pub equip_rate: f32,
@@ -5383,6 +5421,11 @@ pub(crate) fn fire(
     // The weapon's cycle goes at the player's own pace while a VATS camera shot plays (its
     // Player time multiplier), as the body's clips do: a throw leaves at its clip's key.
     let own_dt = dt * vats.as_deref().map_or(1.0, |v| v.player_rate());
+    // A script moved the weapon's clip (its frequency, a set time): the cycle goes with it.
+    let beyond = anim.script.take_beyond(cycle.clip_part(), own_dt);
+    if beyond != 0.0 {
+        cycle.move_clip(beyond);
+    }
     // The player's Hold and Release Throwables tweak: a throw wound up to its release waits
     // there while the trigger is held, and leaves when it is let go [design:
     // docs/design/tweaks.md]. Not VATS mode's throws.
@@ -7548,6 +7591,11 @@ fn melee(
     let own_dt = dt * vats.as_deref().map_or(1.0, |v| v.player_rate());
     let input = MeleeInput { trigger: (control.trigger || vats_tap) && !broken_in_hand(&sim, id), dt: own_dt, forward, right, first: &first, rolls: [c.swing_rng.next_f32(), c.swing_rng.next_f32()], power_override: w.power_attack_override.as_deref(), blocking, instant_power, automatic: w.automatic.then(|| automatic_blow_interval(&w)) };
     let mut strike = None;
+    // A script moved the blow's clip (its frequency, a set time): the blow goes with it.
+    let beyond = anim.script.take_beyond(Some(fnv_combat::attack::ClipPart::Attack), own_dt);
+    if let Some(s) = c.swings.swing.as_mut().filter(|_| beyond != 0.0) {
+        s.t += beyond;
+    }
     for e in c.swings.tick(input, &c.tuning, SwingTiming::of(None, None, None, speed, fallback)) {
         match e {
             MeleeEvent::Started { stem, power, chained } => {
