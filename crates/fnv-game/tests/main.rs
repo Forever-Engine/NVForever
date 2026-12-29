@@ -86,6 +86,7 @@ mod fixtures_data;
 mod first_person_menu_clock;
 mod friend_hit_condition;
 mod functions;
+mod get_all_items_filters;
 mod game_clock;
 mod title_menu_group;
 mod guest_quest_enables;
