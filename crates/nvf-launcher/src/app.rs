@@ -2752,10 +2752,7 @@ impl App {
             let status = self.message.clone();
             skin_paint::row(ui, style_h.is_some(), |ui| {
                 let p = theme::p();
-                skin_paint::words(ui, ground, p.panel, p.weak, p.text, |ui, ink| ui.label(RichText::new(shown_version(version())).size((bar_h * 0.42).clamp(10.0, 22.0)).strong().color(ink)));
-                if Channel::this() == Channel::Nightly {
-                    nightly_badge(ui, (bar_h * 0.26).clamp(10.0, 18.0));
-                }
+                bottom_version(ui, ground, bar_h, version(), Channel::this());
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     ui.add_enabled_ui(!running, |ui| {
                         theme::menu_button(ui, RichText::new("More").size((bar_h * 0.26).clamp(10.0, 28.0)), |ui| {
@@ -10114,12 +10111,12 @@ impl App {
         skin_paint::section(ui, "VERSION");
         card(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.horizontal(|ui| {
-                ui.label(format!("NVForever {}", shown_version(version())));
-                if Channel::this() == Channel::Nightly {
-                    nightly_badge(ui, 12.0);
-                }
-            });
+            let ver_text = format!("NVForever {}", shown_version(version()));
+            if Channel::this() == Channel::Nightly {
+                ui.label(RichText::new(ver_text).strong().color(theme::p().accent_text)).on_hover_text(NIGHTLY_HOVER);
+            } else {
+                ui.label(ver_text);
+            }
             self.channel_row(ui);
             let install = self.place();
             let kept = install.as_ref().ok().and_then(|p| p.previous_version(version()));
@@ -10324,11 +10321,22 @@ fn megabytes(b: u64) -> String {
 /// Why the Stable / Nightly switch is off in the AppImage (docs/linux-appimage.md).
 const APPIMAGE_NO_NIGHTLY: &str = "Nightly builds have no AppImage. The .tar.gz from the release page has the switch; both use the same settings and mods.";
 
-/// The NIGHTLY mark beside the version (docs/design/nightly-channel.md §7).
-fn nightly_badge(ui: &mut egui::Ui, size: f32) {
-    Frame::new().fill(theme::p().gold).corner_radius(theme::p().radius(3)).inner_margin(Margin::symmetric(5, 1)).show(ui, |ui| {
-        ui.label(RichText::new("NIGHTLY").size(size).strong().color(theme::p().on_gold));
-    }).response.on_hover_text("An experimental build of the newest code, made every day and checked only by the automatic tests.");
+/// Hover text on the version label in a nightly build (docs/design/nightly-channel.md §7).
+const NIGHTLY_HOVER: &str = "An experimental build of the newest code, made every day and checked only by the automatic tests.";
+
+/// The version label at the left of the bottom bar: muted on Stable, accented with a hover
+/// explanation on Nightly (docs/design/nightly-channel.md §7).
+fn bottom_version(ui: &mut egui::Ui, ground: &str, bar_h: f32, ver: &str, channel: Channel) -> egui::Response {
+    let p = theme::p();
+    let wish = if channel == Channel::Nightly { p.accent_text } else { p.weak };
+    let resp = skin_paint::words(ui, ground, p.panel, wish, p.text, |ui, ink| {
+        ui.label(RichText::new(shown_version(ver)).size((bar_h * 0.42).clamp(10.0, 22.0)).strong().color(ink))
+    });
+    if channel == Channel::Nightly {
+        resp.on_hover_text(NIGHTLY_HOVER)
+    } else {
+        resp
+    }
 }
 
 // ---- The Stable / Nightly switch (crate::channel, docs/design/nightly-channel.md §5-§7) ----
@@ -12716,6 +12724,58 @@ mod countdown_tests {
         assert_eq!((pill.fill, pill.rect.height(), pill.rect.center()), (theme::p().selected, 34.0, egui::pos2(500.0, 30.0)));
     }
 }
+
+#[cfg(test)]
+mod bottom_version_tests {
+    use super::*;
+    use crate::skin_paint::tests::{frame, grille};
+
+    fn text_shapes(shapes: &[egui::Shape]) -> Vec<(String, Color32)> {
+        shapes.iter().filter_map(|s| {
+            if let egui::Shape::Text(t) = s {
+                let own = t.galley.job.sections.first().map_or(Color32::PLACEHOLDER, |sec| sec.format.color);
+                let ink = t.override_text_color.unwrap_or(if own == Color32::PLACEHOLDER { t.fallback_color } else { own });
+                Some((t.galley.text().to_string(), ink))
+            } else {
+                None
+            }
+        }).collect()
+    }
+
+    #[test]
+    fn nightly_bottom_version_has_no_badge_and_does_not_stretch() {
+        let p = theme::builtin("mojave").palette;
+        theme::set_palette(p);
+        let (worn, ctx) = grille();
+        let h = std::cell::Cell::new(0.0);
+        let shapes = frame(&ctx, Some(worn), |ui| {
+            skin_paint::row(ui, true, |ui| {
+                h.set(bottom_version(ui, "bottom_bar", 48.0, "20261229.1", Channel::Nightly).rect.height());
+            });
+        });
+        let said = text_shapes(&shapes);
+        assert_eq!(said.iter().map(|(t, _)| t.as_str()).collect::<Vec<_>>(), ["Nightly 29 Dec 2026"]);
+        assert!(!said.iter().any(|(t, _)| t == "NIGHTLY"), "no separate NIGHTLY badge: {said:?}");
+        assert!(!shapes.iter().any(|s| matches!(s, egui::Shape::Rect(r) if r.fill == p.gold)), "no gold badge fill: {shapes:?}");
+        assert!(h.get() > 0.0 && h.get() < 40.0, "label must hug text height, not stretch to bar height: {}", h.get());
+    }
+
+    #[test]
+    fn unstyled_bottom_version_accents_nightly_and_mutes_stable() {
+        let p = theme::builtin("mojave").palette;
+        theme::set_palette(p);
+        let ctx = egui::Context::default();
+        let nightly = frame(&ctx, None, |ui| {
+            bottom_version(ui, "bottom_bar", 48.0, "20261229.1", Channel::Nightly);
+        });
+        let stable = frame(&ctx, None, |ui| {
+            bottom_version(ui, "bottom_bar", 48.0, "0.9.2", Channel::Stable);
+        });
+        let nightly_text = text_shapes(&nightly);
+        let stable_text = text_shapes(&stable);
+        assert_eq!(nightly_text, [("Nightly 29 Dec 2026".to_string(), p.accent_text)]);
+        assert_eq!(stable_text, [("v0.9.2".to_string(), p.weak)]);
+    }
 
 #[cfg(test)]
 mod codemods_gate_tests {
