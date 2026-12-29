@@ -477,3 +477,78 @@ fn record_fields_remaps_formids_from_override_plugin_master_table() {
     assert_eq!(num(&mut g, "GetClimateNthWeatherType ModClimate 0"), f64::from(mod_wthr_global));
     assert_eq!(num(&mut g, "GetClimateNthWeatherGlobal ModClimate 0"), f64::from(mod_glob_global));
 }
+
+#[test]
+fn refresh_current_climate_bumps_generation_and_overlays_session_climate_edits() {
+    let f = fixture();
+    let world = World::new(&f.forms, &f.refs, SimConfig::default());
+    let mut g = fnv_extender::new_game(&f.data, world, GameConfig { strict: true, ..GameConfig::default() });
+    enter(&mut g, EXT_MAIN);
+    assert_eq!(g.current_climate(), Some(FormId(CLMT_A)));
+    assert_eq!(g.climate_refresh_gen(), 0);
+
+    // Edit climate traits, textures, model, and weather table in session.
+    q(
+        &mut g,
+        concat!(
+            "SetClimateTraitNumeric ClimateAlpha 0 300\n",
+            "SetClimateTraitNumeric ClimateAlpha 1 420\n",
+            "SetClimateTraitNumeric ClimateAlpha 2 1080\n",
+            "SetClimateTraitNumeric ClimateAlpha 3 1200\n",
+            "SetClimateTraitNumeric ClimateAlpha 4 77\n",
+            "SetClimateTraitNumeric ClimateAlpha 5 3\n",
+            "SetClimateTraitNumeric ClimateAlpha 6 5\n",
+            "SetClimateSunTexture ClimateAlpha \"sky\\custom_sun.dds\"\n",
+            "SetClimateSunGlareTexture ClimateAlpha \"sky\\custom_glare.dds\"\n",
+            "SetClimateNightSkyModel ClimateAlpha \"sky\\custom_stars.nif\"\n",
+            "ClimateAddWeatherType ClimateAlpha TestWeatherStorm 90",
+        ),
+    );
+
+    // RefreshCurrentClimate returns 0, preserves GetCurrentClimate, and increments generation.
+    assert_eq!(num(&mut g, "RefreshCurrentClimate"), 0.0);
+    assert_eq!(g.current_climate(), Some(FormId(CLMT_A)));
+    assert_eq!(g.climate_refresh_gen(), 1);
+    assert_eq!(num(&mut g, "RefreshCurrentClimate"), 0.0);
+    assert_eq!(g.climate_refresh_gen(), 2);
+
+    // session_climate_data overlays all session edits onto an authored fnv_world::sky::Climate.
+    let authored = fnv_world::sky::Climate {
+        form_id: CLMT_A,
+        edid: Some("ClimateAlpha".into()),
+        weathers: vec![fnv_world::sky::WeatherChoice { weather: WTHR_CLEAR, chance: 100, global: None }],
+        sun_texture: Some("sky\\orig_sun.dds".into()),
+        sun_glare_texture: Some("sky\\orig_glare.dds".into()),
+        sunrise: (6.0, 8.0),
+        sunset: (18.0, 20.0),
+        model: Some("sky\\orig_stars.nif".into()),
+        moons: 0xC4,
+        volatility: 0,
+    };
+    let effective = g.session_climate_data(FormId(CLMT_A), authored);
+    assert_eq!(effective.sunrise, (5.0, 7.0));
+    assert_eq!(effective.sunset, (18.0, 20.0));
+    assert_eq!(effective.volatility, 77);
+    assert_eq!(effective.moons, (3 << 6) | 5);
+    assert_eq!(effective.sun_texture.as_deref(), Some("sky\\custom_sun.dds"));
+    assert_eq!(effective.sun_glare_texture.as_deref(), Some("sky\\custom_glare.dds"));
+    assert_eq!(effective.model.as_deref(), Some("sky\\custom_stars.nif"));
+    assert!(effective.weathers.iter().any(|w| w.weather == WTHR_STORM && w.chance == 90));
+
+    // Indoors: RefreshCurrentClimate still returns 0 and increments generation harmlessly.
+    enter(&mut g, ROOM);
+    assert_eq!(g.current_climate(), None);
+    assert_eq!(num(&mut g, "RefreshCurrentClimate"), 0.0);
+    assert_eq!(g.climate_refresh_gen(), 3);
+}
+
+#[test]
+fn climate_refresh_generation_survives_session_transfer() {
+    let f = fixture();
+    let mut startup = game(&f);
+    startup.other.jip12.climate_refresh_gen = 7;
+    let mut loaded = game(&f);
+    assert_eq!(loaded.other.jip12.climate_refresh_gen, 0);
+    loaded.put_session(startup.take_session());
+    assert_eq!(loaded.other.jip12.climate_refresh_gen, 7);
+}

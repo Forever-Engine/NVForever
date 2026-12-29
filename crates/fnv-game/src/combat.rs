@@ -435,6 +435,9 @@ impl Game<'_> {
         if let Some(l) = self.extra.get(&r).and_then(|e| e.level) {
             return l as f64;
         }
+        if let Some(stats) = self.duplicated_npc_stats(r) {
+            return stats.level;
+        }
         let Some((id, d)) = self.stats_source(r) else { return 1.0 };
         if self.acbs_flag(id, d, crate::actor_values::acbs::PC_LEVEL_MULT, |d| d.pc_level_mult) {
             // The fraction is cut off, then the calculated bounds apply [observed: capture
@@ -482,7 +485,8 @@ impl Game<'_> {
         }
         let autocalc = self.acbs_flag(id, d, acbs::AUTOCALC, |d| d.autocalc);
         // The ordinary base AV can include SetAV. Read the resolved Stats data instead.
-        let end = d.attributes.filter(|_| autocalc).map(|a| f64::from(a[(ENDURANCE - STRENGTH) as usize])).unwrap_or_else(permanent_end);
+        let attributes = self.duplicated_npc_stats(r).map(|stats| stats.attributes).or(d.attributes);
+        let end = attributes.filter(|_| autocalc).map(|a| f64::from(a[(ENDURANCE - STRENGTH) as usize])).unwrap_or_else(permanent_end);
         let by_level = if autocalc { (level - 1.0).max(0.0) * setting(self, "fAVDNPCHealthLevelMult", 5.0) } else { 0.0 };
         (d.base_health as f64 + (end - 1.0).max(0.0) * setting(self, "fAVDNPCHealthEnduranceMult", 5.0) + by_level).max(1.0)
     }
@@ -933,7 +937,7 @@ impl Game<'_> {
         }
         let mods = crate::aid::Mods { hit: true, ..crate::aid::Mods::default() };
         let applied = self.apply_magic_item_with(target, item, caster, false, &mods);
-        // OnFire, Poisoned (`crate::combat_lines`).
+        // Poisoned (`crate::combat_lines`).
         self.effect_started_lines(target, caster, &applied);
         applied
     }
@@ -1739,8 +1743,12 @@ impl Game<'_> {
     /// - each stage reached runs OnDestructionStageChange [hypothesis: once per change]
     ///   and its explosion is returned for the engine to set off.
     ///
-    /// `None` when the reference has no destruction data or nothing changed hands.
+    /// `None` when the reference has no destruction data or nothing changed hands, and for a
+    /// co-op guest whose host decides it ([`Game::coop_host_destruction`]).
     pub fn damage_object(&mut self, r: FormId, amount: f64) -> Option<DestructionChange> {
+        if self.coop_host_destruction {
+            return None;
+        }
         self.damage_object_inner(r, amount, ObjectDamage::Hit)
     }
 
@@ -1750,7 +1758,11 @@ impl Game<'_> {
     /// 211 s, and the vertibird 0x000AC3AE did the same]. The wiki's "not already
     /// destroyed" [documented: GECK wiki DamageObject] is not what the game does. An object
     /// a script's SetDestroyed marked is taken the same way [hypothesis: not tried].
+    /// `None` for a co-op guest whose host decides it, as there.
     pub fn script_damage_object(&mut self, r: FormId, amount: f64) -> Option<DestructionChange> {
+        if self.coop_host_destruction {
+            return None;
+        }
         self.damage_object_inner(r, amount, ObjectDamage::Script)
     }
 
@@ -1860,8 +1872,12 @@ impl Game<'_> {
     }
 
     /// Advance burning objects (a stage's self-damage per second) by `dt` seconds; the
-    /// changes that reached new stages, with their references.
+    /// changes that reached new stages, with their references. None for a co-op guest whose
+    /// host burns them down ([`Game::coop_host_destruction`]).
     pub fn destruction_tick(&mut self, dt: f64) -> Vec<(FormId, DestructionChange)> {
+        if self.coop_host_destruction {
+            return Vec::new();
+        }
         self.extra.refresh_index();
         if self.extra.index.burning.is_empty() {
             return Vec::new();
