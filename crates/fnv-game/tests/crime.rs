@@ -587,6 +587,27 @@ fn the_victim_alone_is_no_witness_for_infamy() {
     assert_eq!(deed(Some(SHOPKEEPER_REF)), vec![(FormId(REP_TOWN), 0.0, 30.0)]);
 }
 
+/// #10633: a co-op guest's kill is judged by witnesses who saw the *guest*, not the
+/// hidden host. `crime_witnesses_for` filters detections on the killer it is given.
+#[test]
+fn a_guests_kill_is_witnessed_by_those_who_saw_the_guest() {
+    let f = fixture();
+    let mut g = game(&f);
+    let guest = FormId(STRANGER_REF);
+    g.coop_actors.insert(guest, "B".into());
+    // The bystander sees only the guest, not the host.
+    let t = g.time;
+    g.detection.pairs.insert((FormId(SHOPKEEPER_REF), guest), (Detection { value: 10.0, band: Band::Detected, ..Default::default() }, t));
+    // Judged by the guest's sightings: the shopkeeper is a witness.
+    assert!(g.crime_witnesses_for(Some(guest)).contains(&FormId(SHOPKEEPER_REF)));
+    // Judged by the host's (none): the shopkeeper is not.
+    assert!(!g.crime_witnesses_for(None).contains(&FormId(SHOPKEEPER_REF)));
+    // The no-arg form still judges by the host's player.
+    assert!(!g.crime_witnesses().contains(&FormId(SHOPKEEPER_REF)));
+    // And the kill itself routes through the guest's witnesses (no panic, the kill lands).
+    assert!(g.kill(FormId(TOWNSMAN_REF), Some(guest)));
+}
+
 /// #2456, #2498: a Legionary murdered before a fellow Legionary makes the player an enemy
 /// of every crime-tracking faction of the victim's, the tag faction both are in too, which
 /// also holds a trooper of the Legion's enemy, as the original flags

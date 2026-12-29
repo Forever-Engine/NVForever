@@ -716,7 +716,7 @@ impl Game<'_> {
             match raw_killer.filter(|&k| self.is_coop_actor(k)) {
                 Some(guest) => {
                     let from = self.crimes.notes.len();
-                    let karma = self.player_kills_karma(r, false);
+                    let karma = self.player_kills_karma(r, false, Some(guest));
                     let infamy = self.crimes.notes[from.min(self.crimes.notes.len())..]
                         .iter()
                         .filter_map(|n| match n {
