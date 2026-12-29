@@ -113,8 +113,11 @@ PROBE|w6d6p3_05_cond_penalty_curve_invref|orig=0.670|set0(0.000,0.000)|set1(0.00
 
 ## `GetActorTiltAngle` & `SetActorTiltAngle` (2026-12-28)
 
-- **`GetActorTiltAngle` / `SetActorTiltAngle`** [observed 2026-12-28, Fallout: New Vegas 1.4.0.525 (`040020D0`) + `xNVSE 6.4.9` + `JIP LN NVSE 57.30 (5730)`, 10 official base masters, `GSDocMitchellHouse` (`0x00103DF9`), isolated clean-room staging (read-only `PrintToConsole`; zero writes to game install or Saves), catalog `tools/capture/nvse/catalogs/stubs_b_actor_tilt_angle.json` (`sb_03_actor_tilt_angle`); no DLL, PDB, or third-party source consulted]:
-  - Same-tick output: `TILT_SAME|p0=0.00,0.00,0.00|p1=15.00,-10.00,0.00|ret=0/0/0|doc=0.00->20.00(r=0)|prop=0.00->0.00(r=0)`
-  - Next-frame output: `TILT_NEXT|p=15.00,-10.00|doc=20.00`
+- **`GetActorTiltAngle` / `SetActorTiltAngle`** [observed 2026-12-28, Fallout: New Vegas 1.4.0.525 (`040020D0`) + `xNVSE 6.4.9` + `JIP LN NVSE 57.30 (5730)`, 10 official base masters, `GSDocMitchellHouse` (`0x00103DF9`), isolated clean-room staging (`PrintToConsole`; zero writes to game install or Saves), exact `harness.py emit` run of catalog `tools/capture/nvse/catalogs/stubs_b_actor_tilt_angle.json` (`sb_03_actor_tilt_angle`); no DLL, PDB, or third-party source consulted]:
+  - Same-tick output:
+    - `PROBE|sb_03_actor_tilt_angle|p0=0.00,0.00,0.00|p1=15.00,-10.00,0.00|ret=0/0/0`
+    - `PROBE|sb_03_actor_tilt_angle_npc|doc=0.00->20.00(r=0)|prop=0.00->0.00(r=0)`
+  - Follow-up step (`extra_steps` `next_frame` after `wait_ticks_after: 1`, which skips one runner invocation to verify persistence across frames):
+    - `PROBE|sb_03_actor_tilt_angle|next|px=15.00,py=-10.00,pz=0.00|doc=20.00`
   - Actor references (`PlayerRef`, `DocMitchellREF`) default to `0.0` on all axes, store `X` and `Y` tilt angles in degrees across frames (`SetActorTiltAngle` always returns `0`), and ignore `Z` (always reads `0.0`). Non-actor references (e.g. a placed weapon) always read `0.0` and ignore `SetActorTiltAngle`.
   - In NVForever, `GapsState::actor_tilt` stores `[x_deg, y_deg]` per actor reference; `nvforever::residents::drive` forwards the actor's X/Y tilt (in radians) into `nvforever::nav::show_actor` (`actor_rotation`), rotating NPC and creature resident root transforms around their heading. Player first/third-person rig tilt is stored for script readback only (`partial`).
