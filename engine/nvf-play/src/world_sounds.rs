@@ -971,7 +971,7 @@ fn objects(
         }
         let away = if script_sounds.away.contains(&r.id) { ", in no loaded cell" } else { "" };
         info!("world sounds: a script plays {}{}{away}", r.sound, r.at.map_or(String::new(), |a| format!(" at {a}")));
-        script_sounds.plays.push((r.id, r.sound, at));
+        script_sounds.plays.push((r.id, r.sound, r.at, at));
     }
     if !held.is_empty() && held.len() != ws.stats.script_held as usize {
         ws.stats.script_held = ws.stats.script_held.max(held.len() as u32);
