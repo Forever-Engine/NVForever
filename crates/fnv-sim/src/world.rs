@@ -851,7 +851,7 @@ pub struct World<'a> {
     /// SetZoneRespawns: zone → whether it respawns, over its "Never Resets" flag.
     pub(crate) zone_respawns: BTreeMap<FormId, bool>,
     /// The leveled-list level fixed per reference (`crate::zones`).
-    pub(crate) ref_levels: BTreeMap<FormId, crate::zones::LevelAt>,
+    pub(crate) ref_levels: crate::zones::FixedLevels,
     /// Death items owed to dead actors not read yet, rolled into the inventory when it is
     /// first made ([`World::add_death_item`]).
     death_items: BTreeMap<FormId, FormId>,
@@ -979,7 +979,7 @@ impl<'a> World<'a> {
             no_lock_encounter_zone_levels: false,
             zone_levels: BTreeMap::new(),
             zone_respawns: BTreeMap::new(),
-            ref_levels: BTreeMap::new(),
+            ref_levels: Default::default(),
             death_items: BTreeMap::new(),
             deleted_created: BTreeMap::new(),
             transient_refs: BTreeSet::new(),
@@ -3262,7 +3262,7 @@ impl<'a> World<'a> {
     /// update can arrive before the guest loads the cell and fixes its item level.
     pub fn unmaterialized_leveled_locks(&self) -> impl Iterator<Item = FormId> + '_ {
         let (states, placed, levels) = (&self.refs, &self.placed.refs, &self.ref_levels);
-        let fixed = levels.keys().copied().filter(move |id| {
+        let fixed = levels.all().keys().copied().filter(move |id| {
             !states.contains_key(id) && placed.get(id).and_then(|p| p.lock).is_some_and(|l| l.leveled) && !self.guest_lock_levels.contains_key(id)
         });
         // A deferred host level can also override a fixed lock, even after cell entry.
@@ -4071,7 +4071,7 @@ impl<'a> World<'a> {
         w.leveled_added = s.leveled_added.clone();
         w.zone_levels = s.zone_levels.clone();
         w.zone_respawns = s.zone_respawns.clone();
-        w.ref_levels = s.ref_levels.clone();
+        w.ref_levels = s.ref_levels.clone().into();
         w.death_items = s.death_items.clone();
         w.deleted_created = s.deleted_created.clone();
         w.created_inventory_sources = s.created_inventory_sources.clone();
