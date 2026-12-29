@@ -430,6 +430,43 @@ Goodsprings Run (VMS16b) starts only on the lines that agree to help him or repo
 dead. Before this, NVForever then started the failed quest again and showed its next
 objectives as the townspeople's lines set its stages.
 
+### 5.9 What a call on an empty reference acts on in an object script (#10586)
+
+Two jobs on save `nvfairport`, 2026-12-29, in a copy of the base game, each case or site run
+twice with the same result.
+
+**`p196_empty_reference_object_script_10655`** [observed]: twelve markers of a test plugin
+(`tools/capture/empty_reference_plugin.py`), each with an object script that runs its case
+once. X is Cass (0x00135F19), the call on X is EvaluatePackage, `rNone` is a `ref` that was
+never set. Each call stands on a line of its own; the script went on past the empty call
+every time.
+
+| Case | Before the empty call | Empty call | Acted on |
+|---|---|---|---|
+| A, E | a call on X, named or in a variable | Disable | X |
+| B, K | a call on X (named, in a variable), then `set rNone to GetLinkedRef`, none linked | Disable | the script's object |
+| C | as B | SetAngle | the script's object |
+| D, G | a call on X, then `GetDisabled` without a reference | Disable, SetAngle | the script's object |
+| M | the `set`, then a call on X | Disable | X |
+| I, J | neither | Disable, SetAngle | the script's object |
+| F, H | a call on X, named or in a variable | SetAngle | not shown: the object did not turn, and Cass's angle did not change |
+
+So the empty call takes the reference of the last call on a line of its own, and a call
+without a reference in front makes the script's own object the last one again, on a line of
+its own or in a `set`. Every case first reads X's angle in a `set`; I and J show that such a
+call on X inside a `set` does not count.
+
+**`p197_cass_caravan_trigger_10655`** [observed]: the case in the game's data, script
+0x001618C4 on the caravan sites' triggers. Sites two and three (0x0017463E, 0x0017463F) have
+no linked reference. With Cass hired, the two quest variables set as the site's branch tests
+them and the player moved in, the branch ran (both variables one further, the trigger
+disabled) and Cass stayed enabled, with package 0x001618D1. At site two the branch ran while
+the player was being moved near, before the first reading. The job's two `.wait` rows do not
+compile and read nothing.
+
+Not measured: a call without a reference inside an `if`; `set` to a call on X between the
+call on X and the empty one; functions called from an object script.
+
 ## 6. Scenarios and goldens
 
 `parity-lab/scenarios/layer5_quests.json`, comparator keyed on `label` over
