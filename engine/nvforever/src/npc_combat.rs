@@ -2474,7 +2474,7 @@ pub(crate) fn fight(
     // Bonus as one recoiling does [documented: GECK wiki Combat Style] (#7379).
     let staggering_now: std::collections::HashSet<u32> =
         actors.iter().filter(|(.., flinch, _, _)| flinch.is_some_and(|fl| staggers(fl.at, fl.clip.clip.length(), clock))).map(|(_, rig, ..)| rig.reference).collect();
-    let player_staggering = c.player_flinching();
+    let player_staggering = c.player_flinching() || c.player_recoiling();
     with_world(rt, &mut sim, |rt| {
         // Each actor's factions, read by every comrade and hostility check below, are kept
         // for the frame (`Game::begin_faction_frame`). Begun on the played world: it reads
@@ -2491,6 +2491,9 @@ pub(crate) fn fight(
                 x.last_blow_at = None;
                 f.stats.recoils += 1;
                 info!("npc combat: {} recoils: its blow was blocked by {}", tactics::who(g, b.attacker), tactics::who(g, b.blocker));
+                anims.write(PlayAttack { actor: b.attacker.0, weapon: weapons.get(&b.attacker.0).copied(), melee: true, sights: false, kind: Move::Recoil, power: None, swing: None });
+            } else if f.puppets.contains_key(&b.attacker.0) && !weapons.get(&b.attacker.0).is_some_and(|w| c.forms.weapons.get(w).is_some_and(|w| w.automatic)) {
+                // A co-op guest's blow: its own game has it recoil, and so does its stand-in.
                 anims.write(PlayAttack { actor: b.attacker.0, weapon: weapons.get(&b.attacker.0).copied(), melee: true, sights: false, kind: Move::Recoil, power: None, swing: None });
             }
             // A co-op guest's stand-in blocks, too (`Fighters::puppets`): it plays its block hit.

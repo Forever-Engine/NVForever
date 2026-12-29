@@ -1635,8 +1635,19 @@ still get through, and a reaction slower than the blow comes too late.
 - The NPC whose blow was blocked **recoils**: it plays its stance's recoil clip
   (`1hmrecoil.kf`, `2hmrecoil.kf`, `h2hrecoil.kf` [observed: the archive]) and cannot
   strike for 1.0 s [design]. While it recoils its opponent gets the Recoil/Stagger
-  Bonus [documented: "An actor is recoiling when their strike is blocked"]. The player
-  does not recoil yet (player body: not built).
+  Bonus [documented: "An actor is recoiling when their strike is blocked"].
+- The **player** recoils too (#10777; `nvf_play::combat`, `PlayerRecoil`). An ordinary melee or
+  unarmed blow that is blocked ends the swing at once and plays the stance's recoil clip in
+  both rigs. The six clips (`1hmrecoil.kf`, `2hmrecoil.kf`, `h2hrecoil.kf` under
+  `_1stperson` and `_male`) are 1.17 s long [observed: `nif decode`, reported in #10777].
+  - No attack starts until the clip is over [hypothesis: its length; observer check
+    10777-the-players-own-recoil]; without a clip, 1.0 s [design]. Presses made during it are
+    dropped, and a button still held counts as pressed when it ends [design]. The player may
+    walk, turn and block meanwhile [hypothesis: not measured].
+  - Its opponent gets the Recoil/Stagger Bonus and `GetAnimAction` reads 8, as for an NPC.
+  - A power attack never recoils, nor does a blade held in its loop (the Ripper, the
+    Chainsaw, the Thermic Lance) [design].
+  - VATS mode's next blow waits until the recoil is over.
 - The blocker plays its stance's block-hit clip (`1hmblockhit.kf`, `mtblockhit.kf` …)
   and, while blocking, holds `{prefix}blockidle.kf` (`mtblockidle.kf` for fists) in
   place of the level aim [observed: the clips exist for `mt`, `1hm`, `2hm` and their
@@ -1664,7 +1675,11 @@ rules hold for every player:
   Damage sent back to a guest is not reduced again on receipt;
 - a guest's melee or unarmed blow on one of the host's NPCs that blocks is reduced the
   same way on the host (the guest's own game knows no NPC's guard), a power attack
-  breaking through; the guest's hit message carries whether it was a power attack.
+  breaking through; the guest's hit message carries whether it was a power attack. The
+  guest recoils when the count of blows that NPC blocked goes up within 0.6 s of its own
+  ordinary blow on it (#10777). The count does not say whose blow it was, so another's blow
+  blocked in that moment is taken for the guest's. The host draws the guest's stand-in
+  recoiling; no message tells the guests of the host's or each other's recoil.
 
 ### 14.4 Closing in, cover to cover, and guarding gunmen
 
@@ -1716,7 +1731,7 @@ is not built: whom it fights is still the detection states' (§3).
 | Standing up to move | `fnv_ai::alert` |
 | `Game::sneaks` reads `crouching` in Combat | `fnv_game::functions::senses` |
 | Block fields of the style (CSAD, CSTD) | `fnv_game::data::CombatStyleDef` |
-| Blocked blows (NPC and player), the player's block | `nvf_play::combat` (`Combat::guarding`, `Combat::blocked_blows`) |
+| Blocked blows (NPC and player), the player's block and recoil | `nvf_play::combat` (`Combat::guarding`, `Combat::blocked_blows`) |
 | Crouched aim and attack clips, block idle, block hit, recoil | nvforever `attack_anims.rs` |
 
 Logs: `npc combat: … crouches to fire at … (… units away)`, `… stands up (…)`, `…
@@ -1734,7 +1749,8 @@ charges … across open ground: no cover on the way`, `… guards … against �
   guard post and its release, a bound's rules (gain, lane).
 - Smoke scenarios (`tools/smoke/scenarios/`): `combat-crouch` (the NCR troopers and
   the Fiends of §12.9 crouch to fire, and stand up), `combat-block` (the same two groups
-  with `--actor-weapons none`: fists against fists, blocks and recoils), and
+  with `--actor-weapons none`: fists against fists, blocks and recoils), `player-recoil`
+  (a trooper blocks the player's taps), and
   `combat-bound` (melee fighters against gunmen at a distance: bounds or a charge, no
   block).
 

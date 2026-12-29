@@ -2371,6 +2371,7 @@ struct Motion {
     bed_eye_pulled: bool,
     /// The attack, reload, reload round and spin-up counts last acted on (`WeaponAnim`).
     attacks_seen: u32,
+    recoils_seen: u32,
     /// How many weapon clips started and the last one's group ([`PlayerBody::weapon_play`]).
     weapon_play: Option<(u32, Arc<str>)>,
     reloads_seen: u32,
@@ -2500,6 +2501,7 @@ impl Default for Motion {
             lying: None,
             bed_eye_pulled: false,
             attacks_seen: 0,
+            recoils_seen: 0,
             weapon_play: None,
             reloads_seen: 0,
             reload_rounds_seen: 0,
@@ -7305,7 +7307,10 @@ fn drive_body(
     anim.ready = m.hands.phase == WeaponPhase::Drawn && m.hands.in_hand;
     anim.drawing = m.hands.phase == WeaponPhase::Drawing;
     anim.holstering = m.hands.phase == WeaponPhase::Holstering;
-    let attack_now = anim.attacks != m.attacks_seen;
+    // A blocked blow's recoil plays as an attack does, from its own count (#10777).
+    let recoiling = anim.swing.as_deref() == Some(fnv_actor::player_clips::RECOIL);
+    let attack_now = anim.attacks != m.attacks_seen || (recoiling && anim.recoils != m.recoils_seen);
+    m.recoils_seen = anim.recoils;
     let reload_now = anim.reloads != m.reloads_seen;
     let reload_round_now = anim.reload_rounds != m.reload_rounds_seen;
     let spin_now = anim.spin_ups != m.spin_ups_seen;
@@ -7432,7 +7437,7 @@ fn drive_body(
         reload_now,
         reload_round_now,
         reload_rate: if anim.reload_rate > 0.0 { anim.reload_rate } else { 1.0 },
-        attack_rate: if anim.attack_rate > 0.0 { anim.attack_rate } else { 1.0 },
+        attack_rate: if anim.attack_rate > 0.0 && !recoiling { anim.attack_rate } else { 1.0 },
         equip_rate: if m.hands.phase == WeaponPhase::Holstering { away_eq } else { draw_eq },
         spin_now,
         wind_now,
