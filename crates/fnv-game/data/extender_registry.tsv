@@ -754,9 +754,9 @@ getammouse	script	implemented	Reads the weapon's ammo_use value from its record,
 getangleex	nvse_jip3	implemented	Writes the calling reference's Euler angles in degrees to the output variables, as world angles by default or local angles when getLocal is 1.
 getanglequadrant	script	implemented	Returns the quadrant (1-4) of a degree angle truncated to whole degrees modulo 360.
 getanglesbetweenpoints	nvse_jip3	implemented	Writes the pitch (up positive) and heading (counter-clockwise from north, in -180 to 180) in degrees from the first point to the second into the two variable arguments.
-getangularvelocity	nvse_jip13	partial	Reports the moving body world-axis angular velocity in revolutions per second (0 without one, observed on stationary player in rg26_05_jip_world_impact_vel); tested in jip13.rs. Moving-body world-axis choice remains [hypothesis].
-getangularvelocityalt	nvse_jip13	partial	Writes local (0) or global (1) angular velocity in revolutions per second, returning 0 with outputs unchanged without a moving body or on a missing node (both flags 0 and 1 observed preserving 111,222,333 in w6_t1_05 and rg26_05b_jip_angvel_alt); moving-body output remains unprobed.
-getangvel	nvse_jip13	partial	Alias of GetAngularVelocity (shared arm), directly observed returning 0.0 on stationary player in rg26_05_jip_world_impact_vel. Moving-body world-axis choice remains [hypothesis].
+getangularvelocity	nvse_jip13	review	Reports the moving body world-axis angular velocity in revolutions per second (0 without one, observed on stationary player in rg26_05_jip_world_impact_vel); tested in jip13.rs. Moving-body world-axis choice remains [hypothesis].
+getangularvelocityalt	nvse_jip13	review	Writes local (0) or global (1) angular velocity in revolutions per second, returning 0 with outputs unchanged without a moving body or on a missing node (both flags 0 and 1 observed preserving 111,222,333 in w6_t1_05 and rg26_05b_jip_angvel_alt); moving-body output remains unprobed.
+getangvel	nvse_jip13	review	Alias of GetAngularVelocity (shared arm), directly observed returning 0.0 on stationary player in rg26_05_jip_world_impact_vel. Moving-body world-axis choice remains [hypothesis].
 getanimationattributes	nvse_knvse	partial	Returns sequence metadata with a fixed group ID of -1 and fallback values for unknown clips.
 getanimationsbyanimgroup	nvse_anim	partial	Returns the locomotion clip when the actor's movement group matches the requested group, and the weapon clip playing when its group does. Other sequences playing in that group such as idles and script-played sequences are not reported, so an idle in the Idle group reads as the locomotion clip.
 getanimattackmult	script	implemented	Alias of GetWeaponAnimAttackMult: reads DNAM animation_attack_multiplier, including session edits, or 0 if absent.
@@ -1053,7 +1053,7 @@ geteditorid	nvse_jip	implemented	Returns the editor ID including session overrid
 geteditorposition	nvse_jip4	implemented	Returns origin cell and writes editor pos/rot degrees via output variables. Unplaced references return 0 leaving outputs unchanged.
 geteffectflag	nvse_gaps	implemented	Tests the specified flag on a magic effect.
 geteffectshadertexturepath	nvse_jg3	implemented	Returns ICON, ICO2 or NAM7 path for ids 0-2, empty if none or non-EFSH. A bad id on an EFSH fails the call, tested.
-geteffectshadertraitnumeric	nvse_jg3	implemented	Reads EFSH DATA traits 0-60 including observed trait 58 (discriminated 25.0 vs 180.0) and trait 59 (both sampled forms 0.0) in rg26_01_jg3_efsh_and_term_text, returning 0 for OOB (< 0 or > 60) as a safe guard; tested in jg3.rs.
+geteffectshadertraitnumeric	nvse_jg3	implemented	Reads EFSH DATA traits 0-60 including observed trait 58 (differs between the two sampled shaders in rg26_01_jg3_efsh_and_term_text, matching their EFSH DATA records), while trait 59 read 0 on both sampled shaders and remains [hypothesis]; returns 0 for OOB (< 0 or > 60) as a safe guard; tested in jg3.rs.
 geteligibleperks	nvse_itr2	review	Returns eligibility maps for takeable perks under delta and flags ordered by least level then name. That ordering remains [hypothesis] against the original.
 geteligibleperksex	nvse_itr2	partial	Returns eligibility maps by flags with an optional level override but the extra rows the original admits with flag 256 and a positive override are not reproduced.
 getenablechildren	nvse_jip10	implemented	Returns the placed references whose enable parent is the calling reference or no array when none.
@@ -1206,7 +1206,7 @@ getimodanimatable	nvse_jg2	implemented	Returns the IMAD DNAM animatable flag inc
 getimpactdatamodel	nvse_gaps	implemented	Returns the impact data set model path from MODL including the session setter change or an empty string.
 getimpactdataset	script	partial	Reads a weapon's impact data set (INAM) without checking record type, so other records with INAM can supply a form.
 getimpactdatasetform	nvse_gaps	implemented	Returns the impact set form for the material slot from IPDS DATA including session setter changes where only IPDS and IPCT forms are accepted and an omitted form argument clears the slot.
-getimpactdatatrait	nvse_jip7	review	Traits 0-17 probe-backed for DODT/no-DODT/no-DNAM, but rg26_05_jip_world_impact_vel observed no-DODT IPCT 0x000A608C (with DNAM TXST) reading traits 8,9,12,16,17 as 2,2,10,341,100000052 from DNAM DODT whereas NVForever currently falls back to DNAM only for trait 17.
+getimpactdatatrait	nvse_jip7	review	Traits 0-17 probe-backed for DODT/no-DODT/no-DNAM, but rg26_05_jip_world_impact_vel observed a no-DODT IPCT with a DNAM texture set reading traits 8, 9, 12, 16, 17 from the texture set's decal data (DODT) rather than the no-DODT defaults, whereas NVForever currently falls back to DNAM only for trait 17.
 getimpactmaterialtype	nvse_jip7	implemented	NAM4 0-11 of the NPC or CREA base (argument or calling ref), 0 for non-actors. Test-backed
 getinfactionlist	nvse_jip8	implemented	Returns 1 when the calling actor is currently in any faction of the given FLST list, else 0.
 getingestibleconsumesound	nvse_showoff2	implemented	ENIT consume sound of the ALCH argument or calling reference's base, session override included. 0 when none or not an ALCH.
@@ -1434,7 +1434,7 @@ getnumactorsinrangefromref	nvse_showoff3	implemented	Counts loaded actors within
 getnumammoeffects	nvse_gaps	implemented	Counts effects on the supplied ammunition.
 getnumbrokeneq	nvse_showoff3	partial	Alias counting weapons and armour at or below healthPercThreshold percent, but the mask's misc filters in bits 20 and up are ignored.
 getnumbrokenequippeditems	nvse_showoff3	partial	Counts weapons and armour at or below healthPercThreshold percent, but the mask's misc filters in bits 20 and up are ignored.
-getnumcombatactorsfromactor	nvse_showoff5	partial	Counts living combat targets (2) and/or allies (1) with invisible (4) and undetected (8) filters within maxDistance (out-of-combat baseline 0 observed in rg26_06b_showoff_sayto_status_clear); in-combat ally definition remains [hypothesis].
+getnumcombatactorsfromactor	nvse_showoff5	review	Counts living combat targets (2) and/or allies (1) with invisible (4) and undetected (8) filters within maxDistance (out-of-combat baseline 0 observed in rg26_06b_showoff_sayto_status_clear); in-combat ally definition remains [hypothesis].
 getnumcompasshostiles	nvse_hud	partial	Counts compass hostiles within the optional max range but the flags argument is ignored so invisible actors are counted the same and the compass range rule is a hypothesis.
 getnumcrippledlimbs	nvse_showoff2	implemented	Count of limbs at or below the threshold (default 0). 0 without a calling actor.
 getnumeffects	nvse_gaps	implemented	Counts the current effect entries on the supplied form, including script edits.
@@ -1467,7 +1467,7 @@ getobjectiveteleportlinks	nvse_unlisted2	stub	Always returns a null array.
 getobjectivetext	script	implemented	Returns the quest objective's text, using a SetObjectiveText replacement when one was set and otherwise the quest record's text. An empty string when the objective does not exist.
 getobjecttype	script	implemented	Returns a form's numeric type code, using the base form for a reference.
 getobjectunderfeet	nvse_jip13	implemented	Returns the reference under the actor's feet from the engine ground ray, 0 for terrain or in the air.
-getobjectvelocity	nvse_jip13	partial	Reads body velocity or falls back to actor velocity on an axis or vector length when axis omitted (omitted axis and X observed returning 0.0 on stationary player in rg26_05_jip_world_impact_vel); moving-body units/vector-length parity remain [hypothesis].
+getobjectvelocity	nvse_jip13	review	Reads body velocity or falls back to actor velocity on an axis or vector length when axis omitted (omitted axis and X observed returning 0.0 on stationary player in rg26_05_jip_world_impact_vel); moving-body units/vector-length parity remain [hypothesis].
 getoccupiedequipslots	nvse_showoff3	implemented	Alias of GetEquippedItemsAsBitMask: the union of occupied equip slots including non-playable items.
 getocsettings	nvse_small	partial	Session map only. No Overcharge settings are loaded or applied to gameplay.
 getocweaponconfig	nvse_small	stub	Returns 0. Overcharge configuration files are never read.
@@ -1585,7 +1585,7 @@ getquestcompletedalt	nvse_anh	implemented	Returns 1 when the quest state is comp
 getquestdelay	nvse_jg3	implemented	Returns SetQuestDelay session delay else record DATA delay, 0 when DATA has none (0 is not the 5s run default), tested.
 getquestfailed	nvse_plugins	implemented	Returns 1 when the given quest is marked failed, else 0.
 getquestfailedalt	nvse_small	implemented	Delegates to GetQuestFailed for the quest argument, tested through FailQuest
-getquestflag	nvse_jip4	review	Reads runtime quest state (0 running, 1 completed, 6 failed) and record flags (2-4, 7), plus flag 5 explicit override (w6d2_26) and objective-display transition (0,0,1,1 in rg26_04_jip_quest_obj_perks_flag, plus flag 7 toggling 1->0 via SetQuestFlag). Clearing displayed objectives and isolated completion remain unprobed in rg26_04, so GetQuestFlag stays in review pending flag-5 clearing behavior verification/fix.
+getquestflag	nvse_jip4	review	Reads runtime quest state and record flags. Probe w6d2_26 confirms flag 5 overrides. Verify its fallback to completed or displayed objectives and the meaning of flag 7.
 getquestobjectivecount	call	implemented	Returns the number of quest objectives in record order for the quest argument, or 0 for a form with no quest objectives.
 getquestobjectives	nvse_jip10	partial	Returns displayed unfinished or completed objective indices (or ar_Null when empty); populated cardinality (qo=1/1) observed in rg26_04_jip_quest_obj_perks_flag, while exact returned indices and ordering remain [hypothesis].
 getquests	nvse_jip10	partial	Returns named running or completed quests with displayed or completed objectives; positive membership for 0x000E37E7 in GetQuests 0 and 1 observed in rg26_04_jip_quest_obj_perks_flag (qs=1/1). Named-quest and displayed/completed-objective filtering predicate lacks negative controls and remains [hypothesis].
@@ -1741,7 +1741,7 @@ getterminalmenuitemcount	nvse_jg3	implemented	Returns the terminal current item 
 getterminalmenuitemflags	nvse_jg3	implemented	Returns merged ANAM flags byte for the item, 0 if absent. Setter masking to low byte tested (300 reads 44).
 getterminalmenuitemnote	nvse_jg3	implemented	Returns merged INAM note form for the item, 0 if none or absent. Changes reach the terminal screen, tested.
 getterminalmenuitemsubmenu	nvse_jg3	implemented	Returns merged TNAM submenu TERM form for the item, 0 if none or absent. Changes reach the terminal screen, tested.
-getterminalmenuitemtext	nvse_jg3	implemented	Reads item text for ID 1 and result text for ID 2; ID 0 fails, out-of-range items return empty text, and ID 3 returns empty text even on populated items (observed rg26_01_jg3_efsh_and_term_text).
+getterminalmenuitemtext	nvse_jg3	implemented	Reads item text for ID 1 and result text for ID 2; ID 0 fails, out-of-range items return empty text ([design]: original crashed there), and ID 3 returns empty text even on populated items (observed rg26_01_jg3_efsh_and_term_text).
 getterrainheight	nvse_gaps	implemented	Returns the terrain height at the given world x/y coordinates, or -2048 where no terrain is hit.
 gettextureformat	nvse_jg8	review	Returns 1-5 for DXT1-DXT5, -48 for zero-FourCC uncompressed DDS (observed 24-bit in w6d3_12), and 0 otherwise. DXT2/DXT4 are documented only and generalizing -48/0 to other FourCC values remains [hypothesis].
 gettextureheight	nvse_jg8	implemented	Returns the DDS header height under Data/Textures, 0 when missing or unreadable. Header offsets are documented and probed.
@@ -1881,7 +1881,7 @@ getweathertexture	nvse_jip7	implemented	WTHR cloud layers 0-3 (DNAM, CNAM, ANAM,
 getweathertraitnumeric	nvse_traits	implemented	Returns a weather's numeric trait (0-20, including cloud speeds, fog and lightning color), including session changes from SetWeatherTraitNumeric.
 getweight	call	implemented	Reads the base item's weight including script overrides.
 getwheeldisabled	nvse_jip12	partial	Returns the SetWheelDisabled flag for the subject, or 0 with no subject. Neither side checks that the subject is an actor, so a flag set on another reference reads back as 1.
-getwinddirection	nvse_jip12	implemented	Returns the set angle as given (consumed by tree::wind_vector) or -57.29578 deg (-1 rad) when unset (observed in jip12 wind, w6d10_21, and rg26_05_jip_world_impact_vel).
+getwinddirection	nvse_jip12	implemented	Returns the set angle as given (consumed by tree::wind_vector) or -57.29578 deg (-1 rad) when unset (observed in interior probes jip12 wind, w6d10_21, and rg26_05_jip_world_impact_vel; whether the same default applies everywhere remains [hypothesis]).
 getwindowsfonts	nvse_sup5	intentional	Desktop or host integration disabled. Returns a neutral result.
 getworldmapposmults	nvse_unlisted2	review	Writes normalized exterior map coordinates and leaves outputs unchanged indoors, matching four original markers and the interior probe. Child-world inheritance and offsets have only synthetic coverage.
 getworldoffsetposarray	nvse_unlisted2	review	Returns the reference position or three zeros without a reference. The original probe used a world with no offset. Compare a child world with a nonzero offset.
@@ -2129,7 +2129,7 @@ ispcoverencumbered	script	partial	Returns 1 when the player's carried weight exc
 ispersistent	nvse_refs	implemented	Returns 1 when the calling reference is persistent (record flag, persistent group, or SetPersistent), otherwise 0.
 isplayable	nvse_misc	implemented	Checks whether the item is playable, including runtime flag edits.
 isplayeridleplaying	nvse_small	implemented	Returns 1 when the player's current idle equals the idle argument (one idle per actor, waiting loads excluded), tested
-isplayerlookingaround	nvse_showoff5	partial	Returns 1 when player rotation changed last frame and look control 4 is enabled (stationary baseline 0 observed in rg26_06b_showoff_sayto_status_clear); exact turn threshold remains [hypothesis].
+isplayerlookingaround	nvse_showoff5	review	Returns 1 when player rotation changed last frame and look control 4 is enabled (stationary baseline 0 observed in rg26_06b_showoff_sayto_status_clear); exact turn threshold remains [hypothesis].
 isplayeroverencumbered	nvse_sup1	implemented	Returns 1 when the player's carried weight exceeds the effective carry capacity including GetMaxCarryWeight perk entry points.
 isplayerswimming	nvse_actor	implemented	Reads the player's swimming state regardless of the calling reference.
 isplugininstalled	script	implemented	Checks the requested plugin name against the runtime's plugin version table.
@@ -2378,8 +2378,8 @@ placeatreticlealt	nvse_showoff5	review	Places form along senses.reticle clamped 
 playanimationpath	nvse_anim	implemented	Starts a sequence by path with optional first-person selection.
 playanimsequence	anims	partial	Requests a named object sequence. Ignores the node argument and cannot play actor KF paths or door sequences.
 playerhaskey	nvse_lutana	implemented	Returns 1 when the player carries the key for the calling door or container lock, or holds the password note of the calling placed terminal.
-playerhasnightvisionactive	nvse_showoff5	partial	Returns 1 when scoped with WEAP flags2 bit 12 and game hour outside 6..20 (unscoped daytime baseline 0 observed in rg26_06b_showoff_sayto_status_clear); 20:00-6:00 night window remains [hypothesis].
-playerisdrinkingplacedwater	nvse_showoff5	partial	Returns 1 while g.time - last_drink < DRINK_SECONDS after Game::drink_from (not-drinking baseline 0 observed in rg26_06b_showoff_sayto_status_clear); 1-second window length remains [hypothesis].
+playerhasnightvisionactive	nvse_showoff5	review	Returns 1 when scoped with WEAP flags2 bit 12 and game hour outside 6..20 (unscoped daytime baseline 0 observed in rg26_06b_showoff_sayto_status_clear); 20:00-6:00 night window remains [hypothesis].
+playerisdrinkingplacedwater	nvse_showoff5	review	Returns 1 while g.time - last_drink < DRINK_SECONDS after Game::drink_from (not-drinking baseline 0 observed in rg26_06b_showoff_sayto_status_clear); 1-second window length remains [hypothesis].
 playgroupalt	nvse_unlisted2	review	Queues an AnimRequest for the group code or name and flag like PlayGroup and returns 1 (0 without actor or group). Tested in unlisted.rs and jip_animaction_playgroup.rs, but what Alt changes versus PlayGroup was not seen in probes [hypothesis].
 playholotape	nvse_jg9	review	Plays a NOTE with a tape via engine holotape player with optional start sound (tested for non-note in jg9.rs). Re-playing an already playing note resumes instead of pausing, which remains [hypothesis].
 playidleex	nvse_jip14	implemented	Parent idle plays its first condition-passing leaf, a child idle plays regardless of conditions, and no argument queues PickIdle.
@@ -2610,8 +2610,8 @@ savecachedinifile	mod_files	review	Writes sorted cached keys into the Data\Confi
 savehotkeys	nvse_lu2	partial	Returns eight script hotkey entries without reading live player bindings.
 sayto_getquest	nvse_unlisted2	stub	Always returns a null reference. No SayTo context is read.
 sayto_getspeakingactor	nvse_unlisted2	stub	Always returns a null reference. No SayTo context is read.
-sayto_gettopic	nvse_showoff4	partial	Returns topic of the first running say_to speech line for the calling actor, else 0 (silent baseline 0 observed in rg26_06b_showoff_sayto_status_clear); queued and multiple-line selection remains unprobed.
-sayto_gettopicinfo	nvse_showoff4	partial	Returns info of the first running say_to speech line for the calling actor, else 0 (silent baseline 0 observed in rg26_06b_showoff_sayto_status_clear); queued and multiple-line selection remains unprobed.
+sayto_gettopic	nvse_showoff4	review	Returns topic of the first running say_to speech line for the calling actor, else 0 (silent baseline 0 observed in rg26_06b_showoff_sayto_status_clear); queued and multiple-line selection remains unprobed.
+sayto_gettopicinfo	nvse_showoff4	review	Returns info of the first running say_to speech line for the calling actor, else 0 (silent baseline 0 observed in rg26_06b_showoff_sayto_status_clear); queued and multiple-line selection remains unprobed.
 scancodetochar	script	review	Returns DirectInput key/mouse name from the probed AnhNVSE 131 table (tested in w6d_anh_parity.rs and compile.rs). Unprobed intermediate keyboard codes reuse KEY_NAMES and unprobed 266+ (outside 999) return raw 0x1D [hypothesis].
 screenshot	script	partial	Alias of CaptureScreenshot resolved through the catalogue, queues a window screenshot under the game root (default a_Screenshot.jpg). JPG, GIF and TIFF have no encoder and are written as PNG bytes under those extensions, and an unsafe path silently queues nothing.
 scriptwait	nvse_ttw	implemented	Suspends the remainder of the script block for the specified delay.
@@ -3302,7 +3302,7 @@ setvariable	call	implemented	Writes a named numeric script variable on the targe
 setvariablefloat	nvse_lu3	implemented	Exact delegation to SetVariable: writes the named numeric script variable on the reference or quest parent (arg 2), 0 when no such variable. SetVariable is tested.
 setvatschance	script	partial	Alias of SetWeaponBaseVATSChance. Stores the DNAM base VATS chance read by the getter only, while VATS hit calculations use the authored value in weapon stats.
 setvatstargetable	nvse_jip14	implemented	Removes or restores the actor from VATS marking for the session via the engine's VATS checks.
-setvelex	nvse_jg9	review	Queues 3-axis velocity consumed by script_input.rs::set_vel_ex (tested in jg9.rs). Live probe rg26_03_jg9_amk_fov_vel_sound observed bare SetVelEx 0 0 0 returning 1 (vel(nz=1,bare=1)), whereas NVForever currently returns 0 without a calling reference.
+setvelex	nvse_jg9	review	Queues 3-axis velocity consumed by script_input.rs::set_vel_ex (tested in jg9.rs). rDoc.SetVelEx 0 0 0 returned 1 (w6d3_40); returning 1 for nonzero velocities and 0 on bare calls remains [hypothesis].
 setviewmodelclipdistance	nvse_jg7	partial	Stores the raw finite distance for GetViewmodelClipDistance. The first-person camera does not read it yet.
 setwaterformeffect	nvse_jip8	partial	Sets or clears the WATR XNAM actor effect for the session, applied when drinking through drink_from. Drinking radiation still reads the authored effect.
 setwaternoisetexture	nvse_jip4	partial	Writes NNAM session string read back by getter, but no WATR check and sky/water renderer still uses authored NNAM.
@@ -3445,7 +3445,7 @@ stopholotape	nvse_jg9	review	Stops the playing holotape via engine holotape play
 stopidle	nvse_plugins	partial	Stops the actor's idles together even when a specific idle form is supplied.
 stopscriptwaiting	nvse_ttw	review	Drops waiting entry from g.jip.waits so the block runs from its start next cycle. Whether the original runs the rest of the block instead is [hypothesis] and unverified.
 stopsound	nvse_sound	implemented	Stops outstanding plays of the specified sound, leaving later requests unaffected.
-stopsound3dfrompath	nvse_jg9	partial	Stops sounds played from a Data path at the calling ref with fade; returns 0 across UI prefix/path, weapon path, nonexistent path, and bare calls (observed w6d3_39 and rg26_03_jg9_amk_fov_vel_sound). Active 3D sound cessation, other-ref isolation, and fade-out behavior remain [hypothesis].
+stopsound3dfrompath	nvse_jg9	review	Stops sounds played from a Data path at the calling ref with fade; returns 0 across UI prefix/path, weapon path, nonexistent path, and player-called (SetGameMainLoopCallback) calls with no 3D sound playing (observed w6d3_39 and rg26_03_jg9_amk_fov_vel_sound). Active 3D sound cessation, other-ref isolation, and fade-out behavior remain [hypothesis].
 stopsoundalt	nvse_sound	implemented	Stops non-Loop (SNDD bit 4 / 0x0010 == 0) script-played instances of a SOUN bound to the given source reference (with per-source fadeTime) without stopping other references, 2D playings, or animation keys; returns 1 when stopped else 0, and returns 0 without stopping Loop-flagged SOUNs.
 stopsoundfile	nvse_jg9	implemented	Stops the sounds PlaySoundFile plays and returns 1 even when none is playing.
 stopsoundfrompath	nvse_jg9	implemented	Stops all synthetic sounds made for a Data file, fading out over the given time, and returns 0 even though it stops them.
