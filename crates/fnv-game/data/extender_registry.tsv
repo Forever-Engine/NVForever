@@ -2703,12 +2703,12 @@ setbaseitemvalue	call	partial	Takes the form then the value and stores DATA valu
 setbasekarma	nvse_jip2	partial	Changes GetBaseKarma readback, but actor values and crime calculations still use the original karma.
 setbipediconpathalt	nvse_jg5	partial	Sets ICON or ICO2 override read by GetBipedIconPath, tested. Inventory icon rendering reads plugin fields not override, and 0 return for non-ARMO is hypothesis
 setbipediconpathex	script	partial	Formats the path from its values, then sets the session ICON or ICO2 path by biped code (0 and 2 male, 1 and 3 female) read by GetBipedIconPath. Inventory icon rendering still uses the authored ICON.
-setbipedmodellist	nvse_plugins	partial	Changes the armor list returned by GetBipedModelList, but rendered outfits still use the loaded model list.
+setbipedmodellist	nvse_plugins	partial	Updates GetBipedModelList and player armor addons, including live list edits and clear on omission. NPC outfits still use loaded lists.
 setbipedmodelpathalt	nvse_gaps	implemented	Writes a formatted armor model path for slots 0 through 3. Slots 0 and 1 affect worn appearance.
 setbipedmodelpathex	script	partial	Formats the path from its values, then sets the session model path by biped code 0 to 3 (MODL, MOD3, MOD2, MOD4) read by GetBipedModelPath. Codes 0 and 1 redraw worn biped models. Codes 2 and 3 are read back by the getter only, with no ground-model rendering reader.
 setbit	script	implemented	Sets or clears a bit in a 32-bit value and returns the unsigned result.
 setblocktransform	nvse_unlisted2	stub	Shared fallback returns 0 without reading arguments or changing state.
-setbmlist	script	partial	Changes the armor list returned by GetBipedModelList, but rendered outfits still use the loaded model list.
+setbmlist	script	partial	Updates GetBipedModelList and player armor addons, including live list edits and clear on omission. NPC outfits still use loaded lists.
 setbobbypinhealth	nvse_sup6	implemented	With a finite numeric argument sets the pin health (clamped at zero, above 1 allowed) and returns it, without one returns the current health, and returns -1 with the menu shut. The engine applies the new health to the lockpick menu.
 setbodypartdata	nvse_jip8	partial	Sets the CREA PNAM body-part data pointer for the session, read by GetBodyPartData. Dismemberment still uses the authored BPTD.
 setbodypartdataragdoll	nvse_jip5	partial	Sets the BPTD RAGA ragdoll for the session, read by GetBodyPartDataRagdoll. The RGDL check is probed (non-RGDL or explicit 0 leaves it, omitted clears), but death ragdolls still use the authored RAGA.
