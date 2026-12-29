@@ -346,7 +346,7 @@ clipboardtostring	nvse_sup5	intentional	Desktop or host integration disabled. Re
 closeactivemenu	nvse_jip9	implemented	Closes the active menu as the player OK button does, and every open menu when the argument is nonzero.
 closefileso	script	partial	Evicts matching INI and JSON cache entries together, ignoring toClearType.
 coca	nvse_itr2	stub	Reports success by forwarding to CenterOnCell but performs no cell travel in the game layer.
-comparenames	nvse_misc	review	Compares firstForm (args[1] or calling ref) against secondForm (args[0]) lowercased full names (base of ref, including overrides), returning -1/0/1. Sign convention is tagged [hypothesis]; no NVForever behavior test or recorded probe output covers it (queued in wave6d11).
+comparenames	nvse_misc	implemented	Compares firstForm (args[1] or calling ref when omitted) against secondForm (args[0]) case-insensitively (base of ref, including overrides and clones), returning -1/0/1; returns 0 when args[0] is null or either form is unnamed, and -2 when args[0] is non-null and firstForm is null (ext-last-core.md).
 comparenifblocks	nvse_unlisted2	stub	Allocates an empty list regardless of input.
 comparescripts	nvse_items	stub	Always returns 0, matching observed xNVSE 6.4.9 probes where identical, distinct, and non-script forms all returned 0 (nvse-fourth, w6d4_11) instead of the documented comparison.
 compilescript	nvse_rest	implemented	Compiles a text file under Data\NVSE\user_defined_functions into a callable script reference, cached by path unless force is 1. A missing or uncompilable file returns 0.
