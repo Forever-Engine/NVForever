@@ -93,6 +93,9 @@ pub struct GapsState {
     pub weapon_sounds: HashMap<(FormId, u8), Option<FormId>>,
     /// Transient one-shot `ReloadEquippedModels` slot masks by actor (not saved) [design].
     pub equipped_model_reloads: BTreeMap<FormId, u32>,
+    /// Per-actor X/Y tilt angles in degrees (`SetActorTiltAngle` / `GetActorTiltAngle`;
+    /// Z is never stored and always reads 0) [observed: 2026-12-28, sb_03_actor_tilt_angle].
+    pub actor_tilt: HashMap<FormId, [f64; 2]>,
 }
 
 /// A placed radio station, as the engine reads it.
