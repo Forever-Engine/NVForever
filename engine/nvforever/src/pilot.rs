@@ -204,7 +204,10 @@
 //!   judgement (`combat_tactics::shot_clear`: the eye to the target's trunk, else its
 //!   head): with none for [`NO_SHOT_SECS`] s the player goes nearer, by a third each
 //!   time, instead of firing into what is in the way. Someone standing between the player
-//!   and its target is not shot through: the player steps aside until the line is free. Not yet: the NPCs' reach by
+//!   and its target is not shot through: the player steps aside until the line is free.
+//!   A foe no walk reaches is shot from where the player stands with a clear line, else
+//!   from the first of [`FIRING_SPOTS`] places round there that has one; with none it is
+//!   `target_unreachable` and killed as the headless run kills it. Not yet: the NPCs' reach by
 //!   weapon and their cover (`npc_combat::gun_reach`, `combat_tactics::find_cover`),
 //!   melee.
 //! - **The player defends itself and whoever it is with.** An actor in combat whose
@@ -713,6 +716,32 @@ struct Fight {
     /// No way on foot to the target, but a clear line of fire to it: shot from afar
     /// (Honest Hearts' White Legs on the cliffs over the ambush).
     afar: bool,
+    /// The spots tried for such a line, of a `kill` step's fight; `None`: a fight that
+    /// looks for none (the player defending itself).
+    spots: Option<FiringSpots>,
+}
+
+/// Places near the player tried for a clear line of fire at a foe it cannot walk to.
+#[derive(Default)]
+struct FiringSpots {
+    /// Where the player stood when the first walk to the foe failed, and the foe's place.
+    from: Option<(Place, [f32; 3])>,
+    tried: u8,
+    walk: Option<Box<Walk>>,
+}
+
+/// How many such spots are tried, and how far from where the player stood they are,
+/// units [design].
+const FIRING_SPOTS: u8 = 8;
+const FIRING_SPOT_AWAY: f32 = 500.0;
+
+/// Spot `i` round `from`: away from the foe first (a ledge hides who stands on it from
+/// right below), then turning to either side, towards the foe last.
+fn firing_spot(from: Place, foe: [f32; 3], i: u8) -> Place {
+    let back = (from.pos[1] - foe[1]).atan2(from.pos[0] - foe[0]);
+    let turn = f32::from(i.div_ceil(2)) * std::f32::consts::FRAC_PI_4 * if i % 2 == 1 { 1.0 } else { -1.0 };
+    let (sin, cos) = (back + turn).sin_cos();
+    Place { space: from.space, pos: [from.pos[0] + cos * FIRING_SPOT_AWAY, from.pos[1] + sin * FIRING_SPOT_AWAY, from.pos[2]] }
 }
 
 enum Phase {
@@ -737,6 +766,9 @@ enum Phase {
         from: Place,
         probe: Option<(f64, u8)>,
         why: Option<String>,
+        /// The player stands at a point round a speaker it cannot walk up to
+        /// (`across_point`): that counts as beside it.
+        across: bool,
     },
     /// A `hit` step the player makes: walks within range of the object, aims and fires the
     /// step's weapon until a shot runs its hit script.
@@ -4175,6 +4207,25 @@ fn engage(p: &mut Pilot, h: &mut Hands, name: &str, f: &mut Fight, w: &mut Walk)
             hdist(eye, at) <= reach && (eye[2] - at[2]).abs() < rise && clear_strike(h, eye, at).is_some()
         })
     };
+    // On the way to a spot to shoot from: over as soon as the line is clear, or there.
+    if let Some(mut spot) = f.spots.as_mut().and_then(|s| s.walk.take()) {
+        h.control.trigger = false;
+        if melee.is_none() && in_range(h, LONG_SHOT, LONG_SHOT) {
+            f.afar = true;
+            info!("pilot: step {}: a clear line of fire to {name} from ({:.0}, {:.0}, {:.0}): shot from there", p.i, h.feet()[0], h.feet()[1], h.feet()[2]);
+            return None;
+        }
+        match walk_with_foe(p, &mut spot, h, Some(target)) {
+            Walked::Going => {
+                if let Some(s) = f.spots.as_mut() {
+                    s.walk = Some(spot);
+                }
+            }
+            Walked::No(_) => p.take_back_unreachable(),
+            Walked::There | Walked::Put => {}
+        }
+        return None;
+    }
     let (radius, stay, hold) = (w.radius, w.stay, w.hold);
     if let Some(reach) = melee {
         (w.radius, w.stay, w.hold) = (radius.min(reach * 0.8), false, false);
@@ -4191,6 +4242,21 @@ fn engage(p: &mut Pilot, h: &mut Hands, name: &str, f: &mut Fight, w: &mut Walk)
                 f.afar = true;
                 p.take_back_unreachable();
                 info!("pilot: step {}: no way on foot to {name} ({why}): a clear line of fire, shot from where the player stands", p.i);
+                return None;
+            }
+            // Near enough to shoot but hidden from here: the player looks for a place that
+            // sees it, as one does for a White Leg up on the cliff (#5177).
+            let foe = h.phys.world.actor_aim_point(target.0).filter(|at| melee.is_none() && hdist(h.feet(), *at) <= LONG_SHOT);
+            if let (Some(foe), Some(s)) = (foe, f.spots.as_mut().filter(|s| s.tried < FIRING_SPOTS)) {
+                let (from, foe) = *s.from.get_or_insert((h.here(), foe));
+                let to = firing_spot(from, foe, s.tried);
+                s.tried += 1;
+                p.take_back_unreachable();
+                info!("pilot: step {}: no way on foot to {name} ({why}) and no line of fire from here: tries spot {} of {FIRING_SPOTS} ({:.0}, {:.0})", p.i, s.tried, to.pos[0], to.pos[1]);
+                let mut walk = walk_to(to, None, 60.0, p.now, h.feet());
+                walk.stay = true;
+                s.walk = Some(Box::new(walk));
+                (w.follower, w.replans) = (None, 0);
                 return None;
             }
             return Some(why);
@@ -6199,6 +6265,10 @@ fn step(p: &mut Pilot, h: &mut Hands) -> Option<Option<String>> {
                 };
                 if moved || opened {
                     p.say_info_retried |= opened;
+                    if moved {
+                        // Its new spot has points of its own round it.
+                        p.across = None;
+                    }
                     phase = Phase::Walk(walk_to(observed_now, Some(speaker_ref), NEAR_TARGET, p.now, h.feet()));
                     p.still = (p.now, observed_now.pos);
                 }
@@ -6206,39 +6276,56 @@ fn step(p: &mut Pilot, h: &mut Hands) -> Option<Option<String>> {
             let (target, at, beside) = match &mut phase {
                 Phase::Walk(w) => {
                     let arrival = live.map_or(w.goal, |(_, place)| place);
-                    let walked = walk_with_arrival(p, w, h, Some(arrival));
-                    let target = w.target.expect("walks to the speaker");
+                    // A walk to a point round the speaker has no target of its own: it ends
+                    // at that point, or where the speaker begins to talk to the player.
+                    let across = w.target.is_none();
+                    let target = w.target.or(p.across.map(|a| a.0)).expect("walks to the speaker");
+                    let walked = if !across {
+                        walk_with_arrival(p, w, h, Some(arrival))
+                    } else if h.game(|g| g.dialogue.as_ref().is_some_and(|c| dialogue_at(c) == target)) == Some(true) {
+                        Walked::There
+                    } else {
+                        walk(p, w, h)
+                    };
                     let observed = h.place_of(speaker).ok().or(live).map_or(Place { space: w.goal.space, pos: p.still.1 }, |(_, place)| place);
                     let from = h.here();
                     let far = say_info_moved(from, observed, NEAR_TARGET);
                     // Dialogue can end a walk even when the player still has ground to cover.
                     // Keep the approach until the distant conversation is over.
-                    let paused = matches!(walked, Walked::There) && talking && far;
+                    let paused = !across && matches!(walked, Walked::There) && talking && far;
                     if paused {
                         w.seen = (p.now, from.pos);
                     }
                     let there = matches!(walked, Walked::There | Walked::Put) && !paused;
                     let mut why = if let Walked::No(why) = walked { Some(why) } else { None };
-                    if there || why.is_some() {
+                    // Its own spot out of reach in the place the player is in too: a point
+                    // round it, as [`approach`] does (the Gun Runners' Vendortron in its
+                    // sealed booth, #5177).
+                    let next = if why.is_some() && from.space == observed.space { across_point(p, h, target) } else { None };
+                    if let Some(next) = next {
+                        p.take_back_unreachable();
+                        info!("pilot: step {}: {speaker} cannot be walked up to ({}): the player tries ({:.0}, {:.0}, {:.0}) beside it, {} of {ACROSS_TRIES}", p.i, why.take().unwrap_or_default(), next.pos[0], next.pos[1], next.pos[2], p.across.map_or(0, |a| a.1));
+                        phase = Phase::Walk(walk_to(next, None, 24.0, p.now, h.feet()));
+                    } else if there || why.is_some() {
                         let probe = (!p.say_info_retried && far
                             && h.nav.is_some() && !say_info_route(h, observed))
                             .then_some((p.now + SAY_INFO_PROBE_SECS, SAY_INFO_PROBES));
                         if let Some(why) = why.take_if(|_| probe.is_none()) {
                             return Some(Some(why));
                         }
-                        phase = Phase::SayInfoWait { speaker: target, observed, from, probe, why };
+                        phase = Phase::SayInfoWait { speaker: target, observed, from, probe, why, across: across && there };
                     }
                     (target, observed.pos, false)
                 }
-                Phase::SayInfoWait { speaker, observed, from, probe, why } => {
+                Phase::SayInfoWait { speaker, observed, from, probe, why, across } => {
                     if talking && !saying && h.game(|g| g.dialogue.as_ref().is_some_and(|c| c.through.unwrap_or(c.actor) != *speaker)) == Some(true) {
                         leave_talk(p, h, TalkExit::Leave);
                     }
                     if let Some(why) = why.take_if(|_| probe.is_none()) {
                         return Some(Some(why));
                     }
-                    let beside = why.is_none() && !say_info_moved(*from, *observed, NEAR_TARGET)
-                        && live.is_some_and(|(_, place)| !say_info_moved(h.here(), place, NEAR_TARGET));
+                    let beside = why.is_none() && (*across || !say_info_moved(*from, *observed, NEAR_TARGET)
+                        && live.is_some_and(|(_, place)| !say_info_moved(h.here(), place, NEAR_TARGET)));
                     (*speaker, live.map_or(observed.pos, |(_, place)| place.pos), beside)
                 }
                 _ => unreachable!("SayInfo approaches or waits for its speaker"),
@@ -7124,7 +7211,7 @@ fn fight(p: &mut Pilot, h: &mut Hands, name: &str, a: &Action) -> Option<Option<
         // the player was where Dad could not walk up for the picture, CG02 stopped at 70).
         w.stay = hdist(h.feet(), place.pos) < FIGHT_STAY_NEAR;
         w.hold = w.stay;
-        p.phase = Phase::Fight(Fight { target: r, shooting: None, near: false, blocked: None, began: p.now, in_the_way: None, health: None, afar: false }, w);
+        p.phase = Phase::Fight(Fight { target: r, shooting: None, near: false, blocked: None, began: p.now, in_the_way: None, health: None, afar: false, spots: Some(FiringSpots::default()) }, w);
     }
     let Phase::Fight(mut f, mut w) = std::mem::replace(&mut p.phase, Phase::Begin) else { return Some(None) };
     let target = f.target;
@@ -7260,7 +7347,7 @@ mod fight_dialogue_tests {
             };
             let target = FormId(0x100);
             let w = walk_to(h.here(), Some(target), FIGHT_RANGE, 0.0, h.feet());
-            let f = Fight { target, shooting: None, near: false, blocked: None, began: 0.0, in_the_way: None, health: None, afar: false };
+            let f = Fight { target, shooting: None, near: false, blocked: None, began: 0.0, in_the_way: None, health: None, afar: false, spots: None };
             let mut p = Pilot::new(Vec::new(), None, false);
             p.phase = Phase::Fight(f, w);
             let name = "0x00000100";
@@ -8693,7 +8780,7 @@ fn drive(
                 let space = cell.and_then(|c| crate::nav::space_of_cell(world, c.0)).unwrap_or(space_of(h.location));
                 arm(p, &mut h);
                 info!("pilot: step {}: {who} attacks {}: fought before the step goes on", p.i, if friend.is_some() { "the player or the actor it is with" } else { "the player" });
-                p.defend = Some((Fight { target: who, shooting: None, near: false, blocked: None, began: p.now, in_the_way: None, health: None, afar: false }, walk_to(Place { space, pos }, Some(who), FIGHT_RANGE, p.now, feet)));
+                p.defend = Some((Fight { target: who, shooting: None, near: false, blocked: None, began: p.now, in_the_way: None, health: None, afar: false, spots: None }, walk_to(Place { space, pos }, Some(who), FIGHT_RANGE, p.now, feet)));
                 p.defend_from = p.now;
             }
         }
@@ -9101,7 +9188,7 @@ fn follow_fight(p: &mut Pilot, f: &mut Follow, h: &mut Hands, foes: &[(u32, [f32
         f.fights += 1;
         let target = FormId(r);
         let w = walk_to(Place { space: me.space, pos: feet }, Some(target), FIGHT_RANGE, p.now, me.pos);
-        f.fight = Some((Fight { target, shooting: None, near: false, blocked: None, began: p.now, in_the_way: None, health: None, afar: false }, w));
+        f.fight = Some((Fight { target, shooting: None, near: false, blocked: None, began: p.now, in_the_way: None, health: None, afar: false, spots: None }, w));
     }
     let Some((mut fight, mut w)) = f.fight.take() else { return false };
     let target = fight.target;
