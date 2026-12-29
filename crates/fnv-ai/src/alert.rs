@@ -773,6 +773,9 @@ impl Ai {
                     }
                 }
                 let a = self.agents.get_mut(&actor).expect("listed");
+                // No step of this update takes it nearer than that either: the check below
+                // sees where it stood before its last one.
+                a.walker.keep_from = keep_off.filter(|_| sees).map(|k| ([at[0], at[1]], k));
                 if sees && a.activity == Activity::Travelling && keep_off.is_some_and(|k| away < k) {
                     a.walker.follower = None;
                     a.activity = Activity::There;

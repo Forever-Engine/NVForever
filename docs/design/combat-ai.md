@@ -2275,7 +2275,10 @@ its blows), `crippled-torso-arms` (the player is held).
   length ahead of its centre and the target's radius (`npc_combat::drawn_ahead`)
   [hypothesis: the length is `creature_body_reach`'s, fitted to the original's swing
   starts]: 84 units for that dog. Within its chase distance it goes no faster than its
-  target (`fnv_ai::alert::chase_speed`), so it does not run on into a target that stops. A
+  target (`fnv_ai::alert::chase_speed`), so it does not run on into a target that stops, and
+  no step takes it past that distance (`fnv_nav::Walker::keep_from`): the check that ends
+  the chase sees where it stood a frame before, and a mole rat ended 9 units too near in 2
+  of 12 runs [observed in NVForever: smoke `molerat-stands-off-after-a-chase`, 2026-12-29]. A
   ghoul is drawn no longer than its body and chases as before. **The chase over** [design,
   #10552], the target not backing away for 0.3 s (`CHASE_OVER_SECONDS`), a creature nearer
   than its usual way in ends steps back once to 95 % of its usual distance, facing its

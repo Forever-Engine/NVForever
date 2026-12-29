@@ -962,7 +962,9 @@ impl Mover for PhysMover<'_> {
             Steer::Walk { dir, remaining, .. } => match if leaping {
                 keep_way(stuck_rule(self.unstuck, id, walker.moving_speed()), feet, along, dir, dt)
             } else {
-                self.rounds.advise(&leaf_round::Asks { id, feet, walker, now: self.now }, stuck_rule(self.unstuck, id, walker.moving_speed()), dir, dt, &f, nav, self.doors, phys)
+                // Held off its target it is not stuck (`Walker::keep_from`).
+                let pace = walker.kept_speed(feet, dir, walker.moving_speed(), dt);
+                self.rounds.advise(&leaf_round::Asks { id, feet, walker, now: self.now }, stuck_rule(self.unstuck, id, pace), dir, dt, &f, nav, self.doors, phys)
             } {
                 Advice::Head(h) => {
                     // The heading turns at the walking rate and the actor walks along it
@@ -977,7 +979,7 @@ impl Mover for PhysMover<'_> {
                         let (along, slow) = arc_step(walker.heading, h);
                         (if round.is_some() { h } else { along }, slow)
                     };
-                    let speed = walker.moving_speed().min(remaining / dt.max(1e-3)) * slow;
+                    let speed = walker.kept_speed(feet, along, walker.moving_speed().min(remaining / dt.max(1e-3)) * slow, dt);
                     let want = [along[0] * speed, along[1] * speed];
                     // Over a ledge link, or jumping what it walks into.
                     let hop = f.hop().is_some();

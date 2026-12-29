@@ -5085,7 +5085,7 @@ fn a_fighter_keeps_within_reach_of_a_target_backing_away() {
 
 /// A creature (own distance 93, keeping 84 off with `keep_off`) chasing a player who backs
 /// away at `speed` units/s for 2 s and then stands for 1 s: the nearest it came.
-fn nearest_in_a_chase(speed: f32, keep_off: Option<f32>) -> f32 {
+fn nearest_in_a_chase(speed: f32, keep_off: Option<f32>, dt: f32) -> f32 {
     let f = fixture();
     let mut s = sim(&f, &[R_SB_NOTHING]);
     s.run(1.0);
@@ -5095,14 +5095,14 @@ fn nearest_in_a_chase(speed: f32, keep_off: Option<f32>) -> f32 {
     let len = to[0].hypot(to[1]);
     let dir = [to[0] / len, to[1] / len];
     assert!(len > 120.0 + speed * 2.0, "room to back away: {len}");
-    let (dt, mut nearest) = (1.0 / 60.0, f32::INFINITY);
-    for i in 0..180 {
-        let gone = 120.0 + speed * dt * i.min(120) as f32;
+    let (stops, mut nearest) = ((2.0 / dt) as usize, f32::INFINITY);
+    for i in 0..stops + (1.0 / dt) as usize {
+        let gone = 120.0 + speed * dt * i.min(stops) as f32;
         let at = [start[0] + dir[0] * gone, start[1] + dir[1] * gone, start[2]];
         s.game.time += f64::from(dt);
         fighting(&mut s, R_SB_NOTHING, at);
         // Its chase distance while the target backs away, its usual one after.
-        s.game.awareness.engage.insert(actor, (if i <= 120 { 84.0 / fnv_ai::alert::STOP_SHORT } else { 104.0 }, 110.0));
+        s.game.awareness.engage.insert(actor, (if i <= stops { 84.0 / fnv_ai::alert::STOP_SHORT } else { 104.0 }, 110.0));
         if let Some(k) = keep_off {
             s.game.awareness.keep_off.insert(actor, k);
         }
@@ -5116,9 +5116,12 @@ fn nearest_in_a_chase(speed: f32, keep_off: Option<f32>) -> f32 {
 fn a_creature_keeps_its_length_off_a_target_that_backs_away_and_stops() {
     // #10552: it ran on into a target that stopped.
     for speed in [70.0, 150.0] {
-        let nearest = nearest_in_a_chase(speed, Some(84.0));
-        assert!(nearest > 76.0, "backing away at {speed}: came to {nearest}");
-        assert!(nearest < 94.0, "backing away at {speed}: it does close in, to {nearest}");
+        // At 60, 30 and 15 frames a second alike: no step ends past its distance.
+        for dt in [1.0 / 60.0, 1.0 / 30.0, 1.0 / 15.0] {
+            let nearest = nearest_in_a_chase(speed, Some(84.0), dt);
+            assert!(nearest > 83.9, "backing away at {speed}, {dt} s a frame: came to {nearest}");
+            assert!(nearest < 94.0, "backing away at {speed}, {dt} s a frame: it does close in, to {nearest}");
+        }
     }
 }
 
