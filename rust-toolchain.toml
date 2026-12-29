@@ -5,8 +5,9 @@
 #
 # Bump it in a pull request of its own that fixes the new version's lints, and change
 # every `toolchain:` in .github/workflows/ in the same change
-# (tools/release/check_workflows.py fails when one differs).
+# (tools/release/check_workflows.py fails when one differs). The one exception is ci.yml's
+# codemod-wasm job, whose version moves with the tracked Wasm bytes it compares.
 [toolchain]
-channel = "1.100.1"
+channel = "1.101.0"
 profile = "minimal"
 components = ["clippy", "rustfmt"]  # rustfmt: `cargo fmt` and editors formatting on save

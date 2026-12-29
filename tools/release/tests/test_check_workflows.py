@@ -63,6 +63,20 @@ class CheckWorkflows(unittest.TestCase):
         p = cw.toolchain_problems("ci.yml", step.format(SHA, "stable"), None)
         self.assertTrue(p and "names no channel" in p[0], p)
 
+    def test_the_wasm_job_keeps_its_own_toolchain_and_overrides_the_file(self):
+        own = cw.OTHER_TOOLCHAINS[("ci.yml", "codemod-wasm")]
+        job = "jobs:\n  {}:\n    steps:\n      - with:\n          toolchain: \"{}\"\n"
+        env = "      - env:\n          RUSTUP_TOOLCHAIN: \"{}\"\n"
+        good = job.format("codemod-wasm", own) + env.format(own)
+        self.assertEqual(cw.toolchain_problems("ci.yml", good, "1.2.3"), [])
+        # Without the override rustup would follow rust-toolchain.toml.
+        p = cw.toolchain_problems("ci.yml", job.format("codemod-wasm", own), "1.2.3")
+        self.assertTrue(len(p) == 1 and "does not set RUSTUP_TOOLCHAIN" in p[0], p)
+        # Only its own version, in both places, and only in that job of that workflow.
+        self.assertEqual(len(cw.toolchain_problems("ci.yml", job.format("codemod-wasm", "1.2.3") + env.format("1.2.3"), "1.2.3")), 3)
+        self.assertEqual(len(cw.toolchain_problems("ci.yml", good + job.format("core", own)[6:], "1.2.3")), 1)
+        self.assertEqual(len(cw.toolchain_problems("build.yml", good, "1.2.3")), 2)
+
     def test_the_pinned_toolchain_is_read_from_the_file(self):
         import tempfile
 
