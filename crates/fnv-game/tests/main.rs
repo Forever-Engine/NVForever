@@ -13,6 +13,7 @@ mod coop_companion_downed_leader;
 #[path = "common/model_has_block.rs"]
 mod model_queries;
 mod coop_guest_hostile;
+mod event_handler_gas;
 mod far_fight_sneak;
 mod string_settings;
 #[path = "common/digest.rs"]
