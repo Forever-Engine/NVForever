@@ -148,9 +148,9 @@ fn plugin_bytes() -> Vec<u8> {
             b"BPTD",
             BPTD,
             "TestBodyParts",
-            &[sub(b"BPTN", z("Body")), sub(b"BPNN", z("Bip01 Spine")), bpnd(0), sub(b"NAM1", z("torso_rep.nif")), sub(b"BPNN", z("Bip01 Head")), bpnd(1)],
+            &[sub(b"BPTN", z("Body")), sub(b"BPNN", z("Bip01 Spine")), sub(b"BPNT", z("AimRoot")), bpnd(0), sub(b"NAM1", z("torso_rep.nif")), sub(b"BPNN", z("Bip01 Head")), bpnd(1)],
         ),
-        edid(b"BPTD", BPTD2, "TestBodyParts2", &[sub(b"BPTN", z("Torso")), sub(b"BPNN", z("Bip01")), bpnd(0)]),
+        edid(b"BPTD", BPTD2, "TestBodyParts2", &[sub(b"MODL", z("Characters/_Male/Skeleton.NIF")), sub(b"BPTN", z("Torso")), sub(b"BPNN", z("Bip01")), sub(b"BPNT", z("SecondRoot")), bpnd(0)]),
     ]
     .concat();
     // Interior (bit 0) and has water (bit 1); LNAM ambient colour (bit 0); a water and climate.
@@ -680,6 +680,20 @@ fn weapons() {
     q(&mut g, "SetEmbeddedWeaponAV TestGun Luck");
     assert_eq!(g.num_field(FormId(WEAP), "DNAM", "embedded_weapon_actor_value"), 6.0);
     q(&mut g, "SetEmbeddedWeaponNode TestGun \"ProjectileNode_R\"");
+}
+
+#[test]
+fn body_part_vats_target_uses_actor_and_target_node() {
+    let f = fixture();
+    let mut g = game(&f);
+    assert_eq!(s(&mut g, "TestCreatureRef.GetBodyPartVATSTarget 0"), "AimRoot");
+    assert_eq!(s(&mut g, "TestCreatureRef.GetBodyPartVATSTarget 1"), "");
+    assert_eq!(s(&mut g, "TestCreatureRef.GetBodyPartVATSTarget 256"), "");
+    assert_eq!(s(&mut g, "TestCreatureRef.GetBodyPartVATSTarget -1"), "");
+    assert_eq!(s(&mut g, "TestBoxRef.GetBodyPartVATSTarget 0"), "");
+    assert_eq!(s(&mut g, "TestNpcRef.GetBodyPartVATSTarget 0"), "SecondRoot");
+    q(&mut g, "SetBodyPartData TestCreature TestBodyParts2");
+    assert_eq!(s(&mut g, "TestCreatureRef.GetBodyPartVATSTarget 0"), "SecondRoot");
 }
 
 #[test]

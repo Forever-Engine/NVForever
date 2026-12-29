@@ -87,6 +87,27 @@ fn form_arg(args: &[XVal], k: usize) -> Option<FormId> {
     }
 }
 
+/// Creature PNAM takes priority. Match NPCs by skeleton as in CombatData::body_parts_for
+/// [hypothesis: docs/spec-notes/get-body-part-vats-target.md].
+fn vats_body_data(g: &Game, actor: FormId) -> Option<FormId> {
+    let base = fnv_game::functions::base_of(g, actor)?;
+    if let Some(data) = g.creature_body_part_data(actor) {
+        return (g.data.sig(data) == Some(*b"BPTD")).then_some(data);
+    }
+    if g.data.sig(base) != Some(*b"NPC_") {
+        return None;
+    }
+    let normalize = |path: &str| path.replace('/', "\\").to_ascii_lowercase().trim_start_matches("meshes\\").to_owned();
+    let skeleton = normalize(&fnv_game::live_reads::skeleton_model(g, actor));
+    if skeleton.is_empty() {
+        return None;
+    }
+    let code = fnv_game::data::loaded_type_code(b"BPTD")?;
+    g.data.forms_of_type(code).into_iter().filter(|&id| {
+        matches!(fnv_game::live_reads::record_value(g, id, "MODL", ""), Some(XVal::Str(path)) if normalize(&path) == skeleton)
+    }).min()
+}
+
 /// Whether `name` matches a wildcard pattern (`*` any run, `?` one character), without
 /// regard to case.
 fn wild(pattern: &str, name: &str) -> bool {
@@ -579,7 +600,14 @@ pub(crate) fn call(g: &mut Game, ctx: &RunCtx, name: &str, subject: Option<FormI
         }
         "getobjectiveteleportlinks" => XVal::Array(0),
         "getcollisionnodes" => XVal::Array(g.ext.new_array(fnv_script::vm::ArrayKind::List, Vec::new())),
-        "getbodypartvatstarget" => XVal::Str(String::new()),
+        "getbodypartvatstarget" => {
+            let target = subject.and_then(|actor| {
+                let part = num_arg(args, 0)? as i64;
+                let data = vats_body_data(g, actor)?;
+                g.body_part_text(data, part, "BPNT")
+            });
+            XVal::Str(target.unwrap_or_default())
+        }
         // `EnableImprovedRecipeMenu` (JIP LN): enables improved RecipeMenu behavior for the
         // session and returns 0 [documented: https://geckwiki.com/index.php?title=EnableImprovedRecipeMenu;
         // 0 return recorded in docs/spec-notes/ext-unlisted-rest.md §9; design, #6766: off by

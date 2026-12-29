@@ -716,7 +716,7 @@ GetBodyPartReplacementModel	JIP	-	0x26B7	bodyPartData:ref/reference; partID:int/
 GetBodyPartTraitForm	JIP	-	0x26B3	bodyPartData:ref/reference; partID:int/int; traitID:int/int
 GetBodyPartTraitNumeric	JIP	-	0x26B1	bodyPartData:ref/reference; partID:int/int; traitID:int/int
 GetBodyPartTraitString	JohnnyGuitar	-	0x3192	bodyPartData:form/form; typeID:int/int; traitID:int/int
-GetBodyPartVATSTarget	JIP	-	0x28CF	bodyPartData:form/form; part:int/int?
+GetBodyPartVATSTarget	JIP	-	0x28CF	part:int/int
 GetBookFlags	JohnnyGuitar	-	0x31C0	book:baseform/form
 GetBookSkill	JohnnyGuitar	-	0x31C2	book:baseform/form
 GetBufferedCells	JIP	-	0x2853	getInteriors:0/1/int
