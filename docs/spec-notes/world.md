@@ -2524,34 +2524,46 @@ Textures2.bsa`, `Fallout - Misc.bsa`, DLC archives]:
   light up whole; it stays dark until the original is compared [design]. In the base game and
   its DLC that keeps out two window models, `nv_genstorewindow.nif` (133 references) and
   `nvwestsideliquorstoreintwindow.nif` (20), against 25 models with a glow map (482
-  references) [observed: black, lit, bit 29, multiplier above 0, no emissive controller, on
-  references with XEMI]. A driven lit shape with a
+  references) [observed, `black_emittance_survey`: black, lit, bit 29, multiplier above 0, no
+  emissive controller, on references with XEMI]. A driven lit shape with a
   glow map adds diffuse × glow map × colour × multiplier × image-space emissive scale to the
   lit surface, all in display values, and clips [hypothesis, from screenshots of the
-  unmodded original at night, 2026-12-28. The Tops' windows (white × 0.7): inside a lit pane
-  the darkest twentieth shows (145, 123, 87) and most of the pane pure white, though the
-  glow map there stays above (206, 186, 132), so the diffuse takes part; their strength over
-  the multiplier comes to about 3.0, against the scale's 2.67 on the Strip at night.
-  Gomorrah's windows (`gamorrahwindows.nif`, black × 2) follow diffuse × (light + glow) at a
-  correlation of 0.94, at a strength over the multiplier near 1.2, against a scale of 1.0:
-  the night sky in that screenshot matches the world's own weather, NVUrbanClear, whose night
-  leaves the scale alone. It is not the whole rule. Same pixels, original against this rule
-  (unmodded, same camera, hour and weather, the original's weather judged by its sky): the
-  Vault 21 gift shop's neon (`nv_giftshoplights.nif`, black × 2) (255, 162, 219) against
-  (255, 151, 218), the Tops' panes (226, 215, 181) against (198, 181, 149), Gomorrah's
-  (231, 198, 149) against (174, 171, 155), a Hoover Dam ceiling lamp (black × 1,
-  image-space Emissive Mult 1.0) (222, 163, 74) against (168, 122, 55). The last three are
-  too dark; why is not known]. What such a shape hands to the light glow is held just under
-  the bright pass's threshold (6.75 against 7, `GLOW_MAP_MAX` in nif_material.wesl), as
-  cut-out signs are [engineering choice]. White on the screen is about 18 at the
-  tonemapper's input, so before this a pane that only reached white threw the halo of a tube
-  far over it: around the gift shop's neon and between the Tops' upper panes, where the
-  original has thin tubes and separate panes [observed]. Other lit shapes, and a driven one without a
+  unmodded original at night, 2026-12-28; Gomorrah's courtyard has a weather of its own,
+  NVUrbanClear, whose night leaves the emissive scale at 1.5, where the Strip's sets 4]. It is
+  not the whole rule. How the pictures were taken and measured, and the count above, are in
+  [tools/capture/driven_glow](../../tools/capture/driven_glow/README.md). Mean colour on the
+  same pixels, from the same place at the same hour, unmodded [observed]:
+
+  | On the lamps | original | this rule |
+  |---|---|---|
+  | Vault 21 gift shop's neon (`nv_giftshoplights.nif`, black × 2), 21:00 | (255, 175, 223) | (248, 155, 208) |
+  | The Tops' panes (white × 0.7), 21:00 | (246, 235, 209) | (192, 171, 138) |
+  | Gomorrah's courtyard panes (`gamorrahwindows.nif`, black × 2), 21:00 | (232, 201, 154) | (173, 169, 156) |
+  | A Hoover Dam ceiling lamp (black × 1) | (242, 183, 86) | (186, 136, 65) |
+
+  Gomorrah's panes and the ceiling lamp are too dark; why is not known. The Tops' panes sit a
+  few pixels off between the two games, which lowers their mean here; in the middle of a pane
+  both show white.
+
+  What such a shape hands to the light glow is held just under the bright pass's threshold
+  (6.75 against 7, `GLOW_MAP_MAX` in nif_material.wesl), as cut-out signs stay under it
+  [design]. White on the screen is about 18 at the tonemapper's input, so before the hold a
+  pane that only reached white threw the halo of a tube far over it. Around the gift shop's
+  neon, main without the rule, before the hold, with it, and the original: 1-3 pixels out
+  (51, 37, 43), (214, 101, 136), (161, 83, 111) and (103, 68, 72); 4-8 pixels out
+  (56, 43, 48), (121, 59, 73), (79, 49, 58) and (83, 51, 56) [observed: pixels of a
+  1080-line picture]. The first ring is still too bright; why is not known. The bars between the Tops' upper panes show again.
+
+  The display sum and the hold also reach driven shapes with a glow map and a colour of their
+  own: 34 models, 952 references in the base game and its DLC [observed, `black_emittance_survey`],
+  mostly vault lamps and Old World Blues crystals. Of these only the Tops' panes were compared
+  with the original [hypothesis for the rest].
+
+  Other lit shapes, and a driven one without a
   glow map, keep the linear rule (nif.md §6 "Emissive light"). The driven material is
   also given to the shapes of animated models, except those whose material a clip drives
-  (nvforever `emittance.rs` `rig_materials`): 62 models with a controller manager in the
-  game's archives have a shape with bit 29 [observed], among them the Silver Rush's windows and
-  the cave fungus. So Gomorrah's roof
+  (nvforever `emittance.rs` `rig_materials`): models with a controller manager also have shapes with
+  bit 29, among them the Silver Rush's windows and the cave fungus [observed]. So Gomorrah's roof
   lights (`gomorrahlights.nif`, reference 0x0013BA74, naming InvertedDaylightRegion) are lit at
   night only: all its unlit shapes set bit 29, while the light shape of its sibling
   `gomorrahlightsalwayson.nif` clears it, and in screenshots of the original they are dark at
