@@ -70,6 +70,25 @@ fn function(table: &FunctionTable, id: u32, name: &str, setter: bool) -> Vec<u8>
     record(b"SCPT", 0, id, &fields)
 }
 
+fn current_script_fn(table: &FunctionTable, id: u32, name: &str) -> Vec<u8> {
+    let src = format!("scn {name}\nBegin Function {{}}\nSetFunctionValue (GetCurrentScript)\nEnd\n");
+    let compiled = fnv_script::compile::compile(&src, table, &Names, None);
+    assert!(compiled.errors().next().is_none(), "{name}: {:?}", compiled.diags);
+    let vars: Vec<_> = compiled.variables.iter().map(|v| (v.index, v.name.as_str(), u8::from(v.ty == VarType::Int))).collect();
+    let refs: Vec<_> = compiled
+        .refs
+        .iter()
+        .map(|r| match r {
+            RefSlot::Form(f) => *f,
+            other => panic!("owned fixture has an unexpected reference slot: {other:?}"),
+        })
+        .collect();
+    let mut fields = vec![sub(b"EDID", z(name))];
+    fields.extend(unit(0, &compiled.bytes, &vars, &refs));
+    fields.push(sub(b"SCTX", src.into_bytes()));
+    record(b"SCPT", 0, id, &fields)
+}
+
 struct Fixture {
     data: GameData,
     forms: FormStore,
@@ -95,6 +114,7 @@ fn fixture() -> Fixture {
             &[
                 function(&table, 0x900, "OwnASet", true),
                 function(&table, 0x901, "OwnAGet", false),
+                current_script_fn(&table, 0x902, "OwnCur"),
             ]
             .concat(),
         ),
@@ -149,6 +169,16 @@ fn files() {
         std::fs::write(scripts.join("gr_own_runtime_scope.txt"), "player.AuxVarSetFlt \"*NVFRuntimeScope\" 17\n").unwrap();
         std::fs::write(udfs.join("Read.gek"), "Begin Function {}\nSetFunctionValue (player.AuxVarGetFlt \"*NVFRuntimeScope\")\nEnd\n").unwrap();
         std::fs::write(udfs.join("Write.gek"), "Begin Function {}\nplayer.AuxVarSetFlt \"*NVFRuntimeScope\" 23\nSetFunctionValue (player.AuxVarGetFlt \"*NVFRuntimeScope\")\nEnd\n").unwrap();
+        std::fs::write(
+            udfs.join("CurrentInner.gek"),
+            "Begin Function {}\nSetFunctionValue (GetCurrentScript)\nEnd\n",
+        )
+        .unwrap();
+        std::fs::write(
+            udfs.join("CurrentOuter.gek"),
+            "ref rCur\nref rSub\nref rSubCur\nBegin Function {}\nlet rCur := GetCurrentScript\nlet rSub := CompileScript \"OwnOrigin\\CurrentInner.gek\"\nlet rSubCur := Call rSub\nSetFunctionValue (sv_Construct \"%i|%i|%i|%g|%g\" rCur rSub rSubCur (GetType rCur) (GetType rSubCur))\nEnd\n",
+        )
+        .unwrap();
         root
     });
     fnv_game::mod_files::set_roots(fnv_game::mod_files::Roots {
@@ -296,4 +326,38 @@ fn runtime_origin_real_esm_esp_units_keep_private_plugin_stores() {
         ),
         XVal::Num(47.0)
     );
+}
+
+#[test]
+fn get_current_script_returns_compiled_scpt_for_compile_script_and_nested_udfs() {
+    let f = fixture();
+    let mut g = game(&f);
+
+    // Direct runtime query without a compiled SCPT owner still returns 0.
+    assert_eq!(q(&mut g, "SetFunctionValue (GetCurrentScript)"), XVal::Ref(0));
+
+    // ESM SCPT returns its own FormID.
+    assert_eq!(q(&mut g, "SetFunctionValue (Call OwnCur)"), XVal::Ref(0x902));
+
+    // Outer and nested CompileScript UDFs each return their own distinct SCPT (type 17) FormID.
+    let outer = match q(&mut g, "SetFunctionValue (CompileScript \"OwnOrigin\\CurrentOuter.gek\")") {
+        XVal::Ref(id) => id,
+        other => panic!("expected Ref, got {other:?}"),
+    };
+    assert_ne!(outer, 0);
+    let out = match q(&mut g, "SetFunctionValue (Call (CompileScript \"OwnOrigin\\CurrentOuter.gek\"))") {
+        XVal::Str(s) => s,
+        other => panic!("expected Str, got {other:?}"),
+    };
+    let parts: Vec<&str> = out.split('|').collect();
+    assert_eq!(parts.len(), 5, "unexpected format: {out}");
+    let cur = u32::from_str_radix(parts[0], 16).unwrap();
+    let sub = u32::from_str_radix(parts[1], 16).unwrap();
+    let sub_cur = u32::from_str_radix(parts[2], 16).unwrap();
+    assert_eq!(cur, outer, "outer UDF GetCurrentScript must match its CompileScript FormID");
+    assert_ne!(sub, 0);
+    assert_eq!(sub_cur, sub, "nested UDF GetCurrentScript must match its own CompileScript FormID");
+    assert_ne!(cur, sub_cur, "nested UDF must have a distinct FormID from outer UDF");
+    assert_eq!(parts[3], "17", "outer GetCurrentScript must report SCPT type 17");
+    assert_eq!(parts[4], "17", "nested GetCurrentScript must report SCPT type 17");
 }
