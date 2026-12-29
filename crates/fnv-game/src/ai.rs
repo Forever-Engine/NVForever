@@ -750,6 +750,13 @@ impl<'a> Game<'a> {
         self.cut_talks.get(&actor).is_some_and(|t| self.time - t < CUT_TALK_WAIT)
     }
 
+    /// Whether `actor`'s cut talk ([`Game::offer_cut_talk_again`]) still waits for its package
+    /// to begin afresh: another player's talk with the same actor holds the reset back
+    /// ([`Game::take_ai_reset`]). The package has not had its talk meanwhile.
+    pub fn cut_talk_waits(&self, actor: FormId) -> bool {
+        self.cut_talks.contains_key(&actor) && self.extra.get(&actor).is_some_and(|e| e.ai_reset)
+    }
+
     /// The actor's current package: the one last chosen, or chosen now when it never
     /// evaluated its packages (an actor always runs a package once loaded [hypothesis]).
     /// Asked while the actor chooses (a condition of one of its packages), it is the one

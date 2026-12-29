@@ -2262,6 +2262,12 @@ impl<'a> Game<'a> {
 
     pub(crate) fn end_dialogue_as(&mut self, reason: &'static str) -> bool {
         let Some(c) = self.dialogue.take() else { return false };
+        // Co-op: this game's own talk holds its actor no longer. Left to the engine's next
+        // telling, the actor counted as in another player's talk for a frame, and a talk cut
+        // short was taken for one it had had (#10678).
+        if !self.coop_talking_others.contains(&c.actor) {
+            self.coop_talking.remove(&c.actor);
+        }
         self.break_after_line = None;
         if reason == ended::BROKEN || reason == ended::COMBAT {
             self.keep_unanswered_line(c.actor);
@@ -2284,6 +2290,7 @@ impl<'a> Game<'a> {
         // through a talking activator (#10301) or the world cut it short (#10678).
         let cut = matches!(reason, ended::BROKEN | ended::COMBAT | ended::ACTOR_GONE);
         if !(cut && self.offer_cut_talk_again(c.actor, c.through)) {
+            self.cut_talks.remove(&c.actor);
             self.let_go_talked_package(c.actor, c.through);
         }
         // A force greet held by the last line's end script ([`Game::hold_force_greet`]),
