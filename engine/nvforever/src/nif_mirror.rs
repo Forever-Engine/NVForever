@@ -645,6 +645,42 @@ fn wears(drawn: &DrawnMaterials, e: Entity, h: &Handle<NifMaterial>) -> bool {
     })
 }
 
+impl Memory {
+    // Entity-bound edits already expire by generation. Keep unbound startup writes.
+    fn expire_replaced(&mut self, ids: &HashSet<u32>) {
+        self.held.retain(|(r, _, _), _| !ids.contains(r));
+        self.materials.retain(|(r, _, _), _| !ids.contains(r));
+        self.alpha_props.retain(|(r, _, _), _| !ids.contains(r));
+        self.stencil_props.retain(|(r, _, _), _| !ids.contains(r));
+        self.flat_published.retain(|r, _| !ids.contains(r));
+        self.published_models.retain(|(r, _), _| !ids.contains(r));
+    }
+}
+
+#[test]
+fn update3d_expires_only_replaced_file_edits_and_keeps_cold_writes() {
+    let mut mem = Memory::default();
+    for r in [41, 702] {
+        let key = (r, ModelView::Reference, "joint".to_owned());
+        mem.held.insert(key.clone(), Held { scale: Some(2.0), ..default() });
+        mem.materials.insert(key.clone(), [1.0; 9]);
+        mem.alpha_props.insert(key.clone(), [0.0; 2]);
+        mem.stencil_props.insert(key.clone(), [1.0; 3]);
+        mem.pending_held.insert(key, PendingHeld::default());
+        mem.flat_published.insert(r, ("same.nif".into(), 3));
+    }
+    mem.expire_replaced(&HashSet::from([702]));
+    for r in [41, 702] {
+        let key = (r, ModelView::Reference, "joint".to_owned());
+        assert_eq!(mem.held.contains_key(&key), r == 41);
+        assert_eq!(mem.materials.contains_key(&key), r == 41);
+        assert_eq!(mem.alpha_props.contains_key(&key), r == 41);
+        assert_eq!(mem.stencil_props.contains_key(&key), r == 41);
+        assert_eq!(mem.flat_published.contains_key(&r), r == 41);
+        assert!(mem.pending_held.contains_key(&key));
+    }
+}
+
 /// A node transform a script set, held over the animation.
 #[derive(Clone, Copy, Default)]
 struct Held {
@@ -710,8 +746,11 @@ pub(crate) type NodeQuery<'w, 's> = Query<
     ),
 >;
 
-/// The actors' rigs and both built player models.
-pub(crate) type Rigs<'w, 's> = (Query<'w, 's, (Entity, &'static ActorRig)>, Option<Res<'w, crate::player_body::PlayerBody>>);
+/// The actors' rigs (excluding draw-only full-detail copies) and both built player models.
+pub(crate) type Rigs<'w, 's> = (
+    Query<'w, 's, (Entity, &'static ActorRig), Without<nvf_play::DrawOnly>>,
+    Option<Res<'w, crate::player_body::PlayerBody>>,
+);
 
 pub(crate) fn concrete_view(r: u32, view: ModelView) -> ModelView {
     if r != FormId::PLAYER_REF.0 { ModelView::Reference }
@@ -1426,6 +1465,7 @@ fn mirror(
     mut removed_nodes: RemovedNodes,
     commands: Commands,
     mut mem: Local<Memory>,
+    refresh: Option<Res<nvf_play::script_draw::ModelRefresh>>,
     materials: Materials,
     shapes: Shapes,
     extra: Extra,
@@ -1437,6 +1477,12 @@ fn mirror(
         mem.flat_published.clear();
         return;
     };
+    if let Some(batch) = refresh.filter(|b| !b.replaced.is_empty()) {
+        mem.expire_replaced(&batch.replaced);
+        for &id in &batch.replaced {
+            rt.game.scene.forget(FormId(id));
+        }
+    }
     mirror_game_impl(
         &mut rt.game,
         rigs,
@@ -1730,15 +1776,9 @@ fn mirror_game_impl(
                 if r.0 == FormId::PLAYER_REF.0 || index.rig_of(r.0, view).is_some() {
                     commands.entity(new).insert(OnActor);
                 }
-                if let Some(l) = data.filter(|l| l.radius > 0.0) {
-                    let color = crate::lights::display_color(l.color.map(|b| b as f32 / 255.0));
-                    let intensity = crate::lights::lumens(l.fade.max(0.0), crate::sky::light_unit());
-                    // It casts lamp shadows as a placed light does (`crate::light_shadows`).
-                    commands.entity(new).insert((
-                        PointLight { color, intensity, range: l.radius, shadow_maps_enabled: false, ..default() },
-                        crate::light_shadows::ShadowSource(crate::light_shadows::SourceKind::Attached),
-                    ));
-                    info!("nif mirror: light {:08X} on {:08X}'s {target}, radius {:.0}", light.0, r.0, l.radius);
+                if let Some(original) = data {
+                    let radius = crate::lights::attach_script_light(&mut commands, new, game, light, original);
+                    info!("nif mirror: light {:08X} on {:08X}'s {target}, radius {:.0}", light.0, r.0, radius);
                 }
                 commands.entity(t).add_child(new);
             }
@@ -2390,6 +2430,24 @@ fn mirror_game_impl(
                 _ => None,
             });
         game.scene.set_vertices(r, &node, verts);
+    }
+    // Report every live actor rig's 3D lifecycle to code mods, not only references
+    // watched by NIF-block scripts [design, #10521]. Skipped when no code-mod host
+    // is attached so sessions without code mods pay zero per-frame work.
+    if game.scene.tracks_code_mod_transitions() {
+        let player_third = rigs
+            .1
+            .as_deref()
+            .and_then(|p| p.script_rig_ref(false))
+            .map(|(root, _, _)| root)
+            .filter(|&root| nodes.get(root).is_ok())
+            .map(|root| (FormId::PLAYER_REF, root.to_bits()));
+        let actors = rigs
+            .0
+            .iter()
+            .filter(|&(root, _)| nodes.get(root).is_ok())
+            .map(|(root, rig)| (FormId(rig.reference), root.to_bits()));
+        game.scene.sync_actor_3d(actors.chain(player_third));
     }
 }
 
