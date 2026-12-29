@@ -26,6 +26,62 @@ pub const VIEW_MAX: usize = 1023;
 /// Other players this close (game units, same cell) are at the same table or watching it.
 pub const WATCH_RANGE: f32 = 600.0;
 
+/// How a staked match ended [design] (#5457).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StakeEnd {
+    /// Won by these players: the pot is theirs, in equal parts.
+    Won(Vec<u8>),
+    /// These players left it: they lose their stakes to the others, in equal parts.
+    Left(Vec<u8>),
+    /// A player is gone without a word (its game stopped or started again, its link or the
+    /// session ended). Its own game never paid, or pays itself back, so nobody takes its
+    /// stake: each player takes its own back.
+    Back,
+}
+
+impl StakeEnd {
+    /// The end with only the match's `seats` in it, each once. An end that then names nobody,
+    /// or has every seat gone, gives every stake back: the caps paid never come to more than
+    /// the pot, whatever the owner's game sent.
+    pub fn among(self, seats: &[u8]) -> StakeEnd {
+        let named = |mut who: Vec<u8>| {
+            who.retain(|p| seats.contains(p));
+            who.sort_unstable();
+            who.dedup();
+            who
+        };
+        match self {
+            StakeEnd::Won(who) => Some(named(who)).filter(|w| !w.is_empty()).map_or(StakeEnd::Back, StakeEnd::Won),
+            StakeEnd::Left(who) => Some(named(who)).filter(|w| !w.is_empty() && w.len() < seats.len()).map_or(StakeEnd::Back, StakeEnd::Left),
+            StakeEnd::Back => StakeEnd::Back,
+        }
+    }
+
+    /// What player `me`'s game pays it out of a match of `n` players at `v` caps each.
+    pub fn pays(&self, me: u8, v: u32, n: u32) -> u32 {
+        match self {
+            StakeEnd::Won(w) if w.contains(&me) => v.saturating_mul(n) / w.len() as u32,
+            StakeEnd::Left(gone) if !gone.contains(&me) => left_share(v, n, gone.len() as u32),
+            StakeEnd::Won(_) | StakeEnd::Left(_) => 0,
+            StakeEnd::Back => v,
+        }
+    }
+}
+
+/// What each player still in is paid when `gone` of the `n` left the staked match: its
+/// own stake and an equal part of theirs (rounded down).
+pub fn left_share(v: u32, n: u32, gone: u32) -> u32 {
+    if gone >= n {
+        return 0;
+    }
+    v.saturating_mul(n) / (n - gone)
+}
+
+/// The games whose joined players send a bare heartbeat view (the game byte alone: here, nothing to show).
+pub fn is_beat_game(g: u8) -> bool {
+    matches!(g, game::DARTS | game::POOL)
+}
+
 /// What a player's table shows: table, game, blob.
 pub type TableView = (u32, u8, Vec<u8>);
 
@@ -110,6 +166,10 @@ pub mod game {
     /// answers back (`crate::coop_companions`; table 0 to the host, a guest's id or
     /// [`EVERYONE`] from it).
     pub const COMPANION: u8 = 61;
+    /// Listen to Conversation (`crate::coop_listen`; the conversation's own part of the
+    /// action kind's range [design: 0x58-0x5F]; to the speaker, table its id, and from it,
+    /// table its own id).
+    pub const LISTEN: u8 = 0x58;
     /// The table of an action for every player.
     pub const EVERYONE: u32 = u32::MAX;
 
@@ -146,6 +206,11 @@ pub struct Tables {
     pub chat: bool,
     /// The host: players in the session that negotiated text chat (the host too).
     pub chat_peers: Vec<u8>,
+    /// Negotiated Listen to Conversation (`nvf_coop::net::LISTEN_FEATURE`) is active with our
+    /// peer link (as [`Tables::chat`]).
+    pub listen: bool,
+    /// The host: players in the session that negotiated Listen to Conversation (the host too).
+    pub listen_peers: Vec<u8>,
     /// The host: guests that negotiated optional feature 8621 (`nvf_coop::net::PARTY_BOX_VARS_FEATURE`),
     /// whose Party-mode boxes carry their text's numbers (#8621). Others get the box without them.
     pub box_vars_peers: Vec<u8>,
@@ -169,9 +234,31 @@ pub struct Tables {
     pub around: Vec<u8>,
     /// Those of [`Tables::around`] whose link is lost for now (the session waits for them).
     pub lost: Vec<u8>,
-    /// Seats counted as left because their player is gone from the session without a word
-    /// (`matches::presence`): nobody takes such a player's stake.
+    /// Seats counted as left because their player is gone without a word (`matches::presence`):
+    /// out of the session, or its game started again. Nobody takes such a player's stake.
     pub dropped: Vec<u8>,
+    /// Players whose game started again while a table was open here: the new run knows of no
+    /// match and never paid a stake. The host tells the guests of one another's
+    /// (nvforever `social::pump`), and a guest sees the host's own.
+    pub new_run: Vec<u8>,
+    /// Each player's newest run the host told of (a count): the host says it again on a stream
+    /// that started again, and one heard before does nothing.
+    pub runs: HashMap<u8, u8>,
+    /// A guest: the host's game started again while a table was open here. What the old run
+    /// was passing on is lost and the new one may number the players anew, so every staked
+    /// match still open is off. Until the next stake is agreed or the table closes.
+    pub host_again: bool,
+    /// How the staked match at a player's table ended, by its owner's views: the table and
+    /// the end. Kept past the view that said it, which a next one may replace unread.
+    pub ended: HashMap<u8, (u32, StakeEnd)>,
+    /// The session is over for this game: the host ended it or is gone, or this player was
+    /// removed or left. A link that is only lost for now is not.
+    pub over: bool,
+    /// This player's caps are in a staked match not settled yet: a guest's autosave as the
+    /// session ends waits for them to come back.
+    pub stake_held: bool,
+    /// A joined seat has offered caps the owner could still agree to.
+    pub(crate) stake_offered: bool,
     /// The view last sent and when (real seconds).
     pub sent: Option<(f32, Option<TableView>)>,
 }
@@ -259,6 +346,68 @@ impl Tables {
         };
         self.send(table, game::VIEW, blob);
         self.sent = Some((now, self.out.clone()));
+    }
+
+    /// This player's table closes: its last view goes first if [`VIEW_GAP`] still held it
+    /// back, so the end of a staked match is never lost to a quick leave.
+    pub fn close_view(&mut self) {
+        let Some((t, g, b)) = self.out.take() else { return };
+        if self.on && b.len() <= VIEW_MAX && self.sent.as_ref().is_none_or(|s| s.1.as_ref() != Some(&(t, g, b.clone()))) {
+            self.send(t, game::VIEW, view_blob(g, &b));
+            // Older than any gap: the empty view that says the table is left goes next.
+            self.sent = Some((f32::MIN, Some((t, g, b))));
+        }
+    }
+
+    /// The host says `from`'s game started again (`run`, its count of that player's runs), or
+    /// this guest found the host's own did (`from` 0). `open`: a table is open here.
+    pub fn started_again(&mut self, from: u8, run: u8, open: bool) {
+        if from == 0 && !self.host {
+            // The new host run counts the players' runs from the start.
+            self.runs.clear();
+            self.host_again |= open;
+        }
+        if self.runs.insert(from, run) == Some(run) {
+            return;
+        }
+        if open && !self.new_run.contains(&from) {
+            info!("co-op matches: {}'s game started again: it is in no match now", self.name(from));
+            self.new_run.push(from);
+        }
+        self.here.remove(&from);
+        self.seen.remove(&from);
+    }
+
+    /// A joined player has agreed to a new stake. Keep the run counter for
+    /// duplicate notices, but the old match's end no longer applies.
+    pub fn joined_stake(&mut self, owner: u8) {
+        self.ended.remove(&owner);
+        self.new_run.retain(|&p| p != owner);
+        self.host_again = false;
+    }
+
+    /// Whether `player` was counted as gone without a word ([`Tables::dropped`]), once.
+    pub fn take_dropped(&mut self, player: u8) -> bool {
+        let was = self.dropped.contains(&player);
+        self.dropped.retain(|p| *p != player);
+        was
+    }
+
+    /// How the staked match at `owner`'s `table` ended, if it said so.
+    pub fn end_heard(&self, owner: u8, table: u32) -> Option<StakeEnd> {
+        self.ended.get(&owner).filter(|e| e.0 == table).map(|e| e.1.clone())
+    }
+
+    /// The first of a staked match's `players` whose link is lost for now: the match waits
+    /// for it, so that no pot is won with a stake that may turn out never paid.
+    pub fn waits_for(&self, players: &[u8]) -> Option<u8> {
+        players.iter().copied().find(|p| self.lost.contains(p))
+    }
+
+    /// A bare view marks a joined seat. Keep the host's link until its game
+    /// has acted on the owner's result, even if the view is already here.
+    pub fn waits_to_close(&self) -> bool {
+        (self.stake_held || self.stake_offered) && self.out.as_ref().is_some_and(|(_, g, b)| is_beat_game(*g) && b.is_empty())
     }
 }
 

@@ -640,9 +640,9 @@ fn open(
     // The player's Luck (casino-luck.md §6); a shared table's dealer deals for every
     // seat, so it plays straight there.
     if !shared {
-        table.luck_tilt = with_world(rt, &mut sim, |rt| fnv_game::casino::player_luck_tilt(&mut rt.game));
+        table.luck = with_world(rt, &mut sim, |rt| fnv_game::casino::player_luck_level(&mut rt.game));
     }
-    info!("blackjack: Luck tilt {:+.2} (casino-luck.md)", table.luck_tilt);
+    info!("blackjack: played at Luck {} (casino-luck.md)", table.luck);
     table.stack(&std::mem::take(&mut aid.stack));
     let earnings = rt.game.player.casino_earnings.get(&r.casino).copied().unwrap_or(0);
     info!(
@@ -1482,8 +1482,8 @@ mod tests {
 
     #[test]
     fn refusals_name_the_chip_and_the_casino() {
-        assert_eq!(refusal_line(Closed::NoChips, "Gommorah", "Gomorrah Chip"), "You need Gomorrah Chips to play here.");
-        assert!(refusal_line(Closed::Banned, "The Tops", "x").contains("The Tops"));
+        assert_eq!(refusal_line(Closed::NoChips, "Gallaway", "Gallaway Chip"), "You need Gallaway Chips to play here.");
+        assert!(refusal_line(Closed::Banned, "The Kegs", "x").contains("The Kegs"));
     }
 
     // ---- the menu at a shared table, through the real systems (`follow`, `apply`, `step`),

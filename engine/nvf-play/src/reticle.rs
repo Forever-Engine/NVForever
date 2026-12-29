@@ -250,10 +250,21 @@ impl Prompt {
         if t.crime && matches!(t.action, Action::Take { .. }) {
             action = crate::pipboy::labels::verb("sSteal", "Steal").into();
         }
+        // Quick Use (`bQuickUse` / `bRealtimeQuickUse`): holding Shift on a quick-usable
+        // world item previews Equip / Use in the crosshair prompt [design].
+        if matches!(t.action, Action::Take { .. }) && crate::activate::quick_use_held() {
+            if let Some(base) = sim.base_of(t.form_id).and_then(|b| sim.forms.get(b)) {
+                if let BaseData::Item(item) = &base.data {
+                    if let Some(verb) = crate::activate::quick_use_verb(item) {
+                        action = fnv_util::words::tr(verb).into();
+                    }
+                }
+            }
+        }
         // An Activation Prompt (XATO) of the reference, else of its activator base, in
         // place of the action word; not over a lock or an inaccessible door
         // (docs/spec-notes/cells-refs.md §3) [hypothesis: which states it replaces].
-        if !matches!(t.action, Action::Locked { .. } | Action::UsePassword | Action::Unlock | Action::Name | Action::Hostile | Action::Inaccessible | Action::Revive { .. } | Action::Player) {
+        if !matches!(t.action, Action::Locked { .. } | Action::UsePassword | Action::Unlock | Action::Name | Action::Hostile | Action::Inaccessible | Action::Revive { .. } | Action::Player | Action::Listen { .. }) {
             if let Some(p) = activation_prompt(sim, t.form_id) {
                 action = p;
             }
@@ -868,7 +879,7 @@ fn draw(
         Option<Res<crate::aim_zoom::TrueSights>>,
         Option<Res<crate::aim_zoom::Scope>>,
         Option<Res<crate::player::ViewDriven>>,
-        Option<Res<crate::kill_cam::KillCam>>,
+        Option<Res<crate::camera_hooks::KillCamState>>,
         Option<Res<crate::tweaks::TweakSettings>>,
         Option<Res<crate::vats_mode::VatsMode>>,
     ),
@@ -911,7 +922,7 @@ fn draw(
     // (the opening's wake-up, `crate::player::ViewDriven`): only subtitles then [owner
     // 2026-10-24: "E) Talk Doc Mitchell" showed in the starting bed sequence].
     let held = driven.is_some_and(|d| d.0);
-    // Nor while a kill camera plays (`crate::kill_cam`) [owner's playtest request #1034],
+    // Nor while a kill camera plays (`nvf_play_photo::kill_cam`) [owner's playtest request #1034],
     // nor under the weapon wheel (docs/design/weapon-wheel.md §7).
     let killcam = kill_cam.is_some_and(|k| k.active());
     // Nor while the classic VATS style chooses targets: the pointer and the target screen
@@ -919,7 +930,9 @@ fn draw(
     // no crosshair and no prompt].
     // Nor while it plays its queued attacks (`VatsMode::playing_back`).
     let targeting = vats.is_some_and(|v| v.classic_target().is_some() || v.playing_back());
-    let playing = *state.get() == PlayState::Playing && !creator.is_some_and(|c| c.is_open()) && !held && !killcam && !targeting && !wheel.is_some_and(|w| w.is_open());
+    // Nor while this player listens to another's conversation (`crate::coop_listen`): the
+    // dialogue menu has the screen, as in a conversation of its own.
+    let playing = *state.get() == PlayState::Playing && !crate::coop_listen::holds_input() && !creator.is_some_and(|c| c.is_open()) && !held && !killcam && !targeting && !wheel.is_some_and(|w| w.is_open());
     // What the idle keeps off the screen, once per target.
     let kept = held.then(|| target.0.as_ref().map(|t| t.name.clone())).flatten();
     if kept != logged.3 {
@@ -1308,6 +1321,14 @@ mod tests {
         assert_eq!(own.clone().with_mod_second(Some(&ModSecondAction { mod_id: "m".into(), target: 0x501, word: "Other".into(), activate_word: None }), None), own);
     }
 
+    #[test]
+    fn crosshair_prompt_tracks_name_and_action_without_refresh() {
+        let shown = Some(prompt("Use", "Valve", None));
+        assert_eq!(shown, Some(prompt("Use", "Valve", None)));
+        assert_ne!(shown, Some(prompt("Use", "Switch", None)));
+        assert_ne!(shown, Some(prompt("Turn", "Valve", None)));
+    }
+
     fn prompt(action: &str, name: &str, figures: Option<[&str; 2]>) -> Prompt {
         Prompt { action: action.into(), name: name.into(), figures: figures.map(|f| f.map(String::from)), crime: false, key: String::new(), note: None, grey: false, second: None }
     }
@@ -1411,7 +1432,7 @@ mod tests {
     #[test]
     fn the_sharp_lines_are_centred_by_their_ink() {
         let ink = font7_ink();
-        let p = prompt("Take", "Antivenom", Some(["0.5", "25"]));
+        let p = prompt("Take", "Sting-Eze", Some(["0.5", "25"]));
         let l = layout_inked(&p, &font(), &ink);
         let [key, action, name, ..] = &l.texts[..] else { panic!("{:?}", l.texts) };
         // The row from the key's ink to the action's, and the name's ink, on the middle line.
@@ -1427,7 +1448,7 @@ mod tests {
         assert_eq!(first_capital("WEIGHT"), "Weight");
         // A glyph in the key's place ("Cross)": the glyph, then ")"): the row from the
         // glyph's left edge to the action's ink, and the glyph moved with its ")".
-        let ps = Prompt { key: "Cross)".into(), ..prompt("Take", "Antivenom", None) };
+        let ps = Prompt { key: "Cross)".into(), ..prompt("Take", "Sting-Eze", None) };
         let l = layout_inked(&ps, &font(), &ink);
         let action = &l.texts[1];
         let (_, corner, _) = l.glyph.unwrap();
@@ -1439,7 +1460,7 @@ mod tests {
     #[test]
     fn the_game_fonts_layout_is_untouched_by_the_sharp_pass() {
         // `layout` is the game font's: the places measured on the original's screen.
-        let l = layout(&prompt("Take", "Antivenom", Some(["0.5", "25"])), &font());
+        let l = layout(&prompt("Take", "Sting-Eze", Some(["0.5", "25"])), &font());
         let [_, action, name, ..] = &l.texts[..] else { panic!("{:?}", l.texts) };
         assert_eq!(action.x + action.line.width / 2.0, ACTION_X);
         assert_eq!(name.x + name.line.width / 2.0, NAME_X);
@@ -1464,7 +1485,7 @@ mod tests {
 
     #[test]
     fn an_items_figures_stand_either_side_of_the_stem() {
-        let l = layout(&prompt("Take", "Bottle Cap", Some(["--", "1"])), &font());
+        let l = layout(&prompt("Take", "Button Cap", Some(["--", "1"])), &font());
         let corner = l.divider.unwrap();
         assert_eq!(corner.x + STEM_IN_PICTURE, STEM_X);
         assert_eq!(corner.y, ACTION_BASE + LINE_PITCH + DIVIDER_BELOW);
@@ -1499,7 +1520,7 @@ mod tests {
         // A text's box: its advances across, a font size up from its line.
         let boxed = |s: &Set| (s.x, s.base - f.size, s.x + s.line.width, s.base);
         let meet = |a: (f32, f32, f32, f32), b: (f32, f32, f32, f32)| a.0 < b.2 && b.0 < a.2 && a.1 < b.3 && b.1 < a.3;
-        for name in ["Sunset Sarsaparilla Crate", "Sunset Sarsaparilla Crate Sunset Sarsaparilla Crate"] {
+        for name in ["Meadow Raspberryade Crate", "Meadow Raspberryade Crate Meadow Raspberryade Crate"] {
             let empty = Prompt { note: Some(EMPTY.into()), ..prompt("Open", name, None) };
             let item = prompt("Take", name, Some(["123.5", "1234"]));
             for p in [empty, item] {
@@ -1530,7 +1551,7 @@ mod tests {
 
     #[test]
     fn the_prompt_steps_aside_for_the_bar_over_the_same_actor() {
-        let t = Targeted { form_id: 0x1234, name: "Cazador".into(), action: Action::Name, distance: 100.0, source: crate::activate::pick::Source::Bounds, crime: false, empty: false, through: None };
+        let t = Targeted { form_id: 0x1234, name: "Stinger".into(), action: Action::Name, distance: 100.0, source: crate::activate::pick::Source::Bounds, crime: false, empty: false, through: None };
         assert!(under_bar(&t, 0x1234));
         assert!(!under_bar(&t, 0x5678));
     }
@@ -1539,7 +1560,7 @@ mod tests {
     /// no word for E); a peaceful creature with nothing to say keeps its name.
     #[test]
     fn a_hostile_actor_has_no_prompt() {
-        let of = |action| Targeted { form_id: 0x1234, name: "Radscorpion".into(), action, distance: 100.0, source: crate::activate::pick::Source::Bounds, crime: false, empty: false, through: None };
+        let of = |action| Targeted { form_id: 0x1234, name: "Fenscorpion".into(), action, distance: 100.0, source: crate::activate::pick::Source::Bounds, crime: false, empty: false, through: None };
         assert!(!of(Action::Hostile).prompted());
         assert_eq!(Action::Hostile.label(), "");
         for shown in [Action::Name, Action::Talk, Action::Steal, Action::Search] {
