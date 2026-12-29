@@ -8,7 +8,7 @@ use nvf_play::pipboy::{AidTarget, Page, PipBoy, PipBoyAid, PipBoyInput, PipBoySc
 use nvf_play::PlayerCamera;
 use std::sync::Arc;
 
-/// The part of the screen's texture the canvas fills [observed, module docs].
+/// The part of the screen's texture the canvas fills [observed, engine/nvforever/src/pipboy_arm.rs module docs].
 pub const UV_EXTENT: f32 = 0.8;
 
 /// A part of the Pip-Boy model the menus use.
