@@ -1273,7 +1273,11 @@ fn follow_coverage(cache: &SurfaceCache, variants: &mut Variants, blends: &mut A
             if changed >= budget { done = false; break; }
             changed += restrict_clone(cache, blends, *id, publication);
         }
-        if done { *applied = Some(coverage); }
+        // A walk cut short leaves some clones changed and some not: none of them is known to
+        // have a coverage. Keeping the earlier one here skipped the key when the coverage
+        // went back to it before the walk ended (a quick turn back over a cell's edge), and
+        // the clones already changed kept the wrong one (#10554).
+        *applied = done.then_some(coverage);
     }
     if changed > 0 {
         // In-place `get_mut` edits trigger re-prepare/re-bind on the renderer; bump
