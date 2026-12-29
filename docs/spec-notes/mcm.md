@@ -285,6 +285,17 @@ used by opt-in Native MCM is classified separately:
     two windows never draw at once and external polling scripts do not race the native
     driver (preserving the real plugin's FormIDs for existing saves).
 
+### What the log says of the list [design, #10551]
+
+On opening, one line counts and names the mods on the page (`native mcm: opened (…): …`).
+After 180 frames of the page, or when it closes sooner, one line follows for each loaded
+plugin that registers with MCM and owns no form on the list (`native mcm: … registers with
+MCM but is not listed …`), with why where it is known: its script's source did not compile,
+the last error its script reported, its script is not enabled, or its quest is not running
+(`fnv_game::mcm_shim::missing_legacy_mods`, #10551). A registration is a script whose
+source calls `ListAddForm` and names `MCMMods` (2790, `0AE6` or its editor id); a script
+without source text is not found.
+
 ### 7.2 Native MCM Extender JSON host [design]
 
 When opt-in Native MCM is enabled, `fnv_game::mcm_json` parses plain-text
