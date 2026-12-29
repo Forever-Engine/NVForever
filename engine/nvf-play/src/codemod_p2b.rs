@@ -28,7 +28,7 @@ use fnv_codemod::modifiers::{BlendMode, OwnerScope};
 use fnv_codemod::owned_handles::{HandleKind, HandleToken};
 pub use fnv_codemod::phase2b::BodyVisibility;
 use fnv_codemod::phase2b::{
-    AxisKind, CameraLayerPatch, EventKindV02, EventV02, FalloffMode, GroundInfo as HostGroundInfo,
+    AxisKind, CameraLayerPatch, ControlState, EventKindV02, EventV02, FalloffMode, GroundInfo as HostGroundInfo,
     LedgeHit as HostLedgeHit, PadSnapshot, Phase2bAction, Phase2bCommand, Phase2bHost, RayFilter,
     RayHit as HostRayHit, RaySegment, SweepHit as HostSweepHit, SwingMode, MAX_RAYCAST_BATCH,
 };
@@ -226,6 +226,9 @@ pub struct DynamicInputRegistry {
     focus_initialized: bool,
     /// Last per-frame controller snapshot for `pad-input` (#8003).
     pad: PadSnapshot,
+    /// Every game control's state this frame, for `game-controls.state` (#8650), in
+    /// [`crate::bindings::GAME_CONTROLS`] order.
+    controls: Vec<(Control, ControlState)>,
 }
 
 fn valid_action_segment(s: &str) -> bool {
@@ -419,6 +422,30 @@ impl DynamicInputRegistry {
 
     pub fn peek_events(&self) -> &[DynamicInputEvent] {
         &self.events
+    }
+
+    /// Read every game control this frame (`game-controls.state`, #8650): nothing is
+    /// pressed while mod input is not allowed (out of play, unfocused), as with actions.
+    pub fn snapshot_controls(&mut self, allowed: bool, mut pressed: impl FnMut(Control) -> bool) {
+        let active = allowed && self.window_focused();
+        if self.controls.is_empty() {
+            self.controls = crate::bindings::GAME_CONTROLS
+                .iter()
+                .map(|(c, _, _)| (*c, ControlState::default()))
+                .collect();
+        }
+        for (c, state) in &mut self.controls {
+            let now = active && pressed(*c);
+            *state = ControlState {
+                pressed: now,
+                just_pressed: now && !state.pressed,
+                just_released: !now && state.pressed,
+            };
+        }
+    }
+
+    pub fn control_states(&self) -> Vec<(Control, ControlState)> {
+        self.controls.clone()
     }
 
     /// Snapshot all currently registered action states `(pressed, just_pressed, just_released)`.
@@ -619,6 +646,7 @@ fn snapshot_dynamic_input(
         PadSnapshot::default()
     };
     registry.set_pad_snapshot(allowed, pad);
+    registry.snapshot_controls(allowed, |c| control_input.pressed(c));
 }
 
 /// The raw stick values as the pad events left them, carried from frame to frame, so
@@ -1705,6 +1733,139 @@ fn collect_loaded_candidates(
     out
 }
 
+struct SpatialQuery<'a> {
+    origin: [f32; 3],
+    radius: f32,
+    actors_only: bool,
+    form_types: Option<&'a [[u8; 4]]>,
+    max_count: usize,
+}
+
+fn query_loaded_spatial_on_world(
+    world: &fnv_sim::World<'_>,
+    phys: &PhysState,
+    player: Option<&Player>,
+    query: SpatialQuery<'_>,
+) -> Vec<SpatialRefHit> {
+    let SpatialQuery { origin, radius, actors_only, form_types, max_count } = query;
+    if !origin.iter().all(|v| v.is_finite()) || !radius.is_finite() || radius < 0.0 || max_count == 0 {
+        return Vec::new();
+    }
+    let r2 = f64::from(radius) * f64::from(radius);
+    let mut seen: BTreeSet<FormId> = BTreeSet::new();
+    let mut hits: Vec<(f64, SpatialRefHit)> = Vec::new();
+
+    let raw_ids = std::iter::once(FormId::PLAYER_REF.0)
+        .chain(phys.npcs.keys().copied())
+        .chain(phys.created.keys().copied())
+        .chain(phys.ref_cell.keys().copied());
+
+    for raw in raw_ids {
+        let id = FormId(raw);
+        let (is_actor, pos, base_id, form_type) = if id == FormId::PLAYER_REF {
+            if let Some(allowed) = form_types {
+                if !allowed.contains(b"NPC_") {
+                    continue;
+                }
+            }
+            let Some(pos) = phys
+                .player
+                .as_ref()
+                .map(|c| c.feet)
+                .or_else(|| player.map(|p| p.feet))
+            else {
+                continue;
+            };
+            (true, pos, Some(FormId(0x0000_0007)), Some(*b"NPC_"))
+        } else {
+            let placed = world.placed.get(id);
+            let peek = world.peek(id);
+            let is_actor = nvf_base::sim::actor_ref(
+                placed.map(|p| p.sig),
+                id.is_dynamic()
+                    .then(|| peek.and_then(|s| world.forms.sig(s.base)))
+                    .flatten(),
+            );
+            if actors_only && !is_actor {
+                continue;
+            }
+            if peek.is_some_and(|s| s.deleted()) {
+                continue;
+            }
+            let Some(pos) = phys
+                .npcs
+                .get(&raw)
+                .map(|npc| npc.ch.feet)
+                .or_else(|| peek.map(|s| s.pos))
+                .or_else(|| placed.map(|p| p.pos))
+            else {
+                continue;
+            };
+            if !pos.iter().all(|v| v.is_finite()) {
+                continue;
+            }
+            let dx = f64::from(pos[0]) - f64::from(origin[0]);
+            let dy = f64::from(pos[1]) - f64::from(origin[1]);
+            let dz = f64::from(pos[2]) - f64::from(origin[2]);
+            let d2 = dx * dx + dy * dy + dz * dz;
+            if d2 > r2 {
+                continue;
+            }
+            let base_id = peek.map(|s| s.base).or_else(|| placed.map(|p| p.base));
+            let form_type = base_id.and_then(|b| world.forms.sig(b));
+            if let Some(allowed) = form_types {
+                if !form_type.is_some_and(|ft| allowed.contains(&ft)) {
+                    continue;
+                }
+            }
+            if !world.is_enabled(id).unwrap_or(true) {
+                continue;
+            }
+            if !seen.insert(id) {
+                continue;
+            }
+            hits.push((
+                d2,
+                SpatialRefHit {
+                    form_id: id,
+                    base_id,
+                    form_type,
+                    pos,
+                    distance: d2.sqrt() as f32,
+                    is_actor,
+                },
+            ));
+            continue;
+        };
+
+        if !pos.iter().all(|v| v.is_finite()) {
+            continue;
+        }
+        let dx = f64::from(pos[0]) - f64::from(origin[0]);
+        let dy = f64::from(pos[1]) - f64::from(origin[1]);
+        let dz = f64::from(pos[2]) - f64::from(origin[2]);
+        let d2 = dx * dx + dy * dy + dz * dz;
+        if d2 > r2 || !seen.insert(id) {
+            continue;
+        }
+        hits.push((
+            d2,
+            SpatialRefHit {
+                form_id: id,
+                base_id,
+                form_type,
+                pos,
+                distance: d2.sqrt() as f32,
+                is_actor,
+            },
+        ));
+    }
+
+    hits.sort_by(|(da, ha), (db, hb)| da.total_cmp(db).then(ha.form_id.cmp(&hb.form_id)));
+    hits.truncate(max_count);
+    hits.into_iter().map(|(_, h)| h).collect()
+}
+
 /// Fast deterministic spatial query returning loaded actors within `radius` sorted by `(distance, FormId)`.
 pub fn actors_in_radius(
     sim: &SimState,
@@ -1714,8 +1875,12 @@ pub fn actors_in_radius(
     radius: f32,
     max_count: usize,
 ) -> Vec<SpatialRefHit> {
-    let candidates = collect_loaded_candidates(sim, phys, player);
-    filter_and_sort_spatial(candidates, origin, radius, true, None, max_count)
+    query_loaded_spatial_on_world(
+        &sim.world,
+        phys,
+        player,
+        SpatialQuery { origin, radius, actors_only: true, form_types: None, max_count },
+    )
 }
 
 /// Fast deterministic spatial query returning loaded refs (placed, dynamic, moved, NPC, player)
@@ -1729,8 +1894,12 @@ pub fn refs_in_radius(
     form_types: Option<&[[u8; 4]]>,
     max_count: usize,
 ) -> Vec<SpatialRefHit> {
-    let candidates = collect_loaded_candidates(sim, phys, player);
-    filter_and_sort_spatial(candidates, origin, radius, false, form_types, max_count)
+    query_loaded_spatial_on_world(
+        &sim.world,
+        phys,
+        player,
+        SpatialQuery { origin, radius, actors_only: false, form_types, max_count },
+    )
 }
 
 /// Sample the prepared LAND terrain triangle surface height at world `(x, y)` via
@@ -1975,6 +2144,9 @@ pub fn parse_control_name(name: &str) -> Option<Control> {
 pub struct ControlConsumeState {
     wheel: [bool; 2],
     entries: Vec<(String, Control)>,
+    /// Controls a mod holds shut until it lets them go or ends (`game-controls.set-blocked`,
+    /// #8669): not cleared each frame.
+    blocked: Vec<(String, Control)>,
 }
 
 impl ControlConsumeState {
@@ -2007,7 +2179,21 @@ impl ControlConsumeState {
 
     #[inline]
     pub fn is_consumed(&self, control: Control) -> bool {
-        self.entries.iter().any(|(_, c)| *c == control)
+        self.entries.iter().any(|(_, c)| *c == control) || self.is_blocked(control)
+    }
+
+    /// Whether a mod holds `control` shut (#8669).
+    #[inline]
+    pub fn is_blocked(&self, control: Control) -> bool {
+        self.blocked.iter().any(|(_, c)| *c == control)
+    }
+
+    /// Hold `control` shut for `owner` (`on`) or let it go (#8669).
+    pub fn set_blocked(&mut self, owner: &str, control: Control, on: bool) {
+        self.blocked.retain(|(o, c)| !(o == owner && *c == control));
+        if on && !owner.is_empty() {
+            self.blocked.push((owner.to_string(), control));
+        }
     }
 
     /// Clear all per-frame suppressions (runs automatically every `PreUpdate`).
@@ -2018,9 +2204,33 @@ impl ControlConsumeState {
 
     /// Retire all suppressions owned by `owner`.
     pub fn retire_owner(&mut self, owner: &str) -> usize {
-        let before = self.entries.len();
+        let before = self.entries.len() + self.blocked.len();
         self.entries.retain(|(o, _)| o != owner);
-        before - self.entries.len()
+        self.blocked.retain(|(o, _)| o != owner);
+        before - self.entries.len() - self.blocked.len()
+    }
+}
+
+/// `game-controls.set-blocked` (#8669): the mods' blocks into [`ControlConsumeState`],
+/// by the controls' INI names; a mod's end lets its blocks go.
+fn apply_codemod_control_blocks(
+    bridge: Option<Res<crate::codemod_p2b1::Phase2b1Bridge>>,
+    mut consumed: ResMut<ControlConsumeState>,
+) {
+    let Some(bridge) = bridge else { return };
+    use fnv_codemod::phase2b1::{Phase2b1Action, Phase2b1Command};
+    for action in bridge.drain_control_block_actions() {
+        match action {
+            Phase2b1Action::Command(Phase2b1Command::SetControlBlocked { owner, name, blocked }) => {
+                let Some(control) = Bindings::by_name(&name) else { continue };
+                consumed.set_blocked(&owner_scope_key(&owner), control, blocked);
+                info!("codemod[{}]: game control {name:?} {}", owner.mod_id, if blocked { "blocked" } else { "let go" });
+            }
+            Phase2b1Action::Scope(fnv_codemod::ScopeEvent::OwnerRetired { owner, .. }) => {
+                consumed.retire_owner(&owner_scope_key(&owner));
+            }
+            _ => {}
+        }
     }
 }
 
@@ -2144,6 +2354,7 @@ impl Plugin for CodemodPhase2bPlugin {
             .add_systems(
                 Update,
                 (
+                    apply_codemod_control_blocks,
                     snapshot_dynamic_input,
                     sync_phase2b_inputs_and_events,
                 )
@@ -2573,11 +2784,12 @@ fn with_lent_queries<R>(f: impl FnOnce(&dyn LivePhase2bQueries) -> R) -> Option<
     })
 }
 
-/// Live query implementation backed by a `Mutex<&mut PhysState>` and pre-collected
-/// spatial candidates + `RegionDef` map (zero double-borrow with `with_world`).
+/// Live query implementation backed by a `Mutex<&mut PhysState>` and either pre-collected
+/// spatial candidates (for tests) or lazy on-demand queries against the active code-mod
+/// `fnv_sim::World` [design, #10460], plus the `RegionDef` map (zero double-borrow with `with_world`).
 pub struct ScriptTickPhase2bQueries<'a> {
     phys: &'a std::sync::Mutex<&'a mut PhysState>,
-    candidates: &'a [SpatialCandidate],
+    candidates: Option<&'a [SpatialCandidate]>,
     worldspace: u32,
     regions: Option<&'a HashMap<FormId, fnv_game::data::RegionDef>>,
 }
@@ -2591,7 +2803,20 @@ impl<'a> ScriptTickPhase2bQueries<'a> {
     ) -> Self {
         Self {
             phys,
-            candidates,
+            candidates: Some(candidates),
+            worldspace,
+            regions,
+        }
+    }
+
+    pub fn new_lazy(
+        phys: &'a std::sync::Mutex<&'a mut PhysState>,
+        worldspace: u32,
+        regions: Option<&'a HashMap<FormId, fnv_game::data::RegionDef>>,
+    ) -> Self {
+        Self {
+            phys,
+            candidates: None,
             worldspace,
             regions,
         }
@@ -2599,6 +2824,37 @@ impl<'a> ScriptTickPhase2bQueries<'a> {
 
     fn lock_phys(&self) -> std::sync::MutexGuard<'_, &'a mut PhysState> {
         self.phys.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    fn query_spatial(
+        &self,
+        origin: [f32; 3],
+        radius: f32,
+        actors_only: bool,
+        form_types: Option<&[[u8; 4]]>,
+        max_count: usize,
+    ) -> Vec<SpatialRefHit> {
+        if let Some(candidates) = self.candidates {
+            filter_and_sort_spatial(
+                candidates.iter().copied(),
+                origin,
+                radius,
+                actors_only,
+                form_types,
+                max_count,
+            )
+        } else {
+            fnv_codemod::with_active_codemod_world(|world| {
+                let phys = self.lock_phys();
+                query_loaded_spatial_on_world(
+                    world,
+                    &phys,
+                    None,
+                    SpatialQuery { origin, radius, actors_only, form_types, max_count },
+                )
+            })
+            .unwrap_or_default()
+        }
     }
 }
 
@@ -2805,17 +3061,10 @@ impl LivePhase2bQueries for ScriptTickPhase2bQueries<'_> {
     }
 
     fn actors_in_radius(&self, pos: [f32; 3], radius: f32, max_count: u32) -> Vec<u32> {
-        filter_and_sort_spatial(
-            self.candidates.iter().copied(),
-            pos,
-            radius,
-            true,
-            None,
-            max_count as usize,
-        )
-        .into_iter()
-        .map(|h| h.form_id.0)
-        .collect()
+        self.query_spatial(pos, radius, true, None, max_count as usize)
+            .into_iter()
+            .map(|h| h.form_id.0)
+            .collect()
     }
 
     fn refs_in_radius(
@@ -2826,17 +3075,10 @@ impl LivePhase2bQueries for ScriptTickPhase2bQueries<'_> {
         max_count: u32,
     ) -> Vec<u32> {
         let filter = (!form_types.is_empty()).then_some(form_types);
-        filter_and_sort_spatial(
-            self.candidates.iter().copied(),
-            pos,
-            radius,
-            false,
-            filter,
-            max_count as usize,
-        )
-        .into_iter()
-        .map(|h| h.form_id.0)
-        .collect()
+        self.query_spatial(pos, radius, false, filter, max_count as usize)
+            .into_iter()
+            .map(|h| h.form_id.0)
+            .collect()
     }
 
     fn sample_terrain_height(&self, x: f32, y: f32) -> Option<f32> {
@@ -2864,15 +3106,7 @@ impl LivePhase2bQueries for ScriptTickPhase2bQueries<'_> {
     }
 
     fn estimate_radial_count(&self, origin: [f32; 3], radius: f32, affect_actors: bool) -> u32 {
-        filter_and_sort_spatial(
-            self.candidates.iter().copied(),
-            origin,
-            radius,
-            affect_actors,
-            None,
-            256,
-        )
-        .len() as u32
+        self.query_spatial(origin, radius, affect_actors, None, 256).len() as u32
     }
 }
 
@@ -2896,6 +3130,7 @@ struct Phase2bBridgeQueues {
 #[derive(Default)]
 struct InputSnapshotMirror {
     actions: BTreeMap<String, (bool, bool, bool)>,
+    controls: Vec<(Control, ControlState)>,
     axes: AxisSnapshot,
     pad: PadSnapshot,
 }
@@ -2993,6 +3228,11 @@ impl Phase2bBridge {
         guard.axes = axes;
         guard.pad = pad;
     }
+
+    /// Publish the game controls' states for `game-controls.state` (#8650).
+    pub fn publish_control_states(&self, controls: Vec<(Control, ControlState)>) {
+        self.input.write().unwrap_or_else(PoisonError::into_inner).controls = controls;
+    }
 }
 
 impl Phase2bHost for Phase2bBridge {
@@ -3035,6 +3275,12 @@ impl Phase2bHost for Phase2bBridge {
         affect_actors: bool,
     ) -> u32 {
         with_lent_queries(|q| q.estimate_radial_count(origin, radius, affect_actors)).unwrap_or(0)
+    }
+
+    fn control_state(&self, name: &str) -> Option<ControlState> {
+        let control = crate::bindings::Bindings::by_name(name)?;
+        let guard = self.input.read().unwrap_or_else(PoisonError::into_inner);
+        Some(guard.controls.iter().find(|(c, _)| *c == control).map_or_else(ControlState::default, |(_, s)| *s))
     }
 
     fn is_action_pressed(&self, owner: &OwnerScope, name: &str) -> bool {
@@ -3258,6 +3504,7 @@ fn sync_phase2b_inputs_and_events(
     mut footstep_tracking_enabled: Local<bool>,
 ) {
     bridge.publish_input_snapshot(input.snapshot_action_states(), input.axes(), input.pad().clone());
+    bridge.publish_control_states(input.control_states());
     let mut out_events = Vec::new();
     for ev in input.drain_events() {
         out_events.push(EventV02::InputAction {
@@ -3810,6 +4057,38 @@ mod tests {
     use super::*;
     use fnv_world::sky::RegionWeather;
 
+    /// `game-controls.state` (#8650): a game control's edges across frames, nothing
+    /// pressed while mod input is not allowed or the window is unfocused, and the bridge
+    /// answers by INI name (case ignored) and refuses an unknown one.
+    #[test]
+    fn game_control_states_have_edges_and_answer_by_ini_name() {
+        let mut reg = DynamicInputRegistry::new();
+        reg.set_window_focused(true);
+        let state = |reg: &DynamicInputRegistry, c: Control| {
+            reg.control_states().into_iter().find(|(k, _)| *k == c).map(|(_, s)| s).unwrap()
+        };
+        reg.snapshot_controls(true, |c| c == Control::Activate);
+        assert_eq!(state(&reg, Control::Activate), ControlState { pressed: true, just_pressed: true, just_released: false });
+        assert_eq!(state(&reg, Control::Use), ControlState::default());
+        reg.snapshot_controls(true, |c| c == Control::Activate);
+        assert_eq!(state(&reg, Control::Activate), ControlState { pressed: true, just_pressed: false, just_released: false });
+        // Out of play the held key reads as released.
+        reg.snapshot_controls(false, |c| c == Control::Activate);
+        assert_eq!(state(&reg, Control::Activate), ControlState { pressed: false, just_pressed: false, just_released: true });
+        reg.set_window_focused(false);
+        reg.snapshot_controls(true, |_| true);
+        assert!(reg.control_states().iter().all(|(_, s)| !s.pressed));
+        reg.set_window_focused(true);
+        reg.snapshot_controls(true, |c| c == Control::ReadyItem);
+
+        let bridge = Phase2bBridge::default();
+        assert_eq!(bridge.control_state("Activate"), Some(ControlState::default()), "nothing published yet");
+        bridge.publish_control_states(reg.control_states());
+        assert_eq!(bridge.control_state("ready item"), Some(ControlState { pressed: true, just_pressed: true, just_released: false }));
+        assert_eq!(bridge.control_state("Activate"), Some(ControlState::default()));
+        assert_eq!(bridge.control_state("Not A Control"), None);
+    }
+
     #[test]
     fn dynamic_input_registration_edges_focus_loss_and_owner_cleanup() {
         let vanilla = Bindings::game_defaults();
@@ -4125,6 +4404,24 @@ mod tests {
         assert!(ts.is_empty());
         assert_eq!(ts.effective_world_scale(), 1.0);
         assert_eq!(ts.player_compensation(), 1.0);
+    }
+
+    /// `game-controls.set-blocked` (#8669): a block lasts past the frame until let go or
+    /// its mod retires.
+    #[test]
+    fn blocked_controls_hold_across_frames_until_let_go_or_retired() {
+        let mut c = ControlConsumeState::default();
+        c.set_blocked("m", Control::MenuMode, true);
+        c.set_blocked("n", Control::Hotkey1, true);
+        c.clear_frame();
+        assert!(c.is_consumed(Control::MenuMode) && c.is_blocked(Control::MenuMode), "kept across the frame's clear");
+        c.set_blocked("m", Control::MenuMode, false);
+        assert!(!c.is_consumed(Control::MenuMode));
+        c.set_blocked("m", Control::MenuMode, true);
+        c.retire_owner("m");
+        assert!(!c.is_blocked(Control::MenuMode), "gone with its mod");
+        assert!(c.is_blocked(Control::Hotkey1), "another mod's block stays");
+        assert!(c.is_empty(), "nothing consumed for the frame");
     }
 
     #[test]
@@ -5006,5 +5303,86 @@ mod tests {
         assert_eq!((held.yaw, held.owner.as_deref()), (Some(2.0), Some("mod.b")));
         held.command(&b, None);
         assert_eq!(held.yaw, None);
+    }
+
+    #[test]
+    fn lazy_spatial_query_matches_precollected_candidates() {
+        use crate::phys::cells::PhysCell;
+        use crate::phys::NpcBody;
+        use fnv_sim::refs::{PlacedRef, FLAG_INITIALLY_DISABLED};
+
+        let mk = |id: u32, sig: [u8; 4], base: u32, pos: [f32; 3], flags: u32| PlacedRef {
+            sig,
+            base: FormId(base),
+            cell: Some(FormId(1)),
+            stored_in: Some(FormId(1)),
+            flags,
+            pos,
+            ..crate::sim::placed_ref(id)
+        };
+
+        let placed = [
+            mk(0x100, *b"ACHR", 0x10, [100.0, 0.0, 0.0], 0),
+            mk(0x101, *b"ACHR", 0x10, [100.0, 0.0, 0.0], 0),
+            mk(0x102, *b"ACHR", 0x10, [20.0, 0.0, 0.0], FLAG_INITIALLY_DISABLED),
+            mk(0x103, *b"ACHR", 0x10, [500.0, 0.0, 0.0], 0),
+            mk(0x200, *b"REFR", 0x20, [50.0, 0.0, 0.0], 0),
+        ];
+        let sim = SimState::over_placed(placed);
+        let mut phys = PhysState::default();
+        let cell = PhysCell::Interior(1);
+        for id in [0x100, 0x101, 0x102, 0x103, 0x200] {
+            phys.insert_ref_cell_for_test(id, cell);
+        }
+        // Actor 0x101 also exists in phys.npcs at a moved position (closer than 0x100) to verify
+        // live NPC feet override placed pos and deduplicate across phys.npcs + phys.ref_cell.
+        let ch = phys.world.add_character(0x101, fnv_phys::CharacterParams::default(), [40.0, 0.0, 0.0]);
+        phys.npcs.insert(
+            0x101,
+            NpcBody {
+                prev_feet: ch.feet,
+                ch,
+                velocity: [0.0; 2],
+                script_vel: Default::default(),
+                jump: false,
+                sink: 0.0,
+                lift: Default::default(),
+                standing_height: 128.0,
+                sneak_crouch: false,
+            },
+        );
+        let player = Player {
+            heading: 0.0,
+            pitch: 0.0,
+            eye_height: 100.0,
+            feet: [0.0, 0.0, 0.0],
+            body_eye: None,
+            body_view: None,
+            placed: None,
+        };
+
+        let precollected = collect_spatial_candidates(&sim, &phys, Some(&player));
+        let expected_actors = filter_and_sort_spatial(precollected.clone(), [0.0; 3], 200.0, true, None, 10);
+        let actual_actors = actors_in_radius(&sim, &phys, Some(&player), [0.0; 3], 200.0, 10);
+        assert_eq!(actual_actors, expected_actors);
+        assert_eq!(
+            actual_actors.iter().map(|h| h.form_id).collect::<Vec<_>>(),
+            vec![FormId::PLAYER_REF, FormId(0x101), FormId(0x100)]
+        );
+
+        let expected_refs = filter_and_sort_spatial(precollected, [0.0; 3], 200.0, false, None, 10);
+        let actual_refs = refs_in_radius(&sim, &phys, Some(&player), [0.0; 3], 200.0, None, 10);
+        assert_eq!(actual_refs, expected_refs);
+        assert_eq!(
+            actual_refs.iter().map(|h| h.form_id).collect::<Vec<_>>(),
+            vec![FormId::PLAYER_REF, FormId(0x101), FormId(0x200), FormId(0x100)]
+        );
+
+        // Lazy ScriptTickPhase2bQueries returns empty cleanly when no code-mod world is lent.
+        let phys_cell = std::sync::Mutex::new(&mut phys);
+        let lazy = ScriptTickPhase2bQueries::new_lazy(&phys_cell, 0, None);
+        assert!(lazy.actors_in_radius([0.0; 3], 200.0, 10).is_empty());
+        assert!(lazy.refs_in_radius([0.0; 3], 200.0, &[], 10).is_empty());
+        assert_eq!(lazy.estimate_radial_count([0.0; 3], 200.0, true), 0);
     }
 }

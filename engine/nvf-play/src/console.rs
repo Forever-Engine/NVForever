@@ -2189,6 +2189,7 @@ fn typing(
             "coc" => match coc(&sim, &play.0, rest) {
                 Ok((t, name)) => {
                     c.print(format!("Travelling to {name}"));
+                    console_cell_move(script.as_deref_mut());
                     travel.write(crate::loading::TravelRequest(t));
                 }
                 Err(e) => c.print(e),
@@ -2205,6 +2206,7 @@ fn typing(
                 match asked.and_then(|(w, x, y)| center_on(&play.0, w, x, y)) {
                     Ok((t, name)) => {
                         c.print(format!("Travelling to {name}"));
+                        console_cell_move(script.as_deref_mut());
                         travel.write(crate::loading::TravelRequest(t));
                     }
                     Err(e) => c.print(e),
@@ -2226,6 +2228,15 @@ fn typing(
     // Clicks asked by the aid go to [`click`] through the console's queue.
     if !clicks.is_empty() || wheel_steps != 0 {
         commands.insert_resource(AidClicks(std::mem::take(&mut *clicks), wheel_steps));
+    }
+}
+
+/// coc and cow lift no script's fast-travel ban, from an interior to outdoors too
+/// [observed: base game, capture p154_fast_travel_ban_10423]: the cell they arrive in is
+/// marked for `fnv_game::Game::player_entered` (#10423).
+fn console_cell_move(script: Option<&mut ScriptState>) {
+    if let Some(rt) = script.and_then(|s| s.rt.as_mut()) {
+        rt.game.other.console_cell_move = true;
     }
 }
 
@@ -4494,6 +4505,10 @@ mod tests {
         assert_eq!(call(rt, "player.GetAV Health"), ["GetActorValue on player >> 70.00"]);
         assert_eq!(call(rt, "r.GetAV Health"), ["r.GetAV Health >> 70"]);
         assert_eq!(call(rt, "player.GetAV Health + x"), ["player.GetAV Health + x >> 80"]);
+        // A FormID in front reaches a compiled command too (#10629).
+        assert_eq!(call(rt, "14.GetAV Health + x"), ["14.GetAV Health + x >> 80"]);
+        assert_eq!(call(rt, "0x14.GetAV Health + x"), ["0x14.GetAV Health + x >> 80"]);
+        assert_eq!(call(rt, "104zz.GetAV Health"), ["unresolved name: 104zz"]);
     }
 
     #[test]

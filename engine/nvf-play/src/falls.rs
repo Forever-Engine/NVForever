@@ -282,7 +282,7 @@ fn landing_damage(script: Option<&mut ScriptState>, sim: &mut SimState, actor: F
 
 /// Apply the falls' damage.
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
-pub(crate) fn hurt(
+pub fn hurt(
     mut falls: ResMut<Falls>,
     mut fell: MessageReader<Fell>,
     mut sim: ResMut<SimState>,

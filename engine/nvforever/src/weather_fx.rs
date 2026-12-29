@@ -161,7 +161,7 @@ impl Plugin for WeatherFxPlugin {
                 .after(crate::codemod_weather::sync_and_fold)
                 .before(crate::sky::update_sky)
                 .before(nvf_play::sfx::SfxSet)
-                .run_if(nvf_play::photo_mode::view_live),
+                .run_if(nvf_play_photo::photo_mode::view_live),
         );
     }
 }

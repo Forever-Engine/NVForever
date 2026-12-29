@@ -789,10 +789,13 @@ pub fn sneak_run_ap_rate(base: f32, endurance_mult: f32, endurance: f32) -> f32 
     (base + endurance_mult * (endurance - 5.0)).max(0.0)
 }
 
-/// Whether `actor` wears power armour on the upper body.
+/// Whether `actor` wears power armour on the upper body, by the armour's flags as they are
+/// now (`SetIsPowerArmor`), as `Game::wears_power_armor`.
 pub fn wears_power_armor(world: &fnv_sim::World, actor: fnv_sim::FormId) -> bool {
     use fnv_sim::forms::ItemKind;
-    world.equipment(actor).unwrap_or_default().into_iter().filter_map(|i| world.forms.item(i)).any(|it| it.kind == ItemKind::Armor && it.power_armor && it.slots.is_some_and(|s| s & fnv_game::detection::UPPER_BODY != 0))
+    world.equipment(actor).unwrap_or_default().into_iter().any(|i| {
+        world.resolve_item(i).is_some_and(|it| it.kind == ItemKind::Armor) && world.effective_power_armor(i) && world.effective_slots(i).is_some_and(|s| s & fnv_game::detection::UPPER_BODY != 0)
+    })
 }
 
 /// The perks-per-level choices (1 to 5) and the S.P.E.C.I.A.L. totals (30 to 70 by 2).
@@ -3480,7 +3483,7 @@ pub(crate) fn sync(
     crate::combat::set_broken_kept(tweaks.game.equip_broken_items, tweaks.game.keep_broken_equipped);
     crate::radiation::set_rad_decimals(if tweaks.precise_rad_meter { tweaks.rad_decimals.max(1) } else { 0 });
     crate::combat::set_weapon_volume(tweaks.player_weapon_volume / 100.0, tweaks.npc_weapon_volume / 100.0);
-    crate::kill_cam::set_move_during(tweaks.move_during_kill_cam);
+    crate::camera_hooks::set_move_during(tweaks.move_during_kill_cam);
     crate::console::set_model_details(tweaks.console_model_details);
     crate::reticle::set_stack_figures(tweaks.stack_figures);
     SEATED_WIDE.store(tweaks.seated_wide, std::sync::atomic::Ordering::Relaxed);
@@ -3612,10 +3615,15 @@ pub(crate) fn sync(
             q.hidden = hidden;
         }
     }
-    let Some(rt) = script.as_deref_mut().and_then(|s| s.rt.as_mut()) else { return };
-    if rt.game.tweaks != tweaks.game {
-        __nvf_fast_log_info!("tweaks: the game takes {:?}", tweaks.game);
-        rt.game.tweaks = tweaks.game.clone();
+    let npc_mods = crate::script::optional_patch_setting(&mut script, "bNPCWeaponMods", tweaks.game.npc_weapon_mods);
+    let Some(rt) = script.as_deref().and_then(|s| s.rt.as_ref()) else { return };
+    let mut effective = tweaks.game.clone();
+    effective.npc_weapon_mods = npc_mods;
+    if rt.game.tweaks != effective {
+        __nvf_fast_log_info!("tweaks: the game takes {:?}", effective);
+        if let Some(rt) = script.as_deref_mut().and_then(|s| s.rt.as_mut()) {
+            rt.game.tweaks = effective;
+        }
     }
 }
 
@@ -4078,6 +4086,47 @@ mod tests {
         assert!(ini_off.contains("npc-weapon-mods=0"), "persisted OFF: {ini_off}");
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn optional_patch_npc_weapon_mods_override_survives_tweaks_sync() {
+        let mut app = App::new();
+        app.add_plugins(TweaksPlugin);
+        app.insert_resource(crate::script::ScriptState::over_no_plugins());
+        app.world_mut().run_system_cached(sync).unwrap();
+
+        // Setting defaults off; script enables bNPCWeaponMods via SetOptionalPatch.
+        {
+            let mut st = app.world_mut().resource_mut::<crate::script::ScriptState>();
+            let g = &mut st.rt.as_mut().unwrap().game;
+            assert!(!g.get_optional_patch("bNPCWeaponMods"));
+            g.set_optional_patch("bNPCWeaponMods", true);
+            assert!(g.get_optional_patch("bNPCWeaponMods"));
+            assert!(g.tweaks.npc_weapon_mods);
+        }
+
+        // Subsequent tweaks::sync frames must NOT erase the script override.
+        for _ in 0..3 {
+            app.world_mut().run_system_cached(sync).unwrap();
+        }
+        {
+            let st = app.world().resource::<crate::script::ScriptState>();
+            let g = &st.rt.as_ref().unwrap().game;
+            assert!(g.get_optional_patch("bNPCWeaponMods"), "GetOptionalPatch must remain 1 across sync frames");
+            assert!(g.tweaks.npc_weapon_mods, "effective Game::tweaks.npc_weapon_mods must stay true across sync frames");
+        }
+
+        // Conversely, script disabling bNPCWeaponMods overrides an enabled setting across sync frames.
+        app.world_mut().resource_mut::<TweakSettings>().game.npc_weapon_mods = true;
+        {
+            let mut st = app.world_mut().resource_mut::<crate::script::ScriptState>();
+            st.rt.as_mut().unwrap().game.set_optional_patch("bNPCWeaponMods", false);
+        }
+        app.world_mut().run_system_cached(sync).unwrap();
+        let st = app.world().resource::<crate::script::ScriptState>();
+        let g = &st.rt.as_ref().unwrap().game;
+        assert!(!g.get_optional_patch("bNPCWeaponMods"));
+        assert!(!g.tweaks.npc_weapon_mods);
     }
 
     #[test]

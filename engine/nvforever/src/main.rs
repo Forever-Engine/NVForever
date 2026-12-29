@@ -31,7 +31,7 @@ mod activators;
 #[cfg(target_os = "android")]
 mod android;
 #[cfg(any(target_os = "android", test))]
-mod touch;
+use nvf_touch as touch;
 #[cfg(any(target_os = "android", test))]
 mod android_controller;
 #[cfg(any(target_os = "android", test))]
@@ -58,6 +58,7 @@ mod log_queue;
 mod lost_exit;
 mod run_end;
 mod stall_watch;
+mod system_marks;
 #[cfg(target_os = "linux")]
 mod native_crash_unix;
 mod camera_overlay;
@@ -79,6 +80,7 @@ mod codemod_content;
 mod codemod_hud;
 mod codemod_probe;
 mod codemod_projectiles;
+mod codemod_viewmodel;
 mod codemod_vfx;
 mod codemod_vehicles;
 mod codemod_visual;
@@ -96,6 +98,7 @@ mod extra_camera;
 #[path = "../../../crates/fnv-game/tests/common/mod.rs"]
 mod authored_test_records;
 mod anim_paths;
+mod clip_edits;
 mod actor_feet;
 mod tumble;
 mod menu_view;
@@ -151,6 +154,7 @@ mod decals;
 mod deferred_present;
 mod dismember;
 mod distant_lights;
+mod get_ups;
 mod knockouts;
 mod coop;
 mod emote_play;
@@ -226,6 +230,7 @@ mod limbs;
 mod lips;
 mod memory_budget;
 mod wine;
+mod arm_pc;
 mod gpu_poll;
 // Bounded waits for threads at exit (#8480).
 mod exit_wait;
@@ -241,6 +246,7 @@ mod lockpick_view;
 mod roulette_view;
 mod blackjack_view;
 mod body_weapons;
+mod body_shapes;
 mod body_watch;
 #[cfg(feature = "dialogue-model-capture")]
 pub mod dialogue_capture;
@@ -401,6 +407,7 @@ mod underwater_caustics;
 mod vigor_view;
 mod walk_probe;
 mod water;
+mod weapon_anims;
 mod weapon_models;
 mod wind_dust;
 mod window_icon;
@@ -770,6 +777,17 @@ fn register_codemod_asset_consumers(app: &mut App) {
         )
             .after(nvf_play::PlaySet::Scripts)
             .run_if(nvf_play::codemods::host_active),
+    )
+    .add_systems(
+        Update,
+        (
+            codemod_viewmodel::drive_codemod_view_motions.before(nvf_play::player::BodySet),
+            codemod_content::apply_codemod_approaches
+                .after(nvf_play::PlaySet::Scripts)
+                .after(codemod_content::drive_codemod_content),
+        )
+            // These two keep something of a mod's: they run once more when the last is gone.
+            .distributive_run_if(nvf_play::codemods::host_active_or_ending),
     );
 }
 
@@ -1652,6 +1670,7 @@ fn run_with_args(line: Vec<String>) -> AppExit {
     #[cfg(target_os = "android")]
     {
         app.insert_resource(bevy::winit::WinitSettings::mobile());
+        app.insert_resource(nvf_touch::seams::Activity(android::activity_string));
         app.add_plugins((touch::TouchControlsPlugin, android_controller::AndroidControllersPlugin::native(), android_loading::AndroidLoadingPlugin, android_render_diagnostics::AndroidRenderDiagnosticsPlugin, android_render_admission::AndroidRenderAdmissionPlugin));
     }
     // NVF_FIXED_FRAME_TIME_MS=<ms>: every frame moves the clocks on by that much, whatever the
@@ -1818,6 +1837,10 @@ fn run_with_args(line: Vec<String>) -> AppExit {
     // A Windows build under Wine or Proton says so (#3493).
     if let Some(v) = wine::version() {
         app.add_systems(Startup, move || __nvf_fast_log_info!("{}", wine::describe(&v)));
+    }
+    // On a Windows on Arm PC the log says so, and whether the game runs under emulation (#10017).
+    if let Some(said) = arm_pc::said() {
+        app.add_systems(Startup, move || info!("system: {said}"));
     }
     // The Frame generation choice this run starts with, by the row's rule (command line, then the
     // INI): DLSS Frame Generation stays loaded from the start only for a DLSS choice (dlss/). A
@@ -2085,6 +2108,7 @@ fn run_with_args(line: Vec<String>) -> AppExit {
     .init_resource::<codemod_vfx::CodemodVfxState>()
     .init_resource::<codemod_vehicles::CodemodVehiclesRenderState>()
     .init_resource::<codemod_hud::CodemodHudState>()
+    .init_resource::<codemod_viewmodel::CodemodViewMotions>()
     .init_resource::<codemod_projectiles::CodemodProjectileState>()
     .init_resource::<codemod_content::CodemodContentState>()
     .add_systems(Startup, (world::setup_root, setup, sky::setup_sky))
@@ -2144,7 +2168,7 @@ fn run_with_args(line: Vec<String>) -> AppExit {
         nvf_assets::morph::play_vertex_morphs
             .after(bevy::camera::visibility::VisibilitySystems::VisibilityPropagate)
             .before(bevy::asset::AssetEventSystems)
-            .run_if(nvf_play::photo_mode::view_live),
+            .run_if(nvf_play_photo::photo_mode::view_live),
     )
     // [design, #2685] Manager morphs follow the active rig, including restored groups.
     // [design, #5231] Like the free morphs: only shapes visible this frame, and only when
@@ -2158,7 +2182,7 @@ fn run_with_args(line: Vec<String>) -> AppExit {
     .init_resource::<activators::ActivatorStats>()
     .add_systems(
         Update,
-        (nvf_assets::material_anim::bind_rig_materials, activators::drive, nvf_assets::material_anim::animate_rig_materials.run_if(nvf_play::photo_mode::view_live))
+        (nvf_assets::material_anim::bind_rig_materials, activators::drive, nvf_assets::material_anim::animate_rig_materials.run_if(nvf_play_photo::photo_mode::view_live))
             .chain()
             .after(advance_animations)
             .after(nvf_play::PlaySet::Scripts),
@@ -2305,6 +2329,7 @@ fn run_with_args(line: Vec<String>) -> AppExit {
             })
         }));
         app.add_plugins(nvf_play::PlayPlugin(data))
+            .add_plugins(nvf_play_photo::PlayPhotoPlugin)
             .add_plugins(nvf_coop_voice::CoopVoicePlugin)
             .init_resource::<world::ZeroEspClimateBackup>()
             .add_systems(Update, (worldspace::switch, world::travel, world::cell_image_space, world::cell_lighting).chain().after(nvf_play::PlaySet::Input).before(world::stream).before(sky::weather_region))
@@ -2354,7 +2379,7 @@ fn run_with_args(line: Vec<String>) -> AppExit {
         // Test aid NVF_PLAY_TEST_TERRAIN_PARALLAX_AB: the terrain parallax's readback (#3322).
         terrain_parallax_ab::install(&mut app);
         // The terminal's monitor (terminal_view.rs).
-        app.add_plugins((terminal_view::TerminalViewPlugin, terminal_view::DialogueTerminalPlugin));
+        app.add_plugins((terminal_view::TerminalViewPlugin, terminal_view::DialogueTerminalPlugin, terminal_view::world::WorldScreenPlugin));
         dialogue_pipboy::install(&mut app);
         // A weapon's scope: its picture, night vision and sway (scope_view.rs).
         app.add_plugins(scope_view::ScopeViewPlugin);
@@ -2500,6 +2525,9 @@ fn run_with_args(line: Vec<String>) -> AppExit {
             // Where chosen actors' bodies hang, this place or the staged one
             // (NVF_PLAY_TEST_BODY_WATCH; nothing without it).
             app.add_plugins(body_watch::BodyWatchPlugin);
+            // Whether every shape of the player's body is drawn in every frame
+            // (NVF_PLAY_TEST_BODY_SHAPES; nothing without it).
+            app.add_plugins(body_shapes::BodyShapesPlugin);
             // Heads held by a script's Look (script_look.rs).
             app.add_plugins(script_look::ScriptLookPlugin);
             // Actors in Combat attack their target (npc_combat.rs).
@@ -2541,6 +2569,7 @@ fn run_with_args(line: Vec<String>) -> AppExit {
             app.add_plugins(extra_camera::ExtraCameraPlugin);
             // kNVSE's replacement animations on the drawn actors (anim_paths.rs).
             app.add_plugins(anim_paths::AnimPathsPlugin);
+            app.add_plugins(clip_edits::ClipEditsPlugin);
         }
     }
     #[cfg(any(test, debug_assertions, feature = "dev-aids"))]
@@ -2994,6 +3023,10 @@ impl Plugin for SingleThreadedSchedulesPlugin {
             }
             ScheduleExecutorMode::Multi => {}
         }
+        // Here for the same reason: every schedule is there and none has run.
+        let main = system_marks::install(app.world_mut());
+        let render = app.get_sub_app_mut(bevy::render::RenderApp).map_or(0, |r| system_marks::install(r.world_mut()));
+        info!("stall watch: {main} systems of the main world and {render} of the renderer's can be marked");
     }
 }
 
@@ -3573,10 +3606,10 @@ pub(crate) fn sky_follows_game(
         sky.keep_weather_once();
     }
     // The weather lists' gating globals as the scripts set them (VStoryEventHooverDamBattleStarted).
-    for id in sky.gate_globals() {
-        if let Ok(v) = sim.world.global(fnv_sim::FormId(id)) {
-            sky.set_live_global(id, v);
-        }
+    // Read-only first, so `SkyState` is not marked changed in frames without a change.
+    let gates: Vec<(u32, f32)> = sky.gate_globals().into_iter().filter_map(|id| sim.world.global(fnv_sim::FormId(id)).ok().map(|v| (id, v))).collect();
+    if gates.iter().any(|&(id, v)| sky.live_global(id) != Some(v)) {
+        sky.set_live_globals(gates);
     }
     // The game's TimeScale, which a stretched fade's 90 real seconds are turned into game hours
     // by (sky.rs `fade_length_hours`, #5492).
@@ -3603,6 +3636,9 @@ pub(crate) fn sky_follows_game(
     // run included, and before the sky follows it, so a roll the step makes reads this frame's.
     if let Ok(c) = sim.world.calendar() {
         sky.note_calendar(&c, sim.world.instance_id());
+        if args.new_game && shown.is_none() {
+            sky.begin_new_game_clock();
+        }
         if !set_by_hand {
             sky.follow_game_clock_with(c.hour, c.days_passed, step_transition);
         }

@@ -1146,6 +1146,8 @@ fn a_joiner_is_called_against_the_first_of_the_foes_to_start() {
     assert_eq!(g.first_starter(FormId::PLAYER_REF), FormId::PLAYER_REF, "nobody of its side fighting: itself");
     fighting(&mut g, OWN_REF, LIST_REF);
     let now = g.time;
+    // Own detects the wolf itself, or it would call nobody (#9213).
+    g.detection.record(own, wolf, Detection { value: 5.0, band: Band::Detected, ..Default::default() }, now);
     g.awareness.changes.push(Change { actor: own, from: State::Normal, to: State::Combat, time: now, about: Some(wolf), cause: None, at: Some([500.0, 0.0, 0.0]), value: Some(5.0) });
     let near: std::collections::BTreeMap<FormId, [f32; 3]> = [(own, [0.0; 3]), (helper, [1000.0, 0.0, 0.0]), (wolf, [500.0, 0.0, 0.0]), (leader, [800.0, 0.0, 0.0])].into_iter().collect();
     assert!(!g.would_attack(helper, wolf) && !g.would_attack(helper, leader), "the helper (Rats) is neutral to the Raiders");
@@ -1178,6 +1180,8 @@ fn a_starter_out_cold_is_passed_over() {
     assert_eq!(g.first_starter(wolf), wolf, "the leader lies out cold: the wolf is the first still fighting");
     fighting(&mut g, OWN_REF, LIST_REF);
     let now = g.time;
+    // Own detects the wolf itself, or it would call nobody (#9213).
+    g.detection.record(own, wolf, Detection { value: 5.0, band: Band::Detected, ..Default::default() }, now);
     g.awareness.changes.push(Change { actor: own, from: State::Normal, to: State::Combat, time: now, about: Some(wolf), cause: None, at: Some([500.0, 0.0, 0.0]), value: Some(5.0) });
     let near: std::collections::BTreeMap<FormId, [f32; 3]> = [(own, [0.0; 3]), (helper, [1000.0, 0.0, 0.0]), (wolf, [500.0, 0.0, 0.0]), (leader, [800.0, 0.0, 0.0])].into_iter().collect();
     assert_eq!(g.raise_alarms(&near), 1);

@@ -2201,6 +2201,8 @@ fn step(g: &mut Game, st: &mut RunState, a: &Action) -> Result<Observed, String>
                 p.pos = pos;
             }
             g.emit(EventKind::Moved { reference: FormId::PLAYER_REF, cell: Some(c), pos });
+            // coc lifts no fast-travel ban (`Game::player_entered`, #10423).
+            g.other.console_cell_move = true;
             g.player_entered(Some(c));
             g.settle_start_weather();
             // "Changing cells will teleport the teammate to the player" [documented: GECK

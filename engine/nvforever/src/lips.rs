@@ -1456,7 +1456,7 @@ impl Plugin for LipsPlugin {
             .add_systems(
                 Update,
                 // Faces stand still while photo mode holds the view (co-op).
-                (drive.run_if(nvf_play::photo_mode::view_live), turn_heads)
+                (drive.run_if(nvf_play_photo::photo_mode::view_live), turn_heads)
                     .chain()
                     .after(nvf_play::PlaySet::Ui)
                     .after(crate::locomotion::drive)

@@ -6,7 +6,7 @@
 
 use bevy::math::Affine3A;
 use bevy::prelude::*;
-use fnv_actor::weapon::{clip_path, mount_bones, sneak_clip_path, EquipClip, StanceFacts, WeaponAnim};
+use fnv_actor::weapon::{clip_path, mount_bones, power_armor_clip, sneak_clip_path, EquipClip, StanceFacts, WeaponAnim};
 use nvf_assets::actor::{bind_clip, ClipSource, PreparedPart, PreparedSkeleton, SpawnedActor};
 use nvf_assets::anim_play::{BlendPlayer, BoundClip, Layer};
 use nvf_play::combat::WeaponBroken;
@@ -76,7 +76,8 @@ pub struct Stance {
     /// The facts of the crouched draw cycle: each clip's crouched form where there is one,
     /// else the standing clip's.
     pub sneak_facts: StanceFacts,
-    /// The files of the clips an actor's kNVSE replacements gave ([`Stance::with_replacements`]),
+    /// The files of the clips an actor's kNVSE replacements or its power armour gave
+    /// ([`Stance::with_replacements`]),
     /// by clip and whether it is the crouched form; empty on the shared stance.
     pub replaced: BTreeMap<(EquipClip, bool), String>,
 }
@@ -201,14 +202,27 @@ impl Stance {
     /// Which of `files` (an actor's kNVSE replacements, `anim_paths::ActorAnimFiles`) take
     /// this shared stance's clips: the draw cycle's by file name (`anim_paths::replaced`),
     /// only where the stance has the clip [design], and the armed walks', runs' and turns'.
-    /// `exists`: whether the game has a file at a path.
-    pub fn replacements(&self, files: &[String], exists: impl Fn(&str) -> bool) -> StanceFiles {
+    /// In `power_armor` a clip's `pa*` form ([`power_armor_clip`]) comes before the clip
+    /// itself, among the actor's files and then among the game's, whose crouched holster
+    /// clips are of that form only (`pasneak2haholster.kf`); a file of the actor's for the
+    /// clip itself plays before the game's `pa*` one [design: a mod's clip for the weapon
+    /// stays in power armour]. `exists`: whether the game has a file at a path.
+    pub fn replacements(&self, files: &[String], power_armor: bool, exists: impl Fn(&str) -> bool) -> StanceFiles {
         let mut out = StanceFiles::default();
         for (crouched, clips) in [(false, &self.clips), (true, &self.sneak)] {
             for c in clips.keys() {
-                if let Some(f) = crate::anim_paths::replaced(files, &self.path_for(*c, crouched), &exists) {
+                let path = self.path_for(*c, crouched);
+                let armored = power_armor_clip(&path).filter(|_| power_armor);
+                let replaced = |p: &str| crate::anim_paths::replaced(files, p, &exists);
+                if let Some(f) = armored.as_deref().and_then(replaced).or_else(|| replaced(&path)).or_else(|| armored.clone().filter(|p| exists(p))) {
                     out.clips.insert((*c, crouched), f);
                 }
+            }
+        }
+        if power_armor && !self.sneak.is_empty() && !self.sneak.contains_key(&EquipClip::Holster) {
+            let path = format!("{}\\pasneak{}{}.kf", self.folder, self.prefix, EquipClip::Holster.stem());
+            if let Some(f) = crate::anim_paths::replaced(files, &path, &exists).or_else(|| exists(&path).then_some(path)) {
+                out.clips.insert((EquipClip::Holster, true), f);
             }
         }
         out.stand = crate::locomotion::replacement_files(files, &[&self.prefix]).into_iter().map(|(_, f)| f).collect();
@@ -295,7 +309,7 @@ fn holstered_off(clip: &nvf_assets::anim_play::Clip) -> Vec<String> {
 
 /// `clip` with only the track of the `Weapon` node (index `weapon_node`).
 pub fn weapon_track_only(clip: &BoundClip, weapon_node: usize) -> BoundClip {
-    BoundClip { clip: clip.clip.clone(), tracks: clip.tracks.iter().filter(|(i, ..)| *i == weapon_node).cloned().collect(), root: None, root_track: None, carried: None, hold_xy: None, unbound: Default::default() }
+    BoundClip { clip: clip.clip.clone(), tracks: clip.tracks.iter().filter(|(i, ..)| *i == weapon_node).cloned().collect(), root: None, root_track: None, carried: None, hold_xy: None, drifts: None, unbound: Default::default() }
 }
 
 /// Where `clip` leaves node `node` at its end (`bind` fills what the track leaves out);
@@ -338,6 +352,9 @@ pub struct WeaponHold {
     pub anim: WeaponAnim,
     /// Whether the weapon should be drawn.
     pub drawn: bool,
+    /// How many times its own speed a script plays the draw or holster clip
+    /// (`clip_edits.rs`); 1 without.
+    pub script_rate: f32,
     /// Keep the pose (`--actor-pose-time`).
     pub hold: bool,
     /// The node the `Weapon` node hangs from now.
@@ -372,7 +389,7 @@ pub struct WeaponHold {
 
 impl WeaponHold {
     pub fn new(stance: Arc<Stance>, drawn: bool, skel_parent: usize) -> WeaponHold {
-        WeaponHold { stance, anim: WeaponAnim::new(drawn), drawn, hold: false, parent: skel_parent, test: None, visibility: WeaponVisibility::default(), visibility_stage: None, back: Vec::new(), parts: Vec::new(), parts_in_hand: None, crouched: false, prev_crouched: false, prev_stance: None, logged: Vec::new(), body: false }
+        WeaponHold { stance, anim: WeaponAnim::new(drawn), drawn, script_rate: 1.0, hold: false, parent: skel_parent, test: None, visibility: WeaponVisibility::default(), visibility_stage: None, back: Vec::new(), parts: Vec::new(), parts_in_hand: None, crouched: false, prev_crouched: false, prev_stance: None, logged: Vec::new(), body: false }
     }
 
     /// Crouch with the weapon or stand up with it (the actor's locomotion sneaking,
@@ -473,6 +490,9 @@ impl WeaponHold {
             self.drawn = (*t / period.max(0.1)).floor() as i64 % 2 == 1;
         }
         let stage = self.anim.stage;
+        if matches!(stage, fnv_actor::weapon::Stage::Equipping | fnv_actor::weapon::Stage::Unequipping) {
+            self.anim.time += dt * (self.script_rate - 1.0);
+        }
         self.anim.step(self.drawn, dt, self.stance.facts_for(self.crouched));
         // A new stage: the clip fading out is of the posture the actor has now.
         if self.anim.stage != stage {
@@ -563,7 +583,7 @@ pub struct Muzzle {
 pub fn spawn_muzzle(commands: &mut Commands, actor: &SpawnedActor, weapon_node: usize, part: &PreparedPart, reference: u32) -> Option<Entity> {
     let at = part.muzzle?;
     let e = commands.spawn((Name::new("Muzzle"), Muzzle { reference }, Transform::from_matrix(Mat4::from(at)), Visibility::Inherited)).id();
-    commands.entity(actor.nodes[weapon_node]).add_child(e);
+    attach(commands, actor.nodes[weapon_node], e);
     Some(e)
 }
 
@@ -659,7 +679,7 @@ pub fn spawn_model(
         if let Some(n) = &s.name {
             commands.entity(e).insert((nvf_assets::actor::ShapeName(n.to_ascii_lowercase()), s.stored_look()));
         }
-        commands.entity(actor.nodes[bone.unwrap_or(weapon_node)]).add_child(e);
+        let node = actor.nodes[bone.unwrap_or(weapon_node)];
         if bone.is_some() {
             commands.entity(e).insert(OnBack);
             out.back.push(e);
@@ -677,9 +697,25 @@ pub fn spawn_model(
         if let Some(drawn) = bone.is_none().then(|| drawn_place(held, s)).flatten() {
             out.posed.push((e, tr, Transform::from_matrix(Mat4::from(drawn))));
         }
+        // Last, after the shape's own components: with the body gone it goes too.
+        attach(commands, node, e);
         out.all.push(e);
     }
     out
+}
+
+/// `child` under `parent` when the command applies. A body can go in the frame it is armed
+/// in (an actor's body despawned by a system whose commands apply first, #10440): then
+/// `child` goes too, and nothing is reported, as there is nothing wrong with the child.
+/// A plain `add_child` failed there, after the `CreatureArms` insert it came with.
+pub fn attach(commands: &mut Commands, parent: Entity, child: Entity) {
+    commands.queue(move |world: &mut World| {
+        if let Ok(mut p) = world.get_entity_mut(parent) {
+            p.add_child(child);
+        } else {
+            let _ = world.try_despawn(child);
+        }
+    });
 }
 
 /// Shape `s`'s place below the model's root with the weapon in the hand: each part above
@@ -965,10 +1001,10 @@ pub(crate) mod tests {
         ]
         .map(String::from)
         .to_vec();
-        let want = shared.replacements(&files, |_| false);
+        let want = shared.replacements(&files, false, |_| false);
         assert_eq!(want.clips.keys().copied().collect::<Vec<_>>(), [(EquipClip::Equip, false), (EquipClip::Aim, false), (EquipClip::Unequip, false)]);
         assert_eq!((want.stand.len(), want.sneak.len()), (1, 1));
-        assert!(shared.replacements(&files[3..5], |_| false).is_empty(), "nothing of this stance");
+        assert!(shared.replacements(&files[3..5], false, |_| false).is_empty(), "nothing of this stance");
 
         let at = |f: &str| fnv_vfs::normalize(&format!(r"meshes\AnimGroupOverride\Mod\_male\{f}"));
         let (aim, equip) = (kf("mod aim", 3.0, &[]), kf("mod equip", 0.8, &[(0.0, "prn: Bip01 R Hand"), (0.2, "Attach")]));
@@ -994,6 +1030,32 @@ pub(crate) mod tests {
         assert!(shared.replaced.is_empty() && shared.moves.is_empty());
     }
 
+    /// In power armour: the `pa*` files, the actor's own before the game's, and the clip
+    /// itself where there is none.
+    #[test]
+    fn power_armour_takes_the_pa_forms_of_the_stances_clips() {
+        let skel = skeleton();
+        let mut shared = Arc::try_unwrap(stance()).ok().expect("one owner");
+        for c in EquipClip::ALL {
+            shared.clips.insert(c, Arc::new(bind_clip(&skel, kf(c.stem(), 1.0, &[]))));
+        }
+        shared.sneak.insert(EquipClip::Aim, Arc::new(bind_clip(&skel, kf("sneakaim", 1.0, &[]))));
+        let stock = ["pa1hpaim.kf", "pa1hpequip.kf", "pa1hpunequip.kf", "pasneak1hpholster.kf"].map(|f| format!(r"meshes\characters\_male\{f}"));
+        let exists = |p: &str| stock.iter().any(|s| s == p);
+        let files = ["M\\_male\\pa1hpEquip.kf", "M\\_male\\1hpEquip.kf", "M\\_male\\1hpUnequip.kf"].map(String::from).to_vec();
+        let got = |files: &[String], armored| shared.replacements(files, armored, exists).clips.into_iter().map(|(k, f)| (k, f.to_ascii_lowercase())).collect::<Vec<_>>();
+        let of = |c, crouched, f: &str| ((c, crouched), f.to_string());
+        let (holster, aim) = (of(EquipClip::Holster, true, &stock[3]), of(EquipClip::Aim, false, &stock[0]));
+        let mut want = vec![holster.clone(), of(EquipClip::Equip, false, &stock[1]), aim.clone(), of(EquipClip::Unequip, false, &stock[2])];
+        want.sort();
+        assert_eq!(got(&[], true), want, "no pa1hpholster and no pasneak1hpaim: those stay");
+        let mut want = vec![holster, of(EquipClip::Equip, false, r"meshes\m\_male\pa1hpequip.kf"), aim, of(EquipClip::Unequip, false, r"meshes\m\_male\1hpunequip.kf")];
+        want.sort();
+        assert_eq!(got(&files, true), want);
+        assert!(got(&[], false).is_empty(), "no power armour: the shared clips");
+        assert_eq!(got(&files, false).len(), 2, "and the pa files of a mod are left out");
+    }
+
     /// #9842: files with more in their name than the stance's clips (`1hpAim v1.9.kf`).
     #[test]
     fn a_stance_takes_replacements_with_more_in_their_names() {
@@ -1006,7 +1068,7 @@ pub(crate) mod tests {
         let files: Vec<String> = ["M\\_male\\1hpAim v1.9.kf", "M\\_male\\sneak1hpAim v1.9.kf", "M\\_male\\1hpAimUp v1.9.kf", "M\\_male\\1hpEquip_a.kf", "M\\_male\\1hpUnequip_partial.kf", "M\\_male\\1hpForward v1.9.kf"]
             .map(String::from)
             .to_vec();
-        let want = shared.replacements(&files, |p| p.eq_ignore_ascii_case(r"meshes\characters\_male\1hpequip_a.kf"));
+        let want = shared.replacements(&files, false, |p| p.eq_ignore_ascii_case(r"meshes\characters\_male\1hpequip_a.kf"));
         assert_eq!(
             want.clips.iter().map(|(k, f)| (*k, f.to_ascii_lowercase())).collect::<Vec<_>>(),
             [((EquipClip::Aim, false), "meshes\\m\\_male\\1hpaim v1.9.kf".to_string()), ((EquipClip::Aim, true), "meshes\\m\\_male\\sneak1hpaim v1.9.kf".to_string())],
@@ -1051,7 +1113,7 @@ pub(crate) mod tests {
         let clip = |stop: f32| {
             let mut c = nvf_assets::anim_play::Clip::from_controllers(Vec::new(), Vec::new(), Vec::new());
             c.stop = stop;
-            Arc::new(BoundClip { clip: Arc::new(c), tracks: Vec::new(), root: None, root_track: None, carried: None, hold_xy: None, unbound: Default::default() })
+            Arc::new(BoundClip { clip: Arc::new(c), tracks: Vec::new(), root: None, root_track: None, carried: None, hold_xy: None, drifts: None, unbound: Default::default() })
         };
         // As `1hp*.kf` and `sneak1hp*.kf`: crouched forms of the equip, aim and unequip
         // clips, none of the holster clip (actors.md §9.4).
@@ -1271,7 +1333,7 @@ pub(crate) mod tests {
             if !keys.is_empty() {
                 c.visibility.push(("##FlamerGun".into(), 0, BoolTrack { value: None, keys }));
             }
-            Arc::new(BoundClip { clip: Arc::new(c), tracks: Vec::new(), root: None, root_track: None, carried: None, hold_xy: None, unbound: Default::default() })
+            Arc::new(BoundClip { clip: Arc::new(c), tracks: Vec::new(), root: None, root_track: None, carried: None, hold_xy: None, drifts: None, unbound: Default::default() })
         };
         let mut st = Arc::try_unwrap(stance()).ok().expect("one owner");
         st.clips.insert(EquipClip::Holster, clip(0.1, vec![(0.0, false)]));

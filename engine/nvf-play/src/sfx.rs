@@ -207,19 +207,25 @@ pub struct LoopSound {
 #[derive(Component)]
 struct Looping(FormId);
 
-/// A sound a script played (`fnv_extender::nvse_sound`), which StopSound stops.
+/// A sound a script played (`fnv_extender::nvse_sound`), which StopSound / StopSoundAlt stops.
 #[derive(Component)]
-struct ScriptPlayed(FormId);
+struct ScriptPlayed(FormId, Option<FormId>);
+
+/// One script-requested sound playback: `(id, sound, optional source reference, optional 3D position)`.
+pub type ScriptPlay = (u32, FormId, Option<FormId>, Option<[f32; 3]>);
+
+/// One script-requested sound stop: carries `(sound, optional source reference, before_id, fade_secs)`.
+pub type ScriptStop = fnv_game::ext_state::nvse_sound::SoundStop;
 
 /// Sounds scripts play, between the rules and this module: what to play (from
-/// `crate::world_sounds`; its id, the SOUN, its place), what StopSound stopped (the SOUN
-/// and the id of the last sound asked for before the stop, `fnv_extender::nvse_sound`), and
-/// the answer for each played sound, its seconds or `None` for one that loops until
-/// stopped.
+/// `crate::world_sounds`; its id, the SOUN, optional source reference, its place), what
+/// StopSound / StopSoundAlt stopped (the SOUN, optional source reference, and the id of
+/// the last sound asked for before the stop, `fnv_extender::nvse_sound`), and the answer
+/// for each played sound, its seconds or `None` for one that loops until stopped.
 #[derive(Resource, Default)]
 pub struct ScriptSounds {
-    pub plays: Vec<(u32, FormId, Option<[f32; 3]>)>,
-    pub stops: Vec<(FormId, u32)>,
+    pub plays: Vec<ScriptPlay>,
+    pub stops: Vec<ScriptStop>,
     /// Requests at a reference outside the loaded cells: a stereo file with neither 2D flag
     /// is not heard whole from there, but by its distances [design, #9507].
     pub away: BTreeSet<u32>,
@@ -1683,9 +1689,10 @@ enum Wanted {
     Keyed([f32; 3]),
     /// [`ActorSound`]: once, at a place, by the record's distances.
     Actor([f32; 3]),
-    /// A sound a script played: its id (for [`ScriptSounds::heard`]), its place, and
-    /// whether it goes round until StopSound (the Loop flag); `away`: [`ScriptSounds::away`].
-    Script { id: u32, at: Option<[f32; 3]>, looping: bool, away: bool },
+    /// A sound a script played: its id (for [`ScriptSounds::heard`]), optional source
+    /// reference (for StopSoundAlt), its place, and whether it goes round until StopSound
+    /// (the Loop flag); `away`: [`ScriptSounds::away`].
+    Script { id: u32, source: Option<FormId>, at: Option<[f32; 3]>, looping: bool, away: bool },
 }
 
 /// A request waiting for its file: the SOUN, the file picked for it (a folder's random
@@ -2228,13 +2235,13 @@ fn begin(out: &mut Out, sfx: &mut Sfx, heard: &mut Vec<(u32, Option<f32>)>, r: &
     // The frame it was asked in, for a replacement's count of frames to its start.
     let asked_frame = sfx.frame.saturating_sub(waited.unwrap_or(0));
     let begun = match wanted {
-        Wanted::Loop => start_looping(out, sfx, r, handle, sound, false).map_or(Begun::Refused, Begun::Started),
+        Wanted::Loop => start_looping(out, sfx, r, handle, sound, None).map_or(Begun::Refused, Begun::Started),
         // A SOUN with the Loop flag goes round until StopSound stops it [observed:
         // sound1, EMTMedicalBeep01 (Loop) still playing 120 frames on; UIVATSLoop (no
         // Loop flag) over after one frame]; a placed one loops at the listener [design].
-        Wanted::Script { id, looping: true, .. } => {
+        Wanted::Script { id, source, looping: true, .. } => {
             heard.push((id, None));
-            let begun = start_looping(out, sfx, r, handle, sound, true).map_or(Begun::Refused, Begun::Started);
+            let begun = start_looping(out, sfx, r, handle, sound, Some(source)).map_or(Begun::Refused, Begun::Started);
             fade_in(out, sfx, wanted, begun);
             begun
         }
@@ -2253,13 +2260,13 @@ fn begin(out: &mut Out, sfx: &mut Sfx, heard: &mut Vec<(u32, Option<f32>)>, r: &
 /// script told its seconds and, playing, the sound marked as the script's (StopSound
 /// stops it) and faded in if it asked; once, and not while it waits for a slot.
 fn one_shot_decided(out: &mut Out, sfx: &mut Sfx, heard: &mut Vec<(u32, Option<f32>)>, sound: FormId, wanted: Wanted, seconds: f32, begun: Begun) {
-    let Wanted::Script { id, .. } = wanted else { return };
+    let Wanted::Script { id, source, .. } = wanted else { return };
     if begun == Begun::Waiting {
         return;
     }
     heard.push((id, Some(seconds)));
     if let Begun::Started(e) = begun {
-        out.commands.entity(e).insert(ScriptPlayed(sound));
+        out.commands.entity(e).insert(ScriptPlayed(sound, source));
     }
     fade_in(out, sfx, wanted, begun);
 }
@@ -2276,9 +2283,9 @@ fn fade_in(out: &mut Out, sfx: &mut Sfx, wanted: Wanted, begun: Begun) {
 
 /// Start a SOUN going round at the listener: for [`LoopSound`], or for a script
 /// (StopSound stops it).
-fn start_looping(out: &mut Out, sfx: &mut Sfx, r: &Resolved, handle: Handle<PcmSound>, sound: FormId, script: bool) -> Option<Entity> {
+fn start_looping(out: &mut Out, sfx: &mut Sfx, r: &Resolved, handle: Handle<PcmSound>, sound: FormId, script_source: Option<Option<FormId>>) -> Option<Entity> {
     let gain = static_gain(&r.s) * out.settings.volume.max(0.0);
-    __nvf_fast_log_debug!("sfx: {} {} looping{}, gain {gain:.3}", r.name, r.path, if script { " for a script" } else { "" });
+    __nvf_fast_log_debug!("sfx: {} {} looping{}, gain {gain:.3}", r.name, r.path, if script_source.is_some() { " for a script" } else { "" });
     if !out.settings.play {
         sfx.silent += 1;
         return None;
@@ -2286,7 +2293,7 @@ fn start_looping(out: &mut Out, sfx: &mut Sfx, r: &Resolved, handle: Handle<PcmS
     sfx.played += 1;
     // A loop of a module's starts at its share ([`LoopScale`]), its whole gain kept for
     // [`loop_scales`].
-    let share = if script { 1.0 } else { sfx.loop_start.get(&sound).copied().unwrap_or(1.0).clamp(0.0, 1.0) };
+    let share = if script_source.is_some() { 1.0 } else { sfx.loop_start.get(&sound).copied().unwrap_or(1.0).clamp(0.0, 1.0) };
     // Its own playing that goes round the file's loop region, if it has one (the samples
     // are shared); the player's own loop stays for a file not read yet.
     let sound_id = crate::audio_decide::next_sound_id();
@@ -2332,8 +2339,8 @@ fn start_looping(out: &mut Out, sfx: &mut Sfx, r: &Resolved, handle: Handle<PcmS
         None => handle,
     };
     let mut e = out.commands.spawn((AudioPlayer::<PcmSound>(handle), PlaybackSettings::LOOP.with_volume(Volume::Linear(gain * share)), SfxSound, category, crate::audio_decide::SoundEntityId(sound_id)));
-    if script {
-        e.insert(ScriptPlayed(sound));
+    if let Some(source) = script_source {
+        e.insert(ScriptPlayed(sound, source));
     } else {
         e.insert((Looping(sound), LoopFull(gain)));
         if is_interface(r.s.edid.as_deref()) {
@@ -2470,10 +2477,14 @@ fn play(
     sfx.fades_in.extend(std::mem::take(&mut ss.fades_in));
     let stops = std::mem::take(&mut ss.stops);
     let fades_out = std::mem::take(&mut ss.fades_out);
-    for &(s, _) in &stops {
-        let fade = fades_out.iter().find(|f| f.0 == s).map(|f| f.1);
+    for stop in &stops {
+        let fade = if stop.fade_secs > 0.0 {
+            Some(stop.fade_secs)
+        } else {
+            fades_out.iter().find(|f| f.0 == stop.sound).map(|f| f.1)
+        };
         for (e, p) in &scripted {
-            if p.0 == s {
+            if p.0 == stop.sound && stop.source.is_none_or(|r| p.1 == Some(r)) {
                 match fade {
                     Some(seconds) => {
                         out.commands.entity(e).remove::<ScriptPlayed>().insert(ScriptFade::new(seconds, true));
@@ -2482,16 +2493,18 @@ fn play(
                         // The script's no longer (StopSound again finds nothing); it fades
                         // out over the declick and its slot is counted until it has.
                         out.commands.entity(e).try_remove::<(ScriptPlayed, ScriptFade)>();
-                        sfx.retiring(s, e);
+                        sfx.retiring(stop.sound, e);
                         stop_sound(out.commands, e, StopReason::Script);
                     }
                 }
             }
         }
-        sfx.waits.cancelled += cancel(&mut sfx.waiting, |w| w.sound == s && matches!(w.wanted, Wanted::Script { .. }));
+        sfx.waits.cancelled += cancel(&mut sfx.waiting, |w| {
+            w.sound == stop.sound && matches!(w.wanted, Wanted::Script { source, .. } if stop.source.is_none_or(|r| source == Some(r)))
+        });
     }
     // A script's one-shot waiting for a voice slot is stopped as one waiting for its file.
-    sfx.cancel_replacements(|p| matches!(p.wanted, Wanted::Script { id, .. } if stopped_before(&stops, p.sound, id)));
+    sfx.cancel_replacements(|p| matches!(p.wanted, Wanted::Script { id, source, .. } if stopped_before(&stops, p.sound, source, id)));
     // The replacements whose slot has emptied, then the requests whose file is now ready
     // (or will not play), oldest first, then this frame's.
     start_replacements(&mut out, sfx, &mut ss.heard);
@@ -2513,13 +2526,13 @@ fn play(
             request(&mut out, sfx, vfs, &mut ss.heard, sound, Wanted::Once(r.at));
         }
     }
-    for (id, sound, at) in std::mem::take(&mut ss.plays) {
-        if stopped_before(&stops, sound, id) {
+    for (id, sound, source, at) in std::mem::take(&mut ss.plays) {
+        if stopped_before(&stops, sound, source, id) {
             sfx.waits.cancelled += 1;
             continue;
         }
         let looping = sfx.forms.sounds.get(&sound).is_some_and(|s| s.has("Loop"));
-        request(&mut out, sfx, vfs, &mut ss.heard, sound, Wanted::Script { id, at, looping, away: ss.away.contains(&id) });
+        request(&mut out, sfx, vfs, &mut ss.heard, sound, Wanted::Script { id, source, at, looping, away: ss.away.contains(&id) });
     }
     ss.away.clear();
 }
@@ -2629,8 +2642,8 @@ pub(crate) fn late_start(
     // `play` has read would need a cursor shared with it [engineering choice].
     if !ss.stops.is_empty() {
         let stops = &ss.stops;
-        sfx.waits.cancelled += cancel(&mut sfx.waiting, |w| matches!(w.wanted, Wanted::Script { id, .. } if stopped_before(stops, w.sound, id)));
-        sfx.cancel_replacements(|p| matches!(p.wanted, Wanted::Script { id, .. } if stopped_before(stops, p.sound, id)));
+        sfx.waits.cancelled += cancel(&mut sfx.waiting, |w| matches!(w.wanted, Wanted::Script { id, source, .. } if stopped_before(stops, w.sound, source, id)));
+        sfx.cancel_replacements(|p| matches!(p.wanted, Wanted::Script { id, source, .. } if stopped_before(stops, p.sound, source, id)));
     }
     reconcile(sfx, &playing);
     let mut out = Out { commands: &mut commands, assets: &mut assets, settings: &settings, player: player.as_deref(), second: second.as_deref(), pipeline: pipeline.as_deref_mut() };
@@ -2638,12 +2651,13 @@ pub(crate) fn late_start(
     start_decided(&mut out, sfx, &data.vfs, &mut ss.heard, true);
 }
 
-/// Whether a script's sound `id` of `sound` was asked for before one of `stops` of that
-/// sound ([`ScriptSounds::stops`]), which then stops it before it starts.
-fn stopped_before(stops: &[(FormId, u32)], sound: FormId, id: u32) -> bool {
+/// Whether a script's sound `id` of `sound` (at `source`) was asked for before one of
+/// `stops` matching that sound and source ([`ScriptSounds::stops`]), which then stops it
+/// before it starts.
+fn stopped_before(stops: &[ScriptStop], sound: FormId, source: Option<FormId>, id: u32) -> bool {
     // Ids are handed out with `wrapping_add`: `id` is at or before `last` when it is less
     // than half the id space behind it.
-    stops.iter().any(|&(s, last)| s == sound && last.wrapping_sub(id) < 1 << 31)
+    stops.iter().any(|st| st.sound == sound && st.source.is_none_or(|r| source == Some(r)) && st.before_id.wrapping_sub(id) < 1 << 31)
 }
 
 /// Whether the listener (the player's eye) is under water: the surface of the water it
@@ -3651,7 +3665,7 @@ mod tests {
             app.world_mut().resource_mut::<Sfx>().forms.sounds.insert(sound, Sound { min_distance: 200.0, max_distance: 1000.0, ..record("TestWide", Some(file), flags) });
             let at = [y, 0.0, 100.0];
             if script {
-                app.world_mut().resource_mut::<ScriptSounds>().plays.push((1, sound, Some(at)));
+                app.world_mut().resource_mut::<ScriptSounds>().plays.push((1, sound, None, Some(at)));
             } else {
                 app.world_mut().write_message(PlaySound { sound, at: Some(at) });
             }
@@ -3685,7 +3699,7 @@ mod tests {
         let sound = FormId(0x21);
         app.world_mut().resource_mut::<Sfx>().forms.sounds.insert(sound, Sound { min_distance: 200.0, max_distance: 1000.0, ..record("TestWide", Some("wide\\beep.wav"), &[]) });
         let mut ss = app.world_mut().resource_mut::<ScriptSounds>();
-        ss.plays.push((1, sound, Some([5000.0, 0.0, 100.0])));
+        ss.plays.push((1, sound, None, Some([5000.0, 0.0, 100.0])));
         ss.away.insert(1);
         run_until(&mut app, |w| w.resource::<Sfx>().silent > 0);
         assert_eq!(app.world().resource::<Sfx>().played, 0);
@@ -3849,7 +3863,7 @@ mod tests {
 
     #[test]
     fn waiting_requests_are_dropped_and_decided_in_order() {
-        let script = |id| Wanted::Script { id, at: None, looping: false, away: false };
+        let script = |id| Wanted::Script { id, source: None, at: None, looping: false, away: false };
         let mut q = vec![waiting(1, "a", 1, Wanted::Loop), waiting(1, "a", 1, script(7)), waiting(2, "b", 2, Wanted::Loop), waiting(1, "c", 3, Wanted::Once(None))];
         // LoopSound of SOUN 1: only its own loop start goes.
         assert_eq!(cancel(&mut q, |w| w.sound == FormId(1) && w.wanted == Wanted::Loop), 1);
@@ -3957,7 +3971,7 @@ mod tests {
     }
 
     fn script_plays(app: &mut App, plays: &[(u32, FormId)]) {
-        app.world_mut().resource_mut::<ScriptSounds>().plays.extend(plays.iter().map(|&(id, s)| (id, s, None)));
+        app.world_mut().resource_mut::<ScriptSounds>().plays.extend(plays.iter().map(|&(id, s)| (id, s, None, None)));
     }
 
     fn heard(app: &mut App) -> Vec<(u32, Option<f32>)> {
@@ -4163,12 +4177,20 @@ mod tests {
         assert_eq!((sfx.waits.broken, sfx.failed, sfx.waits.late_started), (1, 1, 0));
     }
 
+    fn stop_all(sound: FormId, before_id: u32) -> ScriptStop {
+        ScriptStop { sound, source: None, before_id, fade_secs: 0.0 }
+    }
+
+    fn stop_src(sound: FormId, source: FormId, before_id: u32, fade_secs: f32) -> ScriptStop {
+        ScriptStop { sound, source: Some(source), before_id, fade_secs }
+    }
+
     #[test]
     fn a_stop_after_play_drops_the_waiting_script_sound_before_the_late_start() {
         let (mut app, _files) = asked_then_decoded_in_one_frame(|app| {
             script_plays(app, &[(1, BEEP)]);
             // Taken in by play only next frame: as a StopSound asked for after play.
-            app.add_systems(Update, (|mut ss: ResMut<ScriptSounds>| ss.stops.push((BEEP, 1))).after(play));
+            app.add_systems(Update, (|mut ss: ResMut<ScriptSounds>| ss.stops.push(stop_all(BEEP, 1))).after(play));
         });
         assert!(heard(&mut app).is_empty());
         assert_eq!(count::<SfxSound>(&mut app), 0);
@@ -4176,7 +4198,7 @@ mod tests {
         assert!(sfx.waiting.is_empty());
         assert_eq!((sfx.waits.cancelled, sfx.waits.late_started), (1, 0));
         // The stop is left for the next frame's play.
-        assert_eq!(app.world().resource::<ScriptSounds>().stops, vec![(BEEP, 1)]);
+        assert_eq!(app.world().resource::<ScriptSounds>().stops, vec![stop_all(BEEP, 1)]);
     }
 
     #[test]
@@ -4186,7 +4208,7 @@ mod tests {
         app.update();
         // StopSound, then PlaySound again, in one frame: the first is dropped, the new one
         // (asked for after the stop: a higher id than the stop's last) plays.
-        app.world_mut().resource_mut::<ScriptSounds>().stops.push((BEEP, 1));
+        app.world_mut().resource_mut::<ScriptSounds>().stops.push(stop_all(BEEP, 1));
         script_plays(&mut app, &[(2, BEEP)]);
         run_until(&mut app, |w| !w.resource::<ScriptSounds>().heard.is_empty());
         let h = heard(&mut app);
@@ -4202,7 +4224,7 @@ mod tests {
         // PlaySound X; StopSound X (the stop's last id is the play's): dropped before it
         // starts, also when its file is ready; the loop of the same frame too.
         script_plays(&mut app, &[(1, BEEP), (2, BEEP_LOOP)]);
-        app.world_mut().resource_mut::<ScriptSounds>().stops.extend([(BEEP, 2), (BEEP_LOOP, 2)]);
+        app.world_mut().resource_mut::<ScriptSounds>().stops.extend([stop_all(BEEP, 2), stop_all(BEEP_LOOP, 2)]);
         app.update();
         assert!(heard(&mut app).is_empty());
         assert!(app.world().resource::<Sfx>().waiting.is_empty());
@@ -4212,14 +4234,62 @@ mod tests {
         run_until(&mut app, |w| !w.resource::<ScriptSounds>().heard.is_empty());
         heard(&mut app);
         script_plays(&mut app, &[(4, BEEP)]);
-        app.world_mut().resource_mut::<ScriptSounds>().stops.push((BEEP, 4));
+        app.world_mut().resource_mut::<ScriptSounds>().stops.push(stop_all(BEEP, 4));
         app.update();
         app.update();
         assert!(heard(&mut app).is_empty());
         assert_eq!(app.world().resource::<Sfx>().waits.cancelled, 3);
-        assert!(stopped_before(&[(BEEP, 4)], BEEP, 4) && !stopped_before(&[(BEEP, 4)], BEEP, 5) && !stopped_before(&[(BEEP, 4)], BEEP_LOOP, 1));
+        assert!(stopped_before(&[stop_all(BEEP, 4)], BEEP, None, 4) && !stopped_before(&[stop_all(BEEP, 4)], BEEP, None, 5) && !stopped_before(&[stop_all(BEEP, 4)], BEEP_LOOP, None, 1));
         // Across the wrap of the ids: MAX was asked before a stop at 0, 0 after a stop at MAX.
-        assert!(stopped_before(&[(BEEP, 0)], BEEP, u32::MAX) && !stopped_before(&[(BEEP, u32::MAX)], BEEP, 0));
+        assert!(stopped_before(&[stop_all(BEEP, 0)], BEEP, None, u32::MAX) && !stopped_before(&[stop_all(BEEP, u32::MAX)], BEEP, None, 0));
+    }
+
+    #[test]
+    fn stop_sound_alt_stops_only_matching_source_in_sfx() {
+        let (mut app, _files) = sound_app();
+        let ref_a = FormId(0xA01);
+        let ref_b = FormId(0xB02);
+        app.world_mut().resource_mut::<ScriptSounds>().plays.extend([
+            (1, BEEP_LOOP, Some(ref_a), None),
+            (2, BEEP_LOOP, Some(ref_b), None),
+        ]);
+        run_until(&mut app, |w| w.resource::<ScriptSounds>().heard.len() >= 2);
+        heard(&mut app);
+        assert_eq!(count::<ScriptPlayed>(&mut app), 2);
+        // StopSoundAlt targeting ref_a stops only ref_a's voice; ref_b keeps playing.
+        app.world_mut().resource_mut::<ScriptSounds>().stops.push(stop_src(BEEP_LOOP, ref_a, 2, 0.0));
+        app.update();
+        assert_eq!(count::<ScriptPlayed>(&mut app), 1);
+        assert!(stopped_before(&[stop_src(BEEP_LOOP, ref_a, 2, 0.0)], BEEP_LOOP, Some(ref_a), 1));
+        assert!(!stopped_before(&[stop_src(BEEP_LOOP, ref_a, 2, 0.0)], BEEP_LOOP, Some(ref_b), 2));
+        assert!(!stopped_before(&[stop_src(BEEP_LOOP, ref_a, 2, 0.0)], BEEP_LOOP, None, 1));
+    }
+
+    #[test]
+    fn stop_sound_alt_preserves_per_source_fade_duration_in_same_frame() {
+        let (mut app, _files) = sound_app();
+        let ref_a = FormId(0xA11);
+        let ref_b = FormId(0xB22);
+        app.world_mut().resource_mut::<ScriptSounds>().plays.extend([
+            (1, BEEP_LOOP, Some(ref_a), None),
+            (2, BEEP_LOOP, Some(ref_b), None),
+        ]);
+        run_until(&mut app, |w| w.resource::<ScriptSounds>().heard.len() >= 2);
+        heard(&mut app);
+        assert_eq!(count::<ScriptPlayed>(&mut app), 2);
+        // Same SOUN on sibling refs stopped in the same frame: ref_a fades over 0.5s,
+        // ref_b stops immediately (0.0s).
+        app.world_mut().resource_mut::<ScriptSounds>().stops.extend([
+            stop_src(BEEP_LOOP, ref_a, 2, 0.5),
+            stop_src(BEEP_LOOP, ref_b, 2, 0.0),
+        ]);
+        app.update();
+        assert_eq!(count::<ScriptPlayed>(&mut app), 0);
+        // ref_b stopped immediately (despawned) while ref_a remained alive in ScriptFade(0.5s).
+        assert_eq!(count::<SfxSound>(&mut app), 1);
+        let mut q = app.world_mut().query::<&ScriptFade>();
+        let fades: Vec<f32> = q.iter(app.world()).map(|f| f.seconds).collect();
+        assert_eq!(fades, vec![0.5]);
     }
 
     /// A folder index being listed on a worker, held until [`open_gate`].
@@ -4519,7 +4589,7 @@ mod tests {
         // StopSound BEEP (after the ninth was asked for) and a tenth asked for after the
         // stop, in one frame: every voice fades out, the ninth is dropped, the tenth waits
         // for a fading slot.
-        app.world_mut().resource_mut::<ScriptSounds>().stops.push((BEEP, 9));
+        app.world_mut().resource_mut::<ScriptSounds>().stops.push(stop_all(BEEP, 9));
         script_plays(&mut app, &[(10, BEEP)]);
         app.update();
         assert!(heard(&mut app).is_empty());
@@ -4553,7 +4623,7 @@ mod tests {
         script_plays(&mut app, &[(18, BEEP)]);
         app.update();
         assert_eq!(app.world().resource::<Sfx>().pending.len(), 1);
-        app.add_systems(Update, (|mut ss: ResMut<ScriptSounds>| ss.stops.push((BEEP, 18))).after(play));
+        app.add_systems(Update, (|mut ss: ResMut<ScriptSounds>| ss.stops.push(stop_all(BEEP, 18))).after(play));
         app.update();
         assert!(app.world().resource::<Sfx>().pending.is_empty(), "dropped by the late start");
         play_for(&app, 10);

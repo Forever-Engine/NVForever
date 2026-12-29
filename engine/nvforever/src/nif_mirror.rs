@@ -645,6 +645,42 @@ fn wears(drawn: &DrawnMaterials, e: Entity, h: &Handle<NifMaterial>) -> bool {
     })
 }
 
+impl Memory {
+    // Entity-bound edits already expire by generation. Keep unbound startup writes.
+    fn expire_replaced(&mut self, ids: &HashSet<u32>) {
+        self.held.retain(|(r, _, _), _| !ids.contains(r));
+        self.materials.retain(|(r, _, _), _| !ids.contains(r));
+        self.alpha_props.retain(|(r, _, _), _| !ids.contains(r));
+        self.stencil_props.retain(|(r, _, _), _| !ids.contains(r));
+        self.flat_published.retain(|r, _| !ids.contains(r));
+        self.published_models.retain(|(r, _), _| !ids.contains(r));
+    }
+}
+
+#[test]
+fn update3d_expires_only_replaced_file_edits_and_keeps_cold_writes() {
+    let mut mem = Memory::default();
+    for r in [41, 702] {
+        let key = (r, ModelView::Reference, "joint".to_owned());
+        mem.held.insert(key.clone(), Held { scale: Some(2.0), ..default() });
+        mem.materials.insert(key.clone(), [1.0; 9]);
+        mem.alpha_props.insert(key.clone(), [0.0; 2]);
+        mem.stencil_props.insert(key.clone(), [1.0; 3]);
+        mem.pending_held.insert(key, PendingHeld::default());
+        mem.flat_published.insert(r, ("same.nif".into(), 3));
+    }
+    mem.expire_replaced(&HashSet::from([702]));
+    for r in [41, 702] {
+        let key = (r, ModelView::Reference, "joint".to_owned());
+        assert_eq!(mem.held.contains_key(&key), r == 41);
+        assert_eq!(mem.materials.contains_key(&key), r == 41);
+        assert_eq!(mem.alpha_props.contains_key(&key), r == 41);
+        assert_eq!(mem.stencil_props.contains_key(&key), r == 41);
+        assert_eq!(mem.flat_published.contains_key(&r), r == 41);
+        assert!(mem.pending_held.contains_key(&key));
+    }
+}
+
 /// A node transform a script set, held over the animation.
 #[derive(Clone, Copy, Default)]
 struct Held {
@@ -710,8 +746,11 @@ pub(crate) type NodeQuery<'w, 's> = Query<
     ),
 >;
 
-/// The actors' rigs and both built player models.
-pub(crate) type Rigs<'w, 's> = (Query<'w, 's, (Entity, &'static ActorRig)>, Option<Res<'w, crate::player_body::PlayerBody>>);
+/// The actors' rigs (excluding draw-only full-detail copies) and both built player models.
+pub(crate) type Rigs<'w, 's> = (
+    Query<'w, 's, (Entity, &'static ActorRig), Without<nvf_play::DrawOnly>>,
+    Option<Res<'w, crate::player_body::PlayerBody>>,
+);
 
 pub(crate) fn concrete_view(r: u32, view: ModelView) -> ModelView {
     if r != FormId::PLAYER_REF.0 { ModelView::Reference }
@@ -860,7 +899,15 @@ fn find_ref(root: Entity, name: &str, nodes: &NodeQuery, rig: &RigNamesRef<'_>) 
             stack.extend(ch.iter().rev());
         }
     }
-    ci_match
+    if ci_match.is_some() {
+        return ci_match;
+    }
+    if name.contains('\\') {
+        let all = walk_ref(root, nodes, rig);
+        let names: Vec<&str> = all.iter().map(|&(e, _)| name_of_ref(e, nodes, rig)).collect();
+        return find_sparse(&all, &names, name, true).or_else(|| find_sparse(&all, &names, name, false));
+    }
+    None
 }
 
 /// The node entities under `root`, depth first, with their parent's index; an actor's
@@ -925,10 +972,50 @@ fn name_of(e: Entity, nodes: &NodeQuery, rig: &RigNames) -> String {
     node.and_then(|n| n.0.map(|n| n.as_str().to_string())).or_else(|| rig.names.get(&e).cloned()).unwrap_or_default()
 }
 
-/// The node of that name under `root`: exactly, else without regard to case.
+fn find_sparse<S: AsRef<str>>(all: &[(Entity, Option<usize>)], names: &[S], path: &str, exact: bool) -> Option<Entity> {
+    let segs: Vec<&str> = path.split('\\').filter(|s| !s.is_empty()).collect();
+    let (&leaf, ancestors) = segs.split_last()?;
+    let eq = |a: &str, b: &str| if exact { a == b } else { a.eq_ignore_ascii_case(b) };
+    'cand: for (idx, &(e, parent)) in all.iter().enumerate() {
+        if !eq(names[idx].as_ref(), leaf) {
+            continue;
+        }
+        let mut cur = parent;
+        let mut steps = 0usize;
+        for &want in ancestors.iter().rev() {
+            loop {
+                let Some(p) = cur else { continue 'cand };
+                if steps >= all.len() {
+                    continue 'cand;
+                }
+                steps += 1;
+                cur = all[p].1;
+                if eq(names[p].as_ref(), want) {
+                    break;
+                }
+            }
+        }
+        return Some(e);
+    }
+    None
+}
+
+/// The node of that name (literal name first, exact case then case-insensitive; falling
+/// back to JIP PP LN sparse `"Ancestor\\...\\Leaf"` path only when no literal node holds
+/// that name) under `root`.
 pub(crate) fn find(root: Entity, name: &str, nodes: &NodeQuery, rig: &RigNames) -> Option<Entity> {
     let all = walk(root, nodes, rig);
-    all.iter().map(|(e, _)| *e).find(|&e| name_of(e, nodes, rig) == name).or_else(|| all.iter().map(|(e, _)| *e).find(|&e| name_of(e, nodes, rig).eq_ignore_ascii_case(name)))
+    let names: Vec<String> = all.iter().map(|&(e, _)| name_of(e, nodes, rig)).collect();
+    if let Some((e, _)) = all.iter().zip(&names).find(|&(_, n)| n == name).map(|(p, _)| *p) {
+        return Some(e);
+    }
+    if let Some((e, _)) = all.iter().zip(&names).find(|&(_, n)| n.eq_ignore_ascii_case(name)).map(|(p, _)| *p) {
+        return Some(e);
+    }
+    if name.contains('\\') {
+        return find_sparse(&all, &names, name, true).or_else(|| find_sparse(&all, &names, name, false));
+    }
+    None
 }
 
 type HeldModels = HashMap<(u32, ModelView, String), Held>;
@@ -1283,6 +1370,7 @@ fn edit_ref(edit: &SceneEdit) -> Option<FormId> {
         | SceneEdit::ChildFlags { r, .. }
         | SceneEdit::Rename { r, .. }
         | SceneEdit::Remove { r, .. }
+        | SceneEdit::RemoveInserted { r, .. }
         | SceneEdit::Insert { r, .. }
         | SceneEdit::Attach { r, .. }
         | SceneEdit::Light { r, .. }
@@ -1426,6 +1514,7 @@ fn mirror(
     mut removed_nodes: RemovedNodes,
     commands: Commands,
     mut mem: Local<Memory>,
+    refresh: Option<Res<nvf_play::script_draw::ModelRefresh>>,
     materials: Materials,
     shapes: Shapes,
     extra: Extra,
@@ -1437,6 +1526,12 @@ fn mirror(
         mem.flat_published.clear();
         return;
     };
+    if let Some(batch) = refresh.filter(|b| !b.replaced.is_empty()) {
+        mem.expire_replaced(&batch.replaced);
+        for &id in &batch.replaced {
+            rt.game.scene.forget(FormId(id));
+        }
+    }
     mirror_game_impl(
         &mut rt.game,
         rigs,
@@ -1654,6 +1749,9 @@ fn mirror_game_impl(
     let mut rig_cache: HashMap<(u32, ModelView), RigNamesRef<'_>> = HashMap::new();
     // The private material copies made in this drain, by shape (`SceneEdit::Material`).
     let mut made_now: HashMap<Entity, Handle<NifMaterial>> = HashMap::new();
+    // Runtime helpers spawned earlier in this same drain (`SceneEdit::Insert`), so a
+    // same-frame `SceneEdit::RemoveInserted` can unwrap and despawn them cleanly.
+    let mut inserted_now: HashMap<(u32, ModelView, String), Entity> = HashMap::new();
     for (view, edit, entity) in edits_rest {
         let Some(r) = edit_ref(&edit) else { continue };
         let Some(root) = index.root_of(r.0, view) else { continue };
@@ -1667,7 +1765,8 @@ fn mirror_game_impl(
                     .and_then(|p| nodes.get(p).ok().and_then(|(_, _, ch, _, _, _, _)| ch.and_then(|c| c.iter().nth(*child)))),
                 SceneEdit::Insert { target, .. } | SceneEdit::Attach { target, .. } | SceneEdit::Light { target, .. } => find_ref(root, target, &nodes, rig),
                 SceneEdit::Flags { node, .. } | SceneEdit::Rename { node, .. }
-                | SceneEdit::Remove { node, .. } | SceneEdit::Material { node, .. }
+                | SceneEdit::Remove { node, .. } | SceneEdit::RemoveInserted { node, .. }
+                | SceneEdit::Material { node, .. }
                 | SceneEdit::AlphaProperty { node, .. } | SceneEdit::StencilProperty { node, .. }
                 | SceneEdit::Particle { node, .. } => find_ref(root, node, &nodes, rig),
                 _ => None,
@@ -1705,9 +1804,38 @@ fn mirror_game_impl(
                     *flat_revision = flat_revision.wrapping_add(1);
                 }
             }
+            SceneEdit::RemoveInserted { node, as_parent, .. } => {
+                let target_entity = entity.or_else(|| inserted_now.remove(&(r.0, view, node.to_ascii_lowercase())));
+                if let Some(entity) = target_entity {
+                    commands.queue(move |world: &mut World| {
+                        // Never despawn a pre-existing model node lacking `InsertedNode`.
+                        if world.get::<InsertedNode>(entity).is_none() {
+                            return;
+                        }
+                        let parent = world.get::<ChildOf>(entity).map(|p| p.parent());
+                        let children: Vec<Entity> = world
+                            .get::<Children>(entity)
+                            .map(|c| c.iter().collect())
+                            .unwrap_or_default();
+                        if as_parent || !children.is_empty() {
+                            let restore_to = parent.unwrap_or(root);
+                            for child in children {
+                                world.entity_mut(restore_to).add_child(child);
+                            }
+                        }
+                        world.entity_mut(entity).despawn();
+                    });
+                    bound_held.retain(|(reference, model, identity), _| !(*reference == r.0 && *model == view && identity.node == entity.to_bits()));
+                }
+                if held.remove(&(r.0, view, node)).is_some() {
+                    *flat_revision = flat_revision.wrapping_add(1);
+                }
+            }
             SceneEdit::Insert { name, as_parent, .. } => {
                 let Some(t) = entity else { continue };
+                let key = (r.0, view, name.to_ascii_lowercase());
                 let new = commands.spawn((Name::new(name), Transform::IDENTITY, Visibility::Inherited, InsertedNode)).id();
+                inserted_now.insert(key, new);
                 if as_parent {
                     let above = parents.get(t).map(|p| p.parent()).unwrap_or(root);
                     commands.entity(above).add_child(new);
@@ -1730,15 +1858,9 @@ fn mirror_game_impl(
                 if r.0 == FormId::PLAYER_REF.0 || index.rig_of(r.0, view).is_some() {
                     commands.entity(new).insert(OnActor);
                 }
-                if let Some(l) = data.filter(|l| l.radius > 0.0) {
-                    let color = crate::lights::display_color(l.color.map(|b| b as f32 / 255.0));
-                    let intensity = crate::lights::lumens(l.fade.max(0.0), crate::sky::light_unit());
-                    // It casts lamp shadows as a placed light does (`crate::light_shadows`).
-                    commands.entity(new).insert((
-                        PointLight { color, intensity, range: l.radius, shadow_maps_enabled: false, ..default() },
-                        crate::light_shadows::ShadowSource(crate::light_shadows::SourceKind::Attached),
-                    ));
-                    __nvf_fast_log_info!("nif mirror: light {:08X} on {:08X}'s {target}, radius {:.0}", light.0, r.0, l.radius);
+                if let Some(original) = data {
+                    let radius = crate::lights::attach_script_light(&mut commands, new, game, light, original);
+                    __nvf_fast_log_info!("nif mirror: light {:08X} on {:08X}'s {target}, radius {:.0}", light.0, r.0, radius);
                 }
                 commands.entity(t).add_child(new);
             }
@@ -2390,6 +2512,24 @@ fn mirror_game_impl(
                 _ => None,
             });
         game.scene.set_vertices(r, &node, verts);
+    }
+    // Report every live actor rig's 3D lifecycle to code mods, not only references
+    // watched by NIF-block scripts [design, #10521]. Skipped when no code-mod host
+    // is attached so sessions without code mods pay zero per-frame work.
+    if game.scene.tracks_code_mod_transitions() {
+        let player_third = rigs
+            .1
+            .as_deref()
+            .and_then(|p| p.script_rig_ref(false))
+            .map(|(root, _, _)| root)
+            .filter(|&root| nodes.get(root).is_ok())
+            .map(|root| (FormId::PLAYER_REF, root.to_bits()));
+        let actors = rigs
+            .0
+            .iter()
+            .filter(|&(root, _)| nodes.get(root).is_ok())
+            .map(|(root, rig)| (FormId(rig.reference), root.to_bits()));
+        game.scene.sync_actor_3d(actors.chain(player_third));
     }
 }
 

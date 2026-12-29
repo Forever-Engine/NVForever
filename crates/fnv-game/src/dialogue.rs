@@ -469,7 +469,13 @@ impl<'a> Game<'a> {
         }
         // A list a script changed (One111's SetConditionFormOne…, `crate::nvse_one111`).
         let conds = self.condition_list(crate::ext_state::nvse_one111::ListKey::One(info), &def.conditions);
-        let r = self.eval_conditions(&conds, Some(speaker), listener, &format!("INFO {info}"));
+        let label = format!("INFO {info}");
+        // Co-op: listeners' skills count in this player's lines (`crate::coop_listen`).
+        let r = if listener == Some(FormId::PLAYER_REF) {
+            self.with_listen_boost(|g| g.eval_conditions(&conds, Some(speaker), listener, &label))
+        } else {
+            self.eval_conditions(&conds, Some(speaker), listener, &label)
+        };
         if crate::cond::combine_results(&r) {
             Ok(r)
         } else {
@@ -736,14 +742,25 @@ impl<'a> Game<'a> {
         self.response_seconds_voiced(crate::functions::base_of(self, speaker), self.speaker_voice_base(speaker), info, response)
     }
 
-    /// Seconds a whole line lasts: its responses one after another; a line without
-    /// responses lasts as long as an empty response.
+    /// Seconds a whole line lasts: its responses one after another, with a pause between
+    /// each two ([`Game::response_pause`], #9017); a line without responses lasts as long
+    /// as an empty response.
     pub fn line_seconds(&self, speaker: FormId, info: FormId) -> f64 {
         let n = self.dialogue_view().info(&info).map_or(0, |d| d.responses.len());
         if n == 0 {
             return self.response_seconds(speaker, info, 0);
         }
-        (0..n).map(|r| self.response_seconds(speaker, info, r)).sum()
+        let lengths: Vec<f64> = (0..n).map(|r| self.response_seconds(speaker, info, r)).collect();
+        crate::voice::said_seconds(&lengths, self.response_pause())
+    }
+
+    /// How long the response at `position` (in the order said) of a line holds the line:
+    /// its own length, and the pause after it when another response follows
+    /// ([`Game::response_pause`], #9017).
+    fn response_slot(&self, speaker: FormId, info: FormId, order: &[usize], position: usize) -> f64 {
+        let Some(&r) = order.get(position) else { return 0.0 };
+        let pause = if position + 1 < order.len() { self.response_pause() } else { 0.0 };
+        self.response_seconds(speaker, info, r) + pause
     }
 
     // ---- conversations -------------------------------------------------------------
@@ -910,6 +927,9 @@ impl<'a> Game<'a> {
             let first = choices[0].info;
             self.dialogue_serial = self.dialogue_serial.wrapping_add(1);
             let serial = self.dialogue_serial;
+            // This guest opens on services, before any line has offered choices.
+            // A listener change must not replay a line from an earlier visit.
+            self.listen_offered = None;
             self.dialogue = Some(Conversation { actor, through, line: None, choices, topic_list: true, lines: 0, then: None, ending: false });
             self.force_greeter = None;
             self.consume_wake_talk(actor);
@@ -1014,11 +1034,8 @@ impl<'a> Game<'a> {
         self.mark_said(actor, info, true);
         let order = def.response_order();
         let seconds = self.line_seconds(actor, info);
-        let first = if skip == 0 {
-            order.first().map_or(seconds, |&r| self.response_seconds(actor, info, r))
-        } else {
-            order.get(skip).map_or(0.0, |&r| self.response_seconds(actor, info, r))
-        };
+        // The response's own time and the pause after it, when another follows (#9017).
+        let first = if skip == 0 && order.is_empty() { seconds } else { self.response_slot(actor, info, &order, skip) };
         self.emit(EventKind::LineStarted { speaker: actor, target: Some(FormId::PLAYER_REF), topic, info, seconds });
         self.cover_info(info);
         self.last_line_said = Some(info);
@@ -1075,6 +1092,7 @@ impl<'a> Game<'a> {
                 let fixed = def.speaker.filter(|f| Some(*f) != placed && Some(*f) != base)?;
                 voice.response_path(info, response, Some(fixed))
             })
+            .or_else(|| voice.response_path_in_voice(info, response, self.record_voice(placed, base, info)?))
         }).unwrap_or_default();
         use fnv_script::vm::XVal;
         self.dispatch_event("ITR:OnDialogueText", vec![
@@ -1219,8 +1237,8 @@ impl<'a> Game<'a> {
         while line.remaining <= 1e-9 {
             line.response += 1;
             match order.get(line.response) {
-                Some(&r) => {
-                    line.remaining += self.response_seconds(actor, line.info, r);
+                Some(_) => {
+                    line.remaining += self.response_slot(actor, line.info, &order, line.response);
                     // Response callbacks can query or change the active line.
                     if let Some(c) = self.dialogue.as_mut() {
                         c.line = Some(line.clone());
@@ -1389,6 +1407,9 @@ impl<'a> Game<'a> {
             c.choices = choices;
             c.topic_list = def.choices.is_empty();
         }
+        // Co-op: kept so the list can be built again when a listener comes or goes
+        // (`crate::coop_listen`).
+        self.listen_offered = Some((actor, topic, info));
         self.dialogue_transition();
     }
 
@@ -1772,7 +1793,7 @@ impl<'a> Game<'a> {
             Operand::Value(x) => Some(x),
             Operand::Global(g) => g.and_then(|g| self.world.global(FormId(g)).ok()).map(|v| v as f64),
         };
-        let have = self.condition_value(c, Some(FormId::PLAYER_REF), "dialogue challenge");
+        let have = self.with_listen_boost(|g| g.condition_value(c, Some(FormId::PLAYER_REF), "dialogue challenge"));
         (needed, Some(have), skill)
     }
 
@@ -1989,7 +2010,9 @@ impl<'a> Game<'a> {
         let diff_setting = crate::combat::setting(self, diff_gmst, diff_default);
         let difficulty_value = ((100.0 - diff_setting) / 100.0).max(0.0);
 
+        // Co-op: a listener's higher Speech and Charisma count (`crate::coop_listen`).
         let speech = crate::functions::actor::actor_value_capped(self, FormId::PLAYER_REF, crate::actor_values::SPEECH);
+        let speech = self.player_value_in_talk(crate::actor_values::SPEECH, speech);
         let speech_base = crate::combat::setting(self, "fSpeechChallengeSpeechBase", 50.0);
         let speech_mult = crate::combat::setting(self, "fSpeechChallengeMultiplier", 2.0);
         let speech_value = (((speech - speech_base) * speech_mult) / 100.0 + 1.0).max(0.0);
@@ -2003,6 +2026,7 @@ impl<'a> Game<'a> {
                 crate::actor_values::CHARISMA,
                 crate::functions::actor::actor_value(self, FormId::PLAYER_REF, crate::actor_values::CHARISMA).unwrap_or(5.0),
             );
+            let cha = self.player_value_in_talk(crate::actor_values::CHARISMA, cha);
             let char_offset = crate::combat::setting(self, "fDispTargetCharOffset", 5.0);
             let char_mult = crate::combat::setting(self, "fDispTargetCharMult", 10.0);
             let char_base = crate::combat::setting(self, "fDispTargetCharBase", 0.0);
@@ -2125,8 +2149,7 @@ impl<'a> Game<'a> {
             return;
         }
         let Some(line) = c.line.take() else { return };
-        let lengths = self.response_lengths(actor, info);
-        let later: f64 = def.response_order().iter().skip(line.response + 1).map(|&r| lengths.get(r).copied().unwrap_or(0.0)).sum();
+        let later = self.seconds_after_response(actor, info, line.response);
         self.speech.push(Speech {
             speaker: actor,
             target: Some(FormId::PLAYER_REF),
@@ -2368,11 +2391,15 @@ impl<'a> Game<'a> {
     /// The conversation between `speaker` and `target` is over (`reason`, after `lines`
     /// lines): said, and neither side is an AI conversation's talker any more
     /// ([`Game::ai_talkers`]), so a later talk the player has with either one cuts nothing
-    /// and the set does not grow with every chat that ended on its own (#9090).
+    /// and the set does not grow with every chat that ended on its own (#9090). Both choose
+    /// their packages now ([`Game::choose_package_next`], #10481).
     pub(crate) fn actor_conversation_ended(&mut self, speaker: FormId, target: FormId, reason: &'static str, lines: u32) {
         self.ai_talkers.remove(&speaker);
         self.ai_talkers.remove(&target);
         self.emit(EventKind::ActorConversationEnded { speaker, target, reason, lines });
+        for a in [speaker, target] {
+            self.choose_package_next(a);
+        }
     }
 
     /// The HELLO line `speaker` would open a conversation with `target` with now (Link

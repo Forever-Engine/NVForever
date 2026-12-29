@@ -91,7 +91,7 @@ pub const MENU_LOCKPICK: u16 = fnv_game::game::menus::LOCKPICK;
 pub const MOUSE_DEGREES: f32 = 0.3;
 /// Degrees a second the arrow keys turn the pin [design].
 pub const KEY_DEGREES: f32 = 90.0;
-/// After the lock opened, broke, or the last pin broke: seconds until the menu starts to
+/// After the lock opened or broke: seconds until the menu starts to
 /// leave [design: long enough to see the lock turned and read the line].
 pub const END_SECONDS: f32 = 1.5;
 /// Seconds the menu takes to fade out as it closes; a pin pulled out on leaving goes back
@@ -120,6 +120,25 @@ pub struct LockOpened {
     pub reference: u32,
     pub owner: Option<u32>,
     pub how: OpenedBy,
+}
+
+/// The player's own activation opened a lock with the key it carries: for co-op, which
+/// opens the lock in the other players' games too (#10433). Not a [`LockOpened`]: opening a
+/// lock with its key is no crime and gives nothing.
+#[derive(Message, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct KeyUsed {
+    pub reference: u32,
+    pub key: u32,
+}
+
+/// The key the player's activation of `reference` opened its lock with: `before` is the
+/// lock as it was just before (`World::lock_of`). None when it was not locked, still is, or
+/// the player carries no key of it (a script opened it).
+pub(crate) fn opened_with_key(world: &fnv_sim::World, reference: FormId, before: Option<fnv_sim::world::LockState>) -> Option<FormId> {
+    let key = before.filter(|l| l.locked)?.key?;
+    let open = world.lock_of(reference).is_none_or(|l| !l.locked);
+    let carried = world.peek(FormId::PLAYER_REF).and_then(|s| s.inventory.as_ref()).is_some_and(|inv| inv.count(key) > 0);
+    (open && carried).then_some(key)
 }
 
 /// How a lock was opened.
@@ -377,7 +396,8 @@ impl Plugin for LockpickPlugin {
             .insert_resource(LockpickAid { steps, skill: None })
             .add_message::<OpenLockpick>()
             .add_message::<LockpickInput>()
-            .add_message::<LockOpened>();
+            .add_message::<LockOpened>()
+            .add_message::<KeyUsed>();
         #[cfg(target_os = "android")]
         app.add_systems(
             Update,
@@ -703,6 +723,7 @@ fn apply(
     let now = time.elapsed_secs();
     for &cmd in input.read() {
         let Some(s) = screen.0.as_mut() else { return };
+        let target = (!s.practice).then_some(s.reference);
         let g = &mut s.game;
         match cmd {
             LockpickInput::CloseHelp => {
@@ -712,6 +733,13 @@ fn apply(
             }
             _ if s.leaving.is_some() => {}
             LockpickInput::Exit => {
+                // [observed: ext-showoff.md §15] Exhaustion still awaits Exit.
+                // After a resolved lock, Exit only shortens the animation.
+                if s.ended.is_none() || g.phase == Phase::OutOfPins {
+                    if let Some(rt) = script.as_mut().and_then(|s| s.rt.as_mut()) {
+                        with_world(rt, &mut sim, |rt| rt.game.dispatch_showoff_lockpick_menu_close(target, 3));
+                    }
+                }
                 if s.ended.is_some() {
                     s.begin_leaving(now, "after the game");
                 } else {
@@ -749,13 +777,13 @@ fn apply(
                 let roll = roll.unwrap_or_else(|| 100.0 * unit(rng.get_or_insert_with(|| ChaCha8Rng::seed_from_u64(seed(reference, now)))));
                 let chance = g.force_chance();
                 let Some(rt) = script.as_mut().and_then(|s| s.rt.as_mut()) else { return };
-                match g.force(roll) {
+                match with_world(rt, &mut sim, |rt| g.force_in_menu(&mut rt.game, target, roll)) {
                     Some(true) => {
                         stats.forced += 1;
                         let level = g.level;
                         __nvf_fast_log_info!("lockpick: Force Lock ({chance:.0}%, roll {roll:.1}): {reference} forced open");
+                        let owner = with_world(rt, &mut sim, |rt| rules::menu_opened(&mut rt.game, target, level, false));
                         if !s.practice {
-                            let owner = with_world(rt, &mut sim, |rt| rules::opened(&mut rt.game, reference, level, false));
                             crime_hook(&mut opened, reference, owner, true);
                             if let Some(q) = p2b_hooks.as_deref_mut().filter(|q| q.wants(crate::codemod_p2b::Phase2bHook::Lockpick)) {
                                 q.push(crate::codemod_p2b::Phase2bEvent::Lockpick { reference, owner, forced: true, success: true, pin_broke: false });
@@ -768,8 +796,7 @@ fn apply(
                     // The player's tweak: the lock holds, the pin broke [design: docs/design/tweaks.md].
                     Some(false) if g.phase != Phase::LockBroken => {
                         stats.pins_broken += 1;
-                        let lock = (!s.practice).then_some(reference);
-                        with_world(rt, &mut sim, |rt| rules::pin_broke(&mut rt.game, lock));
+                        with_world(rt, &mut sim, |rt| rules::pin_broke(&mut rt.game, target));
                         if let Some(q) = p2b_hooks.as_deref_mut().filter(|q| q.wants(crate::codemod_p2b::Phase2bHook::Lockpick)) {
                             q.push(crate::codemod_p2b::Phase2bEvent::Lockpick { reference, owner: None, forced: true, success: false, pin_broke: true });
                         }
@@ -838,7 +865,7 @@ fn step(
         return;
     }
     if let Some(end) = s.ended {
-        if now - end >= END_SECONDS {
+        if s.game.phase != Phase::OutOfPins && now - end >= END_SECONDS {
             s.begin_leaving(now, "the game is over");
         }
         // The lock springs back and a broken pin's wait runs on, without torque.
@@ -919,11 +946,12 @@ fn step(
                 stats.picked += 1;
                 let level = s.game.level;
                 let Some(rt) = script.as_mut().and_then(|s| s.rt.as_mut()) else { continue };
+                let xp_before = rt.game.player.xp;
+                let target = (!s.practice).then_some(reference);
+                let owner = with_world(rt, &mut sim, |rt| rules::menu_opened(&mut rt.game, target, level, true));
                 if s.practice {
                     __nvf_fast_log_info!("lockpick: the lock turned all the way: practice lock picked open ({} lock)", level.name());
                 } else {
-                    let xp_before = rt.game.player.xp;
-                    let owner = with_world(rt, &mut sim, |rt| rules::opened(&mut rt.game, reference, level, true));
                     __nvf_fast_log_info!("lockpick: the lock turned all the way: {reference} picked open ({} lock, {:.0} XP)", level.name(), rt.game.player.xp - xp_before);
                     crime_hook(&mut opened, reference, owner, false);
                     if let Some(q) = p2b_hooks.as_deref_mut().filter(|q| q.wants(crate::codemod_p2b::Phase2bHook::Lockpick)) {
@@ -1064,6 +1092,43 @@ mod tests {
             assert!((0.0..1.0).contains(&u));
         }
     }
+    #[test]
+    fn exit_reports_once_after_exhaustion_but_never_after_a_resolved_force() {
+        use fnv_script::vm::XVal;
+
+        for (phase, expected) in [(Phase::OutOfPins, 4.0), (Phase::Picking, 21.0)] {
+            let (mut app, _, _) = input_union_scene(false);
+            {
+                let mut script = app.world_mut().resource_mut::<ScriptState>();
+                let game = &mut script.rt.as_mut().unwrap().game;
+                game.open_menu(MENU_LOCKPICK);
+                game.run_query(
+                    r#"Begin Function {}
+SetEventHandlerAlt "ShowOff:OnLockpickMenuClose" (Begin Function {int iReason}
+SetModLocalData "actions" ((GetModLocalData "actions") * 10 + iReason + 1)
+End)
+End"#,
+                    Default::default(),
+                )
+                .unwrap();
+            }
+            if phase == Phase::OutOfPins {
+                let mut screen = app.world_mut().resource_mut::<LockpickScreen>();
+                let session = screen.0.as_mut().unwrap();
+                session.game.phase = phase;
+                session.game.pins = 0;
+                session.ended = Some(0.0);
+            }
+            // Force is ignored without pins. Otherwise the practice lock opens.
+            app.world_mut().write_message(LockpickInput::Force(Some(0.0)));
+            app.world_mut().write_message(LockpickInput::Exit);
+            app.world_mut().write_message(LockpickInput::Exit);
+            app.update();
+            let game = &app.world().resource::<ScriptState>().rt.as_ref().unwrap().game;
+            assert_eq!(game.mod_data["actions"].1, XVal::Num(expected));
+        }
+    }
+
     include!("lockpick/input_union_tests.rs");
     include!("lockpick/stick_tests.rs");
 }
