@@ -83,6 +83,7 @@ mod extender_conditions;
 mod factions;
 mod fail_after_complete;
 mod fixtures_data;
+mod flst_temp_clone;
 mod first_person_menu_clock;
 mod friend_hit_condition;
 mod functions;

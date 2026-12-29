@@ -111,7 +111,7 @@ arraytostring	script	review	Returns PrintVar brief form ([1, 2], key: value for 
 asciitochar	script	partial	Returns the character for a byte code, but codes 128-255 produce a Latin-1 character where the original gives empty/ASCII (observed: AsciiToChar 200 is ASCII-only). 0 and codes above 255 give empty.
 asmbreak	nvse_jg7	intentional	Returns 0 without exposing process addresses or breaking into a debugger.
 assert	script	implemented	Reports a script error when the assertion is falsy and returns 0. The script continues (observed).
-assignkeyword	nvse_jip2	partial	Assigns a keyword to a form or authored list members but does not expand a temporary list clone.
+assignkeyword	nvse_jip2	implemented	Assigns a keyword to a form or list members, including temporary list clones.
 attachashpileex	nvse_ttw	implemented	Attaches an ash pile using an activator registered as an ash pile base.
 attachextracamera	nvse_jip14	implemented	Attaches or detaches a named session-transient camera anchored at the parent node or root, up to a design cap of 8, for the engine consumer.
 attachformmodel	nvse_jippp	partial	Stores canonical [*suffix*]model entries, composes nested suffixes, copies source runtime nodes, and emits legacy SceneEdit::Attach on mode 3 for drawn references without enrolling the per-reference nif_attachments producer; form-side drawn detachment/replay remains a follow-up. Tested.
@@ -2145,7 +2145,7 @@ isradioref	nvse_lu2	implemented	Returns 1 when the calling placed reference has 
 isradiorefplaying	nvse_jg8	intentional	Returns 0. The source records crash avoidance for this query.
 isreference	script	partial	Tests the form type even in compiler-override blocks, where the documented result is always 1.
 isreferencecloned	nvse_showoff2	implemented	1 when the calling reference's mod index is 0xFF (made in play), else 0.
-isrefinlist	nvse_misc	partial	Finds a reference first and then its base, but an untouched temporary list clone omits its source members.
+isrefinlist	nvse_misc	implemented	Finds a reference first and then its base across authored lists and temporary list clones.
 isrefmidclone	nvse_vheyes	stub	Always returns 0 without inspecting clone requests.
 isriding	script	partial	Returns 1 when the subject drives a tracked living mount. Vehicle type is never set live, tracking leaves it unknown, so it reads 0 outside seeded state.
 isrigidbodyatrest	nvse_itr2	partial	Actors read 0 (observed for the player). NodeName and bRecursive args are ignored and every non-actor reads 1 regardless of any body
@@ -2213,15 +2213,15 @@ leveledlistremoveform	nvse_leveled	implemented	Removes every entry holding the f
 leveledlistreplaceform	nvse_leveled	implemented	Replaces every entry holding the old form in the given leveled list, keeping each entry's level, count and condition. Actor-list edits are not saved.
 listaddarray	nvse_plugins	partial	Inserts array forms into a list. An untouched temporary list clone loses the original members.
 listaddarray_old	nvse_unlisted2	partial	OLD spelling forwards to ListAddArray: inserts the array's forms into the form list at the index (-2 appends, 1 on success, 0 past the end). An untouched temporary list clone loses the original members.
-listaddform	call	partial	Inserts or appends for the session, but adding to an untouched temporary clone omits the original members.
+listaddform	call	implemented	Inserts or appends for the session across authored lists and temporary list clones with clone isolation.
 listaddlist	nvse_plugins	partial	Inserts members from another list. Temporary list clones lack inherited members.
 listaddref	script	partial	Alias of ListAddReference: inserts the calling reference into the FLST at the observed index semantics where -2 appends, 0 to len inserts and dupes or bad indices return -1, tested, but an untouched TempCloneForm list loses its inherited members and the non-FLST -1 return is a hypothesis by analogy.
 listaddreference	nvse_misc	partial	Inserts the calling reference into the FLST at the observed index semantics (-2 append, 0..len insert, dupes/bad indices -1, tested), but an untouched TempCloneForm list loses its inherited members and the non-FLST -1 return is a hypothesis by analogy.
 listclear	call	implemented	Clears all entries in the edited form list.
-listgetcount	script	partial	Counts authored lists with session edits but returns zero for a temporary clone even after ListAddForm.
-listgetformindex	call	partial	Returns the first exact match or -1, but an untouched temporary list clone omits its source members.
-listgetnthform	call	partial	Reads by zero-based index, but an untouched temporary clone does not expose the original members.
-listremoveform	call	partial	Removes the first match and returns its index or -1, but an untouched temporary clone omits the original members.
+listgetcount	script	implemented	Counts authored lists and temporary list clones with session edits.
+listgetformindex	call	implemented	Returns the first exact match or -1 across authored lists and temporary list clones.
+listgetnthform	call	implemented	Reads by zero-based index across authored lists and temporary list clones.
+listremoveform	call	implemented	Removes the first match and returns its index or -1 across authored lists and temporary list clones.
 listremoventh	script	implemented	Alias of ListRemoveNthForm: removes and returns the indexed form, removing index 0 for negative or omitted indices and returning 0 on empty or positive OOB lists (live-verified by w6d11_03 and fix_qf_02_listremoventhform).
 listremoventhform	call	implemented	Removes and returns the indexed form, removing index 0 (first element) for negative or omitted indices and returning 0 on empty or positive OOB lists (live-verified by w6d11_03 and fix_qf_02_listremoventhform).
 listreplaceform	nvse_misc	partial	Replaces the first matching member and returns its index. Temporary list clones lack inherited members.

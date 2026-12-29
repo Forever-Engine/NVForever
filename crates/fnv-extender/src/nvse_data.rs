@@ -125,6 +125,7 @@ pub(crate) fn call(g: &mut Game, name: &str, subject: Option<FormId>, args: &[XV
             g.snapshot_object_effect(f, id);
             g.snapshot_weapon_crit_damage(f, id);
             g.snapshot_model_path(f, id);
+            g.snapshot_form_list(f, id);
             g.clones.insert(id, f);
             g.clones_revision = next_revision();
             // A clone of an item goes into containers (MCM's list of mods, `World`).
