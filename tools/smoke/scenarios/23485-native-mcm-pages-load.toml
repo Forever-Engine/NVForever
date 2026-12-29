@@ -7,6 +7,7 @@ paths = ["crates/fnv-game/src/mcm_driver.rs", "crates/fnv-game/src/mcm_json.rs",
 env = { NVFOREVER_HOME = "{repo}/tools/smoke/fixtures/native-mcm-home", NVF_PLAY_NATIVE_MCM = "1", NVF_PLAY_TEST_MOD_LOG = "1", NVF_PLAY_TEST_WAIT_READY = "1", NVF_PLAY_TEST_PAUSE = "2:12", NVF_PLAY_TEST_PAUSE_MENU = "3:mods,8:shot,10:back", NVF_PLAY_TEST_KEYS = "6:down" }
 args = ["--play", "--load", "native-mcm-value", "--no-voice", "--no-messages", "--plugins", "FalloutNV.esm", "NVFNativeMcmMod.esp"]
 run_seconds = 24
+plain_data = true
 expect = [
   { re = 'load: restored .*native-mcm-value\.nvfsave', label = "the save is loaded" },
   { re = 'pause menu: the column draws Continue, Save, Load, .*Mods, Quit', label = "the pause column is drawn, the Mods entry in it" },

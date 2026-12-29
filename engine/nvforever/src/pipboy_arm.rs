@@ -57,6 +57,7 @@ use bevy::mesh::skinning::{SkinnedMesh, SkinnedMeshInverseBindposes};
 use bevy::mesh::VertexAttributeValues;
 use bevy::prelude::*;
 use bevy::ecs::system::SystemParam;
+use bevy::render::globals::CloakLamp;
 use bevy::window::PrimaryWindow;
 use nvf_assets::nif_material::{Falloff, NifMaterial};
 use nvf_play::pipboy::device_screen::{GLARE_LINEAR_SCALE, SCREEN_TINT};
@@ -142,10 +143,12 @@ impl Plugin for PipBoyArmPlugin {
         install_screen_and_pointer(app);
         app.init_resource::<crate::pipboy_controls::ControlAngles>()
             .init_resource::<MenusWorn>()
+            .init_resource::<CloakLamp>()
             .init_resource::<nvf_play::pipboy::TransmittingDisplay>()
             // The look after the frame's page change and its transition are decided, so the
             // new page never shows a frame under the last look (`upload_look`).
-            .add_systems(Update, upload_look.after(nvf_play::pipboy::transition::run).after(show_screen))
+            .add_systems(PostUpdate, cloak_lamp.after(TransformSystems::Propagate))
+            .add_systems(Update, upload_look.after(nvf_play::pipboy::transition::run).after(show_screen).after(crate::stealth_field::apply))
             .add_systems(Update, (show_screen, crate::pipboy_controls::turn_controls.run_if(|pip: Res<PipBoy>| pip.warming.is_none())).chain()
                 .after(follow_pointer).after(nvf_play::PlaySet::Scripts).before(nvf_play::PlaySet::Ui))
             .add_systems(Update, measure_raise.in_set(nvf_play::pipboy::WarmSet))
@@ -488,15 +491,79 @@ pub(crate) fn menus_material(own: &NifMaterial, image: Handle<Image>) -> NifMate
 #[derive(Resource, Default)]
 pub(crate) struct MenusWorn(Option<Handle<NifMaterial>>);
 
-/// Put the screen's look on the menus' copy, each frame after nvf-play's page change and its
-/// transition ran (`pipboy::transition::run`, in `PlaySet::Ui`): put on in `show_screen`, which
-/// runs before that set, a new page was drawn for a frame under the last look (unwashed) and
-/// the end of a change came a frame late.
-fn upload_look(worn: Res<MenusWorn>, look: Option<Res<ScreenLook>>, grades: Query<&crate::imagespace::ImageSpaceGrade, Without<crate::imagespace::LensGrade>>, mut materials: ResMut<Assets<NifMaterial>>) {
-    if let (Some(menus), Some(look)) = (worn.0.as_ref(), look) {
-        let blur = grades.iter().find(|g| g.sharp > 0.0).map_or(0.0, |g| g.blur);
-        put_look(menus, &look, blur, &mut materials);
+/// Estimate the active lamp from the posed cap, in the same world space as the
+/// casing fragments. No visible glow or missing geometry means no spill [hypothesis].
+fn cloak_lamp(
+    field: Option<Res<StealthField>>,
+    worn: Res<MenusWorn>,
+    parts: PointerParts<'_, '_>,
+    visible: Query<&Visibility>,
+    globals: Query<Ref<GlobalTransform>>,
+    binds: Res<Assets<SkinnedMeshInverseBindposes>>,
+    mut lamp: ResMut<CloakLamp>,
+) {
+    let posed_lamp = worn.0.as_ref().filter(|_| field.as_deref().is_some_and(|f| f.on)).and_then(|_| {
+        let page = parts.iter().find_map(|(e, part, ..)| match part {
+            PipBoyPart::Glow(page) if visible.get(e).is_ok_and(|v| *v != Visibility::Hidden) => Some(*page),
+            _ => None,
+        })?;
+        let (_, _, mesh, gt, skin, _) = parts.iter().find(|(_, p, ..)| **p == PipBoyPart::Button(page))?;
+        let joints = if let Some(s) = skin {
+            let inv = binds.get(&s.inverse_bindposes)?;
+            Some(s.joints.iter().zip(inv.iter()).map(|(j, ib)| globals.get(*j).ok().map(|g| g.to_matrix() * *ib)).collect::<Option<Vec<_>>>()?)
+        } else { None };
+        let posed = Posed::new(&mesh.0, joints.as_deref(), gt.to_matrix())?;
+        let centre = posed.middle()?;
+        let radius = posed.points.iter().map(|p| centre.distance(*p)).fold(0.0_f32, f32::max);
+        (radius > 0.0 && radius.is_finite()).then_some(centre.extend(radius))
+    }).unwrap_or(Vec4::ZERO);
+    lamp.set_if_neq(CloakLamp(posed_lamp));
+}
+
+/// Screen refraction strength on the worn menu copy [hypothesis].
+const STEALTH_SCREEN_REFRACTION: f32 = 0.004 / nvf_assets::nif_material::REFRACTION_SCREEN;
+
+/// Put the screen's look (and Stealth Boy semi-transparent glass state) on the menus' copy,
+/// each frame after nvf-play's page change and its transition ran (`pipboy::transition::run`,
+/// in `PlaySet::Ui`): put on in `show_screen`, which runs before that set, a new page was
+/// drawn for a frame under the last look (unwashed) and the end of a change came a frame late.
+fn upload_look(
+    grades: Query<&crate::imagespace::ImageSpaceGrade, Without<crate::imagespace::LensGrade>>,
+    worn: Res<MenusWorn>,
+    look: Option<Res<ScreenLook>>,
+    field: Option<Res<StealthField>>,
+    mut materials: ResMut<Assets<NifMaterial>>,
+) {
+    if let Some(menus) = worn.0.as_ref() {
+        if let Some(look) = look {
+            let blur = grades.iter().find(|g| g.sharp > 0.0).map_or(0.0, |g| g.blur);
+            put_look(menus, &look, blur, &mut materials);
+        }
+        let stealth_on = field.as_deref().is_some_and(|f| f.on);
+        put_stealth_screen(menus, stealth_on, &mut materials);
     }
+}
+
+/// Toggle semi-transparent refracted CRT glass on the worn menus material while the
+/// player's Stealth Field is active, without mutating the source material [design].
+fn put_stealth_screen(menus: &Handle<NifMaterial>, stealth_on: bool, materials: &mut Assets<NifMaterial>) -> bool {
+    let want_trans = if stealth_on { 1.0 } else { 0.0 };
+    let want_refract = if stealth_on { STEALTH_SCREEN_REFRACTION } else { 0.0 };
+    let Some(m) = materials.get(menus) else { return false };
+    // menus_material reserves Blend for transmitting panels. Keep their depth
+    // writes when the cloak releases the screen back to the ordinary pass.
+    let depth_write = stealth_on || m.base.alpha_mode == AlphaMode::Blend;
+    if m.base.specular_transmission == want_trans
+        && m.extension.refraction == want_refract
+        && m.extension.depth_write == depth_write
+    {
+        return false;
+    }
+    let Some(mut m) = materials.get_mut(menus) else { return false };
+    m.base.specular_transmission = want_trans;
+    m.extension.refraction = want_refract;
+    m.extension.depth_write = depth_write;
+    true
 }
 
 /// The screen's picture as `look` says it is now (nvf-play `pipboy/transition.rs`: the page
@@ -726,11 +793,12 @@ pub(crate) fn show_screen(
     }
     let now = swapped.menus.as_ref().filter(|_| image == &screen.image && swapped.screen.is_some()).map(|c| c.worn.clone());
     if let Some(mut transmitting) = transmitting {
-        let active = now.as_ref().and_then(|h| materials.get(h)).is_some_and(|m| m.extension.unbacked && m.extension.depth_write);
+        let active = now.as_ref().and_then(|h| materials.get(h)).is_some_and(|m| m.extension.unbacked && m.base.alpha_mode == AlphaMode::Blend);
         transmitting.set_if_neq(nvf_play::pipboy::TransmittingDisplay(active));
     }
     if let Some(mut worn) = worn {
         if worn.0 != now {
+            field.set_menu_layer(now.is_some(), &mut materials);
             worn.0 = now;
         }
     }
@@ -1635,6 +1703,29 @@ pub(crate) mod tests {
             assert!(!nvf_assets::authored::is_authored(&m) && m.extension.legacy.is_none());
         }
         assert!(own.base.metallic_roughness_texture.is_some(), "the source left alone");
+    }
+
+    #[test]
+    fn cloak_restores_the_depth_policy_of_each_menu_copy() {
+        for unbacked in [false, true] {
+            let mut own = surface(Color::WHITE);
+            own.base.alpha_mode = AlphaMode::Opaque;
+            own.extension.first_person = true;
+            own.extension.unbacked = unbacked;
+            let mut materials = Assets::<NifMaterial>::default();
+            let menus = materials.add(menus_material(&own, Handle::default()));
+            for active in [true, false] {
+                assert!(put_stealth_screen(&menus, active, &mut materials));
+                assert!(!put_stealth_screen(&menus, active, &mut materials));
+                let m = materials.get(&menus).unwrap();
+                let key = nvf_assets::nif_material::NifSurfaceKey::from(&m.extension);
+                assert_eq!(key.field_layer, active);
+                assert_eq!(key.depth_write, active || unbacked);
+                assert_eq!(key.may_discard, active || unbacked);
+                assert_eq!(m.base.specular_transmission > 0.0, active);
+                assert_eq!(m.base.alpha_mode == AlphaMode::Blend, unbacked);
+            }
+        }
     }
 
     #[test]
