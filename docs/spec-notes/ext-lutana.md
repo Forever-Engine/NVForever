@@ -47,7 +47,7 @@ there; the page's note says a lowered threshold completes on the next increment)
 
 The tables' max winnings read the change (`casino::max_winnings`). The engine's blackjack
 and slots read decks, payout, soft 17 and reel stops from the record (follow-up:
-`engine/nvf-play/src/blackjack.rs` to read `nvse_lutana::casino`).
+`engine/nvf-minigames/src/blackjack.rs` to read `nvse_lutana::casino`).
 
 ## 3. Recipes (RCPE)
 
@@ -276,3 +276,8 @@ PROBE|w6d6p2_18_perk_entry_mutation_live|e0(t=5,fn=-1,v=-1.00)|e1(t=1,fn=0,v=1.0
 ### Top-15 Real-Mod Review Live Observation (`RemoveINISection`, 2026-12-28)
 
 - **`RemoveINISection` return value & case-insensitive removal** [observed 2026-12-28, Fallout: New Vegas 1.4.0.525 (`040020D0`) + `xNVSE 6.4.9` + `JIP LN NVSE 57.30 (5730)`, 10 official base masters, `GSDocMitchellHouse` (`0x00103DF9`), isolated disposable staging probe `tools/capture/probes/remove_ini_section/` (kept outside `tools/capture/nvse/catalogs/` because `harness.py` rejects file-writing commands; zero writes to game install or Saves); no DLL, PDB, or third-party source consulted, `PROBE|remove_ini_section|abs=1,nof=0,hit=1`]: removing `"targetsec"` from a disposable `Data\Config\nvf_remsec_probe.ini` removed `[TargetSec]` and its keys case-insensitively (`[KeepSec]\nkeepKey=1\n\n`), created no absent file (`ABSENT_FILE_CREATED=False`), and returned `1` whenever the file existed (`abs=1`, `hit=1`) and `0` only when the file was absent (`nof=0`). NVForever (`crates/fnv-game/src/mod_files.rs`) matches this behavior.
+
+### Wave 2 Top-20 Real-Mod Review Live Observations (2026-12-29)
+
+- **`IsSkillMagazine` positive and negative controls** [observed 2026-12-29, Fallout: New Vegas 1.4.0.525 (`040020D0`) + `xNVSE 6.4.9` + `JIP LN 57.30` + `JohnnyGuitar 528` + `ShowOffNVSE 184`, 10 official base masters, isolated staging in `GSDocMitchellHouse` (`0x00103DF9`), catalog `tools/capture/nvse/catalogs/review_grad_top20_wave2_20261229.json`; no DLL or source consulted]: returned `1` for a skill magazine `ALCH` (`0x000EC4A4`), and `0` for a `BOOK` (`0x00160227`), non-magazine `ALCH` records (`0x00015169`, `0x0008C552`), `MISC` (`0x0000000F`), `WEAP` (`0x0000434F`), `NPC_` (`0x00104C0C`), null `0`, and a placed reference of the magazine passed as an argument (`refA=0`); a 0-argument call failed to compile (`refC=-9`) (`PROBE|w2_06_isskillmagazine|mag=1,bk=0,st=0,cr=0|misc=0,wp=0,npc=0,z=0|refA=0,refC=-9`).
+- **`GetWaterFormEffect` explicit `WATR`, session edit, negative controls, and arity** [observed 2026-12-29, Fallout: New Vegas 1.4.0.525 (`040020D0`) + `xNVSE 6.4.9` + `JIP LN 57.30` + `JohnnyGuitar 528` + `ShowOffNVSE 184`, 10 official base masters, isolated staging in `GSDocMitchellHouse` (`0x00103DF9`), catalog `tools/capture/nvse/catalogs/review_grad_top20_wave2_20261229.json`; no DLL or source consulted]: read the initial non-null effect on `WATR` `0x001009CA`, reflected a `SetWaterFormEffect` override (`setOk=1`), returned `0` for non-`WATR` (`0x00015169`) and null `0`, and failed to compile with an omitted argument (`omit(c=0,z=-9)`); note that `SetWaterFormEffect rWat 0` left the overridden `SPEL` intact rather than clearing it (`clrZ=0,clrEqS=1`) (`PROBE|w2_09_getwaterformeffect|e0z=0,setOk=1,clrZ=0,clrEqS=1|badZ=1,nullZ=1|omit(c=0,z=-9)`).

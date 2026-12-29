@@ -698,6 +698,14 @@ pub struct RefExtra {
     /// Once Per Day packages: GameDaysPassed when the actor last chose each.
     #[serde(skip_serializing_if = "BTreeMap::is_empty", default)]
     pub package_chosen_at: BTreeMap<FormId, f32>,
+    /// GameDaysPassed when its current package began, when that is known: a change of
+    /// package, or the first one of an actor enabled in play ([`Game::package_age_hours`],
+    /// #9505). `None`: chosen first out of nowhere (it may have run since the game began).
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub package_since: Option<f32>,
+    /// GameDaysPassed when it was last enabled in play (`Enable`).
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub enabled_at: Option<f32>,
     /// Game time ([`Game::time`]) of the actor's next periodic package choice.
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub package_due: Option<f64>,
@@ -3647,6 +3655,10 @@ pub struct Game<'a> {
     /// frame, nvf-play `coop_talk`; empty outside a session). Only the players' hits
     /// hurt them meanwhile, or nobody's ([`Game::coop_talk_kill`]; `combat::talk_guard`).
     pub coop_talking: BTreeSet<FormId>,
+    /// Those of [`Game::coop_talking`] that another player talks to (set with it): one of
+    /// these stays in it when this game's own talk with the same actor ends
+    /// ([`Game::end_dialogue_as`]).
+    pub coop_talking_others: BTreeSet<FormId>,
     /// A co-op guest without Party mode: the actors whose StartConversation with this
     /// player was refused (the talk is the host's, [`Game::open_dialogue`]), with when
     /// (game seconds); E on one of them says to wait for the host
@@ -3668,6 +3680,13 @@ pub struct Game<'a> {
     /// said has finished ([`Game::break_off_after_line`]: the player walked away); taken
     /// when the line ends or the conversation does. Not saved.
     pub(crate) break_after_line: Option<&'static str>,
+    /// Actors whose talk with the player the world cut short, and when
+    /// ([`Game::offer_cut_talk_again`]). Not saved.
+    pub(crate) cut_talks: BTreeMap<FormId, f64>,
+    /// The line the player chose last in this conversation (or the failure line a Fallout 3
+    /// speech challenge said instead), while it is said: cut by the conversation's end, it
+    /// still teaches its Add Topics ([`Game::end_dialogue_as`], #10550). Not saved.
+    pub(crate) chosen_line: Option<FormId>,
     /// The actor that last answered the player's own talk with its Goodbye greeting, and
     /// the package it was in then ([`Game::greeted_in`]). Not saved.
     pub(crate) greeted_in: Option<(FormId, Option<FormId>)>,
@@ -5464,11 +5483,14 @@ impl<'a> Game<'a> {
             package_talks: BTreeMap::new(),
             last_line_ending: false,
             coop_talking: BTreeSet::new(),
+            coop_talking_others: BTreeSet::new(),
             coop_host_talks: BTreeMap::new(),
             conversation_held: BTreeMap::new(),
             conversation_restarts: BTreeMap::new(),
             last_line_said: None,
             break_after_line: None,
+            cut_talks: BTreeMap::new(),
+            chosen_line: None,
             greeted_in: None,
             coop_talk_kill: true,
             coop_listen_boost: BTreeMap::new(),
@@ -7009,6 +7031,8 @@ impl<'a> Game<'a> {
                     return Err(format!("{text:?}: more than {} distinct texts in one game", crate::ext_state::nvse_pp::EVALUATE_MAX));
                 }
                 let src = format!("Begin Function {{ }}\nif {text}\nSetFunctionValue 1\nendif\nEnd\n");
+                // [design] Shares `compile_source` with `CompileScript`, so it also
+                // receives a compiled `SCPT` handle (probe verified `CompileScript` only).
                 let id = self.compile_source("EvaluateString", src);
                 self.pp.evaluated.insert(text.to_string(), id);
                 id
@@ -7039,7 +7063,7 @@ impl<'a> Game<'a> {
         let d = c.decode(&self.data.table);
         let unit = fnv_script::ScriptUnit {
             plugin: "CompileScript".into(),
-            owner: fnv_script::UnitOwner::Other { sig: "SCPT".into(), form: 0, ordinal: 0 },
+            owner: fnv_script::UnitOwner::Other { sig: "SCPT".into(), form: id, ordinal: 0 },
             kind: fnv_script::ScriptKind::Object,
             header: Default::default(),
             variables: c.variables,
@@ -7876,12 +7900,17 @@ impl<'a> Game<'a> {
             .into_iter()
             .filter(|(id, _)| (id.0 >> 24) != 0xFF)
             .collect();
-        // A runtime clone's id can name another form after the load, so its keywords go.
+        // A runtime clone's id can name another form after the load, so its keywords and
+        // temporary form-list snapshots go.
         let keywords = std::mem::take(&mut self.jip2.keywords)
             .into_iter()
             .filter(|(id, _)| self.data.sigs.contains_key(id))
             .collect();
-        Session { handlers, jip_handlers, main_loop, jip_registrars, jip_seq, jip_temp: std::mem::take(&mut self.ext.jip_temp).for_session(), restarted_seen: std::mem::take(&mut self.restarted_seen), handler_seq: self.handler_seq, pp, itr_kept: std::mem::take(&mut self.other.itr.kept), temp_particles: self.take_temp_particle_requests(), sr_registered, jip_kept: std::mem::take(&mut self.jip.kept), dialogue_edits: self.dialogue_edits.for_session(), save_files: std::mem::take(&mut self.save_files), kept_calls: self.take_kept_calls(), list_edits: std::mem::take(&mut self.list_edits), owner_ranks: std::mem::take(&mut self.other.owner_ranks), destruction: std::mem::take(&mut self.other.jip6.destruction), perk_edits: std::mem::take(&mut self.lu3.perk_edits), ref_radius: std::mem::take(&mut self.other.lutana.ref_radius), radiation: std::mem::take(&mut self.showoff.radiation), terminal_password_notes: std::mem::take(&mut self.terminals.password_notes), package_overrides, zone_changes: std::mem::take(&mut self.other.zone_changes), base_field_overrides, effect_edits: self.take_effect_edits(), acbs_flags, power_armor, playable_overrides, drivables_encounters: std::mem::take(&mut self.other.drivables.encounters), drivables_references: std::mem::take(&mut self.other.drivables.references), drivables_specs: std::mem::take(&mut self.other.drivables.lifecycle_specs), jippp_nodes, lev_actors: std::mem::take(&mut self.other.lev_actors), lev_flags: std::mem::take(&mut self.other.lev_flags), keywords, ..session }
+        let list_edits = std::mem::take(&mut self.list_edits)
+            .into_iter()
+            .filter(|(id, _)| !crate::ext_state::nvse_data::is_clone_alias(*id) && !self.clones.contains_key(id))
+            .collect();
+        Session { handlers, jip_handlers, main_loop, jip_registrars, jip_seq, jip_temp: std::mem::take(&mut self.ext.jip_temp).for_session(), restarted_seen: std::mem::take(&mut self.restarted_seen), handler_seq: self.handler_seq, pp, itr_kept: std::mem::take(&mut self.other.itr.kept), temp_particles: self.take_temp_particle_requests(), sr_registered, jip_kept: std::mem::take(&mut self.jip.kept), dialogue_edits: self.dialogue_edits.for_session(), save_files: std::mem::take(&mut self.save_files), kept_calls: self.take_kept_calls(), list_edits, owner_ranks: std::mem::take(&mut self.other.owner_ranks), destruction: std::mem::take(&mut self.other.jip6.destruction), perk_edits: std::mem::take(&mut self.lu3.perk_edits), ref_radius: std::mem::take(&mut self.other.lutana.ref_radius), radiation: std::mem::take(&mut self.showoff.radiation), terminal_password_notes: std::mem::take(&mut self.terminals.password_notes), package_overrides, zone_changes: std::mem::take(&mut self.other.zone_changes), base_field_overrides, effect_edits: self.take_effect_edits(), acbs_flags, power_armor, playable_overrides, drivables_encounters: std::mem::take(&mut self.other.drivables.encounters), drivables_references: std::mem::take(&mut self.other.drivables.references), drivables_specs: std::mem::take(&mut self.other.drivables.lifecycle_specs), jippp_nodes, lev_actors: std::mem::take(&mut self.other.lev_actors), lev_flags: std::mem::take(&mut self.other.lev_flags), keywords, ..session }
     }
 
     /// Take over what lasts for the session ([`Game::take_session`]).
@@ -10653,6 +10682,9 @@ impl<'a> Game<'a> {
     /// Enable and were there one frame later, layer5-captures.md §8.3 d].
     pub fn note_enabled(&mut self, r: FormId) {
         // The extender's OnLoad handlers hear every reference whose 3D loads, scripted or not.
+        if let Ok(c) = self.world.calendar() {
+            self.extra.entry(r).or_default().enabled_at = Some(c.days_passed);
+        }
         let has = self.has_onload(r) || self.handled("onload");
         // Enabled out of the loaded cells, it runs it when they come back, kept or not.
         self.kept.untell(r);
@@ -13910,16 +13942,13 @@ impl Host for Exec<'_, '_> {
             g.traits_source(f).filter(|(_, def)| &def.sig == b"NPC_").map(|_| g.actor_female(f))
         } else {
             // Unplaced base form: check NPC_ directly and read female flag through
-            // face_from_base / base_template_source + acbs_flag so female, cloned, and
-            // templated NPC_ base forms resolve accurately [observed: w6d5p4_format_pronouns;
+            // base_template_source + acbs_flag so female, cloned, and templated NPC_
+            // base forms resolve accurately [observed: w6d5p4_format_pronouns;
+            // BaseCopyFaceGenFrom does not change sex, fix_bcfg_01_basecopyfacegenfrom;
             // cloned/templated base inheritance is hypothesis].
             let orig = g.unclone(f);
             if g.data.sig(orig) == Some(*b"NPC_") {
-                let src = g
-                    .face_from_base
-                    .get(&f)
-                    .copied()
-                    .unwrap_or_else(|| g.data.base_template_source(orig, |d| d.template_traits));
+                let src = g.data.base_template_source(orig, |d| d.template_traits);
                 let flag_id = if src == orig { f } else { src };
                 let female = g.data.actors.get(&src).is_some_and(|a| {
                     &a.sig == b"NPC_"
@@ -14435,7 +14464,7 @@ impl Host for Exec<'_, '_> {
 
     fn members(&mut self, form: u32) -> Option<Vec<u32>> {
         let f = FormId(form);
-        if self.game.data.sig(f) == Some(*b"FLST") {
+        if self.game.is_form_list(f) {
             return Some(functions::list_members(self.game, f).into_iter().map(|m| m.0).collect());
         }
         // A container's items, one temporary reference per kind of item [documented:
@@ -14524,8 +14553,11 @@ impl Host for Exec<'_, '_> {
     }
 
     fn current_script(&mut self) -> Option<u32> {
-        match self.unit.unit.owner {
-            fnv_script::UnitOwner::Script { form } => Some(form),
+        match &self.unit.unit.owner {
+            fnv_script::UnitOwner::Script { form } => Some(*form),
+            // Runtime-compiled CompileScript UDFs carry their allocated SCPT FormID
+            // [observed: fix_gcs_01_getcurrentscript].
+            fnv_script::UnitOwner::Other { sig, form, .. } if sig == "SCPT" && *form != 0 => Some(*form),
             _ => None,
         }
     }

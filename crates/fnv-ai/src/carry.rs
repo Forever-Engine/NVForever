@@ -365,6 +365,10 @@ pub enum AiEvent {
     /// Out of sight and not updated before: it is at the place of its first package, the
     /// walk there skipped (docs/spec-notes/packages.md §8.1).
     StartedThere { package: FormId, from: Place, to: Place },
+    /// On arrival, a walk of `package` was not skipped: its `length` (game units) is more
+    /// than it could have walked since the package began (`allowed`), so it walks it in sight
+    /// (#9505).
+    ArrivalWalks { package: FormId, length: f32, allowed: f32 },
     /// Out of sight, put back where it stood before a [`AiEvent::PutThere`]: `package`,
     /// which it has now, leads out of the place no door leads out of.
     PutBack { package: FormId, from: Place, to: Place },
@@ -494,6 +498,9 @@ pub enum AiEvent {
     /// In Alert or Lost it sets off to search at `to`, `away` units from it, a way of
     /// `length` units, for what `about` did (`crate::alert`).
     Search { about: FormId, to: [f32; 3], away: f32, length: f32 },
+    /// In Alert it goes for `target`, a player it only notices, `away` units from it: to
+    /// `to`, a way of `length` units, at a walk (#10426).
+    GoesForNoticed { target: FormId, to: [f32; 3], away: f32, length: f32 },
     /// It looks about at `at` for `seconds`.
     SearchLook { at: [f32; 3], seconds: f32 },
     /// In Combat it stops and faces `target`, `away` units from it.
@@ -598,7 +605,7 @@ pub enum AiEvent {
     FindGoes { package: FormId, object: FormId, length: f32 },
     /// A Find package: it has reached `object` and did `act` with it.
     Found { package: FormId, object: FormId, act: crate::errand::Act },
-    /// A Find package with Allow Buying: it bought one `item` from `vendor` for `price`
+    /// A Find or Use Item At package with Allow Buying: it bought one `item` from `vendor` for `price`
     /// caps (`crate::errand`).
     Bought { package: FormId, vendor: FormId, item: FormId, price: u32 },
     /// A Find package: no way to `object`, which it looks for, and so passes over; `why` as
@@ -609,8 +616,8 @@ pub enum AiEvent {
     /// A Use Item At package: it uses `thing` (furniture, or stands at it), or stays at
     /// the location (`None`: nothing to use found).
     UsesAt { package: FormId, thing: Option<FormId> },
-    /// A Use Item At package naming an item: it uses one it carries (`had` false: it
-    /// has none).
+    /// A Use Item At package that uses an item up: it uses one it carries, at the package's
+    /// location (`had` false: it has none, and found none).
     UsesItem { package: FormId, item: FormId, had: bool },
     /// An Ambush package: it lies in wait (`hidden`: sneaking).
     AmbushWaits { package: FormId, hidden: bool },
@@ -1092,6 +1099,8 @@ pub struct Ai {
     /// neither loaded nor buffered): updated every [`crate::process::FAR_PROCESS_SECONDS`]
     /// instead of [`crate::process::LOW_PROCESS_SECONDS`] ([`crate::process`]).
     pub(crate) far: std::collections::BTreeSet<FormId>,
+    /// Those out of the loaded area at the Mid-Low level ([`crate::process::ProcessLevel::MidLow`]).
+    pub(crate) mid_low: std::collections::BTreeSet<FormId>,
     /// Of the actors out of the high process, those walking into the loaded area:
     /// updated every frame ([`crate::process::ProcessLevel::Coming`]).
     pub(crate) coming: std::collections::BTreeSet<FormId>,
@@ -1370,7 +1379,7 @@ fn usable_bearing(from: [f32; 3], to: [f32; 3]) -> bool {
 
 impl Ai {
     pub fn new(cfg: AiConfig) -> Ai {
-        Ai { cfg, agents: BTreeMap::new(), codemod_directives: BTreeMap::new(), codemod_approach: BTreeMap::new(), events: Vec::new(), taken: BTreeMap::new(), markers: BTreeMap::new(), furniture: Default::default(), social: Default::default(), low: BTreeMap::new(), process_stats: Default::default(), far: Default::default(), coming: Default::default(), loaded: None, also_loaded: Vec::new(), speeds: BTreeMap::new(), sidesteppers: Default::default(), paces: BTreeMap::new(), nav_bodies: BTreeMap::new(), applied_switches: None, applied_locks: None, withheld_locks: Vec::new(), applied_obstacles: None, applied_presence: None, applied_minimal_use: None, presence_index: None, closing_doors: Vec::new(), closing_in_sight: Vec::new(), locked_doors: Vec::new(), placed_open: Vec::new(), trigger_doors: Vec::new(), unseen_greets: Default::default(), no_door: Default::default(), awaiting_trigger: Default::default(), talk_ended: BTreeMap::new(), restrained: Default::default(), woken: Default::default(), unseated: Default::default(), seat_waits: BTreeMap::new(), laid: Default::default(), closed_in: BTreeMap::new(), unseen_for: BTreeMap::new(), detoured: BTreeMap::new(), columns: BTreeMap::new(), script_moved: BTreeMap::new(), starting: None, restored: BTreeMap::new(), stalled: BTreeMap::new(), lost_ways: Default::default() }
+        Ai { cfg, agents: BTreeMap::new(), codemod_directives: BTreeMap::new(), codemod_approach: BTreeMap::new(), events: Vec::new(), taken: BTreeMap::new(), markers: BTreeMap::new(), furniture: Default::default(), social: Default::default(), low: BTreeMap::new(), process_stats: Default::default(), far: Default::default(), mid_low: Default::default(), coming: Default::default(), loaded: None, also_loaded: Vec::new(), speeds: BTreeMap::new(), sidesteppers: Default::default(), paces: BTreeMap::new(), nav_bodies: BTreeMap::new(), applied_switches: None, applied_locks: None, withheld_locks: Vec::new(), applied_obstacles: None, applied_presence: None, applied_minimal_use: None, presence_index: None, closing_doors: Vec::new(), closing_in_sight: Vec::new(), locked_doors: Vec::new(), placed_open: Vec::new(), trigger_doors: Vec::new(), unseen_greets: Default::default(), no_door: Default::default(), awaiting_trigger: Default::default(), talk_ended: BTreeMap::new(), restrained: Default::default(), woken: Default::default(), unseated: Default::default(), seat_waits: BTreeMap::new(), laid: Default::default(), closed_in: BTreeMap::new(), unseen_for: BTreeMap::new(), detoured: BTreeMap::new(), columns: BTreeMap::new(), script_moved: BTreeMap::new(), starting: None, restored: BTreeMap::new(), stalled: BTreeMap::new(), lost_ways: Default::default() }
     }
 
     /// Give the AI what the assets say about furniture and skeletons ([`crate::furniture`]),
@@ -1456,7 +1465,7 @@ impl Ai {
         }
         let at = match (&a.goal, &a.errand) {
             (Some(Goal::Route(r)), _) if a.wait_until.is_some() => r.points.get(a.route_at)?.0,
-            (_, Some(crate::errand::Errand::UseAt { thing: Some(t) })) => *t,
+            (_, Some(crate::errand::Errand::UseAt { thing: Some(t), .. })) => *t,
             _ => return None,
         };
         is_idle_marker(game, at).then_some(at)
@@ -2059,11 +2068,7 @@ impl Ai {
         // #3041: VERStalkersSouth01 moves 18 stalkers at 0.1 s intervals before clearing
         // StalkersOn 1.8 s later) [design: matches `SCRIPT_MOVE_HOLD`].
         if !self.coming.contains(&actor) {
-            let every = if self.far.contains(&actor) && !self.agents.get(&actor).is_some_and(|a| a.first_low) {
-                crate::process::FAR_PROCESS_SECONDS
-            } else {
-                crate::process::LOW_PROCESS_SECONDS
-            };
+            let every = self.low_interval(actor);
             let cap = (every - crate::arrive::SCRIPT_MOVE_HOLD as f32).max(0.0);
             if let Some(Some(owed)) = self.low.get_mut(&actor) {
                 *owed = owed.min(cap);
@@ -2713,6 +2718,8 @@ impl Ai {
                     self.log(game, actor, AiEvent::TalkOver { package });
                 }
             }
+            let stood = current.and_then(|p| self.stands_at_place_of(game, actor, p));
+            self.furniture.package_changes(actor, stood);
             self.log(game, actor, AiEvent::Package { package: current });
             // The old package's walk closer to the player is no part of the new one's.
             self.closed_in.remove(&actor);
@@ -2974,7 +2981,9 @@ impl Ai {
                     if let (Some(t), false, false, false) = (target.filter(|t| t.space == feet.space), talk.no_headtracking, seated, rooted) {
                         self.face(game, actor, t, dt);
                     }
-                } else {
+                } else if !game.cut_talk_waits(actor) {
+                    // (A talk the world cut short is not over: its package begins afresh
+                    // once nobody else talks to the actor, #10678.)
                     // A Say To line opens no conversation, so it starts no wait before
                     // the trigger location counts again (`TRIGGER_AGAIN_SECONDS`).
                     if talk.target == FormId::PLAYER_REF && !talk.say_to {
@@ -3696,6 +3705,11 @@ impl Ai {
         if needs_sight && game.story_gate_npc(actor) {
             return;
         }
+        // Nor soon after the world cut its talk short (`Game::offer_cut_talk_again`, #10678),
+        // nor with the player down, which would cut it at once.
+        if needs_sight && !talk.say_to && (game.talk_just_cut(actor) || (game.coop_game && game.is_dead(FormId::PLAYER_REF))) {
+            return;
+        }
         // Nor while it is in a talk that a Dialogue package carries, its own or the other
         // side's: the greeting would cut it (`Game::in_package_talk`, #9508) [hypothesis].
         if needs_sight && game.in_package_talk(actor) {
@@ -3962,6 +3976,10 @@ impl Ai {
             }
             return;
         }
+        let named = def.location.and_then(|l| goal::named_reference(game, actor, l.kind));
+        if let Some(r) = named {
+            self.furniture.weigh_spot(game, actor, r);
+        }
         // At the furniture it was sent to from farther off ([`Ai::go_to_furniture`]): taken
         // if it is still the package's choice, by the package's own place and radius. If
         // not (someone sat down meanwhile), the package goes on from its own place.
@@ -4001,6 +4019,8 @@ impl Ai {
             // heading he walked in with and taught the wall.
             self.agents.get_mut(&actor).expect("listed").face_to = Some(heading);
             self.log(game, actor, AiEvent::ArrivalFacing { heading });
+        } else if let Some(spot) = named {
+            self.face_spot(game, actor, spot);
         }
         let a = &self.agents[&actor];
         if sandbox.is_none() && a.using.is_none() && a.held_seat.is_none() {
@@ -5483,6 +5503,9 @@ impl Ai {
                 let last = route.as_ref().is_some_and(|(r, at)| at + 1 == r.points.len());
                 if last {
                     self.use_patrol_furniture(game, actor, point);
+                } else {
+                    self.furniture.holds_at(game, actor, point);
+                    self.face_spot(game, actor, point);
                 }
                 let scale = game.world.time_scale().filter(|s| *s > 0.0).unwrap_or(30.0);
                 let seconds = PATROL_FURNITURE_STAY_HOURS * 3600.0 / scale;
@@ -5581,10 +5604,36 @@ impl Ai {
         self.log(game, actor, AiEvent::ArrivalFacing { heading });
     }
 
-    fn use_patrol_furniture(&mut self, game: &Game, actor: FormId, point: FormId) {
+    fn use_patrol_furniture(&mut self, game: &mut Game, actor: FormId, point: FormId) {
+        self.furniture.weigh_spot(game, actor, point);
         let furniture = game.world.placed.get(point).is_some_and(|p| game.data.furniture.contains_key(&p.base));
         if furniture && self.open_to(game, actor, point) && self.furniture.fits_assigned(game, actor, point) {
             self.set_using(game, actor, Some(point));
+        } else {
+            self.face_spot(game, actor, point);
+        }
+    }
+
+    /// The work spot `actor` stands at, kept off it by the package it has, when `next` is a
+    /// Travel package that sends it to that spot and finds it there already (#7147; `crate::furniture`).
+    fn stands_at_place_of(&self, game: &Game, actor: FormId, next: FormId) -> Option<FormId> {
+        let a = &self.agents[&actor];
+        let def = game.package_def(&next).filter(|d| d.ty == PackageType::Travel)?;
+        let spot = self.furniture.standing_at(actor).filter(|_| a.package.is_some() && a.using.is_none())?;
+        let location = def.location?;
+        let named = goal::named_reference(game, actor, location.kind) == Some(spot);
+        let feet = Place { space: a.walker.space, pos: a.walker.feet };
+        goal::place_of_ref(game, spot).filter(|p| named && self.within(feet, *p, location.radius as f32)).map(|_| spot)
+    }
+
+    /// At `spot`, when it is a work spot the actor is kept standing at
+    /// ([`crate::furniture::Eligibility::spot_heading`], #7147): the actor stands there
+    /// turned the way it faces, as one that got on would [design: which way the original's
+    /// roulette dealer faced was not recorded].
+    fn face_spot(&mut self, game: &Game, actor: FormId, spot: FormId) {
+        if let Some(heading) = self.furniture.spot_heading(game, actor, spot) {
+            self.agents.get_mut(&actor).expect("listed").face_to = Some(heading);
+            self.log(game, actor, AiEvent::ArrivalFacing { heading });
         }
     }
 }

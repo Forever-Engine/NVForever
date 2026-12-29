@@ -2592,6 +2592,7 @@ fn codemod_dialogue_draw(
                 darkened: false,
                 short: c.has_check && !c.check_passed,
                 votes: Vec::new(),
+                alpha: None,
             })
             .collect()
     };

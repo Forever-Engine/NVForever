@@ -40,7 +40,7 @@ DisableMuzzleFlashLights "does not persist through saves" and HighlightBodyPartA
 | ShowBarberMenuEx `flag list` | The barber menu (1036). 0 blacklists hairs and beards, 1 blacklists beards and whitelists hairs, 2 the reverse, 3 whitelists both [documented]. `Game::barber_allows` answers for the menu. A flag outside 0–3 or no list opens it unfiltered [hypothesis]. The filter is cleared when menu 1036 closes and by a plain ShowBarberMenu, so a later barber menu is unfiltered (#2018) [design]. |
 | TriggerScreenSplatterEx `count duration size opacity alpha colour flare fade` | TriggerScreenSplatter's splats; the textures and the fade are kept for the engine [documented]. Returns 1 both when splats are queued and when `count == 0` (without queuing splats) [observed: `w4c_b3_10_jg10_safe_edges` (`spl0=1`)]. |
 | UpdateCrosshairPrompt | Refresh the crosshair prompt [documented]. [design] The reticle already recomputes it every frame. See [probe and limits](update-crosshair-prompt.md). |
-| UpdateRepairMenu | Counted only. The repair menu does not consume the count. |
+| UpdateRepairMenu | Refreshes the Pip-Boy repair menu [documented: GECK wiki UpdateRepairMenu]. `PipRepair` (`engine/nvf-play/src/pipboy/repair.rs`) consumes `ui_refreshes().1` on the next input pass, rebuilding the open session's own unit (donors, Repair skill, merge settings, and repair-list tweaks) and closing with a `pipboy repair: closed: ...` log line if the unit or its donors are no longer available; open-menu invalidation rules are `[hypothesis]` pending a live open-menu probe. See [probe and limits](w2-update-repair-menu.md). |
 
 The functions that change something and document no return value return 0.
 
@@ -68,7 +68,6 @@ The game side of each is built; the engine does not read these yet:
 - RemapLand's swaps (`Game::land_remaps`) in the terrain.
 - The barber menu's filter in the creator's hair and beard lists.
 - TriggerScreenSplatterEx's textures in `screen_splatter`.
-- The repair menu refresh.
 
 [design] UpdateCrosshairPrompt needs no engine follow-up. The per-frame prompt comparison already detects changes.
 

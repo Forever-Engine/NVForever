@@ -620,12 +620,19 @@ Two player reports had the third-person body crouch or bend over during the atta
   cameras (`kill_cam.rs`) only read the player, the mouse is held, and a marked shot kicks
   no view, so no camera's look gets into it. The weights stay within 0 and 1, so the body
   bends no further than the aim-up and aim-down clips. For the reported shot (an ant 811
-  units away) the aim-down clip's share is under a tenth. The body does not turn to the
-  next mark until its shot leaves, as before [design].
+  units away) the aim-down clip's share is under a tenth.
+- **Before the shot (classic):** the target screen turns the view, and the player with it,
+  from the eye onto the part looked at, about 39° down for a dog 75 units away. The player
+  kept that angle until the shot left, and the attack camera showed the body bent double
+  [observed: NVForever, base game, two rifles]. Now the player faces the first mark as the
+  playback starts and each later one as its attack camera starts (`turn_to_led_mark`), and
+  the third-person body is at that aim in the first frame the camera shows it
+  (`vats_aim::catch_up`) [design]. Dead Eye and swings are as before.
 - **Log** (`player_body/vats_aim.rs`, the pose after each shot, seen from outside): `vats
   mode: body aim at shot K: pitch P° (Q° from the eye to the mark), stance S; clips: NAME
   weight (to target, faded in ease), …`, the clips being the hold's and the attack's. A mod's
-  own clip in their place is named here.
+  own clip in their place is named here. `vats mode: body aim as the playback starts: …`
+  gives the same before the first shot.
 - **Open:** what bent the body in the reports. A mod's animations in place of the aim or
   attack clips are the likelier cause [hypothesis]; the line tells.
 

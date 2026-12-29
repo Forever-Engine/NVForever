@@ -196,12 +196,12 @@ pub fn is_script_menu(code: u16) -> bool {
         && code != crate::terminal::MENU_HACKING
         && code != crate::terminal::MENU_TERMINAL
         && code != crate::lockpick::MENU_LOCKPICK
-        && code != crate::blackjack::MENU_BLACKJACK
-        && code != crate::caravan::MENU_CARAVAN
+        && code != crate::minigame_hooks::MENU_BLACKJACK
+        && code != crate::minigame_hooks::MENU_CARAVAN
         && code != fnv_game::crafting::RECIPE_MENU
         && code != fnv_game::repair::REPAIR_SERVICES_MENU
-        && code != crate::roulette::MENU_ROULETTE
-        && code != crate::slots::MENU_SLOTS
+        && code != crate::minigame_hooks::MENU_ROULETTE
+        && code != crate::minigame_hooks::MENU_SLOTS
         && code != fnv_game::companion_wheel::MENU_CODE
 }
 
@@ -3906,7 +3906,11 @@ pub(crate) fn run_scripts(
             if let Some(rt) = st.rt.as_mut() {
                 rt.game.loading = true;
                 if prewarm {
-                    with_world(rt, &mut sim, |rt| {
+                    // LoadGame and PostLoadGame handlers reach the world under the cover as
+                    // they do on the uncovered path: a ray or line-of-sight question here
+                    // was answered as if there were no world.
+                    let place = Place { play: play.0, worldspace: location.world };
+                    with_script_world(rt, &mut sim, WorldReach::new(Some(&mut phys), Some(place)), |rt| {
                         // As on the uncovered path, refresh gameplay time before load hooks.
                         if let Some(mods) = rt.codemods.as_deref_mut() {
                             mods.begin_frame(&rt.game, &rt.game.world, frame.as_deref().map(|frame| frame.0));
@@ -4508,7 +4512,6 @@ type EngineMenus<'w> = (
     Res<'w, crate::lockpick::LockpickScreen>,
     Res<'w, crate::console::Console>,
     Option<Res<'w, crate::crafting::RecipeMenu>>,
-    Option<Res<'w, crate::roulette::RouletteScreen>>,
     Option<Res<'w, crate::repair::RepairServices>>,
 );
 
@@ -4534,18 +4537,17 @@ fn hold_player(
     script: Res<ScriptState>,
     active: Res<ActiveMenu>,
     (paused, wait): (Res<crate::pause::Paused>, Res<crate::wait::WaitMenu>),
-    (terminal, lockpick, console, recipe, roulette, repair): EngineMenus,
-    (blackjack, poker, caravan, wheel, slots, darts, fillet, pool): (Option<Res<crate::blackjack::BlackjackScreen>>, Res<crate::poker::PokerScreen>, Option<Res<crate::caravan::CaravanScreen>>, Option<Res<crate::companion_wheel::WheelScreen>>, Option<Res<crate::slots::SlotsScreen>>, Option<Res<crate::minigames::DartsScreen>>, Option<Res<crate::minigames::FilletScreen>>, Option<Res<crate::pool::PoolScreen>>),
+    (terminal, lockpick, console, recipe, repair): EngineMenus,
+    (minigames, wheel): (Option<Res<crate::minigame_hooks::MinigameState>>, Option<Res<crate::companion_wheel::WheelScreen>>),
     state: Res<State<PlayState>>,
     mut next: ResMut<NextState<PlayState>>,
 ) {
     // The pause menu is also a `PlayState::Menu` without an engine menu: it is its own.
     // So are the wait menu (`crate::wait`), a terminal (`crate::terminal`), the
     // lockpicking menu (`crate::lockpick`), the console (`crate::console`), the recipe
-    // menu (`crate::crafting`), the repair services (`crate::repair`), the blackjack table (`crate::blackjack`), the roulette
-    // table (`crate::roulette`), the slot machines (`crate::slots`), the poker table (`crate::poker`), the Caravan table (`crate::caravan`) and the
-    // companion wheel (`crate::companion_wheel`).
-    let table = blackjack.is_some_and(|b| b.0.is_some()) || roulette.is_some_and(|r| r.0.is_some()) || poker.0.is_some() || caravan.is_some_and(|c| c.0.is_some()) || wheel.is_some_and(|w| w.0.is_some()) || slots.is_some_and(|s| s.0.is_some()) || darts.is_some_and(|d| d.0.is_some()) || fillet.is_some_and(|f| f.0.is_some()) || pool.is_some_and(|p| p.0.is_some());
+    // menu (`crate::crafting`), the repair services (`crate::repair`), the minigame tables
+    // (`crate::minigame_hooks::MinigameState`) and the companion wheel (`crate::companion_wheel`).
+    let table = minigames.is_some_and(|m| m.table_open) || wheel.is_some_and(|w| w.0.is_some());
     if active.0.is_some() || paused.0 || wait.is_open() || terminal.0.is_some() || lockpick.0.is_some() || console.open || recipe.is_some_and(|r| r.is_open()) || repair.is_some_and(|r| r.is_open()) || table {
         return;
     }
@@ -4586,7 +4588,10 @@ fn log_event(data: &GameData, errors: &mut crate::script_error_log::ScriptErrorL
         EventKind::LineEnded { speaker, info, cut } => info!("script: {} {} line {}", n(*speaker), if *cut { "cut" } else { "ended" }, n(*info)),
         EventKind::ItemAdded { to, item, count, .. } => debug!("script: {count} x {} added to {}", n(*item), n(*to)),
         EventKind::ItemRemoved { from, item, count, .. } => debug!("script: {count} x {} removed from {}", n(*item), n(*from)),
-        EventKind::Unhandled { name, unit, .. } => debug!("script: unhandled {name} in {unit}"),
+        EventKind::Unhandled { opcode, name, unit } => match crate::dialogue::unbuilt_condition_line(opcode, name, unit) {
+            Some(line) => warn!("{line}"),
+            None => debug!("script: unhandled {name} in {unit}"),
+        },
         EventKind::ScriptError { unit, error } => {
             if let Some(line) = errors.line(unit, error) {
                 warn!("{line}");

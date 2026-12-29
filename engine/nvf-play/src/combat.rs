@@ -1993,6 +1993,9 @@ pub struct Combat {
     blood_chance_logged: bool,
     /// A reload ended and no shot has been fired since (No Jam After Reload).
     pub fresh_reload: bool,
+    /// Pending player `ForceReload` request kept until the weapon is drawn and the cycle
+    /// can take a reload; cleared when the weapon changes [design].
+    itr_reload_pending: bool,
     /// Named NVForever option `localized-dt-dr` (off by default; #3843), synced live from
     /// [`LocalizedDtDr`].
     pub localized_dt_dr: bool,
@@ -2087,6 +2090,7 @@ impl Combat {
             guarding: HashMap::new(),
             blocked_blows: Vec::new(),
             fresh_reload: false,
+            itr_reload_pending: false,
             guard_down_until: 0.0,
             coop_guards: CoopGuards::default(),
             marks: Vec::new(),
@@ -4293,6 +4297,7 @@ fn sync_equipment(c: &mut Combat, sim: &mut SimState, anim: &mut WeaponAnim, kee
     c.mods = mods;
     c.weapon = weapon;
     c.cycle = None;
+    c.itr_reload_pending = false;
     c.ammo = None;
     c.melee = false;
     c.swings.reset();
@@ -5292,17 +5297,24 @@ pub(crate) fn fire(
     c.player_spread = None;
     // Scripts' EjectCasing requests (`fnv_extender::nvse_jg10`) are taken every frame, so
     // those made with no gun out (or for other actors) do not pile up or fire later.
-    let (asked, allow_attack, force_jam) = script
+    let (asked, allow_attack, force_jam, itr_reload) = script
         .as_deref_mut()
         .and_then(|s| s.rt.as_mut())
         .map(|rt| {
+            // NPC `ForceReload` requests are currently left unapplied (only the player's
+            // weapon cycle consumes them) [design].
+            let reloads = rt.game.take_itr_reload_requests();
             (
                 rt.game.take_casing_requests(),
                 rt.game.take_allow_attack(),
                 rt.game.take_force_jam_requests().contains(&FormId::PLAYER_REF),
+                reloads.contains(&FormId::PLAYER_REF),
             )
         })
         .unwrap_or_default();
+    if itr_reload {
+        c.itr_reload_pending = true;
+    }
     // kNVSE `AllowAttack`: clear the player's current attack/cooldown/flinch lock so
     // the next attack may start at once [documented: GECK wiki AllowAttack; design].
     if allow_attack.contains(&FormId::PLAYER_REF) {
@@ -5315,10 +5327,12 @@ pub(crate) fn fire(
     }
     if c.melee {
         c.vats_cone = None;
+        c.itr_reload_pending = false;
         return;
     }
     let Some((id, w)) = c.weapon.and_then(|id| c.player_stats_session(id, script.as_deref().and_then(|s| s.rt.as_ref()).map(|rt| &rt.game)).map(|w| (id, w))) else {
         c.vats_cone = None;
+        c.itr_reload_pending = false;
         return;
     };
     // VATS mode's cone is set before the weapon's readiness: entering the mode with the
@@ -5507,15 +5521,30 @@ pub(crate) fn fire(
         dt: own_dt,
         carried,
     };
+    // ITR `ForceReload` requires a weapon in hand [documented: ForceReload]; keeping the
+    // player request across draw/recovery and forcing the weapon's own reload cycle even
+    // when the magazine is already full or god mode is active are [design].
+    if force_jam || c.self_ammo || cycle.no_ammo || cycle.regen.is_some() || cycle.reloading() {
+        c.itr_reload_pending = false;
+    }
+    let forced_reload_started = if c.itr_reload_pending && cycle.force_reload() {
+        c.itr_reload_pending = false;
+        true
+    } else {
+        false
+    };
     let mut before_rt = vats
         .as_deref()
         .filter(|v| v.real_time_active())
         .map(|_| cycle.clone());
-    let events = if held_back {
+    let mut events = if held_back {
         cycle.step_held(&c.tuning, input)
     } else {
         cycle.step(&c.tuning, input)
     };
+    if forced_reload_started {
+        events.insert(0, Event::ReloadStarted);
+    }
     // VATS mode's throw that wound up leaves now, at its point; one that no longer winds
     // up (the weapon went) is forgotten. Either way the mode goes on.
     let fired_now = events.iter().any(|e| matches!(e, Event::Fired { .. }));
@@ -12014,6 +12043,7 @@ mod tests {
                 guarding: HashMap::new(),
                 blocked_blows: Vec::new(),
                 fresh_reload: false,
+                itr_reload_pending: false,
                 guard_down_until: 0.0,
                 coop_guards: CoopGuards::default(),
                 marks: Vec::new(),
@@ -12308,6 +12338,7 @@ mod tests {
                 guarding: HashMap::new(),
                 blocked_blows: Vec::new(),
                 fresh_reload: false,
+                itr_reload_pending: false,
                 guard_down_until: 0.0,
                 coop_guards: CoopGuards::default(),
                 marks: Vec::new(),
@@ -12751,6 +12782,7 @@ mod tests {
                 guarding: HashMap::new(),
                 blocked_blows: Vec::new(),
                 fresh_reload: false,
+                itr_reload_pending: false,
                 guard_down_until: 0.0,
                 coop_guards: CoopGuards::default(),
                 marks: Vec::new(),
@@ -13106,6 +13138,7 @@ mod tests {
                 guarding: HashMap::new(),
                 blocked_blows: Vec::new(),
                 fresh_reload: false,
+                itr_reload_pending: false,
                 guard_down_until: 0.0,
                 coop_guards: CoopGuards::default(),
                 marks: Vec::new(),
