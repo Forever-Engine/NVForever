@@ -39,7 +39,7 @@ DisableMuzzleFlashLights "does not persist through saves" and HighlightBodyPartA
 | RefreshIdle `[stop]` | The actor picks its own idles again after PlayIdle; 1 stops the one playing at once [documented]. NVForever's PlayIdle holds no override past its idle, so the stop (StopIdle's) is all that is left to do [hypothesis]. |
 | ShowBarberMenuEx `flag list` | The barber menu (1036). 0 blacklists hairs and beards, 1 blacklists beards and whitelists hairs, 2 the reverse, 3 whitelists both [documented]. `Game::barber_allows` answers for the menu. A flag outside 0–3 or no list opens it unfiltered [hypothesis]. The filter is cleared when menu 1036 closes and by a plain ShowBarberMenu, so a later barber menu is unfiltered (#2018) [design]. |
 | TriggerScreenSplatterEx `count duration size opacity alpha colour flare fade` | TriggerScreenSplatter's splats; the textures and the fade are kept for the engine [documented]. Returns 1 both when splats are queued and when `count == 0` (without queuing splats) [observed: `w4c_b3_10_jg10_safe_edges` (`spl0=1`)]. |
-| UpdateCrosshairPrompt | [design] The reticle consumes the prompt count on redraw. See [probe and limits](update-crosshair-prompt.md). |
+| UpdateCrosshairPrompt | Refresh the crosshair prompt [documented]. [design] The reticle already recomputes it every frame. See [probe and limits](update-crosshair-prompt.md). |
 | UpdateRepairMenu | Counted only. The repair menu does not consume the count. |
 
 The functions that change something and document no return value return 0.
@@ -68,7 +68,9 @@ The game side of each is built; the engine does not read these yet:
 - RemapLand's swaps (`Game::land_remaps`) in the terrain.
 - The barber menu's filter in the creator's hair and beard lists.
 - TriggerScreenSplatterEx's textures in `screen_splatter`.
-- The prompt and repair menu refreshes.
+- The repair menu refresh.
+
+[design] UpdateCrosshairPrompt needs no engine follow-up. The per-frame prompt comparison already detects changes.
 
 ## 4. Probe answers (set jg10, run 2026-11-09)
 
