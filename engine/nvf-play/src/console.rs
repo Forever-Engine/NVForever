@@ -4534,6 +4534,10 @@ mod tests {
         assert_eq!(call(rt, "player.GetAV Health"), ["GetActorValue on player >> 70.00"]);
         assert_eq!(call(rt, "r.GetAV Health"), ["r.GetAV Health >> 70"]);
         assert_eq!(call(rt, "player.GetAV Health + x"), ["player.GetAV Health + x >> 80"]);
+        // A FormID in front reaches a compiled command too (#10629).
+        assert_eq!(call(rt, "14.GetAV Health + x"), ["14.GetAV Health + x >> 80"]);
+        assert_eq!(call(rt, "0x14.GetAV Health + x"), ["0x14.GetAV Health + x >> 80"]);
+        assert_eq!(call(rt, "104zz.GetAV Health"), ["unresolved name: 104zz"]);
     }
 
     #[test]

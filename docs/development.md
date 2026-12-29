@@ -23,8 +23,21 @@ Details: [design/install-layout.md](design/install-layout.md).
 
 ## Build and test
 
-Install Rust from https://rustup.rs (a stock stable toolchain; tested with 1.99) and
-Python 3.11+.
+Install Rust from https://rustup.rs and Python 3.11+. The Rust version is pinned in
+`rust-toolchain.toml` at the root (#7907): rustup fetches it on the first `cargo` call in
+the repository (the engine workspace follows the same file), and CI, releases and nightlies
+build with it. A newer version is taken in a pull request of its own that fixes its lints
+and changes every workflow's `toolchain:` with it (`tools/release/check_workflows.py`).
+Only CI's `codemod-wasm` job names another version: the one its tracked Wasm bytes were
+built with (`tools/codemod_wasm/README.md`).
+
+What you have to do: nothing if you use rustup, whichever Rust you have installed. The
+first `cargo` call downloads the pinned version beside yours, and your `target/` folders
+compile once more. If rustup's automatic install is switched off, run
+`rustup toolchain install` (no arguments, rustup 1.28 or newer) in the repository. Extra targets
+belong to one toolchain: run `rustup target add <target>` inside the repository, so the
+pinned one gets it, and again after the version moves. A Rust installed without rustup
+ignores the pin; use the same version there, or clippy may disagree with CI.
 
 ```bash
 cargo build --release -p fnvtool            # the command-line tool: target/release/fnvtool(.exe)
@@ -162,13 +175,21 @@ as skips. On a machine with the game, run them all with `NVF_REQUIRE_GAME_DATA=1
 lets a skip fail: the commands are in [game-data-tests.md](game-data-tests.md#running-them)
 (kept there, out of this page's command blocks, which list only the push checks).
 
-**Nothing runs them on a schedule yet.** A scheduled GitHub Actions job cannot: the hosted
-runners have no game data, and the data may not be uploaded to them (the charter). The
-route proposed is the owner's machine: the nightly run on main above (`main_run.py`)
-gets a step that runs the first command of game-data-tests.md, with `NVF_REQUIRE_GAME_DATA=1`, in its worktree
-and reports a failure the way it reports a new smoke failure. A self-hosted runner on a
-machine with the game installed would do the same from a workflow; either is the owner's
-decision.
+**One command runs them all** (#7913): `python tools/smoke data-tests --data <Data>` reads
+the table of game-data-tests.md, runs one `cargo test` per test binary with
+`NVF_REQUIRE_GAME_DATA=1` (a value already set in the environment is kept) and prints one
+line per binary, `PASS` or `FAIL` with the failing tests' names, then exits 1 when one failed
+(2 without a table or a Data folder). It writes no file: cargo's output, which can hold game
+text, stays in memory (`--verbose` prints a failing binary's output to the terminal). The
+machine with the game runs it beside its weekly smoke run, from the same checkout:
+
+```bash
+python tools/smoke data-tests --data "$D"
+```
+
+A scheduled GitHub Actions job cannot run them: the hosted runners have no game data, and
+the data may not be uploaded to them (the charter). Starting the command on a schedule on
+that machine (beside `main_run.py`, or from a self-hosted runner) is the owner's decision.
 
 ## Running
 
@@ -349,6 +370,7 @@ engine/         Bevy workspace (its own):
   nvf-play-photo  photo mode, camera paths and kill cameras, above nvf-play
   nvf-shader-types  shared GPU uniform types
   nvf-tool-kit      shared egui widgets for live tools
+  nvf-touch         Android touch controls, gesture overlays and Pip-Boy model projection
 schemas/fnv/    record layouts as data (fnv.schema/1)
 schemas/nif/    NIF block layouts as data (fnv.nif.schema/1)
 schemas/script/ script function catalogue as data

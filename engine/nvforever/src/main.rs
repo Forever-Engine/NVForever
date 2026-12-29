@@ -28,7 +28,7 @@ mod activators;
 #[cfg(target_os = "android")]
 mod android;
 #[cfg(any(target_os = "android", test))]
-mod touch;
+use nvf_touch as touch;
 #[cfg(any(target_os = "android", test))]
 mod android_controller;
 #[cfg(any(target_os = "android", test))]
@@ -55,6 +55,7 @@ mod log_queue;
 mod lost_exit;
 mod run_end;
 mod stall_watch;
+mod system_marks;
 #[cfg(target_os = "linux")]
 mod native_crash_unix;
 mod camera_overlay;
@@ -76,6 +77,7 @@ mod codemod_content;
 mod codemod_hud;
 mod codemod_probe;
 mod codemod_projectiles;
+mod codemod_viewmodel;
 mod codemod_vfx;
 mod codemod_vehicles;
 mod codemod_visual;
@@ -241,6 +243,7 @@ mod lockpick_view;
 mod roulette_view;
 mod blackjack_view;
 mod body_weapons;
+mod body_shapes;
 mod body_watch;
 #[cfg(feature = "dialogue-model-capture")]
 pub mod dialogue_capture;
@@ -771,6 +774,17 @@ fn register_codemod_asset_consumers(app: &mut App) {
         )
             .after(nvf_play::PlaySet::Scripts)
             .run_if(nvf_play::codemods::host_active),
+    )
+    .add_systems(
+        Update,
+        (
+            codemod_viewmodel::drive_codemod_view_motions.before(nvf_play::player::BodySet),
+            codemod_content::apply_codemod_approaches
+                .after(nvf_play::PlaySet::Scripts)
+                .after(codemod_content::drive_codemod_content),
+        )
+            // These two keep something of a mod's: they run once more when the last is gone.
+            .distributive_run_if(nvf_play::codemods::host_active_or_ending),
     );
 }
 
@@ -1653,6 +1667,7 @@ fn run_with_args(line: Vec<String>) -> AppExit {
     #[cfg(target_os = "android")]
     {
         app.insert_resource(bevy::winit::WinitSettings::mobile());
+        app.insert_resource(nvf_touch::seams::Activity(android::activity_string));
         app.add_plugins((touch::TouchControlsPlugin, android_controller::AndroidControllersPlugin::native(), android_loading::AndroidLoadingPlugin, android_render_diagnostics::AndroidRenderDiagnosticsPlugin, android_render_admission::AndroidRenderAdmissionPlugin));
     }
     // NVF_FIXED_FRAME_TIME_MS=<ms>: every frame moves the clocks on by that much, whatever the
@@ -2090,6 +2105,7 @@ fn run_with_args(line: Vec<String>) -> AppExit {
     .init_resource::<codemod_vfx::CodemodVfxState>()
     .init_resource::<codemod_vehicles::CodemodVehiclesRenderState>()
     .init_resource::<codemod_hud::CodemodHudState>()
+    .init_resource::<codemod_viewmodel::CodemodViewMotions>()
     .init_resource::<codemod_projectiles::CodemodProjectileState>()
     .init_resource::<codemod_content::CodemodContentState>()
     .add_systems(Startup, (world::setup_root, setup, sky::setup_sky))
@@ -2506,6 +2522,9 @@ fn run_with_args(line: Vec<String>) -> AppExit {
             // Where chosen actors' bodies hang, this place or the staged one
             // (NVF_PLAY_TEST_BODY_WATCH; nothing without it).
             app.add_plugins(body_watch::BodyWatchPlugin);
+            // Whether every shape of the player's body is drawn in every frame
+            // (NVF_PLAY_TEST_BODY_SHAPES; nothing without it).
+            app.add_plugins(body_shapes::BodyShapesPlugin);
             // Heads held by a script's Look (script_look.rs).
             app.add_plugins(script_look::ScriptLookPlugin);
             // Actors in Combat attack their target (npc_combat.rs).
@@ -3001,6 +3020,10 @@ impl Plugin for SingleThreadedSchedulesPlugin {
             }
             ScheduleExecutorMode::Multi => {}
         }
+        // Here for the same reason: every schedule is there and none has run.
+        let main = system_marks::install(app.world_mut());
+        let render = app.get_sub_app_mut(bevy::render::RenderApp).map_or(0, |r| system_marks::install(r.world_mut()));
+        info!("stall watch: {main} systems of the main world and {render} of the renderer's can be marked");
     }
 }
 
