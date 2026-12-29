@@ -247,7 +247,13 @@ impl ScriptHost {
 }
 
 fn with_host<R>(f: impl FnOnce(&mut ScriptHost) -> Result<R, String>) -> Result<R, String> {
-    HOST.with_borrow_mut(|host| f(host.as_mut().ok_or("scripts were not prepared")?))
+    let result =
+        HOST.with_borrow_mut(|host| f(host.as_mut().ok_or("scripts were not prepared")?));
+    // Event errors are logged and recovered, so the outer transaction can still commit.
+    if result.is_err() && is_v04() {
+        nvforever_codemod::v04::dust::discard_dust();
+    }
+    result
 }
 
 fn log_error(result: Result<(), String>) {

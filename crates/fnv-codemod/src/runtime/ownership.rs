@@ -1828,8 +1828,18 @@ impl ScopeState {
         }
     }
 
+    pub(super) fn discard_dust(&mut self, owner: &OwnerScope) {
+        if let Some(tx) = self.open.get_mut(owner) {
+            tx.actions
+                .retain(|a| !matches!(a, ScopeAction::Phase2a(Phase2aCommand::EmitDust { .. })));
+        }
+    }
+
     pub(super) fn record_command(&mut self, owner: &OwnerScope, command: Phase2aCommand) {
         match self.open.get_mut(owner) {
+            Some(transaction) if matches!(&command, Phase2aCommand::EmitDust { .. }) => {
+                Self::push_bounded_action(owner, transaction, ScopeAction::Phase2a(command));
+            }
             Some(transaction) => transaction.actions.push(ScopeAction::Phase2a(command)),
             None => {
                 if let Some(phase2a) = &self.phase2a {
