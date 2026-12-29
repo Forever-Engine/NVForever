@@ -260,6 +260,8 @@ impl Projectile {
 
     /// The first hit on a segment, passing through the small-transparent colliders the
     /// world's ray still meets ([`WorldHit::small_transparent`]) when the projectile may.
+    /// A shot that ends where it hits takes a surface without a finite normal as facing it
+    /// [design, #10431]; what bounces or rolls needs the real one ([`Projectile::stop_at`]).
     fn trace(&self, world: &dyn CombatWorld, from: V3, to: V3) -> Option<WorldHit> {
         let ignore = self.ignore();
         let total = vec::len(vec::sub(to, from));
@@ -274,9 +276,35 @@ impl Projectile {
                 start = vec::add(from, vec::scale(dir, done));
                 continue;
             }
+            if !vec::finite(h.normal) && !(self.rolls || self.alt_trigger || self.detonates) {
+                h.normal = vec::scale(dir, -1.0);
+            }
             return Some(h);
         }
         None
+    }
+
+    /// Stop at `at`, the last place it is known to have been, because the surface it met or
+    /// the place that sent it is not finite: a grenade rests there until its fuse ends, a
+    /// mine or a remote charge settles there, anything else goes off there [design, #10431:
+    /// a thrown stick of dynamite rolled to a place that was no number, and its blast there
+    /// pushed every loose object of the area, which the physics then had to freeze].
+    fn stop_at(&mut self, at: V3, out: &mut Vec<ProjEvent>) {
+        self.pos = at;
+        self.vel = [0.0; 3];
+        if self.motion == Motion::Lobber && (self.rolls || self.alt_trigger || self.detonates) {
+            self.landed = true;
+            if self.mine || self.detonates {
+                self.alive = false;
+                out.push(ProjEvent::Settled { point: at, normal: [0.0, 0.0, 1.0] });
+            }
+            return;
+        }
+        self.alive = false;
+        out.push(match self.impact_explosion() {
+            Some(e) => ProjEvent::Explode { explosion: e, point: at, normal: None },
+            None => ProjEvent::Expired { point: at },
+        });
     }
 
     /// A splash where the segment goes down into water, once.
@@ -313,7 +341,8 @@ impl Projectile {
             let reach = if self.range.is_finite() { self.range } else { 100_000.0 };
             let end = vec::add(self.pos, vec::scale(dir, reach));
             self.alive = false;
-            let h = self.trace(world, self.pos, end);
+            // A hit at no place is none (#10431).
+            let h = self.trace(world, self.pos, end).filter(finite_hit);
             // The first hit lies past any water the trace went down through.
             self.splash(world, self.pos, h.as_ref().map_or(end, |h| h.point), &mut out);
             match h {
@@ -372,6 +401,10 @@ impl Projectile {
         }
         let start = self.pos;
         let mut to = vec::add(self.pos, step);
+        if !vec::finite(vel) || !vec::finite(to) {
+            self.stop_at(start, &mut out);
+            return out;
+        }
         self.vel = vel;
         let mut from = self.pos;
         // Water this step goes down through, when nothing solid comes first (a flame
@@ -391,6 +424,10 @@ impl Projectile {
         };
         let mut slides = 0;
         while let Some(h) = self.trace(world, from, to) {
+            if !finite_hit(&h) {
+                self.stop_at(from, &mut out);
+                return out;
+            }
             match (self.motion, h.actor) {
                 // A flame goes on through actors, hitting each once.
                 (Motion::Flame, Some(a)) => {
@@ -485,6 +522,11 @@ impl Projectile {
         self.alive = false;
         self.explosion.map(|e| ProjEvent::Explode { explosion: e, point: self.pos, normal: None })
     }
+}
+
+/// Whether a hit's place, normal and distance are all numbers to go on from (#10431).
+fn finite_hit(h: &WorldHit) -> bool {
+    vec::finite(h.point) && vec::finite(h.normal) && h.distance.is_finite()
 }
 
 /// The actors a melee swing touches: a fan of rays across the swing in front of the
@@ -656,6 +698,10 @@ const BLAST_LIFT: f32 = 16.0;
 /// did it no harm: the centre of its bounds lay past the radius, or out of sight under
 /// the ground the line from the blast ran along (the owner, 2026-10-27) [design].
 pub fn blast(world: &dyn CombatWorld, t: &CombatTuning, e: &ExplosionStats, center: V3, contact_normal: Option<V3>) -> Vec<BlastHit> {
+    // A blast at no place reaches nobody (#10431).
+    if !vec::finite(center) {
+        return Vec::new();
+    }
     let los = !e.flags.iter().any(|f| f == "Ignore LOS Check");
     // Clear only a known contact, by the same bounded distance as a bouncing shot.
     // The physical centre still controls radius, falloff and push [design: combat-rules.md section 11].

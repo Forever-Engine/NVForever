@@ -76,3 +76,34 @@ fn an_actor_updated_now_and_then_still_chooses_before_it_walks() {
     assert_eq!(s.game.current_package(ACTOR), Some(HOME), "{:?}", s.events(R_TRAVEL));
     assert!(dist(s.feet(R_TRAVEL), at) < 60.0, "not walked out first");
 }
+
+/// Far from the player its own update makes the choice, every 120 s, and the game's periodic
+/// one leaves it alone in between (#10481).
+#[test]
+fn a_far_actor_chooses_at_its_own_updates_only() {
+    let f = out_on_a_low_draw();
+    let mut s = sim(&f, &[R_TRAVEL]);
+    s.game.fixed_random_percent = HIGH;
+    // Some other cell is the loaded one.
+    s.game.loaded_cells.insert(FormId(0xFFFFF));
+    s.run(1.0);
+    assert!(s.ai.set_level(&s.game, ACTOR, fnv_ai::ProcessLevel::Low));
+    let updates = |s: &Sim| s.ai.process_stats.low_updates;
+    // Two of its updates: the first may come early (`first_low`, its share of the interval).
+    for _ in 0..2 {
+        let n = updates(&s);
+        while updates(&s) == n {
+            s.run(0.5);
+        }
+    }
+    assert_eq!(s.game.current_package(ACTOR), Some(HOME));
+    s.game.fixed_random_percent = LOW;
+    let n = updates(&s);
+    s.run(110.0);
+    assert_eq!(updates(&s), n, "its next update is 120 s on");
+    assert_eq!(s.game.current_package(ACTOR), Some(HOME), "{:?}", s.events(R_TRAVEL));
+    s.run(12.0);
+    // The walk just begun is gone on with in an update of its own.
+    assert!(updates(&s) > n);
+    assert_eq!(s.game.current_package(ACTOR), Some(OUT), "{:?}", s.events(R_TRAVEL));
+}

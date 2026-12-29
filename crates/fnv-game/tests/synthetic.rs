@@ -7129,25 +7129,92 @@ fn built_in_plugins_report_installed() {
     let f = udf_fixture();
     let mut g = game(&f);
     let q = |g: &mut fnv_game::Game, body: &str| g.run_query(&format!("Begin Function {{ }}\nSetFunctionValue ({body})\nEnd\n"), Default::default());
-    for name in ["JIP NVSE Plugin", "JohnnyGuitarNVSE", "ShowOffNVSE Plugin", "SUP NVSE Plugin", "JIP PP LN", "CUI", "AnhNVSE", "Extensions for NVSE", "UI Organizer Plugin", "hNVSE", "Improved Console", "MLF", "sup nvse plugin"] {
+    for name in [
+        "JIP NVSE Plugin",
+        "JohnnyGuitarNVSE",
+        "ShowOffNVSE Plugin",
+        "SUP NVSE Plugin",
+        "JIP PP LN",
+        "CacheUI",
+        "CUI",
+        "AnhNVSE",
+        "Extensions for NVSE",
+        "Plugins+",
+        "UI Organizer Plugin",
+        "hNVSE",
+        "Improved Console",
+        "MLF",
+        "Book Menu Restored",
+        "ttw_nvse",
+        "sup nvse plugin",
+    ] {
         assert_eq!(q(&mut g, &format!("IsPluginInstalled \"{name}\"")), Ok(XVal::Num(1.0)), "{name}");
         let Ok(XVal::Num(v)) = q(&mut g, &format!("GetPluginVersion \"{name}\"")) else { panic!("{name}") };
         assert!(v > 0.0, "{name}: {v}");
     }
-    // A version a mod asks for "at least" is met where none was read in the original.
-    assert_eq!(q(&mut g, "GetPluginVersion \"SUP NVSE Plugin\" >= 250"), Ok(XVal::Num(1.0)));
+    // Climate Control NVSE registers version 0 (distinct from absent -1).
+    assert_eq!(q(&mut g, "IsPluginInstalled \"ClimateControl\""), Ok(XVal::Num(1.0)));
+    assert_eq!(q(&mut g, "GetPluginVersion \"ClimateControl\""), Ok(XVal::Num(0.0)));
+    // Exact observed versions for built-in plugins (JIP LN stays 57.3; JIP PP LN reports
+    // 57.55 [design] so >= 57.54 checks pass while > 57.30 && <= 57.54 checks do not trip).
+    assert_eq!(q(&mut g, "GetPluginVersion \"JIP NVSE Plugin\""), Ok(XVal::Num(57.3)));
+    assert_eq!(q(&mut g, "GetPluginVersion \"JIP PP LN\""), Ok(XVal::Num(57.55)));
+    assert_eq!(q(&mut g, "GetPluginVersion \"JIP PP LN\" > 57.30 && GetPluginVersion \"JIP PP LN\" <= 57.54"), Ok(XVal::Num(0.0)));
+    assert_eq!(q(&mut g, "GetPluginVersion \"JIP PP LN\" >= 57.54"), Ok(XVal::Num(1.0)));
+    assert_eq!(q(&mut g, "GetPluginVersion \"SUP NVSE Plugin\""), Ok(XVal::Num(855.0)));
+    assert_eq!(q(&mut g, "GetPluginVersion \"AnhNVSE\""), Ok(XVal::Num(131.0)));
+    assert_eq!(q(&mut g, "GetPluginVersion \"Extensions for NVSE\""), Ok(XVal::Num(20.0)));
+    assert_eq!(q(&mut g, "GetPluginVersion \"Plugins+\""), Ok(XVal::Num(17600.0)));
+    assert_eq!(q(&mut g, "GetPluginVersion \"CacheUI\""), Ok(XVal::Num(125.0)));
+    assert_eq!(q(&mut g, "GetPluginVersion \"MLF\""), Ok(XVal::Num(7.0)));
+    assert_eq!(q(&mut g, "GetPluginVersion \"ttw_nvse\""), Ok(XVal::Num(333.0)));
+    assert_eq!(q(&mut g, "GetPluginVersion \"Book Menu Restored\""), Ok(XVal::Num(1.0)));
     assert_eq!(q(&mut g, "GetPluginVersion \"CUI\""), Ok(XVal::Num(120.0)));
     assert_eq!(q(&mut g, "GetPluginVersion \"Improved Console\""), Ok(XVal::Num(3.0)));
     assert_eq!(q(&mut g, "GetPluginVersion \"UI Organizer Plugin\""), Ok(XVal::Num(230.0)));
     // No script functions; the engine does their work itself (#4491).
     assert_eq!(q(&mut g, "GetPluginVersion \"Engine Optimizations\""), Ok(XVal::Num(100.0)));
     assert_eq!(q(&mut g, "GetPluginVersion \"HighResLocalMaps\""), Ok(XVal::Num(12.0)));
-    // FNV Mod Limit Fix: no open-file cap to lift here, so its checks pass.
-    assert_eq!(q(&mut g, "IsDLLLoaded \"mlf\""), Ok(XVal::Num(1.0)));
-    for name in ["yUI", "NVTF", "No Such Plugin"] {
+    // IsDLLLoaded matches observed bare stems without `.dll` suffix.
+    for stem in [
+        "mlf",
+        "supnvse",
+        "anhnvse",
+        "climatecontrol",
+        "ttw_nvse",
+        "bookmenurestored",
+        "ui_organizer",
+        "improved_console",
+        "hnvse",
+        "engineoptimizations",
+        "highreslocalmaps",
+        "nvse_extender",
+        "vanillapluginsplus",
+        "cacheui",
+    ] {
+        assert_eq!(q(&mut g, &format!("IsDLLLoaded \"{stem}\"")), Ok(XVal::Num(1.0)), "{stem}");
+        assert_eq!(q(&mut g, &format!("IsDLLLoaded \"{stem}.dll\"")), Ok(XVal::Num(0.0)), "{stem}.dll");
+    }
+    // Absent / dynamically-gated / intentional non-installed plugins stay 0 / -1 in vanilla.
+    for name in [
+        "yUI",
+        "pn_nvse",
+        "One One One One",
+        "vheyes-nvse",
+        "NVTF",
+        "NewVegasReloaded",
+        "hot_reload",
+        "No Such Plugin",
+    ] {
         assert_eq!(q(&mut g, &format!("IsPluginInstalled \"{name}\"")), Ok(XVal::Num(0.0)), "{name}");
         assert_eq!(q(&mut g, &format!("GetPluginVersion \"{name}\"")), Ok(XVal::Num(-1.0)), "{name}");
     }
+    assert_eq!(q(&mut g, "IsDLLLoaded \"pn_nvse\""), Ok(XVal::Num(0.0)));
+    // Staging Project Nevada's plugin file activates dynamic pn_nvse reporting (v2).
+    assert!(g.mod_files.write_bytes("NVSE\\Plugins\\pn_nvse.dll", b""));
+    assert_eq!(q(&mut g, "IsPluginInstalled \"pn_nvse\""), Ok(XVal::Num(1.0)));
+    assert_eq!(q(&mut g, "GetPluginVersion \"pn_nvse\""), Ok(XVal::Num(2.0)));
+    assert_eq!(q(&mut g, "IsDLLLoaded \"pn_nvse\""), Ok(XVal::Num(1.0)));
 }
 
 /// The test aid's list of what scripts ask about plugins (`fnv_game::plugin_questions`):

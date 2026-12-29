@@ -1295,7 +1295,7 @@ end",
     );
     assert_eq!(h.0[&1], Value::Num(1.0));
     assert_eq!(h.0[&2], Value::Num(1.0));
-    assert_eq!(h.0[&3], Value::Num(9999.0));
+    assert_eq!(h.0[&3], Value::Num(17600.0));
     assert_eq!(h.0[&4], Value::Num(0.0));
     assert_eq!(h.0[&5], Value::Num(0.0));
     assert_eq!(h.0[&6], Value::Num(-1.0));

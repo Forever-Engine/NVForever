@@ -204,6 +204,42 @@ mod steady_sights_tests;
 /// The shooter's id for projectiles (the player has no hit volume).
 const PLAYER: ActorId = u64::MAX;
 
+/// How many times their own speed scripts play the player's weapon clips
+/// (SetAnimSequenceFrequency), and where a script's set time moved one (nvforever
+/// `clip_edits.rs`); set by the body, 1 without.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ScriptClips {
+    pub attack: f32,
+    pub reload_open: f32,
+    pub reload: f32,
+    pub jam: f32,
+    /// Seconds of the cycle skipped (back: negative), and whether the attack's clip did
+    /// rather than a reload's or a jam's. Combat takes it.
+    pub skip: Option<(bool, f32)>,
+}
+
+impl Default for ScriptClips {
+    fn default() -> Self {
+        ScriptClips { attack: 1.0, reload_open: 1.0, reload: 1.0, jam: 1.0, skip: None }
+    }
+}
+
+impl ScriptClips {
+    /// How much further than `dt` seconds scripts moved the clip of `part` on in them.
+    pub fn take_beyond(&mut self, part: Option<fnv_combat::attack::ClipPart>, dt: f32) -> f32 {
+        use fnv_combat::attack::ClipPart;
+        let skip = self.skip.take();
+        let Some(part) = part else { return 0.0 };
+        let rate = match part {
+            ClipPart::Attack => self.attack,
+            ClipPart::ReloadOpen => self.reload_open,
+            ClipPart::Reload => self.reload,
+            ClipPart::Jam => self.jam,
+        };
+        dt * (rate - 1.0) + skip.filter(|(attack, _)| *attack == (part == ClipPart::Attack)).map_or(0.0, |s| s.1)
+    }
+}
+
 /// What the player body and the combat systems tell each other.
 #[derive(Resource, Default, Debug, Clone)]
 pub struct WeaponAnim {
@@ -227,6 +263,8 @@ pub struct WeaponAnim {
     /// weapon's Animation and Animation Attack multipliers and the Modify Attack Speed
     /// perks; the shot cycle takes the same share of time. 0 before combat has set it.
     pub attack_rate: f32,
+    /// Set by the body: what scripts do to these clips.
+    pub script: ScriptClips,
     /// Set by combat: how fast the draw and holster clips play (the Equip Speed perks:
     /// Quick Draw); the draw and holster take the same share of time. 0: read as 1.
     pub equip_rate: f32,
@@ -279,6 +317,15 @@ pub struct WeaponAnim {
     /// Counted up by the body when the attack clip of the rig in view passes its
     /// `Eject` key; combat throws a casing from [`Self::casing`] then.
     pub ejects: u32,
+}
+
+impl WeaponAnim {
+    /// The clips of a weapon with the stats `w`: its attack, reload and jam.
+    fn name_clips(&mut self, w: &WeaponStats) {
+        self.attack = w.attack_anim.clone();
+        self.reload = w.reload_anim.clone();
+        self.jam = w.reload_anim.as_deref().and_then(jam_anim);
+    }
 }
 
 /// The player fired a shot this frame: the PROJ it fires. The renderer shows the
@@ -4287,9 +4334,7 @@ fn sync_equipment(c: &mut Combat, sim: &mut SimState, anim: &mut WeaponAnim, kee
             }
         }
     }
-    anim.attack = w.attack_anim.clone();
-    anim.reload = w.reload_anim.clone();
-    anim.jam = w.reload_anim.as_deref().and_then(jam_anim);
+    anim.name_clips(&w);
     info!(
         "combat: weapon {} ({id}), ammo {}, magazine {}/{}, {} projectile(s) per shot",
         w.edid.as_deref().unwrap_or("?"),
@@ -4546,6 +4591,14 @@ impl CombatWorld for PhysView<'_> {
             }
         }
         let h = physics.queries_for_ray(from, d, len, &f).ray(from, d, len, &f)?;
+        // A surface without a finite normal or place stops what rolls onto it
+        // (fnv-combat `Projectile::stop_at`): say which one it was (#10431).
+        if !(vec::finite(h.point) && vec::finite(h.normal) && h.distance.is_finite()) {
+            warn!(
+                "combat: a ray from {from:?} to {to:?} met {:?} (surface {:?}) with a hit that is not finite: point {:?}, normal {:?}, distance {}",
+                h.owner, h.material, h.point, h.normal, h.distance
+            );
+        }
         let player_hit = can_hit_player && self.player == Some(h.owner.key());
         Some(WorldHit {
             point: h.point,
@@ -5368,6 +5421,11 @@ pub(crate) fn fire(
     // The weapon's cycle goes at the player's own pace while a VATS camera shot plays (its
     // Player time multiplier), as the body's clips do: a throw leaves at its clip's key.
     let own_dt = dt * vats.as_deref().map_or(1.0, |v| v.player_rate());
+    // A script moved the weapon's clip (its frequency, a set time): the cycle goes with it.
+    let beyond = anim.script.take_beyond(cycle.clip_part(), own_dt);
+    if beyond != 0.0 {
+        cycle.move_clip(beyond);
+    }
     // The player's Hold and Release Throwables tweak: a throw wound up to its release waits
     // there while the trigger is held, and leaves when it is let go [design:
     // docs/design/tweaks.md]. Not VATS mode's throws.
@@ -7533,6 +7591,11 @@ fn melee(
     let own_dt = dt * vats.as_deref().map_or(1.0, |v| v.player_rate());
     let input = MeleeInput { trigger: (control.trigger || vats_tap) && !broken_in_hand(&sim, id), dt: own_dt, forward, right, first: &first, rolls: [c.swing_rng.next_f32(), c.swing_rng.next_f32()], power_override: w.power_attack_override.as_deref(), blocking, instant_power, automatic: w.automatic.then(|| automatic_blow_interval(&w)) };
     let mut strike = None;
+    // A script moved the blow's clip (its frequency, a set time): the blow goes with it.
+    let beyond = anim.script.take_beyond(Some(fnv_combat::attack::ClipPart::Attack), own_dt);
+    if let Some(s) = c.swings.swing.as_mut().filter(|_| beyond != 0.0) {
+        s.t += beyond;
+    }
     for e in c.swings.tick(input, &c.tuning, SwingTiming::of(None, None, None, speed, fallback)) {
         match e {
             MeleeEvent::Started { stem, power, chained } => {
@@ -9367,6 +9430,14 @@ fn fly(
         }
         // A mine's blast is shared like any other; its mark is only cleared here.
         take_mine_mark(&mut c.mine_blasts, id, at);
+        // A blast at no place reaches nothing and is not shown (#10431).
+        if !vec::finite(at) {
+            warn!("combat: explosion {id} at a place that is not finite {at:?} left out (cause {:?})", cause.map(|c| (c.actor, c.weapon)));
+            if let Some((r, rt)) = placed.zip(script.as_deref_mut().and_then(|s| s.rt.as_mut())) {
+                with_world(rt, &mut sim, |rt| rt.game.remove_placed_explosion(r));
+            }
+            continue;
+        }
         stats.explosions += 1;
         let Some(mut x) = c.forms.explosions.get(&id).cloned() else {
             if let Some((r, rt)) = placed.zip(script.as_deref_mut().and_then(|s| s.rt.as_mut())) {

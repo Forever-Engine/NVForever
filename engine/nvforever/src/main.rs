@@ -93,6 +93,7 @@ mod extra_camera;
 #[path = "../../../crates/fnv-game/tests/common/mod.rs"]
 mod authored_test_records;
 mod anim_paths;
+mod clip_edits;
 mod actor_feet;
 mod tumble;
 mod menu_view;
@@ -148,6 +149,7 @@ mod decals;
 mod deferred_present;
 mod dismember;
 mod distant_lights;
+mod get_ups;
 mod knockouts;
 mod coop;
 mod emote_play;
@@ -399,6 +401,7 @@ mod underwater_caustics;
 mod vigor_view;
 mod walk_probe;
 mod water;
+mod weapon_anims;
 mod weapon_models;
 mod wind_dust;
 mod window_icon;
@@ -2356,7 +2359,7 @@ fn run_with_args(line: Vec<String>) -> AppExit {
         // Test aid NVF_PLAY_TEST_TERRAIN_PARALLAX_AB: the terrain parallax's readback (#3322).
         terrain_parallax_ab::install(&mut app);
         // The terminal's monitor (terminal_view.rs).
-        app.add_plugins((terminal_view::TerminalViewPlugin, terminal_view::DialogueTerminalPlugin));
+        app.add_plugins((terminal_view::TerminalViewPlugin, terminal_view::DialogueTerminalPlugin, terminal_view::world::WorldScreenPlugin));
         dialogue_pipboy::install(&mut app);
         // A weapon's scope: its picture, night vision and sway (scope_view.rs).
         app.add_plugins(scope_view::ScopeViewPlugin);
@@ -2543,6 +2546,7 @@ fn run_with_args(line: Vec<String>) -> AppExit {
             app.add_plugins(extra_camera::ExtraCameraPlugin);
             // kNVSE's replacement animations on the drawn actors (anim_paths.rs).
             app.add_plugins(anim_paths::AnimPathsPlugin);
+            app.add_plugins(clip_edits::ClipEditsPlugin);
         }
     }
     #[cfg(any(test, debug_assertions, feature = "dev-aids"))]

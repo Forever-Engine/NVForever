@@ -391,7 +391,7 @@ pub struct ActorParts {
     /// taken in by [`ActorParts::take_fetched`].
     preparing: HashMap<String, Task<PartPrepared>>,
     /// KF clips being read on a worker thread ([`ActorCtx::clip_ready`]).
-    clip_reads: HashMap<String, Task<Result<Clip, String>>>,
+    clip_reads: HashMap<String, Task<Result<Arc<Clip>, String>>>,
     /// Textures an actor's materials name beyond its parts' own (a part's or the race's
     /// skin texture and the normal map beside it) being read on a worker thread
     /// ([`ActorCtx::textures_ready`]), by resolved path; and those whose read gave
@@ -414,6 +414,11 @@ fn read_clip(data: &GameData, path: &str) -> Result<Clip, String> {
         clip.check()?;
         Ok(clip)
     })
+}
+
+/// The clip at `path` (normalized), one copy for every reader ([`GameData::shared_clip`]).
+fn shared_clip(data: &GameData, path: &str) -> Result<Arc<Clip>, String> {
+    data.shared_clip(path, || read_clip(data, path))
 }
 
 /// The first controller sequence of the KF file at `path`, read now and not cached
@@ -461,7 +466,7 @@ impl ClipSource for ClipReader {
     fn clip(&mut self, path: &str) -> Option<Arc<Clip>> {
         let key = fnv_vfs::normalize(path);
         let data = &self.data;
-        self.clips.entry(key).or_insert_with_key(|key| read_clip(data, key).ok().map(Arc::new)).clone()
+        self.clips.entry(key).or_insert_with_key(|key| shared_clip(data, key).ok()).clone()
     }
 }
 
@@ -601,7 +606,7 @@ impl ActorParts {
             return;
         }
         let (data, job) = (data.clone(), key.clone());
-        let task = crate::read_pool::read_pool().spawn(async move { read_clip(&data, &job) });
+        let task = crate::read_pool::read_pool().spawn(async move { shared_clip(&data, &job) });
         self.clip_reads.insert(key, task);
     }
 
@@ -623,7 +628,7 @@ impl ActorParts {
 
     /// Synchronous callers join an existing read. Frame-sensitive callers check
     /// readiness first so an unfinished read can complete between frames.
-    fn resolve_clip(&mut self, key: String, read: impl FnOnce(&str) -> Result<Clip, String>) -> Option<Arc<Clip>> {
+    fn resolve_clip(&mut self, key: String, read: impl FnOnce(&str) -> Result<Arc<Clip>, String>) -> Option<Arc<Clip>> {
         if let Some(cached) = self.clips.get(&key) {
             return cached.clone();
         }
@@ -636,9 +641,9 @@ impl ActorParts {
 
     /// Keep a clip read (or its failure) under `key`. A KF file the game does not have is
     /// no failure: callers ask for clips an actor may or may not have (#2277).
-    fn store_clip(&mut self, key: String, read: Result<Clip, String>) -> Option<Arc<Clip>> {
+    fn store_clip(&mut self, key: String, read: Result<Arc<Clip>, String>) -> Option<Arc<Clip>> {
         let c = match read {
-            Ok(c) => Some(Arc::new(c)),
+            Ok(c) => Some(c),
             Err(e) if e == ABSENT => {
                 debug!("{key}: no such clip");
                 None
@@ -1088,7 +1093,7 @@ impl ActorCtx<'_, '_> {
         let ready = self.cache.poll_clip(&key);
         if !ready && !self.cache.clip_reads.contains_key(&key) {
             let (data, job) = ((*self.models.data).clone(), key.clone());
-            let task = crate::read_pool::read_pool().spawn(async move { read_clip(&data, &job) });
+            let task = crate::read_pool::read_pool().spawn(async move { shared_clip(&data, &job) });
             self.cache.clip_reads.insert(key, task);
         }
         ready
@@ -1096,7 +1101,7 @@ impl ActorCtx<'_, '_> {
 
     /// The first controller sequence of the KF file at `path` (loaded on first use).
     pub fn clip(&mut self, path: &str) -> Option<Arc<Clip>> {
-        self.cache.resolve_clip(fnv_vfs::normalize(path), |key| read_clip(&self.models.data, key))
+        self.cache.resolve_clip(fnv_vfs::normalize(path), |key| shared_clip(&self.models.data, key))
     }
 
     /// The material of shape `i` of the part at `path` with its base texture replaced by

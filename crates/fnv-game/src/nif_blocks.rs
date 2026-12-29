@@ -10,7 +10,7 @@
 use crate::game::Game;
 use fnv_script::vm::{ArrayKind, XKey, XVal};
 use fnv_sim::FormId;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// A concrete player model, or the ordinary reference model. In a script query,
 /// `Reference` keeps the backend's existing third-person default (spec note #2387).
@@ -172,10 +172,43 @@ impl SceneEdit {
     }
 }
 
+/// Per-session 3D load/unload state for code-mod `load-3d` and `unload-3d` events
+/// [design, #10521].
+#[derive(Debug, Default)]
+struct CodeMod3d {
+    transitions: Vec<(FormId, bool)>,
+    loaded: BTreeMap<FormId, Option<u64>>,
+    live_scratch: Vec<(FormId, u64)>,
+}
+
+impl CodeMod3d {
+    fn push(&mut self, r: FormId, loaded: bool) {
+        if self.transitions.len() < crate::code_mod::MAX_EVENTS_PER_STAGE {
+            self.transitions.push((r, loaded));
+        }
+    }
+
+    fn forget(&mut self, r: FormId) {
+        if self.loaded.remove(&r).is_some() {
+            self.push(r, false);
+        }
+    }
+}
+
+fn trees_has_any(trees: &HashMap<(FormId, ModelView), Vec<SceneNode>>, r: FormId) -> bool {
+    if r == FormId::PLAYER_REF {
+        trees.contains_key(&(r, ModelView::Reference))
+            || trees.contains_key(&(r, ModelView::ThirdPerson))
+            || trees.contains_key(&(r, ModelView::FirstPerson))
+    } else {
+        trees.contains_key(&(r, ModelView::Reference))
+    }
+}
+
 /// The mirror and the queued changes.
 #[derive(Debug, Default)]
 pub struct SceneMirror {
-    code_mod_transitions: Option<Vec<(FormId, bool)>>,
+    code_mod_3d: Option<CodeMod3d>,
     trees: HashMap<(FormId, ModelView), Vec<SceneNode>>,
     /// Models the engine said will not come ([`SceneMirror::set_model_missing`]): a wait
     /// for one ends on that, not on a frame count (#7900).
@@ -231,17 +264,101 @@ enum RuntimeNodeState {
 
 impl SceneMirror {
     pub(crate) fn track_code_mod_transitions(&mut self, track: bool) {
-        self.code_mod_transitions = track.then(Vec::new);
+        self.code_mod_3d = track.then(CodeMod3d::default);
+    }
+
+    /// Whether a code-mod host is currently attached and listening for 3D transitions
+    /// [design, #10521].
+    pub fn tracks_code_mod_transitions(&self) -> bool {
+        self.code_mod_3d.is_some()
     }
 
     pub(crate) fn take_code_mod_transitions(&mut self) -> Vec<(FormId, bool)> {
-        self.code_mod_transitions.as_mut().map(std::mem::take).unwrap_or_default()
+        self.code_mod_3d.as_mut().map(|c| std::mem::take(&mut c.transitions)).unwrap_or_default()
     }
 
-    fn code_mod_transition(&mut self, r: FormId, loaded: bool) {
-        if let Some(queue) = &mut self.code_mod_transitions {
-            if queue.len() < crate::code_mod::MAX_EVENTS_PER_STAGE {
-                queue.push((r, loaded));
+    fn note_code_mod_loaded(&mut self, r: FormId, view: ModelView, model: Option<u64>) {
+        let Some(cm) = &mut self.code_mod_3d else {
+            return;
+        };
+        // The player's first-person rig is a secondary view alongside the third-person
+        // actor rig: never emit a duplicate load-3d or clobber the third-person identity
+        // [design, #10521].
+        if r == FormId::PLAYER_REF && view == ModelView::FirstPerson {
+            if let std::collections::btree_map::Entry::Vacant(slot) = cm.loaded.entry(r) {
+                slot.insert(None);
+                cm.push(r, true);
+            }
+            return;
+        }
+        match cm.loaded.get(&r).copied() {
+            None => {
+                cm.loaded.insert(r, model);
+                cm.push(r, true);
+            }
+            Some(None) => {
+                if model.is_some() {
+                    cm.loaded.insert(r, model);
+                }
+            }
+            Some(Some(prev)) => {
+                if let Some(cur) = model.filter(|&cur| cur != prev) {
+                    cm.loaded.insert(r, Some(cur));
+                    cm.push(r, false);
+                    cm.push(r, true);
+                }
+            }
+        }
+    }
+
+    /// Synchronizes live actor 3D rigs supplied by the scene owner so code mods
+    /// receive `load-3d` and `unload-3d` for every actor whose 3D is built or dropped,
+    /// not only references watched by NIF-block scripts [design, #10521].
+    ///
+    /// Deduplicates against trees published via [`Self::set_tree_for`] /
+    /// [`Self::set_identified_model_for`] and preserves non-actor watched trees while
+    /// they remain published.
+    pub fn sync_actor_3d(&mut self, live_actors: impl IntoIterator<Item = (FormId, u64)>) {
+        let Some(cm) = &mut self.code_mod_3d else {
+            return;
+        };
+        let CodeMod3d {
+            transitions,
+            loaded,
+            live_scratch,
+        } = cm;
+        live_scratch.clear();
+        live_scratch.extend(live_actors);
+        live_scratch.sort_unstable();
+        live_scratch.dedup_by_key(|(r, _)| *r);
+        let push = |transitions: &mut Vec<(FormId, bool)>, r: FormId, is_loaded: bool| {
+            if transitions.len() < crate::code_mod::MAX_EVENTS_PER_STAGE {
+                transitions.push((r, is_loaded));
+            }
+        };
+        loaded.retain(|&r, _| {
+            let alive = live_scratch.binary_search_by_key(&r, |(id, _)| *id).is_ok()
+                || trees_has_any(&self.trees, r);
+            if !alive {
+                push(transitions, r, false);
+            }
+            alive
+        });
+        for &(r, root) in live_scratch.iter() {
+            match loaded.get_mut(&r) {
+                None => {
+                    loaded.insert(r, Some(root));
+                    push(transitions, r, true);
+                }
+                Some(slot @ None) => {
+                    *slot = Some(root);
+                }
+                Some(Some(prev)) if *prev != root => {
+                    *prev = root;
+                    push(transitions, r, false);
+                    push(transitions, r, true);
+                }
+                Some(Some(_)) => {}
             }
         }
     }
@@ -448,6 +565,11 @@ impl SceneMirror {
         self.trees.contains_key(&(r, self.resolve_view(r, view)))
     }
 
+    /// Whether the engine has published at least one model view for `r`.
+    pub fn has_any_tree(&self, r: FormId) -> bool {
+        trees_has_any(&self.trees, r)
+    }
+
     /// The engine could not build `r`'s model for `view` (its files failed, or there is
     /// none to build): it will tell no tree of it until it does build one, which
     /// [`SceneMirror::set_tree_for`] then tells. What waits for the model stops waiting
@@ -514,11 +636,42 @@ impl SceneMirror {
     }
 
     /// Publish one model without replacing the other player rig's tree.
-    pub fn set_tree_for(&mut self, r: FormId, view: ModelView, mut nodes: Vec<SceneNode>) {
+    pub fn set_tree_for(&mut self, r: FormId, view: ModelView, nodes: Vec<SceneNode>) {
+        self.set_tree_inner(r, view, nodes, None);
+    }
+
+    /// An entity-backed host opts this model into concrete target capture. Even an
+    /// empty tree is identified. A missing name can wait only within its published
+    /// model identity; a disappeared model cannot become an unpublished target.
+    pub fn set_identified_tree_for(&mut self, r: FormId, view: ModelView, nodes: Vec<SceneNode>) {
+        let model = nodes.iter().find_map(|node| node.info.as_ref()?.identity).map(|identity| identity.model);
+        self.set_tree_inner(r, view, nodes, Some(model));
+    }
+
+    /// Publish an actual model root even when its script-visible node tree is empty.
+    /// This captures no placeholder node and does not make cold getters succeed.
+    pub fn set_identified_model_for(&mut self, r: FormId, view: ModelView, model: u64, nodes: Vec<SceneNode>) {
+        self.set_tree_inner(r, view, nodes, Some(Some(model)));
+    }
+
+    fn set_tree_inner(
+        &mut self,
+        r: FormId,
+        view: ModelView,
+        mut nodes: Vec<SceneNode>,
+        identified: Option<Option<u64>>,
+    ) {
         let view = self.resolve_view(r, view);
         self.missing.remove(&(r, view));
-        // An explicit legacy publication deliberately opts this host back out.
-        self.identified.remove(&(r, view));
+        match identified {
+            None => {
+                // An explicit legacy publication deliberately opts this host back out.
+                self.identified.remove(&(r, view));
+            }
+            Some(model) => {
+                self.identified.insert((r, view), model);
+            }
+        }
         for ((ir, iv, name), (_, state)) in self.inserted.iter_mut() {
             if *ir == r && *iv == view && *state == RuntimeNodeState::Waiting && find(&nodes, name).is_some() {
                 *state = RuntimeNodeState::Shown;
@@ -531,27 +684,8 @@ impl SceneMirror {
                 }
             }
         }
-        if self.trees.insert((r, view), nodes).is_none() {
-            self.code_mod_transition(r, true);
-        }
-    }
-
-    /// An entity-backed host opts this model into concrete target capture. Even an
-    /// empty tree is identified. A missing name can wait only within its published
-    /// model identity; a disappeared model cannot become an unpublished target.
-    pub fn set_identified_tree_for(&mut self, r: FormId, view: ModelView, nodes: Vec<SceneNode>) {
-        let view = self.resolve_view(r, view);
-        let model = nodes.iter().find_map(|node| node.info.as_ref()?.identity).map(|identity| identity.model);
-        self.set_tree_for(r, view, nodes);
-        self.identified.insert((r, view), model);
-    }
-
-    /// Publish an actual model root even when its script-visible node tree is empty.
-    /// This captures no placeholder node and does not make cold getters succeed.
-    pub fn set_identified_model_for(&mut self, r: FormId, view: ModelView, model: u64, nodes: Vec<SceneNode>) {
-        let view = self.resolve_view(r, view);
-        self.set_tree_for(r, view, nodes);
-        self.identified.insert((r, view), Some(model));
+        self.trees.insert((r, view), nodes);
+        self.note_code_mod_loaded(r, view, identified.flatten());
     }
 
     /// A shape's alpha (`alpha`) or stencil property value for the session's reads and
@@ -579,10 +713,9 @@ impl SceneMirror {
 
     /// The reference's 3D is gone.
     pub fn forget(&mut self, r: FormId) {
-        let before = self.trees.len();
         self.trees.retain(|(reference, _), _| *reference != r);
-        if self.trees.len() != before {
-            self.code_mod_transition(r, false);
+        if let Some(cm) = &mut self.code_mod_3d {
+            cm.forget(r);
         }
         // What scripts took out was out of that 3D only (ext-jippp.md §1).
         self.inserted.retain(|(ir, _, _), (_, state)| *ir != r || *state != RuntimeNodeState::Taken);
@@ -598,7 +731,15 @@ impl SceneMirror {
         if self.trees.remove(&(r, view)).is_none() {
             return;
         }
-        self.code_mod_transition(r, false);
+        let has_any = self.has_any_tree(r);
+        if let Some(cm) = &mut self.code_mod_3d {
+            let player_third_active = r == FormId::PLAYER_REF
+                && view == ModelView::FirstPerson
+                && cm.loaded.get(&r).is_some_and(Option::is_some);
+            if !has_any && !player_third_active {
+                cm.forget(r);
+            }
+        }
         self.inserted.retain(|(ir, iv, _), (_, state)| *ir != r || *iv != view || *state != RuntimeNodeState::Taken);
     }
 

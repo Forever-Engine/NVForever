@@ -28,9 +28,21 @@ sources leave a rule open, the launcher's choice is tagged `[design]`.
   `.zip` file with `.fomod` extension which then contains the actual mod content"
   [documented: S2, "Packaging"]. The launcher opens one such inner archive, the only file of the
   outer one [design; `unwrap_nested`].
-- The launcher also reads `.tar` and gzip (`.tar.gz`, `.tgz`) [design]. Its own zip and tar
-  readers come first. An outside program (7z, bsdtar, unar, unrar) is used only for a format
-  they do not read (`.7z`, `.rar`) or a file they cannot read as that format at all. An entry
+- The launcher also reads `.tar` and gzip (`.tar.gz`, `.tgz`) [design], and `.7z` (#10482,
+  `mod_archive::extract_7z_with`) [design]. Its own zip, 7z and tar readers come first. An
+  outside program (7z, bsdtar, unar, unrar) is used only for a format they do not read
+  (`.rar`), a 7z packed in a way its reader does not decode, or a file they cannot read as
+  that format at all.
+- The 7z reader decodes copy, LZMA, LZMA2, the BCJ/BCJ2 branch filters and delta
+  [documented: `sevenz-rust2` 0.30.0, `decoder.rs` and README, with its default features
+  off]. 7-Zip packs with LZMA2 by default [hypothesis]. Before writing anything, it checks every
+  coder of the archive. One it does not decode (PPMd, BZip2, Deflate, AES, ...) makes the
+  archive unreadable for it, and an installed 7-Zip gets it. With none installed, the
+  message names the method and what was looked for. It also checks every entry, as the zip
+  reader does: the name, links (a reparse point, or a Unix symbolic link in the attributes'
+  high 16 bits), and an anti-item (a deletion marker) are refused, and so is a declared total
+  over the limit. A damaged archive (a decoding or checksum error) is refused, and the folder
+  it was unpacking into is removed [design]. An entry
   they refuse (one that would land outside the mod's folder, a link, a broken entry) ends the
   install, and no outside program gets the archive after it [design; `extract_archive`]. A tar's
   `./` entry, as `tar -C folder -cf mod.tar .` writes it, is the mod's folder itself and is
@@ -64,8 +76,12 @@ sources leave a rule open, the launcher's choice is tagged `[design]`.
   with no names, ends the install [design; `extract_external`].
 - The launcher's own readers refuse an archive whose entries add up to more than 100 times the
   archive's size; an archive inside it counts against the same limit, and each entry counts as at
-  least 4 KiB (a disk block), so many empty entries are not free. The outside programs are not
-  limited this way [design; `unpack_limit`, `entry_cost`].
+  least 4 KiB (a disk block), so many empty entries are not free [design; `unpack_limit`,
+  `entry_cost`]. For a `.7z` (the launcher's own 7z reader) and for the outside programs the
+  limit is never below 64 MiB, so a small archive of highly compressible files still installs
+  [design; `fomod::UNPACK_FLOOR`; observed: #10524, one real mod unpacks from about 190 KB to
+  about 35 MB]. The outside programs' listed sizes are checked against it before they unpack,
+  and the folder they unpack into is measured while they run.
 - A tar's long name or extended header is held whole in memory while it is read, so a tar is
   read no further than twice that limit plus 1 MiB; a longer one is refused [design;
   `unpack_tar`].
