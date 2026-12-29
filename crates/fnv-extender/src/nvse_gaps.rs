@@ -1363,7 +1363,14 @@ pub(crate) fn call(g: &mut Game, ctx: &RunCtx, name: &str, subject: Option<FormI
         // 0008809B in the Mojave, unchanged by RefreshCurrentClimate]. ForceClimate's
         // or SetCurrentClimate's when a script set one (`crate::nvse_jip12`).
         "getcurrentclimate" => XVal::Ref(crate::nvse_jip12::current_climate(g).map_or(0, |c| c.0)),
-        "refreshcurrentclimate" => zero,
+        // Requests an immediate outdoor sky rebuild of the active climate with its
+        // current session edits (traits, sun/glare textures, night-sky model, weather
+        // table); returns 0 [documented: RefreshCurrentClimate; observed: w6d10_20,
+        // ref=0; gaps8, GetCurrentClimate unchanged].
+        "refreshcurrentclimate" => {
+            g.other.jip12.climate_refresh_gen = g.other.jip12.climate_refresh_gen.wrapping_add(1);
+            zero
+        }
         // WRLD DATA flags bit by bit [observed: gaps8, WastelandNV only 7].
         "getworldspaceflag" | "setworldspaceflag" => {
             let Some(w) = form(args, 0) else { return Some(Ok(zero)) };

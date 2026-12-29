@@ -106,13 +106,13 @@
 //! <EDID>: …` for each shot, and `kill camera: done (…), input held <n> frames` when it
 //! ends; at exit `kill camera summary: <n> shown, <n> skipped, <n> off`.
 
-use crate::control::PlayerControl;
-use crate::player::MoveIntent;
-use crate::phys::PhysState;
-use crate::player::Player;
-use crate::script::ScriptState;
-use crate::vats_mode::{CamStage, Phase, VatsMode};
-use crate::{space, PlayState, PlayerCamera};
+use nvf_play::control::PlayerControl;
+use nvf_play::player::MoveIntent;
+use nvf_play::phys::PhysState;
+use nvf_play::player::Player;
+use nvf_play::script::ScriptState;
+use nvf_play::vats_mode::{CamStage, Phase, VatsMode};
+use nvf_play::{space, PlayState, PlayerCamera};
 use bevy::prelude::*;
 use fnv_game::camera_paths::{self, CameraShotDef, ShotAction, ShotActor, DONT_FOLLOW_BONE, FIRST_PERSON_CAMERA, NO_TRACER, POSITION_FOLLOWS_LOCATION, ROTATION_FOLLOWS_TARGET, START_AT_TIME_ZERO};
 use fnv_game::vats::{CameraRoom, VatsShot, VATS_ACTION_KILL_CAM};
@@ -203,7 +203,7 @@ pub const KILL_HOLD: f32 = 1.0;
 /// [`SHOT_FOV_X_MIN`]..=[`SHOT_FOV_X_MAX`]) to Bevy's vertical field of view (radians)
 /// using the game's 4:3 Hor+ convention (`free_cam::vertical_fov`).
 pub fn shot_vertical_fov(fov_x_deg: f32) -> f32 {
-    crate::free_cam::vertical_fov(fov_x_deg.clamp(SHOT_FOV_X_MIN, SHOT_FOV_X_MAX))
+    nvf_play::free_cam::vertical_fov(fov_x_deg.clamp(SHOT_FOV_X_MIN, SHOT_FOV_X_MAX))
 }
 
 /// Where an attack's camera stands (the module's notes).
@@ -563,11 +563,6 @@ impl KillCam {
     }
 
     #[cfg(test)]
-    pub(crate) fn set_test_handled(&mut self, serial: u64) {
-        self.asked = serial;
-    }
-
-    #[cfg(test)]
     pub(crate) fn test_with_kill_show() -> Self {
         Self {
             show: Some(Show {
@@ -606,45 +601,6 @@ impl KillCam {
                 shots: Vec::new(),
                 next: 0,
                 playing: None,
-                real: 0.0,
-                held: 0,
-                angle: None,
-                fallback: None,
-                seen: None,
-                focus: 0.0,
-                moved: TargetMoved::default(),
-                first_attack: false,
-                last_placed: None,
-                projectile: None,
-                last_projectile: None,
-            }),
-            ..Self::default()
-        }
-    }
-
-    #[cfg(test)]
-    pub(crate) fn test_with_player_scale(kill: bool, time_global: f32, time_player: f32) -> Self {
-        let mut def = own_shot();
-        def.time_global = time_global;
-        def.time_player = time_player;
-        Self {
-            show: Some(Show {
-                kind: if kill { Kind::Kill } else { Kind::Attack(CamStage::Shoot) },
-                target: FormId(0x1234),
-                shots: Vec::new(),
-                next: 0,
-                playing: Some(Playing {
-                    def,
-                    model: None,
-                    real: 0.0,
-                    length: 1.0,
-                    out_for: 0.0,
-                    origin: Vec3::ZERO,
-                    forward: Vec3::Y,
-                    look: Vec3::Y,
-                    first_turn: Quat::IDENTITY,
-                    imod: None,
-                }),
                 real: 0.0,
                 held: 0,
                 angle: None,
@@ -703,6 +659,20 @@ impl KillCam {
             return None;
         }
         Some((show.target, player_scale_of(p.def.time_target, world)))
+    }
+
+    /// Synchronize the shared `nvf-play` snapshot resource with this `KillCam` state.
+    pub fn sync_state(&self, state: &mut nvf_play::camera_hooks::KillCamState) {
+        state.active = self.active();
+        state.kill_playing = self.kill_playing();
+        state.attack_playing = self.attack_playing();
+        state.handled = self.handled();
+        state.last_attack_path = self.last_attack_path();
+        state.no_tracer = self.no_tracer();
+        state.time_scale = self.time_scale();
+        state.player_scale = self.player_scale();
+        state.applied_fov = self.applied_fov;
+        state.saved_fov = self.saved_fov;
     }
 }
 
@@ -796,7 +766,7 @@ fn player_look(p: &Player) -> Vec3 {
 
 /// An actor's middle (game space), the player's for the player: its hit volume's aim
 /// point, and for a corpse, which has none once its ragdoll is in the world
-/// (`crate::hitvol`), its ragdoll's centre. Without the second a kill camera lost its
+/// (`nvf_play::hitvol`), its ragdoll's centre. Without the second a kill camera lost its
 /// target a frame after the kill and stood about the attacker instead, the room about
 /// the two measured as none [observed: the fork owner's playtest 2026-11-10, "the kill
 /// camera still shows/rotates around the player character and not the target/killed
@@ -820,7 +790,7 @@ fn middle(phys: &PhysState, player: &Player, actor: FormId) -> Option<Vec3> {
 
 /// Resolve the tracked projectile's `(position, forward_unit_dir)` in game space,
 /// caching the latest pose while in flight and falling back to it after impact.
-fn projectile_pose(show: &mut Show, combat: Option<&crate::combat::Combat>) -> Option<(Vec3, Vec3)> {
+fn projectile_pose(show: &mut Show, combat: Option<&nvf_play::combat::Combat>) -> Option<(Vec3, Vec3)> {
     let id = show.projectile?;
     if let Some((pos, dir)) = combat.and_then(|c| c.projectile_pose(id)) {
         let p = Vec3::from_array(pos);
@@ -839,17 +809,18 @@ fn projectile_pose(show: &mut Show, combat: Option<&crate::combat::Combat>) -> O
 fn update(
     (real, virt): (Res<Time<Real>>, Res<Time<Virtual>>),
     state: Res<State<PlayState>>,
-    (vats, combat): (Res<VatsMode>, Option<Res<crate::combat::Combat>>),
-    mut cam: ResMut<KillCam>,
-    (mut script, mut sim): (Option<ResMut<ScriptState>>, Option<ResMut<crate::sim::SimState>>),
+    (vats, combat): (Res<VatsMode>, Option<Res<nvf_play::combat::Combat>>),
+    (mut cam, cam_state): (ResMut<KillCam>, Option<ResMut<nvf_play::camera_hooks::KillCamState>>),
+    (mut script, mut sim): (Option<ResMut<ScriptState>>, Option<ResMut<nvf_play::sim::SimState>>),
     mut phys: ResMut<PhysState>,
     player: Res<Player>,
     mut control: ResMut<PlayerControl>,
     mut models: ModelCtx,
     setting: Option<Res<KillCamSetting>>,
     mouse: Option<Res<ButtonInput<MouseButton>>>,
-    (tweaks, place): (Option<Res<crate::tweaks::TweakSettings>>, crate::script::ScriptPlace),
+    (tweaks, place): (Option<Res<nvf_play::tweaks::TweakSettings>>, nvf_play::script::ScriptPlace),
 ) {
+    (|| {
     let setting = setting.map_or_else(KillCamSetting::default, |s| *s);
     // The player's tweak: a right click ends the camera [design: docs/design/tweaks.md;
     // the plugin also uses Tab, which opens the Pip-Boy here].
@@ -905,7 +876,7 @@ fn update(
     // player's tweak, choosing `*KC` paths (`GetVATSValue(6, 18)`) and waiting
     // `fKillCameraCooldown` after each camera that actually plays
     // [observed: FalloutNV.esm fKillCameraCooldown 20; design: docs/design/tweaks.md, #6910].
-    let outside: Vec<(FormId, FormId, Option<u16>)> = crate::combat::PLAYER_KILLS.lock().map(|mut k| std::mem::take(&mut *k)).unwrap_or_default();
+    let outside: Vec<(FormId, FormId, Option<u16>)> = nvf_play::combat::PLAYER_KILLS.lock().map(|mut k| std::mem::take(&mut *k)).unwrap_or_default();
     cam.outside_wait = (cam.outside_wait - virt.delta_secs()).max(0.0);
     let outside_shot = tweaks.as_ref().filter(|t| t.kill_cam_outside_vats).and_then(|_| {
         if vats.phase != Phase::Off || !cam.watches.is_empty() || !free || cam.outside_wait > 0.0 || !playing || player_dead {
@@ -1377,14 +1348,18 @@ fn update(
     if let Some(sim) = sim.as_deref_mut() {
         tell_itr_killcam(rt, sim, place.reach(&mut phys), itr_before, itr_playing_target(cam));
     }
+    })();
+    if let Some(mut s) = cam_state {
+        cam.sync_state(&mut s);
+    }
 }
 
 /// Choose a camera path against the simulation's live world when available (`with_world`),
 /// so world-reading CPTH conditions (`GetDistance`, `IsInInterior`, `GetVATSValue`
 /// `TargetIs`/`TargetInList` on dynamic refs) see real positions, cells and bases.
 fn pick_camera_path(
-    rt: &mut crate::script::Runtime,
-    sim: Option<&mut crate::sim::SimState>,
+    rt: &mut nvf_play::script::Runtime,
+    sim: Option<&mut nvf_play::sim::SimState>,
     shot: VatsShot,
     outcome: fnv_game::vats::VatsOutcome,
     room: CameraRoom,
@@ -1393,15 +1368,15 @@ fn pick_camera_path(
 }
 
 fn pick_camera_path_for_action(
-    rt: &mut crate::script::Runtime,
-    sim: Option<&mut crate::sim::SimState>,
+    rt: &mut nvf_play::script::Runtime,
+    sim: Option<&mut nvf_play::sim::SimState>,
     shot: VatsShot,
     outcome: fnv_game::vats::VatsOutcome,
     room: CameraRoom,
     required: Option<ShotAction>,
 ) -> Option<FormId> {
     match sim {
-        Some(sim) => crate::script::with_world(rt, sim, |rt| rt.game.pick_camera_path_for_action(shot, outcome, room, required)),
+        Some(sim) => nvf_play::script::with_world(rt, sim, |rt| rt.game.pick_camera_path_for_action(shot, outcome, room, required)),
         None => rt.game.pick_camera_path_for_action(shot, outcome, room, required),
     }
 }
@@ -1411,9 +1386,9 @@ fn itr_playing_target(cam: &KillCam) -> Option<FormId> {
 }
 
 fn tell_itr_killcam(
-    rt: &mut crate::script::Runtime,
-    sim: &mut crate::sim::SimState,
-    reach: Option<crate::script::WorldReach<'_>>,
+    rt: &mut nvf_play::script::Runtime,
+    sim: &mut nvf_play::sim::SimState,
+    reach: Option<nvf_play::script::WorldReach<'_>>,
     before: Option<FormId>,
     after: Option<FormId>,
 ) {
@@ -1422,7 +1397,7 @@ fn tell_itr_killcam(
         return;
     }
     let args = after.map_or_else(Vec::new, |target| vec![fnv_script::vm::XVal::Ref(target.0)]);
-    crate::script::with_script_world(rt, sim, reach, |rt| rt.game.dispatch_event(event, args, None));
+    nvf_play::script::with_script_world(rt, sim, reach, |rt| rt.game.dispatch_event(event, args, None));
 }
 
 #[cfg(test)]
@@ -1491,12 +1466,13 @@ fn apply_shot_fov(cam: &mut KillCam, mut proj: Mut<Projection>, want_fov_x: Opti
 
 /// Put the camera where the playing shot holds it, and apply/restore any `CAMS` `fov_x`.
 fn place(
-    mut cam: ResMut<KillCam>,
+    (mut cam, cam_state): (ResMut<KillCam>, Option<ResMut<nvf_play::camera_hooks::KillCamState>>),
     player: Res<Player>,
     mut phys: ResMut<PhysState>,
-    combat: Option<Res<crate::combat::Combat>>,
+    combat: Option<Res<nvf_play::combat::Combat>>,
     mut cams: Query<(&mut Transform, Option<&mut Projection>), With<PlayerCamera>>,
 ) {
+    (|| {
     let Ok((mut t, proj)) = cams.single_mut() else { return };
     let cam = &mut *cam;
     let want_fov_x = match cam.show.as_ref() {
@@ -1587,28 +1563,27 @@ fn place(
         *t = out;
         show.last_placed = Some((out, want_fov_x));
     }
+    })();
+    if let Some(mut s) = cam_state {
+        cam.sync_state(&mut s);
+    }
 }
 
-/// The player's tweak: walking and running stay the player's while the camera plays
-/// [design: docs/design/tweaks.md].
-static MOVE_DURING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-
-/// Set by the Tweaks tab.
-pub fn set_move_during(on: bool) {
-    MOVE_DURING.store(on, std::sync::atomic::Ordering::Relaxed);
-}
-
-/// Walking and running are left to the player while the camera plays (the tweak).
-pub fn move_during() -> bool {
-    MOVE_DURING.load(std::sync::atomic::Ordering::Relaxed)
-}
+pub use nvf_play::camera_hooks::{move_during, set_move_during};
 
 /// Strike from what the frame asked of the character (the keys, held already by
 /// `bindings::ControlInput`, and the test aids that stand in for them) what a playing
 /// kill camera holds (module notes): moving, jumping, the trigger, aiming, reload and
 /// ammo swap. After `control::enforce_locks`, before `vats_mode::VatsReadKeys` and
 /// anything else acts on it.
-pub fn hold_input(mut cam: ResMut<KillCam>, mut intent: ResMut<MoveIntent>, mut control: ResMut<PlayerControl>) {
+pub fn hold_input(
+    (mut cam, cam_state): (ResMut<KillCam>, Option<ResMut<nvf_play::camera_hooks::KillCamState>>),
+    mut intent: ResMut<MoveIntent>,
+    mut control: ResMut<PlayerControl>,
+) {
+    if let Some(mut s) = cam_state {
+        cam.sync_state(&mut s);
+    }
     let Some(show) = cam.show.as_mut() else { return };
     let (mut i, mut c) = (*intent, *control);
     if move_during() {
@@ -1675,22 +1650,23 @@ pub struct KillCamPlugin;
 
 impl Plugin for KillCamPlugin {
     fn build(&self, app: &mut App) {
-        crate::player::MoveStep::KillCamHold.configure(app);
+        nvf_play::player::MoveStep::KillCamHold.configure(app);
         app.init_resource::<KillCam>()
+            .init_resource::<nvf_play::camera_hooks::KillCamState>()
             .init_resource::<KillCamSetting>()
             .add_systems(
                 Update,
                 update
-                    .in_set(crate::PlaySet::Activation)
-                    .after(crate::vats_mode::VatsUpdate)
-                    .after(crate::dismember::resolve)
+                    .in_set(nvf_play::PlaySet::Activation)
+                    .after(nvf_play::vats_mode::VatsUpdate)
+                    .after(nvf_play::dismember::resolve)
                     // After every kill of the frame: combat's, a fall's, a blast's (#7899).
-                    .after(crate::combat::CombatSteps)
-                    .after(crate::falls::hurt)
-                    .after(crate::pickpocket::blasts)
+                    .after(nvf_play::combat::CombatSteps)
+                    .after(nvf_play::falls::hurt)
+                    .after(nvf_play::pickpocket::blasts)
                     .run_if(resource_exists::<PhysState>),
             )
-            .add_systems(Update, hold_input.in_set(crate::player::MoveStep::KillCamHold).after(crate::control::enforce_locks).before(crate::vats_mode::VatsReadKeys))
+            .add_systems(Update, hold_input.in_set(nvf_play::player::MoveStep::KillCamHold).after(nvf_play::control::enforce_locks).before(nvf_play::vats_mode::VatsReadKeys))
             .add_systems(
                 PostUpdate,
                 place
@@ -1700,11 +1676,11 @@ impl Plugin for KillCamPlugin {
                     .run_if(resource_exists::<PhysState>),
             )
             .add_systems(Last, report);
-        crate::settings::add_choice_list(
+        nvf_play::settings::add_choice_list(
             app,
-            crate::settings::Setting {
+            nvf_play::settings::Setting {
                 key: "kill-camera",
-                group: crate::pause::GROUP_MENUS,
+                group: nvf_play::pause::GROUP_MENUS,
                 label: "Kill camera",
                 note: "When a VATS shot kills its last mark, a camera shows the kill. Last enemy: only when no other enemy still fights you. Every kill: always. Off: never.",
                 switches: "",
@@ -1712,7 +1688,7 @@ impl Plugin for KillCamPlugin {
                 set: |_, _| {},
                 slider: None,
             },
-            crate::settings::ChoiceList {
+            nvf_play::settings::ChoiceList {
                 names: |_| KillCamSetting::ALL.iter().map(|s| s.name().to_string()).collect(),
                 chosen: |w| w.resource::<KillCamSetting>().name().to_string(),
                 pick: setting_pick,
@@ -1819,24 +1795,81 @@ mod tests {
     /// press; while it plays, nothing fires.
     #[test]
     fn a_trigger_held_through_a_kill_camera_fires_when_it_ends() {
-        use crate::{bindings::{Bindings, Control, InputDevice}, pad::device::tests::{control_button, playing_app}};
+        use nvf_play::{bindings::{Bindings, Control, InputDevice}, pad::device::test_support::{control_button, playing_app}};
         for device in [InputDevice::KeyboardMouse, InputDevice::Controller] {
             let (mut app, pad) = playing_app(device);
             app.world_mut().resource_mut::<Bindings>().automatic_input_switching = false;
-            app.init_resource::<KillCam>().init_resource::<MoveIntent>().add_systems(Update, hold_input.after(crate::control::read_controls));
+            app.init_resource::<KillCam>()
+                .init_resource::<nvf_play::camera_hooks::KillCamState>()
+                .init_resource::<MoveIntent>()
+                .add_systems(Update, hold_input.after(nvf_play::control::read_controls));
             app.world_mut().resource_mut::<PlayerControl>().weapon_out = true;
             control_button(&mut app, pad, device, Control::Use, true);
             app.update();
             assert!(app.world().resource::<PlayerControl>().trigger, "{device:?}: held, it fires");
             app.world_mut().resource_mut::<KillCam>().show = Some(Show { kind: Kind::Kill, target: FormId(0x1234), shots: Vec::new(), next: 0, playing: None, real: 0.0, held: 0, angle: None, fallback: None, seen: None, focus: 0.0, moved: TargetMoved::default(), first_attack: false, last_placed: None, projectile: None, last_projectile: None });
+            {
+                let mut state = *app.world().resource::<nvf_play::camera_hooks::KillCamState>();
+                app.world().resource::<KillCam>().sync_state(&mut state);
+                *app.world_mut().resource_mut::<nvf_play::camera_hooks::KillCamState>() = state;
+            }
             for _ in 0..3 {
                 app.update();
                 assert!(!app.world().resource::<PlayerControl>().trigger, "{device:?}: the camera holds it");
             }
             app.world_mut().resource_mut::<KillCam>().show = None;
+            {
+                let mut state = *app.world().resource::<nvf_play::camera_hooks::KillCamState>();
+                app.world().resource::<KillCam>().sync_state(&mut state);
+                *app.world_mut().resource_mut::<nvf_play::camera_hooks::KillCamState>() = state;
+            }
             app.update();
             assert!(app.world().resource::<PlayerControl>().trigger, "{device:?}: still held, it fires again");
         }
+    }
+
+    #[test]
+    fn kill_cam_hold_input_runs_before_vats_read_keys_and_preserves_classic_aiming() {
+        use nvf_play::{
+            bindings::InputDevice,
+            combat::ActorFire,
+            control::{ControlLocks, LockStats},
+            furniture::PlayerSeat,
+            pad::device::test_support::playing_app,
+            sfx::{LoopSound, PlaySound},
+            PlaySet,
+        };
+        let vats = VatsMode::for_test_classic_firing_with_gun();
+        let (mut app, _) = playing_app(InputDevice::KeyboardMouse);
+        app.add_plugins(KillCamPlugin)
+            .configure_sets(Update, (PlaySet::Input, PlaySet::Physics, PlaySet::Activation).chain())
+            .insert_resource(vats)
+            .init_resource::<ControlLocks>()
+            .init_resource::<LockStats>()
+            .init_resource::<MoveIntent>()
+            .init_resource::<PlayerSeat>()
+            .insert_resource(Player { heading: 0.0, pitch: 0.0, eye_height: 112.0, feet: [0.0; 3], body_eye: None, body_view: None, placed: None })
+            .add_message::<PlaySound>()
+            .add_message::<LoopSound>()
+            .add_message::<ActorFire>()
+            .add_systems(Update, nvf_play::control::enforce_locks.after(nvf_play::control::read_controls));
+        VatsMode::add_test_read_keys(&mut app);
+        app.world_mut().resource_mut::<PlayerControl>().weapon_out = true;
+        app.world_mut().resource_mut::<KillCam>().set_test_attack();
+        // With no player input pressed, hold_input runs before read_keys: it must neither
+        // wipe Classic VATS aiming nor falsely count VATS aiming as held player input.
+        for _ in 0..3 {
+            app.update();
+            assert!(app.world().resource::<PlayerControl>().aiming, "Classic VATS aiming survives kill_cam::hold_input");
+            assert_eq!(app.world().resource::<KillCam>().test_held(), Some(0), "no raw player input was held");
+        }
+        // Raw player movement during the attack camera is still stripped and counted by
+        // hold_input, while read_keys still sets Classic VATS aiming afterwards.
+        app.world_mut().resource_mut::<MoveIntent>().forward = 1.0;
+        app.update();
+        assert_eq!(app.world().resource::<MoveIntent>().forward, 0.0);
+        assert_eq!(app.world().resource::<KillCam>().test_held(), Some(1));
+        assert!(app.world().resource::<PlayerControl>().aiming);
     }
 
     #[test]
@@ -1903,7 +1936,7 @@ mod tests {
         });
         let rt = script.rt.as_mut().unwrap();
         let (forms, refs) = (rt.game.world.forms, rt.game.world.placed);
-        let mut sim = crate::sim::SimState { forms, refs, world: fnv_sim::World::new(forms, refs, Default::default()) };
+        let mut sim = nvf_play::sim::SimState { forms, refs, world: fnv_sim::World::new(forms, refs, Default::default()) };
         // Put the player in an interior cell in the live simulation world while rt.game.world
         // stays the empty stand-in (player cell None).
         sim.world.get(FormId::PLAYER_REF).unwrap().cell = Some(INT_CELL);
@@ -1934,7 +1967,7 @@ mod tests {
         static KILL_CAM_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
         static NEXT_DIR: AtomicU64 = AtomicU64::new(0);
         let lock = KILL_CAM_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        crate::combat::PLAYER_KILLS.lock().unwrap_or_else(|e| e.into_inner()).clear();
+        nvf_play::combat::PLAYER_KILLS.lock().unwrap_or_else(|e| e.into_inner()).clear();
         let dir = std::env::temp_dir().join(format!("nvf-killcam-test-{}-{}", std::process::id(), NEXT_DIR.fetch_add(1, Ordering::Relaxed)));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
@@ -1945,14 +1978,14 @@ mod tests {
         };
         let mut app = App::new();
         app.add_plugins(KillCamPlugin)
-            .configure_sets(Update, (crate::PlaySet::Input, crate::PlaySet::Physics, crate::PlaySet::Activation).chain())
+            .configure_sets(Update, (nvf_play::PlaySet::Input, nvf_play::PlaySet::Physics, nvf_play::PlaySet::Activation).chain())
             .add_message::<AppExit>()
             .init_resource::<Time<Real>>()
             .init_resource::<Time<Virtual>>()
             .insert_resource(State::new(PlayState::Playing))
             .insert_resource(vats)
             .insert_resource(script)
-            .insert_resource(crate::sim::SimState { forms, refs, world: fnv_sim::World::new(forms, refs, Default::default()) })
+            .insert_resource(nvf_play::sim::SimState { forms, refs, world: fnv_sim::World::new(forms, refs, Default::default()) })
             .insert_resource(PhysState::default())
             .insert_resource(Player { heading: 0.0, pitch: 0.0, eye_height: 112.0, feet: [0.0; 3], body_eye: None, body_view: None, placed: None })
             .init_resource::<PlayerControl>()
@@ -2003,9 +2036,9 @@ mod tests {
 
     #[test]
     fn same_frame_kill_after_vats_update_and_dismember_triggers_kill_camera() {
-        use crate::combat::Combat;
-        use crate::dismember::{self, Check, Dismembered, Dismemberment};
-        use crate::hitvol::{ActorParts, PosedParts};
+        use nvf_play::combat::Combat;
+        use nvf_play::dismember::{self, Check, Dismembered, Dismemberment};
+        use nvf_play::hitvol::{ActorParts, PosedParts};
         use fnv_combat::data::{BodyPart, BodyPartData};
         use fnv_combat::dismember::{Fate, OnHit};
         use fnv_game::camera_paths::CameraPathDef;
@@ -2069,8 +2102,8 @@ mod tests {
                     vats.push_test_watched_mark(WEAPON, ALREADY_DEAD, [150.0, 0.0, 60.0], true, !rt.game.is_dead(ALREADY_DEAD));
                     vats.push_test_watched_mark(WEAPON, TARGET, [200.0, 0.0, 60.0], true, !rt.game.is_dead(TARGET));
                 })
-                .in_set(crate::PlaySet::Activation)
-                .in_set(crate::vats_mode::VatsUpdate),
+                .in_set(nvf_play::PlaySet::Activation)
+                .in_set(nvf_play::vats_mode::VatsUpdate),
             )
             // Simulate `combat::fire`/`fly` killing TARGET and queueing a dismemberment check
             // on the exact same frame before `dismember::resolve`.
@@ -2094,11 +2127,11 @@ mod tests {
                         dressing: false,
                     });
                 })
-                .in_set(crate::PlaySet::Activation)
-                .after(crate::vats_mode::VatsUpdate)
+                .in_set(nvf_play::PlaySet::Activation)
+                .after(nvf_play::vats_mode::VatsUpdate)
                 .before(dismember::resolve),
             )
-            .add_systems(Update, dismember::resolve.in_set(crate::PlaySet::Activation).after(crate::vats_mode::VatsUpdate));
+            .add_systems(Update, dismember::resolve.in_set(nvf_play::PlaySet::Activation).after(nvf_play::vats_mode::VatsUpdate));
 
         // Single frame: mark starts -> same-frame kill -> dismember::resolve -> kill_cam::update.
         app.update();
@@ -2247,11 +2280,11 @@ mod tests {
 
     #[test]
     fn place_applies_child_camera_transform_and_fov_x_and_restores_without_corrupting_aim_zoom() {
-        use crate::aim_zoom::{AimZoom, Scope, Scope3d};
-        use crate::combat::WeaponAnim;
-        use crate::dialogue_zoom::DialogueZoom;
+        use nvf_play::aim_zoom::{AimZoom, Scope, Scope3d};
+        use nvf_play::combat::WeaponAnim;
+        use nvf_play::dialogue_zoom::DialogueZoom;
 
-        let base_fov = crate::free_cam::vertical_fov(75.0);
+        let base_fov = nvf_play::free_cam::vertical_fov(75.0);
         let aspect = 16.0 / 9.0;
         let child_offset = Vec3::new(15.0, -40.0, 10.0);
         let model = Arc::new(test_camera_model([0.0, -100.0, 20.0], bevy::math::Affine3A::from_translation(child_offset), Some(50.0)));
@@ -2260,7 +2293,8 @@ mod tests {
 
         let mut app = App::new();
         app.init_resource::<KillCam>()
-            .configure_sets(Update, (crate::PlaySet::Input, crate::PlaySet::Physics, crate::PlaySet::Activation, crate::PlaySet::Sync).chain())
+            .init_resource::<nvf_play::camera_hooks::KillCamState>()
+            .configure_sets(Update, (nvf_play::PlaySet::Input, nvf_play::PlaySet::Physics, nvf_play::PlaySet::Activation, nvf_play::PlaySet::Sync).chain())
             .init_resource::<Time<Real>>()
             .init_resource::<Time<Virtual>>()
             .insert_resource(State::new(PlayState::Playing))
@@ -2273,7 +2307,7 @@ mod tests {
             .init_resource::<Scope>()
             .init_resource::<Scope3d>()
             .init_resource::<DialogueZoom>()
-            .add_systems(Update, (crate::aim_zoom::zoom, crate::dialogue_zoom::apply).chain().in_set(crate::PlaySet::Sync))
+            .add_systems(Update, (nvf_play::aim_zoom::zoom, nvf_play::dialogue_zoom::apply).chain().in_set(nvf_play::PlaySet::Sync))
             .add_systems(PostUpdate, place);
 
         let cam_entity = app
@@ -2317,7 +2351,7 @@ mod tests {
         app.update();
         let expected_game_pos = in_frame(origin, Vec3::Y, Vec3::new(15.0, -140.0, 30.0));
         let expected_bevy_pos = space::to_bevy(expected_game_pos.to_array());
-        let expected_vfov = crate::free_cam::vertical_fov(50.0);
+        let expected_vfov = nvf_play::free_cam::vertical_fov(50.0);
         {
             let t = app.world().get::<Transform>(cam_entity).unwrap();
             assert!((t.translation - expected_bevy_pos).length() < 1e-3, "got {:?}, want {:?}", t.translation, expected_bevy_pos);
@@ -2345,11 +2379,11 @@ mod tests {
     #[test]
     fn shot_vertical_fov_uses_hor_plus_and_safe_bounds() {
         // Matches free_cam::vertical_fov (4:3 Hor+ convention) so 75° CAMS matches default 75° FOV.
-        assert!((shot_vertical_fov(75.0) - crate::free_cam::vertical_fov(75.0)).abs() < 1e-6);
-        assert!((shot_vertical_fov(50.0) - crate::free_cam::vertical_fov(50.0)).abs() < 1e-6);
+        assert!((shot_vertical_fov(75.0) - nvf_play::free_cam::vertical_fov(75.0)).abs() < 1e-6);
+        assert!((shot_vertical_fov(50.0) - nvf_play::free_cam::vertical_fov(50.0)).abs() < 1e-6);
         // Clamped to [SHOT_FOV_X_MIN, SHOT_FOV_X_MAX].
-        assert_eq!(shot_vertical_fov(2.0), crate::free_cam::vertical_fov(SHOT_FOV_X_MIN));
-        assert_eq!(shot_vertical_fov(175.0), crate::free_cam::vertical_fov(SHOT_FOV_X_MAX));
+        assert_eq!(shot_vertical_fov(2.0), nvf_play::free_cam::vertical_fov(SHOT_FOV_X_MIN));
+        assert_eq!(shot_vertical_fov(175.0), nvf_play::free_cam::vertical_fov(SHOT_FOV_X_MAX));
     }
 
     #[test]
@@ -2442,7 +2476,7 @@ mod tests {
         const WEAPON: FormId = FormId(0x600);
         const TARGET: FormId = FormId(0x500);
 
-        let base_fov = crate::free_cam::vertical_fov(75.0);
+        let base_fov = nvf_play::free_cam::vertical_fov(75.0);
         let shot_fov_x = 50.0;
         let expected_shot_vfov = shot_vertical_fov(shot_fov_x);
 
@@ -2683,7 +2717,7 @@ mod tests {
 
     #[test]
     fn projectile_actor_tracks_moving_projectile_and_retains_impact_pose() {
-        use crate::combat::Combat;
+        use nvf_play::combat::Combat;
 
         let model = Arc::new(test_camera_model([0.0, -50.0, 10.0], bevy::math::Affine3A::IDENTITY, None));
         let mut shot_def = def(ShotActor::Projectile, ShotActor::Projectile, 0.0);
@@ -2753,8 +2787,8 @@ mod tests {
 
     #[test]
     fn fly_stage_ends_cleanly_on_projectile_impact_and_requires_projectile() {
-        use crate::combat::Combat;
-        use crate::vats_mode::CameraAsk;
+        use nvf_play::combat::Combat;
+        use nvf_play::vats_mode::CameraAsk;
         use fnv_game::camera_paths::CameraPathDef;
         use fnv_game::vats::VatsOutcome;
         use std::time::Duration;
@@ -2821,8 +2855,8 @@ mod tests {
 
     #[test]
     fn preroll_outcome_picks_path_reused_across_shoot_fly_hit_sequence() {
-        use crate::combat::Combat;
-        use crate::vats_mode::CameraAsk;
+        use nvf_play::combat::Combat;
+        use nvf_play::vats_mode::CameraAsk;
         use fnv_game::camera_paths::CameraPathDef;
         use fnv_game::cond::{Cmp, Condition, Operand, RunOn};
         use fnv_game::vats::VatsOutcome;
@@ -2939,7 +2973,7 @@ mod tests {
 
     #[test]
     fn stranger_camera_skips_generic_path_fallback_and_plays_distinct_stranger_path() {
-        use crate::vats_mode::CameraAsk;
+        use nvf_play::vats_mode::CameraAsk;
         use fnv_game::camera_paths::CameraPathDef;
         use fnv_game::cond::{Cmp, Condition, Operand, RunOn};
         use fnv_game::vats::VatsOutcome;
@@ -3026,7 +3060,7 @@ mod tests {
 
     #[test]
     fn skipped_shoot_ask_clears_stale_last_attack_path() {
-        use crate::vats_mode::CameraAsk;
+        use nvf_play::vats_mode::CameraAsk;
         use fnv_game::vats::VatsOutcome;
 
         const STALE_PATH: FormId = FormId(0x770);
@@ -3122,7 +3156,7 @@ mod tests {
         }
 
         let (mut app, dir) = kill_cam_test_app(script, VatsMode::default());
-        app.insert_resource(crate::tweaks::TweakSettings { kill_cam_outside_vats: true, ..Default::default() });
+        app.insert_resource(nvf_play::tweaks::TweakSettings { kill_cam_outside_vats: true, ..Default::default() });
         app.world_mut().resource_mut::<Time<Virtual>>().set_max_delta(Duration::from_secs(60));
         {
             let mut phys = app.world_mut().resource_mut::<PhysState>();
@@ -3131,7 +3165,7 @@ mod tests {
             phys.world.set_actor_volume(ENEMY_C.0, fnv_phys::HitVolume { feet: [-50.0, 240.0, 0.0], radius: 20.0, height: 120.0, dead: true });
         }
         let push_kill = |target: FormId| {
-            let mut kills = crate::combat::PLAYER_KILLS.lock().unwrap();
+            let mut kills = nvf_play::combat::PLAYER_KILLS.lock().unwrap();
             kills.clear();
             kills.push((target, WEAPON, Some(25)));
         };

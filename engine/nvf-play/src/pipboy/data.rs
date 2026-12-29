@@ -63,9 +63,9 @@
 
 pub mod marker;
 pub mod touch_map;
-pub(crate) mod model;
+pub mod model;
 pub(crate) mod outline;
-pub(crate) mod read;
+pub mod read;
 
 /// The name of the place at `loc` with the feet at `feet`, as the DATA tab names it
 /// ([`read::place_name`]: an interior's name, outdoors the map region's): for other

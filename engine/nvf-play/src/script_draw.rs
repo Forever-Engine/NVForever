@@ -479,7 +479,7 @@ pub(crate) fn sync(
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub(crate) mod tests {
     use super::*;
     use fnv_esm::raw::{write_subrecords, Subrecord};
@@ -495,10 +495,12 @@ pub(crate) mod tests {
         [&sig[..], &(payload.len() as u32).to_le_bytes(), &flags.to_le_bytes(), &fid.to_le_bytes(), &[0; 4], &15u16.to_le_bytes(), &[0; 2], &payload].concat()
     }
 
+    #[cfg(test)]
     fn group(label: [u8; 4], kind: i32, body: &[u8]) -> Vec<u8> {
         [&b"GRUP"[..], &((24 + body.len()) as u32).to_le_bytes(), &label, &kind.to_le_bytes(), &[0; 8], body].concat()
     }
 
+    #[cfg(test)]
     pub(crate) fn top(sig: &[u8; 4], body: &[u8]) -> Vec<u8> {
         group(*sig, 0, body)
     }

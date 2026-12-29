@@ -519,7 +519,7 @@ impl MoveStep {
     /// Puts this step between [`PlaySet::Input`] and [`PlaySet::Physics`]: done by each
     /// plugin that adds a system to it, so the system keeps that place in apps built
     /// without [`PlayerPlugin`] (tests), which chains the steps.
-    pub(crate) fn configure(self, app: &mut App) {
+    pub fn configure(self, app: &mut App) {
         app.configure_sets(Update, self.after(PlaySet::Input).before(PlaySet::Physics));
     }
 }
@@ -880,7 +880,7 @@ fn grab_cursor(
         Option<Res<crate::dialogue_menu::DialogueMenu>>,
         Option<Res<crate::tweaks::TweakSettings>>,
         Option<Res<crate::vats_mode::VatsMode>>,
-        Option<Res<crate::photo_mode::PhotoMode>>,
+        Option<Res<crate::camera_hooks::PhotoModeState>>,
     ),
     mut windows: Query<(&Window, &mut CursorOptions), With<PrimaryWindow>>,
     mut wanted_before: Local<Option<(bool, bool)>>,
@@ -1196,7 +1196,7 @@ impl Default for ReloadPace {
 /// What takes the mouse look away from the player: the free camera, Photo Mode and a live tool.
 type LookHolds<'w> = (
     Option<Res<'w, crate::free_cam::FreeCam>>,
-    Option<Res<'w, crate::photo_mode::PhotoMode>>,
+    Option<Res<'w, crate::camera_hooks::PhotoModeState>>,
     Option<Res<'w, crate::live_tool::LiveTool>>,
     Option<Res<'w, crate::codemod_p3f::Phase3fBridge>>,
     Option<Res<'w, crate::codemod_p3g::Phase3gBridge>>,
@@ -1434,7 +1434,7 @@ pub(crate) fn mouse_look(
     mut seat: ResMut<crate::furniture::PlayerSeat>,
     driven: Option<Res<ViewDriven>>,
     (free_cam, photo, live_tool, phase3f, phase3g): LookHolds<'_>,
-    kill_cam: Option<Res<crate::kill_cam::KillCam>>,
+    kill_cam: Option<Res<crate::camera_hooks::KillCamState>>,
     assist: Option<Res<crate::aim_assist::AimAssistState>>,
     (talk, switches, mut mouse_guard, gyro, platform, touch_switch, controller_aim, ads): LookContext<'_, '_>,
     (tweaks, mut smooth, without_focus, vanity, mut turned): (Option<Res<crate::tweaks::TweakSettings>>, Local<Vec2>, Option<Res<crate::split_screen::PlayerTwo>>, Option<Res<crate::vanity::Vanity>>, Option<ResMut<LookTurn>>),
@@ -1472,8 +1472,8 @@ pub(crate) fn mouse_look(
         return;
     }
     // The console's free camera takes the mouse (`crate::free_cam`), and so do photo mode
-    // (`crate::photo_mode`) and the weapon wheel while it is open (`crate::weapon_wheel`);
-    // a playing kill camera holds it (`crate::kill_cam`). A script's HUD cursor has the
+    // (`nvf_play_photo::photo_mode`) and the weapon wheel while it is open (`crate::weapon_wheel`);
+    // a playing kill camera holds it (`nvf_play_photo::kill_cam`). A script's HUD cursor has the
     // mouse too (ToggleHUDCursor, `crate::script_switches`), a live tool its panel
     // (`crate::live_tool`; the right stick does not turn the view either), an open
     // modal `ui-menus` panel (`crate::codemod_p3f`), and the Code Mod DevTools

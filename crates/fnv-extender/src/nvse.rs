@@ -125,6 +125,7 @@ fn weapon_field(name: &str) -> Option<(&'static str, &'static str)> {
 /// What this module adds to `Game`.
 pub trait NvseGame {
     fn biped_model_path_overrides(&self, armor: FormId) -> [Option<&str>; 2];
+    fn biped_model_list_override(&self, armor: FormId) -> Option<Vec<FormId>>;
     fn weapon_critical_damage_override(&self, weapon: FormId) -> Option<u32>;
     fn weapon_on_hit_override(&self, weapon: FormId) -> Option<u8>;
     fn weapon_flags1_override(&self, weapon: FormId) -> Option<u8>;
@@ -159,6 +160,18 @@ impl NvseGame for Game<'_> {
                 _ => None,
             }
         })
+    }
+
+    /// Resolve the session BIPL each time so edits to the selected list are visible.
+    /// An omitted list stores a null reference, distinct from an unchanged record.
+    fn biped_model_list_override(&self, armor: FormId) -> Option<Vec<FormId>> {
+        let list = match self.field_overrides.get(&(armor, "BIPL/".into()))? {
+            XVal::Ref(0) | XVal::Num(0.0) => return Some(Vec::new()),
+            XVal::Ref(id) => *id,
+            XVal::Num(n) if n.is_finite() && *n > 0.0 => *n as u32,
+            _ => return None,
+        };
+        Some(fnv_game::functions::list_members(self, FormId(list)))
     }
 
     /// Session critical damage used by both scripts and engine hit calculations.

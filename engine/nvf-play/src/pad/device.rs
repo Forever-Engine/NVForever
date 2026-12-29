@@ -572,6 +572,61 @@ impl Plugin for InputSwitchPlugin {
     }
 }
 
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_support {
+    use super::*;
+
+    pub fn keyboard(app: &mut App, code: KeyCode, down: bool, repeat: bool) {
+        use bevy::input::{keyboard::{Key, KeyboardInput}, ButtonState};
+        app.world_mut().write_message(KeyboardInput {
+            key_code: code, logical_key: match code {
+                KeyCode::Enter => Key::Enter,
+                KeyCode::ArrowRight => Key::ArrowRight,
+                KeyCode::AltLeft | KeyCode::AltRight => Key::Alt,
+                _ => Key::Character("x".into()),
+            },
+            state: if down { ButtonState::Pressed } else { ButtonState::Released },
+            text: None, repeat, window: Entity::PLACEHOLDER,
+        });
+    }
+
+    pub fn playing_app(device: InputDevice) -> (App, Entity) {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, bevy::input::InputPlugin, InputSwitchPlugin));
+        app.init_resource::<Bindings>().init_resource::<super::super::MenuKeys>();
+        app.insert_resource(crate::pause::Paused(true));
+        app.add_systems(PreUpdate, super::super::menu_keys.after(automatic));
+        let pad = app.world_mut().spawn(Gamepad::default()).id();
+        app.add_plugins(bevy::state::app::StatesPlugin)
+            .insert_state(crate::PlayState::Playing)
+            .init_resource::<crate::control::PlayerControl>()
+            .insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(std::time::Duration::from_millis(50)))
+            .add_systems(Update, crate::control::read_controls);
+        app.world_mut().resource_mut::<Bindings>().device = device;
+        app.world_mut().resource_mut::<crate::pause::Paused>().0 = false;
+        (app, pad)
+    }
+
+    pub fn control_button(app: &mut App, pad: Entity, device: InputDevice, control: crate::bindings::Control, down: bool) {
+        use bevy::input::{gamepad::{RawGamepadButtonChangedEvent, RawGamepadEvent}, mouse::MouseButtonInput, ButtonState};
+        let bindings = app.world().resource::<Bindings>();
+        if device == InputDevice::Controller {
+            let Some(super::super::PadInput::Button(b)) = bindings.pad(control) else { panic!("test needs a pad button") };
+            app.world_mut().write_message(RawGamepadEvent::Button(RawGamepadButtonChangedEvent::new(pad, b, if down { 1.0 } else { 0.0 })));
+        } else {
+            let binding = bindings.get(control);
+            if let Some(code) = binding.key {
+                keyboard(app, code, down, false);
+            } else {
+                app.world_mut().write_message(MouseButtonInput {
+                    button: binding.mouse.expect("test needs a mouse button"),
+                    state: if down { ButtonState::Pressed } else { ButtonState::Released }, window: Entity::PLACEHOLDER,
+                });
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     /// A race fixture can sample the real pre-existing held-touch state between
@@ -603,48 +658,15 @@ pub(crate) mod tests {
     }
 
     fn keyboard(app: &mut App, code: KeyCode, down: bool, repeat: bool) {
-        use bevy::input::{keyboard::{Key, KeyboardInput}, ButtonState};
-        app.world_mut().write_message(KeyboardInput {
-            key_code: code, logical_key: match code {
-                KeyCode::Enter => Key::Enter,
-                KeyCode::ArrowRight => Key::ArrowRight,
-                KeyCode::AltLeft | KeyCode::AltRight => Key::Alt,
-                _ => Key::Character("x".into()),
-            },
-            state: if down { ButtonState::Pressed } else { ButtonState::Released },
-            text: None, repeat, window: Entity::PLACEHOLDER,
-        });
+        super::test_support::keyboard(app, code, down, repeat);
     }
 
     pub(crate) fn playing_app(device: InputDevice) -> (App, Entity) {
-        let (mut app, pad) = app();
-        app.add_plugins(bevy::state::app::StatesPlugin)
-            .insert_state(crate::PlayState::Playing)
-            .init_resource::<crate::control::PlayerControl>()
-            .insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(std::time::Duration::from_millis(50)))
-            .add_systems(Update, crate::control::read_controls);
-        app.world_mut().resource_mut::<Bindings>().device = device;
-        app.world_mut().resource_mut::<crate::pause::Paused>().0 = false;
-        (app, pad)
+        super::test_support::playing_app(device)
     }
 
     pub(crate) fn control_button(app: &mut App, pad: Entity, device: InputDevice, control: crate::bindings::Control, down: bool) {
-        use bevy::input::{gamepad::{RawGamepadButtonChangedEvent, RawGamepadEvent}, mouse::MouseButtonInput, ButtonState};
-        let bindings = app.world().resource::<Bindings>();
-        if device == InputDevice::Controller {
-            let Some(super::super::PadInput::Button(b)) = bindings.pad(control) else { panic!("test needs a pad button") };
-            app.world_mut().write_message(RawGamepadEvent::Button(RawGamepadButtonChangedEvent::new(pad, b, if down { 1.0 } else { 0.0 })));
-        } else {
-            let binding = bindings.get(control);
-            if let Some(code) = binding.key {
-                keyboard(app, code, down, false);
-            } else {
-                app.world_mut().write_message(MouseButtonInput {
-                    button: binding.mouse.expect("test needs a mouse button"),
-                    state: if down { ButtonState::Pressed } else { ButtonState::Released }, window: Entity::PLACEHOLDER,
-                });
-            }
-        }
+        super::test_support::control_button(app, pad, device, control, down);
     }
 
     fn switch_from(app: &mut App, pad: Entity, device: InputDevice, down: bool) {
