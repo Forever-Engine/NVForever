@@ -902,7 +902,7 @@ getcellflag	nvse_gaps	implemented	Reads cell data and lighting inheritance flags
 getcellimagespace	nvse_gaps	implemented	Returns the cell's image space including overrides, or zero for no assignment.
 getcelllightingtemplate	nvse_jip4	partial	Returns LTMP session override or authored form, but no CELL check on arg 0.
 getcellnoisetexture	nvse_jip4	partial	Returns XNAM session override or authored string, but no CELL check and no engine consumer for the cell noise override.
-getcellnorthrotation	nvse_jip12	review	Returns the first NorthMarker static reference Z angle in degrees or 0 if absent. Live probe rg26_05_jip_world_impact_vel returned 0.0,0.0 for unloaded interior cells 0x000B9352 and 0x00164608 despite rotated NorthMarkers, differing from NVForever by_cell scan.
+getcellnorthrotation	nvse_jip12	partial	Visited cells return the negative marker Z angle in degrees, including after departure. Missing markers and non-cells return zero. Purge and reload unverified (jip-world-12.md, north).
 getcellowner	script	implemented	Returns the current owner of the calling reference's cell.
 getcellrefs	nvse_lu3	review	Lists refs of the given type/depth/taken in the given cell (player cell if omitted) via ref_walk_list. Only a depth-0 interior count in an explicit cell is tested; equality with GetRefs, depth > 0, taken flag, and default-cell behavior remain unprobed.
 getcellregions	nvse_small	implemented	Returns exterior CELL XCLR regions in record order (deduplicated overriding-plugin union when hNVSE merge is on at load), empty for interiors, tested
