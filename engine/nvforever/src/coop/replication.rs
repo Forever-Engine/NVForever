@@ -762,6 +762,9 @@ fn held_reference(on: fnv_phys::GripOn, world: &fnv_sim::World) -> Option<u32> {
 /// Anim: those come from the drawn actors): from its state, or its placement when it has
 /// none. `None` for a reference neither has.
 fn world_values(world: &fnv_sim::World, r: FormId, shared_items: bool) -> Option<Vec<Value>> {
+    if world.is_transient_reference(r) {
+        return None;
+    }
     let placed = world.placed.get(r);
     let (base, st) = match world.peek(r) {
         Some(st) => (st.base, Some(st)),
@@ -4535,6 +4538,17 @@ mod tests {
             for value in values {
                 super::apply(guest, &mut slow, &Change { reference: r.0, value }, None, &mut commands, false);
             }
+        }
+    }
+
+    #[test]
+    fn transient_references_are_omitted_from_world_values() {
+        let (mut host, _) = two_worlds();
+        let id = host.world.place(FormId(0x4300), None, [0.0; 3], [0.0; 3], 1).unwrap();
+        assert!(world_values(&host.world, id, true).is_some());
+        host.world.mark_transient_reference(id).unwrap();
+        for shared in [false, true] {
+            assert!(world_values(&host.world, id, shared).is_none());
         }
     }
 

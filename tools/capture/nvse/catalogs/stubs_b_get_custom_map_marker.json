@@ -1,7 +1,7 @@
 {
   "schema": "nvf.nvse.probe.catalog/1",
   "catalog_id": "stubs_b_get_custom_map_marker",
-  "description": "Read-only observer probe for JIP LN GetCustomMapMarker lifecycle: unset, placed, moved, and cleared via SetCustomMapMarker / ClearCustomMapMarker.",
+  "description": "Isolated observer probe for JohnnyGuitar GetCustomMapMarker lifecycle: unset, placed, moved, and cleared via SetCustomMapMarker / ClearCustomMapMarker.",
   "game_version": "Fallout: New Vegas 1.4.0.525 (040020D0)",
   "xnvse_version": "6.4.9",
   "official_masters": [
@@ -17,25 +17,22 @@
     "TribalPack.esm"
   ],
   "extender_versions": {
-    "JIP LN NVSE": "57.30 (5730)",
     "JohnnyGuitarNVSE": "528"
   },
   "batches": [
     {
       "id": "stubs_b_custom_map_marker",
       "title": "GetCustomMapMarker lifecycle (unset, set, moved, cleared)",
-      "extender": "JIP LN NVSE 57.30 + JohnnyGuitarNVSE 528",
+      "extender": "JohnnyGuitarNVSE 528",
       "required_plugins": [
-        "jip_nvse.dll",
         "johnnyguitar.dll"
       ],
       "probes": [
         {
           "id": "stubs_b_01_get_custom_map_marker_lifecycle",
           "bucket": "A",
-          "extender": "JIP LN NVSE 57.30 + JohnnyGuitarNVSE 528",
+          "extender": "JohnnyGuitarNVSE 528",
           "required_plugins": [
-            "jip_nvse.dll",
             "johnnyguitar.dll"
           ],
           "optional_extender": false,

@@ -59,7 +59,7 @@ pub struct Jg8State {
     /// SetCustomMapMarker's place: the worldspace (or interior cell) and the point.
     pub custom_marker: Option<(FormId, [f64; 3])>,
     /// Live transient dynamic reference representing the player's custom map marker
-    /// for JIP's `GetCustomMapMarker` (`0xFFxxxxxx`, excluded from generic snapshots
+    /// for JohnnyGuitar's `GetCustomMapMarker` (`0xFFxxxxxx`, excluded from generic snapshots
     /// because `CUSTOM_MARKER_SAVE_HOOK` persists `custom_marker`).
     pub custom_marker_ref: Option<FormId>,
     /// The wait menu was opened as a sleep (the engine sets it as it opens the menu).
@@ -72,13 +72,19 @@ pub struct Jg8State {
 const MAP_MARKER_BASE: FormId = FormId(0x0000_0010);
 
 impl Game<'_> {
-    /// Place or move the player's custom map marker to `pos` in `space` (a worldspace or
-    /// interior cell), keeping a live transient dynamic reference for `GetCustomMapMarker`
-    /// [documented: GetCustomMapMarker; observed: `w6d3p2_21` returns a non-null ref while
-    /// set and `0` after `ClearCustomMapMarker`; reusing the transient ref on move is
-    /// hypothesis].
-    pub fn set_custom_map_marker(&mut self, space: FormId, pos: [f64; 3]) -> Option<FormId> {
-        self.other.jg8.custom_marker = Some((space, pos));
+    /// Reconcile JohnnyGuitar's private marker in the played world. UI and save
+    /// code only own the coordinates. [hypothesis] Moving keeps the same reference.
+    pub fn custom_map_marker_ref(&mut self) -> Option<FormId> {
+        let live = self.other.jg8.custom_marker_ref.take().filter(|&id| {
+            self.world.is_transient_reference(id)
+                && self.world.peek(id).is_some_and(|s| s.base == MAP_MARKER_BASE && !s.deleted())
+        });
+        let Some((space, pos)) = self.other.jg8.custom_marker else {
+            if let Some(id) = live {
+                let _ = self.world.set_deleted(id, true);
+            }
+            return None;
+        };
         let pos32 = [pos[0] as f32, pos[1] as f32, pos[2] as f32];
         let cell = if self.data.sig(space) == Some(*b"WRLD") {
             self.world
@@ -88,35 +94,23 @@ impl Game<'_> {
         } else {
             Some(space)
         };
-        if let Some(r) = self.other.jg8.custom_marker_ref.filter(|&r| self.world.peek(r).is_some_and(|s| !s.deleted())) {
-            if let Ok(s) = self.world.get(r) {
+        let id = if let Some(id) = live {
+            if self.world.peek(id).is_some_and(|s| s.cell != cell || s.pos != pos32) {
+                let s = self.world.get(id).ok()?;
                 s.cell = cell;
                 s.pos = pos32;
             }
-            return Some(r);
-        }
-        if self.world.forms.sig(MAP_MARKER_BASE) != Some(*b"STAT") {
-            return None;
-        }
-        let r = self.world.place(MAP_MARKER_BASE, cell, pos32, [0.0; 3], 1).ok()?;
-        let _ = self.world.mark_transient_reference(r);
-        self.other.jg8.custom_marker_ref = Some(r);
-        Some(r)
-    }
-
-    /// Clear the player's custom map marker and delete its transient dynamic reference.
-    pub fn clear_custom_map_marker(&mut self) {
-        self.other.jg8.custom_marker = None;
-        if let Some(r) = self.other.jg8.custom_marker_ref.take() {
-            let _ = self.world.set_deleted(r, true);
-        }
-    }
-
-    /// Live reference of the player's active custom map marker (`GetCustomMapMarker`),
-    /// or `None` when no custom marker is placed.
-    pub fn custom_map_marker_ref(&self) -> Option<FormId> {
-        self.other.jg8.custom_marker?;
-        self.other.jg8.custom_marker_ref.filter(|&r| self.world.peek(r).is_some_and(|s| !s.deleted()))
+            id
+        } else {
+            if self.world.forms.sig(MAP_MARKER_BASE) != Some(*b"STAT") {
+                return None;
+            }
+            let id = self.world.place(MAP_MARKER_BASE, cell, pos32, [0.0; 3], 1).ok()?;
+            self.world.mark_transient_reference(id).ok()?;
+            id
+        };
+        self.other.jg8.custom_marker_ref = Some(id);
+        Some(id)
     }
 
     /// Whether a handler of `ev` is set (to skip the work of an event no one hears).

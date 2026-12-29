@@ -581,12 +581,11 @@ fn get_custom_map_marker_lifecycle_place_move_clear_and_reload() {
     assert_eq!(g.world.peek(m2).expect("marker exists").pos, [500.0, 600.0, 700.0]);
     assert_eq!(g.custom_map_marker(), Some((FormId(CELL_A), [500.0, 600.0, 700.0])));
 
-    // 4. Save/reload simulation: snapshot excludes the transient ref; restoring via
-    // set_custom_map_marker (as restore_custom_marker does) recreates a live ref.
+    // Restore coordinates only, then let the getter recreate the transient ref.
     let saved = g.custom_map_marker().expect("saved marker");
     let mut reloaded = game(&f);
     assert_eq!(ref_of(&mut reloaded, "GetCustomMapMarker"), FormId(0));
-    reloaded.set_custom_map_marker(saved.0, saved.1);
+    reloaded.other.jg8.custom_marker = Some(saved);
     let m_reloaded = ref_of(&mut reloaded, "GetCustomMapMarker");
     assert_ne!(m_reloaded, FormId(0), "reloaded game must expose restored custom marker ref");
     assert_eq!(reloaded.world.peek(m_reloaded).unwrap().pos, [500.0, 600.0, 700.0]);
@@ -596,6 +595,27 @@ fn get_custom_map_marker_lifecycle_place_move_clear_and_reload() {
     assert_eq!(ref_of(&mut g, "GetCustomMapMarker"), FormId(0));
     assert_eq!(g.custom_map_marker(), None);
     assert!(g.world.peek(m1).is_some_and(|s| s.deleted()), "cleared marker ref must be marked deleted");
+}
+
+#[test]
+fn get_custom_map_marker_rejects_foreign_references() {
+    let f = fixture();
+    for (base, transient) in [(MAP_MARKER, false), (XMARKER, true)] {
+        let mut g = game(&f);
+        let other = g.world.place(FormId(base), None, [4.0; 3], [0.0; 3], 1).unwrap();
+        if transient {
+            g.world.mark_transient_reference(other).unwrap();
+        }
+        g.other.jg8.custom_marker_ref = Some(other);
+        g.other.jg8.custom_marker = Some((FormId(CELL_A), [8.0; 3]));
+        let own = ref_of(&mut g, "GetCustomMapMarker");
+        assert_ne!(own, other);
+        assert!(g.world.is_transient_reference(own));
+        assert_eq!(g.world.peek(other).unwrap().pos, [4.0; 3]);
+        g.other.jg8.custom_marker_ref = Some(other);
+        assert_eq!(n(&mut g, "ClearCustomMapMarker"), 1.0);
+        assert!(!g.world.peek(other).unwrap().deleted());
+    }
 }
 
 #[test]
