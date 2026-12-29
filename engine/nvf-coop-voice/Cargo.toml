@@ -16,6 +16,7 @@ rodio = { version = "0.22", default-features = false, features = ["mp3", "vorbis
 # Opus codec (vendored at restsend/opus-rs commit 91f7e865; BSD-3-Clause;
 # docs/design/dependencies.md, engine/vendor/README.md).
 opus-rs = { path = "../vendor/opus-rs" }
+workspace-hack.workspace = true
 
 [dev-dependencies]
 fnv-collide.workspace = true

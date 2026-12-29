@@ -5862,6 +5862,7 @@ dependencies = [
  "naga",
  "nvf-rtgi",
  "texpresso",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -5876,6 +5877,7 @@ dependencies = [
  "fnv-util",
  "fnv-vfs",
  "fnv-world",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -5908,6 +5910,7 @@ dependencies = [
  "socket2",
  "tungstenite",
  "ureq",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -5922,6 +5925,7 @@ dependencies = [
  "opus-rs",
  "proptest",
  "rodio",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -6011,6 +6015,7 @@ dependencies = [
  "tracing-subscriber",
  "wat",
  "windows-sys 0.61.2",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -6038,6 +6043,7 @@ dependencies = [
  "serde",
  "serde_json",
  "toml",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -6057,6 +6063,7 @@ dependencies = [
  "texpresso",
  "tracing",
  "wgpu",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -6083,6 +6090,7 @@ name = "nvf-shader-types"
 version = "0.10.1"
 dependencies = [
  "bevy",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -6112,6 +6120,7 @@ dependencies = [
  "bevy_egui",
  "fnv-util",
  "nvf-ui",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -6132,6 +6141,7 @@ dependencies = [
  "serde_json",
  "tiny-skia",
  "uuid",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -6141,6 +6151,7 @@ dependencies = [
  "bevy",
  "fnv-font",
  "fnv-ui",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -6153,6 +6164,7 @@ dependencies = [
  "fnv-nif",
  "fnv-vfs",
  "nvf-assets",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -6243,6 +6255,7 @@ dependencies = [
  "windows-sys 0.61.2",
  "winit",
  "winresource",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -10274,6 +10287,76 @@ dependencies = [
  "group",
  "hybrid-array",
  "primefield",
+]
+
+[[package]]
+name = "workspace-hack"
+version = "0.10.1"
+dependencies = [
+ "arrayvec",
+ "bitflags 2.13.2",
+ "block2 0.6.2",
+ "bytemuck",
+ "chacha20",
+ "core-foundation-sys",
+ "crossbeam-utils",
+ "digest 0.11.3",
+ "dispatch2",
+ "either",
+ "fixedbitset",
+ "foldhash 0.2.0",
+ "getrandom 0.4.3",
+ "half",
+ "hashbrown 0.17.1",
+ "icu_locale_core",
+ "icu_provider",
+ "indexmap",
+ "libc",
+ "linux-raw-sys 0.12.1",
+ "litemap",
+ "log",
+ "memchr",
+ "nix",
+ "num-traits",
+ "objc2 0.6.5",
+ "objc2-core-foundation",
+ "once_cell",
+ "potential_utf",
+ "proc-macro2",
+ "quote",
+ "rand",
+ "raw-window-handle",
+ "read-fonts",
+ "regex-automata",
+ "regex-syntax",
+ "rustix 1.1.5",
+ "serde",
+ "serde_core",
+ "serde_json",
+ "skrifa",
+ "smallvec",
+ "stable_deref_trait",
+ "syn 2.0.119",
+ "syn 3.0.6",
+ "tinystr",
+ "toml",
+ "toml_datetime",
+ "toml_parser",
+ "tracing",
+ "tracing-core",
+ "tracing-log",
+ "tracing-subscriber",
+ "typenum",
+ "uuid",
+ "windows",
+ "windows-sys 0.61.2",
+ "winnow",
+ "writeable",
+ "yoke",
+ "zerocopy",
+ "zerofrom",
+ "zerotrie",
+ "zerovec",
 ]
 
 [[package]]

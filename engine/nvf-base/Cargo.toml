@@ -19,3 +19,4 @@ fnv-ui.workspace = true
 fnv-util.workspace = true
 # What the game files gave under a loading screen (loading.rs, LoadPhases).
 fnv-vfs.workspace = true
+workspace-hack.workspace = true

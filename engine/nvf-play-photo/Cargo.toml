@@ -24,6 +24,7 @@ toml = { version = "1", default-features = false, features = ["parse", "display"
 # fnv-game already builds (docs/design/dependencies.md), no second copy.
 jiff = "1"
 rand_core = "0.9"
+workspace-hack.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 rfd = { version = "0.15", default-features = false, features = ["common-controls-v6"] }

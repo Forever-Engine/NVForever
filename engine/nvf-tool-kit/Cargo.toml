@@ -11,6 +11,7 @@ bevy.workspace = true
 bevy_egui.workspace = true
 fnv-util.workspace = true
 nvf-ui.workspace = true
+workspace-hack.workspace = true
 
 [dev-dependencies]
 nvf-ui = { workspace = true, features = ["test-support"] }
