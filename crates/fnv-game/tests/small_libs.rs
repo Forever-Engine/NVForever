@@ -2368,3 +2368,86 @@ fn smooth_ironsights_value_shims_round_trip_and_reset_on_new_session() {
     assert_eq!(q(&mut g_reloaded, "SetFunctionValue (GetSmoothIronsightsValue 0)"), n(0.0));
     assert_eq!(q(&mut g_reloaded, "SetFunctionValue (GSIV 1)"), n(0.0));
 }
+
+#[test]
+fn comparenames_handles_sign_case_null_unnamed_overrides_and_clones() {
+    let cell = record(b"CELL", 0, 0x300, &[sub(b"EDID", z("CmpCell"))]);
+    let refs = [
+        record(b"REFR", 0x0400, 0x310, &[sub(b"EDID", z("RefA")), sub(b"NAME", 0x200u32.to_le_bytes().to_vec()), sub(b"DATA", vec![0; 24])]),
+        record(b"REFR", 0x0400, 0x311, &[sub(b"EDID", z("RefUnnamed")), sub(b"NAME", 0x203u32.to_le_bytes().to_vec()), sub(b"DATA", vec![0; 24])]),
+    ]
+    .concat();
+    let children = group(0x300u32.to_le_bytes(), 6, &group(0x300u32.to_le_bytes(), 9, &refs));
+    let base_bytes = [
+        tes4(),
+        top(
+            b"MISC",
+            &[
+                record(b"MISC", 0, 0x200, &[sub(b"EDID", z("ItemA")), sub(b"FULL", z("Beta"))]),
+                record(b"MISC", 0, 0x201, &[sub(b"EDID", z("ItemB")), sub(b"FULL", z("Gamma"))]),
+                record(b"MISC", 0, 0x202, &[sub(b"EDID", z("ItemALower")), sub(b"FULL", z("BETA"))]),
+                record(b"MISC", 0, 0x203, &[sub(b"EDID", z("ItemUnnamed"))]),
+            ]
+            .concat(),
+        ),
+        top(b"CELL", &group(0i32.to_le_bytes(), 2, &group(0i32.to_le_bytes(), 3, &[cell, children].concat()))),
+    ]
+    .concat();
+    let over_tes4 = record(
+        b"TES4",
+        0,
+        0,
+        &[
+            sub(b"HEDR", [1.34f32.to_le_bytes().to_vec(), 0u32.to_le_bytes().to_vec(), 0u32.to_le_bytes().to_vec()].concat()),
+            sub(b"MAST", z("CmpBase.esm")),
+            sub(b"DATA", vec![0; 8]),
+        ],
+    );
+    // Winning override reverses alphabetical order vs base ("Gamma" > "Beta" becomes "Aardvark" < "Beta").
+    let over_bytes = [
+        over_tes4,
+        top(b"MISC", &record(b"MISC", 0, 0x201, &[sub(b"EDID", z("ItemB")), sub(b"FULL", z("Aardvark"))])),
+    ]
+    .concat();
+    let plugins = [
+        Plugin::parse(&base_bytes, "CmpBase.esm".into()).unwrap(),
+        Plugin::parse(&over_bytes, "CmpOverride.esp".into()).unwrap(),
+    ];
+    let lo = LoadOrder::new(&plugins).unwrap();
+    let schema = Schema::load_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../../schemas/fnv")).unwrap();
+    let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../schemas/script/functions.json");
+    let j: Json = serde_json::from_str(&std::fs::read_to_string(&p).unwrap()).unwrap();
+    let table = FunctionTable::load(&p).unwrap();
+    let forms = FormStore::build(&lo, &schema);
+    let refs = RefTable::build(&lo, &schema);
+    let data = GameData::build(&lo, &schema, table, &j, &refs);
+    let f = Fixture { data, forms, refs };
+    let mut g = game(&f);
+
+    // Sign convention (args[1] vs args[0]), calling-ref default, case-folding, and winning-override reversal
+    // (before any runtime SetName, so ignoring the winning override would flip these signs).
+    assert_eq!(q(&mut g, "SetFunctionValue (CompareNames ItemA ItemA)"), n(0.0));
+    assert_eq!(q(&mut g, "SetFunctionValue (CompareNames ItemA ItemB)"), n(-1.0)); // "Aardvark" < "Beta"
+    assert_eq!(q(&mut g, "SetFunctionValue (CompareNames ItemB ItemA)"), n(1.0)); // "Beta" > "Aardvark"
+    assert_eq!(q(&mut g, "SetFunctionValue (RefA.CompareNames ItemB)"), n(1.0)); // placed "Beta" > "Aardvark"
+    assert_eq!(q(&mut g, "SetFunctionValue (CompareNames ItemA ItemALower)"), n(0.0)); // "BETA" == "Beta"
+
+    // Live-observed null controls (fix_cmp_01_comparenames).
+    assert_eq!(q(&mut g, "ref rNull\nlet rNull := 0\nSetFunctionValue (CompareNames rNull rNull)"), n(0.0));
+    assert_eq!(q(&mut g, "ref rNull\nlet rNull := 0\nSetFunctionValue (CompareNames rNull ItemA)"), n(0.0));
+    assert_eq!(q(&mut g, "ref rNull\nlet rNull := 0\nSetFunctionValue (CompareNames ItemA rNull)"), n(-2.0));
+    assert_eq!(q(&mut g, "ref rNull\nlet rNull := 0\nSetFunctionValue (RefA.CompareNames rNull)"), n(0.0));
+    assert_eq!(q(&mut g, "ref rNull\nlet rNull := 0\nSetFunctionValue (RefA.CompareNames ItemA rNull)"), n(-2.0));
+
+    // Live-observed unnamed controls (fix_cmp_01_comparenames).
+    assert_eq!(q(&mut g, "SetFunctionValue (CompareNames ItemUnnamed ItemA)"), n(0.0));
+    assert_eq!(q(&mut g, "SetFunctionValue (CompareNames ItemA ItemUnnamed)"), n(0.0));
+    assert_eq!(q(&mut g, "SetFunctionValue (CompareNames ItemUnnamed ItemUnnamed)"), n(0.0));
+    assert_eq!(q(&mut g, "SetFunctionValue (RefA.CompareNames ItemUnnamed)"), n(0.0));
+    assert_eq!(q(&mut g, "SetFunctionValue (RefUnnamed.CompareNames ItemA)"), n(0.0));
+
+    // TempCloneForm inherits base FULL, and runtime SetName flips ordering cleanly.
+    assert_eq!(q(&mut g, "ref cA\nlet cA := TempCloneForm ItemA\nSetFunctionValue (CompareNames ItemB cA)"), n(1.0)); // "Beta" > "Aardvark"
+    q(&mut g, r#"SetName "Zeta" ItemB"#);
+    assert_eq!(q(&mut g, "SetFunctionValue (CompareNames ItemA ItemB)"), n(1.0)); // "Zeta" > "Beta"
+}
