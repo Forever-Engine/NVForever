@@ -99,6 +99,9 @@ pub struct GapsState {
     /// resources (`bLocalizedDTDR`, `bSneakBoundingBoxFix`, `bLoadScreenFix`,
     /// `bQttSelectShortKeys`), used when no script override is set.
     pub engine_optional_patches: HashMap<&'static str, bool>,
+    /// Per-actor X/Y tilt angles in degrees (`SetActorTiltAngle` / `GetActorTiltAngle`;
+    /// Z is never stored and always reads 0) [observed: 2026-12-28, sb_03_actor_tilt_angle].
+    pub actor_tilt: HashMap<FormId, [f64; 2]>,
 }
 
 /// Live-verified JIP LN 57.30 `[GamePatches]` optional patch names and their exact

@@ -5083,6 +5083,77 @@ fn a_fighter_keeps_within_reach_of_a_target_backing_away() {
     }
 }
 
+/// A creature (own distance 93, keeping 84 off with `keep_off`) chasing a player who backs
+/// away at `speed` units/s for 2 s and then stands for 1 s: the nearest it came.
+fn nearest_in_a_chase(speed: f32, keep_off: Option<f32>, dt: f32) -> f32 {
+    let f = fixture();
+    let mut s = sim(&f, &[R_SB_NOTHING]);
+    s.run(1.0);
+    let actor = FormId(R_SB_NOTHING);
+    let start = s.feet(R_SB_NOTHING);
+    let to = [POST_TARGET[0] - start[0], POST_TARGET[1] - start[1]];
+    let len = to[0].hypot(to[1]);
+    let dir = [to[0] / len, to[1] / len];
+    assert!(len > 120.0 + speed * 2.0, "room to back away: {len}");
+    let (stops, mut nearest) = ((2.0 / dt) as usize, f32::INFINITY);
+    for i in 0..stops + (1.0 / dt) as usize {
+        let gone = 120.0 + speed * dt * i.min(stops) as f32;
+        let at = [start[0] + dir[0] * gone, start[1] + dir[1] * gone, start[2]];
+        s.game.time += f64::from(dt);
+        fighting(&mut s, R_SB_NOTHING, at);
+        // Its chase distance while the target backs away, its usual one after.
+        s.game.awareness.engage.insert(actor, (if i <= stops { 84.0 / fnv_ai::alert::STOP_SHORT } else { 104.0 }, 110.0));
+        if let Some(k) = keep_off {
+            s.game.awareness.keep_off.insert(actor, k);
+        }
+        s.ai.update_moved(&mut s.game, &s.nav, dt, &mut OnFoot);
+        nearest = nearest.min(dist(s.feet(R_SB_NOTHING), at));
+    }
+    nearest
+}
+
+#[test]
+fn a_creature_keeps_its_length_off_a_target_that_backs_away_and_stops() {
+    // #10552: it ran on into a target that stopped.
+    for speed in [70.0, 150.0] {
+        // At 60, 30 and 15 frames a second alike: no step ends past its distance.
+        for dt in [1.0 / 60.0, 1.0 / 30.0, 1.0 / 15.0] {
+            let nearest = nearest_in_a_chase(speed, Some(84.0), dt);
+            assert!(nearest > 83.9, "backing away at {speed}, {dt} s a frame: came to {nearest}");
+            assert!(nearest < 94.0, "backing away at {speed}, {dt} s a frame: it does close in, to {nearest}");
+        }
+    }
+}
+
+#[test]
+fn within_its_distance_a_creature_goes_no_faster_than_its_target() {
+    use fnv_ai::alert::chase_speed;
+    assert_eq!(chase_speed(400.0, 120.0, 93.0, [0.0, 150.0]), 400.0, "it catches up at its own pace");
+    assert_eq!(chase_speed(400.0, 90.0, 93.0, [0.0, 150.0]), 150.0);
+    assert_eq!(chase_speed(100.0, 90.0, 93.0, [0.0, 150.0]), 100.0, "never faster than it can");
+    assert_eq!(chase_speed(400.0, 90.0, 93.0, [0.0, 20.0]), 400.0, "a target that stands");
+}
+
+/// #10552: a creature's step back from its target keeps it facing it, as a person's or
+/// another's does not.
+#[test]
+fn a_creature_steps_back_facing_its_target() {
+    use fnv_game::combat_group::PostKind;
+    let f = fixture();
+    let start = sim(&f, &[R_SB_NOTHING]).feet(R_SB_NOTHING);
+    let to = [POST_TARGET[0] - start[0], POST_TARGET[1] - start[1]];
+    let len = to[0].hypot(to[1]);
+    let back = [start[0] - to[0] / len * 60.0, start[1] - to[1] / len * 60.0, start[2]];
+    for creature in [true, false] {
+        let mut s = fighter_with_post(&f, 2000.0, back, PostKind::BackOff);
+        if creature {
+            s.game.awareness.keep_off.insert(FormId(R_SB_NOTHING), 0.0);
+        }
+        fight_on(&mut s, 0.5, &mut OnFoot);
+        assert_eq!(s.ai.agents[&FormId(R_SB_NOTHING)].walker.sidestep, creature);
+    }
+}
+
 #[test]
 fn a_fighter_chases_its_detected_target_where_it_is_not_where_it_was_measured() {
     // #2163: detection measures a target a few times a second; the player has moved on

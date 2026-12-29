@@ -1321,6 +1321,14 @@ mod tests {
         assert_eq!(own.clone().with_mod_second(Some(&ModSecondAction { mod_id: "m".into(), target: 0x501, word: "Other".into(), activate_word: None }), None), own);
     }
 
+    #[test]
+    fn crosshair_prompt_tracks_name_and_action_without_refresh() {
+        let shown = Some(prompt("Use", "Valve", None));
+        assert_eq!(shown, Some(prompt("Use", "Valve", None)));
+        assert_ne!(shown, Some(prompt("Use", "Switch", None)));
+        assert_ne!(shown, Some(prompt("Turn", "Valve", None)));
+    }
+
     fn prompt(action: &str, name: &str, figures: Option<[&str; 2]>) -> Prompt {
         Prompt { action: action.into(), name: name.into(), figures: figures.map(|f| f.map(String::from)), crime: false, key: String::new(), note: None, grey: false, second: None }
     }

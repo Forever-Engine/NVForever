@@ -403,8 +403,8 @@ engine if needed, and delete the item here.
       `ref`, alone or as an `if` condition, let the script go on (the next line ran). Ours
       stopped the script (scripts.md §4.2). An object script run by the game goes on too:
       the Nellis artillery trigger's script makes such a call every frame and the
-      original's barrage fires (issue #1600). Ours goes on since 2026-11-05. Still open:
-      a quest script.
+      original's barrage fires (issue #1600). Ours goes on since 2026-11-05. A quest
+      script stops there (observer check 10551-extender-call-on-an-empty-reference).
     - Return ends one block only.
     - Scripted items in other inventories don't run.
     - Message boxes don't freeze the player, and MenuMode 1002 is our guess.

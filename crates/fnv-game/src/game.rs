@@ -3912,6 +3912,9 @@ pub struct Game<'a> {
     /// xNVSE's `RuntimeScriptError` handlers are running: an error raised meanwhile is
     /// traced but not dispatched again (`crate::xnvse_runtime_error`, #9156).
     pub(crate) runtime_error_dispatching: bool,
+    /// The last error each script unit reported, kept only with the native Mods page on:
+    /// its log says why a mod is not listed (`crate::mcm_shim::missing_legacy_mods`).
+    pub(crate) mcm_script_errors: BTreeMap<String, String>,
     /// The (script record, opcode) pairs whose call on an empty reference was already
     /// traced: a record's script runs every frame, so the failure is traced the first
     /// time only (`Exec::call`). Not part of the saved state.
@@ -5494,6 +5497,7 @@ impl<'a> Game<'a> {
             stack_hop: STACK_HOP,
             stop_run: false,
             runtime_error_dispatching: false,
+            mcm_script_errors: BTreeMap::new(),
             empty_ref_traced: BTreeSet::new(),
             package_scan_due: 0.0,
             package_queue: BTreeSet::new(),
@@ -5564,6 +5568,12 @@ impl<'a> Game<'a> {
             EventKind::ScriptError { error, .. } if self.runtime_error_wanted() => Some(error.clone()),
             _ => None,
         };
+        if let EventKind::ScriptError { unit, error } = &kind {
+            // Many scripts fail the same way every run: written once per new error.
+            if self.cfg.native_mcm && self.mcm_script_errors.get(unit) != Some(error) {
+                self.mcm_script_errors.insert(unit.clone(), error.clone());
+            }
+        }
         let chatter = matches!(&kind, EventKind::LineStarted { topic, .. } if self.chatter_topic(*topic));
         if crate::softlock::story(&kind, chatter) {
             self.softlock_seen.story += 1;

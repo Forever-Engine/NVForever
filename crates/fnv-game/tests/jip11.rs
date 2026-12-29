@@ -532,3 +532,65 @@ fn optional_patch_api_defaults_case_insensitive_coercion_unknown_and_live_tweaks
     assert_eq!(g.optional_patch_override("bLocalizedDTDR"), Some(false));
     assert_eq!(n(&mut g, "GetOptionalPatch \"bLocalizedDTDR\""), 0.0);
 }
+
+#[test]
+fn actor_tilt_angle_requires_a_loaded_actor_cell() {
+    let f = fixture();
+    let mut g = game(&f);
+    g.set_loaded(Default::default());
+    assert_eq!(n(&mut g, "MarkRef.SetActorTiltAngle X 20"), 0.0);
+    assert_eq!(n(&mut g, "MarkRef.GetActorTiltAngle X"), 0.0);
+    assert!(!g.gaps.actor_tilt.contains_key(&FormId(MARK)));
+
+    g.set_loaded([FormId(CELL)].into());
+    assert_eq!(n(&mut g, "MarkRef.GetActorTiltAngle X"), 0.0);
+    assert_eq!(n(&mut g, "MarkRef.SetActorTiltAngle X 20"), 0.0);
+    assert_eq!(n(&mut g, "MarkRef.GetActorTiltAngle X"), 20.0);
+    g.set_loaded(Default::default());
+    assert_eq!(n(&mut g, "MarkRef.GetActorTiltAngle X"), 0.0);
+    n(&mut g, "MarkRef.SetActorTiltAngle X 5");
+    g.set_loaded([FormId(CELL)].into());
+    assert_eq!(n(&mut g, "MarkRef.GetActorTiltAngle X"), 20.0);
+}
+
+#[test]
+fn actor_tilt_angle_stores_xy_on_actors_ignores_z_and_non_actors() {
+    let f = fixture();
+    let mut g = game(&f);
+
+    g.set_loaded([FormId(CELL)].into());
+    // Initial values on PlayerRef and NPC (MarkRef) are 0.
+    assert_eq!(n(&mut g, "player.GetActorTiltAngle X"), 0.0);
+    assert_eq!(n(&mut g, "player.GetActorTiltAngle Y"), 0.0);
+    assert_eq!(n(&mut g, "player.GetActorTiltAngle Z"), 0.0);
+    assert_eq!(n(&mut g, "MarkRef.GetActorTiltAngle X"), 0.0);
+
+    // SetActorTiltAngle returns 0, stores X and Y, and ignores Z.
+    assert_eq!(n(&mut g, "player.SetActorTiltAngle X 15.0"), 0.0);
+    assert_eq!(n(&mut g, "player.SetActorTiltAngle Y -10.0"), 0.0);
+    assert_eq!(n(&mut g, "player.SetActorTiltAngle Z 25.0"), 0.0);
+    assert_eq!(n(&mut g, "player.GetActorTiltAngle X"), 15.0);
+    assert_eq!(n(&mut g, "player.GetActorTiltAngle Y"), -10.0);
+    assert_eq!(n(&mut g, "player.GetActorTiltAngle Z"), 0.0);
+
+    assert_eq!(n(&mut g, "MarkRef.SetActorTiltAngle X 20.0"), 0.0);
+    assert_eq!(n(&mut g, "MarkRef.GetActorTiltAngle X"), 20.0);
+    assert_eq!(g.gaps.actor_tilt.get(&FormId(MARK)), Some(&[20.0, 0.0]));
+
+    // Persists across game ticks.
+    g.tick();
+    assert_eq!(n(&mut g, "player.GetActorTiltAngle X"), 15.0);
+    assert_eq!(n(&mut g, "player.GetActorTiltAngle Y"), -10.0);
+    assert_eq!(n(&mut g, "MarkRef.GetActorTiltAngle X"), 20.0);
+
+    // Non-actor reference (placed armor HatRef) reads 0 and ignores SetActorTiltAngle.
+    assert_eq!(n(&mut g, "HatRef.GetActorTiltAngle X"), 0.0);
+    assert_eq!(n(&mut g, "HatRef.SetActorTiltAngle X 12.0"), 0.0);
+    assert_eq!(n(&mut g, "HatRef.GetActorTiltAngle X"), 0.0);
+    assert!(!g.gaps.actor_tilt.contains_key(&FormId(HAT_REF)));
+
+    // Zeroing both axes cleans up the actor_tilt map entry.
+    assert_eq!(n(&mut g, "player.SetActorTiltAngle X 0.0"), 0.0);
+    assert_eq!(n(&mut g, "player.SetActorTiltAngle Y 0.0"), 0.0);
+    assert!(!g.gaps.actor_tilt.contains_key(&FormId::PLAYER_REF), "zeroed tilt cleans up entry");
+}

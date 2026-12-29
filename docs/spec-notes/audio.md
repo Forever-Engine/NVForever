@@ -417,7 +417,9 @@ surface's impact material, and plays that IPCT's sounds (combat-rules.md §16).
   (the last two by default, not by name). Terrain has no code and counts as dirt
   [design].
 - **Actors** take their base's Impact Material Type (NPC_ and CREA `NAM4`, the same
-  twelve in the same order [documented: xEdit]), organic without one [design]. Read
+  twelve in the same order [documented: xEdit]), organic without one [design]; Mr.
+  House's and Yes Man's screens, organic by it, count as glass [design, #10555:
+  actor-flags.md §11]. Read
   [observed, load order]: organic 5,565, metal 487, organic bug 318, hollow metal 40,
   organic glow 34, stone 8, grass 3. Before this every actor counted as organic.
 - Destructible and loose objects go through the same path as walls: the impact is
