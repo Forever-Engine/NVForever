@@ -6202,6 +6202,7 @@ mod tests {
             rush: None,
             lunge_rolled: false,
             lunge_at: 0.0,
+            run_up: RunUp::default(),
             target_feet: None,
             target_velocity: [0.0, 0.0],
             anchor: [100.0, 200.0, 0.0],
