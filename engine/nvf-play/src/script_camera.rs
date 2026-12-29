@@ -28,6 +28,12 @@ fn aim(from: [f32; 3], to: [f32; 3]) -> (f32, f32) {
     (d[0].atan2(d[1]), d[2].atan2(flat.max(1e-6)))
 }
 
+/// Convert ITR `SetCameraAngle` Euler degrees `[x_pitch, y_roll, z_heading]` into the
+/// Bevy camera quaternion matching `natural_rotation` (`[-pitch, roll, -yaw]`) [design].
+pub(crate) fn itr_camera_rotation(deg: [f32; 3]) -> Quat {
+    Quat::from_euler(EulerRot::YXZ, -deg[2].to_radians(), -deg[0].to_radians(), deg[1].to_radians())
+}
+
 pub(crate) fn script_camera(mut script: Option<ResMut<ScriptState>>, control: Res<PlayerControl>, mut cams: Query<(&mut Transform, &Projection), With<PlayerCamera>>) {
     let Some(rt) = script.as_deref_mut().and_then(|s| s.rt.as_mut()) else { return };
     let Ok((mut t, projection)) = cams.single_mut() else { return };
@@ -68,10 +74,68 @@ pub(crate) fn script_camera(mut script: Option<ResMut<ScriptState>>, control: Re
             t.rotation = Quat::from_euler(EulerRot::YXZ, -heading, pitch, roll);
         }
     }
+    // ITR `SetCameraAngle enable x y z`: override the camera orientation in degrees
+    // (unless fly cam owns the camera) [documented: SetCameraAngle; design].
+    if !fly {
+        if let Some([x, y, z]) = rt.game.other.itr.camera_angle {
+            t.rotation = itr_camera_rotation([x as f32, y as f32, z as f32]);
+        }
+    }
     let (yaw, pitch, roll) = t.rotation.to_euler(EulerRot::YXZ);
     let (fov_y, aspect) = match projection {
         Projection::Perspective(p) => (p.fov, p.aspect_ratio),
         _ => (std::f32::consts::FRAC_PI_2, 16.0 / 9.0),
     };
     rt.game.ui.camera.view = Some(CameraView { pos: space::to_game(t.translation), heading: -yaw, pitch, roll, fov_y, aspect, first_person: !third });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn test_app() -> App {
+        let mut app = App::new();
+        app.insert_resource(PlayerControl::default());
+        app.insert_resource(ScriptState::over_no_plugins());
+        app.world_mut().spawn((
+            PlayerCamera,
+            Transform::IDENTITY,
+            Projection::Perspective(PerspectiveProjection::default()),
+        ));
+        app.add_systems(Update, script_camera);
+        app
+    }
+
+    #[test]
+    fn itr_set_camera_angle_overrides_view_and_releases_when_cleared() {
+        let mut app = test_app();
+        // 1. SetCameraAngle 1 15 -5 45 overrides camera rotation and CameraView.
+        app.world_mut().resource_mut::<ScriptState>().rt.as_mut().unwrap().game.other.itr.camera_angle = Some([15.0, -5.0, 45.0]);
+        app.update();
+        let view = app.world().resource::<ScriptState>().rt.as_ref().unwrap().game.ui.camera.view.clone().unwrap();
+        assert!((view.pitch.to_degrees() + 15.0).abs() < 0.05, "pitch: {}", view.pitch.to_degrees());
+        assert!((view.roll.to_degrees() + 5.0).abs() < 0.05, "roll: {}", view.roll.to_degrees());
+        assert!((view.heading.to_degrees() - 45.0).abs() < 0.05, "heading: {}", view.heading.to_degrees());
+
+        // 2. Fly cam on leaves camera untouched.
+        let natural = Quat::from_euler(EulerRot::YXZ, 0.0, 0.0, 0.0);
+        for mut t in app.world_mut().query_filtered::<&mut Transform, With<PlayerCamera>>().iter_mut(app.world_mut()) {
+            t.rotation = natural;
+        }
+        app.world_mut().resource_mut::<ScriptState>().rt.as_mut().unwrap().game.ui.camera.fly_on = true;
+        app.update();
+        let rot_fly = app.world_mut().query_filtered::<&Transform, With<PlayerCamera>>().single(app.world()).unwrap().rotation;
+        assert!(rot_fly.abs_diff_eq(natural, 1e-5), "fly cam ignores SetCameraAngle");
+
+        // 3. Clearing camera_angle (SetCameraAngle 0 ...) restores natural rotation.
+        {
+            let mut script = app.world_mut().resource_mut::<ScriptState>();
+            let rt = script.rt.as_mut().unwrap();
+            rt.game.ui.camera.fly_on = false;
+            rt.game.other.itr.camera_angle = None;
+        }
+        app.update();
+        let rot_clear = app.world_mut().query_filtered::<&Transform, With<PlayerCamera>>().single(app.world()).unwrap().rotation;
+        assert!(rot_clear.abs_diff_eq(natural, 1e-5), "cleared override leaves camera natural");
+    }
 }

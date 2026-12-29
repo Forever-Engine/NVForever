@@ -1,0 +1,62 @@
+{
+  "schema": "nvf.nvse.probe.catalog/1",
+  "catalog_id": "itr_camera_angle",
+  "description": "Clean-room live FNV 1.4.0.525 + ITR NVSE 2.3.0 black-box probe for SetCameraAngle.",
+  "game_version": "Fallout: New Vegas 1.4.0.525 (040020D0)",
+  "xnvse_version": "6.4.9",
+  "official_masters": [
+    "FalloutNV.esm",
+    "DeadMoney.esm",
+    "HonestHearts.esm",
+    "OldWorldBlues.esm",
+    "LonesomeRoad.esm",
+    "GunRunnersArsenal.esm",
+    "CaravanPack.esm",
+    "ClassicPack.esm",
+    "MercenaryPack.esm",
+    "TribalPack.esm"
+  ],
+  "extender_versions": {
+    "JIP LN NVSE": "57.30 (5730)",
+    "ITR NVSE": "2.3.0 (20300)"
+  },
+  "batches": [
+    {
+      "id": "itr_camera_angle",
+      "title": "ITR SetCameraAngle",
+      "extender": "ITR NVSE 2.3.0",
+      "required_plugins": [
+        "jip_nvse.dll",
+        "itr-nvse.dll"
+      ],
+      "probes": [
+        {
+          "id": "itr_camera_angle",
+          "bucket": "A",
+          "extender": "ITR NVSE 2.3.0",
+          "required_plugins": [
+            "jip_nvse.dll",
+            "itr-nvse.dll"
+          ],
+          "optional_extender": false,
+          "requires_world": true,
+          "mutates_state": true,
+          "requires_fixture": false,
+          "requires_isolated_staging": true,
+          "spec_file": "docs/spec-notes/ext-itr.md",
+          "spec_line": 107,
+          "functions_tested": [
+            "SetCameraAngle"
+          ],
+          "claim": "SetCameraAngle executes cleanly with enable flag and X/Y/Z angles in degrees and again with 0 to release (invoked without capturing a return value; return 0 remains documented/hypothesis).",
+          "expected": "PROBE|itr_camera_angle|ok=1 (step completion marker; return value not captured)",
+          "script_lines": [
+            "SetCameraAngle 1 15.0 -5.0 45.0",
+            "SetCameraAngle 0 0.0 0.0 0.0",
+            "PrintToConsole \"PROBE|itr_camera_angle|ok=1\""
+          ]
+        }
+      ]
+    }
+  ]
+}
