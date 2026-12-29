@@ -294,7 +294,7 @@ ccclocationname	nvse_unlisted	intentional	Names the interior cell, the exterior 
 ccconload	nvse_unlisted	implemented	Injects the CC&C HUD prefab when absent and reloads config/ccc_avatars.ini, answering 0. Idempotent and tested, including cold-load reinjection by later CCC calls.
 cccrunresultscripts	nvse_unlisted	stub	Returns 0 and runs no result scripts, ignoring subject and arguments.
 cccsavedform	nvse_unlisted	stub	Always returns form 0, ignoring its argument. No saved companion form is retrieved.
-cccsayto	nvse_unlisted	stub	Returns 0 and says nothing, ignoring subject and arguments.
+cccsayto	nvse_unlisted	partial	Uses scripted speech for the caller, target and winning topic. Companion-specific line selection unverified.
 cccsetequipped	nvse_unlisted	stub	Returns 0 and equips nothing, ignoring subject and arguments.
 cccsetfloat	nvse_unlisted	implemented	Wires the 92 float trait indices to HUDMainMenu tiles in the UI tree, injecting the HUD and avatar INI first, with unknown or non-numeric arguments ignored. Tested across avatar, command, settings and plain HUD tiles.
 cccsetfollowstate	nvse_unlisted	stub	Returns 0 and changes no follow state, ignoring subject and arguments. Observed only to leave the avatar _Action trait unchanged.

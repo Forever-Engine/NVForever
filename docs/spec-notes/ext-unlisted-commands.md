@@ -271,8 +271,10 @@ NVForever implements a clean-room `CCC*` HUD bridge in `crates/fnv-extender/src/
   when `HUDMainMenu\JIPCCCHUDDisplay` is absent and loads `config\ccc_avatars.ini` once per
   session on the first `CCC*` bridge call, leaving unmodded vanilla sessions untouched
   [design].
+- [design] CCCSayTo uses scripted speech for the caller, listener and topic.
+  See the [speech probe and limits](ccc-companion-helpers.md).
 - `CCCSavedForm` still answers 0, and `CCCSetFollowState`, `CCCSetEquipped`, `CCCSetNCCS`,
-  `CCCSMS`, `CCCSayTo`, `CCCRunResultScripts`, and `CCCLoadNCCS` remain no-ops answering 0
+  `CCCSMS`, `CCCRunResultScripts`, and `CCCLoadNCCS` remain no-ops answering 0
   until probed with the mod loaded in the original game (see §6). For `CCCSetFollowState`,
   `w6d14_jip_ccc_dynamic` observed that calling `CCCSetFollowState 0` or `1` before
   `CCCSetTrait 0 0` leaves `AvatarBox0\_Action` unchanged at `99`, and its own state effect
@@ -280,11 +282,14 @@ NVForever implements a clean-room `CCC*` HUD bridge in `crates/fnv-extender/src/
 
 ## 6. Left open
 
+- Verify companion-specific line selection for CCCSayTo. CCCRunResultScripts remains
+  a stub pending a [positive probe of both result blocks](ccc-companion-helpers.md).
+
 - The remaining CCC order/persistence commands with the mod loaded (§5.5): the HUD bridge
   (`CCCOnLoad`, `CCCSetFloat`, `CCCSetString`, `CCCSetTrait`) is now `[observed]`, while
   `CCCSetFollowState` (observed not to change `AvatarBox0\_Action` via `CCCSetTrait 0 0`;
   its own state effect has not been separately probed), `CCCSetEquipped`, `CCCSetNCCS`,
-  `CCCSMS`, `CCCSayTo`, `CCCRunResultScripts`, `CCCLoadNCCS`, and `CCCSavedForm` still
+  `CCCSMS`, `CCCRunResultScripts`, `CCCLoadNCCS`, and `CCCSavedForm` still
   answer 0 and need probes on a game whose load order has the mod.
 - LockEquipment's reach beyond EquipItem, MoveAwayFromPlayer's move, KillActorAlt against
   KillActor, GetHitNode after a hit, DisableScriptedActivate, ToggleDetectionFix and
