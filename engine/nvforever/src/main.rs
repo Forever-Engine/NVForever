@@ -2326,6 +2326,7 @@ fn run_with_args(line: Vec<String>) -> AppExit {
             })
         }));
         app.add_plugins(nvf_play::PlayPlugin(data))
+            .add_plugins(nvf_minigames::MinigamesPlugin)
             .add_plugins(nvf_play_photo::PlayPhotoPlugin)
             .add_plugins(nvf_coop_voice::CoopVoicePlugin)
             .init_resource::<world::ZeroEspClimateBackup>()

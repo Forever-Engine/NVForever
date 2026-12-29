@@ -366,6 +366,7 @@ engine/         Bevy workspace (its own):
                 combat, enhanced graphics, crash reports
   nvf-base      the state every part of the game reads (play state, location, the simulation,
                 the pause clock, loading), below nvf-play and off wasmtime
+  nvf-minigames  casino, parlor and co-op table minigames, above nvf-play
   nvf-play      --play: player, physics, activation, menus, HUD, dialogue, audio, scripts
   nvf-play-photo  photo mode, camera paths and kill cameras, above nvf-play
   nvf-shader-types  shared GPU uniform types

@@ -3,7 +3,7 @@
 The original's roulette minigame: a roulette table of the Strip's casinos opens a menu
 where the player bets the casino's chips on a double-zero wheel. Rules:
 `fnv_game::roulette`; what the casino games share (the casino record, earnings, levels,
-the ban): `fnv_game::casino`; the menu: nvf-play `roulette.rs`; the table, the wheel and
+the ban): `fnv_game::casino`; the menu: nvf-minigames `roulette.rs`; the table, the wheel and
 the chips: nvforever `roulette_view.rs`.
 
 Sources: FalloutNV.esm (the CSNO records, the tables' scripts, the SOUN and MESG records),
@@ -163,7 +163,7 @@ As blackjack.md §2, and [observed: all five casinos]:
 - Smoke `roulette` (tools/smoke/scenarios/): The Tops' table activated with 500
   chips, the help the first time, 25 on 17 and 10 on red, the ball made to stop in 17;
   screenshots of the help, the bets, the wheel turning and the result.
-- Test aid `NVF_PLAY_TEST_ROULETTE` (nvf-play `roulette.rs`).
+- Test aid `NVF_PLAY_TEST_ROULETTE` (nvf-minigames `roulette.rs`).
 
 ## 8. Open questions for the owner
 

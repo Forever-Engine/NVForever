@@ -5953,6 +5953,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "nvf-minigames"
+version = "0.10.1"
+dependencies = [
+ "bevy",
+ "bevy_winit",
+ "fnv-actor",
+ "fnv-esm",
+ "fnv-extender",
+ "fnv-font",
+ "fnv-game",
+ "fnv-phys",
+ "fnv-sim",
+ "fnv-util",
+ "nvf-assets",
+ "nvf-base",
+ "nvf-play",
+ "rand_chacha",
+ "rand_core 0.9.5",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "nvf-nat"
 version = "0.10.1"
 dependencies = [
@@ -6210,6 +6233,7 @@ dependencies = [
  "nvf-coop",
  "nvf-coop-voice",
  "nvf-dlss-files",
+ "nvf-minigames",
  "nvf-play",
  "nvf-play-photo",
  "nvf-rtgi",

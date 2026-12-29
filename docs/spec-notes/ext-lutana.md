@@ -47,7 +47,7 @@ there; the page's note says a lowered threshold completes on the next increment)
 
 The tables' max winnings read the change (`casino::max_winnings`). The engine's blackjack
 and slots read decks, payout, soft 17 and reel stops from the record (follow-up:
-`engine/nvf-play/src/blackjack.rs` to read `nvse_lutana::casino`).
+`engine/nvf-minigames/src/blackjack.rs` to read `nvse_lutana::casino`).
 
 ## 3. Recipes (RCPE)
 
