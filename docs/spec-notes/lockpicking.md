@@ -131,8 +131,12 @@ has them.
   its `Backward` (0.97 s) twists `bobbypin` back and forth by up to about 80° and ends
   where `Left` (0.47 s) starts; `Left` holds `bobbypin` and sends `Pin2` off sideways and
   towards the viewer, turning it.
-- NVForever plays the lock's `Forward` as the menu opens and holds its end; the pin's
-  `Forward` as each pin goes in; for a broken pin `Backward` then `Left`, hiding `Pin2`
+- NVForever plays the lock's `Forward` as the menu opens and holds its end; until then the
+  pin does not turn [hypothesis: a player's memory of the original, who could turn it only
+  after the opening] and torque does nothing [design]; the pin's
+  `Forward` as each pin goes in, and a new pin after a broken one waits for its end (1.0 s)
+  the same way [design], so torque held since the break does not wear a pin that is not in
+  yet; for a broken pin `Backward` then `Left`, hiding `Pin2`
   at the end and leaving `bobbypin`, the short piece, in the keyhole until the next pin
   [hypothesis: by the keys; observed: a short piece in the keyhole after a break on a
   screenshot]; and the pin's `Forward` backwards in 0.5 s when the player leaves with a
