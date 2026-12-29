@@ -1074,17 +1074,33 @@ pub(crate) fn call(g: &mut Game, ctx: &RunCtx, name: &str, subject: Option<FormI
                 _ => XVal::Ref(0),
             }
         }
-        // `item [count] [clearOwnership]`: as Drop [documented: DropAlt; observed: gaps3,
-        // nine stimpaks leave eight].
+        // `itemOrList [count] [clearOwnership]`: drops up to `count` of `item` (or each
+        // member when `item` is a FormList), optionally clearing ownership on each
+        // created reference [documented: DropAlt; observed: gaps3].
         "dropalt" => {
-            let (Some(a), Some(item)) = (subject, form(args, 0)) else { return Some(Ok(zero)) };
-            let n = g.world.item_count(a, item).unwrap_or(0).min(num(args, 1, 1.0).max(1.0) as i32);
-            if n > 0 {
-                g.itr_before_weapon_stack_drop(a, item, n, fnv_sim::inventory::Pick::ANY);
-                if let Ok(made) = g.world.drop_item(a, item, n) {
-                    g.emit(fnv_game::trace::EventKind::ItemRemoved { from: a, item, count: n, silent: false });
-                    for r in made {
-                        fnv_game::functions::objects::note_created(g, r);
+            let (Some(a), Some(target)) = (subject, form(args, 0)) else { return Some(Ok(zero)) };
+            let want = num(args, 1, 1.0).max(1.0) as i32;
+            let clear_owner = num(args, 2, 0.0) != 0.0;
+            let items: Vec<FormId> = if g.unclone_checked(target).and_then(|o| g.data.sig(o)) == Some(*b"FLST") {
+                fnv_game::functions::list_members(g, target)
+            } else {
+                vec![target]
+            };
+            for item in items {
+                let n = g.world.item_count(a, item).unwrap_or(0).min(want);
+                if n > 0 {
+                    g.itr_before_weapon_stack_drop(a, item, n, fnv_sim::inventory::Pick::ANY);
+                    if let Ok(made) = g.world.drop_item(a, item, n) {
+                        g.emit(fnv_game::trace::EventKind::ItemRemoved { from: a, item, count: n, silent: false });
+                        for r in made {
+                            if clear_owner {
+                                if let Ok(state) = g.world.get(r) {
+                                    state.extra.owner = None;
+                                }
+                                g.showoff.temp_owners.remove(&r);
+                            }
+                            fnv_game::functions::objects::note_created(g, r);
+                        }
                     }
                 }
             }

@@ -482,8 +482,8 @@ dk	script	implemented	Disables the scan code for input queries and controls boun
 donnerreedkuruparty	nvse_ttw	implemented	Marks the calling actor's corpse as eaten (1) or not (0). HasBeenEaten reads the flag.
 dprintv	script	partial	Alias of DebugPrintVar. Source calls print each variable as name: value only while debug mode is on. Compiled bytecode does not dispatch and map formatting is hypothesis.
 drawgraphicstoddstextureandsave	nvse_sup5	stub	Returns 0 without drawing or saving a DDS file.
-dropalt	nvse_gaps	partial	Drops a quantity of one item. List expansion and the clearOwnership argument are ignored.
-dropmealt	nvse_jip3	partial	Drops the requested quantity from an inventory reference but ignores the clearOwnership argument.
+dropalt	nvse_gaps	implemented	Drops a quantity of an item or each member of a FormList, honoring clearOwnership on created references.
+dropmealt	nvse_jip3	implemented	Drops the requested quantity from an inventory reference, honoring clearOwnership on created references.
 drvadddriver	script	partial	Spawns a driver at the calling vehicle and records a wandering assignment that no live traffic consumes to start a ride. Native argument decoding is deferred.
 drvcontinueride	script	partial	Clears a route-mark wait on the ride. Waits are only set by a host waypoint hook with no live caller, and native decoding is deferred.
 drvdamagevehicle	script	partial	Applies raw health damage to a tracked vehicle, updating condition and wrecking at zero with events. Native argument decoding is deferred. Source and console work.
