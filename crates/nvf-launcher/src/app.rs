@@ -2510,9 +2510,6 @@ impl App {
                         picker(ui);
                     });
                 }
-                // A style's ground for it stands between the title and the buttons, so it waits for both.
-                let waits = skin_paint::has_readout(ui);
-                let shown = waits && self.countdown(ui, None);
                 let left = ui.min_rect().right().max(skin_paint::title_end(ui));
                 let buttons = ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if let Some(h) = &self.home {
@@ -2528,9 +2525,8 @@ impl App {
                     }
                 });
                 let right = buttons.response.rect.left();
-                if !shown && !self.countdown(ui, Some((left, right))) {
-                    skin_paint::centre(ui, left, right);
-                }
+                // The countdown (styled readout or plain pill) stands between the title and the buttons, so it waits for both.
+                top_bar_middle(ui, left, right, |ui, room| self.countdown(ui, room));
             });
         });
     }
@@ -2655,6 +2651,14 @@ impl App {
         };
         ui.ctx().request_repaint_after(Duration::from_millis(500));
         draw_countdown(ui, &n.version, time, room)
+    }
+}
+
+/// Draws the middle of the top bar between `left` and `right`: the countdown (styled readout or
+/// plain pill) when it fits, otherwise the style's centre ornament.
+fn top_bar_middle(ui: &mut egui::Ui, left: f32, right: f32, show_countdown: impl FnOnce(&mut egui::Ui, Option<(f32, f32)>) -> bool) {
+    if !show_countdown(ui, Some((left, right))) {
+        skin_paint::centre(ui, left, right);
     }
 }
 
@@ -12723,6 +12727,60 @@ mod countdown_tests {
         let [egui::Shape::Rect(pill), egui::Shape::Text(_), egui::Shape::Text(_)] = &shapes[..] else { panic!("the pill and its words: {shapes:?}") };
         assert_eq!((pill.fill, pill.rect.height(), pill.rect.center()), (theme::p().selected, 34.0, egui::pos2(500.0, 30.0)));
     }
+
+    #[test]
+    fn top_bar_waits_for_buttons_before_drawing_readout_or_pill() {
+        theme::set_palette(theme::builtin("mojave").palette);
+        // With a readout style: receives Some((left, right)), draws mesh readout and no plain pill.
+        let (worn, ctx) = grille();
+        let saw_room = std::cell::Cell::new(None);
+        let shapes = frame(&ctx, Some(worn.clone()), |ui| {
+            top_bar_middle(ui, 100.0, 900.0, |ui, room| {
+                saw_room.set(room);
+                draw_countdown(ui, "0.11.0", time(), room)
+            });
+        });
+        assert_eq!(saw_room.get(), Some((100.0, 900.0)));
+        assert!(shapes.iter().any(|s| matches!(s, egui::Shape::Mesh(_))), "readout mesh must draw: {shapes:?}");
+        assert!(!shapes.iter().any(|s| matches!(s, egui::Shape::Rect(r) if r.fill == theme::p().selected)), "no plain pill on readout style: {shapes:?}");
+
+        // With a readout style and too little room: countdown returns false so centre ornament may draw.
+        let shown = std::cell::Cell::new(true);
+        frame(&ctx, Some(worn), |ui| {
+            top_bar_middle(ui, 300.0, 330.0, |ui, room| {
+                let ok = draw_countdown(ui, "0.11.0", time(), room);
+                shown.set(ok);
+                ok
+            });
+        });
+        assert!(!shown.get());
+
+        // Without a readout style (unstyled / Riveted Metal): plain pill stays inside [left, right].
+        let plain_ctx = egui::Context::default();
+        let saw_room_plain = std::cell::Cell::new(None);
+        let plain_shapes = frame(&plain_ctx, None, |ui| {
+            top_bar_middle(ui, 360.0, 700.0, |ui, room| {
+                saw_room_plain.set(room);
+                draw_countdown(ui, "0.11.0", time(), room)
+            });
+        });
+        assert_eq!(saw_room_plain.get(), Some((360.0, 700.0)));
+        let Some(egui::Shape::Rect(pill)) = plain_shapes.iter().find(|s| matches!(s, egui::Shape::Rect(r) if r.fill == theme::p().selected)) else {
+            panic!("expected plain pill: {plain_shapes:?}");
+        };
+        assert!(pill.rect.left() >= 360.0 && pill.rect.right() <= 700.0, "pill escaped room: {:?}", pill.rect);
+
+        // Without a readout style and too little room: returns false rather than overlapping.
+        let plain_shown = std::cell::Cell::new(true);
+        frame(&plain_ctx, None, |ui| {
+            top_bar_middle(ui, 360.0, 500.0, |ui, room| {
+                let ok = draw_countdown(ui, "0.11.0", time(), room);
+                plain_shown.set(ok);
+                ok
+            });
+        });
+        assert!(!plain_shown.get());
+    }
 }
 
 #[cfg(test)]
@@ -12776,6 +12834,7 @@ mod bottom_version_tests {
         assert_eq!(nightly_text, [("Nightly 29 Dec 2026".to_string(), p.accent_text)]);
         assert_eq!(stable_text, [("v0.9.2".to_string(), p.weak)]);
     }
+}
 
 #[cfg(test)]
 mod codemods_gate_tests {
