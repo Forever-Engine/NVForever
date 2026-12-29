@@ -38,7 +38,9 @@ pub struct KnownDll {
     pub registered_plugin: Option<&'static str>,
     /// Concise player-facing note in our own words.
     pub note: &'static str,
-    /// In-repo document or source path documenting this entry.
+    /// In-repo document or source path documenting this entry or, for `[hypothesis]`
+    /// `SupersededNative` / `UnsupportedInjector` filename mappings, the architectural
+    /// document explaining why that category of 32-bit/D3D9 binary is not loaded.
     pub source: &'static str,
 }
 
@@ -390,7 +392,7 @@ pub const KNOWN_DLLS: &[KnownDll] = &[
         mod_name: "New Vegas Tick Fix (NVTF)",
         kind: DllKind::SupersededNative,
         registered_plugin: None,
-        note: "Not needed: NVForever has a native 64-bit frame timer and physics rate setting",
+        note: "32-bit FalloutNV.exe tick/timer patch DLL; not loaded by 64-bit NVForever [hypothesis filename mapping]",
         source: "docs/design/extender-compat.md",
     },
     KnownDll {
@@ -398,7 +400,7 @@ pub const KNOWN_DLLS: &[KnownDll] = &[
         mod_name: "New Vegas Heap Replacer (NVHR)",
         kind: DllKind::SupersededNative,
         registered_plugin: None,
-        note: "Not needed: NVForever is a 64-bit Rust engine with its own allocator",
+        note: "32-bit FalloutNV.exe allocator DLL; not loaded by 64-bit NVForever [hypothesis filename mapping]",
         source: "docs/design/extender-compat.md",
     },
     KnownDll {
@@ -406,7 +408,7 @@ pub const KNOWN_DLLS: &[KnownDll] = &[
         mod_name: "New Vegas Heap Replacer (NVHR)",
         kind: DllKind::SupersededNative,
         registered_plugin: None,
-        note: "Not needed: 32-bit NVHR allocator variant superseded natively",
+        note: "32-bit NVHR allocator variant DLL; not loaded by 64-bit NVForever [hypothesis filename mapping]",
         source: "docs/design/extender-compat.md",
     },
     KnownDll {
@@ -414,7 +416,7 @@ pub const KNOWN_DLLS: &[KnownDll] = &[
         mod_name: "New Vegas Heap Replacer (NVHR)",
         kind: DllKind::SupersededNative,
         registered_plugin: None,
-        note: "Not needed: 32-bit NVHR allocator variant superseded natively",
+        note: "32-bit NVHR allocator variant DLL; not loaded by 64-bit NVForever [hypothesis filename mapping]",
         source: "docs/design/extender-compat.md",
     },
     KnownDll {
@@ -422,7 +424,7 @@ pub const KNOWN_DLLS: &[KnownDll] = &[
         mod_name: "New Vegas Heap Replacer (NVHR)",
         kind: DllKind::SupersededNative,
         registered_plugin: None,
-        note: "Not needed: 32-bit NVHR allocator variant superseded natively",
+        note: "32-bit NVHR allocator variant DLL; not loaded by 64-bit NVForever [hypothesis filename mapping]",
         source: "docs/design/extender-compat.md",
     },
     KnownDll {
@@ -430,7 +432,7 @@ pub const KNOWN_DLLS: &[KnownDll] = &[
         mod_name: "New Vegas Heap Replacer (NVHR)",
         kind: DllKind::SupersededNative,
         registered_plugin: None,
-        note: "Not needed: 32-bit NVHR allocator variant superseded natively",
+        note: "32-bit NVHR allocator variant DLL; not loaded by 64-bit NVForever [hypothesis filename mapping]",
         source: "docs/design/extender-compat.md",
     },
     KnownDll {
@@ -438,7 +440,7 @@ pub const KNOWN_DLLS: &[KnownDll] = &[
         mod_name: "New Vegas Heap Replacer (NVHR)",
         kind: DllKind::SupersededNative,
         registered_plugin: None,
-        note: "Not needed: 32-bit NVHR allocator variant superseded natively",
+        note: "32-bit NVHR allocator variant DLL; not loaded by 64-bit NVForever [hypothesis filename mapping]",
         source: "docs/design/extender-compat.md",
     },
     KnownDll {
@@ -446,7 +448,7 @@ pub const KNOWN_DLLS: &[KnownDll] = &[
         mod_name: "New Vegas Heap Replacer (NVHR)",
         kind: DllKind::SupersededNative,
         registered_plugin: None,
-        note: "Not needed: 32-bit NVHR allocator variant superseded natively",
+        note: "32-bit NVHR allocator variant DLL; not loaded by 64-bit NVForever [hypothesis filename mapping]",
         source: "docs/design/extender-compat.md",
     },
     KnownDll {
@@ -454,7 +456,7 @@ pub const KNOWN_DLLS: &[KnownDll] = &[
         mod_name: "Ultrawide Black Box Fix",
         kind: DllKind::SupersededNative,
         registered_plugin: None,
-        note: "Not needed: NVForever handles widescreen and ultrawide UI layout natively",
+        note: "32-bit UI patch DLL; not loaded by 64-bit NVForever (widescreen/ultrawide layout is built in) [hypothesis filename mapping]",
         source: "docs/design/sharp-interface.md",
     },
     KnownDll {
@@ -462,7 +464,7 @@ pub const KNOWN_DLLS: &[KnownDll] = &[
         mod_name: "FNV Mod Limit Fix (MLF)",
         kind: DllKind::SupersededNative,
         registered_plugin: Some("MLF"),
-        note: "Not needed: NVForever has no 32-bit stdio file-handle cap",
+        note: "Not needed: NVForever has no 32-bit stdio file-handle cap (reported installed for mod checks)",
         source: "docs/design/extender-compat.md",
     },
     KnownDll {
@@ -470,7 +472,7 @@ pub const KNOWN_DLLS: &[KnownDll] = &[
         mod_name: "OneTweak",
         kind: DllKind::SupersededNative,
         registered_plugin: None,
-        note: "Not needed: borderless window and alt-tab handling are built into Display settings",
+        note: "32-bit window/alt-tab patch DLL; not loaded by 64-bit NVForever [hypothesis filename mapping]",
         source: "docs/design/extender-compat.md",
     },
     KnownDll {
@@ -486,7 +488,7 @@ pub const KNOWN_DLLS: &[KnownDll] = &[
         mod_name: "NVAC - New Vegas Anti Crash",
         kind: DllKind::SupersededNative,
         registered_plugin: None,
-        note: "Not needed: NVAC patches 32-bit FalloutNV.exe exception sites",
+        note: "32-bit FalloutNV.exe exception-patch DLL; not loaded by 64-bit NVForever [hypothesis filename mapping]",
         source: "docs/design/extender-compat.md",
     },
     KnownDll {
@@ -494,7 +496,7 @@ pub const KNOWN_DLLS: &[KnownDll] = &[
         mod_name: "New Vegas Stutter Remover (NVSR)",
         kind: DllKind::SupersededNative,
         registered_plugin: None,
-        note: "Not needed: 32-bit original-engine hook replaced by NVForever's native scheduler",
+        note: "32-bit original-engine hook DLL; not loaded by 64-bit NVForever [hypothesis filename mapping]",
         source: "docs/design/extender-compat.md",
     },
     KnownDll {
@@ -510,7 +512,7 @@ pub const KNOWN_DLLS: &[KnownDll] = &[
         mod_name: "Engine Optimizations",
         kind: DllKind::SupersededNative,
         registered_plugin: Some("Engine Optimizations"),
-        note: "Not needed: 32-bit original-engine patch superseded by NVForever (reported installed for mod checks)",
+        note: "Not needed: 32-bit original-engine patch not loaded by NVForever (reported installed for mod checks)",
         source: "docs/spec-notes/ext-version.md",
     },
     KnownDll {
@@ -518,7 +520,7 @@ pub const KNOWN_DLLS: &[KnownDll] = &[
         mod_name: "ActorCause Save Bloat Fix",
         kind: DllKind::SupersededNative,
         registered_plugin: None,
-        note: "Not needed: original-engine save-bloat patch does not apply to NVForever saves",
+        note: "32-bit original-engine save-bloat patch DLL; not loaded by 64-bit NVForever [hypothesis filename mapping]",
         source: "docs/design/extender-compat.md",
     },
     KnownDll {
@@ -526,7 +528,7 @@ pub const KNOWN_DLLS: &[KnownDll] = &[
         mod_name: "Fast Weapon Lag Fix",
         kind: DllKind::SupersededNative,
         registered_plugin: None,
-        note: "Not needed: 32-bit original-engine patch superseded natively",
+        note: "32-bit original-engine patch DLL; not loaded by 64-bit NVForever [hypothesis filename mapping]",
         source: "docs/design/extender-compat.md",
     },
     KnownDll {
@@ -534,7 +536,7 @@ pub const KNOWN_DLLS: &[KnownDll] = &[
         mod_name: "Combat Lag Fix",
         kind: DllKind::SupersededNative,
         registered_plugin: None,
-        note: "Not needed: 32-bit original-engine patch superseded natively",
+        note: "32-bit original-engine patch DLL; not loaded by 64-bit NVForever [hypothesis filename mapping]",
         source: "docs/design/extender-compat.md",
     },
     KnownDll {
@@ -542,7 +544,7 @@ pub const KNOWN_DLLS: &[KnownDll] = &[
         mod_name: "VATS Lag Fix",
         kind: DllKind::SupersededNative,
         registered_plugin: None,
-        note: "Not needed: 32-bit original-engine patch superseded natively",
+        note: "32-bit original-engine patch DLL; not loaded by 64-bit NVForever [hypothesis filename mapping]",
         source: "docs/design/extender-compat.md",
     },
     KnownDll {
@@ -550,7 +552,7 @@ pub const KNOWN_DLLS: &[KnownDll] = &[
         mod_name: "zlib Update",
         kind: DllKind::SupersededNative,
         registered_plugin: None,
-        note: "Not needed: NVForever uses its own Rust decompression implementation",
+        note: "32-bit decompression library DLL; not loaded by 64-bit NVForever [hypothesis filename mapping]",
         source: "docs/design/extender-compat.md",
     },
     KnownDll {
@@ -558,7 +560,7 @@ pub const KNOWN_DLLS: &[KnownDll] = &[
         mod_name: "Slow Motion Physics Fix",
         kind: DllKind::SupersededNative,
         registered_plugin: None,
-        note: "Not needed: NVForever runs its own Rapier physics simulation",
+        note: "32-bit physics patch DLL; not loaded by 64-bit NVForever [hypothesis filename mapping]",
         source: "docs/design/extender-compat.md",
     },
     KnownDll {
@@ -566,7 +568,7 @@ pub const KNOWN_DLLS: &[KnownDll] = &[
         mod_name: "High Resolution Screens (HDPipboy)",
         kind: DllKind::SupersededNative,
         registered_plugin: None,
-        note: "Not needed: NVForever renders sharp Pip-Boy and terminal UI natively",
+        note: "32-bit UI patch DLL; not loaded by 64-bit NVForever [hypothesis filename mapping]",
         source: "docs/design/sharp-interface.md",
     },
     KnownDll {
@@ -574,7 +576,7 @@ pub const KNOWN_DLLS: &[KnownDll] = &[
         mod_name: "Improved Lighting Shaders",
         kind: DllKind::SupersededNative,
         registered_plugin: None,
-        note: "Not needed: D3D9 shader patch superseded by NVForever's wgpu renderer",
+        note: "32-bit D3D9 shader patch DLL; not loaded by 64-bit NVForever's wgpu renderer [hypothesis filename mapping]",
         source: "docs/design/graphics-enhanced.md",
     },
     KnownDll {
@@ -582,7 +584,7 @@ pub const KNOWN_DLLS: &[KnownDll] = &[
         mod_name: "Depth Resolve",
         kind: DllKind::SupersededNative,
         registered_plugin: None,
-        note: "Not needed: D3D9 depth-buffer patch superseded by NVForever's wgpu renderer",
+        note: "32-bit D3D9 depth-buffer patch DLL; not loaded by 64-bit NVForever's wgpu renderer [hypothesis filename mapping]",
         source: "docs/design/graphics-enhanced.md",
     },
     KnownDll {
@@ -590,7 +592,7 @@ pub const KNOWN_DLLS: &[KnownDll] = &[
         mod_name: "Fog-Based Object Culling",
         kind: DllKind::SupersededNative,
         registered_plugin: None,
-        note: "Not needed: 32-bit D3D9 culling patch superseded by NVForever's renderer",
+        note: "32-bit D3D9 culling patch DLL; not loaded by 64-bit NVForever's wgpu renderer [hypothesis filename mapping]",
         source: "docs/design/graphics-enhanced.md",
     },
     KnownDll {
@@ -598,7 +600,7 @@ pub const KNOWN_DLLS: &[KnownDll] = &[
         mod_name: "Viewmodel Shake Fix",
         kind: DllKind::SupersededNative,
         registered_plugin: None,
-        note: "Not needed: floating-point precision fix is handled natively in NVForever",
+        note: "32-bit original-engine precision patch DLL; not loaded by 64-bit NVForever [hypothesis filename mapping]",
         source: "docs/design/extender-compat.md",
     },
     KnownDll {
@@ -606,7 +608,7 @@ pub const KNOWN_DLLS: &[KnownDll] = &[
         mod_name: "Viewmodel Shading Fix",
         kind: DllKind::SupersededNative,
         registered_plugin: None,
-        note: "Not needed: D3D9 viewmodel lighting fix superseded by NVForever's renderer",
+        note: "32-bit D3D9 viewmodel lighting patch DLL; not loaded by 64-bit NVForever's wgpu renderer [hypothesis filename mapping]",
         source: "docs/design/graphics-enhanced.md",
     },
     KnownDll {
@@ -614,7 +616,7 @@ pub const KNOWN_DLLS: &[KnownDll] = &[
         mod_name: "Pip-Boy Shading Fix",
         kind: DllKind::SupersededNative,
         registered_plugin: None,
-        note: "Not needed: D3D9 Pip-Boy shading fix superseded by NVForever's renderer",
+        note: "32-bit D3D9 Pip-Boy shading patch DLL; not loaded by 64-bit NVForever's wgpu renderer [hypothesis filename mapping]",
         source: "docs/design/graphics-enhanced.md",
     },
     KnownDll {
@@ -622,7 +624,7 @@ pub const KNOWN_DLLS: &[KnownDll] = &[
         mod_name: "Muzzle Flash Light Fix",
         kind: DllKind::SupersededNative,
         registered_plugin: None,
-        note: "Not needed: D3D9 light-slot patch superseded by NVForever's renderer",
+        note: "32-bit D3D9 light-slot patch DLL; not loaded by 64-bit NVForever's wgpu renderer [hypothesis filename mapping]",
         source: "docs/design/graphics-enhanced.md",
     },
     KnownDll {
@@ -630,7 +632,7 @@ pub const KNOWN_DLLS: &[KnownDll] = &[
         mod_name: "Alpha Rendering Tweaks",
         kind: DllKind::SupersededNative,
         registered_plugin: None,
-        note: "Not needed: D3D9 alpha-blend patch superseded by NVForever's renderer",
+        note: "32-bit D3D9 alpha-blend patch DLL; not loaded by 64-bit NVForever's wgpu renderer [hypothesis filename mapping]",
         source: "docs/design/graphics-enhanced.md",
     },
     KnownDll {
@@ -638,7 +640,7 @@ pub const KNOWN_DLLS: &[KnownDll] = &[
         mod_name: "External Emittance Fix",
         kind: DllKind::SupersededNative,
         registered_plugin: None,
-        note: "Not needed: D3D9 emittance patch superseded by NVForever's renderer",
+        note: "32-bit D3D9 emittance patch DLL; not loaded by 64-bit NVForever's wgpu renderer [hypothesis filename mapping]",
         source: "docs/design/graphics-enhanced.md",
     },
     KnownDll {
@@ -646,7 +648,7 @@ pub const KNOWN_DLLS: &[KnownDll] = &[
         mod_name: "Depth of Field Fix",
         kind: DllKind::SupersededNative,
         registered_plugin: None,
-        note: "Not needed: D3D9 DoF patch superseded by NVForever's renderer",
+        note: "32-bit D3D9 DoF patch DLL; not loaded by 64-bit NVForever's wgpu renderer [hypothesis filename mapping]",
         source: "docs/design/graphics-enhanced.md",
     },
     KnownDll {
@@ -654,7 +656,7 @@ pub const KNOWN_DLLS: &[KnownDll] = &[
         mod_name: "LOD Fixes",
         kind: DllKind::SupersededNative,
         registered_plugin: None,
-        note: "Not needed: 32-bit LOD patch superseded by NVForever's renderer",
+        note: "32-bit LOD patch DLL; not loaded by 64-bit NVForever's renderer [hypothesis filename mapping]",
         source: "docs/design/generated-lod.md",
     },
     KnownDll {
@@ -662,7 +664,7 @@ pub const KNOWN_DLLS: &[KnownDll] = &[
         mod_name: "LOD Flicker Fix",
         kind: DllKind::SupersededNative,
         registered_plugin: None,
-        note: "Not needed: 32-bit depth/LOD patch superseded by NVForever's renderer",
+        note: "32-bit depth/LOD patch DLL; not loaded by 64-bit NVForever's renderer [hypothesis filename mapping]",
         source: "docs/design/generated-lod.md",
     },
     KnownDll {
@@ -670,7 +672,7 @@ pub const KNOWN_DLLS: &[KnownDll] = &[
         mod_name: "High Resolution Bloom",
         kind: DllKind::SupersededNative,
         registered_plugin: None,
-        note: "Not needed: D3D9 bloom patch superseded by NVForever's renderer",
+        note: "32-bit D3D9 bloom patch DLL; not loaded by 64-bit NVForever's wgpu renderer [hypothesis filename mapping]",
         source: "docs/design/graphics-enhanced.md",
     },
     KnownDll {
@@ -678,7 +680,7 @@ pub const KNOWN_DLLS: &[KnownDll] = &[
         mod_name: "High Resolution Water Depth",
         kind: DllKind::SupersededNative,
         registered_plugin: None,
-        note: "Not needed: D3D9 water patch superseded by NVForever's renderer",
+        note: "32-bit D3D9 water patch DLL; not loaded by 64-bit NVForever's wgpu renderer [hypothesis filename mapping]",
         source: "docs/design/graphics-enhanced.md",
     },
     KnownDll {
@@ -686,7 +688,7 @@ pub const KNOWN_DLLS: &[KnownDll] = &[
         mod_name: "Dynamic Reflections",
         kind: DllKind::SupersededNative,
         registered_plugin: None,
-        note: "Not needed: D3D9 reflection patch superseded by NVForever's renderer",
+        note: "32-bit D3D9 reflection patch DLL; not loaded by 64-bit NVForever's wgpu renderer [hypothesis filename mapping]",
         source: "docs/design/graphics-enhanced.md",
     },
     KnownDll {
@@ -850,16 +852,19 @@ pub enum CompatStatus {
     Emulated,
     /// Catalog `loads_only` entry: loads cleanly, player-facing actions not yet verified live.
     LoadsOnly,
-    /// Verified live or static in an optional local `compat-index.json` catalog, or checked
-    /// clean by `fnvtool ext connections` (`Scripts OK`).
+    /// Statically checked clean by `fnvtool ext connections` (`Scripts OK`) or marked
+    /// `static_scanned` / `verified_static` in an optional local `compat-index.json` catalog.
+    /// Kept separate from [`CompatStatus::Verified`] so static checks never rank as live-verified.
+    StaticScanned,
+    /// Verified live (`verified_live`) in an optional local `compat-index.json` catalog.
     Verified,
     /// Ordinary data/plugin/asset mod with no detected runtime blockers offline, not yet
-    /// live-verified or script-checked (`Untested`).
+    /// live-verified or script-checked (`Untested`, or catalog `blocked_orig_probe`).
     Untested,
 }
 
 impl CompatStatus {
-    /// Severity rank used for Compat-column sorting (`0` = most actionable issue, `8` = untested).
+    /// Severity rank used for Compat-column sorting (`0` = most actionable issue, `9` = untested).
     pub fn severity_rank(self) -> u8 {
         match self {
             Self::OutOfScope => 0,
@@ -869,8 +874,9 @@ impl CompatStatus {
             Self::BuiltIn => 4,
             Self::Emulated => 5,
             Self::LoadsOnly => 6,
-            Self::Verified => 7,
-            Self::Untested => 8,
+            Self::StaticScanned => 7,
+            Self::Verified => 8,
+            Self::Untested => 9,
         }
     }
 
@@ -1063,7 +1069,8 @@ pub fn assess_mod_with_catalog(
         details.push(line);
     }
 
-    if !unsupported_injectors.is_empty() {
+    // Rank 0: OutOfScope (pure injector, pure unemulated DLL, or catalog `out_of_scope`).
+    if !unsupported_injectors.is_empty() && !has_content && emulated.is_empty() {
         let first = unsupported_injectors[0].0;
         let summary = format!("Out of scope: unsupported injector `{first}` detected.");
         return ModAssessment { status: CompatStatus::OutOfScope, badge: "Out of scope".to_string(), summary, details, binaries };
@@ -1075,6 +1082,16 @@ pub fn assess_mod_with_catalog(
         return ModAssessment { status: CompatStatus::OutOfScope, badge: "Out of scope".to_string(), summary, details, binaries };
     }
 
+    if let Some(cat) = catalog.filter(|c| c.status == "out_of_scope") {
+        let summary = if cat.notes.is_empty() {
+            "ModCompat catalog marks this mod out of scope on NVForever.".to_string()
+        } else {
+            cat.notes.clone()
+        };
+        return ModAssessment { status: CompatStatus::OutOfScope, badge: "Out of scope".to_string(), summary, details, binaries };
+    }
+
+    // Rank 1: ScriptIssues (compile fallbacks or unknown/unhandled calls).
     if let Some(scan) = script_scan.filter(|s| s.blocker_count() > 0) {
         let count = scan.blocker_count();
         let badge = if scan.compile_errors > 0 && scan.unknown_functions + scan.unhandled_calls == 0 {
@@ -1086,14 +1103,11 @@ pub fn assess_mod_with_catalog(
         return ModAssessment { status: CompatStatus::ScriptIssues, badge, summary, details, binaries };
     }
 
-    if let Some(first) = overlaps.first() {
-        let badge = if overlaps.len() == 1 {
-            format!("Overlaps {}", first.overlap.feature)
-        } else {
-            format!("Overlaps ({})", overlaps.len())
-        };
-        let summary = first.line();
-        return ModAssessment { status: CompatStatus::Overlaps, badge, summary, details, binaries };
+    // Rank 2: Partial (mixed injector or unknown DLL, stub-only script calls, or catalog `partial_issues` / `regressed`).
+    if !unsupported_injectors.is_empty() {
+        let first = unsupported_injectors[0].0;
+        let summary = format!("Plugins/assets load normally, but unsupported injector `{first}` is skipped.");
+        return ModAssessment { status: CompatStatus::Partial, badge: "Partial (DLL)".to_string(), summary, details, binaries };
     }
 
     if !unknown_dlls.is_empty() {
@@ -1112,15 +1126,6 @@ pub fn assess_mod_with_catalog(
         };
     }
 
-    if let Some(cat) = catalog.filter(|c| c.status == "out_of_scope") {
-        let summary = if cat.notes.is_empty() {
-            "ModCompat catalog marks this mod out of scope on NVForever.".to_string()
-        } else {
-            cat.notes.clone()
-        };
-        return ModAssessment { status: CompatStatus::OutOfScope, badge: "Out of scope".to_string(), summary, details, binaries };
-    }
-
     if let Some(cat) = catalog.filter(|c| c.status == "partial_issues" || c.status == "regressed") {
         let summary = if cat.notes.is_empty() {
             "ModCompat catalog reports known partial issues on the tested NVForever build.".to_string()
@@ -1130,12 +1135,24 @@ pub fn assess_mod_with_catalog(
         return ModAssessment { status: CompatStatus::Partial, badge: "Partial".to_string(), summary, details, binaries };
     }
 
+    // Rank 3: Overlaps (active overlap with an enabled NVForever setting).
+    if let Some(first) = overlaps.first() {
+        let badge = if overlaps.len() == 1 {
+            format!("Overlaps {}", first.overlap.feature)
+        } else {
+            format!("Overlaps ({})", overlaps.len())
+        };
+        let summary = first.line();
+        return ModAssessment { status: CompatStatus::Overlaps, badge, summary, details, binaries };
+    }
+
+    // Rank 4: BuiltIn (pure superseded 32-bit/D3D9 patch DLL or catalog `native_obsolete`).
     if !superseded.is_empty() && !has_content && emulated.is_empty() {
         let first = superseded[0].1;
         return ModAssessment {
             status: CompatStatus::BuiltIn,
             badge: "Built-in".to_string(),
-            summary: format!("{} is superseded natively by NVForever and is not needed.", first.mod_name),
+            summary: format!("{} is a 32-bit/D3D9 binary not loaded by 64-bit NVForever.", first.mod_name),
             details,
             binaries,
         };
@@ -1143,39 +1160,20 @@ pub fn assess_mod_with_catalog(
 
     if let Some(cat) = catalog.filter(|c| c.status == "native_obsolete") {
         let summary = if cat.notes.is_empty() {
-            "ModCompat catalog marks this mod superseded natively by NVForever.".to_string()
+            "ModCompat catalog marks this mod obsolete/built-in on NVForever.".to_string()
         } else {
             cat.notes.clone()
         };
         return ModAssessment { status: CompatStatus::BuiltIn, badge: "Built-in".to_string(), summary, details, binaries };
     }
 
-    if !emulated.is_empty() {
-        let first = emulated[0].1;
-        return ModAssessment {
-            status: CompatStatus::Emulated,
-            badge: "Emulated".to_string(),
-            summary: format!("{} is handled natively by NVForever.", first.mod_name),
-            details,
-            binaries,
-        };
-    }
-
+    // Catalog confirmation can upgrade an emulated-DLL mod (keeping the `Emulated` detail line).
     if let Some(cat) = catalog {
         if cat.status == "verified_live" {
             return ModAssessment {
                 status: CompatStatus::Verified,
                 badge: "Verified".to_string(),
                 summary: "Verified live in the ModCompat catalog on NVForever.".to_string(),
-                details,
-                binaries,
-            };
-        }
-        if cat.status == "verified_static" {
-            return ModAssessment {
-                status: CompatStatus::Verified,
-                badge: "Verified (Static)".to_string(),
-                summary: "Verified statically via fnvtool in the ModCompat catalog.".to_string(),
                 details,
                 binaries,
             };
@@ -1191,11 +1189,44 @@ pub fn assess_mod_with_catalog(
         }
     }
 
+    // Rank 5: Emulated extender/INI/UI plugin.
+    if !emulated.is_empty() {
+        let first = emulated[0].1;
+        return ModAssessment {
+            status: CompatStatus::Emulated,
+            badge: "Emulated".to_string(),
+            summary: format!("{} is emulated by NVForever without loading the 32-bit DLL.", first.mod_name),
+            details,
+            binaries,
+        };
+    }
+
+    // Rank 7: StaticScanned (catalog `static_scanned` / `verified_static` or clean script scan).
+    if catalog.is_some_and(|c| c.status == "static_scanned" || c.status == "verified_static") {
+        return ModAssessment {
+            status: CompatStatus::StaticScanned,
+            badge: "Static scanned".to_string(),
+            summary: "Statically scanned in the ModCompat catalog (not yet verified live).".to_string(),
+            details,
+            binaries,
+        };
+    }
+
     if let Some(scan) = script_scan.filter(|s| s.units > 0) {
         return ModAssessment {
-            status: CompatStatus::Verified,
+            status: CompatStatus::StaticScanned,
             badge: "Scripts OK".to_string(),
-            summary: format!("Script check clean: {} script unit(s) checked with 0 missing or stub calls.", scan.units),
+            summary: format!("Script check clean: {} script unit(s) checked with 0 missing or stub calls (not verified live).", scan.units),
+            details,
+            binaries,
+        };
+    }
+
+    if catalog.is_some_and(|c| c.status == "blocked_orig_probe") {
+        return ModAssessment {
+            status: CompatStatus::Untested,
+            badge: "Needs probe".to_string(),
+            summary: "Blocked pending an original-game reference check.".to_string(),
             details,
             binaries,
         };
@@ -1290,6 +1321,12 @@ mod tests {
         assert_eq!(out_mixed.status, CompatStatus::Partial);
         assert_eq!(out_mixed.badge, "Partial (DLL)");
         assert!(out_mixed.summary.contains("OptionalHelper.dll"));
+
+        let mixed_injector = vec!["SomeMod.esp".to_string(), "d3d9.dll".to_string()];
+        let out_mixed_inj = assess_mod(&mixed_injector, &[], &[], None);
+        assert_eq!(out_mixed_inj.status, CompatStatus::Partial);
+        assert_eq!(out_mixed_inj.badge, "Partial (DLL)");
+        assert!(out_mixed_inj.summary.contains("d3d9.dll"));
     }
 
     #[test]
@@ -1302,6 +1339,7 @@ mod tests {
             CompatStatus::BuiltIn,
             CompatStatus::Emulated,
             CompatStatus::LoadsOnly,
+            CompatStatus::StaticScanned,
             CompatStatus::Verified,
             CompatStatus::Untested,
         ];
@@ -1319,10 +1357,12 @@ mod tests {
         assert!(!CompatStatus::BuiltIn.is_issue());
         assert!(!CompatStatus::Emulated.is_issue());
         assert!(!CompatStatus::LoadsOnly.is_issue());
+        assert!(!CompatStatus::StaticScanned.is_issue());
         assert!(!CompatStatus::Verified.is_issue());
         assert!(!CompatStatus::Untested.is_issue());
         assert!(CompatStatus::BuiltIn.is_built_in_or_emulated());
         assert!(CompatStatus::Emulated.is_built_in_or_emulated());
+        assert!(!CompatStatus::StaticScanned.is_built_in_or_emulated());
         assert!(!CompatStatus::Verified.is_built_in_or_emulated());
     }
 
@@ -1361,8 +1401,16 @@ mod tests {
         assert_eq!(v_live.badge, "Verified");
 
         let v_static = assess_mod_with_catalog(&esp, &[], &[], None, Some(&make("verified_static")));
-        assert_eq!(v_static.status, CompatStatus::Verified);
-        assert_eq!(v_static.badge, "Verified (Static)");
+        assert_eq!(v_static.status, CompatStatus::StaticScanned);
+        assert_eq!(v_static.badge, "Static scanned");
+
+        let s_scan = assess_mod_with_catalog(&esp, &[], &[], None, Some(&make("static_scanned")));
+        assert_eq!(s_scan.status, CompatStatus::StaticScanned);
+        assert_eq!(s_scan.badge, "Static scanned");
+
+        let blocked = assess_mod_with_catalog(&esp, &[], &[], None, Some(&make("blocked_orig_probe")));
+        assert_eq!(blocked.status, CompatStatus::Untested);
+        assert_eq!(blocked.badge, "Needs probe");
 
         let stub_scan = ScriptScanRow {
             units: 2,
@@ -1375,6 +1423,33 @@ mod tests {
         let stubs = assess_mod(&esp, &[], &[], Some(&stub_scan));
         assert_eq!(stubs.status, CompatStatus::Partial);
         assert_eq!(stubs.badge, "Partial (3)");
+
+        let clean_scan = ScriptScanRow {
+            units: 4,
+            ..Default::default()
+        };
+        let scripts_ok = assess_mod(&esp, &[], &[], Some(&clean_scan));
+        assert_eq!(scripts_ok.status, CompatStatus::StaticScanned);
+        assert_eq!(scripts_ok.badge, "Scripts OK");
+
+        // Rank order: Partial beats Overlaps, and catalog out_of_scope beats ScriptIssues/Partial.
+        let ov = mod_overlap::find(["JustAssortedMods.esp"], |k| k == "quick-loot");
+        let mixed_and_ov = ["JustAssortedMods.esp".to_string(), "nvse/plugins/Extra.dll".to_string()];
+        assert_eq!(assess_mod(&mixed_and_ov, &[], &ov, None).status, CompatStatus::Partial);
+        let bad_scan = ScriptScanRow { units: 1, unknown_functions: 1, ..Default::default() };
+        assert_eq!(
+            assess_mod_with_catalog(&mixed_and_ov, &[], &ov, Some(&bad_scan), Some(&make("out_of_scope"))).status,
+            CompatStatus::OutOfScope
+        );
+
+        // Catalog verified_live / loads_only confirm an emulated-DLL mod (keeping detail line).
+        let emu = ["nvse/plugins/MCM.dll".to_string()];
+        let emu_live = assess_mod_with_catalog(&emu, &[], &[], None, Some(&make("verified_live")));
+        assert_eq!(emu_live.status, CompatStatus::Verified);
+        assert!(emu_live.details.iter().any(|d| d.contains("Emulated `MCM.dll`")));
+        let emu_loads = assess_mod_with_catalog(&emu, &[], &[], None, Some(&make("loads_only")));
+        assert_eq!(emu_loads.status, CompatStatus::LoadsOnly);
+        assert!(emu_loads.details.iter().any(|d| d.contains("Emulated `MCM.dll`")));
     }
 
     #[test]
