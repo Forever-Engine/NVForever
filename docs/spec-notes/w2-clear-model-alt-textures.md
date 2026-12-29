@@ -11,7 +11,8 @@ PROBE|modelclear|1,1,0,1,1,0|
 ```
 
 [observed] The list survived model clear and indexed removal succeeded.
-[review] Clearing the existing weapon override map in the generic command
-would destroy state the original retained. No positive general-model
-fixture was established. Probe a non-weapon model with an independently
-observable alternate texture before choosing a model slot.
+No positive general-model fixture was established.
+[hypothesis] Clearing the existing weapon override map in the generic
+command would destroy state the original retained.
+[design] Keep the function a stub and probe a non-weapon model with an
+independently observable alternate texture before choosing a model slot.
