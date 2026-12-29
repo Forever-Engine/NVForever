@@ -27,6 +27,27 @@ no such run (design/nightly-channel.md: "CI green, nothing more").
    `tools/release/notes-footer/`: `windows-unsigned.md` when there is no signing
    certificate, `windows-signed.md` when there is one.
 
+4. Save the symbols: download the artifact `symbols-x86_64-pc-windows-msvc` from the run
+   and keep it somewhere lasting (below).
+
+## Symbols (#10782)
+
+The addresses in a crash report (`nvforever.exe+0x…`) get their function names from
+`nvforever.pdb`. Only the file made with the shipped program fits it, and it cannot be made
+again later. `build.yml`'s engine job keeps it as the run's artifact
+`symbols-x86_64-pc-windows-msvc`, for releases, nightlies and profiler builds. It is not in
+the archives players download. The artifact expires after 90 days, so a release's file has to
+be saved elsewhere before that; nothing uploads it to the reports server yet
+(design/player-reports.md §5.4). The releases up to v0.10.2 were built before this, and
+their symbols were not kept by the workflow.
+
+Naming an address, with LLVM's symboliser and the program and its PDB in one folder (the
+address is the offset from the report, without the program's name):
+
+```
+llvm-symbolizer --relative-address --obj=nvforever.exe 0xBFC8714
+```
+
 ## Code signing of the Windows programs (#6163)
 
 The package job signs `nvforever-launcher.exe`, `nvforever.exe`, `nvf-viewer.exe` and
