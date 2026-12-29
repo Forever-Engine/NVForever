@@ -1993,6 +1993,9 @@ pub struct Combat {
     blood_chance_logged: bool,
     /// A reload ended and no shot has been fired since (No Jam After Reload).
     pub fresh_reload: bool,
+    /// Pending player `ForceReload` request kept until the weapon is drawn and the cycle
+    /// can take a reload; cleared when the weapon changes [design].
+    itr_reload_pending: bool,
     /// Named NVForever option `localized-dt-dr` (off by default; #3843), synced live from
     /// [`LocalizedDtDr`].
     pub localized_dt_dr: bool,
@@ -2087,6 +2090,7 @@ impl Combat {
             guarding: HashMap::new(),
             blocked_blows: Vec::new(),
             fresh_reload: false,
+            itr_reload_pending: false,
             guard_down_until: 0.0,
             coop_guards: CoopGuards::default(),
             marks: Vec::new(),
@@ -4286,6 +4290,7 @@ fn sync_equipment(c: &mut Combat, sim: &mut SimState, anim: &mut WeaponAnim, kee
     c.mods = mods;
     c.weapon = weapon;
     c.cycle = None;
+    c.itr_reload_pending = false;
     c.ammo = None;
     c.melee = false;
     c.swings.reset();
@@ -5274,23 +5279,13 @@ pub(crate) fn fire(
     c.player_spread = None;
     // Scripts' EjectCasing requests (`fnv_extender::nvse_jg10`) are taken every frame, so
     // those made with no gun out (or for other actors) do not pile up or fire later.
-    let (asked, allow_attack, force_jam, itr_reloads) = script
+    let (asked, allow_attack, force_jam, itr_reload) = script
         .as_deref_mut()
         .and_then(|s| s.rt.as_mut())
         .map(|rt| {
+            // NPC `ForceReload` requests are currently left unapplied (only the player's
+            // weapon cycle consumes them) [design].
             let reloads = rt.game.take_itr_reload_requests();
-            for &actor in &reloads {
-                if actor != FormId::PLAYER_REF {
-                    let prev = rt.game.anim_state(actor).cloned().unwrap_or_default();
-                    rt.game.set_anim_state(
-                        actor,
-                        fnv_game::anim_state::AnimState {
-                            action: Some(fnv_game::anim_state::AnimAction::Reload),
-                            ..prev
-                        },
-                    );
-                }
-            }
             (
                 rt.game.take_casing_requests(),
                 rt.game.take_allow_attack(),
@@ -5299,6 +5294,9 @@ pub(crate) fn fire(
             )
         })
         .unwrap_or_default();
+    if itr_reload {
+        c.itr_reload_pending = true;
+    }
     // kNVSE `AllowAttack`: clear the player's current attack/cooldown/flinch lock so
     // the next attack may start at once [documented: GECK wiki AllowAttack; design].
     if allow_attack.contains(&FormId::PLAYER_REF) {
@@ -5311,10 +5309,12 @@ pub(crate) fn fire(
     }
     if c.melee {
         c.vats_cone = None;
+        c.itr_reload_pending = false;
         return;
     }
     let Some((id, w)) = c.weapon.and_then(|id| c.player_stats_session(id, script.as_deref().and_then(|s| s.rt.as_ref()).map(|rt| &rt.game)).map(|w| (id, w))) else {
         c.vats_cone = None;
+        c.itr_reload_pending = false;
         return;
     };
     // VATS mode's cone is set before the weapon's readiness: entering the mode with the
@@ -5442,7 +5442,7 @@ pub(crate) fn fire(
     }
     // The player's tweak: no reload until the magazine is empty [design: docs/design/tweaks.md].
     let empty_only = script.as_ref().and_then(|s| s.rt.as_ref()).is_some_and(|rt| rt.game.tweaks.reload_only_when_empty);
-    let reload = (reload && !(empty_only && cycle.magazine > 0)) || vats_reload || itr_reloads;
+    let reload = (reload && !(empty_only && cycle.magazine > 0)) || vats_reload;
     if c.self_ammo && control.trigger {
         if !c.grenade_held {
             (c.grenade_hold, c.grenade_held) = (0.0, true);
@@ -5485,15 +5485,24 @@ pub(crate) fn fire(
     }
     let own_dt = held_left.map_or(own_dt, |left| (left - 1e-4).max(0.0));
     let trigger = control.trigger && !broken_in_hand(&sim, id);
-    let input = Input { trigger, reload: (reload && !god) || itr_reloads, dt: own_dt, carried };
-    // ITR `ForceReload` forces the player's reload animation even when the magazine is
-    // already full or god mode is active [documented: ForceReload; design].
-    if itr_reloads && !force_jam && !c.self_ammo && !cycle.reloading() && !cycle.jammed() && (cycle.magazine >= cycle.clip_size || carried == 0) {
-        cycle.phase = Phase::Reloading { left: cycle.timing.reload.max(0.05) };
-        anim.reloads += 1;
+    let input = Input { trigger, reload: reload && !god, dt: own_dt, carried };
+    // ITR `ForceReload` requires a weapon in hand [documented: ForceReload]; keeping the
+    // player request across draw/recovery and forcing the weapon's own reload cycle even
+    // when the magazine is already full or god mode is active are [design].
+    if force_jam || c.self_ammo || cycle.no_ammo || cycle.regen.is_some() || cycle.reloading() {
+        c.itr_reload_pending = false;
     }
+    let forced_reload_started = if c.itr_reload_pending && cycle.force_reload() {
+        c.itr_reload_pending = false;
+        true
+    } else {
+        false
+    };
     let mut before_rt = vats.as_deref().filter(|v| v.real_time_active()).map(|_| cycle.clone());
-    let events = cycle.step(&c.tuning, input);
+    let mut events = cycle.step(&c.tuning, input);
+    if forced_reload_started {
+        events.insert(0, Event::ReloadStarted);
+    }
     // VATS mode's throw that wound up leaves now, at its point; one that no longer winds
     // up (the weapon went) is forgotten. Either way the mode goes on.
     let fired_now = events.iter().any(|e| matches!(e, Event::Fired { .. }));
@@ -11901,6 +11910,7 @@ mod tests {
                 guarding: HashMap::new(),
                 blocked_blows: Vec::new(),
                 fresh_reload: false,
+                itr_reload_pending: false,
                 guard_down_until: 0.0,
                 coop_guards: CoopGuards::default(),
                 marks: Vec::new(),
@@ -12195,6 +12205,7 @@ mod tests {
                 guarding: HashMap::new(),
                 blocked_blows: Vec::new(),
                 fresh_reload: false,
+                itr_reload_pending: false,
                 guard_down_until: 0.0,
                 coop_guards: CoopGuards::default(),
                 marks: Vec::new(),
@@ -12638,6 +12649,7 @@ mod tests {
                 guarding: HashMap::new(),
                 blocked_blows: Vec::new(),
                 fresh_reload: false,
+                itr_reload_pending: false,
                 guard_down_until: 0.0,
                 coop_guards: CoopGuards::default(),
                 marks: Vec::new(),
@@ -12993,6 +13005,7 @@ mod tests {
                 guarding: HashMap::new(),
                 blocked_blows: Vec::new(),
                 fresh_reload: false,
+                itr_reload_pending: false,
                 guard_down_until: 0.0,
                 coop_guards: CoopGuards::default(),
                 marks: Vec::new(),
