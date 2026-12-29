@@ -69,7 +69,18 @@ on screen).
   [observed: `fnvtool nif anim` / `nif decode`]. Creatures have their own:
   `idleanims\specialidle_getupfaceup.kf` / `…facedown.kf` (ghoul, mirelurk, behemoth,
   maintenance robot), `idleanims\mtspecialidle_getupright.kf` / `…left.kf` (dog,
-  brahmin). `NPCUnconscious` (0x00060C7D, condition GetUnconscious == 1) and the
+  brahmin). More creature folders have get-up clips under other names, all in `idleanims\`
+  [observed: the listing of `Fallout - Meshes.bsa`, #10474; the add-ons' own archives and
+  which of these creatures can be knocked down were not looked through]:
+  - `mtspecialidle_knockdownfaceup` / `…facedown`: protectron;
+  - `mtspecialidle_knockdownfaceleft` / `…faceright`: radscorpion, giant ant, mantis (which
+    has `specialidle_getup` as well);
+  - `specialidle_getupleft` / `…right`: sentry bot; `specialidle_ getupleft` / `…right`, with
+    a space in the name: centaur; `getupleft` / `getupright`: mole rat, giant rat;
+  - a single clip: `specialidle_getup` (radroach, bloatfly, eyebot, giant ant queen),
+    `specialidle_knockdowngetup` (Mister Gutsy, robobrain), `getup` (gecko, bighorner).
+
+  `NPCUnconscious` (0x00060C7D, condition GetUnconscious == 1) and the
   `…Unconscious` creature idles are folders without a clip.
 
 ## 2. Rules (`crates/fnv-game/src/unconscious.rs`)
@@ -277,7 +288,11 @@ on screen).
   (`Game::downed_foe`). One knocked down or paralysed counts when it would attack the
   player standing; one down for any cause counts while it is still in combat with the
   player. One dead, restrained, set unconscious by a script, or out cold with its fight
-  over does not. What actors decide by (`would_attack`) is unchanged. How the original
+  over does not. A measurement taken between its going down and its lying as a body hides
+  the player from it and does not take the player off its targets
+  (`Game::observe_threat`, #10475): forgetting ended its fight there, and with it the hit it
+  held against the player, so the mark went and it got up calm. An essential knockout still
+  ends the fight (npc-behaviour-compare.md §16.5). What actors decide by (`would_attack`) is unchanged. How the original
   marks them was not looked at.
 - Dialogue: `Game::start_dialogue` refuses a knocked-out or SetUnconscious actor; the
   player's activation shows "<Name> is unconscious." in the corner (the GMST's text after
@@ -305,12 +320,16 @@ on screen).
   (IsFacingUp) [design]. It also reads whether the left side is up: the sum of left −
   right over the skeleton's bones paired by " L " / " R " in their names points up,
   which creature skeletons have as well (`knockouts::left_up`), and tells the game
-  (IsLeftUp) [design]. Which get-up clip a quadruped plays still follows the front
-  (§1's hypothesis that its "right" clip is the face-up one); which clip goes with the
-  left side up is not known (#7380).
+  (IsLeftUp) [design].
 - **Getting up**: the ragdoll leaves the physics world and the get-up clip of that side
   plays once from its first frame (`mt_knockdownfaceup.kf` or `…facedown.kf` from the
-  skeleton's `idleanims` folder, the creature names of §1 for creatures). The actor is
+  skeleton's `idleanims` folder, the creature names of §1 for creatures). With a left
+  and a right clip (§1) the one is played whose first pose has the same side up as the body
+  on the ground, both measured alike (`engine/nvforever/src/get_ups.rs`) [design, #10474:
+  whether a name's "left" is the side that is up or the one it lies on is not documented;
+  before, the "right" clip was taken for lying face up, a hypothesis, #7380]. That rule is
+  left only where the first poses do not tell the clips apart. A single clip serves both
+  sides. The log names the clip. The actor is
   first turned and moved so that the clip's first frame lies where the ragdoll lay:
   pelvis on pelvis, the pelvis → head line along the ragdoll's [design]. Without a clip
   the actor simply stands again. After the clip the actor walks and fights as before.
