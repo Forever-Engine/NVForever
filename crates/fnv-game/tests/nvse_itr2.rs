@@ -269,6 +269,49 @@ fn dialogue_rules_speech_and_gestures() {
 }
 
 #[test]
+fn dialogue_topic_entry_alpha_indexes_native_and_script_added_rows() {
+    let f = fixture();
+    let mut g = game(&f);
+    // Closed menu: rejected.
+    assert_eq!(num(&mut g, "SetDialogueTopicEntryAlpha 0 128"), 0.0);
+
+    // (a) Open dialogue with 0 native choices + 1 script-added row: index 0 accepted, 1 rejected.
+    g.dialogue = Some(fnv_game::dialogue::Conversation {
+        actor: FormId(NPC_REF),
+        through: None,
+        line: None,
+        choices: Vec::new(),
+        topic_list: true,
+        lines: 0,
+        then: None,
+        ending: false,
+    });
+    assert_eq!(num(&mut g, "AddDialogueTopicEntry \"Custom Row\" 42"), 1.0);
+    assert_eq!(num(&mut g, "SetDialogueTopicEntryAlpha 0 120"), 1.0);
+    assert_eq!(g.other.itr2.entry_alpha.get(&0).copied(), Some(120));
+    assert_eq!(num(&mut g, "SetDialogueTopicEntryAlpha 1 120"), 0.0);
+    assert_eq!(num(&mut g, "SetDialogueTopicEntryAlpha -1 120"), 0.0);
+
+    // (b) Mixed native (1) + script-added (1) rows: indices 0 and 1 accepted, 2 rejected.
+    g.dialogue.as_mut().unwrap().choices.push(fnv_game::dialogue::Choice {
+        topic: FormId(TOPIC),
+        info: FormId(INFO_A),
+        chars: 4,
+        prompt: false,
+        goodbye: false,
+        darkened: false,
+        dumb: false,
+        challenge: None,
+    });
+    assert_eq!(num(&mut g, "SetDialogueTopicEntryAlpha 0 200"), 1.0);
+    assert_eq!(num(&mut g, "SetDialogueTopicEntryAlpha 1 64"), 1.0);
+    assert_eq!(g.other.itr2.entry_alpha.get(&0).copied(), Some(200));
+    assert_eq!(g.other.itr2.entry_alpha.get(&1).copied(), Some(64));
+    // (c) Out-of-bounds index rejected cleanly.
+    assert_eq!(num(&mut g, "SetDialogueTopicEntryAlpha 2 64"), 0.0);
+}
+
+#[test]
 fn fake_hits_combat_targets_ammo_aid_and_resurrection() {
     let f = fixture();
     let mut g = game(&f);

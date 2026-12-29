@@ -14,3 +14,17 @@ the original may show blood [hypothesis].
 
 Report for each: blood, sparks, glass or nothing at the point hit; the sound; and whether
 the wall behind is stained.
+
+**Partly answered** [observed: `p167_monitor_hits_10555`, `p167b_monitor_shots_10555`,
+2026-12-29, first person, still pictures]:
+
+- **Melee, both screens: no blood, no sparks, no broken glass**, and no stain, in the
+  pictures after each blow. A combat knife and a super sledge, three blows each per screen, from
+  85 to 130 units. All twelve counted as a hit on the screen, and its health stayed at 50 of
+  50. In the pictures looked at closely, the face went off Yes Man's screen about when the blow
+  landed, with either weapon, and stayed on Mr. House's; why is not known.
+- **9mm pistol: a shot does not count as a hit on the screen.** Eight shots at each, from 146
+  and 244 units with the screen under the crosshair, each used one round: no hit was
+  registered and the health did not change. The same shots at a person hit four times of four.
+- Not known: what a shot shows where it lands (the pictures were taken about 7 s after it), the
+  sound of either, and step 3.
