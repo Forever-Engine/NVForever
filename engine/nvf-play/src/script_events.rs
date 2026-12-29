@@ -206,6 +206,11 @@ pub trait EffectCtx {
         None
     }
     fn destination(&self, cell: Option<FormId>) -> Destination;
+    /// Whether `actor` is in the player's place (the interior, or outside in the
+    /// worldspace), which `going` becomes for one this batch moves the player to.
+    fn with_player(&self, _actor: FormId, _going: Option<Destination>) -> bool {
+        true
+    }
     /// The effects of an activation's outcome (`activate::outcome::effects`).
     fn activation_effects(&self, a: &Activation, target: FormId) -> Vec<Effect>;
     /// Whether the reference's base is a piece of furniture.
@@ -345,6 +350,18 @@ pub fn effects_with_corner_clear(events: &[Event], skip: &BTreeSet<usize>, clear
             _ => None,
         })
         .collect();
+    // Where this batch leaves the player, when it moves them: a script's MoveTo, or a door
+    // they went through (by hand too, whose effects are the caller's).
+    let going = || {
+        events.iter().rev().find_map(|e| match &e.kind {
+            EventKind::Moved { reference, cell, .. } if *reference == player => Some(ctx.destination(*cell)),
+            EventKind::Activated { by, outcome: Some(o), .. } if *by == player => match activation_from_json(o)?.outcome {
+                Outcome::Teleported { cell, .. } => Some(ctx.destination(cell)),
+                _ => None,
+            },
+            _ => None,
+        })
+    };
     let mut caps_sound = false;
     let mut announced = BTreeSet::new();
     let changed = |out: &mut Vec<ScriptEffect>, r: FormId| {
@@ -436,6 +453,9 @@ pub fn effects_with_corner_clear(events: &[Event], skip: &BTreeSet<usize>, clear
             // unconscious one: "<Name> is unconscious." (docs/spec-notes/unconscious.md
             // §4); a fatigue knockout shows nothing [owner request 2026-10-17].
             // The player's tweak keeps this line off [design: docs/design/tweaks.md].
+            // Not for one the player is not with: a script that downs the actors of a place as
+            // the player leaves it [design, #10302].
+            EventKind::KnockedOut { actor, cause: "essential" } if !ctx.with_player(*actor, going()) => {}
             EventKind::KnockedOut { cause: "essential", .. } | EventKind::TalkedToUnconscious { .. } if ctx.tweaks().is_some_and(|t| t.no_unconscious_message) => {}
             EventKind::KnockedOut { actor, cause: "essential" } | EventKind::TalkedToUnconscious { actor } => push_notify(&mut out, i, Note { text: unconscious_line(ctx, *actor), source: Note::setting_source(UNCONSCIOUS_SETTING), ..Note::default() }),
             EventKind::MessageShown { message, text, buttons, hidden } => {
@@ -1007,6 +1027,8 @@ mod tests {
     const WORLD: u32 = 0xDA726;
     const EXTERIOR: u32 = 0x200;
     const TERMINAL: FormId = FormId(0x14B0A7);
+    const GUARD: FormId = FormId(0x600);
+    const SLEEPER: FormId = FormId(0x601);
 
     struct Fake;
 
@@ -1070,6 +1092,13 @@ mod tests {
         fn is_terminal(&self, r: FormId) -> bool {
             r == TERMINAL
         }
+        /// The guard is outside with the player; the sleeper is in the interior.
+        fn with_player(&self, actor: FormId, going: Option<Destination>) -> bool {
+            match going.unwrap_or(Destination::Exterior { world: WORLD }) {
+                Destination::Interior(c) => c == INTERIOR && actor == SLEEPER,
+                _ => actor == GUARD,
+            }
+        }
     }
 
     fn ev(kind: EventKind) -> Event {
@@ -1079,6 +1108,38 @@ mod tests {
     fn run(events: Vec<EventKind>) -> Vec<ScriptEffect> {
         let events: Vec<Event> = events.into_iter().map(ev).collect();
         effects(&events, &BTreeSet::new(), &Fake)
+    }
+
+    /// #10302: a script downed the essential actors of the place the player was leaving, and
+    /// the line was shown for each.
+    #[test]
+    fn an_essential_knockout_is_said_only_where_the_player_is() {
+        let out = |actor| EventKind::KnockedOut { actor, cause: "essential" };
+        let said = |events: Vec<EventKind>| -> Vec<String> {
+            let line = |e| if let ScriptEffect::Notify(n) = e { Some(n.text) } else { None };
+            run(events).into_iter().filter_map(line).collect()
+        };
+        let line = |actor: FormId| format!("form {:X} is unconscious.", actor.0);
+        assert_eq!(said(vec![out(GUARD), out(SLEEPER)]), [line(GUARD)]);
+        // The script moves the player inside, before or after the knockouts.
+        let moved = || EventKind::Moved { reference: FormId::PLAYER_REF, cell: Some(FormId(INTERIOR)), pos: [0.0; 3] };
+        assert_eq!(said(vec![out(GUARD), moved()]), Vec::<String>::new());
+        assert_eq!(said(vec![moved(), out(GUARD), out(SLEEPER)]), [line(SLEEPER)]);
+        // So does a door the player uses.
+        let door = Activation { outcome: Outcome::Teleported { to_door: DOOR, cell: Some(FormId(INTERIOR)), pos: [0.0; 3], rot: [0.0; 3] }, unlocked_with: None, script: None };
+        let used = EventKind::Activated { reference: DOOR, by: FormId::PLAYER_REF, outcome: Some(serde_json::to_value(&door).unwrap()) };
+        assert_eq!(said(vec![out(GUARD), used]), Vec::<String>::new());
+        // Trying to talk to one is by hand, and always answered.
+        assert_eq!(said(vec![EventKind::TalkedToUnconscious { actor: SLEEPER }]), [line(SLEEPER)]);
+    }
+
+    /// The player's place after a move, by its destination.
+    #[test]
+    fn a_destination_is_the_players_place_from_then_on() {
+        let here = crate::Location { world: WORLD, interior: Some(INTERIOR) };
+        assert_eq!(Destination::Interior(0x9).from_here(here), crate::Location { world: WORLD, interior: Some(0x9) });
+        assert_eq!(Destination::Exterior { world: 0x3C }.from_here(here), crate::Location { world: 0x3C, interior: None });
+        assert_eq!(Destination::Unknown.from_here(here), here);
     }
 
     #[test]

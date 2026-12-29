@@ -155,7 +155,7 @@ const TABLE: u32 = u32::MAX - 2;
 const MATE_PIPBOY: u32 = u32::MAX - 16;
 
 /// A station heard at the listener, flat, wherever the player is: the casino's music at
-/// NVForever's poker table (`crate::poker`, docs/design/poker.md §4). While it is set
+/// NVForever's poker table (`nvf_minigames::poker`, docs/design/poker.md §4). While it is set
 /// the world's receivers, actors and the Pip-Boy are not heard [design: the player is
 /// at the table, away from them].
 #[derive(Resource, Default, Debug, Clone, Copy, PartialEq)]
@@ -176,7 +176,16 @@ type Stem = rodio::Decoder<Cursor<Arc<[u8]>>>;
 /// (nvf_assets::guard); one of a rate or channels the mixer cannot take is not opened
 /// (crate::sfx::format_ok).
 fn open(bytes: &Arc<[u8]>) -> Option<Stem> {
-    nvf_assets::guard::guarded(|| Ok(rodio::Decoder::builder().with_byte_len(bytes.len() as u64).with_seekable(true).with_data(Cursor::new(bytes.clone())).build().ok()))
+    open_decoder(bytes, true)
+}
+
+fn open_decoder(bytes: &Arc<[u8]>, seekable: bool) -> Option<Stem> {
+    // with_byte_len enables seeking, so set the probe's choice last.
+    nvf_assets::guard::guarded(|| Ok(rodio::Decoder::builder()
+        .with_byte_len(bytes.len() as u64)
+        .with_seekable(seekable)
+        .with_data(Cursor::new(bytes.clone()))
+        .build().ok()))
         .ok()
         .flatten()
         .filter(|d| crate::sfx::format_ok(d.channels().get(), d.sample_rate().get()).is_ok())
@@ -661,7 +670,7 @@ impl Radio {
         })
     }
 
-    /// Seconds a file lasts: from the Ogg or WAV headers, else by decoding it.
+    /// Seconds a file lasts, from the Ogg or WAV headers or the playback decoder.
     fn length(&mut self, vfs: &fnv_vfs::Vfs, path: &str) -> Option<f64> {
         if let Some(&s) = self.lengths.get(path) {
             return Some(s);
@@ -670,14 +679,40 @@ impl Radio {
         let secs = match fnv_voice::sound_info(&bytes) {
             Ok(i) => i.seconds,
             Err(_) => {
-                let d = open(&bytes)?;
-                let (ch, rate) = (d.channels().get() as f64, d.sample_rate().get() as f64);
-                d.count() as f64 / (ch * rate)
+                // A non-seekable MP3 probe keeps a tagged frame count but skips
+                // Symphonia's extrapolation from the opening frames (#10087).
+                let d = open_decoder(&bytes, !mp3_path(path))?;
+                radio_file_seconds(path, bytes.len(), d.total_duration(), || {
+                    let (ch, rate) = (d.channels().get() as f64, d.sample_rate().get() as f64);
+                    d.count() as f64 / (ch * rate)
+                })
             }
         };
         self.lengths.insert(path.to_string(), secs);
         Some(secs)
     }
+}
+
+fn mp3_path(path: &str) -> bool {
+    path.rsplit_once('.').is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("mp3"))
+}
+
+/// Use the MP3 length probe's nonzero duration if a file of `bytes` can last that long,
+/// else count samples [design, #10087, docs/spec-notes/radio.md §6].
+fn radio_file_seconds(
+    path: &str,
+    bytes: usize,
+    duration: Option<Duration>,
+    count_seconds: impl FnOnce() -> f64,
+) -> f64 {
+    if mp3_path(path) {
+        // The lowest MP3 bitrate, 8 kbit/s, takes 1,000 bytes a second.
+        let longest = bytes as f64 / 1_000.0;
+        if let Some(d) = duration.map(|d| d.as_secs_f64()).filter(|&d| d > 0.0 && d <= longest) {
+            return d;
+        }
+    }
+    count_seconds()
 }
 
 /// The file a song plays from a receiver: the `_mono.ogg` beside the named file when the
@@ -2022,7 +2057,7 @@ pub fn sync_codemod_radio_stations(
         radio.codemod_playing = None;
     }
 
-    match bridge.read_package_asset(&owner_mod_id, &asset) {
+    match bridge.read_mod_asset(&owner_mod_id, &asset) {
         Ok(bytes) => {
             let arc: Arc<[u8]> = Arc::from(bytes);
             if let Some((source, levels)) = crate::music::LayeredMusic::single(arc, false) {
@@ -2141,6 +2176,91 @@ mod tests {
         assert!(12.0 >= on.started + on.parts[1].seconds - 1e-9);
     }
 
+    #[test]
+    fn mp3_duration_skips_the_sample_count_only_when_available() {
+        let known = Some(Duration::from_millis(1250));
+        assert_eq!(radio_file_seconds("song.Mp3", 1_250, known, || panic!("counted a whole MP3")), 1.25);
+        assert_eq!(radio_file_seconds("song.mp3", 1_250, None, || 2.0), 2.0);
+        assert_eq!(radio_file_seconds("song.mp3", 1_250, Some(Duration::ZERO), || 3.0), 3.0);
+        assert_eq!(radio_file_seconds("song.mp3.wav", 1_250, known, || 4.0), 4.0);
+        // Longer than the file can hold, by a little and by a frame count of 0 that wrapped round.
+        assert_eq!(radio_file_seconds("song.mp3", 1_249, known, || 5.0), 5.0);
+        let wrapped = Some(Duration::from_secs(u64::MAX / 48_000));
+        assert_eq!(radio_file_seconds("song.mp3", 5_000_000, wrapped, || 6.0), 6.0);
+    }
+
+    // MPEG-1 Layer III, mono, 48 kHz, no padding. The two frame sizes are
+    // 32 and 128 kbit/s. Zero side information and data give silence (radio.md §6).
+    fn silent_mp3_frame(low: bool) -> Vec<u8> {
+        let mut frame = vec![0; if low { 96 } else { 384 }];
+        frame[..4].copy_from_slice(&[0xff, 0xfb, if low { 0x14 } else { 0x94 }, 0xc0]);
+        frame
+    }
+
+    fn check_mp3_length(bytes: Vec<u8>, tagged: bool) {
+        let expected = 40.0 * 1152.0 / 48_000.0;
+        let bytes: Arc<[u8]> = bytes.into();
+        let probe = open_decoder(&bytes, false).unwrap();
+        assert_eq!(probe.total_duration().is_some(), tagged);
+        // Exercise the file lookup and cache, not just the duration selector.
+        // The Vfs leaves out loose files at the top of the data folder.
+        let folder = tempfile::tempdir().unwrap();
+        let path = "sound\\sample.Mp3";
+        std::fs::create_dir(folder.path().join("sound")).unwrap();
+        std::fs::write(folder.path().join("sound").join("sample.Mp3"), bytes.as_ref()).unwrap();
+        let vfs = fnv_vfs::Vfs::open(folder.path(), &[]).unwrap();
+        let mut radio = Radio::default();
+        let seconds = radio.length(&vfs, path).unwrap();
+        assert!((seconds - expected).abs() < 1.0 / 48_000.0, "{seconds}");
+        assert_eq!(radio.lengths.get(path), Some(&seconds));
+    }
+
+    #[test]
+    fn mp3_length_without_a_tag_handles_constant_and_changing_bitrates() {
+        for (first, last) in [(false, false), (true, false), (false, true)] {
+            let mut bytes = silent_mp3_frame(first).repeat(20);
+            bytes.extend(silent_mp3_frame(last).repeat(20));
+            check_mp3_length(bytes, false);
+        }
+    }
+
+    #[test]
+    fn mp3_length_keeps_explicit_frame_counts() {
+        let audio = silent_mp3_frame(false).repeat(40);
+        for tag in [b"Xing", b"Info", b"VBRI"] {
+            let mut frame = silent_mp3_frame(false);
+            if tag == b"VBRI" {
+                frame[36..40].copy_from_slice(tag);
+                frame[40..42].copy_from_slice(&1u16.to_be_bytes());
+                let size = (frame.len() + audio.len()) as u32;
+                frame[46..50].copy_from_slice(&size.to_be_bytes());
+                frame[50..54].copy_from_slice(&40u32.to_be_bytes());
+            } else {
+                // Four-byte header, 17 bytes of side information, then count flag and count.
+                frame[21..25].copy_from_slice(tag);
+                frame[25..29].copy_from_slice(&1u32.to_be_bytes());
+                frame[29..33].copy_from_slice(&40u32.to_be_bytes());
+            }
+            frame.extend_from_slice(&audio);
+            check_mp3_length(frame, true);
+        }
+        // A Xing tag with no frame-count flag gives no duration shortcut.
+        let mut no_count = silent_mp3_frame(false);
+        no_count[21..25].copy_from_slice(b"Xing");
+        no_count.extend_from_slice(&audio);
+        check_mp3_length(no_count, false);
+    }
+
+    #[test]
+    fn mp3_length_counts_samples_when_the_tag_is_longer_than_the_file() {
+        let mut bytes = silent_mp3_frame(false);
+        bytes[21..25].copy_from_slice(b"Xing");
+        bytes[25..29].copy_from_slice(&1u32.to_be_bytes());
+        bytes[29..33].copy_from_slice(&u32::MAX.to_be_bytes());
+        bytes.extend(silent_mp3_frame(false).repeat(40));
+        check_mp3_length(bytes, true);
+    }
+
     /// The stations received once go with the save and come back with it.
     #[test]
     fn received_stations_are_kept_with_the_save() {
@@ -2226,6 +2346,46 @@ mod tests {
         assert_eq!(host_says(None, 0x10), None, "alone: the game's own world says");
         assert_eq!(host_says(Some(&host), 0x20), Some(true), "the host enabled it");
         assert_eq!(host_says(Some(&host), 0x30), Some(false), "the host has it off");
+    }
+
+    /// A guest's Pip-Boy lists what the host's world has enabled, received where the guest
+    /// stands (#6188). Its own world never hears of a station placed in a cell it does not
+    /// enter: every reference here stays there as the plugin places it.
+    #[test]
+    fn a_guests_pipboy_lists_the_hosts_enabled_stations_in_its_own_range() {
+        use fnv_world::radio::{station_flags, BroadcastRange, Station};
+        // Base, placed reference, name, range, starts disabled.
+        let (near, far) = ([1000.0, 0.0, 0.0], [90_000.0, 0.0, 0.0]);
+        let world = 0x500;
+        let rows = [
+            (0x10, 0x110, "Always On", BroadcastRange::Everywhere, false),
+            (0x20, 0x120, "Everywhere", BroadcastRange::Everywhere, true),
+            (0x30, 0x130, "Short Range", BroadcastRange::Radius, true),
+        ];
+        let mut sim = SimState::over_placed(rows.map(|(base, r, ..)| crate::activate::tests::placed(r, base, 0x100)));
+        let mut places = RadioPlaces::default();
+        for (base, r, name, range, off) in rows {
+            sim.world.set_enabled(FormId(r), !off).unwrap();
+            places.transmitters.insert(base, vec![r]);
+            // In an interior nobody here enters, heard from a point outdoors.
+            let broadcast = Broadcast { range, radius: 5000.0, static_percent: 0.0, cell: 0x100, world: None, exterior: Some((world, [0.0; 3])) };
+            places.sites.insert(r, Site { base, initially_disabled: off, broadcast: Some(broadcast) });
+            places.forms.stations.insert(base, Station { form_id: base, name: Some(name.into()), flags: station_flags::RADIO_STATION, ..Default::default() });
+        }
+        let at = |position| Listener { world, interior: None, position, parent: None };
+        let set = |refs: &[u32]| refs.iter().copied().collect::<BTreeSet<u32>>();
+
+        assert_eq!(pipboy_list(&sim, &places, None, &at(near), None), [0x10], "its own world: as the plugins place them");
+        assert!(pipboy_list(&sim, &places, Some(&set(&[])), &at(near), None).is_empty(), "the host has every station off");
+        // The start of the game: the host has not enabled the others either.
+        let start = set(&[0x110]);
+        assert_eq!(pipboy_list(&sim, &places, Some(&start), &at(near), None), [0x10]);
+        // The host's scripts enabled the other two.
+        let later = set(&[0x110, 0x120, 0x130]);
+        assert_eq!(pipboy_list(&sim, &places, Some(&later), &at(near), None), [0x10, 0x20, 0x30]);
+        assert_eq!(pipboy_list(&sim, &places, Some(&later), &at(far), None), [0x10, 0x20], "the range is measured from the guest");
+        // One the host's world has off is not listed, whatever this world says.
+        assert_eq!(pipboy_list(&sim, &places, Some(&set(&[0x120])), &at(near), None), [0x20]);
     }
 
     /// Play Music off silences a station's songs and leaves its talk; on changes
