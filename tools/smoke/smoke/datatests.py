@@ -168,7 +168,9 @@ def judge(binary: Binary, code: int, output: str) -> Outcome:
     o = Outcome(binary, ok=code == 0 and not failed, passed=passed, failed=failed, skipped=skipped, output=output)
     if not o.ok and not failed:
         o.note = f"cargo exited {code} before any test failed (did it build?)" if not results else f"cargo exited {code}"
-    elif o.ok and not results:
+    elif o.ok and passed == 0:
+        # No result line, or "test result: ok. 0 passed; …; N filtered out": a renamed test
+        # module must not pass unnoticed.
         o.ok, o.note = False, "no test ran: the filters match nothing"
     return o
 

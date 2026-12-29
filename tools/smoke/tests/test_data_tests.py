@@ -125,6 +125,14 @@ class DataTests(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("FAIL a --test real_data (1 file): no test ran: the filters match nothing", lines)
 
+    def test_a_result_line_with_0_passed_fails(self):
+        # What cargo prints when the filters match nothing: a result line, all filtered out.
+        self.behave({"g:integration": {"out": "running 0 tests\n\ntest result: ok. 0 passed; 0 failed; 0 ignored; "
+                                               "0 measured; 412 filtered out; finished in 0.00s", "code": 0}})
+        code, lines, _ = self.run_it()
+        self.assertEqual(code, 1)
+        self.assertIn("FAIL g --test integration (2 files): no test ran: the filters match nothing", lines)
+
     def test_nothing_is_written_into_the_repo(self):
         before = sorted(p for p in self.repo.rglob("*"))
         self.run_it()
