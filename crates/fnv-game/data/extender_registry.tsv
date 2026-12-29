@@ -449,7 +449,7 @@ debugtextsetpos	nvse_sup6	review	Sets debug text pos, defaulting missing/non-num
 debugtextsetstring	nvse_sup6	implemented	Replaces the named debug text's string so the engine redraws it. Silently does nothing for an unknown name.
 debugtextsetzoom	nvse_sup6	review	Sets debug text zoom clamped >= 0, defaulting missing/non-numeric to current. Zoom as letter height in pixels (default 16) is [hypothesis].
 decompilescript	nvse_rest	intentional	Returns an empty list. The project avoids writing decompiled scripts beside the game.
-deferrefupdate3d	nvse_vheyes	partial	Queues a rebuild directly or after a delay. No engine caller drains take_rebuild_3d.
+deferrefupdate3d	nvse_vheyes	partial	Refuses mid-clone references (0) and queues others into vheyes.deferred; known [design] difference: waits per-reference on vheyes.clone_queue instead of waiting for GetRefCloneQueueCount == 0 globally, flushing non-mid-clone entries into vheyes.rebuild (drained by nvf-play script_draw::collect_refreshes) on vheyes_tick. Exact multi-tick settlement timing and save/load persistence are unverified.
 degtorad	script	implemented	Converts an angle from degrees to radians.
 delanimation	nvse_lists	partial	Removes the named animation from the base actor session KFFZ list ignoring case, storing it for GetNthAnimation. Animation playback still uses the record KFFZ lists.
 delanimations	nvse_lists	partial	Clears the base actor session KFFZ list, storing the empty list for GetNthAnimation. Animation playback still uses the record KFFZ lists.
@@ -458,7 +458,7 @@ deleteconditionformthree	nvse_one111	partial	Deletes from session copy read by O
 deleteconditionformtwo	nvse_one111	partial	Deletes from session copy. MESG buttons re-read change, effect/terminal game systems still read record lists
 deletescreenshot	nvse_sup5	implemented	Removes the layer file textures\SUPScreenshots\<folder>\<file> (extension as given): 1 removed, -1 missing, -2 when folder or file escapes its folder.
 deleteweapadditionalvectorvalue	nvse_one111	implemented	Removes session pair at exact health, 1 if present else 0. Documented and tested
-detachref3d	nvse_vheyes	partial	For a placed non-player reference, forgets its game-side 3D tree and returns 1 (0 for player or invalid). The drawn entity is not torn down and no rebuild is queued, so the mirror re-tells its tree next frame.
+detachref3d	nvse_vheyes	partial	For a placed non-player reference not mid-clone, forgets its game-side 3D tree and returns 1 (0 for player, invalid, or mid-clone in vheyes.clone_queue). The drawn entity is not torn down and no rebuild is queued, so the mirror re-tells its tree next frame.
 dialogresponseaddrelatedtopic	nvse_dialogue	partial	Adds a topic to a line's Link From or Choices session list at the given position, which dialogue reads, but type 2 Follow Ups adds nothing.
 dialogresponserelatedgetall	nvse_dialogue	implemented	Returns a line's Link From (0), Choices (1) or Follow Ups (2) list in order through dialogue_view; all three types are observed (sup_36, w4d_36). Omitted type defaults to 0 by [design] because the original compiler refuses calls without a type.
 disablealt	nvse_showoff4	review	Disables a reference independently of its enable parent unless host controlled. Verify how long the independent state lasts and whether fade and event timing match the original.
@@ -643,7 +643,7 @@ forcehitstaggerreaction	nvse_showoff5	partial	Computes eligibility and can retur
 forcejamanim	nvse_showoff	partial	Queues a jam animation for any actor, but combat consumes only player requests.
 forceplayidle	nvse_plugins	implemented	Requests immediate playback of an idle on the actor.
 forcerecoilanim	nvse_showoff5	partial	Computes eligibility and can return success without requesting the animation.
-forcereload	nvse_itr2	stub	Queues a reload request for an actor holding a weapon but nothing consumes the queue so the reload animation never plays.
+forcereload	nvse_itr2	partial	Queues a reload request for any armed actor, but nvf-play combat consumes only player requests (kept across draw/recovery, dropped on weapon change); NPC requests are currently unapplied.
 forcesay	nvse_itr2	implemented	Makes a present actor say the first line of the given dialogue topic optionally to a target and returns whether the line was said.
 forcestopidle	nvse_plugins	partial	Stops playing idles. A view-specific stop leaves pending clip loads queued.
 forceweaponjamanim	nvse_showoff	partial	Queues a jam animation for any actor, but combat consumes only player requests.
@@ -1628,7 +1628,7 @@ getreciperequiredskill	nvse_lutana	implemented	Returns the required skill actor 
 getreciperequiredskilllevel	nvse_lutana	implemented	Returns the required skill level kept apart from the skill including session changes, or 0 when no level applies.
 getrecipesubcategory	nvse_plugins	implemented	Returns the recipe's subcategory base form, including a session SetRecipeSubcategory change, or 0 if it has none.
 getrefactivationpromptoverride	nvse_jg6	implemented	Returns the reference's session prompt override or its XATO prompt, or an empty string when none.
-getrefclonequeuecount	nvse_vheyes	stub	Always returns 0 without inspecting clone requests.
+getrefclonequeuecount	nvse_vheyes	partial	Returns the count of pending QueueRef3D entries in vheyes.clone_queue until Game::take_rebuild_3d drains to nvf-play script_draw::collect_refreshes; known [design] difference: Update3D, DeferRefUpdate3D rebuilds, loads, and cell changes still return 0. Asynchronous model-rebuild completion and save/load persistence are not tracked.
 getrefcount	nvse_misc	implemented	Reads a placed reference's count or the container's item count for an inventory reference.
 getrefencounterzone	nvse_jg2	review	Returns calling reference's own encounter zone from world session or authored entry; fresh-game probes match (jg_02, w4d_34). Loaded-save probe returned unexplained 0000001E for player ([hypothesis]: save-specific); no dedicated jg2 test file.
 getreferenceflag	nvse_jip2	implemented	Returns 1 when any bit of the given flag value is set in the calling reference's record flags (for example 1024 for Persistent), 0 otherwise.
@@ -1787,7 +1787,7 @@ getvariable	call	implemented	Reads a numeric script variable by name on a refere
 getvatschance	script	partial	Reads DNAM base_vats_to_hit_chance including session edits, but SetWeaponBaseVATSChance does not change VATS hit chances, which use the authored record value.
 getvatsmaxengagedistance	nvse_showoff5	implemented	fVATSMaxEngageDistance GMST (5000 when unset)
 getvatstargetable	nvse_showoff5	partial	Returns 1 for loaded living actors and 0 for unloaded actors or non-destructible non-actors (observed vt=1,0,0 in rg26_06_showoff_reset_fade_vats); VATS engage range and LOS checks remain unimplemented.
-getvatstargets	nvse_jip14	stub	Always returns an empty array in game because the engine never populates vats_targets (only a test setter does). VATS targets are never listed.
+getvatstargets	nvse_jip14	partial	Lists classic selection candidates with world references in cycle order. Other phases and styles have no list. Live positive parity unverified.
 getvector3ddistance	nvse_plugins	implemented	Returns the Euclidean distance between the two given x y z points, treating missing arguments as 0.
 getviewmodelclipdistance	nvse_jg7	implemented	Returns the stored viewmodel clip distance. 0 is the default.
 getvisiblecontainerinventorycount	nvse_itr2	partial	Counts distinct item kinds in the subject inventory with no container type check (actors counted too). Leveled contents rest on rolled-at-fill [hypothesis]
@@ -2146,7 +2146,7 @@ isradiorefplaying	nvse_jg8	intentional	Returns 0. The source records crash avoid
 isreference	script	partial	Tests the form type even in compiler-override blocks, where the documented result is always 1.
 isreferencecloned	nvse_showoff2	implemented	1 when the calling reference's mod index is 0xFF (made in play), else 0.
 isrefinlist	nvse_misc	partial	Finds a reference first and then its base, but an untouched temporary list clone omits its source members.
-isrefmidclone	nvse_vheyes	stub	Always returns 0 without inspecting clone requests.
+isrefmidclone	nvse_vheyes	partial	Returns 1 when the calling reference is pending in vheyes.clone_queue until Game::take_rebuild_3d drains to nvf-play script_draw::collect_refreshes, else 0; known [design] difference: Update3D, DeferRefUpdate3D rebuilds, loads, and cell changes still return 0. Asynchronous model-rebuild completion and save/load persistence are not tracked.
 isriding	script	partial	Returns 1 when the subject drives a tracked living mount. Vehicle type is never set live, tracking leaves it unknown, so it reads 0 outside seeded state.
 isrigidbodyatrest	nvse_itr2	partial	Actors read 0 (observed for the player). NodeName and bRecursive args are ignored and every non-actor reads 1 regardless of any body
 issaying	nvse_itr2	implemented	Matches the actor current Say/SayTo speech or its player-dialogue line by topic or info. Tested
@@ -2459,7 +2459,7 @@ queuecinematictext	nvse_jg7	partial	Queues the text with priority 0 append, 1 pr
 queuenextanim	nvse_unlisted2	stub	Returns 0 without applying the requested animation action.
 queueobjectivetext	nvse_jg7	partial	Queues the objective text with completed and multiple flags. The HUD does not show queued texts yet.
 queueradiotrack	nvse_itr1	partial	Adds a validated audio path to the injected queue (eight tracks at most) and the queue size and clear commands see it, but playback never consumes the queue so nothing plays.
-queueref3d	nvse_vheyes	partial	Queues a rebuild directly or after a delay. No engine caller drains take_rebuild_3d.
+queueref3d	nvse_vheyes	partial	Enqueues placed non-player references into vheyes.clone_queue and vheyes.rebuild (deduplicated; drained by nvf-play script_draw::collect_refreshes) and returns 1 (0 for player or invalid). Asynchronous model-rebuild completion is not tracked.
 queuerefclone	nvse_vheyes	partial	Checks model stamps without scheduling a clone operation.
 queuerefclonehard	nvse_vheyes	partial	Checks model stamps without scheduling a clone operation.
 quitmeshinwithmeandupdatealready	nvse_small	stub	Returns 0 without building or updating a mesh.

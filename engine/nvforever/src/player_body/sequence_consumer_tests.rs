@@ -238,6 +238,7 @@ fn neutral_frame(dt: f32) -> Frame {
         equip_at: None,
         dt,
         aim_dt: dt,
+        aim_cut: false,
         stance: Stance::Stand,
         dirs: None,
         mirror_left: false,

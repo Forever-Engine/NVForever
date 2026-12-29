@@ -3,9 +3,6 @@
 //! that of the last system that logged, and the stage or render set a thread is in
 //! (bevy_render `nvf_waits.rs`) holds hundreds of systems.
 //!
-//! Off unless `NVF_SYSTEM_MARKS` asks for it: `loads` marks while the game starts and under a
-//! loading screen, `1` always. A player whose game hangs is asked to set it.
-//!
 //! [`install`] puts every system of the schedules it is given in a [`Marked`], which notes on
 //! a [`Slot`] of its own that the system runs, or that its commands are being applied (spawns,
 //! component hooks and observers run there, not in the system), with the thread and how deep
@@ -15,23 +12,20 @@
 //! - **What is not marked**: a system's run conditions and what Bevy itself does between two
 //!   systems; systems added after [`install`]. While a condition hangs, its thread shows the
 //!   system it runs under, or none.
-//! - **With `loads`** ([`keep`], from the stall watch's frame) a wrapped system in play reads
-//!   one flag for each run and each applying of its commands, and the stall's line says that
-//!   nothing was marked ([`unmarked`]).
-//! - **What marking costs**: two relaxed stores and two thread-local reads for each run and
-//!   each applying of commands, no clock and no lock. Done in every frame that was 0.36 ms of
-//!   12.8 in the Tops at 20:00 (12.78 ms against 12.42, the runs do not overlap), and 0.18 ms
-//!   in Goodsprings at noon, inside the spread [observed: measured, remote test machine (GTX
-//!   1050, i7-7700HQ, 640x360), 2026-12-29]. Names are made once, at the start. Nobody reads
+//! - **When it is done** [design]: in the run after one whose log says that no frame came for a
+//!   while ([`wanted`]). A hang at the same place names its system the second time; every other
+//!   run has Bevy's systems as they are, at no cost, and the stall's line says that nothing was
+//!   marked ([`unmarked`]).
+//! - **What it costs**: about 3 % of a frame in the Tops at 20:00, 0.36 ms (12.78 against 12.42)
+//!   [observed: measured, remote test machine (GTX 1050, i7-7700HQ, 640x360), 2026-12-29].
+//!   Nearly all of it is the wrapping: with the marks themselves written only while the game
+//!   started or loaded it was still 0.32 ms (11.34 against 11.02, the same machine) [observed].
+//!   Each run and each applying of commands goes through two more boxes [hypothesis: the
+//!   memory they are read from]. So the systems are wrapped or not, and a wrapped one always
+//!   marks itself. No clock and no lock; names are made once, at the start, and nobody reads
 //!   the marks until no frame has come for a second.
-//! - **Why it is off** [design]: with `loads` the Tops still took 11.34 ms a frame in play
-//!   against 11.02 with no system wrapped, five launches each, and the runs do not overlap
-//!   [observed: measured, the same machine, 2026-12-29]. So the wrapper costs that much even
-//!   when it marks nothing.
-//! - **The change-over**: a system that marked itself takes its mark away when it ends, whatever
-//!   the flag says by then, and one that began unmarked touches none. So no mark outlives its
-//!   system; what began in the frame before a loading screen is not named.
 //! - The names are paths of functions in this program and Bevy's: nothing of the player's.
+//! - `NVF_SYSTEM_MARKS=1` marks in every run, to hunt a stall; `=0` in none.
 
 use bevy::ecs::change_detection::{CheckChangeTicks, Tick};
 use bevy::ecs::schedule::{InternedSystemSet, Schedules, SystemWithAccess};
@@ -43,59 +37,34 @@ use bevy::utils::prelude::DebugName;
 use std::any::TypeId;
 use std::cell::Cell;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
-use std::sync::{Arc, LazyLock, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 
-/// When systems are marked (`NVF_SYSTEM_MARKS`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum When {
-    /// `loads`: while the game starts or loads.
-    Loads,
-    /// `1`
-    Always,
-    /// Unset: the systems are not even wrapped.
-    Never,
+/// The last run's log says that no frame came for a while (crash.rs, before the app is built).
+static STALLED_BEFORE: AtomicBool = AtomicBool::new(false);
+/// [`install`] wrapped systems.
+static MARKED: AtomicBool = AtomicBool::new(false);
+
+/// The last run stalled.
+pub fn stalled_before() {
+    STALLED_BEFORE.store(true, Relaxed);
 }
 
-impl When {
-    fn of(value: Option<&str>) -> When {
-        match value.map(str::trim) {
-            Some("loads") => When::Loads,
-            Some("1") => When::Always,
-            _ => When::Never,
-        }
-    }
+/// Whether this run's systems are to be marked.
+pub fn wanted() -> bool {
+    wanted_by(std::env::var("NVF_SYSTEM_MARKS").ok().as_deref(), STALLED_BEFORE.load(Relaxed))
+}
 
-    /// Whether systems are marked, the game starting or loading or not.
-    fn marks(self, loads: bool) -> bool {
-        match self {
-            When::Loads => loads,
-            When::Always => true,
-            When::Never => false,
-        }
-    }
-
-    /// Why no system is named, when none is marked.
-    fn unmarked(self, on: bool) -> Option<&'static str> {
-        match self {
-            When::Never => Some("not marked (NVF_SYSTEM_MARKS=1 marks them)"),
-            _ if on => None,
-            _ => Some("not marked in play (NVF_SYSTEM_MARKS=1 marks always)"),
-        }
+fn wanted_by(value: Option<&str>, stalled_before: bool) -> bool {
+    match value.map(str::trim) {
+        Some("0") => false,
+        Some("1") => true,
+        _ => stalled_before,
     }
 }
 
-static WHEN: LazyLock<When> = LazyLock::new(|| When::of(std::env::var("NVF_SYSTEM_MARKS").ok().as_deref()));
-/// Whether a system that begins now is marked. On from the start.
-static ON: AtomicBool = AtomicBool::new(true);
-
-/// Mark the systems that begin from now on or not: `loads`, the game starts or loads.
-pub fn keep(loads: bool) {
-    ON.store(WHEN.marks(loads), Relaxed);
-}
-
-/// Why [`running`] names no system that began lately, when none is marked now.
+/// Said in place of the systems when none is marked.
 pub fn unmarked() -> Option<&'static str> {
-    WHEN.unmarked(ON.load(Relaxed))
+    (!MARKED.load(Relaxed)).then_some("not marked (they are in the run after a stall, or with NVF_SYSTEM_MARKS=1)")
 }
 
 /// Set in a slot while the system's commands are applied.
@@ -133,12 +102,6 @@ thread_local! {
 struct Inside<'a>(&'a Slot);
 
 impl Slot {
-    /// Marked until the guard is dropped, or nothing while the marks are off.
-    #[inline]
-    fn mark(&self, what: u32) -> Option<Inside<'_>> {
-        ON.load(Relaxed).then(|| self.enter(what))
-    }
-
     fn enter(&self, what: u32) -> Inside<'_> {
         let depth = DEPTH.get() + 1;
         DEPTH.set(depth);
@@ -173,7 +136,7 @@ pub fn running() -> Vec<String> {
     deepest.into_iter().flatten().map(|(_, line)| line).collect()
 }
 
-/// A system that notes when it runs, while [`ON`]; everything else is the system's own.
+/// A system that notes when it runs; everything else is the system's own.
 struct Marked {
     system: ScheduleSystem,
     slot: Arc<Slot>,
@@ -196,14 +159,14 @@ impl System for Marked {
     }
 
     unsafe fn run_unsafe(&mut self, input: SystemIn<'_, Self>, world: UnsafeWorldCell) -> Result<(), RunSystemError> {
-        let _inside = self.slot.mark(0);
+        let _inside = self.slot.enter(0);
         // SAFETY: the caller keeps `System::run_unsafe`'s rules for the access `initialize`
         // gave, which is the wrapped system's own; this touches nothing of the world.
         unsafe { self.system.run_unsafe(input, world) }
     }
 
     fn apply_deferred(&mut self, world: &mut World) {
-        let _inside = self.slot.mark(APPLYING);
+        let _inside = self.slot.enter(APPLYING);
         self.system.apply_deferred(world);
     }
 
@@ -232,17 +195,9 @@ impl System for Marked {
     }
 }
 
-/// [`wrap`] the systems of `world` when `NVF_SYSTEM_MARKS` asks for marks. How many were.
+/// Mark every system of `world`'s schedules, before any of them has run (a schedule that has
+/// is left as it is). How many were marked.
 pub fn install(world: &mut World) -> usize {
-    if *WHEN == When::Never {
-        return 0;
-    }
-    wrap(world)
-}
-
-/// Wrap every system of `world`'s schedules, before any of them has run (a schedule that has
-/// is left as it is). How many were.
-fn wrap(world: &mut World) -> usize {
     let Some(mut schedules) = world.get_resource_mut::<Schedules>() else { return 0 };
     let mut slots = SLOTS.lock().unwrap_or_else(PoisonError::into_inner);
     let before = slots.len();
@@ -262,6 +217,7 @@ fn wrap(world: &mut World) -> usize {
             slots.push(slot);
         }
     }
+    MARKED.store(true, Relaxed);
     slots.len() - before
 }
 
@@ -278,26 +234,6 @@ mod tests {
     struct Seen(Vec<String>);
     #[derive(Component)]
     struct Spawned;
-
-    /// For the tests that need the marks on or change them: one flag for the process.
-    static FLAG: Mutex<()> = Mutex::new(());
-
-    /// The flag to one test, on, and on again after it.
-    struct Flag {
-        _held: std::sync::MutexGuard<'static, ()>,
-    }
-
-    fn flag() -> Flag {
-        let held = FLAG.lock().unwrap_or_else(PoisonError::into_inner);
-        ON.store(true, Relaxed);
-        Flag { _held: held }
-    }
-
-    impl Drop for Flag {
-        fn drop(&mut self) {
-            ON.store(true, Relaxed);
-        }
-    }
 
     /// This thread's line only: other tests run marked systems beside this one.
     fn here() -> Vec<String> {
@@ -339,12 +275,11 @@ mod tests {
 
     #[test]
     fn the_deepest_system_of_a_thread_is_named_and_whether_its_commands_are_applied() {
-        let _flag = flag();
         let mut world = world_with_schedules();
         let mut schedules = world.resource_mut::<Schedules>();
         schedules.add_systems(Outer, runs_inner);
         schedules.add_systems(Inner, looks);
-        assert_eq!(wrap(&mut world), 2);
+        assert_eq!(install(&mut world), 2);
         world.run_schedule(Outer);
         let me = std::thread::current().name().unwrap().to_string();
         let path = "nvforever::system_marks::tests";
@@ -362,68 +297,12 @@ mod tests {
         assert_eq!(world.query::<&Spawned>().iter(&world).count(), 1, "the commands were applied");
     }
 
-    /// `Outer` runs `Inner` and looks after it; `Inner`'s one system turns the marks to `to`
-    /// and looks, and so do its commands.
-    fn turned_inside(from: bool, to: bool) -> (World, Vec<String>) {
-        let mut world = world_with_schedules();
-        let mut schedules = world.resource_mut::<Schedules>();
-        schedules.add_systems(Outer, runs_inner);
-        schedules.add_systems(Inner, move |mut seen: ResMut<Seen>, mut commands: Commands| {
-            ON.store(to, Relaxed);
-            seen.0.push(here().join(" + "));
-            commands.queue(|world: &mut World| {
-                let line = here().join(" + ");
-                world.resource_mut::<Seen>().0.push(line);
-            });
-        });
-        wrap(&mut world);
-        ON.store(from, Relaxed);
-        world.run_schedule(Outer);
-        let seen = std::mem::take(&mut world.resource_mut::<Seen>().0);
-        (world, seen)
-    }
-
     #[test]
-    fn marks_turned_off_leave_no_name_behind() {
-        let _flag = flag();
-        let (mut world, seen) = turned_inside(true, false);
-        assert_eq!(seen.len(), 3, "{seen:?}");
-        assert!(seen[0].contains(" in Inner: "), "it runs and is marked still: {seen:?}");
-        assert!(seen[1].contains(" in Outer: "), "its mark is gone, its commands get none, the one around them still runs: {seen:?}");
-        assert!(seen[2].contains(" in Outer: "), "{seen:?}");
-        assert!(here().is_empty(), "both took their marks away, though the marks were off by then");
-        assert_eq!(DEPTH.get(), 0);
-        world.run_schedule(Outer);
-        assert_eq!(world.resource::<Seen>().0, ["", ""], "off: nobody is marked, and runs_inner found no line to add");
-        assert_eq!(DEPTH.get(), 0);
-    }
-
-    #[test]
-    fn marks_turned_on_name_what_begins_then() {
-        let _flag = flag();
-        let (mut world, seen) = turned_inside(false, true);
-        assert_eq!(seen.len(), 2, "runs_inner began unmarked and found no line to add: {seen:?}");
-        assert_eq!(seen[0], "", "it began before the marks came on");
-        assert!(seen[1].contains(" in Inner: applying the commands of "), "{seen:?}");
-        assert!(here().is_empty());
-        assert_eq!(DEPTH.get(), 0, "who did not go in does not come out");
-        world.run_schedule(Outer);
-        let seen = &world.resource::<Seen>().0;
-        assert_eq!(seen.len(), 3, "{seen:?}");
-        assert!(seen[0].contains(" in Inner: ") && seen[2].contains(" in Outer: "), "{seen:?}");
-    }
-
-    #[test]
-    fn nothing_is_marked_unless_asked_for() {
-        for (value, when) in [(None, When::Never), (Some("1"), When::Always), (Some(" loads "), When::Loads), (Some("0"), When::Never), (Some(""), When::Never)] {
-            assert_eq!(When::of(value), when, "{value:?}");
-        }
-        assert_eq!([true, false].map(|loads| When::Loads.marks(loads)), [true, false]);
-        assert_eq!([true, false].map(|loads| When::Always.marks(loads)), [true, true]);
-        assert_eq!([true, false].map(|loads| When::Never.marks(loads)), [false, false]);
-        assert_eq!(When::Loads.unmarked(true), None);
-        assert!(When::Loads.unmarked(false).unwrap().contains("NVF_SYSTEM_MARKS=1"));
-        assert!(When::Never.unmarked(true).unwrap().contains("NVF_SYSTEM_MARKS=1"));
+    fn systems_are_marked_in_the_run_after_a_stall_unless_told() {
+        assert_eq!([false, true].map(|stalled| wanted_by(None, stalled)), [false, true]);
+        assert_eq!([false, true].map(|stalled| wanted_by(Some(""), stalled)), [false, true]);
+        assert_eq!([false, true].map(|stalled| wanted_by(Some("1"), stalled)), [true, true]);
+        assert_eq!([false, true].map(|stalled| wanted_by(Some(" 0 "), stalled)), [false, false]);
     }
 
     #[test]
@@ -447,21 +326,20 @@ mod tests {
         let mut world = world_with_schedules();
         world.init_resource::<Value>();
         world.resource_mut::<Schedules>().add_systems(Outer, (first, second, never.run_if(|| false), changed).chain());
-        assert_eq!(wrap(&mut world), 4);
+        assert_eq!(install(&mut world), 4);
         world.run_schedule(Outer);
         world.run_schedule(Outer);
         world.resource_mut::<Value>().0 += 1;
         world.run_schedule(Outer);
         assert_eq!(world.resource::<Order>().0, ["first", "second", "changed", "first", "second", "same", "first", "second", "changed"]);
-        assert_eq!(wrap(&mut world), 0, "a schedule that has run is left as it is");
+        assert_eq!(install(&mut world), 0, "a schedule that has run is left as it is");
     }
 
     #[test]
     fn a_panic_ends_the_mark() {
-        let _flag = flag();
         let mut world = world_with_schedules();
         world.resource_mut::<Schedules>().add_systems(Outer, || panic!("on purpose"));
-        wrap(&mut world);
+        install(&mut world);
         let run = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| world.run_schedule(Outer)));
         assert!(run.is_err());
         assert!(here().is_empty());

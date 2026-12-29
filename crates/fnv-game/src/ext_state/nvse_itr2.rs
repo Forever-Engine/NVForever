@@ -90,4 +90,9 @@ impl Game<'_> {
     pub fn take_temp_particle_requests(&mut self) -> Vec<TempParticleRequest> {
         std::mem::take(&mut self.other.itr2.temp_particles)
     }
+
+    /// Drain pending `ForceReload` actor requests for the combat reload consumer [design].
+    pub fn take_itr_reload_requests(&mut self) -> Vec<FormId> {
+        std::mem::take(&mut self.other.itr2.reloads)
+    }
 }
