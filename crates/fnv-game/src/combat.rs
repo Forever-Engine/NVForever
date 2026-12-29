@@ -244,6 +244,16 @@ pub struct ObjectHit {
     pub blocks: bool,
     /// How many extender handlers took it.
     pub handlers: usize,
+    /// How many of them are set on the object itself, not on every hit of the game (a hit
+    /// marker, a combat log).
+    pub own_handlers: usize,
+}
+
+impl ObjectHit {
+    /// Whether something of the object's own took the hit.
+    pub fn taken(&self) -> bool {
+        self.blocks || self.own_handlers > 0
+    }
 }
 
 /// A hit's circumstances.
@@ -1393,6 +1403,7 @@ impl Game<'_> {
         let subjects = [(event::ON_HIT, attacker, true), (event::ON_HIT_WITH, info.weapon, info.weapon.is_some())];
         for (event, subject, sent) in subjects {
             if sent {
+                hit.own_handlers += self.hit_handlers_on(event, target, subject);
                 let subject = subject.map(|s| Value::Ref(s.0));
                 hit.handlers += self.ext_event(event, target, subject);
                 hit.blocks |= self.ref_blocks(target, event, subject, attacker);

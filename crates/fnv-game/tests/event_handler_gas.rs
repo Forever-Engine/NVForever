@@ -182,7 +182,7 @@ fn an_on_hit_with_handler_filtered_by_base_form_and_form_list_lights_a_placed_cl
     assert_eq!(hit(&mut g, OTHER_REF, IGNITER), ObjectHit::default());
     assert_eq!(lit(&g), 0.0, "neither a weapon outside the list nor another base form");
 
-    assert_eq!(hit(&mut g, CLOUD_REF, IGNITER), ObjectHit { blocks: false, handlers: 1 });
+    assert_eq!(hit(&mut g, CLOUD_REF, IGNITER), ObjectHit { blocks: false, handlers: 1, own_handlers: 1 });
     assert_eq!(lit(&g), 1.0, "the handler's damage reached the first stage: {:?}", g.events);
     assert!(g.extra.get(&CLOUD_REF).is_some_and(|e| e.destroyed && e.burning.is_some()));
     // It burns down and is gone.
@@ -193,10 +193,27 @@ fn an_on_hit_with_handler_filtered_by_base_form_and_form_list_lights_a_placed_cl
     assert!(!g.present(CLOUD_REF));
 }
 
+/// A handler without a filter for the object (a mod's hit marker) hears its hits, but
+/// nothing of the object's own took them.
+#[test]
+fn a_handler_of_every_hit_is_not_the_objects_own() {
+    let f = fixture();
+    let mut g = loaded(&f);
+    let set = |g: &mut Game<'_>, filter: &str| {
+        g.run_query(&format!("Begin Function {{}}\nSetEventHandler \"OnHit\" (begin function {{ref rA, ref rB}}\nend) {filter}\nEnd\n"), RunCtx::default()).unwrap();
+    };
+    set(&mut g, "");
+    let marked = hit(&mut g, OTHER_REF, DULL);
+    assert_eq!((marked, marked.taken()), (ObjectHit { blocks: false, handlers: 1, own_handlers: 0 }, false));
+    set(&mut g, "\"first\"::OtherCloudRef");
+    let own = hit(&mut g, OTHER_REF, DULL);
+    assert_eq!((own, own.taken()), (ObjectHit { blocks: false, handlers: 2, own_handlers: 1 }, true));
+}
+
 #[test]
 fn the_handler_works_before_a_load_and_once_after_each_of_two() {
     let f = fixture();
-    let once = ObjectHit { blocks: false, handlers: 1 };
+    let once = ObjectHit { blocks: false, handlers: 1, own_handlers: 1 };
     let mut before = started(&f);
     before.player_entered(Some(FormId(ROOM)));
     assert_eq!(hit(&mut before, CLOUD_REF, IGNITER), once);
