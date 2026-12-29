@@ -310,7 +310,9 @@ impl Phase3cHost for Phase3cBridge {
                     }
                     Phase3cCommand::SetOrthographic { token, lens } => {
                         inner.engine_ops.push(Phase3cEngineOp::SetOrthographic {
-                            owner: owner.clone(), token: *token, lens: *lens,
+                            owner: owner.clone(),
+                            token: *token,
+                            lens: *lens,
                         });
                     }
                     Phase3cCommand::UpdateRenderCamera {

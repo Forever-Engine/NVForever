@@ -97,10 +97,15 @@ either case. Network event subscriptions and delivery also require `events`.
   a dense array of `{peer_id, is_host, feet={x,y,z}, yaw_rad, actor_ref?}`.
   Rust calls `v03::coop_net::get_peer_poses()`. This read-only snapshot uses
   interpolated feet in game units and heading in radians. Join with the lobby
-  by peer ID for names. IDs are scoped to the session. Actor references are
-  optional local FormIDs and must not be forwarded as network IDs. The list
-  excludes self, loading or lost peers and other places. It is empty offline.
-  This hook adds no network messages. Failure returns nil plus HostError in Luau.
+  by peer ID for names. IDs are scoped to the session. The list excludes self,
+  loading or lost peers and other places. It is empty offline.
+  On the host, use the matching guest's `actor_ref` for its local stand-in.
+  If the stand-in is missing, the pose still has feet and heading. Skip actor
+  operations when `actor_ref` is nil. Guests see nil for every remote player,
+  including the host (peer 0). Use `0x14` for the local player on either side.
+  Never send a local FormID as a peer ID.
+  This hook adds no network messages. Luau returns `nil, HostError` when the
+  grant is missing (`denied`) or the bridge is unavailable (`failed`).
 - Send bounded binary payloads via `send-to-peer`, `send-to-host`, and
   `broadcast` (`<= 8192` B reliable, `<= 1200` B unreliable, per-mod rate limit
   `<= 64` msgs/s and `<= 65_536` B/s).

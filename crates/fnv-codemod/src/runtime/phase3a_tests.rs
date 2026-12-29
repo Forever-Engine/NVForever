@@ -49,8 +49,13 @@ impl Phase3aHost for RecordingPhase3aHost {
     }
 
     fn peer_poses(&self) -> Vec<crate::phase3a::PeerPose> {
+        let local_host = self.is_host.load(Ordering::Relaxed);
         vec![crate::phase3a::PeerPose {
-            peer_id: 0, is_host: true, feet: [1., 2., 3.], yaw_rad: 0.5, actor_ref: None,
+            peer_id: u32::from(local_host),
+            is_host: !local_host,
+            feet: [1.0, 2.0, 3.0],
+            yaw_rad: 0.5,
+            actor_ref: local_host.then_some(0xFF00_0001),
         }]
     }
 
@@ -367,6 +372,9 @@ end
     let flood_luau = format!(
         r#"
 function on_init()
+    local poses = assert(coop_net.get_peer_poses())
+    assert(#poses == 1 and not poses[1].is_host and poses[1].peer_id == 1)
+    assert(poses[1].actor_ref == 0xFF000001)
     local rejected = 0
     for i = 1, {} do
         local ok, err = coop_net.broadcast("spam", "x", false)
@@ -537,6 +545,8 @@ function on_init()
     assert(ok == nil and err.code == "failed")
     assert(string.find(err.message, "backend is unavailable", 1, true))
     assert(not coop_net.get_lobby_status().connected)
+    local poses, reason = coop_net.get_peer_poses()
+    assert(poses == nil and reason.code == "failed")
 end
 "#;
     let package = write_p3a_package(

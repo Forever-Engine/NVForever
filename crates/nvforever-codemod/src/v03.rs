@@ -81,8 +81,8 @@ pub use world_builder::{
     WorldHandleKind,
 };
 pub use render_fx::{
-    HudRttSpec, MaterialOverrideSpec, MaterialTarget, OwnedHandle as RenderFxOwnedHandle,
-    OrthographicLens, PostShaderSpec, RenderCameraSpec, RenderFxHandleKind,
+    HudRttSpec, MaterialOverrideSpec, MaterialTarget, OrthographicLens,
+    OwnedHandle as RenderFxOwnedHandle, PostShaderSpec, RenderCameraSpec, RenderFxHandleKind,
 };
 pub use anim_ik::{
     ActiveRagdollSpec, AnimIkHandleKind, IkLimb, IkSolver, IkSubject, IkTargetSpec,

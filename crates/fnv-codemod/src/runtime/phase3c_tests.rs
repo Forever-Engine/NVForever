@@ -662,19 +662,34 @@ function on_init()
     assert(not render_fx.set_render_camera_orthographic(cam, nil))
 end
 "#;
-    let pkg = write_p3c_package(tmp.path(), "survey", "0.3", r#""render.rtt""#, GuestKind::Luau, Some(source));
+    let pkg = write_p3c_package(
+        tmp.path(),
+        "survey",
+        "0.3",
+        r#""render.rtt""#,
+        GuestKind::Luau,
+        Some(source),
+    );
     let fixture = WorldFixture::new();
     let mut game = fixture.game();
     let bridge = RecordingPhase3cHost::new();
     let mut host = Host::new(None, 7, Duration::ZERO).unwrap();
     host.set_phase3c_host(bridge.clone()).unwrap();
-    host.load_package_in_game(&pkg, tmp.path(), None, &mut game).unwrap();
-    let lenses: Vec<_> = bridge.snapshot().into_iter().filter_map(|a| match a {
-        Phase3cAction::Command { command: Phase3cCommand::SetOrthographic { lens, .. }, .. } => Some(lens),
-        _ => None,
-    }).collect();
+    host.load_package_in_game(&pkg, tmp.path(), None, &mut game)
+        .unwrap();
+    let lenses: Vec<_> = bridge
+        .snapshot()
+        .into_iter()
+        .filter_map(|a| match a {
+            Phase3cAction::Command {
+                command: Phase3cCommand::SetOrthographic { lens, .. },
+                ..
+            } => Some(lens),
+            _ => None,
+        })
+        .collect();
     assert_eq!(lenses.len(), 2);
-    assert_eq!(lenses[0].unwrap().far, 250.);
+    assert_eq!(lenses[0].unwrap().far, 250.0);
     assert!(lenses[1].is_none());
 }
 

@@ -139,7 +139,7 @@ impl ViewmodelOffset {
     }
 }
 
-/// [design] Projected extents and positive forward distances, in game units.
+/// [design] Full projected extents and forward clip distances, in game units.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct OrthographicLens {
     pub width: f32,
@@ -150,14 +150,11 @@ pub struct OrthographicLens {
 
 impl OrthographicLens {
     pub fn validate(self) -> Result<Self, String> {
-        if !(1.0..=1_000_000.0).contains(&self.width)
-            || !(1.0..=1_000_000.0).contains(&self.height)
-            || !(0.0..=1_000_000.0).contains(&self.near)
-            || !(1.0..=1_000_000.0).contains(&self.far)
-            || self.far - self.near < 1.0
-        {
-            return Err("orthographic width, height and far must be 1..=1000000; near must be 0..=far-1".into());
-        }
+        use crate::phase2a::validate_range;
+        validate_range(self.width, 1.0, 1_000_000.0, "width")?;
+        validate_range(self.height, 1.0, 1_000_000.0, "height")?;
+        validate_range(self.far, 1.0, 1_000_000.0, "far")?;
+        validate_range(self.near, 0.0, self.far - 1.0, "near")?;
         Ok(self)
     }
 }

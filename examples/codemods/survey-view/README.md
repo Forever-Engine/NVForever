@@ -19,4 +19,6 @@ The example reads only the interior flag and never sets weather or sends message
 
 An empty pose list is normal when alone or in separate locations. In a shared game,
 use the same engine build and example version on both PCs. The remote peer number
-is session-local. Guest-side actor references can be absent.
+is session-local. Only the host can see a guest's stand-in in `actor_ref`.
+Markers use the pose even when that reference is missing. The local player
+uses `0x14` and never appears in the remote list.

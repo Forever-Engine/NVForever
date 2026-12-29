@@ -5,9 +5,9 @@
 //! emitted when no `net.sync` mods are active.
 
 use super::*;
-use nvf_play::codemods::host_api::phase3a::{EventV03, PeerInfo, PeerPose};
 use nvf_coop::codemod_net::{encode_reliable_chunks, ChunkReassembler, CodemodWireMsg};
 use nvf_play::codemod_p3a::Phase3aBridge;
+use nvf_play::codemods::host_api::phase3a::{EventV03, PeerInfo, PeerPose};
 use std::collections::BTreeSet;
 
 #[derive(Default)]
@@ -20,6 +20,25 @@ pub(super) struct CodemodSync {
     was_connected: bool,
     handshake_sent: bool,
     known_peers: BTreeSet<u32>,
+}
+
+fn peer_pose(id: u8, peer: &Peer, local_peer_id: u32, here: Place, now: f32) -> Option<PeerPose> {
+    if u32::from(id) == local_peer_id || peer.lost || peer.newest()?.loading() {
+        return None;
+    }
+    let (place, feet, yaw_rad) = peer.drawn_at(peer.drawn_time(now))?;
+    (place == here).then_some(PeerPose {
+        peer_id: u32::from(id),
+        is_host: id == 0,
+        feet,
+        yaw_rad,
+        // Only the host creates stand-ins. A puppet's drawing ID is not an actor.
+        actor_ref: if local_peer_id == 0 {
+            peer.actor.map(|r| r.0)
+        } else {
+            None
+        },
+    })
 }
 
 pub(super) fn pump(
@@ -100,25 +119,15 @@ pub(super) fn pump(
 
     // Same game-space pose and delay as the visible puppet. The local lobby
     // carries the ID/name mapping. Never share bodies from a different place.
-    if bridge.has_net_sync_mods() && !coop.host_lost {
-        if let Some(loc) = location.as_deref() {
-            let here = place_of(loc);
-            let at = time.elapsed_secs() - DELAY;
-            let poses = coop.peers.iter().filter_map(|(&id, p)| {
-                if p.lost || p.newest()?.loading() || u32::from(id) == local_peer_id {
-                    return None;
-                }
-                let (place, feet, yaw_rad) = p.drawn_at(at)?;
-                (place == here).then_some(PeerPose {
-                    peer_id: u32::from(id),
-                    is_host: id == 0,
-                    feet,
-                    yaw_rad,
-                    actor_ref: p.actor.map(|r| r.0),
-                })
-            }).collect();
-            bridge.update_peer_poses(poses);
-        }
+    let sync_mods = bridge.has_net_sync_mods();
+    if let Some(loc) = location.as_deref().filter(|_| sync_mods && !coop.host_lost) {
+        let here = place_of(loc);
+        let now = time.elapsed_secs();
+        let poses = coop
+            .peers
+            .iter()
+            .filter_map(|(&id, peer)| peer_pose(id, peer, local_peer_id, here, now));
+        bridge.update_peer_poses(poses);
     }
 
     let mut events_to_dispatch: Vec<EventV03> = Vec::new();
@@ -128,7 +137,7 @@ pub(super) fn pump(
         coop.codemod.handshake_sent = false;
     }
     if !coop.codemod.handshake_sent
-        && bridge.has_net_sync_mods()
+        && sync_mods
         && (is_host || coop.link.as_ref().and_then(nvf_coop::net::Link::id).is_some())
     {
         bridge.send_handshake(None);
@@ -228,5 +237,55 @@ fn dispatch_events(
     };
     for event in events {
         nvf_play::codemods::dispatch_event_v03(rt, sim, event.clone());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_host_sees_a_guest_actor_in_peer_poses() {
+        let here = Place::Interior(42);
+        let mut peer = Peer::default();
+        let state = PlayerState::at(here, [1.0, 2.0, 3.0], 0.5);
+        peer.samples.push_back((0.0, state));
+        let pose = |id, peer: &Peer, local| peer_pose(id, peer, local, here, 1.0);
+
+        assert!(pose(0, &peer, 0).is_none());
+        assert!(pose(1, &peer, 1).is_none());
+        let host = pose(0, &peer, 1).unwrap();
+        assert!(host.is_host);
+        assert_eq!(host.actor_ref, None);
+        assert_eq!(pose(1, &peer, 0).unwrap().actor_ref, None);
+
+        let actor = FormId(0xFF00_0001);
+        peer.actor = Some(actor);
+        let guest = pose(1, &peer, 0).unwrap();
+        assert!(!guest.is_host);
+        assert_eq!(guest.actor_ref, Some(actor.0));
+        assert_eq!(guest.feet, state.feet);
+        assert_eq!(pose(1, &peer, 2).unwrap().actor_ref, None);
+        assert!(peer_pose(1, &peer, 0, Place::Interior(43), 1.0).is_none());
+        peer.lost = true;
+        assert!(pose(1, &peer, 0).is_none());
+    }
+
+    #[test]
+    fn peer_pose_follows_the_draw_clock_and_skips_loading() {
+        let here = Place::Exterior(7);
+        let mut peer = Peer::default();
+        let mut state = PlayerState::at(here, [0.0; 3], 0.0);
+        peer.heard(0.0, 1.0, 1, state);
+        state.feet[0] = 10.0;
+        peer.heard(0.2, 1.0, 2, state);
+        peer.clock.ease(0.5);
+        let now = 0.23;
+        let (_, feet, yaw, _) = peer.pose(peer.drawn_time(now)).unwrap();
+        let pose = peer_pose(1, &peer, 0, here, now).unwrap();
+        assert_eq!((pose.feet, pose.yaw_rad), (feet, yaw));
+        state.more |= net::more_flag::LOADING;
+        peer.heard(0.3, 1.0, 3, state);
+        assert!(peer_pose(1, &peer, 0, here, 0.3).is_none());
     }
 }

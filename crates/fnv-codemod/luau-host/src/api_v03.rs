@@ -1304,7 +1304,9 @@ pub fn install(lua: &Lua) -> Result<()> {
                     near: checked_f32(&t.get::<Value>("near")?, "near")?,
                     far: checked_f32(&t.get::<Value>("far")?, "far")?,
                 })
-            } else { None };
+            } else {
+                None
+            };
             match render_fx::set_render_camera_orthographic(h, lens) {
                 Ok(()) => multi_ok_unit(),
                 Err(e) => multi_err(lua, e),

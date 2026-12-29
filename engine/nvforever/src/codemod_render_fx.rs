@@ -43,7 +43,7 @@ use fnv_codemod::modifiers::OwnerScope;
 use fnv_codemod::owned_handles::HandleToken;
 use fnv_codemod::phase2b1::Rgba;
 use fnv_codemod::phase3c::{
-    MaterialOverrideSpec, MaterialTarget, MAX_GLOBAL_POST_SHADERS,
+    MaterialOverrideSpec, MaterialTarget, OrthographicLens, MAX_GLOBAL_POST_SHADERS,
 };
 use nvf_assets::NifMaterial;
 use nvf_play::codemod_p2a::fnv_codemod;
@@ -579,14 +579,25 @@ fn sync_scope_surface(
     });
 }
 
-fn rtt_projection(lens: Option<fnv_codemod::phase3c::OrthographicLens>, fov: f32, aspect_ratio: f32) -> Projection {
+fn rtt_projection(lens: Option<OrthographicLens>, fov: f32, aspect_ratio: f32) -> Projection {
     match lens {
         Some(p) => Projection::Orthographic(OrthographicProjection {
-            scaling_mode: bevy::camera::ScalingMode::Fixed { width: p.width, height: p.height },
-            near: p.near, far: p.far, ..OrthographicProjection::default_3d()
+            scaling_mode: bevy::camera::ScalingMode::Fixed {
+                width: p.width,
+                height: p.height,
+            },
+            // Fog sync can run before Bevy first updates the projection for its target.
+            area: Rect::from_center_size(Vec2::ZERO, Vec2::new(p.width, p.height)),
+            near: p.near,
+            far: p.far,
+            ..OrthographicProjection::default_3d()
         }),
         None => Projection::Perspective(PerspectiveProjection {
-            fov, near: 5.0, far: crate::sky::OUTDOOR_FAR, aspect_ratio, ..default()
+            fov,
+            near: 5.0,
+            far: crate::sky::OUTDOOR_FAR,
+            aspect_ratio,
+            ..default()
         }),
     }
 }
@@ -676,20 +687,21 @@ fn sync_world_rtt_views(
             }
         }
         msaa.set_if_neq(*samples);
-        *current_fog = fog.clone();
-        if let Projection::Orthographic(p) = &*projection {
+        *current_fog = if let Projection::Orthographic(p) = &*projection {
             // Fog uses radial distance. The far plane only limits axial depth.
             // Keep the entire visible box clear, including its far corners.
             let radius = p.far.hypot(p.area.size().length() * 0.5);
-            *current_fog = DistanceFog {
+            DistanceFog {
                 color: Color::NONE,
                 falloff: bevy::pbr::FogFalloff::Linear {
                     start: radius + 1.0,
                     end: radius + 2.0,
                 },
                 ..default()
-            };
-        }
+            }
+        } else {
+            fog.clone()
+        };
     }
 }
 
@@ -1121,7 +1133,7 @@ fn sync_render_fx(
                     if let Ok((mut cam, mut proj, mut tf, _)) = rtt_cams.get_mut(live.camera_entity) {
                         *tf = rtt_camera_transform(pos, rot);
                         if let Projection::Perspective(p) = &mut *proj {
-                            p.fov = fov_deg.to_radians();
+                            p.fov = live.perspective_fov;
                         }
                         if !enabled {
                             cam.is_active = false;
@@ -1844,6 +1856,28 @@ mod tests {
         app.world_mut().entity_mut(main).insert(Msaa::Off);
         app.update();
         assert_eq!(app.world().get::<Msaa>(rtt), Some(&Msaa::Off));
+
+        let lens = OrthographicLens {
+            width: 1600.0,
+            height: 1200.0,
+            near: 5.0,
+            far: 250.0,
+        };
+        app.world_mut()
+            .entity_mut(rtt)
+            .insert(rtt_projection(Some(lens), 0.3, 1.2));
+        app.update();
+        let view = app.world().entity(rtt);
+        let Projection::Orthographic(p) = view.get::<Projection>().unwrap() else {
+            panic!("orthographic")
+        };
+        assert_eq!((p.near, p.far), (lens.near, lens.far));
+        assert_eq!(p.area.size(), Vec2::new(lens.width, lens.height));
+        let fog = view.get::<DistanceFog>().unwrap();
+        let bevy::pbr::FogFalloff::Linear { start, .. } = &fog.falloff else {
+            panic!("linear fog")
+        };
+        assert!(*start > 1000.0_f32.hypot(lens.far));
     }
 
     #[test]
