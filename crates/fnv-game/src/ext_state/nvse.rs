@@ -41,18 +41,92 @@ pub const OWNER_SCRIPT: &str = "script";
 /// implementation needs the list edited in the same change, in view of review.
 pub const EXTENDER_REGISTRY_TSV: &str = include_str!("../../data/extender_registry.tsv");
 
-/// [`EXTENDER_REGISTRY_TSV`]'s rows: (name, owner), in the file's (name) order. Lines
-/// starting with `#` and blank lines are comments.
-pub fn extender_registry() -> &'static [(&'static str, &'static str)] {
-    static ROWS: std::sync::OnceLock<Vec<(&'static str, &'static str)>> = std::sync::OnceLock::new();
+/// How much of a command's behavior has been established for this spelling.
+/// Discovery alone only establishes that a handler exists.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ExtenderStatus {
+    Unreviewed,
+    Implemented,
+    Partial,
+    Stub,
+    Intentional,
+    Review,
+    SourceText,
+}
+
+impl ExtenderStatus {
+    /// Stable spelling used in the TSV and by tools.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Unreviewed => "unreviewed",
+            Self::Implemented => "implemented",
+            Self::Partial => "partial",
+            Self::Stub => "stub",
+            Self::Intentional => "intentional",
+            Self::Review => "review",
+            Self::SourceText => "source-text",
+        }
+    }
+}
+
+/// One registered name or alias. Only the owner participates in dispatch.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ExtenderEntry {
+    pub name: &'static str,
+    pub owner: &'static str,
+    pub status: ExtenderStatus,
+    /// The reviewed behavior or limitation. Absent for unreviewed names.
+    pub note: Option<&'static str>,
+}
+
+impl ExtenderEntry {
+    pub fn parse(line: &'static str) -> Result<Self, &'static str> {
+        use ExtenderStatus::*;
+        let mut fields = line.split('\t');
+        let (Some(name), Some(owner), Some(status), Some(note), None) =
+            (fields.next(), fields.next(), fields.next(), fields.next(), fields.next())
+        else {
+            return Err("expected name, owner, status and note separated by tabs");
+        };
+        if name.is_empty() || name.trim() != name || name.bytes().any(|b| b.is_ascii_uppercase()) || owner.is_empty() {
+            return Err("expected a lowercase name and an owner");
+        }
+        let status = [Unreviewed, Implemented, Partial, Stub, Intentional, Review, SourceText]
+            .into_iter()
+            .find(|s| s.as_str() == status)
+            .ok_or("unknown implementation status")?;
+        if note.is_empty() || note.trim() != note || (note == "-") != (status == Unreviewed) {
+            return Err("use '-' for unreviewed names and a note for every other status");
+        }
+        Ok(Self { name, owner, status, note: (note != "-").then_some(note) })
+    }
+}
+
+/// All registered spellings, in name order, with their implementation reviews.
+pub fn extender_entries() -> &'static [ExtenderEntry] {
+    static ROWS: std::sync::OnceLock<Vec<ExtenderEntry>> = std::sync::OnceLock::new();
     ROWS.get_or_init(|| {
         EXTENDER_REGISTRY_TSV
             .lines()
-            .map(str::trim_end)
-            .filter(|l| !l.is_empty() && !l.starts_with('#'))
-            .filter_map(|l| l.split_once('\t'))
+            .enumerate()
+            .filter(|(_, line)| !line.trim().is_empty() && !line.starts_with('#'))
+            .map(|(i, line)| ExtenderEntry::parse(line).unwrap_or_else(|e| panic!("extender_registry.tsv line {}: {e}: {line:?}", i + 1)))
             .collect()
     })
+}
+
+/// Look up a command or alias without regard to ASCII case. An unregistered name
+/// returns `None`, distinct from a registered but unreviewed command.
+pub fn extender_entry(name: &str) -> Option<&'static ExtenderEntry> {
+    let name = name.to_ascii_lowercase();
+    let entries = extender_entries();
+    entries.binary_search_by_key(&name.as_str(), |entry| entry.name).ok().map(|i| &entries[i])
+}
+
+/// [`EXTENDER_REGISTRY_TSV`]'s rows: (name, owner), in the file's (name) order.
+pub fn extender_registry() -> &'static [(&'static str, &'static str)] {
+    static ROWS: std::sync::OnceLock<Vec<(&'static str, &'static str)>> = std::sync::OnceLock::new();
+    ROWS.get_or_init(|| extender_entries().iter().map(|e| (e.name, e.owner)).collect())
 }
 
 impl Game<'_> {
@@ -79,6 +153,26 @@ impl Game<'_> {
     /// Sets the session's name of `form` (SetName and its family).
     pub fn set_name_override(&mut self, form: FormId, name: String) {
         self.name_overrides.insert(form, name);
+        self.names_changed();
+    }
+
+    /// The reference-only display name set by `SetRefName`, if any.
+    pub fn ref_name(&self, reference: FormId) -> Option<&str> {
+        self.gaps.ref_names.get(&reference).map(String::as_str)
+    }
+
+    /// Sets or clears the reference-only display name (`SetRefName`), without renaming the
+    /// reference's base form or other references of that base. Passing `None` or an empty
+    /// string clears the override and restores the base form's name.
+    pub fn set_ref_name(&mut self, reference: FormId, name: Option<String>) {
+        match name.filter(|s| !s.is_empty()) {
+            Some(n) => {
+                self.gaps.ref_names.insert(reference, n);
+            }
+            None => {
+                self.gaps.ref_names.remove(&reference);
+            }
+        }
         self.names_changed();
     }
 
@@ -238,6 +332,7 @@ impl Game<'_> {
         }
         let mut names = self.forms.saved_names.clone();
         names.extend(self.name_overrides.iter().map(|(&f, n)| (f, n.clone())));
+        names.extend(self.gaps.ref_names.iter().map(|(&f, n)| (f, n.clone())));
         self.world.set_renamed(self.names_stamp, std::sync::Arc::new(names));
     }
 

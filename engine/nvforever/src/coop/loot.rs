@@ -29,8 +29,9 @@
 //! world applies the move as a plain add and remove (no scripts), so a host with a script on
 //! the container is not told of a guest's take.
 
+use nvf_play::sim::RefNames as _;
 use super::*;
-use fnv_extender::nvse_data::is_clone_alias;
+use fnv_game::ext_state::nvse_data::is_clone_alias;
 use nvf_coop::loot::{self as wire, Fix, Holder, Loot, Out};
 use nvf_play::menu::model::Mode;
 use nvf_play::menu::ActiveMenu;

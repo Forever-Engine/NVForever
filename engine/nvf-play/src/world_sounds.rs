@@ -576,6 +576,12 @@ fn item_sound(ws: &mut WorldSounds, sfx: Option<&Sfx>, item: FormId, up: bool) -
 }
 
 impl WorldSounds {
+    /// Whether an activation of `reference` by hand plays its own activation sound
+    /// ([`Activated`]).
+    pub fn activation_sounds(&self, sim: &SimState, reference: u32) -> bool {
+        sim.base_of(reference).is_some_and(|b| self.forms.activators.contains_key(&b))
+    }
+
     /// The sound an item makes when picked up (`up`) or put down, for the menus
     /// (`crate::ui_sounds`): as [`item_sound`] picks it.
     pub fn item_sound_of(&mut self, sfx: Option<&Sfx>, item: FormId, up: bool) -> Option<FormId> {
@@ -586,6 +592,11 @@ impl WorldSounds {
     /// weapon firing sounds).
     pub fn sound_extender(&self) -> &fnv_game::sound_extender::SoundExtenderTable {
         &self.sound_extender
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_forms(forms: SoundForms) -> Self {
+        Self { forms, ..Default::default() }
     }
 
     #[cfg(test)]
@@ -960,7 +971,7 @@ fn objects(
         }
         let away = if script_sounds.away.contains(&r.id) { ", in no loaded cell" } else { "" };
         info!("world sounds: a script plays {}{}{away}", r.sound, r.at.map_or(String::new(), |a| format!(" at {a}")));
-        script_sounds.plays.push((r.id, r.sound, at));
+        script_sounds.plays.push((r.id, r.sound, r.at, at));
     }
     if !held.is_empty() && held.len() != ws.stats.script_held as usize {
         ws.stats.script_held = ws.stats.script_held.max(held.len() as u32);

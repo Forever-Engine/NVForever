@@ -15,7 +15,7 @@ use rapier3d::math::{Pose, Vector};
 use rapier3d::parry::query::ShapeCastOptions;
 use rapier3d::parry::shape::TypedCompositeShape;
 use rapier3d::prelude::*;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
 /// World parameters. The defaults are engineering choices or [hypothesis] values to be
@@ -459,6 +459,11 @@ pub struct PhysWorld {
     pub(crate) refs: BTreeMap<u32, Vec<RigidBodyHandle>>,
     /// The node each body of a reference hangs on, in `refs`' order (`crate::script`).
     pub(crate) ref_nodes: BTreeMap<u32, Vec<Option<String>>>,
+    /// Only these fixed bodies may return to dynamic motion via SetRigidBodyMass.
+    pub(crate) script_pins: HashSet<RigidBodyHandle>,
+    /// The moving bodies (reference, object) whose own model puts them on a layer that
+    /// sets off no trap (`crate::trap_zones`).
+    pub(crate) off_traps: BTreeSet<(u32, u16)>,
     /// The keyframed bodies of each reference (a subset of `refs`), kept because they are
     /// fixed bodies like the static ones and so cannot be told apart by body type. A door's
     /// moving parts are keyframed; its static frame is not.
@@ -592,6 +597,8 @@ impl PhysWorld {
             terrain_friction: ColliderBuilder::default_friction(),
             refs: BTreeMap::new(),
             ref_nodes: BTreeMap::new(),
+            script_pins: HashSet::new(),
+            off_traps: BTreeSet::new(),
             keyframed: BTreeMap::new(),
             wind: BTreeMap::new(),
             actors: BTreeMap::new(),
@@ -853,6 +860,9 @@ impl PhysWorld {
             // (`nvf_assets::guard`) can take every body out with `remove_ref`.
             self.refs.entry(p.form_id).or_default().push(body);
             self.ref_nodes.entry(p.form_id).or_default().push(o.node.clone());
+            if o.motion == Motion::Dynamic && !crate::trap_zones::layer_sets_off_traps(o.layer) {
+                self.off_traps.insert((p.form_id, o.index));
+            }
             if o.motion == Motion::Keyframed {
                 self.keyframed.entry(p.form_id).or_default().push(body);
             }
@@ -871,7 +881,9 @@ impl PhysWorld {
             }
             if o.motion == Motion::Dynamic {
                 self.set_mass(body, o.material.mass);
-                self.heavy_unpushed(body);
+                if self.w.bodies[body].mass() > crate::character::PUSH_MAX_MASS {
+                    self.update_push_groups(body);
+                }
             }
             if o.motion == Motion::Dynamic && !blown {
                 // Sleeps under `PLACED_SLEEP_SPEED`. rapier counts a step as still while
@@ -943,13 +955,16 @@ impl PhysWorld {
     /// between it and the characters' kinematic bodies, so a character walking into it
     /// does not shove it (the character controller stops at it as at a wall; physics.md
     /// §6.10). Everything else still meets it as before.
-    fn heavy_unpushed(&mut self, body: RigidBodyHandle) {
+    pub(crate) fn update_push_groups(&mut self, body: RigidBodyHandle) {
         let b = &self.w.bodies[body];
-        if b.mass() <= crate::character::PUSH_MAX_MASS {
-            return;
-        }
-        let groups = InteractionGroups::new(Group::ALL, Group::ALL.difference(crate::character::CHARACTER_SOLVER), InteractionTestMode::And);
-        for c in b.colliders().to_vec() {
+        let heavy = InteractionGroups::new(Group::ALL, Group::ALL.difference(crate::character::CHARACTER_SOLVER), InteractionTestMode::And);
+        let groups = if b.mass() > crate::character::PUSH_MAX_MASS { heavy } else { InteractionGroups::all() };
+        for &c in b.colliders() {
+            // Only switch between ordinary and heavy clutter. Keep unrelated filters.
+            let current = self.w.colliders[c].collision_groups();
+            if current == groups || (current != heavy && current != InteractionGroups::all()) || self.w.colliders[c].solver_groups() != current {
+                continue;
+            }
             // No contact pair at all: a character's touch neither shoves it nor wakes it
             // (awake, a car resting a little off its rest slid a few units). Queries see
             // it still (they test no groups), so the controller stops at it.
@@ -975,10 +990,46 @@ impl PhysWorld {
         self.w.bodies[body].recompute_mass_properties_from_colliders(&self.w.colliders);
     }
 
-    /// Remove a reference from the world: its bodies and its placed water.
+    /// A pinned body must not resume a spring grab when it becomes dynamic again.
+    pub(crate) fn drop_mod_grabs_on(&mut self, body: RigidBodyHandle) {
+        self.mod_grabs.retain(|_, (_, target)| *target != body);
+    }
+
+    /// Remove a reference from the world: its bodies and its placed water. What lay asleep
+    /// on it wakes and falls.
     pub fn remove_ref(&mut self, form_id: u32) -> bool {
         let water = self.water.remove_ref(form_id);
         self.remove_bodies(form_id) || water
+    }
+
+    /// [`Self::remove_ref`] for a reference that was disabled: loose things asleep on it
+    /// stay where they are, in the air, until something moves them [observed: job
+    /// p66a_support_disabled_9337; docs/spec-notes/physics.md §4.3.1].
+    pub fn remove_ref_leaving_rest(&mut self, form_id: u32) -> bool {
+        for (support, resting) in self.asleep_on(form_id) {
+            self.w.narrow_phase.removal_leaves_asleep(support, resting);
+        }
+        self.remove_ref(form_id)
+    }
+
+    /// The loose bodies of other references that are asleep and touch reference `form_id`,
+    /// each with the collider of it that it touches.
+    fn asleep_on(&self, form_id: u32) -> Vec<(ColliderHandle, RigidBodyHandle)> {
+        let mut out = Vec::new();
+        for body in self.refs.get(&form_id).into_iter().flatten().filter_map(|&b| self.w.bodies.get(b)) {
+            for &c in body.colliders() {
+                for pair in self.w.contact_pairs_with(c) {
+                    let other = if pair.collider1 == c { pair.collider2 } else { pair.collider1 };
+                    let Some(h) = self.w.colliders.get(other).and_then(|o| o.parent()) else { continue };
+                    let Some(b) = self.w.bodies.get(h) else { continue };
+                    let loose = matches!(Owner::decode(b.user_data), Some(Owner::Ref { form_id: f, .. }) if f != form_id);
+                    if loose && b.is_dynamic() && b.is_sleeping() {
+                        out.push((c, h));
+                    }
+                }
+            }
+        }
+        out
     }
 
     /// Remove a reference's bodies only.
@@ -987,6 +1038,9 @@ impl PhysWorld {
         self.passes_ragdoll.remove(&form_id);
         let Some(bodies) = self.refs.remove(&form_id) else { return false };
         self.ref_nodes.remove(&form_id);
+        while let Some(&b) = self.off_traps.range((form_id, 0)..=(form_id, u16::MAX)).next() {
+            self.off_traps.remove(&b);
+        }
         self.keyframed.remove(&form_id);
         self.wind.remove(&form_id);
         for b in bodies {
@@ -1016,6 +1070,7 @@ impl PhysWorld {
     }
 
     pub(crate) fn remove_body(&mut self, b: RigidBodyHandle) {
+        self.script_pins.remove(&b);
         if let Some(body) = self.w.bodies.get(b) {
             for c in body.colliders() {
                 self.materials.remove(c);
@@ -1122,8 +1177,13 @@ impl PhysWorld {
     }
 
     /// [`World::push_dynamic`] leaving out the bodies of the references `spared` names
-    /// (by FormID).
+    /// (by FormID). A push from no place (a centre, radius or speed that is not finite) moves
+    /// nothing: every distance to it is no number, so it read as inside the radius and every
+    /// loose body of the area took an impulse that was none either (#10431).
     pub fn push_dynamic_but(&mut self, center: [f32; 3], radius: f32, speed: f32, spared: &dyn Fn(u32) -> bool) -> usize {
+        if !center.iter().chain([&radius, &speed]).all(|v| v.is_finite()) {
+            return 0;
+        }
         let k = self.k;
         let c = vec3(center) * k;
         let r = (radius * k).max(1e-4);
@@ -1183,6 +1243,23 @@ impl PhysWorld {
             let dv = (want - v).clamp_length_max((accel * dt).max(0.0) * k);
             body.set_linvel(v + Vector::new(dv.x, dv.y, 0.0), false);
             n += 1;
+        }
+        n
+    }
+
+    /// Slow the spin of a reference's awake wind-blown bodies by at most `rate` radians a
+    /// second each second (the wind's settle, `nvforever::tumble`). Returns how many.
+    pub fn slow_spin(&mut self, form_id: u32, rate: f32, dt: f32) -> usize {
+        let Some(bodies) = self.wind.get(&form_id) else { return 0 };
+        let mut n = 0;
+        for &b in bodies {
+            let Some(body) = self.w.bodies.get_mut(b).filter(|x| x.is_dynamic() && !x.is_sleeping()) else { continue };
+            let w = body.angvel();
+            let l = w.length();
+            if l > 0.0 {
+                body.set_angvel(w * ((l - (rate * dt).max(0.0)).max(0.0) / l), false);
+                n += 1;
+            }
         }
         n
     }
@@ -2053,7 +2130,15 @@ impl PhysWorld {
             *s.colliders.entry(shape_name(t)).or_default() += 1;
         }
         s.bodies_awake = self.w.islands.num_active_bodies();
-        for pair in self.w.narrow_phase.contact_pairs().filter(|p| p.has_any_active_contact()) {
+        // A sleeping pair keeps its last solver contacts: rapier count-clears the pair's
+        // solver hint on sleep and skips the pair while both sides sleep
+        // (`clear_asleep_pair_solver_hint_counts_of`), so its manifolds still hold the
+        // contacts from when it was awake. Count only pairs with a dynamic awake side,
+        // as the solver selection does.
+        let awake = |c: ColliderHandle| {
+            self.w.colliders.get(c).and_then(|co| co.parent()).and_then(|b| self.w.bodies.get(b)).is_some_and(|rb| rb.is_dynamic() && !rb.is_sleeping())
+        };
+        for pair in self.w.narrow_phase.contact_pairs().filter(|p| p.has_any_active_contact() && (awake(p.collider1) || awake(p.collider2))) {
             s.contact_pairs += 1;
             for m in pair.solver_manifolds().iter().filter(|m| !m.data.solver_contacts.is_empty()) {
                 s.manifolds += 1;
@@ -2106,6 +2191,8 @@ impl PhysWorld {
             terrain_friction: self.terrain_friction,
             refs: self.refs.clone(),
             ref_nodes: self.ref_nodes.clone(),
+            script_pins: self.script_pins.clone(),
+            off_traps: self.off_traps.clone(),
             keyframed: self.keyframed.clone(),
             wind: self.wind.clone(),
             actors: self.actors.clone(),
@@ -2669,4 +2756,39 @@ fn land_friction_updates_only_live_and_future_land() {
     world.set_land_friction(1.25);
     world.add_terrain(grid, &heights);
     assert_eq!(world.w.colliders[world.terrain[&grid]].friction(), original * 0.5);
+}
+
+#[test]
+fn slow_spin_damps_awake_wind_bodies_to_zero() {
+    use fnv_collide::{Iso, Motion};
+    let params = PhysParams::default();
+    let mut world = PhysWorld::new(params);
+    let heights = vec![0.0; fnv_world::land::SIDE.pow(2)];
+    world.add_terrain((0, 0), &heights);
+    let ball = |wind| CollisionObject {
+        node: None,
+        node_block: 0,
+        node_transform: Iso::IDENTITY,
+        body_transform: Iso::IDENTITY,
+        motion: Motion::Dynamic,
+        layer: 1,
+        mass: 2.0,
+        friction: 0.5,
+        restitution: 0.0,
+        shape: Shape::Sphere { radius: 30.0 }.into(),
+        shell: 0.0,
+        material: None,
+        wind,
+    };
+    let placed = |form_id, position| RefPose { form_id, position, rotation: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0], scale: 1.0 };
+    world.insert_ref(PreparedRef::new(&params, &placed(1, [0.0, 0.0, 30.0 + crate::TERRAIN_SHELL]), &[ball(true)]).asleep());
+    world.insert_ref(PreparedRef::new(&params, &placed(2, [-400.0, 0.0, 30.0 + crate::TERRAIN_SHELL]), &[ball(false)]).asleep());
+    let b1 = world.wind[&1][0];
+    world.w.bodies.get_mut(b1).unwrap().set_angvel(Vector::new(0.0, 5.0, 0.0), false);
+    assert_eq!(world.slow_spin(2, 4.0, 0.25), 0);
+    assert_eq!(world.slow_spin(1, 4.0, 0.25), 1);
+    let after = world.w.bodies[b1].angvel().length();
+    assert!((after - 4.0).abs() < 1e-4, "expected 4.0 rad/s after 0.25 s at 4 rad/s², got {after}");
+    assert_eq!(world.slow_spin(1, 100.0, 1.0), 1);
+    assert_eq!(world.w.bodies[b1].angvel().length(), 0.0);
 }

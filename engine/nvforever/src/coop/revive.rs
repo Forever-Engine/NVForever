@@ -86,6 +86,11 @@ impl Reviving {
         Ok(())
     }
 
+    /// What the revive of `target` that waits here would use; None when none waits.
+    pub(crate) fn waiting_item(&self, target: u8) -> Option<FormId> {
+        self.pending.as_ref().filter(|p| p.target == target).map(|p| p.item)
+    }
+
     /// The downed player waited on, if any.
     #[cfg(test)]
     pub(crate) fn waiting_on(&self) -> Option<u8> {
@@ -202,8 +207,8 @@ pub(super) fn bodies(
             Rising::Start { since } if now - since < START_WAIT && (now - since < MIN_LIE || p.samples.back().is_some_and(|(_, s)| s.has(nvf_coop::net::flag::LYING))) => {}
             Rising::Start { since } => {
                 let lying = pelvis_head(rig, &globals);
-                let side = usize::from(face_up(rig, &globals) == Some(false));
-                let clip: Option<Arc<_>> = lo.and_then(|lo| lo.set.getup[side].clone().or_else(|| lo.set.getup[1 - side].clone()));
+                let up = face_up(rig, &globals);
+                let clip: Option<Arc<_>> = lo.and_then(|lo| lo.set.getup.pick(up, None)).map(|c| c.bound.clone());
                 let (Some(clip), Some((pelvis, head)), true) = (clip, lying, corpse) else {
                     if now - since > START_WAIT || !corpse {
                         info!("co-op: {name} stands up (no ragdoll or get-up clip): drawn standing");
@@ -223,7 +228,7 @@ pub(super) fn bodies(
                     t.rotation = Quat::from_rotation_z(-s.yaw);
                 }
                 let length = clip.clip.length();
-                info!("co-op: {name} gets up face {} ({}, {length:.1} s)", if side == 0 { "up" } else { "down" }, clip.clip.name);
+                info!("co-op: {name} gets up face {} ({}, {length:.1} s)", if up == Some(false) { "down" } else { "up" }, clip.clip.name);
                 commands.entity(e).insert(Dying { clip: Some(clip), t: 0.0 });
                 p.rising = Some(Rising::Align { pelvis, head, length });
             }
@@ -254,7 +259,7 @@ pub(super) fn bodies(
             Rising::Up { start, length, turn, shift } => {
                 // Toward where its player stands now (as the puppet will be drawn when
                 // the clip ends), the lay-over taken off as the body rises.
-                if let Some((_, feet, yaw, _)) = p.pose(now - super::DELAY) {
+                if let Some((_, feet, yaw, _)) = p.pose(p.drawn_time(now)) {
                     let k = left(now - start, length);
                     t.rotation = (Quat::IDENTITY.slerp(turn, k) * Quat::from_rotation_z(-yaw)).normalize();
                     t.translation = Vec3::from_array(feet) + shift * k;
@@ -309,7 +314,7 @@ mod tests {
         }
 
         fn kit() -> Option<(FormId, String)> {
-            Some((STIMPAK, "Stimpak".into()))
+            Some((STIMPAK, "Stimlet".into()))
         }
 
         /// The report's case (#7747): pressed again and again on a teammate whose game
@@ -352,7 +357,7 @@ mod tests {
             assert_eq!(r.answered(&mut w, 3, revive_answer::UP), None);
             assert_eq!(carried(&w, STIMPAK), 2);
             let said = r.answered(&mut w, WICK, revive_answer::UP).expect("said once it took");
-            assert_eq!(said, "You revived Wick (Stimpak used, 1 left)");
+            assert_eq!(said, "You revived Wick (Stimlet used, 1 left)");
             assert_eq!(carried(&w, STIMPAK), 1, "one item for one revive");
             assert_eq!(r.answered(&mut w, WICK, revive_answer::UP), None, "a late copy uses nothing more");
             assert_eq!(carried(&w, STIMPAK), 1);

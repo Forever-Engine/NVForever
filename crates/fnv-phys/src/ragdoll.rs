@@ -303,10 +303,15 @@ impl PhysicsHooks for RagdollHooks<'_> {
 impl RagdollHooks<'_> {
     /// Whether body `i` of actor `rag`'s ragdoll has contacts with a collider of `other`:
     /// not with characters or actor hit volumes, nor with a reference set to pass through
-    /// it, nor with one that holds the body off its joint.
+    /// it, nor with one that holds the body off its joint. A placed object's parts do not
+    /// meet the fixed body its reference keeps either, as they do not meet each other: the
+    /// top links of the chandelier in Tranquility Lane start inside it and held the whole
+    /// chain up for seconds (traps.md §4, #10116) [hypothesis: the group's rule, as for
+    /// the parts].
     fn meets(&self, (rag, i): (u32, u16), other: Option<Owner>) -> bool {
         match other {
             Some(Owner::Character { .. } | Owner::Actor { .. }) => false,
+            Some(Owner::Ref { form_id, .. }) if form_id == rag && self.ragdolls.get(&rag).is_some_and(|r| r.object) => false,
             Some(Owner::Ref { form_id, .. }) => self.passes.get(&form_id) != Some(&rag) && !self.ragdolls.get(&rag).is_some_and(|r| r.through.contains(&(i, form_id))),
             _ => true,
         }
@@ -1192,6 +1197,27 @@ impl PhysWorld {
     fn body_extent(&self, b: RigidBodyHandle) -> Option<(Vector, Vector)> {
         let body = self.w.bodies.get(b)?;
         body.colliders().iter().filter_map(|&h| self.w.colliders.get(h)).map(|co| co.compute_aabb()).map(|a| (a.mins, a.maxs)).reduce(|x, y| (x.0.min(y.0), x.1.max(y.1)))
+    }
+
+    /// Throw a ragdoll that fell already: every body gets `velocity` (game units per second),
+    /// as [`RagdollStart::velocity`] gives a fresh one. Returns false without an actor's
+    /// fallen ragdoll.
+    pub fn launch_ragdoll(&mut self, form_id: u32, velocity: [f32; 3]) -> bool {
+        if self.ragdolls.get(&form_id).is_none_or(|r| r.object || r.living) {
+            return false;
+        }
+        self.rouse_ragdoll(form_id);
+        self.unsettle_ragdoll(form_id);
+        let Some(r) = self.ragdolls.get(&form_id) else { return false };
+        let velocity = vec3(velocity) * self.k;
+        let mut launched = false;
+        for &h in r.bodies.iter().flatten() {
+            if let Some(body) = self.w.bodies.get_mut(h) {
+                body.set_linvel(velocity, true);
+                launched = true;
+            }
+        }
+        launched
     }
 
     /// Change the velocity of the ragdoll body nearest to `at` by `dv` (game units per

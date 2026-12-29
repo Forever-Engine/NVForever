@@ -50,7 +50,7 @@ pub use ownership::{
     NullScopeAdapter, RecordingScopeAdapter, RetireReason, ScopeAdapter, ScopeError, ScopeEvent,
     ScopeState, ScopeTarget,
 };
-pub use bridge::{ErrorCode, GuestError};
+pub use bridge::{with_active_codemod_world, ErrorCode, GuestError};
 pub use persistence::MAX_STORAGE_BYTES;
 mod visual;
 pub use visual::{
@@ -58,6 +58,10 @@ pub use visual::{
     VisualSkeletonView, VisualVec3, WorldQueryHost,
 };
 mod visual_log;
+mod log_repeat;
+pub use log_repeat::take_failing as take_failing_mods;
+#[cfg(any(test, feature = "test-support"))]
+pub use log_repeat::mark_failing_for_test as mark_failing_mod_for_test;
 mod wasi;
 
 use epoch::{TickerLease, TICKERS};
@@ -275,6 +279,8 @@ struct Data {
     kernels: crate::motion_kernels::Matrices,
     /// `anim-events` keys of the motion call running now; `None` outside one.
     keys: Option<crate::phase4a::CallBuffer>,
+    /// The mod's log texts counted, so one that repeats is not written each time (#10443).
+    repeats: log_repeat::RepeatLog,
 }
 
 impl types::Host for Data {}
@@ -286,12 +292,21 @@ impl log::Host for Data {
             }
         }
         let id = &self.id;
-        match level {
-            log::Level::Trace => tracing::trace!("codemod[{id}]: {msg}"),
-            log::Level::Debug => tracing::debug!("codemod[{id}]: {msg}"),
-            log::Level::Info => tracing::info!("codemod[{id}]: {msg}"),
-            log::Level::Warn => tracing::warn!("codemod[{id}]: {msg}"),
-            log::Level::Error => tracing::error!("codemod[{id}]: {msg}"),
+        let serious = matches!(level, log::Level::Warn | log::Level::Error);
+        // The same text again is counted, not written each time (log_repeat.rs, #10443).
+        let (line, note) = match self.repeats.note(id, self.api.as_str(), &msg, serious) {
+            log_repeat::Write::Line(note) => (Some(msg), note),
+            log_repeat::Write::Note(note) => (None, Some(note)),
+            log_repeat::Write::Quiet => return,
+        };
+        for text in line.into_iter().chain(note) {
+            match level {
+                log::Level::Trace => tracing::trace!("codemod[{id}]: {text}"),
+                log::Level::Debug => tracing::debug!("codemod[{id}]: {text}"),
+                log::Level::Info => tracing::info!("codemod[{id}]: {text}"),
+                log::Level::Warn => tracing::warn!("codemod[{id}]: {text}"),
+                log::Level::Error => tracing::error!("codemod[{id}]: {text}"),
+            }
         }
     }
 }
@@ -461,6 +476,8 @@ pub struct ComponentInfo {
 
 pub struct Host {
     config_home: Option<PathBuf>,
+    /// The player's chosen language (`lang-v04`); "en" until the engine says.
+    language: String,
     engine: &'static Engine,
     script_engine: &'static Engine,
     linker: Linker<Data>,
@@ -660,6 +677,7 @@ impl Host {
         });
         Ok(Self {
             config_home: None,
+            language: crate::lang::ENGLISH.to_owned(),
             engine,
             script_engine,
             linker,
@@ -765,6 +783,13 @@ impl Host {
         );
         ownership::lock(&self.scope).set_phase2b1(adapter);
         Ok(())
+    }
+
+    /// The player's chosen language, by the id of NVForever's `lang/` files, for the
+    /// mods loaded after this call (`lang-v04`). An id that could not name a file is
+    /// taken as English.
+    pub fn set_language(&mut self, id: &str) {
+        self.language = if crate::lang::valid_language_id(id) { id.to_owned() } else { crate::lang::ENGLISH.to_owned() };
     }
 
     /// Install the Phase 2C engine bridge (`content`, `ai-patrols`, `dialogue-audio`).
@@ -1170,7 +1195,7 @@ impl Host {
         if motion_exports.contains(&true) && !is_script_host {
             ensure!(
                 api >= ApiVersion::V04,
-                "on-motion-prepare and on-pose-finalize need api = \"0.4\""
+                "on-motion-prepare and on-pose-finalize need api = \"0.4\" or later"
             );
             ensure!(
                 motion_exports == [true, true],
@@ -1233,7 +1258,7 @@ impl Host {
                         .map_err(|e| e.context("validate code-mod lifecycle exports"))?,
                 )
             }
-            (ApiVersion::V04, false) | (_, true) => {
+            (ApiVersion::V04 | ApiVersion::V041, false) | (_, true) => {
                 let linker = if is_script_host {
                     &self.script_linker_v04
                 } else {
@@ -1350,7 +1375,7 @@ impl Host {
                     &package.manifest,
                     source.borrow(),
                     game.as_deref_mut(),
-                    extensions::State::from_package(package, &ini)?,
+                    extensions::State::from_package(package, &ini, &self.language)?,
                     reactivate,
                     |engine| TICKERS.acquire(engine),
                 )
@@ -1712,6 +1737,7 @@ impl Host {
                 motion: tier == TierKind::Motion,
                 kernels: Default::default(),
                 keys: None,
+                repeats: Default::default(),
                 rng,
                 loaded: Arc::clone(&self.loaded),
                 loaded_api: Arc::clone(&self.loaded_api),
@@ -1776,6 +1802,14 @@ impl Host {
             .transpose()?;
         let on_event_v04 = instance
             .get_func(&mut store, "on-event-v04")
+            .map(|f| f.typed(&store))
+            .transpose()?;
+        let on_coop_revive_event = instance
+            .get_func(&mut store, "on-coop-revive-event")
+            .map(|f| f.typed(&store))
+            .transpose()?;
+        let on_second_action = instance
+            .get_func(&mut store, "on-second-action")
             .map(|f| f.typed(&store))
             .transpose()?;
         let on_interop_call = instance
@@ -1886,6 +1920,8 @@ impl Host {
             on_pipboy_input,
             on_event_v031,
             on_event_v04,
+            on_coop_revive_event,
+            on_second_action,
             on_interop_call,
             on_pre_damage,
             on_dialogue_choice,
@@ -2155,6 +2191,7 @@ impl Host {
                 motion: false,
                 kernels: Default::default(),
                 keys: None,
+                repeats: Default::default(),
                 rng,
                 loaded: Arc::clone(&self.loaded),
                 loaded_api: Arc::clone(&self.loaded_api),
@@ -2250,7 +2287,7 @@ impl Host {
             manifest,
             source.borrow(),
             Some(game),
-            extensions::State::from_package(package, &ini)?,
+            extensions::State::from_package(package, &ini, &self.language)?,
             true,
             |engine| TICKERS.acquire(engine),
         )
@@ -2530,6 +2567,57 @@ impl Host {
         }
     }
 
+    /// Ready Item was pressed on the reference `mod_id` claimed a second action on
+    /// (`second-action-v04`, #9732): call its `on-second-action`, if it exports one.
+    pub fn dispatch_second_action(&mut self, mod_id: &str, target: u32, game: Option<&mut Game<'_>>) {
+        if !self.call_stack.is_empty() {
+            return;
+        }
+        let Some(index) = self.mods.iter().position(|m| {
+            m.gameplay.as_ref().is_some_and(|tier| {
+                let data = tier.store.data();
+                data.id == mod_id && tier.on_second_action.is_some() && data.api >= ApiVersion::V04 && data.permissions.contains("input.bind")
+            })
+        }) else {
+            return;
+        };
+        let _ = self.run_gameplay(index, game, GuestCall::SecondAction(target));
+    }
+
+    /// Deliver a co-op revive event (`coop-revive-v04`, #9740) to every API 0.4 mod
+    /// that subscribed to its kind and exports `on-coop-revive-event`.
+    pub fn dispatch_coop_revive_event(
+        &mut self,
+        event: crate::phase2c::CoopReviveEvent,
+        game: Option<&mut Game<'_>>,
+    ) {
+        if !self.call_stack.is_empty() {
+            return;
+        }
+        let kind_bit = event.bit();
+        let mut game = game;
+        for index in 0..self.mods.len() {
+            let Some(tier) = self.mods[index].gameplay.as_ref() else {
+                continue;
+            };
+            if tier.on_coop_revive_event.is_none() {
+                continue;
+            }
+            let data = tier.store.data();
+            if data.api < ApiVersion::V04
+                || !data.permissions.contains("events")
+                || (data.extensions.coop_revive_mask & kind_bit) == 0
+            {
+                continue;
+            }
+            let _ = self.run_gameplay(
+                index,
+                game.as_deref_mut(),
+                GuestCall::CoopReviveEvent(v04::to_wit_coop_revive_event(event)),
+            );
+        }
+    }
+
     /// Drain committed interop pub-sub topic deliveries and deliver each to its
     /// subscribed API 0.3 mod (`events` + `interop.call`).
     pub fn drain_interop_topic_events(&mut self, mut game: Option<&mut Game<'_>>) {
@@ -2671,7 +2759,15 @@ impl Host {
         ) {
             Ok((bridge::GuestOutput::DialogueChoice(resp), _)) => {
                 let domain = v02::from_wit_dialogue_response(resp);
-                if crate::phase2c::validate_dialogue_response(&domain).is_ok() {
+                let api = self.mods[index]
+                    .gameplay
+                    .as_ref()
+                    .map_or(ApiVersion::V01, |t| t.store.data().api);
+                if crate::phase2a::with_asset_api(api, || {
+                    crate::phase2c::validate_dialogue_response(&domain)
+                })
+                .is_ok()
+                {
                     Some(domain)
                 } else {
                     None
@@ -3507,6 +3603,8 @@ struct Tier {
     on_pipboy_input: Option<TypedFunc<(String,), ()>>,
     on_event_v031: Option<TypedFunc<(v031::events_v031::ExtensionEvent,), ()>>,
     on_event_v04: Option<v04::EventV04Func>,
+    on_coop_revive_event: Option<TypedFunc<(v04::coop_revive_v04::CoopReviveEvent,), ()>>,
+    on_second_action: Option<TypedFunc<(u32,), ()>>,
     on_interop_call: Option<InteropCallFunc>,
     on_pre_damage: Option<
         TypedFunc<
