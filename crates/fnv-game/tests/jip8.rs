@@ -471,7 +471,7 @@ fn enable_button_clears_only_selected_bits() {
 }
 
 #[test]
-fn disable_trigger_suppresses_trigger_events_until_enabled() {
+fn disable_trigger_keeps_script_trigger_events_active() {
     let f = fixture();
     let mut g = game(&f);
     q(
@@ -514,34 +514,32 @@ fn disable_trigger_suppresses_trigger_events_until_enabled() {
     g.set_pad_triggers(0.9, 0.0);
     assert_eq!(counts(&mut g), (1, 0, 0, 0));
 
-    // 4) Release-while-disabled: suppresses triggerup AND updates edge history silently.
+    // 4) While disabled, scripts still register trigger input (GetLeftTrigger and trigger events).
     q(&mut g, "DisableTrigger 0");
     g.set_pad_triggers(0.0, 0.0);
-    assert_eq!(counts(&mut g), (1, 0, 0, 0));
-    // Re-enabling while released fires nothing; next press fires L down; release fires L up.
+    assert_eq!(counts(&mut g), (1, 1, 0, 0));
+    g.set_pad_triggers(0.9, 0.0);
+    assert_eq!(counts(&mut g), (2, 1, 0, 0));
+    assert!((n(&mut g, "GetLeftTrigger") - 0.9).abs() < 1e-4);
+    g.set_pad_triggers(0.0, 0.0);
+    assert_eq!(counts(&mut g), (2, 2, 0, 0));
     q(&mut g, "EnableTrigger 0");
     g.set_pad_triggers(0.0, 0.0);
-    assert_eq!(counts(&mut g), (1, 0, 0, 0));
-    g.set_pad_triggers(0.9, 0.0);
-    g.set_pad_triggers(0.0, 0.0);
-    assert_eq!(counts(&mut g), (2, 1, 0, 0));
+    assert_eq!(counts(&mut g), (2, 2, 0, 0));
 
-    // 5) Right trigger independence: physical right trigger is suppressed while disabled,
-    //    leaving left trigger unaffected, while script HoldTrigger/ReleaseTrigger still drives edges.
+    // 5) Right trigger independence: physical edges and script HoldTrigger/ReleaseTrigger
+    //    both drive trigger events while disabled.
     q(&mut g, "DisableTrigger 1");
     g.set_pad_triggers(0.0, 0.9);
     g.set_pad_triggers(0.0, 0.0);
-    assert_eq!(counts(&mut g), (2, 1, 0, 0));
+    assert_eq!(counts(&mut g), (2, 2, 1, 1));
     q(&mut g, "HoldTrigger 1");
     g.set_pad_triggers(0.0, 0.0);
-    assert_eq!(counts(&mut g), (2, 1, 1, 0));
+    assert_eq!(counts(&mut g), (2, 2, 2, 1));
     q(&mut g, "ReleaseTrigger 1");
     g.set_pad_triggers(0.0, 0.0);
-    assert_eq!(counts(&mut g), (2, 1, 1, 1));
+    assert_eq!(counts(&mut g), (2, 2, 2, 2));
     q(&mut g, "EnableTrigger 1");
-    g.set_pad_triggers(0.0, 0.9);
-    g.set_pad_triggers(0.0, 0.0);
-    assert_eq!(counts(&mut g), (2, 1, 2, 2));
 
     // 6) Session reset: fresh Game starts with triggers enabled.
     let mut fresh = game(&f);

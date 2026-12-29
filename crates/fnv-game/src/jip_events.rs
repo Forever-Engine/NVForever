@@ -50,10 +50,6 @@ pub struct JipEvents {
     /// Last controller trigger bitmask (bit 0 = left trigger, bit 1 = right trigger),
     /// for SetOnTriggerDownEventHandler / SetOnTriggerUpEventHandler.
     pub triggers_held: u8,
-    /// Last script-forced `HoldTrigger` bitmask (bit 0 = left, bit 1 = right), so
-    /// `HoldTrigger` / `ReleaseTrigger` still drive trigger edges while `DisableTrigger`
-    /// suppresses physical hardware trigger edges.
-    pub script_triggers_held: u8,
     /// Last actor target reported to SetOnPCTargetChangeEventHandler.
     pub pc_target: Option<FormId>,
     /// Last `(crosshair_ref, crosshair_far, reticle_hit_bits, auto_aim_max_bits)`
@@ -708,12 +704,11 @@ impl Game<'_> {
         let controls = self.input.controls_for_events();
         let buttons = self.jip2.told.pad.buttons | self.jip2.told.pad.held_buttons;
         let triggers = self.trigger_mask();
-        let script_triggers = self.script_trigger_mask();
         self.jip_key_edges();
         (crate::ext_calls::EXTENDER.itr_key_gestures)(self);
         self.control_edges(controls);
         self.button_edges(buttons);
-        self.trigger_edges(triggers, script_triggers);
+        self.trigger_edges(triggers);
         self.sync_pc_target();
     }
 
@@ -721,19 +716,15 @@ impl Game<'_> {
         if value.is_finite() { value.clamp(0.0, 1.0) } else { 0.0 }
     }
 
-    /// Raw trigger pressed bitmask (bit 0 = left, bit 1 = right) combining physical
-    /// trigger threshold and `HoldTrigger`, before `DisableTrigger` suppression.
+    /// Trigger pressed bitmask (bit 0 = left, bit 1 = right) combining physical
+    /// trigger threshold and `HoldTrigger`. `DisableTrigger` only keeps the game
+    /// from registering the trigger; script functions still register the input
+    /// [documented: DisableTrigger].
     fn trigger_mask(&self) -> u8 {
         let p = &self.jip2.told.pad;
         let left = p.held_triggers[0] || p.triggers[0] >= TRIGGER_PRESS_THRESHOLD;
         let right = p.held_triggers[1] || p.triggers[1] >= TRIGGER_PRESS_THRESHOLD;
         u8::from(left) | (u8::from(right) << 1)
-    }
-
-    /// Script-forced `HoldTrigger` bitmask (bit 0 = left, bit 1 = right).
-    fn script_trigger_mask(&self) -> u8 {
-        let p = &self.jip2.told.pad;
-        u8::from(p.held_triggers[0]) | (u8::from(p.held_triggers[1]) << 1)
     }
 
     /// Publish sanitized controller trigger values (`0.0..=1.0`, left then right) for
@@ -752,41 +743,30 @@ impl Game<'_> {
     pub fn set_pad_triggers(&mut self, left: f32, right: f32) {
         self.publish_pad_triggers(left, right);
         let now = self.trigger_mask();
-        let script_now = self.script_trigger_mask();
-        self.trigger_edges(now, script_now);
+        self.trigger_edges(now);
     }
 
-    /// Update raw held-trigger history and dispatch `triggerdown` / `triggerup`:
-    /// physical trigger transitions are suppressed while `DisableTrigger` is set
-    /// (updating raw history silently so disabling/enabling a physically held trigger
-    /// never synthesizes fake edges [design]), while script-forced `HoldTrigger` /
-    /// `ReleaseTrigger` transitions still drive edges even while disabled.
-    fn trigger_edges(&mut self, now: u8, script_now: u8) {
+    /// Update held-trigger history and dispatch `triggerdown` / `triggerup` edges
+    /// (`0` left, `1` right). `DisableTrigger` only keeps the game from registering
+    /// the trigger; script functions and trigger handlers still register the input
+    /// [documented: DisableTrigger; SetOnTriggerDownEventHandler;
+    /// SetOnTriggerUpEventHandler].
+    fn trigger_edges(&mut self, now: u8) {
         let before = std::mem::replace(&mut self.jip.triggers_held, now);
-        let script_before = std::mem::replace(&mut self.jip.script_triggers_held, script_now);
         let changed = now ^ before;
-        let script_changed = script_now ^ script_before;
-        if changed == 0 && script_changed == 0 {
+        if changed == 0 {
             return;
         }
-        let disabled = self.jip2.told.pad.disabled_triggers;
         let jip = self.jip.handlers.iter().any(|h| h.event == "triggerdown" || h.event == "triggerup");
         if !jip {
             return;
         }
         for code in 0u8..2 {
             let bit = 1u8 << code;
-            let down = if disabled[usize::from(code)] {
-                if script_changed & bit == 0 {
-                    continue;
-                }
-                script_now & bit != 0
-            } else {
-                if changed & bit == 0 {
-                    continue;
-                }
-                now & bit != 0
-            };
+            if changed & bit == 0 {
+                continue;
+            }
+            let down = now & bit != 0;
             self.jip_event(if down { "triggerdown" } else { "triggerup" }, None, vec![XVal::Num(f64::from(code))]);
         }
     }

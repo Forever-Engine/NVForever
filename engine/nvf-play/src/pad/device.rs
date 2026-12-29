@@ -419,6 +419,20 @@ impl ActionPads<'_, '_> {
             script_pad: self.script_pad.as_deref(),
         })
     }
+
+    /// Script-facing pad view: keeps platform and device-switching filters active while
+    /// bypassing [`crate::script_input::ScriptPadBlock`] so script getters and handlers
+    /// still see triggers disabled by `DisableTrigger` [documented: DisableTrigger] and
+    /// sticks disabled by `SetStickDisabled` [design].
+    pub(crate) fn iter_without_script_block(&self) -> impl Iterator<Item = ActionPad<'_>> {
+        self.raw.iter().map(|(entity, raw)| ActionPad {
+            entity,
+            raw,
+            filter: self.filter.as_deref(),
+            platform: self.platform.as_deref(),
+            script_pad: None,
+        })
+    }
 }
 pub struct ActionPad<'a> {
     entity: Entity,
