@@ -1017,12 +1017,16 @@ pub(crate) fn call(g: &mut Game, ctx: &RunCtx, name: &str, subject: Option<FormI
             let a = subject.unwrap_or(FormId(0));
             // Perception, Endurance, Left/Right Attack, Left/Right Mobility, Brain Condition
             // (25–31) [observed: w6d6p2_40_cripple_limb_all_indices].
-            let code = match num(args, 0, -1.0) as i64 {
-                k @ 0..=6 => 25 + k as u16,
+            let limb = match num(args, 0, -1.0) as i64 {
+                k @ 0..=6 => k as u16,
                 _ => return Some(Ok(zero)),
             };
-            let now = fnv_game::functions::actor::actor_value(g, a, code).unwrap_or(0.0);
-            fnv_game::functions::actor::add_damage(g, a, code, now.max(0.0));
+            let code = 25 + limb;
+            let before = fnv_game::functions::actor::actor_value(g, a, code).unwrap_or(0.0);
+            fnv_game::functions::actor::add_damage(g, a, code, before.max(0.0));
+            if before > 0.0 && fnv_game::functions::actor::actor_value(g, a, code).unwrap_or(0.0) <= 0.0 {
+                g.jip_event("crippledlimb", Some(a), vec![XVal::Num(f64::from(limb))]);
+            }
             zero
         }
         // ---- containers and inventories ----

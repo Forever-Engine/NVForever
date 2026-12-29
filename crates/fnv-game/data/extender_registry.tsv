@@ -390,7 +390,7 @@ createidleanimform	nvse_unlisted2	intentional	Returns a null form to avoid the c
 createoclightclone	nvse_small	partial	Clones the light without applying a heat-dependent color.
 createtempref	nvse_items	implemented	Creates a containerless temporary inventory reference for the base form of the item, usable within the frame it is created.
 creaturehasmodel	nvse_jip6	implemented	1 when the CREA NIFZ list holds the path turned on, case-insensitive, including the calling-reference form. A toggled-off model counts as not had. Tested.
-cripplelimb	nvse_gaps	partial	Sets the named limb's condition to 0 for indexes 0-6 (out-of-range does nothing), but does not fire SetOnCrippledLimbEventHandler handlers.
+cripplelimb	nvse_gaps	implemented	Sets the named limb's condition to 0 for indexes 0-6 (out-of-range does nothing) and fires SetOnCrippledLimbEventHandler on transition to crippled.
 crossfadeanims	nvse_knvse	implemented	When the source plays and the destination does not and exists, starts the destination at the given weight, ease, priority and startOver with optional timeSync and stops the source, otherwise returns 0. Tested including view, priority, weight and timeSync forwarding.
 crosshairrefinlist	nvse_lutana	implemented	Returns 1 when the reference under the crosshair is in the list, 2 when its base is, and 0 otherwise.
 cui	script	implemented	Caches the tile at a path under the calling plugin's index and returns 1 when the tile is there, otherwise 0.
