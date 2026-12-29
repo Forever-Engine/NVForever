@@ -125,6 +125,7 @@ fn weapon_field(name: &str) -> Option<(&'static str, &'static str)> {
 /// What this module adds to `Game`.
 pub trait NvseGame {
     fn biped_model_path_overrides(&self, armor: FormId) -> [Option<&str>; 2];
+    fn biped_model_list_override(&self, armor: FormId) -> Option<Vec<FormId>>;
     fn weapon_critical_damage_override(&self, weapon: FormId) -> Option<u32>;
     fn weapon_on_hit_override(&self, weapon: FormId) -> Option<u8>;
     fn weapon_flags1_override(&self, weapon: FormId) -> Option<u8>;
@@ -159,6 +160,18 @@ impl NvseGame for Game<'_> {
                 _ => None,
             }
         })
+    }
+
+    /// Resolve the session BIPL each time so edits to the selected list are visible.
+    /// An omitted list stores a null reference, distinct from an unchanged record.
+    fn biped_model_list_override(&self, armor: FormId) -> Option<Vec<FormId>> {
+        let list = match self.field_overrides.get(&(armor, "BIPL/".into()))? {
+            XVal::Ref(0) | XVal::Num(0.0) => return Some(Vec::new()),
+            XVal::Ref(id) => *id,
+            XVal::Num(n) if n.is_finite() && *n > 0.0 => *n as u32,
+            _ => return None,
+        };
+        Some(fnv_game::functions::list_members(self, FormId(list)))
     }
 
     /// Session critical damage used by both scripts and engine hit calculations.
@@ -1229,18 +1242,16 @@ pub fn call(g: &mut Game, ctx: &RunCtx, name: &str, on: Option<FormId>, args: &[
                 None => XVal::Num(-1.0),
             }
         }
-        // Negative indices (-1, -2) remove an entry and return a non-zero form on
-        // non-empty lists (and 0 on empty/OOB) [observed:
-        // `w6d11_03_listremove_and_listremoventh_edges`,
-        // `nth(n1=1,c2=2,m1=1,c3=1,m2=1,c4=2)|big=1,clr=0,emp=1,bad=0`]. Removing the
-        // last element (for both omitted and negative indices) is [hypothesis]
-        // (`w6d11_03` checks non-zero return and decremented counts, not position).
+        // Negative indices (-1, -2) and omitted index remove index 0 (the first entry)
+        // on non-empty lists and return 0 on empty/OOB [observed:
+        // `w6d11_03_listremove_and_listremoventh_edges` and `fix_qf_02_listremoventhform`:
+        // `ord=15|m2=1(c=3)|m1=2(c=2)|om=3(c=1)|z0=4(c=0)|emp=1|oob=1`].
         "listremoventhform" => {
             let l = as_form(args.first()).unwrap_or(FormId(0));
             let list = g.edited_list(l);
-            let n = int_of(args.get(1), -1);
+            let n = int_of(args.get(1), 0);
             let idx = if n < 0 {
-                list.len().checked_sub(1)
+                (!list.is_empty()).then_some(0)
             } else {
                 usize::try_from(n).ok().filter(|&n| n < list.len())
             };
