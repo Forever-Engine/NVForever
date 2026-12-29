@@ -38,13 +38,12 @@ impl Phase2dHost for RecordingPhase2dHost {
             .extend(actions.iter().cloned());
     }
 
-    fn pivot_angle(
+    fn part_angles(
         &self,
         _owner: &OwnerScope,
         _token: HandleToken,
-        _node: &str,
-    ) -> Result<f32, String> {
-        Ok(0.25)
+    ) -> Result<crate::phase2d::PartAngles, String> {
+        Ok((0..15).map(|i| (format!("p{i}"), Some(0.25))).collect())
     }
 
     fn get_vehicle_state(
@@ -572,13 +571,28 @@ function on_init()
         seats = { { role = "driver", local_pos = { x = 0, y = 0, z = 10 }, exit_offset = { x = -80, y = 0, z = 20 } } },
     }))
     local a = assert(vehicles.spawn_vehicle("b", { x = 0, y = 200, z = 40 }, { x = 0, y = 0, z = 0, w = 1 }))
-    local p = {pitch=false, lower=-1, upper=1, rate=1, target=2}
-    assert(vehicles.set_pivot_target(a, "mount", p) == 0.25)
-    p.rate = 0
-    assert(vehicles.set_pivot_target(a, "mount", p) == nil)
-    p.rate = 1
-    p.target = 0/0
-    assert(vehicles.set_pivot_target(a, "mount", p) == nil)
+    events.subscribe("tick")
+    function on_event()
+        local p = {pitch=false, lower=-1, upper=1, rate=1, target=2}
+        assert(vehicles.set_pivot_target(a, "p0", p) == 0.25)
+        assert(vehicles.set_pivot_target(a, "mount", p) == 0)
+        assert(vehicles.set_pivot_target(a, "excess", p) == nil)
+        assert(vehicles.set_part_transform(a, "p0"))
+        assert(vehicles.set_pivot_target(a, "excess", p) == 0)
+        assert(vehicles.set_part_transform(a, "excess"))
+        assert(vehicles.set_pivot_target(a, "p0", p) == 0)
+        for i = 1, 47 do assert(vehicles.set_part_transform(a, "d" .. i)) end
+        assert(vehicles.set_part_transform(a, "overflow") == nil)
+        assert(vehicles.set_part_transform(a, "mount"))
+        assert(vehicles.set_pivot_target(a, "overflow", p) == nil)
+        assert(vehicles.set_pivot_target(a, "d1", p) == 0)
+        p.rate = 0
+        assert(vehicles.set_pivot_target(a, "d1", p) == nil)
+        p.rate = 1
+        p.target = 0/0
+        assert(vehicles.set_pivot_target(a, "d1", p) == nil)
+        storage.set("done", "yes")
+    end
 end
 "#;
     let dir = tempfile::tempdir().unwrap();
@@ -593,7 +607,7 @@ scripts = ["main.luau"]
 authors = ["Test"]
 license = "MIT"
 description = "Pivot target fixture"
-permissions = ["vehicles.control"]
+permissions = ["vehicles.control", "events", "save"]
 function-prefix = "Pivot_"
 "#,
     )
@@ -607,6 +621,8 @@ function-prefix = "Pivot_"
     h.set_phase2d_host(rec.clone()).unwrap();
     h.load_package_in_game(&pkg, dir.path(), None, &mut game)
         .unwrap();
+    h.gameplay_stage(&mut game, Some(0.016));
+    assert_eq!(h.snapshot()["pivot"].storage["done"], b"yes");
     let actions = rec.snapshot();
     let pivots: Vec<_> = actions
         .iter()
@@ -618,5 +634,5 @@ function-prefix = "Pivot_"
             _ => None,
         })
         .collect();
-    assert_eq!(pivots, [1.0]);
+    assert_eq!(pivots, [1.0; 5]);
 }

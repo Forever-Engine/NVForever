@@ -60,10 +60,7 @@ impl Pivot {
             delta = delta.sin().atan2(delta.cos());
         }
         self.angle += delta.clamp(-step, step);
-        if wrap {
-            self.angle = self.lower + (self.angle - self.lower).rem_euclid(std::f32::consts::TAU);
-        }
-        self.angle = self.angle.clamp(self.lower, self.upper);
+        self.angle = fnv_codemod::phase2d::pivot_angle_in_range(self.angle, self.lower, self.upper);
         let q = if self.pitch {
             Quat::from_rotation_x(self.angle)
         } else {
@@ -728,28 +725,21 @@ impl Phase2dHost for Phase2dBridge {
         }
     }
 
-    fn pivot_angle(
+    fn part_angles(
         &self,
         owner: &OwnerScope,
         token: HandleToken,
-        node: &str,
-    ) -> Result<f32, String> {
+    ) -> Result<fnv_codemod::phase2d::PartAngles, String> {
         let st = self.lock();
         let v = st
             .vehicles
             .get(&token)
             .filter(|v| &v.owner == owner)
             .ok_or("vehicle unavailable")?;
-        if let Some(pivot) = v.pivots.get(node) {
-            return Ok(pivot.angle);
-        }
-        if v.pivots.len() >= 16 {
-            return Err("pivot limit reached".into());
-        }
-        if v.part_transforms.len() >= 64 && !v.part_transforms.contains_key(node) {
-            return Err("part limit reached".into());
-        }
-        Ok(0.0)
+        Ok(v.part_transforms
+            .keys()
+            .map(|name| (name.clone(), v.pivots.get(name).map(|p| p.angle)))
+            .collect())
     }
 
     fn get_vehicle_state(
@@ -1807,8 +1797,8 @@ mod tests {
             },
         ]);
         assert!(bridge.render_snapshot()[0].part_transforms.is_empty());
-        assert!(bridge.pivot_angle(&owner("foreign"), tok, "door").is_err());
-        assert_eq!(bridge.pivot_angle(&own, tok, "door").unwrap(), 0.0);
+        assert!(bridge.part_angles(&owner("foreign"), tok).is_err());
+        assert!(bridge.part_angles(&own, tok).unwrap().is_empty());
         let command = |command| Phase2dAction::Command {
             owner: own.clone(),
             command,
@@ -1822,7 +1812,7 @@ mod tests {
             rate: 1.0,
             target: 0.5,
         })]);
-        assert_eq!(bridge.pivot_angle(&own, tok, "door").unwrap(), 0.1);
+        assert_eq!(bridge.part_angles(&own, tok).unwrap()["door"], Some(0.1));
         bridge.apply_actions(&[command(Phase2dCommand::SetPartTransform {
             token: tok,
             part_name: "door".into(),
@@ -1830,9 +1820,9 @@ mod tests {
             local_rot: [0.0, 0.0, 0.0, 1.0],
             local_scale: [1.0; 3],
         })]);
-        assert!(bridge.lock().vehicles[&tok].pivots.is_empty());
+        assert_eq!(bridge.part_angles(&own, tok).unwrap()["door"], None);
         bridge.restore_from_save(None);
-        assert!(bridge.pivot_angle(&own, tok, "door").is_err());
+        assert!(bridge.part_angles(&own, tok).is_err());
     }
 
     #[test]

@@ -197,6 +197,8 @@ enum ScopeAction {
     Scope(ScopeEvent),
 }
 
+const MAX_TRANSACTION_ACTIONS: usize = 4096;
+
 type StagedSimUpdate = (Option<[f32; 3]>, Option<Vec<u8>>);
 
 /// Changes staged by one guest call. Commit publishes the events; rollback
@@ -206,6 +208,7 @@ struct Transaction {
     weather: crate::surface_weather::Pending,
     undo: Vec<Undo>,
     actions: Vec<ScopeAction>,
+    staged_parts: BTreeMap<HandleToken, crate::phase2d::PartAngles>,
     staged_state_sets: BTreeSet<(String, String)>,
     staged_state_deletes: BTreeSet<(String, String)>,
     staged_entities: BTreeMap<HandleToken, String>,
@@ -1840,7 +1843,6 @@ impl ScopeState {
     }
 
     fn push_bounded_action(owner: &OwnerScope, transaction: &mut Transaction, action: ScopeAction) {
-        const MAX_TRANSACTION_ACTIONS: usize = 4096;
         if transaction.actions.len() < MAX_TRANSACTION_ACTIONS {
             transaction.actions.push(action);
         } else if transaction.actions.len() == MAX_TRANSACTION_ACTIONS {
@@ -1899,20 +1901,65 @@ impl ScopeState {
         }
     }
 
+    /// Project writes in call order, taking at most one committed snapshot per vehicle.
+    pub(super) fn reserve_part(
+        &mut self,
+        owner: &OwnerScope,
+        token: HandleToken,
+        node: &str,
+        limits: Option<(f32, f32)>,
+    ) -> Result<f32, String> {
+        use std::collections::btree_map::Entry;
+
+        if limits.is_some() && self.phase2d.is_none() {
+            return Err("vehicle host unavailable".into());
+        }
+        let tx = self.open.get_mut(owner).ok_or("no vehicle transaction")?;
+        if tx.actions.len() >= MAX_TRANSACTION_ACTIONS {
+            return Err("command queue full".into());
+        }
+        let parts = match tx.staged_parts.entry(token) {
+            Entry::Occupied(entry) => entry.into_mut(),
+            Entry::Vacant(entry) => {
+                let parts = match &self.phase2d {
+                    Some(host) => host.part_angles(owner, token)?,
+                    None => BTreeMap::new(),
+                };
+                entry.insert(parts)
+            }
+        };
+        if parts.len() >= 64 && !parts.contains_key(node) {
+            return Err("part limit reached".into());
+        }
+        let previous = parts.get(node).copied().flatten();
+        if limits.is_some() && previous.is_none() && parts.values().flatten().count() >= 16 {
+            return Err("pivot limit reached".into());
+        }
+        let angle = previous.unwrap_or(0.0);
+        let next = limits.map(|(lo, hi)| crate::phase2d::pivot_angle_in_range(angle, lo, hi));
+        parts.insert(node.to_owned(), next);
+        Ok(angle)
+    }
+
     pub(super) fn record_phase2d_command(
         &mut self,
         owner: &OwnerScope,
         command: Phase2dCommand,
     ) {
         match self.open.get_mut(owner) {
-            Some(transaction) => Self::push_bounded_action(
-                owner,
-                transaction,
-                ScopeAction::Phase2d {
-                    owner: owner.clone(),
-                    command,
-                },
-            ),
+            Some(transaction) => {
+                if let Phase2dCommand::SpawnVehicle { token, .. } = &command {
+                    transaction.staged_parts.entry(*token).or_default();
+                }
+                Self::push_bounded_action(
+                    owner,
+                    transaction,
+                    ScopeAction::Phase2d {
+                        owner: owner.clone(),
+                        command,
+                    },
+                );
+            }
             None => {
                 if let Some(phase2d) = &self.phase2d {
                     phase2d.apply_actions(&[Phase2dAction::Command {

@@ -491,6 +491,9 @@ fn pose_finalize(
         actors.last_writes.clear();
         return;
     };
+    if frame.dt > 0.0 {
+        bridge.set_draw_clock(phys.world.steps() as f64 - 1.0 + f64::from(phys.draw_alpha()));
+    }
     if actors.roots.is_empty() {
         actors.last_writes.clear();
         return;
@@ -507,7 +510,6 @@ fn pose_finalize(
         replay_last_writes(last_writes, written, &mut overrides, &frame.suspended, None);
         return;
     }
-    bridge.set_draw_clock(phys.world.steps() as f64 - 1.0 + f64::from(phys.draw_alpha()));
     // The actors prepared this frame that have a tracked skeleton.
     let mut posed: HashMap<u32, Posed> = HashMap::new();
     for (&actor, &root) in &actors.roots {
@@ -868,6 +870,38 @@ mod tests {
             priority,
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn a_claim_without_a_skeleton_still_measures_playing_frames() {
+        use nvf_play::codemod_p4a::fnv_codemod::phase4a::{
+            Phase4aAction, Phase4aCommand, Phase4aHost,
+        };
+
+        let (mut app, _, _, _data, _package) =
+            motion_test_app(42, &[("Bip01", Transform::IDENTITY)]);
+        let bridge = app.world().resource::<Phase4aBridge>().clone();
+        bridge.apply_actions(&[Phase4aAction::Command {
+            owner: owner("player"),
+            command: Phase4aCommand::ClaimPose {
+                token: HandleToken::new(1).unwrap(),
+                actor: PLAYER,
+                spec: ClaimSpec::default(),
+            },
+        }]);
+        for _ in 0..2 {
+            app.world_mut().resource_mut::<PhysState>().world.step();
+            app.update();
+            assert!(app.world().resource::<MotionActors>().roots.is_empty());
+            let phys = app.world().resource::<PhysState>();
+            let expected = phys.world.steps() as f64 - 1.0 + f64::from(phys.draw_alpha());
+            assert_eq!(bridge.draw_clock(), Some(expected));
+        }
+        let last = bridge.draw_clock();
+        app.world_mut().resource_mut::<MotionFrame>().dt = 0.0;
+        app.world_mut().resource_mut::<PhysState>().world.step();
+        app.update();
+        assert_eq!(bridge.draw_clock(), last);
     }
 
     #[test]

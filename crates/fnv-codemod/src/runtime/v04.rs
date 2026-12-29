@@ -253,11 +253,8 @@ impl vehicle_motion::Host for Data {
             .map_err(invalid_arg)?;
         let owner = self.scope.owner.clone();
         let mut state = self.scope.state();
-        let host = state
-            .phase2d()
-            .ok_or_else(|| invalid_arg("vehicle host unavailable"))?;
-        let angle = host
-            .pivot_angle(&owner, token, &node)
+        let angle = state
+            .reserve_part(&owner, token, &node, Some((lower, upper)))
             .map_err(super::v02::p2b_host_err)?;
         state.record_phase2d_command(
             &owner,

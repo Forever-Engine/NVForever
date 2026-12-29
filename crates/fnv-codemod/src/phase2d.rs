@@ -278,16 +278,24 @@ pub enum Phase2dAction {
     Scope(ScopeEvent),
 }
 
+/// Each overridden part maps to its current pivot angle, or None for a direct write.
+pub type PartAngles = std::collections::BTreeMap<String, Option<f32>>;
+
+/// Apply the same angular stops when staging a pivot and when drawing it.
+pub fn pivot_angle_in_range(angle: f32, lower: f32, upper: f32) -> f32 {
+    let angle = if upper - lower >= std::f32::consts::TAU {
+        lower + (angle - lower).rem_euclid(std::f32::consts::TAU)
+    } else {
+        angle
+    };
+    angle.clamp(lower, upper)
+}
+
 pub trait Phase2dHost: Send + Sync {
     fn apply_actions(&self, actions: &[Phase2dAction]);
 
-    fn pivot_angle(
-        &self,
-        _owner: &OwnerScope,
-        _token: HandleToken,
-        _node: &str,
-    ) -> Result<f32, String> {
-        Err("pivot unavailable".into())
+    fn part_angles(&self, _owner: &OwnerScope, _token: HandleToken) -> Result<PartAngles, String> {
+        Ok(PartAngles::new())
     }
 
     fn get_vehicle_state(
