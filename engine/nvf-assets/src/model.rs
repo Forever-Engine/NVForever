@@ -2718,6 +2718,11 @@ fn prepare_unguarded(sink: &mut impl ModelSink, path: &str, asked: Asked<'_>, sh
         });
         // The normal map's tangents: those the file stores (crate::tangents).
         let (mut material, missing_diffuse) = shape_material_with(&props, &mut mesh, sink, crate::tangents::Tangents::Stored(&stored, crate::tangents::Shapes::Models));
+        // An actor's part asks for this when it is put on (`ActorCtx::worn_cores`): the file is
+        // read here, where the model is built, and the answer remembered.
+        if let (true, Some(core)) = (rig.is_some(), &material.extension.solid_core) {
+            sink.solid_texels(&core.texture);
+        }
         // A billboard glow card's scale in its model (from below the root, which a placed
         // reference replaces): its fade then follows the reference's scale (#8385,
         // `nif_material::placed_soft_distance`). Only where a side is stored, so every other

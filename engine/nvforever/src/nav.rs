@@ -636,7 +636,7 @@ pub(crate) fn show_actor(
     let Who { reference, base, creature, scale, strafe, air, jumped, at_once, lying, tilt } = who;
     if !visible {
         if let Some(e) = root.take() {
-            commands.entity(e).despawn();
+            crate::stray_commands::despawn(commands, e, "nav::show_actor, out of view");
         } else if *spawned {
             // Spawned, its root not found yet: nothing here takes that body away
             // (diagnostic for #2461, a body left standing where it was spawned).

@@ -12,7 +12,7 @@ actorvaluetostring	nvse_misc	implemented	Resolves a numeric actor-value code (or
 actorvaluetostringc	nvse_misc	implemented	Resolves an actor value code to its localized display name or empty text.
 addammoeffect	nvse_jip7	partial	Script list getters and ApplyAmmoEffects read the change. Engine shots still use ESM ammo effects (ammo_traits not read at shot creation)
 addanimation	nvse_lists	partial	Appends the animation name to the base actor session KFFZ list unless already present ignoring case, storing it for GetNthAnimation. Animation playback still uses the record KFFZ lists.
-addanimtextkey	nvse_knvse	partial	Adds a time-sorted key for every actor when the sequence file exists, returning 1, or 0 for a missing file as observed, and the key reads back through GetAnimationAttributes. Added keys are not fired at runtime because text-key dispatch reads only clip file keys, and the success return is a hypothesis.
+addanimtextkey	nvse_knvse	partial	Adds a time-sorted key for every actor when the sequence file exists, returning 1, or 0 for a missing file as observed. The key reads back through GetAnimationAttributes and fires in the engine's own movement and weapon clips, tested in smoke anim-setters-weapon-clip. Special idles, furniture and jump clips are not reached. The success return is a hypothesis.
 addarraytoformlist	script	partial	Inserts array forms into a list. An untouched temporary list clone loses the original members.
 addarraytoformlist_old	script	stub	No handler for the _OLD spelling: dispatch falls through to not-built (0), unlike ListAddArray, which inserts array forms at an index.
 addbaseeffectlisteffect	nvse_jip8	partial	Adds a SPEL to the front of the base actor effect list for the session getters and the xNVSE spell list view. Spawned actors still take abilities from the record SPLO.
@@ -114,7 +114,7 @@ assert	script	implemented	Reports a script error when the assertion is falsy and
 assignkeyword	nvse_jip2	partial	Assigns a keyword to a form or authored list members but does not expand a temporary list clone.
 attachashpileex	nvse_ttw	implemented	Attaches an ash pile using an activator registered as an ash pile base.
 attachextracamera	nvse_jip14	implemented	Attaches or detaches a named session-transient camera anchored at the parent node or root, up to a design cap of 8, for the engine consumer.
-attachformmodel	nvse_jippp	partial	Stores the source model entry and copies the source runtime nodes with the suffix kept in their specs, returning 1 when the source has a model. The suffix is not applied to engine block names, mode 1 entries are not generally replayed on drawn forms outside equipped weapons, and removals only drop list entries without detaching drawn models. Tested at list level.
+attachformmodel	nvse_jippp	partial	Stores canonical [*suffix*]model entries, composes nested suffixes, copies source runtime nodes, and emits legacy SceneEdit::Attach on mode 3 for drawn references without enrolling the per-reference nif_attachments producer; form-side drawn detachment/replay remains a follow-up. Tested.
 attachlight	nvse_unlisted	partial	Attaches a light with a node-local offset and replaces the previous light on that node. The renderer reads the original LIGH record and misses session trait edits. Original offset space and reload lifetime remain unverified.
 attachline	nvse_jip14	stub	Returns failure without creating a line mesh.
 attachmod	nvse_pp	partial	Turns on a matching vanilla WMI slot on an inventory item and attaches to Devkit-defined extended slots, firing the mod handlers. Extended attachments are session-only, slot compatibility and IMOD type are unchecked, and attached models are not spawned.
@@ -309,11 +309,11 @@ cetcellfactionrank	script	implemented	Returns the required owning-faction rank o
 changeradiotrack	nvse_itr1	stub	Returns 1 while a broadcast line is tracked and bumps a skip counter. No audio code reads that counter so the current track keeps playing.
 chartoascii	script	implemented	Returns the ASCII code of a one-character string, or -1 for empty, longer or non-string input.
 clamp	nvse_jip	implemented	Applies the lower bound first, then the upper bound, even when the bounds are reversed.
-clamptoground	nvse_jippp	partial	Queues a request. No engine caller drains take_clamp_requests.
+clamptoground	nvse_jippp	implemented	Queues a ClampToGround request drained each tick by nvf-play script::apply_clamps (PhysState::clamp_ground); base forms raise NoReference as observed. Tested in small_libs and nvf-play phys tests.
 clear	script	stub	Returns 0 without clearing anything when called from a script. Only typing clear, cls or clr at the console empties the scrollback.
 clearactivequest	nvse_jip10	implemented	Clears the active quest. GetActiveObjectives then returns no array.
 clearallhotkeys	nvse_lu2	partial	Clears all eight script hotkey slots and their health/mod data, but the live player hotkey wheel uses separate engine bindings and is unchanged.
-cleararmoralttexture	nvse_plugins	stub	Checks arguments and can report success without clearing any alternate textures.
+cleararmoralttexture	nvse_jg5	partial	Removes session armor alt texture on models 1-4 by 3D index (all for -1) and reads back via getters including TempCloneForm isolation, tested. Drawn models still read plugin textures.
 clearbit	script	implemented	Clears a selected bit in a 32-bit integer.
 clearcinematictextqueue	nvse_showoff4	review	Increments quest_updates_killed so quest_messages drops waiting quest lines. Whether the currently shown on-screen line also clears is [hypothesis].
 clearcustommapmarker	nvse_jg8	implemented	Clears the player's custom map marker and returns 1 even when none was set. Tested.
@@ -333,7 +333,7 @@ clearraceeyes	nvse_itr1	partial	Empties the race list (generic list 1) so GetRac
 clearradioqueue	nvse_itr1	partial	Removes every queued track and returns the count removed. The engine never plays the queue so the clear shows only through the queue size.
 clearrefstamps	nvse_vheyes	implemented	Clears every reference stamp and the deferred 3D list. Always returns 1.
 clearregionweathers	nvse_jg4	partial	Truncates the session list to its first entry, tested. Sky weather selection and lighting read load-order RDWT and ignore the change.
-clearruntimenodes	nvse_jippp	partial	Drops only the calling plugin entries and returns the count, with no-plugin scripts clearing nothing as observed. Inserted nodes are removed from drawn references at once, but attached entries are dropped from the list without detaching drawn models. Tested.
+clearruntimenodes	nvse_jippp	partial	Drops only the calling plugin entries and returns the count (no-plugin scripts clear nothing as observed), safely unwrapping inserted ^ parent helpers and removing inserted nodes on drawn references and equipped weapons; attached-model entries drop from the list without enrolling per-reference nif_attachments. Tested.
 clearshowoffsaveddata	nvse_showoff4	review	Drops matching aux timers, countdowns and timer_mods without stop events for mode 1 (calling mod private permanent) or mode 2 (public permanent). Star/underscore prefix rules and plugin-owner matching are [hypothesis], and mode 2 has no direct test.
 clearweaponalttexture	nvse_jg5	partial	Removes session alt texture by index (all for -1) and reads back via getters, tested. Drawn model still uses plugin textures and TempClone path lacks the setters unclone
 clearweaponemissivecolor	nvse_itr1	stub	Clears the stored weapon colour and returns 1 when one was stored. No renderer reads the stored value so the weapon looks unchanged.
@@ -379,7 +379,7 @@ copyanimpriorities	nvse_unlisted2	stub	Returns 0 without applying the requested 
 copyfacegenfrom	nvse_lu3	partial	Copies the source NPC's race, sex and (non-player) face geometry with backup/undo, tested, but hair, eyes and skin tone stay, the player's face geometry is not copied, and the change is per-reference rather than on the base.
 copyir	nvse_items	partial	Adds one fresh item by base form to the target container and returns success, but the source stack condition, mods and owner are lost and no OnAdd or equipment review fires.
 copyiralt	nvse_items	partial	Adds one fresh item by base form to the target and returns a temporary reference for that holder and item, but source stack condition, mods and owner are lost and no OnAdd or equipment review fires.
-copyruntimenodes	nvse_jippp	partial	Mode 0 replaces and mode 1 appends the source list, returning 0 for no-plugin scripts as observed and 1 for a valid target including an empty source by hypothesis. Copied attached entries keep the source plugin attribution and are not generally replayed on drawn forms outside equipped weapons. Tested for replace.
+copyruntimenodes	nvse_jippp	partial	Mode 0 replaces (safely removing replaced inserted nodes) and mode 1 appends the source list, replaying copied inserted nodes onto drawn references and equipped weapons while returning 0 for no-plugin scripts as observed; attached-model entries stay list-only. Tested.
 cosh	script	implemented	Returns the hyperbolic cosine of its argument; documented and observed in w6d11_41_log_exp_pow_sqrt_abs_and_anh_hyperbolic (Cosh 1 = 1.5431). No in-repo behavior test covers it, including overflow to infinity.
 createanonymousdetectionsoundat	nvse_itr2	partial	Queues an ownerless detection event at the point that actors can hear but ignores the radius flags and topic arguments beyond refusing a nonpositive radius.
 createdetectionsoundat	nvse_itr2	review	Queues a detection event owned by the calling actor at the point with the given level. Comparing the level scale with original sound loudness remains [hypothesis] / unverified.
@@ -678,9 +678,9 @@ getactivatorradiostation	nvse_lutana	implemented	Returns the radio station named
 getactivatorsoundactivate	nvse_plugins	implemented	Returns the activator's activate sound (VNAM) including session changes from SetActivatorSoundActivate, or a null form.
 getactivatorsoundlooping	nvse_plugins	review	Reads ACTI SNAM via record_value including SetActivatorSoundLooping session overrides, else 0, with no ACTI check in the getter. No script test covers the pair, and looping playback reads authored records only.
 getactivatorwatertype	nvse_plugins	implemented	Returns ACTI WNAM including SetActivatorWaterType session changes, else 0. Tested directly for authored and set values and through the crosshair-water consumer.
-getactiveanims	nvse_anim	partial	Returns the reported body clip plus script-played sequences for the requested view, tested for script sequences. Idle sequences the engine plays (automatic and forced idles) are never reported in AnimState, so they are missing here.
+getactiveanims	nvse_anim	partial	Returns the reported body clip, the weapon clip playing (attack, reload, jam, block reaction) and script-played sequences for the requested view. Idle sequences the engine plays (automatic and forced idles) are never reported in AnimState, so they are missing here.
 getactiveeffects	nvse_jip11	implemented	Magic items with effects on the actor once each in order taken, filter bits 1 ENCH 2 SPEL 4 ALCH/INGR, omitted 7. Tested incl explicit 0 and -1.
-getactiveeffectsinfo	nvse_jippp	partial	Returns filtered string maps with Form, BaseEffect, Caster, MetaData, Magnitude, TimeLeft and Duration for the caller actor, and no array when nothing matches. Flags always read 0 because effect flags are not stored. Tested.
+getactiveeffectsinfo	nvse_jippp	partial	Returns filtered string maps with Form, BaseEffect, Caster, MetaData, Magnitude, TimeLeft, Duration, and stored Flags (preserved on .fos save conversion and round-tripped via SetActiveEffectsInfo as observed in JIP PP LN 57.54), and no array when nothing matches. Initial engine-computed Flags on newly applied effects remain 0 since bitfield semantics are undocumented/experimental. Tested.
 getactivefactions	nvse_actor	implemented	Returns the actor's current factions (base, template, base-override and runtime memberships) in reverse SNAM order as observed, reflecting AddToFaction and removals.
 getactiveimods	nvse_jip12	implemented	Lists the active image space modifiers in application order with duplicates, with no array when none are active. Tested including same tick and next tick.
 getactivemenumode	nvse_gaps	implemented	Returns the active menu code, including the closing menu during callbacks.
@@ -758,7 +758,7 @@ getangularvelocity	nvse_jip13	review	Reports the moving body's world-axis angula
 getangularvelocityalt	nvse_jip13	review	Writes local (default) or global (flag nonzero) angular velocity in revolutions per second to the output variables, returning 0 with outputs unchanged without a moving body or on a missing node. Matches w6_t1_05_velocities_jip for the missing-body/node case and shares the handler arm with implemented GetLinearVelocityAlt; moving-body/flag=1 output and a direct jip13.rs test are not yet present.
 getangvel	nvse_jip13	review	Alias of GetAngularVelocity (shared arm). The world-axis choice is a hypothesis and this spelling is untested.
 getanimationattributes	nvse_knvse	partial	Returns sequence metadata with a fixed group ID of -1 and fallback values for unknown clips.
-getanimationsbyanimgroup	nvse_anim	partial	Returns the locomotion clip alone when the actor's movement group matches the requested group. Sequences playing in that group such as idles and script-played sequences are not reported, so an idle in the Idle group reads as the locomotion clip.
+getanimationsbyanimgroup	nvse_anim	partial	Returns the locomotion clip when the actor's movement group matches the requested group, and the weapon clip playing when its group does. Other sequences playing in that group such as idles and script-played sequences are not reported, so an idle in the Idle group reads as the locomotion clip.
 getanimattackmult	script	implemented	Alias of GetWeaponAnimAttackMult: reads DNAM animation_attack_multiplier, including session edits, or 0 if absent.
 getanimattrs	nvse_knvse	partial	Returns sequence metadata with a fixed group ID of -1 and fallback values for unknown clips.
 getanimbytype	nvse_knvse	review	Alias of GetPlayingAnimBySequenceType sharing the same handler; returns attributes for the first playing sequence matching the inferred type, else ar_Null. Type inference is a [hypothesis] (body clip Idle 0, other locomotion group Movement 1, else -1); only GetPlayingAnimBySequenceType 0 ar_Null is tested, not this spelling.
@@ -771,7 +771,7 @@ getanimobjectidle	nvse_lu3	implemented	Returns the ANIO DATA idle including sess
 getanimpathbysequencetype	nvse_unlisted2	review	Returns actor's first playing sequence for type 0 and empty for other types, erroring with no actor. Type 0 as body clip and ignored optional flag argument are [hypothesis].
 getanimpathbytype	script	partial	Alias of GetAnimPathBySequenceType: returns the actor's first playing sequence for type 0 and empty text for types 1-3. The optional flag argument is ignored and a form passed as the type does not fail.
 getanimreloadtime	script	implemented	Alias of GetWeaponAnimReloadTime: reads DNAM reload_time, including session edits, or 0 if absent.
-getanimsbytype	script	partial	Alias of GetPlayingAnimSequencePaths: returns eight slots with the body's clip first and the rest empty. Script-played sequences are omitted and the paths' casing is unverified.
+getanimsbytype	script	partial	Alias of GetPlayingAnimSequencePaths: returns eight slots with the body's clip first, the weapon clip playing in slot 4 and the rest empty. Script-played sequences are omitted and the paths' casing is unverified.
 getanimseqfreq	nvse_jip14	partial	Reads overrides and drawn object frequencies. Unset actor sequences return -1.
 getanimsequencefrequency	nvse_jip14	partial	Reads overrides and drawn object frequencies. Unset actor sequences return -1.
 getanimshotspersec	script	implemented	Returns the weapon's animation shots-per-second value, including session changes.
@@ -873,11 +873,12 @@ getcalculatedspread	nvse_jg9	partial	Returns the calling actor's last engine-pub
 getcalculatedspreadalt	nvse_one111	partial	Wobble (spread-formula terms) plus weapon Min Spread/vector2. Omits crippled arms/perks, full-sum is hypothesis
 getcalculatedweaponattackapcost	nvse_showoff5	implemented	weapon AP cost (override or animation setting, with AP-cost perks, unrounded). Melee attack 1 reads VATS AP
 getcalculatedweapondamage	nvse_gaps	implemented	Calculates hit damage using weapon data, condition, attached mods, actor skill and perk modifiers.
-getcalculatedweapondegradation	nvse_jippp	review	Computes per-shot wear from the WEAP override or fDamageToWeaponValue then ammunition Weapon Condition Mod effects (tested including cloned AMMO/AMEF). The weapon NAM0 ammo fallback and falling back to equipped weapon for a non-WEAP argument remain unverified [hypothesis].
+getcalculatedweapondegradation	nvse_jippp	implemented	Computes per-shot wear from WEAP override or fDamageToWeaponValue then ammunition Weapon Condition Mod effects, supporting TempCloneForm WEAP/AMMO, falling back to equipped weapon on non-WEAP and NAM0 on non-AMMO, and returning 0 for explicit null ammo as observed in JIP PP LN 57.54. Tested.
+getcalculatedweapondegradationcond	nvse_jippp	implemented	0-arg condition-callable form of GetCalculatedWeaponDegradation for the actor equipped weapon and current ammo, matching live JIP PP LN 57.54 observation. Tested.
 getcalculatedweapondps	nvse_gaps	implemented	Calculates weapon DPS using skill, condition, attached mods, attack rate and critical damage.
 getcallingscript	script	implemented	Returns the form of the script that called the running user-defined function, or 0 outside such a call (dialogue/stage results and top level).
 getcamerafov	nvse_small	review	Returns fov_set, else ini_fov, else settings_fov, else INI key or default 75/55. Defaults and SetCameraFOV round-trip are observed/tested, but live SetNumericINISetting FOV update remains [hypothesis].
-getcameramovement	nvse_unlisted2	stub	Writes zero deltas. No moving camera sample is used.
+getcameramovement	nvse_unlisted2	review	Returns 0 and writes the last frame's look-input Z and X deltas from Senses::camera_movement (fed by player.rs::tell_look_turn, excluding script SetAngle turns). Rest 0.0/0.0 is observed in w6d4_14_get_camera_movement_outvars; moving-camera radians and sign convention remain [hypothesis].
 getcamerashotflags	nvse_jg5	implemented	Returns CAMS flags from session copy or record, tested with setter roundtrip
 getcamerashotimagespacemodifier	nvse_jg5	implemented	Returns MNAM modifier from session copy or record, none clears, tested
 getcamerashotpath	nvse_unlisted2	stub	Always returns 1 without reading arguments or changing state.
@@ -1423,7 +1424,7 @@ getnthperkentryfunction	nvse_gaps	implemented	Returns the entry point number for
 getnthperkentrystring	nvse_gaps	implemented	Returns the button label string of the perk entry point at the index or an empty string for entries without one.
 getnthperkentrytype	nvse_gaps	partial	Returns ability and quest types but collapses all entry point subtypes to 1.
 getnthperkentryvalue1	nvse_jip2	implemented	Returns the first numeric value of the perk entry point at the index, 0 when unset and -1 past the last entry.
-getnthperkentryvalue2	nvse_plugins	stub	Always returns -1. No second perk entry value is read or written.
+getnthperkentryvalue2	nvse_jip2	implemented	Returns the second numeric value (EPFD[4..8]) of a two-value perk entry point (Add Range To Value or *_Actor_Value_Mult) [hypothesis: live probe observed only the no-op cases], or -1 for single-value, non-EntryPoint, or out-of-range entries.
 getnthquestobjective	call	implemented	Returns the objective index at the given position in the quest record order, or minus 1 when the position is past the end.
 getnthregionweatherchance	nvse_jg4	review	Returns 1-based chance in GetRegionWeathers order (index 0 and OOB read 0), tested in jg4.rs. The general chance-descending, ties-reversed rule in game_order remains [hypothesis].
 getnthregionweatherglobal	nvse_jg4	partial	Returns the entry global 1-based or 0 absent, tested, but reads the record global on WeatherMegaton entry 1 where the original read none and reads 0 instead of crashing when missing.
@@ -1547,7 +1548,7 @@ getplayerkarmatitle	nvse_jg9	implemented	Returns the player's karma title by lev
 getplayerperks	nvse_gaps	implemented	Returns a list array of the player's perk forms (one per perk held), or the null array when the player has none.
 getplayerregions	nvse_lu3	review	Returns regions containing the player (player_in_region test) sorted by FormID. Empty indoors result (0) is observed (jip_10) and tested, but FormID ordering is a [hypothesis] and no non-empty exterior case is probed or tested.
 getplayinganimbysequencetype	nvse_knvse	review	Returns attributes for the first playing sequence matching the requested type, else ar_Null. Original probes observed types 0 (22 keys) and 1, 2, 7 (-1), but inference remains a [hypothesis] covering only body clip Idle 0 or other locomotion group Movement 1 (else -1); only the no-body-clip ar_Null case is tested.
-getplayinganimsequencepaths	nvse_anim	partial	Fills eight slots with the reported body clip first and blanks after. Script-played and idle sequences that GetActiveAnims lists or the engine plays never occupy slots 1-7.
+getplayinganimsequencepaths	nvse_anim	partial	Fills eight slots with the reported body clip first and the weapon clip playing in slot 4, blanks elsewhere. The slot being the sequence type is a hypothesis. Script-played and idle sequences never occupy a slot.
 getplayingeffectshaders	nvse_jg6	implemented	Returns effect shader forms playing on the reference in start order. A bare call returns an empty array.
 getplayingradiotext	nvse_itr1	implemented	Returns the first response text of the tracked broadcast line, or empty text when nothing is tracked.
 getplayingradiotrack	nvse_itr1	partial	Returns the broadcast line info while a line or song is tracked. For a song the documented sound form is never reported so the info reads instead.
@@ -1669,6 +1670,7 @@ getrumbleleft	script	partial	Reads DNAM rumble_left_motor_strength including ses
 getrumbleright	script	partial	Reads DNAM rumble_right_motor_strength including session edits, but the setter does not change the rumble combat plays from the authored record.
 getrumblewavelen	script	partial	Reads DNAM rumble_wavelength including session edits, but the setter does not change the rumble combat plays from the authored record.
 getrunspeed	nvse_jg9	partial	Reads engine-reported run speed. Actors without a published speed return zero.
+getruntimenodes	nvse_jippp	implemented	Returns StringMap of runtime nodes ("\\<target><what>" -> 3 for InsertNode, 2 for AttachModel) or ar_Null when empty, matching live JIP PP LN 57.54 observations. Tested.
 getsaidonce	nvse_dialogue	implemented	Returns whether a line has been said, with a script-set session value taking precedence over the saved said lines.
 getsavedsavesize	nvse_sup4	partial	Type 0 returns the engine-tracked last-saved bytes, -1 before any save. Type 1 (NVSE co-save) always returns 0 because NVForever writes one save file.
 getsavename	nvse_sup4	implemented	Last saved or loaded stem with .fos (a .nvfsave suffix is replaced). Empty string before any save or load.
@@ -1684,7 +1686,7 @@ getselecteditemref	nvse_jip3	partial	Reads highlighted inventory rows. DATA and 
 getselfalt	nvse_items	implemented	Returns the current script context's self reference or a null reference.
 getselfasinventoryref	nvse_jip14	implemented	Returns a temporary inventory reference for the item whose script is running via run_event (both InstKey::Item dispatch sites set and restore item_running) and fails with NoReference elsewhere as observed. Only the failure case is directly tested.
 getselfmodindex	nvse_plugins	implemented	Returns the load-order index of the plugin that owns the calling script, or 0 for a runtime script with no plugin.
-getsequenceanimgroup	nvse_jg_nif	partial	Returns the animation group code for a sequence slot: Idle or the movement group in slots 0-1 and Equip, Unequip, Jam or Stagger in slot 4, with -1 for other slots, out-of-range slots and holstered actors.
+getsequenceanimgroup	nvse_jg_nif	partial	Returns the animation group code for a sequence slot: Idle or the movement group in slots 0-1, and in slot 4 the group of the weapon clip playing (attack, reload, jam) or Equip, Unequip, Jam or Stagger, with -1 for other slots, out-of-range slots and holstered actors.
 getserviceflag	nvse_lutana	implemented	Returns 1 when any bit of the flag mask is set in the services of the AI data the NPC uses, including session SetServiceFlag changes.
 getsessiontime	nvse_jip4	review	Returns accumulated frame time since session start (time_real / real_seconds), tested for varying frame lengths and observed advancing monotonically. Whether loading a save starts a new session is [hypothesis].
 getshowoffdebugmode	nvse_showoff2	implemented	The stored ShowOff debug switch (0 by default), as set by SetShowOffDebugMode.
@@ -1718,6 +1720,8 @@ getsupdatecheckercurrentstage	nvse_unlisted2	intentional	Returns 0 without invok
 getsupdatecheckerdonestage	nvse_unlisted2	intentional	Returns 0 without invoking the plugin service or utility.
 getsupversion	nvse_sup1	implemented	Returns the documented constant -1 per GetSUPVersion's wiki note; tested.
 getswitchnodeindex	nvse_unlisted2	stub	Shared fallback returns 0 without reading arguments or changing state.
+getsyncedchildren	nvse_jippp	review	Alias of GetSynchronizedChildren; 0-arg numeric command returning 0 across all observed JIP PP LN 57.54 sync setups (rejects arguments and array_var assignment in xNVSE). Tested.
+getsynchronizedchildren	nvse_jippp	review	0-arg numeric command returning 0 across all observed JIP PP LN 57.54 classic and SynchronizePositionAlt sync setups (rejects arguments and array_var assignment in xNVSE). Tested.
 getsystemcolor	nvse_jg8	partial	Packs session SetSystemColor overrides for IDs 1–5. Fixed defaults for IDs 1 and 4 differ from the colors observed in w6_t1_08. The source of the original defaults remains uncertain.
 getsystemcoloralt	nvse_jg8	partial	Writes RGB for IDs 1–5 and leaves outputs unchanged for invalid IDs. Session overrides work. Fixed defaults for 1 and 4 differ from original probe w6_t1_08.
 gettalkingactivatoractor	nvse_jg6	review	Returns actor set by SetTalkingActivatorActor or 0 (tested for 0 in jg6.rs). Resolving a base form to its first placed reference by FormID is [hypothesis] and untested.
@@ -1936,7 +1940,7 @@ haskeywordcond	nvse_jip14	implemented	Tests the shared keyword table case-insens
 hasownership	nvse_actor	implemented	Returns 1 when the calling actor counts as owner of the item argument through its live or cell ownership at the required faction rank, tested in crime tests.
 hasperkrank	nvse_plugins	partial	Returns the player's perk rank only. Other actors return zero and the teammate option is ignored.
 hasprimitive	nvse_jip14	implemented	Returns 1 for a script-added or record primitive and 0 otherwise.
-hasruntimenode	nvse_jippp	review	Modes 1 and 2 match exact InsertNode and AttachModel specs and mode 0 matches text in the target path before '|' (tested in small_libs.rs and engine nif_attachments tests for mode 2). Mode 0 as the default and exact-case matching remain [hypothesis].
+hasruntimenode	nvse_jippp	implemented	Modes 1 and 2 match exact case-sensitive InsertNode and AttachModel specs, explicit mode 0 matches the exact inserted node name after '|' (caret stripped), and omitted/other modes return 0 as observed in JIP PP LN 57.54 and jipppln. Tested.
 hasscriptblock	nvse_gaps	implemented	Checks for the requested event block on the reference or base script.
 hasscriptcommand	nvse_other	partial	Scans compiled script blocks by opcode and optional event. Base form lookup ignores runtime script replacements.
 hasvariable	call	implemented	Checks for a named script variable on the specified parent or calling reference.
@@ -2038,7 +2042,7 @@ isaiming	nvse_plugins	partial	Returns 1 for the player while aiming or blocking 
 isakimboform	nvse_pp	stub	Always false. Devkit akimbo sets are not loaded.
 isammoequipped	script	review	Alias of HasAmmoEquipped. The canonical probes cover the fallback, but no direct test exercises dispatch through this spelling.
 isanimadditive	nvse_unlisted2	implemented	Returns 1 when the path is marked additive for the actor by SetAnimAdditive or the engine sequence state (for the player, either view), else 0.
-isanimplayingalt	nvse_anim	partial	Checks the current locomotion group and player Pip-Boy sequence only. Other concurrent animations can be missed.
+isanimplayingalt	nvse_anim	partial	Checks the current locomotion group, the group of the weapon clip playing and the player Pip-Boy sequence. Other concurrent animations can be missed.
 isanimplayingex	nvse_plugins	partial	Recognizes common motion and action groups but does not recognize the handgrip subtype or dodge variation.
 isanimplayingexcond	nvse_showoff3	partial	Delegates to IsAnimPlayingEx, so it inherits its missing handgrip subtype and dodge variation recognition.
 isanimqueued	nvse_unlisted2	stub	Always false. No animation queue is inspected.
@@ -2113,7 +2117,7 @@ isnewgame	nvse_unlisted2	review	Returns 1 after Game::new_game() and 0 by defaul
 isnexusapikeyvalid	nvse_sup5	intentional	Offline fallback returns zero, empty text or an empty list.
 isnifblockinterpolated	nvse_sup7	implemented	Returns 1 when a matching interpolation runs, matched by block, type and pc (third person when pc is omitted). Without a block it returns 0.
 isnight	nvse_gaps	implemented	Checks the game hour against sunrise start and sunset end in the specified or current climate.
-isnisequenceactive	nvse_jg_nif	partial	Tests the reference's played sequences and movement group by name. Block and pc arguments are ignored and the positive case is untested.
+isnisequenceactive	nvse_jg_nif	partial	Tests the reference's played sequences, movement group and weapon clip by name. Block and pc arguments are ignored and the positive case has no automated test.
 isnumbernan	nvse_sup1	implemented	Returns 1 for a NaN number and 0 for other numbers. With no number argument it returns NaN itself.
 isoutsidemainthread	nvse_showoff3	implemented	Always 0 because NVForever runs scripts on the main thread.
 isowned	nvse_actor	implemented	Checks ownership using live reference, cell and faction ownership data.
@@ -2156,6 +2160,8 @@ isspelltargetalt	nvse_amata	implemented	Checks whether the actor has an active e
 isspelltargetlist	nvse_jip14	implemented	Syncs the actor's effects and returns 1 if any active effect source is in the FormList, mirroring vanilla IsSpellTarget and sibling IsSpellTargetAlt (implemented) with no open hypotheses. No direct behavior test covers this spelling.
 isstabled	script	partial	Returns 1 for a registered horse subject. Live roster writers are pending, so registered horses only come from seeded or saved state and it reads 0 in a normal game.
 isstickdisabled	nvse_jip2	implemented	Returns the disabled state of the left (0) or right (nonzero) stick set by SetStickDisabled.
+issynced	nvse_jippp	implemented	Alias of IsSynchronized; returns 1 when the calling reference is synced to a target, else 0. Tested.
+issynchronized	nvse_jippp	implemented	Returns 1 when the calling reference is synced to a target in Jip13State::syncs, else 0, matching live JIP PP LN 57.54 observations. Tested.
 istemporaryreference	nvse_unlisted2	stub	Shared fallback returns 0 without reading arguments or changing state.
 istemprefr	script	stub	Shared fallback returns 0 without reading arguments or changing state.
 isthirdperson	nvse_pp	implemented	Returns 1 when the engine camera is not in first person, as set by set_first_person, else 0.
@@ -2303,6 +2309,8 @@ modlogprint	nvse_jip10	review	Appends a tab-indented line (indent clamped 0..=32
 modnthtempeffecttimeleft	nvse_jg6	implemented	Adds modifier seconds (by reducing elapsed time) to the Nth temporary effect, dispelling it at once when remaining time reaches zero or below. 1 on a hit, 0 otherwise.
 modnumericgamesetting	nvse_showoff2	implemented	Adds the amount to the named numeric game setting and returns 1 on success. 0 when the setting does not exist.
 modnumericinisetting	nvse_showoff3	implemented	Adds the amount to the numeric INI setting and sets it back, returning the set result (0 when there is no such setting).
+modsyncedpos	nvse_jippp	implemented	Alias of ModSynchronizedPosition; detaches active sync and (for mode != 1) moves to target node world position plus (x, y, z) offset in world axes. Tested.
+modsynchronizedposition	nvse_jippp	implemented	Detaches active sync (IsSynchronized -> 0), moves to target node world position plus (x, y, z) world-axis offset when mode != 1 (replacing prior offset, preserving rotation), and leaves position/rotation unchanged for mode == 1 as observed in JIP PP LN 57.54. Tested.
 moduifloat	ui_functions	implemented	Adds the value to the numeric trait at the path (counted from the last child) and returns 1 when written, 0 when the tile or trait is not found.
 moveawayfrom	nvse_jip13	partial	Travels straight away from the reference to a newly made marker. Each call leaves another marker in the world.
 moveawayfromplayer	nvse_unlisted	stub	Returns 0 without issuing a movement request.
@@ -2527,6 +2535,7 @@ reloadcloudtextures	nvse_unlisted2	stub	Shared fallback returns 0 without readin
 reloadequippedmodels	nvse_gaps	implemented	Queues a model reload for one equipment slot or all slots on the calling reference.
 reloadinicache	mod_files	review	Re-reads the INI cache from the file and returns 1, or 0 when missing; both returns and reload readback are tested. Leaving the prior cache untouched when the file is missing is [hypothesis] and untested.
 reloadmodels	nvse_gaps	implemented	Queues a model reload for one equipment slot or all slots on the calling reference.
+reloadnifblock	nvse_jippp	partial	Alias of UpdateNifBlock; checks target block presence (including sparse paths and pcModel) and replays pending runtime nodes, returning 0. Full per-block NIF mesh reload is not yet wired. Tested.
 remap	nvse_plugins	implemented	Linearly maps value from the inMin-inMax range onto outMin-outMax without clamping. Equal input bounds give outMin.
 remapland	nvse_jg10	partial	Stores or resets the LAND swap after checking the source cell exists, returning 0/1. The terrain never reads land_remaps(), so the landscape is not redrawn, and any form of unknown type passes the LAND check (hypothesis).
 removealladdedvariables	nvse_jip10	implemented	Removes every added variable name for that script and the values stored on the resolved instance.
@@ -2616,7 +2625,7 @@ setactivatorradiostation	nvse_lutana	partial	Stores the radio station on the act
 setactivatorsoundactivate	nvse_lutana	partial	Stores the activate sound on the activator base for the session so the getter reads it back, but activation sound playback still uses the original record sound.
 setactivatorsoundlooping	nvse_lutana	partial	Stores the looping sound on the activator base for the session so the getter reads it back without checking that the sound form is a sound record, but looping playback still uses the original record sound.
 setactivatorwatertype	nvse_plugins	partial	Sets an activator's session water type read by getters and crosshair water, but drinking from it still gives the authored water's effect.
-setactiveeffectsinfo	nvse_jippp	partial	Writes Magnitude, TimeLeft clamped to Duration, and Duration back by MetaData for the caller actor, tested. Permanent effects keep their timing and a per-second change already applied as a modifier is not retroactively rescaled, which remains a follow-up.
+setactiveeffectsinfo	nvse_jippp	implemented	Writes Magnitude, TimeLeft clamped to Duration, Duration, and Flags back by MetaData for the caller actor without retroactively rescaling already-applied ValueChange::Modifier amounts, matching live JIP PP LN 57.54 observations. Tested.
 setactoranimationpath	nvse_anim	partial	Applies animation folders and conditions but ignores the pollConditionFunction argument.
 setactorbaseflagshigh	nvse_rest	implemented	Sets the high 16 ACBS flag bits on the actor base with the low bits kept, for placed references, bases and leveled resolution, as the flag getters, template guards and live AI consumers read.
 setactorbaseflagslow	nvse_plugins	implemented	Sets the low 16 bits of an actor base's ACBS flags for the session, preserving the high bits. Game checks read the new flags.
@@ -2656,7 +2665,7 @@ setangvel	nvse_jip13	partial	Alias of SetAngularVelocity. With no engine view ye
 setanimadditive	nvse_knvse	review	Stores additive reference pose and time per actor and view when sequence and optional refPose files exist, returning 1 or 0 (missing file 0 observed in w4c_b4_05). Player and NPC playback consume sequence_additive and per-view isolation is tested, but success being solely file existence remains a [hypothesis].
 setanimadditiveinterpsweightmult	nvse_unlisted2	stub	Returns 0 without applying the requested animation action.
 setanimattackmult	script	partial	Alias of SetWeaponAnimAttackMult resolved through the catalogue. Stores DNAM animation_attack_multiplier for this session so the getter reads it back. Attack timing in combat keeps using the authored multiplier.
-setanimcurrenttime	nvse_knvse	implemented	Queues the sequence time to take effect next frame and applies it through the game tick to the offset, sequence clock and held Pip-Boy seek. Tested including same-frame delay and first-person device sequences.
+setanimcurrenttime	nvse_knvse	partial	Queues the sequence time to take effect next frame and applies it through the game tick to the offset, sequence clock and held Pip-Boy seek. It also moves the engine's own movement and weapon clips, and a reload or attack with its clip. Tested including same-frame delay and first-person device sequences. Special idles, furniture and jump clips are not reached.
 setanimcycletype	nvse_unlisted2	partial	Reports whether the animation file exists. No animation property changes.
 setanimdestframe	nvse_unlisted2	partial	Reports whether the animation file exists. No animation property changes.
 setaniminterppriority	nvse_unlisted2	stub	Returns 0 without applying the requested animation action.
@@ -2664,11 +2673,11 @@ setanimjamtime	script	partial	Alias of SetWeaponAnimJamTime resolved through the
 setanimmult	script	partial	Alias of SetWeaponAnimMult resolved through the catalogue. Stores DNAM animation_multiplier for this session so the getter reads it back. Animation timing in combat keeps using the authored multiplier.
 setanimobjectidle	nvse_lu3	partial	Stores the ANIO DATA idle for the session (ANIO and IDLE forms only, which is itself a hypothesis) so the getter reads it, but the engine's animated-object attachments are built from the load-order records and never change.
 setanimreloadtime	script	partial	Alias of SetWeaponAnimReloadTime resolved through the catalogue. Stores DNAM reload_time for this session so the getter reads it back. Reload pacing keeps using the authored reload time and animation lengths.
-setanimseqfreq	nvse_jip14	partial	Alias of SetAnimSequenceFrequency: stores the sanitized frequency ("*" wildcard, exact name wins). Drawn-object sequences play at it but actor .kf playback does not.
-setanimsequencefrequency	nvse_jip14	partial	Stores the sanitized frequency ("*" wildcard, exact name wins). Drawn-object sequences play at it but actor .kf playback does not.
+setanimseqfreq	nvse_jip14	partial	Alias of SetAnimSequenceFrequency: stores the sanitized frequency ("*" wildcard, exact name wins). Drawn-object sequences and the engine's own movement and weapon clips play at it. Special idles, furniture and jump clips are not reached.
+setanimsequencefrequency	nvse_jip14	partial	Stores the sanitized frequency ("*" wildcard, exact name wins). Drawn-object sequences play at it, and so do script-played sequences and the engine's own movement and weapon clips, for the player and drawn actors. A reload or attack is timed by its clip. Special idles, furniture and jump clips are not reached.
 setanimshotspersec	script	partial	Alias of SetWeaponAnimShotsPerSec resolved through the catalogue. Stores DNAM attack_shots_per_sec for this session. The calculated DPS query reads it live, but the firing cycle keeps using the authored rate.
-setanimtextkeys	nvse_knvse	partial	Stores replacement keys for attribute queries. Animation playback still dispatches the original clip keys.
-setanimweight	nvse_knvse	implemented	Stores the clamped weight by actor and path in the script sequence and resume weight, returning 0 without effect for non-finite weights. It reads back as seqWeight and engine playback applies it to player and NPC script sequences, tested including a rig transform consumer test.
+setanimtextkeys	nvse_knvse	partial	Stores replacement keys, which read back through attribute queries and are used in place of the file's in the engine's own movement and weapon clips. Special idles, furniture and jump clips are not reached.
+setanimweight	nvse_knvse	partial	Stores the clamped weight by actor and path in the script sequence and resume weight, returning 0 without effect for non-finite weights. It reads back as seqWeight and engine playback applies it to player and NPC script sequences, tested including a rig transform consumer test, and to the player's own clips and an NPC's attack and reload clips. An NPC's movement, draw and holster clips, special idles, furniture and jump clips are not reached.
 setanioidle	nvse_lu3	partial	Alias of SetAnimObjectIdle: stores ANIO DATA for the session so the getter reads it, but engine animated-object attachments are built from load-order records and do not change.
 setap	script	partial	Alias of SetWeaponActionPoints resolved through the catalogue. Stores override action points but does not set the Override Action Points flag. The calculated AP cost query reads it only when that flag is already set, and VATS cost uses the authored record.
 setarmoralttexture	nvse_jg5	partial	Sets or adds session alt texture and reads back via getters including clones, tested. Drawn models still read plugin textures. New entry has empty shape name (hypothesis)
@@ -2681,7 +2690,7 @@ setarmorclass	nvse_jip7	implemented	BMDT Medium/Heavy flags for classes 1-3. Wor
 setarmorconditionpenalty	nvse_jip7	partial	Returns the prior value and the script armor_condition_mult follows it. Engine target armor still uses the tweak penalty only
 setarmordt	call	partial	Changes script-visible armor DT. Worn armor calculations and Pip-Boy displays use static values.
 setarmorrct	nvse_jip7	partial	GetArmorRCT reads BMCT. Engine ragdoll templates still load the ESM BMCT path
-setattackanim	script	partial	Stores the weapon's attack-animation code for this session so GetWeaponAttackAnimation reads it back as an index, but the attack animation actually played still comes from the authored weapon record.
+setattackanim	script	implemented	Alias of SetWeaponAttackAnimation. Sets the attack animation for this session by its place in the getter's list or by the record code. The attack clip played follows it, for the player and NPCs.
 setattackdamage	call	partial	Updates the weapon damage field for script queries and calculated damage. The simulation's base damage is unchanged.
 setautomove	nvse_jg9	implemented	Sets the player's auto move for the engine controls and reads back through GetAutoMove in the same frame. A non-integer argument returns 0.
 setavalt	nvse_jg6	implemented	Alias of SetActorValueAlt: sets the coded actor value's base via the watched vanilla SetAV handler and records the pre-first-set base for UnsetAV. Out-of-range codes are rejected without change.
@@ -2893,7 +2902,7 @@ sethaircolor	nvse_amata	partial	Changes the NPC's packed RGB fields for script r
 sethaircoloralt	nvse_itr1	partial	Writes the hair colour channel overrides that the hair colour getters read back, but drawn hair still comes from the loaded NPC record so visible colour is unchanged.
 sethairflags	nvse_other	partial	Writes the HAIR DATA flags override read by GetHairFlags/LNIsPlayable. Creator/barber hair pools still use authored DATA flags.
 sethairlength	call	partial	Stores the hair length for this session with no NPC record check, so GetHairLength reads it back. Hair rendering keeps using the authored length.
-sethandgrip	script	partial	Alias of SetWeaponHandGrip. Stores the grip value raw in DNAM/grip_animation, but the getter only maps record codes 230 to 235 onto 1 to 6, so a script value of 1 to 6 reads back 0 and no animation consumer uses the override.
+sethandgrip	script	implemented	Alias of SetWeaponHandGrip. Sets the grip for this session: 0 the default, 1 to 6 HandGrip1 to 6 as the getter answers, or the record code. The first person grip follows it.
 sethardcorestageeffect	nvse_jip11	review	Known need stage only, SPEL only (explicit 0 and non-SPEL are no-ops, omitted effect clears; observed w6d2_30 and tested via getter). Applied by needs.rs only on stage transition; that timing, missing needs.rs test coverage, and save persistence remain hypotheses.
 sethardcorestagethreshold	nvse_jip2	implemented	Updates a known hardcore stage threshold and immediately reevaluates the corresponding need.
 sethealth	script	implemented	Updates the object's base health used for condition and item value calculations.
@@ -3028,7 +3037,7 @@ setnameex	script	implemented	Formats the name and applies it to the target form.
 setnifblockflag	nif_blocks	implemented	Sets or clears a named scene block's flag in the selected model and queues the scene update.
 setnifblockrotation	nif_blocks	partial	Sets the selected model's block rotation but ignores the rotation method argument.
 setnifblockscale	nif_blocks	implemented	Scales the named scene block in the selected model and queues the change for rendering.
-setnifblocktranslation	nif_blocks	implemented	Sets the named scene block's translation in the selected model and queues the change for rendering.
+setnifblocktranslation	nif_blocks	implemented	Sets the named scene block's translation (supporting JIP PP LN sparse paths and mode 0 local / 1 additive / 2 world) in the selected model and queues the change for rendering.
 setnifflag	script	implemented	Sets or clears a named scene block's flag in the selected model and queues the scene update.
 setnifrot	script	partial	Sets the selected model's block rotation but ignores the rotation method argument.
 setnifscale	script	implemented	Scales the named scene block in the selected model and queues the change for rendering.
@@ -3065,7 +3074,7 @@ setnthperkentryform	nvse_lu3	partial	Changes an Ability entry's spell or a Quest
 setnthperkentryfunction	nvse_lu3	partial	Changes an entry-point entry's code in the session perk copy for getters and entry-point consumers, tested, but codes 74-255 are accepted although the documented table is 0-73.
 setnthperkentrystring	nvse_lu3	implemented	Sets an entry-point entry's button label in the session perk copy, read back by the getter and used by activate choices. Tested.
 setnthperkentryvalue1	nvse_jip2	implemented	Changes the first numeric value of a perk entry point for the session. An invalid index returns -1.
-setnthperkentryvalue2	nvse_plugins	stub	Always returns -1. No second perk entry value is read or written.
+setnthperkentryvalue2	nvse_jip2	implemented	Changes the second numeric value (EPFD[4..8]) of a two-value perk entry point for the session, propagating live into entry_point and GetPerkModifier [hypothesis: live probe observed only the no-op cases]. Returns 0 without mutating for single-value, non-EntryPoint, OOB, or non-PERK entries.
 setnumericgamesetting	nvse_misc	implemented	Changes a numeric game setting and reports success. Integer settings truncate fractional values.
 setnumericinisetting	nvse_settings	implemented	Updates an existing numeric INI setting for the session. Unknown keys fail and camera FOV keys are clamped.
 setnumproj	script	partial	Alias of SetWeaponNumProjectiles. Stores the DNAM projectile count read by the getter, but live shots use the authored projectile count in weapon stats.
@@ -3207,14 +3216,14 @@ setrefencounterzone	nvse_jg2	implemented	Sets or clears the calling reference's 
 setreferenceflag	nvse_jip2	partial	Updates script-visible reference flags. Door accessibility and actor residency checks still read the original placement flags.
 setrefextradata	nvse_jip10	implemented	Stores a number or form in slots 0 to 17 or a string in slots 18 and 19 under the calling script's mod and saves it with the game. Wrong types are refused and a script with no mod stores nothing.
 setrefflag	script	partial	Updates script-visible reference flags. Door accessibility and actor residency checks still read the original placement flags.
-setrefname	nvse_gaps	stub	Stores the requested reference name in an unused table. Displayed names do not change.
+setrefname	nvse_gaps	implemented	Sets or clears (on empty/omitted arg) a per-reference display name without renaming the base form or sibling references; consumed by LNGetName, sync_world_names (container/barter menus), show_book_menu, and SimState::ref_shown_name (crosshair/dialogue/subtitles/VATS). Session-only.
 setrefrmodelpath	nvse_jip14	review	Stores the normalized per-reference model path (strips leading meshes\, empty/omitted clears to None) so destroyed.rs overrides base and destruction-stage models; clearing falls back to destruction stage or base. Redraw timing without Update3D is [hypothesis] and no engine test exercises this setter. Compiler alias: SetRefModel.
 setrefvariable	call	implemented	Writes a reference to an existing script variable on the target.
 setrefzone	nvse_jg2	implemented	Alias of SetRefEncounterZone: sets or clears the calling reference's zone in the world session map consumed by zone_of and level_at, returning 1 when done.
 setregionmapname	nvse_jg5	review	Creates or replaces the session region name and returns 1 on a region. Original probes confirm readback. Verify priority on regions without map data and persistence after reload.
 setregionweatheroverride	nvse_jg4	partial	Sets or clears weather-block flags bit 0 in the session block read by the getter, tested. Sky selection reads load-order flags and priority and ignores it.
 setregionweatherpriority	nvse_jg4	partial	Sets priority only within 0-100 in the session block read by the getter, tested including 300 and negative refusals. Sky selection reads load-order priority and ignores it.
-setreloadanim	script	partial	Alias of SetWeaponReloadAnim. Stores the DNAM reload animation read by the getter and the jam sequence-group offset, but the reload animation actually played comes from the authored weapon stats.
+setreloadanim	script	implemented	Alias of SetWeaponReloadAnim. Sets the DNAM reload animation for this session. The reload and jam clips played and their times follow it, for the player and NPCs.
 setrepairlist	nvse_plugins	implemented	Changes the item's repair list used by equipment queries.
 setreqskill	script	implemented	Overrides the required skill level on the specified base record for script queries.
 setreqstr	script	partial	Alias of SetWeaponRequiredStrength. Stores the DNAM strength requirement read by the getter, the script spread calculations and the weapon-requirements equip check, but live weapon stats keep the authored requirement for combat penalties.
@@ -3314,7 +3323,7 @@ setweaponanimjamtime	call	partial	Stores DNAM jam_time for this session so the g
 setweaponanimmult	call	partial	Stores DNAM animation_multiplier for this session so the getter reads it back. Animation timing in combat keeps using the authored multiplier.
 setweaponanimreloadtime	call	partial	Stores DNAM reload_time for this session so the getter reads it back. Reload pacing keeps using the authored reload time and animation lengths.
 setweaponanimshotspersec	call	partial	Stores DNAM attack_shots_per_sec for this session. The calculated DPS query reads it live, but the firing cycle keeps using the authored rate.
-setweaponattackanimation	call	partial	Stores the weapon's attack-animation code for this session so GetWeaponAttackAnimation reads it back as an index, but the attack animation actually played still comes from the authored weapon record.
+setweaponattackanimation	call	implemented	Sets the attack animation for this session by its place in the getter's list or by the record code. The attack clip played follows it, for the player and NPCs.
 setweaponbasevatschance	call	partial	Stores DNAM base_vats_to_hit_chance for this session so the getter reads it back. VATS chance to hit this weapon in other hands keeps using the authored value.
 setweaponcliprounds	call	partial	Stores DATA clip_size for this session. The RefillAmmo command reads it live, but the loaded magazine in combat keeps using the authored clip size.
 setweaponcritchance	call	partial	Stores CRDT crit_percent_mult for this session. The calculated DPS query reads it live, but critical chance in combat keeps using the authored multiplier.
@@ -3330,7 +3339,7 @@ setweaponfirerate	call	partial	Stores DNAM fire_rate for this session. The calcu
 setweaponflag	nvse_gaps	partial	Scope flags reach gameplay, but some checks such as whether an item can be dropped use static flags.
 setweaponflags1	call	implemented	Replaces the weapon's DNAM flags1 bitmask for this session. GetWeaponFlags1 reads it back and scope, automatic-fire and weapon DPS calculations use the new bits immediately.
 setweaponflags2	call	partial	Sets a weapon's DNAM flags2 bitmask for the session, read by getters and scope checks. Combat traits built from the authored flags2 keep their original values.
-setweaponhandgrip	call	partial	Stores the DNAM grip code for this session, and the getter converts it to a grip number. First person grip animations keep using the authored grip.
+setweaponhandgrip	call	implemented	Sets the grip for this session: 0 the default, 1 to 6 HandGrip1 to 6 as the getter answers, or the record code. The first person grip follows it.
 setweaponhasflag	nvse_gaps	partial	Scope flags reach gameplay, but some checks such as whether an item can be dropped use static flags.
 setweaponimpulsedistance	nvse_lutana	partial	Stores the impulse distance for this session so record getters read it back, but combat still uses the weapon record value.
 setweaponisautomatic	call	partial	Sets flags1 bit 1 for this session so the getter and the automatic helper read it back. The firing cycle keeps using the authored automatic flag.
@@ -3346,7 +3355,7 @@ setweaponmaxrange	call	partial	Stores DNAM max_range for this session so the get
 setweaponminrange	call	partial	Stores DNAM min_range for this session so the getter reads it back. Range checks in combat keep using the authored minimum range.
 setweaponminspread	call	partial	Stores DNAM min_spread for this session. The calculated spread query reads it live, but shot spread in combat keeps using the authored minimum spread.
 setweaponmodel	nvse_jip8	implemented	Sets WEAP model paths (0 MODL, 1-7 MWD1-7) for the session, applied to the renderer through weapon_model_changes.
-setweaponmodreloadanim	nvse_jip8	partial	Sets the WEAP DNAM reload_animation_mod (0-22) for the session, read by GetWeaponModReloadAnim. Reload animation selection keeps the authored value.
+setweaponmodreloadanim	nvse_jip8	implemented	Sets the WEAP DNAM reload_animation_mod (0-22) for the session, read by GetWeaponModReloadAnim. The reload with a clip mod on follows it.
 setweaponnumprojectiles	call	partial	Stores DNAM projectile_count for this session so the getter reads it back. Projectiles fired per shot keep using the authored count.
 setweapononhitsetting	nvse_jip8	implemented	Sets the WEAP DNAM on_hit setting (0-3) for the session, applied to every hit through weapon_on_hit_override in engine combat.
 setweaponout	nvse_hud	implemented	Requests that the actor draw or holster the weapon.
@@ -3354,7 +3363,7 @@ setweaponprojectile	call	partial	Overrides the projectile used for launch withou
 setweaponreach	call	partial	Stores DNAM reach for this session so the getter reads it back. Melee reach keeps using the authored reach, and the pilot walkthrough reads the record field directly, bypassing the override.
 setweaponrefmodflags	nvse_gaps	implemented	On an inventory reference, sets that unit's mod flags bitmask (0-7) and returns 1. Out-of-range values or a non-inventory reference return 0 and change nothing.
 setweaponregenrate	call	partial	Stores DNAM regen_rate for this session. The RefillAmmo command reads it live, but ammo regeneration in combat keeps using the authored rate.
-setweaponreloadanim	call	partial	Stores the DNAM reload animation code for this session so the getter reads it back. Reload animation selection in play keeps using the authored reload animation.
+setweaponreloadanim	call	implemented	Sets the DNAM reload animation for this session. The reload and jam clips played and their times follow it, for the player and NPCs.
 setweaponrequiredskill	call	implemented	Overrides the required skill level on the specified base record for script queries.
 setweaponrequiredstrength	call	partial	Stores DNAM strength_req for this session so the getter reads it back. The strength spread penalty keeps using the authored requirement.
 setweaponresist	script	partial	Alias of SetWeaponResistType. Stores the DNAM resistance type read by the getter (with -1 read as unsigned), but live damage uses the authored resistance type in weapon stats.
@@ -3372,7 +3381,7 @@ setweaponsightusage	call	partial	Stores DNAM sight_usage for this session so the
 setweaponskill	call	implemented	Overrides the skill code on the specified base record for script queries.
 setweaponsound	nvse_gaps	implemented	Changes the selected weapon sound.
 setweaponspread	call	partial	Stores DNAM spread for this session so the getter reads it back. Combat spread uses min_spread, and the authored spread field is unused in New Vegas.
-setweapontype	call	partial	Stores the DNAM animation type code for this session. Script type queries read it live, but played animations and combat keep using the authored animation type.
+setweapontype	call	implemented	Sets the DNAM animation type for this session. The stance, the draw, aim, attack and reload clips and combat follow it, for the player and NPCs.
 setweaponvatseffect	nvse_lutana	partial	Stores session VATS/effect read back by GetWeaponVATSEffect, while combat still uses the record effect. Non-SPEL rejection is observed (w6d2_04) and tested alongside omitted-arg clear and explicit 0 no-op; explicit 0 no-op, omitted clear, non-WEAP rejection, and unclone() resolution remain [hypothesis]/[design].
 setweaponvatstraitnumeric	nvse_jg2	partial	Writes the raw VATS trait override read back by the getter. Combat reads the authored VATS skill, damage multiplier and AP at load and silent/mod-required have no combat consumer, so VATS behavior is unchanged.
 setweaponworldmodelpath	nvse_jg1	partial	Writes the WEAP MOD4 session override through the unclone-aware check, returns 1, and isolates TempCloneForm weapons as tested, but the drawn held weapon model consumer reads MODL and MWD slots rather than MOD4 so the held model does not change.
@@ -3437,7 +3446,7 @@ stopidle	nvse_plugins	partial	Stops the actor's idles together even when a speci
 stopscriptwaiting	nvse_ttw	review	Drops waiting entry from g.jip.waits so the block runs from its start next cycle. Whether the original runs the rest of the block instead is [hypothesis] and unverified.
 stopsound	nvse_sound	implemented	Stops outstanding plays of the specified sound, leaving later requests unaffected.
 stopsound3dfrompath	nvse_jg9	review	Stops sounds played from a Data path at the calling ref with fade and returns 0. Returning 0 is observed only for prefix Data\sound\fx\ui\ (w6d3_39), [hypothesis] for other paths; no test in jg9.rs.
-stopsoundalt	nvse_sound	stub	Always returns 0 and never stops playback. The original player-source probe also found the sound active immediately afterward, but did not test later ticks.
+stopsoundalt	nvse_sound	implemented	Stops non-Loop (SNDD bit 4 / 0x0010 == 0) script-played instances of a SOUN bound to the given source reference (with per-source fadeTime) without stopping other references, 2D playings, or animation keys; returns 1 when stopped else 0, and returns 0 without stopping Loop-flagged SOUNs.
 stopsoundfile	nvse_jg9	implemented	Stops the sounds PlaySoundFile plays and returns 1 even when none is playing.
 stopsoundfrompath	nvse_jg9	implemented	Stops all synthetic sounds made for a Data file, fading out over the given time, and returns 0 even though it stops them.
 stopsoundlooping	nvse_jg9	partial	Stops what a script plays of the sound at once and returns 1 when one was playing. It does not trigger the sound's Loop End point for a gradual stop because the engine plays no loop points.
@@ -3483,7 +3492,9 @@ swapconditionformtwo	nvse_one111	partial	Swaps in session copy. MESG buttons re-
 swapobjectlod	nvse_unlisted2	stub	Shared fallback returns 0 without reading arguments or changing state.
 swaptextureex	nvse_jip14	partial	Swaps only the diffuse texture at slot 0. Other slots are ignored.
 synchronizeposition	nvse_jip13	review	Stores an unsaved follow entry and updates position/optional rotation each tick to the target node (default "Scene Root") plus Z offset; no target detaches. Tested in jip13.rs. Frame-by-frame follow/detach semantics remain hypotheses and syncs are not persisted in saves.
+synchronizepositionalt	nvse_jippp	implemented	0-arg or mode == 0 detaches returning 1 if synced else 0; non-zero mode with null target returns 0 without detaching; non-zero mode with valid target snaps immediately to target root position (preserving angle, observed for mode 4) and tracks optional node position on subsequent ticks (observed moving displaced children for modes 2..=4, falling back to target root when omitted or unresolved, preserving angle; active movement and same-tick snap for other non-zero modes remain [hypothesis]), returning 1. Tested.
 syncpos	nvse_jip13	review	Alias of SynchronizePosition (shared arm, listed in nif_blocks.rs mirror table). Frame-by-frame follow/detach semantics remain hypotheses and this spelling is untested.
+syncposalt	nvse_jippp	implemented	Alias of SynchronizePositionAlt. Tested.
 tanh	script	implemented	Returns the hyperbolic tangent of the argument in radians.
 tap	nvse_itr2	partial	Flips a stored switch. The engine does not read it to display markers.
 tapbutton	nvse_jip2	partial	Sets bits in the script held mask like HoldButton with no automatic release. Real gamepad actions do not follow that mask.
@@ -3582,13 +3593,16 @@ unloaduicomponent	ui_functions	implemented	Removes the named UI component from t
 unlockrecipemenuquantity	nvse_unlisted2	stub	Shared fallback returns 0 without reading arguments or changing state.
 unsetav	nvse_jg6	implemented	Restores the base actor value recorded before the first SetAV on that value. Modifiers and damage stay, and nothing happens without a prior SetAV.
 unwatchtilevalue	nvse_itr1	implemented	Removes a tile watch by id and reports whether one was removed, after which the tick no longer fires change events for that trait.
-update3d	nvse_amata	stub	Returns 0 without rebuilding the reference or clearing held NIF changes. Update3DAlt has a separate handler.
+update3d	nvse_amata	partial	Queues a live 3D model refresh via g.vheyes.rebuild for present non-player references (consumed by script_draw.rs::collect_refreshes and residents.rs, tested in both) and returns 0. Skips PlayerREF and does not enable AlternateUpdate3D; Update3DAlt has a separate handler.
 update3dalt	nvse_jg_nif	implemented	Returns 0 for flags 0 and 1 otherwise. Bits 1/2/4/8 queue an appearance redraw and 16/32/64 are left to per-frame engine updates.
 updatecheckercheckforupdates	nvse_unlisted2	intentional	Returns 0 without invoking the plugin service or utility.
 updatecheckerreturnarray	nvse_unlisted2	intentional	Returns 0 without invoking the plugin service or utility.
 updatecrosshairprompt	nvse_jg10	stub	Only increments the prompt_refreshes counter. No engine code reads ui_refreshes() (settled in #2018), so the crosshair prompt is never recomputed or redrawn.
 updateminimap	nvse_unlisted2	stub	Shared fallback returns 0 without reading arguments or changing state.
+updatenifblock	nvse_jippp	partial	Checks blockName (including sparse paths and pcModel) on the calling reference's published tree and replays pending runtime nodes, returning 0 (accepting 1..=3 args as observed in JIP PP LN 57.54). Full per-block NIF mesh reload is not yet wired. Tested.
+updatepcscope	nvse_jippp	partial	Alias of UpdatePlayerScopeModel; replays pending runtime nodes on player models and returns 0. Dedicated scope-overlay model reload is not yet wired. Tested.
 updateplayer3d	nvse_jip14	implemented	Queues a transient one-shot full player 3D rebuild for the next engine frame and refreshes anim folders immediately.
+updateplayerscopemodel	nvse_jippp	partial	0-arg call replaying pending runtime nodes on player models and returning 0 as observed in JIP PP LN 57.54. Dedicated scope-overlay model reload is not yet wired. Tested.
 updaterepairmenu	nvse_jg10	stub	Only increments the repair_refreshes counter. No engine code reads ui_refreshes() (settled in #2018), so the repair menu list is never recomputed or redrawn.
 updatescenegraph	nvse_jg_nif	intentional	No-op by decision because the engine updates every drawn node each frame. Returns 1 for type >= 0 and 0 otherwise, ignoring the other arguments.
 updatetubemesh	nvse_small	stub	Returns 0 without building or updating a mesh.
