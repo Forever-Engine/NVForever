@@ -2141,6 +2141,7 @@ mod tests {
             missing_diffuse: None,
             block: 0,
             skin: None,
+            hidden_at_rest: false,
         };
         let white = mat(&mut materials, None);
         let textured = mat(&mut materials, Some(images.add(Image::default())));
