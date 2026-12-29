@@ -1464,7 +1464,9 @@ quaternions [documented: nif.xml hkQuaternion vs Quaternion].
     `fnvtool nif decode`, 2026-12-29]. The original draws no bolts in a plasma rifle on the
     ground, by day and in the dark [observed: observer job
     `p166_plasma_glow_planes_8837`]; that the other parts follow the same rule is
-    [hypothesis].
+    [hypothesis]. Dropped dynamite (0x000BA0F3) never showed its lighter: it is drawn from
+    a ground model of its own, `dynamite_go.nif`, one shape and no `##` parts [observed in
+    NVForever, 2026-12-29].
     Built: `model::parts_hidden_at_rest` finds those nodes when the model is prepared, and
     marks the shapes at or below them (`PreparedShape::hidden_at_rest`). A model nobody
     holds is drawn without them (`PreparedModel::shapes_at_rest`: placed, dropped, enabled
