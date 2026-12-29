@@ -90,9 +90,10 @@ const VISUAL_TARGET_EPOCHS: u64 = 2;
 /// the OS runs other work, so a tick past the target on a busy machine is not stopped:
 /// only a runaway one (#8093).
 const VISUAL_EPOCHS: u64 = 16;
-/// Cooperative epoch budget (`4 * 500 us`, guaranteed `>= 1.5 ms`, max `2 ms`) in `AudioDecideSet`
-/// so a 50-sound batch completes even at phase boundary while infinite loops trap promptly.
-const AUDIO_EPOCHS: u64 = 4;
+/// Cooperative epoch budget (`16 * 500 us`, about 8 ms wall time, matching `VISUAL_EPOCHS`
+/// from #8093) in `AudioDecideSet` so OS scheduling jitter, shader compiles, or Luau GC pauses
+/// do not falsely trap healthy mods while runaway loops still terminate promptly (#10878).
+const AUDIO_EPOCHS: u64 = 16;
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct GameTime {
