@@ -768,7 +768,18 @@ is the top left 85 × 92 of `head.dds`) [observed].
     with the actor values' short names (AVIF `ANAM`) [observed: the screenshot and the
     records], read from the game's active effects (aid-items.md §13): an effect whose
     conditions fail or that a Dispel took off is not listed [design: #2495]; then aid
-    items (ALCH) with active effects. A detrimental effect (MGEF flag)
+    items (ALCH) and actor effects (SPEL: Well Rested, diseases, addictions) with active
+    effects. Of a SPEL of type Ability only one with the SPIT flag "PC Start Effect" (0x04;
+    xEdit's name) is listed (#10476). The original lists none of nine abilities of perks,
+    traits and implants (`0x00079AE3` Bloody Mess, `0x001718B7`, `0x00031D85`, `0x00094EC0`,
+    `0x0006AA60`, `0x00135EC2`, `0x00137B01`, `0x0014C12B`, `0x0014CCE0`), though eight of
+    them change a value, and lists Well Rested as the ability `0x00062696` and as the actor
+    effect `0x00062697` [observed: `p163b_eff_list_abilities_10476`, one run]. Of the ten
+    abilities only `0x00062696` has the flag [observed: `fnvtool esm decode`, FalloutNV.esm].
+    That the original goes by the flag is a [hypothesis]. Another rule that may fit the same
+    eleven cases: an ability is listed for effects shown by their name (MGEF flag Display Name
+    Only) and not for value changes [hypothesis]. An ability that has the one and not the other
+    would tell them apart. A detrimental effect (MGEF flag)
     is written with a minus [hypothesis]. "No Effects" when there is none [hypothesis:
     the words].
 - **Lists** (S.P.E.C.I.A.L., Skills, Perks): 35, 110, 325 / 350 / 420 wide (25 / 50 more
