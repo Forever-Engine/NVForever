@@ -140,6 +140,7 @@ impl App {
         let clash_counts = &self.clash_counts;
         let folder_counts = &self.folder_counts;
         let tags = &self.mod_tags;
+        let compat = &self.mod_compat;
         self.mod_row_cache = crate::mods_table::ModRowCache::rebuild(&self.mod_rows, |_, row| {
             let key = row.name.to_ascii_lowercase();
             let joined_tags = tags.get(&key).map(|v| v.join(", ")).unwrap_or_default();
@@ -147,7 +148,22 @@ impl App {
             let kind = types.get(&row.name).copied().unwrap_or("");
             let (wins, loses, _, _) = clash_counts.get(&row.name).copied().unwrap_or((0, 0, 0, 0));
             let plugins = folder_counts.get(&row.name).copied().unwrap_or(0);
-            (joined_tags, missing_folder, kind, (wins, loses), 8, "Untested".into(), String::new(), plugins)
+            let (rank, badge, search_text) = match compat.get(&row.name) {
+                Some(a) => {
+                    let mut extra = a.summary.clone();
+                    for b in &a.binaries {
+                        extra.push(' ');
+                        extra.push_str(b);
+                    }
+                    for d in &a.details {
+                        extra.push(' ');
+                        extra.push_str(d);
+                    }
+                    (a.status.severity_rank(), a.badge.clone(), extra)
+                }
+                None => (8, "Untested".into(), String::new()),
+            };
+            (joined_tags, missing_folder, kind, (wins, loses), rank, badge, search_text, plugins)
         });
         self.row_cache_dirty = false;
     }
@@ -172,13 +188,14 @@ impl App {
         let summary = &self.mod_row_cache.rows[target_idx];
         let note_text = self.mod_notes.get(&actual_name).map(String::as_str).unwrap_or("");
         let row_tags = self.mod_tags.get(&actual_name.to_ascii_lowercase()).map(Vec::as_slice).unwrap_or(&[]);
+        let compat_status = self.mod_compat.get(&actual_name).map(|a| a.status);
         if let Some(cleared) = self.mod_filters.clear_conflicting_for(
             &mut self.mod_find,
             &self.mod_rows[target_idx],
             summary,
             note_text,
             row_tags,
-            None,
+            compat_status,
         ) {
             self.message = Some((cleared, false));
         }
@@ -233,7 +250,8 @@ impl App {
             let summary = self.mod_row_cache.rows.get(i).cloned().unwrap_or_default();
             let note = self.mod_notes.get(&row.name).map(String::as_str).unwrap_or("");
             let row_tags = self.mod_tags.get(&row.name.to_ascii_lowercase()).map(Vec::as_slice).unwrap_or(&[]);
-            self.mod_filters.matches(&mod_find, row, &summary, note, row_tags, None)
+            let compat_status = self.mod_compat.get(&row.name).map(|a| a.status);
+            self.mod_filters.matches(&mod_find, row, &summary, note, row_tags, compat_status)
         });
         let display_indices = crate::mods_table::display_order(&self.mod_rows, &self.mod_row_cache, &visible, self.mod_table.sort);
         let jump_pos = self.mod_jump_target.take().and_then(|target| {
@@ -406,8 +424,13 @@ impl App {
                                                             5 | 7 => theme::p().winner,
                                                             _ => theme::p().weak,
                                                         };
+                                                        let tip = if summary.compat_search_text.is_empty() {
+                                                            summary.compat_badge.clone()
+                                                        } else {
+                                                            summary.compat_search_text.clone()
+                                                        };
                                                         ui.add(egui::Label::new(RichText::new(&summary.compat_badge).small().color(colour)).truncate())
-                                                            .on_hover_text(&summary.compat_search_text);
+                                                            .on_hover_text(tip);
                                                     }
                                                 }
                                                 crate::mods_table::ModCol::Priority => {
@@ -524,7 +547,23 @@ impl App {
             self.mod_drag = None;
         }
         if let Some(act) = menu {
-            self.apply_mod_act(act);
+            match act {
+                ModAct::CheckScripts(index) => {
+                    let targets = if let Some(row) = self.mod_rows.get(index) {
+                        if self.mod_selected.contains(&row.name) && self.mod_selected.len() > 1 {
+                            self.mod_selected.selected.iter().cloned().collect()
+                        } else {
+                            vec![row.name.clone()]
+                        }
+                    } else {
+                        Vec::new()
+                    };
+                    if !targets.is_empty() {
+                        self.start_script_scan(ui.ctx(), Some(targets));
+                    }
+                }
+                other => self.apply_mod_act(other),
+            }
         }
     }
 
@@ -663,6 +702,10 @@ impl App {
         }
         if ui.add(theme::button(theme::Kind::Regular, "Show conflicts")).clicked() {
             *act = Some(ModAct::Overwrites);
+            ui.close();
+        }
+        if ui.add(theme::button(theme::Kind::Regular, "Check scripts")).on_hover_text("Runs `fnvtool ext connections` on this mod (or all selected mods) and merges results into the Compat cache.").clicked() {
+            *act = Some(ModAct::CheckScripts(index));
             ui.close();
         }
         if ui.add_enabled(shared, theme::button(theme::Kind::Regular, "Copy conflict paths")).clicked() {
@@ -805,6 +848,7 @@ impl App {
             ModAct::Undo => self.undo_last_drag(),
             ModAct::SetSelected(on) => self.set_selected_mods(on),
             ModAct::Backup => self.save_dated_backup(),
+            ModAct::CheckScripts(_) => {}
         }
     }
 

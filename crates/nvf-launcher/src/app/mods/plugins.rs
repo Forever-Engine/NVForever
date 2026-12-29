@@ -1,7 +1,7 @@
 //! Mods page plugin column, load/rescan orchestration, master checks, and origin lookups (`#7235` X1b).
 
 use super::super::*;
-use super::jobs::ModScanJob;
+use super::jobs::{ModScanJob, ScriptScanJob};
 
 impl App {
     pub(in crate::app) fn load_mods(&mut self) {
@@ -307,6 +307,173 @@ impl App {
         self.clashes = clash_notes(&rows, &self.folder_files);
         self.clash_counts = self.clashes.iter().map(|(name, notes)| (name.clone(), conflict_counts(notes))).collect();
         self.refresh_cached_overlaps();
+    }
+
+    pub(in crate::app) fn script_scan_fingerprint(&self) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        self.scan_print.hash(&mut h);
+        for row in &self.mod_rows {
+            row.name.to_ascii_lowercase().hash(&mut h);
+            (row.on, row.separator).hash(&mut h);
+        }
+        if let Some(list) = &self.mods {
+            for e in &list.entries {
+                e.name.to_ascii_lowercase().hash(&mut h);
+                e.active.hash(&mut h);
+            }
+        }
+        h.finish()
+    }
+
+    pub(in crate::app) fn invalidate_stale_script_scan(&mut self) {
+        let fp = self.script_scan_fingerprint();
+        if self.script_scan_fp.is_some_and(|prev| prev != fp) {
+            self.script_scan_results.clear();
+            self.script_scan_fp = None;
+            self.jobs.cancel_script_scan();
+        }
+    }
+
+    pub(in crate::app) fn recompute_compat(&mut self) {
+        self.invalidate_stale_script_scan();
+        let mut out = HashMap::with_capacity(self.mod_rows.len());
+        for row in &self.mod_rows {
+            if row.separator {
+                continue;
+            }
+            let files = self.folder_files.get(&row.name).map(Vec::as_slice).unwrap_or(&[]);
+            let top_level = self.folder_top_level.get(&row.name).map(Vec::as_slice).unwrap_or(&[]);
+            let mod_plugins = self.row_plugins.get(&row.name).map(Vec::as_slice).unwrap_or(&[]);
+            let assessment = super::compat::assess_row(
+                super::compat::RowInputs {
+                    row_on: row.on,
+                    files,
+                    top_level,
+                    mod_plugins,
+                },
+                &self.cached_overlaps,
+                &self.script_scan_results,
+                None,
+            );
+            out.insert(row.name.clone(), assessment);
+        }
+        self.mod_compat = out;
+        self.row_cache_dirty = true;
+    }
+
+    pub(in crate::app) fn start_script_scan(&mut self, ctx: &egui::Context, only_mods: Option<Vec<String>>) {
+        let Some(fnvtool) = super::compat::find_fnvtool(self.exe.as_deref()) else {
+            self.message = Some(("Sibling `fnvtool` binary was not found beside the launcher or game.".into(), true));
+            return;
+        };
+        let Some(schema_fnv) = super::compat::find_fnv_schema(&fnvtool, self.exe.as_deref()) else {
+            self.message = Some(("`schemas/fnv` folder was not found beside `fnvtool`.".into(), true));
+            return;
+        };
+        let Some(data_dir) = self.game().map(|g| g.data) else {
+            self.message = Some(("Choose the game folder before running Check scripts.".into(), true));
+            return;
+        };
+
+        let merge_into_existing = only_mods.is_some();
+        let only_plugins: Option<HashSet<String>> = only_mods.map(|names| {
+            let mut set = HashSet::new();
+            for name in names {
+                if let Some(plugs) = self.row_plugins.get(&name) {
+                    for p in plugs {
+                        set.insert(p.to_ascii_lowercase());
+                    }
+                }
+            }
+            set
+        });
+        if only_plugins.as_ref().is_some_and(HashSet::is_empty) {
+            self.message = Some(("The selected mod(s) have no plugins to check.".into(), false));
+            return;
+        }
+
+        let mods_dir = self.home.as_ref().map(|h| h.mods());
+        let rows_snapshot = self.mod_rows.clone();
+        let data_snapshot = self.data_plugins.clone();
+        let active_order: Vec<String> = self
+            .mods
+            .as_ref()
+            .map(|l| l.entries.iter().filter(|e| e.active).map(|e| e.name.to_ascii_lowercase()).collect())
+            .unwrap_or_default();
+
+        self.jobs.cancel_script_scan();
+        let started_fingerprint = self.script_scan_fingerprint();
+        let progress = Arc::new(scan::ScanProgress::default());
+        progress.set_phase("Preparing script check…");
+        let prog_bg = Arc::clone(&progress);
+        let (tx, rx) = channel();
+
+        std::thread::spawn(move || {
+            let sources = master_sources(mods_dir.as_deref(), &rows_snapshot, &data_snapshot);
+            let plugin_paths: Vec<PathBuf> = if active_order.is_empty() {
+                sources.into_values().collect()
+            } else {
+                active_order.iter().filter_map(|k| sources.get(k).cloned()).collect()
+            };
+            let outcome = super::compat::run_script_scan(
+                &fnvtool,
+                &schema_fnv,
+                &data_dir,
+                &plugin_paths,
+                only_plugins.as_ref(),
+                &prog_bg.cancel,
+                Some(&prog_bg),
+            );
+            let _ = tx.send(outcome);
+        });
+
+        self.jobs.script_scan = Some(ScriptScanJob {
+            rx,
+            progress,
+            started_fingerprint,
+            merge_into_existing,
+        });
+        ctx.request_repaint_after(Duration::from_millis(50));
+    }
+
+    pub(in crate::app) fn poll_script_scan(&mut self, ctx: &egui::Context) {
+        let Some(job) = &self.jobs.script_scan else { return };
+        match job.rx.try_recv() {
+            Ok(Ok(outcome)) => {
+                let fp = job.started_fingerprint;
+                let merge = job.merge_into_existing;
+                self.jobs.script_scan = None;
+                if outcome.cancelled {
+                    self.message = Some(("Script check cancelled.".into(), false));
+                    return;
+                }
+                if fp != self.script_scan_fingerprint() {
+                    self.message = Some(("Script check discarded: mod list or load order changed while running.".into(), false));
+                    return;
+                }
+                let count = outcome.results.len();
+                if merge && self.script_scan_fp == Some(fp) {
+                    self.script_scan_results.extend(outcome.results);
+                } else {
+                    self.script_scan_results = outcome.results;
+                    self.script_scan_fp = Some(fp);
+                }
+                self.recompute_compat();
+                self.message = Some((format!("Script check complete: {count} plugin(s) checked."), false));
+            }
+            Ok(Err(err)) => {
+                self.jobs.script_scan = None;
+                self.message = Some((err, true));
+            }
+            Err(std::sync::mpsc::TryRecvError::Empty) => {
+                ctx.request_repaint_after(Duration::from_millis(50));
+            }
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                self.jobs.script_scan = None;
+                self.message = Some(("Script check stopped unexpectedly.".into(), true));
+            }
+        }
     }
 
     /// What the plugin files of the check come from: the folder scan and the mod folders'

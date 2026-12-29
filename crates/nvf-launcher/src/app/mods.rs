@@ -1,6 +1,8 @@
 //! Mods page modules (`#7235` X1a + X1b): page shell here, submodules for tabs, install,
 //! profiles, virtualized list, and plugin/scan coordination.
 
+mod compat;
+mod compat_tab;
 mod filters;
 mod install;
 mod jobs;
@@ -191,6 +193,7 @@ impl App {
         ui.separator();
         match self.right_tab {
             TAB_CONFLICTS => self.conflicts_tab(ui),
+            TAB_COMPAT => self.compat_tab(ui),
             TAB_SAVES => self.saves_tab(ui),
             TAB_LOG => self.log_tab(ui),
             TAB_OVERWRITE => self.overwrite_tab(ui),

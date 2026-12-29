@@ -363,6 +363,14 @@ pub struct App {
     folder_warnings: HashMap<String, &'static str>,
     /// Cached NVForever feature overlaps (`mod_overlap::find_with_files`) from the last scan/mutation.
     cached_overlaps: Vec<nvf_settings_layout::mod_overlap::Found>,
+    /// Offline compatibility assessments keyed by mod folder name (`#6923`).
+    mod_compat: HashMap<String, nvf_settings_layout::mod_runtime::ModAssessment>,
+    /// Per-plugin `fnvtool ext connections` results keyed by lowercase plugin name.
+    script_scan_results: HashMap<String, nvf_settings_layout::mod_runtime::ScriptScanRow>,
+    /// Fingerprint for which `script_scan_results` was computed.
+    script_scan_fp: Option<u64>,
+    /// Active status filter pill inside the right-pane `Compat` tab.
+    compat_tab_filter: Option<nvf_settings_layout::mod_runtime::CompatStatus>,
     /// What each mod folder holds: data, game-root or both (`modlist::folder_type`), or
     /// `linked` when the folder in `mods` is a link to where it really sits.
     folder_types: HashMap<String, &'static str>,
@@ -710,10 +718,12 @@ const TAB_PROFILE: u8 = 6;
 const TAB_FAQ: u8 = 7;
 const TAB_RESOURCES: u8 = 8;
 const TAB_LOG: u8 = 9;
+const TAB_COMPAT: u8 = 10;
 /// Each tab: its id, label and tooltip, in the order shown.
 const MOD_TABS: &[(u8, &str, &str)] = &[
     (TAB_PLUGINS, "Plugins", "Load order. An ESM should sit above the plugins that need it."),
     (TAB_CONFLICTS, "Conflicts", "Which mod wins each file two enabled mods both have."),
+    (TAB_COMPAT, "Compat", "Compatibility status, feature overlaps, and script checks."),
     (TAB_OVERWRITE, "Overwrite", "Files written outside any mod."),
     (TAB_LIBRARY, "Downloads", "Archives kept from installs."),
     (TAB_SAVES, "Saves", "Pick the save Continue uses."),
@@ -749,6 +759,7 @@ enum ModAct {
     Top(usize),
     Bottom(usize),
     Overwrites,
+    CheckScripts(usize),
     Copied(usize),
     Rename(usize),
     Recycle(usize),
@@ -1074,6 +1085,10 @@ impl App {
             folder_top_level: HashMap::new(),
             folder_warnings: HashMap::new(),
             cached_overlaps: Vec::new(),
+            mod_compat: HashMap::new(),
+            script_scan_results: HashMap::new(),
+            script_scan_fp: None,
+            compat_tab_filter: None,
             folder_types: HashMap::new(),
             mod_notes: HashMap::new(),
             mod_sources: HashMap::new(),
@@ -2103,6 +2118,7 @@ impl eframe::App for App {
         self.poll_keeps(ctx);
         self.poll_install(ctx);
         self.poll_mod_scan(ctx);
+        self.poll_script_scan(ctx);
         self.auto_refresh(ctx);
         #[cfg(windows)]
         self.poll_ffx();
@@ -4151,6 +4167,7 @@ impl App {
 
     pub(in crate::app) fn refresh_cached_overlaps(&mut self) {
         self.cached_overlaps = self.mod_overlaps();
+        self.recompute_compat();
     }
 
     pub(in crate::app) fn bump_mod_mutation(&mut self) {
