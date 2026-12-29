@@ -59,7 +59,7 @@ readers through these views).
 
 | Function | NVForever |
 |---|---|
-| GetImpactDataTrait `ipct trait` | 0-4 the impact data (DATA: duration, orientation, angle threshold, placement radius, sound level), 5-7 the texture set (DNAM) and sounds 1 and 2 (SNAM, NAM1), 8-15 the decal data (DODT: widths, heights, depth, shininess, scale, passes), 16 the flags, 17 the colour as R × 1000000 + G × 1000 + B [documented: the page's table]; past 17, 0 [observed: Fallout: New Vegas 1.4.0.525 + xNVSE 6.4.9 + JIP LN 57.30, 2026-11-25, `GSDocMitchellHouse` (`0x00103DF9`), 10 official base masters, isolated clean-room staging copy (read-only probe; zero writes to game install or Saves), `w6d2_12_impact_data_no_dodt_and_material` (`tools/capture/nvse/catalogs/wave6d2_jip_lutana_observed.json`): `bat=8,32,32,4,oob=0` (confirming missing-`DODT` engine defaults and OOB `0`); zero DLL, PDB, or third-party source consulted]; on an `IPCT` lacking `DODT` but with a `DNAM` texture set (`0x000A608C`), traits 8, 9, 12, 16, and 17 follow the texture set's decal data (`DODT`, verified via `fnvtool esm decode`) rather than the no-`DODT` defaults [observed: Fallout: New Vegas 1.4.0.525 (`040020D0`) + xNVSE 6.4.9 + JIP LN 57.30 + JohnnyGuitarNVSE 528 + ShowOffNVSE 184, 2026-12-28, `GSDocMitchellHouse` (`0x00103DF9`), 10 official base masters, isolated clean-room staging copy (`tools/capture/nvse/catalogs/review_grad_jg_jip_showoff_20261228.json`, `rg26_05_jip_world_impact_vel`), no DLL, PDB, or third-party source consulted] (discrepancy: NVForever currently falls back to `DNAM` only for trait 17, not 8-16) |
+| GetImpactDataTrait `ipct trait` | 0-4 impact data, 5-7 texture set and sounds, 8-15 decal dimensions, shininess, scale and passes, 16 flags, 17 packed colour [documented: command table]. Past 17 returns zero [observed: `w6d2_12_impact_data_no_dodt_and_material`]. Missing IPCT decal fields use the authored texture set [observed: `rg26_05_jip_world_impact_vel` and #10591 below]. |
 | SetImpactDataTraitNumeric `ipct trait value` | the same without the forms: 0-4, 5-12 the decal data, 13 the flags, 14 the colour [documented] |
 | SetImpactDataTraitForm `ipct trait form` | 0 texture set, 1 sound 1, 2 sound 2 [documented]; a form of the wrong type (a creature for a sound) sets none [observed: jip7 ipct.setform.sound1] |
 | SetImpactDataSet `weapon dataset` | WEAP INAM; a form of the wrong type changes nothing [observed: `w6d2_12_impact_data_no_dodt_and_material` (`tools/capture/nvse/catalogs/wave6d2_jip_lutana_observed.json`, same session as `GetImpactDataTrait` above): `ids(badEq0=1,badZ=0)`] |
@@ -136,7 +136,7 @@ and built (`nvse_jip7.rs`, #2039): jip7 108 of 108, jip7b 46 of 46 since.
 
 ### The colour's packing (2026-11-11, #2039)
 
-Probe job `rules2039`: 23 colours set on RipperImpactOrganic and BaseBallBatMetalImpact,
+Probe job `rules2039`: 23 colours set on two impact forms,
 each over 63063063, read back; GetImpactDataTrait 17 on every impact without DODT
 [observed; results private]. One rule fits every row:
 - **Set:** a number past 255255255 or below 0 sets nothing. Otherwise it is split as
@@ -148,12 +148,34 @@ each over 63063063, read back; GetImpactDataTrait 17 on every impact without DOD
 - **Checked by:** 256000 reads 1, 999000 reads 231003, 254999999 reads 254232002,
   16777215 reads 16009218, and 300, 1256, 65535 and 65536 read back as set. 255255255 is
   kept and 255255256 sets nothing. The two impacts gave the same rows.
-- **An impact without DODT** reads the decal data of its texture set (DNAM):
-  BallisticOrganicBBImpact reads 100000052, which is DecalOrganicBallisticBB's DODT colour
-  bytes 64 00 34 00. An impact with no texture set reads all four bytes as FF:
-  R 255, G 255, B 65535, which gives 255320535. This held for BaseBallBatMetalImpact,
-  BaseBallBatConcImpact, NoImpact, SwordOtherImpact and ImpactWaterSplashSm.
-- **Not probed:** that the other decal fields of such an impact also come from its texture
-  set [hypothesis]. Without one they read the defaults above.
-- **Probe side effect:** setting the colour back to 255320535 (past 255255255) set nothing,
-  so the bat impact kept 1256 for the rest of that game session. Nothing was saved.
+- **An impact without DODT** reads its texture set's decal colour if available.
+  See #10591 below for the other decal fields.
+- **Probe side effect:** the attempted colour restore exceeded the setter range,
+  so the edited colour persisted for the session. Nothing was saved.
+
+### GetImpactDataTrait decal source (#10591)
+
+[observed: 2026-12-29, Fallout: New Vegas 1.4.0.525, xNVSE 6.4.9, JIP LN 57.30,
+JohnnyGuitar 528, ten official masters, isolated session from the harness start interior.
+Emit and run `tools/capture/nvse/catalogs/fix_get_impact_data_trait_20261229.json`,
+probe `impact`. The callback runs with PlayerREF. The private stage mirrors console prints to a log.]
+Each row starts with trait 5. The baseline continues with traits 8-17. The remaining rows
+sample 8, 9, 12, 16 and 17 except restored (omits 12) and added (8 only).
+`fnvtool esm decode` confirms the first IPCT lacks DODT, carries No Decal Data and links
+to a TXST with DODT. The replacement TXST lacks DODT. The second IPCT has neither DNAM
+nor DODT. Swapping the form changes the texture readback while sampled decal fields
+stay put. A width write changes that field alone. Adding the original texture to the
+second impact leaves its width at the default.
+[decision] Prefer each IPCT field including session writes, then the winning authored
+DNAM texture set, then the existing defaults. Trait 16 combines the low IPCT flag bit
+with the full texture decal flag byte shifted left one [inferred from the baseline].
+Clone isolation is a synthetic control, unverified in the original game.
+
+```text
+PROBE|impact|base=0001A32C,2.0000,2.0000,2.0000,2.0000,10.0000,65.0000,1.0000,4.0000,341.0000,100000052.0000
+PROBE|impact|empty=0000444F,2.0000,2.0000,10.0000,341.0000,100000052.0000
+PROBE|impact|restored=0001A32C,2.0000,2.0000,341.0000,100000052.0000
+PROBE|impact|numeric=0001A32C,13.0000,2.0000,10.0000,341.0000,100000052.0000
+PROBE|impact|switched=0000444F,13.0000,2.0000,10.0000,341.0000,100000052.0000
+PROBE|impact|added=0001A32C,8.0000
+```
