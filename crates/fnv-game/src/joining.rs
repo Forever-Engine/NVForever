@@ -30,8 +30,8 @@
 //! - It detects the player standing, hears a shot of its or is hurt by it: over at once.
 //!
 //! Indoors the same holds [observed: capture job `p53C_indoors_8021_9443`, 2026-12-24, #9892;
-//! docs/spec-notes/combat-groups.md §5]. Not tried in the original: targets other than a
-//! player (called at once, they search, as before).
+//! docs/spec-notes/combat-groups.md §5]. With another NPC as the target there is no wait:
+//! [`Game::joins_against_npc`] (#9213).
 //!
 //! [`Awareness::join`]: crate::awareness::Awareness::join
 //! [`Timers::alarm`]: crate::awareness::Timers::alarm
@@ -84,7 +84,7 @@ impl Game<'_> {
 
     /// Whether the rule covers `target`: a player, the only target the trials had
     /// (a fighter crouched to fire sneaks too) [design].
-    fn a_player(&self, target: FormId) -> bool {
+    pub(crate) fn a_player(&self, target: FormId) -> bool {
         target == FormId::PLAYER_REF || self.is_coop_player(target)
     }
 
@@ -176,6 +176,30 @@ impl Game<'_> {
         }
     }
 
+    /// `receiver`, called about its enemy `foe`, another NPC or creature that the caller
+    /// detects at `at`, goes into Combat with it, detected or not [observed: #9213, job p162j,
+    /// 2026-12-28: a comrade 21 to 29 under zero joined in 8 of 8, 0.1 to 1.6 s after the
+    /// caller detected the enemy, and in 0 of 10 while the caller fought it undetected]. It
+    /// calls on in its turn once it detects `foe` itself. Returns whether it joined.
+    ///
+    /// Not one that fights only on full detection (No Combat Alert), waits in ambush, does not
+    /// act, or the player's teammate: it is alarmed as before [design].
+    pub(crate) fn joins_against_npc(&mut self, receiver: FormId, foe: FormId, at: [f32; 3]) -> bool {
+        if self.a_player(foe) || self.is_teammate(receiver) || self.ai_off(receiver) || self.waiting_to_ambush(receiver) || self.no_combat_alert(receiver) {
+            return false;
+        }
+        if self.is_out_cold(receiver) || self.extra.get(&receiver).is_some_and(|e| e.restrained) {
+            return false;
+        }
+        let (now, t) = (self.time, self.awareness_timers());
+        let a = self.awareness.actors.entry(receiver).or_default();
+        a.alarm(foe, at, 0.0, Cause::Ally, now, &t);
+        let change = a.join(receiver, foe, at, Cause::Ally, now);
+        self.note_change(change);
+        self.provocations.held_alarms.insert((receiver, foe));
+        true
+    }
+
     /// The call `actor` waited with reaches it, if its comrade still fights. One that
     /// `detects` the player fights by that; another joins a comrade in Combat unseeing, and
     /// searches with one that only searches.
@@ -188,7 +212,7 @@ impl Game<'_> {
         let a = self.awareness.actors.entry(actor).or_default();
         a.alarm(about, at, 0.0, Cause::Ally, now, &t);
         if fight && !detects {
-            let change = a.join(actor, about, at, now);
+            let change = a.join(actor, about, at, Cause::Ally, now);
             self.note_change(change);
         }
     }

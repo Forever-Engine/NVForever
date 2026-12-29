@@ -40,6 +40,9 @@ pub mod game {
     /// The interaction wheel's messages between two players (`crate::coop_social::wire`;
     /// their table the player they are for).
     pub const SOCIAL: u8 = 7;
+    /// Music and radio on one timeline (`crate::coop_audio`): the host's clock and line
+    /// per station, the stations a guest hears, a player's Pip-Boy station (table 0).
+    pub const AUDIO: u8 = 13;
     /// A ping (`crate::world_marks`; table [`EVERYONE`]).
     pub const PING: u8 = 10;
     /// An arm wrestling match's messages (`crate::armwrestle_coop::ArmAction`; their table
@@ -71,6 +74,10 @@ pub mod game {
     /// answers back (`crate::coop_companions`; table 0 to the host, a guest's id or
     /// [`EVERYONE`] from it).
     pub const COMPANION: u8 = 61;
+    /// Listen to Conversation (`crate::coop_listen`; the conversation's own part of the
+    /// action kind's range [design: 0x58-0x5F]; to the speaker, table its id, and from it,
+    /// table its own id).
+    pub const LISTEN: u8 = 0x58;
     /// The table of an action for every player.
     pub const EVERYONE: u32 = u32::MAX;
 
@@ -91,6 +98,8 @@ pub mod game {
 pub struct Tables {
     /// A co-op session is on.
     pub on: bool,
+    /// Follow the host's programme only on a negotiated radio link.
+    pub radio_sync: bool,
     /// This player's id in it.
     pub me: Option<u8>,
     /// This game hosts the session.
@@ -105,6 +114,11 @@ pub struct Tables {
     pub chat: bool,
     /// The host: players in the session that negotiated text chat (the host too).
     pub chat_peers: Vec<u8>,
+    /// Negotiated Listen to Conversation (`nvf_coop::net::LISTEN_FEATURE`) is active with our
+    /// peer link (as [`Tables::chat`]).
+    pub listen: bool,
+    /// The host: players in the session that negotiated Listen to Conversation (the host too).
+    pub listen_peers: Vec<u8>,
     /// The host: guests that negotiated optional feature 8621 (`nvf_coop::net::PARTY_BOX_VARS_FEATURE`),
     /// whose Party-mode boxes carry their text's numbers (#8621). Others get the box without them.
     pub box_vars_peers: Vec<u8>,
@@ -128,9 +142,31 @@ pub struct Tables {
     pub around: Vec<u8>,
     /// Those of [`Tables::around`] whose link is lost for now (the session waits for them).
     pub lost: Vec<u8>,
-    /// Seats counted as left because their player is gone from the session without a word
-    /// (`matches::presence`): nobody takes such a player's stake.
+    /// Seats counted as left because their player is gone without a word (`matches::presence`):
+    /// out of the session, or its game started again. Nobody takes such a player's stake.
     pub dropped: Vec<u8>,
+    /// Players whose game started again while a table was open here: the new run knows of no
+    /// match and never paid a stake. The host tells the guests of one another's
+    /// (nvforever `social::pump`), and a guest sees the host's own.
+    pub new_run: Vec<u8>,
+    /// Each player's newest run the host told of (a count): the host says it again on a stream
+    /// that started again, and one heard before does nothing.
+    pub runs: HashMap<u8, u8>,
+    /// A guest: the host's game started again while a table was open here. What the old run
+    /// was passing on is lost and the new one may number the players anew, so every staked
+    /// match still open is off. Until the next stake is agreed or the table closes.
+    pub host_again: bool,
+    /// How the staked match at a player's table ended, by its owner's views: the table and
+    /// the end. Kept past the view that said it, which a next one may replace unread.
+    pub ended: HashMap<u8, (u32, crate::stake::End)>,
+    /// The session is over for this game: the host ended it or is gone, or this player was
+    /// removed or left. A link that is only lost for now is not.
+    pub over: bool,
+    /// This player's caps are in a staked match not settled yet: a guest's autosave as the
+    /// session ends waits for them to come back.
+    pub stake_held: bool,
+    /// A joined seat has offered caps the owner could still agree to.
+    pub(crate) stake_offered: bool,
     /// The view last sent and when (real seconds).
     pub(crate) sent: Option<(f32, Option<TableView>)>,
 }

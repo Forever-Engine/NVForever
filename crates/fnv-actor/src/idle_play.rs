@@ -9,9 +9,16 @@
 /// [hypothesis, as for movement clips: animation.md §9.3].
 const KEY_FRAMES_PER_SECOND: f32 = 30.0;
 
-/// Fade time of a clip without a key for it, seconds [engineering choice, as the
-/// movement clips' default].
+/// Fade time of a clip without a key for it, seconds. Two clips of idle records that lack
+/// one last as long as 0.2 s for it makes them [observed:
+/// p99c_idle_length_no_blend_key_10179, p99d_idle_length_blendout_only_10179]; that it is
+/// a default for all [hypothesis].
 pub const DEFAULT_FADE: f32 = 0.2;
+
+/// An idle asked for again this close to its clip's end, seconds, holds its last pose as
+/// one that has ended does ([`IdlePlay::again`]) [design, #10179: the opening asks for
+/// Doc's mirror again 3.0 s after the first time, 0.2 s before the clip's end].
+const AGAIN_TAIL: f32 = 0.4;
 
 /// The longest loop, seconds, that holds a pose rather than repeats a movement, and how
 /// near the clip's end it closes ([`IdleKeys::ends_in_pose`]) [design, #9506].
@@ -66,6 +73,24 @@ impl IdleKeys {
         IdleKeys { length, loop_range, blend_in: blend_in.unwrap_or(DEFAULT_FADE), blend_out: blend_out.unwrap_or(DEFAULT_FADE) }
     }
 
+    /// As [`IdleKeys::read`], for the clip of an idle record (IDLE): its `Blend:N` gives
+    /// both fades, `BlendIn:N` and `BlendOut:N` one each [observed:
+    /// p98a_end_idle_length_wave_9506, p98b_end_idle_length_point_9506,
+    /// p98e_idle_length_and_fades_9506, p98f_idle_length_and_fades_9506; idles.md §3].
+    pub fn of_record(start: f32, stop: f32, text_keys: &[(f32, String)]) -> IdleKeys {
+        let mut keys = IdleKeys::read(start, stop, text_keys);
+        let has = |key: &str| {
+            text_keys.iter().flat_map(|(_, text)| text.lines()).any(|line| {
+                let l: String = line.chars().filter(|c| !c.is_whitespace()).collect::<String>().to_ascii_lowercase();
+                l.strip_prefix(key).is_some_and(|n| n.parse::<f32>().is_ok_and(|n| n.is_finite() && n >= 0.0))
+            })
+        };
+        if has("blend:") && !has("blendout:") {
+            keys.blend_out = keys.blend_in;
+        }
+        keys
+    }
+
     /// Whether the clip ends in a pose it holds: its loop keys mark a stretch too short to
     /// be a movement ([`POSE_LOOP`]) at the clip's end ([`POSE_TAIL`]), after a lead-in at
     /// least that long: Dad's death at Project Purity, `LooseDadsDeath`, 8.00 s with its
@@ -85,7 +110,7 @@ impl IdleKeys {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct IdlePlay {
     pub keys: IdleKeys,
-    /// Seconds into the clip.
+    /// Seconds into the clip; below 0 the clip has not begun ([`IdlePlay::after_fade_in`]).
     t: f32,
     /// Seconds since the idle started.
     age: f32,
@@ -99,13 +124,40 @@ pub struct IdlePlay {
     hold: f32,
     /// [design, #2685] Keep effect idles at their end until explicitly replaced/stopped.
     clamp: bool,
+    /// Ended by [`IdlePlay::stop`], not by its clip.
+    stopped: bool,
+    /// Lasts its fades and its clip ([`IdlePlay::after_fade_in`]).
+    whole: bool,
+    /// Its fade-out when it is stopped, if not its own.
+    cut: Option<f32>,
 }
 
 impl IdlePlay {
     /// Start an idle that plays its loop `passes` times (`None`: until
     /// [`IdlePlay::leave_loop`] or [`IdlePlay::stop`]).
     pub fn new(keys: IdleKeys, passes: Option<u32>) -> IdlePlay {
-        IdlePlay { keys, t: 0.0, age: 0.0, passes: passes.map(|n| n.max(1)), out: None, hold: 0.0, clamp: false }
+        IdlePlay { keys, t: 0.0, age: 0.0, passes: passes.map(|n| n.max(1)), out: None, hold: 0.0, clamp: false, stopped: false, whole: false, cut: None }
+    }
+
+    /// Start at the first loop key without spending any of the fade-in or a pass.
+    /// Without loop keys the whole clip repeats from zero.
+    pub fn from_loop_start(keys: IdleKeys, passes: u32) -> Self {
+        Self { t: keys.looped().0, ..Self::new(keys, Some(passes)) }
+    }
+
+    /// An idle record's: it holds its clip's first pose while it fades in, then plays the
+    /// clip, then holds the last pose while it fades out, so it lasts all three [observed:
+    /// p99a_idle_pose_during_fades_10179, p99b_idle_pose_during_fades_10179: `PlayIdle` on
+    /// a standing actor; hypothesis: the same for every other use of a record].
+    ///
+    /// Stopped before its clip's end it fades out over `cut` seconds instead: the original
+    /// lets an actor walk within about 0.1 s of cutting its idle [observed:
+    /// p87c_next_package_during_the_end_idle_9506], so a long fade-out of the clip's is not
+    /// for that.
+    pub fn after_fade_in(mut self, cut: f32) -> Self {
+        self.cut = Some(cut);
+        (self.t, self.whole) = (-self.keys.blend_in, true);
+        self
     }
 
     /// [design, #2685] Hold the final sample without fading; stop still releases it.
@@ -122,9 +174,12 @@ impl IdlePlay {
     /// the mirror over once, holding it out at "How'd I do?" (owner, 2026-10-18);
     /// idles.md §3].
     pub fn again(&mut self) {
-        if self.out.take().is_some() && self.t >= self.keys.length {
+        self.stopped = false;
+        let ended = self.out.take().is_some() && self.t >= self.keys.length;
+        let ending = self.whole && self.passes == Some(1) && self.keys.length > 2.0 * AGAIN_TAIL && self.t >= self.keys.length - AGAIN_TAIL;
+        if ended || ending {
             // Ends once `t` (past the clip's end while held) has gone one length further.
-            self.hold = self.t;
+            self.hold = self.hold.max(self.keys.length);
         }
     }
 
@@ -194,7 +249,23 @@ impl IdlePlay {
 
     /// End now: the idle fades out from where it is.
     pub fn stop(&mut self) {
-        self.out.get_or_insert(0.0);
+        if self.out.is_none() {
+            self.out = Some(0.0);
+            self.keys.blend_out = self.cut.unwrap_or(self.keys.blend_out);
+        }
+        self.stopped = true;
+    }
+
+    /// Whether the clip has begun ([`IdlePlay::after_fade_in`]).
+    pub fn begun(&self) -> bool {
+        self.t >= 0.0
+    }
+
+    /// Whether the idle lasts, for who asks if it plays: to the end of its fade-out when
+    /// it has played its clip [observed: as `after_fade_in`, `IsIdlePlaying`], but no
+    /// longer once it is stopped. One not played by that rule lasts to its clip's end.
+    pub fn lasts(&self) -> bool {
+        self.out.is_none() || (self.whole && !self.stopped && !self.gone())
     }
 
     /// Seconds into the clip to sample.
@@ -245,9 +316,69 @@ mod tests {
         assert_eq!((k.blend_in, k.blend_out), (1.0, 0.5));
         let (a, b) = k.loop_range.unwrap();
         assert!((a - 2.1).abs() < 1e-4 && (b - 8.0).abs() < 1e-4);
-        // `Blend:N` is the fade in; no loop keys, no loop stretch.
+        // `Blend:N` is the fade in, and a record's fade out too; no loop keys, no loop
+        // stretch.
         let k = IdleKeys::read(0.0, 2.0, &keys(&[(0.1, "Blend:6"), (0.5, "EndLoop")]));
         assert_eq!((k.blend_in, k.blend_out, k.loop_range), (0.2, DEFAULT_FADE, None));
+        let fades = |list: &[(f32, &str)]| {
+            let k = IdleKeys::of_record(0.0, 2.0, &keys(list));
+            (k.blend_in, k.blend_out)
+        };
+        assert_eq!(fades(&[(0.1, "blend: 24")]), (0.8, 0.8));
+        assert_eq!(fades(&[(0.1, "BlendIn:12")]), (0.4, DEFAULT_FADE));
+        assert_eq!(fades(&[(0.1, "Blendout:12")]), (DEFAULT_FADE, 0.4));
+        assert_eq!(fades(&[(0.1, "BlendIn:6"), (1.0, "BlendOut:12")]), (0.2, 0.4));
+        assert_eq!(fades(&[(0.1, "Blend:24"), (1.0, "BlendOut:12")]), (0.8, 0.4));
+        assert_eq!(fades(&[]), (DEFAULT_FADE, DEFAULT_FADE));
+    }
+
+    /// An idle record's clip plays between its fades: 0.5 + 2 + 0.25 s.
+    #[test]
+    fn a_records_idle_lasts_its_clip_and_both_fades() {
+        let mut p = IdlePlay::new(PLAIN, Some(1)).after_fade_in(0.1);
+        p.advance(0.25);
+        assert_eq!((p.time(), p.weight(), p.begun()), (0.0, 0.5, false), "the first pose, half faded in");
+        p.advance(0.25);
+        assert_eq!((p.time(), p.weight(), p.begun()), (0.0, 1.0, true));
+        p.advance(1.0);
+        assert_eq!((p.time(), p.weight()), (1.0, 1.0));
+        assert!(p.advance(1.0), "the clip ends 2.5 s in");
+        assert_eq!((p.time(), p.weight(), p.lasts()), (2.0, 1.0, true));
+        p.advance(0.125);
+        assert_eq!((p.time(), p.weight(), p.ended(), p.lasts()), (2.0, 0.5, true, true), "the last pose, half gone");
+        p.advance(0.125);
+        assert!(p.gone() && !p.lasts());
+        // Every pass of a loop is played too; stopped, it lasts no longer.
+        let mut p = IdlePlay::new(IdleKeys { blend_in: 0.5, ..LOOPED }, Some(2)).after_fade_in(0.1);
+        let ended = run(&mut p, 60.0).unwrap();
+        assert!((ended - 10.5).abs() < 0.02, "{ended}");
+        let mut p = IdlePlay::new(PLAIN, Some(1)).after_fade_in(0.1);
+        p.advance(1.0);
+        p.stop();
+        assert!(!p.lasts() && !p.gone());
+        p.advance(0.1);
+        assert!(p.gone(), "cut off, it is gone sooner than its own fade-out takes");
+        // One not played by this rule lasts to its clip's end.
+        let mut p = IdlePlay::new(PLAIN, Some(1));
+        run(&mut p, 9.0);
+        assert!(!p.lasts() && !p.gone());
+    }
+
+    /// Asked for again just before its end it holds its last pose, as just after it.
+    #[test]
+    fn asked_again_as_it_ends_it_holds_its_pose() {
+        for at in [2.2, 2.6] {
+            let mut p = IdlePlay::new(PLAIN, Some(1)).after_fade_in(0.1);
+            run(&mut p, at);
+            p.again();
+            run(&mut p, 1.5);
+            assert_eq!((p.time(), p.weight(), p.ended()), (2.0, 1.0, false), "asked at {at} s");
+            assert!(run(&mut p, 3.0).is_some(), "and not for good");
+        }
+        let mut p = IdlePlay::new(PLAIN, Some(1)).after_fade_in(0.1);
+        p.advance(1.5);
+        p.again();
+        assert!((run(&mut p, 9.0).unwrap() - 1.0).abs() < 0.02, "in its middle it plays on");
     }
 
     fn run(p: &mut IdlePlay, seconds: f32) -> Option<f32> {

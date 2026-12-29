@@ -201,6 +201,49 @@ impl Compiled {
         self.program.blocks.iter().filter(|b| b.event == crate::game::event::GAME_MODE).any(|b| rec(&b.body, &hit))
     }
 
+    /// Whether a GameMode block of the script finishes the reference's use by activating the
+    /// reference itself for the player: a call of `Activate` on no named reference, with
+    /// the player as the activator or none (the reference's own action reference
+    /// [documented: GECK wiki Activate], which outside OnActivate is whoever activated it last
+    /// [hypothesis: `crate::functions::refs::activate`]), and an omitted or literal zero flag
+    /// [documented: GECK wiki Activate]. A talking activator whose OnActivate shows a message
+    /// talks this way once the message is closed [observed: `fnvtool script decompile`,
+    /// OldWorldBlues.esm SCPT 0x0100F075]. No for a script that reads a box's button
+    /// (GetButtonPressed), whose blocks do more than open the talk. Read from the program,
+    /// never from a name (`crate::coop_services`).
+    pub fn game_mode_activates_itself(&self) -> bool {
+        use fnv_script::ir::{Arg, Stmt};
+        use fnv_script::unit::RefSlot;
+        use crate::coop_services::ACTIVATE;
+        let mut calls = std::collections::BTreeMap::new();
+        crate::intro::calls(&self.program, &mut calls);
+        if calls.contains_key(&crate::coop_party_menu::GET_BUTTON_PRESSED) {
+            return false;
+        }
+        let player = fnv_sim::FormId::PLAYER_REF.0;
+        let mut found = false;
+        let mut debits = false;
+        self.program.walk_event(crate::game::event::GAME_MODE, &mut |st| {
+            if let Stmt::Call { call } = st {
+                // The local grant runs every frame block, including unrelated branches.
+                // Drop, RemoveItem, RemoveAllItems and RemoveAllTypedItems can spend guest gear.
+                debits |= matches!(call.opcode, 0x1052 | 0x1057 | 0x10AD | 0x1249)
+                    && call.on.is_some_and(|r| match self.unit.slot(r) {
+                        Some(RefSlot::Form(id)) => id == player,
+                        // [design] A local can hold the player when the frame runs.
+                        _ => true,
+                    });
+                let by_player = match call.args.as_slice() {
+                    [] => true,
+                    [Arg::Ref(r)] | [Arg::Ref(r), Arg::Int(0) | Arg::Float(0.0)] => self.unit.slot(*r) == Some(RefSlot::Form(player)),
+                    _ => false,
+                };
+                found |= call.opcode == ACTIVATE && call.on.is_none() && by_player;
+            }
+        });
+        found && !debits
+    }
+
     /// Declared type of a local variable.
     pub fn var_type(&self, index: u16) -> Option<&VarType> {
         self.unit.var(index as u32).map(|v| &v.ty)
@@ -1425,6 +1468,8 @@ pub struct GameData {
     attached_models: OnceLock<Vec<String>>,
     /// [`GameData::divided_faction`]'s factions, found the first time it is asked.
     divided_factions: OnceLock<HashSet<FormId>>,
+    /// [`GameData::talking_actor_calls`], found the first time it is asked.
+    talking_actor_calls: OnceLock<crate::talking_activators::TalkingActorCalls>,
 }
 
 /// An idle animation (IDLE) as far as playing it goes: the file it names and how often
@@ -1974,19 +2019,37 @@ pub type Fields = Vec<([u8; 4], Json)>;
 
 pub struct RecordFields {
     schema: Schema,
-    records: HashMap<FormId, (Record, OnceLock<Fields>)>,
+    /// Per-plugin master-index tables from `LoadOrder::master_map`, used to remap
+    /// plugin-local `Prim::FormId` fields to global load-order FormIDs on decode.
+    master_maps: Vec<Vec<u8>>,
+    records: HashMap<FormId, (u8, Record, OnceLock<Fields>)>,
 }
 
 impl RecordFields {
-    fn new(schema: &Schema, records: impl IntoIterator<Item = (FormId, Record)>) -> RecordFields {
-        RecordFields { schema: schema.clone(), records: records.into_iter().map(|(f, r)| (f, (r, OnceLock::new()))).collect() }
+    fn new(schema: &Schema, master_maps: Vec<Vec<u8>>, records: impl IntoIterator<Item = (FormId, u8, Record)>) -> RecordFields {
+        RecordFields {
+            schema: schema.clone(),
+            master_maps,
+            records: records.into_iter().map(|(f, pi, r)| (f, (pi, r, OnceLock::new()))).collect(),
+        }
     }
 
     /// The decoded subrecords of `form`, in record order; `None` when it is not a
     /// winning record of a [`FIELD_SIGS`] type.
     pub fn get(&self, form: &FormId) -> Option<&Fields> {
-        let (r, fields) = self.records.get(form)?;
-        Some(fields.get_or_init(|| numeric_fields(&self.schema, r)))
+        let (pi, r, fields) = self.records.get(form)?;
+        let masters = self.master_maps.get(usize::from(*pi)).map(Vec::as_slice).unwrap_or(&[]);
+        Some(fields.get_or_init(|| numeric_fields(&self.schema, masters, *pi, r)))
+    }
+
+    /// The schema's name of `code` in the enum field `field` of a record's subrecord, as a
+    /// decoded record names it.
+    pub(crate) fn enum_name(&self, sig: &[u8; 4], sub: &[u8; 4], field: &str, code: i64) -> Option<&str> {
+        let TypeDef::Struct(fields) = resolve(&self.schema, &self.schema.lookup(sig, sub)?.ty) else { return None };
+        match resolve(&self.schema, &fields.iter().find(|f| f.name == field)?.ty) {
+            TypeDef::Enum { values, .. } => values.iter().find(|(c, _)| *c == code).map(|(_, name)| name.as_str()),
+            _ => None,
+        }
     }
 
     /// How many records there are (decoded or not).
@@ -2013,8 +2076,9 @@ const ACTOR_SUBS: [[u8; 4]; 25] = [
 ];
 
 /// A record's subrecords decoded by the schema, with each enum as its number (the
-/// decoder names them) so a script getter can return it.
-fn numeric_fields(schema: &Schema, r: &Record) -> Vec<([u8; 4], Json)> {
+/// decoder names them) and each `Prim::FormId` remapped from the winning plugin's
+/// master table to its load-order FormID so script getters see global FormIDs.
+fn numeric_fields(schema: &Schema, masters: &[u8], pi: u8, r: &Record) -> Vec<([u8; 4], Json)> {
     let mut ctx = DecodeCtx { schema, on_formid: None };
     let mut out = Vec::new();
     let actor = matches!(&r.header.sig, b"NPC_" | b"CREA");
@@ -2024,15 +2088,32 @@ fn numeric_fields(schema: &Schema, r: &Record) -> Vec<([u8; 4], Json)> {
         }
         let Some(mut v) = decode_sub(&r.header.sig, &s, &mut ctx).value else { continue };
         if let Some(def) = schema.lookup(&r.header.sig, &s.sig) {
-            enums_to_numbers(schema, &def.ty, &mut v);
+            normalize_fields(schema, masters, pi, &def.ty, Some(s.data.len()), &mut v);
         }
         out.push((s.sig, v));
     }
     out
 }
 
-fn enums_to_numbers(schema: &Schema, t: &TypeDef, v: &mut Json) {
+fn resolve_local_formid(masters: &[u8], pi: u8, local: u32) -> u32 {
+    if local == 0 {
+        return 0;
+    }
+    let idx = (local >> 24) as usize;
+    let target = if idx < masters.len() { masters[idx] } else { pi };
+    ((target as u32) << 24) | (local & 0x00FF_FFFF)
+}
+
+fn normalize_fields(schema: &Schema, masters: &[u8], pi: u8, t: &TypeDef, byte_len: Option<usize>, v: &mut Json) {
     match (schema.resolve(t), v) {
+        (TypeDef::Prim(fnv_esm::schema::Prim::FormId), v @ Json::String(_)) => {
+            if let Some(raw) = v.as_str().and_then(|s| u32::from_str_radix(s.trim_start_matches("0x"), 16).ok()) {
+                let global = resolve_local_formid(masters, pi, raw);
+                if global != raw {
+                    *v = Json::String(format!("0x{global:08X}"));
+                }
+            }
+        }
         (TypeDef::Enum { values, .. }, v @ Json::String(_)) => {
             let name = v.as_str().unwrap_or_default().to_string();
             if let Some((n, _)) = values.iter().find(|(_, s)| *s == name) {
@@ -2042,13 +2123,18 @@ fn enums_to_numbers(schema: &Schema, t: &TypeDef, v: &mut Json) {
         (TypeDef::Struct(fields), Json::Object(o)) => {
             for f in fields {
                 if let Some(x) = o.get_mut(&f.name) {
-                    enums_to_numbers(schema, &f.ty, x);
+                    normalize_fields(schema, masters, pi, &f.ty, None, x);
                 }
             }
         }
         (TypeDef::Array { elem, .. }, Json::Array(a)) => {
             for x in a {
-                enums_to_numbers(schema, elem, x);
+                normalize_fields(schema, masters, pi, elem, None, x);
+            }
+        }
+        (TypeDef::Union(variants), v) => {
+            if let Some((_, ty)) = variants.iter().find(|(n, _)| n.is_none_or(|n| byte_len == Some(n))) {
+                normalize_fields(schema, masters, pi, ty, byte_len, v);
             }
         }
         _ => {}
@@ -2271,7 +2357,12 @@ impl GameData {
             .collect();
         clock.lap("object bounds");
         let form_flags: HashMap<FormId, u32> = winners.iter().filter(|(_, _, r)| r.header.flags != 0).map(|&(g, _, r)| (FormId(g), r.header.flags)).collect();
-        let record_fields = RecordFields::new(schema, winners.iter().filter(|(_, _, r)| FIELD_SIGS.contains(&r.header.sig)).map(|&(g, _, r)| (FormId(g), r.clone())));
+        let master_maps: Vec<Vec<u8>> = (0..lo.plugins.len()).map(|pi| lo.master_map(pi).to_vec()).collect();
+        let record_fields = RecordFields::new(
+            schema,
+            master_maps,
+            winners.iter().filter(|(_, _, r)| FIELD_SIGS.contains(&r.header.sig)).map(|&(g, pi, r)| (FormId(g), pi as u8, r.clone())),
+        );
         let station_flags: HashMap<FormId, u32> = winners.iter().filter(|w| &w.2.header.sig == b"TACT").map(|w| (FormId(w.0), w.2.header.flags)).collect();
         let talking_voices: HashMap<FormId, FormId> = winners
             .iter()
@@ -2415,6 +2506,7 @@ impl GameData {
             story_reads: OnceLock::new(),
             quest_tools: OnceLock::new(),
             divided_factions: OnceLock::new(),
+            talking_actor_calls: OnceLock::new(),
             camera_path_tree: OnceLock::new(),
             attached_models: OnceLock::new(),
         };
@@ -2865,6 +2957,12 @@ impl GameData {
     /// first time it is asked.
     pub fn story_reads(&self) -> &crate::coop::StoryReads {
         self.story_reads.get_or_init(|| crate::coop::story_reads(self))
+    }
+
+    /// The actors the scripts' `SetTalkingActivatorActor` calls name
+    /// (`Game::scripted_talking_actor`): found once, the first time it is asked.
+    pub(crate) fn talking_actor_calls(&self) -> &crate::talking_activators::TalkingActorCalls {
+        self.talking_actor_calls.get_or_init(|| crate::talking_activators::talking_actor_calls(self))
     }
 
     /// The quest weapons' procedures and the quests' supplies (`crate::coop_quest_tools`):

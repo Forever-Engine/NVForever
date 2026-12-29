@@ -109,11 +109,12 @@ pub(crate) fn arm_given(
     let mut placed = Vec::new();
     let mut live = Vec::new();
     for &(item, n) in given {
-        let Some((explosion, blast)) = explosive(item) else {
+        let Some((explosion, mut blast)) = explosive(item) else {
             info!("pickpocket: placed {} x{n} on {name} {victim}", item_name(sim, item));
             placed.push(Placed::Plain);
             continue;
         };
+        blast.enchantment = rt.game.object_effect_or(explosion, blast.enchantment);
         let refused = crate::script::with_world(rt, sim, |rt| (0..n).find_map(|_| rt.game.plant_explosive(victim, item, blast).err()));
         match refused {
             Some(why) => {
@@ -150,7 +151,7 @@ pub(crate) fn arm_given(
 }
 
 #[derive(Resource, Default)]
-pub(crate) struct Stats {
+pub struct Stats {
     opened: u32,
     taken: u32,
     caught: u32,
@@ -235,7 +236,7 @@ fn results(mut done: MessageReader<Pickpocketed>, mut sim: ResMut<SimState>, mut
 }
 
 /// Planted explosives whose time is up go off where their victims stand.
-pub(crate) fn blasts(mut sim: ResMut<SimState>, mut script: Option<ResMut<ScriptState>>, mut c: ResMut<Combat>, mut stats: ResMut<Stats>) {
+pub fn blasts(mut sim: ResMut<SimState>, mut script: Option<ResMut<ScriptState>>, mut c: ResMut<Combat>, mut stats: ResMut<Stats>) {
     let Some(rt) = script.as_deref_mut().and_then(|s| s.rt.as_mut()) else { return };
     if rt.game.pickpocket.planted.is_empty() {
         return;

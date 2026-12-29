@@ -15,7 +15,6 @@ use fnv_sim::RefTable;
 use fnv_world::{cell_of, WorldIndex};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::path::Path as FsPath;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -178,7 +177,7 @@ impl<'a> Nav<'a> {
     /// of the plugins loaded.
     fn fit_obstacles(&mut self, w: &crate::WorldArgs) -> anyhow::Result<()> {
         if let Some(m) = Meshes::open_for(&w.lo.data_dir, &w.schema, None, &w.lo.resolved()?)? {
-            self.graph.fit_obstacles_to_models(self.lo, self.schema, |path| fnv_collide::nif::still_bounds(&m.vfs.read(path)?.ok()?, &m.schema));
+            self.graph.fit_obstacles_to_models(self.lo, self.schema, |path| fnv_collide::nif::still_parts(&m.vfs.read(path)?.ok()?, &m.schema));
         }
         Ok(())
     }
@@ -367,6 +366,7 @@ pub fn obstacles_cmd(lo: &LoadOrder, schema: &Schema, only: Option<&str>, w: &cr
                 "enabled_at_start": c.enabled,
                 "triangles": c.tris.len(),
                 "triangles_by_bounds": by_bounds.get(&o.reference),
+                "triangles_closed_to_large_only": c.overhead.len(),
                 "cover": (c.cover * 1000.0).round() / 1000.0,
                 "ever_cuts": c.ever_cuts(),
                 "cuts_at_start": c.cuts_now(),
@@ -578,7 +578,7 @@ fn owner_json(o: &Owner) -> Value {
     serde_json::to_value(o).unwrap_or(Value::Null)
 }
 
-pub fn walk_cmd(lo: &LoadOrder, schema: &Schema, ends: &Ends, opts: &PathOpts, walk: &WalkOpts, (data_dir, esm_schema): (&FsPath, &FsPath)) -> anyhow::Result<Value> {
+pub fn walk_cmd(lo: &LoadOrder, schema: &Schema, ends: &Ends, opts: &PathOpts, walk: &WalkOpts, w: &crate::WorldArgs) -> anyhow::Result<Value> {
     let nav = Nav::open(lo, schema, true);
     let (from, fr) = nav.place(&ends.from, &ends.space)?;
     let (to, tr) = nav.place(&ends.to, &ends.space)?;
@@ -588,7 +588,7 @@ pub fn walk_cmd(lo: &LoadOrder, schema: &Schema, ends: &Ends, opts: &PathOpts, w
     let path = nav.graph.find_path(from, to, &params).map_err(|e| anyhow!("no path: {e}"))?;
     let search_ms = ms(t);
     let first_path = nav.path_json(&path);
-    let mut meshes = if walk.no_meshes { None } else { Meshes::open(data_dir, esm_schema, walk.nif_schema.as_deref())? };
+    let mut meshes = if walk.no_meshes { None } else { Meshes::open_for(&w.lo.data_dir, &w.schema, walk.nif_schema.as_deref(), &w.lo.resolved()?)? };
     let phys = PhysParams::default();
     let dt = phys.dt;
     // An actor at the goal stands on it with its own body: arriving means getting next

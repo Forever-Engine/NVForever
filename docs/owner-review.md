@@ -38,15 +38,6 @@ the bullet and note the ruling in the spec it links to.
   ordinary blow; (c) leave it, if the original is the same. Observer check 253 asks the
   original. Until you rule, nothing changes
   ([combat rules](spec-notes/combat-rules.md), "Knockback").
-- **How often should creatures and melee fighters strike (#9452, #6083)?** Measured in the
-  original against a player standing still [observed: campaign `creature_blows`,
-  2026-12-24]: a mole rat every 3.4 s, a gecko 2.6 s, a radscorpion 2.4 s, a super mutant
-  with a sledge 2.2 s, a deathclaw 1.6 s, with uneven pauses. Ours: 1.2, 0.7, 1.5, 1.2 and
-  1.5 s. Each blow does the same damage as in the original, so a mole rat hurts you 2.4
-  times and a gecko 2.6 times as fast. Options: (a) the original's pace per creature; (b) the
-  recovery after a run of blows in PR #7297, whose mutant struck every 2.2 to 2.4 s;
-  (c) leave it. Until you rule, nothing changes ([combat rules](spec-notes/combat-rules.md)
-  §10.2).
 - **Should hits on a foe already fighting you stop being sneak criticals for 10 s after it
   last detected you (#9215)?** Your rule of 2026-10-25, "all unseen hits from a sneaking
   player are criticals", stands and nothing about it changed: a foe that turns its back in
@@ -56,14 +47,6 @@ the bullet and note the ruling in the spec it links to.
   knew it to be, and goes on firing at one in its plain view that it does not detect (a
   Stealth Boy, the dark; #9213). What the original does with such a hit is observer check
   9215-fighter-that-turns-its-back ([alert](design/alert.md) §2).
-- **Should a cloaked foe who does not sneak start and hold a fight (#10085)?** Ours: being
-  detected under a cloak starts no fight, and a foe that keeps quiet is lost 10 s after its
-  last shot (#9149, #9881, #9213; from player reports and captures with a Stealth Boy).
-  [observed: #9907, det_11 and det_12] In 48 of 48 later trials (Chameleon 75, set on the
-  player or an NPC by script) a hostile attacked such a target, and the cloak alone ended no
-  fight within 28 s; only with sneaking did it hide them. The two sets of captures
-  contradict each other, and why is not known; both sides are on the issue. Until you rule,
-  nothing changes ([detection](design/detection.md) §9).
 - **Automatic device switching (#2200).** [design, #2200] Switch the saved two-device
   choice on fresh use, default ON with a Controls/INI opt-out; ignore only the switching
   press edge, preserve all releases, and require the old device idle at frame start with
@@ -437,15 +420,23 @@ the bullet and note the ruling in the spec it links to.
   the console. ([shared progress §6](design/coop-shared-progress.md),
   `crates/fnv-game/src/story_guards.rs`)
 
-- **A package's end idle that ends in a held pose plays out before the next walk (#9506): an
-  exception to your rule of 2026-10-31.** Your rule: an NPC breaks out of an idle as soon as
-  it has somewhere to go. It cut Dad's death at Project Purity after 0.57 s. Chosen, for end
-  idles of 15 s or less only: one whose clip ends in a held pose plays to it and holds it up
-  to 15 s [design]. Combat, a hit, a talk, a script's move or Disable still end it. Without
-  it, Dad stands up again before he dies. **Waiting, not built:** that the end idle of any
-  Must Complete package plays through once [documented: GECK wiki]. It reaches many more
-  NPCs and Dad does not need it, so it waits for observer check
-  9506-package-end-idle-walk ([idles §15.1](spec-notes/idles.md)).
+- **An NPC's greeting through a wall (#10301): keep your rule of 2026-10-23?** Your rule: an
+  NPC does not start a conversation through a wall or a closed door (Davison, Harland). In
+  the original Chris Haversam does: he opened it 371 units away behind a wall, a second after
+  the player came in, within his package's target distance [observed:
+  p146_chris_after_both_intercoms_10301]. Ours keeps the rule, so he walks up until nothing
+  is between and greets then. Rule for the original's way and every NPC with such a package
+  greets from behind walls again, those two among them.
+  ([packages §3](spec-notes/packages.md))
+- **A package's end idle can hold an NPC back from its next walk (#9506): two exceptions to
+  your rule of 2026-10-31.** Your rule: an NPC breaks out of an idle as soon as it has
+  somewhere to go. (1) The end idle of a Must Complete package plays to its end first, as in
+  the original [observed: p87a_package_end_idle_then_walk_9506,
+  p87c_next_package_during_the_end_idle_9506]; few packages have both. (2) An end idle of 15 s
+  or less whose clip ends in a held pose plays to it and holds it up to 15 s [design], or Dad
+  at Project Purity stands up again before he dies. A package a script adds meanwhile cuts
+  both at once [observed: the same jobs]; combat, a hit, a talk, a script's move or Disable
+  end them too [design]. ([idles §15.1](spec-notes/idles.md))
 - **Disarming a mine you put down yourself gives no XP, Mines Disarmed or challenge
   progress (#9239).** [hypothesis; player report R-PX6P2Z7Q] Placing a Bottlecap Mine,
   disarming it and picking it up again farmed XP and the Disarming Personality challenge.
@@ -673,7 +664,8 @@ the bullet and note the ruling in the spec it links to.
 - **A script jumping the clock (#2353).** [design, #2353] A script's GameHour write of more
   than `SCRIPT_HOUR_JUMP` (1 game hour) is handled like the end of a wait: everyone chooses
   its package at once, residents out of sight are put at their new place, those in view
-  walk. The original's handling is unknown (observer check 132); a smaller threshold would
+  walk. The original does the same for actors out of sight [observed: p71a, #9141]; in view
+  is unknown (observer check 132), and so is its threshold; a smaller one would
   catch shorter jumps, a larger one fewer. ([packages §9](spec-notes/packages.md))
 - **Drinking from water holds nothing (#2349).** [design, #2349] Drinking from a sink or
   pump now plays the tree's drinking idle (first or third person), but the player keeps
@@ -1186,8 +1178,8 @@ the bullet and note the ruling in the spec it links to.
 - **An actor whose direct way is cut walks any distance round (#9535).** [design, #9535] In
   Tale of Two Wastelands a quest actor set out on 208,000 units for a place 10,800 away.
   That case is settled: the walk was the wrong one, taken because parked vertibirds cut the
-  ground of the right one by their rotor tips; they now cut by a box round what is solid
-  ([navmesh.md §4c](spec-notes/navmesh.md)). Nothing refuses a walk like it today;
+  ground of the right one by their rotor tips; they now cut by their solid parts that stand on
+  the ground ([navmesh.md §4c](spec-notes/navmesh.md)). Nothing refuses a walk like it today;
   the log names what cuts the direct way. *Rule otherwise
   on:* where an obstacle that comes and goes, or a closed door, cuts a direct way at most a
   quarter as long, the actor goes up to it and waits there until it opens, then goes on. Its
