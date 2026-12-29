@@ -121,7 +121,7 @@ archives its `SArchiveList` names. NVForever mounts them the same way (#1526 pha
 - [design] Without `--mo2`, passing `--profile <name>` reads `<home>/profiles/<name>/archives.txt`
   (validated as a single folder segment under `<home>/profiles`, preserving line order with
   case-insensitive deduplication; maintainer decision on #7235, 2026-12-29). Precedence:
-  `NVF_VFS_ARCHIVES` > non-empty profile `archives.txt` > `NVForever.ini` `SArchiveList` >
+  `NVF_ARCHIVE_ORDER` > non-empty profile `archives.txt` > `NVForever.ini` `SArchiveList` >
   shipped default. Launcher-side order preservation in `write_profile_side` and passing
   `--profile` on launch follow after `#10610`.
 - A name is opened from the highest layer that has it: the overwrite folder, then the mods

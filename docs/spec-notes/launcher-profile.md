@@ -45,7 +45,7 @@ The launcher's own text files, not a format read out of the original game:
 - `archives.txt`: archive names stored with the profile, one per line.
   `[design]` On non-`--mo2` starts with `--profile <name>`, the engine reads this
   file in order (skipping blank/`#`/`;` lines, deduplicating case-insensitively)
-  with precedence `NVF_VFS_ARCHIVES` > non-empty `archives.txt` > `NVForever.ini`
+  with precedence `NVF_ARCHIVE_ORDER` > non-empty `archives.txt` > `NVForever.ini`
   `SArchiveList` > shipped default (maintainer decision on #7235, 2026-12-29).
   *(The current launcher writer still sorts lines; preserving order and passing
   `--profile` from the launcher follow after `#10610`.)*

@@ -306,6 +306,12 @@ impl EngineHome {
             return Err(InstallError::Config(format!("invalid profile name: {name:?}")));
         }
         let profiles = self.root.join("profiles");
+        if std::fs::symlink_metadata(&profiles).is_ok_and(|m| m.file_type().is_symlink()) {
+            return Err(InstallError::Config(format!(
+                "profiles folder {} must not be a symlink",
+                profiles.display()
+            )));
+        }
         let dir = profiles.join(name);
         if std::fs::symlink_metadata(&dir).is_ok() {
             let base = std::fs::canonicalize(&profiles).map_err(|e| InstallError::Io(profiles.clone(), e))?;
@@ -822,7 +828,15 @@ pub fn is_within(inner: &Path, outer: &Path) -> bool {
 /// the file is missing, unreadable, or holds no entries.
 pub fn read_launcher_profile_archives(profile_dir: &Path) -> Option<(Vec<String>, PathBuf)> {
     let path = profile_dir.join("archives.txt");
+    if std::fs::symlink_metadata(&path).is_ok_and(|m| m.file_type().is_symlink()) {
+        let base = std::fs::canonicalize(profile_dir).ok()?;
+        let resolved = std::fs::canonicalize(&path).ok()?;
+        if !is_within(&resolved, &base) {
+            return None;
+        }
+    }
     let text = std::fs::read_to_string(&path).ok()?;
+    let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
     let mut seen = std::collections::HashSet::new();
     let mut out = Vec::new();
     for line in text.lines() {
@@ -1253,6 +1267,11 @@ c=2
             let escape = profiles.join("Escape");
             std::os::unix::fs::symlink(&outside, &escape).unwrap();
             assert!(home.launcher_profile_dir("Escape").is_err());
+
+            let linked_home = EngineHome::new(t.join("linked-home"));
+            std::fs::create_dir_all(&linked_home.root).unwrap();
+            std::os::unix::fs::symlink(&outside, linked_home.root.join("profiles")).unwrap();
+            assert!(linked_home.launcher_profile_dir("Default").is_err());
         }
         std::fs::remove_dir_all(&t).ok();
     }
@@ -1269,12 +1288,23 @@ c=2
 
         std::fs::write(
             &file,
-            "# header\n; another\nFallout - Textures.bsa\r\nModB.bsa\nmodb.BSA\nModA.bsa\n\n",
+            "\u{feff}Fallout - Textures.bsa\r\n# header\n; another\nModB.bsa\nmodb.BSA\nModA.bsa\n\n",
         )
         .unwrap();
         let (list, from) = read_launcher_profile_archives(&t).expect("non-empty list");
         assert_eq!(from, file);
         assert_eq!(list, ["Fallout - Textures.bsa", "ModB.bsa", "ModA.bsa"]);
+
+        #[cfg(unix)]
+        {
+            let outside_dir = tmp("profile-archives-outside");
+            let outside_file = outside_dir.join("archives.txt");
+            std::fs::write(&outside_file, "Outside.bsa\n").unwrap();
+            std::fs::remove_file(&file).unwrap();
+            std::os::unix::fs::symlink(&outside_file, &file).unwrap();
+            assert!(read_launcher_profile_archives(&t).is_none());
+            std::fs::remove_dir_all(&outside_dir).ok();
+        }
         std::fs::remove_dir_all(&t).ok();
     }
 }

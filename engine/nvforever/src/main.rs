@@ -1152,6 +1152,7 @@ fn run_with_args(line: Vec<String>) -> AppExit {
     // Precedence: `ARCHIVE_ORDER_ENV` > non-empty profile `archives.txt` > NVForever.ini >
     // shipped default.
     if mo2.is_none() && !stock_benchmark {
+        let mut profile_archives_handled = false;
         if let Some(profile_name) = args.profile.as_deref() {
             let Some(home) = fnv_install::EngineHome::user() else {
                 eprintln!("error: no NVForever home folder found for --profile {profile_name}");
@@ -1164,7 +1165,10 @@ fn run_with_args(line: Vec<String>) -> AppExit {
                     return AppExit::error();
                 }
             };
-            if let Some((list, from)) = fnv_install::read_launcher_profile_archives(&profile_dir) {
+            if !profile_dir.is_dir() {
+                eprintln!("setup: launcher profile {} not found; using default archive list", profile_dir.display());
+            } else if let Some((list, from)) = fnv_install::read_launcher_profile_archives(&profile_dir) {
+                profile_archives_handled = true;
                 if std::env::var(fnv_vfs::ARCHIVE_ORDER_ENV).is_ok_and(|v| !v.trim().is_empty()) {
                     eprintln!("vfs: launcher profile archive list from {} not used: {} sets the whole order", from.display(), fnv_vfs::ARCHIVE_ORDER_ENV);
                 } else if fnv_vfs::set_archive_list(list.clone()).is_ok() {
@@ -1175,7 +1179,7 @@ fn run_with_args(line: Vec<String>) -> AppExit {
                 }
             }
         }
-        if !fnv_vfs::archive_list_overridden() {
+        if !profile_archives_handled && !fnv_vfs::archive_list_overridden() {
             if let Some((list, from)) = nvf_play::game_start::archive_list_for_run() {
                 if fnv_vfs::set_archive_list(list.clone()).is_ok() {
                     if std::env::var(fnv_vfs::ARCHIVE_ORDER_ENV).is_ok_and(|v| !v.trim().is_empty()) {
