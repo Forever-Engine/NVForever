@@ -1,7 +1,7 @@
 [[scenario]]
 name = "veronica-come-back"
 kind = "tool"
-source = "issue #10550 (player report R-F4P7WJGU, in our game: 'can't recruit veronica'): after 'Some other time' (VDialogueVeronicaVeronicaTopic008) the original offers Topic009 (0x0014679D) beside Goodbye in later talks [observed: p168na-p168nd]. It has a name and no line of its own and shares 0x001467B2, the line of Topic006 (INFC, dialogue.md §1.2)"
+source = "issue #10550 (player report R-F4P7WJGU, in our game: Veronica could not be hired): after VDialogueVeronicaVeronicaTopic008 the original offers Topic009 (0x0014679D) beside Goodbye in later talks [observed: p168na-p168nd]. It has a name and no line of its own and shares 0x001467B2, the line of Topic006 (INFC, dialogue.md §1.2)"
 note = "That choosing Topic009 says 0x001467B2 is [hypothesis: probe p212]; if p212 shows another line, change GameData::lines_tried and this expectation together. The hire path after it is the one from Topic006 in companion-veronica.actions.json [hypothesis: the shared line offers the same choices]"
 areas = ["dialogue"]
 paths = ["crates/fnv-game/walkthrough/veronica-come-back.actions.json", "crates/fnv-game/src/dialogue.rs", "crates/fnv-game/src/data.rs"]

@@ -3676,6 +3676,10 @@ pub struct Game<'a> {
     /// said has finished ([`Game::break_off_after_line`]: the player walked away); taken
     /// when the line ends or the conversation does. Not saved.
     pub(crate) break_after_line: Option<&'static str>,
+    /// The line the player chose last in this conversation (or the failure line a Fallout 3
+    /// speech challenge said instead), while it is said: cut by the conversation's end, it
+    /// still teaches its Add Topics ([`Game::end_dialogue_as`], #10550). Not saved.
+    pub(crate) chosen_line: Option<FormId>,
     /// The actor that last answered the player's own talk with its Goodbye greeting, and
     /// the package it was in then ([`Game::greeted_in`]). Not saved.
     pub(crate) greeted_in: Option<(FormId, Option<FormId>)>,
@@ -5477,6 +5481,7 @@ impl<'a> Game<'a> {
             conversation_restarts: BTreeMap::new(),
             last_line_said: None,
             break_after_line: None,
+            chosen_line: None,
             greeted_in: None,
             coop_talk_kill: true,
             coop_listen_boost: BTreeMap::new(),
