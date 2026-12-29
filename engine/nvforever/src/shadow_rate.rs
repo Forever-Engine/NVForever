@@ -906,7 +906,7 @@ mod tests {
             let view = world.spawn((Camera3d::default(), Camera::default())).id();
             world.spawn((DirectionalLight { shadow_maps_enabled: true, ..default() }, cascades(view, count)));
             let system = world.register_system(hold_cascades);
-            let mut run = |world: &mut World| (0..8).map(|_| {
+            let run = |world: &mut World| (0..8).map(|_| {
                 world.run_system(system).unwrap();
                 world.resource::<HoldDirectionalShadowMaps>().0
             }).collect::<Vec<u32>>();
