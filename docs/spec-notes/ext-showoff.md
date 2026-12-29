@@ -770,3 +770,38 @@ PROBE|lastpin_after_exit|mm=0 locked=1 pins=0 c1i=1 cpbrk=1 cmc=2
 opening and explicit Exit. Use the session target, never the object's identity.
 Practice uses a null caller throughout (only Exit probed). Generic teardown and
 unlocks outside the menu do not synthesize a ShowOff action.
+
+## Review Graduation Batch (2026-12-28)
+
+Clean-room black-box observation in Fallout: New Vegas 1.4.0.525 (`040020D0`) + xNVSE
+6.4.9 + JIP LN 57.30 + JohnnyGuitarNVSE 528 + ShowOffNVSE 184, `GSDocMitchellHouse`
+(`0x00103DF9`), 10 official base masters, isolated staging copy (`harness.py emit` on
+`tools/capture/nvse/catalogs/review_grad_jg_jip_showoff_20261228.json`, probe
+`rg26_06_showoff_reset_fade_vats`; zero DLL, PDB, or third-party source
+consulted):
+
+```text
+PROBE|rg26_06_showoff_reset_fade_vats|ri=0,1,0,0|fd=0,-1,-1|vt=1,0,0
+PROBE|rg26_06b_showoff_sayto_status_clear|st=1,1|cmb=0|st3=0,0,0|clr2=1,0,0|clr1=1,0
+```
+
+- **`ResetInteriorAlt` / `IWantThisRoomCleanRightNow`**: exterior `CELL` (`0x000DDF1C`)
+  returns `0`, interior `CELL` (`0x000B9352`) returns `1`, and non-`CELL` (`0x00015169`)
+  returns `0` (`ri=0,1,0,0`), confirming exterior-cell refusal [observed].
+- **`GetActorFadeState`**: loaded actor (`DocMitchellRef` `0x00104C0F`) returns `0`,
+  unloaded actor (`Trudy` `0x00104C6D`) returns `-1`, and non-actor reference (`0x00103E61`)
+  returns `-1` (`fd=0,-1,-1`) [observed]; non-zero fade states remain unbuilt in NVForever.
+- **`GetVATSTargetable`**: loaded living actor returns `1`, unloaded actor returns `0`,
+  and non-actor door reference without destruction data returns `0` (`vt=1,0,0`)
+  [observed]; engage range and LOS remain unchecked in NVForever.
+- **`SayTo_GetTopic` / `SayTo_GetTopicInfo`**, **`GetNumCombatActorsFromActor`**,
+  **`IsPlayerLookingAround`**, **`PlayerIsDrinkingPlacedWater`**, and
+  **`PlayerHasNightVisionActive`**: all return `0` in their silent / out-of-combat /
+  stationary / not-drinking / unscoped-daytime baselines (`st=1,1|cmb=0|st3=0,0,0`)
+  [observed]; active-speech, combat-ally, turn-threshold, drink-window, and night-window
+  edge cases remain [hypothesis].
+- **`ClearShowOffSavedData`** (discrepancy): starting `"*rg26_tmp"`, `"_rg26_pub"`, and
+  `"rg26_prv"` on `Player` and calling `ClearShowOffSavedData 0 2` cleared both
+  `"_rg26_pub"` and `"rg26_prv"` (`clr2=1,0,0`) while leaving `"*rg26_tmp"` alive; NVForever
+  currently clears only `_`-prefixed timers for mode `2`, so this row stays in `review`
+  pending follow-up.

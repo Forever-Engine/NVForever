@@ -151,9 +151,14 @@ not decode yet.
   `PROBE|w6d2_26_quest_flag_5_clear_and_all_bits|vcg(0=1,4=1,5=0->on:1->off:0)|vms5=0->1|ds=1,0|f7=0->1,f8=0`
   (running named `VCG01` starts with flag 5 = `0`, `SetQuestFlag 5 1` sets `1`,
   `SetQuestFlag 5 0` clears back to `0`, `VMS01` `0->1`, unnamed running `VDeadSea` `1,0`,
-  flag 7 `0->1`, OOB flag 8 `0`); no DLL or source consulted; hypothesis: the
-  completed/displayed-objective fallback when flag 5 was not explicitly overridden].
-- 7 is unknown and reads as a script set it.
+  flag 7 `0->1`, OOB flag 8 `0`); 2026-12-28 `GSDocMitchellHouse` (`0x00103DF9`), 10 official
+  base masters, isolated clean-room staging copy (`tools/capture/nvse/catalogs/review_grad_jg_jip_showoff_20261228.json`,
+  `rg26_04_jip_quest_obj_perks_flag`):
+  `PROBE|rg26_04_jip_quest_obj_perks_flag|f5=0,0,1,1|f7=1,0|act=2:10|qo=1/1|qs=1/1`
+  (confirming on `0x000E37E7` that flag 5 is `0` unstarted, `0` started without objectives,
+  `1` once an objective is displayed, and `1` when completed, and flag 7 toggles `1` then `0`);
+  no DLL, PDB, or third-party source consulted].
+- 7 toggles `0`/`1` as set by `SetQuestFlag` (`f7=1,0` observed above).
 
 ## 9. Factions, cells, waters, sounds
 
