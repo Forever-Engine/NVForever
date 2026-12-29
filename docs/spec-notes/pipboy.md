@@ -778,8 +778,14 @@ is the top left 85 × 92 of `head.dds`) [observed].
     abilities only `0x00062696` has the flag [observed: `fnvtool esm decode`, FalloutNV.esm].
     That the original goes by the flag is a [hypothesis]. Another rule that may fit the same
     eleven cases: an ability is listed for effects shown by their name (MGEF flag Display Name
-    Only) and not for value changes [hypothesis]. An ability that has the one and not the other
-    would tell them apart. A detrimental effect (MGEF flag)
+    Only) and not for value changes [hypothesis]. Of all abilities in FalloutNV.esm, its
+    four story add-ons and Fallout3.esm only `0x00062696` has the flag, so the flag alone
+    cannot tell the two apart; `EDERadioBroadcast` (`0x0015F8DA`) can: it has no flag but an
+    effect shown by its name [observed: `fnvtool esm decode`, reported in #10476]. Of what the
+    engine gives the player, radiation sickness and the Hardcore stages at 200 to 800 are of
+    type Disease and the withdrawals of type Addiction, so they are listed; the lethal 1000
+    stages (`0x00033597`, `0x0015FA20`, `0x0015FA25`, `0x0015FA2A`) are abilities without the
+    flag and are not [observed: the same]. A detrimental effect (MGEF flag)
     is written with a minus [hypothesis]. "No Effects" when there is none [hypothesis:
     the words].
 - **Lists** (S.P.E.C.I.A.L., Skills, Perks): 35, 110, 325 / 350 / 420 wide (25 / 50 more
