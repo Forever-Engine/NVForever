@@ -426,17 +426,19 @@ fn refresh_current_climate_bumps_generation_and_overlays_session_climate_edits()
     // Edit climate traits, textures, model, and weather table in session.
     q(
         &mut g,
-        "SetClimateTraitNumeric ClimateAlpha 0 300\n\
-         SetClimateTraitNumeric ClimateAlpha 1 420\n\
-         SetClimateTraitNumeric ClimateAlpha 2 1080\n\
-         SetClimateTraitNumeric ClimateAlpha 3 1200\n\
-         SetClimateTraitNumeric ClimateAlpha 4 77\n\
-         SetClimateTraitNumeric ClimateAlpha 5 3\n\
-         SetClimateTraitNumeric ClimateAlpha 6 5\n\
-         SetClimateSunTexture ClimateAlpha \"sky\\custom_sun.dds\"\n\
-         SetClimateSunGlareTexture ClimateAlpha \"sky\\custom_glare.dds\"\n\
-         SetClimateNightSkyModel ClimateAlpha \"sky\\custom_stars.nif\"\n\
-         ClimateAddWeatherType ClimateAlpha TestWeatherStorm 90",
+        concat!(
+            "SetClimateTraitNumeric ClimateAlpha 0 300\n",
+            "SetClimateTraitNumeric ClimateAlpha 1 420\n",
+            "SetClimateTraitNumeric ClimateAlpha 2 1080\n",
+            "SetClimateTraitNumeric ClimateAlpha 3 1200\n",
+            "SetClimateTraitNumeric ClimateAlpha 4 77\n",
+            "SetClimateTraitNumeric ClimateAlpha 5 3\n",
+            "SetClimateTraitNumeric ClimateAlpha 6 5\n",
+            "SetClimateSunTexture ClimateAlpha \"sky\\custom_sun.dds\"\n",
+            "SetClimateSunGlareTexture ClimateAlpha \"sky\\custom_glare.dds\"\n",
+            "SetClimateNightSkyModel ClimateAlpha \"sky\\custom_stars.nif\"\n",
+            "ClimateAddWeatherType ClimateAlpha TestWeatherStorm 90",
+        ),
     );
 
     // RefreshCurrentClimate returns 0, preserves GetCurrentClimate, and increments generation.
@@ -474,4 +476,15 @@ fn refresh_current_climate_bumps_generation_and_overlays_session_climate_edits()
     assert_eq!(g.current_climate(), None);
     assert_eq!(num(&mut g, "RefreshCurrentClimate"), 0.0);
     assert_eq!(g.climate_refresh_gen(), 3);
+}
+
+#[test]
+fn climate_refresh_generation_survives_session_transfer() {
+    let f = fixture();
+    let mut startup = game(&f);
+    startup.other.jip12.climate_refresh_gen = 7;
+    let mut loaded = game(&f);
+    assert_eq!(loaded.other.jip12.climate_refresh_gen, 0);
+    loaded.put_session(startup.take_session());
+    assert_eq!(loaded.other.jip12.climate_refresh_gen, 7);
 }
