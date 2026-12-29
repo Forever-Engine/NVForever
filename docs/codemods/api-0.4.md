@@ -444,23 +444,25 @@ local angle, err = vehicles.set_pivot_target(vehicle, "hinge", {
 })
 ```
 
-Use pitch for X rotation or yaw for Z. A full turn takes the shortest route
-across the seam. A smaller range clamps the target to its stops. Use a
-nonempty node name of up to 44 bytes without control characters, finite limits
-within ±1000 radians spanning at most one turn, and a rate up to 500.
+Use pitch for X rotation or yaw for Z. A span within 0.00001 radians of a
+full turn takes the shortest route across the seam. A smaller range outside
+that tolerance clamps the target to its stops. Use a nonempty node name of up to
+44 bytes without control characters, finite limits within ±1000 radians spanning
+at most one turn plus the tolerance, and a rate up to 500.
 Each vehicle has up to 16 pivots within its 64 part overrides. Pending writes
 count in call order. A write beyond either limit returns an error. A direct
 `vehicles.set_part_transform` on that node ends the pivot. Other parts keep
 their direct transforms. Travel resets the driven rotations. In Rust use
-`vehicle_motion::set_pivot_target` and `PivotTarget`.
+`vehicle_pivots::set_pivot_target` and `PivotTarget`.
 
 ## Drawing between movement samples
 
 Compiled motion mods can read `motion_types::draw_clock()` in
 `on_pose_finalize`. It returns movement steps completed minus one plus the
-engine's render fraction. In prepare it reports the previous measured frame,
-even when the claimed actor had no loaded skeleton.
-It returns zero before the first measurement and outside the motion tier.
+engine's render fraction. Playing frames with a pose or movement claim update
+the clock even when the actor has no loaded skeleton. Prepare sees the previous
+measurement. The clock returns zero before the first measurement and outside
+the motion tier.
 
 ```rust
 let t = motion_types::draw_clock();

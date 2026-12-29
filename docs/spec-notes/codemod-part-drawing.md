@@ -8,12 +8,14 @@ per second. The host clamps the target, returns the current angle and stages the
 change. A new pivot starts at zero, constrained to its stops on application.
 
 [design] During play the angle advances by at most rate times elapsed frame seconds,
-capped at 0.25 seconds per frame. A full turn takes the shortest route.
+capped at 0.25 seconds per frame. Spans within 0.00001 radians of a full turn
+in either direction take the shortest route.
 A direct transform on the node releases the pivot. Travel resets driven rotations.
 Releasing a vehicle removes its pivots.
 
 [design] The compiled motion tier reads the number of completed physics steps
 minus one plus the render fraction. The result is nonnegative and defaults to
 zero before a measurement or outside motion. Prepare sees the previous measurement.
-Finalize sees the current frame. Capture appends a clock answer only for a query,
-preserving the earlier answer order and tags.
+Finalize sees the current frame. Only playing frames with pose or movement claims
+publish the clock, even if no skeleton is loaded. Capture appends a clock answer
+only for a query, preserving the earlier answer order and tags.

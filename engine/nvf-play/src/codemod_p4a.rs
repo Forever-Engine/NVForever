@@ -276,6 +276,13 @@ impl Phase4aBridge {
             .insert(mod_id.into(), root);
     }
 
+    /// Actors to track for drawing and whether any movement claim is active.
+    pub fn draw_claims(&self) -> (HashSet<u32>, bool) {
+        let inner = self.lock();
+        let actors = inner.pose.values().map(|(actor, _)| *actor).collect();
+        (actors, !inner.movement.is_empty())
+    }
+
     /// Pose claims in (mod, generation, token) order.
     pub fn pose_claims(&self) -> Vec<PoseClaimInfo> {
         self.lock()

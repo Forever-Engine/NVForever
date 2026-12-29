@@ -166,7 +166,7 @@ pub const CAPABILITIES: &[CapabilityDescriptor] = &[
     v02(
         "vehicles.control",
         "Spawn and drive vehicles",
-        &["vehicles", "vehicle-motion"],
+        &["vehicles", "vehicle-pivots"],
     ),
     v03(
         "net.sync",
@@ -416,7 +416,7 @@ const V04_UNGATED: &[&str] = &["motion-types", "lang-v04"];
 
 /// Gated interfaces in `nvforever:api@0.4.0`.
 const V04_GATED: &[&str] = &[
-    "vehicle-motion",
+    "vehicle-pivots",
     "pose-control",
     "movement-control",
     "anim-assets",
@@ -565,7 +565,7 @@ pub(crate) fn import_any_permissions(
         "content" | "quests-world" | "rpg-economy" | "status-effects" => &["content.define"],
         "ai-patrols" => &["ai.control"],
         "dialogue-audio" => &["dialogue.write"],
-        "vehicles" | "vehicle-motion" => &["vehicles.control"],
+        "vehicles" | "vehicle-pivots" => &["vehicles.control"],
         "coop-net" => &["net.sync"],
         "world-builder" => &["world.build"],
         "actor-query" => &["game.read"],
@@ -665,6 +665,19 @@ pub(crate) fn import_permission(interface: &str, function: Option<&str>) -> Opti
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn vehicle_pivots_require_vehicle_control_in_v04() {
+        assert_eq!(
+            import_rule(ApiVersion::V04, (0, 4, 0), "vehicle-pivots").unwrap(),
+            ImportRule::Gated
+        );
+        assert_eq!(
+            import_permission("vehicle-pivots", Some("set-pivot-target")),
+            Some("vehicles.control")
+        );
+        assert!(import_rule(ApiVersion::V031, (0, 4, 0), "vehicle-pivots").is_err());
+    }
 
     #[test]
     fn visual_share_is_a_gated_0_3_interface_under_visual_bones() {

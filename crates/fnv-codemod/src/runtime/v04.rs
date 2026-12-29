@@ -27,7 +27,7 @@ pub(super) use wit_v04::nvforever::api0_4_0::{
     anim_assets, anim_events, anim_ik_v04, camera_cinematic, combat_vats, content_v04,
     dialogue_v04, events_v04, external_bridge, forms_v04, motion_debug, motion_kernels,
     motion_types, movement_control, physical_rig, pose_control, procedural_gfx, radio_audio,
-    vehicle_motion, vfx_render_v04, world_builder_v04, world_destruct,
+    vehicle_pivots, vfx_render_v04, world_builder_v04, world_destruct,
 };
 pub(super) use wit_v04::nvforever::api0_4_0::{actor_control_v04, coop_revive_v04, lang_v04, screen_v04, second_action_v04, split_premades_v04, world_read_v04};
 pub(super) use wit_v04::{CodeModHostV04, CodeModHostV04Pre};
@@ -221,16 +221,16 @@ impl motion_types::Host for Data {
     }
 }
 
-impl vehicle_motion::Host for Data {
+impl vehicle_pivots::Host for Data {
     fn set_pivot_target(
         &mut self,
         handle: super::v02::modifier_types::OwnedHandle,
         node: String,
-        spec: vehicle_motion::PivotTarget,
+        spec: vehicle_pivots::PivotTarget,
     ) -> Result<f32, types::Error> {
-        self.v04_claim_stage("vehicle-motion", "vehicles.control")?;
+        self.v04_claim_stage("vehicle-pivots", "vehicles.control")?;
         let token = self.check_handle(handle, HandleKind::Vehicle)?;
-        let vehicle_motion::PivotTarget {
+        let vehicle_pivots::PivotTarget {
             pitch,
             lower,
             upper,
@@ -245,7 +245,7 @@ impl vehicle_motion::Host for Data {
             || rate > 500.0
             || node.len() > 44
             || node.contains(char::is_control)
-            || upper - lower > std::f32::consts::TAU + 0.00001
+            || (upper - lower > std::f32::consts::TAU && !crate::phase2d::full_turn(lower, upper))
         {
             return Err(invalid_arg("invalid pivot limits, node or rate"));
         }

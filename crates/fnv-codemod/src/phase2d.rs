@@ -281,14 +281,31 @@ pub enum Phase2dAction {
 /// Each overridden part maps to its current pivot angle, or None for a direct write.
 pub type PartAngles = std::collections::BTreeMap<String, Option<f32>>;
 
+/// Whether the stops span one turn within the input tolerance.
+pub fn full_turn(lower: f32, upper: f32) -> bool {
+    use std::f32::consts::TAU;
+    (TAU - 0.00001..=TAU + 0.00001).contains(&(upper - lower))
+}
+
 /// Apply the same angular stops when staging a pivot and when drawing it.
 pub fn pivot_angle_in_range(angle: f32, lower: f32, upper: f32) -> f32 {
-    let angle = if upper - lower >= std::f32::consts::TAU {
+    let angle = if full_turn(lower, upper) {
         lower + (angle - lower).rem_euclid(std::f32::consts::TAU)
     } else {
         angle
     };
     angle.clamp(lower, upper)
+}
+
+#[test]
+fn pivot_stops_allow_rounding_on_either_side_of_one_turn() {
+    use std::f32::consts::TAU;
+    for span in [TAU - 0.00001, TAU, TAU + 0.00001] {
+        assert!(full_turn(0.0, span));
+        assert!((pivot_angle_in_range(-0.25, 0.0, span) - (TAU - 0.25)).abs() < 1e-6);
+    }
+    assert_eq!(pivot_angle_in_range(-0.25, 0.0, TAU - 0.00002), 0.0);
+    assert!(!full_turn(0.0, TAU + 0.00002));
 }
 
 pub trait Phase2dHost: Send + Sync {

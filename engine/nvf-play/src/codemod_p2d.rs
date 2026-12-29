@@ -55,8 +55,7 @@ impl Pivot {
     fn advance(&mut self, dt: f32) -> PartTransform {
         let step = self.rate * dt;
         let mut delta = self.target - self.angle;
-        let wrap = self.upper - self.lower >= std::f32::consts::TAU;
-        if wrap {
+        if fnv_codemod::phase2d::full_turn(self.lower, self.upper) {
             delta = delta.sin().atan2(delta.cos());
         }
         self.angle += delta.clamp(-step, step);
@@ -94,6 +93,15 @@ fn pivot_rate_limits_and_wrap() {
     p.target = -3.1;
     p.advance(0.1);
     assert!((p.angle + 3.1).abs() < 0.001);
+
+    p.lower = 30.0;
+    p.upper = (30.0 + std::f64::consts::TAU) as f32;
+    p.angle = 30.01;
+    p.target = 36.27;
+    p.advance(0.005);
+    assert!((p.angle - 30.005).abs() < 0.00001);
+    p.advance(0.1);
+    assert!((p.angle - p.target).abs() < 0.00001);
 }
 
 pub(crate) struct VehicleSeatSnapshot {
