@@ -304,16 +304,21 @@ pub fn tweak_order(o: Option<Offer>, script: Option<&ScriptState>) -> Option<Off
     })
 }
 
-/// The ITEMS page's selected row's offer, now.
-pub fn current(active: &ActiveMenu, sim: &mut SimState, script: Option<&ScriptState>) -> Option<Offer> {
+fn offer_for(
+    active: &ActiveMenu,
+    sim: &mut SimState,
+    script: Option<&ScriptState>,
+    item: FormId,
+    pick: Pick,
+    equipped: bool,
+) -> Option<Offer> {
     let m = active.0.as_ref().filter(|m| m.mode == Mode::Inventory)?;
-    let r = m.list(Side::Player).rows.get(m.selected[Side::Player as usize])?;
     let groups: Vec<(FormId, Extra, i32)> = sim.world.inventory_mut(FormId::PLAYER_REF).map(|i| i.groups().collect()).unwrap_or_default();
     // The item's repair list, and with Jury Rigging the like items carried
     // (`fnv_game::Game::player_repair_list`, perk-entry-points.md §9).
-    let list = script.and_then(|s| s.rt.as_ref()).map(|rt| rt.game.player_repair_list(r.item, groups.iter().map(|g| g.0))).unwrap_or_default();
+    let list = script.and_then(|s| s.rt.as_ref()).map(|rt| rt.game.player_repair_list(item, groups.iter().map(|g| g.0))).unwrap_or_default();
     let kits = script.and_then(|s| s.rt.as_ref()).filter(|rt| rt.game.tweaks.repair_kits_in_list);
-    let o = offer(&groups, &sim.world, &list, r.item, r.pick(), r.equipped).map(|o| match kits {
+    let o = offer(&groups, &sim.world, &list, item, pick, equipped).map(|o| match kits {
         Some(rt) => with_kits(o, &groups, &sim.world, &|i| rt.game.is_weapon_repair_kit(i)),
         None => o,
     });
@@ -327,6 +332,13 @@ pub fn current(active: &ActiveMenu, sim: &mut SimState, script: Option<&ScriptSt
         o
     })
     .filter(|o| !o.parts.is_empty())
+}
+
+/// The ITEMS page's selected row's offer, now.
+pub fn current(active: &ActiveMenu, sim: &mut SimState, script: Option<&ScriptState>) -> Option<Offer> {
+    let m = active.0.as_ref().filter(|m| m.mode == Mode::Inventory)?;
+    let r = m.list(Side::Player).rows.get(m.selected[Side::Player as usize])?;
+    offer_for(active, sim, script, r.item, r.pick(), r.equipped)
 }
 
 const REPAIR_LIST_PATH: &str = "RepairMenu/GLOW_BRANCH/RM_MainRect/RM_RepairList";
@@ -417,11 +429,20 @@ pub fn keys(
     let refresh = script.as_deref().and_then(|s| s.rt.as_ref()).map_or(0, |rt| rt.game.ui_refreshes().1);
     if std::mem::replace(&mut *last_refresh, refresh) != refresh {
         if let Some(session) = repair.0.as_mut() {
-            let live = current(&active, &mut sim, script.as_deref()).filter(|offer| {
-                offer.item == session.offer.item && offer.extra == session.offer.extra
+            let live = offer_for(
+                &active,
+                &mut sim,
+                script.as_deref(),
+                session.offer.item,
+                Pick::row(session.offer.extra.condition, session.offer.extra.mods),
+                session.offer.extra.equipped,
+            )
+            .filter(|offer| {
+                offer.extra == session.offer.extra
                     && if session.preview { !offer.parts.is_empty() } else { offer.usable() }
             });
             let Some(offer) = live else {
+                info!("pipboy repair: closed: UpdateRepairMenu found {} no longer repairable", session.offer.name);
                 repair.0 = None;
                 return;
             };
