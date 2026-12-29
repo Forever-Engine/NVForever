@@ -314,13 +314,33 @@ pub(crate) fn call(g: &mut Game<'_>, name: &str, subject: Option<FormId>, args: 
             }
             zero
         }
+        "cccsayto" => {
+            if let (Some(speaker), [XVal::Ref(target), XVal::Ref(topic), ..]) = (subject, args) {
+                let (listener, topic) = (FormId(*target), FormId(*topic));
+                if listener.0 != 0 && g.data.sig(topic) == Some(*b"DIAL") {
+                    if g.coop_replaying {
+                        g.coop_replay_say_to(speaker, listener, topic);
+                    } else {
+                        g.say_by_script(speaker, Some(listener), topic, true);
+                    }
+                }
+            }
+            zero
+        }
+        "cccrunresultscripts" => {
+            if let (Some(speaker), Some(XVal::Ref(topic))) = (subject, args.first()) {
+                let topic = FormId(*topic);
+                if g.data.sig(topic) == Some(*b"DIAL") {
+                    g.run_topic_results(speaker, FormId::PLAYER_REF, topic);
+                }
+            }
+            zero
+        }
         "cccsavedform" => XVal::Ref(0),
         "cccsetfollowstate"
         | "cccsetequipped"
         | "cccsetnccs"
         | "cccsms"
-        | "cccsayto"
-        | "cccrunresultscripts"
         | "cccloadnccs" => zero,
         _ => return None,
     };

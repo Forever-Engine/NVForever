@@ -1084,6 +1084,17 @@ impl<'a> Game<'a> {
         ], None);
     }
 
+    /// Select a single eligible line as for scripted speech, but only execute
+    /// its two result blocks. No voice, response queue or SayToDone event.
+    pub fn run_topic_results(&mut self, speaker: FormId, listener: FormId, topic: FormId) {
+        let Some(info) = self.choose_said_line(speaker, Some(listener), topic, true) else { return };
+        let data = self.data;
+        if let Some(def) = data.infos.get(&info) {
+            self.run_line_result(speaker, def, info, false);
+            self.run_line_result(speaker, def, info, true);
+        }
+    }
+
     pub(crate) fn run_line_result(&mut self, actor: FormId, def: &InfoDef, info: FormId, end: bool) {
         // A talk the host runs: its result scripts ran there. Only a line of this game's
         // own (trade, Caravan, chips) runs its script here (`crate::coop_party`).
