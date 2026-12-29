@@ -2916,8 +2916,21 @@ Gameplay, Progression and Social tabs (the pause menu's Lobby entry, between Co-
   40 % AP, faster under 20 % (the low-health heartbeat wins). The speed and AP perks apply to the sprint
   (docs/design/player-body.md §1.4a.4).
 - Command-line switches: `--sprint`, `--no-sprint`
+- INI-only `[Settings]` tuning keys in `NVForever.ini` (all default to the values above and survive Settings menu saves; `NVF_SPRINT_SPEED` and `NVF_SPRINT_AP_PER_SECOND` environment variables override when set):
+  - `sprint-speed`: base sprint speed multiplier (`1.0`–`3.0`, default `1.45`).
+  - `sprint-agility-bonus`: percentage points added per Agility point above 5 and subtracted per point below 5 (`0`–`15`, default `0`; effective speed never drops below `1.0`).
+  - `sprint-ap-cost`: Action Points spent per second (`0`–`1000`, default `10`; `0` for free sprinting).
+  - `sprint-min-ap`: minimum Action Points required to start sprinting when AP drain applies (`0`–`500`, default `0`).
+  - `sprint-while-reloading`: `1`/`true` allows sprinting while reloading (default `0`).
+  - `sprint-while-swapping`: `1`/`true` allows sprinting while holstering/swapping weapons (default `0`).
 - Off by default.
 - Registered in `engine/nvf-play/src/player.rs`
+
+### `sprint-ap-combat-only`: Sprint AP cost in combat only
+
+- On the page: On: sprinting only drains Action Points while in combat, allowing free sprinting while exploring. Off: always drains AP.
+- Off by default. Greyed while Sprint or the Global Toggle is off.
+- Registered in `engine/nvf-play/src/sprint.rs`
 
 ### `poker-tables`: Poker tables
 
