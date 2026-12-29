@@ -9,13 +9,17 @@ use std::hint::black_box;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use std::collections::HashMap;
+
+use eframe::egui;
 use fnv_install::mod_order::{self, ModLine};
 use fnv_install::EngineHome;
 
 use crate::app::scan::scan;
 use crate::app::{clash_notes, conflict_counts, load_mod_rows, shared_paths_text};
-use std::collections::HashMap;
+use crate::launch::{check_command_line, command_line_units, WINDOWS_COMMAND_LINE_MAX};
 use crate::modlist;
+use crate::mods_table::{self, ModRowCache, ModTableState};
 
 /// Synthetic 24-byte `TES4` header stub (magic + zeroed header fields, zero masters) so
 /// `plugins_in_tree` finds realistic `.esp` entries without shipping any game data.
@@ -310,6 +314,216 @@ impl Drop for TempBenchDir {
     }
 }
 
+/// Cached + virtualized Mods table timings collected by [`measure_virtualized_table`].
+#[derive(Clone, Debug)]
+pub(crate) struct CachedBenchReport {
+    pub(crate) row_count: usize,
+    pub(crate) rendered_rows: usize,
+    pub(crate) cache_rebuild: Duration,
+    pub(crate) visible_pass: Duration,
+    pub(crate) run_ui_avg: Duration,
+    pub(crate) frames: usize,
+}
+
+impl CachedBenchReport {
+    pub(crate) fn format_summary(&self) -> String {
+        let ms = |d: Duration| d.as_secs_f64() * 1000.0;
+        format!(
+            concat!(
+                "=== Virtualized Mods Table (X4a) ===\n",
+                "Rows: {} total, {} rendered per frame at 1180x760\n",
+                "ModRowCache::rebuild (O(N)):         {:.3} ms\n",
+                "visible_indices + display_order:     {:.3} ms\n",
+                "egui::Context::run_ui avg ({}f):     {:.3} ms/frame\n",
+            ),
+            self.row_count,
+            self.rendered_rows,
+            ms(self.cache_rebuild),
+            ms(self.visible_pass),
+            self.frames,
+            ms(self.run_ui_avg),
+        )
+    }
+}
+
+/// Measures `ModRowCache::rebuild`, single-pass `visible_indices` + `display_order`, and the
+/// average per-frame cost of headless `egui::Context::run_ui` rendering `render_virtual_table`
+/// at `1180x760` (1 warmup frame + `frames` timed frames).
+pub(crate) fn measure_virtualized_table(rows: &[ModLine], frames: usize) -> CachedBenchReport {
+    let t_cache = Instant::now();
+    let cache = ModRowCache::rebuild(rows, |i, _| {
+        let tag = if i % 3 == 0 { "ui, core" } else { "textures" };
+        let kind = if i % 4 == 0 { "Textures" } else { "Meshes" };
+        let clash = (i % 5, i % 3);
+        let compat = if i % 10 == 0 { "Warn" } else { "OK" };
+        (tag.to_string(), false, kind, clash, compat.to_string(), usize::from(i % 4 == 0))
+    });
+    let cache_rebuild = t_cache.elapsed();
+    black_box(&cache);
+
+    let t_vis = Instant::now();
+    let vis = mods_table::visible_indices(rows, false, |_, _| true);
+    let disp = mods_table::display_order(rows, &cache, &vis, None);
+    let visible_pass = t_vis.elapsed();
+    black_box(&disp);
+
+    let ctx = egui::Context::default();
+    let mut table = ModTableState::default();
+    let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1180.0, 760.0));
+    let mut rendered_rows = 0usize;
+
+    let run_once = |ctx: &egui::Context, table: &mut ModTableState| -> usize {
+        let mut count = 0usize;
+        let out = ctx.run_ui(
+            egui::RawInput { screen_rect: Some(screen), focused: true, ..Default::default() },
+            |ui| {
+                let res = mods_table::render_virtual_table(ui, "bench-virtual-table", table, &disp, None, |ui, _dp, idx, _cols| {
+                    let row = &rows[idx];
+                    let summary = &cache.rows[idx];
+                    if row.separator {
+                        ui.label(format!("{} ({})", row.name, summary.separator_group_count));
+                    } else {
+                        ui.label(&row.name);
+                        ui.label(summary.folder_kind);
+                        ui.label(&summary.joined_tags);
+                        ui.label(format!("{}/{}", summary.clash_counts.0, summary.clash_counts.1));
+                        ui.label(&summary.compat_label);
+                    }
+                });
+                count = res.rendered_range.len();
+            },
+        );
+        out.drop_without_applying_deltas();
+        count
+    };
+
+    // Warmup frame before timing.
+    let _ = run_once(&ctx, &mut table);
+
+    let timed = frames.max(1);
+    let t_ui = Instant::now();
+    for _ in 0..timed {
+        rendered_rows = run_once(&ctx, &mut table);
+    }
+    let run_ui_avg = t_ui.elapsed() / timed as u32;
+
+    CachedBenchReport {
+        row_count: rows.len(),
+        rendered_rows,
+        cache_rebuild,
+        visible_pass,
+        run_ui_avg,
+        frames: timed,
+    }
+}
+
+/// Result of measuring Windows `CreateProcessW` 32,767-char `--mod-layer` limit for one path
+/// layout profile (MO2 parity plan X0, #7235).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct CmdLineThreshold {
+    pub(crate) profile: &'static str,
+    pub(crate) example_layer: String,
+    pub(crate) max_mods: usize,
+    pub(crate) units_at_max: usize,
+    pub(crate) units_at_max_plus_1: usize,
+    pub(crate) units_at_1800: usize,
+}
+
+impl CmdLineThreshold {
+    pub(crate) fn format_row(&self) -> String {
+        format!(
+            "  - {:<34} max={:>4} mods (units={:>5}, +1={:>5}), @1800={:>6} units  e.g. {}",
+            self.profile,
+            self.max_mods,
+            self.units_at_max,
+            self.units_at_max_plus_1,
+            self.units_at_1800,
+            self.example_layer,
+        )
+    }
+}
+
+/// Formats `exe` and `mod_layers` into exact Windows-style UTF-16 command-line unit counts using
+/// [`crate::launch::command_line_units`] and [`crate::launch::check_command_line`].
+pub(crate) fn measure_windows_cmdline_thresholds() -> Vec<CmdLineThreshold> {
+    let exe = Path::new(r"C:\Users\Player\AppData\Local\Programs\NVForever\nvforever.exe");
+    let args: Vec<String> = Vec::new();
+
+    let profiles: [(&'static str, &'static str, usize, bool); 4] = [
+        (
+            "localappdata + 30-char names",
+            r"C:\Users\Player\AppData\Local\NVForever\mods",
+            30,
+            false,
+        ),
+        (
+            "localappdata + 60-char names",
+            r"C:\Users\Player\AppData\Local\NVForever\mods",
+            60,
+            false,
+        ),
+        (
+            "short C:\\NVF + 30-char names",
+            r"C:\NVF\mods",
+            30,
+            false,
+        ),
+        (
+            "localappdata + Mod_0000 bench",
+            r"C:\Users\Player\AppData\Local\NVForever\mods",
+            0,
+            true,
+        ),
+    ];
+
+    profiles
+        .into_iter()
+        .map(|(profile, base, name_len, bench_names)| {
+            let make_layer = |i: usize| -> PathBuf {
+                let name = if bench_names {
+                    format!("Mod_{i:04}")
+                } else {
+                    let prefix = format!("NexusMod_{i:04}_");
+                    let pad = name_len.saturating_sub(prefix.len());
+                    format!("{prefix}{}", "a".repeat(pad))
+                };
+                PathBuf::from(format!(r"{base}\{name}"))
+            };
+
+            let all_1800: Vec<PathBuf> = (0..1800).map(make_layer).collect();
+            let mut max_mods = 0usize;
+            for n in 1..=1800 {
+                if check_command_line(exe, &args, &all_1800[..n], true).is_ok() {
+                    max_mods = n;
+                } else {
+                    break;
+                }
+            }
+            let units_at_max = command_line_units(exe, &args, &all_1800[..max_mods]);
+            let units_at_max_plus_1 = command_line_units(exe, &args, &all_1800[..(max_mods + 1).min(1800)]);
+            let units_at_1800 = command_line_units(exe, &args, &all_1800);
+
+            CmdLineThreshold {
+                profile,
+                example_layer: all_1800[0].display().to_string(),
+                max_mods,
+                units_at_max,
+                units_at_max_plus_1,
+                units_at_1800,
+            }
+        })
+        .collect()
+}
+
+pub(crate) fn format_x0_report(rows: &[CmdLineThreshold]) -> String {
+    let mut out = format!("=== X0 Windows Command-Line Thresholds (limit = {WINDOWS_COMMAND_LINE_MAX} UTF-16 units) ===\n");
+    for r in rows {
+        out.push_str(&r.format_row());
+        out.push('\n');
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -329,6 +543,59 @@ mod tests {
         assert!(report.notes_present > 0, "expected non-zero mod notes");
         assert!(report.clashing_mods > 0, "expected non-zero clashing mods");
         assert!(report.clash_pairs > 0, "expected non-zero clash pairs");
+    }
+
+    #[test]
+    fn virtualized_table_bench_runs_on_small_list() {
+        let mut rows = Vec::new();
+        for i in 0..40 {
+            if i % 10 == 0 {
+                rows.push(ModLine::divider(format!("Group {:02}", i / 10)));
+            }
+            rows.push(ModLine::module(format!("Mod_{i:04}"), true));
+        }
+        let report = measure_virtualized_table(&rows, 2);
+        assert_eq!(report.row_count, 44);
+        assert!(report.rendered_rows > 0 && report.rendered_rows <= 44);
+        assert!(report.format_summary().contains("Virtualized Mods Table"));
+    }
+
+    #[test]
+    fn x0_windows_command_line_thresholds_are_deterministic() {
+        let rows = measure_windows_cmdline_thresholds();
+        assert_eq!(rows.len(), 4);
+        for r in &rows {
+            assert!(r.max_mods > 0 && r.max_mods < 1800, "unexpected max_mods for {}: {}", r.profile, r.max_mods);
+            assert!(r.units_at_max <= WINDOWS_COMMAND_LINE_MAX, "units_at_max exceeded limit for {}", r.profile);
+            assert!(r.units_at_max_plus_1 > WINDOWS_COMMAND_LINE_MAX, "units_at_max_plus_1 did not exceed limit for {}", r.profile);
+            assert!(r.units_at_1800 > WINDOWS_COMMAND_LINE_MAX, "1800 mods should exceed Windows limit for {}", r.profile);
+        }
+        // Short custom path supports strictly more mods than default %LOCALAPPDATA% with 30-char names.
+        assert!(rows[2].max_mods > rows[0].max_mods);
+        // 30-char names support strictly more mods than 60-char names at the same base path.
+        assert!(rows[0].max_mods > rows[1].max_mods);
+        // Synthetic Mod_0000 names fit strictly more mods than 30-char names at the same base path.
+        assert!(rows[3].max_mods > rows[0].max_mods);
+    }
+
+    #[test]
+    #[ignore = "1,836-row virtualized table & X0 report; run with -- --ignored measure_1836_virtualized_table --nocapture"]
+    fn measure_1836_virtualized_table() {
+        let tmp = TempBenchDir::new("1836-virt").expect("create temp bench dir");
+        build_synthetic_home(tmp.path(), 1800).expect("build 1800-mod synthetic home");
+        let legacy = measure_home(tmp.path());
+        println!("{}", legacy.format_summary());
+
+        let home = EngineHome::new(tmp.path().to_path_buf());
+        let rows = load_mod_rows(&home);
+        let virt = measure_virtualized_table(&rows, 20);
+        println!("{}", virt.format_summary());
+
+        let x0 = measure_windows_cmdline_thresholds();
+        println!("{}", format_x0_report(&x0));
+
+        assert_eq!(rows.len(), 1836);
+        assert!(virt.rendered_rows < 80, "expected virtualized window < 80 rows, got {}", virt.rendered_rows);
     }
 
     #[test]

@@ -40,6 +40,8 @@ mod mod_archive;
 mod mod_select;
 #[cfg(feature = "desktop")]
 mod modlist;
+#[cfg(feature = "desktop")]
+pub(crate) mod mods_table;
 #[cfg(all(test, feature = "desktop"))]
 mod mods_bench;
 #[cfg(any(feature = "mobile", test))]
