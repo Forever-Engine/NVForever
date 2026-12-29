@@ -716,10 +716,12 @@ impl Game<'_> {
         if value.is_finite() { value.clamp(0.0, 1.0) } else { 0.0 }
     }
 
+    /// Raw trigger pressed bitmask (bit 0 = left, bit 1 = right) combining physical
+    /// trigger threshold and `HoldTrigger`, before `DisableTrigger` suppression.
     fn trigger_mask(&self) -> u8 {
         let p = &self.jip2.told.pad;
-        let left = !p.disabled_triggers[0] && (p.held_triggers[0] || p.triggers[0] >= TRIGGER_PRESS_THRESHOLD);
-        let right = !p.disabled_triggers[1] && (p.held_triggers[1] || p.triggers[1] >= TRIGGER_PRESS_THRESHOLD);
+        let left = p.held_triggers[0] || p.triggers[0] >= TRIGGER_PRESS_THRESHOLD;
+        let right = p.held_triggers[1] || p.triggers[1] >= TRIGGER_PRESS_THRESHOLD;
         u8::from(left) | (u8::from(right) << 1)
     }
 
@@ -742,19 +744,25 @@ impl Game<'_> {
         self.trigger_edges(now);
     }
 
+    /// Update raw held-trigger history and dispatch `triggerdown` / `triggerup` only
+    /// for real transitions on non-disabled triggers [design: disabling a physically held
+    /// trigger does not synthesize a fake `triggerup`, re-enabling a still-held trigger
+    /// does not synthesize a fake `triggerdown`, and transitions occurring while disabled
+    /// update history silently without dispatching].
     fn trigger_edges(&mut self, now: u8) {
         let before = std::mem::replace(&mut self.jip.triggers_held, now);
         let changed = now ^ before;
         if changed == 0 {
             return;
         }
+        let disabled = self.jip2.told.pad.disabled_triggers;
         let jip = self.jip.handlers.iter().any(|h| h.event == "triggerdown" || h.event == "triggerup");
         if !jip {
             return;
         }
         for code in 0u8..2 {
             let bit = 1u8 << code;
-            if changed & bit == 0 {
+            if changed & bit == 0 || disabled[usize::from(code)] {
                 continue;
             }
             let down = now & bit != 0;

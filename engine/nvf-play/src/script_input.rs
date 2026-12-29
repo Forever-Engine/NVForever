@@ -30,7 +30,18 @@ impl Plugin for ScriptInputPlugin {
             .add_message::<MouseWheel>()
             .configure_sets(PreUpdate, ScriptInputSet.after(bevy::input::InputSystems).after(crate::codemods::FrameBegin).before(crate::pipboy::TouchPointerSet))
             // [design, #2200] Scripts see consumed switching presses as absent too.
-            .add_systems(PreUpdate, sync_script_pad_block.in_set(ScriptInputSet).before(script_input))
+            // Order `sync_script_pad_block` before every filtered ActionPads consumer in PreUpdate
+            // (menu translation, binding resolver, ask-hold settling, pointer follow, and script_input).
+            .add_systems(
+                PreUpdate,
+                sync_script_pad_block
+                    .in_set(ScriptInputSet)
+                    .before(crate::pad::menu_keys)
+                    .before(crate::pad::resolver::resolve)
+                    .before(crate::bindings::settle_ask_hold)
+                    .before(crate::pad::pointer::follow)
+                    .before(script_input),
+            )
             .add_systems(PreUpdate, script_input.in_set(ScriptInputSet).after(crate::pad::device::automatic).after(crate::pad::update_stick_buttons))
             .add_systems(PreUpdate, publish_virtual_controls.run_if(resource_exists::<Bindings>).after(script_input).before(crate::pipboy::TouchPointerSet).after(crate::pad::PlatformInputSystems::Remember).before(bevy::ui::UiSystems::Focus))
             // The player's state the scripts read (sights up, for the HUD bars' aiming
@@ -1551,6 +1562,7 @@ mod pad_trigger_event_tests {
 
     #[test]
     fn disable_trigger_and_stick_suppress_action_pad_input_and_restore() {
+        use crate::pad::{binding::PadBinding, resolver::PadResolver, PadInput};
         #[derive(Resource, Default)]
         struct Seen {
             lt_pressed: bool,
@@ -1559,8 +1571,10 @@ mod pad_trigger_event_tests {
             rt_val: f32,
             left_stick: Vec2,
             right_stick: Vec2,
+            aim_control: bool,
+            attack_control: bool,
         }
-        fn observe(pads: crate::pad::ActionPads, mut seen: ResMut<Seen>) {
+        fn observe(pads: crate::pad::ActionPads, input: ControlInput, mut seen: ResMut<Seen>) {
             *seen = Seen::default();
             if let Some(g) = pads.iter().next() {
                 seen.lt_pressed = g.pressed(GamepadButton::LeftTrigger2);
@@ -1570,13 +1584,37 @@ mod pad_trigger_event_tests {
                 seen.left_stick = g.left_stick();
                 seen.right_stick = g.right_stick();
             }
+            seen.aim_control = input.pressed(Control::Block);
+            seen.attack_control = input.pressed(Control::Use);
         }
         let mut app = App::new();
-        app.insert_resource(ScriptState::over_no_plugins())
-            .init_resource::<ScriptBlocked>()
-            .init_resource::<ScriptPadBlock>()
+        app.add_plugins(ScriptInputPlugin)
+            .init_resource::<ButtonInput<KeyCode>>()
+            .init_resource::<ButtonInput<MouseButton>>()
+            .init_resource::<Time<Real>>()
+            .init_resource::<Bindings>()
+            .init_resource::<crate::pad::StickButtons>()
+            .init_resource::<crate::pad::MenuKeys>()
+            .init_resource::<PadResolver>()
+            .insert_resource(State::new(crate::PlayState::Playing))
+            .insert_resource(ScriptState::over_no_plugins())
             .init_resource::<Seen>()
-            .add_systems(Update, (sync_script_pad_block, observe).chain());
+            .add_systems(
+                PreUpdate,
+                (
+                    crate::pad::update_stick_buttons,
+                    crate::pad::menu_keys.after(crate::pad::update_stick_buttons),
+                    crate::pad::resolver::resolve.after(crate::pad::update_stick_buttons),
+                ),
+            )
+            .add_systems(Update, observe);
+        {
+            let mut b = app.world_mut().resource_mut::<Bindings>();
+            b.device = InputDevice::Controller;
+            b.automatic_input_switching = false;
+            b.set_pad_binding(Control::Block, Some(PadBinding::Press(PadInput::Button(GamepadButton::LeftTrigger2))));
+            b.set_pad_binding(Control::Use, Some(PadBinding::Press(PadInput::Button(GamepadButton::RightTrigger2))));
+        }
         let pad = app.world_mut().spawn(Gamepad::default()).id();
         {
             let mut g = app.world_mut().get_mut::<Gamepad>(pad).unwrap();
@@ -1588,14 +1626,14 @@ mod pad_trigger_event_tests {
             g.analog_mut().set(GamepadAxis::RightStickY, -0.6);
         }
 
-        // Baseline: both triggers and sticks pass through.
+        // Baseline through real PreUpdate schedule: both triggers, bindings, and sticks pass through.
         app.update();
         let s = app.world().resource::<Seen>();
-        assert!(s.lt_pressed && s.rt_pressed);
+        assert!(s.lt_pressed && s.rt_pressed && s.aim_control && s.attack_control);
         assert!((s.lt_val - 0.9).abs() < 1e-4 && (s.rt_val - 0.8).abs() < 1e-4);
         assert!((s.left_stick.x - 0.7).abs() < 1e-4 && (s.right_stick.y + 0.6).abs() < 1e-4);
 
-        // DisableTrigger 0 (left) + SetStickDisabled 0 1 (left) suppress left only.
+        // DisableTrigger 0 (left) + SetStickDisabled 0 1 (left) take effect in the SAME PreUpdate frame.
         {
             let mut st = app.world_mut().resource_mut::<ScriptState>();
             let game = &mut st.rt.as_mut().unwrap().game;
@@ -1604,12 +1642,13 @@ mod pad_trigger_event_tests {
         app.update();
         let s = app.world().resource::<Seen>();
         assert!(!s.lt_pressed && s.rt_pressed, "left trigger suppressed, right untouched");
+        assert!(!s.aim_control && s.attack_control, "left trigger binding suppressed, right untouched");
         assert_eq!(s.lt_val, 0.0);
         assert!((s.rt_val - 0.8).abs() < 1e-4);
         assert_eq!(s.left_stick, Vec2::ZERO);
         assert!((s.right_stick.y + 0.6).abs() < 1e-4);
 
-        // EnableTrigger 0 + SetStickDisabled 0 0 restore left trigger and left stick.
+        // EnableTrigger 0 + SetStickDisabled 0 0 restore left trigger, binding, and left stick.
         {
             let mut st = app.world_mut().resource_mut::<ScriptState>();
             let game = &mut st.rt.as_mut().unwrap().game;
@@ -1617,7 +1656,7 @@ mod pad_trigger_event_tests {
         }
         app.update();
         let s = app.world().resource::<Seen>();
-        assert!(s.lt_pressed && s.rt_pressed);
+        assert!(s.lt_pressed && s.rt_pressed && s.aim_control && s.attack_control);
         assert!((s.lt_val - 0.9).abs() < 1e-4);
         assert!((s.left_stick.x - 0.7).abs() < 1e-4);
     }
