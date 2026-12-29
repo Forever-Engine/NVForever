@@ -111,11 +111,16 @@ Begin GameMode
     LinesOther.GetDisabled
     set fX to player.GetPos X
     rNone.Disable
+  elseif iLine == 13
+    rNone.DamageObject 5
   endif
   set iAfter to iAfter + 1
 End
 Begin GameMode
   set iSecond to iSecond + 1
+End
+Begin OnActivate
+  rNone.Disable
 End
 ";
 
@@ -363,6 +368,44 @@ fn an_objects_script_goes_on_and_the_call_acts_on_what_the_last_one_did() {
         acted_on(&mut g, Some(on), line);
         assert_eq!(call_failed(&g), 0, "line {line}");
     }
+}
+
+#[test]
+fn a_result_script_that_sets_off_such_an_object_meets_no_failure() {
+    // What the script sweep counts (script-sweep's totals, #10655): the result script's only
+    // failed call was the one in the script of the object it activates.
+    let f = fixture();
+    let mut g = game(&f);
+    g.run_source("LinesBox.Activate player 1", RunCtx::default()).unwrap();
+    assert_eq!(number(&mut g, "LinesBox.GetDisabled"), 1.0);
+    assert_eq!(failures(&g), Vec::<String>::new());
+}
+
+#[test]
+fn a_call_that_fails_is_still_reported() {
+    let f = fixture();
+    // Where the script goes on as it did on an empty reference (6, 11, 12), and where the
+    // call acts on the box and fails there (13).
+    for (line, error) in [(6, "called on an empty reference"), (11, "called on an empty reference"), (12, "called on an empty reference"), (13, "has no destruction data")] {
+        let mut g = game(&f);
+        object_line(&mut g, line);
+        let met = failures(&g);
+        assert!(met.len() == 1 && met[0].contains(error), "line {line}: {met:?}");
+    }
+    let mut g = game(&f);
+    g.run_source("ref rNone\nrNone.Disable", RunCtx::default()).unwrap();
+    assert_eq!(failures(&g).len(), 1);
+}
+
+/// The errors of the failed calls and the scripts' errors.
+fn failures(g: &Game<'_>) -> Vec<String> {
+    g.events
+        .iter()
+        .filter_map(|e| match &e.kind {
+            EventKind::CallFailed { error, .. } | EventKind::ScriptError { error, .. } => Some(error.clone()),
+            _ => None,
+        })
+        .collect()
 }
 
 #[test]
