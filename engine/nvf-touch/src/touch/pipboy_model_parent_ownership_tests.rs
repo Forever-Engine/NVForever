@@ -42,7 +42,7 @@ fn inventory(app:&mut App) {
 }
 struct Fixture {app:App,window:Entity,underlay:Entity,button:Vec2,knob:Vec2}
 fn scene() -> Fixture {
-    let mut app=crate::pipboy_arm::tests::model_control_fixture();
+    let mut app=crate::fixtures::model_control_fixture();
     app.add_plugins((MinimalPlugins,InputPlugin,StatesPlugin,AssetPlugin::default(),bevy::text::TextPlugin,bevy::transform::TransformPlugin))
         .insert_state(nvf_play::PlayState::Menu).insert_resource(Bindings::default())
         .insert_resource(nvf_play::settings::SettingsFile(None))
@@ -65,8 +65,8 @@ fn scene() -> Fixture {
         c.computed.target_info=Some(RenderTargetInfo {physical_size:UVec2::splat(1000),scale_factor:1.0});
     }
     let ui=app.world_mut().spawn((Camera2d,Camera {computed:ComputedCameraValues {target_info:Some(RenderTargetInfo {physical_size:UVec2::splat(1000),scale_factor:1.0}),..default()},..default()},bevy::ui::IsDefaultUiCamera)).id();
-    let mesh={let world=app.world_mut();let mut q=world.query::<(&crate::pipboy_arm::PipBoyPart,&crate::pipboy_arm::PartMesh)>();q.iter(world).find(|(p,_)|matches!(p,crate::pipboy_arm::PipBoyPart::Button(_))).unwrap().1.clone()};
-    app.world_mut().spawn((crate::pipboy_arm::PipBoyPart::ScrollKnob,mesh,GlobalTransform::from(Transform::from_xyz(-3.3,-0.45,-10.).with_scale(Vec3::splat(0.2))),Visibility::Visible,InheritedVisibility::VISIBLE));
+    let mesh={let world=app.world_mut();let mut q=world.query::<(&crate::projection::PipBoyPart,&crate::projection::PartMesh)>();q.iter(world).find(|(p,_)|matches!(p,crate::projection::PipBoyPart::Button(_))).unwrap().1.clone()};
+    app.world_mut().spawn((crate::projection::PipBoyPart::ScrollKnob,mesh,GlobalTransform::from(Transform::from_xyz(-3.3,-0.45,-10.).with_scale(Vec3::splat(0.2))),Visibility::Visible,InheritedVisibility::VISIBLE));
     inventory(&mut app);idle(&mut app,4);
     app.world_mut().resource_mut::<Layout>().path=None;
     let geometry=app.world().resource::<pipboy_model::Geometry>();

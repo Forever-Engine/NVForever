@@ -138,7 +138,7 @@ pub(super) struct Bridge<'w, 's> {
     drawer: Res<'w, super::drawer::Options>,
     safe: Res<'w, super::drawer::SafeBottom>,
     pip: Option<Res<'w, PipBoy>>,
-    body: Option<Res<'w, crate::player_body::PlayerBody>>,
+    body: Option<Res<'w, crate::seams::ArmState>>,
     use_pip: Option<Res<'w, UsePipBoy>>,
     sim: Option<Res<'w, nvf_play::sim::SimState>>,
     menu: Option<Res<'w, nvf_play::menu::ActiveMenu>>,
@@ -221,8 +221,8 @@ impl Bridge<'_, '_> {
                 || d.context.is_some_and(|c|self.pip.as_deref().zip(self.screen.as_deref()).is_none_or(|(p,s)|!c.matches(p,s,d.real_arm)))
         });
         let real=self.gesture.captures();
-        let invalid_rig=real && (self.body.as_deref().and_then(crate::player_body::PlayerBody::first_person_root)!=self.gesture.model()
-            || self.body.as_deref().is_some_and(crate::player_body::PlayerBody::pipboy_clip_missing)
+        let invalid_rig=real && (self.body.as_deref().and_then(|body| body.root)!=self.gesture.model()
+            || self.body.as_deref().is_some_and(|body| body.clip_missing)
             || self.use_pip.as_deref().is_none_or(|u|!u.on)
             || self.sim.as_deref().is_none_or(|s|!nvf_play::pipboy::wears_pipboy(s)));
         if !allowed || invalid_contact || invalid_rig || self.locks.as_ref().is_some_and(|l|l.pipboy)
@@ -254,9 +254,9 @@ impl Bridge<'_, '_> {
         });
         if target.is_none() && (!self.options.direct || !self.drawer.enabled || self.drawer.destination!=super::drawer::Destination::Inventory
             || !(if open {super::drawer::handle(size,self.safe.0)} else {super::drawer::opening_area(size,self.safe.0,safe)}).contains(event.position)) {return false;}
-        let model=self.body.as_deref().and_then(crate::player_body::PlayerBody::first_person_root);
+        let model=self.body.as_deref().and_then(|body| body.root);
         let real_arm=pip.frame==Frame::Device && self.options.direct && model.is_some()
-            && !self.body.as_deref().is_some_and(crate::player_body::PlayerBody::pipboy_clip_missing)
+            && !self.body.as_deref().is_some_and(|body| body.clip_missing)
             && self.use_pip.as_deref().is_some_and(|u|u.on)
             && self.sim.as_deref().is_some_and(nvf_play::pipboy::wears_pipboy);
         if !real_arm && (!open || target.is_none()) {return false;}
@@ -381,7 +381,7 @@ pub(super) fn install(app: &mut App) {
         .add_systems(Update, draw_controls.before(nvf_play::PlaySet::Ui))
         // Final authoritative palette paint follows the core Update recolour.
         .add_systems(PostUpdate, paint_controls)
-        .add_systems(Update, dispatch_close.after(nvf_play::pipboy::PointerSet).after(crate::pipboy_arm::show_screen).after(nvf_play::PlaySet::Scripts).before(nvf_play::menu::MenuSystems).in_set(nvf_play::PlaySet::Ui));
+        .add_systems(Update, dispatch_close.after(nvf_play::pipboy::PointerSet).after(crate::seams::ScreenShown).after(nvf_play::PlaySet::Scripts).before(nvf_play::menu::MenuSystems).in_set(nvf_play::PlaySet::Ui));
     settings::add_setting(
         app,
         Setting {

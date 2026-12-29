@@ -65,19 +65,7 @@ fn scene() -> (App, Entity) {
         .init_resource::<UsePipBoy>()
         .init_resource::<nvf_play::pad::PlatformInputGate>();
     let root = app.world_mut().spawn(Transform::IDENTITY).id();
-    let actor = crate::limbs::ActorRig {
-        reference: 0,
-        base: 0,
-        body: 0,
-        skeleton: String::new(),
-        skel: std::sync::Arc::default(),
-        nodes: vec![],
-        base_scale: 1.,
-    };
-    app.insert_resource(crate::player_body::PlayerBody::synthetic_script_models(
-        (root, actor.clone()),
-        Some((root, actor)),
-    ));
+    app.insert_resource(crate::seams::ArmState { root: Some(root), clip_missing: false });
     app.world_mut()
         .resource_mut::<super::super::drawer::Options>()
         .enabled = true;
@@ -121,7 +109,7 @@ fn actual_arm_bridge_loses_to_projected_controls_and_aborts_after_model_replacem
     app.world_mut()
         .resource_mut::<ButtonInput<KeyCode>>()
         .press(KeyCode::KeyW);
-    app.insert_resource(crate::player_body::PlayerBody::default());
+    app.insert_resource(crate::seams::ArmState::default());
     {
         let (mut bridge, gate) = system.get_mut(app.world_mut()).expect("arm bridge fixture resources");
         bridge.prepare(true, Some(&gate));

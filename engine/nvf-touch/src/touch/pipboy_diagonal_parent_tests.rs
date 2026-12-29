@@ -185,7 +185,7 @@ fn fallback_native_scene(hotbar_enabled:bool)->(App,Entity) {
     diagonal_switch(&mut app,"touch-direct-pipboy-v1",false);
     for _ in 0..6 {app.update();}
     assert!(!app.world().resource::<pipboy_drag::Options>().direct);
-    assert!(app.world().get_resource::<crate::player_body::PlayerBody>().and_then(crate::player_body::PlayerBody::first_person_root).is_none());
+    assert!(app.world().get_resource::<crate::seams::ArmState>().and_then(|body| body.root).is_none());
     assert_eq!(*app.world().resource::<State<nvf_play::PlayState>>().get(),nvf_play::PlayState::Playing);
     assert!(app.world().resource::<nvf_play::menu::ActiveMenu>().0.is_none());
     (app,w)

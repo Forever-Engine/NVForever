@@ -85,3 +85,7 @@ outlast a load in the session (#9747; aid-items.md §13 item 10).
 - GetVATSTargets from the engine's VATS.
 - Actor `.kf` animation sequence frequency playback (drawn object sequences are played by `nvforever::object_anims`).
 - Texture slots other than the diffuse map; GetBlockTextureSet.
+
+## Wave 2 Top-20 Real-Mod Review Live Observation (2026-12-29)
+
+- **`SetRefrModelPath` readback via `GetModelPath` and empty/omitted clear** [observed 2026-12-29, Fallout: New Vegas 1.4.0.525 (`040020D0`) + `xNVSE 6.4.9` + `JIP LN 57.30` + `JohnnyGuitar 528` + `ShowOffNVSE 184`, 10 official base masters, isolated staging in `GSDocMitchellHouse` (`0x00103DF9`), catalog `tools/capture/nvse/catalogs/review_grad_top20_wave2_20261229.json`; no DLL or source consulted]: setting a path on a placed reference returned `0` and immediately updated `ref.GetModelPath` even before `Update3D` (`same(1=0,2=0,can=1)`, discrepancy with NVForever's `GetModelPath` in `nvse.rs` which reads only base `MODL`); `SetRefrModelPath ""` returned `0` without restoring the base path (`restE=0`, discrepancy with NVForever clearing to `None` on empty string), and a 0-argument call compiled and returned `0` (`o=0`) (`PROBE|w2_08_setrefrmodelpath|set=0|same(1=0,2=0,can=1)|clr(e=0,restE=0,o=0)`).

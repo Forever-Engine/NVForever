@@ -44,7 +44,7 @@
           "requires_fixture": null,
           "requires_isolated_staging": true,
           "spec_file": "docs/spec-notes/ext-showoff.md",
-          "spec_line": 822,
+          "spec_line": 827,
           "functions_tested": [
             "SetEnableParent",
             "SetParentRef"

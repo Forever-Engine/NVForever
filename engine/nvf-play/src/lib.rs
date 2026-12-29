@@ -41,6 +41,7 @@ pub mod audio_probe;
 pub mod audio_out;
 pub mod bindings;
 pub mod blocking;
+pub mod codemod_barrier;
 pub mod bullet_snap;
 pub mod campfire;
 pub mod codemod_second_action;
@@ -721,6 +722,7 @@ mod tests {
         let mut texts = Vec::new();
         sources(&root.join("src"), &mut texts);
         sources(&root.join("../nvf-play-photo/src"), &mut texts);
+        sources(&root.join("../nvf-touch/src"), &mut texts);
         sources(&root.join("../nvforever/src"), &mut texts);
         let plugins: Vec<String> = texts
             .iter()
