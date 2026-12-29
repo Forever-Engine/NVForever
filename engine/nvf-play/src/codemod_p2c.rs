@@ -2402,6 +2402,7 @@ fn apply_spec_to_base_form(base: &mut BaseForm, spec: &RuntimeFormSpec) {
 fn codemod_dialogue_input(
     time: Res<Time>,
     mut keys: ResMut<ButtonInput<KeyCode>>,
+    menu_key: Option<ResMut<crate::flashlight::MenuKeyHold>>,
     bridge: Res<Phase2cBridge>,
     mut sim: ResMut<crate::sim::SimState>,
     mut script: ResMut<crate::script::ScriptState>,
@@ -2448,12 +2449,19 @@ fn codemod_dialogue_input(
         return;
     };
 
-    let exiting = keys.just_pressed(KeyCode::Escape) || keys.just_pressed(KeyCode::Tab);
+    let exiting = (active.line_remaining <= 0.0 || active.goodbye_reply)
+        && (keys.just_pressed(KeyCode::Escape) || keys.just_pressed(KeyCode::Tab));
+    if exiting {
+        keys.clear_just_pressed(KeyCode::Escape);
+        let tab = keys.clear_just_pressed(KeyCode::Tab);
+        if let Some(mut hold) = menu_key.filter(|_| tab) {
+            hold.consume();
+        }
+    }
     // 2. Advance spoken line timer if a voiced response line is playing.
     if active.line_remaining > 0.0 {
         active.line_remaining = (active.line_remaining - dt).max(0.0);
-        if active.goodbye_reply && exiting {
-            keys.clear_just_pressed(KeyCode::Escape);
+        if exiting {
             active.line_remaining = 0.0;
         }
         if active.line_remaining <= 0.0 {
@@ -2527,8 +2535,6 @@ fn codemod_dialogue_input(
             }
             if choice.goodbye {
                 if has_line {
-                    // Do not let the same Escape open the pause menu over the reply.
-                    keys.clear_just_pressed(KeyCode::Escape);
                     active.line_text = Some(resp.text);
                     active.line_remaining = resp.duration_secs;
                     active.choices.clear();
@@ -3216,8 +3222,15 @@ end
                 goodbye_reply: false,
             }));
         };
+        use crate::flashlight::{KeyOutcome, MenuKeyHold};
+
+        world.init_resource::<MenuKeyHold>();
         let mut step = |key| {
             let mut keys = ButtonInput::<KeyCode>::default();
+            if key == Some(KeyCode::Tab) {
+                let mut hold = world.resource_mut::<MenuKeyHold>();
+                hold.step(true, true, 0.01, true);
+            }
             if let Some(key) = key {
                 keys.press(key);
             }
@@ -3226,6 +3239,11 @@ end
                 .resource_mut::<Time>()
                 .advance_by(std::time::Duration::from_millis(250));
             world.run_system_once(codemod_dialogue_input).unwrap();
+            let keys = world.resource::<ButtonInput<KeyCode>>();
+            assert!(!keys.just_pressed(KeyCode::Escape));
+            assert!(!keys.just_pressed(KeyCode::Tab));
+            let mut hold = world.resource_mut::<MenuKeyHold>();
+            assert_eq!(hold.step(false, false, 0.01, true), KeyOutcome::Nothing);
         };
         open("ask", false);
         step(Some(KeyCode::Tab));
@@ -3256,10 +3274,15 @@ end
         step(Some(KeyCode::Escape));
         assert!(bridge.active_dialogue().is_none());
 
-        open("silent", true);
-        step(Some(KeyCode::Enter));
+        for key in [KeyCode::Enter, KeyCode::Escape, KeyCode::Tab] {
+            open("silent", true);
+            step(Some(key));
+            assert!(bridge.active_dialogue().is_none());
+            assert!(bridge.drain_pending_voice().is_empty());
+        }
+        open("ask", false);
+        step(Some(KeyCode::Escape));
         assert!(bridge.active_dialogue().is_none());
-        assert!(bridge.drain_pending_voice().is_empty());
     }
 
     fn save_and_read_body(world: &mut World, name: &str) -> crate::save::SaveBody {
