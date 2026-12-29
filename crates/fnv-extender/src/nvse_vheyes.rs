@@ -2,8 +2,9 @@
 //! GetMoonAngle), the reference 3D refresh helpers (QueueRefClone, StampRef,
 //! DeferRefUpdate3D, DetachRef3D, QueueRef3D …), the queued console command and Stewie's
 //! Tweaks' stored ammunition [documented: each page in the wiki export;
-//! docs/spec-notes/ext-vheyes.md]. vheyes-nvse is not installed in the probe game, so
-//! nothing here is observed.
+//! docs/spec-notes/ext-vheyes.md; observed: `vheyes-nvse.dll` 2.2 (22) with
+//! `jip_nvse.dll` 57.30 (5730) on Fallout: New Vegas 1.4.0.525 (`040020D0`) +
+//! xNVSE 6.4.9 with the 10 canonical base masters].
 //!
 //! NVForever tracks pending VHeyes `QueueRef3D` clone requests in `vheyes.clone_queue`
 //! alongside `vheyes.rebuild`, which the renderer drains via [`Game::take_rebuild_3d`]
@@ -118,8 +119,11 @@ impl NvseVheyesOwn for Game<'_> {
         // DeferRefUpdate3D holds any entry whose reference is currently mid-clone in
         // `clone_queue` and flushes non-mid-clone entries into `rebuild` (and stamps
         // when requested) [documented: DeferRefUpdate3D; "dropped/invalid entries are
-        // never stamped"; design/hypothesis: gated per-reference on `clone_queue`,
-        // unaffected by unrelated references or ordinary `Update3D` traffic].
+        // never stamped"; design: documented vheyes-nvse waits until the whole clone
+        // queue settles (`GetRefCloneQueueCount == 0`) before processing waiting
+        // references, whereas NVForever has no clone thread to race with and gates
+        // per-reference on `clone_queue` so unrelated references and ordinary
+        // `Update3D` traffic proceed].
         let pending = std::mem::take(&mut self.vheyes.deferred);
         for (r, stamp) in pending {
             if self.vheyes.clone_queue.contains(&r) {

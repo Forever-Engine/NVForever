@@ -449,7 +449,7 @@ debugtextsetpos	nvse_sup6	review	Sets debug text pos, defaulting missing/non-num
 debugtextsetstring	nvse_sup6	implemented	Replaces the named debug text's string so the engine redraws it. Silently does nothing for an unknown name.
 debugtextsetzoom	nvse_sup6	review	Sets debug text zoom clamped >= 0, defaulting missing/non-numeric to current. Zoom as letter height in pixels (default 16) is [hypothesis].
 decompilescript	nvse_rest	intentional	Returns an empty list. The project avoids writing decompiled scripts beside the game.
-deferrefupdate3d	nvse_vheyes	partial	Refuses mid-clone references (0) and queues others into vheyes.deferred; per-reference gating holds an entry only while that reference is pending in vheyes.clone_queue, flushing others into vheyes.rebuild (drained by nvf-play script_draw::collect_refreshes) on vheyes_tick. Exact multi-tick settlement timing and save/load persistence are unverified.
+deferrefupdate3d	nvse_vheyes	partial	Refuses mid-clone references (0) and queues others into vheyes.deferred; known [design] difference: waits per-reference on vheyes.clone_queue instead of waiting for GetRefCloneQueueCount == 0 globally, flushing non-mid-clone entries into vheyes.rebuild (drained by nvf-play script_draw::collect_refreshes) on vheyes_tick. Exact multi-tick settlement timing and save/load persistence are unverified.
 degtorad	script	implemented	Converts an angle from degrees to radians.
 delanimation	nvse_lists	partial	Removes the named animation from the base actor session KFFZ list ignoring case, storing it for GetNthAnimation. Animation playback still uses the record KFFZ lists.
 delanimations	nvse_lists	partial	Clears the base actor session KFFZ list, storing the empty list for GetNthAnimation. Animation playback still uses the record KFFZ lists.
@@ -1628,7 +1628,7 @@ getreciperequiredskill	nvse_lutana	implemented	Returns the required skill actor 
 getreciperequiredskilllevel	nvse_lutana	implemented	Returns the required skill level kept apart from the skill including session changes, or 0 when no level applies.
 getrecipesubcategory	nvse_plugins	implemented	Returns the recipe's subcategory base form, including a session SetRecipeSubcategory change, or 0 if it has none.
 getrefactivationpromptoverride	nvse_jg6	implemented	Returns the reference's session prompt override or its XATO prompt, or an empty string when none.
-getrefclonequeuecount	nvse_vheyes	partial	Returns the count of pending QueueRef3D entries in vheyes.clone_queue until Game::take_rebuild_3d drains to nvf-play script_draw::collect_refreshes. Asynchronous model-rebuild completion and save/load persistence are not tracked.
+getrefclonequeuecount	nvse_vheyes	partial	Returns the count of pending QueueRef3D entries in vheyes.clone_queue until Game::take_rebuild_3d drains to nvf-play script_draw::collect_refreshes; known [design] difference: Update3D, DeferRefUpdate3D rebuilds, loads, and cell changes still return 0. Asynchronous model-rebuild completion and save/load persistence are not tracked.
 getrefcount	nvse_misc	implemented	Reads a placed reference's count or the container's item count for an inventory reference.
 getrefencounterzone	nvse_jg2	review	Returns calling reference's own encounter zone from world session or authored entry; fresh-game probes match (jg_02, w4d_34). Loaded-save probe returned unexplained 0000001E for player ([hypothesis]: save-specific); no dedicated jg2 test file.
 getreferenceflag	nvse_jip2	implemented	Returns 1 when any bit of the given flag value is set in the calling reference's record flags (for example 1024 for Persistent), 0 otherwise.
@@ -2146,7 +2146,7 @@ isradiorefplaying	nvse_jg8	intentional	Returns 0. The source records crash avoid
 isreference	script	partial	Tests the form type even in compiler-override blocks, where the documented result is always 1.
 isreferencecloned	nvse_showoff2	implemented	1 when the calling reference's mod index is 0xFF (made in play), else 0.
 isrefinlist	nvse_misc	partial	Finds a reference first and then its base, but an untouched temporary list clone omits its source members.
-isrefmidclone	nvse_vheyes	partial	Returns 1 when the calling reference is pending in vheyes.clone_queue until Game::take_rebuild_3d drains to nvf-play script_draw::collect_refreshes, else 0. Asynchronous model-rebuild completion and save/load persistence are not tracked.
+isrefmidclone	nvse_vheyes	partial	Returns 1 when the calling reference is pending in vheyes.clone_queue until Game::take_rebuild_3d drains to nvf-play script_draw::collect_refreshes, else 0; known [design] difference: Update3D, DeferRefUpdate3D rebuilds, loads, and cell changes still return 0. Asynchronous model-rebuild completion and save/load persistence are not tracked.
 isriding	script	partial	Returns 1 when the subject drives a tracked living mount. Vehicle type is never set live, tracking leaves it unknown, so it reads 0 outside seeded state.
 isrigidbodyatrest	nvse_itr2	partial	Actors read 0 (observed for the player). NodeName and bRecursive args are ignored and every non-actor reads 1 regardless of any body
 issaying	nvse_itr2	implemented	Matches the actor current Say/SayTo speech or its player-dialogue line by topic or info. Tested
