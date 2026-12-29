@@ -1076,9 +1076,22 @@ pub(crate) fn call(g: &mut Game, ctx: &RunCtx, name: &str, subject: Option<FormI
             }
             zero
         }
+        // Reference-only display name (`ref.SetRefName [newName]`): overrides the display
+        // name of `subject` without renaming its base form or sibling references; omitted
+        // or empty string clears the override and restores the base name [documented: GECK
+        // wiki SetRefName; observed: gaps4, GetName does not read it; observed: Fallout:
+        // New Vegas 1.4.0.525 + xNVSE 6.4.9 + JIP LN 57.30, 2026-12-28, isolated
+        // clean-room staging, `sa_02_set_ref_name_and_clear`
+        // (`tools/capture/nvse/catalogs/stubs_a_set_ref_name.json`): on placed ref
+        // 0x104C0F and placed sibling refs of base 0x434F, `SetRefName` updates only the
+        // targeted ref's `LNGetName` while `GetName`, sibling `LNGetName`, and base
+        // `LNGetName` remain unchanged, and both `""` and 0-arg `SetRefName` restore the
+        // base name; zero DLL, PDB, or third-party source consulted]. Session-only in
+        // NVForever [design].
         "setrefname" => {
             if let Some(r) = subject {
-                g.gaps.ref_names.insert(r, text(args, 0));
+                let name = args.first().map(|_| text(args, 0));
+                g.set_ref_name(r, name);
             }
             zero
         }
@@ -1350,7 +1363,14 @@ pub(crate) fn call(g: &mut Game, ctx: &RunCtx, name: &str, subject: Option<FormI
         // 0008809B in the Mojave, unchanged by RefreshCurrentClimate]. ForceClimate's
         // or SetCurrentClimate's when a script set one (`crate::nvse_jip12`).
         "getcurrentclimate" => XVal::Ref(crate::nvse_jip12::current_climate(g).map_or(0, |c| c.0)),
-        "refreshcurrentclimate" => zero,
+        // Requests an immediate outdoor sky rebuild of the active climate with its
+        // current session edits (traits, sun/glare textures, night-sky model, weather
+        // table); returns 0 [documented: RefreshCurrentClimate; observed: w6d10_20,
+        // ref=0; gaps8, GetCurrentClimate unchanged].
+        "refreshcurrentclimate" => {
+            g.other.jip12.climate_refresh_gen = g.other.jip12.climate_refresh_gen.wrapping_add(1);
+            zero
+        }
         // WRLD DATA flags bit by bit [observed: gaps8, WastelandNV only 7].
         "getworldspaceflag" | "setworldspaceflag" => {
             let Some(w) = form(args, 0) else { return Some(Ok(zero)) };

@@ -250,10 +250,21 @@ impl Prompt {
         if t.crime && matches!(t.action, Action::Take { .. }) {
             action = crate::pipboy::labels::verb("sSteal", "Steal").into();
         }
+        // Quick Use (`bQuickUse` / `bRealtimeQuickUse`): holding Shift on a quick-usable
+        // world item previews Equip / Use in the crosshair prompt [design].
+        if matches!(t.action, Action::Take { .. }) && crate::activate::quick_use_held() {
+            if let Some(base) = sim.base_of(t.form_id).and_then(|b| sim.forms.get(b)) {
+                if let BaseData::Item(item) = &base.data {
+                    if let Some(verb) = crate::activate::quick_use_verb(item) {
+                        action = fnv_util::words::tr(verb).into();
+                    }
+                }
+            }
+        }
         // An Activation Prompt (XATO) of the reference, else of its activator base, in
         // place of the action word; not over a lock or an inaccessible door
         // (docs/spec-notes/cells-refs.md §3) [hypothesis: which states it replaces].
-        if !matches!(t.action, Action::Locked { .. } | Action::UsePassword | Action::Unlock | Action::Name | Action::Hostile | Action::Inaccessible | Action::Revive { .. } | Action::Player) {
+        if !matches!(t.action, Action::Locked { .. } | Action::UsePassword | Action::Unlock | Action::Name | Action::Hostile | Action::Inaccessible | Action::Revive { .. } | Action::Player | Action::Listen { .. }) {
             if let Some(p) = activation_prompt(sim, t.form_id) {
                 action = p;
             }
@@ -919,7 +930,9 @@ fn draw(
     // no crosshair and no prompt].
     // Nor while it plays its queued attacks (`VatsMode::playing_back`).
     let targeting = vats.is_some_and(|v| v.classic_target().is_some() || v.playing_back());
-    let playing = *state.get() == PlayState::Playing && !creator.is_some_and(|c| c.is_open()) && !held && !killcam && !targeting && !wheel.is_some_and(|w| w.is_open());
+    // Nor while this player listens to another's conversation (`crate::coop_listen`): the
+    // dialogue menu has the screen, as in a conversation of its own.
+    let playing = *state.get() == PlayState::Playing && !crate::coop_listen::holds_input() && !creator.is_some_and(|c| c.is_open()) && !held && !killcam && !targeting && !wheel.is_some_and(|w| w.is_open());
     // What the idle keeps off the screen, once per target.
     let kept = held.then(|| target.0.as_ref().map(|t| t.name.clone())).flatten();
     if kept != logged.3 {

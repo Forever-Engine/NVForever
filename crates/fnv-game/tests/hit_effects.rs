@@ -25,6 +25,7 @@ const DEADLY: u32 = 0x862;
 const REPEL_FX: u32 = 0x852;
 const REPEL_SCRIPT: u32 = 0x870;
 const REPELLING: u32 = 0x863;
+const STING: u32 = 0x864;
 const QUEST: u32 = 0x910;
 const FRIEND: u32 = 0x830;
 const FRIEND_REF: u32 = 0x320;
@@ -102,6 +103,26 @@ fn spel(fid: u32, edid: &str, kind: u32, effects: Vec<Vec<fnv_esm::raw::Subrecor
     record(b"SPEL", 0, fid, &subs)
 }
 
+/// A sting as CazadorPoison's (hit-effects.md §2): fire for the player alone, and poison
+/// for everybody but the player.
+fn sting() -> Vec<u8> {
+    // GetIsReference player (function 136) == `value`, on the subject.
+    let is_player = |value: f32| {
+        let mut d = vec![0; 4];
+        d.extend(value.to_le_bytes());
+        d.extend(136u16.to_le_bytes());
+        d.extend([0, 0]);
+        d.extend(0x14u32.to_le_bytes());
+        d.extend([0; 12]);
+        sub(b"CTDA", d)
+    };
+    let mut players = effect(BURN_FX, 1, 5, 16);
+    players.push(is_player(1.0));
+    let mut others = effect(POISON_FX, 3, 5, 16);
+    others.push(is_player(0.0));
+    spel(STING, "Sting", 5, vec![players, others])
+}
+
 fn ench(fid: u32, edid: &str, effects: Vec<Vec<fnv_esm::raw::Subrecord>>) -> Vec<u8> {
     let mut subs = vec![sub(b"EDID", z(edid)), sub(b"ENIT", [u32s(&[2, 0, 0]), vec![0; 4]].concat())];
     subs.extend(effects.into_iter().flatten());
@@ -133,7 +154,7 @@ fn plugin_bytes() -> Vec<u8> {
         script_mgef(REPEL_FX, "RepelEffect", REPEL_SCRIPT),
     ]
     .concat();
-    let spels = [spel(POISON, "CrPoison", 5, vec![effect(POISON_FX, 4, 5, 16)]), spel(DEADLY, "Deadly", 5, vec![effect(POISON_FX, 60, 5, 16)])].concat();
+    let spels = [spel(POISON, "CrPoison", 5, vec![effect(POISON_FX, 4, 5, 16)]), spel(DEADLY, "Deadly", 5, vec![effect(POISON_FX, 60, 5, 16)]), sting()].concat();
     let enchs = [ench(BURNING, "Burning", vec![effect(BURN_FX, 2, 5, 16)]), ench(REPELLING, "Repelling", vec![effect(REPEL_FX, 0, 5, -1)])].concat();
     let player = record(b"NPC_", 0, 0x7, &[sub(b"EDID", z("Player")), sub(b"DATA", [100i32.to_le_bytes().to_vec(), vec![5; 7]].concat())]);
     let friend = record(b"NPC_", 0, FRIEND, &[sub(b"EDID", z("Friend")), sub(b"DATA", [100i32.to_le_bytes().to_vec(), vec![5; 7]].concat())]);
@@ -390,4 +411,32 @@ fn catching_fire_is_not_cried_out() {
     g.apply_hit_effect(P, FormId(BURNING), None);
     g.hit(P, 20.0, HitInfo::default());
     assert_eq!(g.combat_lines.said, [("Hit", P, Some(FormId(HIT + 0x100)))], "a burning player still grunts when hit");
+}
+
+/// An effect of a hit whose conditions fail is listed inactive and did nothing: it is no
+/// part of what the hit gives back, not on the first hit nor when a later one refreshes
+/// it, and says no line (#10601). Failed before: the sting on the player named the poison
+/// meant for everybody else, and the player said Poisoned.
+#[test]
+fn an_effect_whose_conditions_fail_is_no_part_of_the_hit() {
+    let f = fixture();
+    let friend = FormId(FRIEND_REF);
+    let mut g = game(&f);
+    g.new_game();
+    g.player_entered(Some(FormId(CELL)));
+    for who in [P, friend] {
+        for (code, v) in [(HEALTH, 100.0), (FIRE_RESISTANCE, 0.0), (POISON_RESISTANCE, 0.0)] {
+            set_actor_value_current(&mut g, who, code, v).unwrap();
+        }
+    }
+    let of = |applied: Vec<fnv_game::aid::Applied>| applied.iter().map(|a| (a.effect, a.extended, a.inactive)).collect::<Vec<_>>();
+    assert_eq!(of(g.apply_hit_effect(P, FormId(STING), Some(friend))), [(FormId(BURN_FX), false, false)]);
+    assert_eq!(g.effects.iter().filter(|e| e.target == P && e.inactive).count(), 1, "the other line waits, inactive");
+    assert!(g.combat_lines.said.is_empty(), "{:?}", g.combat_lines.said);
+    assert_eq!(of(g.apply_hit_effect(P, FormId(STING), Some(friend))), [(FormId(BURN_FX), true, false)], "a second hit");
+    assert!(g.combat_lines.said.is_empty(), "{:?}", g.combat_lines.said);
+
+    // On anybody else it is the other line that takes, and says so.
+    assert_eq!(of(g.apply_hit_effect(friend, FormId(STING), Some(P))), [(FormId(POISON_FX), false, false)]);
+    assert_eq!(g.combat_lines.said, [("Poisoned", friend, Some(FormId(POISONED + 0x100)))]);
 }

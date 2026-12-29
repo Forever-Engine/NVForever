@@ -1213,6 +1213,14 @@ pub struct SkyState {
     /// The climate's weathers with their gates, when the weather follows the climate
     /// (no --weather).
     choices: Vec<Choice>,
+    /// Last `RefreshCurrentClimate` generation applied to this `SkyState` (`None` on any
+    /// freshly constructed authored sky so worldspace travel/return reapplies session
+    /// climate overrides).
+    pub applied_climate_refresh_gen: Option<u64>,
+    /// Last `(climate_id, refresh_gen)` whose rebuild failed on this `SkyState`, so a
+    /// failed rebuild is not retried every frame until a new refresh request or a fresh
+    /// `SkyState` (e.g. worldspace travel).
+    pub failed_climate_refresh: Option<(u32, u64)>,
     /// The worldspace's base image space (WRLD INAM); without one there is no grade.
     pub image_space: Option<Cinematic>,
     /// The FormID of the worldspace's base image space (WRLD INAM or parent's), so live
@@ -1480,6 +1488,12 @@ impl SkyState {
     /// [`SkyState::new`] with climate `clim_id`.
     pub fn with_climate(world: &WorldData, clim_id: u32, pinned: Option<&str>, start: Option<&str>, hour: f32, seed: u64) -> Result<SkyState, String> {
         let clim = climate(world.lo, world.schema, clim_id).ok_or("climate unreadable")?;
+        Self::with_climate_data(world, clim, pinned, start, hour, seed)
+    }
+
+    /// [`SkyState::new`] with an already-resolved [`Climate`] (allowing runtime session
+    /// overrides from `SetClimateTraitNumeric`, `SetClimateSunTexture`, etc.).
+    pub fn with_climate_data(world: &WorldData, clim: Climate, pinned: Option<&str>, start: Option<&str>, hour: f32, seed: u64) -> Result<SkyState, String> {
         let most_likely = || default_weather(&clim, |g| global_value(world.lo, world.schema, g)).ok_or("climate lists no weather");
         let wid = match (pinned, start) {
             (Some(n), _) => find_weather(world, n).ok_or_else(|| format!("no weather {n}"))?,
@@ -1550,6 +1564,8 @@ impl SkyState {
             fade: 1.0,
             look: Look::default(),
             choices,
+            applied_climate_refresh_gen: None,
+            failed_climate_refresh: None,
             image_space,
             world_image_space_id,
             weather_fog_overrides: HashMap::new(),
@@ -5305,6 +5321,8 @@ mod tests {
             fade: 1.0,
             look: Look::default(),
             choices: vec![choice(SAVED), choice(2)],
+            applied_climate_refresh_gen: None,
+            failed_climate_refresh: None,
             image_space: None,
             world_image_space_id: None,
             weather_fog_overrides: HashMap::new(),
@@ -5391,6 +5409,8 @@ mod tests {
             fade: 1.0,
             look: Look::default(),
             choices: vec![Choice { weather: weather(LISTED), chance: 100, global: None }, Choice { weather: weather(GATED), chance: 100, global: Some(gate) }],
+            applied_climate_refresh_gen: None,
+            failed_climate_refresh: None,
             image_space: None,
             world_image_space_id: None,
             weather_fog_overrides: HashMap::new(),

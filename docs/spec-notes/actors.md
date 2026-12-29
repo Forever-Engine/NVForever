@@ -512,6 +512,13 @@ path. Both rigs use the normalized model paths, and the first-person rig still
 checks for its usual 1st variant. An effective path change rebuilds the rigs even
 when the equipment is unchanged.
 
+[design] For equipped player armour, use the current members of a session
+SetBipedModelList list for slot coverage, rendered parts and first-person addon
+selection. Re-read the list when comparing rig and dialogue Pip-Boy snapshots
+so edits such as ListAddForm take effect without re-equipping. With no override
+use the loaded BIPL. Omitting the list clears it, while an explicit zero leaves
+it unchanged (setter evidence in [jip-records-7.md](jip-records-7.md)).
+
 Owner statement 2026-10-08: an NPC carrying two outfits wears the one with the better
 protection by DT and DR. Rule as implemented [hypothesis for the details]:
 

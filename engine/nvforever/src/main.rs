@@ -150,6 +150,7 @@ mod decals;
 mod deferred_present;
 mod dismember;
 mod distant_lights;
+mod get_ups;
 mod knockouts;
 mod coop;
 mod emote_play;

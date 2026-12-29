@@ -557,6 +557,17 @@ impl Awareness {
         }
     }
 
+    /// `who`, a target of its, is hidden from it from `now` on; it stays a target, and the
+    /// timers go on as for one measured hidden.
+    fn lose_sight(&mut self, who: FormId, now: f64) {
+        if let Some(x) = self.targets.get_mut(&who) {
+            x.band = Band::Hidden;
+            x.hidden_since.get_or_insert(now);
+        }
+        self.held.remove(&who);
+        self.in_sight.remove(&who);
+    }
+
     /// Every time this awareness counts by moves `seconds` into the past: its state,
     /// alarms and targets are as old as they would be after `seconds` of play
     /// ([`Game::pass_awareness_time`], #8958).
@@ -1716,10 +1727,19 @@ impl Game<'_> {
             }
         }
         if !self.would_attack(detector, target) {
-            let knocked_out = self.knockout(detector).is_some() || self.knockout(target).is_some();
+            let now = self.time;
+            let (down, target_down) = (self.knockout(detector).is_some(), self.knockout(target).is_some());
             self.awareness.unreachable_noticed.remove(&(detector, target));
             if let Some(a) = self.awareness.actors.get_mut(&detector) {
-                if knocked_out {
+                if down && !target_down {
+                    // It cannot attack because it lies on the ground itself, which does not
+                    // end its fight (docs/spec-notes/unconscious.md §3): out of its sight, as
+                    // once the engine measures it no more. The engine can measure it once
+                    // between its going down and its lying as a body; forgetting the target
+                    // there ended the fight and took the grudge and the red mark with it
+                    // (#10475).
+                    a.lose_sight(target, now);
+                } else if down || target_down {
                     a.forget_target(target);
                 } else {
                     a.forget(target);
