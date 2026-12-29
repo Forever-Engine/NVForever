@@ -1,26 +1,21 @@
 //! Mods page plugin column, load/rescan orchestration, master checks, and origin lookups (`#7235` X1b).
 
 use super::super::*;
+use super::jobs::ModScanJob;
 
 impl App {
     pub(in crate::app) fn load_mods(&mut self) {
         self.mods_dirty = false;
         self.mod_drag = None;
         let Some(home) = self.home.clone() else { return };
-        if let Some(game) = self.game() {
-            match plugins::sync(&home, &game) {
-                Ok(synced) => {
-                    self.mods_present = synced.present.into_iter().map(|s| s.to_ascii_lowercase()).collect();
-                }
-                Err(e) => {
-                    self.message = Some((e.to_string(), true));
-                    self.mods_present.clear();
-                }
-            }
-        } else {
-            self.mods_present.clear();
+        let (mods, missing, read_error, err_msg) =
+            load_plugins_file_state(&home.plugins_file(), self.game().is_some(), self.plugins_file_read_error);
+        self.mods = mods;
+        self.plugins_file_missing = missing;
+        self.plugins_file_read_error = read_error;
+        if let Some(msg) = err_msg {
+            self.message = Some((msg, true));
         }
-        self.mods = std::fs::read_to_string(home.plugins_file()).ok().map(|t| plugins::PluginList::parse(&t));
         self.mod_rows = load_mod_rows(&home);
         let known: HashSet<String> = self.mod_rows.iter().map(|r| r.name.clone()).collect();
         self.mod_selected.retain_known(&known);
@@ -33,11 +28,111 @@ impl App {
         self.mod_tags = std::fs::read_to_string(home.root.join(MOD_TAGS)).ok().map(|text| fnv_install::mod_tags::read_tags(&text)).unwrap_or_default();
         self.tools = std::fs::read_to_string(home.root.join(TOOLS)).ok().map(|text| tools::read_tools(&text)).unwrap_or_default();
         self.tool_acks = std::fs::read_to_string(home.root.join(TOOL_ACKS)).ok().map(|text| tools::read_acks(&text)).unwrap_or_default();
-        self.refresh_plugin_notes();
-        self.drop_gone_plugins();
-        self.keep_data_plugins();
-        self.drop_inactive_mod_plugins();
         self.saved_lists = self.lists_text();
+        self.origins = plugin_origins(&self.mod_rows, &self.row_plugins, &self.loose_plugins);
+    }
+
+    pub(in crate::app) fn scan_is_obsolete(&self, started_gen: u64, started_rows_key: u64) -> bool {
+        scan_result_is_obsolete(started_gen, self.mod_mutation_gen, started_rows_key, &self.mod_rows)
+    }
+
+    pub(in crate::app) fn can_auto_sync_plugins_file(&self, added: usize) -> bool {
+        allow_auto_sync_plugins_file(self.plugins_file_read_error, self.plugins_file_missing, added)
+    }
+
+    pub(in crate::app) fn start_mod_scan(&mut self, show_summary: bool) {
+        let Some(home) = self.home.clone() else { return };
+        self.jobs.cancel_mod_scan();
+        self.auto_scan = None;
+        self.auto_wanted = false;
+        let names = self.scan_names();
+        let rows = self.mod_rows.clone();
+        let started_gen = self.mod_mutation_gen;
+        let started_rows_key = scan::mod_rows_key(&rows);
+        let game = self.game();
+        let progress = Arc::new(scan::ScanProgress::default());
+        progress.total.store(names.len(), std::sync::atomic::Ordering::Relaxed);
+        progress.set_phase("Listing mod folders…");
+        let prog_bg = Arc::clone(&progress);
+        let (tx, rx) = channel();
+        std::thread::spawn(move || {
+            let result = scan::scan_with_progress_and_rows(&home, game.as_ref(), &names, Some(&rows), true, Some(&prog_bg));
+            let _ = tx.send(result);
+        });
+        self.jobs.mod_scan = Some(ModScanJob {
+            rx,
+            progress,
+            show_summary,
+            started: std::time::Instant::now(),
+            started_gen,
+            started_rows_key,
+        });
+    }
+
+    pub(in crate::app) fn poll_mod_scan(&mut self, ctx: &egui::Context) {
+        let Some(job) = &self.jobs.mod_scan else { return };
+        match job.rx.try_recv() {
+            Ok(mut scanned) => {
+                let show_summary = job.show_summary;
+                let started_gen = job.started_gen;
+                let started_rows_key = job.started_rows_key;
+                let elapsed_ms = job.started.elapsed().as_millis();
+                self.jobs.mod_scan = None;
+                if self.scan_is_obsolete(started_gen, started_rows_key) {
+                    self.start_mod_scan(show_summary);
+                    return;
+                }
+                if scanned.cancelled {
+                    self.message = Some(("Mod folder scan cancelled.".into(), false));
+                    return;
+                }
+                let present = scanned.present.take();
+                let before = self.mod_rows.len();
+                let profile_gone = if show_summary { self.refresh_profile_list() } else { None };
+                if !scanned.unread {
+                    if let Some(home) = self.home.clone() {
+                        let first = !home.root.join("mod-order.txt").is_file();
+                        scan::add_found_rows(&mut self.mod_rows, &scanned.found, first);
+                        if self.mods.is_none() && self.plugins_file_missing && !self.plugins_file_read_error && self.game().is_some() {
+                            self.mods = Some(plugins::PluginList::default());
+                        }
+                    }
+                    self.apply_scan(scanned);
+                    let added = self.adopt_present(present);
+                    self.keep_data_plugins();
+                    self.drop_inactive_mod_plugins();
+                    if let (Some(home), Some(list)) = (self.home.clone(), self.mods.as_ref()) {
+                        let path = home.plugins_file();
+                        if self.can_auto_sync_plugins_file(added) && guard_write(&path, self.game().as_ref()).is_ok() {
+                            let _ = std::fs::create_dir_all(&home.root);
+                            match write_whole(&path, list.to_text().as_bytes()) {
+                                Ok(()) => self.plugins_file_missing = false,
+                                Err(e) => self.message = Some((e.to_string(), true)),
+                            }
+                        }
+                    }
+                    if !show_summary {
+                        self.saved_lists = self.lists_text();
+                    }
+                }
+                self.log_mod(&format!("Mod scan finished in {elapsed_ms} ms"));
+                if show_summary {
+                    let new = self.mod_rows.len().saturating_sub(before);
+                    let mut said = format!("Mod list refreshed: {new} new, {} missing.", self.mod_missing.len());
+                    if let Some(name) = profile_gone {
+                        said = format!("Profile {name} is gone, so no profile is open. The lists are still on the page. {said}");
+                    }
+                    self.message = Some((said, false));
+                }
+            }
+            Err(std::sync::mpsc::TryRecvError::Empty) => {
+                ctx.request_repaint_after(Duration::from_millis(50));
+            }
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                self.jobs.mod_scan = None;
+                self.message = Some(("Mod folder scan stopped unexpectedly.".into(), true));
+            }
+        }
     }
 
     /// The `mod-order.txt` lines (`listed`) left out of the mod list as not a mod
@@ -77,6 +172,13 @@ impl App {
             self.profile_restored = true;
             self.restore_remembered_profile();
         }
+        if !self.jobs.is_scanning() {
+            self.start_mod_scan(false);
+        }
+        // Entering Mods already launched an authoritative full scan above; consume the
+        // page-entry transition immediately so `auto_refresh()` does not queue a duplicate.
+        self.was_mods = true;
+        self.auto_wanted = false;
         self.log_mod(&format!("Mods page opened in {} ms", started.elapsed().as_millis()));
     }
 
@@ -88,7 +190,7 @@ impl App {
     /// The home's `plugins.txt` and `mod-order.txt` are the default. An open profile is updated
     /// too, and still overrides that default the next time it is opened.
     pub(in crate::app) fn remember_lists(&mut self) {
-        if !self.page_unsaved() || self.mods.is_none() {
+        if !self.page_unsaved() || self.mods.is_none() || self.plugins_file_read_error {
             return;
         }
         if let Err(e) = self.save_mods() {
@@ -104,6 +206,7 @@ impl App {
         }
         self.mods_dirty = false;
         self.saved_lists = self.lists_text();
+        self.origins = plugin_origins(&self.mod_rows, &self.row_plugins, &self.loose_plugins);
     }
 
     pub(in crate::app) fn restore_remembered_profile(&mut self) {
@@ -202,6 +305,8 @@ impl App {
     pub(in crate::app) fn recompute_clashes(&mut self) {
         let rows: Vec<(String, bool)> = self.mod_rows.iter().map(|r| (r.name.clone(), r.on)).collect();
         self.clashes = clash_notes(&rows, &self.folder_files);
+        self.clash_counts = self.clashes.iter().map(|(name, notes)| (name.clone(), conflict_counts(notes))).collect();
+        self.refresh_cached_overlaps();
     }
 
     /// What the plugin files of the check come from: the folder scan and the mod folders'
@@ -294,7 +399,9 @@ impl App {
 
     pub(in crate::app) fn plugin_column(&mut self, ui: &mut egui::Ui) {
         self.backup_row(ui);
-        self.ensure_master_checks();
+        if !self.jobs.is_scanning() {
+            self.ensure_master_checks();
+        }
         let folders = self.plugin_folders.clone();
         let checks = self.master_checks.clone();
         let left_out = crate::modlist::plugins_left_out(&checks);
@@ -842,38 +949,11 @@ impl App {
     }
 
 
-    /// Picks up new mod folders, their plugins and the profile list, keeping the order of what
-    /// is already listed and unsaved drags.
+    /// Picks up new mod folders, their plugins and the profile list off the UI thread, keeping
+    /// the order of what is already listed and unsaved drags.
     pub(in crate::app) fn rescan_mods(&mut self) {
-        let Some(home) = self.home.clone() else { return };
-        let before = self.mod_rows.len();
-        let profile_gone = self.refresh_profile_list();
-        self.merge_found_mods(&home);
-        let new = self.mod_rows.len() - before;
-        self.adopt_listed_plugins(&home);
-        let mut said = format!("Mod list refreshed: {new} new, {} missing.", self.mod_missing.len());
-        if let Some(name) = profile_gone {
-            said = format!("Profile {name} is gone, so no profile is open. The lists are still on the page. {said}");
-        }
-        self.message = Some((said, false));
+        self.start_mod_scan(true);
     }
-
-    /// Gives every plugin the mods now hold a line, and drops the lines of plugins whose files
-    /// are gone (not those of a missing mod).
-    pub(in crate::app) fn adopt_listed_plugins(&mut self, home: &EngineHome) {
-        let present: Vec<String> = match self.game() {
-            Some(game) => match plugins::sync(home, &game) {
-                Ok(synced) => synced.present,
-                Err(e) => {
-                    self.message = Some((e.to_string(), true));
-                    return;
-                }
-            },
-            None => return,
-        };
-        self.adopt_present(Some(present));
-    }
-
 
     pub(in crate::app) fn merge_found_mods(&mut self, home: &EngineHome) {
         let first = !home.root.join("mod-order.txt").is_file();

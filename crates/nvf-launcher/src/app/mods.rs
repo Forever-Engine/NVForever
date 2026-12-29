@@ -2,12 +2,14 @@
 //! profiles, virtualized list, and plugin/scan coordination.
 
 mod install;
+mod jobs;
 mod list;
 mod plugins;
 mod profiles;
 mod tabs;
 
 pub(super) use install::*;
+pub(super) use jobs::*;
 pub(super) use list::*;
 pub(super) use profiles::*;
 pub(super) use tabs::*;
@@ -24,12 +26,11 @@ impl App {
 
 
     pub(super) fn mods_page_body(&mut self, ui: &mut egui::Ui) {
-        // From the last folder scan and the rows as they are now: no file is read here.
-        self.origins = plugin_origins(&self.mod_rows, &self.row_plugins, &self.loose_plugins);
         if ui.is_enabled() && ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::F)) {
             self.find_focus = true;
         }
         self.mods_toolbar(ui);
+        self.jobs.render_progress_strip(ui);
         self.install_warn_row(ui);
         self.mod_overlap_row(ui);
         self.root_ask_row(ui);
@@ -259,15 +260,14 @@ impl App {
     }
 
 
-    /// Above the lists: each enabled plugin that does what an NVForever feature that is on does
-    /// (#8682). A warning only: nothing is turned off.
+    /// Above the lists: each enabled plugin or Data file that does what an NVForever feature that
+    /// is on does (#8682). A warning only: nothing is turned off.
     pub(super) fn mod_overlap_row(&mut self, ui: &mut egui::Ui) {
-        let found = self.mod_overlaps();
-        if found.is_empty() {
+        if self.cached_overlaps.is_empty() {
             return;
         }
         let tip = "A mod for the original that does what one of NVForever's own features does. Both stay on; keeping only one avoids the two showing or acting at once. Report another on NVForever's GitHub (Issues, \"Mod overlaps a built-in feature\").";
-        for f in &found {
+        for f in &self.cached_overlaps {
             ui.add(egui::Label::new(RichText::new(f.line()).small().color(theme::p().bad)).wrap()).on_hover_text(tip);
         }
     }

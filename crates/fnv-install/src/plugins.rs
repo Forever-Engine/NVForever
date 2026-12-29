@@ -231,7 +231,7 @@ fn plugins_in(dir: &Path) -> std::io::Result<Vec<String>> {
 
 /// The game's masters in their order, then the other `.esm` files, then the language
 /// plugins in their masters' order, then the other `.esp` files by name.
-fn sort_plugins(names: &mut [String]) {
+pub fn sort_plugins(names: &mut [String]) {
     names.sort_by_key(|n| sort_key(n));
 }
 

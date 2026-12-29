@@ -449,6 +449,7 @@ impl App {
         }
         let folder = row.name.clone();
         self.mod_rows[index].on = on;
+        self.bump_mod_mutation();
         let keys: HashSet<String> = self.plugin_home.iter().filter(|(_, owned)| *owned == &folder).map(|(key, _)| key.clone()).collect();
         // A plugin already in the game Data folder stays on when this folder is turned off.
         let in_data: HashSet<String> = self.game().map(|g| keys.iter().filter(|name| g.data_file(name).is_some()).cloned().collect()).unwrap_or_default();
@@ -899,6 +900,7 @@ impl App {
         for index in indexes.into_iter().rev() {
             self.recycle_mod_at(index);
         }
+        self.bump_mod_mutation();
         self.mod_selected.clear();
         self.mod_recycle = None;
     }

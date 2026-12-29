@@ -18,8 +18,8 @@ use crate::update::{self, Msg, Phase};
 mod mods;
 mod mods_warning;
 use mods::{
-    byte_size, fold_all, folded_below, insertion_index, move_group, move_target, reorder_mods,
-    resolve_existing, sweep_parts, warn_mark, DOWNLOADS, HeldInstall, InstallDone,
+    byte_size, resolve_existing, sweep_parts, warn_mark, DOWNLOADS, HeldInstall, InstallDone,
+    insertion_index, move_target,
     InstallJob, InstallStep, KeepJob, ManualAsk, OwnClose, PlaceFrom, PROFILE_LOCKS, QuickAsk,
     QUIT_UNPACK_WAIT, RootAsk, TOOL_ACKS, TOOLS,
 };
@@ -357,6 +357,12 @@ pub struct App {
     folder_counts: HashMap<String, usize>,
     /// Loose files and plugins in each mod, relative to its Data folder when it has one.
     folder_files: HashMap<String, Vec<String>>,
+    /// Top-level entry names inside each mod folder (for DLL/exe detection & folder classification).
+    folder_top_level: HashMap<String, Vec<String>>,
+    /// Precomputed folder warning (`""`, `"empty"`, or `"no-game-files"`) from the last scan.
+    folder_warnings: HashMap<String, &'static str>,
+    /// Cached NVForever feature overlaps (`mod_overlap::find_with_files`) from the last scan/mutation.
+    cached_overlaps: Vec<nvf_settings_layout::mod_overlap::Found>,
     /// What each mod folder holds: data, game-root or both (`modlist::folder_type`), or
     /// `linked` when the folder in `mods` is a link to where it really sits.
     folder_types: HashMap<String, &'static str>,
@@ -372,6 +378,16 @@ pub struct App {
     mod_col_plugins: bool,
     /// Loose-file clashes. A lower ticked mod wins.
     clashes: HashMap<String, Vec<Clash>>,
+    /// Precomputed `(wins, loses, won_files, lost_files)` per mod folder name.
+    clash_counts: HashMap<String, (usize, usize, usize, usize)>,
+    /// Cancellable Mods page background jobs (scan, and script check in Commit 4).
+    jobs: mods::ModsJobs,
+    /// Whether `plugins.txt` was absent (`ErrorKind::NotFound`) on load.
+    plugins_file_missing: bool,
+    /// Sticky protection: blocks automatic `plugins.txt` sync after a non-`NotFound` read error.
+    plugins_file_read_error: bool,
+    /// Monotonic counter incremented on every mod/folder/profile mutation to reject stale scans.
+    mod_mutation_gen: u64,
     /// The find box on the load order.
     plugin_find: String,
     /// The find box on the mod list.
@@ -870,15 +886,28 @@ impl PluginSort {
     }
 }
 
-/// Plugins left loose at the top of the mods folder, outside every mod folder, lower case: the
-/// files `plugins::layered_plugin_files` takes from `mods_top`.
-fn loose_plugins(mods: &Path) -> HashSet<String> {
-    let Ok(rd) = std::fs::read_dir(mods) else { return HashSet::new() };
+/// Plugins left loose at the top of the mods folder, outside every mod folder, with their
+/// lower-case name and on-disk path: the files `plugins::layered_plugin_files` takes from
+/// `mods_top`.
+fn loose_plugin_files(mods: &Path) -> Vec<(String, PathBuf)> {
+    let Ok(rd) = std::fs::read_dir(mods) else { return Vec::new() };
     rd.flatten()
         .map(|e| e.path())
         .filter(|p| p.is_file())
-        .filter_map(|p| p.file_name().and_then(|n| n.to_str()).filter(|n| plugins::is_plugin(n)).map(str::to_ascii_lowercase))
+        .filter_map(|p| {
+            let lower = p
+                .file_name()
+                .and_then(|n| n.to_str())
+                .filter(|n| plugins::is_plugin(n))
+                .map(str::to_ascii_lowercase)?;
+            Some((lower, p))
+        })
         .collect()
+}
+
+#[cfg(test)]
+fn loose_plugins(mods: &Path) -> HashSet<String> {
+    loose_plugin_files(mods).into_iter().map(|(k, _)| k).collect()
 }
 
 /// Where each plugin under the mods folder is read from on a start through the launcher, from
@@ -1046,6 +1075,9 @@ impl App {
             plugin_sort: PluginSort::Load,
             folder_counts: HashMap::new(),
             folder_files: HashMap::new(),
+            folder_top_level: HashMap::new(),
+            folder_warnings: HashMap::new(),
+            cached_overlaps: Vec::new(),
             folder_types: HashMap::new(),
             mod_notes: HashMap::new(),
             mod_sources: HashMap::new(),
@@ -1053,6 +1085,11 @@ impl App {
             mod_col_priority: false,
             mod_col_plugins: false,
             clashes: HashMap::new(),
+            clash_counts: HashMap::new(),
+            jobs: mods::ModsJobs::default(),
+            plugins_file_missing: false,
+            plugins_file_read_error: false,
+            mod_mutation_gen: 0,
             plugin_find: String::new(),
             mod_find: String::new(),
             picked_plugin: None,
@@ -1659,6 +1696,15 @@ impl App {
             if self.mod_rows.is_empty() && self.data_plugins.is_empty() {
                 self.master_checks_from_disk();
             } else {
+                if self.jobs.is_scanning() {
+                    // Force an authoritative fresh master check against current disk files
+                    // when a background scan/rescan is in flight so Play never reuses stale
+                    // cached headers for a plugin replaced in place.
+                    self.data_plugins = self.game().map(|g| data_plugin_files(&g.data)).unwrap_or_default();
+                    self.master_cache.clear();
+                    self.master_files_key = None;
+                    self.master_key = None;
+                }
                 self.ensure_master_checks();
             }
             if crate::modlist::plugins_left_out(&self.master_checks) > 0 {
@@ -2058,6 +2104,7 @@ impl eframe::App for App {
         self.poll_news();
         self.poll_keeps(ctx);
         self.poll_install(ctx);
+        self.poll_mod_scan(ctx);
         self.auto_refresh(ctx);
         #[cfg(windows)]
         self.poll_ffx();
@@ -4059,12 +4106,51 @@ impl App {
         self.edits.get(key).or_else(|| self.stored.get(key)).cloned()
     }
 
-    /// The enabled plugins that overlap one of NVForever's own features while it is on
-    /// (nvf_settings_layout `mod_overlap`, #8682), from the plugin list and the values on the
-    /// Settings page now ([`Self::row_on`]).
+    /// The enabled plugins and enabled mod Data files that overlap one of NVForever's own
+    /// features while it is on (nvf_settings_layout `mod_overlap`, #8682), from the plugin
+    /// list, enabled mod folders, and the values on the Settings page now.
     fn mod_overlaps(&self) -> Vec<nvf_settings_layout::mod_overlap::Found> {
-        let Some(list) = &self.mods else { return Vec::new() };
-        nvf_settings_layout::mod_overlap::find(list.entries.iter().filter(|e| e.active).map(|e| e.name.as_str()), |key| self.row_on(key))
+        let active_plugins: Vec<&str> = self
+            .mods
+            .as_ref()
+            .map(|list| list.entries.iter().filter(|e| e.active).map(|e| e.name.as_str()).collect())
+            .unwrap_or_default();
+        let active_files: Vec<&str> = self
+            .mod_rows
+            .iter()
+            .filter(|r| !r.separator && r.on)
+            .filter_map(|r| self.folder_files.get(&r.name))
+            .flat_map(|files| files.iter().map(String::as_str))
+            .collect();
+        nvf_settings_layout::mod_overlap::find_with_files(active_plugins, active_files, |key| self.row_overlap_on(key))
+    }
+
+    /// Whether settings row `key` is actively overriding/overlapping a mod: switches use
+    /// [`Self::row_on`], while lists/sliders count only when moved off their default value
+    /// (matching `docs/spec-notes/better-flashlight-ini.md`).
+    fn row_overlap_on(&self, key: &str) -> bool {
+        let Some(row) = self.rows.iter().find(|r| r.key == key) else {
+            return self.row_on(key);
+        };
+        match row.kind.as_ref() {
+            None | Some(menu::Kind::Switch) => self.row_on(key),
+            Some(_) => match (self.current(key), row.default.as_deref()) {
+                (Some(cur), Some(def)) => cur.trim() != def.trim(),
+                (Some(_), None) => true,
+                (None, _) => false,
+            },
+        }
+    }
+
+    pub(in crate::app) fn refresh_cached_overlaps(&mut self) {
+        self.cached_overlaps = self.mod_overlaps();
+    }
+
+    pub(in crate::app) fn bump_mod_mutation(&mut self) {
+        self.mod_mutation_gen = self.mod_mutation_gen.wrapping_add(1);
+        self.jobs.cancel_mod_scan();
+        self.origins = plugin_origins(&self.mod_rows, &self.row_plugins, &self.loose_plugins);
+        self.refresh_cached_overlaps();
     }
 
     /// The lines under row `key` for the overlaps found on it (`overlaps`: [`Self::mod_overlaps`]).
@@ -4225,6 +4311,7 @@ impl App {
                     self.tags_for = Some(to.clone());
                 }
                 self.mod_rename = None;
+                self.bump_mod_mutation();
                 self.mods_dirty = true;
                 // The tags follow the folder, and the file is written now: a later scan of it
                 // would otherwise find them under the old name.
@@ -4621,9 +4708,9 @@ impl App {
             }
             self.mods = Some(plugins::PluginList { entries });
         }
+        self.bump_mod_mutation();
         self.mods_dirty = true;
-        self.refresh_plugin_notes();
-        self.recompute_clashes();
+        self.start_mod_scan(false);
         self.profile_note = std::fs::read_to_string(dir.join("note.txt")).unwrap_or_default();
         self.profile_archives = std::fs::read_to_string(dir.join("archives.txt")).unwrap_or_default().lines().map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).collect();
         self.saved_lists = self.lists_text();
@@ -4677,6 +4764,7 @@ impl App {
                 return Err(e);
             }
         };
+        self.bump_mod_mutation();
         let label = name.clone();
         let step = InstallStep::Place { from: PlaceFrom::Quick, source };
         self.spawn_install(label, step, move || {
@@ -5189,6 +5277,8 @@ impl App {
         let body = list.to_text();
         guard_write(&path, self.game().as_ref()).map_err(|e| e.to_string())?;
         write_whole(&path, body.as_bytes()).map_err(|e| e.to_string())?;
+        self.plugins_file_missing = false;
+        self.plugins_file_read_error = false;
         self.write_mod_order()
     }
 
@@ -6267,6 +6357,7 @@ fn preview(body: &str, open: bool) -> (&str, bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use super::mods::{fold_all, folded_below, move_group, reorder_mods};
 
     #[test]
     fn a_listed_mod_without_a_folder_keeps_its_row_and_a_new_folder_starts_off() {
@@ -7159,7 +7250,7 @@ mod tests {
             super::ModRow { name: "Quests".into(), on: false, separator: true, locked: false, colour: None, collapsed: false },
             super::ModRow::module("C", false),
         ];
-        let moved = super::reorder_mods(&rows, 3, 0);
+        let moved = reorder_mods(&rows, 3, 0);
         assert_eq!(moved[0].name, "A");
         assert!(moved[0].locked);
         assert!(moved.iter().any(|r| r.separator && r.name == "Quests"));
@@ -7857,4 +7948,116 @@ mod codemods_gate_tests {
         let at = |p: Page| nav.iter().position(|(page, _)| *page == p).unwrap();
         assert_eq!(at(Page::CodeMods), at(Page::Mods) + 1, "CODE MODS follows MODS");
     }
+
+    #[test]
+    fn unreadable_plugins_txt_blocks_auto_sync_even_after_profile_load() {
+        let dir = std::env::temp_dir().join(format!("nvf-plugins-err-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let bad = dir.join("plugins.txt");
+        let raw = [0xFFu8, 0xFE, 0x00, 0x80];
+        std::fs::write(&bad, raw).unwrap();
+
+        let (mods, missing, read_error, err_msg) = load_plugins_file_state(&bad, true, false);
+        assert!(mods.is_none());
+        assert!(!missing);
+        assert!(read_error);
+        assert!(err_msg.is_some());
+        assert!(!allow_auto_sync_plugins_file(read_error, missing, 5));
+        assert_eq!(std::fs::read(&bad).unwrap(), raw);
+
+        let fresh = dir.join("missing_plugins.txt");
+        let (fresh_mods, fresh_missing, fresh_err, fresh_msg) = load_plugins_file_state(&fresh, true, false);
+        assert!(fresh_mods.is_some());
+        assert!(fresh_missing);
+        assert!(!fresh_err);
+        assert!(fresh_msg.is_none());
+        assert!(allow_auto_sync_plugins_file(fresh_err, fresh_missing, 0));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn unreadable_plugins_txt_stays_protected_across_transient_not_found() {
+        let dir = std::env::temp_dir().join(format!("nvf-plugins-transient-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("plugins.txt");
+        let raw = [0xFFu8, 0xFE, 0x00, 0x80];
+        std::fs::write(&path, raw).unwrap();
+
+        let (mods, missing, read_error, _) = load_plugins_file_state(&path, true, false);
+        assert!(mods.is_none());
+        assert!(!missing);
+        assert!(read_error);
+
+        std::fs::remove_file(&path).unwrap();
+        let (mods2, missing2, read_error2, _) = load_plugins_file_state(&path, true, read_error);
+        assert!(mods2.is_none());
+        assert!(!missing2);
+        assert!(read_error2);
+
+        std::fs::write(&path, raw).unwrap();
+        assert!(!allow_auto_sync_plugins_file(read_error2, missing2, 5));
+        assert_eq!(std::fs::read(&path).unwrap(), raw);
+
+        std::fs::write(&path, "FalloutNV.esm\n").unwrap();
+        let (mods3, missing3, read_error3, err3) = load_plugins_file_state(&path, true, read_error2);
+        assert!(mods3.is_some());
+        assert!(!missing3);
+        assert!(!read_error3);
+        assert!(err3.is_none());
+        assert!(allow_auto_sync_plugins_file(read_error3, missing3, 1));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn same_name_replacement_invalidates_in_flight_scan_despite_identical_rows() {
+        let rows = vec![ModRow::module("ModA", true), ModRow::module("ModB", true)];
+        let started_gen = 4u64;
+        let started_key = scan::mod_rows_key(&rows);
+        assert!(!scan_result_is_obsolete(started_gen, started_gen, started_key, &rows));
+        let after_replace_gen = started_gen.wrapping_add(1);
+        assert!(scan_result_is_obsolete(started_gen, after_replace_gen, started_key, &rows));
+    }
+
+    #[test]
+    fn enter_mods_consumes_entry_refresh_even_when_initial_scan_finishes_early() {
+        assert!(!should_queue_mods_entry_refresh(true, true, false));
+        assert!(should_queue_mods_entry_refresh(true, false, false));
+        assert!(!should_queue_mods_entry_refresh(true, false, true));
+    }
+}
+
+/// Reads `plugins.txt` distinguishing `ErrorKind::NotFound` (fresh home) from unreadable /
+/// invalid UTF-8 errors so automatic sync never overwrites an existing unreadable file.
+pub(in crate::app) fn load_plugins_file_state(
+    path: &Path,
+    has_game: bool,
+    prev_read_error: bool,
+) -> (Option<plugins::PluginList>, bool, bool, Option<String>) {
+    match std::fs::read_to_string(path) {
+        Ok(t) => (Some(plugins::PluginList::parse(&t)), false, false, None),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            if prev_read_error {
+                (None, false, true, None)
+            } else {
+                (has_game.then(plugins::PluginList::default), true, false, None)
+            }
+        }
+        Err(e) => (None, false, true, Some(format!("{}: {e}", path.display()))),
+    }
+}
+
+pub(in crate::app) fn allow_auto_sync_plugins_file(read_error: bool, file_missing: bool, added: usize) -> bool {
+    !read_error && (file_missing || added > 0)
+}
+
+pub(in crate::app) fn scan_result_is_obsolete(started_gen: u64, current_gen: u64, started_rows_key: u64, current_rows: &[ModRow]) -> bool {
+    started_gen != current_gen || started_rows_key != scan::mod_rows_key(current_rows)
+}
+
+pub(super) fn should_queue_mods_entry_refresh(on_mods: bool, was_mods: bool, mod_scan_active: bool) -> bool {
+    on_mods && !was_mods && !mod_scan_active
 }
