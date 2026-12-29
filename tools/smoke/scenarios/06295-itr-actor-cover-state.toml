@@ -1,6 +1,5 @@
 [[scenario]]
 name = "itr-actor-cover-state"
-launch = "ncr-fiends"
 source = "docs/spec-notes/ext-itr.md §8: GetActorCoverState printed for a fighter during a gunfight near cover and again after combat ends (expected -1)"
 note = "Uses the Goodsprings NCR-vs-Fiends gunfight near cover from combat-cover, prints GetActorCoverState for a fighter during the fight and again after StopCombat."
 areas = ["combat", "combat-groups", "scripts", "console"]
