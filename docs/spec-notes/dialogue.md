@@ -76,6 +76,18 @@ documented** in our sources. What the data shows:
   line; its one pair names the line of `VMS38VMS38RedLucyTopic004`, a topic of the same
   name, whose responses answer that question [observed: `fnvtool dialogue topics
   --topic …`].
+- Veronica's `VDialogueVeronicaTopic009` (0x0014679D), added by her answers to "I'd rather
+  you didn't" and "Some other time" (`…Topic007`, `…Topic008`), has a name and no line of its
+  own; its one pair names 0x001467B2, the line of `…Topic006` ("Go ahead") [observed:
+  FalloutNV.esm, #10550]. The original offers it beside Goodbye after those answers, in that
+  talk and in later ones [observed: p168na-p168nd]. Here it is offered the same way, through
+  the line it shares (`GameData::lines_tried`; test `topic_without_lines`). That choosing it
+  says that line is [hypothesis: probe p212]. If p212 shows another line, the place to
+  change is `GameData::lines_tried`, the one list of lines a topic is said with.
+- How many player topics this concerns: `fnvtool dialogue topics` counts the named player
+  topics with no line of their own that share one
+  (`player_topics_with_a_name_and_only_shared_lines`, offered through it) and those that
+  share none either (`player_topics_with_a_name_and_no_line_at_all`, never offered).
 - Of the 7,325 player lines (type Topic) with choices, 2,499 link to at least one
   topic without a line of its own, and in 257 every choice is such a topic. Counting
   shared lines, 59 and 7 remain [observed: the scratch survey; the real-data test
@@ -1585,7 +1597,8 @@ home (output with texts is never committed).
 
 **`dialogue topics [--quest Q] [--topic T] [--speaker A] [--top-level] [--type T]
 [--all] [--text]` → `fnv.dialogue.topics/1`**: `load_order`; `summary` (the counts of
-§1.3, `quest_mix` of §3.2, `quest_order` of §4 rule 2: the topics whose quest list changes
+§1.3, `player_topics_with_a_name_and_only_shared_lines` and
+`player_topics_with_a_name_and_no_line_at_all` of §1.2, `quest_mix` of §3.2, `quest_order` of §4 rule 2: the topics whose quest list changes
 the order of their lines, `subrecords`: per record type the signatures read, ignored
 and unread over every plugin); `listed`; `topics`: for each selected topic `form`,
 `edid`, `type`, `flags`, `priority`, `name_chars` (`name` with `--text`), `quests`,
