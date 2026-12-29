@@ -1289,8 +1289,8 @@ fn reset_active_defaults(
         }
         Some(ModSource::CodeMod { id, .. }) => {
             if let Some(launch) = launch {
-                if launch.can_configure(&id) {
-                    if let Some(schema) = launch.schema(&id) {
+                if launch.0.can_configure(&id) {
+                    if let Some(schema) = launch.0.schema_view(&id) {
                         for (key, setting) in &schema.keys {
                             let val = match &setting.default {
                                 ConfigValue::Bool(b) => b.to_string(),
