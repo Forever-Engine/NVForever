@@ -1551,8 +1551,10 @@ pub(crate) fn call(g: &mut Game, ctx: &RunCtx, name: &str, subject: Option<FormI
         }
         // An actor can move [documented: IsMobile; observed: gaps7, Doc 1].
         "ismobile" => yes(subject.is_some_and(|r| fnv_game::ai::is_actor_base(g.world.forms, base(g, r)))),
-        // A null form when none is set [observed: plugins2, 00000000].
-        "getcustommapmarker" => XVal::Ref(0),
+        // JohnnyGuitar: the player's active custom map marker reference, or a null form when none is
+        // set [documented: GetCustomMapMarker; observed: plugins2 00000000 when unset;
+        // w6d3p2_21 non-null ref after SetCustomMapMarker and 0 after ClearCustomMapMarker].
+        "getcustommapmarker" => XVal::Ref(g.custom_map_marker_ref().map_or(0, |r| r.0)),
         // `[base]`: the base's item list, one entry each [observed: gaps7, the Nuka-Cola
         // machine 3, Doc 7; hypothesis: each element the item].
         "getbaseitems" => {
