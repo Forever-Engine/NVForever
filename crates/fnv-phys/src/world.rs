@@ -931,6 +931,11 @@ impl PhysWorld {
             if o.restitution.is_finite() && o.restitution >= 0.0 {
                 c = c.restitution(o.restitution);
             }
+            let shell = if shell.is_finite() && shell > 0.0 { shell } else { 0.0 };
+            // Loose bodies rest on the shells of both (`crate::sides`, `fit_shell`).
+            if self.sides.has_shells() {
+                c = c.contact_skin(shell * self.k);
+            }
             let h = self.w.insert_collider(c, Some(body));
             if !leaf.materials.is_empty() {
                 self.materials.insert(h, leaf.materials);
@@ -938,7 +943,7 @@ impl PhysWorld {
                 // A convex leaf: one material for the whole of it.
                 self.materials.insert(h, Arc::new([code]));
             }
-            if shell.is_finite() && shell > 0.0 {
+            if shell > 0.0 {
                 self.shells.insert(h, shell);
             }
         }
@@ -1738,6 +1743,7 @@ impl PhysWorld {
         }
         self.before.forget(b);
         self.sides.forget(b);
+        self.whole_shell(b);
         self.sides.placed(b, p);
         self.mark_dirty(DirtyBy::Transform);
         true
@@ -1810,6 +1816,21 @@ impl PhysWorld {
         out
     }
 
+    /// How far down the first body of reference `form_id` could go, up to `reach` game units,
+    /// before it touched something, and what that is; 0 for one that touches something now.
+    /// Diagnostics: the gap the level data left under an item.
+    pub fn ref_gap_below(&self, form_id: u32, reach: f32) -> Option<(f32, Option<Owner>)> {
+        let b = *self.refs.get(&form_id)?.first()?;
+        let options = rapier3d::parry::query::ShapeCastOptions { max_time_of_impact: reach * self.k, compute_impact_geometry_on_penetration: false, ..Default::default() };
+        let filter = QueryFilter::new().exclude_sensors().exclude_rigid_body(b);
+        let first = |c: &ColliderHandle| {
+            let c = self.w.colliders.get(*c)?;
+            self.w.query_pipeline_with_filter(filter).cast_shape(c.position(), -Vector::Z, c.shape(), options)
+        };
+        let (on, hit) = self.w.bodies.get(b)?.colliders().iter().filter_map(first).min_by(|a, b| a.1.time_of_impact.total_cmp(&b.1.time_of_impact))?;
+        Some((hit.time_of_impact / self.k, self.w.colliders.get(on).and_then(|o| Owner::decode(o.user_data))))
+    }
+
     /// The bodies mods hold ([`PhysWorld::grab_ref`]).
     pub(crate) fn mod_grab_bodies(&self) -> impl Iterator<Item = RigidBodyHandle> + '_ {
         self.mod_grabs.values().map(|g| g.1)
@@ -1875,6 +1896,7 @@ impl PhysWorld {
         self.dirty_by = 0;
         self.dirty = false;
         self.hitvol_colliders_changed = false;
+        self.fit_new_shells();
         self.new_bodies.clear();
         self.sides.left.clear();
         self.struck.clear();
@@ -2039,6 +2061,7 @@ impl PhysWorld {
     fn register_query_changes(&mut self) {
         for _ in 0..2 {
             self.detect();
+            self.fit_new_shells();
             // Only these changes were consumed by this pass. A remedy below may
             // add bodies/marks; do not clear those before their own registration.
             self.new_bodies.clear();
