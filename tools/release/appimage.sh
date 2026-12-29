@@ -72,9 +72,17 @@ command -v appstreamcli >/dev/null || die "the host needs appstreamcli (package 
 
 fetch() { # url sha256 dest
     if [ ! -f "$3" ] || ! echo "$2  $3" | sha256sum -c --status; then
-        curl -sSfL --retry 3 -o "$3.part" "$1"
-        echo "$2  $3.part" | sha256sum -c --status || die "$1 does not match its pinned sha256 $2"
-        mv "$3.part" "$3"
+        local part
+        part=$(mktemp "$3.part.XXXXXX")
+        if ! curl -sSfL --retry 3 -o "$part" "$1"; then
+            rm -f "$part"
+            die "failed to download $1"
+        fi
+        if ! echo "$2  $part" | sha256sum -c --status; then
+            rm -f "$part"
+            die "$1 does not match its pinned sha256 $2"
+        fi
+        mv "$part" "$3"
     fi
 }
 mkdir -p "$tools"

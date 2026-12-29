@@ -881,6 +881,7 @@ mod tests {
         std::fs::write(&file, b"").unwrap();
         std::fs::write(&exe, b"").unwrap();
         let exe = std::fs::canonicalize(&exe).unwrap();
+        let file = std::fs::canonicalize(&file).unwrap();
         assert_eq!(running_files(&exe, Some(&dir), Some(&file)), vec![exe.clone(), file.clone()]);
         // Not under the tree (a tarball started from an AppImage's child), no APPDIR, an empty
         // one, APPDIR elsewhere, APPIMAGE empty, relative or missing: the program only.

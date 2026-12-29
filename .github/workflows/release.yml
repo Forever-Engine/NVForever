@@ -76,7 +76,7 @@ jobs:
           appstreamcli --version
       - name: Build the AppImage
         run: tools/release/appimage.sh "dist/NVForever-${TAG}-x86_64-unknown-linux-gnu.tar.gz" appimage "${TAG}"
-      # Started unpacked (no FUSE needed): the four programs answer.
+      # Started unpacked (no FUSE needed): the three command-line programs answer.
       - name: Run it
         env:
           APPIMAGE_EXTRACT_AND_RUN: "1"
