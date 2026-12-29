@@ -2541,7 +2541,12 @@ Textures2.bsa`, `Fallout - Misc.bsa`, DLC archives]:
   (255, 151, 218), the Tops' panes (226, 215, 181) against (198, 181, 149), Gomorrah's
   (231, 198, 149) against (174, 171, 155), a Hoover Dam ceiling lamp (black × 1,
   image-space Emissive Mult 1.0) (222, 163, 74) against (168, 122, 55). The last three are
-  too dark; why is not known]. Other lit shapes, and a driven one without a
+  too dark; why is not known]. What such a shape hands to the light glow is held just under
+  the bright pass's threshold (6.75 against 7, `GLOW_MAP_MAX` in nif_material.wesl), as
+  cut-out signs are [engineering choice]. White on the screen is about 18 at the
+  tonemapper's input, so before this a pane that only reached white threw the halo of a tube
+  far over it: around the gift shop's neon and between the Tops' upper panes, where the
+  original has thin tubes and separate panes [observed]. Other lit shapes, and a driven one without a
   glow map, keep the linear rule (nif.md §6 "Emissive light"). The driven material is
   also given to the shapes of animated models, except those whose material a clip drives
   (nvforever `emittance.rs` `rig_materials`): 62 models with a controller manager in the

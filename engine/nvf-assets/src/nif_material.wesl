@@ -488,14 +488,23 @@ fn hot_light(lit: vec3<f32>, e: vec3<f32>) -> vec3<f32> {
 // two are summed as display values and clipped, as the original writes them [hypothesis,
 // world.md §8 "External emittance"], then passed through the tonemapper's inverse as a hot source is.
 // Where the map is black, or its source is (by day), the lit colour is unchanged.
+//
+// The result is held to GLOW_MAP_MAX. White on the screen is about 18 at the tonemapper's
+// input, so without the hold a pane that only reaches white counts, for the light glow's
+// bright pass (nvforever post.rs `BrightPass`), as a tube far over it, and throws a tube's
+// halo. Like the cut-out signs it stays under that pass's threshold [engineering choice].
+// The number is the threshold less its knee; a test in post.rs keeps the two together. A
+// channel at white shows about 0.955 instead of 0.977 in display values.
+const GLOW_MAP_MAX: f32 = 6.75;
+
 fn glow_map_light(lit: vec3<f32>, e: vec3<f32>) -> vec3<f32> {
     let share = smoothstep(0.0, 0.05, max(e.r, max(e.g, e.b)));
     var out = lit;
     if share > 0.0 {
         let shown = pow(max(lit, vec3(0.0)), vec3(1.0 / 2.2)) + pow(max(e, vec3(0.0)), vec3(1.0 / 2.2));
         let sum = pow(shown, vec3(2.2));
-        out = mix(lit + e, tony_inverse_each(min(sum, vec3(HOT_MAX))), share);
-        @if(NVF_HDR) out = min(out, vec3(1.0)) + max(sum - vec3(1.0), vec3(0.0));
+        out = mix(lit + e, min(tony_inverse_each(min(sum, vec3(HOT_MAX))), vec3(GLOW_MAP_MAX)), share);
+        @if(NVF_HDR) out = min(out, vec3(1.0)) + max(min(sum, vec3(GLOW_MAP_MAX)) - vec3(1.0), vec3(0.0));
     }
     return out;
 }
@@ -1813,7 +1822,7 @@ fn nif_fragment(
         // debug switch below.
         @if(!NIF_SURFACE_BLEND) let lit_rgb = out.color.rgb;
         @if(!PREPASS_PIPELINE && !TONEMAP_IN_SHADER && !BLEND_MULTIPLY && !NVF_PHYSICAL_PBR) if glow_driven { out.color = vec4(glow_map_light(out.color.rgb, hot_e), out.color.a); } else { out.color = vec4(hot_light(out.color.rgb, hot_e), out.color.a); }
-        @if(!PREPASS_PIPELINE && !TONEMAP_IN_SHADER && !BLEND_MULTIPLY && NVF_PHYSICAL_PBR) out.color = vec4(out.color.rgb + hot_e, out.color.a);
+        @if(!PREPASS_PIPELINE && !TONEMAP_IN_SHADER && !BLEND_MULTIPLY && NVF_PHYSICAL_PBR) out.color = vec4(out.color.rgb + select(hot_e, min(hot_e, vec3(GLOW_MAP_MAX)), glow_driven), out.color.a);
         // Environment map (nif_material.rs NifSurface::env, env_how; docs/spec-notes/nif.md
         // §6 "Window glass and environment maps", "Environment maps on other shapes"): the
         // cube read in the view direction reflected about the normal (`env_lookup`), × the scale × the
