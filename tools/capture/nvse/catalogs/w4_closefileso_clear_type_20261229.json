@@ -43,7 +43,7 @@
           "requires_fixture": "isolated Data\\Config\\nvseprobe_so.ini and Data\\nvseprobe_so.json",
           "requires_isolated_staging": true,
           "spec_file": "docs/spec-notes/ext-showoff.md",
-          "spec_line": 820,
+          "spec_line": 819,
           "functions_tested": [
             "ClearFileCacheShowOff",
             "GetINIFloatOrCreate_Cached",

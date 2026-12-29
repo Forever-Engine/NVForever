@@ -4,12 +4,12 @@
 
 ; --- Probe 1: w4_closefileso_t12 (toClearType 1 = JSON only, 2 = neither) ---
 float fI0 = GetINIFloatOrCreate_Cached "Main:fNew" "nvseprobe_so.ini" 77
-WriteToJSON "Data\nvseprobe_so.json" "/k" 88 0 0 1
+WriteToJSON 88 "Data\nvseprobe_so.json" "/k" 0 1 0
 int rI1 = ClearFileCacheShowOff "nvseprobe_so.ini" 1
 float vI1 = GetINIFloatOrDefault_Cached "Main:fNew" "nvseprobe_so.ini" 0
 int rJ1 = ClearFileCacheShowOff "Data\nvseprobe_so.json" 1
 int vJ1 = ReadFromJSON "Data\nvseprobe_so.json" "/k" 0 1
-WriteToJSON "Data\nvseprobe_so.json" "/k" 88 0 0 1
+WriteToJSON 88 "Data\nvseprobe_so.json" "/k" 0 1 0
 int rI2 = ClearFileCacheShowOff "nvseprobe_so.ini" 2
 float vI2 = GetINIFloatOrDefault_Cached "Main:fNew" "nvseprobe_so.ini" 0
 int rJ2 = ClearFileCacheShowOff "Data\nvseprobe_so.json" 2
