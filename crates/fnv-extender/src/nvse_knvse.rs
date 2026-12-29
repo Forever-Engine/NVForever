@@ -13,7 +13,7 @@ use crate::nvse_anim::{file_exists, same};
 use fnv_script::vm::{ArrayKind, XKey, XVal};
 use fnv_sim::FormId;
 // This module's state in `Game` is defined in `fnv_game::ext_state` (#9648).
-pub use fnv_game::ext_state::nvse_knvse::{KnvseState, SequenceInfo, TextKeys};
+pub use fnv_game::ext_state::nvse_knvse::{with_added, ClipAsk, ClipChange, KeyEdit, KnvseState, SequenceInfo, TextKeys};
 pub(crate) use fnv_game::ext_state::nvse_knvse::PipBoySequence;
 
 fn num(args: &[XVal], k: usize, dflt: f64) -> f64 {
@@ -117,6 +117,7 @@ pub trait NvseKnvseGame {
     fn set_sequence_info(&mut self, path: &str, info: SequenceInfo);
     fn take_allow_attack(&mut self) -> Vec<FormId>;
     fn sequence_additive(&self, actor: FormId, first: bool, path: &str) -> Option<(&str, f32)>;
+    fn take_clip_asks(&mut self, player: bool) -> Vec<ClipAsk>;
 }
 
 impl NvseKnvseGame for Game<'_> {
@@ -153,6 +154,17 @@ impl NvseKnvseGame for Game<'_> {
     /// The engine takes the actors AllowAttack let attack again.
     fn take_allow_attack(&mut self) -> Vec<FormId> {
         std::mem::take(&mut self.knvse.allow_attack)
+    }
+
+    /// The engine takes what scripts asked of the clips it plays by itself: the player's,
+    /// or everyone else's.
+    fn take_clip_asks(&mut self, player: bool) -> Vec<ClipAsk> {
+        if self.knvse.clip_asks.is_empty() {
+            return Vec::new();
+        }
+        let (mine, rest) = std::mem::take(&mut self.knvse.clip_asks).into_iter().partition(|a| (a.actor == FormId::PLAYER_REF) == player);
+        self.knvse.clip_asks = rest;
+        mine
     }
 
     /// Additive pose configuration for `(actor, first, path)` set by `SetAnimAdditive`:
@@ -216,12 +228,13 @@ impl NvseKnvseOwn for Game<'_> {
                         last_clock: clock,
                     },
                 );
-            } else if actor == FormId::PLAYER_REF && first {
-                let time = time as f32;
-                if let Some(pose) = self.knvse.pipboy_sequence.as_mut()
-                    .filter(|pose| pose.path == path && time.is_finite())
-                {
-                    pose.seek = Some(time);
+            } else if time.is_finite() {
+                let pipboy = self.knvse.pipboy_sequence.as_mut().filter(|pose| actor == FormId::PLAYER_REF && first && pose.path == path);
+                if let Some(pose) = pipboy {
+                    pose.seek = Some(time as f32);
+                } else {
+                    // A clip the engine plays by itself (a reload, a walk), or none.
+                    self.knvse.ask_clip(ClipAsk { actor, first, path: path.clone(), change: ClipChange::Time(time as f32) });
                 }
             }
             if let Some(paused) = self.anim_paths.sequence_resume.get_mut(&(actor,first,path)) { paused.0 = time; }
@@ -248,15 +261,19 @@ impl NvseKnvseOwn for Game<'_> {
         self.time - start + menu + self.cfg.frame_seconds
     }
 
-    /// The text keys of a sequence: the actor's own, else every actor's, else the
-    /// file's.
+    /// The text keys of a sequence: the actor's own, else every actor's or the file's with
+    /// those AddAnimTextKey added.
     fn text_keys_of(&self, a: Option<FormId>, path: &str) -> Vec<(f64, String)> {
         let k = key(path);
-        a.and_then(|a| self.knvse.text_keys.get(&(Some(a), k.clone())))
-            .or_else(|| self.knvse.text_keys.get(&(None, k.clone())))
-            .cloned()
-            .or_else(|| self.knvse.sequences.get(&k).map(|s| s.text_keys.clone()))
-            .unwrap_or_default()
+        if let Some(own) = a.and_then(|a| self.knvse.text_keys.get(&(Some(a), k.clone()))) {
+            return own.clone();
+        }
+        let base = self.knvse.text_keys.get(&(None, k.clone())).cloned();
+        let base = base.or_else(|| self.knvse.sequences.get(&k).map(|s| s.text_keys.clone())).unwrap_or_default();
+        match self.knvse.added_text_keys.get(&k) {
+            Some(added) => with_added(base, added),
+            None => base,
+        }
     }
 
     fn plays(&self, a: FormId, path: &str) -> bool {
@@ -434,6 +451,8 @@ pub(crate) fn call(g: &mut Game, _ctx: &RunCtx, name: &str, subject: Option<Form
             g.anim_paths.sequence_resume.entry(key.clone()).or_insert((0.0, 1.0)).1 = weight;
             if let Some(sequence) = g.anim_paths.sequences.get_mut(&key) {
                 sequence.weight = weight;
+            } else {
+                g.knvse.ask_clip(ClipAsk { actor: a, first, path: path.clone(), change: ClipChange::Weight(weight) });
             }
             g.knvse.weights.insert((a, path), f64::from(weight));
             zero
@@ -459,10 +478,9 @@ pub(crate) fn call(g: &mut Game, _ctx: &RunCtx, name: &str, subject: Option<Form
             if !file_exists(&path) {
                 return Some(Ok(zero));
             }
-            let mut keys = g.text_keys_of(None, &path);
-            keys.push((num(args, 1, 0.0), text(args, 2)));
-            keys.sort_by(|x, y| x.0.partial_cmp(&y.0).unwrap_or(std::cmp::Ordering::Equal));
-            g.knvse.text_keys.insert((None, key(&path)), keys);
+            // Kept beside the file's own keys, which may not be read yet.
+            g.knvse.added_text_keys.entry(key(&path)).or_default().push((num(args, 1, 0.0), text(args, 2)));
+            g.knvse.text_keys_changed();
             XVal::Num(1.0)
         }
         // `path times values`: the sequence's text keys, the actor's own; nothing while the
@@ -490,7 +508,11 @@ pub(crate) fn call(g: &mut Game, _ctx: &RunCtx, name: &str, subject: Option<Form
                     (t, v)
                 })
                 .collect();
+            if owner.is_none() {
+                g.knvse.added_text_keys.remove(&key(&path));
+            }
             g.knvse.text_keys.insert((owner, key(&path)), keys);
+            g.knvse.text_keys_changed();
             zero
         }
         // `from to`: the forms' animation overrides (SetActorAnimationPath's and

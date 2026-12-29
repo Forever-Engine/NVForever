@@ -1126,6 +1126,12 @@ pub struct ActiveEffect {
     /// magnitude, duration and base effect are its own (aid-items.md §13 item 10).
     #[serde(skip_serializing_if = "std::ops::Not::not", default)]
     pub scripted: bool,
+    /// Raw 32-bit ActiveEffect flags (preserved from `.fos` saves and round-tripped via
+    /// JIP PP LN `GetActiveEffectsInfo` / `SetActiveEffectsInfo`) [observed: 2026-12-28
+    /// FNV 1.4.0.525 + JIP PP LN 57.54, probe `jippp_02_active_effects_info_flags` in
+    /// `tools/capture/nvse/catalogs/jippp_5754_opcodes_observed.json`].
+    #[serde(skip_serializing_if = "is_zero_u32", default)]
+    pub flags: u32,
     #[serde(skip)]
     pub aid_state: AidEffectState,
 }
@@ -9544,9 +9550,9 @@ impl<'a> Game<'a> {
         if covered_by_boxes {
             return false;
         }
-        let title = self
-            .name_overrides
-            .get(&book)
+        let title = reference
+            .and_then(|r| self.gaps.ref_names.get(&r))
+            .or_else(|| self.name_overrides.get(&book))
             .or_else(|| self.name_overrides.get(&base))
             .or_else(|| self.forms.saved_names.get(&book))
             .or_else(|| self.forms.saved_names.get(&base))
@@ -12042,6 +12048,7 @@ impl<'a> Game<'a> {
                 scripted: data.effect_items.get(&self.unclone(source)).and_then(|own| own.get(index)).is_none_or(|own| {
                     (own.effect, own.magnitude, own.duration) != (e.effect, e.magnitude, e.duration)
                 }),
+                flags: 0,
                 aid_state: proof,
             });
             self.emit(EventKind::EffectStarted { id, target, source, effect: e.effect });
@@ -13692,6 +13699,9 @@ impl Host for Exec<'_, '_> {
     /// the name typed in the name menu [observed: probe strings/04 gives the player's name].
     fn form_text(&mut self, form: u32) -> Option<String> {
         let f = FormId(form);
+        if let Some(n) = self.game.gaps.ref_names.get(&f) {
+            return Some(n.clone());
+        }
         if f == FormId::PLAYER_REF {
             if let Some(n) = self.game.player.name.clone() {
                 return Some(n);
@@ -14544,6 +14554,7 @@ mod effect_lookup_tests {
             worn: None,
             inactive: false,
             scripted: false,
+            flags: 0,
             aid_state: Default::default(),
         }
     }

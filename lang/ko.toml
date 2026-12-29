@@ -5,6 +5,7 @@
 name = "한국어"
 
 [words]
+"Could not save {name}" = "{name}을(를) 저장할 수 없습니다"
 "Enter: Save   Esc: Cancel" = "Enter: 저장   Esc: 취소"
 "Esc: Cancel" = "Esc: 취소"
 "Import original game save" = "원작 세이브 가져오기"

@@ -6,6 +6,7 @@
 name = "Русский"
 
 [words]
+"Could not save {name}" = "Не удалось сохранить {name}"
 "Enter: Save   Esc: Cancel" = "Enter: Сохранить   Esc: Отмена"
 "Esc: Cancel" = "Esc: Отмена"
 "Left/Right: Adjust   Enter: Accept   Esc: Cancel" = "Влево/Вправо: Изменить   Enter: Принять   Esc: Отмена"

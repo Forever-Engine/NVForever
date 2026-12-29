@@ -304,6 +304,15 @@ pub struct Cycle {
     clips: Box<[Option<String>; 3]>,
 }
 
+/// The weapon clip a phase of the cycle lasts as long as.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ClipPart {
+    Attack,
+    ReloadOpen,
+    Reload,
+    Jam,
+}
+
 /// The figures of a weapon that set how fast it attacks ([`Timing::of`]).
 fn pace_of(w: &WeaponStats) -> [f32; 4] {
     [w.attack_mult, w.anim_mult, w.fire_rate, w.attack_shots_per_sec]
@@ -427,6 +436,38 @@ impl Cycle {
         self.spun = false;
         self.queued = None;
         self.phase = Phase::Jammed { left: seconds.max(0.0) };
+    }
+
+    /// The clip that times this phase. `None` when it waits for no clip: ready, or an
+    /// automatic weapon's pause between shots (its Fire Rate).
+    pub fn clip_part(&self) -> Option<ClipPart> {
+        match self.phase {
+            Phase::SpinUp { .. } | Phase::WindUp { .. } => Some(ClipPart::Attack),
+            Phase::Cooldown { .. } => (!self.automatic).then_some(ClipPart::Attack),
+            Phase::ReloadOpen { .. } => Some(ClipPart::ReloadOpen),
+            Phase::Reloading { .. } | Phase::ReloadRound { .. } | Phase::ReloadClose { .. } => Some(ClipPart::Reload),
+            Phase::Jammed { .. } => Some(ClipPart::Jam),
+            Phase::Ready => None,
+        }
+    }
+
+    /// A script moved this phase's clip on by `seconds` (back: negative) apart from the
+    /// time that passes: the phase ends that much sooner or later.
+    pub fn move_clip(&mut self, seconds: f32) {
+        if self.clip_part().is_none() || !seconds.is_finite() {
+            return;
+        }
+        match &mut self.phase {
+            Phase::SpinUp { left }
+            | Phase::WindUp { left }
+            | Phase::Cooldown { left }
+            | Phase::Reloading { left }
+            | Phase::ReloadOpen { left, .. }
+            | Phase::ReloadRound { left, .. }
+            | Phase::ReloadClose { left, .. }
+            | Phase::Jammed { left } => *left = (*left - seconds).max(0.0),
+            Phase::Ready => {}
+        }
     }
 
     /// Whether the weapon is jammed now.

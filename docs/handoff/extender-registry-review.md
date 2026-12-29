@@ -457,7 +457,7 @@ The 294 remaining commands account for 626 references.
 | ForceStopIdle, IsAttacking | [Idle handling](../../crates/fnv-extender/src/nvse_plugins.rs) leaves pending loads on a view-specific stop. [Attack checks](../../crates/fnv-extender/src/nvse_gaps.rs) cover only three animation actions. |
 | GetAddedItemRefShowOff, GetFormRefs | [OnAdd](../../crates/fnv-game/tests/showoff_on_add.rs) can return a temporary reference shared by stacks. The [form query](../../crates/fnv-extender/src/nvse_gaps.rs) ignores IncludeExteriors. |
 | ShowQuantityMenu | The [original probe](../spec-notes/jip-world-12.md) returned 1 on open. The [handler](../../crates/fnv-extender/src/nvse_jip12.rs) returns 0 even when the menu opens. |
-| GetAnimationAttributes, SetAnimTextKeys | [Sequence metadata](../../crates/fnv-extender/src/nvse_knvse.rs) reports group -1. [Playback](../../engine/nvforever/src/anim_sounds.rs) reads clip keys independently of script changes. |
+| GetAnimationAttributes, SetAnimTextKeys | [Sequence metadata](../../crates/fnv-extender/src/nvse_knvse.rs) reports group -1. [Playback](../../engine/nvforever/src/anim_sounds.rs) uses the script's keys in the engine's own movement and weapon clips, not in special idles, furniture and jump clips. |
 | GetProjectileTraitNumeric, SetWeaponProjectile | The [VM](../../crates/fnv-script/src/vm/jip.rs) and [generic setter](../../crates/fnv-extender/src/nvse.rs) skip record type checks. [Launch selection](../../crates/fnv-game/tests/jip7.rs) sees a valid override. |
 | GetIsLAA | The [64-bit engine](../../crates/fnv-extender/src/nvse_gaps.rs) deliberately reports large-address support. |
 
