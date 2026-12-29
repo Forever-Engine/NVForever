@@ -25,10 +25,12 @@ impl Plugin for ScriptInputPlugin {
         crate::player::MoveStep::Scripts.configure(app);
         crate::os_key_layout::capture_main_thread();
         app.init_resource::<ScriptBlocked>()
+            .init_resource::<ScriptPadBlock>()
             .init_resource::<MenuPadButtons>()
             .add_message::<MouseWheel>()
             .configure_sets(PreUpdate, ScriptInputSet.after(bevy::input::InputSystems).after(crate::codemods::FrameBegin).before(crate::pipboy::TouchPointerSet))
             // [design, #2200] Scripts see consumed switching presses as absent too.
+            .add_systems(PreUpdate, sync_script_pad_block.in_set(ScriptInputSet).before(script_input))
             .add_systems(PreUpdate, script_input.in_set(ScriptInputSet).after(crate::pad::device::automatic).after(crate::pad::update_stick_buttons))
             .add_systems(PreUpdate, publish_virtual_controls.run_if(resource_exists::<Bindings>).after(script_input).before(crate::pipboy::TouchPointerSet).after(crate::pad::PlatformInputSystems::Remember).before(bevy::ui::UiSystems::Focus))
             // The player's state the scripts read (sights up, for the HUD bars' aiming
@@ -61,6 +63,10 @@ pub struct ScriptBlocked {
     pub controls: Vec<Control>,
     /// The controller buttons DisableButton disabled, as the extender's bits.
     pub pad_buttons: u32,
+    /// The controller triggers DisableTrigger disabled (`[left, right]`).
+    pub pad_triggers: [bool; 2],
+    /// The controller sticks SetStickDisabled disabled (`[left, right]`).
+    pub pad_sticks: [bool; 2],
     /// Controls whose controller press began, or went on, while scripts closed them: closed
     /// until the button is let go, the frame it comes up included [design, #8723]. As a
     /// disabled key's press never acts once the key is enabled again, a press acted on at
@@ -70,9 +76,32 @@ pub struct ScriptBlocked {
 }
 
 impl ScriptBlocked {
-    /// Whether controller button `b` is closed by DisableButton.
+    /// Whether controller button `b` is closed by DisableButton or DisableTrigger.
     pub fn pad_button(&self, b: GamepadButton) -> bool {
-        pad_bit(b) & self.pad_buttons != 0
+        (pad_bit(b) & self.pad_buttons != 0)
+            || (b == GamepadButton::LeftTrigger2 && self.pad_triggers[0])
+            || (b == GamepadButton::RightTrigger2 && self.pad_triggers[1])
+    }
+}
+
+/// Controller triggers (`DisableTrigger`/`EnableTrigger`) and sticks (`SetStickDisabled`)
+/// currently suppressed by scripts, read by [`crate::pad::ActionPads`] without conflicting
+/// with `ResMut<ScriptBlocked>`.
+#[derive(Resource, Default, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ScriptPadBlock {
+    pub triggers: [bool; 2],
+    pub sticks: [bool; 2],
+}
+
+fn sync_script_pad_block(
+    script: Option<Res<crate::script::ScriptState>>,
+    mut block: ResMut<ScriptPadBlock>,
+) {
+    if let Some(rt) = script.as_deref().and_then(|s| s.rt.as_ref()) {
+        block.triggers = rt.game.jip2.told.pad.disabled_triggers;
+        block.sticks = rt.game.jip2.told.pad.disabled_sticks;
+    } else {
+        *block = ScriptPadBlock::default();
     }
 }
 
@@ -370,6 +399,8 @@ fn script_input(
     // (`ControlInput`'s pad path reads them) [documented: ext-input.md §3, §3a; #8723].
     blocked.controls = input.disabled_controls.iter().filter_map(|&c| GAME_CONTROLS[..GAME_INI_CONTROLS].get(usize::from(c)).map(|(c, _, _)| *c)).collect();
     blocked.pad_buttons = rt.game.jip2.told.pad.disabled_buttons;
+    blocked.pad_triggers = rt.game.jip2.told.pad.disabled_triggers;
+    blocked.pad_sticks = rt.game.jip2.told.pad.disabled_sticks;
     input.pad_closed = bindings.as_deref().map_or(0, |b| {
         GAME_CONTROLS.iter().take(fnv_game::script_input::CONTROLS).enumerate()
             .fold(0, |mask, (c, (control, _, _))| mask | (u32::from(crate::bindings::script_closes_pad(b, &blocked, *control)) << c))
@@ -1516,5 +1547,78 @@ mod pad_trigger_event_tests {
         *app.world_mut().resource_mut::<VatsMode>() = VatsMode::for_test_dead_eye(Phase::Firing);
         app.update();
         assert!(app.world().resource::<ScriptState>().rt.as_ref().unwrap().game.jip2.told.aiming);
+    }
+
+    #[test]
+    fn disable_trigger_and_stick_suppress_action_pad_input_and_restore() {
+        #[derive(Resource, Default)]
+        struct Seen {
+            lt_pressed: bool,
+            rt_pressed: bool,
+            lt_val: f32,
+            rt_val: f32,
+            left_stick: Vec2,
+            right_stick: Vec2,
+        }
+        fn observe(pads: crate::pad::ActionPads, mut seen: ResMut<Seen>) {
+            *seen = Seen::default();
+            if let Some(g) = pads.iter().next() {
+                seen.lt_pressed = g.pressed(GamepadButton::LeftTrigger2);
+                seen.rt_pressed = g.pressed(GamepadButton::RightTrigger2);
+                seen.lt_val = g.get(GamepadButton::LeftTrigger2).unwrap_or(0.0);
+                seen.rt_val = g.get(GamepadButton::RightTrigger2).unwrap_or(0.0);
+                seen.left_stick = g.left_stick();
+                seen.right_stick = g.right_stick();
+            }
+        }
+        let mut app = App::new();
+        app.insert_resource(ScriptState::over_no_plugins())
+            .init_resource::<ScriptBlocked>()
+            .init_resource::<ScriptPadBlock>()
+            .init_resource::<Seen>()
+            .add_systems(Update, (sync_script_pad_block, observe).chain());
+        let pad = app.world_mut().spawn(Gamepad::default()).id();
+        {
+            let mut g = app.world_mut().get_mut::<Gamepad>(pad).unwrap();
+            g.digital_mut().press(GamepadButton::LeftTrigger2);
+            g.digital_mut().press(GamepadButton::RightTrigger2);
+            g.analog_mut().set(GamepadButton::LeftTrigger2, 0.9);
+            g.analog_mut().set(GamepadButton::RightTrigger2, 0.8);
+            g.analog_mut().set(GamepadAxis::LeftStickX, 0.7);
+            g.analog_mut().set(GamepadAxis::RightStickY, -0.6);
+        }
+
+        // Baseline: both triggers and sticks pass through.
+        app.update();
+        let s = app.world().resource::<Seen>();
+        assert!(s.lt_pressed && s.rt_pressed);
+        assert!((s.lt_val - 0.9).abs() < 1e-4 && (s.rt_val - 0.8).abs() < 1e-4);
+        assert!((s.left_stick.x - 0.7).abs() < 1e-4 && (s.right_stick.y + 0.6).abs() < 1e-4);
+
+        // DisableTrigger 0 (left) + SetStickDisabled 0 1 (left) suppress left only.
+        {
+            let mut st = app.world_mut().resource_mut::<ScriptState>();
+            let game = &mut st.rt.as_mut().unwrap().game;
+            game.run_query("Begin Function {}\nDisableTrigger 0\nSetStickDisabled 0 1\nEnd\n", fnv_game::game::RunCtx::default()).unwrap();
+        }
+        app.update();
+        let s = app.world().resource::<Seen>();
+        assert!(!s.lt_pressed && s.rt_pressed, "left trigger suppressed, right untouched");
+        assert_eq!(s.lt_val, 0.0);
+        assert!((s.rt_val - 0.8).abs() < 1e-4);
+        assert_eq!(s.left_stick, Vec2::ZERO);
+        assert!((s.right_stick.y + 0.6).abs() < 1e-4);
+
+        // EnableTrigger 0 + SetStickDisabled 0 0 restore left trigger and left stick.
+        {
+            let mut st = app.world_mut().resource_mut::<ScriptState>();
+            let game = &mut st.rt.as_mut().unwrap().game;
+            game.run_query("Begin Function {}\nEnableTrigger 0\nSetStickDisabled 0 0\nEnd\n", fnv_game::game::RunCtx::default()).unwrap();
+        }
+        app.update();
+        let s = app.world().resource::<Seen>();
+        assert!(s.lt_pressed && s.rt_pressed);
+        assert!((s.lt_val - 0.9).abs() < 1e-4);
+        assert!((s.left_stick.x - 0.7).abs() < 1e-4);
     }
 }

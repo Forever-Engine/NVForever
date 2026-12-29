@@ -386,6 +386,7 @@ pub struct ActionPads<'w, 's> {
     aim: Option<Res<'w, crate::controller_aim::Options>>,
     filter: Option<Res<'w, SwitchingInput>>,
     platform: Option<Res<'w, PlatformInputGate>>,
+    script_pad: Option<Res<'w, crate::script_input::ScriptPadBlock>>,
 }
 impl ActionPads<'_, '_> {
     /// Explicit per-stick Tweaks override the saved generic preference only while on.
@@ -410,7 +411,13 @@ impl ActionPads<'_, '_> {
     }
 
     pub fn iter(&self) -> impl Iterator<Item = ActionPad<'_>> {
-        self.raw.iter().map(|(entity, raw)| ActionPad { entity, raw, filter: self.filter.as_deref(), platform: self.platform.as_deref() })
+        self.raw.iter().map(|(entity, raw)| ActionPad {
+            entity,
+            raw,
+            filter: self.filter.as_deref(),
+            platform: self.platform.as_deref(),
+            script_pad: self.script_pad.as_deref(),
+        })
     }
 }
 pub struct ActionPad<'a> {
@@ -418,15 +425,37 @@ pub struct ActionPad<'a> {
     raw: &'a Gamepad,
     filter: Option<&'a SwitchingInput>,
     platform: Option<&'a PlatformInputGate>,
+    script_pad: Option<&'a crate::script_input::ScriptPadBlock>,
 }
 impl ActionPad<'_> {
     pub(crate) fn entity(&self) -> Entity { self.entity }
     fn platform_blocked(&self, b: GamepadButton) -> bool { self.platform.is_some_and(|g| g.active || g.pads.get(&self.entity).is_some_and(|p| p.buttons.contains(&b))) }
-    fn blocked(&self, b: GamepadButton) -> bool { self.platform_blocked(b) || self.filter.and_then(|f| f.buttons.get(&self.entity)).is_some_and(|v| v.contains(&b)) }
+    fn script_trigger_blocked(&self, b: GamepadButton) -> bool {
+        self.script_pad.is_some_and(|s| {
+            (b == GamepadButton::LeftTrigger2 && s.triggers[0])
+                || (b == GamepadButton::RightTrigger2 && s.triggers[1])
+        })
+    }
+    fn blocked(&self, b: GamepadButton) -> bool {
+        self.platform_blocked(b)
+            || self.script_trigger_blocked(b)
+            || self.filter.and_then(|f| f.buttons.get(&self.entity)).is_some_and(|v| v.contains(&b))
+    }
     pub fn pressed(&self, b: GamepadButton) -> bool { self.raw.pressed(b) && !self.blocked(b) }
     pub fn just_pressed(&self, b: GamepadButton) -> bool { self.raw.just_pressed(b) && !self.blocked(b) }
     pub fn just_released(&self, b: GamepadButton) -> bool { self.raw.just_released(b) && !self.platform_blocked(b) }
-    fn analog_blocked(&self, i: usize) -> bool { self.platform.is_some_and(|g| g.active || g.pads.get(&self.entity).is_some_and(|p| p.analog[i])) || self.filter.and_then(|f| f.analog.get(&self.entity)).is_some_and(|a| a[i]) }
+    fn analog_blocked(&self, i: usize) -> bool {
+        let script = self.script_pad.is_some_and(|s| match i {
+            0 => s.sticks[0],
+            1 => s.sticks[1],
+            2 => s.triggers[0],
+            3 => s.triggers[1],
+            _ => false,
+        });
+        script
+            || self.platform.is_some_and(|g| g.active || g.pads.get(&self.entity).is_some_and(|p| p.analog[i]))
+            || self.filter.and_then(|f| f.analog.get(&self.entity)).is_some_and(|a| a[i])
+    }
     pub fn left_stick(&self) -> Vec2 { if self.analog_blocked(0) { Vec2::ZERO } else { self.raw.left_stick() } }
     pub fn right_stick(&self) -> Vec2 { if self.analog_blocked(1) { Vec2::ZERO } else { self.raw.right_stick() } }
     pub fn get(&self, input: impl Into<GamepadInput>) -> Option<f32> {

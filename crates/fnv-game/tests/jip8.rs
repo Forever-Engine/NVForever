@@ -471,6 +471,29 @@ fn enable_button_clears_only_selected_bits() {
 }
 
 #[test]
+fn disable_trigger_suppresses_trigger_events_until_enabled() {
+    let f = fixture();
+    let mut g = game(&f);
+    q(
+        &mut g,
+        r#"
+        SetOnTriggerDownEventHandler (Begin Function {int iTrig}
+            PlayerREF.AuxVarSetFlt "*tr_dn" ((PlayerREF.AuxVarGetFlt "*tr_dn") + 1)
+        End) 1 0
+        "#,
+    );
+    // Disabled left trigger does not fire trigger-down event.
+    q(&mut g, "DisableTrigger 0");
+    g.set_pad_triggers(0.9, 0.0);
+    assert_eq!(n(&mut g, r#"PlayerREF.AuxVarGetFlt "*tr_dn""#), 0.0);
+    // Re-enabling while held (or pressing again) fires trigger-down event.
+    q(&mut g, "EnableTrigger 0");
+    g.set_pad_triggers(0.0, 0.0);
+    g.set_pad_triggers(0.9, 0.0);
+    assert_eq!(n(&mut g, r#"PlayerREF.AuxVarGetFlt "*tr_dn""#), 1.0);
+}
+
+#[test]
 fn attack_damage_override_reaches_script_calculation() {
     let f = fixture();
     let mut g = game(&f);

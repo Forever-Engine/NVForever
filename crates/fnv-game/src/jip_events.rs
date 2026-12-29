@@ -718,8 +718,8 @@ impl Game<'_> {
 
     fn trigger_mask(&self) -> u8 {
         let p = &self.jip2.told.pad;
-        let left = p.held_triggers[0] || p.triggers[0] >= TRIGGER_PRESS_THRESHOLD;
-        let right = p.held_triggers[1] || p.triggers[1] >= TRIGGER_PRESS_THRESHOLD;
+        let left = !p.disabled_triggers[0] && (p.held_triggers[0] || p.triggers[0] >= TRIGGER_PRESS_THRESHOLD);
+        let right = !p.disabled_triggers[1] && (p.held_triggers[1] || p.triggers[1] >= TRIGGER_PRESS_THRESHOLD);
         u8::from(left) | (u8::from(right) << 1)
     }
 
