@@ -1167,7 +1167,7 @@ gethairlength	call	implemented	Returns the NPC base LNAM hair length for the arg
 gethandgrip	script	partial	Alias of GetWeaponHandGrip (canonical partial): maps WEAP DNAM grip_animation codes 230-235 to 1-6 and others (default 255) to 0. SetWeaponHandGrip stores raw values, so script-written 1-6 read back as 0; grip table mapping is [hypothesis] with no getter test.
 gethardcorestageeffect	nvse_jip11	implemented	Session override or NEEDS record spell for the stage form, 0 for an unknown stage. Tested.
 gethardcorestagethreshold	nvse_jip2	implemented	Returns the session threshold overriding the authored hardcore need stage threshold, else 0.
-gethardcoretracking	nvse_gaps	implemented	Returns 1 only while Hardcore mode is on and hardcore tracking has not been toggled off, else 0.
+gethardcoretracking	nvse_gaps	implemented	Returns 1 only while Hardcore mode is on and tracking has been paused via ToggleHardcoreTracking 0, else 0 (observed in FNV 1.4.0.525 + JIP 57.30: w6d7p2_25b_hardcore_tracking_toggle 2026-11-25 and w4_toggle_hc_polarity 2026-12-29).
 gethascontact	nvse_jip13	implemented	Tests contact against a reference or form list expanded from the engine physics view.
 gethascontactbase	nvse_jip13	implemented	Tests contact by the contacting reference's base form or list, from the engine physics view.
 gethascontacttype	nvse_jip13	partial	Tests contact using nvse_jip9::type_code (only 19 record types), not GetType's full 121-type form_type_code table; misses STAT (32), SCOL (33), MSTT (34), CLOT (26), TREE (37), PROJ (51), ARMA (24), etc. CREA 43 is also a hypothesis and this spelling is untested in jip13.rs.
@@ -3525,7 +3525,7 @@ toggledepthclear	nvse_unlisted2	stub	Shared fallback returns 0 without reading a
 toggledetectionfix	nvse_unlisted	partial	Records a per-reference switch. No simulation code reads it.
 toggledisablesaves	nvse_jg7	implemented	Disables saving for the calling script's plugin until that plugin re-enables it or a save is loaded.
 togglefirstperson	nvse_gaps	implemented	Requests first-person (1) or third-person (0) view, applied by the engine on its next frame.
-togglehardcoretracking	nvse_jip2	review	Pauses/resumes Hardcore H2O/FOD/SLP accumulation (preserving sleep recovery [design]) and updates GetHardcoreTracking; live FNV 1.4.0.525 + JIP 57.30 observes inverted GetHardcoreTracking polarity (0->1, 1->0) and post-chargen needs-delta/sleep-recovery verification remains open.
+togglehardcoretracking	nvse_jip2	review	Pauses/resumes Hardcore H2O/FOD/SLP accumulation (session-only, preserving sleep recovery [design]) and flips GetHardcoreTracking (1 only in Hardcore while paused, per w6d7p2_25b_hardcore_tracking_toggle and w4_toggle_hc_polarity); post-chargen needs-delta/sleep-recovery verification remains open.
 togglehiteffects	nvse_unlisted2	partial	Updates and returns the previous switch value. No effects renderer consumes it.
 togglehudcursor	nvse_jip9	implemented	Returns the previous HUD cursor state and can enable it outside menus.
 toggleignorelockeddoors	nvse_unlisted	partial	Records a per-reference switch. No simulation code reads it.
