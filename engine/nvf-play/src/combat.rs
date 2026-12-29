@@ -204,6 +204,42 @@ mod steady_sights_tests;
 /// The shooter's id for projectiles (the player has no hit volume).
 const PLAYER: ActorId = u64::MAX;
 
+/// How many times their own speed scripts play the player's weapon clips
+/// (SetAnimSequenceFrequency), and where a script's set time moved one (nvforever
+/// `clip_edits.rs`); set by the body, 1 without.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ScriptClips {
+    pub attack: f32,
+    pub reload_open: f32,
+    pub reload: f32,
+    pub jam: f32,
+    /// Seconds of the cycle skipped (back: negative), and whether the attack's clip did
+    /// rather than a reload's or a jam's. Combat takes it.
+    pub skip: Option<(bool, f32)>,
+}
+
+impl Default for ScriptClips {
+    fn default() -> Self {
+        ScriptClips { attack: 1.0, reload_open: 1.0, reload: 1.0, jam: 1.0, skip: None }
+    }
+}
+
+impl ScriptClips {
+    /// How much further than `dt` seconds scripts moved the clip of `part` on in them.
+    pub fn take_beyond(&mut self, part: Option<fnv_combat::attack::ClipPart>, dt: f32) -> f32 {
+        use fnv_combat::attack::ClipPart;
+        let skip = self.skip.take();
+        let Some(part) = part else { return 0.0 };
+        let rate = match part {
+            ClipPart::Attack => self.attack,
+            ClipPart::ReloadOpen => self.reload_open,
+            ClipPart::Reload => self.reload,
+            ClipPart::Jam => self.jam,
+        };
+        dt * (rate - 1.0) + skip.filter(|(attack, _)| *attack == (part == ClipPart::Attack)).map_or(0.0, |s| s.1)
+    }
+}
+
 /// What the player body and the combat systems tell each other.
 #[derive(Resource, Default, Debug, Clone)]
 pub struct WeaponAnim {
@@ -227,6 +263,8 @@ pub struct WeaponAnim {
     /// weapon's Animation and Animation Attack multipliers and the Modify Attack Speed
     /// perks; the shot cycle takes the same share of time. 0 before combat has set it.
     pub attack_rate: f32,
+    /// Set by the body: what scripts do to these clips.
+    pub script: ScriptClips,
     /// Set by combat: how fast the draw and holster clips play (the Equip Speed perks:
     /// Quick Draw); the draw and holster take the same share of time. 0: read as 1.
     pub equip_rate: f32,
@@ -279,6 +317,15 @@ pub struct WeaponAnim {
     /// Counted up by the body when the attack clip of the rig in view passes its
     /// `Eject` key; combat throws a casing from [`Self::casing`] then.
     pub ejects: u32,
+}
+
+impl WeaponAnim {
+    /// The clips of a weapon with the stats `w`: its attack, reload and jam.
+    fn name_clips(&mut self, w: &WeaponStats) {
+        self.attack = w.attack_anim.clone();
+        self.reload = w.reload_anim.clone();
+        self.jam = w.reload_anim.as_deref().and_then(jam_anim);
+    }
 }
 
 /// The player fired a shot this frame: the PROJ it fires. The renderer shows the
@@ -4000,6 +4047,8 @@ pub fn bridge_player_anim_state(
         moving,
         group,
         jump: prev.jump,
+        weapon_play: prev.weapon_play,
+        weapon_clip: prev.weapon_clip,
         iron_sights,
         throwing: prev.throwing,
         mine: prev.mine,
@@ -4296,9 +4345,7 @@ fn sync_equipment(c: &mut Combat, sim: &mut SimState, anim: &mut WeaponAnim, kee
             }
         }
     }
-    anim.attack = w.attack_anim.clone();
-    anim.reload = w.reload_anim.clone();
-    anim.jam = w.reload_anim.as_deref().and_then(jam_anim);
+    anim.name_clips(&w);
     info!(
         "combat: weapon {} ({id}), ammo {}, magazine {}/{}, {} projectile(s) per shot",
         w.edid.as_deref().unwrap_or("?"),
@@ -4555,6 +4602,14 @@ impl CombatWorld for PhysView<'_> {
             }
         }
         let h = physics.queries_for_ray(from, d, len, &f).ray(from, d, len, &f)?;
+        // A surface without a finite normal or place stops what rolls onto it
+        // (fnv-combat `Projectile::stop_at`): say which one it was (#10431).
+        if !(vec::finite(h.point) && vec::finite(h.normal) && h.distance.is_finite()) {
+            warn!(
+                "combat: a ray from {from:?} to {to:?} met {:?} (surface {:?}) with a hit that is not finite: point {:?}, normal {:?}, distance {}",
+                h.owner, h.material, h.point, h.normal, h.distance
+            );
+        }
         let player_hit = can_hit_player && self.player == Some(h.owner.key());
         Some(WorldHit {
             point: h.point,
@@ -5377,6 +5432,11 @@ pub(crate) fn fire(
     // The weapon's cycle goes at the player's own pace while a VATS camera shot plays (its
     // Player time multiplier), as the body's clips do: a throw leaves at its clip's key.
     let own_dt = dt * vats.as_deref().map_or(1.0, |v| v.player_rate());
+    // A script moved the weapon's clip (its frequency, a set time): the cycle goes with it.
+    let beyond = anim.script.take_beyond(cycle.clip_part(), own_dt);
+    if beyond != 0.0 {
+        cycle.move_clip(beyond);
+    }
     // The player's Hold and Release Throwables tweak: a throw wound up to its release waits
     // there while the trigger is held, and leaves when it is let go [design:
     // docs/design/tweaks.md]. Not VATS mode's throws.
@@ -7462,6 +7522,14 @@ fn aimed_blow<T>(real_time: bool, lands: bool, trace: impl FnOnce() -> Option<T>
     Some(if lands { vec![hit] } else { Vec::new() })
 }
 
+/// Whether a blow of the player's strikes one person only, however many stand in reach
+/// (`projectile::primary_swing_target`): swings (#10187), power attacks and punches
+/// (#10289). What was not measured in the original strikes all of them as before: a held
+/// automatic weapon, an unarmed special move and V.A.T.S. (combat-rules.md).
+fn strikes_one_target(automatic: bool, special: bool, vats_mark: bool, vats_special: bool) -> bool {
+    !automatic && !special && !vats_mark && !vats_special
+}
+
 /// Melee and unarmed attacks (see the module notes).
 #[allow(clippy::too_many_arguments)]
 fn melee(
@@ -7534,6 +7602,11 @@ fn melee(
     let own_dt = dt * vats.as_deref().map_or(1.0, |v| v.player_rate());
     let input = MeleeInput { trigger: (control.trigger || vats_tap) && !broken_in_hand(&sim, id), dt: own_dt, forward, right, first: &first, rolls: [c.swing_rng.next_f32(), c.swing_rng.next_f32()], power_override: w.power_attack_override.as_deref(), blocking, instant_power, automatic: w.automatic.then(|| automatic_blow_interval(&w)) };
     let mut strike = None;
+    // A script moved the blow's clip (its frequency, a set time): the blow goes with it.
+    let beyond = anim.script.take_beyond(Some(fnv_combat::attack::ClipPart::Attack), own_dt);
+    if let Some(s) = c.swings.swing.as_mut().filter(|_| beyond != 0.0) {
+        s.t += beyond;
+    }
     for e in c.swings.tick(input, &c.tuning, SwingTiming::of(None, None, None, speed, fallback)) {
         match e {
             MeleeEvent::Started { stem, power, chained } => {
@@ -7669,10 +7742,19 @@ fn melee(
             } else {
                 // Low and high: a short creature at the player's feet is struck within the
                 // reach across the ground (`swing_reaching`).
-                let hits = fnv_combat::projectile::swing_reaching(&world, &c.tuning, eye, player.feet[2], player.look_dir(), reach, PLAYER);
+                let mut hits = fnv_combat::projectile::swing_reaching(&world, &c.tuning, eye, player.feet[2], player.look_dir(), reach, PLAYER);
                 let fan = fnv_combat::projectile::swing(&world, &c.tuning, eye, player.look_dir(), [0.0, 0.0, 1.0], reach, PLAYER).len();
                 if hits.len() > fan {
                     info!("combat: swing reaches {} actors (reach {reach:.0}), {} of them out of the fan of rays at eye height", hits.len(), hits.len() - fan);
+                }
+                if strikes_one_target(w.automatic, special.is_some(), vats_mark.is_some(), vats_special.is_some()) {
+                    let straight_ahead = world
+                        .ray(eye, vec::add(eye, vec::scale(player.look_dir(), reach)), &[PLAYER])
+                        .and_then(|h| h.actor);
+                    let is_living = |a: fnv_combat::projectile::ActorId| {
+                        !script.as_deref().and_then(|s| s.rt.as_ref()).is_some_and(|rt| rt.game.is_dead(FormId(a as u32)))
+                    };
+                    hits = fnv_combat::projectile::primary_swing_target(eye, player.look_dir(), straight_ahead, hits, is_living).into_iter().collect();
                 }
                 if hits.is_empty() {
                     let ahead = world.ray(eye, vec::add(eye, vec::scale(player.look_dir(), 400.0)), &[]);
@@ -9359,6 +9441,14 @@ fn fly(
         }
         // A mine's blast is shared like any other; its mark is only cleared here.
         take_mine_mark(&mut c.mine_blasts, id, at);
+        // A blast at no place reaches nothing and is not shown (#10431).
+        if !vec::finite(at) {
+            warn!("combat: explosion {id} at a place that is not finite {at:?} left out (cause {:?})", cause.map(|c| (c.actor, c.weapon)));
+            if let Some((r, rt)) = placed.zip(script.as_deref_mut().and_then(|s| s.rt.as_mut())) {
+                with_world(rt, &mut sim, |rt| rt.game.remove_placed_explosion(r));
+            }
+            continue;
+        }
         stats.explosions += 1;
         let Some(mut x) = c.forms.explosions.get(&id).cloned() else {
             if let Some((r, rt)) = placed.zip(script.as_deref_mut().and_then(|s| s.rt.as_mut())) {
@@ -11125,6 +11215,40 @@ mod tests {
                 let world = view(&mut phys, None, None).for_melee();
                 let hits = swing_reaching(&world, &CombatTuning::default(), [0.0, 0.0, 112.0], 0.0, [1.0, 0.0, 0.0], reach, PLAYER);
                 assert_eq!(hits.iter().any(|h| h.0 == id as ActorId), expected);
+            }
+        }
+    }
+
+    #[test]
+    fn only_a_measured_blow_strikes_one_target() {
+        // A swing, a power attack and a punch; not a held automatic weapon, a special move
+        // or V.A.T.S. (#10187, #10289).
+        assert!(strikes_one_target(false, false, false, false));
+        for i in 0..4 {
+            assert!(!strikes_one_target(i == 0, i == 1, i == 2, i == 3), "{i}");
+        }
+    }
+
+    /// #10289: two people side by side, both within a punch's reach and a long weapon's: the
+    /// blow meets both, and strikes the one looked at, or one of them looking between them.
+    #[test]
+    fn a_punch_or_a_power_attack_strikes_one_of_two_people() {
+        use fnv_combat::projectile::{primary_swing_target, swing_reaching};
+        let (left, right) = (0x1028, 0x1029);
+        let mut phys = PhysState::default();
+        for (id, y) in [(left, 25.0), (right, -25.0)] {
+            phys.world.set_actor_volume(id, fnv_phys::HitVolume { feet: [60.0, y, 0.0], radius: 18.0, height: 128.0, dead: false });
+        }
+        let world = view(&mut phys, None, None).for_melee();
+        let eye = [0.0, 0.0, 112.0];
+        for reach in [80.0, 130.0] {
+            for (y, wanted) in [(25.0, Some(left)), (-25.0, Some(right)), (0.0, None)] {
+                let look = vec::normalize([60.0, y, 0.0]);
+                let hits = swing_reaching(&world, &CombatTuning::default(), eye, 0.0, look, reach, PLAYER);
+                assert_eq!(hits.len(), 2, "reach {reach}, looking at {y}");
+                let ahead = world.ray(eye, vec::add(eye, vec::scale(look, reach)), &[PLAYER]).and_then(|h| h.actor);
+                let struck = primary_swing_target(eye, look, ahead, hits, |_| true).expect("one").0;
+                assert!(wanted.is_none_or(|w| w as ActorId == struck), "reach {reach}, looking at {y}: {struck:X}");
             }
         }
     }

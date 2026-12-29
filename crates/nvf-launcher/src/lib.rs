@@ -20,6 +20,8 @@ mod custom_theme;
 #[cfg(feature = "desktop")]
 mod dlss;
 #[cfg(feature = "desktop")]
+mod archive_tools;
+#[cfg(feature = "desktop")]
 mod fomod;
 #[cfg(feature = "desktop")]
 mod fonts;

@@ -185,6 +185,9 @@ winresource = "0.1"
 nvf-cli = { workspace = true, features = ["test-support"] }
 tempfile = "3"
 wat = "=1.263.0"
+# [#10442] The index type in Bevy's batching traits, which the shadow batch set test implements
+# (light_shadows.rs); already in the build through Bevy.
+nonmax = "0.5"
 fnv-ui.workspace = true
 # wgpu's no-op backend: a device without a GPU for the bind group layout and view key tests
 # (rtgi_volume/tests.rs). A feature of the wgpu already in the build.

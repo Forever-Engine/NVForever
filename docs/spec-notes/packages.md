@@ -249,6 +249,40 @@ every PACK and IDLM subrecord of the six masters decodes with nothing left over
 - Packages "seem to be re-evaluated every 10 seconds", when a package completes, after the
   player waits (actors may then be moved to their package's location by unknown rules),
   and on `EvaluatePackage` / `ResetAI`.
+- **How often** [observed, #10408 and #10481]: in the loaded area about every 20 s. A changed
+  condition showed after 1.4 to 18.9 s over ten changes, and all the changed actors took it
+  up within about 1 s of each other (job `p152a_fixed_condition_beside_10408`; they had been
+  created together and evaluated at the same moments); a random
+  condition was drawn again about every 20 s and when a conversation ended (jobs
+  `p150a_random_package_beside_10408`, `p151_must_reach_random_package_10408`). Out of the
+  loaded area it took 20 to 125 s over eight changes (job
+  `p152b_fixed_condition_away_10408`). EvaluatePackage worked at once near the player, and
+  in three of four changes away from it (6.7 s in the fourth), and seems to start the 20 s
+  again: in 5 of 9 cases the next change came 40 or 60 s after the last call. When the player
+  came back, the actors chose again at once, and then about 19 and 38 s later; while the
+  player was away they changed at most once or twice in 90 to 140 s (job
+  `p157_coming_back_random_package_10408`). The wiki's 10 seconds are not what was seen.
+- **Must Reach Location** holds against a fixed condition that fails too: kept in all ten
+  waits (six in the loaded area of 23 to 43 s, four out of it), until EvaluatePackage
+  dropped it at once [observed: jobs `p152a_fixed_condition_beside_10408`,
+  `p152b_fixed_condition_away_10408`]. `Game::package_held` does the same until the location
+  is reached.
+- **How often, built** (`fnv_game::ai`):
+  - `PACKAGE_INTERVAL` (20 s) for the loaded area, the game's and `fnvtool`'s: each
+    actor's next choice counts from its last one, its choice at loading and
+    EvaluatePackage (`Game::package_chosen`). Actors loaded together so stay in step
+    [hypothesis: that this is why the original's were]. At most 8 take their turn in one tick,
+    the rest in the next ones [design].
+  - The actors of a cell that loads choose at once (`Game::cells_loaded_choose`). One enabled
+    or created there gets its first package within 1 s (`NEWCOMER_SCAN`) [design]; one that
+    walks in goes on at the loaded pace [design].
+  - Out of the loaded area the actor's own process update makes the choice, every 18 s in the
+    cell buffer and every 120 s elsewhere (§9.1, `fnv_ai::process`), and nothing in between;
+    an actor without such updates chooses every 120 s (`UNLOADED_PACKAGE_INTERVAL`) [design:
+    what the spread of 20 to 125 s follows is not known]. One on its way into the
+    loaded area chooses at the pace of those inside [design, #10408].
+  - At the end of a conversation between two actors both choose at once
+    (`Game::choose_package_next`), as an actor does after its talk with the player.
 - Schedules are in whole hours; either day and month, or day of the week.
 - Patrol (and Ambush with a linked-reference location) packages whose actor has no
   linked reference are invalid and are skipped. This holds for patrols located "near
@@ -407,6 +441,11 @@ location, in cell (radius ignored), near reference; the radius is editable.
     is a chain of one-point patrols to `XMarkerHeading` references 0x0A03A557-0x0A03A55A
     [observed: `fnvtool world refs`]; she gave each stop's talk with her back to the
     visitor. At a point it walks on from without waiting it does not stop to turn.
+    Whoever says a line to someone meanwhile, or is turned by a script's Look, turns to
+    that one first; the marker's heading (an idle marker's too) waits, and after a line it
+    is taken again while the actor still stands there (`Ai::face_listeners`, #10468)
+    [design]. After StopLook a heading already reached is not taken again: nothing turned
+    the body back in the original [observed: RingoRef, campaign `knockdown_look`].
     [design, #2526: `fnv_ai::goal::location_reference`, `carry::marker_heading`]
     Near reference, near linked reference, near object ID and near object type share
     the destination-reference resolver. `Goal::Near` retains the selected reference
@@ -627,13 +666,27 @@ location, in cell (radius ignored), near reference; the radius is editable.
     `HarlandTalked` to 0 [observed: `fnvtool script decompile --form 0x0008F6FE`]. The
     package taken up afresh found the leaving player within 1200 units and outside the
     doorway box, walked them back into it (the walk of #2465, since removed), greeted,
-    and so on for every try: the player could not leave. Scripts count on it: Paladin Ramos's "Follow me" (INFO
+    and so on for every try: the player could not leave. Scripts count on it: Paladin Ramos's line (INFO
     000A3CE0, HVRamosEntryDialogPackage, activate distance 300) disables the controls
     and leaves the escort to the OnTrigger block of HVRamosTargetDialogTrigger, which
     moves Ramos and the player to HiddenValley02 and gives the controls back only
     while the player is inside the box; the box ends 218 units from Ramos's wait
     marker, so a player greeted at 296 units stood outside it for good (issue #2453)
-    [observed: the scripts, `fnvtool script decompile --form 15E57A`]. **No
+    [observed: the scripts, `fnvtool script decompile --form 15E57A`]. The same holds
+    for an actor already on its way: a player who steps into the trigger location and
+    out of it again (through a room's opening, not a load door) before the actor gets
+    there is not talked to outside it; the actor goes back to its wait location and
+    waits for the trigger location again (`AiEvent::TalkTargetOutOfTrigger`), the rule
+    above applying whenever the talk is due (cases 1 and 2 with the flag off). A player
+    who sneaked past Ramos into his office was talked to there, and agreeing to follow
+    him left the controls off for good (issue #10422; in our game, player report
+    R-7F4XTH23). The original does the same: with the player out of the box (his
+    office twice, the north hall once) Ramos came within 40 units, turned round, walked
+    back to his place and said nothing, with no second try in 80 s; when the player
+    walked back towards him the talk opened with him 216 units away [observed: captures
+    p153b, p153c, p153d; observer check 10422-dialogue-target-leaves-the-trigger].
+    Whether the controls come back after that talk is still to be seen (the run
+    crashed; it is being repeated). **No
     HeadTracking**: speaker and target "will not be forced to look at each other by the
     package". FOV: the dialogue menu's zoom when the target is the player. Topic: the
     first topic of a conversation between two NPCs, or the Say To line.
@@ -1387,13 +1440,14 @@ packages, packages in no list, placed actors whose base lists packages).
   conditions (two packages point to yes, §3). Captures to make: a Find package for an item in plain sight, watched for
   longer; an Ambush package given to a creature the player is an enemy of; a Flee
   package whose target is hostile.
-- The re-evaluation interval (the wiki's "seem to be every 10 seconds"; switches were
-  seen 0.4 to 25.6 real seconds after a boundary, §4), whether it runs on real or game
+- The re-evaluation interval is **answered** (20 s in the loaded area, §3; switches were
+  seen 0.4 to 25.6 real seconds after a boundary, §4). Open: whether it runs on real or game
   time (every capture used timescale 30), and how the game treats actors in unloaded
   cells (three switched in one sample).
 - How long a random condition's answer holds (function 77, GetRandomPercent): ours draws it
-  again at every choice, about every 10 s, also for the package that is running
-  [hypothesis] (#10408, observer check 10408-random-package-condition).
+  again at every choice, also for the package that is running, as the original does about
+  every 20 s in the loaded area [observed: #10408, §3]. Far from the player too, more
+  rarely, and at once when the player comes back [observed: §3].
 - Schedules: a starting hour with duration 0 is no longer open: that whole hour (§1,
   #9863; `fnvtool ai packages` lists the packages and their actors under
   `starting_hour_duration_0`). Open: a duration without a starting hour (358 packages: since
@@ -1416,7 +1470,7 @@ packages, packages in no list, placed actors whose base lists packages).
   above did after 0.12 game hours [observed]. The runtime drops it at the first choice
   once it has read DONE for 14.4 s, 0.12 game hours at TimeScale 30 (`ai::FINISHED_SCRIPT_PACKAGE_HOLD`,
   `Game::select_package`; issue #5175) [observed: both packages have no schedule
-  duration; Ringo's 600 loops are about 10 s, which a drop at the next choice, 0 to 10 s
+  duration; Ringo's 600 loops are about 10 s, which a drop at the next choice, then 0 to 10 s
   after the goal, could undercut; the Use Item At package's 0.12 h is the one length
   seen]. Before, it went at the very next choice. Whether one that is not done ever goes without
   ResetAI or RemoveScriptPackage is open: EvaluatePackage kept a sandbox one (od_08).
@@ -1912,7 +1966,7 @@ PLAYERLAYMINE 56; the other PLAYER… topics have none.
   00:00-08:00, in GSHouseInterior03 [documented: `fnvtool ai day`, `ai show`]), and then
   the clock jumps to 08:00. A write to GameHour only stores the value
   (`fnv_sim::World::set_global`); before #2353 nobody chose again until its periodic turn
-  (§3, up to 10 s on) and then walked from its night place [hypothesis from the code:
+  (§3, up to 10 s on, then) and then walked from its night place [hypothesis from the code:
   the issue's chain, not seen in a run; players reported Easy Pete out of place].
 - **What the original does** [observed: job `p71a_low_process_interval_9141`]: everyone far
   away chooses at once. After `set GameHour` twelve indoor actors out of the loaded area

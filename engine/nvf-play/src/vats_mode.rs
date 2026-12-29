@@ -196,6 +196,31 @@ pub fn stand_beside(feet: [f32; 3], mark: [f32; 3], off: f32) -> [f32; 3] {
     [mark[0] + ux * off, mark[1] + uy * off, mark[2]]
 }
 
+/// How far under a ceiling found over a melee mark the ground is looked for from, units
+/// ([`melee_feet`]).
+const UNDER_CEILING: f32 = 2.0;
+
+/// Where the melee teleport puts the player's feet for a mark at `mark`, `spot` being
+/// [`stand_beside`]'s place (§16.2, #10424): the ground under `spot`, looked for from
+/// [`TELEPORT_UP`] above the mark, or from just under a ceiling over the mark when one is
+/// nearer, and only when nothing (a wall) stands between the mark and that point. A
+/// hovering target's mark is a body part well above the floor; in a low room (Old World
+/// Blues' X-8) a ray from 150 units over it started above the ceiling and put the player
+/// on top of the room (in our game, player report R-2YJVE32P). `None` when there is no such
+/// place (a wall in the way, no ground): the player stays where they are [design].
+pub fn melee_feet(phys: &mut PhysState, mark: [f32; 3], spot: [f32; 3]) -> Option<[f32; 3]> {
+    let solid = || fnv_phys::Filter { no_actors: true, no_dynamic: true, exclude_layers: fnv_phys::layers::object_ignores().union(fnv_phys::layers::actor_volumes()), ..Default::default() };
+    let up = phys.ray(mark, [0.0, 0.0, 1.0], TELEPORT_UP, solid()).map_or(TELEPORT_UP, |h| (h.distance - UNDER_CEILING).max(0.0));
+    let top = mark[2] + up;
+    let (dx, dy) = (spot[0] - mark[0], spot[1] - mark[1]);
+    let across = (dx * dx + dy * dy).sqrt();
+    if across > 1e-3 && phys.ray([mark[0], mark[1], top], [dx / across, dy / across, 0.0], across, solid()).is_some() {
+        return None;
+    }
+    let hit = phys.ground_below([spot[0], spot[1], top], 0.0, up + TELEPORT_DOWN)?;
+    Some([spot[0], spot[1], hit.point[2]])
+}
+
 /// Between two throws, game seconds (§16.3) [design].
 pub const THROW_INTERVAL: f32 = 0.35;
 /// The mode stays, its time slowed, while an explosive it sent is on its way to its mark
@@ -2229,8 +2254,8 @@ fn update(
     };
     match (v.phase, stop) {
         (Phase::Off, _) => {
-            // Not while sprinting: a sprint's AP do not come back during it (`crate::sprint`).
-            let sprinting = stance.as_deref().is_some_and(|s| s.sprinting);
+            // Not while sprinting drains AP: a sprint's AP do not come back while spending (`crate::sprint`).
+            let sprinting = stance.as_deref().is_some_and(|s| s.sprint_draining_ap);
             // Nor while a menu holds game logic: under `--menu-pause living` the virtual
             // clock runs in the Pip-Boy, a container or barter, which hold the runtime's
             // effects, radiation and needs (`Game::tick`); the AP waits with them (#7009).
@@ -4873,10 +4898,18 @@ fn melee_step(v: &mut VatsMode, dt: f32, combat: &Combat, mut script: Option<&mu
             if v.closing != Some(i) {
                 v.closing = Some(i);
                 let reach = v.weapon.as_ref().map_or(0.0, |w| w.melee_reach);
-                let feet = stand_beside(player.feet, p, stand_off(reach));
-                phys.place_player(feet, TELEPORT_UP, TELEPORT_DOWN);
-                player.feet = phys.prev_feet;
-                info!("vats mode: teleported to {} {} ({}), {across:.0} units away, now {:.0}", s.name, v.queue.marks()[i].target, s.part, stand_off(reach));
+                let spot = stand_beside(player.feet, p, stand_off(reach));
+                match melee_feet(phys, p, spot) {
+                    Some(feet) => {
+                        // From just above the ground found: the same ground, the body's
+                        // rest gap over it.
+                        let was = player.feet[2];
+                        phys.place_player([feet[0], feet[1], feet[2] + 1.0], 1.0, 8.0);
+                        player.feet = phys.prev_feet;
+                        info!("vats mode: teleported to {} {} ({}), {across:.0} units away, now {:.0}; feet {:+.0} in height", s.name, v.queue.marks()[i].target, s.part, stand_off(reach), player.feet[2] - was);
+                    }
+                    None => info!("vats mode: no free place beside {} {} ({}), {across:.0} units away: the player stays", s.name, v.queue.marks()[i].target, s.part),
+                }
             }
             face(player, control, p);
         }
@@ -6513,6 +6546,55 @@ mod tests {
         v.phase = Phase::Firing;
         v.style = VatsStyle::DeadEye;
         assert_eq!(v.bar_target(), None);
+    }
+
+    /// A room of made-up size: a floor at z 0, a ceiling slab from 180 to 200, and a wall
+    /// at x 400 from the floor to the ceiling.
+    fn low_room(wall: bool) -> PhysState {
+        use crate::phys::cells::{PhysCell, Space};
+        let mut p = PhysState::default();
+        p.space = Space::Interior(0x810);
+        p.cells.insert(PhysCell::Interior(0x810), Default::default());
+        assert!(p.world.add_static_box(0x900, [0.0, 0.0, -10.0], [1000.0, 1000.0, 10.0]));
+        assert!(p.world.add_static_box(0x901, [0.0, 0.0, 190.0], [1000.0, 1000.0, 10.0]));
+        if wall {
+            assert!(p.world.add_static_box(0x902, [400.0, 0.0, 90.0], [10.0, 1000.0, 90.0]));
+        }
+        p
+    }
+
+    /// #10424 (Old World Blues' X-8, a hovering robot): a mark 140 units over the floor of a
+    /// room 180 high. The ground is looked for from under the ceiling, so the player lands
+    /// on the floor, not on the room's roof at 200.
+    #[test]
+    fn a_melee_teleport_to_a_hovering_mark_stays_under_the_ceiling() {
+        let mut p = low_room(false);
+        let mark = [0.0, 0.0, 140.0];
+        let spot = stand_beside([300.0, 0.0, 0.0], mark, stand_off(75.0));
+        // The old way, 150 over the mark, starts above the roof and lands on it.
+        let old = p.ground_below(spot, TELEPORT_UP, TELEPORT_DOWN).unwrap();
+        assert!((old.point[2] - 200.0).abs() < 1.0, "{old:?}");
+        let feet = melee_feet(&mut p, mark, spot).unwrap();
+        assert!(feet[2].abs() < 1.0, "on the floor: {feet:?}");
+        assert_eq!([feet[0], feet[1]], [spot[0], spot[1]]);
+        // Out in the open (no ceiling over it) the ground is found as before.
+        let mut open = low_room(false);
+        open.world.remove_ref(0x901);
+        assert!(melee_feet(&mut open, mark, spot).unwrap()[2].abs() < 1.0);
+    }
+
+    /// A wall between the mark and the place beside it: no teleport through it.
+    #[test]
+    fn a_melee_teleport_never_goes_through_a_wall() {
+        let mut p = low_room(true);
+        let mark = [350.0, 0.0, 100.0];
+        // The player beyond the wall: the place beside the mark on their side is behind it.
+        let spot = stand_beside([900.0, 0.0, 0.0], mark, 100.0);
+        assert!(spot[0] > 410.0, "{spot:?}");
+        assert_eq!(melee_feet(&mut p, mark, spot), None);
+        // On the mark's side of the wall it is found.
+        let spot = stand_beside([0.0, 0.0, 0.0], mark, 100.0);
+        assert!(melee_feet(&mut p, mark, spot).unwrap()[2].abs() < 1.0);
     }
 
     #[test]

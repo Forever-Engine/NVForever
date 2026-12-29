@@ -376,17 +376,29 @@ Graphics, the launcher on High performance [design].
   the window only polls, never waits. A game that ended for a lost graphics device (the
   engine's own log lines for it, or a crash report it wrote since the start) is said as a
   graphics driver error, in our own words; one that crashed inside an overlay another program
-  put into it (ReShade, RivaTuner, GPU Tweak III) names it and says what to do (#9767); one that
+  put into it (ReShade, RivaTuner, GPU Tweak III) names it and says what to do (#9767), and so
+  does one that crashed inside Qualcomm's graphics driver on Windows on Arm (#10017); one that
   ended with `0xC0000006` says that a file could not be read back from the disk and to check
   the drive (#9936). A program the game started that keeps the pipe
   open delays the end by at most 2 s. While only the game runs the window is not woken
   every second; the watch asks for a repaint when the game ends (#6520 [hypothesis]: a
   window drawing through OpenGL while the driver is reset for the game may stop answering).
 
+## Spacing
+
+[design] Without a custom style, the launcher keeps little empty space, so that more of a page shows
+at once and all ten entries of the side bar fit in the smallest window (900x560).
+
+- Rows are 6 points apart; a card has 12 points at its sides and 10 above and below.
+- The top bar is one row, the side bar is 180 points wide and the page's margin is 12 by 8.
+- Controls that belong together share one row, which wraps when the window is too narrow
+  (`app::control_row`).
+- The Code Mods page has "Refresh" beside its search box and keeps room there for "Checking…", so that
+  nothing below moves while it shows.
+
 ## Style spacing
 
-[design] Without a style the launcher keeps its existing layout and spacing (two-line top bar,
-210-point side bar, 42-point nav buttons). A built-in style sets its own sizes (its `metrics`): a
+[design] A built-in style sets its own sizes (its `metrics`): a
 top bar of 64, a side bar of 190 and a page margin of 16 to 20, the least that its frames need. A
 label on a style's button stays 3 points off the frame, or 1 in a row that sets its buttons close
 together (`button_look::room`).
@@ -401,7 +413,7 @@ line-height setting for Markdown text, so the room comes from the font and its s
 
 ## Themes
 
-Three looks, picked from a small dropdown under the top bar's "NVForever" title and switched
+Three looks, picked from a small dropdown beside the top bar's "NVForever" title and switched
 live: **Classic** (the site's gold on dark blue, the default), **Mojave amber** and
 **Phosphor green** (square corners, capital headings, a soft glow and optional scanlines)
 [design: launcher-themes.md, #6749]. The same dropdown holds **Scanlines** (Off, Subtle,

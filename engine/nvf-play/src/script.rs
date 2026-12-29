@@ -208,9 +208,6 @@ pub fn is_script_menu(code: u16) -> bool {
 /// Default of `NVF_PLAY_TEST_SCRIPT_MENUS` in unattended runs, seconds.
 pub const UNATTENDED_MENU_SECONDS: f32 = 0.25;
 
-/// The game's periodic package choice, seconds [documented: GECK wiki; packages.md §3].
-pub const PACKAGE_INTERVAL: f64 = 10.0;
-
 /// `nvforever --play --no-messages`: message boxes that ask nothing are answered at once;
 /// scripts' never open (inserted before the play plugin).
 #[derive(Resource, Clone, Copy, Debug, Default)]
@@ -455,6 +452,7 @@ impl ScriptState {
         // A save loaded later keeps the game's configuration (`Runtime::restore_save`).
         rt.game.cfg.answer_ok_boxes = self.no_messages;
         rt.game.cfg.fast_silent_voice = fast_silent;
+        rt.game.set_plugin_version_overrides(self.start.plugin_version_overrides.clone());
         rt.start = self.start.clone();
         rt
     }
@@ -941,20 +939,19 @@ fn land_texture_at(play: &PlayData, world: u32, x: i32, y: i32, p: [f32; 3]) -> 
 }
 
 fn with_ray_caster<R>(phys: &mut PhysState, play: &PlayData, worldspace: u32, f: impl FnOnce() -> R) -> R {
-    with_ray_and_p2b(phys, play, worldspace, &[], None, f)
+    with_ray_and_p2b(phys, play, worldspace, None, f)
 }
 
 fn with_ray_and_p2b<R>(
     phys: &mut PhysState,
     play: &PlayData,
     worldspace: u32,
-    p2b_candidates: &[crate::codemod_p2b::SpatialCandidate],
     p2b_regions: Option<&std::collections::HashMap<FormId, fnv_game::data::RegionDef>>,
     f: impl FnOnce() -> R,
 ) -> R {
     let mut f = Some(f);
     let mut out = None;
-    with_ray_and_p2b_dyn(phys, play, worldspace, p2b_candidates, p2b_regions, &mut || {
+    with_ray_and_p2b_dyn(phys, play, worldspace, p2b_regions, &mut || {
         out = Some((f.take().unwrap())());
     });
     out.unwrap()
@@ -965,7 +962,6 @@ fn with_ray_and_p2b_dyn(
     phys: &mut PhysState,
     play: &PlayData,
     worldspace: u32,
-    p2b_candidates: &[crate::codemod_p2b::SpatialCandidate],
     p2b_regions: Option<&std::collections::HashMap<FormId, fnv_game::data::RegionDef>>,
     f: &mut dyn FnMut(),
 ) {
@@ -1012,9 +1008,8 @@ fn with_ray_and_p2b_dyn(
             fnv_game::ray::Hit { distance: h.distance, point: h.point, form, material: h.material }
         })
     };
-    let queries = crate::codemod_p2b::ScriptTickPhase2bQueries::new(
+    let queries = crate::codemod_p2b::ScriptTickPhase2bQueries::new_lazy(
         &phys_cell,
-        p2b_candidates,
         worldspace,
         p2b_regions,
     );
@@ -1132,13 +1127,12 @@ fn with_script_world_dyn(rt: &mut Runtime, sim: &mut SimState, reach: Option<Wor
         swap_world(rt, sim);
         return;
     };
-    // As `run_scripts`: the spatial candidates are read from the simulation before its
-    // world is lent, and only when a code mod can ask for them.
-    let candidates = if rt.codemods.is_some() { crate::codemod_p2b::collect_spatial_candidates(sim, phys, None) } else { Vec::new() };
+    // Spatial queries read live world state lazily on demand during code-mod calls [design, #10460],
+    // so frames without spatial-query calls pay zero per-frame ref scanning overhead.
     let data = rt.game.data;
-    let regions = rt.codemods.is_some().then_some(&data.regions);
+    let regions = rt.codemods.as_ref().is_some_and(|s| s.host.is_some()).then_some(&data.regions);
     swap_world(rt, sim);
-    with_ray_and_p2b_dyn(phys, &place.play, place.worldspace, &candidates, regions, &mut || f(rt));
+    with_ray_and_p2b_dyn(phys, &place.play, place.worldspace, regions, &mut || f(rt));
     swap_world(rt, sim);
 }
 
@@ -1177,7 +1171,7 @@ impl Runtime {
         // `GameConfig::modal_message_boxes`). With actors living by their packages, the
         // packages' scripts and idles run from the first frame (the residents ask for the
         // same interval when they start).
-        let cfg = GameConfig { frame_seconds: 1.0 / 60.0, package_interval: packages.then_some(PACKAGE_INTERVAL), resolve_scripted_dismemberment: true, native_mcm, ..GameConfig::default() };
+        let cfg = GameConfig { frame_seconds: 1.0 / 60.0, package_interval: packages.then_some(fnv_game::ai::PACKAGE_INTERVAL), resolve_scripted_dismemberment: true, native_mcm, ..GameConfig::default() };
         let mut game = fnv_extender::new_game(data, World::new(sim.forms, sim.refs, sim.world.config()), cfg);
         if let Some(tweaks) = tweaks {
             game.bind_stewie_stat_settings(tweaks);
@@ -1342,6 +1336,7 @@ impl Runtime {
         // calling `GetCursorPos` / `SetCursorPos` (`nvse_jip9::window`) see the current
         // window bounds immediately before the next frame's refresh [design].
         restored.other.jip9.window = self.game.other.jip9.window;
+        restored.set_plugin_version_overrides(self.game.plugin_version_overrides.clone());
         self.game = restored;
         self.pause_message_input = false;
         // Saves an earlier build left where the game's scripts would hold the player for
@@ -3996,12 +3991,7 @@ pub(crate) fn run_scripts(
     if rt.game.events.is_empty() {
         rt.game.hud.sync_corner_queue(corner.total());
     }
-    let p2b_candidates = if rt.codemods.is_some() {
-        crate::codemod_p2b::collect_spatial_candidates(&sim, &phys, None)
-    } else {
-        Vec::new()
-    };
-    let p2b_data = rt.codemods.is_some().then_some(rt.game.data);
+    let p2b_data = rt.codemods.as_ref().is_some_and(|s| s.host.is_some()).then_some(rt.game.data);
     with_world(rt, &mut sim, |rt| {
         if let Some(mods) = rt.codemods.as_deref_mut() {
             // Refresh gameplay time with the current world. The render-frame counter was
@@ -4010,7 +4000,7 @@ pub(crate) fn run_scripts(
         }
         // LoadGame and PostLoadGame handlers reach the world as the frame's scripts do
         // (`with_script_world`, #7915).
-        with_ray_and_p2b(&mut phys, &play.0, location.world, &p2b_candidates, p2b_data.map(|d| &d.regions), || run_start_hooks(rt));
+        with_ray_and_p2b(&mut phys, &play.0, location.world, p2b_data.map(|d| &d.regions), || run_start_hooks(rt));
         rt.observe_inventory();
         let aid_from = rt.game.events.len();
         for &(item, limb) in &used {
@@ -4034,7 +4024,7 @@ pub(crate) fn run_scripts(
             // the console's CenterOnCell from the main menu, which runs none
             // [documented: NVSE Event Handling, NewGame "Doesn't run for entering the
             // game using CenterOnCell from the main menu"].
-            let n = with_ray_and_p2b(&mut phys, &play.0, location.world, &p2b_candidates, p2b_data.map(|d| &d.regions), || rt.game.dispatch_event("NewGame", Vec::new(), None));
+            let n = with_ray_and_p2b(&mut phys, &play.0, location.world, p2b_data.map(|d| &d.regions), || rt.game.dispatch_event("NewGame", Vec::new(), None));
             info!("scripts: NewGame ({n} handlers ran)");
             if opening_starts(rt.game.coop_guest, joining.is_some()) {
                 rt.start_opening();
@@ -4069,7 +4059,7 @@ pub(crate) fn run_scripts(
         // nothing; the first question about another is answered by the lent physics
         // (`fnv_game::phys_ask::velocity`).
         crate::jip_physics::sync_asked_velocities(&mut rt.game.jip2, &phys);
-        with_ray_and_p2b(&mut phys, &play.0, location.world, &p2b_candidates, p2b_data.map(|d| &d.regions), || {
+        with_ray_and_p2b(&mut phys, &play.0, location.world, p2b_data.map(|d| &d.regions), || {
             for c in &console {
                 console_out.push(crate::console::run_call(rt, c));
             }
@@ -4119,7 +4109,7 @@ pub(crate) fn run_scripts(
             .chain(phys.npcs.iter().map(|(&r, b)| (FormId(r), b.ch.air_time)))
             .filter(|(_, t)| *t > 0.0)
             .collect();
-        with_ray_and_p2b(&mut phys, &play.0, location.world, &p2b_candidates, p2b_data.map(|d| &d.regions), || {
+        with_ray_and_p2b(&mut phys, &play.0, location.world, p2b_data.map(|d| &d.regions), || {
             rt.game.tick();
             if let Some(mods) = rt.codemods.as_deref_mut() {
                 mods.tick(&mut rt.game);
