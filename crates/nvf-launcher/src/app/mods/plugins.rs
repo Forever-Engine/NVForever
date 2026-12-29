@@ -1,0 +1,884 @@
+//! Mods page plugin column, load/rescan orchestration, master checks, and origin lookups (`#7235` X1b).
+
+use super::super::*;
+
+impl App {
+    pub(in crate::app) fn load_mods(&mut self) {
+        self.mods_dirty = false;
+        self.mod_drag = None;
+        let Some(home) = self.home.clone() else { return };
+        if let Some(game) = self.game() {
+            match plugins::sync(&home, &game) {
+                Ok(synced) => {
+                    self.mods_present = synced.present.into_iter().map(|s| s.to_ascii_lowercase()).collect();
+                }
+                Err(e) => {
+                    self.message = Some((e.to_string(), true));
+                    self.mods_present.clear();
+                }
+            }
+        } else {
+            self.mods_present.clear();
+        }
+        self.mods = std::fs::read_to_string(home.plugins_file()).ok().map(|t| plugins::PluginList::parse(&t));
+        self.mod_rows = load_mod_rows(&home);
+        let known: HashSet<String> = self.mod_rows.iter().map(|r| r.name.clone()).collect();
+        self.mod_selected.retain_known(&known);
+        let listed = std::fs::read_to_string(home.root.join("mod-order.txt")).unwrap_or_default();
+        for name in Self::left_out_folders(&home.mods(), &listed, &self.not_mods_logged) {
+            if self.not_mods_logged.insert(name.to_ascii_lowercase()) {
+                self.log_mod(&format!("left {name} out of the mod list: a folder the game writes or an asset folder, not a mod"));
+            }
+        }
+        self.mod_tags = std::fs::read_to_string(home.root.join(MOD_TAGS)).ok().map(|text| fnv_install::mod_tags::read_tags(&text)).unwrap_or_default();
+        self.tools = std::fs::read_to_string(home.root.join(TOOLS)).ok().map(|text| tools::read_tools(&text)).unwrap_or_default();
+        self.tool_acks = std::fs::read_to_string(home.root.join(TOOL_ACKS)).ok().map(|text| tools::read_acks(&text)).unwrap_or_default();
+        self.refresh_plugin_notes();
+        self.drop_gone_plugins();
+        self.keep_data_plugins();
+        self.drop_inactive_mod_plugins();
+        self.saved_lists = self.lists_text();
+    }
+
+    /// The `mod-order.txt` lines (`listed`) left out of the mod list as not a mod
+    /// (`not_a_mod_folder`) whose folder is in `mods`, skipping names already in `logged`
+    /// (lower case). Names match folders ignoring ASCII case, as the layer logic in
+    /// `mod_content_layers` does; a plain path join would miss `+Config` for a real `config`
+    /// folder on Linux. The mods folder is read once, and only when a line is left to check.
+    pub(in crate::app) fn left_out_folders(mods: &Path, listed: &str, logged: &HashSet<String>) -> Vec<String> {
+        let candidates: Vec<String> = fnv_install::mod_order::read_mod_order(listed)
+            .into_iter()
+            .filter(|row| !row.separator && fnv_install::plugins::not_a_mod_folder(&row.name) && !logged.contains(&row.name.to_ascii_lowercase()))
+            .map(|row| row.name)
+            .collect();
+        if candidates.is_empty() {
+            return candidates;
+        }
+        let folders: HashSet<String> = std::fs::read_dir(mods)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter(|e| e.path().is_dir())
+            .filter_map(|e| e.file_name().to_str().map(str::to_ascii_lowercase))
+            .collect();
+        candidates.into_iter().filter(|name| folders.contains(&name.to_ascii_lowercase())).collect()
+    }
+
+    pub(in crate::app) fn enter_mods(&mut self) {
+        let started = std::time::Instant::now();
+        self.warning.enter(self.open_dialogs());
+        self.load_mods();
+        let gone = self.refresh_profile_list();
+        self.refresh_owned_profiles();
+        if let Some(name) = gone {
+            self.message = Some((format!("Profile {name} is gone, so no profile is open."), false));
+        }
+        if !self.profile_restored {
+            self.profile_restored = true;
+            self.restore_remembered_profile();
+        }
+        self.log_mod(&format!("Mods page opened in {} ms", started.elapsed().as_millis()));
+    }
+
+    pub(in crate::app) fn page_unsaved(&self) -> bool {
+        self.mods_dirty || (!self.saved_lists.is_empty() && self.lists_text() != self.saved_lists)
+    }
+
+    /// Writes the mod list and the load order without a profile and without the Save button.
+    /// The home's `plugins.txt` and `mod-order.txt` are the default. An open profile is updated
+    /// too, and still overrides that default the next time it is opened.
+    pub(in crate::app) fn remember_lists(&mut self) {
+        if !self.page_unsaved() || self.mods.is_none() {
+            return;
+        }
+        if let Err(e) = self.save_mods() {
+            if self.message.as_ref().map(|(m, _)| m != &e).unwrap_or(true) {
+                self.message = Some((e, true));
+            }
+            return;
+        }
+        if let Some(dir) = self.picked_profile_dir() {
+            if self.profile_owned(&dir) {
+                let _ = Self::write_profile_lists(&dir, &self.mod_rows, self.mods.as_ref());
+            }
+        }
+        self.mods_dirty = false;
+        self.saved_lists = self.lists_text();
+    }
+
+    pub(in crate::app) fn restore_remembered_profile(&mut self) {
+        let Some(home) = self.home.clone() else { return };
+        let Some(name) = ini_get(&self.ini_text, LAUNCHER, "Profile").filter(|s| !s.is_empty()) else { return };
+        let parent = home.root.join("profiles");
+        self.profile_choices = Self::profile_folders(&parent);
+        if !self.profile_choices.iter().any(|(n, _)| n == &name) {
+            return;
+        }
+        self.profile_pick = Some(name.clone());
+        self.profile_name = name;
+        self.load_chosen_profile();
+    }
+
+    /// Plugins that belong only to mods that are off stay in the load order, unticked
+    /// ([`only_in_off_folders`]). Runs right after `refresh_plugin_notes`, so `plugin_folders`
+    /// holds the folders that are on now.
+    pub(in crate::app) fn drop_inactive_mod_plugins(&mut self) {
+        let off: HashSet<String> = self.mod_rows.iter().filter(|r| !r.on && !r.separator).map(|r| r.name.clone()).collect();
+        if off.is_empty() {
+            return;
+        }
+        let mods = self.home.as_ref().map(|h| h.mods());
+        let game = self.game();
+        let elsewhere = |plugin: &str| {
+            mods.as_ref().and_then(|m| fnv_install::child_ci(m, plugin)).is_some_and(|p| p.is_file()) || game.as_ref().is_some_and(|g| g.data_file(plugin).is_some())
+        };
+        let owned = only_in_off_folders(&self.plugin_home, &off, &self.plugin_folders, elsewhere);
+        let Some(list) = self.mods.as_mut() else { return };
+        for entry in &mut list.entries {
+            if entry.name.eq_ignore_ascii_case("FalloutNV.esm") {
+                continue;
+            }
+            if owned.contains(&entry.name.to_ascii_lowercase()) {
+                entry.active = false;
+            }
+        }
+    }
+
+    /// A folder that is off does not turn off a plugin already in the game Data folder.
+    pub(in crate::app) fn keep_data_plugins(&mut self) {
+        let Some(game) = self.game() else { return };
+        let off: HashSet<String> = self.mod_rows.iter().filter(|r| !r.on).map(|r| r.name.clone()).collect();
+        if off.is_empty() {
+            return;
+        }
+        let owned: Vec<String> = self.plugin_home.iter().filter(|(_, folder)| off.contains(*folder)).map(|(plugin, _)| plugin.clone()).collect();
+        let Some(list) = self.mods.as_mut() else { return };
+        let mut changed = false;
+        for entry in &mut list.entries {
+            let key = entry.name.to_ascii_lowercase();
+            if entry.active || !owned.iter().any(|n| n == &key) {
+                continue;
+            }
+            if game.data_file(&entry.name).is_some() {
+                entry.active = true;
+                changed = true;
+            }
+        }
+        if changed {
+            self.mods_dirty = true;
+            self.message = Some(("Plugins already in the game Data folder were left on. Save to keep that.".into(), false));
+        }
+    }
+
+    /// A plugin whose file is not in Data and not under the mods folder is taken off
+    /// the list. FalloutNV.esm stays. An empty scan removes nothing.
+    pub(in crate::app) fn drop_gone_plugins(&mut self) {
+        let unread = self.home.as_ref().is_some_and(|home| home.mods().exists() && crate::modlist::mod_folders(&home.mods()).is_none());
+        if self.mods_present.is_empty() || unread {
+            return;
+        }
+        let Some(list) = self.mods.as_mut() else { return };
+        let before = list.entries.len();
+        list.entries.retain(|e| {
+            let key = e.name.to_ascii_lowercase();
+            key == "falloutnv.esm" || self.mods_present.contains(&key) || self.kept_plugins.contains(&key) || self.plugin_home.contains_key(&key)
+        });
+        let gone = before - list.entries.len();
+        if gone > 0 {
+            self.mods_dirty = true;
+            self.message = Some((format!("Removed {gone} plugins whose files are gone. Save to keep that."), false));
+        }
+    }
+
+    pub(in crate::app) fn refresh_plugin_notes(&mut self) {
+        let Some(home) = self.home.clone() else {
+            self.apply_scan(scan::Scan::default());
+            return;
+        };
+        let found = scan::scan(&home, self.game().as_ref(), &self.scan_names(), false);
+        self.apply_scan(found);
+    }
+
+    pub(in crate::app) fn recompute_clashes(&mut self) {
+        let rows: Vec<(String, bool)> = self.mod_rows.iter().map(|r| (r.name.clone(), r.on)).collect();
+        self.clashes = clash_notes(&rows, &self.folder_files);
+    }
+
+    /// What the plugin files of the check come from: the folder scan and the mod folders'
+    /// order and on/off.
+    pub(in crate::app) fn master_files_fingerprint(&self) -> u64 {
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        self.notes_gen.hash(&mut h);
+        for r in &self.mod_rows {
+            r.name.hash(&mut h);
+            (r.on, r.separator).hash(&mut h);
+        }
+        h.finish()
+    }
+
+    /// What the checks are made from: the plugin files' fingerprint, then the load order and
+    /// each plugin's on/off.
+    pub(in crate::app) fn master_fingerprint(&self) -> u64 {
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        self.master_files_fingerprint().hash(&mut h);
+        for e in self.mods.iter().flat_map(|l| l.entries.iter()) {
+            e.name.to_ascii_lowercase().hash(&mut h);
+            e.active.hash(&mut h);
+        }
+        h.finish()
+    }
+
+    /// Makes the master checks again when the order, an on/off or the folders changed.
+    /// The master check for a start made before the Mods page was opened this run (its rows
+    /// and folder scan are still empty): the same check over the mod list, the load order and
+    /// the folders as they are on disk. Reads files and writes nothing.
+    pub(in crate::app) fn master_checks_from_disk(&mut self) {
+        let Some(home) = self.home.clone() else { return };
+        let rows = load_mod_rows(&home);
+        let data = self.game().map(|g| data_plugin_files(&g.data)).unwrap_or_default();
+        let mods = home.mods();
+        let files = master_sources(Some(&mods), &rows, &data);
+        let masters: HashMap<String, plugins::Masters> = files.iter().map(|(key, path)| (key.clone(), plugins::read_masters(path))).collect();
+        if self.mods.is_none() {
+            let text = std::fs::read_to_string(home.plugins_file()).unwrap_or_default();
+            self.mods = Some(plugins::PluginList::parse(&text));
+        }
+        let order: Vec<(String, bool)> = self.mods.iter().flat_map(|l| l.entries.iter()).map(|e| (e.name.clone(), e.active)).collect();
+        let present: HashSet<String> = files.into_keys().collect();
+        self.master_checks = crate::modlist::check_masters(&order, &present, &masters);
+        // The Mods page works the check out again from its own scan once it is opened.
+        self.master_key = None;
+    }
+
+    pub(in crate::app) fn ensure_master_checks(&mut self) {
+        let key = self.master_fingerprint();
+        if self.master_key == Some(key) {
+            return;
+        }
+        self.master_key = Some(key);
+        // The files a master can come from are the ones the game opens: the mod folders that
+        // are on, highest first, then one left loose at the top of the mods folder, then Data.
+        // The game's own lookup gives them (`plugins::layered_plugin_files`), from this page's
+        // rows, which Play saves before it starts the game.
+        // Walked again only when the folders or the scan changed, not for a plugin moved.
+        let files_key = self.master_files_fingerprint();
+        if self.master_files_key != Some(files_key) {
+            self.master_files_key = Some(files_key);
+            let mods = self.home.as_ref().map(|h| h.mods());
+            let files = master_sources(mods.as_deref(), &self.mod_rows, &self.data_plugins);
+            self.plugin_files = files.keys().cloned().collect();
+            self.plugin_masters = files.into_iter().map(|(key, path)| (key, self.master_cache.entry(path.clone()).or_insert_with(|| plugins::read_masters(&path)).clone())).collect();
+        }
+        let order: Vec<(String, bool)> = self.mods.iter().flat_map(|l| l.entries.iter()).map(|e| (e.name.clone(), e.active)).collect();
+        self.master_checks = crate::modlist::check_masters(&order, &self.plugin_files, &self.plugin_masters);
+    }
+
+    /// Where the game reads plugin `key` (lower case) from. `in_data`: the game's `Data` has it.
+    pub(in crate::app) fn plugin_origin(&self, key: &str, in_data: bool) -> Option<Origin> {
+        origin_of(key, &self.origins, in_data)
+    }
+
+    /// Open the folder an origin names with the system's file browser. Writes nothing.
+    pub(in crate::app) fn open_origin(&mut self, origin: &Origin) {
+        let dir = match origin {
+            Origin::Mod(name) | Origin::Off(name) => Self::one_name(name).ok().and_then(|_| self.home.as_ref().map(|h| h.mods().join(name))),
+            Origin::ModsFolder => self.home.as_ref().map(|h| h.mods()),
+            Origin::Data => self.game().map(|g| g.data),
+        };
+        match dir {
+            Some(dir) if dir.is_dir() => launch::open_folder(&dir),
+            _ => self.message = Some(("That folder was not opened.".into(), true)),
+        }
+    }
+
+
+    pub(in crate::app) fn plugin_column(&mut self, ui: &mut egui::Ui) {
+        self.backup_row(ui);
+        self.ensure_master_checks();
+        let folders = self.plugin_folders.clone();
+        let checks = self.master_checks.clone();
+        let left_out = crate::modlist::plugins_left_out(&checks);
+        let active = self.mods.as_ref().map(|l| l.entries.iter().filter(|e| e.active).count()).unwrap_or(0);
+        // The number is how many plugins are on. There is no slot cap.
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("Load order").small().color(theme::p().accent_text)).on_hover_text("Right-click a plugin. An ESM is a master and should sit above the plugins that need it.");
+            ui.label(RichText::new(active.to_string()).small().color(theme::p().weak)).on_hover_text("Plugins that are enabled.");
+            if left_out > 0 {
+                warn_mark(ui, theme::p().bad);
+                ui.label(RichText::new(format!("{left_out} left out for their masters")).small().color(theme::p().bad))
+                    .on_hover_text("Enabled plugins whose masters are missing, off or loaded after them. The game starts without them. Hover a marked plugin for why.");
+            }
+        });
+        let mut only_folder = self.plugin_only_folder.clone();
+        if let Some(folder) = only_folder.clone() {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(format!("Plugins in {folder}")).small().color(theme::p().weak));
+                if ui.add(theme::button(theme::Kind::Regular, "Show every plugin")).clicked() {
+                    only_folder = None;
+                    self.plugin_only_folder = None;
+                }
+            });
+        }
+        let in_data: HashSet<String> = {
+            let names: Vec<String> = self.mods.as_ref().map(|l| l.entries.iter().map(|e| e.name.clone()).collect()).unwrap_or_default();
+            self.game().map(|g| names.into_iter().filter(|name| g.data_file(name).is_some()).map(|name| name.to_ascii_lowercase()).collect()).unwrap_or_default()
+        };
+        // Each entry's origin, in load order; the view order, which a sort changes and nothing else.
+        let origins_now: Vec<Option<Origin>> = self
+            .mods
+            .as_ref()
+            .map(|l| {
+                l.entries
+                    .iter()
+                    .map(|e| {
+                        let key = e.name.to_ascii_lowercase();
+                        let here = in_data.contains(&key);
+                        self.plugin_origin(&key, here)
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        let sorted = self.plugin_sort != PluginSort::Load;
+        let view = plugin_view_order(&origins_now, self.plugin_sort);
+        let origin_w = (ui.available_width() * 0.28).clamp(64.0, 200.0);
+        let mut open_at: Option<Origin> = None;
+        let Some(list) = &mut self.mods else {
+            ui.label("No plugin list yet: set the game folder first, or start the game once.");
+            return;
+        };
+        ui.add(theme::text_line(&mut self.plugin_find).hint_text("Find a plugin").desired_width(ui.available_width()));
+        // The column headings, inset as the rows are. Origin sorts: A to Z, Z to A, load order.
+        Frame::new().inner_margin(Margin::symmetric(10, 0)).show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Plugin").small().color(theme::p().weak));
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    ui.allocate_ui_with_layout(Vec2::new(origin_w, 18.0), Layout::left_to_right(Align::Center), |ui| {
+                        ui.set_width(origin_w);
+                        let text = match self.plugin_sort {
+                            PluginSort::Load => "Origin",
+                            PluginSort::OriginUp => "Origin A–Z",
+                            PluginSort::OriginDown => "Origin Z–A",
+                        };
+                        let color = if sorted { theme::p().gold } else { theme::p().weak };
+                        let head = ui
+                            .add(egui::Label::new(RichText::new(text).small().color(color)).sense(Sense::click()))
+                            .on_hover_text("Where the game reads each plugin from. Click to sort by it, again to reverse, and a third time for the load order. Sorting changes only the view, and a sorted list cannot be dragged.")
+                            .on_hover_cursor(egui::CursorIcon::PointingHand);
+                        if head.clicked() {
+                            self.plugin_sort = self.plugin_sort.next();
+                        }
+                    });
+                });
+            });
+        });
+        let find = self.plugin_find.trim().to_ascii_lowercase();
+        let present = self.mods_present.clone();
+        let is_esm: Vec<bool> = list.entries.iter().map(|e| e.name.to_ascii_lowercase().ends_with(".esm")).collect();
+        // Not loading: a master problem, no file the game can open (checked once the files are
+        // known), or a header that cannot be read [hypothesis: the engine fails to open it too].
+        let files_known = self.master_files_key.is_some();
+        let left_out: Vec<bool> = list
+            .entries
+            .iter()
+            .map(|e| {
+                let key = e.name.to_ascii_lowercase();
+                matches!(self.master_checks.get(&key), Some(crate::modlist::MasterCheck::Problems(_)))
+                    || (files_known && !self.plugin_files.contains(&key))
+                    || matches!(self.plugin_masters.get(&key), Some(plugins::Masters::Unreadable))
+            })
+            .collect();
+        let active: Vec<bool> = list.entries.iter().map(|e| e.active).collect();
+        let load_index = crate::modlist::load_indices(&active, &left_out);
+        let n = list.entries.len();
+        let is_base: Vec<bool> = list.entries.iter().map(|e| e.name.eq_ignore_ascii_case("FalloutNV.esm")).collect();
+        let fixed = is_base.iter().take_while(|b| **b).count();
+        let mut moved: Option<(usize, usize)> = None;
+        let mut menu: Option<PluginAct> = None;
+        egui::ScrollArea::both().id_salt("plugin-rows").auto_shrink([false, false]).show(ui, |ui| {
+            let mut rects = Vec::with_capacity(n);
+            let mut last_esm = false;
+            let mut toggled = false;
+            for &i in &view {
+                let e = &mut list.entries[i];
+                if !find.is_empty() && !e.name.to_ascii_lowercase().contains(&find) {
+                    continue;
+                }
+                if let Some(only) = &only_folder {
+                    let key = e.name.to_ascii_lowercase();
+                    let in_folder = self.folder_files.get(only).is_some_and(|files| {
+                        files.iter().any(|f| f.rsplit(['/', '\\']).next().unwrap_or(f).eq_ignore_ascii_case(&key))
+                    });
+                    if !in_folder {
+                        continue;
+                    }
+                }
+                if !sorted && last_esm && !is_esm[i] {
+                    ui.separator();
+                }
+                last_esm = is_esm[i];
+                let base = is_base[i];
+                let dragged = self.mods_drag == Some(i);
+                let picked = self.plugin_selected.contains(&e.name.to_ascii_lowercase());
+                let fill = if dragged || picked { theme::p().selected } else { theme::p().card };
+                // Over a picture the ground of a picked row may be thin, so it gets a line as well.
+                let thin = theme::box_fill(ui, fill) != fill;
+                let stroke = if dragged || (picked && thin) { Stroke::new(1.0, theme::p().gold_dim) } else { Stroke::NONE };
+                let sense = if base { Sense::click() } else { Sense::click_and_drag() };
+                let mut name_rect = egui::Rect::NOTHING;
+                let row = ui.scope_builder(egui::UiBuilder::new().id_salt(("mod-row", i)).sense(sense), |ui| {
+                    let hot = !base && (dragged || ui.response().hovered());
+                    Frame::new().fill(theme::box_fill(ui, fill)).stroke(stroke).corner_radius(theme::p().radius(4)).inner_margin(Margin::symmetric(10, 4)).show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.horizontal(|ui| {
+                            let (grip, _) = ui.allocate_exact_size(Vec2::new(14.0, 18.0), Sense::hover());
+                            // No grip while sorted: that list cannot be dragged. The space stays, so the columns line up.
+                            if !base && !sorted {
+                                let c = if hot { theme::p().gold } else { theme::p().weak };
+                                for k in [-4.0, 0.0, 4.0] {
+                                    let y = grip.center().y + k;
+                                    ui.painter().line_segment([egui::pos2(grip.left() + 1.0, y), egui::pos2(grip.right() - 1.0, y)], Stroke::new(1.5, c));
+                                }
+                            }
+                            let place = if sorted { "Load position. A higher number loads later." } else { "Priority. A plugin lower in this list loads later." };
+                            ui.label(RichText::new(format!("{i:02}")).small().monospace().color(theme::p().weak)).on_hover_text(place);
+                            match load_index.get(i).copied().flatten() {
+                                Some(index) => ui.label(RichText::new(format!("{index:02X}")).monospace().color(theme::p().weak)).on_hover_text("Mod index: the plugin's place among the plugins that load, the first two digits of its form IDs in a save."),
+                                None => ui.label(RichText::new("—").monospace().color(theme::p().weak)).on_hover_text("No mod index: this plugin does not load (it is off, its file is not found or cannot be read, it is left out for its masters, or it is past the 255th)."),
+                            };
+                            if ui.add_enabled(!base, egui::Checkbox::without_text(&mut e.active)).changed() {
+                                self.mods_dirty = true;
+                                toggled = true;
+                                self.picked_plugin = Some(e.name.to_ascii_lowercase());
+                                self.mod_find.clear();
+                                self.mod_jump = true;
+                            }
+                            let origin = origins_now[i].as_ref();
+                            name_rect = {
+                                let grey = !base && !origin.is_some_and(Origin::read);
+                                let text = if grey { RichText::new(&e.name).color(theme::p().weak) } else { RichText::new(&e.name) };
+                                let rest = (ui.available_width() - origin_w - ui.spacing().item_spacing.x).max(48.0);
+                                ui.allocate_ui_with_layout(Vec2::new(rest, 18.0), Layout::top_down(Align::Min), |ui| {
+                                    ui.set_width(rest);
+                                    let lab = ui.add(egui::Label::new(text).wrap());
+                                    if grey {
+                                        lab.clone().on_hover_text("Not in a mod that is on, the mods folder, or Data.");
+                                    }
+                                    lab.rect
+                                }).inner
+                            };
+                            ui.allocate_ui_with_layout(Vec2::new(origin_w, 18.0), Layout::left_to_right(Align::Center), |ui| {
+                                ui.set_width(origin_w);
+                                let text = origin.map_or_else(|| "—".to_string(), Origin::label);
+                                let shown = if origin.is_some_and(Origin::read) { RichText::new(text).small() } else { RichText::new(text).small().color(theme::p().weak) };
+                                ui.add(egui::Label::new(shown).truncate()).on_hover_text(origin_tip(origin));
+                            });
+                            let key = e.name.to_ascii_lowercase();
+                            if !present.is_empty() && !present.contains(&key) {
+                                ui.label(RichText::new("missing").small().color(theme::p().bad));
+                            }
+                            if let Some(have) = folders.get(&key).filter(|v| v.len() > 1) {
+                                if let Some(win) = have.last() {
+                                    let lost: Vec<&str> = have[..have.len() - 1].iter().map(String::as_str).collect();
+                                    let skipped = if lost.len() == 1 {
+                                        format!("The copy in {} is skipped.", lost[0])
+                                    } else {
+                                        format!("The copies in these mods are skipped: {}.", lost.join(", "))
+                                    };
+                                    ui.label(RichText::new(format!("The copy in {win} is used.")).small().color(theme::p().good)).on_hover_text(note_files(&self.folder_files, win, &e.name));
+                                    ui.label(RichText::new(skipped).small().color(theme::p().bad)).on_hover_text(lost.iter().map(|loser| note_files(&self.folder_files, loser, &e.name)).collect::<Vec<_>>().join("\n"));
+                                }
+                            }
+                            if e.active {
+                                match checks.get(&key) {
+                                    Some(crate::modlist::MasterCheck::Problems(problems)) => {
+                                        let names: Vec<&str> = problems.iter().map(|p| p.master()).collect();
+                                        let lines: Vec<String> = problems.iter().map(|p| format!("• {}", p.line())).collect();
+                                        let tip = format!("The game leaves this plugin out, and any plugin that needs it:\n{}", lines.join("\n"));
+                                        warn_mark(ui, theme::p().bad).on_hover_text(&tip);
+                                        ui.label(RichText::new(format!("needs {}", names.join(", "))).small().color(theme::p().bad)).on_hover_text(tip);
+                                    }
+                                    Some(crate::modlist::MasterCheck::CantCheck(why)) => {
+                                        ui.label(RichText::new("masters not checked").small().color(theme::p().weak)).on_hover_text(*why);
+                                    }
+                                    None => {}
+                                }
+                            }
+                        });
+                    });
+                });
+                let resp = row.response;
+                let plugin_name = e.name.clone();
+                let plugin_on = e.active;
+                let has_origin = origins_now[i].is_some();
+                resp.container_context_menu(|ui| {
+                    Self::plugin_row_menu(ui, &plugin_name, plugin_on, base, i, has_origin, &mut menu);
+                });
+                if resp.secondary_clicked() && !base {
+                    let key = plugin_name.to_ascii_lowercase();
+                    if !self.plugin_selected.contains(&key) {
+                        self.plugin_selected.clear();
+                        self.plugin_selected.insert(key);
+                    }
+                }
+                if !base {
+                    if !sorted && resp.drag_started_by(egui::PointerButton::Primary) {
+                        self.mods_drag = Some(i);
+                    }
+                    if resp.clicked() {
+                        let key = e.name.to_ascii_lowercase();
+                        let ctrl = ui.input(|i| i.modifiers.ctrl || i.modifiers.command);
+                        if ctrl {
+                            if !self.plugin_selected.insert(key.clone()) {
+                                self.plugin_selected.remove(&key);
+                            }
+                        } else if !resp.interact_pointer_pos().is_some_and(|p| name_rect.contains(p)) {
+                            self.plugin_selected.clear();
+                            self.plugin_selected.insert(key.clone());
+                            self.picked_plugin = Some(key);
+                            self.mod_find.clear();
+                            self.mod_jump = true;
+                        }
+                    }
+                    if resp.clicked() && resp.interact_pointer_pos().is_some_and(|p| name_rect.contains(p)) {
+                        e.active = !e.active;
+                        self.mods_dirty = true;
+                        toggled = true;
+                    }
+                    if !sorted {
+                        let _ = resp.clone().on_hover_cursor(egui::CursorIcon::Grab);
+                    }
+                }
+                rects.push(resp.rect);
+            }
+            if let Some(act) = menu.take() {
+                match act {
+                    PluginAct::Show(index) => {
+                        if let Some(name) = list.entries.get(index).map(|e| e.name.to_ascii_lowercase()) {
+                            self.picked_plugin = Some(name);
+                            self.mod_find.clear();
+                            self.mod_jump = true;
+                        }
+                        open_at = origins_now.get(index).cloned().flatten();
+                    }
+                    PluginAct::Copy(name) => self.message = Some((format!("Copied {name}."), false)),
+                    PluginAct::Selected(on) => {
+                        let names = self.plugin_selected.clone();
+                        for entry in &mut list.entries {
+                            if names.contains(&entry.name.to_ascii_lowercase()) && !entry.name.eq_ignore_ascii_case("FalloutNV.esm") && entry.active != on {
+                                entry.active = on;
+                                self.mods_dirty = true;
+                                toggled = true;
+                            }
+                        }
+                    }
+                    PluginAct::All(on) => {
+                        for entry in &mut list.entries {
+                            if !entry.name.eq_ignore_ascii_case("FalloutNV.esm") && entry.active != on {
+                                entry.active = on;
+                                self.mods_dirty = true;
+                                toggled = true;
+                            }
+                        }
+                    }
+                }
+            }
+            if toggled {
+                let homes = self.plugin_home.clone();
+                let active_now: HashSet<String> = list.entries.iter().filter(|e| e.active).map(|e| e.name.to_ascii_lowercase()).collect();
+                for row in &mut self.mod_rows {
+                    let has = homes.values().any(|folder| folder == &row.name);
+                    if !has {
+                        continue;
+                    }
+                    row.on = homes.iter().any(|(plugin, folder)| folder == &row.name && active_now.contains(plugin));
+                }
+                let rows: Vec<(String, bool)> = self.mod_rows.iter().map(|r| (r.name.clone(), r.on)).collect();
+                self.clashes = clash_notes(&rows, &self.folder_files);
+            }
+            if !find.is_empty() || only_folder.is_some() || sorted {
+                return;
+            }
+            let Some(from) = self.mods_drag else { return };
+            let ctx = ui.ctx().clone();
+            ctx.set_cursor_icon(egui::CursorIcon::Grabbing);
+            let Some(pos) = ctx.pointer_latest_pos() else { return };
+            let centers: Vec<f32> = rects.iter().map(|r| r.center().y).collect();
+            let gap = insertion_index(&centers, pos.y).max(fixed);
+            if let (Some(first), Some(last)) = (rects.first(), rects.last()) {
+                let y = if gap < rects.len() { rects[gap].top() - ui.spacing().item_spacing.y / 2.0 } else { last.bottom() + ui.spacing().item_spacing.y / 2.0 };
+                ui.painter().line_segment([egui::pos2(first.left(), y), egui::pos2(first.right(), y)], Stroke::new(2.0, theme::p().gold));
+            }
+            let clip = ui.clip_rect();
+            let edge = 36.0;
+            if pos.y < clip.top() + edge {
+                ui.scroll_with_delta(Vec2::new(0.0, 8.0));
+            } else if pos.y > clip.bottom() - edge {
+                ui.scroll_with_delta(Vec2::new(0.0, -8.0));
+            }
+            ctx.request_repaint();
+            if !ctx.input(|i| i.pointer.any_down()) {
+                self.mods_drag = None;
+                let to = move_target(from, gap);
+                if to != from {
+                    moved = Some((from, to));
+                }
+            }
+        });
+        if let Some((from, to)) = moved {
+            let e = list.entries.remove(from);
+            list.entries.insert(to, e);
+            self.mods_dirty = true;
+        }
+        if let Some(origin) = open_at {
+            self.open_origin(&origin);
+        }
+    }
+
+
+
+    /// Asks for a path off Windows: the desktop's file dialog on a thread of its own, or `ask`
+    /// itself (the path box) where there is none (macOS; `system_dialog.rs`). While a dialog is
+    /// open the buttons start no second one.
+    pub(in crate::app) fn ask_path(&mut self, ask: PathBox<PathFor>) {
+        if self.path_dialog.is_some() {
+            return;
+        }
+        if cfg!(target_os = "macos") {
+            self.path_box = Some(ask);
+            return;
+        }
+        // The text the box would open with is where the dialog starts, when it is a full path.
+        let start = Some(PathBuf::from(ask.text.trim())).filter(|p| p.is_absolute());
+        let desktop = std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default();
+        let commands = system_dialog::dialog_commands(ask.kind, &ask.title, start.as_deref(), &desktop);
+        match system_dialog::Dialog::start(commands) {
+            Ok(dialog) => {
+                self.path_box = None;
+                self.path_dialog = Some((dialog, ask));
+            }
+            Err(_) => self.path_box = Some(ask),
+        }
+    }
+
+    /// The file dialog's answer once it is in, and the path box while one is open: either answer
+    /// runs what the picker's answer runs on Windows.
+    pub(in crate::app) fn path_box_window(&mut self, ctx: &egui::Context) {
+        if let Some((dialog, _)) = &self.path_dialog {
+            if !dialog.is_finished() {
+                // Nothing else wakes the window when the dialog closes.
+                ctx.request_repaint_after(std::time::Duration::from_millis(100));
+            } else if let Some((dialog, ask)) = self.path_dialog.take() {
+                match dialog.answer() {
+                    system_dialog::Answer::Picked(path) => self.path_answer(ask.purpose, path),
+                    system_dialog::Answer::Cancelled => {}
+                    system_dialog::Answer::Failed => self.path_box = Some(ask),
+                }
+            }
+        }
+        let Some(open_box) = self.path_box.as_mut() else { return };
+        match open_box.show(ctx) {
+            path_box::Answer::Open => {}
+            path_box::Answer::Cancel => self.path_box = None,
+            path_box::Answer::Path(path) => {
+                let Some(done) = self.path_box.take() else { return };
+                self.path_answer(done.purpose, path);
+            }
+        }
+    }
+
+    /// Runs what a picked path is for, with the guards against a target that changed meanwhile.
+    pub(in crate::app) fn path_answer(&mut self, purpose: PathFor, path: PathBuf) {
+        match purpose {
+            PathFor::InstallMod => self.begin_install(path),
+            PathFor::AddTool => self.add_tool(&path),
+            PathFor::LocateTool(index, stored) => {
+                if self.tools.get(index).is_some_and(|t| t.path.trim() == stored) {
+                    self.set_tool_path(index, &path);
+                }
+            }
+            PathFor::ToolEditPath(index) if self.tool_edit == Some(index) => {
+                let game_root = self.game().map(|g| g.root);
+                self.tool_edit_path = tools::stored_path(&path, game_root.as_deref());
+            }
+            PathFor::ToolEditPath(_) => {}
+            PathFor::ToolEditWorkdir(index) if self.tool_edit == Some(index) => {
+                let game_root = self.game().map(|g| g.root);
+                self.tool_edit_work = tools::stored_path(&path, game_root.as_deref());
+            }
+            PathFor::ToolEditWorkdir(_) => {}
+            PathFor::IniExe => self.ini.exe = path.display().to_string(),
+            PathFor::GameFolder => self.game_edit = path.display().to_string(),
+            PathFor::HomeFolder => self.home_pending = Some(home_folder::Pending { to: path, copy: true }),
+            PathFor::LauncherExe => self.set_launcher_key("Exe", &path.display().to_string()),
+            PathFor::ThemePicture { editor, part } => self.picture_chosen(editor, part, path),
+        }
+    }
+
+    /// Names a separator in the mod list. A separator is not a mod and it is not installed.
+    pub(in crate::app) fn separator_window(&mut self, ctx: &egui::Context) {
+        if self.separator_at.is_none() && self.separator_edit.is_none() {
+            return;
+        }
+        let renaming = self.separator_edit.is_some();
+        let mut open = true;
+        egui::Window::new(if renaming { "Rename separator" } else { "Add separator" })
+            .collapsible(false)
+            .resizable(false)
+            .constrain(true)
+            .max_size(fit_to_screen(ctx))
+            .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
+            .open(&mut open)
+            .show(ctx, |ui| {
+                ui.set_min_width(320.0);
+                ui.label(RichText::new("A separator. Not a mod, and it holds no plugins or loose files.").small().color(theme::p().weak));
+                let edit = ui.add(theme::text_line(&mut self.separator_name).hint_text("Separator name").desired_width(300.0));
+                if self.separator_focus {
+                    edit.request_focus();
+                    self.separator_focus = false;
+                }
+                ui.horizontal(|ui| {
+                    let enter = ui.input(|i| i.key_pressed(egui::Key::Enter));
+                    if ui.add(theme::button(theme::Kind::Regular, if renaming { "Rename" } else { "Add" })).clicked() || (enter && (edit.lost_focus() || edit.has_focus())) {
+                        self.commit_separator();
+                    }
+                    if ui.add(theme::button(theme::Kind::Regular, "Cancel")).clicked() {
+                        self.separator_at = None;
+                        self.separator_edit = None;
+                        self.separator_name.clear();
+                    }
+                });
+            });
+        if !open {
+            self.separator_at = None;
+            self.separator_edit = None;
+            self.separator_name.clear();
+        }
+    }
+
+
+
+    /// Plugins of a folder just added get a line. A new folder is on, so those plugins are on.
+    /// Without this the folder shows in Mod Order and the plugin list does not change.
+    pub(in crate::app) fn adopt_new_plugins(&mut self) {
+        let Some(home) = self.home.clone() else { return };
+        self.merge_found_mods(&home);
+        let mods = home.mods();
+        let mut found = Vec::new();
+        for row in &self.mod_rows {
+            if row.separator {
+                continue;
+            }
+            for (plugin, _) in plugins::plugins_in_tree(&mods.join(&row.name)) {
+                found.push((plugin, row.on));
+            }
+        }
+        if self.mods.is_none() {
+            let text = std::fs::read_to_string(home.plugins_file()).unwrap_or_default();
+            self.mods = Some(plugins::PluginList::parse(&text));
+        }
+        if let Some(list) = &mut self.mods {
+            let names: Vec<String> = found.iter().map(|(n, _)| n.clone()).collect();
+            let added = list.add_new(&names);
+            for (plugin, on) in &found {
+                if *on && added.iter().any(|n| n.eq_ignore_ascii_case(plugin)) {
+                    if let Some(e) = list.entries.iter_mut().find(|e| e.name.eq_ignore_ascii_case(plugin)) {
+                        e.active = true;
+                    }
+                }
+            }
+        }
+        for (plugin, _) in &found {
+            self.mods_present.insert(plugin.to_ascii_lowercase());
+        }
+        self.refresh_plugin_notes();
+        self.mods_dirty = true;
+    }
+
+    pub(in crate::app) fn finish_import(&mut self, result: Result<String, String>) {
+        match result {
+            Ok(name) => {
+                self.page = Page::Mods;
+                // Added by the launcher, so on. A mod already listed keeps its tick.
+                if !self.mod_rows.iter().any(|r| !r.separator && r.name.eq_ignore_ascii_case(&name)) {
+                    self.mod_rows.push(ModRow::module(name.clone(), true));
+                }
+                self.adopt_new_plugins();
+                self.message = Some((format!("Added {name}. Its plugins are in the list. Save to keep that."), false));
+            }
+            Err(e) => self.message = Some((e, true)),
+        }
+    }
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+    pub(in crate::app) fn write_mod_order(&self) -> Result<(), String> {
+        let home = self.home.as_ref().ok_or("no home folder")?;
+        let game = self.game();
+        std::fs::create_dir_all(&home.root).map_err(|e| format!("{}: {e}", home.root.display()))?;
+        for (file, body) in [("mod-order.txt", Self::modlist_text(&self.mod_rows)), (HOME_LOCKS, Self::locks_text(&self.mod_rows))] {
+            let path = home.root.join(file);
+            guard_write(&path, game.as_ref()).map_err(|e| e.to_string())?;
+            std::fs::write(&path, body).map_err(|e| format!("{}: {e}", path.display()))?;
+        }
+        Ok(())
+    }
+
+
+    /// Picks up new mod folders, their plugins and the profile list, keeping the order of what
+    /// is already listed and unsaved drags.
+    pub(in crate::app) fn rescan_mods(&mut self) {
+        let Some(home) = self.home.clone() else { return };
+        let before = self.mod_rows.len();
+        let profile_gone = self.refresh_profile_list();
+        self.merge_found_mods(&home);
+        let new = self.mod_rows.len() - before;
+        self.adopt_listed_plugins(&home);
+        let mut said = format!("Mod list refreshed: {new} new, {} missing.", self.mod_missing.len());
+        if let Some(name) = profile_gone {
+            said = format!("Profile {name} is gone, so no profile is open. The lists are still on the page. {said}");
+        }
+        self.message = Some((said, false));
+    }
+
+    /// Gives every plugin the mods now hold a line, and drops the lines of plugins whose files
+    /// are gone (not those of a missing mod).
+    pub(in crate::app) fn adopt_listed_plugins(&mut self, home: &EngineHome) {
+        let present: Vec<String> = match self.game() {
+            Some(game) => match plugins::sync(home, &game) {
+                Ok(synced) => synced.present,
+                Err(e) => {
+                    self.message = Some((e.to_string(), true));
+                    return;
+                }
+            },
+            None => return,
+        };
+        self.adopt_present(Some(present));
+    }
+
+
+    pub(in crate::app) fn merge_found_mods(&mut self, home: &EngineHome) {
+        let first = !home.root.join("mod-order.txt").is_file();
+        scan::add_found_rows(&mut self.mod_rows, &crate::modlist::mod_folders(&home.mods()).unwrap_or_default(), first);
+        self.refresh_plugin_notes();
+    }
+
+}
