@@ -584,7 +584,7 @@ fn skip_anim_clears_active_and_pending_animations() {
     assert_eq!(g.idle_playing(adult), None);
     assert!(!g.idle_requests.iter().any(|r| r.actor == adult));
     assert!(!g.idle_picks.contains(&adult));
-    assert!(g.gaps.idle_stops.contains(&adult));
+    assert!(g.gaps.idle_stops.contains(&(adult, None)));
 
     // Another actor's queued animation, idle request, and idle pick remain untouched.
     assert_eq!(g.anims.playing(player), Some(2));
@@ -603,7 +603,7 @@ fn skip_anim_clears_active_and_pending_animations() {
     assert_eq!(g.idle_playing(player), None);
     assert!(!g.idle_requests.iter().any(|r| r.actor == player));
     assert!(!g.idle_picks.contains(&player));
-    assert!(g.gaps.idle_stops.contains(&player));
+    assert!(g.gaps.idle_stops.contains(&(player, None)));
 }
 
 /// 0-arg `Activate` (`0x100D`) with no `ActionRef` is a silent no-op (no failed call and

@@ -805,7 +805,7 @@ fn force_play_and_stop_idle_respect_player_pov_argument() {
 
     // ForceStopIdle without playerPOV (or StopIdle) queues a normal full stop.
     fnv_extender::nvse::call(&mut g, &Default::default(), "forcestopidle", Some(me), &[]).unwrap().unwrap();
-    assert_eq!(g.gaps.idle_stops, vec![me]);
+    assert_eq!(g.gaps.idle_stops, vec![(me, None)]);
 }
 
 #[test]

@@ -318,7 +318,7 @@ pub fn skip_anim(g: &mut Game, ctx: &Ctx, _a: &Args) -> Result<Value, String> {
     g.set_idle_playing(on, None);
     g.idle_requests.retain(|r| r.actor != on);
     g.idle_picks.retain(|&a| a != on);
-    g.gaps.idle_stops.push(on);
+    g.gaps.idle_stops.push((on, None));
     none()
 }
 

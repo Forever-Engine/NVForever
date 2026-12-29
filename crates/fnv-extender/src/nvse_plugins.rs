@@ -704,8 +704,9 @@ pub(crate) fn call(g: &mut Game, _ctx: &RunCtx, name: &str, subject: Option<Form
         }
         // The special idle stops (the engine takes it at its next frame); optional
         // `playerPOV` 1/2 scopes `ForceStopIdle` to one player rig [documented: ForceStopIdle].
-        // When `StopIdle` receives a specific idle form, stop only if that idle is
-        // currently playing or pending, leaving other idles untouched [documented: StopIdle].
+        // When `StopIdle` receives a specific idle form, carry `(actor, Some(target_idle))`
+        // into the engine so only a matching active or asynchronously waiting idle is
+        // cancelled without disturbing unrelated active or waiting idles [design].
         "stopidle" | "forcestopidle" => {
             if let Some(a) = subject {
                 if name == "forcestopidle" {
@@ -718,17 +719,15 @@ pub(crate) fn call(g: &mut Game, _ctx: &RunCtx, name: &str, subject: Option<Form
                         Some(p) => g.gaps.idle_stop_pov.push((a, p)),
                         None => {
                             g.clear_pending_idle_requests(a);
-                            g.gaps.idle_stops.push(a);
+                            g.gaps.idle_stops.push((a, None));
                         }
                     }
                 } else if let Some(target_idle) = form(args, 0) {
-                    let was_waiting = g.clear_pending_idle_request(a, target_idle);
-                    if g.idle_playing(a) == Some(target_idle) || was_waiting {
-                        g.gaps.idle_stops.push(a);
-                    }
+                    let _ = g.clear_pending_idle_request(a, target_idle);
+                    g.gaps.idle_stops.push((a, Some(target_idle)));
                 } else {
                     g.clear_pending_idle_requests(a);
-                    g.gaps.idle_stops.push(a);
+                    g.gaps.idle_stops.push((a, None));
                 }
             }
             zero

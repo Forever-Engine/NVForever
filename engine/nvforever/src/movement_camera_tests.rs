@@ -311,7 +311,7 @@ fn movement_camera_ecs_preserves_then_releases_a_cinematic_fade() {
     assert!(!f.held(), "the actual release path clears PlayerSeat.hold once the cinematic fades away");
     assert!(f.moves() > 0);
     assert!(f.feet()[1] > held[1] + 5.0, "input resumes physical movement after release");
-    f.app.world_mut().resource_mut::<crate::residents::Residents>().own_game().unwrap().gaps.idle_stops.push(FormId::PLAYER_REF);
+    f.app.world_mut().resource_mut::<crate::residents::Residents>().own_game().unwrap().gaps.idle_stops.push((FormId::PLAYER_REF, None));
     for _ in 0..6 { f.frame(0.05); }
     assert!(f.app.world().resource::<PlayerIdles>().first.is_empty());
     assert!(!f.held());

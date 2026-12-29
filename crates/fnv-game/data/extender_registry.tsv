@@ -3442,7 +3442,7 @@ startnewgame	nvse_itr2	partial	Sets a request flag and returns 1. No engine code
 stewiegetvalue	nvse_small	implemented	Reads a Stewie Tweaks setting from the effective configuration.
 stewval	nvse_small	implemented	Reads a Stewie Tweaks setting from the effective configuration.
 stopholotape	nvse_jg9	review	Stops the playing holotape via engine holotape player with stop sound unless arg is 0 (tested in jg9.rs). Stopping without running a Voice note's end script remains [hypothesis].
-stopidle	nvse_plugins	implemented	Stops the actor's active/pending idles when no form is supplied, or stops only the specified idle form when it is playing or pending.
+stopidle	nvse_plugins	partial	Stops the actor's active/waiting idles when no form is supplied, or cancels only the matching active/waiting idle when a specific form is supplied; specific-form matching is [design] and unprobed in live FNV.
 stopscriptwaiting	nvse_ttw	review	Drops waiting entry from g.jip.waits so the block runs from its start next cycle. Whether the original runs the rest of the block instead is [hypothesis] and unverified.
 stopsound	nvse_sound	implemented	Stops outstanding plays of the specified sound, leaving later requests unaffected.
 stopsound3dfrompath	nvse_jg9	review	Stops sounds played from a Data path at the calling ref with fade; returns 0 across UI prefix/path, weapon path, nonexistent path, and player-called (SetGameMainLoopCallback) calls with no 3D sound playing (observed w6d3_39 and rg26_03_jg9_amk_fov_vel_sound). Active 3D sound cessation, other-ref isolation, and fade-out behavior remain [hypothesis].
