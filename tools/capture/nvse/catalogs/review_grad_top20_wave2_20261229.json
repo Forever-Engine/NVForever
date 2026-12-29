@@ -612,6 +612,10 @@
             "int iHairEq1 = ((GetHair cDoc) == (GetHair rSunB))",
             "int iEyesEq1 = ((GetEyes cDoc) == (GetEyes rSunB))",
             "int iItems1 = rRef.GetNumItems",
+            "string_var sIt = \"changed\"",
+            "if iItems0 == iItems1",
+            "  let sIt := \"unchanged\"",
+            "endif",
             "int iSame = BaseCopyFaceGenFrom cDoc cDoc",
             "int iBad1 = BaseCopyFaceGenFrom rCaps rSunB",
             "int iBad2 = BaseCopyFaceGenFrom cDoc rCaps",
@@ -619,10 +623,11 @@
             "rRef.Disable",
             "rRef.MarkForDelete",
             "string_var sA = sv_Construct \"r=%.0f,s=%.0f,b=%.0f/%.0f/%.0f\" iRes iSame iBad1 iBad2 iBadZ",
-            "string_var sB = sv_Construct \"sex=%.0f->%.0f|rc=%.0f->%.0f|hr=%.0f->%.0f|ey=%.0f->%.0f|it=%.0f->%.0f\" iSex0 iSex1 iRaceEq0 iRaceEq1 iHairEq0 iHairEq1 iEyesEq0 iEyesEq1 iItems0 iItems1",
+            "string_var sB = sv_Construct \"sex=%.0f->%.0f|rc=%.0f->%.0f|hr=%.0f->%.0f|ey=%.0f->%.0f|it=%z\" iSex0 iSex1 iRaceEq0 iRaceEq1 iHairEq0 iHairEq1 iEyesEq0 iEyesEq1 sIt",
             "PrintToConsole \"PROBE|w2_11_basecopyfacegenfrom|%z|%z\" sA sB",
             "sv_Destruct sA",
-            "sv_Destruct sB"
+            "sv_Destruct sB",
+            "sv_Destruct sIt"
           ]
         },
         {
@@ -928,8 +933,8 @@
             "SetRegionMapName",
             "StopSound3DFromPath"
           ],
-          "claim": "Verify GetRadiationLevelAlt on player and NPC, SetRegionMapName on a REGN form plus non-REGN/null, and StopSound3DFromPath while actively playing a 3D sound.",
-          "expected": "Record GetRadiationLevelAlt player/NPC baseline, SetRegionMapName return/readback/negative controls, and StopSound3DFromPath return on active/other-ref/fade calls.",
+          "claim": "Verify GetRadiationLevelAlt on player and NPC, SetRegionMapName on a REGN form plus non-REGN/null, and StopSound3DFromPath after a PlaySound3DFromPath call that returned 1.",
+          "expected": "Record GetRadiationLevelAlt player/NPC baseline, SetRegionMapName return/readback/negative controls, and StopSound3DFromPath return after play/other-ref/fade calls.",
           "script_lines": [
             "ref rDoc = GetFormFromMod \"FalloutNV.esm\" \"104C0F\"",
             "ref rReg = GetFormFromMod \"FalloutNV.esm\" \"123CE3\"",
