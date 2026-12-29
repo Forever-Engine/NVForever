@@ -1516,7 +1516,8 @@ impl<'a> Game<'a> {
     }
 
     /// Game hours since `actor`'s current package began, when known (`Extra::package_since`):
-    /// how long it has had for the package's walk, a fast travel's hours included. `None`:
+    /// how long it has had for the package's walk, a fast travel's hours included (the
+    /// arrival takes those out, `fnv_ai::Ai::arrive_after`). `None`:
     /// not known (its first package, chosen out of nowhere, or a save from before #9505).
     pub fn package_age_hours(&self, actor: FormId) -> Option<f64> {
         let since = self.extra.get(&actor)?.package_since?;

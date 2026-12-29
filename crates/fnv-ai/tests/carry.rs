@@ -7247,9 +7247,19 @@ fn an_arrival_skips_only_as_much_walk_as_the_time_since_the_package_began_allows
     let actor = FormId(R_TRAVEL);
     let now = 5.0_f32;
     // (when it began, the player's trip in game hours, put there): not known, a package just
-    // begun through a load door, one begun an hour ago, and one changed in the arrival
-    // itself after a trip too short for the walk, then after a long one.
-    let cases = [(Some(None), 0.0, true), (Some(Some(now)), 0.0, false), (Some(Some(now - 1.0 / 24.0)), 0.0, true), (None, 0.001, false), (None, 2.0, true)];
+    // begun through a load door, one begun an hour ago, the same hour spent on a fast travel
+    // (a trip's hours carry nobody along, fast-travel.md §4), an hour of play before a trip
+    // of an hour, and one changed in the arrival itself after a short trip, then a long one.
+    let hour = 1.0 / 24.0;
+    let cases = [
+        (Some(None), 0.0, true),
+        (Some(Some(now)), 0.0, false),
+        (Some(Some(now - hour)), 0.0, true),
+        (Some(Some(now - hour)), 1.0, false),
+        (Some(Some(now - 2.0 * hour)), 1.0, true),
+        (None, 0.001, false),
+        (None, 2.0, false),
+    ];
     for (since, away, put) in cases {
         let mut s = sim(&f, &[R_TRAVEL]);
         s.run(0.5);

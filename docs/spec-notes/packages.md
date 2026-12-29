@@ -1977,30 +1977,38 @@ their logs: the arrival put two kinds of actor where the original most likely do
   where they stood.
   - Until #9505 the arrival did nothing with time. A fast travel's hours walk nobody; the
     arrival put whoever was near the player at the end of their walk.
-  - **What is built** [design: the original walks an actor out of sight at about a walk's
-    pace, Malcolm Holmes, `fnv_ai::process`]: on the player's own trip behind a loading
-    screen (`Ai::arrive_after`), a walk is skipped only when the actor could have walked it
-    since its package began. That is the game hours since then, as seconds of play at the
-    TimeScale, at its walking speed, against the length of the way. Otherwise it walks from
-    where it is, in sight, and the log says `walks it on arrival (…)`.
+  - **The original** [observed: TTW, 2026-12-29, `docs/spec-notes/fast-travel.md` §4 (draft
+    pull request #10672), captures p193c, p193b, p194a, p195a, p185d, p185e]: far actors do
+    not walk for the hours of a fast travel.
+    - Three super mutants 6,900 to 8,900 units from the arrival point, on their travel
+      package, stood 261, 82 and 144 units from their old places at the first reading after
+      the loading screen. They were in the same places after 0.17, 0.76, 2.00 and 12.01 hours,
+      and from then on walked, about 95 units a second.
+    - With the player 98,839 units away and no trip, they did not move at all: not when
+      GameHour was set ten hours on, nor over ten hours at a high TimeScale.
+    - Not known: what moves them that short way at arrival. Measured for these three only.
+  - **What is built**: on the player's own trip behind a loading screen (`Ai::arrive_after`),
+    a walk is skipped only when the actor could have walked it in play since its package
+    began. That is the game hours since then less the trip's own, as seconds of play at the
+    TimeScale, at its walking speed [design: the original walks an actor out of sight at
+    about a walk's pace, Malcolm Holmes, `fnv_ai::process`]. A trip's hours carry nobody
+    along its path [observed: above]. Otherwise it walks from where it is, in sight, and the
+    log says `walks it on arrival (…)`.
+    - The short shift at arrival (82 to 261 units) is not explained and not built.
   - When the package began (`Game::package_age_hours`):
     - a change of package: the time of the change;
     - an actor enabled in play: its first package began no earlier than the enabling;
-    - a package that changes in the arrival itself began while the player was away, so the
-      trip's hours bound it (0 through a load door);
+    - a package that changes in the arrival itself began during the trip, so it allows no
+      walk [design: the measurement had no such case];
     - an actor there all along on its first package: not known, and it is put at the place
       as before (§8).
   - Not timed: a script's jump of the clock (§9, the original puts the far ones at the new
     place at once), the first update of an actor never seen (§8.1), and the far side of a
     seamless door.
-  - It does not keep the raid out of the town [observed: in our game, the coordinator's run of
-    smoke `ttw-big-town-raid-marches` on #10625]. With MS01 started (`MS01.trained` 1) and a
-    fast travel to Big Town's marker (0x0A0032F3), the trip took 10.33 game hours. That is
-    enough for 6,000 to 8,200 units at a walk, so the mutants were put in the town as in the
-    report.
-  - **Open**: whether the original walks far actors for a fast travel's hours at all. The
-    observer was asked (#9505). The rule stays as built until the answer comes, and the
-    scene's two checks are marked known-failing.
+  - Our first rule counted the trip's hours as time to walk. It did not keep the raid out of
+    the town [observed: in our game, the coordinator's run of smoke
+    `ttw-big-town-raid-marches` on #10625: `MS01.trained` 1, a fast travel to Big Town's
+    marker 0x0A0032F3 of 10.33 game hours, the mutants put in the town as in the report].
 
 ## 9. A script moving the clock (issue #2353)
 

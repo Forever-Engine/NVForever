@@ -44,15 +44,20 @@
 //!   interrogation of Dad across the room. A walk into the area, to furniture or to an idle
 //!   marker is still skipped (Cass at the bar).
 //! - On a loading screen's arrival ([`Ai::arrive_after`]), a walk longer than the actor could
-//!   have walked since its package began: the game hours since then (a fast travel's
-//!   included, `Game::package_age_hours`), as seconds of play at the TimeScale, at its walking
-//!   speed [design: the original walks an actor out of sight at about a walk's pace, Malcolm
-//!   Holmes in [`crate::process`]]. It walks from where it is instead. MS01's super mutants,
-//!   on their march on Big Town, skipped 6,000 to 8,200 units on a fast travel there and stood
-//!   in the town. When it began is known for a change of package and for an actor enabled in
-//!   play. A package that changes in the arrival itself began at some time while the player
-//!   was away: the trip's hours bound it. For an actor there all along on its first package
-//!   it is not known, and it is put at the place as before (Cass at the bar on entering).
+//!   have walked in play since its package began: the game hours since then
+//!   (`Game::package_age_hours`) less the trip's own, as seconds of play at the TimeScale, at
+//!   its walking speed [design: the original walks an actor out of sight at about a walk's
+//!   pace, Malcolm Holmes in [`crate::process`]]. It walks from where it is instead. A trip's
+//!   hours carry no actor along its path [observed: TTW, docs/spec-notes/fast-travel.md §4,
+//!   captures p193c, p193b, p194a, p195a, p185d, p185e: MS01's three super mutants, 6,900 to
+//!   8,900 units from the arrival on their travel package, stood within 261 units of their
+//!   old places after the loading screen and only then walked]. They had skipped 6,000 to
+//!   8,200 units here and stood in Big Town. The short shift the original showed (82 to 261
+//!   units) is not explained and not built. When the package began is known for a change of
+//!   package and for an actor enabled in play. One that changes in the arrival itself began
+//!   during the trip, so it allows no walk [design: the measurement had none such]. For an
+//!   actor there all along on its first package it is not known, and it is put at the place as
+//!   before (Cass at the bar on entering).
 //!
 //! Not put anywhere: an actor that is dead, unconscious, restrained, rooted, with its
 //! AI off, not in the world, in a combat state (Alert, Combat, Lost) or just put
@@ -115,7 +120,8 @@ impl Ai {
 
     /// As [`Ai::arrive`] for the player's own trip behind a loading screen, `away` game hours
     /// long (0 through a load door): a walk is skipped only as far as the actor could have
-    /// walked it since its package began (module notes, #9505).
+    /// walked it in play since its package began, the trip's hours left out (module notes,
+    /// #9505).
     pub fn arrive_after(&mut self, game: &mut Game, nav: &NavGraph, actor: FormId, near: &dyn Fn(Place) -> bool, away: f64) -> Option<Arrival> {
         self.arrive_where(game, nav, actor, near, &|_| true, Some(away.max(0.0)))
     }
@@ -150,10 +156,11 @@ impl Ai {
         let package = game.update_package(actor);
         game.package_chosen(actor);
         let package = package?;
-        // How far it could have walked since its package began, when that is known; one
-        // changed just now began while the player was away (module notes).
+        // How far it could have walked in play since its package began, when that is known:
+        // the trip's hours walk nobody, and one changed just now began during the trip
+        // (module notes).
         let changed = before.is_some_and(|b| b != package);
-        let hours = away.and_then(|away| if changed { Some(away) } else { game.package_age_hours(actor) });
+        let hours = away.and_then(|away| if changed { Some(0.0) } else { game.package_age_hours(actor).map(|h| (h - away).max(0.0)) });
         let walk = self.calm_speeds(actor).walk;
         let mut allowed = hours.map(|h| (h * 3600.0 / game.time_scale()) as f32 * walk);
         if game.package_def(&package).is_none_or(|d| placed_on_an_actor(game, actor, d)) {
