@@ -71,7 +71,7 @@ Validate dependency graphs offline with `fnvtool codemod check-graph`.
 | `ui-menus` | `ui_menus` | `v03::ui_menus` |
 | `world-sim` | `world_sim` | `v03::world_sim` |
 | `events-v03` | `events_v03` | `v03::events_v03` |
-| `pad-input` | not yet (needs a Luau host rebuild) | `v03::pad_input` |
+| `pad-input` | `input.pad_active`, `input.pad_axis` | `v03::pad_input` |
 | `player-facing` | not yet (needs a Luau host rebuild) | `v03::player_facing` |
 | `visual-share` | not yet (needs a Luau host rebuild) | `v03::visual_share` |
 

@@ -568,9 +568,9 @@ declare input: {
     -- Dead-zoned sticks (up positive) and analog triggers (0..1).
     pad_axis: (name: "left-x" | "left-y" | "right-x" | "right-y" | "left-trigger" | "right-trigger") -> number,
     consume_control: (control_name: string) -> (boolean?, HostError?),
-    -- Call it each frame the player's shot is to be held: no shot or throw starts, no ammo,
-    -- sound or recoil, and a trigger still pulled fires once the mod stops calling. Melee and
-    -- VATS mode's shots are not held. The same as consume_control("gunfire"). Needs input.bind.
+    -- With input.bind, call before the trigger press and renew each tick to block ordinary
+    -- shots and throws in the next combat update. Earlier shots, melee and VATS are unaffected.
+    -- A held trigger can fire on expiry. Equivalent to consume_control("gunfire").
     hold_fire: () -> (boolean?, HostError?),
     -- API 0.4, input.bind. Call each gameplay tick to take only the light decision.
     -- Returns fired, the active binding label and whether to prefix it with "Hold".

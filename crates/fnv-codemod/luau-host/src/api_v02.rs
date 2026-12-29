@@ -21,6 +21,7 @@ use nvforever_codemod::v02::{
     RadialEntry, RadialMenuSpec, Rgb, Rgba, SoundSource, SpawnRefSpec, SwingMode, TextAlign,
     VfxAnchor, WeaponDef, WeatherLayerPatch, WorldObjectDef, WorldObjectKind,
 };
+use nvforever_codemod::v03::pad_input;
 
 /// Opaque handle userdata. Scripts can only pass it back to host APIs.
 #[derive(Clone, Copy)]

@@ -167,16 +167,6 @@ pub const CAPABILITIES: &[CapabilityDescriptor] = &[
         &["hud-overlay", "render-ext", "screen-v04", "crosshair"],
     ),
     v02(
-        "anim.play",
-        "Play animations",
-        &["animations", "render-ext"],
-    ),
-    v02(
-        "ui.overlay",
-        "Draw 2D HUD overlays",
-        &["hud-overlay", "render-ext", "screen-v04", "crosshair"],
-    ),
-    v02(
         "combat.write",
         "Modify combat damage and spawn projectiles",
         &["combat-pipeline"],

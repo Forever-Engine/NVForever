@@ -100,6 +100,8 @@ pub struct MenuKeyHold {
     held: Option<f32>,
     /// The hold has toggled the light already.
     toggled: bool,
+    /// Input staged a light frame for scripts, even if no key fired.
+    pending_light: bool,
 }
 
 impl MenuKeyHold {
@@ -258,9 +260,10 @@ pub fn script_light(
     mut light: ResMut<Flashlight>,
     mut script: Option<ResMut<crate::script::ScriptState>>,
     bridge: Option<Res<Phase2bBridge>>,
+    mut hold: ResMut<MenuKeyHold>,
 ) {
     // Resolve even when the guest skipped this tick, before script readback and detection.
-    if let Some(bridge) = bridge {
+    if let Some(bridge) = bridge.filter(|_| std::mem::take(&mut hold.pending_light)) {
         bridge
             .replace_light_frame(Default::default())
             .finish(&mut light);
@@ -322,6 +325,7 @@ pub(crate) fn menu_key(
     };
     if let Some(bridge) = bridge.filter(|_| playing && can_claim()) {
         bridge.replace_light_frame(LightFrame::new(&input.bindings, held, direct && may, nv));
+        hold.pending_light = true;
         return;
     }
     if held {
@@ -339,6 +343,26 @@ pub(crate) fn menu_key(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn script_light_drains_only_a_staged_frame() {
+        let mut app = App::new();
+        app.init_resource::<Flashlight>()
+            .init_resource::<MenuKeyHold>()
+            .init_resource::<Phase2bBridge>()
+            .add_systems(Update, script_light);
+        let bridge = app.world().resource::<Phase2bBridge>().clone();
+        let toggle = || LightFrame::new(&Bindings::default(), false, true, None);
+        bridge.replace_light_frame(toggle());
+        app.update();
+        assert_eq!(app.world().resource::<Flashlight>().toggles, 0);
+        app.world_mut().resource_mut::<MenuKeyHold>().pending_light = true;
+        app.update();
+        assert_eq!(app.world().resource::<Flashlight>().toggles, 1);
+        assert!(!bridge.replace_light_frame(toggle()).snapshot().fired);
+        app.update();
+        assert_eq!(app.world().resource::<Flashlight>().toggles, 1);
+    }
 
     #[test]
     fn a_light_claim_leaves_taps_alone_and_falls_back_when_unclaimed() {

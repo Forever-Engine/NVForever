@@ -439,9 +439,10 @@ The current HUD colour has `r`, `g`, `b` channels from 0 to 1.
 drawn `visible` state before code mods hide it. Neither read changes the HUD.
 
 With `input.bind`, call `hud_overlay.hide_crosshair()` each frame you draw a
-replacement. The activation prompt stays. Call `input.hold_fire()` each frame
-a tool owns the trigger. A held trigger can fire when you stop. Melee and
-VATS shots continue. These are shortcuts for the 0.2 calls
+replacement. The activation prompt stays. Call `input.hold_fire()` before the
+trigger can be pulled and renew it every tick. It blocks ordinary shots and
+throws in the next combat update. A held trigger can fire when the hold expires.
+Melee and VATS shots continue. These helpers wrap
 `input.consume_control("crosshair")` and `input.consume_control("gunfire")`.
 Each owner releases its own hold on unload.
 
