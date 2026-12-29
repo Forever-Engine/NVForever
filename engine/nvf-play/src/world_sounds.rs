@@ -2155,6 +2155,11 @@ mod tests {
             &[XVal::Ref(orig.0), XVal::Num(140.0), XVal::Num(24000.0), XVal::Num(70.0), XVal::Num(1.0), XVal::Num(0.0), XVal::Num(-12.5)],
         ).unwrap().unwrap();
         assert!(sync_script_sounds(&game, &mut sounds, &mut sync));
+        game.invoke_gameplay_extender(
+            "NVFSetSoundFalloff",
+            &ctx,
+            &[XVal::Ref(orig.0), XVal::Num(140.0), XVal::Num(24000.0), XVal::Num(70.0), XVal::Num(1.0), XVal::Num(0.0), XVal::Num(-12.5)],
+        ).unwrap().unwrap();
         assert!(!sync_script_sounds(&game, &mut sounds, &mut sync));
         let s = sounds.get(&orig).unwrap();
         assert_eq!(s.min_distance, 140.0);

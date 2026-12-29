@@ -19,7 +19,7 @@ When no code mod registers an override, `Sound::physical_falloff` is `None`,
   `DEFAULT_UNITS_PER_METER` if non-finite or `<= 0`).
 - `[design]` `ref_distance` (`r0`, clamped to `>= 1.0` game units) is the full-volume
   reference radius; for `distance <= ref_distance`, gain is `1.0` and propagation delay
-  is `0.0`.
+  is `0.0`. A preserved positive cutoff takes precedence over full gain.
 - `[design]` Non-finite distances return gain `0.0` and delay `0.0`.
 
 ## 2. Attenuation Model
@@ -73,6 +73,7 @@ ground-reflection comb filtering.
   `delay >= 0.005` s (5 ms, ~1.7 m) enter `Sfx::delayed`.
 - `[design]` `Sfx::delayed` is capped at `MAX_DELAYED_ONE_SHOTS = 128` in-flight
   entries. A full queue refuses the incoming shot through the normal decision path.
+  Travel time uses the nearer listener and wall-clock seconds, including during slow motion.
   Flight pauses in menus and queued shots are cancelled when the world instance, worldspace
   or interior changes. Crossing an exterior grid border preserves queued shots.
 - `[design]` Gain, panning, and sneak `sound_cover` are evaluated when the wavefront
@@ -153,3 +154,27 @@ Pending maintainer decision on #10036, `codemod_sound_call` in
 `NVFClearSoundFalloff`, `NVFSetSoundClassFalloff`, `NVFSetSoundClassFalloffBands`,
 `NVFSetSoundClassFalloffAlpha`, `NVFClearSoundClassFalloff`,
 `NVFClearAllSoundFalloffs`) through `Game::invoke_gameplay_extender`.
+
+The nine calls below require both `game.write` and `audio.control`. Arguments are
+listed in call order, starting at index 0. A sound is a SOUN FormID and a class
+is a string. Distances are in game units. Both primary setters take the same
+arguments through index 5. At index 6 the sound setter takes static attenuation
+in dB and the class setter takes speed in m/s.
+
+| Function | Arguments in order |
+| --- | --- |
+| `NVFSetSoundFalloff` | sound, ref_distance, max_distance, units_per_meter, spread_exponent, ground_db_per_decade, static_attenuation_db, speed_of_sound_m_s, preserve_max_distance |
+| `NVFSetSoundClassFalloff` | class, ref_distance, max_distance, units_per_meter, spread_exponent, ground_db_per_decade, speed_of_sound_m_s, preserve_max_distance |
+| `NVFSetSoundFalloffBands` | sound, eight band weights |
+| `NVFSetSoundClassFalloffBands` | class, eight band weights |
+| `NVFSetSoundFalloffAlpha` | sound, eight absorption coefficients in dB/m |
+| `NVFSetSoundClassFalloffAlpha` | class, eight absorption coefficients in dB/m |
+| `NVFClearSoundFalloff` | sound |
+| `NVFClearSoundClassFalloff` | class |
+| `NVFClearAllSoundFalloffs` | none |
+
+Pass the eight band values as separate numbers in ascending frequency order
+(63, 125, 250, 500, 1000, 2000, 4000, 8000 Hz). Missing band values count as zero.
+The primary setters retain omitted trailing values, using defaults for new entries.
+A nonzero `preserve_max_distance` keeps the record's positive cutoff even inside
+the reference radius. Repeating an unchanged setting leaves the sync revisions alone.

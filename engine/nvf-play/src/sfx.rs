@@ -3030,8 +3030,8 @@ fn one_shot_ready_inner(out: &mut Out, sfx: &mut Sfx, r: &Resolved, handle: Hand
     // before cover_notes so sneak sound-cover activates when the wavefront arrives).
     let interface = is_interface(s.edid.as_deref());
     if allow_delay && settings.play && gain >= 0.001 && !interface && !matches!(wanted, Wanted::Loop) && !(s.has("2D") && !own_place) && placed.is_some() {
-        if let (Some(d), Some(ref pf)) = (distance, s.physical_falloff) {
-            let delay = pf.delay_secs(d);
+        if let (Some((at, eye)), Some(ref pf)) = (at.zip(eye), s.physical_falloff) {
+            let delay = pf.delay_secs(heard_distance(eye, out.second, at));
             if delay >= 0.005 {
                 if sfx.delayed.len() >= MAX_DELAYED_ONE_SHOTS {
                     // Refuse the newcomer through the normal decision/accounting path.
@@ -4616,6 +4616,24 @@ mod tests {
 
     fn stops(app: &App) -> SoundStops {
         app.world().resource::<SoundStops>().clone()
+    }
+
+    #[test]
+    fn placed_request_waits_only_when_both_listeners_are_far() {
+        let (mut app, _files) = sound_app_with_output();
+        beep_ready(&mut app);
+        app.insert_resource(Player { heading: 0.0, pitch: 0.0, eye_height: 100.0, feet: [0.0; 3], body_eye: None, body_view: None, placed: None });
+        app.world_mut().resource_mut::<Sfx>().forms.sounds.get_mut(&BEEP).unwrap().physical_falloff =
+            Some(fnv_util::sound_falloff::PhysicalFalloff { speed_of_sound_m_s: 10.0, ..Default::default() });
+        let at = [1400.0, 0.0, 100.0];
+        app.world_mut().write_message(PlaySound { sound: BEEP, at: Some(at) });
+        app.update();
+        assert_eq!(app.world().resource::<Sfx>().delayed.len(), 1);
+        app.insert_resource(SecondListener(Some(Ear { eye: at, heading: 0.0 })));
+        app.world_mut().write_message(PlaySound { sound: BEEP, at: Some(at) });
+        app.update();
+        assert_eq!(app.world().resource::<Sfx>().delayed.len(), 1);
+        assert_eq!(count::<OneShot>(&mut app), 1);
     }
 
     #[test]

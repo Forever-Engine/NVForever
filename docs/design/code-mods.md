@@ -567,6 +567,7 @@ unregistered `NVF…` physical sound falloff bridge functions (not in
 `NVFClearSoundFalloff`, `NVFSetSoundClassFalloff`, `NVFSetSoundClassFalloffBands`,
 `NVFSetSoundClassFalloffAlpha`, `NVFClearSoundClassFalloff`, and
 `NVFClearAllSoundFalloffs`.
+All nine calls require both `game.write` and `audio.control`.
 
 The gate is `Game::invoke_gameplay_extender`: the unrestricted dispatcher also has disk
 and script-loading commands. Which more to let through is an open question (#10036).

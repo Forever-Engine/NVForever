@@ -100,6 +100,9 @@ impl PhysicalFalloff {
             return 0.0;
         }
         let r0_u = self.ref_distance.max(1.0);
+        if self.preserve_max_distance && self.max_distance > 0.0 && distance_units >= self.max_distance {
+            return 0.0;
+        }
         if distance_units <= r0_u {
             return 1.0;
         }
@@ -311,6 +314,16 @@ pub fn classify_sound_edid(edid: &str, is_2d: bool, is_loop: bool) -> Option<&'s
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn preserved_maximum_applies_inside_the_reference_radius() {
+        for ref_distance in [100.0, 200.0] {
+            let pf = PhysicalFalloff { ref_distance, max_distance: 100.0, preserve_max_distance: true, ..Default::default() };
+            assert_eq!(pf.gain(99.0), 1.0);
+            assert_eq!(pf.gain(100.0), 0.0);
+            assert_eq!(pf.gain(250.0), 0.0);
+        }
+    }
 
     #[test]
     fn pure_spherical_spreading_matches_inverse_distance_law() {

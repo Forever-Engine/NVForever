@@ -572,6 +572,7 @@ pub(crate) fn codemod_sound_call(g: &mut Game, name: &str, args: &[XVal]) -> Opt
                 Some(XVal::Num(n)) if n.is_finite() => *n as f32,
                 _ => dflt,
             };
+            let previous = g.traits.falloffs.get(&sound).copied();
             let entry = g.traits.falloffs.entry(sound).or_default();
             entry.ref_distance = farg(1, entry.ref_distance).max(1.0);
             entry.max_distance = farg(2, entry.max_distance).max(0.0);
@@ -594,7 +595,9 @@ pub(crate) fn codemod_sound_call(g: &mut Game, name: &str, args: &[XVal]) -> Opt
             if let Some(XVal::Num(keep)) = args.get(8) {
                 entry.preserve_max_distance = *keep != 0.0;
             }
-            g.traits.note_sound_falloff_change();
+            if previous != Some(*entry) {
+                g.traits.note_sound_falloff_change();
+            }
             Some(Ok(zero))
         }
         "nvfsetsoundclassfalloff" => {
@@ -609,6 +612,7 @@ pub(crate) fn codemod_sound_call(g: &mut Game, name: &str, args: &[XVal]) -> Opt
                 Some(XVal::Num(n)) if n.is_finite() => *n as f32,
                 _ => dflt,
             };
+            let previous = g.traits.falloff_classes.get(&key).copied();
             let entry = g.traits.falloff_classes.entry(key).or_default();
             entry.ref_distance = farg(1, entry.ref_distance).max(1.0);
             entry.max_distance = farg(2, entry.max_distance).max(0.0);
@@ -626,7 +630,9 @@ pub(crate) fn codemod_sound_call(g: &mut Game, name: &str, args: &[XVal]) -> Opt
             if let Some(XVal::Num(keep)) = args.get(7) {
                 entry.preserve_max_distance = *keep != 0.0;
             }
-            g.traits.note_sound_falloff_change();
+            if previous != Some(*entry) {
+                g.traits.note_sound_falloff_change();
+            }
             Some(Ok(zero))
         }
         "nvfsetsoundclassfalloffbands" => {
@@ -641,9 +647,12 @@ pub(crate) fn codemod_sound_call(g: &mut Game, name: &str, args: &[XVal]) -> Opt
                     _ => 0.0,
                 };
             }
+            let previous = g.traits.falloff_classes.get(&key).copied();
             let entry = g.traits.falloff_classes.entry(key).or_default();
             entry.band_weights = PhysicalFalloff::normalize_weights(raw);
-            g.traits.note_sound_falloff_change();
+            if previous != Some(*entry) {
+                g.traits.note_sound_falloff_change();
+            }
             Some(Ok(zero))
         }
         "nvfsetsoundclassfalloffalpha" => {
@@ -658,9 +667,12 @@ pub(crate) fn codemod_sound_call(g: &mut Game, name: &str, args: &[XVal]) -> Opt
                     _ => 0.0,
                 };
             }
+            let previous = g.traits.falloff_classes.get(&key).copied();
             let entry = g.traits.falloff_classes.entry(key).or_default();
             entry.band_alpha_db_per_m = alphas;
-            g.traits.note_sound_falloff_change();
+            if previous != Some(*entry) {
+                g.traits.note_sound_falloff_change();
+            }
             Some(Ok(zero))
         }
         "nvfclearsoundclassfalloff" => {
@@ -687,9 +699,12 @@ pub(crate) fn codemod_sound_call(g: &mut Game, name: &str, args: &[XVal]) -> Opt
                     _ => 0.0,
                 };
             }
+            let previous = g.traits.falloffs.get(&sound).copied();
             let entry = g.traits.falloffs.entry(sound).or_default();
             entry.band_weights = PhysicalFalloff::normalize_weights(raw);
-            g.traits.note_sound_falloff_change();
+            if previous != Some(*entry) {
+                g.traits.note_sound_falloff_change();
+            }
             Some(Ok(zero))
         }
         "nvfsetsoundfalloffalpha" => {
@@ -706,9 +721,12 @@ pub(crate) fn codemod_sound_call(g: &mut Game, name: &str, args: &[XVal]) -> Opt
                     _ => 0.0,
                 };
             }
+            let previous = g.traits.falloffs.get(&sound).copied();
             let entry = g.traits.falloffs.entry(sound).or_default();
             entry.band_alpha_db_per_m = alphas;
-            g.traits.note_sound_falloff_change();
+            if previous != Some(*entry) {
+                g.traits.note_sound_falloff_change();
+            }
             Some(Ok(zero))
         }
         "nvfclearsoundfalloff" => {
