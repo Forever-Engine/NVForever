@@ -303,7 +303,7 @@ mod tests {
     #[test]
     fn an_actors_reload_takes_what_scripts_set() {
         let c = clip("ReloadA", 1.0);
-        let bound = Arc::new(BoundClip { clip: c, tracks: Vec::new(), root: None, root_track: None, carried: None, hold_xy: None, unbound: Arc::default() });
+        let bound = Arc::new(BoundClip { clip: c, tracks: Vec::new(), root: None, root_track: None, carried: None, hold_xy: None, drifts: None, unbound: Arc::default() });
         let attack = Attack {
             clip: bound,
             up: None,
