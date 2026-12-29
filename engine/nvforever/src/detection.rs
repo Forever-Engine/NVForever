@@ -840,14 +840,6 @@ fn oldest_first(cast: &mut [Cast], first: &[bool], last: &HashMap<(u32, u32, boo
     cast.sort_by_cached_key(|&(k, _, key, ..)| (!first[k], std::cmp::Reverse(last.get(&key).map_or(u32::MAX, |s| s.age))));
 }
 
-/// The lines of sight of `asks`, cast with `cast` for the `wanted` ones only; the others
-/// `None`.
-fn wanted_sights<A: Copy>(asks: &[A], wanted: &[bool], cast: impl FnOnce(&[A]) -> Vec<bool>) -> Vec<Option<bool>> {
-    let some: Vec<A> = asks.iter().zip(wanted).filter(|(_, w)| **w).map(|(a, _)| *a).collect();
-    let mut answers = cast(&some).into_iter();
-    wanted.iter().map(|&w| if w { answers.next() } else { None }).collect()
-}
-
 /// A band change: detector and target (indices into the people), distance, the band
 /// before, the detection, and how the target was in sight.
 type BandChange = (usize, usize, f64, Option<Band>, fnv_game::detection::Detection, &'static str);
@@ -1451,12 +1443,19 @@ fn measure(
         let evs: Vec<DetectionEvent> = g.take_detection_events().into_iter().filter(|ev| !((unseen() || g.toggles.detection_off) && ev.owner == FormId::PLAYER_REF)).collect();
         // Actors hear events; the player (first) does not take part, nor actors with
         // their AI off (SetActorsAI 0: no detection [documented: GECK wiki SetActorsAI]).
-        let mut hearers: Vec<(usize, usize, f32)> = Vec::new();
+        // Nor does anyone who would not act on the owner's noise: in a battle that is nearly
+        // everybody, and each would get a ray for every shot. The pair's detection inputs are
+        // read for them all the same: a reference first read then rolls what it carries, and
+        // the random numbers after it must not depend on who is left out here.
+        let mut hearers: Vec<(usize, usize, f32, fnv_game::detection::Pair)> = Vec::new();
         for (e, ev) in evs.iter().enumerate() {
             for (i, d) in people.iter().enumerate().skip(1) {
                 let dist = distance(d.feet, ev.at);
                 if !ai_off[i] && FormId(d.id) != ev.owner && dist <= reach {
-                    hearers.push((e, i, dist));
+                    let pair = g.detection_pair(FormId(d.id), ev.owner);
+                    if g.may_act_on_event(FormId(d.id), ev.owner) {
+                        hearers.push((e, i, dist, pair));
+                    }
                 }
             }
         }
@@ -1474,22 +1473,11 @@ fn measure(
         let asks: Vec<_> = beside.iter().map(|&(l, i, _)| (people[i].eyes, [landings[l].0, landings[l].0])).collect();
         let in_view_of = sights(phys.as_deref_mut(), land, world, exterior, &asks, &mut counts);
         beside = beside.into_iter().zip(in_view_of).filter_map(|(b, clear)| clear.then_some(b)).collect();
-        let asks: Vec<_> = hearers.iter().map(|&(e, i, _)| (people[i].eyes, [evs[e].at, evs[e].at])).collect();
-        // One in Combat ignores every event, however well it hears it (`Game::hear_event`):
-        // in a battle that is nearly everyone, for every shot in flight and every impact, and
-        // no budget holds these lines back. Its line is not cast.
-        let deaf = |g: &fnv_game::game::Game, i: usize| g.awareness.state(FormId(people[i].id)) == State::Combat;
-        let wanted: Vec<bool> = hearers.iter().map(|&(_, i, _)| !deaf(g, i)).collect();
-        let heard_sight = wanted_sights(&asks, &wanted, |asks| sights(phys.as_deref_mut(), land, world, exterior, asks, &mut counts));
+        let asks: Vec<_> = hearers.iter().map(|&(e, i, ..)| (people[i].eyes, [evs[e].at, evs[e].at])).collect();
+        let heard_sight = sights(phys.take(), land, world, exterior, &asks, &mut counts);
         events += evs.len();
-        for (k, (&(e, i, dist), clear)) in hearers.iter().zip(heard_sight).enumerate() {
+        for (&(e, i, dist, pair), clear) in hearers.iter().zip(heard_sight) {
             let (ev, d) = (evs[e], &people[i]);
-            // In Combat no longer since the lines were cast: its line now.
-            let clear = match clear {
-                Some(clear) => clear,
-                None if deaf(g, i) => false,
-                None => sights(phys.as_deref_mut(), land, world, exterior, &asks[k..=k], &mut counts)[0],
-            };
             {
                 let sit = Situation {
                     distance: dist as f64,
@@ -1504,7 +1492,7 @@ fn measure(
                     detector_asleep: g.asleep(FormId(d.id)),
                     ..Default::default()
                 };
-                let det = g.measure_event(&settings, FormId(d.id), &ev, &sit);
+                let det = g.measure_event_pair(&settings, FormId(d.id), &ev, &sit, &pair);
                 if g.hear_event(FormId(d.id), &ev, &det) {
                     heard.push((d.label.clone(), ev, det.value, dist));
                 }
@@ -1898,23 +1886,6 @@ mod tests {
             assert_eq!(before, now, "round {round}");
             let firsts = first.iter().filter(|f| **f).count();
             assert!(now.iter().take(firsts).all(|c| first[c.0]), "round {round}: the first pairs lead");
-        }
-    }
-
-    /// Lines left out are not cast, and the others get the answers a cast of them all gives.
-    #[test]
-    fn only_the_wanted_lines_are_cast() {
-        let asks: Vec<u32> = (0..50).collect();
-        let answer = |a: u32| a % 3 == 0;
-        for skip in 1..6 {
-            let wanted: Vec<bool> = asks.iter().map(|a| a % skip != 0).collect();
-            let mut asked = Vec::new();
-            let got = wanted_sights(&asks, &wanted, |some| {
-                asked = some.to_vec();
-                some.iter().map(|a| answer(*a)).collect()
-            });
-            assert_eq!(asked, asks.iter().copied().filter(|a| a % skip != 0).collect::<Vec<_>>());
-            assert_eq!(got, asks.iter().map(|a| (a % skip != 0).then(|| answer(*a))).collect::<Vec<_>>());
         }
     }
 
