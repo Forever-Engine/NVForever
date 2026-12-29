@@ -1324,6 +1324,9 @@ impl<'a> Game<'a> {
         self.open_held_barter();
         self.open_held_container();
         self.softlock_seen.complete_line(info);
+        if self.chosen_line == Some(info) {
+            self.chosen_line = None;
+        }
         for t in self.player.topics.learn(&def.add_topics) {
             self.emit(EventKind::TopicAdded { topic: t, by: Some(info) });
         }
@@ -1908,6 +1911,7 @@ impl<'a> Game<'a> {
             self.end_dialogue_as(ended::GOODBYE);
             return Ok(choice.info);
         }
+        self.chosen_line = Some(choice.info);
         // A Fallout 3 style speech challenge (the flag and a DNAM difficulty 1..=5) rolls
         // against the player's Speech, Charisma, Karma, weapon state and actor disposition
         // (`Game::speech_challenge_chance`) [documented: GECK wiki Speech Formula (Fallout 3)].
@@ -1939,6 +1943,7 @@ impl<'a> Game<'a> {
             // [hypothesis: observer check 9672-fallout-3-speech-challenges].
             self.mark_said(actor, choice.info, true);
             if let Some((fail_topic, fail_info)) = self.select_speech_challenge_failure(actor, choice.topic) {
+                self.chosen_line = Some(fail_info);
                 self.speak(actor, fail_topic, fail_info);
                 self.say_farewell(actor, fail_topic, fail_info, lines + 1);
                 return Ok(fail_info);
@@ -2204,7 +2209,8 @@ impl<'a> Game<'a> {
     }
 
     /// The player leaves the conversation. A line being said is cut off without its end
-    /// result script [hypothesis, as for a SayTo line that is cut]. Whether the game
+    /// result script [hypothesis, as for a SayTo line that is cut]; a line the player chose
+    /// still teaches its Add Topics ([`Game::end_dialogue_as`]). Whether the game
     /// lets the player leave at any point is not modelled: the engine decides when to
     /// call this.
     pub fn end_dialogue(&mut self) -> bool {
@@ -2267,9 +2273,25 @@ impl<'a> Game<'a> {
         }
     }
 
+    /// The conversation ends for `reason`. A line being said is cut: its end script does not
+    /// run. A line the player chose that is cut still teaches its Add Topics: the topics are
+    /// learned when the player picks the answer, not when it is heard out [design, #10550:
+    /// Veronica's answer `VDialogueVeronicaVeronicaTopic008` adds the topic
+    /// that is the way back to her, `…Topic009`; cut off, only Goodbye was left in every
+    /// later talk; whether the original teaches them then is observer check p213]. Not in
+    /// a co-op guest's talk the host runs, whose lines teach nothing here even when they
+    /// finish ([`Game::party_line_over`]).
     pub(crate) fn end_dialogue_as(&mut self, reason: &'static str) -> bool {
         let Some(c) = self.dialogue.take() else { return false };
+        let chosen = self.chosen_line.take();
         self.break_after_line = None;
+        if let Some(info) = c.line.as_ref().map(|l| l.info).filter(|i| Some(*i) == chosen && self.party.guest.is_none()) {
+            let adds = self.dialogue_view().info(&info).map(|d| d.add_topics.clone()).unwrap_or_default();
+            for t in self.player.topics.learn(&adds) {
+                tracing::info!("dialogue: {info}, cut off, teaches its topic {t} all the same (#10550)");
+                self.emit(EventKind::TopicAdded { topic: t, by: Some(info) });
+            }
+        }
         if reason == ended::BROKEN || reason == ended::COMBAT {
             self.keep_unanswered_line(c.actor);
         }

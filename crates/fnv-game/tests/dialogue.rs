@@ -28,6 +28,8 @@ mod pilot_voice;
 mod response_pause;
 #[path = "dialogue/unsaid_say_to.rs"]
 mod unsaid_say_to;
+#[path = "dialogue/topic_without_lines.rs"]
+mod topic_without_lines;
 
 const G_OUT: u32 = 0x800;
 const G_GATE: u32 = 0x801;
