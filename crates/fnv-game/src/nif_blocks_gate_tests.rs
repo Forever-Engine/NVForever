@@ -39,7 +39,7 @@ fn var() -> XExpr {
 
 /// `let a := <value>` in a GameMode block.
 fn program_letting(value: XExpr) -> Program {
-    let stmt = Stmt::Let { expr: XExpr::Assign { op: XAssign::Set, target: Box::new(var()), value: Box::new(value) } };
+    let stmt = Stmt::Let { expr: XExpr::Assign { op: XAssign::Set, target: Box::new(var()), value: Box::new(value), classic: false } };
     Program { script_name: true, blocks: vec![Block { event: crate::game::event::GAME_MODE, params: None, body: vec![stmt] }], top: Vec::new() }
 }
 
@@ -47,7 +47,7 @@ fn program_letting(value: XExpr) -> Program {
 fn nif_program() -> Program {
     let inner = program_letting(call("GetChildBlocks", vec![XExpr::Str { s: "Bip01 Head".into() }]));
     let lambda = XExpr::Lambda { params: Vec::new(), body: inner.blocks[0].body.clone(), value: None, index: 0 };
-    let looped = Stmt::While { cond: XExpr::Num { value: 0.0, text: "0".into() }, body: vec![Stmt::Let { expr: XExpr::Assign { op: XAssign::Set, target: Box::new(var()), value: Box::new(lambda) } }] };
+    let looped = Stmt::While { cond: XExpr::Num { value: 0.0, text: "0".into() }, body: vec![Stmt::Let { expr: XExpr::Assign { op: XAssign::Set, target: Box::new(var()), value: Box::new(lambda), classic: false } }] };
     Program { script_name: true, blocks: vec![Block { event: crate::game::event::GAME_MODE, params: None, body: vec![looped] }], top: Vec::new() }
 }
 
