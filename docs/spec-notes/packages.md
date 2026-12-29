@@ -277,7 +277,8 @@ every PACK and IDLM subrecord of the six masters decodes with nothing left over
     or created there gets its first package within 1 s (`NEWCOMER_SCAN`) [design]; one that
     walks in goes on at the loaded pace [design].
   - Out of the loaded area the actor's own process update makes the choice, every 18 s in the
-    cell buffer and every 120 s elsewhere (§9.1, `fnv_ai::process`), and nothing in between;
+    cell buffer, every 36 s in an interior behind a door of the loaded cells and every 120 s
+    elsewhere (§9.1, `fnv_ai::process`), and nothing in between;
     an actor without such updates chooses every 120 s (`UNLOADED_PACKAGE_INTERVAL`) [design:
     what the spread of 20 to 125 s follows is not known]. One on its way into the
     loaded area chooses at the pace of those inside [design, #10408].
@@ -1953,6 +1954,70 @@ PLAYERLAYMINE 56; the other PLAYER… topics have none.
   load door from indoors out; and the first package without an hour jump (expected within the Low level's 120 s,
   §9.1 [hypothesis]), and the player walking up to the town.
 
+### 8.2 Walks not skipped on arrival (issue #9505)
+
+Three TTW player reports (R-4VJ3KLF2, R-ME75EUE2 on 0.10.2, and R-GV8EPM2N). In our game, from
+their logs: the arrival put two kinds of actor where the original most likely does not.
+
+- **Colonel Autumn** (MQ05, Project Purity): he was enabled by stage 75 just before the player
+  came in. His `MQ05.AutumnTrigger` was still 2, so his scene packages did not apply yet and
+  his fallback `ColonelAutumnBaseWander` was current. The arrival put him at a wander spot 214
+  units from his placed spot. His script then chose the interrogation of Dad, and he held it
+  from 365 units, across the room.
+  - **What is built** [design]: a sandbox's or wander's walk to a spot of its own area
+    (`Doing::Wandering`) is not skipped. The actor is in its area already, and where in it is
+    a random choice of ours, not a place the original was seen to show.
+  - Unchanged: a walk into the area, and one to furniture or an idle marker (Cass at the bar,
+    the settler on his stool, §8). So Autumn stays where the data has him.
+  - Not built: a rule for "enabled just now, its script not run yet". The wander rule covers
+    the cases seen. A fallback package that sends an actor to furniture in that frame would
+    still be taken up [hypothesis: whether the original runs such an actor's script before
+    its first package choice is not known].
+- **MS01's super mutants** (Big Town, after a fast travel from Little Lamplight): on
+  `MS01SuperMutantTravelToBigTown`, they were put in the town, 6,167 to 8,201 units from
+  where they stood.
+  - Until #9505 the arrival did nothing with time. A fast travel's hours walk nobody; the
+    arrival put whoever was near the player at the end of their walk.
+  - **The original** [observed: TTW, 2026-12-29, `docs/spec-notes/fast-travel.md` §4 (draft
+    pull request #10672), captures p193c, p193b, p194a, p195a, p185d, p185e]: far actors do
+    not walk for the hours of a fast travel.
+    - Three super mutants 6,900 to 8,900 units from the arrival point, on their travel
+      package, stood 261, 82 and 144 units from their old places at the first reading after
+      the loading screen. They were in the same places after 0.17, 0.76, 2.00 and 12.01 hours,
+      and from then on walked, about 95 units a second.
+    - With the player 98,839 units away and no trip, they did not move at all: not when
+      GameHour was set ten hours on, nor over ten hours at a high TimeScale.
+    - Not known: what moves them that short way at arrival. Measured for these three only.
+  - **What is built**: on the player's own trip behind a loading screen (`Ai::arrive_after`),
+    a walk is skipped only when the actor could have walked it in play since its package
+    began. That is the game hours since then less the trip's own, as seconds of play at the
+    TimeScale, at its walking speed [design: the original walks an actor out of sight at
+    about a walk's pace, Malcolm Holmes, `fnv_ai::process`]. A trip's hours carry nobody
+    along its path [observed: above]. Otherwise it walks from where it is, in sight, and the
+    log says `walks it on arrival (…)`.
+    - The short shift at arrival (82 to 261 units) is not explained and not built.
+  - When the package began (`Game::package_age_hours`):
+    - a change of package: the time of the change;
+    - an actor enabled in play: its first package began no earlier than the enabling;
+    - the limit holds only for a package already running before the trip, which is what
+      p193-p195 and p185 measured;
+    - a package that changes in the arrival itself (the hour moved on in the trip) is not
+      limited, and the actor is put at its place as before. Boone is at his post on a fast
+      travel to Novac in the evening [observed: the owner, #1208; smoke
+      `arrive-fast-travel-boone`]. The original also puts far actors at a new package's place
+      at once after a jump of the clock (p71a, §9). A first version of #10625 allowed such a
+      package no walk [design], and Boone and Manny Vargas walked 3,829 and 964 units in
+      sight [observed: in our game, the coordinator's run of that scene];
+    - an actor there all along on its first package: not known, and it is put at the place
+      as before (§8).
+  - Not timed: a script's jump of the clock (§9, the original puts the far ones at the new
+    place at once), the first update of an actor never seen (§8.1), and the far side of a
+    seamless door.
+  - Our first rule counted the trip's hours as time to walk. It did not keep the raid out of
+    the town [observed: in our game, the coordinator's run of smoke
+    `ttw-big-town-raid-marches` on #10625: `MS01.trained` 1, a fast travel to Big Town's
+    marker 0x0A0032F3 of 10.33 game hours, the mutants put in the town as in the report].
+
 ## 9. A script moving the clock (issue #2353)
 
 - **The case** [documented: `fnvtool script decompile`, FalloutNV.esm]: Doc Mitchell's last
@@ -2048,7 +2113,22 @@ Five people of the Mojave read every 0.5 s with the player indoors far away [obs
 - At a fast clock neither period holds: at TimeScale 600 the new package came 0.02 to 0.14
   game hours after its hour at level 3 and up to 0.30 at level 2, and at 150 within 0.05
   [observed: the same jobs, p71a]. What shortens it is open.
-- Ours has no Mid-Low level: such an actor goes by the Low level's 120 s [design].
+- **What is built** (#9141) [design, after the measurement]: an actor in an interior behind a
+  door of the loaded cells that the cell buffer does not hold is at a Mid-Low level of its own
+  (`fnv_ai::ProcessLevel::MidLow`), updated every 36 s: it chooses its package and walks the
+  time owed then. Before, it went by the Low level's 120 s (with its first update within 18 s
+  of the handover, #3052, which stays).
+  - The cell buffer (ours Mid-High: exteriors the player left for an interior, an interior
+    the player has been in) keeps the wiki's 18 s for both. The measured level 2 was the
+    unvisited interiors behind the loaded doors (observer-jip-audit-2026-10-25.md §3.1), not
+    the buffer, and level 1's choice was not measured. So it is left as it was.
+  - That the walk keeps the update's pace at Mid-Low is [hypothesis]: only the choice was
+    measured. A far actor still walks the whole time owed in steps of 0.5 s, so its path is
+    the same, and only how often it moves changes.
+  - For schedules: a person indoors next to where the player is takes the new hour's package
+    up to 36 s late, not up to 120 s. A `set GameHour` or an EvaluatePackage still makes them
+    choose at once (§9).
+  - Not modelled: the shorter delays at a fast clock (above). No rule is made for them.
 
 ## 10. A Find package for the player: Cachino in Gomorrah (issue #2473)
 

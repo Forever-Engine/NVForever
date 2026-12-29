@@ -365,6 +365,10 @@ pub enum AiEvent {
     /// Out of sight and not updated before: it is at the place of its first package, the
     /// walk there skipped (docs/spec-notes/packages.md §8.1).
     StartedThere { package: FormId, from: Place, to: Place },
+    /// On arrival, a walk of `package` was not skipped: its `length` (game units) is more
+    /// than it could have walked since the package began (`allowed`), so it walks it in sight
+    /// (#9505).
+    ArrivalWalks { package: FormId, length: f32, allowed: f32 },
     /// Out of sight, put back where it stood before a [`AiEvent::PutThere`]: `package`,
     /// which it has now, leads out of the place no door leads out of.
     PutBack { package: FormId, from: Place, to: Place },
@@ -1092,6 +1096,8 @@ pub struct Ai {
     /// neither loaded nor buffered): updated every [`crate::process::FAR_PROCESS_SECONDS`]
     /// instead of [`crate::process::LOW_PROCESS_SECONDS`] ([`crate::process`]).
     pub(crate) far: std::collections::BTreeSet<FormId>,
+    /// Those out of the loaded area at the Mid-Low level ([`crate::process::ProcessLevel::MidLow`]).
+    pub(crate) mid_low: std::collections::BTreeSet<FormId>,
     /// Of the actors out of the high process, those walking into the loaded area:
     /// updated every frame ([`crate::process::ProcessLevel::Coming`]).
     pub(crate) coming: std::collections::BTreeSet<FormId>,
@@ -1370,7 +1376,7 @@ fn usable_bearing(from: [f32; 3], to: [f32; 3]) -> bool {
 
 impl Ai {
     pub fn new(cfg: AiConfig) -> Ai {
-        Ai { cfg, agents: BTreeMap::new(), codemod_directives: BTreeMap::new(), codemod_approach: BTreeMap::new(), events: Vec::new(), taken: BTreeMap::new(), markers: BTreeMap::new(), furniture: Default::default(), social: Default::default(), low: BTreeMap::new(), process_stats: Default::default(), far: Default::default(), coming: Default::default(), loaded: None, also_loaded: Vec::new(), speeds: BTreeMap::new(), sidesteppers: Default::default(), paces: BTreeMap::new(), nav_bodies: BTreeMap::new(), applied_switches: None, applied_locks: None, withheld_locks: Vec::new(), applied_obstacles: None, applied_presence: None, applied_minimal_use: None, presence_index: None, closing_doors: Vec::new(), closing_in_sight: Vec::new(), locked_doors: Vec::new(), placed_open: Vec::new(), trigger_doors: Vec::new(), unseen_greets: Default::default(), no_door: Default::default(), awaiting_trigger: Default::default(), talk_ended: BTreeMap::new(), restrained: Default::default(), woken: Default::default(), unseated: Default::default(), seat_waits: BTreeMap::new(), laid: Default::default(), closed_in: BTreeMap::new(), unseen_for: BTreeMap::new(), detoured: BTreeMap::new(), columns: BTreeMap::new(), script_moved: BTreeMap::new(), starting: None, restored: BTreeMap::new(), stalled: BTreeMap::new(), lost_ways: Default::default() }
+        Ai { cfg, agents: BTreeMap::new(), codemod_directives: BTreeMap::new(), codemod_approach: BTreeMap::new(), events: Vec::new(), taken: BTreeMap::new(), markers: BTreeMap::new(), furniture: Default::default(), social: Default::default(), low: BTreeMap::new(), process_stats: Default::default(), far: Default::default(), mid_low: Default::default(), coming: Default::default(), loaded: None, also_loaded: Vec::new(), speeds: BTreeMap::new(), sidesteppers: Default::default(), paces: BTreeMap::new(), nav_bodies: BTreeMap::new(), applied_switches: None, applied_locks: None, withheld_locks: Vec::new(), applied_obstacles: None, applied_presence: None, applied_minimal_use: None, presence_index: None, closing_doors: Vec::new(), closing_in_sight: Vec::new(), locked_doors: Vec::new(), placed_open: Vec::new(), trigger_doors: Vec::new(), unseen_greets: Default::default(), no_door: Default::default(), awaiting_trigger: Default::default(), talk_ended: BTreeMap::new(), restrained: Default::default(), woken: Default::default(), unseated: Default::default(), seat_waits: BTreeMap::new(), laid: Default::default(), closed_in: BTreeMap::new(), unseen_for: BTreeMap::new(), detoured: BTreeMap::new(), columns: BTreeMap::new(), script_moved: BTreeMap::new(), starting: None, restored: BTreeMap::new(), stalled: BTreeMap::new(), lost_ways: Default::default() }
     }
 
     /// Give the AI what the assets say about furniture and skeletons ([`crate::furniture`]),
@@ -2059,11 +2065,7 @@ impl Ai {
         // #3041: VERStalkersSouth01 moves 18 stalkers at 0.1 s intervals before clearing
         // StalkersOn 1.8 s later) [design: matches `SCRIPT_MOVE_HOLD`].
         if !self.coming.contains(&actor) {
-            let every = if self.far.contains(&actor) && !self.agents.get(&actor).is_some_and(|a| a.first_low) {
-                crate::process::FAR_PROCESS_SECONDS
-            } else {
-                crate::process::LOW_PROCESS_SECONDS
-            };
+            let every = self.low_interval(actor);
             let cap = (every - crate::arrive::SCRIPT_MOVE_HOLD as f32).max(0.0);
             if let Some(Some(owed)) = self.low.get_mut(&actor) {
                 *owed = owed.min(cap);
