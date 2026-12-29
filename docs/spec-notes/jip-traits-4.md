@@ -156,7 +156,8 @@ not decode yet.
   `rg26_04_jip_quest_obj_perks_flag`):
   `PROBE|rg26_04_jip_quest_obj_perks_flag|f5=0,0,1,1|f7=1,0|act=2:10|qo=1/1|qs=1/1`
   (confirming on `0x000E37E7` that flag 5 is `0` unstarted, `0` started without objectives,
-  `1` once an objective is displayed, and `1` when completed, and flag 7 toggles `1` then `0`);
+  `1` once an objective is displayed, and remains `1` after `CompleteQuest` — completion
+  without prior displayed objectives was not isolated here — and flag 7 toggles `1` then `0`);
   no DLL, PDB, or third-party source consulted].
 - 7 toggles `0`/`1` as set by `SetQuestFlag` (`f7=1,0` observed above).
 

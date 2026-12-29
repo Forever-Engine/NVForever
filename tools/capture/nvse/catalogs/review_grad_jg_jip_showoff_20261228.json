@@ -1,7 +1,7 @@
 {
   "schema": "nvf.nvse.probe.catalog/1",
   "catalog_id": "review-grad-jg-jip-showoff-20261228",
-  "description": "Read-only/self-restoring clean-room probes in GSDocMitchellHouse to verify remaining edge cases for JohnnyGuitar NVSE, JIP LN NVSE, and ShowOff NVSE review rows.",
+  "description": "Mutating disposable-session isolated-staging clean-room probes in GSDocMitchellHouse to verify remaining edge cases for JohnnyGuitar NVSE, JIP LN NVSE, and ShowOff NVSE review rows.",
   "game_version": "Fallout: New Vegas 1.4.0.525 (040020D0)",
   "xnvse_version": "6.4.9",
   "official_masters": [
@@ -52,8 +52,8 @@
             "GetTerminalMenuItemText",
             "SetTerminalMenuItemText"
           ],
-          "claim": "Verify EFSH getter traits 57..61 on 0x0011F863 and 0x000446D3, plus Get/SetTerminalMenuItemText IDs 0 and 3 on a populated item.",
-          "expected": "Confirm EFSH traits 58/59 values and SetTerminalMenuItemText IDs 0/3 return 0 without mutating ITXT/RNAM.",
+          "claim": "Verify EFSH getter traits 57..60 on 0x0011F863 and 58..59 on 0x000446D3, plus Get/SetTerminalMenuItemText ID 3 and IDs 1/2 preservation on a populated item.",
+          "expected": "Confirm EFSH traits 58/59 values and Get/SetTerminalMenuItemText ID 3 return empty/0 without mutating ITXT/RNAM.",
           "script_lines": [
             "ref rSh1 = GetFormFromMod \"FalloutNV.esm\" \"11F863\"",
             "ref rSh2 = GetFormFromMod \"FalloutNV.esm\" \"446D3\"",
@@ -150,7 +150,7 @@
             "SetVelEx",
             "StopSound3DFromPath"
           ],
-          "claim": "Verify AudioMarkerSetProperty/AMKSetProp props 1 & 2 return 0 and mutate, GetPlayerCamFOV OOB/negative args, SetVelEx nonzero & bare return, and StopSound3DFromPath returns on non-UI/empty/bare calls.",
+          "claim": "Verify AudioMarkerSetProperty/AMKSetProp props 1 & 2 return 0 and mutate, GetPlayerCamFOV OOB/negative args in 1st person, SetVelEx nonzero & bare return, and StopSound3DFromPath return values on non-empty weapon/nonexistent/UI paths and a bare call.",
           "expected": "Confirm return values and mutations for JG9 review rows.",
           "script_lines": [
             "ref rMk = GetFormFromMod \"FalloutNV.esm\" \"174A8B\"",
@@ -186,7 +186,7 @@
           "requires_world": true,
           "mutates_state": true,
           "requires_fixture": false,
-          "requires_isolated_staging": false,
+          "requires_isolated_staging": true,
           "spec_file": "docs/spec-notes/jip-scripts-10.md",
           "spec_line": 22,
           "functions_tested": [
@@ -267,8 +267,8 @@
             "GetAngVel",
             "GetAngularVelocityAlt"
           ],
-          "claim": "Verify GetImpactDataTrait 8..17 on no-DODT IPCT with DNAM TXST (0x000A608C), rotated GetCellNorthRotation (0x000B9352/0x00164608), GetWindDirection default, and GetObjectVelocity/GetAngularVelocity/GetAngVel/GetAngularVelocityAlt.",
-          "expected": "Confirm impact traits 8..17 fallback, rotated NorthMarker degrees, and velocity getters.",
+          "claim": "Verify GetImpactDataTrait sampled traits 8, 9, 12, 16, and 17 on no-DODT IPCT with DNAM TXST (0x000A608C), rotated GetCellNorthRotation (0x000B9352/0x00164608), GetWindDirection default, and GetObjectVelocity/GetAngularVelocity/GetAngVel/GetAngularVelocityAlt.",
+          "expected": "Confirm sampled impact traits (8, 9, 12, 16, 17) fallback, rotated NorthMarker degrees, and velocity getters.",
           "script_lines": [
             "ref rIp = GetFormFromMod \"FalloutNV.esm\" \"A608C\"",
             "float fI8 = GetImpactDataTrait rIp 8",
@@ -306,7 +306,7 @@
           "requires_world": true,
           "mutates_state": true,
           "requires_fixture": false,
-          "requires_isolated_staging": false,
+          "requires_isolated_staging": true,
           "spec_file": "docs/spec-notes/ext-showoff.md",
           "spec_line": 1,
           "functions_tested": [
@@ -322,8 +322,8 @@
             "PlayerHasNightVisionActive",
             "ClearShowOffSavedData"
           ],
-          "claim": "Verify ShowOff ResetInteriorAlt/IWantThisRoomCleanRightNow exterior refusal, GetActorFadeState/GetVATSTargetable loaded vs unloaded vs non-actor, SayTo getters silent, combat/status getters, and ClearShowOffSavedData modes 1 & 2.",
-          "expected": "Confirm exterior cell returns 0, unloaded/non-actor fade/VATS states, and ClearShowOffSavedData prefix filtering.",
+          "claim": "Verify ShowOff ResetInteriorAlt/IWantThisRoomCleanRightNow exterior refusal, GetActorFadeState/GetVATSTargetable loaded vs unloaded vs non-actor, SayTo getters silent, combat/status getters, and post-call AuxTimerTimeLeft state after ClearShowOffSavedData modes 2 then 1.",
+          "expected": "Confirm exterior cell returns 0, unloaded/non-actor fade/VATS states, and post-call timer state after ClearShowOffSavedData.",
           "script_lines": [
             "ref rExt = GetFormFromMod \"FalloutNV.esm\" \"DDF1C\"",
             "ref rInt = GetFormFromMod \"FalloutNV.esm\" \"B9352\"",
