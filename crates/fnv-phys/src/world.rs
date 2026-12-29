@@ -509,6 +509,12 @@ pub struct PhysWorld {
     /// Dynamic bodies added asleep ([`PreparedRef::asleep`]) whose contacts have not been
     /// found yet (see [`PhysWorld::update_queries`]).
     pending_sleep: Vec<RigidBodyHandle>,
+    /// Loose references' bodies asleep on something taken out by
+    /// [`PhysWorld::remove_ref_leaving_rest`] since the last refresh: they stay asleep.
+    kept_asleep: Vec<RigidBodyHandle>,
+    /// Those asleep on something taken out by [`PhysWorld::remove_ref`] meanwhile: they
+    /// wake, whatever else beside them was only disabled.
+    support_gone: Vec<RigidBodyHandle>,
     pub(crate) steps: u64,
     /// Game seconds stepped: each step's `dt` summed ([`PhysWorld::stepped_secs`]).
     stepped_secs: f64,
@@ -617,6 +623,8 @@ impl PhysWorld {
             new_bodies: Vec::new(),
             struck: Vec::new(),
             pending_sleep: Vec::new(),
+            kept_asleep: Vec::new(),
+            support_gone: Vec::new(),
             steps: 0,
             stepped_secs: 0.0,
             water: Default::default(),
@@ -995,8 +1003,43 @@ impl PhysWorld {
         self.mod_grabs.retain(|_, (_, target)| *target != body);
     }
 
-    /// Remove a reference from the world: its bodies and its placed water.
+    /// Remove a reference from the world: its bodies and its placed water. What lay asleep
+    /// on it wakes and falls.
     pub fn remove_ref(&mut self, form_id: u32) -> bool {
+        let resting = self.asleep_on(form_id);
+        self.support_gone.extend(resting);
+        self.take_ref_out(form_id)
+    }
+
+    /// [`Self::remove_ref`] for a reference that was disabled: loose things asleep on it
+    /// stay where they are, in the air, until something moves them [observed: job
+    /// p66a_support_disabled_9337; docs/spec-notes/physics.md §4.3.1].
+    pub fn remove_ref_leaving_rest(&mut self, form_id: u32) -> bool {
+        let resting = self.asleep_on(form_id);
+        self.kept_asleep.extend(resting);
+        self.take_ref_out(form_id)
+    }
+
+    /// The loose bodies of other references that are asleep and touch reference `form_id`.
+    fn asleep_on(&self, form_id: u32) -> Vec<RigidBodyHandle> {
+        let mut out = Vec::new();
+        for body in self.refs.get(&form_id).into_iter().flatten().filter_map(|&b| self.w.bodies.get(b)) {
+            for &c in body.colliders() {
+                for pair in self.w.contact_pairs_with(c) {
+                    let other = if pair.collider1 == c { pair.collider2 } else { pair.collider1 };
+                    let Some(h) = self.w.colliders.get(other).and_then(|o| o.parent()) else { continue };
+                    let Some(b) = self.w.bodies.get(h) else { continue };
+                    let loose = matches!(Owner::decode(b.user_data), Some(Owner::Ref { form_id: f, .. }) if f != form_id);
+                    if loose && b.is_dynamic() && b.is_sleeping() {
+                        out.push(h);
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    fn take_ref_out(&mut self, form_id: u32) -> bool {
         let water = self.water.remove_ref(form_id);
         self.remove_bodies(form_id) || water
     }
@@ -1776,8 +1819,9 @@ impl PhysWorld {
         // Standalone hit volumes written since the last refresh, placed as rapier's step
         // would place attached ones (`crate::actors`).
         self.flush_hit_volumes();
-        if !self.pending_sleep.is_empty() {
-            // Find the contacts of bodies added asleep first (`update_queries`).
+        if !self.pending_sleep.is_empty() || !self.kept_asleep.is_empty() {
+            // Find the contacts of bodies added asleep, and let the bodies a disabled support
+            // held be woken and put back, first (`update_queries`).
             self.mark_dirty(DirtyBy::Other);
             self.update_queries_for(QueryConsumer::Step);
         }
@@ -1814,6 +1858,7 @@ impl PhysWorld {
         self.hitvol_colliders_changed = false;
         self.new_bodies.clear();
         self.struck.clear();
+        self.support_gone.clear();
         // The positive step consumed the old changes. Keep any marks/new bodies
         // produced by quarantine remedies for the next query registration.
         if !self.w.quarantine().is_empty() {
@@ -1882,6 +1927,7 @@ impl PhysWorld {
             if self.dirty_by == HITVOL
                 && self.new_bodies.is_empty()
                 && self.pending_sleep.is_empty()
+                && self.kept_asleep.is_empty()
                 && self.struck.is_empty()
                 && self.flush_hit_volumes_fast()
             {
@@ -1893,6 +1939,12 @@ impl PhysWorld {
             self.count_refresh(by);
             // Standalone hit volumes written since the last refresh (`crate::actors`).
             self.flush_hit_volumes();
+            // rapier wakes what touched a removed body as a body added asleep is woken by its
+            // first contacts (below): what lay on a disabled support goes back to sleep the
+            // same way, unless a support it also lay on was taken out otherwise.
+            let gone: HashSet<RigidBodyHandle> = self.support_gone.drain(..).collect();
+            let kept: Vec<RigidBodyHandle> = self.kept_asleep.drain(..).filter(|h| !gone.contains(h)).collect();
+            self.pending_sleep.extend(kept);
             let pending_sleep = !self.pending_sleep.is_empty();
             let awake_before: HashSet<RigidBodyHandle> = if pending_sleep {
                 self.w
@@ -2180,6 +2232,8 @@ impl PhysWorld {
             new_bodies: self.new_bodies.clone(),
             struck: self.struck.clone(),
             pending_sleep: self.pending_sleep.clone(),
+            kept_asleep: self.kept_asleep.clone(),
+            support_gone: self.support_gone.clone(),
             steps: self.steps,
             stepped_secs: self.stepped_secs,
             water: self.water.clone(),
