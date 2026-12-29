@@ -1387,7 +1387,14 @@ fn play(
 
     // Drain ITR's ChangeRadioTrack skip counter, PlayRadioFile immediate playback,
     // QueueRadioTrack queue, and SetRadioQueueLoop switch [design].
-    if !held && !follows {
+    if follows {
+        // On a co-op guest the Pip-Boy follows the host's station, so clear any active
+        // injected track and drop guest-side queue/skip state [design].
+        radio.itr_injected = None;
+        rt.game.other.itr.radio_skips = 0;
+        rt.game.other.itr.radio_play_now = None;
+        rt.game.other.itr.radio_queue.clear();
+    } else if !held {
         let pip_base = pip_station.filter(|_| pip_share.is_some()).map(|(_, b)| b);
         let vfs = &data.vfs;
         step_itr_radio(radio, &mut rt.game, pip_base, now, |r, path| r.itr_track_length(vfs, path));
@@ -1780,11 +1787,19 @@ fn play(
             None
         };
         with_world(rt, &mut sim, |rt| {
-            rt.game.set_radio_playing(track.map(|(station, form, file, _)| fnv_extender::nvse_itr1::RadioPlaying {
-                track: (form != FormId(0)).then_some(form),
-                file: file.to_owned(),
-                station: Some(station),
-            }));
+            let next_track = track.map(|(station, form, file, _)| ((form != FormId(0)).then_some(form), file, Some(station)));
+            let unchanged = match (&rt.game.other.itr.radio_playing, next_track) {
+                (None, None) => true,
+                (Some(cur), Some((t, f, s))) => cur.track == t && cur.station == s && cur.file == f,
+                _ => false,
+            };
+            if !unchanged {
+                rt.game.set_radio_playing(next_track.map(|(t, f, s)| fnv_extender::nvse_itr1::RadioPlaying {
+                    track: t,
+                    file: f.to_owned(),
+                    station: s,
+                }));
+            }
             rt.game.report_itr_radio_track(track);
         });
     }
@@ -1802,7 +1817,7 @@ fn play(
 /// Normalize an ITR radio file path (relative to `Data\Sound\`) to a VFS path under `sound\` [design].
 fn itr_radio_vfs_path(raw: &str) -> String {
     let norm = raw.trim().trim_start_matches(['\\', '/']).replace('/', "\\");
-    if norm.len() >= 6 && norm[..6].eq_ignore_ascii_case("sound\\") {
+    if norm.get(..6).is_some_and(|prefix| prefix.eq_ignore_ascii_case("sound\\")) {
         norm
     } else {
         format!("sound\\{norm}")
@@ -1821,6 +1836,12 @@ enum ItrTrackLength {
 }
 
 impl Radio {
+    /// Drop any active ITR-injected track (called on save load so a track from before
+    /// the load does not keep playing) [design].
+    pub(crate) fn clear_itr_injected(&mut self) {
+        self.itr_injected = None;
+    }
+
     fn itr_track_length(&mut self, vfs: &Arc<fnv_vfs::Vfs>, path: &str) -> ItrTrackLength {
         if let Some(&secs) = self.lengths.get(path) {
             return ItrTrackLength::Ready(secs);
@@ -1890,9 +1911,10 @@ fn step_itr_radio(
         radio.itr_injected = None;
     }
 
-    let mut skipped_injected = false;
-    let mut dropped_missing = false;
+    let mut ended_injected = false;
+    let had_injected = radio.itr_injected.is_some();
     if let Some(mut inj) = radio.itr_injected.take() {
+        let mut dropped_missing = false;
         if inj.duration.is_none() {
             match length_of(radio, &inj.vfs_path) {
                 ItrTrackLength::Ready(d) => inj.duration = Some(d),
@@ -1902,6 +1924,7 @@ fn step_itr_radio(
                         warn!("radio: ITR injected track {}: missing or undecodable, dropping", inj.vfs_path);
                     }
                     dropped_missing = true;
+                    ended_injected = true;
                 }
             }
         }
@@ -1911,10 +1934,8 @@ fn step_itr_radio(
                 if game.other.itr.radio_loop && game.other.itr.radio_queue.len() < 8 {
                     game.other.itr.radio_queue.push_back(inj.raw_path);
                 }
-                if skips > 0 {
-                    skips -= 1;
-                    skipped_injected = true;
-                }
+                skips = skips.saturating_sub(1);
+                ended_injected = true;
             } else {
                 radio.itr_injected = Some(inj);
                 return;
@@ -1922,10 +1943,26 @@ fn step_itr_radio(
         }
     }
 
-    // Apply remaining ChangeRadioTrack skips.
-    if skips > 0 {
-        let q = &mut game.other.itr.radio_queue;
-        if !q.is_empty() {
+    let in_conversation = radio.programmes.get(&base).is_some_and(|p| p.conversation);
+
+    // Apply remaining ChangeRadioTrack skips: when no injected track was playing, end
+    // the station's active non-conversation line first so queued tracks start next
+    // instead of being discarded; only extra skips advance past queued entries [design].
+    let mut skipped_station = false;
+    if skips > 0 && !in_conversation {
+        if !had_injected {
+            let p = radio.programmes.entry(base).or_default();
+            if let Some(on) = p.on_air.as_mut() {
+                let running = on.part + 1 < on.parts.len() || now < on.started + on.parts[on.part].seconds;
+                if running {
+                    skip_to_end(on, now);
+                    skips -= 1;
+                    skipped_station = true;
+                }
+            }
+        }
+        if skips > 0 {
+            let q = &mut game.other.itr.radio_queue;
             let steps = (skips as usize).min(q.len());
             for _ in 0..steps {
                 if let Some(front) = q.pop_front() {
@@ -1934,26 +1971,20 @@ fn step_itr_radio(
                     }
                 }
             }
-        } else if !skipped_injected {
-            let p = radio.programmes.entry(base).or_default();
-            if !p.conversation {
-                if let Some(on) = p.on_air.as_mut() {
-                    skip_to_end(on, now);
-                }
-            }
         }
     }
 
-    // Start the next valid queued injected track at a track boundary, skipping any
-    // missing or undecodable entries cleanly without stalling or infinite-looping.
-    let at_boundary = skipped_injected
-        || dropped_missing
+    // Start the next valid queued injected track at a track boundary (leaving
+    // script-started conversations undisturbed), skipping any missing or undecodable
+    // entries cleanly without stalling or infinite-looping [design].
+    let at_boundary = ended_injected
+        || skipped_station
         || radio.programmes.get(&base).is_none_or(|p| {
             p.on_air.as_ref().is_none_or(|on| {
                 on.part + 1 >= on.parts.len() && now >= on.started + on.parts[on.part].seconds
             })
         });
-    if at_boundary {
+    if !in_conversation && at_boundary {
         let budget = game.other.itr.radio_queue.len();
         for _ in 0..budget {
             let Some(raw) = game.other.itr.radio_queue.pop_front() else { break };
@@ -2009,7 +2040,7 @@ fn active_radio_track<'a>(
 /// away from).
 fn pipboy_line_gain(playing: &HashMap<u32, Playing>, tuned: Option<(FormId, u32)>, radio_volume: f32) -> Option<f32> {
     let (_, base) = tuned?;
-    let p = playing.get(&PIPBOY).filter(|p| p.station == base && matches!(p.track, Track::Line { .. }))?;
+    let p = playing.get(&PIPBOY).filter(|p| p.station == base && matches!(p.track, Track::Line { .. } | Track::Injected { .. }))?;
     Some(f32::from_bits(p.level.load(Ordering::Relaxed)) * radio_volume)
 }
 
