@@ -1,0 +1,19 @@
+[[scenario]]
+name = "legacy-pbr"
+source = "[design, #8784] docs/spec-notes/pbr-materials.md \"Legacy materials under Physical lighting\" (engine/nvf-assets/src/authored.rs `legacy_pbr`, nif_material.rs `legacy_defs`, nif_material.wesl `NVF_LEGACY_PBR`): with --graphics-only physical-pbr,legacy-pbr at Goodsprings at noon, the row's state is on for the run and the world is drawn with the def, without a pipeline or rendering error. Whether the highlights are right is checked in pictures by hand"
+areas = ["renderer", "graphics"]
+paths = ["engine/nvf-assets/src/nif_material.wesl", "engine/nvf-assets/src/nif_material.rs", "engine/nvf-assets/src/nif_spawn.rs", "engine/nvf-assets/src/authored.rs"]
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "12", "--graphics-only", "physical-pbr,legacy-pbr"]
+env = { NVFOREVER_HOME = "legacy-pbr-home" }
+run_seconds = 20
+expect = [
+  { text = "physical PBR: on", count = 1, label = "Physical lighting, which the row needs, is on" },
+  { text = "legacy material support: on", count = 1, label = "the row's state is on for the run" },
+  { re = 'graphics: .*physical PBR lighting.*legacy material support', label = "the graphics line names both" },
+]
+forbid = [
+  { text = "Caught rendering error", label = "a rendering (validation) error" },
+  { text = "failed and will not be tried again", label = "a pipeline that failed for good (the def's shader does not compile)" },
+  { text = "DeviceLost", label = "the GPU device was lost" },
+]
+note = "Written 2026-12-29 on a machine that did not run it; the first run is still to do."
