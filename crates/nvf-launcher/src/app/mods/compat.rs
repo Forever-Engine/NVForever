@@ -366,9 +366,9 @@ pub(crate) fn assess_row(
 /// Formats a sanitized plain-text/Markdown compatibility summary for `Copy report` (zero personal
 /// filesystem paths or game content).
 pub(crate) fn format_compat_report(entries: &[(String, &ModAssessment)]) -> String {
-    let mut counts = [0usize; 9];
+    let mut counts = [0usize; 10];
     for (_, a) in entries {
-        let idx = (a.status.severity_rank() as usize).min(8);
+        let idx = (a.status.severity_rank() as usize).min(9);
         counts[idx] += 1;
     }
     let labels = [
@@ -379,6 +379,7 @@ pub(crate) fn format_compat_report(entries: &[(String, &ModAssessment)]) -> Stri
         ("Built-in", CompatStatus::BuiltIn),
         ("Emulated", CompatStatus::Emulated),
         ("Loads only", CompatStatus::LoadsOnly),
+        ("Static scanned", CompatStatus::StaticScanned),
         ("Verified", CompatStatus::Verified),
         ("Untested", CompatStatus::Untested),
     ];

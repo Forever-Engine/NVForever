@@ -521,7 +521,7 @@ pub struct ModRowSummary {
     pub folder_kind: &'static str,
     /// Conflict summary `(wins, losses)` (pluggable slot for `#10194`).
     pub clash_counts: (usize, usize),
-    /// Severity rank from `CompatStatus::severity_rank()` (`0` = Out of scope, `8` = Untested).
+    /// Severity rank from `CompatStatus::severity_rank()` (`0` = Out of scope, `9` = Untested).
     pub compat_rank: u8,
     /// Short Compat cell badge text (`"Out of scope"`, `"Missing (2)"`, `"Untested"`, …).
     pub compat_badge: String,

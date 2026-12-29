@@ -12,15 +12,15 @@ cites an existing file in this repository and is enforced by unit tests.
   disk from its already-scanned Data-relative files and top-level files
   without requiring internet access or a bundled static list of hundreds of Nexus mods.
 - **Honest signals aligned to `#6923`'s status ladder** [design]: offline static
-  inspection never claims a mod is "verified live". `CompatStatus::severity_rank()`
-  orders rows from most actionable issue (`0`) to untested (`8`):
-  1. **Out of scope** (`OutOfScope`, rank `0`, red — `"Out of scope"`): known
-     graphics/overlay proxy hooks (`d3d9.dll`, `dxgi.dll`, `dinput8.dll`,
-     `reshade64.dll`, etc.), a pure DLL-only folder whose payload is an unemulated
-     32-bit x86 DLL with no plugins or game assets, or a catalog `out_of_scope` entry
+  inspection never claims a mod is "verified live", and clean script scans never sort as
+  `Verified`. `CompatStatus::severity_rank()` orders rows strictly from most actionable
+  issue (`0`) to untested (`9`), and `assess_mod_with_catalog` evaluates in that order:
+  1. **Out of scope** (`OutOfScope`, rank `0`, red — `"Out of scope"`): a pure
+     DLL-only folder containing a known graphics/overlay proxy hook (`d3d9.dll`,
+     `dxgi.dll`, `dinput8.dll`, `reshade64.dll`, etc.) or an unemulated 32-bit x86 DLL
+     with no plugins/assets/emulated DLLs, or a catalog `out_of_scope` entry
      [documented: `docs/design/extender-compat.md` §2; NVForever is a 64-bit Rust/Bevy
-     engine and never loads 32-bit x86 DLLs]. Tooltip summary and details distinguish
-     unsupported injectors from pure unemulated DLLs and catalog entries.
+     engine and never loads 32-bit x86 DLLs].
   2. **Script connection issues** (`ScriptIssues`, rank `1`, red — `"Missing (N)"` /
      `"Compile (N)"`): from the optional on-demand sibling `fnvtool ext connections` scan
      over active mod plugins, any plugin with source-compile fallbacks
@@ -28,32 +28,35 @@ cites an existing file in this repository and is enforced by unit tests.
      counts and function names.
   3. **Partial compatibility** (`Partial`, rank `2`, amber — `"Partial (DLL)"` /
      `"Partial (N)"` / `"Partial"`): mixed mod folders whose plugins, XML, meshes,
-     textures, or scripts still load normally while an unemulated 32-bit helper DLL is
-     skipped, mods with stub-only script calls, or mods marked `partial_issues` /
-     `regressed` in an optional local `compat-index.json` catalog.
+     textures, or scripts still load normally while an unsupported injector or unemulated
+     32-bit helper DLL is skipped, mods with stub-only script calls, or mods marked
+     `partial_issues` / `regressed` in an optional local `compat-index.json` catalog.
   4. **Active feature overlap** (`Overlaps`, rank `3`, amber — `"Overlaps <Feature>"` /
      `"Overlaps (N)"`): an enabled mod whose plugin (`.esp`/`.esm`/`.esl`) or
      Data-relative INI/script file matches `mod_overlap::OVERLAPS` while at least one
      overlapping NVForever settings row is active (switches on, or slider/list rows moved
      off default).
   5. **Built-in / Not needed** (`BuiltIn`, rank `4`, gold — `"Built-in"`): a mod folder
-     whose payload consists solely of 32-bit/D3D9 engine patches superseded natively by
+     whose payload consists solely of 32-bit/D3D9 engine patches not loaded by 64-bit
      NVForever (with no plugins, loose game assets, or emulated extender scripts), or a
      catalog `native_obsolete` entry. A mixed folder containing real game content keeps
      the informational note in its tooltip without marking the whole mod unnecessary.
   6. **Emulated extender / INI / UI plugin** (`Emulated`, rank `5`, green — `"Emulated"`):
      a mod folder shipping a DLL whose script API, INI contract, or UI/audio/animation
-     hook NVForever implements natively.
+     hook NVForever implements natively. A catalog `verified_live` or `loads_only` entry
+     takes precedence over `Emulated` (keeping the `"Emulated"` detail line).
   7. **Loads only** (`LoadsOnly`, rank `6`, muted accent — `"Loads only"`): a catalog
      `loads_only` entry where the mod loads cleanly but player-facing actions have not
      yet been verified live.
-  8. **Verified** (`Verified`, rank `7`, green — `"Verified"`, `"Verified (Static)"`,
-     or `"Scripts OK"`): explicitly verified (`verified_live` / `verified_static`) in an
-     optional local `compat-index.json` catalog or confirmed clean by the on-demand
-     `fnvtool ext connections` script scan.
-  9. **Untested offline** (`Untested`, rank `8`, muted grey — `"Untested"`): standard
-     plugins, scripts, meshes, textures, audio, UI XML, or animations with no detected
-     DLL or overlap blockers offline, not yet live-verified or script-checked.
+  8. **Static scanned** (`StaticScanned`, rank `7`, muted accent — `"Static scanned"` /
+     `"Scripts OK"`): a clean `fnvtool ext connections` script scan (`units > 0`) or a
+     catalog `static_scanned` / `verified_static` entry. Never grouped with live-verified.
+  9. **Verified** (`Verified`, rank `8`, green — `"Verified"`): explicitly verified live
+     (`verified_live`) in an optional local `compat-index.json` catalog.
+  10. **Untested offline** (`Untested`, rank `9`, muted grey — `"Untested"` / `"Needs probe"`):
+      standard plugins, scripts, meshes, textures, audio, UI XML, or animations with no
+      detected DLL or overlap blockers offline, not yet live-verified or script-checked
+      (including catalog `blocked_orig_probe`).
 
 ## 2. Data-file overlap matching (`mod_overlap`)
 

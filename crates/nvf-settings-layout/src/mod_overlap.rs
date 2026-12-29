@@ -25,8 +25,10 @@ pub struct Overlap {
     pub data_files: &'static [&'static str],
     /// The NVForever feature it overlaps, as the settings page heads it.
     pub feature: &'static str,
-    /// The feature's switches on the settings page ([`crate::SECTIONS`] keys). The overlap counts
-    /// while any of them is on; with all of them off the player has already picked the mod.
+    /// The feature's settings rows ([`crate::SECTIONS`] keys). Callers passing `row_on` must
+    /// treat boolean switches as "switched on" and sliders/choice lists (e.g.
+    /// `better-flashlight-ini`) as "moved off their default value" so rows left at default do
+    /// not trigger false overlap warnings.
     pub rows: &'static [&'static str],
     /// What the player meets with both on (our words, from the source).
     pub both_on: &'static str,
@@ -128,7 +130,9 @@ pub fn find<'a>(plugins: impl IntoIterator<Item = &'a str>, row_on: impl Fn(&str
 }
 
 /// The overlaps among enabled `plugins` and enabled Data-relative `data_files` (any order, any
-/// case, `/` or `\` separators), given whether a row is on (`row_on`, by its key).
+/// case, `/` or `\` separators), given whether a row is active (`row_on`, by its key).
+/// Callers must pass a `row_on` predicate that checks "switched on" for boolean switches and
+/// "moved off its default value" for sliders and choice lists (such as `better-flashlight-ini`).
 pub fn find_with_files<'a, 'b>(
     plugins: impl IntoIterator<Item = &'a str>,
     data_files: impl IntoIterator<Item = &'b str>,

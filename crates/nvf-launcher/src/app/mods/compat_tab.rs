@@ -8,7 +8,7 @@ use nvf_settings_layout::mod_runtime::{CompatStatus, ModAssessment};
 use super::super::*;
 use super::compat::format_compat_report;
 
-const STATUS_PILLS: [(CompatStatus, &str); 9] = [
+const STATUS_PILLS: [(CompatStatus, &str); 10] = [
     (CompatStatus::OutOfScope, "Out of scope"),
     (CompatStatus::ScriptIssues, "Script issues"),
     (CompatStatus::Partial, "Partial"),
@@ -16,6 +16,7 @@ const STATUS_PILLS: [(CompatStatus, &str); 9] = [
     (CompatStatus::BuiltIn, "Built-in"),
     (CompatStatus::Emulated, "Emulated"),
     (CompatStatus::LoadsOnly, "Loads only"),
+    (CompatStatus::StaticScanned, "Static scanned"),
     (CompatStatus::Verified, "Verified"),
     (CompatStatus::Untested, "Untested"),
 ];
@@ -24,7 +25,7 @@ pub(in crate::app) fn status_color(status: CompatStatus) -> Color32 {
     match status {
         CompatStatus::OutOfScope | CompatStatus::ScriptIssues => theme::p().bad,
         CompatStatus::Partial | CompatStatus::Overlaps => theme::p().gold,
-        CompatStatus::BuiltIn => theme::p().accent_text,
+        CompatStatus::BuiltIn | CompatStatus::StaticScanned => theme::p().accent_text,
         CompatStatus::Emulated | CompatStatus::Verified => theme::p().winner,
         CompatStatus::LoadsOnly | CompatStatus::Untested => theme::p().weak,
     }

@@ -45,6 +45,7 @@ impl ContentFlags {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(in crate::app) struct CompatFlags {
     pub issues: bool,
+    pub static_scanned: bool,
     pub verified: bool,
     pub built_in_or_emulated: bool,
     pub loads_only: bool,
@@ -53,11 +54,12 @@ pub(in crate::app) struct CompatFlags {
 
 impl CompatFlags {
     pub(in crate::app) fn any(self) -> bool {
-        self.issues || self.verified || self.built_in_or_emulated || self.loads_only || self.untested
+        self.issues || self.static_scanned || self.verified || self.built_in_or_emulated || self.loads_only || self.untested
     }
 
     pub(in crate::app) fn count(self) -> usize {
         usize::from(self.issues)
+            + usize::from(self.static_scanned)
             + usize::from(self.verified)
             + usize::from(self.built_in_or_emulated)
             + usize::from(self.loads_only)
@@ -66,6 +68,7 @@ impl CompatFlags {
 
     fn matches(self, status: CompatStatus) -> bool {
         (self.issues && status.is_issue())
+            || (self.static_scanned && status == CompatStatus::StaticScanned)
             || (self.verified && status == CompatStatus::Verified)
             || (self.built_in_or_emulated && status.is_built_in_or_emulated())
             || (self.loads_only && status == CompatStatus::LoadsOnly)
@@ -248,6 +251,7 @@ pub(in crate::app) fn render_filter_toolbar(
             ui.separator();
             ui.label(RichText::new("Compat").small().color(theme::p().accent_text));
             ui.checkbox(&mut filters.compat.issues, "Compat issues");
+            ui.checkbox(&mut filters.compat.static_scanned, "Static scanned / Scripts OK");
             ui.checkbox(&mut filters.compat.verified, "Verified");
             ui.checkbox(&mut filters.compat.built_in_or_emulated, "Built-in / Emulated");
             ui.checkbox(&mut filters.compat.loads_only, "Loads only");
@@ -307,6 +311,9 @@ pub(in crate::app) fn render_filter_toolbar(
             }
             if filters.compat.issues && ui.add(theme::button(theme::Kind::Regular, "Compat: Issues ×")).clicked() {
                 filters.compat.issues = false;
+            }
+            if filters.compat.static_scanned && ui.add(theme::button(theme::Kind::Regular, "Compat: Static ×")).clicked() {
+                filters.compat.static_scanned = false;
             }
             if filters.compat.verified && ui.add(theme::button(theme::Kind::Regular, "Compat: Verified ×")).clicked() {
                 filters.compat.verified = false;

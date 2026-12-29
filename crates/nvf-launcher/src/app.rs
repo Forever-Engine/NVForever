@@ -4160,11 +4160,7 @@ impl App {
         };
         match row.kind.as_ref() {
             None | Some(menu::Kind::Switch) => self.row_on(key),
-            Some(_) => match (self.current(key), row.default.as_deref()) {
-                (Some(cur), Some(def)) => cur.trim() != def.trim(),
-                (Some(_), None) => true,
-                (None, _) => false,
-            },
+            Some(_) => value_moved_off_default(self.current(key).as_deref(), row.default.as_deref()),
         }
     }
 
@@ -8088,4 +8084,29 @@ pub(in crate::app) fn scan_result_is_obsolete(started_gen: u64, current_gen: u64
 
 pub(super) fn should_queue_mods_entry_refresh(on_mods: bool, was_mods: bool, mod_scan_active: bool) -> bool {
     on_mods && !was_mods && !mod_scan_active
+}
+
+/// Whether a non-switch settings row (slider or choice list, e.g. `better-flashlight-ini`)
+/// has been moved off its default value (`mod_overlap::find_with_files` contract).
+fn value_moved_off_default(current: Option<&str>, default: Option<&str>) -> bool {
+    match (current, default) {
+        (Some(cur), Some(def)) => cur.trim() != def.trim(),
+        (Some(_), None) => true,
+        (None, _) => false,
+    }
+}
+
+#[cfg(test)]
+mod overlap_default_tests {
+    use super::value_moved_off_default;
+
+    #[test]
+    fn non_switch_row_counts_active_only_when_moved_off_default() {
+        assert!(!value_moved_off_default(None, Some("1.0")));
+        assert!(!value_moved_off_default(Some("1.0"), Some("1.0")));
+        assert!(!value_moved_off_default(Some(" 1.0 "), Some("1.0")));
+        assert!(value_moved_off_default(Some("1.5"), Some("1.0")));
+        assert!(value_moved_off_default(Some("2.0"), None));
+        assert!(!value_moved_off_default(None, None));
+    }
 }
