@@ -3403,6 +3403,15 @@ sideways where the original walks straight.
   its character stops (dead, restrained or out cold) at (..), walking at N units/s`); the
   body stays where it is drawn and the ragdoll (ragdoll.md) takes over there. Smoke
   `death-stops-character`.
+- **The same for whoever else nobody walks** (#10587) [observed in NVForever: geckos
+  disabled by a script while they ran at the player went on pushing the player, unseen,
+  about 850 units in five seconds]. **Cause** [observed in the code]: the AI stops stepping
+  a disabled or deleted actor too, and its activity also stayed Travelling. An actor that
+  walks out of the loaded area is moved on the navmesh by the low process, so its character
+  went on alone as well. **Now** all of them lose their character in the frame it happens
+  (`Core::drop_characters`; log line `… its character stops (disabled or deleted) at …`),
+  also in mid-fall; one a script moves lost it already, and a co-op guest keeps none for
+  anybody (`Core::follow`). Smoke `disabled-actor-pushes-nobody`.
 - **Item 35** [observed: owner; the nymphs `NVCrGiantMantisNymph` 0x000EF411 in
   `SLNHPStationINT`, Base Scale 0.3, OBND 132 × 102 × 99 unscaled, script
   `CrGiantMantisNymphScript` 0x000EF407: in an interior, `GetDistance player < 50` →

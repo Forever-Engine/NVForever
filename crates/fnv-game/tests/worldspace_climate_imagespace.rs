@@ -415,6 +415,70 @@ fn get_moon_phase_indoors_uses_active_or_default_climate() {
 }
 
 #[test]
+fn record_fields_remaps_formids_from_override_plugin_master_table() {
+    // Regression test: a patch plugin (index 3) whose master list puts `weathers.esp`
+    // (load-order index 2) at master index 1 overrides WRLD.CNAM and CLMT.WLST using
+    // plugin-local 0x01xxxxxx FormIDs. `RecordFields` must remap those FormIDs through
+    // the winning plugin's master table so `GetCurrentClimate`, `GetClimateNthWeatherType`,
+    // and `GetClimateNthWeatherGlobal` return load-order 0x02xxxxxx FormIDs.
+    let hedr = [&1.34f32.to_le_bytes()[..], &10i32.to_le_bytes(), &0x800u32.to_le_bytes()].concat();
+    let plugin_with_masters = |masters: &[&str], body: &[u8]| -> Vec<u8> {
+        let mut subs = vec![sub(b"HEDR", hedr.clone())];
+        for m in masters {
+            subs.push(sub(b"MAST", z(m)));
+            subs.push(sub(b"DATA", 0u64.to_le_bytes().to_vec()));
+        }
+        [record(b"TES4", 0, 0, &subs), body.to_vec()].concat()
+    };
+
+    let base = Plugin::parse(&plugin_bytes(), "base.esm".into()).unwrap();
+    let spacer = Plugin::parse(&plugin_with_masters(&["base.esm"], &[]), "spacer.esm".into()).unwrap();
+
+    // Index 2: weathers.esp defines ModGate (0x01000B80 local -> 0x02000B80 global),
+    // ModWeather (0x02000B60), and ModClimate (0x02000B50).
+    let mod_glob_local = 0x0100_0B80u32;
+    let mod_wthr_local = 0x0100_0B60u32;
+    let mod_clmt_local = 0x0100_0B50u32;
+    let weathers_body = [
+        group(*b"GLOB", 0, &edid(b"GLOB", mod_glob_local, "ModWeatherGate", &[sub(b"FNAM", vec![b'f']), sub(b"FLTV", 1.0f32.to_le_bytes().to_vec())])),
+        group(*b"WTHR", 0, &edid(b"WTHR", mod_wthr_local, "ModWeather", &[])),
+        group(*b"CLMT", 0, &edid(b"CLMT", mod_clmt_local, "ModClimate", &[sub(b"WLST", wlst(&[(mod_wthr_local, 50, mod_glob_local)])), sub(b"TNAM", vec![36, 48, 108, 120, 0, 0x83])])),
+    ]
+    .concat();
+    let weathers = Plugin::parse(&plugin_with_masters(&["base.esm"], &weathers_body), "weathers.esp".into()).unwrap();
+
+    // Index 3: patch.esp has masters [0: base.esm, 1: weathers.esp], so references to
+    // weathers.esp use 0x01xxxxxx locally while the load-order FormIDs are 0x02xxxxxx.
+    let patch_body = [
+        group(*b"CLMT", 0, &edid(b"CLMT", mod_clmt_local, "ModClimate", &[sub(b"WLST", wlst(&[(mod_wthr_local, 50, mod_glob_local)])), sub(b"TNAM", vec![36, 48, 108, 120, 0, 0x83])])),
+        group(*b"WRLD", 0, &edid(b"WRLD", WRLD_MAIN, "MainWorld", &[sub(b"CNAM", mod_clmt_local.to_le_bytes().to_vec()), sub(b"INAM", IMGS_A.to_le_bytes().to_vec())])),
+    ]
+    .concat();
+    let patch = Plugin::parse(&plugin_with_masters(&["base.esm", "weathers.esp"], &patch_body), "patch.esp".into()).unwrap();
+
+    let plugins = [base, spacer, weathers, patch];
+    let lo = LoadOrder::new(&plugins).unwrap();
+    let schema = Schema::load_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../../schemas/fnv")).unwrap();
+    let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../schemas/script/functions.json");
+    let j: Json = serde_json::from_str(&std::fs::read_to_string(&p).unwrap()).unwrap();
+    let table = FunctionTable::load(&p).unwrap();
+    let forms = FormStore::build(&lo, &schema);
+    let refs = RefTable::build(&lo, &schema);
+    let data = GameData::build(&lo, &schema, table, &j, &refs);
+    let world = World::new(&forms, &refs, SimConfig::default());
+    let mut g = fnv_extender::new_game(&data, world, GameConfig { strict: true, ..GameConfig::default() });
+    enter(&mut g, EXT_MAIN);
+
+    let mod_clmt_global = 0x0200_0B50u32;
+    let mod_wthr_global = 0x0200_0B60u32;
+    let mod_glob_global = 0x0200_0B80u32;
+    assert_eq!(g.current_climate(), Some(FormId(mod_clmt_global)));
+    assert_eq!(num(&mut g, "GetCurrentClimate"), f64::from(mod_clmt_global));
+    assert_eq!(num(&mut g, "GetClimateNthWeatherType ModClimate 0"), f64::from(mod_wthr_global));
+    assert_eq!(num(&mut g, "GetClimateNthWeatherGlobal ModClimate 0"), f64::from(mod_glob_global));
+}
+
+#[test]
 fn refresh_current_climate_bumps_generation_and_overlays_session_climate_edits() {
     let f = fixture();
     let world = World::new(&f.forms, &f.refs, SimConfig::default());

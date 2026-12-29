@@ -215,6 +215,7 @@ mod ui_functions;
 mod ui_hud;
 mod ui_loading;
 mod native_mcm;
+mod native_mcm_missing;
 mod ui_mcm;
 mod corner_message_mods;
 mod ui_more;
