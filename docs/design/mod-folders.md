@@ -101,9 +101,9 @@ mod rows and in the folders it passes as `--mod-layer` [design: `not_a_mod_folde
 A line in `mod-order.txt` naming one of them is left out of the list, and, when a folder of
 that name is in the mods folder (matched ignoring case), the launcher's log
 (`logs/mods.log`) says so once. The plugin scan's own list (`skip_plugin_dir`) and the file
-system's are not changed by this, nor is `mod_folder_layers`, the engine's own list when
-it starts without `--mod-layer` (a change to what the engine reads, left for later). A mod
-cannot be renamed to one of these names.
+system's are not changed by this. Without `--mod-layer`, the engine's `mod_folder_layers`
+also omits `not_a_mod_folder` directories [design: maintainer decision on #7235,
+2026-12-29]. A mod cannot be renamed to one of these names.
 
 ## Hidden files (`.mohidden`)
 

@@ -403,7 +403,9 @@ pub fn mod_content_layers(mods: &Path) -> Vec<PathBuf> {
     ordered.into_iter().map(|p| mod_content_root(&p)).collect()
 }
 
-/// Every mod folder under `mods`, in name order, as a content layer.
+/// Every mod folder under `mods`, in name order, as a content layer, leaving out
+/// hidden folders, [`skip_plugin_dir`], and [`not_a_mod_folder`] (maintainer decision
+/// on #7235, 2026-12-29).
 ///
 /// This does not read `mod-order.txt`. A folder the launcher turned off is still here,
 /// and the launcher's order is not applied. A start that was given `--mod-layer` uses
@@ -419,7 +421,7 @@ pub fn mod_folder_layers(mods: &Path) -> Vec<PathBuf> {
         .filter_map(|e| {
             let path = e.path();
             let name = e.file_name().to_str()?.to_string();
-            if !path.is_dir() || name.starts_with('.') || skip_plugin_dir(&name) {
+            if !path.is_dir() || name.starts_with('.') || skip_plugin_dir(&name) || not_a_mod_folder(&name) {
                 return None;
             }
             Some((name, path))
@@ -1283,14 +1285,16 @@ mod layer_tests {
         let t = std::env::temp_dir().join(format!("nvf-not-mods-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&t);
         let mods = t.join("mods");
-        for name in ["Real Mod", "Config", "GameRoot", "NVSE", "Sound", "Armour_separator"] {
+        for name in ["Real Mod", "Config", "GameRoot", "NVSE", "Sound", "fomod", ".git", "Armour_separator"] {
             std::fs::create_dir_all(mods.join(name)).unwrap();
         }
         let names = |paths: Vec<std::path::PathBuf>| paths.iter().map(|p| p.file_name().unwrap().to_string_lossy().into_owned()).collect::<Vec<_>>();
+        // Without --mod-layer, mod_folder_layers omits non-mod folders too (#7235).
+        assert_eq!(names(mod_folder_layers(&mods)), ["Real Mod"]);
         // Not named in the file: only the real mod is a layer.
         assert_eq!(names(mod_content_layers(&mods)), ["Real Mod"]);
         // Named and on in the file: still not a layer.
-        std::fs::write(t.join("mod-order.txt"), "+Config\r\n+GameRoot\r\n+Real Mod\r\n").unwrap();
+        std::fs::write(t.join("mod-order.txt"), "+Config\r\n+GameRoot\r\n+fomod\r\n+Real Mod\r\n").unwrap();
         assert_eq!(names(mod_content_layers(&mods)), ["Real Mod"]);
         std::fs::remove_dir_all(&t).ok();
     }

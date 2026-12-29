@@ -182,8 +182,9 @@ collection is still attempted when writing the text fails.
   covered. The dump is binary and is sent as written: the server scrubs the user name
   from its module paths [documented: LootJunkieAzza/NVForever-Data, #2109], but thread
   stacks can still hold other text, so dumps are private like logs (§6). Writing the dump does not depend on opting in (it helps players who send
-  files by hand); sending it does. Symbols (PDBs) for each release are uploaded to the
-  server's private store at release time (§5.4), never shipped.
+  files by hand); sending it does. The symbols (the PDB) of each Windows build are kept as
+  an artifact of its run, never packed with the game; uploading a release's to the
+  server's private store (§5.4) is not built yet.
 
   The run log's crash line names the module the code was in and the offset in it (its
   file name only: the folder can be the player's), as the Linux line does. A module that
@@ -752,6 +753,8 @@ Uploads are acknowledged at once and put on a Queue; a consumer:
 
 `tools/release` gains a step: upload the release's PDBs to R2 `symbols/<version>/` and
 register the version (build string → commit) through an authenticated admin endpoint.
+Not built yet. Until then `build.yml` keeps `nvforever.pdb` as an artifact of the run for 90
+days, and a release's has to be saved by hand (docs/releasing.md, "Symbols", #10782).
 
 ## 6. Privacy and the law
 
