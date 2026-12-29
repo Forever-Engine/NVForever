@@ -28,7 +28,7 @@ mod activators;
 #[cfg(target_os = "android")]
 mod android;
 #[cfg(any(target_os = "android", test))]
-mod touch;
+use nvf_touch as touch;
 #[cfg(any(target_os = "android", test))]
 mod android_controller;
 #[cfg(any(target_os = "android", test))]
@@ -77,6 +77,7 @@ mod codemod_content;
 mod codemod_hud;
 mod codemod_probe;
 mod codemod_projectiles;
+mod codemod_viewmodel;
 mod codemod_vfx;
 mod codemod_vehicles;
 mod codemod_visual;
@@ -773,6 +774,17 @@ fn register_codemod_asset_consumers(app: &mut App) {
         )
             .after(nvf_play::PlaySet::Scripts)
             .run_if(nvf_play::codemods::host_active),
+    )
+    .add_systems(
+        Update,
+        (
+            codemod_viewmodel::drive_codemod_view_motions.before(nvf_play::player::BodySet),
+            codemod_content::apply_codemod_approaches
+                .after(nvf_play::PlaySet::Scripts)
+                .after(codemod_content::drive_codemod_content),
+        )
+            // These two keep something of a mod's: they run once more when the last is gone.
+            .distributive_run_if(nvf_play::codemods::host_active_or_ending),
     );
 }
 
@@ -1655,6 +1667,7 @@ fn run_with_args(line: Vec<String>) -> AppExit {
     #[cfg(target_os = "android")]
     {
         app.insert_resource(bevy::winit::WinitSettings::mobile());
+        app.insert_resource(nvf_touch::seams::Activity(android::activity_string));
         app.add_plugins((touch::TouchControlsPlugin, android_controller::AndroidControllersPlugin::native(), android_loading::AndroidLoadingPlugin, android_render_diagnostics::AndroidRenderDiagnosticsPlugin, android_render_admission::AndroidRenderAdmissionPlugin));
     }
     // NVF_FIXED_FRAME_TIME_MS=<ms>: every frame moves the clocks on by that much, whatever the
@@ -2092,6 +2105,7 @@ fn run_with_args(line: Vec<String>) -> AppExit {
     .init_resource::<codemod_vfx::CodemodVfxState>()
     .init_resource::<codemod_vehicles::CodemodVehiclesRenderState>()
     .init_resource::<codemod_hud::CodemodHudState>()
+    .init_resource::<codemod_viewmodel::CodemodViewMotions>()
     .init_resource::<codemod_projectiles::CodemodProjectileState>()
     .init_resource::<codemod_content::CodemodContentState>()
     .add_systems(Startup, (world::setup_root, setup, sky::setup_sky))

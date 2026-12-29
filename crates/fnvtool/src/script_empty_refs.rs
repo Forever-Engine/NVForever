@@ -1,7 +1,7 @@
 //! `fnvtool script empty-refs`: the calls in quest scripts that stop the script where their
 //! reference is empty (fnv.script.empty-refs/1, #10586): a call on a local variable, on a
-//! line of its own [observed: docs/handoff/observer-checks/
-//! 10551-extender-call-on-an-empty-reference.md]. The output names forms and functions and
+//! line of its own [observed: docs/spec-notes/scripts.md §4.2,
+//! capture p169]. The output names forms and functions and
 //! quotes no script text.
 
 use fnv_game::GameData;

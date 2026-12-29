@@ -13,7 +13,7 @@ use fnv_nav::graph::DoorLock;
 use fnv_nav::record::{tri_flags, DoorLink, NavMeshRecord, Triangle};
 use fnv_nav::{NavGraph, PathParams, Place, Space};
 use fnv_script::FunctionTable;
-use fnv_sim::furniture_facts::{ActorKind, Fit, FurnitureFacts};
+use fnv_sim::furniture_facts::{ActorKind, Fit, FurnitureFacts, WorkSpot};
 use fnv_sim::{FormId, FormStore, RefTable, SimConfig, World};
 use serde_json::Value as Json;
 use std::collections::BTreeMap;
@@ -286,6 +286,7 @@ const CHAIR_2: u32 = 0x8C0;
 const CROSS: u32 = 0x8C1;
 const P_SB_D: u32 = 0x8C2;
 const P_TO_LINKED: u32 = 0x8C3;
+const P_TO_LINKED_AGAIN: u32 = 0xAF0;
 const P_EAT_D: u32 = 0x8C4;
 const N_HOUND: u32 = 0x8C5;
 const N_PERSON_D: u32 = 0x8C6;
@@ -356,6 +357,7 @@ fn plugin_bytes() -> Vec<u8> {
         pack(P_STEADY, "TravelToBInCombat", flags::MUST_REACH_LOCATION | flags::CONTINUE_DURING_COMBAT, TRAVEL, (0, MARK_B, 0), None),
         pack(P_SB_D, "SandboxInD", 0, SANDBOX, (0, MARK_D, 450), None),
         pack(P_TO_LINKED, "TravelNearLinked", 0, TRAVEL, (6, 0, 64), None),
+        pack(P_TO_LINKED_AGAIN, "TravelNearLinkedAgain", 0, TRAVEL, (6, 0, 64), None),
         // Both chairs (or the cross in its own corner) must be within the authored
         // radius so the tests exercise eligibility among in-range candidates.
         pack(P_EAT_D, "EatWhereItStands", 0, EAT, (3, 0, 256), None),
@@ -5712,6 +5714,33 @@ fn an_actor_with_no_low_level_processing_stands_still_out_of_the_loaded_area() {
     assert!(dist(s.feet(R_STEADY), [5250.0, 5250.0, 50.0]) < 5.0);
 }
 
+/// Behind a door of the loaded cells, not buffered, an actor is at the original's Mid-Low
+/// level: chosen for and walked every 36 s (#9141; packages.md §9.1, job p71d).
+#[test]
+fn an_actor_behind_a_door_of_the_loaded_cells_is_updated_every_36_seconds() {
+    let f = fixture();
+    let mut s = sim(&f, &[R_TRAVEL]);
+    s.run(1.0);
+    let actor = FormId(R_TRAVEL);
+    assert!(s.ai.set_level(&s.game, actor, fnv_ai::ProcessLevel::MidLow));
+    assert_eq!(s.ai.level(actor), fnv_ai::ProcessLevel::MidLow);
+    assert_eq!(s.ai.far_count(), 0, "not the Low level");
+    // Its first update comes within the 36 s (spread by its share of them).
+    let mut waited = 0;
+    while s.ai.process_stats.low_updates == 0 {
+        s.run(1.0);
+        waited += 1;
+        assert!(waited <= 37, "an update within {} s", fnv_ai::MID_LOW_PROCESS_SECONDS);
+    }
+    s.run(f64::from(fnv_ai::MID_LOW_PROCESS_SECONDS) - 2.0);
+    assert_eq!(s.ai.process_stats.low_updates, 1, "not every {} s", fnv_ai::LOW_PROCESS_SECONDS);
+    s.run(3.0);
+    assert_eq!(s.ai.process_stats.low_updates, 2);
+    // Into the cell buffer (the player went in and came out): Mid-High again.
+    assert!(s.ai.set_level(&s.game, actor, fnv_ai::ProcessLevel::MidHigh));
+    assert_eq!(s.ai.level(actor), fnv_ai::ProcessLevel::MidHigh);
+}
+
 #[test]
 fn an_actor_out_of_the_cell_buffer_is_updated_every_two_minutes() {
     let f = fixture();
@@ -7281,6 +7310,90 @@ fn an_arriving_actor_is_put_at_its_packages_place_without_walking() {
     assert_eq!(s.ai.agents[&actor].walker.travelled, 0.0);
 }
 
+/// #9505: a walk longer than the actor could have walked since its package began is not
+/// skipped on arrival; it walks from where it is (MS01's super mutants, enabled for their
+/// march on Big Town, stood in the town after a fast travel there). With the time it had,
+/// it is put there as before.
+#[test]
+fn an_arrival_skips_only_as_much_walk_as_the_time_since_the_package_began_allows() {
+    let f = fixture();
+    let actor = FormId(R_TRAVEL);
+    let now = 5.0_f32;
+    // A package running before the trip. (when it began, the player's trip in game hours, put
+    // there): not known, just begun through a load door, begun an hour ago, the same hour
+    // spent on a fast travel (a trip's hours carry nobody along, fast-travel.md §4: p193-p195,
+    // p185), and an hour of play before a trip of an hour. One changed in the arrival itself
+    // (`None`, the hour moved on in the trip) is put at its place after a short trip and a
+    // long one, as on main (Boone at his post, #1208; the next test too).
+    let hour = 1.0 / 24.0;
+    let cases = [
+        (Some(None), 0.0, true),
+        (Some(Some(now)), 0.0, false),
+        (Some(Some(now - hour)), 0.0, true),
+        (Some(Some(now - hour)), 1.0, false),
+        (Some(Some(now - 2.0 * hour)), 1.0, true),
+        (None, 0.001, true),
+        (None, 2.0, true),
+    ];
+    for (since, away, put) in cases {
+        let mut s = sim(&f, &[R_TRAVEL]);
+        s.run(0.5);
+        assert_eq!(s.game.current_package(actor), Some(FormId(P_TRAVEL_B)));
+        let at = s.feet(R_TRAVEL);
+        match since {
+            Some(since) => s.game.extra.get_mut(&actor).unwrap().package_since = since,
+            // Another package until the arrival chooses again.
+            None => s.game.extra.get_mut(&actor).unwrap().current_package = Some(FormId(P_SB_WANDER)),
+        }
+        let arr = s.ai.arrive_after(&mut s.game, &s.nav, actor, &|_| true, away);
+        assert_eq!(arr.is_some(), put, "began {since:?}, away {away}: {arr:?}");
+        if put {
+            assert!(dist(s.feet(R_TRAVEL), [5250.0, 5250.0, 50.0]) < 5.0);
+        } else {
+            assert_eq!(s.feet(R_TRAVEL), at, "where it was");
+            assert!(s.events(R_TRAVEL).iter().any(|e| matches!(e, AiEvent::ArrivalWalks { package, length, allowed } if package.0 == P_TRAVEL_B && *length > *allowed)));
+            assert_eq!(s.ai.agents[&actor].activity, Activity::Travelling, "walks it");
+        }
+    }
+}
+
+/// #9505, #1208: a package that changes in the arrival itself (the hour moved on in the trip)
+/// is not limited by the time: the actor is put at the end of its walk, however short the trip
+/// and however recent its last change (Boone at his post on a fast travel to Novac).
+#[test]
+fn an_arrival_puts_an_actor_whose_package_changed_in_the_arrival_at_its_place() {
+    let f = fixture();
+    let actor = FormId(R_TRAVEL);
+    for away in [0.0, 0.001, 10.33] {
+        let mut s = sim(&f, &[R_TRAVEL]);
+        s.run(0.5);
+        let e = s.game.extra.get_mut(&actor).unwrap();
+        // Its last change was just now, which a running package's walk would not have time
+        // for; the arrival chooses again and gets another package.
+        e.package_since = Some(5.0);
+        e.current_package = Some(FormId(P_SB_WANDER));
+        let arr = s.ai.arrive_after(&mut s.game, &s.nav, actor, &|_| true, away);
+        assert!(arr.is_some(), "away {away}: put at its place");
+        assert_eq!(s.game.current_package(actor), Some(FormId(P_TRAVEL_B)));
+        assert!(dist(s.feet(R_TRAVEL), [5250.0, 5250.0, 50.0]) < 5.0, "away {away}");
+        assert!(!s.events(R_TRAVEL).iter().any(|e| matches!(e, AiEvent::ArrivalWalks { .. })));
+    }
+}
+
+/// #9505: a wanderer already in its area is not put at a spot of it on arrival (TTW's Colonel
+/// Autumn, on his fallback wander, was put 214 units from where the data has him, then held
+/// his scene across the room); a sandboxer still goes to what it chose (below).
+#[test]
+fn an_arriving_wanderer_in_its_area_stays_where_it_is() {
+    let f = fixture();
+    let mut s = sim(&f, &[R_SB_WANDER]);
+    let actor = FormId(R_SB_WANDER);
+    let at = s.feet(R_SB_WANDER);
+    assert_eq!(s.ai.arrive(&mut s.game, &s.nav, actor, &|_| true), None);
+    assert_eq!(s.feet(R_SB_WANDER), at);
+    assert_eq!(s.ai.agents[&actor].walker.travelled, 0.0);
+}
+
 #[test]
 fn an_arriving_actor_whose_package_gives_it_a_chair_is_on_it() {
     let f = fixture();
@@ -8169,6 +8282,171 @@ fn a_package_searching_for_a_seat_does_not_take_a_cross() {
     assert_eq!(s.ai.agents[&FormId(R_EATER_CROSS)].using, None);
     assert_eq!(s.ai.furniture_of(FormId(R_EATER_CROSS)), None);
     assert_eq!(eligibility(&s, R_EATER_CROSS), [(CROSS_D, "excluded", "casual-marker-10")]);
+}
+
+/// The named bases are work spots, turned a quarter to the right, with these ways to a clip.
+struct Spots(Vec<u32>, WorkSpot);
+
+fn spots(bases: &[u32], ways: &[&[u32]]) -> Arc<Spots> {
+    let ways = ways.iter().map(|w| w.iter().map(|i| FormId(*i)).collect()).collect();
+    Arc::new(Spots(bases.to_vec(), WorkSpot { heading: std::f32::consts::FRAC_PI_2, ways }))
+}
+
+impl FurnitureFacts for Spots {
+    fn marker_ids(&self, _: FormId) -> Option<&[u8]> {
+        Some(&[22])
+    }
+    fn fit(&self, _: ActorKind, _: &str, _: FormId) -> Fit {
+        Fit::Supported
+    }
+    fn work_spot(&self, base: FormId) -> Option<&WorkSpot> {
+        self.0.contains(&base.0).then_some(&self.1)
+    }
+}
+
+fn faces(s: &Sim, actor: u32) -> Vec<f32> {
+    s.events(actor).iter().filter_map(|e| if let AiEvent::ArrivalFacing { heading } = e { Some(*heading) } else { None }).collect()
+}
+
+/// #7147: a Travel to the actor's linked reference, a work spot the idles have no clip for
+/// (the Atomic Wrangler's roulette dealer, observer run o38): it goes there, does not get
+/// on, and stands turned the way the spot faces. The package is done as before.
+#[test]
+fn a_travel_to_a_work_spot_without_a_clip_stands_at_it() {
+    let f = fixture();
+    let actor = FormId(R_VICTIM);
+    let mut s = sim(&f, &[R_VICTIM]);
+    s.ai.set_furniture_facts(spots(&[CROSS], &[]));
+    s.run(30.0);
+    assert_eq!(s.ai.agents[&actor].using, None);
+    assert_eq!(s.ai.furniture_of(actor), None, "nothing is kept for it");
+    assert!(!s.events(R_VICTIM).iter().any(|e| matches!(e, AiEvent::Furniture { .. })));
+    assert_eq!(eligibility(&s, R_VICTIM), [(CROSS_LINK, "excluded", "work-spot-without-clip")]);
+    assert_eq!(faces(&s, R_VICTIM).len(), 1);
+    assert!((s.ai.agents[&actor].walker.heading - std::f32::consts::FRAC_PI_2).abs() < 0.01, "{}", s.ai.agents[&actor].walker.heading);
+    assert!(s.game.extra[&actor].package_goal_met);
+    // A spot that has a clip is got onto, as the bartenders do theirs.
+    let mut s = sim(&f, &[R_VICTIM]);
+    s.ai.set_furniture_facts(spots(&[], &[]));
+    s.run(30.0);
+    assert_eq!(s.ai.agents[&actor].using, Some(FormId(CROSS_LINK)));
+}
+
+/// #7147: a patrol that goes round holds at a work spot without a clip standing, turned
+/// its way, whether or not it is the chain's last point.
+#[test]
+fn a_patrol_holds_at_a_work_spot_without_a_clip_standing() {
+    for spot in [L1, L2] {
+        let mut f = fixture();
+        f.refs.refs.get_mut(&FormId(spot)).unwrap().base = FormId(CHAIR);
+        f.refs.refs.get_mut(&FormId(L2)).unwrap().linked = None;
+        let mut s = sim(&f, &[R_LOOP]);
+        s.ai.set_furniture_facts(spots(&[CHAIR], &[]));
+        s.run(30.0);
+        assert!(s.events(R_LOOP).iter().any(|e| matches!(e, AiEvent::PatrolWait { patrol_point, .. } if patrol_point.0 == spot)), "{spot:X}");
+        assert_eq!(s.ai.agents[&FormId(R_LOOP)].using, None, "{spot:X}");
+        assert_eq!(faces(&s, R_LOOP).len(), 1, "{spot:X}");
+    }
+}
+
+/// An idle for a spot: one that asks for being on it (GetSitting, never so on arrival) and,
+/// `gated`, for the actor's Variable01 to be above 5.
+fn spot_idle(f: &mut Fixture, id: u32, gated: bool) {
+    use fnv_game::cond::{Cmp, Condition, Operand, RunOn};
+    let ask = |function: u16, params: Vec<fnv_script::vm::ArgValue>, over: f64| Condition { cmp: Cmp::Gt, or: false, run_on: RunOn::Subject, function, params, rhs: Operand::Value(over) };
+    let mut conditions = vec![ask(0x9F, vec![], 0.0)];
+    if gated {
+        conditions.push(ask(0x0E, vec![fnv_script::vm::ArgValue::Enum(VARIABLE_01)], 5.0));
+    }
+    let def = fnv_game::data::IdleDef { conditions: Some(conditions), ..fnv_game::data::IdleDef::from_fields(None, None) };
+    f.data.idles.insert(FormId(id), def);
+}
+
+/// The actor value code of Variable01.
+const VARIABLE_01: u16 = 62;
+
+/// #7147, the roulette dealer's own case: his marker has a clip, below an idle that asks
+/// for a value of his own. Without it he stands; with it, arriving, he gets on; with it in
+/// a package that begins where the one before had him stand, he stays standing.
+#[test]
+fn a_work_spots_clip_is_asked_for_the_actor_when_it_gets_there() {
+    let (root, leaf) = (0xA00, 0xA01);
+    let actor = FormId(R_VICTIM);
+    let mut f = fixture();
+    spot_idle(&mut f, root, false);
+    spot_idle(&mut f, leaf, true);
+    let start = |raised: bool| {
+        let mut s = sim(&f, &[R_VICTIM]);
+        s.ai.set_furniture_facts(spots(&[CROSS], &[&[root, leaf]]));
+        if raised {
+            s.game.extra.entry(actor).or_default().actor_values.insert(VARIABLE_01, 10.0);
+        }
+        s.run(30.0);
+        s
+    };
+    let on = |s: &Sim| s.ai.agents[&actor].using == Some(FormId(CROSS_LINK));
+
+    // The condition not met: it stands, turned the spot's way.
+    let mut s = start(false);
+    assert!(!on(&s) && s.game.extra[&actor].package_goal_met);
+    assert_eq!(eligibility(&s, R_VICTIM), [(CROSS_LINK, "excluded", "work-spot-without-clip")]);
+    assert_eq!(faces(&s, R_VICTIM).len(), 1);
+
+    // Met now, and the next Travel to the spot begins where it stands: it stays standing.
+    s.game.extra.entry(actor).or_default().actor_values.insert(VARIABLE_01, 10.0);
+    s.game.extra.entry(actor).or_default().script_package = Some(FormId(P_TO_LINKED_AGAIN));
+    s.run(30.0);
+    assert!(s.events(actor.0).iter().any(|e| matches!(e, AiEvent::Package { package: Some(p) } if p.0 == P_TO_LINKED_AGAIN)));
+    assert!(!on(&s) && s.game.extra[&actor].package_goal_met, "{:?}", s.events(R_VICTIM));
+    assert_eq!(eligibility(&s, R_VICTIM), [(CROSS_LINK, "excluded", "work-spot-without-clip"), (CROSS_LINK, "excluded", "stands-at-work-spot")]);
+    // Done, the added package gives way to its own, begun there as well.
+    assert_eq!(faces(&s, R_VICTIM).len(), 3, "{:?}", s.events(R_VICTIM));
+
+    // Met when it walks there: it gets on.
+    let mut s = start(true);
+    assert!(on(&s), "{:?}", s.events(R_VICTIM));
+    // One that is on it when a package to the same spot begins gets on again.
+    s.game.extra.entry(actor).or_default().script_package = Some(FormId(P_TO_LINKED_AGAIN));
+    s.run(30.0);
+    assert!(on(&s), "{:?}", s.events(R_VICTIM));
+}
+
+/// #7147, #7148: an actor put beside its spot, whose first package begins there, gets on
+/// (the barkeepers on a load): it was not standing there under a package before.
+#[test]
+fn an_actor_that_starts_beside_its_work_spot_gets_on() {
+    let mut f = fixture();
+    spot_idle(&mut f, 0xA00, false);
+    let at = f.refs.refs[&FormId(CROSS_LINK)].pos;
+    f.refs.refs.get_mut(&FormId(R_VICTIM)).unwrap().pos = at;
+    let mut s = sim(&f, &[R_VICTIM]);
+    s.ai.set_furniture_facts(spots(&[CROSS], &[&[0xA00]]));
+    s.run(5.0);
+    assert!(s.events(R_VICTIM).iter().any(|e| matches!(e, AiEvent::AlreadyThere { .. })));
+    assert_eq!(s.ai.agents[&FormId(R_VICTIM)].using, Some(FormId(CROSS_LINK)));
+}
+
+/// #7147: a patrol that holds a person standing at a work spot, its clip there for the
+/// taking, then a Travel to the same spot: it stays standing.
+#[test]
+fn a_travel_after_a_patrols_hold_at_a_work_spot_leaves_the_actor_standing() {
+    let mut f = fixture();
+    spot_idle(&mut f, 0xA00, false);
+    f.refs.refs.get_mut(&FormId(L1)).unwrap().base = FormId(CHAIR);
+    f.refs.refs.get_mut(&FormId(L2)).unwrap().linked = None;
+    let mut s = sim(&f, &[R_LOOP]);
+    let actor = FormId(R_LOOP);
+    s.ai.set_furniture_facts(spots(&[CHAIR], &[&[0xA00]]));
+    for _ in 0..60 {
+        s.run(0.5);
+        if s.events(R_LOOP).iter().any(|e| matches!(e, AiEvent::PatrolWait { patrol_point, .. } if patrol_point.0 == L1)) {
+            break;
+        }
+    }
+    s.game.extra.entry(actor).or_default().script_package = Some(FormId(P_TO_LINKED));
+    s.run(10.0);
+    assert!(s.events(actor.0).iter().any(|e| matches!(e, AiEvent::Package { package: Some(p) } if p.0 == P_TO_LINKED)));
+    assert_eq!(s.ai.agents[&actor].using, None, "{:?}", s.events(R_LOOP));
 }
 
 /// A run whose assets could not be read.
