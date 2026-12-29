@@ -75,13 +75,20 @@ Survey of the 76 files under `meshes\effects\` whose names hold "explosion", "im
   [documented: xEdit IPCT "Effect - Duration"], one whose puff comes from add-on nodes for
   its own animation's length [observed: p97b_impact_dirt_still_10052 and two more jobs,
   particles.md §2].
-- **Ready before the first hit** (#10406) [design]: the impact models of wood and concrete
-  hold a billboard plane that is over after 0.13 s and 0.27 s, and a draw whose pipeline is
-  still compiling is skipped, so the first hit on a material could show none of it. A
-  weapon's impact models are loaded in the background when it comes to hand (another actor's: when
-  it is drawn) and played once too small to see. That this is why the short column at an
-  impact was missing in our pictures is a [hypothesis]: they show one shot for each ground;
-  a second shot at the same wall tells. `NVF_IMPACTS_READY=0` turns it off.
+- **Ready before the first shot** (#10406) [design]: a draw whose pipeline is still compiling
+  is skipped. With an empty pipeline cache a pistol's first shot showed its muzzle flash and
+  its hole late, the second did not [observed: the issue queue's pictures of our own build,
+  2026-12-28]. A weapon's muzzle flash, impact models and marks are loaded in the background
+  when it comes to hand (another actor's: when it is drawn) and drawn once too small to see.
+  `NVF_SHOTS_READY=0` turns it off.
+- **The short column of dust on wood and concrete is still missing** (#10406): a billboard
+  plane that grows and fades over the model's clip. It is missing at the second shot too, so
+  late pipelines are not why [observed: the same pictures, wood]. A made-up model with such a
+  plane is built, grows, fades, faces the camera and goes (`shot_fx/impact_plane_tests.rs`).
+  What may hide it is the soft fade near a surface (nif.md §6): it goes by a quarter of the
+  plane's whole size, however small the plane still is [hypothesis]. Test aids:
+  `NVF_IMPACT_WATCH=1` logs each shape of an impact frame by frame, `NVF_IMPACT_SOFT=0` draws
+  impacts without the fade.
 - **Not played**: `NiGeomMorpherController` (`explosionsplash.nif`). Played since
   2026-10-20 (particles.md §6): `NiPSysGravityStrengthCtlr`, `NiPSysEmitterSpeedCtlr`,
   `NiPSysEmitterInitialRadiusCtlr` and the other emitter float controllers, keyed birth
