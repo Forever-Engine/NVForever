@@ -4359,9 +4359,28 @@ fn model_base(script: Option<&ScriptState>, sim: &SimState, actor: u32) -> Optio
 }
 
 /// An actor's Impact Material Type (NPC_ / CREA `NAM4`) from its Model/Animation source
-/// ([`model_base`]), organic without one [design].
+/// ([`model_base`]), organic without one [design]; a screen's is glass
+/// ([`shown_material`]).
 fn actor_material(s: &Sfx, script: Option<&ScriptState>, sim: &SimState, actor: u32) -> &'static str {
-    model_base(script, sim, actor).and_then(|b| s.forms.actor_material(b)).unwrap_or("organic")
+    let own = model_base(script, sim, actor).and_then(|b| s.forms.actor_material(b)).unwrap_or("organic");
+    // Asked only for flesh: anything else is already no flesh.
+    shown_material(own, own.starts_with("organic") && is_screen(script, sim, actor))
+}
+
+/// What an actor whose Impact Material Type is `own` is struck as: glass for a machine's
+/// screen ([`fnv_game::Game::is_screen_base`]) whose record calls it flesh, else its own
+/// [design, #10555: the owner wants sparks or broken glass, not blood, from Mr. House's
+/// and Yes Man's penthouse screens; their models hold no collision material to go by].
+fn shown_material(own: &'static str, screen: bool) -> &'static str {
+    if screen && own.starts_with("organic") { "glass" } else { own }
+}
+
+/// Whether `actor` is a machine's screen ([`fnv_game::Game::is_screen_base`]); no without
+/// the game.
+fn is_screen(script: Option<&ScriptState>, sim: &SimState, actor: u32) -> bool {
+    let (Some(rt), Some(b)) = (script.and_then(|s| s.rt.as_ref()), sim.base_of(actor)) else { return false };
+    let (seed, at) = sim.pick(&rt.game, FormId(actor));
+    rt.game.is_screen_base(b, seed, at)
 }
 
 /// The impact a weapon's impact data set names for what a hit struck, and the material
@@ -10388,6 +10407,16 @@ mod tests {
         assert_eq!(weapon_wear(&rules, Some(&script), gun, &w, &[&hot]), 1.0);
         // Another weapon keeps the setting's value.
         assert_eq!(weapon_wear(&rules, Some(&script), other, &w, &[]), base);
+    }
+
+    /// #10555: Mr. House's screen gives glass; flesh stays flesh, metal metal.
+    #[test]
+    fn a_screen_called_flesh_is_struck_as_glass() {
+        assert_eq!(super::shown_material("organic", true), "glass");
+        assert_eq!(super::shown_material("organic", false), "organic", "people, animals");
+        assert_eq!(super::shown_material("metal", true), "metal", "its own material is no flesh");
+        // No blood on the wall behind it either.
+        assert_eq!(super::splatter_impact(&fnv_combat::fx::FxForms::default(), None, None, "glass"), None);
     }
 
     #[test]

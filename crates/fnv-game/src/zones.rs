@@ -100,9 +100,14 @@ impl<'a> Game<'a> {
     /// `base`) has, its leveled lists read at its level with its pick seed
     /// ([`crate::data::GameData::own_flags_source_at_with`]).
     pub fn own_flags_source(&self, base: FormId, r: FormId) -> Option<(FormId, &'a ActorDef)> {
+        self.runtime_own_flags_source(base, self.pick_seed(r), self.leveled_at(r))
+    }
+
+    /// [`Game::own_flags_source`] when the caller holds the played world's level and seed,
+    /// as [`Game::runtime_template_source`].
+    pub fn runtime_own_flags_source(&self, base: FormId, seed: FormId, at: LevelAt) -> Option<(FormId, &'a ActorDef)> {
         let data: &'a crate::data::GameData = self.data;
-        let seed = self.pick_seed(r);
-        data.own_flags_source_at_with_pinned(base, seed, self.leveled_at(r), &|id| self.actor_list_override(id), self.pinned_actor_picks.get(&seed))
+        data.own_flags_source_at_with_pinned(base, seed, at, &|id| self.actor_list_override(id), self.pinned_actor_picks.get(&seed))
     }
 
     /// The actor base whose name `r` (placed with `base`) is shown by, at its level.

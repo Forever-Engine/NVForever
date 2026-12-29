@@ -1388,6 +1388,24 @@ impl Game<'_> {
         calm && !self.carries_weapon(r)
     }
 
+    /// Whether the actor placed with `base` is a machine's screen: a fixture by its records
+    /// ([`Game::is_fixture`]: Immobile, Unaggressive, Helps Nobody, no weapon among its
+    /// base's items) that also never turns (Turning Speed 0). Its leveled lists are read
+    /// at `at` with pick seed `seed`, so it can be asked while the played world is not
+    /// attached (a hit's impact, `nvf_play::combat`). [design, #10555: the Turning Speed
+    /// tells the screens from the other two fixtures of the masters, Mr. House in his
+    /// chamber and Festus, who keep their own impact material; observed: the masters'
+    /// records, docs/spec-notes/actor-flags.md §11, tests/fixtures_data.rs]
+    pub fn is_screen_base(&self, base: FormId, seed: FormId, at: fnv_sim::zones::LevelAt) -> bool {
+        let immobile = self.runtime_own_flags_source(base, seed, at).is_some_and(|(id, d)| {
+            &d.sig == b"CREA" && self.acbs_flag(id, d, crate::actor_values::acbs::IMMOBILE, |d| d.immobile)
+        });
+        immobile
+            && self.runtime_template_source(base, seed, at, |d| d.template_ai).is_some_and(|(_, d)| d.aggression == Some(0) && d.assistance == Some(0))
+            && self.runtime_template_source(base, seed, at, |d| d.template_stats).is_some_and(|(id, _)| self.turning_speed_of(id) == Some(0.0))
+            && !self.runtime_template_source(base, seed, at, |d| d.template_inventory).is_some_and(|(id, _)| self.lists_weapon(id))
+    }
+
     /// Whether `SetCombatDisabled 1` keeps `r` out of combat: the actor never enters
     /// combat with other actors (though others may still attack it, and UseWeapon /
     /// Use Weapon packages still work); reset on every load [documented: GECK wiki
