@@ -2110,9 +2110,29 @@ impl PhysState {
 
     /// Bring a reference's collision in line with the simulation: removed when it is no
     /// longer present, added back when it is present again and its cell is loaded.
+    ///
+    /// Loose things asleep on a reference that was disabled stay where they are
+    /// [observed: job p66a_support_disabled_9337]; on one taken or deleted they fall, as
+    /// on one destroyed ([`Self::sync_ref_broken`]): neither was measured (physics.md
+    /// §4.3.1).
     pub fn sync_ref(&mut self, ctx: &LoadCtx, form_id: u32) {
+        self.sync_ref_broken(ctx, form_id, false);
+    }
+
+    /// Take reference `form_id`'s collision out: `disabled`, what lies asleep on it stays.
+    fn take_out(&mut self, form_id: u32, disabled: bool) -> bool {
+        if disabled {
+            self.world.remove_ref_leaving_rest(form_id)
+        } else {
+            self.world.remove_ref(form_id)
+        }
+    }
+
+    /// [`Self::sync_ref`], told whether damage destroyed the reference
+    /// (`fnv_game::Game::disabled_by_damage`): a stage's Disable is no script's.
+    pub fn sync_ref_broken(&mut self, ctx: &LoadCtx, form_id: u32, broken: bool) {
         if FormId(form_id).is_dynamic() {
-            self.sync_created(ctx, form_id);
+            self.sync_created(ctx, form_id, broken);
             return;
         }
         if !ctx.sim.present(form_id) {
@@ -2120,8 +2140,9 @@ impl PhysState {
             self.doors.remove(&form_id);
             self.animated.remove(&form_id);
             self.drawn.remove(&form_id);
-            if self.world.remove_ref(form_id) {
-                debug!("collision of {form_id:08X} removed");
+            let disabled = !broken && ctx.sim.world.is_enabled(FormId(form_id)).is_ok_and(|on| !on);
+            if self.take_out(form_id, disabled) {
+                debug!("collision of {form_id:08X} removed{}", if disabled { ": disabled, what rests on it stays" } else { "" });
             }
         } else if self.ref_cell.contains_key(&form_id) && ctx.sim.script_scale(form_id).is_some() {
             // A script set its scale (SetScale): built again at that scale.
@@ -2348,12 +2369,13 @@ impl PhysState {
     /// A created reference (dropped item): collision while it is present and the physics
     /// cell containing it is loaded, none otherwise; tracked in that cell so it unloads
     /// with it.
-    fn sync_created(&mut self, ctx: &LoadCtx, id: u32) {
+    fn sync_created(&mut self, ctx: &LoadCtx, id: u32, broken: bool) {
         let s = ctx.sim.world.peek(FormId(id)).filter(|s| dropped::present(s));
         let cell = s.and_then(|s| dropped::phys_cell(ctx.d.index, self.worldspace, self.space, s)).filter(|c| self.cells.contains_key(c));
         match cell {
             None => {
-                if self.world.remove_ref(id) {
+                let disabled = !broken && ctx.sim.world.peek(FormId(id)).is_some_and(|s| !s.enabled());
+                if self.take_out(id, disabled) {
                     debug!("collision of {id:08X} removed");
                 }
                 if self.created.remove(&id).is_some() {
@@ -3889,7 +3911,7 @@ fn ref_changed(
     (broken, mut broken_seen): (Option<Res<Messages<crate::combat::WeaponBroken>>>, Local<bevy::ecs::message::MessageCursor<crate::combat::WeaponBroken>>),
     d: Res<PlayWorld>,
     (sim, time): (Res<SimState>, Res<Time>),
-    data: Option<Res<GameData>>,
+    (data, script): (Option<Res<GameData>>, Option<Res<crate::script::ScriptState>>),
     (mut phys, mut staged): (ResMut<PhysState>, ResMut<StagedPhys>),
 ) {
     let mut ids: Vec<u32> = msgs.read().map(|m| m.form_id).collect();
@@ -3903,8 +3925,10 @@ fn ref_changed(
     }
     let now = time.elapsed_secs_f64();
     let ctx = LoadCtx { d: &d, sim: &sim, data: data.as_deref() };
+    let game = script.as_deref().and_then(|s| s.rt.as_ref()).map(|rt| &rt.game);
+    let broken = |id: u32| game.is_some_and(|g| g.disabled_by_damage(FormId(id)));
     for &id in &ids {
-        phys.sync_ref(&ctx, id);
+        phys.sync_ref_broken(&ctx, id, broken(id));
     }
     for &id in &moved {
         phys.repose_ref(&ctx, id, now);
@@ -3914,7 +3938,7 @@ fn ref_changed(
     if let Some(s) = staged {
         for id in ids {
             if s.holds(id) {
-                s.sync_ref(&ctx, id);
+                s.sync_ref_broken(&ctx, id, broken(id));
             }
         }
         for id in moved {
