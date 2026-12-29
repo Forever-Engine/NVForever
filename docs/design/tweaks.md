@@ -646,7 +646,7 @@ unless the player binds them, so nothing changes until then.
 | Tag Skills in Bold | `bEmboldenTagSkills` | `pipboy::stats::read` marks `Row::bold` on the player's tag skills; `stats::list` draws a bold row's name again `BOLD_SHIFT` to the right. The switch: `Tweaks::embolden_tags` |
 | Pickpocket Overhaul | `bPickpocketOverhaul` | `fnv_game::pickpocket::Overhaul` (`chance`, `xp`), `Game::pickpocket_overhaul` reads the figures as the menu opens; `menu::model::Steal::chance` uses it; `pickpocket` awards the experience (`experience::Source::Pickpocket`). The switches: `Tweaks::pickpocket_overhaul`, `pp_*` |
 | Hold to Activate | `bHoldToActivate` | `activate::activate` counts E held on a target `HoldKinds::needs` names and acts at `HOLD_ACTIVATE`. The switches: `Tweaks::hold_activate`, `hold_containers`, `hold_furniture`, `hold_water` |
-| Quick Use | `bQuickUse` | `activate::activate` runs `hotkeys::use_slot` on a picked-up item with Shift held (an aid item's `ItemUsed` sent). The switch: `Tweaks::quick_use` |
+| Quick Use | `bQuickUse` | Shift + Activate previews Equip or Use for eligible world items and Quick Loot rows. Quick Loot takes one matching the row's mods and condition. See [Quick Loot §1](quick-loot.md#1-what-it-does). |
 | V.A.T.S. Throwables Use Visibility | `bVATSThrowablesUseVisibility` | `vats_mode::throw_sees` (a thrown weapon whose projectile lands as a weapon), `part_seen` (seven lines), `Spot::seen` multiplies `chance_of` in the preview and the mark. The switch: `Tweaks::vats_throw_visibility` |
 | Quiet Companions | `bRemoveFollowerTopics` | `Game::combat_line` refuses `combat_lines::FOLLOWER_COMMENTS` to teammates. The switch: `Tweaks::quiet_followers` |
 | Low-health heartbeat, Heartbeat Fades | `bHeatbeatSoundsFade` | base: `heartbeat` loops `UIHealthHeartbeatALP` under `LOW`; `sfx::LoopScale` sets a loop's share of its volume. The switch: `TweakSettings::heartbeat_fade`, `heartbeat_fade_seconds` (`heartbeat::faded`) |
@@ -812,7 +812,7 @@ may override NVForever tweak settings and load-order GMSTs at startup beneath
 | `bPreventReloadWeaponUnholstering` | done |  |  | Ready Does Not Draw |
 | `bPreventRepairIfNotAtWorkbench` | done |  |  | Repair Only at a Workbench: the Pip-Boy's repair (R) is refused unless the crosshair was on a workbench (a reference running the masters' CraftingWorkbenchRecipesScript) when the Pip-Boy came up |
 | `bPreventStealingCapsAfterRepair` | done |  | 1 | Repair Caps Go to the Till |
-| `bQuickUse` | done |  | 9 | Quick Use: Shift held while taking an item uses it or puts it on at once as its hotkey would (a weapon in hand, aid taken; armour only taken). Its other options (the container's right click and F key, books, notes, stats while Shift is held, re-read, the controller) are not built |
+| `bQuickUse` | done |  | 9 | Shift-taking equips weapons or zero-DT apparel and uses aid or skill books. Quick Loot leaves already-worn apparel equipped. Other books, notes and armour with DT keep the take action. Container right-click, F key, stat previews, re-reading and controller options remain unbuilt. |
 | `bReduceXP` | done |  | 2 | Experience Earned (slider, x0 to x2) |
 | `bReloadingPreventsWeaponHotkeys` | done |  |  | No Hotkeys While Reloading (the weapon wheel and its taps) |
 | `bReloadingWithFullClipSwitchesAmmoType` | done |  |  | Full Reload Swaps Ammo |
