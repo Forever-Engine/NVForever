@@ -1,0 +1,81 @@
+{
+  "schema": "nvf.nvse.probe.catalog/1",
+  "catalog_id": "rm_ccc_companion_helpers",
+  "description": "Check companion calls without a companion-control plugin, using an unrelated actor and an invalid topic.",
+  "game_version": "Fallout: New Vegas 1.4.0.525 (040020D0)",
+  "xnvse_version": "6.4.9",
+  "official_masters": [
+    "FalloutNV.esm",
+    "DeadMoney.esm",
+    "HonestHearts.esm",
+    "OldWorldBlues.esm",
+    "LonesomeRoad.esm",
+    "GunRunnersArsenal.esm",
+    "CaravanPack.esm",
+    "ClassicPack.esm",
+    "MercenaryPack.esm",
+    "TribalPack.esm"
+  ],
+  "extender_versions": {
+    "JIP LN NVSE": "57.30"
+  },
+  "batches": [
+    {
+      "id": "rm_ccc_companion_helpers_batch",
+      "title": "Check companion calls without a companion-control plugin, using an unrelated actor and an invalid topic.",
+      "extender": "JIP LN NVSE 57.30",
+      "required_plugins": [
+        "jip_nvse.dll"
+      ],
+      "probes": [
+        {
+          "id": "rm_ccc_companion_helpers",
+          "bucket": "A",
+          "extender": "JIP LN NVSE 57.30",
+          "required_plugins": [
+            "jip_nvse.dll"
+          ],
+          "optional_extender": false,
+          "requires_world": true,
+          "mutates_state": true,
+          "requires_fixture": false,
+          "requires_isolated_staging": true,
+          "spec_file": "docs/spec-notes/ccc-companion-helpers.md",
+          "spec_line": 3,
+          "functions_tested": [
+            "CCCSavedForm",
+            "CCCSayTo",
+            "CCCSetFollowState",
+            "CCCSetNCCS",
+            "CCCSMS",
+            "CCCRunResultScripts",
+            "CCCSetEquipped",
+            "CCCLoadNCCS"
+          ],
+          "claim": "Check companion calls without a companion-control plugin, using an unrelated actor and an invalid topic.",
+          "expected": "Record console results and check for script errors.",
+          "script_lines": [
+            "ref rActor = GetFormFromMod \"FalloutNV.esm\" \"104C0F\"",
+            "ref rOther = GetFormFromMod \"FalloutNV.esm\" \"00000F\"",
+            "ref rSlot = CCCSavedForm 0",
+            "ref rNext = CCCSavedForm 1",
+            "int iOn = rActor.CCCSetFollowState 1",
+            "int iOff = rActor.CCCSetFollowState 0",
+            "int iEquip = rActor.CCCSetEquipped",
+            "PrintToConsole \"PROBE|rm_ccc_companion_helpers|slots=%i,%i|follow=%.0f,%.0f|equip=%.0f\" rSlot rNext iOn iOff iEquip",
+            "rActor.CCCSetNCCS 1",
+            "rActor.CCCSetNCCS 0",
+            "CCCSMS rActor",
+            "PrintToConsole \"PROBE|rm_ccc_companion_helpers|nccs_sms_returned\"",
+            "rActor.CCCSayTo Player rOther",
+            "rActor.CCCRunResultScripts rOther",
+            "PrintToConsole \"PROBE|rm_ccc_companion_helpers|invalid_topic_returned\"",
+            "CCCLoadNCCS",
+            "ref rLoaded = CCCSavedForm 0",
+            "PrintToConsole \"PROBE|rm_ccc_companion_helpers|loaded=%i\" rLoaded"
+          ]
+        }
+      ]
+    }
+  ]
+}
