@@ -180,11 +180,11 @@ All four vendored crates touched or added by `#2436` are wired through `[patch.c
 
 ## Owned Android touch SVG rasterization (#2436)
 
-[design] `nvforever` requests tiny-skia =0.11.4 directly (BSD-3-Clause), already present
+[design] `nvf-touch` requests tiny-skia =0.11.4 directly (BSD-3-Clause), already present
 in engine/Cargo.lock via Bevy. Default features are disabled; `std`/`simd` provide the
 bounded antialiased path stroker, without enabling a PNG encoder. Owned SVGs under
 `engine/nvforever/assets/touch/` are validated and compiled into the committed
-`engine/nvforever/src/touch/icons_generated.rs` by running `tools/android/svg_icons.py`
+`engine/nvf-touch/src/touch/icons_generated.rs` by running `tools/android/svg_icons.py`
 by hand when SVGs change (`tools/android/tests/test_svg_icons.py` verifies parity).
 `engine/nvforever/build.rs` does not invoke Python, so desktop Cargo builds need no
 Python runtime, and no runtime XML/SVG crate (`resvg`/`usvg`) is added.

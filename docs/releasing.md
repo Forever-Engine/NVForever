@@ -85,8 +85,11 @@ NCSA-licensed source; `dxil.dll` is not needed.
    `dxcompiler_sha256` in `tools/release/dxc/dxc.json`, in a pull request.
 3. **Keep the file where the builds find it:** the artifact expires after 90 days, so the
    zip must be kept somewhere lasting. Then set the repository variable `DXC_URL` (Settings →
-   Secrets and variables → Actions → Variables) to the zip's download address. Where to
-   keep it (for example an asset of a release of its own) is for the owner to decide.
+   Secrets and variables → Actions → Variables) to the zip's download address. It is an
+   asset of a release of its own (owner decision 2026-12-29), tagged `dxc-<tag>` and marked
+   a pre-release: GitHub never calls it the latest, and the launcher, which goes by the
+   highest version, takes the tag for version 0. Set the variable only after the checksum
+   of step 2 is on main: with a file and no checksum every Windows package build fails.
 4. From then on `build.yml`'s package job, and so release.yml, nightly.yml and profiler.yml,
    fetches the zip, checks `dxcompiler.dll` against the pinned checksum, signs it with the
    programs when there is a certificate, and puts it in the Windows zip beside the exe with
