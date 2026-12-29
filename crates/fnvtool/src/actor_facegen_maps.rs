@@ -78,7 +78,7 @@ fn dot(a: &[f32], b: &[f32]) -> f64 {
 /// The file with every mode's image averaged down to `side` texels a side (as it is when
 /// that does not divide it evenly).
 fn shrunk(egt: Egt, side: usize) -> Egt {
-    if egt.rows % side != 0 || egt.columns % side != 0 {
+    if !egt.rows.is_multiple_of(side) || !egt.columns.is_multiple_of(side) {
         return egt;
     }
     let (sy, sx) = (egt.rows / side, egt.columns / side);
@@ -110,7 +110,7 @@ impl Basis {
 fn map_offsets(dds: &[u8], b: &Basis, stride: usize) -> Result<Vec<f32>, String> {
     let d = Dds::parse(dds).map_err(|e| e.to_string())?;
     let (w, h) = (d.header.width as usize, d.header.height as usize);
-    if w % b.columns != 0 || h % b.rows != 0 {
+    if !w.is_multiple_of(b.columns) || !h.is_multiple_of(b.rows) {
         return Err(format!("map {w}x{h}, modes {}x{}", b.columns, b.rows));
     }
     let top = d.levels.first().and_then(|f| f.first()).ok_or("no level")?;
