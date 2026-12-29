@@ -593,6 +593,13 @@ fn weapons() {
     q(&mut g, "SetWeaponReloadAnim 4 CalcGun\nSetWeaponAttackAnimation 32 CalcGun");
     assert_eq!(n(&mut g, "GetWeaponReloadAnim CalcGun"), 4.0);
     assert_eq!(n(&mut g, "GetWeaponAttackAnimation CalcGun"), 9.0);
+    // The number the getter answers sets it too, and the grip's 0 is its default (#2272).
+    q(&mut g, "SetWeaponAttackAnimation 1 CalcGun\nSetWeaponHandGrip 2 CalcGun");
+    assert_eq!((n(&mut g, "GetWeaponAttackAnimation CalcGun"), n(&mut g, "GetWeaponHandGrip CalcGun")), (1.0, 2.0));
+    q(&mut g, "SetWeaponAttackAnimation 0 CalcGun\nSetWeaponHandGrip 0 CalcGun");
+    assert_eq!((n(&mut g, "GetWeaponAttackAnimation CalcGun"), n(&mut g, "GetWeaponHandGrip CalcGun")), (0.0, 0.0));
+    q(&mut g, "SetWeaponAttackAnimation 32 CalcGun\nSetWeaponHandGrip 235 CalcGun");
+    assert_eq!((n(&mut g, "GetWeaponAttackAnimation CalcGun"), n(&mut g, "GetWeaponHandGrip CalcGun")), (9.0, 6.0));
     assert_eq!(n(&mut g, "GetWeaponType CalcGun"), 3.0);
     assert_eq!(n(&mut g, "GetWeapType CalcGun"), 3.0);
     q(&mut g, "SetWeaponSkill 42 CalcGun\nSetWeaponRequiredSkill 25 CalcGun");

@@ -341,8 +341,9 @@ fn subtitles(hud: &ScriptHud, g: &fnv_game::Game<'_>, sim: &SimState, player: Op
     crate::hud_probe::add(crate::hud_probe::K::SubCalls, 1);
     let mut subs = Vec::new();
     let mut on_screen = Vec::new();
-    // In a conversation with the player only the dialogue menu's own line is on screen.
-    let talking = g.dialogue.is_some();
+    // In a conversation with the player only the dialogue menu's own line is on screen; so
+    // while listening to another player's (`crate::coop_listen`, whose menu shows the line).
+    let talking = g.dialogue.is_some() || crate::coop_listen::holds_input();
     let mut wheel = None;
     let general = crate::voice::general_subtitles();
     for s in &g.speech {
@@ -364,7 +365,9 @@ fn subtitles(hud: &ScriptHud, g: &fnv_game::Game<'_>, sim: &SimState, player: Op
         let Some(texts) = hud.lines.get(&s.info.0) else { continue };
         let i = crate::voice::speech_response(g, sim, s);
         let Some(text) = texts.get(i).or_else(|| texts.last()) else { continue };
-        let who = sim.ref_name(Some(g), s.speaker.0).map(std::borrow::Cow::into_owned).unwrap_or_else(|| g.data.name(s.speaker));
+        // A line said as another actor (Say's Actor) has that actor's name [design].
+        let named = s.speaks_as.map(|b| std::borrow::Cow::Owned(g.data.name(b)));
+        let who = named.or_else(|| sim.ref_name(Some(g), s.speaker.0)).map(std::borrow::Cow::into_owned).unwrap_or_else(|| g.data.name(s.speaker));
         let expanded = g.expand_codes(text);
         let text = crate::dialogue::shown_text(&expanded);
         // The speaker's name, the codes expanded and the text shown: three strings.

@@ -182,9 +182,11 @@ these go in one.
   A death has its own whole pose.
 - **Getting up** [design] the guest takes each known side from the latest fresh lie when
   the host clears KNOCKED. A missing side stays local. A later packet cannot change the clip.
-  The clip starts over the local pelvis. If the face differs, the pelvis turns from its last
-  drawn orientation into the clip over at most 0.3 s. The move to the host takes the last 60 % of
-  the clip, when it rises. The turn continues in the same direction across a half turn.
+  Depending on the skeleton, the game chooses a clip by the face or the side that points up.
+  The clip starts over the local body. If the host's choice changes the clip and the clip
+  drives the pelvis, the pelvis turns from its last drawn orientation into the clip over at
+  most 0.3 s. The move to the host takes the last 60 % of the clip, when the actor rises.
+  The turn continues in the same direction across a half turn.
   More than 256 units away horizontally or at least 48 units away vertically, it goes
   straight to the host's place once that part of the clip starts.
 - The log of a guest says at each get-up how far off the body lay, how it was turned, and which

@@ -80,7 +80,8 @@ stay the host's.
 - A guest is in a trigger only in the trigger's own worldspace or interior: the host has the
   cells round every player loaded at once, and two places can share coordinates.
 - A guest whose cell unloads behind it, or whose game ends, leaves the trigger with its Leave,
-  as the host's player does (#2449).
+  as the host's player did until #10248 (#2449); the host's player is now kept inside while
+  away (trigger-occupancy.md §5).
 
 ## Facts from the game's data
 

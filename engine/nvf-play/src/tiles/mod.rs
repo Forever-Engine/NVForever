@@ -55,7 +55,7 @@ pub mod input;
 pub mod inventory_menu;
 pub mod item_card;
 pub mod item_mod_menu;
-pub mod layout;
+pub use nvf_ui::tiles::layout;
 #[cfg(test)]
 mod global_text_width_tests;
 #[cfg(test)]
@@ -973,8 +973,17 @@ fn write(
     // When opt-in Native MCM is enabled, record legacy availability in LegacyModsAvailable
     // and let mods_native::sync_native_mcm own ModsEntry authoritatively [design].
     let ui_files = rt.game.ui_files.as_deref().map(|f| f as &dyn fnv_ui::Source);
-    let legacy_now = !rt.game.cfg.native_mcm
-        && mods::available(*menus, &rt.game.ui_tree, ui_files, &mut start_names);
+    let legacy_now = if rt.game.cfg.native_mcm {
+        let vanilla = ui_files.and_then(|f| {
+            rt.game
+                .ui_tree
+                .menu(mods::START_MENU)
+                .and_then(|m| draw::archived_names(&rt.game.ui_tree, m, f, &mut start_names))
+        });
+        menus.start && fnv_ui::mcm_virtual::has_custom_start_menu_tiles(&rt.game.ui_tree, vanilla)
+    } else {
+        mods::available(*menus, &rt.game.ui_tree, ui_files, &mut start_names)
+    };
     if let Some(avail) = legacy_mods_avail.as_deref_mut() {
         avail.0 = legacy_now;
     }

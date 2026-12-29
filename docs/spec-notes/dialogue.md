@@ -711,7 +711,25 @@ A speaker **can say** a line when:
     (GREETING, Hit, Death, Dog's kitchen barks), so they pick as before. Only the two
     script functions do this: combat barks, package and patrol topics keep the check,
     so an actor with no Hit line does not say Mobius's. Calls whose speaker is the
-    script's own reference (no reference before the dot) were not surveyed.
+    script's own reference (no reference before the dot) were not surveyed;
+  - **Say's Actor argument** (`Game::say_by_script_as`, `Speech::speaks_as`, #10224) names an
+    actor base, and what it does depends on the caller:
+    - *An NPC or a creature:* nothing. It says its own line for as long as that lasts,
+      whoever is named, and nothing if it has none [observed: capture
+      p123b_say_as_another_actor_10224 and its second round].
+    - *An activator, talking or plain:* the named actor's line is said, and its result script
+      runs at once [observed: captures p134_say_from_a_talking_activator_10224, 2 of 2, and
+      p135_say_from_two_kinds_of_activator_10224, 6 of 6 over three activators, with Tale of
+      Two Wastelands and a line that only the named NPC has]; with nobody named nothing is
+      said and no script runs [observed: p134]. Tale of Two Wastelands' hallucination scripts
+      (SCPT 0A0107AF and 0A0107B0 to 0A0107B3) have a plain one say lines naming
+      DLC04MisterBurke, one of which (INFO 0A01072C) tests GetIsID on him [observed].
+
+    For an activator this check, the conditions on the speaker (GetIsID, faction, voice type)
+    and the voice are the named base's, while the sound, the result scripts and the
+    SayToDone blocks stay the caller's [hypothesis for the voice, its place and whom the
+    scripts run on; observer check 10224-say-as-another-actor]. A named actor with no line of the topic
+    leaves the call as it is without the argument [design].
 - the line's quest is running **and the quest's own conditions pass**
   [owner statement 2026-10-10: "every actor has the line as long as the quest is active
   and the conditions are met on both the topic and the quest itself"; not yet captured;
@@ -756,6 +774,11 @@ All of it is in `GameSnapshot`.
   actor says when spoken to; StartConversation: a named topic replaces the greeting].
   An actor with no such line cannot be talked to [hypothesis]; nor a dead, disabled or
   deleted one. One conversation at a time [hypothesis].
+  Nor, by the player's own hand, one that is known to be in another space than the
+  player: it went through a load door since it was the target [design, #10267:
+  `Game::left_the_player`]. Nothing is activated then, so its OnActivate block does not
+  run and a co-op guest asks its host nothing. A script's `Activate` or StartConversation
+  goes by its own rules.
 - **A greeting with the Goodbye flag starts no conversation.** When the line picked from
   GREETING carries the flag, the actor says it at the player and that is all: no
   dialogue menu, no pause, nothing to choose or to leave, and the player is not held
@@ -1273,7 +1296,9 @@ Jason Bright remains open in observer check 8646-jason-bright-player-below.
   9508-package-talk-outlasts-its-condition asks the original. Not held: a side that
   fights, or that a script moved. What a script asks for outright (EvaluatePackage,
   AddScriptPackage, ResetAI) is obeyed at once, as before [documented for EvaluatePackage:
-  GECK wiki; design: the others]. The hold is read from the lines being said, so whatever
+  GECK wiki; design: the others]. Asked for by the end script of the talk's last line (a
+  Goodbye line that leads nowhere), the talk is over: the package is done first and its end
+  script runs [hypothesis]. The hold is read from the lines being said, so whatever
   cuts them (above, and **Cut**) ends it. A Say To line that leads on is the start of such
   a talk: its package lasts until the talk is over [hypothesis; before, for its own line
   only].
@@ -1314,6 +1339,15 @@ a five-line exchange at Nellis. 1,065 have Link From blank, so can start one
   Failed searches keep the usual retry delay but never set the package aside:
   the greeter is near enough to greet once the line clears. Clear sight or a new
   wait after the player leaves ends that attempt.
+  **A blocked view of a moment is no wall (#10491).** The line is measured four times a
+  second, so after a wait the last measurement is from before it. Malcolm Holmes, at his
+  talking distance after an hour's wait, set off on one such measurement and talked from
+  39 units instead of 103 [observed: NVForever, smoke `wait-greeter-stops-short`, builds
+  v0.10.2 and 6c56938c51]. [design] The greeter first stands for 1 s with its view blocked
+  (`UNSEEN_STAND`), each update counted as at most 0.25 s, so slow frames do not use it up;
+  time that passes in a wait, or a gap of more than 0.5 s, starts the count again. Closing
+  in, it stops where the line clears, before its next step, and talks from there; not with
+  the player out of a trigger location its talk is due in: then it goes back to wait (#10422).
 
 - **A hello to the player** (`Game::say_hello`): the actor's HELLO line for the player as
   the conditions' target, Link From blank, said in the world (`LineKind::Hello`): no

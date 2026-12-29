@@ -49,6 +49,9 @@ Source: crates.io `bevy_winit` 0.20.1, archive SHA-256
 
 ## gilrs 0.11.2 (Apache-2.0 OR MIT, gilrs authors)
 
+The published crate carries no licence files; `LICENSE-APACHE` and `LICENSE-MIT` here are
+the gilrs repository's own, at the commit the crate was published from (07e286e2).
+
 Gamepad input under bevy_gilrs. One change (#3097), marked `NVForever patch` in
 `src/gamepad.rs` `Gilrs::next_event_priv`: a raw event for a pad id gilrs holds no data
 for (anything but the `Connected` that adds the next pad) is dropped, with one warning
@@ -1732,6 +1735,15 @@ envelope (`build_active_ortho_envelope`) when they support it.
 
 ## bevy_render 0.20.1 (MIT OR Apache-2.0, Bevy contributors)
 
+[design] DX12 shader compiler (#10259), marked `NVForever patch (#10259)` in
+`src/settings.rs`: `WgpuSettings::default` takes `dxcompiler.dll` from the folder of the
+running exe (`std::env::current_exe`) and gives wgpu its full path, through the public
+`dx12_compiler_choice` and `dxc_beside`. Upstream looked for the file in the working
+folder, which is whatever folder the program starting the game chose, and passed wgpu the
+bare name. `WGPU_DX12_COMPILER` still comes first and the `statically-linked-dxc` feature
+second, as upstream; without the file it is FXC, as upstream. Tested in nvforever's
+`backend_note.rs` (this crate is no workspace member, so its own tests do not run).
+
 [design] Preserve the fourth global uniform word across Bevy upgrades.
 In `src/globals.rs`, `extract_time` copies the optional `SurfaceWeather` resource
 into the render world each frame. `GlobalsUniform::surface_weather` carries
@@ -2111,6 +2123,12 @@ each part marked by a comment starting `NVForever`:
   not on the async compute pool (at most 4 threads, shared with the game's loading). On a
   driver cache that has none of the pipelines (each 0.6-0.8 s), a Novac start's screen waited
   6.1 s for them on the async compute pool and 5.3 s on this pool.
+- `NVForever compile order` (#10436): the tasks of the compile pool wait in a queue of ours
+  (`NvfCompileQueue`), and each turn on the pool runs the first of it, so
+  `PipelineCache::nvf_compile_first(ids)` puts pipelines before the backlog, those already
+  waiting too. nvforever's `pipboy_ready.rs` does so while the first raise of the Pip-Boy is
+  held for its own. With none named the order is the one asked, as upstream. The crate depends
+  on `async-task` for it, which `bevy_tasks::Task` is from (already in the build).
 - `NVForever modules off the lock`: the pipeline tasks take their shader modules from
   bevy_shader's `ShaderCache::prepare` (below) under the lock, then make the ones left to them
   without it (`nvf_modules`: naga's parse, validation and SPIR-V, and `vkCreateShaderModule`)
@@ -2308,6 +2326,30 @@ sync change did. `present_mode` gives FIFO with a warning when the surface offer
 fallbacks (an empty list, e.g. capabilities not read); upstream panics there (`unreachable!`).
 FIFO is the one present mode every Vulkan surface must offer [documented: Vulkan spec,
 `VkPresentModeKHR`]. Nothing else changes.
+
+Batch sets of this frame (#10442, marked `NVForever batch sets of this frame`): a player's log
+had the shadow pass refused because an indirect draw's count lay at the very end of the draw
+count buffer (byte 9360 of 9360), and everything that submission would have drawn was lost.
+
+- `src/batching/gpu_preprocessing.rs` `batch_and_prepare_binned_render_phase` clears every
+  phase's batch sets (`prepare_for_new_frame`) before it makes the frame's. Upstream leaves
+  that to whoever prepares the views, and drops the phase of a view nobody prepared; the
+  kept shadow phases (above) outlive their views, so one whose light was left out kept an
+  earlier frame's batch sets, with their places in that frame's buffer [hypothesis: that this
+  is what the log shows; the way was read from the code, not seen in game].
+- `src/render_phase/mod.rs`: `BinnedRenderPhase::nvf_batch_set_indices`, for the test
+  (nvforever `light_shadows.rs` `every_shadow_batch_set_lies_inside_this_frames_draw_count_buffer`).
+- bevy_pbr `src/render/mesh.rs`: `DrawMesh` leaves out a draw whose count would lie past the
+  end of the buffer (`nvf_draw_count_fits`, one warning), whatever the cause.
+
+A lost device in the middle of a frame (marked `NVForever (#10017)`; the new
+`src/renderer/nvf_lost.rs`): `RenderDevice::create_buffer_with_data`, the slab allocator's large
+slabs (`src/slab_allocator.rs`) and `GpuShaderBuffer` (`src/storage.rs`) leave a buffer created
+mapped unfilled when the device is lost, and the diagnostics' readback
+(`src/diagnostic/internal.rs`) leaves the value out; upstream panics in each before the error
+handler is asked. The loss callback (`src/error_handler.rs`) notes the loss first. Without a loss
+a failed mapping at creation panics as upstream's does, at most 100 ms later. bevy_pbr's
+clustering readback (`src/cluster/gpu.rs`) skips a range it cannot read in the same way.
 
 Marks for the stall watch (marked `NVForever (#9254)` or by `crate::nvf_waits`; the new
 `src/nvf_waits.rs` holds them): counters around the calls that can hold a frame up
@@ -2706,6 +2748,11 @@ origin and 1.0 for the last two); exclusive full screen on it becomes borderless
 window's own monitor [design]. Its refresh rate and video modes were none already. A valid
 handle answers as before. Drop it when winit handles these errors itself.
 
+## wasmtime-internal-fiber 51.0.2 (Apache-2.0 WITH LLVM-exception, Bytecode Alliance)
+
+Both workspaces use `vendor/wasmtime-internal-fiber` at the repository root so Windows
+fibers free the box holding each code mod call's closure. See its `README.nvforever.md`.
+
 ## rapier3d 0.36.1 (Apache-2.0, Dimforge)
 
 Vendored at the repository root (`vendor/rapier3d/`) and wired via `[patch.crates-io]`
@@ -2719,7 +2766,7 @@ rationale, and test notes are in `vendor/rapier3d/README.nvforever.md`.
 ## opus-rs 0.1.42+91f7e865 (BSD-3-Clause, restsend/opus-rs)
 
 Pure-Rust `#![forbid(unsafe_code)]` Opus audio codec used by co-op proximity voice chat
-(`engine/nvf-play/src/coop_voice/codec.rs`, #9995). Replaces `unsafe-libopus` 0.2.0
+(`engine/nvf-coop-voice/src/codec.rs`, #9995). Replaces `unsafe-libopus` 0.2.0
 (c2rust-transpiled libopus 1.3.1) so peer-supplied voice packets are decoded entirely in
 safe Rust without introducing a C toolchain or system library.
 
@@ -2727,7 +2774,7 @@ Vendored from `https://github.com/restsend/opus-rs` at commit
 `91f7e8651f6a758b8a2e892b8641b6b2f53a220c` (post-PR #119, which added
 `#![forbid(unsafe_code)]` and bit-for-bit parity fixes against libopus `f1afc4222a`;
 crates.io `0.1.42` predates PR #119 and `deny.toml` disallows git dependencies).
-`engine/Cargo.toml` excludes `vendor/opus-rs` and `engine/nvf-play/Cargo.toml` depends
+`engine/Cargo.toml` excludes `vendor/opus-rs` and `engine/nvf-coop-voice/Cargo.toml` depends
 on it by path (`opus-rs = { path = "../vendor/opus-rs" }`), matching the `wgpu-ffx`
 convention.
 
@@ -2738,5 +2785,5 @@ convention.
   `opusic-sys`) and `[[bench]]` (`benches/opus_bench.rs`), and the repository's non-library
   directories (`benches/`, `capi/`, `dnn-weights/`, `examples/`, `fixtures/`, `fuzz/`,
   `scripts/`, `tests/`) are omitted. Default features (`std`, `heap`) do not enable `dnn`.
-- Drop this vendor directory and switch `engine/nvf-play/Cargo.toml` to a crates.io
+- Drop this vendor directory and switch `engine/nvf-coop-voice/Cargo.toml` to a crates.io
   version once `restsend/opus-rs` publishes a post-`91f7e865` release (`0.1.43+`).
