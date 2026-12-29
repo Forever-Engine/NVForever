@@ -1059,6 +1059,13 @@ pub fn call(g: &mut Game, ctx: &RunCtx, name: &str, on: Option<FormId>, args: &[
         // GetTexturePath: the icon (ICON) [observed: nvse-misc, pistol, stimpak, caps, the
         // Action Boy perk].
         "getmodelpath" | "geticonpath" | "gettexturepath" => {
+            if name == "getmodelpath" {
+                if let Some(target) = as_form(args.first()).or(subject) {
+                    if let Some(raw) = g.other.jip14.ref_model_raw.get(&target) {
+                        return Some(Ok(XVal::Str(raw.clone())));
+                    }
+                }
+            }
             let f = item(g, 0).unwrap_or(FormId(0));
             let sub = if name == "getmodelpath" { "MODL" } else { "ICON" };
             match record_value(g, f, sub, "").or_else(|| record_value(g, f, sub, "model")) {

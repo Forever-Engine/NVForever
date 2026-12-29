@@ -854,6 +854,52 @@ fn update3d_preserves_model_overrides_and_skips_disabled_references() {
 }
 
 #[test]
+fn setrefrmodelpath_updates_getmodelpath_immediately_and_restores_on_empty_or_omitted() {
+    let f = fixture();
+    let mut g = game(&f);
+
+    // Baseline base and reference paths.
+    assert_eq!(q(&mut g, "SetFunctionValue (GetModelPath TestBox)"), s(r"Test\Box.nif"));
+    assert_eq!(q(&mut g, "SetFunctionValue (TestBoxRef.GetModelPath)"), s(r"Test\Box.nif"));
+    assert_eq!(q(&mut g, "SetFunctionValue (TestBoxRef2.GetModelPath)"), s(r"Test\Box.nif"));
+
+    // SetRefrModelPath returns 0 and immediately updates GetModelPath before Update3D,
+    // preserving the verbatim string while keeping base and sibling refs isolated.
+    assert_eq!(q(&mut g, r#"SetFunctionValue (TestBoxRef.SetRefrModelPath "meshes\nvf_test\probe_a.nif")"#), n(0.0));
+    assert_eq!(q(&mut g, "SetFunctionValue (TestBoxRef.GetModelPath)"), s(r"meshes\nvf_test\probe_a.nif"));
+    assert_eq!(q(&mut g, "SetFunctionValue (GetModelPath TestBoxRef)"), s(r"meshes\nvf_test\probe_a.nif"));
+    assert_eq!(g.ref_model(FormId(BOX_REF)), Some(Some(r"nvf_test\probe_a.nif")));
+    assert_eq!(q(&mut g, "SetFunctionValue (GetModelPath TestBox)"), s(r"Test\Box.nif"));
+    assert_eq!(q(&mut g, "SetFunctionValue (TestBoxRef2.GetModelPath)"), s(r"Test\Box.nif"));
+
+    // Updating without leading meshes\ stores verbatim string for GetModelPath too.
+    assert_eq!(q(&mut g, r#"SetFunctionValue (TestBoxRef.SetRefrModelPath "nvf_test\probe_b.nif")"#), n(0.0));
+    assert_eq!(q(&mut g, "SetFunctionValue (TestBoxRef.GetModelPath)"), s(r"nvf_test\probe_b.nif"));
+
+    // Empty string returns 0 and restores GetModelPath to the base model path.
+    assert_eq!(q(&mut g, r#"SetFunctionValue (TestBoxRef.SetRefrModelPath "")"#), n(0.0));
+    assert_eq!(q(&mut g, "SetFunctionValue (TestBoxRef.GetModelPath)"), s(r"Test\Box.nif"));
+    assert_eq!(g.ref_model(FormId(BOX_REF)), Some(None));
+
+    // Omitted argument returns 0 and restores GetModelPath to the base model path.
+    q(&mut g, r#"TestBoxRef.SetRefrModelPath "nvf_test\probe_c.nif""#);
+    assert_eq!(q(&mut g, "SetFunctionValue (TestBoxRef.GetModelPath)"), s(r"nvf_test\probe_c.nif"));
+    assert_eq!(q(&mut g, "SetFunctionValue (TestBoxRef.SetRefrModelPath)"), n(0.0));
+    assert_eq!(q(&mut g, "SetFunctionValue (TestBoxRef.GetModelPath)"), s(r"Test\Box.nif"));
+    assert_eq!(g.ref_model(FormId(BOX_REF)), Some(None));
+
+    // Post-Update3D empty-string clear: currently clears immediately in NVForever
+    // (open post-Update3D question documented in jip-last-14.md).
+    q(&mut g, r#"TestBoxRef.SetRefrModelPath "nvf_test\probe_d.nif""#);
+    q(&mut g, "TestBoxRef.Update3D");
+    assert_eq!(g.take_rebuild_3d(), [FormId(BOX_REF)]);
+    assert_eq!(q(&mut g, "SetFunctionValue (TestBoxRef.GetModelPath)"), s(r"nvf_test\probe_d.nif"));
+    assert_eq!(q(&mut g, r#"SetFunctionValue (TestBoxRef.SetRefrModelPath "")"#), n(0.0));
+    assert_eq!(q(&mut g, "SetFunctionValue (TestBoxRef.GetModelPath)"), s(r"Test\Box.nif"));
+    assert_eq!(g.ref_model(FormId(BOX_REF)), Some(None));
+}
+
+#[test]
 fn vheyes_moon_stamps_and_queued_command() {
     files();
     let f = fixture();
