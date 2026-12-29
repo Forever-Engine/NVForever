@@ -50,8 +50,8 @@
 //! The names are fixed texts: no path, no name and nothing typed is in it.
 //! `systems running` names the systems themselves, each with its thread (system_marks.rs,
 //! #9544), those found most often first: one found in every look is the one that hangs. They
-//! are marked only when `NVF_SYSTEM_MARKS` asks for it (`1`, or `loads`: [`marks_needed`]);
-//! otherwise the line says that they are not.
+//! are marked only in the run after one that stalled, as marking costs time in every frame
+//! ([`said_stall`]); in any other the line says that they are not.
 //! While frames come it costs a dozen atomic stores a frame, and a few for each system run;
 //! the processor times and the memory are read only in a stall, by this thread.
 //!
@@ -169,14 +169,12 @@ struct Look {
     /// The spots somebody is in, with how many are.
     under_way: Vec<(&'static str, u32)>,
     systems: Vec<String>,
-    /// Why no system that began lately is named (`system_marks::unmarked`).
-    unmarked: Option<&'static str>,
 }
 
 impl Look {
     fn now() -> Look {
         let spots = nvf_waits::SPOTS.iter().chain(&nvf_play::waits::SPOTS);
-        Look { main: MAIN.name(), render: RENDER.open(), under_way: under_way(spots), systems: crate::system_marks::running(), unmarked: crate::system_marks::unmarked() }
+        Look { main: MAIN.name(), render: RENDER.open(), under_way: under_way(spots), systems: crate::system_marks::running() }
     }
 }
 
@@ -234,14 +232,13 @@ struct Looks {
     render: Tally,
     under_way: Tally,
     systems: Tally,
-    unmarked: Option<&'static str>,
     threads: Option<Vec<ThreadCpu>>,
     files: fnv_vfs::ReadStats,
 }
 
 impl Looks {
     fn start(now: Instant) -> Looks {
-        Looks { since: now, looks: 0, main: Tally::default(), render: Tally::default(), under_way: Tally::default(), systems: Tally::default(), unmarked: None, threads: threads_cpu(), files: fnv_vfs::read_stats() }
+        Looks { since: now, looks: 0, main: Tally::default(), render: Tally::default(), under_way: Tally::default(), systems: Tally::default(), threads: threads_cpu(), files: fnv_vfs::read_stats() }
     }
 
     fn add(&mut self, look: Look) {
@@ -256,19 +253,18 @@ impl Looks {
         for system in look.systems {
             self.systems.add(system, 1);
         }
-        self.unmarked = look.unmarked;
     }
 
-    /// The systems found, and whether others would have been marked.
-    fn systems(&self) -> String {
-        match self.unmarked {
-            None => self.systems.most(NAMED_SYSTEMS),
-            Some(why) if self.systems.0.is_empty() => why.to_string(),
-            Some(why) => format!("{}, others {why}", self.systems.most(NAMED_SYSTEMS)),
-        }
+    /// The systems found, or why there can be none (`system_marks::unmarked`).
+    fn systems(&self, unmarked: Option<&str>) -> String {
+        unmarked.map_or_else(|| self.systems.most(NAMED_SYSTEMS), str::to_string)
     }
 
     fn line(&self, now: Instant) -> String {
+        self.line_with(now, crate::system_marks::unmarked())
+    }
+
+    fn line_with(&self, now: Instant, systems_unmarked: Option<&str>) -> String {
         let cpu = self.threads.as_ref().zip(threads_cpu()).map_or_else(|| "unknown".to_string(), |(before, after)| threads_secs(before, &after));
         let files = fnv_vfs::read_stats().since(&self.files);
         format!(
@@ -278,13 +274,30 @@ impl Looks {
             self.main,
             self.render,
             self.under_way,
-            self.systems(),
+            self.systems(systems_unmarked),
             files.files,
             files.bytes / (1024 * 1024),
             fnv_vfs::reads_under_way(),
             MemNow::read()
         )
     }
+}
+
+/// How the lines begin that say that no frame came for a while.
+const STALLED: &str = "stall: the main loop has drawn no frame for ";
+const LOADING: &str = "loading: no frame for ";
+
+fn stalled_line(gap: f32, frames: u64) -> String {
+    format!("{STALLED}{gap:.0} s (after frame {frames})")
+}
+
+fn loading_line(gap: f32, frames: u64) -> String {
+    format!("{LOADING}{gap:.0} s under the loading screen so far (after frame {frames})")
+}
+
+/// Whether a run's log says so: the next run marks its systems (system_marks.rs).
+pub fn said_stall(log: &str) -> bool {
+    log.contains(STALLED) || log.contains(LOADING)
 }
 
 fn watch(request: &Path, dump: &Path) {
@@ -301,7 +314,7 @@ fn watch(request: &Path, dump: &Path) {
         }
         match turn {
             Some(Turn::Loading(gap)) => {
-                info!("loading: no frame for {gap:.0} s under the loading screen so far (after frame {frames})");
+                info!("{}", loading_line(gap, frames));
                 if let Some(l) = &looks {
                     info!("{}", l.line(now));
                 }
@@ -310,7 +323,8 @@ fn watch(request: &Path, dump: &Path) {
                 let ask = cfg!(windows) && !std::mem::replace(&mut w.asked, true);
                 let asked = ask && std::fs::write(request, dump.as_os_str().to_string_lossy().as_bytes()).is_ok();
                 warn!(
-                    "stall: the main loop has drawn no frame for {gap:.0} s (after frame {frames}){}",
+                    "{}{}",
+                    stalled_line(gap, frames),
                     if asked { format!("; the exit watcher is asked for a dump of the game ({})", dump.file_name().map(|n| n.to_string_lossy()).unwrap_or_default()) } else { String::new() }
                 );
                 if let Some(l) = &looks {
@@ -408,28 +422,16 @@ fn parse_stall(text: &str) -> Option<(f32, f32, bool)> {
     parts.next().is_none().then_some((after, length, render))
 }
 
-/// Whether the systems are marked after frame `frames`, `loaded` the last one under a loading
-/// screen (0: none yet): while the game starts, under a loading screen, and one frame longer,
-/// as the render thread draws a frame while the main thread is at the next.
-fn marks_needed(frames: u64, loaded: u64) -> bool {
-    frames < loaded + 2
-}
-
 /// One frame drawn in Last, and the test aid's sleep.
 pub fn frame(
     screen: Option<Res<nvf_play::loading::Loading>>,
     state: Option<Res<State<nvf_play::PlayState>>>,
     mut aid: Local<Option<Option<(f32, f32)>>>,
     mut first: Local<Option<Instant>>,
-    mut loaded: Local<u64>,
 ) {
     let loading = screen.is_some_and(|s| s.active()) || state.is_some_and(|s| *s.get() == nvf_play::PlayState::Loading);
     let frames = (HEARTBEAT.load(Ordering::Relaxed) >> 1) + 1;
     HEARTBEAT.store((frames << 1) | u64::from(loading), Ordering::Relaxed);
-    if loading {
-        *loaded = frames;
-    }
-    crate::system_marks::keep(marks_needed(frames, *loaded));
     let start = *first.get_or_insert_with(Instant::now);
     let at = aid.get_or_insert_with(|| test_stall().filter(|(.., render)| !render).map(|(after, length, _)| (after, length)));
     if let Some((after, length)) = *at {
@@ -528,9 +530,9 @@ mod tests {
         assert_eq!(under_way([&COMPILING, &NOBODY].iter()), []);
         for (i, main) in ["Update", "waiting", "waiting"].into_iter().enumerate() {
             let _inside: Vec<_> = (0..i).map(|_| COMPILING.enter()).collect();
-            l.add(Look { main, render: vec!["PrepareAssets", "Prepare"], under_way: under_way([&COMPILING, &NOBODY].iter()), systems: vec![format!("main thread in Update: s{}", i.min(1))], unmarked: None });
+            l.add(Look { main, render: vec!["PrepareAssets", "Prepare"], under_way: under_way([&COMPILING, &NOBODY].iter()), systems: vec![format!("main thread in Update: s{}", i.min(1))] });
         }
-        let line = l.line(start + Duration::from_secs(9));
+        let line = l.line_with(start + Duration::from_secs(9), None);
         let head = "stall: in 3 looks over 9.0 s: main thread: Update 1, waiting 2; render thread, sets open: PrepareAssets 3, Prepare 3; under way: compiling 2 (up to 2); systems running: main thread in Update: s1 2, main thread in Update: s0 1; processor s: ";
         assert!(line.starts_with(head), "{line}");
         assert!(line.contains("; files read ") && line.contains("process private"), "{line}");
@@ -538,21 +540,22 @@ mod tests {
     }
 
     #[test]
-    fn a_stall_in_play_says_that_the_systems_were_not_marked() {
-        let look = |systems: &[&str], unmarked| Look { main: "Update", render: vec![], under_way: vec![], systems: systems.iter().map(|s| s.to_string()).collect(), unmarked };
+    fn a_line_without_marks_says_so() {
         let mut l = Looks::start(Instant::now());
-        l.add(look(&[], None));
-        assert_eq!(l.systems(), "nothing", "marked, and none runs");
-        l.add(look(&[], Some("not marked in play")));
-        assert_eq!(l.systems(), "not marked in play");
-        l.add(look(&["a"], Some("not marked in play")));
-        assert_eq!(l.systems(), "a 1, others not marked in play", "it began while they were marked");
+        assert_eq!(l.systems(None), "nothing", "marked, and none runs");
+        assert_eq!(l.systems(Some("not marked")), "not marked");
+        l.systems.add("a", 1);
+        assert_eq!(l.systems(None), "a 1");
     }
 
+    /// What the next start looks for in this run's log are the lines the watch writes.
     #[test]
-    fn systems_are_marked_at_the_start_and_under_a_loading_screen() {
-        assert_eq!([1, 2, 3].map(|frame| marks_needed(frame, 0)), [true, false, false], "the start, the first frame drawn during the second");
-        assert_eq!([80, 81, 82].map(|frame| marks_needed(frame, 80)), [true, true, false], "the last under the screen is drawn during the next");
+    fn a_log_with_a_stall_is_known() {
+        assert!(!said_stall("INFO stall watch: a thread watches\nINFO loading screen up\n"));
+        assert!(said_stall(&format!("INFO x\nWARN {}\n", stalled_line(10.2, 80))));
+        assert!(said_stall(&format!("INFO {}\n", loading_line(8.4, 80))));
+        assert_eq!(stalled_line(10.2, 80), "stall: the main loop has drawn no frame for 10 s (after frame 80)");
+        assert_eq!(loading_line(8.4, 80), "loading: no frame for 8 s under the loading screen so far (after frame 80)");
     }
 
     #[test]
