@@ -5235,8 +5235,9 @@ and names its functions `vc_m2_*`); a run draws with it and nothing else.
     physical_ibl.rs; the values design]: outdoors, with the archetype clouds active, three compute passes
     rewrite the Physical environment map in place (`nvf_cloud_ibl`): a 10-step march of the maps and the
     height table with the shadow field plus the cirrus over the clear sky and ground cube (32x32 a face),
-    the sun's disc and aureole dimmed by the clouds' transmittance; a 32-tap diffuse convolution (16x16 a
-    face); a GGX prefilter of specular levels 1 to 4. It runs every 12 frames (`CLOUD_IBL_REFRESH_INTERVAL`)
+    the sun's disc and aureole dimmed by the clouds' transmittance; a diffuse convolution (16x16 a face)
+    over every 2x2 cell of that cube, so that a lit cloud's edge cannot fall between samples and draw
+    bands on faces and arms (#10284; it was 32 point samples); a GGX prefilter of specular levels 1 to 4. It runs every 12 frames (`CLOUD_IBL_REFRESH_INTERVAL`)
     and at once when the clear-sky cubes are rewritten, when the camera has moved over 2,500 units, when
     the cloud amount has moved by over 0.015, and during a flash; when the clouds go, the CPU's clear-sky
     cubes are written back. A visual preset reaches it only through the environment map's intensity
