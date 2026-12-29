@@ -78,7 +78,7 @@ impl Plugin for FrameTelemetryPlugin {
                     .after(crate::frame_pace::ApplyFramePace)
                     .after(crate::window_mode::ApplyWindowMode)
                     .after(crate::world::loading_gate)
-                    .after(crate::handoff::reveal),
+                    .after(crate::handoff::reveal::<crate::world::Streamer>),
                 TelemetrySystems::Collect.after(TelemetrySystems::Producers),
             ),
         )

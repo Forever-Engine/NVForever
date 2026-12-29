@@ -85,7 +85,7 @@ Code: `graphics.rs` (preset, switches, applying them), `ssao.rs`/`ssao.wesl`,
 `settings.rs`.
 
 [design: `engine/nvf-play/src/graphics_resume.rs`, `settings.rs`, `pause.rs`;
-`engine/nvforever/src/settings.rs`, `pipeline_gate.rs`] **Resuming after graphics edits
+`engine/nvf-platform/src/settings.rs`, `pipeline_gate.rs`] **Resuming after graphics edits
 (pipeline portion of #1820).** Effective edits to the registered renderer rows latch for
 the pause session, including Defaults. Continue, Esc and the timed resume aid use one
 request. An unchanged session resumes immediately. A changed session keeps

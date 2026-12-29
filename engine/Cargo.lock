@@ -6021,6 +6021,40 @@ dependencies = [
 ]
 
 [[package]]
+name = "nvf-platform"
+version = "0.10.1"
+dependencies = [
+ "ash",
+ "bevy",
+ "bevy_egui",
+ "bevy_winit",
+ "clap",
+ "fnv-font",
+ "fnv-install",
+ "fnv-save",
+ "fnv-util",
+ "fnv-world",
+ "jni 0.21.1",
+ "libc",
+ "mimalloc",
+ "nvf-assets",
+ "nvf-build",
+ "nvf-cli",
+ "nvf-codemods",
+ "nvf-dlss-files",
+ "nvf-play",
+ "nvf-tool-kit",
+ "rfd",
+ "serde_json",
+ "tempfile",
+ "toml",
+ "uuid",
+ "wgpu",
+ "windows-sys 0.61.2",
+ "winit",
+]
+
+[[package]]
 name = "nvf-play"
 version = "0.10.1"
 dependencies = [
@@ -6270,6 +6304,7 @@ dependencies = [
  "nvf-coop-voice",
  "nvf-dlss-files",
  "nvf-minigames",
+ "nvf-platform",
  "nvf-play",
  "nvf-play-photo",
  "nvf-rtgi",

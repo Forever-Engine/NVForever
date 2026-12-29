@@ -105,6 +105,13 @@ system's are not changed by this. Without `--mod-layer`, the engine's `mod_folde
 also omits `not_a_mod_folder` directories [design: maintainer decision on #7235,
 2026-12-29]. A mod cannot be renamed to one of these names.
 
+## Hidden files (`.mohidden`)
+
+[design] Files and directories whose name ends in `.mohidden` (case-insensitive) are skipped
+by loose-file VFS indexing and nested archive scans (`fnv-vfs`), plugin scans
+(`fnv-install::plugins::skip_plugin_dir`), and `fnv-game::mod_files` disk queries (maintainer
+decision on #7235, 2026-12-29).
+
 ## Archives in mods
 
 A `.bsa` at a mod's root is visible in the merged `Data` under usvfs, and the game loads the
@@ -118,6 +125,12 @@ archives its `SArchiveList` names. NVForever mounts them the same way (#1526 pha
   shipped default list. A list that leaves out a base archive gets a warning, since its
   files will be missing. Under `--mo2`, `NVForever.ini`'s `[Archive] SArchiveList` is not
   read at all: the VFS takes one list per run, and the profile's is the game's.
+- [design] Without `--mo2`, passing `--profile <name>` reads `<home>/profiles/<name>/archives.txt`
+  (validated as a single folder segment under `<home>/profiles`, preserving line order with
+  case-insensitive deduplication; maintainer decision on #7235, 2026-12-29). Precedence:
+  `NVF_ARCHIVE_ORDER` > non-empty profile `archives.txt` > `NVForever.ini` `SArchiveList` >
+  shipped default. Launcher-side order preservation in `write_profile_side` and passing
+  `--profile` on launch follow after `#10610`.
 - A name is opened from the highest layer that has it: the overwrite folder, then the mods
   from the highest priority down, then `Data`. A mod's copy of `Fallout - Meshes.bsa` thus
   replaces the game's, as usvfs' merged folder shows one file. A mod archive the list does

@@ -4557,7 +4557,10 @@ fn log_event(data: &GameData, errors: &mut crate::script_error_log::ScriptErrorL
         EventKind::LineEnded { speaker, info, cut } => info!("script: {} {} line {}", n(*speaker), if *cut { "cut" } else { "ended" }, n(*info)),
         EventKind::ItemAdded { to, item, count, .. } => debug!("script: {count} x {} added to {}", n(*item), n(*to)),
         EventKind::ItemRemoved { from, item, count, .. } => debug!("script: {count} x {} removed from {}", n(*item), n(*from)),
-        EventKind::Unhandled { name, unit, .. } => debug!("script: unhandled {name} in {unit}"),
+        EventKind::Unhandled { opcode, name, unit } => match crate::dialogue::unbuilt_condition_line(opcode, name, unit) {
+            Some(line) => warn!("{line}"),
+            None => debug!("script: unhandled {name} in {unit}"),
+        },
         EventKind::ScriptError { unit, error } => {
             if let Some(line) = errors.line(unit, error) {
                 warn!("{line}");

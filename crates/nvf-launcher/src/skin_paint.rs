@@ -1654,6 +1654,7 @@ pub(crate) mod tests {
             ("top_bar", p.panel, p.accent_text, p.text),
             ("top_bar", p.panel, p.weak, p.text),
             (bottom, p.panel, p.weak, p.text),
+            (bottom, p.panel, p.accent_text, p.text),
             (bottom, p.panel, p.good, p.good),
             (bottom, p.panel, p.bad, p.bad),
             ("message_frame", p.panel, p.good, p.good),

@@ -348,6 +348,18 @@ baseline = ["android-start-options"]
 dir = "engine/nvf-viewer"
 none = "The model viewer is a program of its own; no smoke scenario starts it."
 
+[[rule]]
+name = "nvf-platform"
+why = "Keep settings round-trip coverage on uncovered nvf-platform files without pushing engine/nvf-play/src/coop_* past MOST_PER_FILE (50) via the reverse dependency edge."
+paths = ["engine/nvf-platform/"]
+scenarios = ["settings-write", "settings-read", "save-load"]
+
+# nvforever contributes its baseline as a direct dependent. Keeping only save-load here
+# avoids pushing engine/nvf-play/src/coop_* past MOST_PER_FILE (50).
+[[crate]]
+dir = "engine/nvf-platform"
+baseline = ["save-load"]
+
 [[crate]]
 dir = "engine/nvforever"
 baseline = ["load-phases-goodsprings", "new-game-pipeline-gate", "frame-generation", "save-write", "save-load"]

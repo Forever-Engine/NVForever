@@ -4951,6 +4951,7 @@ impl Core {
                         | AiEvent::ToDoor { .. }
                         | AiEvent::Warn { .. }
                         | AiEvent::Close { .. }
+                        | AiEvent::GoesForNoticed { .. }
                         | AiEvent::Pace { .. }
                         | AiEvent::NoPost { .. }
                         | AiEvent::PostFailed { .. }
@@ -5370,6 +5371,13 @@ fn describe(data: &GameData, world: &WorldData, e: &AiEvent) -> String {
         AiEvent::Search { about, to, away, length } => format!(
             "searches for {} at ({:.0}, {:.0}, {:.0}): {away:.0} units away, {length:.0} units to go",
             if *about == FormId::PLAYER_REF { "the player".to_string() } else { n(about) },
+            to[0],
+            to[1],
+            to[2]
+        ),
+        AiEvent::GoesForNoticed { target, to, away, length } => format!(
+            "only notices {} and walks at them, to ({:.0}, {:.0}, {:.0}): {away:.0} units away, {length:.0} units to go",
+            if *target == FormId::PLAYER_REF { "the player".to_string() } else { n(target) },
             to[0],
             to[1],
             to[2]

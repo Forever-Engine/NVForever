@@ -3655,6 +3655,10 @@ pub struct Game<'a> {
     /// frame, nvf-play `coop_talk`; empty outside a session). Only the players' hits
     /// hurt them meanwhile, or nobody's ([`Game::coop_talk_kill`]; `combat::talk_guard`).
     pub coop_talking: BTreeSet<FormId>,
+    /// Those of [`Game::coop_talking`] that another player talks to (set with it): one of
+    /// these stays in it when this game's own talk with the same actor ends
+    /// ([`Game::end_dialogue_as`]).
+    pub coop_talking_others: BTreeSet<FormId>,
     /// A co-op guest without Party mode: the actors whose StartConversation with this
     /// player was refused (the talk is the host's, [`Game::open_dialogue`]), with when
     /// (game seconds); E on one of them says to wait for the host
@@ -3676,6 +3680,9 @@ pub struct Game<'a> {
     /// said has finished ([`Game::break_off_after_line`]: the player walked away); taken
     /// when the line ends or the conversation does. Not saved.
     pub(crate) break_after_line: Option<&'static str>,
+    /// Actors whose talk with the player the world cut short, and when
+    /// ([`Game::offer_cut_talk_again`]). Not saved.
+    pub(crate) cut_talks: BTreeMap<FormId, f64>,
     /// The line the player chose last in this conversation (or the failure line a Fallout 3
     /// speech challenge said instead), while it is said: cut by the conversation's end, it
     /// still teaches its Add Topics ([`Game::end_dialogue_as`], #10550). Not saved.
@@ -5212,6 +5219,7 @@ impl<'a> Game<'a> {
             // order's scripts use NIF block functions (docs/design/nif-blocks.md, #5247).
             scene: {
                 let mut scene = crate::nif_blocks::SceneMirror::for_load_order(data.scripts_use_nif_blocks());
+                scene.set_needs_bounds(data.scripts_use_ni_bounds());
                 for m in data.attached_models() {
                     scene.want_model(m);
                 }
@@ -5476,11 +5484,13 @@ impl<'a> Game<'a> {
             package_talks: BTreeMap::new(),
             last_line_ending: false,
             coop_talking: BTreeSet::new(),
+            coop_talking_others: BTreeSet::new(),
             coop_host_talks: BTreeMap::new(),
             conversation_held: BTreeMap::new(),
             conversation_restarts: BTreeMap::new(),
             last_line_said: None,
             break_after_line: None,
+            cut_talks: BTreeMap::new(),
             chosen_line: None,
             greeted_in: None,
             coop_talk_kill: true,
@@ -6490,6 +6500,9 @@ impl<'a> Game<'a> {
     pub(crate) fn note_runtime_unit(&mut self, unit: &Compiled) {
         if !self.scene.tells_created_trees() && crate::nif_blocks::NifCallFinder::new(&self.data.table).program(&unit.program) {
             self.scene.set_nif_scripts();
+        }
+        if !self.scene.needs_bounds() && crate::nif_blocks::NifCallFinder::for_bounds(&self.data.table).program(&unit.program) {
+            self.scene.set_needs_bounds(true);
         }
     }
 
@@ -7891,12 +7904,17 @@ impl<'a> Game<'a> {
             .into_iter()
             .filter(|(id, _)| (id.0 >> 24) != 0xFF)
             .collect();
-        // A runtime clone's id can name another form after the load, so its keywords go.
+        // A runtime clone's id can name another form after the load, so its keywords and
+        // temporary form-list snapshots go.
         let keywords = std::mem::take(&mut self.jip2.keywords)
             .into_iter()
             .filter(|(id, _)| self.data.sigs.contains_key(id))
             .collect();
-        Session { handlers, jip_handlers, main_loop, jip_registrars, jip_seq, jip_temp: std::mem::take(&mut self.ext.jip_temp).for_session(), restarted_seen: std::mem::take(&mut self.restarted_seen), handler_seq: self.handler_seq, pp, itr_kept: std::mem::take(&mut self.other.itr.kept), temp_particles: self.take_temp_particle_requests(), sr_registered, jip_kept: std::mem::take(&mut self.jip.kept), dialogue_edits: self.dialogue_edits.for_session(), save_files: std::mem::take(&mut self.save_files), kept_calls: self.take_kept_calls(), list_edits: std::mem::take(&mut self.list_edits), owner_ranks: std::mem::take(&mut self.other.owner_ranks), destruction: std::mem::take(&mut self.other.jip6.destruction), perk_edits: std::mem::take(&mut self.lu3.perk_edits), ref_radius: std::mem::take(&mut self.other.lutana.ref_radius), radiation: std::mem::take(&mut self.showoff.radiation), terminal_password_notes: std::mem::take(&mut self.terminals.password_notes), package_overrides, zone_changes: std::mem::take(&mut self.other.zone_changes), base_field_overrides, effect_edits: self.take_effect_edits(), acbs_flags, power_armor, playable_overrides, drivables_encounters: std::mem::take(&mut self.other.drivables.encounters), drivables_references: std::mem::take(&mut self.other.drivables.references), drivables_specs: std::mem::take(&mut self.other.drivables.lifecycle_specs), jippp_nodes, lev_actors: std::mem::take(&mut self.other.lev_actors), lev_flags: std::mem::take(&mut self.other.lev_flags), keywords, ..session }
+        let list_edits = std::mem::take(&mut self.list_edits)
+            .into_iter()
+            .filter(|(id, _)| !crate::ext_state::nvse_data::is_clone_alias(*id) && !self.clones.contains_key(id))
+            .collect();
+        Session { handlers, jip_handlers, main_loop, jip_registrars, jip_seq, jip_temp: std::mem::take(&mut self.ext.jip_temp).for_session(), restarted_seen: std::mem::take(&mut self.restarted_seen), handler_seq: self.handler_seq, pp, itr_kept: std::mem::take(&mut self.other.itr.kept), temp_particles: self.take_temp_particle_requests(), sr_registered, jip_kept: std::mem::take(&mut self.jip.kept), dialogue_edits: self.dialogue_edits.for_session(), save_files: std::mem::take(&mut self.save_files), kept_calls: self.take_kept_calls(), list_edits, owner_ranks: std::mem::take(&mut self.other.owner_ranks), destruction: std::mem::take(&mut self.other.jip6.destruction), perk_edits: std::mem::take(&mut self.lu3.perk_edits), ref_radius: std::mem::take(&mut self.other.lutana.ref_radius), radiation: std::mem::take(&mut self.showoff.radiation), terminal_password_notes: std::mem::take(&mut self.terminals.password_notes), package_overrides, zone_changes: std::mem::take(&mut self.other.zone_changes), base_field_overrides, effect_edits: self.take_effect_edits(), acbs_flags, power_armor, playable_overrides, drivables_encounters: std::mem::take(&mut self.other.drivables.encounters), drivables_references: std::mem::take(&mut self.other.drivables.references), drivables_specs: std::mem::take(&mut self.other.drivables.lifecycle_specs), jippp_nodes, lev_actors: std::mem::take(&mut self.other.lev_actors), lev_flags: std::mem::take(&mut self.other.lev_flags), keywords, ..session }
     }
 
     /// Take over what lasts for the session ([`Game::take_session`]).
@@ -14450,7 +14468,7 @@ impl Host for Exec<'_, '_> {
 
     fn members(&mut self, form: u32) -> Option<Vec<u32>> {
         let f = FormId(form);
-        if self.game.data.sig(f) == Some(*b"FLST") {
+        if self.game.is_form_list(f) {
             return Some(functions::list_members(self.game, f).into_iter().map(|m| m.0).collect());
         }
         // A container's items, one temporary reference per kind of item [documented:

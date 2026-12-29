@@ -39,10 +39,15 @@ Tags as in the spec notes: [documented: source], [observed], [hypothesis], and
 - A hostile **noticed** (above fSneakNoticedMin −20, at or below 0) puts an **alarm** on
   the actor's alert list at the hostile's position, with the detection value as its
   size. While the hostile stays noticed the alarm follows it and does not run out (the
-  documented re-centring). Normal → **Alert**.
+  documented re-centring). Normal → **Alert**. A **player** it notices now it does not search
+  for: they are its combat target and it walks at them, weapon out, calling nobody and holding
+  its fire (`Game::goes_for_noticed`, #10426; actor-behaviour.md §2.3) [observed; the held fire:
+  hypothesis].
 - A hostile **detected** (above 0) goes on the target list. From any state → **Combat**.
   Between NPCs and creatures one that is **noticed** with nothing solid between counts as
-  detected here (`Game::fights_on_notice`, #9213; actor-behaviour.md §2.3) [observed].
+  detected here (`Game::fights_on_notice`, #9213; actor-behaviour.md §2.3) [observed], but one
+  that is neutral, attacked only for its attacker's Very Aggressive nature, means nothing until
+  it is detected (`Game::neutral_only_noticed`, #10426).
 - **Events** (§4) the actor hears and **hurts** from a hostile are alarms too.
   Two attacks go **straight to Combat** [observed: `p60c_hit_from_range_out_9445` and `_in`,
   `p60e_far_hits_and_wide_shots_9445`, `p60b_gunfire_at_range_out_9445` and `_in`,
@@ -292,6 +297,11 @@ original does: observer check 9602-fired-at-when-the-target-dies]:
   its weapon; back in Normal it holsters it [documented: Alert is "weapon out"].
 - **Head**: in Alert and Lost it looks at its latest alarm (chest height), in Combat at its
   target; never over a look something else set (a conversation, a script's Look).
+- **Going for a noticed player** (`Ai::noticed_step`, #10426): in Alert, while it notices a
+  player, the actor walks at their latest measured place, the way planned again as they move, and
+  stands facing them within 128 units (`NOTICED_STOP`) [design: that distance]. It searches
+  instead with no way there (tried again every 2 s, so one it cannot reach is given up as below),
+  and once it notices them no more. Logged `only notices the player and walks at them`.
 - **Searching** (`fnv_ai::alert`, actors run on their packages): in Alert and Lost the
   actor leaves furniture, walks to its latest alarm, looks about there for 4 s, then
   searches on: at the alarm again if it has moved more than 64 units, else at a random
@@ -484,7 +494,7 @@ actor on a Guard package engages a near player and stands for a far one).
 | Function | Now | Source |
 |---|---|---|
 | IsInCombat | 1 in Alert, Combat and Lost; for the player, 1 while an actor in a combat state has the player on its target or alert list | [documented: Category:Detection; GECK wiki IsInCombat, "will return 1 if enemies are actively searching for the player"] |
-| GetCombatTarget | in Combat and Lost: ITR's ForceCombatTarget, else the detected target with the highest value; while it detects none, the target it fought last, kept while that lives and is on its target or alert list (let go on death, `forget`, StopCombat, a new target, Normal); else none. Conditions run on Combat Target and the extender queries that ask for it read the same (`Game::combat_target_of`) | which of several: [engineering choice]; kept while unseen: [observed: npc-behaviour-compare.md §11, the original kept the player as combat target with GetDetected player 0]; when it lets go: [design, #2121], how long the original keeps it: #2010 |
+| GetCombatTarget | in Alert: a player it notices now [observed: #10426]; in Combat and Lost: ITR's ForceCombatTarget, else the detected target with the highest value; while it detects none, the target it fought last, kept while that lives and is on its target or alert list (let go on death, `forget`, StopCombat, a new target, Normal); else none. Conditions run on Combat Target and the extender queries that ask for it read the same (`Game::combat_target_of`) | which of several: [engineering choice]; kept while unseen: [observed: npc-behaviour-compare.md §11, the original kept the player as combat target with GetDetected player 0]; when it lets go: [design, #2121], how long the original keeps it: #2010 |
 | GetCurrentAIProcedure / GetCurrentAIPackage | Combat, Lost and Alert read COMBAT 13 / 5 (our Lost searches underneath) | Combat and Lost: [observed: npc-behaviour-compare.md §11, SEARCH and SEARCH_FOR_ATTACKER never appeared, an unseen target kept procedure COMBAT]; Alert: [observed: #7391's capture, a never-detected LvlFiendGun read 5 / 13 throughout, npc-behaviour-compare.md §11] |
 | CreateDetectionEvent | queues an event at the calling reference (§4) | [documented] |
 | SetAlert / GetIsAlerted | SetAlert's flag is kept on the reference (savebaked); GetIsAlerted is 1 with it or ITR's SetAlertNS, nothing else: not for a combat state (`Game::is_alerted`) | [documented: "purely an animation state"]; not in combat: [observed: GetIsAlerted 0 in every sample, 14,312 of them in combat, npc-behaviour-compare.md §11; owner-decision-captures.md od_15] |
