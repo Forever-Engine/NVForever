@@ -299,3 +299,7 @@ NVForever implements a clean-room `CCC*` HUD bridge in `crates/fnv-extender/src/
   reference or the base form; SetContainerOpenSound on a reference changes the base) but
   not built here: an outside contributor's pull request (#2300) covers them.
 - The other 208 registered commands with no row (§1) are not called by either list.
+
+## Wave 2 Top-20 Real-Mod Review Live Observation (2026-12-29)
+
+- **`GetCenterPos` unrotated bounds and axis syntax** [observed 2026-12-29, Fallout: New Vegas 1.4.0.525 (`040020D0`) + `xNVSE 6.4.9` + `JIP LN 57.30` + `JohnnyGuitar 528` + `ShowOffNVSE 184`, 10 official base masters, isolated staging in `GSDocMitchellHouse` (`0x00103DF9`), catalog `tools/capture/nvse/catalogs/review_grad_top20_wave2_20261229.json`; no DLL or source consulted]: rotating a placed furniture reference (`0x001055B8`) by 90 degrees around Z left `(GetCenterPos X/Y - GetPos X/Y)` unchanged (`rot0 == rot90`), confirming unrotated bounds center; `Player` and a placed static marker (`0x00000034`) also returned non-zero center offsets (so missing-bounds behavior remains open), and numeric axis `88` failed to compile (`numC=0`) (`PROBE|w2_10_getcenterpos|mk=0.0,16.0,66.5|pz=66.2|rot0=0.00,22.00|rot90=0.00,22.00|numC=0`).

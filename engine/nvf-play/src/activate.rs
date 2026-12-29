@@ -1353,7 +1353,7 @@ pub(crate) fn activate(
     script: Option<ResMut<crate::script::ScriptState>>,
     locks: Option<Res<crate::control::ControlLocks>>,
     stats: Option<ResMut<crate::control::LockStats>>,
-    (mut mines, mut disarm_rolls, mut hold, mut used, (match_tables, match_extra, p2c, p3b, player), mut bottles, mut keys_used, mut sips, (mut staged, location, staged_phys, real, crossing_hold, idle_hold)): (Option<ResMut<crate::mines::Mines>>, Local<u64>, Local<Option<(u32, f32, bool)>>, Option<ResMut<Messages<crate::ItemUsed>>>, (Option<Res<crate::coop_tables::Tables>>, Option<Res<crate::extra_games::ExtraGames>>, Option<Res<crate::codemod_p2c::Phase2cBridge>>, Option<Res<crate::codemod_p3b::Phase3bBridge>>, Option<Res<Player>>), Option<MessageWriter<crate::drink_world::BottleUsed>>, Option<MessageWriter<crate::lockpick::KeyUsed>>, Local<SipPace>, SeamlessDoor),
+    (mut mines, mut disarm_rolls, mut hold, mut used, (match_tables, match_extra, p2c, p3b, player), mut bottles, mut keys_used, mut sips, (mut staged, location, staged_phys, real, crossing_hold, idle_hold)): (Option<ResMut<crate::mines::Mines>>, Local<u64>, Local<Option<(u32, f32, bool)>>, Option<ResMut<Messages<crate::ItemUsed>>>, (Option<Res<crate::coop_tables::Tables>>, Option<Res<crate::extra_games::ExtraGames>>, Option<Res<crate::codemod_p2c::Phase2cBridge>>, Option<Res<crate::codemod_p3b::Phase3bBridge>>, Option<Res<Player>>), Option<MessageWriter<crate::minigame_hooks::BottleUsed>>, Option<MessageWriter<crate::lockpick::KeyUsed>>, Local<SipPace>, SeamlessDoor),
 ) {
     // A reference queued by a lock just opened, or by the perks' choice list answered
     // with the default action: activated as if E were pressed on it.
@@ -1666,19 +1666,19 @@ pub(crate) fn activate(
         return;
     }
     // A darts board, a Five Finger Fillet knife or a pool table in a co-op session with the
-    // extra games on: the co-op match opens on the activation (`crate::minigames`,
-    // `crate::pool`), the mod's own script is left alone. Single player never gets here.
-    if crate::coop_tables::native_on(match_tables.as_deref(), match_extra.as_deref()) && crate::minigames::claims(&sim, t.form_id) {
+    // extra games on: the co-op match opens on the activation (`nvf_minigames::minigames`,
+    // `nvf_minigames::pool`), the mod's own script is left alone. Single player never gets here.
+    if crate::coop_tables::native_on(match_tables.as_deref(), match_extra.as_deref()) && crate::minigame_hooks::claims_match_table(&sim, t.form_id) {
         sounds.write(crate::world_sounds::Activated { reference: t.form_id });
         info!("activate 0x{:08X} {}: a co-op match table, played natively", t.form_id, t.name);
         return;
     }
-    // A drinking contest's bottle: the contest's stake page (`crate::drink_world`), never taken
+    // A drinking contest's bottle: the contest's stake page (`nvf_minigames::drink_world`), never taken
     // or drunk from.
     if fnv_game::drink_table::bar_of_bottle(FormId(t.form_id)).is_some() {
         info!("activate 0x{:08X} {}: a drinking contest's bottle", t.form_id, t.name);
         if let Some(b) = bottles.as_mut() {
-            b.write(crate::drink_world::BottleUsed { bottle: t.form_id });
+            b.write(crate::minigame_hooks::BottleUsed { bottle: t.form_id });
         }
         return;
     }
