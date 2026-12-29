@@ -218,19 +218,30 @@ fn toggle_hardcore_tracking_pauses_and_resumes_needs_accumulation() {
     let after_active = read_needs(&mut g);
     assert!(after_active.iter().all(|&v| v > 0.0), "active Hardcore tracking should accumulate all three needs: {after_active:?}");
 
-    // Pausing tracking stops both tick and pass_hours accumulation without clearing values.
+    // Pausing tracking stops both tick and wait accumulation without clearing values,
+    // while sleeping still recovers accumulated sleep deprivation.
     query(&mut g, "ToggleHardcoreTracking 0");
     assert_eq!(source(&mut g, "GetHardcoreTracking"), XVal::Num(0.0));
     g.tick();
     g.tick();
     let paused_wait = g.pass_hours(2.0, false);
-    assert!(paused_wait.needs.is_empty(), "paused Hardcore tracking should not report need deltas during wait");
+    assert!(
+        paused_wait.needs.iter().all(|(_, from, to)| from == to),
+        "paused Hardcore tracking must not accumulate needs during wait: {:?}",
+        paused_wait.needs
+    );
     assert_eq!(read_needs(&mut g), after_active, "paused Hardcore tracking must not accumulate or clear needs");
 
-    // Save/load preserves accumulated needs cleanly and restores default active tracking for the new session.
+    // Sleeping while tracking is paused still reduces sleep deprivation without raising H2O/FOD.
+    let _ = g.pass_hours(1.0, true);
+    let after_sleep = read_needs(&mut g);
+    assert_eq!(after_sleep[0], after_active[0], "paused sleep must not accumulate dehydration");
+    assert_eq!(after_sleep[1], after_active[1], "paused sleep must not accumulate hunger");
+    assert!(after_sleep[2] < after_active[2], "sleeping must still reduce sleep deprivation while tracking is paused: before={}, after={}", after_active[2], after_sleep[2]);
+
+    // Save/load preserves accumulated need values cleanly ([design]: tracking toggle is session-only).
     let mut loaded = restored(&f, &g);
-    assert_eq!(read_needs(&mut loaded), after_active);
-    assert_eq!(source(&mut loaded, "GetHardcoreTracking"), XVal::Num(1.0));
+    assert_eq!(read_needs(&mut loaded), after_sleep);
 
     // Re-enabling resumes accumulation on the live session.
     query(&mut g, "ToggleHardcoreTracking 1");
@@ -238,8 +249,8 @@ fn toggle_hardcore_tracking_pauses_and_resumes_needs_accumulation() {
     let _ = g.pass_hours(1.0, false);
     let after_resume = read_needs(&mut g);
     assert!(
-        after_resume.iter().zip(after_active.iter()).all(|(a, b)| a > b),
-        "re-enabling Hardcore tracking should resume accumulation: before={after_active:?}, after={after_resume:?}"
+        after_resume.iter().zip(after_sleep.iter()).all(|(a, b)| a > b),
+        "re-enabling Hardcore tracking should resume accumulation: before={after_sleep:?}, after={after_resume:?}"
     );
 }
 

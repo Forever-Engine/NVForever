@@ -207,8 +207,9 @@ impl Game<'_> {
         self.age_radiation_zones(seconds);
         let effects_ended = started.iter().filter(|id| !self.effects.iter().any(|e| e.id == **id)).count();
         let mut needs = Vec::new();
-        if self.hardcore_tracking_active() {
+        if self.hardcore() {
             let from: Vec<f64> = NEEDS.iter().map(|n| fa::actor_value(self, p, n.0).unwrap_or(0.0)).collect();
+            let tracking = self.hardcore_tracking_active();
             let mut left = hours.max(0.0);
             while left > 0.0 {
                 let step = left.min(1.0);
@@ -217,8 +218,10 @@ impl Game<'_> {
                     if sleeping && code == SLEEP_DEPRIVATION {
                         self.shift_need(code, -SLEEP_RECOVERY_PER_HOUR * step);
                     }
-                    let by = self.need_hour_points(code, step);
-                    self.shift_need(code, by);
+                    if tracking {
+                        let by = self.need_hour_points(code, step);
+                        self.shift_need(code, by);
+                    }
                 }
             }
             for (i, (code, _, _)) in NEEDS.into_iter().enumerate() {
