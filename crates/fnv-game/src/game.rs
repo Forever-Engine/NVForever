@@ -4924,6 +4924,52 @@ impl fnv_script::compile::Env for GameEnv<'_, '_> {
     }
 }
 
+/// [`GameEnv`] for a typed console line: a FormID in front of a dot (`104f0a.Function`)
+/// names that reference, with or without `0x` and leading zeros, as it does for the
+/// commands the console reads word by word (`functions::console::form`, #10629). A mod's
+/// source keeps the compiler's own rules (docs/spec-notes/script-compiler.md §4).
+struct ConsoleEnv<'g, 'a> {
+    game: GameEnv<'g, 'a>,
+    /// Each FormID the line has in front of a dot, as it is written there.
+    receivers: Vec<(String, u32)>,
+}
+
+impl<'g, 'a> ConsoleEnv<'g, 'a> {
+    fn new(g: &'g Game<'a>, src: &str) -> Self {
+        let known = |id: FormId| id == FormId::PLAYER_REF || g.data.sig(id).is_some() || g.world.peek(id).is_some();
+        let receivers = fnv_script::compile::lex::tokens(src)
+            .iter()
+            .filter(|t| t.kind == fnv_script::compile::lex::Kind::Word)
+            .filter_map(|t| t.text.split_once('.'))
+            .filter_map(|(head, _)| Some((head.to_string(), crate::functions::console::hex_form_id(head).filter(|&id| known(id))?.0)))
+            .collect();
+        ConsoleEnv { game: GameEnv { g }, receivers }
+    }
+}
+
+impl fnv_script::compile::Env for ConsoleEnv<'_, '_> {
+    fn form(&self, editor_id: &str) -> Option<fnv_script::compile::FormInfo> {
+        // An Editor ID made of hex digits wins, as in `functions::console::form`.
+        self.game.form(editor_id).or_else(|| {
+            let form = self.receivers.iter().find(|(name, _)| name.eq_ignore_ascii_case(editor_id))?.1;
+            // A reference made during play has no record of its own.
+            Some(self.game.info(form).unwrap_or(fnv_script::compile::FormInfo { form, sig: *b"REFR" }))
+        })
+    }
+    fn info(&self, form: u32) -> Option<fnv_script::compile::FormInfo> {
+        self.game.info(form)
+    }
+    fn editor_id(&self, form: u32) -> Option<String> {
+        self.game.editor_id(form)
+    }
+    fn local_form(&self, local: u32) -> Option<u32> {
+        self.game.local_form(local)
+    }
+    fn script_vars(&self, form: u32) -> Option<Vec<fnv_script::VarDecl>> {
+        self.game.script_vars(form)
+    }
+}
+
 /// Canonical lowercase event name for xNVSE handler storage, lookup, removal, and
 /// dispatch: `OnEquip` aliases `OnActorEquip` (`onactorequip`) and `OnUnequip` aliases
 /// `OnActorUnequip` (`onactorunequip`) [observed: 2026-11-24, Fallout: New Vegas
@@ -6511,7 +6557,7 @@ impl<'a> Game<'a> {
         let (c, ref_vars) = fnv_script::compile::compile_runtime_with_locals(
             src,
             &self.data.table,
-            &GameEnv { g: self },
+            &ConsoleEnv::new(self, src),
             &self.console_locals.vars,
             &self.console_locals.ref_vars,
         );
