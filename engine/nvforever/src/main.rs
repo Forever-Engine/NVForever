@@ -2149,7 +2149,7 @@ fn run_with_args(line: Vec<String>) -> AppExit {
         nvf_assets::morph::play_vertex_morphs
             .after(bevy::camera::visibility::VisibilitySystems::VisibilityPropagate)
             .before(bevy::asset::AssetEventSystems)
-            .run_if(nvf_play::photo_mode::view_live),
+            .run_if(nvf_play_photo::photo_mode::view_live),
     )
     // [design, #2685] Manager morphs follow the active rig, including restored groups.
     // [design, #5231] Like the free morphs: only shapes visible this frame, and only when
@@ -2163,7 +2163,7 @@ fn run_with_args(line: Vec<String>) -> AppExit {
     .init_resource::<activators::ActivatorStats>()
     .add_systems(
         Update,
-        (nvf_assets::material_anim::bind_rig_materials, activators::drive, nvf_assets::material_anim::animate_rig_materials.run_if(nvf_play::photo_mode::view_live))
+        (nvf_assets::material_anim::bind_rig_materials, activators::drive, nvf_assets::material_anim::animate_rig_materials.run_if(nvf_play_photo::photo_mode::view_live))
             .chain()
             .after(advance_animations)
             .after(nvf_play::PlaySet::Scripts),
@@ -2310,6 +2310,7 @@ fn run_with_args(line: Vec<String>) -> AppExit {
             })
         }));
         app.add_plugins(nvf_play::PlayPlugin(data))
+            .add_plugins(nvf_play_photo::PlayPhotoPlugin)
             .add_plugins(nvf_coop_voice::CoopVoicePlugin)
             .init_resource::<world::ZeroEspClimateBackup>()
             .add_systems(Update, (worldspace::switch, world::travel, world::cell_image_space, world::cell_lighting).chain().after(nvf_play::PlaySet::Input).before(world::stream).before(sky::weather_region))

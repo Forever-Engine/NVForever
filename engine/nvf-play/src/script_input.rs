@@ -645,7 +645,7 @@ fn tell_player_state(
     control: Option<Res<crate::control::PlayerControl>>,
     combat: Option<Res<crate::combat::Combat>>,
     anim: Option<Res<crate::combat::WeaponAnim>>,
-    kill_cam: Option<Res<crate::kill_cam::KillCam>>,
+    kill_cam: Option<Res<crate::camera_hooks::KillCamState>>,
     vats: Option<Res<crate::vats_mode::VatsMode>>,
     phys: Option<Res<crate::phys::PhysState>>,
     (pads, menu_pad): (crate::pad::ActionPads, Option<Res<MenuPadButtons>>),
@@ -775,7 +775,7 @@ mod mcm_page_tests;
 #[cfg(test)]
 mod kill_cam_state_tests {
     use super::*;
-    use crate::kill_cam::KillCam;
+    use crate::camera_hooks::KillCamState as KillCam;
     use crate::script::ScriptState;
     use fnv_game::game::RunCtx;
     use fnv_script::vm::XVal;

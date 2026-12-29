@@ -48,7 +48,7 @@ error as the VM's NoReference, which stops it too (as ClampToGround, `nvse_jippp
 | GetTimePlayed `[unit]` | 0 milliseconds, 1 seconds, 2 minutes since the executable started [documented; observed: jg5, the ratios 1000 and 60]; no unit reads milliseconds, another unit / out-of-range units (`3`, `-1`) return `0.0` [observed: jg5, unit 3; Fallout: New Vegas 1.4.0.525 + xNVSE 6.4.9 + JohnnyGuitarNVSE 528, 2026-11-25, `GSDocMitchellHouse` (`0x00103DF9`), 10 official base masters, `tools/capture/nvse/catalogs/wave6d3_johnnyguitar_observed.json`, `w6d3p2_31b_get_time_played_units_and_oob`: `ok=1\|t0=3906,t1=3.9,t2=0.07\|o3=0.0,oN=0.0`, no DLL or source consulted]. NVForever counts from the first game the process makes (`Game::new`) |
 | GetRGBColor `r g b` | R × 65536 + G × 256 + B [observed: jg5, 255 128 1 reads 16744449, 1 0 0 65536, 0 1 0 256, 0 0 1 1, 255 255 255 16777215]; returns 0 when any channel is outside 0..=255 [observed: Fallout: New Vegas 1.4.0.525 + xNVSE 6.4.9 + JohnnyGuitarNVSE 528 with the 10 official base masters, clean-room script probe jg_16_rgb_color_out_of_range (GetRGBColor): (256,0,0), (0,256,0), (-1,0,0) -> 0,0,0; no DLL or source consulted] |
 
-The kill camera (`engine/nvf-play/src/kill_cam.rs`) plays a camera shot as a script
+The kill camera (`engine/nvf-play-photo/src/kill_cam.rs`) plays a camera shot as a script
 changed it (`nvse_jg5::camera_shot`).
 
 Follow-ups: the drawn models read their alternate textures from the plugins
