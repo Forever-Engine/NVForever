@@ -1454,6 +1454,28 @@ quaternions [documented: nif.xml hkQuaternion vs Quaternion].
   were always on in world-only runs and the dust tube never hid. Those two appliers are
   now this one. The original's timing of the blink was not compared with game frames
   [hypothesis: the keys play at the sequence's rate, as the transform keys do].
+  - **Weapon parts that lie hidden (#10622).** About 30 of the 362 files under
+    `meshes\weapons` of `Fallout - Meshes.bsa` hold a `##` node whose own `NiVisController`
+    (Active, not manager controlled, clamped) ends hidden: the plasma rifle's bolts
+    (`##PLRInvis` of `plasmarifle.nif`), the round of `fatman.nif` and
+    `missilelauncher.nif` (`##NifRound`), the lighter of `dynamite.nif`, the flame of
+    `shishkebab.nif`, the laser beam of the 10mm pistols, the speed loaders of
+    `rangersequoia.nif` and `32snubnose.nif`. The three mines' end shown [observed:
+    `fnvtool nif decode`, 2026-12-29]. The original draws no bolts in a plasma rifle on the
+    ground, by day and in the dark [observed: observer job
+    `p166_plasma_glow_planes_8837`]; that the other parts follow the same rule is
+    [hypothesis]. Dropped dynamite (0x000BA0F3) never showed its lighter: it is drawn from
+    a ground model of its own, `dynamite_go.nif`, one shape and no `##` parts [observed in
+    NVForever, 2026-12-29].
+    Built: `model::parts_hidden_at_rest` finds those nodes when the model is prepared, and
+    marks the shapes at or below them (`PreparedShape::hidden_at_rest`). A model nobody
+    holds is drawn without them (`PreparedModel::shapes_at_rest`: placed, dropped, enabled
+    by a script); in a rig their node starts hidden, unless one of the file's sequences
+    has a track for it. The controller is still not played, so a mine or a gun stays as
+    it was, and one that loops, is not Active or ends shown changes nothing. In a hand the
+    holder's clips show and hide the parts (animation.md §9.7); a dropped weapon is drawn
+    from its model again, so nothing its last clip showed stays. Log: `model: <path>:
+    part(s) hidden while nobody holds it: <names>`.
 - **Unlit vertex colours as display values.** An unlit shape (BSShaderNoLightingProperty)
   draws texture × vertex colour; its vertex colours are taken as display values and
   converted to linear before the renderer's linear product (`nif_spawn::unlit_vertex_colors`)

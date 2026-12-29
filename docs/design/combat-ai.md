@@ -2247,8 +2247,11 @@ its blows), `crippled-torso-arms` (the player is held).
   if the target is within reach at the `Hit` key, as every blow. Before, a creature
   attacked only once it stood within reach, and a failed attack roll made it hold for the
   style's hold timer (0.5–1.5 s): the "awkward delay". Log `npc combat: … attacks … on the
-  run from … units (a lunge, closing at …)`; style summary counts. Smoke
-  `combat-ghoul-lunge`.
+  run from … units (a lunge, closing at …)`; style summary counts. Since the measured
+  attack timing of #10161 most approaches have no such blow (four of six runs had none,
+  #10588) [observed in NVForever], so smoke `combat-ghoul-lunge` checks what the owner asked
+  for instead: the first blow comes as the ghoul arrives. Log `npc combat: … ran up to …:
+  its first blow came … s after it was within reach`, or `began on the run`.
 - **No lunge at a target backing out of reach** (`npc_combat::lunge_reaches`, #6101)
   [design]: a lunge's clip carries the creature no nearer than its target's body
   (`attack_anims::clamp_lunge`) and its legs wait for the clip, so a target moving away

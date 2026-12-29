@@ -511,7 +511,7 @@ trait overrides read back by `GetWaterTrait`.
   also refuses that wrong argument shape with a script error, rather than returning
   0. The old capture probe and its steps remain historical inputs, unchanged; a
   future lab result may differ. This is not renderer or native-call qualification.
-- **GetBodyPartVATSTarget** did not compile into a number; NVForever gives "".
+- **GetBodyPartVATSTarget** did not compile into a number. See the [actor string probe](get-body-part-vats-target.md).
 
 - **GetCameraMovement** `GetCameraMovement fZ fY`: returns integer `0` (not `string_var`)
   and writes two float out-variables `(0.0, 0.0)` at rest [observed: Fallout: New Vegas 1.4.0.525 + xNVSE 6.4.9, 2026-11-25, `GSDocMitchellHouse` (`0x00103DF9`), 10 official base masters, isolated clean-room staging copy (read-only `PrintToConsole` probes; zero writes to game install or Saves); zero DLL, PDB, or third-party source consulted, JIP LN 57.30,

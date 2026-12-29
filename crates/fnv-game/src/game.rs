@@ -3912,6 +3912,9 @@ pub struct Game<'a> {
     /// xNVSE's `RuntimeScriptError` handlers are running: an error raised meanwhile is
     /// traced but not dispatched again (`crate::xnvse_runtime_error`, #9156).
     pub(crate) runtime_error_dispatching: bool,
+    /// The last error each script unit reported, kept only with the native Mods page on:
+    /// its log says why a mod is not listed (`crate::mcm_shim::missing_legacy_mods`).
+    pub(crate) mcm_script_errors: BTreeMap<String, String>,
     /// The (script record, opcode) pairs whose call on an empty reference was already
     /// traced: a record's script runs every frame, so the failure is traced the first
     /// time only (`Exec::call`). Not part of the saved state.
@@ -4673,6 +4676,7 @@ struct LambdaCapture<'a> {
 #[derive(Default)]
 pub struct Session {
     climate_refresh_gen: u64,
+    optional_patches: std::collections::HashMap<&'static str, bool>,
     handlers: Vec<Handler>,
     /// JIP `SetOn*EventHandler` registrations of loaded plugin `SCPT` records
     /// (`SetOnRagdollEventHandler` is flushed on every load [documented: GECK Wiki
@@ -5493,6 +5497,7 @@ impl<'a> Game<'a> {
             stack_hop: STACK_HOP,
             stop_run: false,
             runtime_error_dispatching: false,
+            mcm_script_errors: BTreeMap::new(),
             empty_ref_traced: BTreeSet::new(),
             package_scan_due: 0.0,
             package_queue: BTreeSet::new(),
@@ -5563,6 +5568,12 @@ impl<'a> Game<'a> {
             EventKind::ScriptError { error, .. } if self.runtime_error_wanted() => Some(error.clone()),
             _ => None,
         };
+        if let EventKind::ScriptError { unit, error } = &kind {
+            // Many scripts fail the same way every run: written once per new error.
+            if self.cfg.native_mcm && self.mcm_script_errors.get(unit) != Some(error) {
+                self.mcm_script_errors.insert(unit.clone(), error.clone());
+            }
+        }
         let chatter = matches!(&kind, EventKind::LineStarted { topic, .. } if self.chatter_topic(*topic));
         if crate::softlock::story(&kind, chatter) {
             self.softlock_seen.story += 1;
@@ -7718,6 +7729,7 @@ impl<'a> Game<'a> {
     pub fn take_session(&mut self) -> Session {
         let mut session = Session {
             climate_refresh_gen: std::mem::take(&mut self.other.jip12.climate_refresh_gen),
+            optional_patches: std::mem::take(&mut self.gaps.optional_patches),
             ..Session::default()
         };
         let handlers = self
@@ -7811,6 +7823,10 @@ impl<'a> Game<'a> {
     /// Take over what lasts for the session ([`Game::take_session`]).
     pub fn put_session(&mut self, s: Session) {
         self.other.jip12.climate_refresh_gen = s.climate_refresh_gen;
+        // Carry script overrides only. The new runtime reads its own live settings.
+        for (key, value) in s.optional_patches {
+            self.set_optional_patch(key, value);
+        }
         self.handlers = s.handlers;
         self.put_jip_session(s.jip_handlers, s.main_loop, s.jip_registrars, s.jip_seq);
         self.ext.jip_temp = s.jip_temp;
