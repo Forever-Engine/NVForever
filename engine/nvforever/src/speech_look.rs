@@ -299,8 +299,13 @@ pub(crate) fn face(
         // For the log: how far it ended up from facing the other.
         // And where its head was turned: how far from the other's eyes (a head at its
         // limit falls short).
-        let head = heads.get(entity).ok().and_then(HeadLook::off_target).map_or_else(String::new, |(y, p)| {
-            format!("; its head is {:+.0}° to the right of them and {:+.0}° above", y.to_degrees(), p.to_degrees())
+        // A head tracking nothing at that moment says so (#10594): head tracking lets go of
+        // a pose it takes for lying down (a seated actor's nod can tip the bone above the
+        // neck past `LYING_TILT`) [hypothesis: the cause seen in one run of five], or of an
+        // actor out of range.
+        let head = heads.get(entity).ok().map_or_else(String::new, |h| match h.off_target() {
+            Some((y, p)) => format!("; its head is {:+.0}° to the right of them and {:+.0}° above", y.to_degrees(), p.to_degrees()),
+            None => "; at the end head tracking held no target for it".to_string(),
         });
         if let Some(off) = off_now(entity, FormId(to)) {
             info!("speech look: line {info:08X} over: {} has {} {:+.0}° off its front{head}{through}", name(FormId(who)), name(FormId(to)), off.to_degrees());
