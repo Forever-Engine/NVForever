@@ -399,7 +399,6 @@ pub struct ItrDialogueCamera {
     elapsed: f32,
     dolly_dist: f32,
     dolly_done: bool,
-    rng: u32,
     active: bool,
 }
 
@@ -416,14 +415,16 @@ impl ItrDialogueCamera {
         self.active = false;
     }
 
-    fn pick_next_allowed(&mut self, allowed: &[bool; 12], random: bool) -> u8 {
+    fn pick_next_allowed(&mut self, allowed: &[bool; 12], random: bool, next_rand: &mut impl FnMut() -> u32) -> u8 {
         let pool: Vec<u8> = (0..12u8).filter(|&i| allowed[usize::from(i)]).collect();
         if pool.is_empty() {
             return self.active_angle.min(11);
         }
         if random {
-            self.rng = self.rng.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
-            pool[(self.rng as usize) % pool.len()]
+            // Use the high bits of a seeded RNG (Lemire's fast range) so small pools do
+            // not cycle on low-bit periodicity [design].
+            let idx = ((u64::from(next_rand()) * (pool.len() as u64)) >> 32) as usize;
+            pool[idx]
         } else {
             let start = (self.active_angle + 1) % 12;
             (0..12u8)
@@ -434,7 +435,8 @@ impl ItrDialogueCamera {
     }
 
     /// Advance the ITR dialogue camera for one frame and compute the target camera
-    /// transform (in Bevy space) when active [design].
+    /// transform (in game space) when active [design].
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn step(
         &mut self,
         cfg: &mut fnv_game::ext_state::nvse_itr1::DialogueCamera,
@@ -443,6 +445,7 @@ impl ItrDialogueCamera {
         face_pos: Option<[f32; 3]>,
         player_eye: [f32; 3],
         dt: f32,
+        next_rand: &mut impl FnMut() -> u32,
     ) -> Option<([f32; 3], [f32; 3])> {
         let enabled = cfg.enabled == Some(true);
         let (Some(actor), Some(face)) = (actor.filter(|_| enabled), face_pos) else {
@@ -470,7 +473,7 @@ impl ItrDialogueCamera {
             self.dolly_done = false;
             self.active_angle = match cfg.mode {
                 1 => fixed_clamped,
-                2 => self.pick_next_allowed(&cfg.allowed, true),
+                2 => self.pick_next_allowed(&cfg.allowed, true, next_rand),
                 0 => (0..12u8).find(|&i| cfg.allowed[usize::from(i)]).unwrap_or(0),
                 _ => self.active_angle.min(11),
             };
@@ -478,9 +481,9 @@ impl ItrDialogueCamera {
             self.last_line = line_info;
             if !self.explicit_override {
                 match cfg.mode {
-                    0 => self.active_angle = self.pick_next_allowed(&cfg.allowed, false),
+                    0 => self.active_angle = self.pick_next_allowed(&cfg.allowed, false, next_rand),
                     1 => self.active_angle = fixed_clamped,
-                    2 => self.active_angle = self.pick_next_allowed(&cfg.allowed, true),
+                    2 => self.active_angle = self.pick_next_allowed(&cfg.allowed, true, next_rand),
                     _ => {}
                 }
             }
@@ -542,13 +545,29 @@ impl ItrDialogueCamera {
     }
 }
 
+/// Whether another camera owner holds the view, matching `dialogue_zoom::track`'s
+/// `taken` list (Vigor Tester, free camera, portrait/barber menu, cinematic) plus an
+/// active script camera (`script_camera`).
+fn other_camera_taken(g: &fnv_game::Game, free: Option<&crate::free_cam::FreeCam>, control: &PlayerControl) -> bool {
+    let vigor = g.menu == Some(fnv_game::game::menus::LOVE_TESTER);
+    let cam = &g.ui.camera;
+    let script_cam = cam.fly_on
+        || (control.third_person_view()
+            && (cam.translate_override.is_some()
+                || cam.rotate_override.iter().any(Option::is_some)
+                || cam.rotate_track.is_some()
+                || cam.rotate_base.is_some()));
+    vigor || free.is_some_and(|f| f.on) || control.portrait.is_some() || control.cinematic || script_cam
+}
+
 #[allow(clippy::too_many_arguments)]
 fn itr_dialogue_camera(
     real: Res<Time<Real>>,
     paused: Res<Paused>,
     mut script: Option<ResMut<ScriptState>>,
     face: Res<SpeakerFace>,
-    zoom: Res<DialogueZoom>,
+    free: Option<Res<crate::free_cam::FreeCam>>,
+    mut zoom: ResMut<DialogueZoom>,
     orbit: Res<DialogueOrbit>,
     mut phys: ResMut<PhysState>,
     player: Option<Res<Player>>,
@@ -556,21 +575,68 @@ fn itr_dialogue_camera(
     mut cams: Query<&mut Transform, With<PlayerCamera>>,
     mut itr_cam: ResMut<ItrDialogueCamera>,
 ) {
-    if orbit.active() {
+    // Read-only early return so unused frames never mutably borrow ScriptState.
+    let enabled = script
+        .as_deref()
+        .and_then(|s| s.rt.as_ref())
+        .is_some_and(|rt| rt.game.other.itr.dialogue_camera.enabled == Some(true));
+    if !enabled && !itr_cam.active {
         return;
     }
+    let taken = orbit.active()
+        || script
+            .as_deref()
+            .and_then(|s| s.rt.as_ref())
+            .is_some_and(|rt| other_camera_taken(&rt.game, free.as_deref(), &control));
+    if taken {
+        if itr_cam.active {
+            itr_cam.reset();
+            if !orbit.active() {
+                zoom.set_widen(0.0);
+                control.talk_orbit = false;
+            }
+            info!("itr dialogue camera: stopped (yielded to another camera)");
+        }
+        return;
+    }
+    let was_active = itr_cam.active;
+    let prev_angle = itr_cam.active_angle;
     let dt = if paused.0 { 0.0 } else { real.delta_secs().min(0.25) };
     let player_eye = player.as_deref().map_or([0.0; 3], Player::eye);
+    let mut actor_name = None;
+    let mut mode = 0u8;
     let placed = script.as_deref_mut().and_then(|s| s.rt.as_mut()).and_then(|rt| {
         let (actor, line_info) = match rt.game.dialogue.as_ref() {
             Some(c) => (Some(c.actor), c.line.as_ref().map(|l| l.info)),
             None => (None, None),
         };
+        actor_name = actor.map(|a| rt.game.data.name(a));
         let drawn = actor.and_then(|a| face.0.filter(|(id, _)| *id == a.0)).map(|(_, p)| p);
         let face_now = drawn.or(zoom.face()).filter(|_| actor.is_some());
-        itr_cam.step(&mut rt.game.other.itr.dialogue_camera, actor, line_info, face_now, player_eye, dt)
+        mode = rt.game.other.itr.dialogue_camera.mode;
+        let rng = &mut rt.game.rng;
+        let cfg = &mut rt.game.other.itr.dialogue_camera;
+        let mut next_rand = || rand_core::RngCore::next_u32(rng);
+        itr_cam.step(cfg, actor, line_info, face_now, player_eye, dt, &mut next_rand)
     });
     if let Some((desired, target)) = placed {
+        // Give back dialogue_zoom's narrowing so the ITR camera's own preset distance
+        // (90-165 units) frames at the player's own FOV instead of the close-up's zoom
+        // computed from the player's standing distance [design].
+        zoom.set_widen(1.0);
+        if !was_active {
+            info!(
+                "itr dialogue camera: started on {} (mode {}, angle {})",
+                actor_name.as_deref().unwrap_or("?"),
+                mode,
+                itr_cam.active_angle
+            );
+        } else if itr_cam.active_angle != prev_angle {
+            info!(
+                "itr dialogue camera: angle {} -> {} (mode {})",
+                prev_angle, itr_cam.active_angle, mode
+            );
+        }
         if let Ok(mut t) = cams.single_mut() {
             let d = Vec3::from(desired) - Vec3::from(target);
             let len = d.length();
@@ -588,6 +654,10 @@ fn itr_dialogue_camera(
                 control.talk_orbit = body;
             }
         }
+    } else if was_active {
+        zoom.set_widen(0.0);
+        control.talk_orbit = false;
+        info!("itr dialogue camera: stopped (camera and field of view returned)");
     }
 }
 
@@ -983,96 +1053,224 @@ mod tests {
 
     #[test]
     fn itr_dialogue_camera_consumes_enabled_mode_angle_fixed_dolly_and_shake() {
+        use rand_core::{RngCore, SeedableRng};
         let mut cam = ItrDialogueCamera::default();
         let mut cfg = fnv_game::ext_state::nvse_itr1::DialogueCamera::default();
         let actor = fnv_sim::FormId(0x9001);
         let player_eye = [0.0, 200.0, 150.0];
+        let mut rng = rand_chacha::ChaCha8Rng::seed_from_u64(0x5EED_1234);
+        let mut next_rand = || rng.next_u32();
 
         // 1. Disabled by default -> returns None.
-        assert!(cam.step(&mut cfg, Some(actor), Some(fnv_sim::FormId(1)), Some(FACE), player_eye, 0.1).is_none());
+        assert!(cam.step(&mut cfg, Some(actor), Some(fnv_sim::FormId(1)), Some(FACE), player_eye, 0.1, &mut next_rand).is_none());
 
         // 2. Enable + Fixed mode (mode 1) + fixed_angle 3.
         cfg.enabled = Some(true);
         cfg.mode = 1;
         cfg.fixed_angle = 3;
         cfg.shake = 0.0;
-        let (pos_fixed, target) = cam.step(&mut cfg, Some(actor), Some(fnv_sim::FormId(1)), Some(FACE), player_eye, 0.1).unwrap();
+        let (pos_fixed, target) = cam.step(&mut cfg, Some(actor), Some(fnv_sim::FormId(1)), Some(FACE), player_eye, 0.1, &mut next_rand).unwrap();
         assert_eq!(target, FACE);
         assert_eq!(cam.active_angle, 3);
 
         // 2b. Probe sequence: explicit SetDialogueCameraAngle 5 in Fixed mode persists across
         // subsequent frames until fixed_angle changes or dialogue ends.
         cfg.angle = Some(5);
-        let (pos_5, _) = cam.step(&mut cfg, Some(actor), Some(fnv_sim::FormId(1)), Some(FACE), player_eye, 0.1).unwrap();
+        let (pos_5, _) = cam.step(&mut cfg, Some(actor), Some(fnv_sim::FormId(1)), Some(FACE), player_eye, 0.1, &mut next_rand).unwrap();
         assert_eq!(cam.active_angle, 5);
         assert!(cfg.angle.is_none(), "explicit angle consumed");
         assert_ne!(pos_5, pos_fixed);
         for _ in 0..3 {
-            let (pos_hold, _) = cam.step(&mut cfg, Some(actor), Some(fnv_sim::FormId(1)), Some(FACE), player_eye, 0.1).unwrap();
+            let (pos_hold, _) = cam.step(&mut cfg, Some(actor), Some(fnv_sim::FormId(1)), Some(FACE), player_eye, 0.1, &mut next_rand).unwrap();
             assert_eq!(cam.active_angle, 5, "explicit angle persists in fixed mode across frames");
             assert_eq!(pos_hold, pos_5);
         }
         // Changing fixed_angle later takes over cleanly.
         cfg.fixed_angle = 4;
-        cam.step(&mut cfg, Some(actor), Some(fnv_sim::FormId(1)), Some(FACE), player_eye, 0.1).unwrap();
+        cam.step(&mut cfg, Some(actor), Some(fnv_sim::FormId(1)), Some(FACE), player_eye, 0.1, &mut next_rand).unwrap();
         assert_eq!(cam.active_angle, 4);
 
         // 3. Real fixed -> cycle transition clears explicit_override without manual state bypass.
         cfg.angle = Some(2);
-        cam.step(&mut cfg, Some(actor), Some(fnv_sim::FormId(1)), Some(FACE), player_eye, 0.1).unwrap();
+        cam.step(&mut cfg, Some(actor), Some(fnv_sim::FormId(1)), Some(FACE), player_eye, 0.1, &mut next_rand).unwrap();
         assert_eq!(cam.active_angle, 2);
         cfg.mode = 0;
         cfg.allowed = [false; 12];
         cfg.allowed[2] = true;
         cfg.allowed[9] = true;
-        cam.step(&mut cfg, Some(actor), Some(fnv_sim::FormId(2)), Some(FACE), player_eye, 0.1).unwrap();
+        cam.step(&mut cfg, Some(actor), Some(fnv_sim::FormId(2)), Some(FACE), player_eye, 0.1, &mut next_rand).unwrap();
         assert_eq!(cam.active_angle, 9, "fixed -> cycle advances to next allowed angle");
-        cam.step(&mut cfg, Some(actor), Some(fnv_sim::FormId(3)), Some(FACE), player_eye, 0.1).unwrap();
+        cam.step(&mut cfg, Some(actor), Some(fnv_sim::FormId(3)), Some(FACE), player_eye, 0.1, &mut next_rand).unwrap();
         assert_eq!(cam.active_angle, 2, "cycle wraps across allowed mask");
 
         // 4. Real manual -> cycle transition clears explicit_override and respects allowed mask.
         cfg.mode = 3;
         cfg.angle = Some(7);
-        let (pos_7, _) = cam.step(&mut cfg, Some(actor), Some(fnv_sim::FormId(3)), Some(FACE), player_eye, 0.1).unwrap();
+        let (pos_7, _) = cam.step(&mut cfg, Some(actor), Some(fnv_sim::FormId(3)), Some(FACE), player_eye, 0.1, &mut next_rand).unwrap();
         assert_eq!(cam.active_angle, 7);
         assert!(cfg.angle.is_none(), "explicit angle consumed");
         assert_ne!(pos_7, pos_fixed);
         cfg.mode = 0;
-        cam.step(&mut cfg, Some(actor), Some(fnv_sim::FormId(4)), Some(FACE), player_eye, 0.1).unwrap();
+        cam.step(&mut cfg, Some(actor), Some(fnv_sim::FormId(4)), Some(FACE), player_eye, 0.1, &mut next_rand).unwrap();
         assert_eq!(cam.active_angle, 9, "manual -> cycle leaves explicit angle 7 for next allowed 9");
 
         // 4b. Real explicit -> random transition clears explicit_override and picks from allowed mask.
         cfg.mode = 3;
         cfg.angle = Some(5);
-        cam.step(&mut cfg, Some(actor), Some(fnv_sim::FormId(4)), Some(FACE), player_eye, 0.1).unwrap();
+        cam.step(&mut cfg, Some(actor), Some(fnv_sim::FormId(4)), Some(FACE), player_eye, 0.1, &mut next_rand).unwrap();
         assert_eq!(cam.active_angle, 5);
         cfg.mode = 2;
         cfg.allowed = [false; 12];
         cfg.allowed[4] = true;
         cfg.allowed[10] = true;
-        cam.step(&mut cfg, Some(actor), Some(fnv_sim::FormId(5)), Some(FACE), player_eye, 0.1).unwrap();
+        cam.step(&mut cfg, Some(actor), Some(fnv_sim::FormId(5)), Some(FACE), player_eye, 0.1, &mut next_rand).unwrap();
         assert!(matches!(cam.active_angle, 4 | 10), "explicit -> random picked allowed angle: {}", cam.active_angle);
 
         // 5. Dolly pulls camera closer up to max_dist, respecting run_once.
         cfg.mode = 1;
         cfg.fixed_angle = 0;
         cfg.dolly = (20.0, 30.0, true);
-        let (p0, _) = cam.step(&mut cfg, Some(actor), Some(fnv_sim::FormId(6)), Some(FACE), player_eye, 0.0).unwrap();
-        let (p1, _) = cam.step(&mut cfg, Some(actor), Some(fnv_sim::FormId(6)), Some(FACE), player_eye, 1.0).unwrap();
+        let (p0, _) = cam.step(&mut cfg, Some(actor), Some(fnv_sim::FormId(6)), Some(FACE), player_eye, 0.0, &mut next_rand).unwrap();
+        let (p1, _) = cam.step(&mut cfg, Some(actor), Some(fnv_sim::FormId(6)), Some(FACE), player_eye, 1.0, &mut next_rand).unwrap();
         let d0 = Vec3::from(p0).distance(Vec3::from(FACE));
         let d1 = Vec3::from(p1).distance(Vec3::from(FACE));
         assert!((d0 - d1 - 20.0).abs() < 0.5, "dolly moved 20 units closer: d0={d0}, d1={d1}");
-        let (p2, _) = cam.step(&mut cfg, Some(actor), Some(fnv_sim::FormId(6)), Some(FACE), player_eye, 5.0).unwrap();
+        let (p2, _) = cam.step(&mut cfg, Some(actor), Some(fnv_sim::FormId(6)), Some(FACE), player_eye, 5.0, &mut next_rand).unwrap();
         let d2 = Vec3::from(p2).distance(Vec3::from(FACE));
         assert!((d0 - d2 - 30.0).abs() < 0.5, "dolly clamped at max_dist 30: d0={d0}, d2={d2}");
 
         // 6. Shake amplitude displaces camera vs shake = 0.
         cfg.shake = 5.0;
-        let (p_shake, _) = cam.step(&mut cfg, Some(actor), Some(fnv_sim::FormId(6)), Some(FACE), player_eye, 0.25).unwrap();
+        let (p_shake, _) = cam.step(&mut cfg, Some(actor), Some(fnv_sim::FormId(6)), Some(FACE), player_eye, 0.25, &mut next_rand).unwrap();
         assert!(Vec3::from(p_shake).distance(Vec3::from(p2)) > 0.1, "shake moves camera");
 
         // 7. Ending conversation or disabling resets state cleanly.
-        assert!(cam.step(&mut cfg, None, None, None, player_eye, 0.1).is_none());
+        assert!(cam.step(&mut cfg, None, None, None, player_eye, 0.1, &mut next_rand).is_none());
         assert!(!cam.active);
+    }
+
+    #[test]
+    fn itr_dialogue_camera_random_mode_does_not_strictly_alternate_small_pools() {
+        use rand_core::{RngCore, SeedableRng};
+        let mut cam = ItrDialogueCamera::default();
+        let mut rng = rand_chacha::ChaCha8Rng::seed_from_u64(0xCAFE_BABE);
+        let mut next_rand = || rng.next_u32();
+        let mut two = [false; 12];
+        two[2] = true;
+        two[7] = true;
+        let picks: Vec<u8> = (0..24).map(|_| cam.pick_next_allowed(&two, true, &mut next_rand)).collect();
+        assert!(picks.iter().all(|&a| a == 2 || a == 7));
+        let strictly_alternates = picks.windows(2).all(|w| w[0] != w[1]);
+        assert!(!strictly_alternates, "2-element random pool must not strictly alternate: {picks:?}");
+
+        let mut four = [false; 12];
+        for i in [1, 3, 6, 11] {
+            four[i] = true;
+        }
+        let picks4: Vec<u8> = (0..32).map(|_| cam.pick_next_allowed(&four, true, &mut next_rand)).collect();
+        assert!(picks4.iter().all(|&a| [1, 3, 6, 11].contains(&a)));
+        let fixed_cycle = picks4.chunks_exact(4).all(|c| c == &picks4[..4]);
+        assert!(!fixed_cycle, "4-element random pool must not repeat a fixed 4-cycle: {picks4:?}");
+    }
+
+    #[test]
+    fn itr_dialogue_camera_stands_back_for_other_cameras_and_gives_back_zoom_fov() {
+        let mut app = App::new();
+        app.init_resource::<Time<Real>>()
+            .init_resource::<Paused>()
+            .init_resource::<SpeakerFace>()
+            .init_resource::<crate::free_cam::FreeCam>()
+            .insert_resource(DialogueZoom::for_test_conversation())
+            .init_resource::<DialogueOrbit>()
+            .init_resource::<PhysState>()
+            .init_resource::<PlayerControl>()
+            .init_resource::<ItrDialogueCamera>()
+            .insert_resource(Player {
+                heading: 0.0,
+                pitch: 0.0,
+                eye_height: 64.0,
+                feet: [0.0, 0.0, 0.0],
+                body_eye: None,
+                body_view: None,
+                placed: None,
+            })
+            .insert_resource(ScriptState::over_plugins(&[]))
+            .add_systems(Update, itr_dialogue_camera);
+        let original = Transform::from_xyz(1.0, 2.0, 3.0);
+        let cam_ent = app.world_mut().spawn((PlayerCamera, original)).id();
+
+        // 1. Disabled: early-returns without touching camera or mutating ScriptState.
+        app.update();
+        assert_eq!(*app.world().get::<Transform>(cam_ent).unwrap(), original);
+        assert!(!app.world().resource::<ItrDialogueCamera>().active);
+
+        // 2. Enable ITR dialogue camera with an active conversation and drawn face:
+        //    takes camera and widens DialogueZoom to 1.0 (returns close-up narrowing).
+        let actor = fnv_sim::FormId(0x9001);
+        app.world_mut().resource_mut::<SpeakerFace>().0 = Some((actor.0, FACE));
+        {
+            let mut s = app.world_mut().resource_mut::<ScriptState>();
+            let rt = s.rt.as_mut().unwrap();
+            rt.game.other.itr.dialogue_camera.enabled = Some(true);
+            rt.game.other.itr.dialogue_camera.mode = 1;
+            rt.game.other.itr.dialogue_camera.fixed_angle = 0;
+            rt.game.dialogue = Some(fnv_game::dialogue::Conversation {
+                actor,
+                through: None,
+                line: None,
+                choices: Vec::new(),
+                topic_list: false,
+                lines: 0,
+                then: None,
+                ending: false,
+            });
+        }
+        app.update();
+        assert!(app.world().resource::<ItrDialogueCamera>().active);
+        assert_ne!(*app.world().get::<Transform>(cam_ent).unwrap(), original);
+
+        // 3. Portrait (barber menu) takes over: ITR camera stands back and leaves Transform alone.
+        *app.world_mut().get_mut::<Transform>(cam_ent).unwrap() = original;
+        app.world_mut().resource_mut::<PlayerControl>().portrait = Some(crate::control::Portrait {
+            yaw: 0.0,
+            distance: 60.0,
+            drop: 0.0,
+            pitch: 0.0,
+            shift: 0.0,
+        });
+        app.update();
+        assert!(!app.world().resource::<ItrDialogueCamera>().active);
+        assert_eq!(*app.world().get::<Transform>(cam_ent).unwrap(), original);
+        app.world_mut().resource_mut::<PlayerControl>().portrait = None;
+
+        // 4. Vigor Tester, FreeCam, cinematic, and script camera all cause ITR camera to stand back.
+        app.world_mut().resource_mut::<PlayerControl>().cinematic = true;
+        app.update();
+        assert!(!app.world().resource::<ItrDialogueCamera>().active);
+        assert_eq!(*app.world().get::<Transform>(cam_ent).unwrap(), original);
+        app.world_mut().resource_mut::<PlayerControl>().cinematic = false;
+
+        app.world_mut().resource_mut::<crate::free_cam::FreeCam>().on = true;
+        app.update();
+        assert!(!app.world().resource::<ItrDialogueCamera>().active);
+        assert_eq!(*app.world().get::<Transform>(cam_ent).unwrap(), original);
+        app.world_mut().resource_mut::<crate::free_cam::FreeCam>().on = false;
+
+        {
+            let mut s = app.world_mut().resource_mut::<ScriptState>();
+            s.rt.as_mut().unwrap().game.menu = Some(fnv_game::game::menus::LOVE_TESTER);
+        }
+        app.update();
+        assert!(!app.world().resource::<ItrDialogueCamera>().active);
+        assert_eq!(*app.world().get::<Transform>(cam_ent).unwrap(), original);
+        {
+            let mut s = app.world_mut().resource_mut::<ScriptState>();
+            let rt = s.rt.as_mut().unwrap();
+            rt.game.menu = None;
+            rt.game.ui.camera.fly_on = true;
+        }
+        app.update();
+        assert!(!app.world().resource::<ItrDialogueCamera>().active);
+        assert_eq!(*app.world().get::<Transform>(cam_ent).unwrap(), original);
     }
 }
