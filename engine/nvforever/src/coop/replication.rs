@@ -3845,11 +3845,10 @@ pub(super) fn corpses_in(
     let now = about.time.elapsed_secs();
     // Life travels with a corpse's pose, sometimes ahead of its first actor sample.
     let dead = |id| about.dead(id) || r.slow.get(&id).is_some_and(|s| s.dead);
-    let lies = |id| dead(id) || about.knocked_down(id);
     // One that got up since is not where it was put down any more.
     r.carried.retain(|&id| about.dead(id) || corpses.iter().any(|(rig, ..)| rig.reference == id));
     r.laid_here.retain(|&id| {
-        if lies(id) {
+        if dead(id) || about.knocked_down(id) {
             return true;
         }
         ragdolls.rest.remove(&id);
@@ -3857,12 +3856,17 @@ pub(super) fn corpses_in(
         ragdolls.from_host.remove(&id);
         false
     });
-    r.rest_to_lay.retain(|&id, _| lies(id));
+    // [design] An actor sample can report death before reliable Life. A live
+    // pose must not replace the body after the killing shove, even on a resend.
+    r.rest_to_lay.retain(|&id, lay| if dead(id) { lay.dead } else { about.knocked_down(id) });
     // A resend keeps the wait. A new destination needs its own time out of view.
     for (id, mut incoming) in std::mem::take(&mut r.poses_in) {
         let heard = npcs.get(&id).map(|t| &t.acts.lies);
         let needs_rest = heard.is_some_and(|h| h.needs_rest());
         let died = dead(id);
+        if died && !incoming.dead {
+            continue;
+        }
         // A pose held for a matching pelvis must not slip through as a first
         // placement after track expiry or as a corpse when the actor dies.
         if incoming.needs_rest && (died || !needs_rest) {
@@ -7215,28 +7219,79 @@ mod tests {
     }
 
     #[test]
-    fn a_death_while_a_live_pose_waits_does_not_cancel_the_killing_blow() {
+    fn an_undrawn_dead_actor_rejects_both_early_and_late_live_poses() {
         use nvf_play::script::ScriptState;
-        for drawn in [false, true] {
-            let (mut w, body) = guest_by_a_body(true, 0, -300.0);
-            w.insert_resource(ScriptState::over_plugins(&[]));
-            if drawn {
-                tell_down(&mut w, true);
-            } else {
-                w.despawn(body);
-            }
-            tell_pose(&mut w, vec![]);
-            assert!(!corpses_frame(&mut w, 0.1));
-            assert_eq!(w.resource::<Coop>().repl.waits_to_lay(BODY), drawn);
-            // The actor sample beats the reliable change of life.
-            w.resource_mut::<ScriptState>().rt.as_mut().unwrap().game.die_as_in_host_game(FormId(BODY));
-            if drawn {
-                w.entity_mut(body).insert(GlobalTransform::from_xyz(0.0, 0.0, 300.0));
-                assert!(!corpses_frame(&mut w, 0.1));
-            }
-            assert!(corpses_frame(&mut w, UNSEEN_FOR + 0.1));
-            assert_eq!(w.resource::<crate::ragdoll::Ragdolls>().from_host.get(&BODY), Some(&false));
-        }
+        let (mut w, body) = guest_by_a_body(false, 0, -300.0);
+        w.despawn(body);
+        w.insert_resource(ScriptState::over_plugins(&[]));
+        tell_pose(&mut w, vec![]);
+        assert!(!corpses_frame(&mut w, 0.1));
+        assert!(w.resource::<Coop>().repl.poses_in.contains_key(&BODY));
+        w.resource_mut::<ScriptState>().rt.as_mut().unwrap().game.die_as_in_host_game(FormId(BODY));
+        assert!(!corpses_frame(&mut w, 0.1));
+        assert!(!w.resource::<Coop>().repl.poses_in.contains_key(&BODY));
+        tell_pose(&mut w, vec![]);
+        assert!(!corpses_frame(&mut w, 0.1));
+        assert!(!w.resource::<Coop>().repl.poses_in.contains_key(&BODY));
+    }
+
+    #[test]
+    fn a_waiting_live_pose_cannot_undo_a_killing_shove() {
+        use bevy::{camera::primitives::Frustum, ecs::system::RunSystemOnce};
+        use nvf_play::{combat::ActorPush, phys::PhysState, script::ScriptState};
+        let (mut w, body) = guest_by_a_body(true, 1, 0.0);
+        let mut phys = crate::ragdoll::tests::fallen(BODY);
+        assert!(phys.world.set_ragdoll_at_rest(BODY));
+        w.insert_resource(phys);
+        w.get_mut::<crate::ragdoll::Corpse>(body).unwrap().live = true;
+        w.insert_resource(ScriptState::over_plugins(&[]));
+        w.init_resource::<Messages<ActorPush>>();
+        let look_from = |w: &mut World, z| {
+            let mut camera = w.query::<(&Projection, &mut Frustum)>();
+            let (projection, mut frustum) = camera.single_mut(w).unwrap();
+            *frustum = projection.compute_frustum(&GlobalTransform::from_xyz(0.0, 0.0, z));
+        };
+        look_from(&mut w, 300.0);
+        tell_down(&mut w, true);
+        let pelvis = pose_bone(&fnv_collide::Iso::IDENTITY);
+        tell_pose(&mut w, vec![Some(pelvis)]);
+        assert!(!corpses_frame(&mut w, 0.1));
+        assert!(w.resource::<Coop>().repl.waits_to_lay(BODY));
+
+        // The actor sample and kill beat reliable Life while the body is in view.
+        w.resource_scope(|w, mut script: Mut<ScriptState>| {
+            let g = &mut script.rt.as_mut().unwrap().game;
+            let mut coop = w.resource_mut::<Coop>();
+            coop.npcs.get_mut(&BODY).unwrap().heard(0.1, npc(BODY, npc_flag::DEAD, 0));
+            coop.killed.insert(BODY, acts::Killed { at: 0.1, location: 1, point: [0.0; 3], dv: [200.0, 0.0, 0.0] });
+            assert_eq!(follow_deaths(g, None, &coop.npcs), [BODY]);
+            follow_falls(g, &mut coop, 0.1);
+        });
+        corpses_frame(&mut w, 0.0);
+        w.run_system_once(acts::kill_shoves).unwrap();
+        assert!(w.resource::<Coop>().killed.is_empty());
+        crate::ragdoll::tests::run_start(&mut w);
+        w.resource_mut::<PhysState>().world.step();
+        let x = |w: &World| {
+            let nodes = w.resource::<PhysState>().world.ragdoll_nodes(BODY).expect("the pushed body must stay in physics");
+            nodes[0].unwrap().translation[0]
+        };
+        let pushed = x(&w);
+        assert!(pushed > 0.0);
+
+        look_from(&mut w, -300.0);
+        corpses_frame(&mut w, 0.1);
+        corpses_frame(&mut w, UNSEEN_FOR + 0.1);
+        w.resource_mut::<PhysState>().world.step();
+        assert!(x(&w) > pushed, "the shove still moves the body after the wait");
+        assert!(!w.resource::<Coop>().repl.waits_to_lay(BODY));
+
+        // The same pose under dead Life is eligible after the usual wait.
+        w.resource_mut::<Coop>().repl.slow.entry(BODY).or_default().dead = true;
+        tell_pose(&mut w, vec![Some(pelvis)]);
+        assert!(!corpses_frame(&mut w, 0.1));
+        assert!(corpses_frame(&mut w, UNSEEN_FOR + 0.1));
+        assert_eq!(w.resource::<crate::ragdoll::Ragdolls>().from_host.get(&BODY), Some(&true));
     }
 
     #[test]
