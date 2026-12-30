@@ -304,7 +304,7 @@ cccsettrait	nvse_unlisted	implemented	Trait 0 recomputes the avatar slot health,
 cccsms	nvse_unlisted	stub	Returns 0 and sends no message, ignoring subject and arguments.
 ccctaskpackageflags	nvse_unlisted2	stub	Shared fallback returns 0 without reading arguments or changing state.
 ceil	script	implemented	Rounds up to an integer.
-centeroncellalt	nvse_itr2	stub	Reports success by forwarding to CenterOnCell but performs no cell travel in the game layer.
+centeroncellalt	nvse_itr2	partial	Resolves cell by EditorID/FormID and emits ConsoleRequest::CenterOnCell into nvf-play coc travel (console_cell_move is set only when travel succeeds); returns 1 without queuing travel for unknown cell names [observed] and 0 for empty/missing args [design]; live arrival is untested; starting a new session when called from the main menu [documented] is [not built].
 cetcellfactionrank	script	implemented	Returns the required owning-faction rank of the calling reference's parent cell, or 0 when the cell has no owner rank.
 changeradiotrack	nvse_itr1	partial	Bumps radio_skips while a radio track is playing; nvf-play radio::step_itr_radio drains skips to advance injected tracks or skip the active Pip-Boy station line (live audio skip parity is design).
 chartoascii	script	implemented	Returns the ASCII code of a one-character string, or -1 for empty, longer or non-string input.
@@ -345,7 +345,7 @@ climateremoveweathertype	nvse_jip7	partial	WLST removal. Scripts read the edit i
 clipboardtostring	nvse_sup5	intentional	Desktop or host integration disabled. Returns a neutral result.
 closeactivemenu	nvse_jip9	implemented	Closes the active menu as the player OK button does, and every open menu when the argument is nonzero.
 closefileso	script	partial	Alias for ClearFileCacheShowOff; evicts matching INI (toClearType 0, Data\Config\ INI base) or JSON (toClearType 1, game root folder) ShowOff cache entries by exact canonical key [documented: GECK wiki ClearFileCacheShowOff; observed 2026-12-29] (unprobed path-normalization edge cases remain partial).
-coca	nvse_itr2	stub	Reports success by forwarding to CenterOnCell but performs no cell travel in the game layer.
+coca	nvse_itr2	partial	Alias of CenterOnCellAlt; resolves cell by EditorID/FormID and emits ConsoleRequest::CenterOnCell into nvf-play coc travel (console_cell_move is set only when travel succeeds); returns 1 without queuing travel for unknown cell names [observed] and 0 for empty/missing args [design]; live arrival is untested; starting a new session when called from the main menu [documented] is [not built].
 comparenames	nvse_misc	partial	Compares firstForm (args[1] or calling ref when omitted) against secondForm (args[0]) lowercased full names (base of ref, including overrides and clones), returning -1/0/1; returns 0 when args[0] is null or either form is unnamed, and -2 when args[0] is non-null and firstForm is null (ext-last-core.md). Case-only renaming and SetRefName reference-name vs base-name precedence remain unverified [hypothesis].
 comparenifblocks	nvse_unlisted2	stub	Allocates an empty list regardless of input.
 comparescripts	nvse_items	stub	Always returns 0, matching observed xNVSE 6.4.9 probes where identical, distinct, and non-script forms all returned 0 (nvse-fourth, w6d4_11) instead of the documented comparison.
