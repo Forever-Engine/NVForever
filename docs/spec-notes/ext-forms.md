@@ -101,6 +101,21 @@ hex digits); leading zeros may be dropped. Unlike BuildRef or StringToRef it doe
 resolve unloaded non-persistent references [documented: GetFormFromMod]. Its result for
 a plugin that is not loaded: returns `0`, and `"0x"`-prefixed, 8-digit, zero-padded, and lowercase hex strings all resolve (`"00000F"`, `"0000000F"`, `"0xF"`, `"104c0c"`) [observed: 2026-11-25, `GSDocMitchellHouse` (`0x00103DF9`), Fallout: New Vegas 1.4.0.525 + xNVSE 6.4.9 + JIP LN NVSE 57.30 (5730), 10 official base masters, read-only `PrintToConsole` probe `w6d11_08_form_resolution_gffm_buildref_sourcemod` (`tools/capture/nvse/catalogs/wave6d11_lists_arrays_strings_aux_math.json`): `gffm(pad=1,d8=1,ox=1,lo=1,dm=1,mid=1,mmod=1)`; no DLL or source consulted].
 
+Two spellings outside the page's (#10441, #7592). An add-on's script gives the ID as a
+bare number and the plugin without its extension, in one call [observed: Corpse Looting
+Restrictions' `CheckContainerOnHover.gek`, as reported in issue #7592 and pull request
+#7593 from the mod's own file; the mod's version was not given and this session did not
+have the file]. NVForever returned nothing for it, so the function was null and
+SetGameMainLoopCallback refused it at every look at a body.
+
+- A number is read by its digits as the hex ID: `5805` is `"005805"` [hypothesis: the
+  number's own value in hex names no such form in that mod, and its author's call can only
+  have worked this way]. A fraction, a negative number or more than eight digits gives 0
+  [design].
+- A name that is no loaded plugin and does not end in `.esm` or `.esp` is tried with
+  `.esm`, then `.esp` [hypothesis that the original finds it; the order is design].
+- `StringToRef` keeps the full file name: nothing was seen that leaves it out.
+
 The mod index is the top two hex digits of a loaded form's ID [documented:
 GetFormFromMod, "without the mod index, i.e. the first two numbers"]. NVForever's load
 order already assigns these (fnv-esm); D5 maps these functions onto it.
