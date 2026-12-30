@@ -3325,6 +3325,10 @@ pub struct Game<'a> {
     /// on its main menu, picking a character, since it started again (#10895). The engine
     /// keeps it; a story scene that holds the host does not wait for them. Not saved.
     pub coop_away: BTreeSet<FormId>,
+    /// The other players' stand-ins whose own games have them cloaked (Invisibility or
+    /// Chameleon 1 or more; `nvforever`'s `coop::cloak`): the stand-in holds no effects of its
+    /// own, so detection asks this (#10905). Empty in single player.
+    pub coop_cloaked: BTreeSet<FormId>,
     /// Talkers a script activated with the player as the activator (`X.Activate
     /// Player`, not by the player's hand) since the runtime last looked: their
     /// conversation is the script's scene, which the co-op story gate does not hold, as
@@ -5388,6 +5392,7 @@ impl<'a> Game<'a> {
             coop_story_wait: None,
             coop_story_down: BTreeMap::new(),
             coop_away: BTreeSet::new(),
+            coop_cloaked: BTreeSet::new(),
             script_talks: Vec::new(),
             story_speakers: None,
             coop_checkpoints: Vec::new(),
