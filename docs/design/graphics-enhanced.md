@@ -3370,10 +3370,12 @@ fog.rs `GAME_FOG`, a patch of the vendored bevy_pbr fog uniform.
   free fields, per-frame values written into shader text are not acceptable and the view
   bind group is not to grow, hence the patch. The reflection camera and the mods' cameras clone the main
   camera's fog, so they get the same vectors; the reflection camera's rays are the mirrored
-  ones, which see the sky above the reflected land. They copy it
-  in PostUpdate, after both writers of it after the sky (fog.rs `FogWriters`: the desert
-  haze and this), so none shows a frame with the sun's side not yet turned or the aerial fog
-  without the haze.
+  ones, which see the sky above the reflected land. The
+  reflection's and the extender functions' cameras copy it in PostUpdate, after both writers
+  of it after the sky (fog.rs `FogWriters`: the desert haze and this), so neither shows a
+  frame with the sun's side not yet turned or the aerial fog without the haze. The Code
+  Mods' cameras copy it in Update, in no fixed order against the writers, so their fog can
+  be a frame behind.
 - **Off.** With the switch off (or a weight of 0) the vectors are zero, `nvf_aerial` makes
   the call as the haze left it and `GAME_FOG` runs its old lines: the picture and the log are
   as on main. What stays for every player: the fog uniform is 48 bytes larger, and the fog
@@ -4974,8 +4976,8 @@ and names its functions `vc_m2_*`); a run draws with it and nothing else.
     time it has not had (`SkyState::follow_game_clock`). The game's fade, the one scripts read, takes the
     half-minute steps alone with the row on or off; main gave it the smooth cadence too while the volume
     was drawn, so its GetCurrentWeatherPercent moved between the steps only then (#5492, below).
-  - Render layers with nothing on them: the volume's on the main camera, the flat clouds' on the mirror's,
-    the lens's and the extra cameras'.
+  - Render layers with nothing on them: the volume's on the main camera, the flat clouds' on the mirror's
+    and the mods' cameras'.
   - The sky material's uniform is a vector longer (the fair sun's disc, zero) and sky.wesl tests it.
   - The shaders' sources are registered at the start; none is compiled.
   - With Cloud shadows or Terrain shadows on, the buffer of their uniform is six vectors (96 bytes) longer,
@@ -4993,7 +4995,7 @@ and names its functions `vc_m2_*`); a run draws with it and nothing else.
   eye into a small image. The sky dome composites it behind the reflected landscape and the water
   material samples that image of the scene through its usual ripples. Looking down can reflect clouds
   above the main camera's field of view. The mirror keeps the weather's flat layers until its own
-  trace and dome material are ready. The scope and extra cameras still see the flat layers.
+  trace and dome material are ready. The mods' cameras still see the flat layers.
 - **Switching**: the row, `--graphics-only volumetric-clouds`, `NVF_PLAY_TEST_SETTINGS=<t>:
   volumetric-clouds=<choice>`. Log lines (`volumetric clouds: ...`):
   - `noise generated: base 128x128x128 R8 with 8 levels, erosion 32x32x32 RGBA8 with 6 levels, ...` once a
@@ -6595,7 +6597,7 @@ limit and occlusion culling.
 | `eye-adaptation` | brightens dark pictures only; needs Light glow | different: a two-way curve (brightens dark pictures, darkens bright ones, a dead band between), the meter leaves the brightest 2 % out, indoors the image space's Target LUM held to at most the base one; runs with Light glow off. The game's page greys the row only with both Light glow and Physical lighting off, the launcher by the glow alone | eye_adapt.rs:185-197, :202-234, :242-255, :277-279; graphics.rs:1213-1217; settings.rs:1943, :2025-2027; nvf-settings-layout lib.rs:1165 |
 | `neon-glow` | the bright pass on the HDR view where Bright Scale is high, added before the tonemapper; needs Light glow | same | graphics.rs:1218-1222; post.rs:302-308, :332, :407 |
 | `water-reflections` | screen-space reflections on water where the mirror camera does not show the plane (§3.8) | same; under Physical the view is always HDR, so a hit is always mixed in before the fog, never by the swap after an in-shader tonemap that a Display view without HDR takes | reflection.rs:724-728; water.wesl:639-647, :701-706; graphics.rs:1208-1210 |
-| `water-mirror` | the reflection camera draws the world for the water (§3.8.1) | different: in every Physical run that camera takes the physical loop and the sky's image-based light (as the world and lens cameras do), at the visual preset's sky and ambient scale. It never carries the reflection cube, which only the world camera gets (#6124). In a run with the pairing (see `authored-reflections`) the pairing edit is in its shader too: authored materials read the sky's specular cube and every other surface the sky's diffuse cube along its reflection; without the pairing, diffuse and specular as they are. Its mirrored volumetric clouds: see `volumetric-clouds` | physical_ibl.rs:68-70, :1395-1404, :1446-1477, :1353-1367; reflection_sky.rs:1267-1272, :1399-1414; lights.rs:316-317, :329-337, :397-409; vendor bevy_pbr pbr_functions.wesl `NVF_LIGHTS_PAIRING` |
+| `water-mirror` | the reflection camera draws the world for the water (§3.8.1) | different: in every Physical run that camera takes the physical loop and the sky's image-based light (as the world camera does), at the visual preset's sky and ambient scale. It never carries the reflection cube, which only the world camera gets (#6124). In a run with the pairing (see `authored-reflections`) the pairing edit is in its shader too: authored materials read the sky's specular cube and every other surface the sky's diffuse cube along its reflection; without the pairing, diffuse and specular as they are. Its mirrored volumetric clouds: see `volumetric-clouds` | physical_ibl.rs:68-70, :1395-1404, :1446-1477, :1353-1367; reflection_sky.rs:1267-1272, :1399-1414; lights.rs:316-317, :329-337, :397-409; vendor bevy_pbr pbr_functions.wesl `NVF_LIGHTS_PAIRING` |
 | `water-effects` | caustics, flow and rings (§3.8.2) | same | water.rs:306-309, :314-323, :1067-1084; underwater.rs:169, :217-218; underwater_caustics.rs:181-183 |
 | `distant-lod` | distant LOD land and object blocks with their own values; the generated Level-4 land chunks take the loaded land's roughness and reflectance | different: the game's LOD land chunks and object blocks with no specular map, authored mark or metallic get at least the loaded land's roughness and at most its reflectance (#6158); the generated chunks as under Display | lod.rs:1198-1216, :1294-1299, :1352-1359, :1568-1569; nvf-assets nif_surface_blend.rs:145-146 |
 | `full-detail` | full models of static scenery past the loaded cells (§3.20) | same (no `physical_pbr()` in full_detail.rs); its models get the material values every NIF gets under Physical lighting (roughness floors, faint reflectance) | nvf-assets nif_spawn.rs:847-888, :963-983, :1694, :1705-1717 |

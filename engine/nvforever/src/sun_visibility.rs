@@ -31,7 +31,7 @@
 //!   `medium_air_demand::AirWanted`) asks for this marker alone, to find that light in the
 //!   render world: with the surface switches off it gets the marker and nothing else here
 //!   (no view bindings, no shader defs, no GPU parts);
-//! - the world camera, the water reflection camera and a scope's lens camera get
+//! - the world camera, the water reflection camera and the mods' cameras get
 //!   [`SunVisibilityView`], extracted as bevy_pbr's `NvfSunVisibilityBindings` (a uniform,
 //!   the cloud texture (filterable), the terrain map (unfilterable, read with loads), a
 //!   sampler at view bindings 39-42, and since #3032 stage 2i M2, while the Volumetric clouds row

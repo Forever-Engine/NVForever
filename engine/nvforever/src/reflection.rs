@@ -1537,7 +1537,7 @@ mod tests {
             let (_, m) = materials.iter().next().unwrap();
             (m.params.reflection_plane, m.params.reflection_clip_from_world)
         };
-        // A scope lens camera under the main camera, drawing water.
+        // A mod scope's camera under the main camera, drawing water.
         let lens = app
             .world_mut()
             .spawn((

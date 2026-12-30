@@ -563,10 +563,13 @@ impl Plugin for AerialPlugin {
     }
 }
 
-/// The plugin's systems (apart from its shader handle). The cameras that copy the main
-/// camera's fog (the reflection's, a mod's) do so in PostUpdate, after the fog's writers
-/// (fog.rs `FogWriters`: this and the desert haze), so none shows a frame with the sun's
-/// side not yet turned at a horizon crossing, or without the haze.
+/// The plugin's systems (apart from its shader handle). The water
+/// reflection's and the extender functions' cameras (reflection.rs, extra_camera.rs) copy the
+/// main camera's fog in PostUpdate, after the fog's writers (fog.rs `FogWriters`: this and the
+/// desert haze), so neither shows a frame with the sun's side not yet turned at a horizon
+/// crossing, or without the haze. The Code Mods' cameras copy it in Update, in no fixed order
+/// against the writers (codemod_render_fx.rs `sync_world_rtt_views`): their fog can be a
+/// frame behind.
 fn add_systems(app: &mut App) {
     app.add_systems(PreUpdate, patch_aerial_system.after(crate::haze::patch_haze)).add_systems(Update, update_aerial.after(crate::sky::update_sky).in_set(crate::fog::FogWriters));
 }
