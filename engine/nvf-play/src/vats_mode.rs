@@ -3742,7 +3742,7 @@ fn barred_for(melee: bool, mut script: Option<&mut ScriptState>, sim: &mut SimSt
         return Err(Bar::NoTarget("SetVATSTargetable 0"));
     }
     // A cloaked actor (Invisibility or Chameleon at least 1: a Stealth Boy, a Nightkin's
-    // cloak) is not marked unless the player has Enhanced Sensors, whose entry point 69 Has
+    // cloak; another player by their own game's word, #10926) is not marked unless the player has Enhanced Sensors, whose entry point 69 Has
     // Improved Detection gives "VATS targeting of cloaked enemies" [documented: GECK wiki
     // Perk entry points; hypothesis: the actor values are what "cloaked" reads]
     // (perk-entry-points.md §13).
@@ -3750,8 +3750,7 @@ fn barred_for(melee: bool, mut script: Option<&mut ScriptState>, sim: &mut SimSt
     if let Some(rt) = script.as_deref_mut().and_then(|s| s.rt.as_mut()) {
         let (c, sensors, never) = crate::script::with_world(rt, sim, |rt| {
             let g = &mut rt.game;
-            let av = |g: &mut fnv_game::Game, v: u16| fnv_game::functions::actor_value_capped(g, FormId(actor), v);
-            let cloaked = av(g, fnv_game::detection::INVISIBILITY) >= 1.0 || av(g, fnv_game::detection::CHAMELEON) >= 1.0;
+            let cloaked = g.is_cloaked(FormId(actor));
             (cloaked, cloaked && g.player_has_entry(fnv_game::perks::HAS_IMPROVED_DETECTION), g.vats_untargetable(FormId(actor)))
         });
         if let Some(why) = never {
@@ -8299,6 +8298,25 @@ End)"#,
         assert_eq!(close(true, Some((0x550, 300.0, false))), reach);
         assert_eq!(close(false, Some((0x550, 100.0, true))), reach);
         assert_eq!(close(true, Some((0x551, 100.0, true))), reach, "another actor's swing");
+    }
+
+    /// #10926: another player cloaked in their own game is no target, as a cloaked enemy
+    /// is none, until the cloak ends.
+    #[test]
+    fn a_cloaked_player_is_not_marked() {
+        const OTHER: u32 = 0x550;
+        let mut script = ScriptState::over_no_plugins();
+        let (forms, refs) = {
+            let g = &script.rt.as_ref().unwrap().game;
+            (g.world.forms, g.world.placed)
+        };
+        let mut sim = SimState { forms, refs, world: fnv_sim::World::new(forms, refs, Default::default()) };
+        assert_eq!(barred_for(false, Some(&mut script), &mut sim, OTHER), Ok(false));
+        script.rt.as_mut().unwrap().game.coop_cloaked.insert(FormId(OTHER));
+        assert_eq!(barred_for(false, Some(&mut script), &mut sim, OTHER), Err(Bar::Cloaked));
+        assert_eq!(barred_for(false, Some(&mut script), &mut sim, OTHER + 1), Ok(false), "the others are");
+        script.rt.as_mut().unwrap().game.coop_cloaked.clear();
+        assert_eq!(barred_for(false, Some(&mut script), &mut sim, OTHER), Ok(false));
     }
 
     #[test]

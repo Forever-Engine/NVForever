@@ -182,7 +182,9 @@ the host's detection (docs/design/detection.md §12).
 [design] An optional kind-32 lane, feature 10905 revision 1 (`features/player-cloaks.wire`,
 `nvf_coop::cloak`): each player's own Chameleon and Invisibility, which only that player's
 game knows. The host's actors measure a cloaked guest's stand-in as they do the host's own
-cloaked player (`Game::coop_cloaked`), and every game draws the others with it.
+cloaked player (`Game::coop_cloaked`), and every game draws the others with it. V.A.T.S.
+and the No Red Crosshair on Cloaked tweak treat a cloaked player as a cloaked enemy
+(`Game::is_cloaked`, #10926); a player who may not be targeted at all stays so.
 
 - Body: the player (u8), a number (u16, wrapping), Chameleon and Invisibility (u8 each, whole
   points, at most 255).

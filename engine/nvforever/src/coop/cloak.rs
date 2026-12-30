@@ -9,6 +9,8 @@
 //!   as a dead actor draws no field (`crate::stealth_field`).
 //! - **The host** has its actors measure a cloaked guest's stand-in as they do its own cloaked
 //!   player (`Game::coop_cloaked`): from 1 point on, whatever the amount.
+//! - **Everyone's** V.A.T.S. and crosshair treat a cloaked player as a cloaked enemy
+//!   (`Game::is_cloaked`, #10926), under the reference this game draws them with.
 //! - **Everyone** draws the others with the Chameleon told (`stealth_field::PlayerCloaks`).
 //! - One not told again within [`STALE`] is over: its player left, lost touch or is loading.
 //!
@@ -58,7 +60,6 @@ pub(super) fn cloaks(
     for id in was.iter().filter(|id| !state.others.contains_key(id)) {
         info!("co-op cloak: player {} is no longer cloaked", id + 1);
     }
-    let host = coop.link.as_ref().is_some_and(|l| l.is_host());
     if let Some(mut d) = drawn {
         let want: HashMap<u32, f64> = state.others.iter().filter_map(|(id, (c, _))| Some((coop.peers.get(id)?.reference(*id), f64::from(c.chameleon)))).collect();
         if d.0 != want {
@@ -66,7 +67,7 @@ pub(super) fn cloaks(
         }
     }
     let Some(rt) = script.as_deref_mut().and_then(|s| s.rt.as_mut()) else { return };
-    let cloaked: BTreeSet<FormId> = if host { state.others.keys().filter_map(|id| coop.peers.get(id)?.actor).collect() } else { BTreeSet::new() };
+    let cloaked: BTreeSet<FormId> = state.others.keys().filter_map(|&id| Some(FormId(coop.peers.get(&id)?.reference(id)))).collect();
     if rt.game.coop_cloaked != cloaked {
         rt.game.coop_cloaked = cloaked;
     }
