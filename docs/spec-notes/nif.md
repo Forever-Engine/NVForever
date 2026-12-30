@@ -1622,10 +1622,8 @@ quaternions [documented: nif.xml hkQuaternion vs Quaternion].
     ones after. The original draws them faint in the same places [observed 2026-12-30, compared
     by eye from two cameras: 485, -925, 0, pitch 1.4, heading 207.8, and 285, -925, 0, pitch
     1.4, heading 149.7; 12:00, 2560x1440; the same game, plugins and two commits as above, the
-    original with its AI switched off]. In NVForever's pictures a Marked Man had hit the player,
-    so the blood on the screen (screen-splatter.md §4) lies over them, red glints and some
-    darkening, the same before and after: how bright the beams and the wall are there was not
-    compared.
+    actors' AI switched off in both games]. The wall around the cracks is darker there than in
+    the original, before and after alike.
   - Census of the base game's and the add-ons' mesh archives [observed 2026-12-30, visible
     shapes, `baked_shadow_survey.rs`]: 3 shapes meet the rule, `:2` of the two light cracks and
     `sStorm02:0` of `meshes\effects\nv\sanddust\sanddust01.nif`, which has material alpha 0 and no
