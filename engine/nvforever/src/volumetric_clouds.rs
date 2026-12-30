@@ -101,7 +101,7 @@ use fnv_world::sky::{smoothstep, ColorType};
 mod air;
 
 /// Render layer of the volume: only the main world camera has it (main.rs), so the
-/// reflection and lens cameras never run the march [design].
+/// reflection and code mod cameras never run the march [design].
 pub const VOLUME_LAYER: usize = 21;
 
 // --- The constants that trade cost for look, in one place [engineering choice: starting
@@ -4370,7 +4370,7 @@ pub(crate) mod tests {
             assert!(f != v, "switching on, frame {frame}: one of the two each frame, flat {f} volume {v}");
         }
         assert_eq!(seen(&mut app), (false, true), "on: the volume alone");
-        assert_eq!(app.world().get::<RenderLayers>(flat), Some(&RenderLayers::layer(FLAT_CLOUD_LAYER)), "the flat layer moved for the mirror and the lens");
+        assert_eq!(app.world().get::<RenderLayers>(flat), Some(&RenderLayers::layer(FLAT_CLOUD_LAYER)), "the flat layer moved for the mirror and the mods' cameras");
         assert_ne!(app.world().get::<Visibility>(flat), Some(&Visibility::Hidden), "its weather visibility kept");
         assert!(app.world().resource::<CloudCoverWanted>().0);
         let output = app.world().resource::<MediumOutput>().clone();

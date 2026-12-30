@@ -1189,8 +1189,7 @@ quaternions [documented: nif.xml hkQuaternion vs Quaternion].
   grass_fire_fx.rs). Weapons (weapons.rs) also multiply in a root, but they are actor
   parts, whose materials never mark a billboard; the dialogue Pip-Boy clears the soft
   fade; the terminal, roulette and scope overlay cameras have no depth prepass, so no
-  distance fade runs there, only the near fade (the scope's lens camera has one, but
-  draws the world's references). Shapes built outside the model loader (particles, which
+  distance fade runs there, only the near fade. Shapes built outside the model loader (particles, which
   take their distance from the emitter's radius, actor parts, the viewer's spawn) are
   never billboard glow cards and keep the rule and distance they had.
 

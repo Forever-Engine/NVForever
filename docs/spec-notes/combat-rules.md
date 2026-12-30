@@ -224,7 +224,7 @@ each the identity by default. Reading PERK records is a later step.
     WEAP DNAM flags 1 bit 6, `fnvtool esm decode --formid` 0008F21C, 00004353 and 0008F214], so the flag does not decide the fire clip here. NVForever plays
     the down-the-sights fire clip while the scope's picture covers the view
     (`Rig::sights_fire`). A flagged gun without a scope, such as the Laser Rifle, keeps the
-    hip one [hypothesis], and so does a gun with a 3D scope, whose arms stay in view [design].
+    hip one [hypothesis], and so does a gun whose scope a code mod draws, the arms staying in view [design].
     Through a scope the original's aim sways (0.35° in pitch, 0.59° in heading, about every
     3.6 s, before the first shot as after it). The shots add nothing to it: the aim is
     within 0.06° of where it was one sway before [observed: `scopes`].

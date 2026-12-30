@@ -338,7 +338,7 @@ a lost trace and a proxy that cannot be drawn still hand back at once.
 A frame the render world alone
 cannot draw leaves a buffer that had a whole write as it was (one frame of last frame's
 clouds) and clears one that never had. The flat layers move to a render layer of their own while the volume draws, so
-the water's mirror, the scope's lens and the extra cameras keep the weather's flat clouds. Under water the
+the water's mirror and the extra cameras keep the weather's flat clouds. Under water the
 request is taken back in `PostUpdate`, after that frame's camera was found under water (`underwater_fog`)
 and before the handover (`trace_above_water`), so the flat layers are back in the frame it goes under.
 

@@ -285,7 +285,7 @@ in closed form, ¼(−cos(2h − γ) + cos γ + 2h sin γ) for each horizon h.
   "in `enhanced`": it stays in the `--graphics enhanced` preset as before; only the settings
   page's Enhanced effects row is gone since the settings menu overhaul), the two placements, MSAA, TAA, FSR and
   DLSS paths, the far fade 4,000–7,000 units, the 60,000-unit distance cap, the main camera
-  only (the scope lens and Pip-Boy views carry no `AmbientOcclusion`).
+  only (the Pip-Boy's and code mods' views carry no `AmbientOcclusion`).
 - **Log**: `ambient occlusion: ground-truth estimate (GTAO), 2 slices x 4 steps a side at
   half resolution, depth-aware denoise` each time the occlusion turns on on the main camera;
   since stage b the line goes on with what runs (§3.1.2), on the picture `, on the picture
@@ -415,7 +415,7 @@ engine/vendor/README.md). The aim is that a decal on a crease does not cover the
 occlusion with an unoccluded patch [design]. Other blended shapes do not read it, including those that
 write depth (hair, blended cut-outs). Bevy leaves blended draws out of the depth prepass, so
 the texels under them belong to whatever stands behind. Every other view (the reflection
-camera, the scope lens, the Pip-Boy) does not read it either. A compile test composes the
+camera, the Pip-Boy) does not read it either. A compile test composes the
 materials that read it with the def through Bevy's shader cache (`nvf-shader-tests`).
 
 **What it scales.** The display-value sum (lights.rs `DISPLAY_HELPERS`): the ambient term, and
@@ -2231,8 +2231,8 @@ turns it on. Code: `heat_haze.rs`, `heat_haze.wesl`.
   (`dlss/frame_gen.rs` `tag`, `frame_gen.rs` `capture_hudless`): that copy includes the
   shimmer, while the depth and motion they are given do not move with it.
 - **What is never distorted.** The HUD, menus and the pause page are Bevy UI drawn after
-  `PostProcess`; the Pip-Boy's screen and a 3D scope's lens are other cameras drawing into
-  textures shown on first-person shapes, and the pass is only on the main camera. The
+  `PostProcess`; the Pip-Boy's screen is another camera drawing into
+  a texture shown on a first-person shape, and the pass is only on the main camera. The
   first-person arms, weapon and Pip-Boy are drawn with their depth squeezed into the nearest
   share of the range (nvf_assets `first_person_depth.wesl`): read raw they lie within 1.02
   times the near plane's distance, so the distance mask covers them; near things are nearer than the mask's
@@ -3368,12 +3368,12 @@ fog.rs `GAME_FOG`, a patch of the vendored bevy_pbr fog uniform.
   in-scatter colour at the horizon and the red weight; [2] the one at 20° and the blue
   weight; green follows from the mean of 1, in the shader. The haze uses up the uniform's
   free fields, per-frame values written into shader text are not acceptable and the view
-  bind group is not to grow, hence the patch. The reflection and lens cameras clone the main
+  bind group is not to grow, hence the patch. The reflection camera and the mods' cameras clone the main
   camera's fog, so they get the same vectors; the reflection camera's rays are the mirrored
-  ones, which see the sky above the reflected land. The 3D scope's lens camera copies the
-  main camera's fog after both writers of it after the sky (fog.rs `FogWriters`: the desert
-  haze and this; the reflection camera copies in PostUpdate), so neither shows a frame with
-  the sun's side not yet turned or the aerial fog without the haze (a scheduling test).
+  ones, which see the sky above the reflected land. They copy it
+  in PostUpdate, after both writers of it after the sky (fog.rs `FogWriters`: the desert
+  haze and this), so none shows a frame with the sun's side not yet turned or the aerial fog
+  without the haze.
 - **Off.** With the switch off (or a weight of 0) the vectors are zero, `nvf_aerial` makes
   the call as the haze left it and `GAME_FOG` runs its old lines: the picture and the log are
   as on main. What stays for every player: the fog uniform is 48 bytes larger, and the fog
@@ -3583,7 +3583,7 @@ too. Code: `night_sky.rs` and the night part of `sky.wesl`.
   light runs the lattice, eight corner waves of two hash finalisations and two sines each,
   and an `exp`. With FSR the stars, the clouds and the moon are drawn a second time into
   FSR's opaque reference (`fsr.rs`, the reactive reference pass), so the stars' and clouds'
-  terms run twice there. The water reflection's and a 3D scope's cameras draw the sky too.
+  terms run twice there. The water reflection's camera draws the sky too.
 - **Not done**:
   - The twinkle was judged only from the log and still pictures; no clip of it was taken.
   - No colour change in the twinkle (chromatic scintillation) and no twinkle of the moon.
@@ -5900,8 +5900,8 @@ paired cube (every view without a pack) takes a preset's `sky × ambient` scale 
 dims: above 1 it is held at 1, the paired view's unit, so no view is lit brighter by the sky
 without a pack than with one (`UNPAIRED_IBL_SCALE_MAX`). The hold is on every view without
 a paired cube: also with a pack whose Reflections or Authored materials row is off or which
-has no `_orm` set, and always on the water mirror and the scope's lens (ReflectionCamera,
-LensCamera), which carry no cube [design]. This scale is the one place pack presence
+has no `_orm` set, and always on the water mirror and code mods' cameras (ReflectionCamera,
+CodemodRttCamera), which carry no cube [design]. This scale is the one place pack presence
 changes the diffuse fill on every surface (before the hold, up to 4 times the paired unit
 without a pack; since, only a dimming preset's darker fill, which a paired view does not
 take); the pairing below (`NVF_LIGHTS_PAIRING`)
@@ -5927,7 +5927,7 @@ surface as without a pack. With the pairing:
   specular light at full roughness. Rough surfaces lose little by it; an un-authored metal
   or glass surface reflects a blurred sky instead of a sharp one. It never reads the
   reflection cube, which is built in display values (below).
-The water mirror and the scope (ReflectionCamera, LensCamera) keep the sky's own specular
+The water mirror and code mods' cameras (ReflectionCamera, CodemodRttCamera) keep the sky's own specular
 cube; in such a run the pairing's text is in their shaders too, so their un-authored
 surfaces also take the diffuse-cube reflection there. Such a run is one whose mount has an
 authored set with an `_orm` (the only kind a NIF reads the cube through; a height-only pack
@@ -7508,12 +7508,12 @@ scene capture under Physical lighting: two Physical rows, marked in the table.
 | display values | world camera | no | none |
 | display values | world camera | yes, no scene cube | synthetic (black diffuse, the cube's specular) |
 | display values | world camera | yes, scene cube installed | scene capture (black diffuse, the shown cube), synthetic |
-| display values | scope lens, water mirror, capture camera | any | none |
+| display values | code mod camera, water mirror, capture camera | any | none |
 | display values | room probe | yes / no | synthetic / none |
 | Physical | world camera | yes, no scene cube | sky's diffuse + synthetic specular, the sky's pair, synthetic [2] |
 | Physical | world camera | yes, scene cube installed | sky's diffuse + scene capture, sky's diffuse + synthetic specular, the sky's pair, synthetic [2] (slice 3a) |
 | Physical | world camera | no | the sky's pair |
-| Physical | scope lens, water mirror | any | the sky's pair |
+| Physical | code mod camera, water mirror | any | the sky's pair |
 | Physical | capture camera | any | the sky's pair (slice 3a; it exists only where the scene cube is installed) |
 | Physical | room probe | any | none (none exists, reflection_sky.rs `produce`) |
 | both | any other entity with a cube (the reflection field's camera A) | any | synthetic |
@@ -7546,12 +7546,12 @@ never get a light.
   Three cases were already decided by the render thread or by system order and can now come
   a frame apart from before: the GPU upload landing between Update and PostUpdate (the pairing is
   now always seen in PostUpdate); any view spawned in Update under Physical lighting, now lit on
-  the frame it is spawned (a scope's lens, a respawned world camera); and a replaced camera or
+  the frame it is spawned (a code mod's camera, a respawned world camera); and a replaced camera or
   cube (noticed in the same frame; tests only). The line `physical PBR: the sky's image-based
   light is attached to a world camera` now comes from the first frame's PostUpdate.
 - **Where it differs from before, in states the game does not reach**: a light from an unrelated
   source on a view the table knows is replaced (before, it stayed); a cube on the water mirror or
-  a scope's lens under Physical lighting is not paired; and if the scene cube's blend pipeline
+  a code mod's camera under Physical lighting is not paired; and if the scene cube's blend pipeline
   fails on the frame the world camera's cube vanishes, the camera has no light, where before the
   captured light stayed.
 - **Log**: the lines of before keep their words: `reflection cube: attached to ... (generation
