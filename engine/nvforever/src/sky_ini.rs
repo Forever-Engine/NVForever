@@ -595,7 +595,10 @@ mod tests {
         // Nighttime (23:00): vanilla baseline.
         let night_vanilla = run_sky_illuminance(night_or_day_sky(23.0, 12.0, 0x83, None));
         assert!(night_vanilla > 0.0);
-        assert!(day_vanilla > night_vanilla);
+        // This made-up weather has one light colour all day, so the two differ by their
+        // shares alone (#10920); real weathers store a far darker night light.
+        let shares = crate::sky::NIGHT_LIGHT_SHARE / crate::sky::SUN_SHARE;
+        assert!((night_vanilla / day_vanilla - shares).abs() < 1e-4, "{night_vanilla} / {day_vanilla} != {shares}");
 
         // Phase length = 3 days: day 0 -> full (1.2), day 3 -> three_wan (0.9),
         // day 6 -> half_wan (0.7), day 9 -> one_wan (0.5), day 12 -> new (0.25).
