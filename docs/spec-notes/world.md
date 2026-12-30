@@ -2565,9 +2565,12 @@ Textures2.bsa`, `Fallout - Misc.bsa`, DLC archives]:
   a black emissive colour on its shape `:0`, with a `NiMaterialColorController` whose four
   keys are all 0 [observed: `fnvtool nif decode`]. In the original its tubes glow pale and
   steady, the same 1 to 20 s after arriving [observed: capture
-  `p217_ttw_three_surfaces_3035_3037_9510`, Tale of Two Wastelands]. One whose keys leave
+  `p217_ttw_three_surfaces_3035_3037_9510`, Tale of Two Wastelands]. The tubes' brightest
+  pixels from the same place: (255, 255, 255) there, (230, 255, 248) here, (98, 111, 101)
+  before the rule. One whose keys leave
   black, such as the 2.3 s flicker of the lamp's shape `:2`, plays its keys and takes no
-  source. SURVEYLINE
+  source. The rule reaches this one model: 112 references that name a light in the
+  Fallout 3 files, none in the base game and its DLC [observed, `black_emittance_survey`].
 
   Other lit shapes, and a driven one without a
   glow map, keep the linear rule (nif.md §6 "Emissive light"). The driven material is
