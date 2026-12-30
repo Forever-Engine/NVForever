@@ -84,9 +84,12 @@ once from Steam or add `--device "<name>"`. It stops if the game opens its launc
 The scripts start a new game, travel to the runway and close the game by themselves. The window is
 800x600, so the frame rate can differ from the first runs'.
 
+If the game crashes in the middle of a job, the script starts that job again, three starts at most, and
+keeps the cut-off log.
+
 **`run_original.py` has not finished a run yet.** The runs above were started by another script of
-ours. Its first try with the game failed (below); the version here was only tried on a stand-in
-folder (`tests/test_creature_dt.py`).
+ours. Its two tries with the game failed (below); starting a job again was only tried on a stand-in
+(`tests/test_creature_dt.py`).
 
 **What counts as agreement**: at 30 DR and 20 DT the radscorpion takes 22 (64 on a critical) with
 JIP's patches off, and 28 (70) with its defaults. The amounts don't vary, so one hit of each is
@@ -120,5 +123,9 @@ None of these is used.
 - `run_original.py`, first try, 9:34 PM: the game quit before its main menu and opened its launcher, and
   the launcher rewrote the user's own `FalloutPrefs.ini` with the same content. The copy's settings had no
   `sD3DDevice` line, unlike those of the runs above; that this was the cause is a [hypothesis].
+- `run_original.py guns`, second try, 9:40 PM, with that line: no launcher, but the original crashed
+  (access violation in `FalloutNV.exe`) after 49 seconds, just after the trooper of the fourth and last
+  case was placed. Why is not known: the scripts were the same as in `original-guns`. The three cases it finished
+  gave the same amounts as there.
 - NVForever, first try from the start house: `MoveToCell` doesn't move the player there. Started
   outdoors instead.

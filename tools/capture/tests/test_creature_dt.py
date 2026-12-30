@@ -187,6 +187,26 @@ class Runner(unittest.TestCase):
         self.assertEqual(killed, [])
         self.assertIn("close it yourself", said)
 
+    def test_a_crash_is_started_again_a_broken_setup_is_not(self):
+        def played(*logs):
+            left = iter(logs)
+            with tempfile.TemporaryDirectory() as d, contextlib.redirect_stdout(io.StringIO()):
+                def start(game, job):
+                    text = next(left)
+                    (game / "creaturedt.log").write_text(text, encoding="latin-1")
+                    return "DONE|" in text
+                with mock.patch.object(run_original, "start", start):
+                    try:
+                        run_original.play(Path(d), "guns")
+                        ended = "done"
+                    except SystemExit:
+                        ended = "stopped"
+                return ended, len(list(Path(d).glob("creaturedt-guns-unfinished-*.log"))), len(list(left))
+        crash = "CASE|1|0\nEND|2|0|8\nDID|3|1|placed"
+        self.assertEqual(played(crash, "END|2|0|8\nDONE|9|1"), ("done", 1, 0))
+        self.assertEqual(played(crash, crash, crash, crash), ("stopped", 3, 1))
+        self.assertEqual(played("RUN|1", crash), ("stopped", 1, 1))
+
     def test_its_jobs_exist(self):
         self.assertLessEqual(set(run_original.JOBS), set(make_scripts.JOBS))
 

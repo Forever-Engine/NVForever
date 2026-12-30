@@ -9,6 +9,8 @@ The logs are COPY\\creaturedt-JOB.log. This script writes nothing outside COPY.
 
 The copy's settings must name the graphics card (sD3DDevice): in the one start without that line the game opened its launcher
 instead. The name comes from --device, else from the copy's FalloutPrefs.ini, else from your own in Documents, which is only read.
+A job the game crashes in is started again from its beginning, three starts at most; each cut-off log is kept as
+COPY\\creaturedt-JOB-unfinished-N.log. If no case was finished, the setup is at fault and nothing is started again.
 If the game opens the launcher all the same, that launcher is closed and the run stops.
 """
 import csv
@@ -37,6 +39,7 @@ make_scripts = load("creature_dt_make_scripts", HERE / "make_scripts.py")
 
 GAME, LAUNCHER = "FalloutNV.exe", "FalloutNVLauncher.exe"
 JOBS = ("full", "extra", "guns", "worn", "wear", "short")
+TRIES = 3   # starts of a job, when the game crashes in the middle of it
 SETTINGS = {"General": {**run_repeat.SETTINGS["General"], "iFPSClamp": "0"}, "Display": run_repeat.SETTINGS["Display"]}
 
 
@@ -118,6 +121,21 @@ def prepare(game, job, jip_defaults, device):
 
 
 def play(game, job):
+    for n in range(1, TRIES + 1):
+        if start(game, job):
+            return
+        log = game / "creaturedt.log"
+        cases = log.read_text("latin-1").count("END|") if log.exists() else 0
+        if log.exists():
+            log.replace(game / f"creaturedt-{job}-unfinished-{n}.log")
+        print(f"{job}: start {n} of at most {TRIES} did not finish, {cases} cases were done", flush=True)
+        if not cases:
+            break
+    sys.exit(f"{job}: stopped. nvse.log and creaturedt-{job}-unfinished-*.log say how far it came.")
+
+
+def start(game, job):
+    """One start of the game. True when the job came to its end."""
     log = game / "creaturedt.log"
     log.unlink(missing_ok=True)
     before, games = processes(LAUNCHER), set()
@@ -139,9 +157,10 @@ def play(game, job):
         for _ in range(10):
             stop_at_launcher(before, games)
             time.sleep(1)
-        sys.exit(f"{job}: the run did not finish. nvse.log and creaturedt.log say how far it came.")
+        return False
     log.replace(game / f"creaturedt-{job}.log")
     print(f"{job}: done", flush=True)
+    return True
 
 
 def main(args):
