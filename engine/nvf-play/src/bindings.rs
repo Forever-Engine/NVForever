@@ -2394,7 +2394,8 @@ pub(crate) fn pad_control_held(b: &Bindings, c: Control, resolver: Option<&crate
         return v.pressed;
     }
     match b.pad_binding(c) {
-        Some(PadBinding::Press(p)) => pad_binding_held(Some(p), pads, sticks),
+        Some(PadBinding::Press(PadInput::Button(x))) => pads.iter_without_script_block().any(|g| g.pressed(x)),
+        Some(PadBinding::Press(PadInput::Stick(d))) => sticks.is_some_and(|s| s.pressed(d) && pads.iter_without_script_block().any(|g| d.amount(g.left_stick()) >= crate::pad::STICK_PRESS)),
         _ => false,
     }
 }

@@ -245,6 +245,7 @@ mod tests {
             cursor: "S01".into(),
             phase: Phase::Betting,
             chips: 100,
+            luck: 5,
             earnings: 0,
             status: None,
             help: None,

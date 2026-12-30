@@ -27,8 +27,8 @@ the one of the two installs that has the files serves both (#8793, [DLSS](../dls
 Both downloads use staging beside their destinations and keep the original game's folder read-only.
 
 The Linux AppImage's programs run from a read-only mount, so nothing is written beside
-them: the launcher hides **Open dlss folder** there and its updater leaves the AppImage
-alone ([linux-appimage.md](linux-appimage.md), #6630).
+them: the launcher's updater replaces the AppImage file as a whole ([linux-appimage.md](linux-appimage.md),
+#6630), and the DLSS folder is Windows only.
 
 The original game's user folder
 `%USERPROFILE%\Documents\My Games\FalloutNV` (its INIs and saves) and its plugin list

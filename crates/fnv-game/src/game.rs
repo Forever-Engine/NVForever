@@ -3655,6 +3655,10 @@ pub struct Game<'a> {
     /// frame, nvf-play `coop_talk`; empty outside a session). Only the players' hits
     /// hurt them meanwhile, or nobody's ([`Game::coop_talk_kill`]; `combat::talk_guard`).
     pub coop_talking: BTreeSet<FormId>,
+    /// Those of [`Game::coop_talking`] that another player talks to (set with it): one of
+    /// these stays in it when this game's own talk with the same actor ends
+    /// ([`Game::end_dialogue_as`]).
+    pub coop_talking_others: BTreeSet<FormId>,
     /// A co-op guest without Party mode: the actors whose StartConversation with this
     /// player was refused (the talk is the host's, [`Game::open_dialogue`]), with when
     /// (game seconds); E on one of them says to wait for the host
@@ -3676,6 +3680,13 @@ pub struct Game<'a> {
     /// said has finished ([`Game::break_off_after_line`]: the player walked away); taken
     /// when the line ends or the conversation does. Not saved.
     pub(crate) break_after_line: Option<&'static str>,
+    /// Actors whose talk with the player the world cut short, and when
+    /// ([`Game::offer_cut_talk_again`]). Not saved.
+    pub(crate) cut_talks: BTreeMap<FormId, f64>,
+    /// The line the player chose last in this conversation (or the failure line a Fallout 3
+    /// speech challenge said instead), while it is said: cut by the conversation's end, it
+    /// still teaches its Add Topics ([`Game::end_dialogue_as`], #10550). Not saved.
+    pub(crate) chosen_line: Option<FormId>,
     /// The actor that last answered the player's own talk with its Goodbye greeting, and
     /// the package it was in then ([`Game::greeted_in`]). Not saved.
     pub(crate) greeted_in: Option<(FormId, Option<FormId>)>,
@@ -4673,6 +4684,19 @@ struct LambdaDef<'a> {
     capture_slot: Option<usize>,
 }
 
+/// An inline function a SetEventHandler registration names, carried over a load with the
+/// registration ([`Game::take_session`]).
+struct KeptLambda {
+    /// Its handle in the game it was made in, which the registrations name.
+    handle: u32,
+    key: String,
+    lambda: std::sync::Arc<fnv_script::ir::XExpr>,
+    inst: Option<InstKey>,
+    /// Its maker's variables where the maker has no instance: the slot they were in (inline
+    /// functions of one run share it) and their numbers and forms.
+    captured: Option<(usize, BTreeMap<u16, Value>)>,
+}
+
 /// One shared capture slot in `Game::lambda_captures`.
 struct LambdaCapture<'a> {
     vars: BTreeMap<u16, Value>,
@@ -4689,6 +4713,8 @@ pub struct Session {
     climate_refresh_gen: u64,
     optional_patches: std::collections::HashMap<&'static str, bool>,
     handlers: Vec<Handler>,
+    /// The inline functions among `handlers` ([`KeptLambda`], #10828).
+    handler_lambdas: Vec<KeptLambda>,
     /// JIP `SetOn*EventHandler` registrations of loaded plugin `SCPT` records
     /// (`SetOnRagdollEventHandler` is flushed on every load [documented: GECK Wiki
     /// SetOnRagdollEventHandler]; other non-ragdoll loaded-`SCPT` handlers carry across
@@ -5208,6 +5234,7 @@ impl<'a> Game<'a> {
             // order's scripts use NIF block functions (docs/design/nif-blocks.md, #5247).
             scene: {
                 let mut scene = crate::nif_blocks::SceneMirror::for_load_order(data.scripts_use_nif_blocks());
+                scene.set_needs_bounds(data.scripts_use_ni_bounds());
                 for m in data.attached_models() {
                     scene.want_model(m);
                 }
@@ -5472,11 +5499,14 @@ impl<'a> Game<'a> {
             package_talks: BTreeMap::new(),
             last_line_ending: false,
             coop_talking: BTreeSet::new(),
+            coop_talking_others: BTreeSet::new(),
             coop_host_talks: BTreeMap::new(),
             conversation_held: BTreeMap::new(),
             conversation_restarts: BTreeMap::new(),
             last_line_said: None,
             break_after_line: None,
+            cut_talks: BTreeMap::new(),
+            chosen_line: None,
             greeted_in: None,
             coop_talk_kill: true,
             coop_listen_boost: BTreeMap::new(),
@@ -5918,8 +5948,7 @@ impl<'a> Game<'a> {
                 // makes it (the Pip-Boy takes `UiRequests::active_quest`).
                 if let Some(next) = e.next_quest.filter(|n| data.quests.contains_key(n)) {
                     tracing::info!("quest: {q} stage {stage} completes it; its Next Quest {next} becomes the active quest");
-                    self.ui.active_quest = Some(next);
-                    self.ui.active_quest_count += 1;
+                    self.ui.force_active(next);
                 }
             }
             if e.flags & STAGE_FAIL != 0 && was_completed {
@@ -6042,6 +6071,13 @@ impl<'a> Game<'a> {
             // "If the quest itself is already complete, no message will be displayed"].
             let silent = !d1 || self.quest(q).completed;
             self.emit(EventKind::ObjectiveCompleted { quest: q, index, on: c1, silent });
+        }
+        // With no quest active by choice, the quest that shows an objective becomes the
+        // active one [observed: `p58e_no_active_quest_loaded_9935`, after ClearActiveQuest],
+        // but not with either tweak that leaves the choice to the player [design].
+        let by_hand_only = self.tweaks.no_quest_set_on_objective || self.tweaks.no_quest_set_on_complete;
+        if self.ui.no_active_quest && !self.coop_guest && !by_hand_only && named && d1 && !d0 && !self.quests.get(&q).is_some_and(|s| s.completed || s.failed) {
+            self.ui.force_active(q);
         }
         if added && self.handled("showoff:onquestadded") {
             self.dispatch_event("ShowOff:OnQuestAdded", vec![fnv_script::vm::XVal::Ref(q.0)], None);
@@ -6485,6 +6521,9 @@ impl<'a> Game<'a> {
     pub(crate) fn note_runtime_unit(&mut self, unit: &Compiled) {
         if !self.scene.tells_created_trees() && crate::nif_blocks::NifCallFinder::new(&self.data.table).program(&unit.program) {
             self.scene.set_nif_scripts();
+        }
+        if !self.scene.needs_bounds() && crate::nif_blocks::NifCallFinder::for_bounds(&self.data.table).program(&unit.program) {
+            self.scene.set_needs_bounds(true);
         }
     }
 
@@ -7017,6 +7056,8 @@ impl<'a> Game<'a> {
                     return Err(format!("{text:?}: more than {} distinct texts in one game", crate::ext_state::nvse_pp::EVALUATE_MAX));
                 }
                 let src = format!("Begin Function {{ }}\nif {text}\nSetFunctionValue 1\nendif\nEnd\n");
+                // [design] Shares `compile_source` with `CompileScript`, so it also
+                // receives a compiled `SCPT` handle (probe verified `CompileScript` only).
                 let id = self.compile_source("EvaluateString", src);
                 self.pp.evaluated.insert(text.to_string(), id);
                 id
@@ -7047,7 +7088,7 @@ impl<'a> Game<'a> {
         let d = c.decode(&self.data.table);
         let unit = fnv_script::ScriptUnit {
             plugin: "CompileScript".into(),
-            owner: fnv_script::UnitOwner::Other { sig: "SCPT".into(), form: 0, ordinal: 0 },
+            owner: fnv_script::UnitOwner::Other { sig: "SCPT".into(), form: id, ordinal: 0 },
             kind: fnv_script::ScriptKind::Object,
             header: Default::default(),
             variables: c.variables,
@@ -7795,23 +7836,37 @@ impl<'a> Game<'a> {
 
     /// What lasts for the session across a load (task E3): the SetEventHandler
     /// registrations [documented: they last for the session; SetEventHandlerAlt ones are
-    /// flushed on every load] of function scripts with filters that are not arrays (a
-    /// lambda or an array belongs to the old game's state, so those go [hypothesis]), and
-    /// which scripts saw GetGameRestarted.
+    /// flushed on every load] of function scripts and of the loaded scripts' inline
+    /// functions ([`Game::kept_lambda`]), with filters that are not arrays (an array belongs
+    /// to the old game's state, so those go [hypothesis]), and which scripts saw
+    /// GetGameRestarted.
     pub fn take_session(&mut self) -> Session {
         let mut session = Session {
             climate_refresh_gen: std::mem::take(&mut self.other.jip12.climate_refresh_gen),
             optional_patches: std::mem::take(&mut self.gaps.optional_patches),
             ..Session::default()
         };
+        let mut handler_lambdas: Vec<KeptLambda> = Vec::new();
         let handlers = self
             .handlers
             .iter()
             .filter(|h| !h.alt)
             // Drivables flushes its event handlers on load (author guide, Events).
             .filter(|h| !h.event.starts_with("drv:on"))
-            .filter(|h| self.session_function(&h.func))
             .filter(|h| h.filters.iter().all(|(_, v)| !matches!(v, fnv_script::vm::XVal::Array(_))))
+            .filter(|h| {
+                if self.session_function(&h.func) {
+                    return true;
+                }
+                let fnv_script::vm::XVal::Ref(id) = h.func else { return false };
+                if handler_lambdas.iter().any(|l| l.handle == id) {
+                    return true;
+                }
+                let kept = self.kept_lambda(id);
+                let keep = kept.is_some();
+                handler_lambdas.extend(kept);
+                keep
+            })
             .cloned()
             .collect();
         let jip_handlers: Vec<_> = self
@@ -7884,12 +7939,90 @@ impl<'a> Game<'a> {
             .into_iter()
             .filter(|(id, _)| (id.0 >> 24) != 0xFF)
             .collect();
-        // A runtime clone's id can name another form after the load, so its keywords go.
+        // A runtime clone's id can name another form after the load, so its keywords and
+        // temporary form-list snapshots go.
         let keywords = std::mem::take(&mut self.jip2.keywords)
             .into_iter()
             .filter(|(id, _)| self.data.sigs.contains_key(id))
             .collect();
-        Session { handlers, jip_handlers, main_loop, jip_registrars, jip_seq, jip_temp: std::mem::take(&mut self.ext.jip_temp).for_session(), restarted_seen: std::mem::take(&mut self.restarted_seen), handler_seq: self.handler_seq, pp, itr_kept: std::mem::take(&mut self.other.itr.kept), temp_particles: self.take_temp_particle_requests(), sr_registered, jip_kept: std::mem::take(&mut self.jip.kept), dialogue_edits: self.dialogue_edits.for_session(), save_files: std::mem::take(&mut self.save_files), kept_calls: self.take_kept_calls(), list_edits: std::mem::take(&mut self.list_edits), owner_ranks: std::mem::take(&mut self.other.owner_ranks), destruction: std::mem::take(&mut self.other.jip6.destruction), perk_edits: std::mem::take(&mut self.lu3.perk_edits), ref_radius: std::mem::take(&mut self.other.lutana.ref_radius), radiation: std::mem::take(&mut self.showoff.radiation), terminal_password_notes: std::mem::take(&mut self.terminals.password_notes), package_overrides, zone_changes: std::mem::take(&mut self.other.zone_changes), base_field_overrides, effect_edits: self.take_effect_edits(), acbs_flags, power_armor, playable_overrides, drivables_encounters: std::mem::take(&mut self.other.drivables.encounters), drivables_references: std::mem::take(&mut self.other.drivables.references), drivables_specs: std::mem::take(&mut self.other.drivables.lifecycle_specs), jippp_nodes, lev_actors: std::mem::take(&mut self.other.lev_actors), lev_flags: std::mem::take(&mut self.other.lev_flags), keywords, ..session }
+        let list_edits = std::mem::take(&mut self.list_edits)
+            .into_iter()
+            .filter(|(id, _)| !crate::ext_state::nvse_data::is_clone_alias(*id) && !self.clones.contains_key(id))
+            .collect();
+        Session { handlers, handler_lambdas, jip_handlers, main_loop, jip_registrars, jip_seq, jip_temp: std::mem::take(&mut self.ext.jip_temp).for_session(), restarted_seen: std::mem::take(&mut self.restarted_seen), handler_seq: self.handler_seq, pp, itr_kept: std::mem::take(&mut self.other.itr.kept), temp_particles: self.take_temp_particle_requests(), sr_registered, jip_kept: std::mem::take(&mut self.jip.kept), dialogue_edits: self.dialogue_edits.for_session(), save_files: std::mem::take(&mut self.save_files), kept_calls: self.take_kept_calls(), list_edits, owner_ranks: std::mem::take(&mut self.other.owner_ranks), destruction: std::mem::take(&mut self.other.jip6.destruction), perk_edits: std::mem::take(&mut self.lu3.perk_edits), ref_radius: std::mem::take(&mut self.other.lutana.ref_radius), radiation: std::mem::take(&mut self.showoff.radiation), terminal_password_notes: std::mem::take(&mut self.terminals.password_notes), package_overrides, zone_changes: std::mem::take(&mut self.other.zone_changes), base_field_overrides, effect_edits: self.take_effect_edits(), acbs_flags, power_armor, playable_overrides, drivables_encounters: std::mem::take(&mut self.other.drivables.encounters), drivables_references: std::mem::take(&mut self.other.drivables.references), drivables_specs: std::mem::take(&mut self.other.drivables.lifecycle_specs), jippp_nodes, lev_actors: std::mem::take(&mut self.other.lev_actors), lev_flags: std::mem::take(&mut self.other.lev_flags), keywords, ..session }
+    }
+
+    /// The inline function `id` as a SetEventHandler registration carries it over a load:
+    /// one written in a loaded script, of a maker the loaded game has too [documented:
+    /// SetEventHandler takes an inline function as its handler, and a registration lasts for
+    /// the session, docs/spec-notes/ext-events.md §3]. One made by a console line, a Script
+    /// Runner file or text compiled while the game runs goes with the old game, and so does
+    /// one of a created reference or a running effect [hypothesis].
+    fn kept_lambda(&self, id: u32) -> Option<KeptLambda> {
+        let known = |form: FormId| self.data.sigs.contains_key(&form) || (form.0 < LAMBDA_BASE && !crate::ext_state::nvse_data::is_clone_alias(form));
+        let d = &self.lambdas[*self.lambda_slots.get(&id)?];
+        let unit = d.unit?;
+        if !self.data.unit_by_key.get(&d.key).is_some_and(|&i| std::ptr::eq(&self.data.units[i], unit)) {
+            return None;
+        }
+        let maker = match d.inst {
+            None | Some(InstKey::Quest { .. }) => true,
+            Some(InstKey::Ref { reference }) => known(reference),
+            Some(InstKey::Item { holder, item }) => known(holder) && known(item),
+            Some(InstKey::Effect { .. } | InstKey::Challenge { .. } | InstKey::AmmoImpact { .. }) => false,
+        };
+        if !maker {
+            return None;
+        }
+        // The old game's strings, arrays and created forms are not the loaded game's.
+        let captured = d.capture_slot.and_then(|slot| Some((slot, self.lambda_captures.get(slot)?.as_ref()?))).map(|(slot, c)| {
+            let kept = c.vars.iter().filter(|(i, v)| match v {
+                Value::Ref(form) => known(FormId(*form)),
+                Value::Num(_) => !matches!(unit.var_type(**i), Some(VarType::Other(t)) if t == "string_var" || t == "array_var"),
+            });
+            (slot, kept.map(|(i, v)| (*i, *v)).collect())
+        });
+        Some(KeptLambda { handle: id, key: d.key.clone(), lambda: d.lambda.clone(), inst: d.inst, captured })
+    }
+
+    /// Give the carried registrations' inline functions a handle in this game: the one the
+    /// save has for the same function, else a new one ([`Game::kept_lambda`]).
+    fn put_handler_lambdas(&mut self, kept: Vec<KeptLambda>) {
+        let data = self.data;
+        let mut slots: BTreeMap<usize, usize> = BTreeMap::new();
+        let mut handles: BTreeMap<u32, Option<u32>> = BTreeMap::new();
+        for k in kept {
+            let Some(unit) = data.unit_by_key.get(&k.key).map(|&i| &data.units[i]) else { continue };
+            let key = lambda_key(unit, &k.lambda, k.inst);
+            let handle = self.lambda_ids.get(&key).copied().or_else(|| {
+                let id = self.free_callable_handle(self.next_lambda, FormId::FIRST_DYNAMIC.0)?;
+                self.next_lambda = id + 1;
+                self.lambda_slots.insert(id, self.lambdas.len());
+                self.lambdas.push(LambdaDef { handle: id, unit: Some(unit), key: k.key, lambda: k.lambda, inst: k.inst, capture_slot: None });
+                self.lambda_ids.insert(key, id);
+                Some(id)
+            });
+            handles.insert(k.handle, handle);
+            let (Some(handle), Some((old, vars))) = (handle, k.captured) else { continue };
+            let index = self.lambda_slots[&handle];
+            if self.lambdas[index].capture_slot.is_none() {
+                let slot = match slots.get(&old) {
+                    Some(&slot) => slot,
+                    None => self.alloc_lambda_capture(vars, Some(unit)),
+                };
+                slots.insert(old, slot);
+                self.lambdas[index].capture_slot = Some(slot);
+            }
+        }
+        self.handlers.retain_mut(|h| {
+            let fnv_script::vm::XVal::Ref(id) = &mut h.func else { return true };
+            match handles.get(id) {
+                Some(Some(new)) => *id = *new,
+                Some(None) => return false,
+                None => {}
+            }
+            true
+        });
     }
 
     /// Take over what lasts for the session ([`Game::take_session`]).
@@ -7900,6 +8033,7 @@ impl<'a> Game<'a> {
             self.set_optional_patch(key, value);
         }
         self.handlers = s.handlers;
+        self.put_handler_lambdas(s.handler_lambdas);
         self.put_jip_session(s.jip_handlers, s.main_loop, s.jip_registrars, s.jip_seq);
         self.ext.jip_temp = s.jip_temp;
         self.restarted_seen = s.restarted_seen;
@@ -8308,11 +8442,25 @@ impl<'a> Game<'a> {
         self.event_names.iter().any(|name| name.eq_ignore_ascii_case(event))
     }
 
-    pub(crate) fn ext_event(&mut self, ev: u16, on: FormId, other: Option<Value>) {
-        if (self.handlers.is_empty() && self.event_taps.is_empty()) || matches!(ev, event::GAME_MODE | event::MENU_MODE | event::ON_DEATH | event::ON_ACTIVATE) {
-            return;
+    /// How many handlers of the hit event `ev` that take this hit are set on `on` itself:
+    /// their first argument's or calling reference's filter names it, its base form or a
+    /// form list with either. A handler without one hears every hit of the game.
+    pub(crate) fn hit_handlers_on(&self, ev: u16, on: FormId, other: Option<FormId>) -> usize {
+        use fnv_script::vm::XVal;
+        if self.handlers.is_empty() {
+            return 0;
         }
-        let Some(name) = self.data.table.block_name(ev).map(str::to_string) else { return };
+        let Some(name) = self.data.table.block_name(ev).map(canonical_event_name) else { return 0 };
+        let args = [XVal::Ref(on.0), other.map_or(XVal::Num(0.0), |f| XVal::Ref(f.0))];
+        self.handlers.iter().filter(|h| h.event == name && h.filters.iter().any(|(i, _)| *i <= 1) && self.handler_matches(h, &args, Some(on))).count()
+    }
+
+    /// Returns how many handlers took it.
+    pub(crate) fn ext_event(&mut self, ev: u16, on: FormId, other: Option<Value>) -> usize {
+        if (self.handlers.is_empty() && self.event_taps.is_empty()) || matches!(ev, event::GAME_MODE | event::MENU_MODE | event::ON_DEATH | event::ON_ACTIVATE) {
+            return 0;
+        }
+        let Some(name) = self.data.table.block_name(ev).map(str::to_string) else { return 0 };
         use fnv_script::vm::XVal;
         let second = match other {
             Some(v) => match v.as_form() {
@@ -8326,13 +8474,13 @@ impl<'a> Game<'a> {
         if ev == event::ON_ACTOR_EQUIP {
             // Canonical event name `onactorequip` with null calling reference (`GetSelfAlt == 0`)
             // [observed: `w6d1_08_on_actor_equip_unequip_aliases`].
-            self.dispatch_event("onactorequip", vec![XVal::Ref(on.0), second], None);
+            self.dispatch_event("onactorequip", vec![XVal::Ref(on.0), second], None)
         } else if ev == event::SAY_TO_DONE {
             // Spoken and unsaid requests both supply the topic. Standard one-argument
             // handlers register but do not run (docs/spec-notes/ext-events.md §2.1).
-            self.dispatch_event_with_min_arity(&name, vec![XVal::Ref(on.0), second], None, 2);
+            self.dispatch_event_with_min_arity(&name, vec![XVal::Ref(on.0), second], None, 2)
         } else {
-            self.dispatch_event(&name, vec![XVal::Ref(on.0), second], Some(on));
+            self.dispatch_event(&name, vec![XVal::Ref(on.0), second], Some(on))
         }
     }
 
@@ -9447,6 +9595,12 @@ impl<'a> Game<'a> {
 
     /// Discard an instance's pending boxes and replies without choosing a button.
     pub fn code_mod_purge_boxes(&mut self, instance_id: u64) {
+        if self.traits.falloff_owner == Some(instance_id) {
+            self.traits.falloff_owner = None;
+            self.traits.falloffs.clear();
+            self.traits.falloff_classes.clear();
+            self.traits.note_sound_falloff_change();
+        }
         let Some(state) = &mut self.code_mod_events else {
             return;
         };
@@ -13921,16 +14075,13 @@ impl Host for Exec<'_, '_> {
             g.traits_source(f).filter(|(_, def)| &def.sig == b"NPC_").map(|_| g.actor_female(f))
         } else {
             // Unplaced base form: check NPC_ directly and read female flag through
-            // face_from_base / base_template_source + acbs_flag so female, cloned, and
-            // templated NPC_ base forms resolve accurately [observed: w6d5p4_format_pronouns;
+            // base_template_source + acbs_flag so female, cloned, and templated NPC_
+            // base forms resolve accurately [observed: w6d5p4_format_pronouns;
+            // BaseCopyFaceGenFrom does not change sex, fix_bcfg_01_basecopyfacegenfrom;
             // cloned/templated base inheritance is hypothesis].
             let orig = g.unclone(f);
             if g.data.sig(orig) == Some(*b"NPC_") {
-                let src = g
-                    .face_from_base
-                    .get(&f)
-                    .copied()
-                    .unwrap_or_else(|| g.data.base_template_source(orig, |d| d.template_traits));
+                let src = g.data.base_template_source(orig, |d| d.template_traits);
                 let flag_id = if src == orig { f } else { src };
                 let female = g.data.actors.get(&src).is_some_and(|a| {
                     &a.sig == b"NPC_"
@@ -14446,7 +14597,7 @@ impl Host for Exec<'_, '_> {
 
     fn members(&mut self, form: u32) -> Option<Vec<u32>> {
         let f = FormId(form);
-        if self.game.data.sig(f) == Some(*b"FLST") {
+        if self.game.is_form_list(f) {
             return Some(functions::list_members(self.game, f).into_iter().map(|m| m.0).collect());
         }
         // A container's items, one temporary reference per kind of item [documented:
@@ -14535,8 +14686,11 @@ impl Host for Exec<'_, '_> {
     }
 
     fn current_script(&mut self) -> Option<u32> {
-        match self.unit.unit.owner {
-            fnv_script::UnitOwner::Script { form } => Some(form),
+        match &self.unit.unit.owner {
+            fnv_script::UnitOwner::Script { form } => Some(*form),
+            // Runtime-compiled CompileScript UDFs carry their allocated SCPT FormID
+            // [observed: fix_gcs_01_getcurrentscript].
+            fnv_script::UnitOwner::Other { sig, form, .. } if sig == "SCPT" && *form != 0 => Some(*form),
             _ => None,
         }
     }

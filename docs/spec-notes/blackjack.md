@@ -64,9 +64,9 @@ Laid out in `schemas/fnv/objects.json` [documented: xEdit wbDefinitionsFNV.pas]:
 - **The shoe**: the casino's number of decks, shuffled; before a deal, when the dealt
   share has reached the casino's share, it is shuffled again [documented: §2; hypothesis:
   checked between rounds only].
-- **Luck**: from 7 up the player, up to 3 the dealer, may get the best card left in the shoe
-  ([casino-luck.md](casino-luck.md) §6 [observed: hands counted in the original at Luck 1 to
-  10; design: the rule fitted to them]).
+- **Luck**: from 7 up the player, up to 3 the dealer, gets the best of two to five cards of the
+  shoe, from the second card on ([casino-luck.md](casino-luck.md) §6 [hypothesis: tested on
+  fresh hands of the original]).
 - **Betting**: the bet starts at the table's minimum and moves by the steps of §5 between
   the minimum and the smaller of the maximum and the chips carried. The bet is taken from
   the chips as the cards are dealt [hypothesis].
