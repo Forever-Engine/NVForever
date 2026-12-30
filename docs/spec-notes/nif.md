@@ -544,6 +544,9 @@ quaternions [documented: nif.xml hkQuaternion vs Quaternion].
   the OPEN sign white. The two string-light shapes are the only visible shapes with a
   `_n` texture in slot 2 and a non-black emissive colour; their shader flags equal the
   OPEN sign's (0x82000101), so no flag tells them apart [observed].
+  A lit shape driven by an emittance source is the exception: its glow map is
+  formed in display values
+  ([world](world.md) §8 "External emittance").
   The initial reading left BSShaderNoLightingProperty shapes unlit and ignored the
   emissive colour: 2,663 of them have a black emissive colour (hangar lights, casino
   stairs) yet show in game,
@@ -1222,9 +1225,10 @@ quaternions [documented: nif.xml hkQuaternion vs Quaternion].
   rays and glows of `effects\ambient` and lamp beams (`scol\freesidelightbeam.nif`).
   Without the falloff in the rule it took the glowing wall panels of the mothership's rooms
   too, which lie on curved walls and went dark along their edges [observed: our pictures of
-  DLC05CryoLab01 and DLC05RobotAssembly, 2026-12-30]. How the original draws the rays over a body in that seat was not looked
-  at.
-  The rule is by blend and shader only: no model is named. Survey
+  DLC05CryoLab01 and DLC05RobotAssembly, 2026-12-30]. How the original draws the rays over a body in that seat was
+  not looked at.
+  The rules go by blend, shader and, for the volumes of light, the mesh's own depth: no
+  model is named. Survey
   of the shapes it covers in the placed models of `FalloutNV.esm` [observed,
   `crates/fnv-nif/examples/fx_audit.rs` over `Fallout - Meshes.bsa` and `Update.bsa`,
   joined with `fnvtool world refs` of every worldspace and interior]: 316 additive
