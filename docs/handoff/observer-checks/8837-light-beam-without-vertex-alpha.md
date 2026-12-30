@@ -29,6 +29,6 @@ not met. Open: 2, and the plasma weapons (`weapons\2handrifle\plasmarifle.nif`),
 flame (`projectiles\mlprojectile.nif`) and the other shapes of the census.
 
 The light crack's thin beams (`NVDLC04LightCracks:2`, blended SRC_ALPHA / INV_SRC_ALPHA, the same
-flags) fade there too [observed 2026-12-30]; nif.md, the same section, "blended light beams".
-Open: `nvdlc04lightcracks02.nif`, and the blended shapes without a texture
-(`nvdlc04_silokit-windowfalloff.nif`), which NVForever draws without their vertex alpha.
+flags) fade there too, and so do those of `nvdlc04lightcracks02.nif` in NVDLC04RoadHQ [observed
+2026-12-30]; nif.md, the same section, "blended light beams". Open: the blended shapes without a
+texture (`nvdlc04_silokit-windowfalloff.nif`), which NVForever draws without their vertex alpha.
