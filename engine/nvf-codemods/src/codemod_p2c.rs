@@ -2458,6 +2458,7 @@ fn codemod_dialogue_input(
     mut input: ParamSet<(nvf_play::pad::ActionButtons<KeyCode>, ResMut<ButtonInput<KeyCode>>)>,
     mut commands: Commands,
     menu_key: Option<ResMut<nvf_play::flashlight::MenuKeyHold>>,
+    wheel: Option<Res<nvf_play::weapon_wheel::WeaponWheel>>,
     bridge: Res<Phase2cBridge>,
     mut sim: ResMut<nvf_play::sim::SimState>,
     mut script: ResMut<nvf_play::script::ScriptState>,
@@ -2504,7 +2505,13 @@ fn codemod_dialogue_input(
 
     let (active, screen) = {
         let st = bridge.state.lock().unwrap_or_else(PoisonError::into_inner);
-        (st.active_dialogue.clone(), st.dialogue_input)
+        // The wheel owns even the frame it closes. Only the line clock keeps running.
+        let screen = if wheel.is_some_and(|w| w.holds_input()) {
+            DialogueInput::Hidden
+        } else {
+            st.dialogue_input
+        };
+        (st.active_dialogue.clone(), screen)
     };
     let Some(mut active) = active else {
         return;
@@ -2592,7 +2599,7 @@ fn codemod_dialogue_input(
             check_passed: choice.check_passed,
         };
         let resp: Option<DialogueResponse> = script.rt.as_mut().and_then(|rt| {
-            crate::codemods::run_dialogue_choice(rt, &mut sim, &active.owner_mod_id, &event)
+            crate::codemods::run_dialogue_choice(rt, &mut sim, &active.owner_mod_id, &event, choice.goodbye)
         });
         if let Some(resp) = resp {
             // A handler can release its own root when the host commits the callback.
@@ -2671,6 +2678,7 @@ fn codemod_dialogue_draw(
     listen: Option<Res<nvf_play::coop_listen::Listen>>,
     creator: Option<Res<nvf_play::creator::CreatorMenu>>,
     touch: Option<Res<nvf_play::dialogue_touch::TouchDialogue>>,
+    state: Option<Res<State<nvf_play::PlayState>>>,
 ) {
     let active = {
         let mut st = bridge.state.lock().unwrap_or_else(PoisonError::into_inner);
@@ -2682,10 +2690,15 @@ fn codemod_dialogue_draw(
         let Some(active) = st.active_dialogue.clone() else {
             return;
         };
-        // The creator hides the native menu. Touch presenters require PlayState::Dialogue.
+        // Touch presenters require Dialogue. In Playing the native menu draws our rows.
+        if touch.is_some_and(|t| t.enabled) {
+            if state.is_none_or(|s| *s.get() != nvf_play::PlayState::Playing) {
+                return;
+            }
+            menu.native_in_play = true;
+        }
         if (active.line_remaining <= 0.0 || active.goodbye_reply)
             && !creator.is_some_and(|c| c.is_open())
-            && !touch.is_some_and(|t| t.enabled)
         {
             st.dialogue_input = DialogueInput::Offered;
         }
@@ -3265,20 +3278,16 @@ mod tests {
         world
     }
 
-    #[test]
-    fn goodbye_replies_close_once_and_silent_exits_still_close_immediately() {
-        use bevy::ecs::system::RunSystemOnce;
-
-        let dir = tempfile::tempdir().unwrap();
-        let home = fnv_install::EngineHome::new(dir.path());
+    fn dialogue_world(dir: &std::path::Path, api: &str) -> (World, Phase2cBridge, std::path::PathBuf) {
+        let home = fnv_install::EngineHome::new(dir);
         let package = home.root.join("codemods").join("exit-test");
         std::fs::create_dir_all(&package).unwrap();
         std::fs::write(
             package.join("codemod.toml"),
-            r#"id = "exit-test"
+            format!(r#"id = "exit-test"
 name = "Exit test"
 version = "0.2.0"
-api = "0.2"
+api = "{api}"
 runtime = "luau"
 scripts = ["main.luau"]
 authors = ["Test"]
@@ -3286,7 +3295,7 @@ license = "MIT"
 description = "Test dialogue exits."
 permissions = ["dialogue.write"]
 function-prefix = "ExitTest_"
-"#,
+"#),
         )
         .unwrap();
         std::fs::write(
@@ -3300,6 +3309,8 @@ local root = assert(dialogue_audio.register_dialogue_root({ actor_ref = 0x400 },
 }))
 assert(dialogue_audio.open_dialogue(0x400, "once"))
 function on_dialogue_choice(ev)
+    if ev.choice_id == "ask" then return { text = "calls" .. calls, duration_secs = 0.4 } end
+    calls += 1
     if ev.choice_id == "release" then
         assert(mod_scope.release_handle(root))
         return { text = "Released", duration_secs = 2 }
@@ -3307,7 +3318,6 @@ function on_dialogue_choice(ev)
     if ev.choice_id == "voiced" then
         return { text = "Done", duration_secs = 2, audio_asset = "assets/exit.wav" }
     end
-    calls += 1
     if ev.choice_id == "silent" then return nil end
     return { text = ev.choice_id .. calls, duration_secs = 0.4,
              choices = { { id = "more", text = "More" } } }
@@ -3327,12 +3337,145 @@ end
         launch
             .set_enabled("exit-test", Some("dialogue.write"))
             .unwrap();
-        let mut world = build_actor_play_world(dir.path(), &bridge);
+        let mut world = build_actor_play_world(dir, &bridge);
         world.insert_resource(launch);
         world.insert_resource(nvf_play::codemod_hooks::CodemodDialogueHooks(Arc::new(bridge.clone())));
+        world.init_resource::<nvf_play::dialogue::DialogueScreen>();
+        world.init_resource::<ButtonInput<KeyCode>>();
+        world.insert_resource(State::new(nvf_play::PlayState::Playing));
         world.init_resource::<nvf_play::dialogue_menu::DialogueMenu>();
         assert!(crate::codemods::sync_live_session(&mut world));
+        (world, bridge, package)
+    }
 
+    fn draw(world: &mut World) {
+        use bevy::ecs::system::RunSystemOnce;
+        world.run_system_once(nvf_play::dialogue::draw).unwrap();
+        world.run_system_once(codemod_dialogue_draw).unwrap();
+    }
+
+    fn press(world: &mut World, key: KeyCode) {
+        let mut keys = ButtonInput::<KeyCode>::default();
+        keys.press(key);
+        world.insert_resource(keys);
+    }
+
+    #[test]
+    fn cancelling_the_weapon_wheel_leaves_the_offered_dialogue_alone() {
+        use bevy::ecs::system::RunSystemOnce;
+        use nvf_play::weapon_wheel::{Frame, Outcome, WeaponWheel};
+
+        let dir = tempfile::tempdir().unwrap();
+        let (mut world, bridge, _) = dialogue_world(dir.path(), "0.4");
+        world.run_system_once(codemod_dialogue_input).unwrap();
+        let mut offered = bridge.active_dialogue().unwrap();
+        offered.selected = 2;
+        bridge.set_active_dialogue(Some(offered.clone()));
+        draw(&mut world);
+        let mut wheel = WeaponWheel::default();
+        let open = Frame { wheel_pressed: true, wheel_key: true, ..default() };
+        assert_eq!(wheel.step(&open), [Outcome::Opened(0)]);
+        world.insert_resource(wheel);
+        press(&mut world, KeyCode::ArrowUp);
+        world.run_system_once(codemod_dialogue_input).unwrap();
+        assert_eq!(bridge.active_dialogue().as_ref(), Some(&offered));
+
+        draw(&mut world);
+        press(&mut world, KeyCode::Escape);
+        let cancelled = world.resource_mut::<WeaponWheel>().step(&Frame { cancel: true, ..default() });
+        assert_eq!(cancelled, [Outcome::Cancelled]);
+        world.run_system_once(codemod_dialogue_input).unwrap();
+        assert!(world.resource::<ButtonInput<KeyCode>>().just_pressed(KeyCode::Escape));
+        assert_eq!(bridge.active_dialogue(), Some(offered));
+        assert!(bridge.drain_pending_voice().is_empty());
+
+        // Only this explicit choice reaches the owner, as its first call.
+        assert!(world.resource_mut::<WeaponWheel>().step(&Frame::default()).is_empty());
+        draw(&mut world);
+        press(&mut world, KeyCode::Enter);
+        world.run_system_once(codemod_dialogue_input).unwrap();
+        assert_eq!(bridge.drain_pending_voice()[0].text, "other1");
+
+        // Reopening the wheel neither dismisses the reply nor freezes its clock.
+        assert_eq!(world.resource_mut::<WeaponWheel>().step(&open), [Outcome::Opened(0)]);
+        world.resource_mut::<Time>().advance_by(std::time::Duration::from_millis(250));
+        draw(&mut world);
+        press(&mut world, KeyCode::Tab);
+        world.run_system_once(codemod_dialogue_input).unwrap();
+        assert!(bridge.active_dialogue().unwrap().goodbye_reply);
+        draw(&mut world);
+        world.insert_resource(ButtonInput::<KeyCode>::default());
+        world.run_system_once(codemod_dialogue_input).unwrap();
+        assert!(bridge.active_dialogue().is_none());
+    }
+
+    #[test]
+    fn touch_in_playing_draws_native_buttons_and_accepts_a_goodbye() {
+        use bevy::ecs::system::RunSystemOnce;
+        use nvf_play::dialogue::ChoiceButton;
+        use nvf_play::dialogue_menu::{self, DialogueMenu, GoodbyeHint};
+        use nvf_play::dialogue_touch::TouchDialogue;
+        use nvf_play::ui_pointer::PointerState;
+
+        let dir = tempfile::tempdir().unwrap();
+        let (mut world, bridge, _) = dialogue_world(dir.path(), "0.4");
+        world.insert_resource(TouchDialogue { enabled: true, ..default() });
+        world.init_resource::<Assets<Image>>();
+        world.init_resource::<nvf_play::pad::PadGlyphs>();
+        world.init_resource::<GoodbyeHint>();
+        world.run_system_once(codemod_dialogue_input).unwrap();
+        draw(&mut world);
+        dialogue_menu::run_draw(&mut world);
+        let mut buttons = world.query::<(&ChoiceButton, &mut PointerState)>();
+        let (_, mut pointer) = buttons.iter_mut(&mut world).find(|(b, _)| b.0 == 2).unwrap();
+        *pointer = PointerState::Pressed;
+        world.run_system_once(codemod_dialogue_input).unwrap();
+        assert_eq!(bridge.drain_pending_voice()[0].text, "other1");
+        draw(&mut world);
+        assert!(world.resource::<DialogueMenu>().view.as_ref().unwrap().choices.is_empty());
+        press(&mut world, KeyCode::Escape);
+        world.run_system_once(codemod_dialogue_input).unwrap();
+        assert!(bridge.active_dialogue().is_none());
+        draw(&mut world);
+        assert!(!world.resource::<DialogueMenu>().native_in_play);
+    }
+
+    #[test]
+    fn legacy_goodbyes_close_without_calling_the_owner() {
+        use bevy::ecs::system::RunSystemOnce;
+
+        for api in ["0.2", "0.3", "0.3.1"] {
+            let dir = tempfile::tempdir().unwrap();
+            let (mut world, bridge, _) = dialogue_world(dir.path(), api);
+            world.run_system_once(codemod_dialogue_input).unwrap();
+            let offered = bridge.active_dialogue().unwrap();
+            for key in [KeyCode::Enter, KeyCode::Tab, KeyCode::Escape] {
+                // Enter selects the second goodbye. The first would release the root.
+                let mut rows = offered.clone();
+                rows.selected = 2;
+                bridge.set_active_dialogue(Some(rows));
+                draw(&mut world);
+                press(&mut world, key);
+                world.run_system_once(codemod_dialogue_input).unwrap();
+                assert!(bridge.active_dialogue().is_none(), "{api} {key:?}");
+                assert!(bridge.drain_pending_voice().is_empty());
+            }
+            assert!(bridge.find_dialogue_root(SYNC_NPC_REF, None, Some("once")).is_some());
+            // Ordinary choices still reach the same handler and can report silent side effects.
+            bridge.set_active_dialogue(Some(offered));
+            draw(&mut world);
+            press(&mut world, KeyCode::Enter);
+            world.run_system_once(codemod_dialogue_input).unwrap();
+            assert_eq!(bridge.drain_pending_voice()[0].text, "calls0", "{api}");
+        }
+    }
+
+    #[test]
+    fn goodbye_replies_close_once_and_silent_exits_still_close_immediately() {
+        use bevy::ecs::system::RunSystemOnce;
+
+        let dir = tempfile::tempdir().unwrap();
+        let (mut world, bridge, package) = dialogue_world(dir.path(), "0.4");
         let open = |id: &str, goodbye| {
             bridge.set_active_dialogue(Some(ActiveCodemodDialogue {
                 owner_mod_id: "exit-test".into(),
@@ -3358,10 +3501,6 @@ end
         use nvf_play::flashlight::{KeyOutcome, MenuKeyHold};
 
         world.init_resource::<MenuKeyHold>();
-        let draw = |world: &mut World| {
-            world.resource_mut::<nvf_play::dialogue_menu::DialogueMenu>().view = None;
-            world.run_system_once(codemod_dialogue_draw).unwrap();
-        };
         let mut step = |key| {
             draw(&mut world);
             let mut keys = ButtonInput::<KeyCode>::default();
@@ -3403,7 +3542,7 @@ end
         open("bye", true);
         step(Some(KeyCode::Enter));
         let reply = bridge.active_dialogue().unwrap();
-        assert_eq!(reply.line_text.as_deref(), Some("bye1"));
+        assert_eq!(reply.line_text.as_deref(), Some("bye2"));
         assert!(reply.goodbye_reply && reply.close_after_line && reply.choices.is_empty());
         assert_eq!(bridge.drain_pending_voice().len(), 1);
         step(None);
@@ -3413,14 +3552,14 @@ end
 
         open("bye", true);
         step(Some(KeyCode::Tab));
-        assert_eq!(bridge.drain_pending_voice()[0].text, "bye2");
+        assert_eq!(bridge.drain_pending_voice()[0].text, "bye3");
         step(Some(KeyCode::Tab));
         assert!(bridge.active_dialogue().is_none());
         assert!(bridge.drain_pending_voice().is_empty());
 
         open("bye", true);
         step(Some(KeyCode::Escape));
-        assert_eq!(bridge.drain_pending_voice()[0].text, "bye3");
+        assert_eq!(bridge.drain_pending_voice()[0].text, "bye4");
         step(Some(KeyCode::Escape));
         assert!(bridge.active_dialogue().is_none());
 
@@ -3437,16 +3576,10 @@ end
         world.init_resource::<Bindings>();
         world.init_resource::<ButtonInput<MouseButton>>();
         world.init_resource::<Time<Real>>();
-        world.insert_resource(State::new(nvf_play::PlayState::Playing));
         world.init_resource::<nvf_play::flashlight::Flashlight>();
         world.init_resource::<Messages<nvf_play::menu::OpenInventory>>();
         open("voiced", true);
         draw(&mut world);
-        let press = |world: &mut World, key| {
-            let mut keys = ButtonInput::<KeyCode>::default();
-            keys.press(key);
-            world.insert_resource(keys);
-        };
         // Another conversation owns the shared menu, even after a successful draw.
         world.resource_mut::<nvf_play::dialogue_menu::DialogueMenu>().view = Some(default());
         world.run_system_once(codemod_dialogue_draw).unwrap();

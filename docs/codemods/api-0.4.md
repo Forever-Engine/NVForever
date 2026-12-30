@@ -464,11 +464,14 @@ with no mod at all. A mod can do two things around it.
 
 ## Goodbye replies
 
-[design] With `dialogue.write`, choosing a `goodbye = true` row calls the owner's
-handler once. Tab or Escape chooses the first such row, or closes immediately
-if none is offered. Return nonempty text and a positive duration for a final
-line. It has no further choices and closes on timeout or another Tab or Escape.
-Without a timed reply the dialogue closes immediately.
+[design] For mods with `dialogue.write` and API 0.4 or later, choosing a
+`goodbye = true` row calls the owner's `on_dialogue_choice` handler once.
+Tab or Escape chooses the first such row, or closes immediately if none is
+offered. Keep actions that need an explicit choice off goodbye rows.
+
+Return nonempty text and a positive duration for a final line. It has no
+further choices and closes on timeout or another Tab or Escape. Without a
+timed reply the dialogue closes immediately.
 
 ```luau
 function on_dialogue_choice(ev)

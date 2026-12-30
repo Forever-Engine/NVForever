@@ -257,9 +257,9 @@ decided this frame (a pose's inputs, say), as bytes the mod encodes itself.
 
 ## Dialogue actions and exits
 
-A `goodbye = true` choice also receives `on_dialogue_choice` on Tab or Escape.
-Keep actions that need an explicit choice off goodbye rows. See
-[goodbye replies](api-0.4.md#goodbye-replies).
+[design] Through API 0.3.1, choosing a `goodbye = true` row or leaving with
+Tab or Escape closes the dialogue without calling `on_dialogue_choice`.
+API 0.4 adds [goodbye replies](api-0.4.md#goodbye-replies).
 
 For an action such as accepting a quest, set `goodbye = false` on the choice.
 Perform the action in `on_dialogue_choice` and return `{ close = true }`.
