@@ -455,7 +455,7 @@ fn a_finished_effect_stays_gone_after_revive() {
     g.effects.push(fnv_game::game::ActiveEffect {
         id, target: FormId(0x902), source: FormId(0x903), effect: FormId(0x904), index: 0,
         magnitude: 1, duration: 1.0, elapsed: 1.0, permanent: false, caster: None,
-        script: Some(SCRIPT), change: None, usage: 0.0, worn: None, inactive: false, scripted: false, aid_state: Default::default(),
+        script: Some(SCRIPT), change: None, usage: 0.0, worn: None, inactive: false, scripted: false, flags: 0, aid_state: Default::default(),
     });
     g.finish_effect(id, true);
     assert!(g.is_dead(FormId::PLAYER_REF));
@@ -891,6 +891,36 @@ fn a_revive_during_the_scripts_wait_undoes_its_work_and_drops_the_rest() {
     let quest = g.quest_state(QUEST);
     assert!(quest.stages_done.is_empty(), "{:?}", quest.stages_done);
     assert!(!quest.objectives.get(&1).is_some_and(|o| o.displayed));
+}
+
+#[test]
+fn revive_keeps_a_journal_entry_only_if_another_run_also_added_it() {
+    let mut f = fixture_of(WAITING);
+    f.data.quests.get_mut(&QUEST).unwrap().name = Some("Fuse".into());
+    for later in [false, true] {
+        let mut g = game(&f, true);
+        play_until_dead(&mut g);
+        assert!(g.quest_state(QUEST).journal_added);
+        if later {
+            assert!(g.set_objective(QUEST, 2, Some(true), None));
+            assert!(g.set_objective(QUEST, 2, Some(false), None));
+        }
+        g.resurrect_coop_player();
+        assert_eq!(g.quest_state(QUEST).journal_added, later);
+    }
+}
+
+#[test]
+fn completing_unseen_objectives_does_not_replace_the_pre_kill_answer() {
+    let f = fixture_of(WAITING);
+    let mut g = game(&f, true);
+    let previous = g.other.last_current_objective;
+    play_until_dead(&mut g);
+    g.run_source("CompleteAllObjectives SynthFuseQuest", Default::default()).unwrap();
+    assert_eq!(g.other.last_current_objective, 1);
+    g.resurrect_coop_player();
+    assert_eq!(g.other.last_current_objective, previous);
+    assert!(g.quest_state(QUEST).objectives[&2].completed);
 }
 
 #[test]

@@ -1626,11 +1626,18 @@ const PLAYER: FormId = FormId::PLAYER_REF;
 
 type PickupGuard<'a, 'w> = dyn FnMut(&mut World<'w>, FormId, Option<FormId>) -> Option<bool> + 'a;
 
+/// The Code Mods `barter-price` hook (`fnv_game::code_mod::Hook::BarterPrice`,
+/// docs/design/code-mods.md §8.7) for a trade's listing (#9697): a row's price in caps
+/// after the trade's rules, the vendor and item it is for, and `buying` (the player
+/// pays; `false` selling). The quote swaps the played world in for the call, as
+/// `Game::barter_quote` reads the game's world (the engine's closure does).
+type BarterQuote<'a, 'w> = dyn FnMut(&mut World<'w>, FormId, FormId, bool, f32) -> f32 + 'a;
+
 impl MenuModel {
     /// Open the container menu. Fails when the reference has no inventory.
     pub fn open_container(world: &mut World<'_>, container: FormId) -> Result<MenuModel, SimError> {
         let base = world.get(container)?.base;
-        let title = display_name(world, base);
+        let title = world.renamed(container).filter(|n| !n.trim().is_empty()).map(str::to_string).unwrap_or_else(|| display_name(world, base));
         let mut m = MenuModel::empty(Mode::Container(container), title);
         m.focus = Side::Container;
         m.refresh(world)?;
@@ -1649,7 +1656,7 @@ impl MenuModel {
     /// when either has no inventory.
     pub fn open_barter(world: &mut World<'_>, merchant: FormId, stock: FormId, caps: FormId, skill: f32, discount: i32) -> Result<MenuModel, SimError> {
         let base = world.get(merchant)?.base;
-        let title = display_name(world, base);
+        let title = world.renamed(merchant).filter(|n| !n.trim().is_empty()).map(str::to_string).unwrap_or_else(|| display_name(world, base));
         let mut m = MenuModel::empty(Mode::Barter(merchant), title);
         m.trade = Some(Trade {
             merchant,
@@ -1714,8 +1721,8 @@ impl MenuModel {
         self.refresh(world)
     }
 
-    #[cfg(test)]
-    pub(crate) fn test_empty(mode: Mode) -> MenuModel {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn test_empty(mode: Mode) -> MenuModel {
         Self::empty(mode, String::new())
     }
 
@@ -1848,12 +1855,24 @@ impl MenuModel {
     /// the same item when it is still there, else on the row after it ([`selection_after`]);
     /// in another category or folder than before, else on the same position.
     pub fn refresh(&mut self, world: &mut World<'_>) -> Result<(), SimError> {
+        self.refresh_with(world, None)
+    }
+
+    /// [`MenuModel::refresh`] with the Code Mods `barter-price` hook applied to the trade's
+    /// row prices, and so to its balance and what Accept settles (#9697): each row's price
+    /// after the trade's rules goes through the chain once, `buying` for the merchant's
+    /// column and selling for the player's.
+    pub fn refresh_with_quote<'w>(&mut self, world: &mut World<'w>, quote: &mut BarterQuote<'_, 'w>) -> Result<(), SimError> {
+        self.refresh_with(world, Some(quote))
+    }
+
+    fn refresh_with<'w>(&mut self, world: &mut World<'w>, mut quote: Option<&mut BarterQuote<'_, 'w>>) -> Result<(), SimError> {
         let keep = [Side::Container, Side::Player].map(|s| self.selected_row(s).map(RowId::of));
         let same_list = std::mem::replace(&mut self.read_for, (self.category, self.folder)) == (self.category, self.folder);
         let before = [Side::Container, Side::Player].map(|s| if same_list { self.lists[s as usize].rows.iter().map(RowId::of).collect() } else { Vec::new() });
         let search_keep = [Side::Container, Side::Player].map(|s| self.search.capture(self, s));
         if self.trade.is_some() {
-            self.refresh_trade(world)?;
+            self.refresh_trade(world, quote.take())?;
         } else {
             for &side in self.columns() {
                 let holder = match (side, self.mode) {
@@ -2285,7 +2304,7 @@ impl MenuModel {
 
     /// The barter lists: each side's own rows less what it put up, and what the other
     /// side put up; prices; the caps on each side and the trade's balance.
-    fn refresh_trade(&mut self, world: &mut World<'_>) -> Result<(), SimError> {
+    fn refresh_trade<'w>(&mut self, world: &mut World<'w>, mut quote: Option<&mut BarterQuote<'_, 'w>>) -> Result<(), SimError> {
         let both_sides = self.vendor_lists_both;
         let hide_equipped = self.hide_equipped_barter;
         let hotkeyed: Vec<FormId> = if self.hide_hotkeyed_barter { self.hotkeyed.clone() } else { Vec::new() };
@@ -2309,7 +2328,7 @@ impl MenuModel {
             let prices = t.prices;
             let vectors = &t.value_vectors;
             let mut withheld = Vec::new();
-            own[i] = l
+            let mut rows: Vec<Row> = l
                 .rows
                 .into_iter()
                 // Caps, the player's quest items, keys (`ItemKind::Key`, #3432), and live explosives
@@ -2339,18 +2358,27 @@ impl MenuModel {
                     }
                     why.is_none()
                 })
-                .map(|mut r| {
-                    // The player's Barter Prices by Kind tweak: the merchant's things are
-                    // bought, the player's sold [design: docs/design/tweaks.md].
-                    let kind = kind_mults.map_or(1.0, |k| {
-                        let water = world.forms.get(r.item).as_deref().and_then(|f| f.edid.as_deref()).is_some_and(|e| e.eq_ignore_ascii_case(PURIFIED_WATER));
-                        k.of(side == Side::Container, r.kind, water)
-                    });
-                    // The player's tweak puts a price on things that are worth nothing [design: docs/design/tweaks.md].
-                    r.price = worth_with_vectors(vectors, &prices, &r).map(|v| v * kind * mult).map(|p| if p <= 0.0 && free_price > 0.0 { free_price } else { p });
-                    r
-                })
                 .collect();
+            let (merchant, buying) = (t.merchant, side == Side::Container);
+            for r in &mut rows {
+                // The player's Barter Prices by Kind tweak: the merchant's things are
+                // bought, the player's sold [design: docs/design/tweaks.md].
+                let kind = kind_mults.map_or(1.0, |k| {
+                    let water = world.forms.get(r.item).as_deref().and_then(|f| f.edid.as_deref()).is_some_and(|e| e.eq_ignore_ascii_case(PURIFIED_WATER));
+                    k.of(buying, r.kind, water)
+                });
+                // The player's tweak puts a price on things that are worth nothing [design: docs/design/tweaks.md].
+                let price = worth_with_vectors(vectors, &prices, r).map(|v| v * kind * mult).map(|p| if p <= 0.0 && free_price > 0.0 { free_price } else { p });
+                // The Code Mods `barter-price` hook (#9697): the row's price after the
+                // trade's rules goes through the chain once — buying for the merchant's
+                // column, selling for the player's — so the shown price, the balance and
+                // what Accept settles carry the same quote.
+                r.price = match (price, quote.as_deref_mut()) {
+                    (Some(p), Some(q)) => Some(q(world, merchant, r.item, buying, p)),
+                    (p, _) => p,
+                };
+            }
+            own[i] = rows;
             if side == Side::Container {
                 t.withheld = withheld;
             }

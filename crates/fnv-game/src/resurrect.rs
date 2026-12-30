@@ -154,7 +154,7 @@ pub struct ScriptedDeath {
     /// The instance's current ScriptWait belongs to the killing run.
     waits: bool,
     /// GetCurrentObjective before this run first touched one of its own objectives.
-    previous_objective: Option<i32>,
+    pub(crate) previous_objective: Option<i32>,
     /// One offer per reversible stage, in first-set order. Remember characters,
     /// since a different guest can occupy the same actor slot before a raise.
     offers: Vec<(StageOffer, BTreeSet<CharacterId>)>,
@@ -231,7 +231,8 @@ fn settle_stages(stages_done: &mut BTreeSet<i32>, after: &QuestState, now: &Ques
 /// objective.
 fn settle_quest(before: &mut QuestState, after: &QuestState, now: &QuestState) {
     // Every field by name, so a new one is not forgotten here.
-    let QuestState { running, completed, failed, stages_done, objectives, since_run, since_menu_run, delay, stage_override, current_stage } = before;
+    let QuestState { journal_added, running, completed, failed, stages_done, objectives, since_run, since_menu_run, delay, stage_override, current_stage } = before;
+    settle_one(journal_added, after.journal_added, now.journal_added);
     settle_one(running, after.running, now.running);
     settle_one(completed, after.completed, now.completed);
     settle_one(failed, after.failed, now.failed);
@@ -649,6 +650,16 @@ impl Game<'_> {
                 d.previous_objective.get_or_insert(self.other.last_current_objective);
             } else {
                 d.previous_objective = None;
+            }
+        }
+    }
+
+    /// A later display or completion independently puts the quest in the journal,
+    /// even if the killing run already set the flag and the objective is hidden again.
+    pub(crate) fn scripted_journal_added(&mut self, q: FormId) {
+        if let Some(ScriptedDeath { quest: Some((id, before)), after: Some(_), .. }) = &mut self.scripted_death {
+            if *id == q {
+                before.journal_added = true;
             }
         }
     }

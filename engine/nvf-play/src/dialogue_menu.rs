@@ -177,6 +177,19 @@ pub struct ChoiceRow {
     pub darkened: bool,
     /// A check the player falls short of: its frame is red.
     pub short: bool,
+    /// Co-op: the players listening in who voted for it (`crate::coop_listen`), each shown
+    /// as their Vault Boy head with the name under it at the row's right end.
+    pub votes: Vec<Vote>,
+    /// Explicit ITR `SetDialogueTopicEntryAlpha` override (0-255), when set [design].
+    pub alpha: Option<u8>,
+}
+
+/// A listener's vote on a choice: their name and the head drawn over it, an icon's path under
+/// `textures\` (the plain Vault Boy picture for every voter, `crate::coop_listen`).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Vote {
+    pub name: String,
+    pub head: String,
 }
 
 /// What the menu shows: the actor's name, and the line being said or the choices.
@@ -606,11 +619,45 @@ fn reach(font: &Font) -> f32 {
 /// file names them by number; Fallout_default.ini `sFontFile_6`, `_7`].
 const BODY_FONT: &str = "textures\\fonts\\glow_monofonto_vl_dialogs.fnt";
 const NAME_FONT: &str = "textures\\fonts\\baked-in_monofonto_large.fnt";
+/// Font 3, for a voter's name under their head [documented: Fallout_default.ini
+/// `sFontFile_3`; the companion wheel's small text].
+const VOTER_FONT: &str = "textures\\fonts\\glow_monofonto_medium.fnt";
+
+// ---- a listener's vote (co-op, `crate::coop_listen`) [design: NVForever's own] -----------
+
+/// A voter's head, square: the smallest, and its share of the row's height [design: a
+/// fixed 34-unit head is about a third of a row, too small to make out; three quarters of
+/// the row reads at any size].
+const VOTE_HEAD: f32 = 34.0;
+const VOTE_HEAD_OF_ROW: f32 = 0.75;
+/// The room between two voters and from the row's right end.
+const VOTE_GAP: f32 = 8.0;
+const VOTE_RIGHT: f32 = 12.0;
+/// The name's baseline under the head.
+const VOTE_NAME_BASE: f32 = 15.0;
+
+/// Where each vote of a row goes, from the row's right end leftward: the slot's left edge
+/// and width (the head's or the name's, the wider), in row units, given the head's size and
+/// each name's width.
+pub fn vote_slots(row_width: f32, head: f32, name_widths: &[f32]) -> Vec<(f32, f32)> {
+    let mut right = row_width - VOTE_RIGHT;
+    name_widths
+        .iter()
+        .map(|w| {
+            let slot = w.max(head);
+            right -= slot;
+            let at = (right, slot);
+            right -= VOTE_GAP;
+            at
+        })
+        .collect()
+}
 
 #[derive(Clone)]
 pub(crate) struct Kit {
     pub(crate) body: Face,
     pub(crate) name: Face,
+    voter: Face,
     band: Option<Picture>,
     fade_down: Option<Picture>,
     fade_up: Option<Picture>,
@@ -632,6 +679,7 @@ pub(crate) fn load_kit(data: Option<&GameData>, images: &mut Assets<Image>, bc: 
         body: crate::interface::screen_face(BODY_FONT, plain_font(34.0, 17.0), data, images, bc),
         // Bold while the letters are sharp; the game's font as it is ([`bold_name`]).
         name: bold_name(crate::interface::screen_face(NAME_FONT, plain_font(36.0, 16.0), data, images, bc)),
+        voter: crate::interface::screen_face(VOTER_FONT, plain_font(22.0, 11.0), data, images, bc),
         band,
         fade_down,
         fade_up,
@@ -709,18 +757,43 @@ fn image(p: Option<&Picture>, color: Color) -> Option<ImageNode> {
     p.map(|(image, rect)| ImageNode { rect: *rect, color, image_mode: NodeImageMode::Stretch, ..ImageNode::new(image.clone()) })
 }
 
-#[allow(clippy::too_many_arguments)]
-fn spawn_menu(commands: &mut Commands, view: &MenuView, l: &Layout, kit: &Kit, selected: usize, on_screen: Option<&ListId>, glyphs: &crate::pad::PadGlyphs, images: &mut Assets<Image>) {
-    spawn_menu_on(commands, view, l, kit, selected, on_screen, glyphs, false, None, None, Some(images));
+/// The heads voters show, loaded once each.
+pub(crate) type Heads = std::collections::HashMap<String, Option<Picture>>;
+
+#[derive(Default)]
+pub(crate) struct VotePictures {
+    pictures: Option<Pictures>,
+    heads: Heads,
+}
+
+impl VotePictures {
+    pub(crate) fn load(&mut self, view: &MenuView, data: Option<&GameData>, images: &mut Assets<Image>, bc: bool) -> &Heads {
+        for v in view.choices.iter().flat_map(|c| &c.votes) {
+            if !self.heads.contains_key(&v.head) {
+                let p = self.pictures.get_or_insert_with(|| Pictures::load(data));
+                let picture = p.picture(&v.head, data, images, bc);
+                if picture.is_none() {
+                    warn!("dialogue menu: no picture for the head {}", v.head);
+                }
+                self.heads.insert(v.head.clone(), picture);
+            }
+        }
+        &self.heads
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn spawn_touch_menu(commands: &mut Commands, view: &MenuView, l: &Layout, kit: &Kit, selected: usize, on_screen: Option<&ListId>, glyphs: &crate::pad::PadGlyphs, confirm: Option<(&str,f32)>, camera: Entity) {
-    spawn_menu_on(commands, view, l, kit, selected, on_screen, glyphs, true, confirm, Some(camera), None);
+fn spawn_menu(commands: &mut Commands, view: &MenuView, l: &Layout, kit: &Kit, heads: &Heads, selected: usize, on_screen: Option<&ListId>, glyphs: &crate::pad::PadGlyphs, images: &mut Assets<Image>) {
+    spawn_menu_on(commands, view, l, kit, heads, selected, on_screen, glyphs, false, None, None, Some(images));
 }
 
 #[allow(clippy::too_many_arguments)]
-fn spawn_menu_on(commands: &mut Commands, view: &MenuView, l: &Layout, kit: &Kit, selected: usize, on_screen: Option<&ListId>, glyphs: &crate::pad::PadGlyphs, touch: bool, confirm: Option<(&str,f32)>, camera: Option<Entity>, mut images: Option<&mut Assets<Image>>) {
+pub(crate) fn spawn_touch_menu(commands: &mut Commands, view: &MenuView, l: &Layout, kit: &Kit, heads: &Heads, selected: usize, on_screen: Option<&ListId>, glyphs: &crate::pad::PadGlyphs, confirm: Option<(&str,f32)>, camera: Entity) {
+    spawn_menu_on(commands, view, l, kit, heads, selected, on_screen, glyphs, true, confirm, Some(camera), None);
+}
+
+#[allow(clippy::too_many_arguments)]
+fn spawn_menu_on(commands: &mut Commands, view: &MenuView, l: &Layout, kit: &Kit, heads: &Heads, selected: usize, on_screen: Option<&ListId>, glyphs: &crate::pad::PadGlyphs, touch: bool, confirm: Option<(&str,f32)>, camera: Option<Entity>, mut images: Option<&mut Assets<Image>>) {
     // While the Menu Font row says Sharp: the branch's drawing (below). Otherwise upstream's,
     // word for word: the 0.87 band and the hint's backing from the game's picture, the lines
     // from `at` (the game's font keeps upstream's look).
@@ -880,10 +953,24 @@ fn spawn_menu_on(commands: &mut Commands, view: &MenuView, l: &Layout, kit: &Kit
                             });
                         }
                     }
-                    // Said before: as bright as the interface's disabled text (128 of 255).
-                    let color = if row.darkened { amber(128.0) } else { bright };
+                    // Explicit ITR SetDialogueTopicEntryAlpha overrides default/darkened alpha;
+                    // otherwise said-before choices draw dim (128 of 255) [design].
+                    let color = choice_row_color(row, bright);
                     for t in &c.lines {
                         set_line(r, &kit.body, &t.line, t.x - x, t.base - y, color);
+                    }
+                    // Co-op: each listener's head and name, by the choice they voted for.
+                    if !row.votes.is_empty() {
+                        let names: Vec<Line> = row.votes.iter().map(|v| kit.voter.font.lines(v.name.trim(), None).into_iter().next().unwrap_or_default()).collect();
+                        let widths: Vec<f32> = names.iter().map(|n| n.width).collect();
+                        let head = (h * VOTE_HEAD_OF_ROW).max(VOTE_HEAD);
+                        let top = ((h - head - VOTE_NAME_BASE) / 2.0).max(0.0);
+                        for ((vote, name), (left, slot)) in row.votes.iter().zip(&names).zip(vote_slots(cw, head, &widths)) {
+                            if let Some(i) = image(heads.get(&vote.head).and_then(Option::as_ref), bright) {
+                                r.spawn((at(left + (slot - head) / 2.0, top, head, head), i));
+                            }
+                            set_line(r, &kit.voter, name, left + (slot - name.width) / 2.0, top + head + VOTE_NAME_BASE, bright);
+                        }
                     }
                 });
             }
@@ -891,6 +978,16 @@ fn spawn_menu_on(commands: &mut Commands, view: &MenuView, l: &Layout, kit: &Kit
     });
 }
 
+
+/// Text colour for a dialogue choice row: explicit ITR `SetDialogueTopicEntryAlpha`
+/// override wins over darkened/default [design].
+pub(crate) fn choice_row_color(row: &ChoiceRow, bright: Color) -> Color {
+    let base = if row.darkened { amber(128.0) } else { bright };
+    match row.alpha {
+        Some(a) => base.with_alpha(f32::from(a) / 255.0),
+        None => base,
+    }
+}
 
 /// What the drawn menu was made from: the menu's view, the first choice shown, the width
 /// in units, the "Goodbye hint" switch, the button labels and the current font revision.
@@ -917,15 +1014,15 @@ fn draw(
     roots: Query<Entity, With<MenuRoot>>,
     mut frames: Query<(&Frame, &mut Visibility)>,
     mut kit: Local<crate::interface::Kept<Kit>>,
+    mut voters: Local<VotePictures>,
     mut shown: Local<Option<MenuKey>>,
     creator: Option<Res<crate::creator::CreatorMenu>>,
     tiles: Option<Res<crate::tiles::dialog_menu::DialogTiles>>,
     mut buttons: Query<&mut ChoiceButton>,
-    hint: Res<GoodbyeHint>,
-    glyphs: Res<crate::pad::PadGlyphs>,
-    touch: Res<crate::dialogue_touch::TouchDialogue>,
+    (hint, glyphs, touch): (Res<GoodbyeHint>, Res<crate::pad::PadGlyphs>, Res<crate::dialogue_touch::TouchDialogue>),
 ) {
-    if touch.enabled {
+    // Touch presenters require Dialogue. A listener stays in Playing.
+    if touch.enabled && !crate::coop_listen::holds_input() {
         for e in &roots { commands.entity(e).despawn(); }
         *shown = None;
         return;
@@ -966,7 +1063,8 @@ fn draw(
                 (Some(false), was) if was != Some(false) => info!("dialogue menu: {} hidden by the Goodbye hint setting", goodbye_hint()),
                 _ => {}
             }
-            spawn_menu(&mut commands, view, &l, kit, selected, menu.list.as_ref(), &glyphs, &mut images);
+            let heads = voters.load(view, data.as_deref(), &mut images, bc_supported(formats.as_deref()));
+            spawn_menu(&mut commands, view, &l, kit, heads, selected, menu.list.as_ref(), &glyphs, &mut images);
         }
         *shown = key;
         return;
@@ -998,7 +1096,7 @@ mod tests {
     }
 
     fn choices(labels: &[&str]) -> MenuView {
-        MenuView { speaker: "Trudy".into(), line: None, choices: labels.iter().map(|l| ChoiceRow { label: l.to_string(), ..default() }).collect(), goodbye: false }
+        MenuView { speaker: "Wanda".into(), line: None, choices: labels.iter().map(|l| ChoiceRow { label: l.to_string(), ..default() }).collect(), goodbye: false }
     }
 
     fn lay(v: &MenuView, width: f32, hint: bool) -> Layout {
@@ -1117,7 +1215,7 @@ mod tests {
     fn the_goodbye_hint_never_covers_a_choice_or_the_scroll_bar() {
         // Six long choices scroll (the list at its tallest); 5:4, 4:3, wider screens, the
         // selection at both ends, the tall glyphs and the stand-in.
-        let long = "Tell me everything you know about the people who attacked the town last night";
+        let long = "Tell me everything you know about the tinkers who crossed the river last night";
         let v = goodbye(&[long, long, long, long, long, "Goodbye."]);
         for (body, up, down) in [(pictured(), 40.0, 12.0), (font(34.0), 17.0, 0.0)] {
             for width in [1200.0, 1280.0, 1440.0, 1707.0, 2560.0] {
@@ -1159,7 +1257,7 @@ mod tests {
         assert!(on.band.unwrap()[3] > off.band.unwrap()[3]);
         // But a list at its tallest moves up for the room: turning the hint on moves it up
         // by up to the room (19 for the stand-in's ink).
-        let long = "Tell me everything you know about the people who attacked the town last night";
+        let long = "Tell me everything you know about the tinkers who crossed the river last night";
         let v = goodbye(&[long, long, long, long, long, "Goodbye."]);
         let (on, off) = (lay(&v, 1280.0, true), lay(&v, 1280.0, false));
         let shift = off.list.unwrap().area[1] - on.list.unwrap().area[1];
@@ -1194,7 +1292,7 @@ mod tests {
     fn the_line_is_centred_on_its_band() {
         // Two lines on a 16:9 screen, as the owner's screenshot of Bruce Isaac.
         let text = format!("{} {}", "a".repeat(55), "b".repeat(5));
-        let v = MenuView { speaker: "Bruce Isaac".into(), line: Some(text), choices: Vec::new(), goodbye: false };
+        let v = MenuView { speaker: "Basil Ingram".into(), line: Some(text), choices: Vec::new(), goodbye: false };
         let width = 960.0 * 16.0 / 9.0;
         let l = original_layout(&v, 0, 0, width, true, &font(34.0), &font(36.0), &no_glyphs());
         assert_eq!(l.text.len(), 2);
@@ -1304,7 +1402,7 @@ mod tests {
         // Menu Font Original (no test turns Sharp on): `layout` is upstream's, which reads
         // neither the Box Background nor the Subtitle Position row.
         assert!(!crate::vector_font::sharp());
-        for v in [goodbye(&["What happened here?", "Goodbye."]), MenuView { speaker: "Bruce Isaac".into(), line: Some("Hello.".into()), choices: Vec::new(), goodbye: false }] {
+        for v in [goodbye(&["What happened here?", "Goodbye."]), MenuView { speaker: "Basil Ingram".into(), line: Some("Hello.".into()), choices: Vec::new(), goodbye: false }] {
             for width in [1280.0, 1707.0] {
                 assert_eq!(layout(&v, 0, 0, width, true, &font(34.0), &font(36.0), &no_glyphs()), lay(&v, width, true));
             }
@@ -1344,7 +1442,7 @@ mod tests {
     #[test]
     fn sharp_the_spoken_line_is_centred_with_the_name_over_it() {
         let text = format!("{} {}", "a".repeat(55), "b".repeat(5));
-        let v = MenuView { speaker: "Bruce Isaac".into(), line: Some(text), choices: Vec::new(), goodbye: false };
+        let v = MenuView { speaker: "Basil Ingram".into(), line: Some(text), choices: Vec::new(), goodbye: false };
         let width = 960.0 * 16.0 / 9.0;
         let l = sharp_layout(&v, 0, 0, width, true, &font(34.0), &font(36.0), &no_glyphs());
         let middle = width / 2.0;
@@ -1382,13 +1480,13 @@ mod tests {
         assert_eq!((b.weight, b.em, b.shift, b.caps, bold.font.size), (crate::vector_font::BOLD, r.em, r.shift, r.caps, regular.font.size));
         let width = |f: &Face, s: &str| f.font.lines(s, None).remove(0).width;
         let bold_table = crate::vector_font::metric_table(m, 30.0, 36.0, crate::vector_font::BOLD);
-        assert!((width(&bold, "Easy Pete") - bold_table.width("Easy Pete")).abs() < 1e-3, "measured bold");
-        assert_ne!(width(&bold, "Easy Pete"), width(&regular, "Easy Pete"));
+        assert!((width(&bold, "Idle Walt") - bold_table.width("Idle Walt")).abs() < 1e-3, "measured bold");
+        assert_ne!(width(&bold, "Idle Walt"), width(&regular, "Idle Walt"));
         let w = 960.0 * 16.0 / 9.0;
-        let line = MenuView { speaker: "Chet".into(), line: Some("I've got plenty of supplies for sale.".into()), choices: Vec::new(), goodbye: false };
+        let line = MenuView { speaker: "Hank".into(), line: Some("There's rope and lamp oil on the shelf.".into()), choices: Vec::new(), goodbye: false };
         let l = sharp_layout(&line, 0, 0, w, true, &font(34.0), &bold.font, &no_glyphs());
         let name = l.name.unwrap();
-        assert!((name.line.width - width(&bold, "Chet")).abs() < 1e-3);
+        assert!((name.line.width - width(&bold, "Hank")).abs() < 1e-3);
         assert!((name.x + name.line.width / 2.0 - w / 2.0).abs() < 1e-3, "centred by the bold width");
         let list = goodbye(&["What happened here?", "Goodbye."]);
         let l = sharp_layout(&list, 0, 0, w, true, &font(34.0), &bold.font, &no_glyphs());
@@ -1411,11 +1509,11 @@ mod tests {
 
     #[test]
     fn sharp_the_selected_frame_has_the_same_room_on_every_side() {
-        // As seen in play: Easy Pete's four one-line choices at 16:9, the first and the last
+        // As seen in play: a townsman's four one-line choices at 16:9, the first and the last
         // selected; one choice alone (shorter than the list's least height upstream); a
         // two-line choice last; six two-line choices that scroll, at both ends of the list.
-        let long = "Tell me everything you know about the people who attacked the town last night";
-        let pete = ["Do you know anything about the people who attacked me?", "Why are you called Easy Pete?", "Do you know anything about Victor?", "Goodbye."];
+        let long = "Tell me everything you know about the tinkers who crossed the river last night";
+        let pete = ["Did you happen to see which way the tinkers went today?", "Why are you called Idle Walt?", "Did you ever ride the old ferry?", "Goodbye."];
         assert_eq!(SHARP_GAP, 15.5);
         let cases: [(&[&str], usize); 6] = [(&pete, 0), (&pete, 3), (&["Goodbye."], 0), (&["Hello.", long], 1), (&[long; 6], 0), (&[long; 6], 5)];
         for width in [1280.0, 960.0 * 16.0 / 9.0] {
@@ -1445,7 +1543,7 @@ mod tests {
         // The text stands in its row as upstream's does (centred in the frame by eye on a
         // screenshot), whatever moved around the rows.
         let long = "abcde ".repeat(12);
-        let v = goodbye(&[&long, "Why are you called Easy Pete?", &long, "Goodbye."]);
+        let v = goodbye(&[&long, "Why are you called Idle Walt?", &long, "Goodbye."]);
         for selected in 0..4 {
             let s = sharp_layout(&v, 0, selected, 1280.0, true, &font(34.0), &font(36.0), &no_glyphs());
             let o = original_layout(&v, 0, selected, 1280.0, true, &font(34.0), &font(36.0), &no_glyphs());
@@ -1467,8 +1565,8 @@ mod tests {
         // and the hint's letters (27 and 25.5 over their foot in these fonts) and the band stay
         // SUBTITLE_EDGE inside the view.
         let edge = crate::interface::SUBTITLE_EDGE;
-        let list = goodbye(&["Do you know anything about Victor?", "Goodbye."]);
-        let line = MenuView { speaker: "Easy Pete".into(), line: Some("Keep your gun handy.".into()), choices: Vec::new(), goodbye: false };
+        let list = goodbye(&["Did you ever ride the old ferry?", "Goodbye."]);
+        let line = MenuView { speaker: "Idle Walt".into(), line: Some("Mind the third step.".into()), choices: Vec::new(), goodbye: false };
         for scale in [1.0, 0.5] {
             // The view's top and foot in the menu's frame (kept at the view's bottom middle).
             let (view_top, view_foot) = ((0.0 - (1.0 - scale)) * 960.0 / scale, 960.0);
@@ -1527,7 +1625,7 @@ mod tests {
     fn sharp_the_line_is_centred_on_its_band() {
         // Two lines on a 16:9 screen, as the owner's screenshot of Bruce Isaac.
         let text = format!("{} {}", "a".repeat(55), "b".repeat(5));
-        let v = MenuView { speaker: "Bruce Isaac".into(), line: Some(text), choices: Vec::new(), goodbye: false };
+        let v = MenuView { speaker: "Basil Ingram".into(), line: Some(text), choices: Vec::new(), goodbye: false };
         let width = 960.0 * 16.0 / 9.0;
         let l = sharp_layout(&v, 0, 0, width, true, &font(34.0), &font(36.0), &no_glyphs());
         assert_eq!(l.text.len(), 2);
