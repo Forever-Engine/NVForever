@@ -147,8 +147,8 @@ pub struct Settings {
     /// Very Easy and on a Very Hard lock].
     pub pin_bonus_per_point: f32,
     /// After a pin breaks, seconds until the next goes in [hypothesis: the length of the
-    /// pin model's break, its `Backward` (0.97 s, the pin twisting) and `Left` (0.47 s, the
-    /// long piece flying off) sequences, observed in `bobbypin01.nif`; lockpicking.md §2.1].
+    /// pin model's snap, its `Left` sequence (the long piece flying off), observed in
+    /// `bobbypin01.nif`; the bend before it, `Backward`, is the wear's; lockpicking.md §2.1].
     pub new_pin_seconds: f32,
     /// The chance to force the lock: this many percent a point of Lockpick above what
     /// the lock needs, at most `force_max` [hypothesis: fits the one value seen, "Force
@@ -174,7 +174,7 @@ impl Default for Settings {
             return_speed: 240.0,
             pin_seconds: 1.0,
             pin_bonus_per_point: 0.01,
-            new_pin_seconds: 1.45,
+            new_pin_seconds: 0.47,
             force_per_point: 3.0,
             force_max: 95.0,
             force_near_bonus: 0.0,
@@ -796,7 +796,7 @@ mod tests {
         assert!(ev.contains(&Event::PinBroke { left: 1 }), "{ev:?}");
         assert!(matches!(p.phase, Phase::PinBroken { .. }));
         // Not before its time, even with torque held.
-        let ev = run(&mut p, 0.5, true);
+        let ev = run(&mut p, 0.3, true);
         assert!(!ev.contains(&Event::NewPin));
         let ev = run(&mut p, 1.0, false);
         assert!(ev.contains(&Event::NewPin));

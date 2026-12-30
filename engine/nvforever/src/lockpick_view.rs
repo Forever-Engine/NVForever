@@ -10,12 +10,15 @@
 //!   it as the menu opens; its sound key `UILockpickingEnter` is played by the menu].
 //! - `meshes\terminals\bobbypin01.nif` holds the pin (`bobbypin`, `Pin2`); its `Forward`
 //!   (1.0 s) is played as a pin goes in [hypothesis: by its name and length], backwards
-//!   as the player leaves with a pin in [design]; a broken pin plays `Backward` (0.97 s,
-//!   it twists) then `Left` (0.47 s, `Pin2` flies off, hidden at the end), the short
-//!   piece staying in the keyhole until the next pin [hypothesis: the keys of the two
-//!   sequences meet; observed: a short piece in the keyhole after a break on the owner's
-//!   screenshot] (`nvf_play::lockpick::PinClip`). The two files share one space
-//!   [hypothesis: the pin's last pose ends at the keyhole].
+//!   as the player leaves with a pin in [design]. As the pin wears it bends, as far into
+//!   `Backward` (0.97 s, it tilts by up to 15° with a twitch) as it is worn, and stays bent
+//!   when the torque is let go [observed: a player, the original's pin bends more and more
+//!   until it snaps; hypothesis: that it is this sequence, in step with the wear]. A broken
+//!   pin plays `Left` (0.47 s, `Pin2` flies off, hidden at the end), the short piece
+//!   staying in the keyhole until the next pin [hypothesis: the keys of the two sequences
+//!   meet; observed: a short piece in the keyhole after a break on the owner's screenshot]
+//!   (`nvf_play::lockpick::PinClip`). The two files share one space [hypothesis: the pin's
+//!   last pose ends at the keyhole].
 //! - Turning: once the lock is in, its `Backward` sequence (2.97 s: the cylinder turns a
 //!   quarter turn while the screwdriver follows with a twist of the wrist) is posed at the
 //!   time the lock's turn has reached (half turned, half way through) [hypothesis: the
@@ -48,7 +51,7 @@ use bevy::math::Affine3A;
 use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat, TextureUsages};
 use bevy::window::PrimaryWindow;
-use fnv_game::lockpick::{FULL_TURN, PIN_RANGE};
+use fnv_game::lockpick::{FULL_TURN, PIN_HEALTH, PIN_RANGE};
 use nvf_assets::anim_play::Clip;
 use nvf_assets::model::{ModelCtx, Rig};
 use nvf_play::lockpick::{LockView, LockpickScreen, PinClip, LEAVE_SECONDS};
@@ -67,6 +70,8 @@ const PLACE: Vec3 = Vec3::new(0.0, -200_000.0, 0.0);
 const CAMERA_DISTANCE: f32 = 70.0;
 const FOV_DEG: f32 = 17.0;
 const AIM_BELOW: f32 = 0.7;
+/// The pin's sequence that bends it, posed by its wear ([`turned_by`]).
+const PIN_BEND: &str = "Backward";
 /// The pin model's sequences.
 const PIN_CLIPS: [&str; 3] = ["Forward", "Backward", "Left"];
 /// The pin's shake against a stopped lock, degrees: with a new pin, and added as it wears
@@ -126,16 +131,22 @@ impl Model {
         Some(Model { rig, by_name, posed, turned, shift: Vec3::ZERO })
     }
 
-    /// Pose the nodes: the sequence `clip` at `t`, the turning nodes moved by `shift` and
-    /// turned by `turn` about the axis through `centre`.
-    fn pose(&self, clip: &str, t: f32, centre: Vec3, turn: f32, transforms: &mut Query<&mut Transform>) {
+    /// Pose the nodes: the sequence `clip` at `t`, bent as far as `worn` of [`PIN_BEND`]
+    /// (0 to 1; 0 for the lock), the turning nodes moved by `shift` and turned by `turn`
+    /// about the axis through `centre`.
+    fn pose(&self, clip: &str, t: f32, worn: f32, centre: Vec3, turn: f32, transforms: &mut Query<&mut Transform>) {
         let clip = self.rig.group(clip);
+        let bend = self.rig.group(PIN_BEND).filter(|_| worn > 0.0);
         // Played once from its start, then held at its end.
         let t = clip.map_or(0.0, |c| (c.start + t.max(0.0) * c.frequency).min(c.stop));
         let m = turn_about(centre, turn) * Affine3A::from_translation(self.shift);
         let mut world: Vec<Affine3A> = Vec::with_capacity(self.rig.nodes.len());
         for (i, n) in self.rig.nodes.iter().enumerate() {
-            let local = if i == 0 { Affine3A::IDENTITY } else { sampled(&self.rig, clip, i, t).compute_affine() };
+            let mut local = if i == 0 { Transform::IDENTITY } else { sampled(&self.rig, clip, i, t) };
+            if let Some(bend) = bend.filter(|_| i != 0) {
+                local.rotation = turned_by(&self.rig, bend, i, worn) * local.rotation;
+            }
+            let local = local.compute_affine();
             let parent = n.parent.map_or(Affine3A::IDENTITY, |p| world[p]);
             let w = parent * local;
             world.push(if self.turned.contains(&i) { m * w } else { w });
@@ -167,14 +178,7 @@ fn pin_pose(pin: &Model, clip: PinClip, t: f32) -> (&'static str, f32, bool) {
             let len = pin.length("Forward");
             ("Forward", (len - t * len / LEAVE_SECONDS).max(0.0), true)
         }
-        PinClip::Break => {
-            let twist = pin.length("Backward");
-            if t < twist {
-                ("Backward", t, true)
-            } else {
-                ("Left", t - twist, t - twist < pin.length("Left"))
-            }
-        }
+        PinClip::Break => ("Left", t, t < pin.length("Left")),
     }
 }
 
@@ -213,6 +217,14 @@ pub(crate) fn sampled(rig: &Rig, clip: Option<&Clip>, i: usize, t: f32) -> Trans
         tr.scale = Vec3::splat(s);
     }
     tr
+}
+
+/// How far node `i` has turned from the start of `clip` with the part `played` of it over
+/// (0 to 1), in its parent's space: a sequence that starts where another ends goes on from
+/// any pose of that one.
+fn turned_by(rig: &Rig, clip: &Clip, i: usize, played: f32) -> Quat {
+    let at = |t| sampled(rig, Some(clip), i, t).rotation;
+    at(clip.start + played.clamp(0.0, 1.0) * (clip.stop - clip.start)) * at(clip.start).inverse()
 }
 
 /// Every node's transform in the model's space (the root's own left out), posed by
@@ -375,15 +387,17 @@ fn show(
     // and moves the screwdriver with it, at the time the lock's turn has reached.
     let since = now - s.opened;
     if since < p.lock.length("Forward") {
-        p.lock.pose("Forward", since, p.centre, g.turn, &mut transforms);
+        p.lock.pose("Forward", since, 0.0, p.centre, g.turn, &mut transforms);
     } else {
-        p.lock.pose("Backward", g.turn / FULL_TURN * p.lock.length("Backward"), p.centre, 0.0, &mut transforms);
+        p.lock.pose("Backward", g.turn / FULL_TURN * p.lock.length("Backward"), 0.0, p.centre, 0.0, &mut transforms);
     }
     // The pin turns from upright by its own angle only: it stays put as the lock turns,
-    // and shakes while it strains against a stopped lock.
+    // and shakes while it strains against a stopped lock, which bends it as it wears. `Left`
+    // starts with the pin fully bent.
     let (clip, t, long) = pin_pose(&p.pin, s.pin_clip, now - s.pin_since);
     let strained = g.torque && g.stopped && g.phase == fnv_game::lockpick::Phase::Picking;
-    p.pin.pose(clip, t, p.centre, g.pin - PIN_RANGE / 2.0 + wobble(now, g.health, strained), &mut transforms);
+    let worn = if s.pin_clip == PinClip::Break { 0.0 } else { 1.0 - g.health / PIN_HEALTH };
+    p.pin.pose(clip, t, worn, p.centre, g.pin - PIN_RANGE / 2.0 + wobble(now, g.health, strained), &mut transforms);
     if let Some(v) = p.pin_long.and_then(|e| visibility.get_mut(e).ok()) {
         let mut v = v;
         v.set_if_neq(if long { Visibility::Inherited } else { Visibility::Hidden });
@@ -393,6 +407,57 @@ fn show(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use fnv_nif::anim::{Channel, Key, KeyKind, Keys, TransformTrack};
+    use nvf_assets::model::RigNode;
+    use std::sync::Arc;
+
+    /// The pin bends in step with its wear, and fully worn it stands as the snap starts, so
+    /// neither the bend nor the break jumps; a node the bend does not move stays.
+    #[test]
+    fn the_pin_bends_with_its_wear_up_to_where_the_snap_starts() {
+        let rest = Quat::from_rotation_y(-1.5);
+        let bent = Quat::from_rotation_x(15f32.to_radians()) * rest;
+        let clip = |name: &str, stop: f32, turns: &[(f32, Quat)]| {
+            let keys = turns.iter().map(|&(time, q)| Key { time, value: [q.w, q.x, q.y, q.z], forward: [0.0; 4], backward: [0.0; 4], tbc: [0.0; 3] }).collect();
+            let track = TransformTrack { translation: Channel::Static(None), rotation: Channel::Keys(Keys { kind: KeyKind::Linear, keys }), euler: None, scale: Channel::Static(None), per_cycle: None };
+            Clip {
+                name: name.into(),
+                start: 0.0,
+                stop,
+                frequency: 1.0,
+                cycle_type: 0,
+                tracks: vec![("bobbypin".into(), Arc::new(track))],
+                priorities: vec![0],
+                skipped: 0,
+                accum_root: None,
+                text_keys: Vec::new(),
+                visibility: Vec::new(),
+                emitters: Vec::new(),
+                materials: Vec::new(),
+                free: Vec::new(),
+                free_visibility: Vec::new(),
+                head_track: None,
+                lights: Vec::new(),
+            }
+        };
+        let node = |name: &str, parent| RigNode { name: Some(name.into()), parent, local: Transform::IDENTITY, hidden: false, billboard: None };
+        let rig = Rig {
+            nodes: vec![node("BobbyPin01", None), node("bobbypin", Some(0)), node("Pin2", Some(1))],
+            shapes: Vec::new(),
+            idle: None,
+            door: None,
+            groups: vec![clip(PIN_BEND, 0.8, &[(0.0, rest), (0.8, bent)]), clip("Left", 0.4, &[(0.0, bent), (0.4, bent)])],
+            effect: None,
+        };
+        let bend = rig.group(PIN_BEND).unwrap();
+        let degrees = |worn| turned_by(&rig, bend, 1, worn).angle_between(Quat::IDENTITY).to_degrees();
+        for (worn, want) in [(0.0, 0.0), (0.5, 7.5), (1.0, 15.0), (1.5, 15.0)] {
+            assert!((degrees(worn) - want).abs() < 0.05, "worn {worn}: {} degrees", degrees(worn));
+        }
+        let snap = sampled(&rig, rig.group("Left"), 1, 0.0).rotation;
+        assert!((turned_by(&rig, bend, 1, 1.0) * rest).angle_between(snap) < 1e-3);
+        assert!(turned_by(&rig, bend, 2, 1.0).angle_between(Quat::IDENTITY) < 1e-3);
+    }
 
     /// The room is blurred with the menu up, sharpens as it fades out, and a stronger blur
     /// of something else (a drug's, a hit's) stays (#10563).

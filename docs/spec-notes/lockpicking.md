@@ -128,7 +128,10 @@ has them.
   plate 23 units towards the viewer and brings the screwdriver in; its `Backward` (looped)
   holds the plate, turns the cylinder 90° about its axis over 2.97 s and wiggles the
   screwdriver: a lock opening. The pin's `Forward` brings it from above into the keyhole;
-  its `Backward` (0.97 s) twists `bobbypin` back and forth by up to about 80° and ends
+  its `Backward` (0.97 s) tilts `bobbypin` about the files' X axis, its head towards the
+  viewer, with a twitch: 2.8°, 6.1°, 8.5°, 6.6°, 7.8°, 10.1° and 15.1° from where `Forward`
+  ends at its seven keys after the first (the Euler keys themselves swing by up to about
+  100°, but near Y = -90° most of X and Z cancels), and ends
   where `Left` (0.47 s) starts; `Left` holds `bobbypin` and sends `Pin2` off sideways and
   towards the viewer, turning it.
 - NVForever plays the lock's `Forward` as the menu opens and holds its end; until then the
@@ -136,7 +139,11 @@ has them.
   after the opening] and torque does nothing [design]; the pin's
   `Forward` as each pin goes in, and a new pin after a broken one waits for its end (1.0 s)
   the same way [design], so torque held since the break does not wear a pin that is not in
-  yet; for a broken pin `Backward` then `Left`, hiding `Pin2`
+  yet; as the pin wears, `Backward` as far as the pin is worn (half worn, half way through),
+  so it bends more and more until it snaps and stays bent when the torque is let go
+  [observed 2026-12-30: a player, the original's pin bends more and more until it snaps;
+  hypothesis: that it is this sequence, evenly with the wear, and that it stays bent]; for a
+  broken pin `Left`, hiding `Pin2`
   at the end and leaving `bobbypin`, the short piece, in the keyhole until the next pin
   [hypothesis: by the keys; observed: a short piece in the keyhole after a break on a
   screenshot]; and the pin's `Forward` backwards in 0.5 s when the player leaves with a
@@ -206,7 +213,7 @@ pin and the left stick holds no torque (the touch controls, #2436).
 | How long a pin lasts | `fPickBreakSecs` (1.0) × (1 + `fLockpickBonusHealth` (0.01) × Lockpick): 1 s at 0, 2 s at 100, whatever the lock | the values [observed 2026-12-30: `GetGameSetting` in the original's console, by a player; neither is in the plugins]; the whole skill, not what is above the lock's need [observed the same day: about 2 s at Lockpick 100 on a Very Easy and on a Very Hard practice lock, counted by hand]; that the two multiply [hypothesis: it fits, and a mod sets the seconds to 0.000001 for pins that break at once] |
 | `fPickBreakSecs` at 0 or less | the pin never breaks | [documented: the descriptions of the Nexus mods "Pins Break Instantly" (newvegas/78836) and "Pins Never Break" (78838), as a web search sums them up, which write `iPickBreakSecs`; pages not opened. That name is not found in the original's console, observed 2026-12-30] |
 | The pin after a broken one | goes in upright, at 90 | [observed 2026-12-30: a player in the original] |
-| Broken pin | taken from the inventory; the next goes in after 1.45 s (the pin's break sequences, 0.97 + 0.47 s); none left: wait for Exit | the owner; [observed: ext-showoff.md §15] last pin |
+| Broken pin | taken from the inventory; the next goes in after 0.47 s (the pin's `Left` sequence, the snap) [hypothesis]; none left: wait for Exit | the owner; [observed: ext-showoff.md §15] last pin |
 | Force Lock | chance = 3 % per point of Lockpick above what the lock needs, at most 95 %; success opens, failure breaks the lock for good and the pin in it | [hypothesis: fits "Force Lock [15%]" at 30 on an Easy lock]; [documented: help message] for the breaking |
 | Level classes | 0 Very Easy, 1–25 Easy, 26–50 Average, 51–75 Hard, 76–100 Very Hard, above Requires Key | [documented: GECK wiki GetLockLevel, the levels the editor offers]; [hypothesis] for levels between (placed locks use only the six, simulation.md §5) |
 | Skill needed | 0, 25, 50, 75, 100 | [documented: GECK wiki "Non-NPC population" (Fallout 3)]; the owner |
