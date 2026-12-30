@@ -41,6 +41,8 @@ nothing worn (except in the `worn` cases) and has 50,000 Health and full poison 
 | `original-guns-parts` | original | off | `guns`, four starts | 2.0 min | `run_original.py` at 7bf020cdb, December 30, 12:48 AM, nobody at the PC |
 | `original-full-2` | original | off | `full` | 6.8 min | the same script, 12:50 AM; three worn cases and the spore carrier not valid, see below |
 | `original-short-jip-defaults` | original | defaults | `short` | 0.9 min | the same script, 12:57 AM |
+| `original-full-3` | original | off | `full`, today's | 5.7 min | `run_original.py` at 55d8411cd, December 30, 1:11 AM, nobody at the PC; every case valid |
+| `original-extra-2` | original | off | `extra`, today's | 3.5 min | the same script, 1:17 AM; every case valid |
 | `nvforever-0.10.2-full`, `-guns`, `-worn` | NVForever 0.10.2 | not applicable | `full`, `guns`, `worn` | 6.2, 0.9, 1.4 min | |
 | `nvforever-5fff421f6-full`, `-guns`, `-worn` | our build of main at 5fff421f6 | not applicable | `full`, `guns`, `worn` | 7.0, 0.9, 1.2 min | |
 | `nvforever-a5c59519ec-full`, `-guns` | our branch with DR before DT (#10893) at a5c59519ec | not applicable | `full`, `guns` | 7.0, 0.9 min | December 30, 12:14 to 12:22 AM, nobody at the PC |
@@ -52,9 +54,9 @@ nothing worn (except in the `worn` cases) and has 50,000 Health and full poison 
   The first `wear2` gave the creatures a gun they can't hold, which ended the placing script early: the
   DT steps of its seven creature cases were not those planned. The hits log the DT they met, so they count;
   `wear3` ran the planned ones.
-- **`full` and `extra` since then**: every run of them above still had three cases in worn armor, which never gave a valid
+- **`full` and `extra` since then**: every run of them above but `original-full-3` and `original-extra-2` still had three cases in worn armor, which never gave a valid
   result in the original, and only placed the spore carrier near the player, without moving it there. Both are
-  changed now; the other cases are the same. The scripts of `guns`, `short`, `worn`, `wear` and `wear3` are byte for
+  changed now, and those two runs are of today's scripts; the other cases are the same. The scripts of `guns`, `short`, `worn`, `wear` and `wear3` are byte for
   byte what `make_scripts.py` writes today.
 - **Cases that aren't valid** are marked `NOT VALID` in the output, with the reason: no hit, cut short, a DT step
   without a hit, or worn armor that gave no DT and didn't wear. No value in the notes comes from one, except that the last
@@ -73,7 +75,7 @@ nothing worn (except in the `worn` cases) and has 50,000 Health and full poison 
   input reached a game isn't known. There was none during either
   `wear3` run. For `wear2` it wasn't recorded, except that the last 55 seconds of the run with JIP's defaults had none. No hit's Health is out of line.
 - **Crashes while closing**: Windows' log shows that the original crashed in `nvse_1_4.dll` as it closed,
-  after `full` (all three), `extra`, `guns` (in parts too), `short`, `worn` and `wear`. Every log had its `DONE` line before that, so no measurement was cut short.
+  after `full` (all four), `extra` (both), `guns` (in parts too), `short`, `worn` and `wear`. Every log had its `DONE` line before that, so no measurement was cut short.
 - **Two hits of `wear3`** show more wear than either rule: 21.0 (patches off) and 11.9 (defaults). In both
   cases the player's Health was already lower at the case's check, by what hits before the first logged frame
   take. The extra wear is what the run's rule gives for those hits.
@@ -126,7 +128,7 @@ keeps the cut-off log.
 It says how many cases were valid and names the others. For `worn`, one `NOT VALID` is right: the case that sets
 DamageThreshold to 0 on purpose.
 
-`run_original.py` played the last three original runs of December 30 in the table, each at the first start. Another
+`run_original.py` played the five original runs of December 30 in the table, each at the first start. Another
 script of ours started the earlier ones.
 
 **What counts as agreement**: at 30 DR and 20 DT the radscorpion takes 22 with

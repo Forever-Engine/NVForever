@@ -160,10 +160,16 @@ class Counts(unittest.TestCase):
                 else:
                     self.assertEqual(lost, rule, (path.name, line))
         self.assertEqual({k: v for k, v in found.items() if k.startswith("original")},
-                         {"original-full": {"DR"}, "original-full-2": {"DR"}, "original-extra": {"DR"}, "original-full-jip-defaults": {"DT"}, "original-short-jip-defaults": {"DT"}})
+                         {"original-full": {"DR"}, "original-full-2": {"DR"}, "original-full-3": {"DR"}, "original-extra": {"DR"}, "original-extra-2": {"DR"}, "original-full-jip-defaults": {"DT"}, "original-short-jip-defaults": {"DT"}})
         self.assertEqual({k: v for k, v in found.items() if k.startswith("nvforever")},
                          {"nvforever-0.10.2-full": {"DT"}, "nvforever-5fff421f6-full": {"DT"}, "nvforever-a5c59519ec-full": {"DR"}})
 
+
+    def test_todays_full_and_extra_ran_and_every_case_was_valid(self):
+        for name, kind in (("original-full-3", "full"), ("original-extra-2", "extra")):
+            text = (FOLDER / "counts" / f"{name}.txt").read_text(encoding="utf-8")
+            self.assertEqual(re.findall(r"^(.*): record", text, re.M), [c[0] for c in make_scripts.JOBS[kind]])
+            self.assertNotIn("NOT VALID", text)
 
     def test_guns_in_parts_gave_what_the_whole_job_gave(self):
         def hits(name):

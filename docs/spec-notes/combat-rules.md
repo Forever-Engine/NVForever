@@ -1300,7 +1300,7 @@ Goodsprings, read from its log [observed in NVForever, 2026-12-24].
 
 #### Higher DT, DR, difficulty and worn armor (2026-12-29, #10889, #10893, #6157)
 
-[observed: `tools/capture/creature_dt`, 2026-12-29, Fallout: New Vegas 1.4.0.525 (Steam), no
+[observed: `tools/capture/creature_dt`, 2026-12-29 and 30, Fallout: New Vegas 1.4.0.525 (Steam), no
 mods, xNVSE 6.4.8, JIP LN NVSE 57.30; every `[GamePatches]` entry of JIP at 0 unless a line
 says otherwise] The same runway at 37000, -117160, one creature at a time, a level 1 player
 standing still with nothing worn. NVForever 0.10.2 and a build of main at 5fff421f6 ran the
@@ -1325,8 +1325,8 @@ attack: its damage again). What each part of it was seen on:
   damage-armour.md §2, whose rows with both do not state JIP's settings. A branch with DR first
   (a5c59519ec, the same scripts, 2026-12-30) took 22, on Hard 33 and 96, a 10mm Pistol's 6.24 and a
   Laser Rifle's 5.86. Which order is the target is open in #10893.
-- **With JIP's defaults** (no settings file) the original took 28 at DR 30 and DT 20, on four of
-  four hits: DT first [observed]. Its rows without DR were the same as with the patches off. The defaults
+- **With JIP's defaults** (no settings file) the original took 28 at DR 30 and DT 20, on seven of
+  seven hits in two runs: DT first [observed]. Its rows without DR were the same as with the patches off. The defaults
   switch several patches together. A 10mm Pistol on 40 DR and armor: 6.64 at DT 5 with the
   defaults (DT first), 4.64 without (DR first), five of five and four of four hits.
   In the wear runs below, at DR 20 to 70, every hit's Health fits DR first with the patches off and DT
@@ -1341,8 +1341,8 @@ attack: its damage again). What each part of it was seen on:
   | 30, 5 | **6.24** | **7.74** | **5.86** | **6.75** |
 
   The laser's Microfusion Cell takes 2 off DT (damage-armour.md §5). A head hit was twice the
-  body's, after armor (12.48 and 11.71 at DR 30, DT 5). A deathclaw's blow that landed
-  on the head was not doubled (three hits in the wear runs below). The original's three gun criticals added
+  body's, after armor (12.48 and 11.71 at DR 30, DT 5). A second run on the 30th gave the same. A deathclaw's blow that landed
+  on the head was not doubled (three hits in the wear runs below). The original's gun criticals added
   22 to D. NVForever 5fff421f6 gave the same figures as 0.10.2, but its first case (10mm, DR 0)
   read 16.10 to 16.14 and 11.06 to 11.17: tiny losses of unknown cause fell in the same frames.
 - **Difficulty** [observed: radscorpion]: × 1.5 on Hard, × 2 on Very Hard, after DT, DR and the
@@ -1392,20 +1392,21 @@ attack: its damage again). What each part of it was seen on:
   from it (60 a hit, no wear); NVForever's kept it (35).
 
 Pace of the landed blows, average seconds by the game's own clock (times between two blows in
-a row that both hit). The original's clock ran about 1.35 times as fast as real time at 99
+a row that both hit). The original's clock ran 1.31 to 1.39 times as fast as real time at 99
 frames a second, NVForever's as fast as real time, so real times do not compare:
 
 | Creature | Original | NVForever 0.10.2 | NVForever 5fff421f6 |
 |---|---|---|---|
-| Gecko | 2.47 (11 gaps) | 1.11 (23) | 1.13 (23) |
-| Giant radscorpion | 2.70 (9) | 1.44 (23) | 1.79 (23) |
-| Deathclaw | about 1.5 (23) | 1.20 (19) | 1.22 (20) |
-| Spore carrier | 1.41 (23) | 1.08 (23) | 1.10 (23) |
-| Cazador | about 1.7 (23) | 0.98 (23) | 1.52 (23) |
-| Green gecko | about 1.7 (20) | 1.19 (22) | 1.76 (23) |
+| Gecko | 2.47 (11 gaps), 2.70 (23), 2.64 (23), 2.39 (11) | 1.11 (23) | 1.13 (23) |
+| Giant radscorpion | 2.70 (9), 2.44 (19), 2.64 (19), 2.76 (10) | 1.44 (23) | 1.79 (23) |
+| Deathclaw | 1.82 (22), 1.75 (23) | 1.20 (19) | 1.22 (20) |
+| Spore carrier | 1.41 (23), 1.44 (23), 1.35 (23) | 1.08 (23) | 1.10 (23) |
+| Cazador | 1.80 (23), 1.76 (23) | 0.98 (23) | 1.52 (23) |
+| Green gecko | 2.34 (15), 2.13 (11) | 1.19 (22) | 1.76 (23) |
 
-[observed] for the figures of one run each; "about" is real time × 1.35, as that run did not log
-the clock [hypothesis: that the factor was the same]. In armor, by the clock, the original's
+[observed]; each figure is one run's average, NVForever's of one run each. The original's first `full`
+run is left out, since it did not log the clock; its real times were shorter for the deathclaw and green
+gecko (1.13 and 1.24 s, against 1.26 to 1.31 and 1.54 to 1.69 later), so single runs differ. In armor, by the clock, the original's
 deathclaw averaged 2.10 (7 gaps) and the radscorpion 2.39 (9). 5fff421f6 has the pause after a
 run of blows (#10161); in its armor run the radscorpion averaged 1.81 (9 gaps) against 1.34 (9)
 in 0.10.2's, the deathclaw 1.21 (7) against 1.24 (6). These are few gaps, so a first reading (#9452).
