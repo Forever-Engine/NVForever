@@ -5994,20 +5994,34 @@ fn clip_turn(bind: Quat, posed: Quat) -> Option<Quat> {
 }
 
 /// How far the clips have turned the first-person view since it last stood still
-/// ([`clip_turn`]), degrees: said once it is back, for a run's log.
+/// ([`clip_turn`]), degrees: said once it is back to stay, for a run's log.
 #[derive(Debug, Default, Clone, Copy, PartialEq)]
 struct ViewNod {
     up: f32,
     down: f32,
     aside: f32,
+    /// How long the view has been level since the last turn, seconds of game time.
+    level: f32,
 }
 
+/// How long the view stays level before a nod is over, seconds of game time [design]. A clip
+/// can pass through level on its way: the Anti-Materiel Rifle's (`2hrattack9.kf`) has a key at
+/// exactly level 0.6 s in, between its rise and its dip [observed: the clip's own keys], and
+/// a frame that falls on it is not the end.
+const NOD_OVER: f32 = 0.2;
+
 impl ViewNod {
-    /// This frame's turn. Returns the whole nod on the frame that ends it.
-    fn step(&mut self, turn: Option<Quat>) -> Option<ViewNod> {
+    /// This frame's turn, `dt` seconds of game time after the last. Returns the whole nod once
+    /// the view has been level for [`NOD_OVER`].
+    fn step(&mut self, turn: Option<Quat>, dt: f32) -> Option<ViewNod> {
         let Some(turn) = turn else {
-            return Some(std::mem::take(self)).filter(|n| *n != ViewNod::default());
+            if *self == ViewNod::default() {
+                return None;
+            }
+            self.level += dt;
+            return (self.level >= NOD_OVER).then(|| std::mem::take(self));
         };
+        self.level = 0.0;
         let forward = turn * Vec3::Y;
         let up = forward.z.clamp(-1.0, 1.0).asin().to_degrees();
         self.up = self.up.max(up);
@@ -8199,7 +8213,7 @@ fn drive_body(
         let view = player.body_view.unwrap_or_else(|| crate::sprint_view::rolled_view(player.heading, player.pitch, 0.0));
         player.body_view = Some(view * turn);
     }
-    if let Some(n) = m.view_nod.step(nod) {
+    if let Some(n) = m.view_nod.step(nod, dt) {
         info!("first person: the clips turned the view {:.2} deg up, {:.2} deg down, {:.2} deg aside, and back", n.up, n.down, n.aside);
     }
     // A script's nodes above the camera node turn the first-person view with them (a
@@ -8945,14 +8959,28 @@ mod tests {
             // The arms' lens sits in the same frame as the camera.
             assert!(look_frame(view * Vec3::Y).dot(view).abs() > 0.999_999);
         }
+    }
+
+    /// One nod is said once, with both its figures, also when a frame falls just where the
+    /// clip passes through level between its rise and its dip.
+    #[test]
+    fn a_nod_through_level_is_said_once_and_whole() {
+        let dt = 1.0 / 60.0;
+        let turned = |deg: f32| clip_turn(Quat::IDENTITY, Quat::from_rotation_x(deg.to_radians()));
+        // The frames until the nod is said at rest, and the nod.
+        let rest = |n: &mut ViewNod| (1..=60).find_map(|i| n.step(None, dt).map(|whole| (i, whole)));
         let mut n = ViewNod::default();
-        assert_eq!(n.step(None), None, "at rest nothing is said");
-        for deg in [2.0f32, 6.0, -13.0, -1.0] {
-            assert_eq!(n.step(clip_turn(Quat::IDENTITY, Quat::from_rotation_x(deg.to_radians()))), None);
+        assert_eq!(rest(&mut n), None, "at rest nothing is said");
+        for frames in [&[2.0f32, 6.0, -13.0, -1.0][..], &[2.0, 6.0, 0.0, -13.0, -1.0]] {
+            for &deg in frames {
+                assert_eq!(n.step(turned(deg), dt), None, "{deg} of {frames:?}");
+            }
+            assert_eq!(n.step(None, 0.0), None, "a pause is no time at rest");
+            let (after, whole) = rest(&mut n).expect("back at rest");
+            assert!((after as f32 * dt - NOD_OVER).abs() < 1.5 * dt, "said after {after} frames");
+            assert!((whole.up - 6.0).abs() < 1e-3 && (whole.down - 13.0).abs() < 1e-3 && whole.aside < 1e-3, "{whole:?}");
+            assert_eq!(rest(&mut n), None, "said once");
         }
-        let whole = n.step(None).expect("back at rest");
-        assert!((whole.up - 6.0).abs() < 1e-3 && (whole.down - 13.0).abs() < 1e-3 && whole.aside < 1e-3, "{whole:?}");
-        assert_eq!(n.step(None), None, "said once");
     }
 
     #[test]

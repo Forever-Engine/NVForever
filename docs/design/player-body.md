@@ -119,8 +119,10 @@ point].
 - First person: at the first-person rig's `Camera1st` node, looking along the view, turned
   by what the playing clips turn that node (`clip_turn`: a shot's nod, a reload's; until
   2026-12-29 only an idle's turn was taken). The aim, and so every shot, stays the heading
-  and pitch's (combat-rules.md §3). The log says each nod once it is over: "first person:
-  the clips turned the view … deg up, … deg down, … deg aside, and back".
+  and pitch's (combat-rules.md §3). The log says each nod once it is over, that is
+  once the view has been level for 0.2 s of game time (`NOD_OVER`), since a clip can pass
+  through level between its rise and its dip: "first person: the clips turned the view …
+  deg up, … deg down, … deg aside, and back".
 - Third person: behind the player at the wheel's distance (60–450, 170 to start), offset
   by `fOverShoulderPosX` (40, right) and `fOverShoulderPosZ` (−10, up) from a pivot above
   the feet at the third-person head's eye height; pulled in front of collision.
