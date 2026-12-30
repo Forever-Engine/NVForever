@@ -29,9 +29,14 @@ camp.
 ## The rule [design]
 
 - **A campfire**: a reference whose base is an activator whose script names the recipe
-  category `CampfireRecipes` among its references. The category is found by its Editor ID in
+  category `CampfireRecipes` among its references, and whose model path contains "campfire"
+  (`Clutter\Camps\Campfire01.NIF` and the rest). The category is found by its Editor ID in
   the load order, not by a list of FormIDs, so a campfire another plugin makes from those
-  scripts counts too.
+  scripts counts too. A hot plate, stove or other station that shares the recipe script but
+  not the campfire model is no campfire: it cooks as before and gets no fire. The VCG03
+  campfire uses one of the campfire models listed under The data. The price of this rule:
+  a campfire another plugin makes from those scripts with a model path that has no
+  "campfire" in it is no campfire either, so it is not lit.
 - **Burning**: an enabled, not deleted reference, placed or created, stands in the
   campfire's cell within 150 units of it (`FIRE_NEAR`, from the survey above), whose base is
   a light (LIGH) or a moveable static whose model path contains "fire".
