@@ -71,7 +71,10 @@ trap models read with `fnvtool nif decode`, the placed references read from the 
   (`PhysWorld::will_have_fallen`). Until then it counted as already lying there, and
   neither a bear trap nor a plate went off [observed: NVForever f99355eddf, two games,
   2026-12-30, #10031]. The way the item fell is not told to the host, so one that comes to
-  rest beyond a tripwire does not set it off (#10904).
+  rest beyond a tripwire does not set it off (#10904). Nor does a drop far from the host's
+  player: the host has no collision there, so the item gets no body, and when it gets one
+  later, as the host comes near, it counts as already lying there. For now such a drop sets
+  nothing off [design, #10904].
 - In TestTraps, NVForever f99355eddf [observed: 2026-12-30, #10031]: a battery (15 units)
   and a garden gnome (40 units) set off a plate; a battery let go from the grab key sets
   off a plate, one thrown at 600 units a second a tripwire; on a disarmed plate and a
