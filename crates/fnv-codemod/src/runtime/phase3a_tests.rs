@@ -133,6 +133,7 @@ fn normalize_commands(actions: &[Phase3aAction]) -> Vec<String> {
         .iter()
         .filter_map(|a| match a {
             Phase3aAction::Command { command, .. } => Some(match command {
+                Phase3aCommand::RequestPeerPoses => "request_peer_poses".into(),
                 Phase3aCommand::SendToPeer {
                     peer_id,
                     channel,
@@ -337,6 +338,7 @@ end
 function on_init()
     local poses = assert(coop_net.get_peer_poses())
     assert(#poses == 1 and poses[1].is_host and poses[1].peer_id == 0)
+    assert(coop_net.get_peer_poses())
     assert(poses[1].feet.z == 3 and poses[1].yaw_rad == 0.5 and poses[1].actor_ref == nil)
     local ok1, err1 = coop_net.set_replicated_state("w", "k", "v")
     assert(ok1 == nil and err1.code == "denied", "client set_replicated_state must be denied")
@@ -363,10 +365,11 @@ end
     let mut game_c = world_c.game();
     let client_rec = RecordingPhase3aHost::client_connected();
     let mut host_client = Host::new(None, 2, Duration::ZERO).unwrap();
-    host_client.set_phase3a_host(client_rec).unwrap();
+    host_client.set_phase3a_host(client_rec.clone()).unwrap();
     host_client
         .load_package_in_game(&pkg_client, dir.path(), None, &mut game_c)
         .unwrap();
+    assert_eq!(normalize_commands(&client_rec.snapshot()), ["request_peer_poses"]);
 
     // 3. Rate limiter rejects flood past MAX_MSGS_PER_SEC cleanly without trapping.
     let flood_luau = format!(
@@ -404,9 +407,10 @@ end
         .load_package_in_game(&pkg_flood, dir.path(), None, &mut game_f)
         .unwrap();
 
-    // 4. Trap rollback: staged set_replicated_state + register_replicated_entity are rolled back!
+    // 4. A trap rolls back pose demand along with state and entity changes.
     let trap_luau = r#"
 function on_init()
+    assert(coop_net.get_peer_poses())
     assert(coop_net.set_replicated_state("t", "k", "v"))
     assert(coop_net.register_replicated_entity({
         entity_key = "rolled-back",

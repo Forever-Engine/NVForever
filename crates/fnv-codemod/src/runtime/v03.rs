@@ -363,12 +363,11 @@ impl Data {
 impl coop_net::Host for Data {
     fn get_peer_poses(&mut self) -> Result<Vec<coop_net::PeerPose>, types::Error> {
         self.v03_net_stage(false)?;
-        let snapshots = self
-            .scope
-            .state()
-            .phase3a()
-            .map(|h| h.peer_poses())
-            .unwrap_or_default();
+        let snapshots = {
+            let mut state = self.scope.state();
+            state.record_phase3a_command(&self.scope.owner, Phase3aCommand::RequestPeerPoses);
+            state.phase3a().map(|h| h.peer_poses()).unwrap_or_default()
+        };
         Ok(snapshots
             .into_iter()
             .take(255)

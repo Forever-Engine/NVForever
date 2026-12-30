@@ -12,7 +12,7 @@ use fnv_codemod::phase3a::{
 };
 use fnv_codemod::ScopeEvent;
 use nvf_coop::codemod_net::{CodemodWireMsg, ModManifestWire, CODEMOD_REL_MAX_MSG};
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Instant;
 
@@ -74,6 +74,7 @@ struct Phase3aInner {
     connected: bool,
     is_host: bool,
     local_peer_id: u32,
+    pose_readers: BTreeSet<OwnerScope>,
     poses: Vec<PeerPose>,
     peers: Vec<PeerInfo>,
     local_manifests: Vec<LocalModManifest>,
@@ -430,9 +431,16 @@ impl Phase3aBridge {
         !self.lock().local_manifests.is_empty()
     }
 
+    pub fn has_peer_pose_readers(&self) -> bool {
+        !self.lock().pose_readers.is_empty()
+    }
+
     pub fn set_local_manifests(&self, manifests: Vec<LocalModManifest>) {
         let mut inner = self.lock();
-        if manifests.is_empty() {
+        inner.pose_readers.retain(|owner| {
+            manifests.iter().any(|m| m.mod_id == owner.mod_id.as_ref())
+        });
+        if inner.pose_readers.is_empty() {
             inner.poses.clear();
         }
         inner.local_manifests = manifests;
@@ -446,7 +454,7 @@ impl Phase3aBridge {
     pub fn update_peer_poses(&self, poses: impl IntoIterator<Item = PeerPose>) {
         let mut inner = self.lock();
         inner.poses.clear();
-        if !inner.connected || inner.local_manifests.is_empty() {
+        if !inner.connected || inner.pose_readers.is_empty() {
             return;
         }
         for p in poses.into_iter().take(255) {
@@ -1013,6 +1021,9 @@ impl Phase3aHost for Phase3aBridge {
                 Phase3aAction::Command { owner, command } => {
                     let mod_id = owner.mod_id.to_string();
                     match command {
+                        Phase3aCommand::RequestPeerPoses => {
+                            inner.pose_readers.insert(owner.clone());
+                        }
                         Phase3aCommand::SendToPeer {
                             peer_id,
                             channel,
@@ -1284,6 +1295,9 @@ impl Phase3aHost for Phase3aBridge {
                         }
                     }
                     ScopeEvent::OwnerRetired { owner, .. } => {
+                        if inner.pose_readers.remove(owner) && inner.pose_readers.is_empty() {
+                            inner.poses.clear();
+                        }
                         inner.retire_mod(&owner.mod_id);
                     }
                     ScopeEvent::LayersCleared { .. } => {}
@@ -1552,6 +1566,76 @@ mod tests {
             client_events.extend(client_bridge.drain_pending_events());
         }
         (host_events, client_events)
+    }
+
+    #[test]
+    fn peer_poses_are_sampled_only_while_a_reader_is_live() {
+        let bridge = Phase3aBridge::new();
+        bridge.set_local_manifests(vec![LocalModManifest {
+            mod_id: "map".into(),
+            version: "1.0.0".into(),
+            api: "0.3".into(),
+            sha256: [1; 32],
+        }]);
+        let peer = PeerInfo {
+            peer_id: 1,
+            name: "Guest".into(),
+            is_host: false,
+            ping_ms: 0,
+        };
+        let pose = PeerPose {
+            peer_id: 1,
+            is_host: false,
+            feet: [1.0, 2.0, 3.0],
+            yaw_rad: 0.5,
+            actor_ref: None,
+        };
+        let pump = || {
+            bridge.update_lobby_meta(true, true, 0, vec![peer.clone()]);
+            bridge.update_peer_poses([pose]);
+        };
+        let owner = |generation| {
+            OwnerScope::new(
+                SessionEpoch::FIRST,
+                "map",
+                InstanceGeneration(generation),
+                TierKind::Gameplay,
+            )
+        };
+        let read = |owner| {
+            let snapshot = bridge.peer_poses();
+            bridge.apply_actions(&[Phase3aAction::Command {
+                owner,
+                command: Phase3aCommand::RequestPeerPoses,
+            }]);
+            snapshot
+        };
+        let retire = |owner| {
+            bridge.apply_actions(&[Phase3aAction::Scope(ScopeEvent::OwnerRetired {
+                owner,
+                reason: fnv_codemod::RetireReason::Unload,
+            })]);
+        };
+
+        bridge.update_lobby_meta(true, true, 0, vec![peer.clone()]);
+        assert!(bridge.has_net_sync_mods());
+        assert!(!bridge.has_peer_pose_readers());
+        let unused = || -> PeerPose { panic!("sampled a pose without readers") };
+        bridge.update_peer_poses(std::iter::once_with(unused));
+        assert!(read(owner(1)).is_empty());
+        assert!(bridge.has_peer_pose_readers());
+        pump();
+        assert_eq!(read(owner(2)), [pose]);
+        assert!(bridge.drain_outbound().is_empty());
+
+        retire(owner(1));
+        assert!(bridge.has_peer_pose_readers());
+        assert_eq!(bridge.peer_poses(), [pose]);
+        retire(owner(2));
+        assert!(bridge.has_net_sync_mods());
+        assert!(!bridge.has_peer_pose_readers());
+        assert!(bridge.peer_poses().is_empty());
+        bridge.update_peer_poses(std::iter::once_with(unused));
     }
 
     #[test]

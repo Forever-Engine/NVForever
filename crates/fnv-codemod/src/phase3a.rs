@@ -345,6 +345,8 @@ impl EventV03 {
 /// Commands emitted by `coop-net` host calls, committed transactionally with `ScopeState`.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Phase3aCommand {
+    /// Start local snapshots for this owner on commit. Never sent over the wire.
+    RequestPeerPoses,
     SendToPeer {
         peer_id: u32,
         channel: String,

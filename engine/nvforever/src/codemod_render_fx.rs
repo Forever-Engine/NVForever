@@ -1041,6 +1041,15 @@ fn sync_render_fx(
     }
 
     let ops = bridge.drain_engine_ops();
+    // A lens command opts only its own camera into first-frame updates, even
+    // when the pose update precedes that command or the lens is later cleared.
+    let lens_cameras: BTreeSet<_> = ops
+        .iter()
+        .filter_map(|op| match op {
+            Phase3cEngineOp::SetOrthographic { owner, token, .. } => Some((owner.clone(), *token)),
+            _ => None,
+        })
+        .collect();
     for op in ops {
         match op {
             Phase3cEngineOp::RegisterPostShader { owner, token, spec } => {
@@ -1139,7 +1148,8 @@ fn sync_render_fx(
                 fov_deg,
                 enabled,
             } => {
-                if let Some(live) = state.rtt_cameras.get_mut(&(owner, token)) {
+                let key = (owner, token);
+                if let Some(live) = state.rtt_cameras.get_mut(&key) {
                     live.enabled = enabled;
                     live.perspective_fov = fov_deg.to_radians();
                     if let Ok((mut cam, mut proj, mut tf, _)) = rtt_cams.get_mut(live.camera_entity) {
@@ -1150,7 +1160,7 @@ fn sync_render_fx(
                         if !enabled {
                             cam.is_active = false;
                         }
-                    } else {
+                    } else if lens_cameras.contains(&key) {
                         // The spawn and any earlier lens changes are still queued.
                         let entity = live.camera_entity;
                         let fov = live.perspective_fov;
@@ -1850,10 +1860,8 @@ impl Plugin for CodemodRenderFxPlugin {
 mod tests {
     use super::*;
 
-    #[test]
-    fn rtt_updates_follow_lens_changes_before_the_first_frame() {
+    fn rtt_test_app() -> (App, Phase3cBridge, OwnerScope) {
         use fnv_codemod::modifiers::{InstanceGeneration, SessionEpoch, TierKind};
-        use fnv_codemod::phase3c::{Phase3cAction, Phase3cCommand, Phase3cHost, RenderCameraSpec};
 
         let mut app = App::new();
         let bridge = Phase3cBridge::new();
@@ -1865,10 +1873,13 @@ mod tests {
             .insert_resource(bridge.clone())
             .add_systems(PostUpdate, sync_render_fx);
         let owner = OwnerScope::new(SessionEpoch::FIRST, "survey", InstanceGeneration(1), TierKind::Gameplay);
-        let first = HandleToken::new(1).unwrap();
-        let second = HandleToken::new(2).unwrap();
-        let action = |command| Phase3cAction::Command { owner: owner.clone(), command };
-        let create = |token: HandleToken| action(Phase3cCommand::CreateRenderCamera {
+        (app, bridge, owner)
+    }
+
+    fn create_test_camera(token: HandleToken) -> fnv_codemod::phase3c::Phase3cCommand {
+        use fnv_codemod::phase3c::{Phase3cCommand, RenderCameraSpec};
+
+        Phase3cCommand::CreateRenderCamera {
             token,
             spec: RenderCameraSpec {
                 camera_key: format!("survey{}", token.get()),
@@ -1879,7 +1890,18 @@ mod tests {
                 height: 64,
                 update_hz: 15.0,
             },
-        });
+        }
+    }
+
+    #[test]
+    fn rtt_updates_follow_lens_changes_before_the_first_frame() {
+        use fnv_codemod::phase3c::{Phase3cAction, Phase3cCommand, Phase3cHost};
+
+        let (mut app, bridge, owner) = rtt_test_app();
+        let first = HandleToken::new(1).unwrap();
+        let second = HandleToken::new(2).unwrap();
+        let action = |command| Phase3cAction::Command { owner: owner.clone(), command };
+        let create = |token| action(create_test_camera(token));
         let set = |token, lens| action(Phase3cCommand::SetOrthographic { token, lens });
         let pos = [12.0, 34.0, 150.0];
         let rot = [1.0, 0.0, 0.0, 0.0];
@@ -1916,6 +1938,50 @@ mod tests {
         };
         assert_eq!((p.fov, p.aspect_ratio), (75.0_f32.to_radians(), 2.0));
         assert!(!app.world().get::<Camera>(id).unwrap().is_active);
+    }
+
+    #[test]
+    fn rtt_first_frame_replays_updates_only_for_the_camera_with_a_lens_command() {
+        use fnv_codemod::phase3c::{Phase3cAction, Phase3cCommand, Phase3cHost};
+
+        let (mut app, bridge, owner) = rtt_test_app();
+        let plain = HandleToken::new(1).unwrap();
+        let late_lens = HandleToken::new(2).unwrap();
+        let action = |command| Phase3cAction::Command { owner: owner.clone(), command };
+        let pos = [12.0, 34.0, 150.0];
+        let rot = [1.0, 0.0, 0.0, 0.0];
+        let update = |token| action(Phase3cCommand::UpdateRenderCamera {
+            token, pos, rot, fov_deg: 90.0, enabled: false,
+        });
+        let lens = OrthographicLens { width: 1600.0, height: 1200.0, near: 0.0, far: 250.0 };
+        bridge.apply_actions(&[
+            action(create_test_camera(plain)),
+            update(plain),
+            action(create_test_camera(late_lens)),
+            update(late_lens),
+            action(Phase3cCommand::SetOrthographic { token: late_lens, lens: Some(lens) }),
+        ]);
+        app.update();
+        let state = app.world().resource::<CodemodRenderFxState>();
+        // Without a lens command the pending spawn keeps its original first frame.
+        let plain_id = state.rtt_cameras[&(owner.clone(), plain)].camera_entity;
+        let view = app.world().entity(plain_id);
+        assert!(view.get::<Camera>().unwrap().is_active);
+        let original = rtt_camera_transform([0.0; 3], [0.0, 0.0, 0.0, 1.0]);
+        assert_eq!(view.get::<Transform>(), Some(&original));
+        let Some(Projection::Perspective(p)) = view.get::<Projection>() else {
+            panic!("expected creation perspective")
+        };
+        assert_eq!(p.fov, 60.0_f32.to_radians());
+
+        let late_id = state.rtt_cameras[&(owner.clone(), late_lens)].camera_entity;
+        let view = app.world().entity(late_id);
+        assert!(!view.get::<Camera>().unwrap().is_active);
+        assert_eq!(view.get::<Transform>(), Some(&rtt_camera_transform(pos, rot)));
+        assert!(matches!(view.get::<Projection>(), Some(Projection::Orthographic(_))));
+
+        app.update();
+        assert!(!app.world().get::<Camera>(plain_id).unwrap().is_active);
     }
 
     #[test]

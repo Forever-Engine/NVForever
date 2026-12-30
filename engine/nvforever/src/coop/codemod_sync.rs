@@ -119,8 +119,10 @@ pub(super) fn pump(
 
     // Same game-space pose and delay as the visible puppet. The local lobby
     // carries the ID/name mapping. Never share bodies from a different place.
-    let sync_mods = bridge.has_net_sync_mods();
-    if let Some(loc) = location.as_deref().filter(|_| sync_mods && !coop.host_lost) {
+    if let Some(loc) = location
+        .as_deref()
+        .filter(|_| !coop.host_lost && bridge.has_peer_pose_readers())
+    {
         let here = place_of(loc);
         let now = time.elapsed_secs();
         let poses = coop
@@ -137,7 +139,7 @@ pub(super) fn pump(
         coop.codemod.handshake_sent = false;
     }
     if !coop.codemod.handshake_sent
-        && sync_mods
+        && bridge.has_net_sync_mods()
         && (is_host || coop.link.as_ref().and_then(nvf_coop::net::Link::id).is_some())
     {
         bridge.send_handshake(None);

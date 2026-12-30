@@ -99,6 +99,10 @@ either case. Network event subscriptions and delivery also require `events`.
   interpolated feet in game units and heading in radians. Join with the lobby
   by peer ID for names. IDs are scoped to the session. The list excludes self,
   loading or lost peers and other places. It is empty offline.
+  If no mod is reading poses yet, the first call returns an empty list.
+  Once that callback succeeds, collection starts on the next connected
+  update. Other mods can read the latest shared snapshot immediately.
+  Collection stops when the last reader unloads.
   On the host, use the matching guest's `actor_ref` for its local stand-in.
   If the stand-in is missing, the pose still has feet and heading. Skip actor
   operations when `actor_ref` is nil. Guests see nil for every remote player,
