@@ -6,6 +6,7 @@
 name = "Italiano"
 
 [words]
+"Could not save {name}" = "Impossibile salvare {name}"
 "Enter: Save   Esc: Cancel" = "Invio: Salva   Esc: Annulla"
 "Esc: Cancel" = "Esc: Annulla"
 "Left/Right: Adjust   Enter: Accept   Esc: Cancel" = "Sinistra/Destra: Regola   Invio: Accetta   Esc: Annulla"
@@ -662,6 +663,8 @@ name = "Italiano"
 "You win {n} chips." = "Vincete {n} fiche."
 "You lose {n} chips." = "Perdete {n} fiche."
 "You break even." = "Né vincete né perdete."
+"You feel lucky." = "Vi sentite fortunati."
+"You feel unlucky." = "Vi sentite sfortunati."
 "{win}: you win {back} chips." = "{win}: vincete {back} fiche."
 # [design, #3146; crates/fnv-game/src/roulette.rs, slots.rs] The roulette bets and colours (the green of the zeros is the "Green" line above) and the slot wins. "1-18" and "19-36" read the same in every language.
 "Straight-Up" = "Pieno"
@@ -3093,7 +3096,7 @@ name = "Italiano"
 "{folder} is not writable" = "{folder} non è scrivibile"
 "{folder} is not writable ({why})" = "{folder} non è scrivibile ({why})"
 
-# [design, #5831; engine/nvforever/src/preset_editor/] The visual preset editor.
+# [design, #5831; engine/nvf-platform/src/preset_editor/] The visual preset editor.
 "Visual Preset Editor" = "Editor dei preset visivi"
 "Presets" = "Preset"
 "Tone" = "Tono"
@@ -3902,6 +3905,13 @@ name = "Italiano"
 "And {n} more." = "E altri {n}."
 "To load them, install or turn on what they need, or move them below it in the load order, then start NVForever again. This is not shown again until the list changes." = "Per caricarli, installa o attiva ciò che richiedono, oppure spostali più in basso nell'ordine di caricamento, poi riavvia NVForever. Questo avviso non riappare finché l'elenco non cambia."
 
+# [design; engine/nvf-play/src/coop_listen.rs, lobby_settings.rs] Listen to Conversation (#5218): the prompt and the Lobby menu rows.
+"Listen to Conversation" = "Ascolta la conversazione"
+"Listen to Conversations" = "Ascolta conversazioni"
+"On: you can listen in to another player's conversation, and they to yours. Off: neither; others see Wait for you." = "Sì: puoi ascoltare la conversazione di un altro giocatore e loro la tua. No: nessuna delle due; gli altri vedono Attendi."
+"Listeners' skills count in conversations" = "Le abilità degli ascoltatori contano nelle conversazioni"
+"On: a listener's higher skills and S.P.E.C.I.A.L. count in the checks of the conversation it listens to. Off: only the speaker's own count. The host's choice counts for all." = "Sì: le abilità e gli attributi S.P.E.C.I.A.L. più alti di un ascoltatore contano nelle prove della conversazione che ascolta. No: contano solo quelli di chi parla. La scelta dell'host vale per tutti."
+
 # [design, #6511] The pause menu's Load and Save pages (engine/nvf-play/src/save_words.rs, pause.rs, pause/save_rename.rs). {n}, {h} and {m} are numbers, {ago} and {time} the lines above them, {kind} "manual", "quick", "auto" or "system", {name} a save's name.
 "{h} h {m} min" = "{h} h {m} min"
 "{n} min ago" = "{n} min fa"
@@ -3913,6 +3923,7 @@ name = "Italiano"
 "Made by a newer build" = "Creato da una versione più recente"
 "Load it anyway?" = "Caricarlo comunque?"
 "Code mod warnings" = "Avvisi sulle mod di codice"
+"Code mod {id} is not working: it keeps reporting the same error. The log says which." = "La mod di codice {id} non funziona: continua a segnalare lo stesso errore. Il log dice quale."
 "More code mod warnings in the log after loading" = "Altri avvisi nel registro dopo il caricamento"
 "Rename" = "Rinomina"
 "Delete" = "Elimina"
