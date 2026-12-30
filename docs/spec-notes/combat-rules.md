@@ -1320,9 +1320,11 @@ attack: its damage again). What each part of it was seen on:
   both versions: the same amounts, 144 hits each.
 - **DR 30** [observed: radscorpion]: 42 at DT 0, **22** at DT 20 (a critical on Hard 96), 12 at
   DT 200. So DR came off before DT, and it did not cut the 20 % minimum. With 40 DR and armor on:
-  31 at DT 5, 21 at DT 15, 12 at DT 25 and 40, the same rule. NVForever took **28**
-  at DT 20 (Hard 42, critical 105), the rest the same: it follows damage-armour.md §2, whose
-  rows with both do not state JIP's settings. Which order is the target is open in #10893.
+  31 at DT 5, 21 at DT 15, 12 at DT 25 and 40, the same rule. Both
+  NVForever versions took **28** at DT 20 (Hard 42, critical 105), the rest the same: they follow
+  damage-armour.md §2, whose rows with both do not state JIP's settings. A branch with DR first
+  (a5c59519ec, the same scripts, 2026-12-30) took 22, on Hard 33 and 96, a 10mm Pistol's 6.24 and a
+  Laser Rifle's 5.86. Which order is the target is open in #10893.
 - **With JIP's defaults** (no settings file) the original took 28 at DR 30 and DT 20, on four of
   four hits: DT first [observed]. Its rows without DR were the same as with the patches off. The defaults
   switch several patches together. A 10mm Pistol on 40 DR and armor: 6.64 at DT 5 with the

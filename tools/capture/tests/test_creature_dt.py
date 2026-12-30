@@ -115,7 +115,7 @@ class Counts(unittest.TestCase):
         self.assertEqual({k: v for k, v in found.items() if k.startswith("original")},
                          {"original-full": {"DR"}, "original-extra": {"DR"}, "original-full-jip-defaults": {"DT"}})
         self.assertEqual({k: v for k, v in found.items() if k.startswith("nvforever")},
-                         {"nvforever-0.10.2-full": {"DT"}, "nvforever-5fff421f6-full": {"DT"}})
+                         {"nvforever-0.10.2-full": {"DT"}, "nvforever-5fff421f6-full": {"DT"}, "nvforever-a5c59519ec-full": {"DR"}})
 
 
     def test_worn_armor_in_the_original_fits_the_dt_it_reads(self):

@@ -20,7 +20,8 @@ raw logs hold paths of the PC they were made on and are not here.
 
 ## The runs
 
-December 29, 2026, 8:41 to 9:51 PM US Eastern, one Windows 11 PC. Place: the Searchlight
+December 29, 2026, 8:41 to 9:51 PM US Eastern, one Windows 11 PC; the last two runs
+on the 30th. Place: the Searchlight
 Airport runway, WastelandNV 37000, -117160, one creature at a time. The player is level 1, stands still with
 nothing worn (except in the `worn` cases) and has 50,000 Health and full poison resistance.
 
@@ -39,6 +40,7 @@ nothing worn (except in the `worn` cases) and has 50,000 Health and full poison 
 | `original-wear3-jip-defaults` | original | defaults | `wear3` | 1.5 min | crashed as its ninth and last case began |
 | `nvforever-0.10.2-full`, `-guns`, `-worn` | NVForever 0.10.2 | not applicable | `full`, `guns`, `worn` | 6.2, 0.9, 1.4 min | |
 | `nvforever-5fff421f6-full`, `-guns`, `-worn` | our build of main at 5fff421f6 | not applicable | `full`, `guns`, `worn` | 7.0, 0.9, 1.2 min | |
+| `nvforever-a5c59519ec-full`, `-guns` | our branch with DR before DT (#10893) at a5c59519ec | not applicable | `full`, `guns` | 7.0, 0.9 min | December 30, 12:14 to 12:22 AM, nobody at the PC |
 
 - **First version**: the scripts of the first two runs were an earlier state of
   `make_scripts.py`. It didn't log the game's clock, waited longer between cases, gave the Hard
@@ -77,6 +79,7 @@ nothing worn (except in the `worn` cases) and has 50,000 Health and full poison 
 | jip_nvse.dll 57.30 | `9d2779647ed0ce63043390f47fc978e3234af8e558dc6cb6bcb231478a2d74d4` |
 | nvforever.exe 0.10.2 | `459f243d5af326a4337c7968d775ed5d894b0ee23a928c45e1630648b88cdf90` |
 | nvforever.exe, our build of 5fff421f6 | `0082b71973e4a54ffc7e99b07db0ceac43c86d8c490cadfabd8f9d4ced0b02bd` |
+| nvforever.exe, our build of a5c59519ec | `858bd3251e068a15adde14a484f9d343d08e6ae9609be65dc78f1c1a76bbb03e` |
 
 ## Repeating it in the original
 
@@ -109,8 +112,9 @@ keeps the cut-off log.
 ours. Its two tries with the game failed (below); starting a job again was only tried on a stand-in
 (`tests/test_creature_dt.py`).
 
-**What counts as agreement**: at 30 DR and 20 DT the radscorpion takes 22 (64 on a critical) with
-JIP's patches off, and 28 (70) with its defaults. The amounts don't vary, so one hit of each is
+**What counts as agreement**: at 30 DR and 20 DT the radscorpion takes 22 with
+JIP's patches off, and 28 with its defaults. A critical would give 64 and 70 by the rule; none landed in
+the original's runs at these values on Normal, only on Hard (96, patches off). The amounts don't vary, so one hit of each is
 enough. The pace does vary: compare averages over many gaps, by the game's clock.
 
 ## Repeating it in NVForever
