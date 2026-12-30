@@ -271,7 +271,7 @@ pub(super) fn tick(
     mut picked: MessageReader<nvf_play::RefChanged>,
     mut taken: MessageReader<ItemsTaken>,
     time: Res<Time>,
-    (real, state, loading, mut arrived): (Option<Res<Time<Real>>>, Option<Res<State<PlayState>>>, Option<Res<Loading>>, Local<Option<f32>>),
+    (real, state, loading, mut arrived): (Option<Res<Time<Real>>>, Option<Res<bevy::prelude::State<PlayState>>>, Option<Res<Loading>>, Local<Option<f32>>),
 ) {
     let coop = &mut *coop;
     let on = is_on(lobby.as_deref());
