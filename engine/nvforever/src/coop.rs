@@ -2713,7 +2713,7 @@ fn send(coop: Res<Coop>, player: Option<Res<Player>>, loc: Option<Res<Location>>
     // Block held with fists or a melee weapon ready is a block, not an aim: the others draw its
     // block idle and the host's NPCs' blows meet its guard (`Combat::player_blocks`).
     let ready = doing.anim.as_deref().is_some_and(|a| a.ready);
-    let block_held = held && doing.combat.as_deref().is_some_and(|c| c.player_blocks(true, true));
+    let block_held = held && doing.combat.as_deref().is_some_and(|c| c.player_weapon_blocks());
     let blocking = held && doing.combat.as_deref().is_some_and(|c| c.player_blocks(true, ready));
     let aiming = held && !block_held;
     let mut flags = 0;

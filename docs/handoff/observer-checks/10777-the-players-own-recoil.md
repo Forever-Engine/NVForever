@@ -6,10 +6,10 @@ blocks (one with a melee weapon and one with fists)
 Spec: #10777, [combat-ai.md](../../design/combat-ai.md) §14.3
 
 What NVForever does: an ordinary melee or unarmed blow stopped by a block ends the swing at
-its `Hit` key, and the player's recoil clip plays from there to its end. No attack starts
-for its length and 0.04 to 0.17 s more; the player may walk, turn, block, sprint and put the weapon away [hypothesis: all of
-it]. A power attack breaks the block without a recoil (the owner's rule of 2026-10-16, which
-stays whatever the original does).
+its `Hit` key, and the player's recoil clip plays from there to its end. No attack starts and no
+block is held for its length and 0.07 to 0.19 s more; the player may walk, turn, sprint and put
+the weapon away. A power attack breaks the block without a recoil (the owner's rule of
+2026-10-16).
 
 With a one-handed weapon, a two-handed one and fists, on a blocking person, log
 `GetAnimAction` and the animation group playing on the player every frame and report:
@@ -26,8 +26,24 @@ With a one-handed weapon, a two-handed one and fists, on a blocking person, log
 7. Is there anything a player's blow recoils from besides a melee block: a creature, or a
    person who raises a gun?
 
-**Answered in part, 2026-12-29** [observed: the original]. The player's own blow is not
-measured yet: the game's window got no input. All seven questions stay open for it.
+**Questions 1, 2, 3 and 5 answered, 4 in part, 2026-12-30** [observed: the original, the player's
+own blows; captures `p214fists` (two runs), `p214knife`, `p214bat`].
+
+| | Fists | Knife | Bat |
+|---|---|---|---|
+| Blocked light blows that recoiled | 77 of 77 | 53 of 53 | 42 of 42 |
+| Blocked power blows that recoiled | 7 of 7 | 5 of 5 | 12 of 12 |
+| Recoil, s | 1.22-1.25 | 1.19-1.39, mean 1.36 | 1.25 |
+
+- It begins about a frame after the hit. No blow that was not blocked recoiled (47).
+- A single press during it is dropped; a button still held makes a power attack about 0.3 s
+  after it is over.
+- The block stance comes only when it is over; walking back works at once; `EquipItem` by script
+  cuts it to 0.16 to 0.30 s.
+- **Open**: sprinting, jumping, putting the weapon away and a stimpak during it (4), a held blade
+  (6), creatures and people who raise a gun (7).
+
+Earlier, 2026-12-29 [observed: the original], without the player's own blows:
 
 - Capture `p214d_npc_blow_on_blocking_npc_10777`, an NPC's light blows on a blocking NPC.
   Every blocked blow recoiled (knife 10 of 10, bat 3 of 3, fists 3 of 3) and no other did (90

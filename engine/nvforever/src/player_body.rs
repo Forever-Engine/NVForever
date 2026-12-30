@@ -7592,7 +7592,8 @@ fn drive_body(
         // the idle and the body would stand where the view lies [design: owner report
         // 2026-10-16, "the players own body standing over themselves"].
         upright: own_body && !third_view && body.first.is_some() && idles.held.is_none(),
-        aiming: control.aiming,
+        // The block stance comes only when a recoil is over (#10777).
+        aiming: control.aiming && !recoiling,
         speed: m.speed,
         sprint_share,
         attack: Some(attack),

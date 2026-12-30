@@ -10,7 +10,7 @@ run_seconds = 34
 expect = [
   { re = "combat: \\S+ blocks the player's blow: [\\d.]+ of [\\d.]+ stopped", label = "precondition: the trooper blocks an ordinary blow" },
   { re = 'combat: the player recoils: their blow was blocked', label = "the player recoils" },
-  { re = "combat: the player's recoil is over after (?P<n>[\\d.]+) s", range = [1.2, 1.35], all = true, label = "for the clip and a little more (1.21 s with fists)" },
+  { re = "combat: the player's recoil is over after (?P<n>[\\d.]+) s", range = [1.2, 1.35], all = true, label = "for the clip and a little more (1.24 s with fists)" },
 ]
 forbid = [
   { re = 'combat: \S+ swing \S+', after = 'combat: the player recoils: ', until = "combat: the player's recoil is over", label = "a new swing starts during the first recoil" },

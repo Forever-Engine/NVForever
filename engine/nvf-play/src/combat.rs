@@ -406,10 +406,10 @@ pub struct BlockedBlow {
 
 /// The player's recoil from a blocked blow (docs/design/combat-ai.md §14.3, #10777): "an actor
 /// is recoiling when their strike is blocked" [documented: GECK wiki Combat Style]. It lasts
-/// its clip and [`RecoilTimes::after`], as the state it stands for does in the original
-/// (`GetAnimAction` 8); that no attack starts for as long is a [hypothesis], as is that the
-/// player may walk, turn and block meanwhile (observer check 10777-the-players-own-recoil).
-/// Changing weapons ends it at once.
+/// its clip and [`RecoilTimes::after`]. Meanwhile no attack starts and no block is held, a press
+/// is dropped, and the player walks as usual; a button held through it makes a power attack
+/// after it [observed: captures `p214fists`, `p214knife`, `p214bat`, 2026-12-30, the
+/// player's own blows]. Changing weapons ends it at once.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 struct PlayerRecoil {
     t: f32,
@@ -423,16 +423,16 @@ struct RecoilTimes {
     /// The clip's length, where the body has not read it: all six are as long [observed:
     /// `nif decode`, #10777].
     clip: f32,
-    /// How long the state outlasts the clip. Action 8 lasted 1.33 to 1.34 s with a knife and
-    /// 1.20 to 1.22 s with a bat or fists, for a clip of 1.17 s [observed: capture
-    /// `p214c_recoil_without_input_10777`, the recoil forced on the player by script].
+    /// How long it outlasts the clip of 1.17 s: a blocked blow's recoil took 1.36 s with a
+    /// knife in the mean (1.19 to 1.39), 1.25 s with a bat and 1.22 to 1.25 s with fists
+    /// [observed: captures `p214knife`, `p214bat`, `p214fists`, 2026-12-30].
     after: f32,
 }
 
 impl RecoilTimes {
     fn of(w: &WeaponStats) -> RecoilTimes {
         let one_handed = w.anim_type.as_deref() == Some("Melee (1 Hand)");
-        RecoilTimes { clip: 1.17, after: if one_handed { 0.17 } else { 0.04 } }
+        RecoilTimes { clip: 1.17, after: if one_handed { 0.19 } else { 0.07 } }
     }
 }
 
@@ -3015,9 +3015,10 @@ impl Combat {
     }
 
     /// Whether the player holds a block: Block held, fists or a melee weapon ready
-    /// (combat.md §5.4). Co-op sends it as the player's blocking state.
+    /// (combat.md §5.4), and no recoil going on ([`Combat::player_recoiling`]): the stance
+    /// comes when that ends. Co-op sends it as the player's blocking state.
     pub fn player_blocks(&self, aiming: bool, ready: bool) -> bool {
-        self.melee && aiming && ready
+        self.melee && aiming && ready && !self.player_recoiling()
     }
 
     /// The player's melee swing is playing (VATS mode waits for it, vats-mode.md §16.2).
@@ -13516,8 +13517,9 @@ mod tests {
                 assert!(app.world().resource::<Combat>().player_recoiling(), "after {i} steps");
             }
             use_key(&mut app, false);
-            step(&mut app, 0.05);
-            step(&mut app, 0.05);
+            for _ in 0..3 {
+                step(&mut app, 0.05);
+            }
             assert!(app.world().resource::<Combat>().player_recoiling(), "a little longer than the clip");
             step(&mut app, 0.05);
             let (c, anim) = (app.world().resource::<Combat>(), app.world().resource::<WeaponAnim>());
@@ -13558,6 +13560,23 @@ mod tests {
             }
             let stats = app.world().resource::<CombatStats>();
             assert_eq!((stats.swings, stats.power_attacks), (2, 1), "held on: a power attack");
+        }
+
+        /// Block held through a recoil: the stance comes when it is over.
+        #[test]
+        fn a_block_begins_only_when_the_recoil_is_over() {
+            let mut app = guarded_app();
+            assert!(app.world().resource::<Combat>().player_blocks(true, true));
+            assert!(tap_until_recoil(&mut app));
+            app.world_mut().resource_mut::<PlayerControl>().aiming = true;
+            let mut held = 0;
+            while app.world().resource::<Combat>().player_recoiling() {
+                assert!(!app.world().resource::<Combat>().player_blocks(true, true));
+                step(&mut app, 0.05);
+                held += 1;
+                assert!(held < 40, "the recoil never ends");
+            }
+            assert!(app.world().resource::<Combat>().player_blocks(true, true));
         }
 
         /// A power attack breaks the block, a blow on someone not blocking lands, and one from

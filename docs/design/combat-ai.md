@@ -1644,17 +1644,22 @@ still get through, and a reaction slower than the blow comes too late.
   unarmed blow that is blocked ends the swing at once and plays the stance's recoil clip in
   both rigs. The six clips (`1hmrecoil.kf`, `2hmrecoil.kf`, `h2hrecoil.kf` under
   `_1stperson` and `_male`) are 1.17 s long [observed: `nif decode`, reported in #10777].
-  - No attack starts until the recoil is over: the clip and 0.17 s with a one-handed weapon,
-    0.04 s with the others, as long as `GetAnimAction` stays 8 when a script forces the
-    recoil on the player [observed: capture `p214c_recoil_without_input_10777`, the
-    original]. That attacks are barred for just as long is a [hypothesis] (observer check
-    10777-the-players-own-recoil). Changing weapons ends it at once [observed: the same
-    capture, by script]. Presses made during it are
-    dropped, and a button still held counts as pressed when it ends [design]. The player may
-    walk, turn and block meanwhile [hypothesis: not measured].
+  - No attack starts until the recoil is over: the clip and 0.19 s with a one-handed weapon,
+    0.07 s with the others. In the original it took 1.36 s with a knife in the mean (1.19 to
+    1.39), 1.25 s with a bat and 1.22 to 1.25 s with fists, and every blocked light blow
+    recoiled (172 of 172) [observed: captures `p214knife`, `p214bat`, `p214fists`, 2026-12-30,
+    the player's own blows on a blocking person]. A single press during it is dropped, and a
+    button still held makes a power attack about 0.3 s after it; the block stance comes only
+    when it is over; walking works at once; equipping another weapon ends it [observed: the
+    same captures]. So it is here.
   - Its opponent gets the Recoil/Stagger Bonus and `GetAnimAction` reads 8, as for an NPC.
-  - A power attack never recoils, nor does a blade held in its loop (the Ripper, the
-    Chainsaw, the Thermic Lance) [design].
+  - A power attack never recoils here: it breaks the block, so nothing stopped it [design, the
+    owner's rule of 2026-10-16]. **In the original it does not differ from a light blow**: a
+    blocked power blow recoiled in 24 of 24 [observed: the same captures]. To have both, a blow
+    that opens the guard and staggers the blocker would also cost the player their next 1.2 to
+    1.4 s; which of the two holds is a question for the owner (#10777).
+  - A blade held in its loop (the Ripper, the Chainsaw, the Thermic Lance) does not recoil
+    either [design: not measured].
   - VATS mode's next blow waits until the recoil is over.
 - The blocker plays its stance's block-hit clip (`1hmblockhit.kf`, `mtblockhit.kf` …)
   and, while blocking, holds `{prefix}blockidle.kf` (`mtblockidle.kf` for fists) in
