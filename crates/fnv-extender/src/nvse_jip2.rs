@@ -339,7 +339,7 @@ pub(crate) fn call(g: &mut Game, ctx: &RunCtx, name: &str, subject: Option<FormI
                     (f, text(args, 1).to_ascii_lowercase())
                 }
             };
-            let targets: Vec<FormId> = if g.data.sig(f) == Some(*b"FLST") { fnv_game::functions::list_members(g, f) } else { vec![base(g, f)] };
+            let targets: Vec<FormId> = if g.is_form_list(f) { fnv_game::functions::list_members(g, f) } else { vec![base(g, f)] };
             match name {
                 "haskeyword" => return Some(Ok(yes(g.has_keyword(f, &k)))),
                 "assignkeyword" => {
@@ -410,12 +410,15 @@ pub(crate) fn call(g: &mut Game, ctx: &RunCtx, name: &str, subject: Option<FormI
             }
             zero
         }
-        // The Nth entry's number [observed: Toughness 0 gives 3, past the end -1].
+        // The Nth entry's number [observed: Toughness 0 gives 3, past the end -1]; of a
+        // two-value function its first, where the entry point reads it
+        // (`fnv_game::perks::first_value`, #10565) [hypothesis: the layout, and that an
+        // actor value function's first value reads as the actor value's code].
         "getnthperkentryvalue1" | "setnthperkentryvalue1" => {
             let Some(p) = form(args, 0) else { return Some(Ok(XVal::Num(-1.0))) };
             let Ok(i) = usize::try_from(num(args, 1, -1.0) as i64) else { return Some(Ok(XVal::Num(-1.0))) };
             let rec = crate::nvse_lu3::nth_entry_of(g, p, i as f64).map(|e| match &e.effect {
-                fnv_game::data::PerkEffect::EntryPoint(ep) => ep.value,
+                fnv_game::data::PerkEffect::EntryPoint(ep) => fnv_game::perks::first_value(ep),
                 _ => None,
             });
             match (name, rec) {
@@ -429,7 +432,7 @@ pub(crate) fn call(g: &mut Game, ctx: &RunCtx, name: &str, subject: Option<FormI
                     let v = num(args, 2, 0.0) as f32;
                     if let Some(e) = crate::nvse_lu3::perk_entry_mut(g, p, i as f64) {
                         if let fnv_game::data::PerkEffect::EntryPoint(ep) = &mut e.effect {
-                            ep.value = Some(v);
+                            fnv_game::perks::set_first_value(ep, v);
                         }
                     }
                     zero
@@ -455,21 +458,8 @@ pub(crate) fn call(g: &mut Game, ctx: &RunCtx, name: &str, subject: Option<FormI
             let fail = if get { XVal::Num(-1.0) } else { XVal::Num(0.0) };
             let Some(p) = form(args, 0) else { return Some(Ok(fail)) };
             let Ok(i) = usize::try_from(num(args, 1, -1.0) as i64) else { return Some(Ok(fail)) };
-            let is_two_val = |f: u8| {
-                matches!(
-                    f,
-                    fnv_game::perks::ADD_RANGE_TO_VALUE
-                        | fnv_game::perks::ADD_ACTOR_VALUE_MULT
-                        | fnv_game::perks::SET_TO_ACTOR_VALUE_MULT
-                        | fnv_game::perks::MULTIPLY_ACTOR_VALUE_MULT
-                        | fnv_game::perks::MULTIPLY_1_PLUS_ACTOR_VALUE_MULT
-                )
-            };
             let rec = crate::nvse_lu3::nth_entry_of(g, p, i as f64).and_then(|e| match &e.effect {
-                fnv_game::data::PerkEffect::EntryPoint(ep) if is_two_val(ep.function) => {
-                    let v2 = ep.raw.get(4..8).and_then(|b| <[u8; 4]>::try_from(b).ok()).map(f32::from_le_bytes).unwrap_or(0.0);
-                    Some(v2)
-                }
+                fnv_game::data::PerkEffect::EntryPoint(ep) => fnv_game::perks::second_value(ep),
                 _ => None,
             });
             match (get, rec) {
@@ -479,12 +469,7 @@ pub(crate) fn call(g: &mut Game, ctx: &RunCtx, name: &str, subject: Option<FormI
                     let v = num(args, 2, 0.0) as f32;
                     if let Some(e) = crate::nvse_lu3::perk_entry_mut(g, p, i as f64) {
                         if let fnv_game::data::PerkEffect::EntryPoint(ep) = &mut e.effect {
-                            if is_two_val(ep.function) {
-                                if ep.raw.len() < 8 {
-                                    ep.raw.resize(8, 0);
-                                }
-                                ep.raw[4..8].copy_from_slice(&v.to_le_bytes());
-                            }
+                            fnv_game::perks::set_second_value(ep, v);
                         }
                     }
                     zero

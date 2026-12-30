@@ -397,8 +397,8 @@ impl DialogueZoom {
     }
 
     /// [`Self::step`], for other modules' tests.
-    #[cfg(test)]
-    pub(crate) fn test_step(&mut self, want: Option<f32>, dt: f32) {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn test_step(&mut self, want: Option<f32>, dt: f32) {
         self.step(want, dt, false);
     }
 
@@ -449,7 +449,7 @@ fn distance(a: [f32; 3], b: [f32; 3]) -> f32 {
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn track(
     (time, real): (Res<Time>, Res<Time<Real>>),
-    (settings, vats, kill_cam): (Res<ZoomSettings>, Option<Res<crate::vats_mode::VatsMode>>, Option<Res<crate::kill_cam::KillCam>>),
+    (settings, vats, kill_cam): (Res<ZoomSettings>, Option<Res<crate::vats_mode::VatsMode>>, Option<Res<crate::camera_hooks::KillCamState>>),
     (mode, paused): (Res<MenuPause>, Res<Paused>),
     script: Option<Res<ScriptState>>,
     face: Res<SpeakerFace>,
@@ -589,9 +589,9 @@ pub(crate) fn track(
 
 /// Put the zoom on the camera. After `crate::aim_zoom::zoom`, the other writer of a frame,
 /// which goes by [`DialogueZoom::underlying`]; a write of its own here is read as the base.
-pub(crate) fn apply(
+pub fn apply(
     script: Option<Res<ScriptState>>,
-    kill_cam: Option<Res<crate::kill_cam::KillCam>>,
+    kill_cam: Option<Res<crate::camera_hooks::KillCamState>>,
     mut zoom: ResMut<DialogueZoom>,
     mut cams: Query<&mut Projection, With<PlayerCamera>>,
 ) {

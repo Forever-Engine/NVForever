@@ -22,6 +22,9 @@ be sure, compare the archive's checksum with `SHA256SUMS.txt` on the same releas
 (`Get-FileHash` in PowerShell). If they match, open the prompt's details and choose to run
 the program.
 
+On Linux there is also `NVForever-x86_64.AppImage`, one file to start: see
+[docs/linux-appimage.md](docs/linux-appimage.md).
+
 NVForever never writes into the game folder. Its settings, saves and logs live in
 `Documents\My Games\NVForever`. To keep them elsewhere (another drive, or out of a
 OneDrive-synced Documents), use **Home folder → Change…** on the launcher's Game folder

@@ -620,12 +620,19 @@ Two player reports had the third-person body crouch or bend over during the atta
   cameras (`kill_cam.rs`) only read the player, the mouse is held, and a marked shot kicks
   no view, so no camera's look gets into it. The weights stay within 0 and 1, so the body
   bends no further than the aim-up and aim-down clips. For the reported shot (an ant 811
-  units away) the aim-down clip's share is under a tenth. The body does not turn to the
-  next mark until its shot leaves, as before [design].
+  units away) the aim-down clip's share is under a tenth.
+- **Before the shot (classic):** the target screen turns the view, and the player with it,
+  from the eye onto the part looked at, about 39° down for a dog 75 units away. The player
+  kept that angle until the shot left, and the attack camera showed the body bent double
+  [observed: NVForever, base game, two rifles]. Now the player faces the first mark as the
+  playback starts and each later one as its attack camera starts (`turn_to_led_mark`), and
+  the third-person body is at that aim in the first frame the camera shows it
+  (`vats_aim::catch_up`) [design]. Dead Eye and swings are as before.
 - **Log** (`player_body/vats_aim.rs`, the pose after each shot, seen from outside): `vats
   mode: body aim at shot K: pitch P° (Q° from the eye to the mark), stance S; clips: NAME
   weight (to target, faded in ease), …`, the clips being the hold's and the attack's. A mod's
-  own clip in their place is named here.
+  own clip in their place is named here. `vats mode: body aim as the playback starts: …`
+  gives the same before the first shot.
 - **Open:** what bent the body in the reports. A mod's animations in place of the aim or
   attack clips are the likelier cause [hypothesis]; the line tells.
 
@@ -1304,7 +1311,7 @@ on the player with the target as target, while:
   `fKillCameraCooldown`; 15 the player's death; design: #6910].
 - A GetDistance naming no reference measures to the target [hypothesis].
 - The area functions read the room measured by rays at the moment of the kill
-  (`nvf_play::kill_cam::measure_room`): AreaFree, how far the way is free from the
+  (`nvf_play_photo::kill_cam::measure_room`): AreaFree, how far the way is free from the
   attacker's middle to its right, left, back and front of the level line from the
   attacker to the target; TargetVisible, the same from the target's middle (up to 1024
   units) [hypothesis: from the names; the paths pick a side camera only where these
@@ -1316,7 +1323,7 @@ landed, so its Shoot and Fly shots have passed].
 
 ### 19.4 Playing a shot
 
-`nvf_play::kill_cam`:
+`nvf_play_photo::kill_cam`:
 
 - It plays for its Max Time in real seconds (0.5 to 10, plus `CLASSIC_HOLD + KILL_HOLD`
   on the last shot of a kill camera) [hypothesis: with nothing to cut to sooner, the most
@@ -1392,7 +1399,7 @@ loaded but not played: the death camera is the owner's own design (`death_cam.rs
   <n> skipped, <n> off`
 - Unit: `fnv-game` `camera_paths` (tree order, shot data, hit shots) and the
   `camera_paths` test file (the choice on a synthetic tree; the masters' tree with
-  `FNVLAB_DATA_DIR`), `nvf-assets` `camera_shot`, `nvf-play` `kill_cam` (frame, look
+  `FNVLAB_DATA_DIR`), `nvf-assets` `camera_shot`, `nvf-play-photo` `kill_cam` (frame, look
   point, length, the setting's names, the held requests).
 - Smoke: `vats-kill-cam` (one mark on a Goodsprings dog left with 1 health, the Fiends
   about it killed first: the shot kills it, a path and its shots play, the HUD goes and

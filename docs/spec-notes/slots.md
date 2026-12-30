@@ -3,7 +3,7 @@
 The original's slot machine minigame: a slot machine of the Strip's casinos opens a menu
 where the player bets the casino's chips on three reels. Rules: `fnv_game::slots`; what
 the casino games share (the casino record, earnings, levels, the ban):
-`fnv_game::casino`; the menu: nvf-play `slots.rs` (drawn flat, §6).
+`fnv_game::casino`; the menu: nvf-minigames `slots.rs` (drawn flat, §6).
 
 Sources: FalloutNV.esm (the CSNO records, the machines' scripts, the SOUN and MESG
 records), `menus\slot_machine_menu.xml`, the models in `meshes\terminals\nv_slotmachine\`
@@ -61,8 +61,8 @@ observed: the five casinos]:
   (1, 2, 3, 4, 5, 6, W, 1, 2 … while each has stops left) [hypothesis]. The three reels
   are alike [hypothesis].
 - **A spin**: each reel stops at one of its 14 stops, two of each symbol. How often a kind of
-  line comes goes by the player's Luck, by shares counted in the original
-  ([casino-luck.md](casino-luck.md) §2 and §5 [observed]); among the stops that show that
+  line comes goes by the player's Luck, by the rule of
+  [casino-luck.md](casino-luck.md) §5 [hypothesis: tested on the original's spins]; among the stops that show that
   kind of line each is as likely [design].
 - **The payline**: the middle row of the three reels [hypothesis: the payout screen
   shows single rows].
@@ -238,7 +238,7 @@ observed: the five casinos]:
   `ShowSlotMachineMenuParams`, no fade or image-space modifier; hypothesis: closing the
   original's menu draws no black], and a seated player gets up by the stool's getting-off
   clip 0.5 s later [design].
-- The engine side: nvf-play `slots/seat.rs` (where; the spin goes out as `SlotsSpin`:
+- The engine side: nvf-minigames `slots/seat.rs` (where; the spin goes out as `SlotsSpin`:
   started, result with the celebration's length, closed) and nvforever `slots_seat.rs`.
 
 ## 7. Tests
@@ -253,7 +253,7 @@ observed: the five casinos]:
 - Smoke `slots-seated`, `slots-standing`, and the holster variants: The Tops' machine on its stool, Gomorrah's standing.
 - Smoke `slots-3d` and `slots-3d-static`: the reels turning on The Tops' machine
   (its own reel nodes) and on the Atomic Wrangler's static machine, the camera's shots.
-- Test aid `NVF_PLAY_TEST_SLOTS` (nvf-play `slots.rs`).
+- Test aid `NVF_PLAY_TEST_SLOTS` (nvf-minigames `slots.rs`).
 
 ## 8. Open questions for the owner
 
