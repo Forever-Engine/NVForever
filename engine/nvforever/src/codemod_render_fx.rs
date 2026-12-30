@@ -305,14 +305,17 @@ fn build_mod_post_camera_bytes(
     bytes
 }
 
+/// What the passes read from a view. The projection is only there on cameras that have one.
+type PostView = (
+    &'static ViewTarget,
+    &'static ExtractedView,
+    &'static CodemodPostShaders,
+    Option<&'static ViewPrepassTextures>,
+    Option<&'static Projection>,
+);
+
 fn codemod_post_pass(
-    view: ViewQuery<(
-        &ViewTarget,
-        &ExtractedView,
-        &CodemodPostShaders,
-        Option<&ViewPrepassTextures>,
-        Option<&Projection>,
-    )>,
+    view: ViewQuery<PostView>,
     pipelines: Res<CodemodPostPipelines>,
     cache: Res<PipelineCache>,
     device: Res<RenderDevice>,
