@@ -18,7 +18,7 @@
 //!   COC spot, `crate::player::safe::cell_spot`), `tgm` (god mode, `crate::combat`),
 //!   `cls` / `clear` (empty the scrollback), `advlevel` / `AdvancePCLevel` (the player's
 //!   level up by one and the level-up menu open, `crate::levelup`; the catalogue gives
-//!   it no console number), `poker [casino]` (NVForever's poker table, `crate::poker`),
+//!   it no console number), `poker [casino]` (NVForever's poker table, `nvf_minigames::poker`),
 //!   `tcg [radius]` / ToggleCollisionGeometry (the collision shapes drawn in the world,
 //!   `crate::collision_view`; not in the catalogue).
 //! - **Console-only functions** (no opcode: `sq`, `sqt`, `movetoqt`, `sqs`, `sqv`, `sv`,
@@ -1846,7 +1846,7 @@ fn typing(
     mut commands: Commands,
     roots: Query<Entity, With<ConsoleRoot>>,
     mut clicks: Local<Vec<Vec2>>,
-    (mut index, play, mut poker, location): (ResMut<SearchIndex>, Res<PlayWorld>, MessageWriter<crate::poker::OpenPoker>, Option<Res<crate::Location>>),
+    (mut index, play, mut poker, location): (ResMut<SearchIndex>, Res<PlayWorld>, MessageWriter<crate::minigame_hooks::OpenPoker>, Option<Res<crate::Location>>),
     (mut saves, mut loads, save_cfg, mut save_log): (MessageWriter<crate::save::SaveRequest>, MessageWriter<crate::save::LoadRequest>, Res<crate::save::SaveConfig>, ResMut<crate::save::SaveLog>),
     (pipboy, data, player): (Option<Res<crate::pipboy::data::DataState>>, Option<Res<nvf_assets::GameData>>, Option<Res<crate::player::Player>>),
     (mut view, mut editor, mut phys): (ResMut<crate::collision_view::CollisionView>, ResMut<crate::editor::Editor>, Option<ResMut<PhysState>>),
@@ -2177,10 +2177,10 @@ fn typing(
             },
             // NVForever's own poker table (docs/design/poker.md §6); the console closes so
             // the table opens on the world.
-            "poker" => match crate::poker::Casino::from_letter(rest) {
+            "poker" => match crate::minigame_hooks::PokerCasino::from_letter(rest) {
                 Some(casino) => {
                     c.print(format!("Opening the poker table at {}", casino.title()));
-                    poker.write(crate::poker::OpenPoker { casino, table: None });
+                    poker.write(crate::minigame_hooks::OpenPoker { casino, table: None });
                     close(&mut c, &mut next, &mut commands, &roots, (script.as_deref_mut(), Some(&mut sim), crate::script::WorldReach::new(phys.as_deref_mut(), place)));
                     return;
                 }
@@ -2189,6 +2189,7 @@ fn typing(
             "coc" => match coc(&sim, &play.0, rest) {
                 Ok((t, name)) => {
                     c.print(format!("Travelling to {name}"));
+                    console_cell_move(script.as_deref_mut());
                     travel.write(crate::loading::TravelRequest(t));
                 }
                 Err(e) => c.print(e),
@@ -2205,6 +2206,7 @@ fn typing(
                 match asked.and_then(|(w, x, y)| center_on(&play.0, w, x, y)) {
                     Ok((t, name)) => {
                         c.print(format!("Travelling to {name}"));
+                        console_cell_move(script.as_deref_mut());
                         travel.write(crate::loading::TravelRequest(t));
                     }
                     Err(e) => c.print(e),
@@ -2226,6 +2228,15 @@ fn typing(
     // Clicks asked by the aid go to [`click`] through the console's queue.
     if !clicks.is_empty() || wheel_steps != 0 {
         commands.insert_resource(AidClicks(std::mem::take(&mut *clicks), wheel_steps));
+    }
+}
+
+/// coc and cow lift no script's fast-travel ban, from an interior to outdoors too
+/// [observed: base game, capture p154_fast_travel_ban_10423]: the cell they arrive in is
+/// marked for `fnv_game::Game::player_entered` (#10423).
+fn console_cell_move(script: Option<&mut ScriptState>) {
+    if let Some(rt) = script.and_then(|s| s.rt.as_mut()) {
+        rt.game.other.console_cell_move = true;
     }
 }
 
@@ -2327,6 +2338,14 @@ fn replies(
                     info!("console: travelling to {label}{}", interior.map_or(String::new(), |i| format!(" (interior {:08X})", i.0)));
                     travel.write(crate::loading::TravelRequest(Travel { world: world.map(|w| w.0), interior: interior.map(|i| i.0), feet, heading_deg, pitch_deg: None }));
                 }
+                ConsoleRequest::CenterOnCell { cell, name } => match resolve_center_on_cell(&sim, &play.0, cell, &name) {
+                    Ok((t, resolved)) => {
+                        info!("console: CenterOnCellAlt travelling to {resolved} ({cell})");
+                        console_cell_move(Some(&mut st));
+                        travel.write(crate::loading::TravelRequest(t));
+                    }
+                    Err(e) => c.print(e),
+                },
                 ConsoleRequest::Quit => {
                     info!("console: quit");
                     exit.write(AppExit::Success);
@@ -2524,6 +2543,19 @@ pub fn coc(sim: &SimState, d: &PlayData, name: &str) -> Result<(Travel, String),
     };
     let t = Travel { world, interior: if world.is_some() { None } else { Some(cell.0) }, feet, heading_deg, pitch_deg: None };
     Ok((t, name.to_string()))
+}
+
+/// Resolve a scripted `CenterOnCellAlt` / `coca` request into the engine's real `Travel`
+/// destination using [`coc`], falling back to the resolved cell's hex FormID if the raw
+/// name was not an Editor ID [design].
+pub(crate) fn resolve_center_on_cell(sim: &SimState, d: &PlayData, cell: FormId, name: &str) -> Result<(Travel, String), String> {
+    let trimmed = name.trim();
+    if !trimmed.is_empty() {
+        if let Ok(found) = coc(sim, d, trimmed) {
+            return Ok(found);
+        }
+    }
+    coc(sim, d, &format!("{:08X}", cell.0))
 }
 
 /// `feet`, a cell's own spot in `world`, taken straight up to the land or water there when
@@ -3736,19 +3768,19 @@ mod tests {
 
     #[test]
     fn help_matches_names_and_editor_ids_without_case_and_phrases_narrow() {
-        let rifle = Found { id: FormId(1), sig: *b"WEAP", edid: Some("WeapNVVarmintRifle".into()), name: Some("Varmint Rifle".into()) };
-        let ammo = Found { id: FormId(2), sig: *b"AMMO", edid: Some("Ammo556mm".into()), name: Some("5.56mm Round (Varmint)".into()) };
-        assert_eq!(query_terms("VARMINT"), ["varmint"]);
-        assert_eq!(query_terms("\"varmint rifle\""), ["varmint rifle"]);
-        assert!(matches(&rifle, &query_terms("varmint")) && matches(&ammo, &query_terms("Varmint")));
-        assert!(matches(&rifle, &query_terms("\"varmint rifle\"")));
-        assert!(!matches(&ammo, &query_terms("\"varmint rifle\"")));
+        let rifle = Found { id: FormId(1), sig: *b"WEAP", edid: Some("TestBurrowRifle".into()), name: Some("Burrow Rifle".into()) };
+        let ammo = Found { id: FormId(2), sig: *b"AMMO", edid: Some("TestBurrowAmmo".into()), name: Some("4.32mm Round (Burrow)".into()) };
+        assert_eq!(query_terms("BURROW"), ["burrow"]);
+        assert_eq!(query_terms("\"burrow rifle\""), ["burrow rifle"]);
+        assert!(matches(&rifle, &query_terms("burrow")) && matches(&ammo, &query_terms("Burrow")));
+        assert!(matches(&rifle, &query_terms("\"burrow rifle\"")));
+        assert!(!matches(&ammo, &query_terms("\"burrow rifle\"")));
         // By Editor ID: the phrase without its spaces.
         let by_edid = Found { name: None, ..rifle.clone() };
-        assert!(matches(&by_edid, &query_terms("\"Varmint Rifle\"")));
+        assert!(matches(&by_edid, &query_terms("\"Burrow Rifle\"")));
         // Several words: all must be there, in any order.
-        assert!(matches(&ammo, &query_terms("round varmint")));
-        assert!(!matches(&rifle, &query_terms("round varmint")));
+        assert!(matches(&ammo, &query_terms("round burrow")));
+        assert!(!matches(&rifle, &query_terms("round burrow")));
     }
 
     #[test]
@@ -3853,6 +3885,14 @@ mod tests {
         // The fallback is the same spot `cow` picks.
         assert_eq!(center_on(&play, WORLD, "5", "-9").unwrap().0.feet, t.feet);
         assert_eq!(coc(&sim, &play, "room").unwrap_err(), "room has no marker or door to arrive at");
+
+        // CenterOnCellAlt / coca consumer resolves via Editor ID or FormID fallback.
+        let (t_edid, label) = resolve_center_on_cell(&sim, &play, FormId(NOVAC), "Novac").unwrap();
+        assert_eq!(label, "Novac");
+        assert_eq!(t_edid.feet, t.feet);
+        let (t_id, _) = resolve_center_on_cell(&sim, &play, FormId(BURIED), "").unwrap();
+        assert_eq!(t_id.world, Some(WORLD));
+        assert!(resolve_center_on_cell(&sim, &play, FormId(0xDEAD), "NoSuchCell").is_err());
 
         // #9615: a marker far under the land: on the land straight above it, where the
         // fall-through rule leaves the player alone; one near the land or over it, and one
@@ -4494,6 +4534,10 @@ mod tests {
         assert_eq!(call(rt, "player.GetAV Health"), ["GetActorValue on player >> 70.00"]);
         assert_eq!(call(rt, "r.GetAV Health"), ["r.GetAV Health >> 70"]);
         assert_eq!(call(rt, "player.GetAV Health + x"), ["player.GetAV Health + x >> 80"]);
+        // A FormID in front reaches a compiled command too (#10629).
+        assert_eq!(call(rt, "14.GetAV Health + x"), ["14.GetAV Health + x >> 80"]);
+        assert_eq!(call(rt, "0x14.GetAV Health + x"), ["0x14.GetAV Health + x >> 80"]);
+        assert_eq!(call(rt, "104zz.GetAV Health"), ["unresolved name: 104zz"]);
     }
 
     #[test]
@@ -4864,7 +4908,7 @@ mod tests {
             .init_resource::<crate::editor::Editor>()
             .add_message::<KeyboardInput>()
             .add_message::<crate::loading::TravelRequest>()
-            .add_message::<crate::poker::OpenPoker>()
+            .add_message::<crate::minigame_hooks::OpenPoker>()
             .add_message::<crate::save::SaveRequest>()
             .add_message::<crate::save::LoadRequest>()
             .add_systems(Update, typing);
@@ -5003,7 +5047,7 @@ mod tests {
             .init_resource::<ShowFirstPerson>()
             .add_message::<KeyboardInput>()
             .add_message::<crate::Travel>()
-            .add_message::<crate::poker::OpenPoker>()
+            .add_message::<crate::minigame_hooks::OpenPoker>()
             .add_message::<crate::save::SaveRequest>()
             .add_message::<crate::save::LoadRequest>()
             .add_message::<crate::RefChanged>()

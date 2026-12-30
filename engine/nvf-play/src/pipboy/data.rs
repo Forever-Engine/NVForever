@@ -63,9 +63,9 @@
 
 pub mod marker;
 pub mod touch_map;
-pub(crate) mod model;
+pub mod model;
 pub(crate) mod outline;
-pub(crate) mod read;
+pub mod read;
 
 /// The name of the place at `loc` with the feet at `feet`, as the DATA tab names it
 /// ([`read::place_name`]: an interior's name, outdoors the map region's): for other
@@ -1492,7 +1492,7 @@ impl DataState {
     pub fn active_quest(&self, game: Option<&fnv_game::Game<'_>>) -> Option<u32> {
         let ui = game.map(|g| &g.ui);
         match ui {
-            Some(u) if u.active_quest_count != self.forced_seen && u.active_quest.is_some() => u.active_quest.map(|q| q.0),
+            Some(u) if u.active_quest_count != self.forced_seen && (u.active_quest.is_some() || u.no_active_quest) => u.active_quest.map(|q| q.0),
             _ => self.active_quest.or(ui.and_then(|u| u.active_quest).map(|q| q.0)),
         }
     }
@@ -1506,10 +1506,21 @@ impl DataState {
         world.resource_mut::<DataState>().active_quest = Some(q);
         if let Some(rt) = world.get_resource_mut::<ScriptState>().and_then(|s| s.into_inner().rt.as_mut()) {
             // The quest is set without counting a ForceActiveQuest.
-            rt.game.ui.active_quest = Some(FormId(q));
-            // The current objective is not in the save: it is the active quest's lowest open one
-            // after a load [hypothesis: nothing was captured for it].
+            rt.game.ui.choose_active(Some(FormId(q)));
+            // A save from before #9930 does not hold the current objective: it is the active
+            // quest's lowest open one after such a load [hypothesis: nothing was captured for
+            // it]. A save that holds it keeps it (`Game::refresh_current_objective`).
             rt.game.refresh_current_objective();
+        }
+    }
+
+    /// A save made with no quest active by choice (`UiRequests::no_active_quest`, #10773).
+    pub fn restore_no_active_quest(world: &mut bevy::prelude::World) {
+        if let Some(mut st) = world.get_resource_mut::<DataState>() {
+            st.active_quest = None;
+        }
+        if let Some(rt) = world.get_resource_mut::<ScriptState>().and_then(|s| s.into_inner().rt.as_mut()) {
+            rt.game.ui.choose_active(None);
         }
     }
 
@@ -1849,8 +1860,9 @@ fn player_quests(st: Option<&DataState>, g: &fnv_game::game::Game) -> Vec<QuestK
 }
 
 /// The quest the player has active, as the DATA page has it whether open or not: the
-/// player's pick, else a script's ForceActiveQuest, else the newest running quest. A co-op
-/// host sends it to its guests (nvforever `coop`).
+/// player's pick, else a script's ForceActiveQuest, else the newest running quest; none
+/// while no quest is active by choice (`UiRequests::no_active_quest`). A co-op host sends it
+/// to its guests (nvforever `coop`).
 pub fn active_quest(st: Option<&DataState>, g: &fnv_game::game::Game) -> Option<FormId> {
     let running: Vec<u32> = player_quests(st, g).into_iter().filter(|q| !q.done).map(|q| q.form).collect();
     let pick = st.and_then(|st| st.active_quest).filter(|a| running.contains(a));
@@ -1858,6 +1870,10 @@ pub fn active_quest(st: Option<&DataState>, g: &fnv_game::game::Game) -> Option<
     // A ForceActiveQuest the page has not taken yet wins, as it will there.
     let forced_new = st.is_none_or(|st| g.ui.active_quest_count != st.forced_seen);
     let chosen = if forced_new { forced.or(pick) } else { pick.or(forced) };
+    if g.ui.no_active_quest {
+        // Only a code mod's quest, which the page alone knows, is active then.
+        return pick.filter(|_| !forced_new).map(FormId);
+    }
     chosen.or(running.first().copied()).map(FormId)
 }
 
@@ -2003,12 +2019,16 @@ fn lists(st: &mut DataState, game: &Game) -> Lists {
         if let Some(q) = g.ui.active_quest {
             st.active_quest = Some(q.0);
             info!("pipboy data: active quest {q} (ForceActiveQuest)");
+        } else if g.ui.no_active_quest {
+            st.active_quest = None;
+            info!("pipboy data: no active quest (ClearActiveQuest)");
         }
     }
     if !g.coop_guest && !st.active_quest.is_some_and(|a| out.quests.iter().any(|q| q.form == a && !q.done)) {
         // The player's tweaks: no quest is made the active one by itself, neither when
         // the active one is done nor when objectives come with none active [design: docs/design/tweaks.md].
-        let by_hand_only = g.tweaks.no_quest_set_on_objective || g.tweaks.no_quest_set_on_complete;
+        // Nor while none is active by choice (#10773).
+        let by_hand_only = g.tweaks.no_quest_set_on_objective || g.tweaks.no_quest_set_on_complete || g.ui.no_active_quest;
         st.active_quest = if by_hand_only { None } else { out.quests.iter().find(|q| !q.done).map(|q| q.form) };
     }
     let cm_notes = game.p2c1.as_deref().map(|b| b.notes_snapshot()).unwrap_or_default();
@@ -2493,7 +2513,8 @@ fn drag_bar(st: &mut DataState, held: bool, pointer: Option<Vec2>, pane: &mut Pa
 }
 
 /// A click or Enter on a row: a quest becomes the active one [hypothesis: the PC's
-/// click does the controller's "Make Active Quest"]; a station is tuned to, or the radio
+/// click does the controller's "Make Active Quest"], and the active one chosen again leaves
+/// no quest active [design, #10773: in the original it stays active]; a station is tuned to, or the radio
 /// turned off on the one playing [hypothesis: "Tune"].
 fn use_row(st: &mut DataState, tab: usize, i: usize, l: &Lists, game: &mut Game) {
     match tab {
@@ -2504,11 +2525,15 @@ fn use_row(st: &mut DataState, tab: usize, i: usize, l: &Lists, game: &mut Game)
         }
         QUESTS => {
             if let Some(q) = l.quests.get(i).filter(|q| !q.done) {
-                st.active_quest = Some(q.form);
-                info!("pipboy data: active quest {}", FormId(q.form));
+                let pick = (st.active_quest != Some(q.form)).then_some(q.form);
+                st.active_quest = pick;
+                match pick {
+                    Some(q) => info!("pipboy data: active quest {}", FormId(q)),
+                    None => info!("pipboy data: no active quest ({} chosen again)", FormId(q.form)),
+                }
                 // Scripts read the player's pick too (not counted as a ForceActiveQuest).
                 if let Some(rt) = game.script.as_mut().and_then(|s| s.rt.as_mut()) {
-                    rt.game.ui.active_quest = Some(FormId(q.form));
+                    rt.game.ui.choose_active(pick.map(FormId));
                 }
             }
         }
@@ -2985,6 +3010,7 @@ fn build(st: &mut DataState, tab: usize, l: &Lists, game: &Game, pointer: Option
         quests: !l.quests.is_empty(),
         no_show_location: game.script.as_ref().and_then(|s| s.rt.as_ref()).is_some_and(|rt| rt.game.tweaks.no_show_quest_location),
         quest_done: l.quests.get(st.sel[QUESTS]).map(|q| q.done),
+        quest_active: l.quests.get(st.sel[QUESTS]).is_some_and(|q| st.active_quest == Some(q.form)),
         quests_read_only: game.script.as_ref().and_then(|s| s.rt.as_ref()).is_some_and(|rt| rt.game.coop_guest),
         notes: l.has_notes,
         notes_of_active: st.notes_of_active,
@@ -3016,6 +3042,10 @@ fn audio_hint(note: Option<&read::Note>, (playing, paused): (Option<FormId>, boo
 const NOTE_SOUND: u8 = 0;
 const NOTE_VOICE: u8 = 3;
 
+/// The A button's word on the active quest (NVForever's own: the original has no such
+/// action, #10773).
+const UNSET_ACTIVE: &str = "Unset Active";
+
 /// What a tab's hints depend on ([`tab_buttons`]).
 #[derive(Debug, Default, Clone, Copy)]
 struct HintFacts {
@@ -3031,6 +3061,8 @@ struct HintFacts {
     /// Quests are listed, and whether the selected one is done.
     quests: bool,
     quest_done: Option<bool>,
+    /// The selected quest is the active one: choosing it leaves none active.
+    quest_active: bool,
     /// The list is the host's log, read only (a co-op guest): the
     /// make-active hint is dim, as on a quest done [design].
     quests_read_only: bool,
@@ -3087,7 +3119,7 @@ fn tab_buttons(tab: usize, f: &HintFacts) -> Vec<Button> {
     let b = |word, key, dim, kind| Button { hint: Hint::new(word, key, dim), kind };
     let a = match tab {
         WORLD => Some(b(built_in_label("sTravel"), a_key(), !f.marker, ButtonKind::Travel)),
-        QUESTS if f.quests => Some(b(built_in_label("sMakeActiveQuest"), a_key(), f.quest_done != Some(false) || f.quests_read_only, ButtonKind::MakeActive)),
+        QUESTS if f.quests => Some(b(if f.quest_active && !f.quests_read_only { fnv_util::words::tr(UNSET_ACTIVE) } else { built_in_label("sMakeActiveQuest") }, a_key(), f.quest_done != Some(false) || f.quests_read_only, ButtonKind::MakeActive)),
         NOTES => f.audio.map(|playing| b(built_in_label(if playing { "sStopAudio" } else { "sPlayAudio" }), a_key(), false, ButtonKind::PlayAudio)),
         RADIO if f.stations => Some(b(built_in_label("sTune"), a_key(), false, ButtonKind::Tune)),
         _ => None,
@@ -4423,7 +4455,7 @@ pub(crate) fn refresh_quest_targets(time: Res<Time<Real>>, state: Option<ResMut<
     }
     st.target_poll = TARGET_POLL;
     // A co-op guest marks the host's quest (`Game::coop_host_quest`).
-    let quest = if rt.game.coop_guest { rt.game.coop_host_quest.as_ref().map(|h| h.quest) } else { st.active_quest.map(FormId).or(rt.game.ui.active_quest) };
+    let quest = if rt.game.coop_guest { rt.game.coop_host_quest.as_ref().map(|h| h.quest) } else { st.active_quest(Some(&rt.game)).map(FormId) };
     // The conditions read the world played (`crate::script::with_world`).
     let mut checks = quest.map(|q| crate::script::with_world(rt, &mut sim, |rt| rt.game.check_quest_markers(q))).unwrap_or_default();
     // Show Location's quest when it is another one (#9044): the World Map draws its targets too.
@@ -5511,7 +5543,7 @@ pub fn report_local_map_progress_fixture(step: usize) -> DataState {
 mod tests {
     #[test]
     fn a_head_in_an_interior_says_where_only_with_the_cells_full_name() {
-        assert_eq!(super::inside_line(Some("Prospector Saloon")).as_deref(), Some("In Prospector Saloon"));
+        assert_eq!(super::inside_line(Some("Pathfinder Saloon")).as_deref(), Some("In Pathfinder Saloon"));
         assert_eq!(super::inside_line(None), None, "an editor ID is not shown");
         assert_eq!(super::inside_line(Some("  ")), None);
     }
@@ -5703,7 +5735,7 @@ mod tests {
     fn only_the_audio_meter_moving_is_held_under_a_press() {
         let view = |right: Right, first: usize| View {
             tab: NOTES,
-            place: "Goodsprings".into(),
+            place: "Dustyhollow".into(),
             when: "12:05".into(),
             buttons: Vec::new(),
             body: Body::List { rows: Vec::new(), first, boxed: Some(0), right },
@@ -8064,6 +8096,77 @@ mod tests {
         assert_eq!((st.note_shown, st.note_picked), (None, None));
     }
 
+    /// #10773: the active quest chosen again leaves none active, and nothing picks one by
+    /// itself until the player does or a quest shows an objective (not with either tweak).
+    /// ClearActiveQuest gets there too, and a load.
+    #[test]
+    fn the_active_quest_chosen_again_leaves_none_active() {
+        use bevy::ecs::system::SystemState;
+        let [first, second, third] = [0x901, 0x902, 0x903];
+        let mut world = page_world(true, data_open(QUESTS));
+        world.insert_resource(super::super::objective_after_load_tests::named_quests(&[first, second, third]));
+        let mut state = SystemState::<Game>::new(&mut world);
+        let mut st = DataState::default();
+        fn g<'a>(game: &'a mut Game<'_>) -> &'a mut fnv_game::Game<'static> {
+            &mut game.script.as_mut().unwrap().rt.as_mut().unwrap().game
+        }
+        let row = |l: &Lists, q: u32| l.quests.iter().position(|k| k.form == q).unwrap();
+        let mut game = state.get_mut(&mut world).unwrap();
+        for q in [first, second] {
+            g(&mut game).set_objective(FormId(q), 10, Some(true), None);
+        }
+        let l = lists(&mut st, &game);
+        use_row(&mut st, QUESTS, row(&l, first), &l, &mut game);
+        assert_eq!((st.active_quest, g(&mut game).ui.active_quest), (Some(first), Some(FormId(first))));
+
+        use_row(&mut st, QUESTS, row(&l, first), &l, &mut game);
+        for _ in 0..3 {
+            lists(&mut st, &game);
+            assert_eq!((st.active_quest, g(&mut game).ui.active_quest), (None, None));
+        }
+        assert_eq!(super::active_quest(Some(&st), g(&mut game)), None, "what a co-op host sends");
+        assert_eq!(st.active_quest(Some(g(&mut game))), None, "what a save and the markers take");
+        // An objective shown already, or one done, is no new one.
+        g(&mut game).set_objective(FormId(second), 10, Some(true), None);
+        lists(&mut st, &game);
+        assert_eq!(st.active_quest, None);
+
+        // Any quest chosen is active again.
+        use_row(&mut st, QUESTS, row(&l, second), &l, &mut game);
+        lists(&mut st, &game);
+        assert_eq!(st.active_quest, Some(second));
+
+        // A script clears it, whatever the page has, and a new objective wakes its quest.
+        g(&mut game).ui.clear_active();
+        assert_eq!(st.active_quest(Some(g(&mut game))), None, "before the page took it");
+        lists(&mut st, &game);
+        assert_eq!(st.active_quest, None);
+        g(&mut game).tweaks.no_quest_set_on_objective = true;
+        g(&mut game).set_objective(FormId(third), 10, Some(true), None);
+        lists(&mut st, &game);
+        assert_eq!(st.active_quest, None, "the tweak leaves the choice to the player");
+        g(&mut game).tweaks.no_quest_set_on_objective = false;
+        g(&mut game).set_objective(FormId(third), 10, Some(false), None);
+        g(&mut game).set_objective(FormId(third), 10, Some(true), None);
+        lists(&mut st, &game);
+        assert_eq!(st.active_quest, Some(third));
+        assert_eq!(super::active_quest(Some(&st), g(&mut game)), Some(FormId(third)));
+
+        // A save made with none active: the page of the loaded game picks none.
+        world.insert_resource(DataState { active_quest: Some(first), ..DataState::default() });
+        world.resource_mut::<ScriptState>().rt.as_mut().unwrap().game.ui = Default::default();
+        DataState::restore_no_active_quest(&mut world);
+        let mut st = world.remove_resource::<DataState>().unwrap();
+        let game = state.get_mut(&mut world).unwrap();
+        lists(&mut st, &game);
+        assert_eq!(st.active_quest, None);
+        // An older save says nothing: the newest running quest, as before.
+        world.resource_mut::<ScriptState>().rt.as_mut().unwrap().game.ui = Default::default();
+        let game = state.get_mut(&mut world).unwrap();
+        lists(&mut st, &game);
+        assert!(st.active_quest.is_some());
+    }
+
     /// #9600: the quests keep their order over a save and a load; a save without it lists
     /// them as first seen together.
     #[test]
@@ -8163,6 +8266,17 @@ mod tests {
         assert_eq!(make_active(&HintFacts { quests_read_only: true, ..facts(true) }), Some(true));
     }
 
+    /// #10773: on the active quest the A hint says that it leaves none active, in our own
+    /// words; not in a guest's read-only list.
+    #[test]
+    fn the_make_active_hint_says_what_it_does_on_the_active_quest() {
+        let word = |f: &HintFacts| tab_buttons(QUESTS, f).into_iter().find(|b| matches!(b.kind, ButtonKind::MakeActive)).unwrap().hint.text();
+        let on_active = HintFacts { quest_active: true, ..facts(true) };
+        assert!(word(&on_active).starts_with("Unset Active"), "{}", word(&on_active));
+        assert!(word(&facts(true)).starts_with("Set Active"));
+        assert!(word(&HintFacts { quests_read_only: true, ..on_active }).starts_with("Set Active"));
+    }
+
     #[test]
     fn projected_mobile_wheel_reaches_native_data_list_channel_and_stale_tab_is_refused(){
         use bevy::ecs::system::RunSystemOnce;
@@ -8178,11 +8292,14 @@ mod tests {
         assert!(world.resource::<Messages<FastTravelAsk>>().is_empty());
     }
 
-    #[test]
-    fn script_map_marker_overrides_reach_world_local_discovery_compass_and_hud() {
-        use bevy::ecs::system::SystemState;
-        use model::MapTransform;
+    const STAT: u32 = 0x800;
+    const REPU_A: u32 = 0x810;
+    const REPU_B: u32 = 0x811;
+    const ROOM: u32 = 0x900;
+    const MARKER_A: u32 = 0x910;
+    const MARKER_B: u32 = 0x911;
 
+    fn marker_scripts() -> ScriptState {
         fn sub(sig: &[u8; 4], data: &[u8]) -> Vec<u8> {
             let mut out = Vec::with_capacity(6 + data.len());
             out.extend_from_slice(sig);
@@ -8215,16 +8332,12 @@ mod tests {
             grp(*sig, 0, body)
         }
 
-        const STAT: u32 = 0x800;
-        const REPU_A: u32 = 0x810;
-        const REPU_B: u32 = 0x811;
-        const ROOM: u32 = 0x900;
-        const MARKER_A: u32 = 0x910;
-        const MARKER_B: u32 = 0x911;
-
         let bytes = [
             rec(b"TES4", 0, &[sub(b"HEDR", &[0, 0, 0x80, 0x3F, 0, 0, 0, 0, 0, 0, 0, 0])]),
-            top(b"STAT", &rec(b"STAT", STAT, &[sub(b"EDID", b"OwnedMarkerStat\0")])),
+            top(b"STAT", &[
+                rec(b"STAT", STAT, &[sub(b"EDID", b"OwnedMarkerStat\0")]),
+                rec(b"STAT", 0x10, &[sub(b"EDID", b"TestMarkerBase\0")]),
+            ].concat()),
             top(
                 b"REPU",
                 &[
@@ -8292,7 +8405,54 @@ mod tests {
         ]
         .concat();
         let plugin = fnv_esm::Plugin::parse(&bytes, "OwnedMarkers.esm".into()).unwrap();
-        let mut script = crate::script::ScriptState::over_plugins(&[plugin]);
+        ScriptState::over_plugins(&[plugin])
+    }
+
+    #[test]
+    fn custom_marker_ui_never_uses_the_stand_in_world() {
+        use bevy::ecs::system::SystemState;
+        use fnv_script::vm::XVal;
+        use marker::{CustomMarker, MarkerAnswer};
+
+        let mut world = World::new();
+        world.insert_resource(marker_scripts());
+        let mut state = SystemState::<Game>::new(&mut world);
+        let mut game = state.get_mut(&mut world).unwrap();
+        let g = &game.script.as_ref().unwrap().rt.as_ref().unwrap().game;
+        let (forms, refs) = (g.world.forms, g.world.placed);
+        let mut sim = SimState { forms, refs, world: fnv_sim::World::new(forms, refs, Default::default()) };
+        let real = sim.world.place(FormId(STAT), Some(FormId(ROOM)), [5.0; 3], [0.0; 3], 1).unwrap();
+        assert_eq!(real, FormId::FIRST_DYNAMIC);
+        let mut data = DataState::default();
+        let mut answer = |action, sim: &mut SimState| {
+            answer_marker(&mut data, &mut game, action);
+            let rt = game.script.as_mut().unwrap().rt.as_mut().unwrap();
+            assert!(rt.game.world.peek(real).is_none());
+            crate::script::with_world(rt, sim, |rt| {
+                rt.game.run_query("Begin Function { }\nSetFunctionValue (GetCustomMapMarker)\nEnd\n", Default::default()).unwrap()
+            })
+        };
+        let m = CustomMarker { space: ROOM, pos: [1.0; 3] };
+        let XVal::Ref(id) = answer(MarkerAnswer::Placed(m), &mut sim) else { panic!("expected a marker ref") };
+        let marker = FormId(id);
+        assert_ne!(marker, real);
+        assert!(sim.world.is_transient_reference(marker));
+        assert_eq!(sim.world.peek(marker).unwrap().pos, [1.0; 3]);
+        assert_eq!(answer(MarkerAnswer::Moved(CustomMarker { pos: [2.0; 3], ..m }), &mut sim), XVal::Ref(id));
+        assert_eq!(sim.world.peek(marker).unwrap().pos, [2.0; 3]);
+        assert_eq!(answer(MarkerAnswer::Removed, &mut sim), XVal::Ref(0));
+        assert!(sim.world.peek(marker).unwrap().deleted());
+        let untouched = sim.world.peek(real).unwrap();
+        assert!(!untouched.deleted());
+        assert_eq!(untouched.pos, [5.0; 3]);
+    }
+
+    #[test]
+    fn script_map_marker_overrides_reach_world_local_discovery_compass_and_hud() {
+        use bevy::ecs::system::SystemState;
+        use model::MapTransform;
+
+        let mut script = marker_scripts();
 
         let run = |script: &mut crate::script::ScriptState, body: &str| {
             script.rt.as_mut().unwrap().game.run_query(&format!("Begin Function {{ }}\n{body}\nEnd\n"), Default::default()).unwrap();
@@ -8474,7 +8634,7 @@ mod tests {
                                                 sub(b"NAME", &STAT.to_le_bytes()),
                                                 sub(b"XMRK", &[]),
                                                 sub(b"FNAM", &[2]),
-                                                sub(b"FULL", b"Hidden Valley Camp\0"),
+                                                sub(b"FULL", b"Hidden Hollow Camp\0"),
                                                 sub(b"TNAM", &[2, 0]),
                                                 sub(b"DATA", &[0; 24]),
                                             ],
@@ -8512,7 +8672,7 @@ mod tests {
         };
 
         let m_vis_travel = read::Marker { form: MARKER_VIS_TRAVEL, world: 1, pos: [0.0; 3], name: "Visible Ridge".into(), kind: 5, flags: 1 | 2, radius: 10.0, reputation: None };
-        let m_travel_only = read::Marker { form: MARKER_TRAVEL_ONLY, world: 1, pos: [4096.0, 0.0, 0.0], name: "Hidden Valley Camp".into(), kind: 2, flags: 2, radius: 10.0, reputation: None };
+        let m_travel_only = read::Marker { form: MARKER_TRAVEL_ONLY, world: 1, pos: [4096.0, 0.0, 0.0], name: "Hidden Hollow Camp".into(), kind: 2, flags: 2, radius: 10.0, reputation: None };
         let m_vis_only = read::Marker { form: MARKER_VIS_ONLY, world: 1, pos: [-4096.0, 0.0, 0.0], name: "Lookout Ridge".into(), kind: 3, flags: 1, radius: 10.0, reputation: None };
         let root = WorldMap { root: 1, transform: MapTransform::default(), texture: "root.dds".into(), usable: [2048.0; 2], nw: [-2, 1], se: [1, -2] };
         let mut st = DataState {

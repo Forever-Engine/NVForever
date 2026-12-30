@@ -251,7 +251,26 @@ pub struct CornerMessagesPlugin;
 
 impl Plugin for CornerMessagesPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<CornerMessages>().add_systems(Update, (note_notices, draw).chain().in_set(crate::PlaySet::Ui));
+        app.init_resource::<CornerMessages>()
+            .add_systems(Update, (note_notices, failing_mods, draw).chain().in_set(crate::PlaySet::Ui));
+    }
+}
+
+/// The corner line for a code mod that keeps failing the same way (#10443).
+pub fn failing_mod_text(id: &str) -> String {
+    fnv_util::words::trf("Code mod {id} is not working: it keeps reporting the same error. The log says which.", &[("id", &id)])
+}
+
+/// A code mod whose same warning or error came again and again (fnv-codemod's log
+/// counts, `take_failing_mods`) is named in the corner once a run: its log line is no
+/// longer written each time, so the player is told the mod is not working [design, #10443].
+fn failing_mods(mut told: Local<std::collections::HashSet<String>>, mut corner: ResMut<CornerMessages>) {
+    for (id, line) in fnv_codemod::take_failing_mods() {
+        // Both tiers of one mod (gameplay, visual) can fail: it is named once.
+        if told.insert(id.clone()) {
+            warn!("codemod[{id}]: not working: the same error keeps coming ({line}); the player is told");
+            corner.push(Note::from(failing_mod_text(&id)));
+        }
     }
 }
 
@@ -287,12 +306,12 @@ fn note_notices(mut script: Option<ResMut<crate::script::ScriptState>>, mut corn
 /// or left of it, a mod showing the messages itself): the hand-built area is hidden then
 /// too, its clock running [design: 1000 units, well past any place on the screen].
 fn moved_away(g: &fnv_game::Game) -> bool {
-    ["x", "y"].iter().any(|t| g.ui_tree.get_float(&format!("HUDMainMenu/Messages/{t}")).is_some_and(|v| v < -1000.0 || v > 10000.0))
+    ["x", "y"].iter().any(|t| g.ui_tree.get_float(&format!("HUDMainMenu/Messages/{t}")).is_some_and(|v| !(-1000.0..=10000.0).contains(&v)))
 }
 
 // The area's root; the marker lives with the tile HUD's, which hides it while the HUD is
 // drawn from tiles (`crate::tiles::vanilla::hide_hand_built`).
-pub(crate) use crate::tiles::vanilla::MessagesArea as AreaRoot;
+pub use crate::tiles::vanilla::MessagesArea as AreaRoot;
 
 /// A picture or text that carries the interface's colour, to come and go with the
 /// message, and how strongly it is drawn when the message is fully there.
@@ -344,7 +363,7 @@ fn spawn_area(commands: &mut Commands, note: &Note, kit: &mut Kit, data: Option<
 /// menu open; for a terminal in particular a hypothesis; that the original's timers stop
 /// there is not observed: decision, issue #1239]; while an idle holds the camera (the
 /// opening's wake-up, `crate::player::ViewDriven`): only subtitles then [owner
-/// 2026-10-24]; and while a kill camera plays (`crate::kill_cam`) [owner's playtest
+/// 2026-10-24]; and while a kill camera plays (`nvf_play_photo::kill_cam`) [owner's playtest
 /// request #1034].
 pub(crate) fn held(panel_open: bool, state: Option<crate::PlayState>, driven: bool, kill_cam: bool) -> bool {
     panel_open || state.is_some_and(|s| s != crate::PlayState::Playing) || driven || kill_cam
@@ -366,7 +385,7 @@ fn draw(
     mut kit: Local<crate::interface::Kept<Kit>>,
     state: Option<Res<State<crate::PlayState>>>,
     driven: Option<Res<crate::player::ViewDriven>>,
-    (kill_cam, vats, photo, mut rebuild): (Option<Res<crate::kill_cam::KillCam>>, Option<Res<crate::vats_mode::VatsMode>>, Option<Res<crate::photo_mode::PhotoMode>>, crate::interface::HudRebuild),
+    (kill_cam, vats, photo, mut rebuild): (Option<Res<crate::camera_hooks::KillCamState>>, Option<Res<crate::vats_mode::VatsMode>>, Option<Res<crate::camera_hooks::PhotoModeState>>, crate::interface::HudRebuild),
 ) {
     // The HUD's lengths at the UI scale (`crate::interface::hud_units`, #1631).
     let _hud = crate::interface::hud_units();
@@ -387,7 +406,7 @@ fn draw(
     // (As under a kill camera while the classic VATS style plays its queued attacks.)
     let cut = kill_cam.is_some_and(|k| k.active()) || vats.is_some_and(|v| v.playing_back());
     // Photo mode holds them as a menu does, hidden with their clocks stopped, like the
-    // rest of the HUD (`crate::photo_mode`; its "Photo saved" is its own).
+    // rest of the HUD (`nvf_play_photo::photo_mode`; its "Photo saved" is its own).
     let photo = photo.is_some_and(|p| p.on);
     let held = held(panel.view.is_some(), state.map(|s| *s.get()), driven.is_some_and(|d| d.0), cut || photo);
     let away = script.as_deref().and_then(|s| s.rt.as_ref()).is_some_and(|rt| moved_away(&rt.game));
@@ -457,6 +476,20 @@ fn draw(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_failing_code_mod_is_named_once() {
+        let mut app = App::new();
+        app.init_resource::<CornerMessages>().add_systems(Update, failing_mods);
+        fnv_codemod::mark_failing_mod_for_test("broken-test-mod", "main.luau:3: attempt to index nil with 'clock'");
+        fnv_codemod::mark_failing_mod_for_test("broken-test-mod", "the visual tier's failure");
+        app.update();
+        fnv_codemod::mark_failing_mod_for_test("broken-test-mod", "again");
+        app.update();
+        let corner = app.world().resource::<CornerMessages>();
+        assert_eq!(corner.total(), 1);
+        assert!(failing_mod_text("broken-test-mod").contains("broken-test-mod is not working"));
+    }
 
     fn note(text: &str, seconds: Option<f32>) -> Note {
         Note { text: text.into(), seconds, ..Note::default() }
@@ -957,7 +990,7 @@ End)"#;
             rt.game.run_source(handler, fnv_game::game::RunCtx::default()).unwrap();
         }
         app.world_mut().resource_mut::<CornerMessages>().push(Note {
-            text: "Critical hit on Radroach's torso".into(),
+            text: "Critical hit on Mudroach's torso".into(),
             icon: Some("interface\\icons\\pain.dds".into()),
             seconds: Some(3.5),
             ..Note::default()
@@ -974,7 +1007,7 @@ End)"#;
             }
         };
         assert_eq!(run_query_num(app.world_mut(), "SetFunctionValue (GetModLocalData \"heard\")"), 1.0, "one message, one call");
-        assert_eq!(string(&mut app, "text"), "Critical hit on Radroach's torso");
+        assert_eq!(string(&mut app, "text"), "Critical hit on Mudroach's torso");
         assert_eq!(string(&mut app, "icon"), "interface\\icons\\pain.dds");
         assert_eq!(run_query_num(app.world_mut(), "SetFunctionValue (GetModLocalData \"seconds\")"), 3.5);
 

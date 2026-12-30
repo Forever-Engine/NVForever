@@ -5,14 +5,14 @@
 //! notes: docs/design/live-tools.md.
 //!
 //! - **Two surfaces, one language** [design]: [`Surface::Soft`] keeps Photo Mode's
-//!   borderless, wide-feathered dark sheet (`nvf_play::photo_mode`'s panel, whose sizes
+//!   borderless, wide-feathered dark sheet (`nvf_play_photo::photo_mode`'s panel, whose sizes
 //!   [`look`] takes) [observed: photo_mode.rs]; [`Surface::Framed`] gives utilitarian
 //!   editors a crisp bounded dark panel with a 1-unit HUD hairline border, four corner
 //!   ticks, a tinted header strip, framed inputs and bordered buttons that leave the scene
 //!   beside it un-vignetted. Both share the HUD colour at four brightnesses ([`Tone`]),
 //!   Roboto Condensed and the same focus/row model.
 //! - **The HUD colour, always** [design]: every colour is the live HUD colour
-//!   ([`nvf_play::interface::hud_rgb`]) at a brightness or under an alpha, or black; egui's
+//!   ([`nvf_ui::interface::hud_rgb`]) at a brightness or under an alpha, or black; egui's
 //!   own greys and blues are replaced ([`theme::style`]).
 //! - **One egui point is one interface unit** [design]: [`theme::keep`] sets egui's pixels
 //!   per point to the view's height over 960 times the menu scale, the scale Photo Mode
