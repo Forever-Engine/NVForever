@@ -1347,7 +1347,12 @@ Jason Bright remains open in observer check 8646-jason-bright-player-below.
   AddScriptPackage, ResetAI) is obeyed at once, as before [documented for EvaluatePackage:
   GECK wiki; design: the others]. Asked for by the end script of the talk's last line (a
   Goodbye line that leads nowhere), the talk is over: the package is done first and its end
-  script runs [hypothesis]. The hold is read from the lines being said, so whatever
+  script runs [hypothesis]. ResetAI in a line's end script has the talk again: the talk that
+  ends with that line does not count as the talk of the package begun afresh (#9673)
+  [hypothesis, from the data: at Honest Hearts' arrival `NVDLC02StellaForceGreet` and
+  `NVDLC02JedForceGreet2` each have several Say Once lines, the end scripts of INFO 0x0101118A
+  and 0x01011187 call ResetAI on their speaker, and only the last line, 0x01011189, starts
+  `NVDLC02MQ01` and gives the controls back (documented: the records)]. The hold is read from the lines being said, so whatever
   cuts them (above, and **Cut**) ends it. A Say To line that leads on is the start of such
   a talk: its package lasts until the talk is over [hypothesis; before, for its own line
   only].
