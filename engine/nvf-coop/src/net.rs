@@ -2851,7 +2851,7 @@ impl Session {
         self.reward_early_in.clear();
     }
 
-    fn guest_handle(&mut self, msg: Msg, from: SocketAddr, now: Instant, round: u64) {
+    fn guest_handle(&mut self, mut msg: Msg, from: SocketAddr, now: Instant, round: u64) {
         let Role::Guest { host, token, id, last_heard, last_hello, host_lost, restarting, asked, gone, lobby, name, pw_proof, .. } = &mut self.role else { return };
         if *gone {
             return;
@@ -2962,9 +2962,16 @@ impl Session {
             // A late repeat after we acknowledged part of the stream must not rewind
             // it to an item the host has discarded (#10015). A fresh handshake clears
             // the agreement, and a new Rel epoch resets the stream independently.
-            // [design] A delayed answer from before reassignment may even name
-            // another slot. Keep the agreement during profile verification too.
-            Msg::Welcome { .. } if (id.is_some() || self.pending_welcome.is_some()) && self.host_agreement.is_some() => return,
+            Msg::Welcome { id: given, .. } if self.host_agreement.is_some() => {
+                let slot = self.pending_welcome.as_ref().map(|p| p.given).or(*id);
+                if slot == Some(*given) {
+                    return;
+                }
+                // [design] Retries share a round. If the host reused a slot between
+                // them, either answer could be stale. Ask again before resuming.
+                *id = None;
+                msg = Msg::Who;
+            }
             Msg::Welcome { agreed, .. } => self.host_agreement = Some(agreed.clone()),
             Msg::Full { .. } | Msg::Kicked { .. } => {}
             Msg::Bye { id: 0 } if *restarting => {}

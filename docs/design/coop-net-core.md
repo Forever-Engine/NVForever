@@ -71,14 +71,15 @@ waiting for a page the host has already discarded. Later NPC enables and cell
 changes would then wait forever, even while poses kept arriving. A restart,
 loss, change of host address or Who clears the agreement before the next
 Welcome. Until that Hello goes out, the guest ignores old Welcomes and
-password challenges or refusals. Once it accepts a slot, even provisionally,
-a late Welcome for a different slot cannot replace it. A new reliable epoch
-still starts a fresh stream in its own right.
+password challenges or refusals. If two valid Welcomes for one exchange
+disagree on the slot, either could be stale after slot reuse. The guest
+discards the disputed slot and any partial profile, then sends a fresh
+Hello as it would after Who. A new reliable epoch still starts a fresh stream.
 
 [design] Optional feature 10015 revision 1 distinguishes answers to successive
-rejoins at the same address. After Restarting, Who or loss (including a
-partial profile), a guest that negotiated it picks a fresh nonzero u64 for
-all retries of that exchange. Kind 32 carries that little-endian number
+rejoins at the same address. After Restarting, Who, conflicting Welcomes or
+loss (including a partial profile), a guest that negotiated it picks a fresh
+nonzero u64 and reuses it for retries. Kind 32 carries that little-endian number
 and one complete Hello, PasswordReply, PasswordRequest, WrongPassword,
 Full or Welcome. The host checks the enclosed request as usual, selects
 the feature again and echoes the number. This correlates replies only.

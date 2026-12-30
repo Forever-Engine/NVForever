@@ -584,12 +584,16 @@ fn a_reassigned_slot_waits_for_the_profile_before_host_back_or_state() {
     g.tick(now);
     offer_slot(&mut g, 2, now);
     // The old slot's answer arrives while the new one still awaits its profile.
+    let disputed = g.exchange.round;
     offer_slot(&mut g, 1, now);
     let seq = g.seq;
     g.tick(now);
+    assert_ne!(g.exchange.round, disputed);
+    finish_profile(&mut g, vec![], now);
     assert_eq!(g.id(), None);
     assert_eq!(g.seq, seq);
     assert!(g.take_events().is_empty());
+    offer_slot(&mut g, 2, now);
     finish_profile(&mut g, vec![], now);
     assert_eq!(g.id(), Some(2));
     assert_eq!(g.take_events(), [Event::HostBack, Event::Welcomed(2)]);
@@ -673,6 +677,70 @@ fn a_delayed_first_welcome_cannot_answer_who_after_slot_reuse() {
     assert!(g.host_agreement.is_none());
     g.tick(later);
     assert_eq!(g.id(), Some(2));
+}
+
+#[test]
+fn conflicting_welcomes_after_slot_reuse_need_a_fresh_hello() {
+    for numbered in [true, false] {
+        let hub = Hub::new();
+        let mut host = Session::host_on(Box::new(hub.endpoint(addr(1))), Box::new(secret()));
+        if !numbered {
+            host.offer.without(features::REJOIN);
+        }
+        let mut g = guest(&hub, 2);
+        host.set_join_profile("0.9.2", &[]);
+        g.set_join_profile("0.9.2", &[]);
+        let now = Instant::now();
+        g.tick(now);
+        host.tick(now);
+        g.tick(now);
+        assert_eq!(g.id(), Some(1));
+
+        // Hold the first answer to the rejoin. Lose its profile and the kick notices.
+        host.sock_send(&Msg::Restarting, addr(2));
+        g.tick(now);
+        assert!(g.take_events().contains(&Event::HostRestarting));
+        let disputed = g.exchange.round;
+        assert_eq!(disputed != 0, numbered);
+        host.tick(now);
+        let mut buf = [0; 1500];
+        let (n, _) = g.transport.recv_from(&mut buf).unwrap().unwrap();
+        let delayed = buf[..n].to_vec();
+        assert!(host.kick(1, false));
+        while g.transport.recv_from(&mut buf).unwrap().is_some() {}
+
+        // Another guest takes slot 1 before the retry. Deliver the old answer
+        // first, then the host's slot 2 answer and profile for the same round.
+        let later = now + HELLO_EVERY;
+        let mut other = guest(&hub, 3);
+        other.set_state(state(42.0));
+        other.tick(later);
+        g.tick(later);
+        assert_eq!(g.exchange.round, disputed);
+        host.tick(later);
+        assert_eq!(host.peer_at(addr(3)), Some(1));
+        assert_eq!(host.peer_at(addr(2)), Some(2));
+        g.handle(&delayed, addr(1), later);
+        assert_eq!(g.pending_welcome.as_ref().unwrap().given, 1);
+        g.tick(later);
+        assert_eq!(g.id(), None);
+        assert!(g.host_agreement.is_none() && g.pending_welcome.is_none());
+        assert!(g.take_events().is_empty());
+        assert_eq!(g.exchange.round != 0, numbered);
+        if numbered {
+            assert_ne!(g.exchange.round, disputed);
+        }
+
+        // The fresh Hello reaches the host before the other player's state.
+        other.tick(later);
+        host.tick(later);
+        g.tick(later);
+        assert_eq!(g.id(), host.peer_at(addr(2)));
+        let events = g.take_events();
+        assert!(events.contains(&Event::HostBack));
+        assert!(events.contains(&Event::Welcomed(2)));
+        assert!(events.iter().any(|e| matches!(e, Event::State { id: 1, .. })));
+    }
 }
 
 #[test]
@@ -833,7 +901,15 @@ fn an_answer_before_the_requested_hello_cannot_settle_the_old_slot() {
     offer_slot(&mut g, 2, now);
     finish_profile(&mut g, vec![], now);
     assert_eq!(g.id(), Some(2));
+    // A conflict can also arrive after the profile completed.
     offer_slot(&mut g, 1, now);
+    assert_eq!(g.id(), None);
+    assert!(g.host_agreement.is_none());
+    g.tick(now);
+    assert_ne!(g.exchange.round, round);
+    offer_slot(&mut g, 2, now);
+    assert_eq!(g.id(), None);
+    finish_profile(&mut g, vec![], now);
     assert_eq!(g.id(), Some(2));
 }
 
@@ -878,8 +954,6 @@ fn a_late_welcome_after_a_load_does_not_strand_scene_actors() {
     offer_slot(&mut g, 2, now);
     // A copy from before the load still proves the same token.
     g.handle(&encode(&old), addr(1), now);
-    // Even a conflicting answer with the current number cannot rewind the stream.
-    offer_slot(&mut g, 1, now);
     assert_eq!(g.id(), Some(2));
     assert!(g.pending_welcome.is_none());
     assert!(g.take_events().is_empty());
