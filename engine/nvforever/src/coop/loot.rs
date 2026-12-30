@@ -332,14 +332,19 @@ pub(super) fn tick(
     }
 }
 
-/// The full menu takes precedence. Quick Loot can show a body's items on its ash pile.
+/// The full menu takes precedence. Quick Loot can show a body's items on its ash pile. Its
+/// list stays away from what is empty in this game; that is asked for too, as the host's may
+/// hold something [design].
 fn open_container(active: Option<&ActiveMenu>, quick: Option<&QuickLoot>) -> Option<u32> {
     match active.and_then(|a| a.0.as_ref()) {
         Some(m) => match m.mode {
             Mode::Container(rf) if m.steal.is_none() => Some(rf.0),
             _ => None,
         },
-        None => quick.and_then(|q| q.shown.as_ref()).filter(|s| s.kind != Kind::Pocket).map(|s| s.holder.0),
+        None => quick.and_then(|q| match &q.shown {
+            Some(s) => (s.kind != Kind::Pocket).then_some(s.holder.0),
+            None => q.empty_in.map(|r| r.0),
+        }),
     }
 }
 
@@ -1207,6 +1212,32 @@ mod tests {
             quick.shown.as_mut().unwrap().kind = Kind::Pocket;
             assert_eq!(open_container(None, Some(&quick)), None);
         }
+    }
+
+    #[test]
+    fn a_container_empty_in_this_game_only_is_asked_for_and_filled() {
+        let mut script = nvf_play::script::fixtures::over_plugins(&[]);
+        let (mut guest, mut host) = (host_world(), host_world());
+        let (mut gs, mut hs) = (State::default(), State::default());
+        let full = held(&mut host, CAN);
+        assert!(!full.is_empty());
+        let mut quick = nvf_play::quick_loot::fixture(&mut guest, script.rt.as_mut().unwrap(), FormId(CAN), Kind::Container);
+        for (&base, &n) in &full {
+            guest.world.remove_item(FormId(CAN), FormId(base), n).unwrap();
+        }
+        // No list on it, only the prompt.
+        quick.shown = None;
+        assert_eq!(open_container(None, Some(&quick)), None);
+        quick.empty_in = Some(FormId(CAN));
+        let current = open_container(None, Some(&quick));
+        let asked = guest_tick(&mut gs, &mut guest, None, true, current, vec![]);
+        assert_eq!(asked, vec![Loot::Open { reference: CAN }]);
+        let stock = decide(&mut hs, &mut host, true, vec![(0, asked[0].clone())]);
+        assert!(guest_tick(&mut gs, &mut guest, None, true, current, menus(stock)).is_empty());
+        assert_eq!(held(&mut guest, CAN), full);
+        assert_eq!(held(&mut host, CAN), full);
+        // Private copies are not asked for.
+        assert!(guest_tick(&mut State::default(), &mut guest, None, false, current, vec![]).is_empty());
     }
 
     use nvf_coop::rel::{MAX_UNACKED, Reliable};

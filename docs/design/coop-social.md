@@ -367,6 +367,8 @@ ends. Issue #7762 (superseding #6567).
   read-only rather than wiping it. A body the guest's own game never gave a death item to
   (#6222) therefore shows the host's contents when accepted: the host's copy is the truth, whatever
   the guest's copy held. Closing an accepted open is `Loot::Close`.
+  Quick Loot shows no list on what is empty in the guest's own game. The guest asks about it all the
+  same while the crosshair is on it, and the list opens once the host's items are in [design].
 - **A take or a put** is a request the host validates (the form is an item, the count is there, the
   guest is within reach) and applies to its one copy, answering the asker with what it applied
   (`Loot::Result`) and every other guest looking at the same container with the change (`Loot::Delta`),
