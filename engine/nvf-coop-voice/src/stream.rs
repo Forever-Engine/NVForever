@@ -165,7 +165,8 @@ impl Iterator for VoiceStreamDecoder {
             return Some(0.0);
         }
         // Keep at least a release's worth in hand, so the end is always seen coming.
-        if self.block.len() <= RELEASE || !self.playing {
+        // The count includes our block. When it holds the entire tail, skip the empty lock.
+        if (self.block.len() <= RELEASE || !self.playing) && self.line.queued() > self.block.len() {
             self.top_up();
         }
         if !self.playing {
@@ -346,6 +347,7 @@ mod tests {
         let n = PREROLL + 3 * 960;
         line.push(&tone(0, n));
         let out: Vec<f32> = (0..n + 500).map(|_| d.next().unwrap()).collect();
+        assert!(d.locks <= 10, "the release must not lock per sample: {}", d.locks);
         assert!(largest_step(&out) <= max_step(), "no step in the wave: {}", largest_step(&out));
         // The ring ran dry part way: the last played samples fall to nothing, and silence follows.
         assert!(out[n - 1].abs() < 0.8 / RELEASE as f32 + 1e-6, "the last sample is at the ramp's foot: {}", out[n - 1]);

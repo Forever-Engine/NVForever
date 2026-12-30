@@ -42,25 +42,36 @@ impl Gate {
 pub const EDGE_RAMP: usize = (RATE as usize) / 200;
 
 /// The edges of what the [`Gate`] lets through, shaped so the far end never hears the wave
-/// start or stop on a step (#7470) [design]. Frames go out one frame late:
-/// - when the gate opens, the frame before it (held back, under the threshold or before
-///   the key went down) goes first, faded in over its length, so the start of a word is
-///   not cut and the voice rises from nothing;
-/// - when the gate closes, the frame that closed it goes last, faded out over its length.
+/// start or stop on a step (#7470) [design]. Frames go out one frame late.
+/// Push to Talk fades only admitted frames. Open Mic can also fade in the
+/// preceding frame and fade out the frame that closes the gate.
 ///
 /// A gate that opens again at once (no frame held back) fades its first frame in over
 /// [`EDGE_RAMP`].
 #[derive(Debug, Default)]
 pub struct GateEdges {
+    mode: TalkMode,
     held: Option<Vec<f32>>,
     sending: bool,
 }
 
 impl GateEdges {
-    /// One frame and the gate's answer for it; `send` gets each frame to encode, in order.
-    pub fn feed(&mut self, frame: Vec<f32>, open: bool, mut send: impl FnMut(&[f32])) {
+    /// One Open Mic frame with room for padding. Send each output frame in order.
+    pub fn feed(&mut self, frame: Vec<f32>, open: bool, send: impl FnMut(&[f32])) {
+        self.feed_input(TalkMode::OpenMic, 0, frame, open, send);
+    }
+
+    /// Shape one captured frame. Only Open Mic may send audio outside the gate.
+    /// A batch can emit one extra frame only if it starts with a held frame
+    /// and ends on a close. In that case fade the held frame instead of adding
+    /// a tail beyond the lane's burst limit.
+    pub(super) fn feed_input(&mut self, mode: TalkMode, index: usize, frame: Vec<f32>, open: bool, mut send: impl FnMut(&[f32])) {
+        if self.mode != mode {
+            *self = Self { mode, ..Self::default() };
+        }
+        let pad = mode == TalkMode::OpenMic;
         match (self.sending, open) {
-            (false, false) => self.held = Some(frame),
+            (false, false) => self.held = pad.then_some(frame),
             (false, true) => {
                 self.sending = true;
                 match self.held.replace(frame) {
@@ -83,13 +94,20 @@ impl GateEdges {
             }
             (true, false) => {
                 self.sending = false;
-                if let Some(last) = self.held.take() {
+                let tail = pad && index + 1 < super::CAPTURE_BATCH;
+                if let Some(mut last) = self.held.take() {
+                    if !tail {
+                        let start = last.len().saturating_sub(EDGE_RAMP);
+                        fade(&mut last[start..], false, EDGE_RAMP);
+                    }
                     send(&last);
                 }
-                let mut end = frame;
-                let n = end.len();
-                fade(&mut end, false, n);
-                send(&end);
+                if tail {
+                    let mut end = frame;
+                    let n = end.len();
+                    fade(&mut end, false, n);
+                    send(&end);
+                }
             }
         }
     }
@@ -399,7 +417,10 @@ mod tests {
             e.feed(tone_frame(k), true, |f| out.push(f.to_vec()));
         }
         // The first frame sent is the first fed, faded in at its start; the rest as they were.
-        assert!(out[0][0].abs() < 1e-6);
+        assert_eq!(out.len(), 5);
+        assert_eq!(out[0][0], 0.0);
+        let middle = EDGE_RAMP / 2 + 1;
+        assert!((out[0][middle] - tone_frame(0)[middle] * middle as f32 / EDGE_RAMP as f32).abs() < 1e-6);
         assert_eq!(out[0][EDGE_RAMP..], tone_frame(0)[EDGE_RAMP..]);
         for (k, f) in out.iter().enumerate().skip(1) {
             assert_eq!(*f, tone_frame(k));
@@ -409,11 +430,40 @@ mod tests {
     #[test]
     fn push_to_talk_edges_are_faded_too() {
         let mut g = Gate::default();
-        let held = [false, true, true, true, false, false, true, true, false];
-        let answers: Vec<bool> = held.iter().map(|&h| g.open(TalkMode::PushToTalk, 0.5, DEFAULT_THRESHOLD, h)).collect();
-        for run in shape(&answers) {
-            assert!(run[0].abs() < 1e-6 && run.last().unwrap().abs() < 1e-6);
+        let mut edges = GateEdges::default();
+        let mut sent = Vec::new();
+        for held in [false, true, true, true, false, false, true, false] {
+            let open = g.open(TalkMode::PushToTalk, 0.5, DEFAULT_THRESHOLD, held);
+            let value = if held { 0.5 } else { -1.0 };
+            edges.feed_input(TalkMode::PushToTalk, 0, vec![value; FRAME], open, |f| sent.push(f.to_vec()));
         }
+        assert_eq!(sent.len(), 4);
+        assert!(sent.iter().flatten().all(|&v| v >= 0.0));
+        assert_eq!(sent[1], vec![0.5; FRAME]);
+        for i in [0, 3] {
+            assert_eq!(sent[i][0], 0.0);
+            assert_eq!(sent[i][EDGE_RAMP / 2], 0.25);
+        }
+        for i in [2, 3] {
+            assert_eq!(sent[i][FRAME - 1], 0.0);
+            assert_eq!(sent[i][FRAME - EDGE_RAMP], 0.5);
+        }
+    }
+
+    #[test]
+    fn switching_modes_discards_the_previous_modes_held_frame() {
+        let mut edges = GateEdges::default();
+        let mut sent = Vec::new();
+        for (mode, open, value) in [
+            (TalkMode::OpenMic, false, -1.0),
+            (TalkMode::PushToTalk, true, 0.5),
+            (TalkMode::PushToTalk, true, 0.75),
+            (TalkMode::OpenMic, true, 0.25),
+        ] {
+            edges.feed_input(mode, 0, vec![value; FRAME], open, |f| sent.push(f.to_vec()));
+        }
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0][FRAME / 2], 0.5);
     }
 
     #[test]

@@ -104,6 +104,8 @@ const SPEAKING_HOLD: f32 = 0.3;
 const STOP_AFTER: f32 = 1.0;
 /// Most 20 ms ticks played in one game frame, so a stall does not decode a burst [design].
 const MAX_TICKS: u32 = 5;
+/// At most the lane's ten-packet burst per capture update (nvf_coop::voice::VOICE_BURST).
+const CAPTURE_BATCH: usize = 10;
 /// Duration of one codec frame [design].
 const TICK_SECS: f32 = codec::FRAME as f32 / codec::RATE as f32;
 /// Release a short run after one jitter target's worth of quiet [design].
@@ -218,14 +220,31 @@ pub fn load_wav(path: &std::path::Path) -> Result<Vec<Vec<f32>>, String> {
 
 /// A mute belongs to the player in a slot, not to the slot: it ends when that player leaves the
 /// game (or the lobby ends), so whoever takes the id next is not muted.
-fn forget_left(mates: Res<SocialMates>, mut chat: ResMut<VoiceChat>) {
-    if chat.muted.is_empty() {
-        return;
+fn forget_left(
+    mut commands: Commands,
+    mates: Res<SocialMates>,
+    mut chat: ResMut<VoiceChat>,
+    mut remotes: ResMut<Remotes>,
+    mut resets: MessageReader<VoiceReset>,
+    mut restarting: Local<BTreeSet<u8>>,
+) {
+    for reset in resets.read() {
+        if let Some(mut old) = remotes.by_player.remove(&reset.player) {
+            old.retire_sound(&mut commands, reset.player, "voice reset");
+        }
+        if reset.left {
+            chat.muted.remove(&reset.player);
+            restarting.remove(&reset.player);
+        } else if chat.muted.contains(&reset.player) {
+            // restart_peer clears poses. The same player may be absent for many updates.
+            restarting.insert(reset.player);
+        }
     }
-    let me = mates.me.is_some();
-    if !me || chat.muted.iter().any(|id| !mates.mates.iter().any(|m| m.id == *id)) {
-        let keep: BTreeSet<u8> = if me { chat.muted.iter().copied().filter(|id| mates.mates.iter().any(|m| m.id == *id)).collect() } else { BTreeSet::new() };
-        chat.muted = keep;
+    let present = |id: &u8| mates.mates.iter().any(|m| m.id == *id);
+    restarting.retain(|id| mates.me.is_some() && chat.muted.contains(id) && !present(id));
+    let keep = |id: &u8| mates.me.is_some() && (present(id) || restarting.contains(id));
+    if chat.muted.iter().any(|id| !keep(id)) {
+        chat.muted.retain(keep);
     }
 }
 
@@ -320,7 +339,7 @@ fn send(
         if let Ok(mut t) = t.lock() {
             let start = *t.started.get_or_insert(now);
             let due = ((now - start) * 50.0) as u64;
-            while t.sent < due && frames.len() < 10 {
+            while t.sent < due && frames.len() < CAPTURE_BATCH {
                 let i = (t.sent % t.frames.len() as u64) as usize;
                 frames.push(t.frames[i].clone());
                 t.sent += 1;
@@ -370,21 +389,20 @@ fn send(
             _ => {}
         }
         if let Some(c) = s.capture.as_ref() {
-            frames.extend(c.frames.try_iter().take(10));
+            frames.extend(c.frames.try_iter().take(CAPTURE_BATCH));
         }
     }
     let held = test.is_some() || push_to_talk_down(&input);
     let gain = chat.mic_gain();
     let s = &mut *s;
-    for frame in frames {
+    for (index, frame) in frames.into_iter().enumerate() {
         let loud: Vec<f32> = frame.iter().map(|x| talk::soft_clip(x * gain)).collect();
         let level = talk::rms(&loud).sqrt();
         s.meter.feed(talk::rms(&loud));
         let open = s.gate.open(chat.mode, level, chat.threshold, held);
-        // The gate's edges are faded (and a frame of lead-in sent), so the far end never
-        // hears the voice start or stop on a step (#7470).
+        // Only Open Mic may include audio from outside the open gate (#7470).
         let (encoder, sent) = (&mut s.encoder, &mut s.sent);
-        s.edges.feed(loud, open, |f| {
+        s.edges.feed_input(chat.mode, index, loud, open, |f| {
             let Some(enc) = encoder.as_mut() else { return };
             let pcm: Vec<i16> = f.iter().map(|&v| talk::to_i16(v)).collect();
             match enc.encode(&pcm) {
@@ -447,6 +465,17 @@ pub struct Remotes {
     by_player: HashMap<u8, Remote>,
 }
 
+/// A slot can change hands between two updates of the roster.
+#[derive(Message)]
+pub struct VoiceReset {
+    pub player: u8,
+    pub left: bool,
+}
+
+/// Read the link's resets and frames after the roster has caught up.
+#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
+pub struct VoicePlayback;
+
 /// The mark of a speaker's sound.
 #[derive(Component)]
 pub struct VoiceSound {
@@ -474,6 +503,9 @@ fn hear(
     let now = time.elapsed_secs();
     let dt = time.delta_secs().min(0.25);
     let listening = chat.enabled && mates.me.is_some();
+    // An unposed speaker has no sound yet. Expire it before a packet refreshes
+    // its timestamp or a first pose promotes it to a present speaker.
+    remotes.by_player.retain(|_, r| r.was_present || now - r.received_at < STOP_AFTER);
     for m in incoming.read() {
         // Voice Chat off: nothing is heard; a muted player's frames are not even kept.
         if !listening || Some(m.player) == mates.me || chat.muted.contains(&m.player) {
@@ -489,6 +521,9 @@ fn hear(
                 v.insert(Remote { jitter: JitterBuffer::new(), decoder, line: VoiceLine::default(), cushion: Cushion::default(), owed: 0.0, received_at: now, was_present: false, heard_at: f32::MIN, entity: None, room: None, unwanted_since: None, frames: 0, announced: false })
             }
         };
+        if now - r.received_at >= SHORT_RUN_WAIT {
+            r.jitter.resume_after_gap(m.seq);
+        }
         r.jitter.push(m.seq, m.data.clone());
         r.received_at = now;
     }
@@ -496,8 +531,7 @@ fn hear(
     // state immediately so a reused slot cannot inherit their decoder or PCM.
     remotes.by_player.retain(|&id, r| {
         let there = mates.mates.iter().any(|m| m.id == id);
-        let waiting = !r.was_present && now - r.received_at < STOP_AFTER;
-        let keep = listening && !chat.muted.contains(&id) && (there || waiting);
+        let keep = listening && !chat.muted.contains(&id) && (there || !r.was_present);
         if !keep {
             r.retire_sound(&mut commands, id, "voice stopped");
         }
@@ -629,8 +663,9 @@ impl Plugin for CoopVoicePlugin {
             .init_resource::<Remotes>()
             .add_message::<VoiceOut>()
             .add_message::<VoiceIn>()
+            .add_message::<VoiceReset>()
             .add_audio_source::<Panned<VoiceStream>>()
-            .add_systems(Update, (forget_left, send, hear).chain().in_set(nvf_play::PlaySet::Ui));
+            .add_systems(Update, (send, forget_left.in_set(VoicePlayback), hear).chain().in_set(nvf_play::PlaySet::Ui));
         settings::register(app);
         icon::build(app);
     }
@@ -687,7 +722,8 @@ mod tests {
             .init_resource::<SocialMates>()
             .init_resource::<Assets<Panned<VoiceStream>>>()
             .add_message::<VoiceIn>()
-            .add_systems(Update, hear);
+            .add_message::<VoiceReset>()
+            .add_systems(Update, (forget_left, hear).chain());
         app.world_mut().resource_mut::<VoiceChat>().enabled = true;
         app.world_mut().resource_mut::<SocialMates>().me = Some(0);
         app
@@ -867,6 +903,50 @@ mod tests {
     }
 
     #[test]
+    fn a_second_short_press_is_not_lost_to_trailing_concealment() {
+        use bevy::audio::Decodable;
+        let mut app = hear_only();
+        add_listener(&mut app);
+        let mut encoder = codec::Encoder::new().unwrap();
+        let tick = |app: &mut App, ms| {
+            app.world_mut().resource_mut::<Time<Real>>().advance_by(std::time::Duration::from_millis(ms));
+            app.update();
+        };
+        for seq in 0..3 {
+            packet(&mut app, seq, encoder.encode(&codec::tests::tone(seq as usize)).unwrap());
+        }
+        tick(&mut app, 0);
+        tick(&mut app, 100);
+        let line = app.world().resource::<Remotes>().by_player[&1].line.clone();
+        let mut audio = VoiceStream(line.clone()).decoder();
+        assert_eq!(line.queued(), stream::PREROLL);
+        let mut drain = || audio.by_ref().take(codec::FRAME).fold(0.0f32, |peak, s| peak.max(s.abs()));
+        for _ in 0..4 {
+            drain();
+            tick(&mut app, 20);
+        }
+        assert_eq!(app.world().resource::<Remotes>().by_player[&1].jitter.stats.concealed, 3);
+        drain();
+        for seq in 3..6 {
+            packet(&mut app, seq, encoder.encode(&codec::tests::tone(seq as usize)).unwrap());
+        }
+        tick(&mut app, 20);
+        let r = &app.world().resource::<Remotes>().by_player[&1];
+        assert_eq!(r.jitter.stats.late, 0);
+        // Drain the first run's remaining concealment before measuring the second.
+        drain();
+        tick(&mut app, 20);
+        let mut peak = 0.0f32;
+        for _ in 0..8 {
+            peak = peak.max(drain());
+            tick(&mut app, 20);
+        }
+        assert!(peak > 0.0);
+        let r = &app.world().resource::<Remotes>().by_player[&1];
+        assert_eq!(r.frames - u64::from(r.jitter.stats.concealed), 6);
+    }
+
+    #[test]
     fn muting_discards_a_short_run_before_release() {
         let mut app = hear_only();
         add_listener(&mut app);
@@ -889,6 +969,66 @@ mod tests {
         app.world_mut().resource_mut::<SocialMates>().mates.clear();
         app.update();
         assert!(app.world().resource::<Remotes>().by_player.is_empty());
+    }
+
+    #[test]
+    fn a_first_pose_cannot_revive_expired_voice() {
+        for fresh in [false, true] {
+            let mut app = hear_only();
+            let data = codec::Encoder::new().unwrap().encode(&codec::tests::tone(0)).unwrap();
+            for seq in 0..3 {
+                packet(&mut app, seq, data.clone());
+            }
+            app.update();
+            app.world_mut().resource_mut::<Time<Real>>().advance_by(std::time::Duration::from_millis(1100));
+            add_listener(&mut app);
+            if fresh {
+                packet(&mut app, 3, data);
+            }
+            app.update();
+            let remotes = &app.world().resource::<Remotes>().by_player;
+            assert_eq!(remotes.contains_key(&1), fresh);
+            if fresh {
+                assert_eq!(remotes[&1].frames, 0);
+                assert!(remotes[&1].jitter.active());
+            }
+        }
+    }
+
+    #[test]
+    fn slot_reuse_without_a_roster_gap_starts_with_fresh_audio() {
+        let mut listener = Listener::new();
+        let old = listener.remote().line.clone();
+        listener.app.world_mut().write_message(VoiceReset { player: 1, left: true });
+        packet(&mut listener.app, 0, listener.data.clone());
+        listener.app.update();
+        assert_eq!(old.gain(), 0.0);
+        assert_eq!(listener.remote().frames, 0);
+        assert!(listener.remote().jitter.active());
+        assert_eq!(listener.remote().jitter.stats.late, 0);
+        assert_eq!(listener.remote().line.queued(), 0);
+    }
+
+    #[test]
+    fn a_mute_survives_a_restart_pose_gap_but_not_slot_reuse() {
+        let mut app = hear_only();
+        add_listener(&mut app);
+        app.world_mut().resource_mut::<VoiceChat>().muted.insert(1);
+        app.world_mut().resource_mut::<SocialMates>().mates.clear();
+        app.world_mut().write_message(VoiceReset { player: 1, left: false });
+        app.update();
+        app.update();
+        add_listener(&mut app);
+        packet(&mut app, 0, vec![1]);
+        app.update();
+        assert!(app.world().resource::<VoiceChat>().muted.contains(&1));
+        assert!(app.world().resource::<Remotes>().by_player.is_empty());
+
+        app.world_mut().write_message(VoiceReset { player: 1, left: true });
+        packet(&mut app, 0, vec![1]);
+        app.update();
+        assert!(!app.world().resource::<VoiceChat>().muted.contains(&1));
+        assert!(app.world().resource::<Remotes>().by_player.contains_key(&1));
     }
 
     #[test]
@@ -943,6 +1083,27 @@ mod tests {
     }
 
     #[test]
+    fn open_mic_closing_on_the_tenth_input_fades_without_an_eleventh_packet() {
+        let mode = TalkMode::OpenMic;
+        let mut gate = Gate::default();
+        let mut edges = GateEdges::default();
+        // One quiet frame has already spent the first tick of the hang.
+        for level in [1.0, 0.01] {
+            let open = gate.open(mode, level, DEFAULT_THRESHOLD, false);
+            edges.feed_input(mode, 0, vec![level; codec::FRAME], open, |_| {});
+        }
+        let mut sent = Vec::new();
+        for index in 0..10 {
+            let open = gate.open(mode, 0.01, DEFAULT_THRESHOLD, false);
+            edges.feed_input(mode, index, vec![0.01; codec::FRAME], open, |f| sent.push(f.to_vec()));
+        }
+        assert_eq!(sent.len(), 10);
+        assert_eq!(sent[9][codec::FRAME - talk::EDGE_RAMP], 0.01);
+        assert_eq!(sent[9][codec::FRAME - 1], 0.0);
+        assert!(!edges.sending());
+    }
+
+    #[test]
     fn resetting_the_input_drops_the_delayed_frame_and_open_mic_hang() {
         let mut sender = Sender::default();
         assert!(sender.gate.open(TalkMode::OpenMic, 1.0, 0.2, false));
@@ -975,8 +1136,7 @@ mod tests {
     #[test]
     fn a_mute_ends_when_the_player_leaves() {
         use nvf_play::coop_mates::Mate;
-        let mut app = App::new();
-        app.init_resource::<VoiceChat>().init_resource::<SocialMates>().add_systems(Update, forget_left);
+        let mut app = hear_only();
         app.world_mut().resource_mut::<SocialMates>().me = Some(1);
         app.world_mut().resource_mut::<SocialMates>().mates = vec![Mate { id: 2, ..default() }, Mate { id: 3, ..default() }];
         app.world_mut().resource_mut::<VoiceChat>().muted = [2, 3].into();

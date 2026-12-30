@@ -10,7 +10,8 @@
 //!   in-band redundancy ([`Playout::Recover`], Opus FEC);
 //! - when both are missing, the decoder's own concealment ([`Playout::Conceal`]), for at
 //!   most [`MAX_CONCEAL`] frames in a row, then the stream is over ([`Playout::Silence`]);
-//! - a frame that arrives after its tick has passed is late and dropped.
+//! - a frame that arrives after its tick has passed is dropped, except when the
+//!   next consecutive packet starts a new run after a quiet gap and trailing PLC.
 //!
 //! A run that falls behind (more than [`MAX_DEPTH`] frames held) skips its oldest frames
 //! to catch up. A frame far ahead of what is expected, or any frame after the stream has
@@ -172,6 +173,14 @@ impl JitterBuffer {
         }
     }
 
+    /// A closed send gate uses no sequence numbers. After a quiet gap, the
+    /// next consecutive packet may already have been guessed by trailing PLC.
+    pub(super) fn resume_after_gap(&mut self, seq: u16) {
+        if self.lost_run > 0 && self.slots.is_empty() && seq == self.next.wrapping_sub(self.lost_run as u16) {
+            self.restart(seq);
+        }
+    }
+
     /// One 20 ms tick of playout.
     pub fn pop(&mut self) -> Playout {
         match self.state {
@@ -313,6 +322,23 @@ mod tests {
         b.push(0, pkt(0));
         b.push(1, pkt(1));
         assert_eq!(b.stats.late, 2);
+        assert_eq!(b.pop(), Playout::Frame(pkt(2)));
+    }
+
+    #[test]
+    fn a_gap_can_resume_at_the_first_concealed_sequence_across_wrap() {
+        let mut b = JitterBuffer::new();
+        b.push(u16::MAX - 1, pkt(1));
+        b.release_short_run();
+        assert_eq!(b.pop(), Playout::Frame(pkt(1)));
+        assert_eq!(b.pop(), Playout::Conceal);
+        assert_eq!(b.pop(), Playout::Conceal);
+        b.resume_after_gap(u16::MAX - 1);
+        b.push(u16::MAX - 1, pkt(1));
+        assert_eq!(b.stats.late, 1, "a frame already played stays late");
+        b.resume_after_gap(u16::MAX);
+        b.push(u16::MAX, pkt(2));
+        b.release_short_run();
         assert_eq!(b.pop(), Playout::Frame(pkt(2)));
     }
 
