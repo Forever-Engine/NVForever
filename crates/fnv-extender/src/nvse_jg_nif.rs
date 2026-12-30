@@ -181,6 +181,7 @@ pub(crate) fn call(g: &mut Game, ctx: &RunCtx, name: &str, subject: Option<FormI
         // (`tools/capture/nvse/catalogs/wave6_t2_observed_matches.json`):
         // `bndMiss(sz=4,0.0,0.0,0.0,0.0)`; hypothesis: empty array before 3D tree].
         "getnibound" => {
+            g.scene.set_needs_bounds(true);
             let Some(r) = on else { return Some(Ok(XVal::Array(0))) };
             let block = text(args, 0);
             fn bound(g: &mut Game, r: FormId, n: &str) -> Option<[f32; 4]> {

@@ -224,7 +224,7 @@ pub struct PhysState {
     under_landscape: HashSet<u32>,
     pub stats: PhysStats,
     /// Feet before the last fixed step (the camera interpolates from it).
-    pub(crate) prev_feet: [f32; 3],
+    pub prev_feet: [f32; 3],
     /// The worldspace's persistent references by the grid square they stand in (shared
     /// with a staged place's state in the same worldspace, [`PhysState::staged_like`]).
     persistent_by_grid: Arc<HashMap<(i32, i32), Vec<u32>>>,
@@ -1523,8 +1523,8 @@ impl PhysState {
         game: &mut fnv_game::Game<'_>,
         target_ref: fnv_sim::FormId,
         enabled: bool,
-    ) -> Result<bool, crate::codemod_p2b::RagdollError> {
-        crate::codemod_p2b::set_ragdoll(sim, self, game, target_ref, enabled)
+    ) -> Result<bool, crate::codemod_hooks::RagdollError> {
+        crate::codemod_hooks::set_ragdoll(sim, self, game, target_ref, enabled)
     }
 
     /// Sweep a vertical capsule from feet `from` to feet `to` with optional excluded actor/ref.
@@ -2390,6 +2390,9 @@ impl PhysState {
                 }
             }
         }
+        // A guest's drop that got no body here (far from the host) does not set off the
+        // trap it lies on when its cell loads later (`PhysWorld::will_have_fallen`).
+        self.world.not_fallen(id);
     }
 
     /// Created reference `id` is gone and its number may be another's by now (a co-op host
@@ -3663,7 +3666,7 @@ fn travel(
     mut player: ResMut<Player>,
     mut location: ResMut<Location>,
     mut seat: ResMut<crate::furniture::PlayerSeat>,
-    p3b: Option<Res<crate::codemod_p3b::Phase3bBridge>>,
+    p3b: Option<Res<crate::codemod_hooks::CodemodWorldHooks>>,
     mut beside: Option<ResMut<crate::player::beside::BesideHost>>,
 ) {
     let Some(t) = msgs.read().last().copied() else { return };
@@ -3696,16 +3699,16 @@ fn travel(
     let mut installed_shell_trimesh = false;
     let mut shell_default_spawn: Option<[f32; 3]> = None;
     if let Some(ref bridge3b) = p3b {
-        bridge3b.on_travel(to);
+        bridge3b.0.on_phys_travel(to);
         if let Some(int_id) = to.interior {
-            if let Some(cell) = bridge3b.interior_cell_by_form(int_id) {
-                shell_default_spawn = Some(cell.spec.default_spawn.pos);
-                if let Some(ref shell) = cell.spec.shell_asset {
-                    match bridge3b.get_prepared_shell_collision(&cell.owner.mod_id, shell) {
+            if let Some(cell) = bridge3b.0.interior_cell_by_form(int_id) {
+                shell_default_spawn = Some(cell.default_spawn_pos);
+                if let Some(ref shell) = cell.shell_asset {
+                    match bridge3b.0.prepared_shell_collision(&cell.owner_mod_id, shell) {
                         Ok(Some(coll)) => {
                             if !coll.indices.is_empty()
                                 && phys.world.add_static_trimesh(
-                                    crate::codemod_p3b::INTERIOR_SHELL_COLLIDER_FORM_ID,
+                                    crate::codemod_hooks::consts::INTERIOR_SHELL_COLLIDER_FORM_ID,
                                     &coll.verts,
                                     &coll.indices,
                                 )
@@ -3716,20 +3719,17 @@ fn travel(
                         Ok(None) => {}
                         Err(err) => {
                             warn!("world-builder: shell collision prep failed on travel to {int_id:08X} ({shell}): {err}");
-                            bridge3b.fail_travel_for_cell(
-                                int_id,
-                                crate::codemod_p3b::FailureReason::InvalidAsset,
-                            );
+                            bridge3b.0.fail_travel_invalid_asset(int_id);
                         }
                     }
                 }
                 // Only synthesize a legacy groundless floor slab when no valid shell trimesh was installed.
                 if !installed_shell_trimesh {
-                    let cx = (cell.spec.bounds_min[0] + cell.spec.bounds_max[0]) * 0.5;
-                    let cy = (cell.spec.bounds_min[1] + cell.spec.bounds_max[1]) * 0.5;
-                    let hx = ((cell.spec.bounds_max[0] - cell.spec.bounds_min[0]) * 0.5).max(128.0);
-                    let hy = ((cell.spec.bounds_max[1] - cell.spec.bounds_min[1]) * 0.5).max(128.0);
-                    let floor_top = cell.spec.default_spawn.pos[2].min(t.feet[2]);
+                    let cx = (cell.bounds_min[0] + cell.bounds_max[0]) * 0.5;
+                    let cy = (cell.bounds_min[1] + cell.bounds_max[1]) * 0.5;
+                    let hx = ((cell.bounds_max[0] - cell.bounds_min[0]) * 0.5).max(128.0);
+                    let hy = ((cell.bounds_max[1] - cell.bounds_min[1]) * 0.5).max(128.0);
+                    let floor_top = cell.default_spawn_pos[2].min(t.feet[2]);
                     phys.world.add_static_box(
                         int_id,
                         [cx, cy, floor_top - 16.0],
@@ -3751,7 +3751,7 @@ fn travel(
     let hit = arrival.support;
     let feet = phys.player.as_ref().map_or(t.feet, |c| c.feet);
     if let Some(ref bridge3b) = p3b {
-        bridge3b.confirm_travel_committed(to, feet, t.heading_deg);
+        bridge3b.0.confirm_phys_travel(to, feet, t.heading_deg);
     }
     player.feet = feet;
     player.placed = Some(feet);

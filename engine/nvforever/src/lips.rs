@@ -975,7 +975,7 @@ fn drive(
     rigs: Rigs,
     drawn: Query<(&ActorRig, Has<Dying>, Has<Corpse>)>,
     camera: Query<&GlobalTransform, crate::fly::WorldCamera>,
-    p2c: Option<Res<nvf_play::codemod_p2c::Phase2cBridge>>,
+    p2c: Option<Res<nvf_codemods::codemod_p2c::Phase2cBridge>>,
     talk: Option<Res<crate::dialogue_look::Looks>>,
     out: Option<Res<nvf_play::audio_out::AudioOut>>,
 ) {

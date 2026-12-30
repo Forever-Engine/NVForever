@@ -36,6 +36,12 @@ PC's keyboard and mouse are player 1's, whichever window has the focus, while in
 app writes as messages itself (test aids) still arrives. Off by default; nothing else
 changes.
 
+Third change (#10813), `src/lost_redraw.rs` and `src/state.rs`: on Windows the wait for a
+requested redraw in the continuous mode ends after 250 ms, unless the window is minimized.
+The redraw is then asked for again, and if it still does not come the app is updated
+without it; a log line counts it (the 1st, 2nd, 4th and so on). `lose_redraws(n)` drops the
+next `n` requests, for tests.
+
 Third change (split screen on Linux), `src/window_system.rs` and two lines in `src/lib.rs`
 (`WinitPlugin::build`): `window_system::set_x11(true)` makes the event loop X11's (winit's
 `EventLoopBuilderExtX11::with_x11`), XWayland under a Wayland desktop, though
