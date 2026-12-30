@@ -8352,8 +8352,9 @@ fn blast_reaching(sim: &SimState, id: FormId, at: V3, r: FormId) -> HitMore {
 /// A gas cloud `r` reached by `attacker`'s `weapon` (`crate::gas_traps`, #2687): its
 /// OnHit and OnHitWith blocks, then OnMagicEffectHit for the weapon's object effect, as
 /// for a shot on any object; with `spark` (a gun fired inside it, a blast), a hit with
-/// `GasTrapDummy` too when none of those ran a block. Its scripts damage it, and its
-/// destruction stages burn it and set off its explosion, in a co-op game `cause`'s as the
+/// `GasTrapDummy` too when none of those ran a block or an event handler set on the cloud
+/// (one set on every hit, a hit marker's, takes nothing from it). Its scripts damage it,
+/// and its destruction stages burn it and set off its explosion, in a co-op game `cause`'s as the
 /// hit is ([`credit_scripted_changes`]).
 fn gas_hit(c: &mut Combat, sim: &mut SimState, mut script: Option<&mut ScriptState>, r: FormId, cause: Option<Cause>, spark: bool, what: &str) {
     let before = scripted_changes(script.as_deref());
@@ -8361,19 +8362,22 @@ fn gas_hit(c: &mut Combat, sim: &mut SimState, mut script: Option<&mut ScriptSta
     let attacker = cause.map(|k| k.actor).filter(|a| *a != FormId(0));
     let weapon = cause.map(|k| k.weapon).filter(|w| *w != FormId(0));
     let items: Vec<FormId> = weapon.and_then(|w| hit_effects::object_effect(&c.forms, Some(&rt.game), w)).into_iter().collect();
-    let (ran, dummy) = with_world(rt, sim, |rt| {
+    let (hit, dummy) = with_world(rt, sim, |rt| {
         let info = HitInfo { attacker, weapon, location: -1, ..HitInfo::default() };
-        let ran = rt.game.hit_object(r, info) | rt.game.magic_effect_hits(r, &items, attacker);
-        if ran || !spark {
-            return (ran, false);
+        let mut hit = rt.game.object_hit(r, info);
+        hit.blocks |= rt.game.magic_effect_hits(r, &items, attacker);
+        if hit.taken() || !spark {
+            return (hit, false);
         }
         let dummy = HitInfo { weapon: Some(crate::gas_traps::GAS_TRAP_DUMMY), ..info };
-        (rt.game.hit_object(r, dummy), true)
+        (rt.game.object_hit(r, dummy), true)
     });
     info!(
-        "combat: {what} reaches gas cloud {r}{}{}",
+        "combat: {what} reaches gas cloud {r}{}{}{}",
         if dummy { ", hit with GasTrapDummy" } else { "" },
-        if ran { ": its hit blocks ran" } else { ": no hit block ran" }
+        if hit.blocks { ": its hit blocks ran" } else { ": no hit block ran" },
+        // A mod can take the hits in a SetEventHandler function instead (#10828).
+        if hit.handlers > 0 { format!(", {} event handler(s) ran, {} set on it", hit.handlers, hit.own_handlers) } else { String::new() }
     );
     if let Some(cause) = cause {
         credit_scripted_changes(c, sim, script, before, cause);
