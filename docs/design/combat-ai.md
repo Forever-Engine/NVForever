@@ -2746,6 +2746,11 @@ Combat is not a parity target; the rules are **[design]** unless tagged. Rules:
   not fleeing, not on furniture, whose package does not continue during combat: an NPC,
   or a Super Mutant creature (CREA type 4, the creatures whose skeleton has the people's
   weapon stances, `outfits.rs`). Animals, insects, robots and ghouls do not.
+  A companion is an NPC here like any other: the owner's request made no exception. That
+  an actor in the original looks for a better weapon in the middle of a fight is
+  [documented: GECK wiki, SetNoWeaponSearch]; whether its companions do, and whether they
+  take ammunition from bodies (#10132), is not known (observer check
+  10132-companion-weapon-pickup).
 - **The rank of a weapon** for an actor (`Game::weapon_rank`), compared in this order:
   1. its class is the actor's: ranged (Guns, Energy Weapons, Big Guns, Explosives) for an
      NPC whose best ranged skill is at least its best melee skill (Melee Weapons,

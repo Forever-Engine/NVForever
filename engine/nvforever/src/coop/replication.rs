@@ -418,6 +418,9 @@ pub(super) struct Repl {
     /// References changed by replication on either side, for
     /// their visuals and collision to follow ([`nvf_play::RefChanged`]).
     refreshed: Vec<u32>,
+    /// The host's: guests' drops made here since the last frame, at rest where they fell in
+    /// the guest's game. One on a trap has come onto it (`PhysWorld::will_have_fallen`).
+    fell: Vec<u32>,
     /// A guest's: the host's created references this world held when the stream started
     /// again and the host has not told of since ([`number_reused`]).
     untold: BTreeSet<u32>,
@@ -1252,6 +1255,12 @@ pub(super) fn replicate(
     if let Some(p) = phys.as_deref_mut() {
         for id in freed {
             p.forget_created(id);
+        }
+    }
+    let fell = std::mem::take(&mut coop.repl.fell);
+    if let Some(p) = phys.as_deref_mut() {
+        for id in fell {
+            p.world.will_have_fallen(id);
         }
     }
     let refreshed = std::mem::take(&mut coop.repl.refreshed);
@@ -2873,6 +2882,7 @@ fn host_loose(link: &Link, r: &mut Repl, (host_checks, guest, phys): (&mut check
                     info!("replication: player {} dropped {} x{count}{} at {pos:?} in cell {:#010X}: made here as {made}, every player sees it", id + 1, sim.name(FormId(base)).as_deref().unwrap_or("?"), if data.is_plain() { String::new() } else { format!(" ({data:?})") }, cell_of.map_or(0, |c| c.0));
                     // Its collision and drawing at once, as a drop of this game's own.
                     r.refreshed.push(made.0);
+                    r.fell.push(made.0);
                     send_loose(link, &mut r.loose_out, Some(id), &Loose::Made { local, host: made.0 });
                     // A guest's drops lying here are bounded: its oldest goes.
                     if let Some(old) = host_checks.dropped(id, made.0) {
