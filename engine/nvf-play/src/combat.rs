@@ -2602,6 +2602,12 @@ impl Combat {
         self.chosen_ammo.get(&weapon).copied()
     }
 
+    /// Read-only view of all remembered per-weapon ammo choices (`#3305`), published to
+    /// `Game` for VHeyes `GetStoredAmmoType`.
+    pub fn chosen_ammo(&self) -> &std::collections::BTreeMap<FormId, FormId> {
+        &self.chosen_ammo
+    }
+
     /// The player's remembered per-weapon ammo choices, for a save (#3305).
     pub fn chosen_ammo_for_save(&self) -> std::collections::BTreeMap<u32, u32> {
         self.chosen_ammo.iter().map(|(w, a)| (w.0, a.0)).collect()
@@ -4319,6 +4325,14 @@ fn sync_equipment(c: &mut Combat, sim: &mut SimState, anim: &mut WeaponAnim, kee
     let timing = Timing::of(&w, &anim.timing, &c.tuning);
     // Ranged weapons without a projectile (the detonator, binoculars) use no ammo.
     let no_ammo = melee || c.self_ammo || (chain.projectile.is_none() && chain.ammo_choices.is_empty());
+    // Under Keep Chosen Ammo (`bRememberWeaponAmmos`), record the initial loaded ammo on
+    // first equip without overwriting an existing remembered choice (e.g. during out-of-
+    // stock fallback).
+    if keep_chosen && !no_ammo {
+        if let Some(a) = c.ammo {
+            c.chosen_ammo.entry(id).or_insert(a);
+        }
+    }
     c.cycle = Some(Cycle::new(&w, timing, no_ammo, carried));
     if let (Some(n), Some(cy)) = (kept, c.cycle.as_mut()) {
         cy.magazine = n.min(cy.clip_size).min(carried);
@@ -12364,10 +12378,13 @@ mod tests {
             let (mut sim, mut combat) = make_sim_and_combat();
             let mut anim = WeaponAnim::default();
 
-            // 1. Initial equip picks default first carried ammo (Plain), then Ammo Swap picks JHP.
+            // 1. Initial equip picks default first carried ammo (Plain) and records it in
+            //    chosen_ammo; then Ammo Swap updates it to JHP.
             sim.world.equip(FormId::PLAYER_REF, PISTOL).unwrap();
             equip_sync_step(&mut combat, &mut sim, &mut anim, true);
             assert_eq!(combat.player_ammo(), Some(AMMO_PLAIN));
+            assert_eq!(combat.chosen_ammo_of(PISTOL), Some(AMMO_PLAIN));
+            assert_eq!(combat.chosen_ammo().get(&PISTOL), Some(&AMMO_PLAIN));
             let swapped = combat.swap_ammo_choice(PISTOL, true, |a| player_count(&sim, Some(a)) > 0);
             assert_eq!(swapped, Some(AMMO_JHP));
             assert_eq!(combat.player_ammo(), Some(AMMO_JHP));

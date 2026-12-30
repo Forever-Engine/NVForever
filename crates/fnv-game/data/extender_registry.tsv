@@ -1706,10 +1706,11 @@ getspellusagenumex	nvse_showoff5	implemented	usage-monitor count times magnitude
 getspread	script	partial	Reads DNAM spread including session edits, but SetWeaponSpread does not change shot spread in combat, which uses the authored record value.
 getstaticform	nvse_pp	implemented	Returns the base form the given form instance or reference was made from (the form itself when it is not an instance), or 0 with no form.
 getstencilpropertyvalue	nvse_jg_nif	partial	Reads unpacked NiStencilProperty items 0-7 from the scene mirror. Items 0/4/5 bit positions are hypothesis and pc is ignored.
-getstoredammoform	nvse_vheyes	stub	Always returns a null form. No stored ammo history is available.
-getstoredammorounds	nvse_vheyes	stub	Always returns -1. No stored ammo history is available.
-getstoredammotype	nvse_vheyes	stub	Always returns a null form. No stored ammo history is available.
-getstoredclip	nvse_vheyes	stub	Always returns -1. No stored ammo history is available.
+getstoredammo	nvse_vheyes	partial	Reads engine-published Combat::chosen_ammo (persisted in EngineSnapshot::chosen_ammo) for player weapon inventory references when TweakSettings::keep_chosen_ammo (bRememberWeaponAmmos) is enabled, returning 0 otherwise.
+getstoredammoform	nvse_vheyes	partial	Reads engine-published Combat::chosen_ammo (persisted in EngineSnapshot::chosen_ammo) for player weapon inventory references when TweakSettings::keep_chosen_ammo (bRememberWeaponAmmos) is enabled, returning 0 otherwise.
+getstoredammorounds	nvse_vheyes	partial	Gated on both TweakSettings::keep_chosen_ammo (bRememberWeaponAmmos) and keep_chosen_ammo_include_count ([Remember Weapon Ammos] bIncludeCount) for player weapon inventory references; returns -1 (no data) until engine per-weapon magazine-count persistence is implemented [design].
+getstoredammotype	nvse_vheyes	partial	Reads engine-published Combat::chosen_ammo (persisted in EngineSnapshot::chosen_ammo) for player weapon inventory references when TweakSettings::keep_chosen_ammo (bRememberWeaponAmmos) is enabled, returning 0 otherwise.
+getstoredclip	nvse_vheyes	partial	Gated on both TweakSettings::keep_chosen_ammo (bRememberWeaponAmmos) and keep_chosen_ammo_include_count ([Remember Weapon Ammos] bIncludeCount) for player weapon inventory references; returns -1 (no data) until engine per-weapon magazine-count persistence is implemented [design].
 getstringgamesetting	nvse_misc	implemented	Returns a string game setting or empty text for a missing or non-string setting.
 getstringhash	nvse_jip12	stub	Returns 0 for every input. The hash algorithm is unresolved.
 getstringinisetting	nvse_settings	implemented	Reads the named Category:Name INI value case-insensitively from the host's INI texts for the session and fails the call when no file has it. ISize W and H read the live window size instead.
