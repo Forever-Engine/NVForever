@@ -207,6 +207,8 @@ struct Transaction {
     undo: Vec<Undo>,
     actions: Vec<ScopeAction>,
     overflow_reported: bool,
+    // Actions before this index belong to completed callbacks in the same batch.
+    callback_start: usize,
     staged_state_sets: BTreeSet<(String, String)>,
     staged_state_deletes: BTreeSet<(String, String)>,
     staged_entities: BTreeMap<HandleToken, String>,
@@ -1832,7 +1834,10 @@ impl ScopeState {
     pub(super) fn discard_dust(&mut self, owner: &OwnerScope) {
         if let Some(tx) = self.open.get_mut(owner) {
             tx.actions
-                .retain(|a| !matches!(a, ScopeAction::Phase2a(Phase2aCommand::EmitDust { .. })));
+                .extract_if(tx.callback_start.., |a| {
+                    matches!(a, ScopeAction::Phase2a(Phase2aCommand::EmitDust { .. }))
+                })
+                .for_each(drop);
         }
     }
 
@@ -2641,6 +2646,13 @@ impl TierScope {
 
     pub(super) fn begin(&self) {
         self.state().begin(&self.owner);
+    }
+
+    // Luau recovers errors per callback. A trap still rolls back the whole audio batch.
+    pub(super) fn finish_audio_callback(&self) {
+        if let Some(tx) = self.state().open.get_mut(&self.owner) {
+            tx.callback_start = tx.actions.len();
+        }
     }
 
     pub(super) fn commit(&self) {

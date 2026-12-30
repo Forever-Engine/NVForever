@@ -415,11 +415,17 @@ end
 
 #[test]
 fn dust_rejects_invalid_inputs_and_discards_failed_callbacks() {
+    for api in ["0.4", "0.4.1"] {
+        check_dust_callbacks(api);
+    }
+}
+
+fn check_dust_callbacks(api: &str) {
     let tmp = tempfile::tempdir().unwrap();
     let pkg = script_pkg(
         tmp.path(),
         "dust-test",
-        "0.4",
+        api,
         "luau",
         "luau",
         r#""events", "vfx.draw""#,
@@ -490,9 +496,9 @@ end
 
 #[test]
 fn dust_requires_draw_permission_and_api_04() {
-    for api in ["0.3", "0.4"] {
+    for api in ["0.3", "0.3.1", "0.4", "0.4.1"] {
         let tmp = tempfile::tempdir().unwrap();
-        let src = if api == "0.3" {
+        let src = if matches!(api, "0.3" | "0.3.1") {
             "assert(vfx.emit_dust == nil)"
         } else {
             r#"

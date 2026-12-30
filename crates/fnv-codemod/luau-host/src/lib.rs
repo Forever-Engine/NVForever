@@ -188,6 +188,10 @@ fn is_v04() -> bool {
     nvforever_codemod::codemod::api_version() == "0.4"
 }
 
+fn supports_dust() -> bool {
+    api_version_tuple() >= (0, 4, 0)
+}
+
 impl ScriptHost {
     fn prepare(files: Vec<(String, Vec<u8>)>) -> Result<Self, String> {
         let lua = Lua::new_with(StdLib::ALL_SAFE, LuaOptions::default())
@@ -257,7 +261,7 @@ fn with_host<R>(f: impl FnOnce(&mut ScriptHost) -> Result<R, String>) -> Result<
     let result =
         HOST.with_borrow_mut(|host| f(host.as_mut().ok_or("scripts were not prepared")?));
     // Event errors are logged and recovered, so the outer transaction can still commit.
-    if result.is_err() && is_v04() {
+    if result.is_err() && supports_dust() {
         nvforever_codemod::v04::dust::discard_dust();
     }
     result

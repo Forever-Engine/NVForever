@@ -695,7 +695,7 @@ fn install_vfx(lua: &Lua) -> Result<()> {
             }
         })?,
     )?;
-    if crate::is_v04() {
+    if crate::supports_dust() {
         use nvforever_codemod::v04::dust;
         lib.set(
             "emit_dust",

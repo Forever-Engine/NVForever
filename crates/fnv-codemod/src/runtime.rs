@@ -3506,6 +3506,7 @@ impl Host {
                                 let (decisions,) = Bridge::without_game(
                                     func.call_async(&mut tier.store, (batch,)),
                                 )?;
+                                tier.store.data().scope.finish_audio_callback();
                                 for (slot, raw_dec) in
                                     matching_indices.into_iter().zip(decisions)
                                 {
@@ -3524,6 +3525,7 @@ impl Host {
                             Bridge::without_game(
                                 func.call_async(&mut tier.store, (stopped.to_vec(),)),
                             )?;
+                            tier.store.data().scope.finish_audio_callback();
                         }
                     }
                     if dt > 0.0 && dt.is_finite() {
