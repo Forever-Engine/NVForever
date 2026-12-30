@@ -134,7 +134,7 @@ engine resolves them) [observed]:
 | Bighorner bull (VCrTier3BigHornerLarge) | NVBigHorner | 50 × 1.7 | 232 | 185 | 86 |
 | Coyote (VCrTier1CoyoteMed) | Dog | 48 × 1.0 | 84-117 (109 on 2026-10-17) | 107 | 61 |
 | Violet's dogs (above) | Dog | 48 × 1.2 | 133 | 128 | 63 |
-| Deathclaw (VCrTier4DeathClawMed, template CrDeathClaw) | DeathClaw | 192 × 1.0 | 88 (one start; its hit at 108); 284 on 2026-12-28 (below) | 251 | 92 |
+| Deathclaw (VCrTier4DeathClawMed, template CrDeathClaw) | DeathClaw | 192 × 1.0 | 88 (one start; its hit at 108) | 251 | - |
 | Dog (VCrTier1DogMed) | Dog | 48 × 0.8 | 172 (one start, still closing; its hit at 69) | 86 | - |
 
 Which exact forms the campaigns spawned is read from the names they logged; the forms
@@ -152,14 +152,14 @@ creature at a time against a player standing still on the `nvfairport` runway, H
 50,000, 60 s each, every game loop), three fights each, the mole rat four [observed].
 Distances are centre to centre; "closest" is each swing's nearest point:
 
-| Creature (form) | RNAM × scale | Swings | Start: 10 % / median / 90 % | Closest: 10 % / median / 90 % | Start ÷ scale − RNAM |
-|---|---|---|---|---|---|
-| Deathclaw (VCrTier4DeathClawMed) | 192 × 1.0 | 109 | 214 / 284 / 458 | 214 / 281 / 299 | 92 |
-| Mole rat (VCrTier1MoleRatMed) | 25 × 1.0 | 60 | 110 / 112 / 112 | 110 / 111 / 112 | 86 |
-| Giant rat (VCrTier1GiantRatMed) | 25 × 1.1 | 62 | 87 / 88 / 89 | 87 / 88 / 89 | 55 |
-| Gecko (VCrTier2GeckoMed) | 35 × 0.8 | 68 | 83 / 83 / 84 | 82 / 83 / 83 | 69 |
-| Cazador (VCrTier4CazadorMed) | 100 × 1.0 | 101 | 125 / 162 / 200 | 86 / 107 / 154 | 62 |
-| Night stalker (VCrTier4NightStalkerMed) | 48 × 1.0 | 70 | 109 / 126 / 133 | 109 / 124 / 133 | 78 |
+| Creature (form) | Swings | Start: 10 % / median / 90 % | Closest: 10 % / median / 90 % | Beyond its Attack Reach, before scale |
+|---|---|---|---|---|
+| Deathclaw (VCrTier4DeathClawMed) | 109 | 214 / 284 / 458 | 214 / 281 / 299 | 92 |
+| Mole rat (VCrTier1MoleRatMed) | 60 | 110 / 112 / 112 | 110 / 111 / 112 | 86 |
+| Giant rat (VCrTier1GiantRatMed) | 62 | 87 / 88 / 89 | 87 / 88 / 89 | 55 |
+| Gecko (VCrTier2GeckoMed) | 68 | 83 / 83 / 84 | 82 / 83 / 83 | 69 |
+| Cazador (VCrTier4CazadorMed) | 101 | 125 / 162 / 200 | 86 / 107 / 154 | 62 |
+| Night stalker (VCrTier4NightStalkerMed) | 70 | 109 / 126 / 133 | 109 / 124 / 133 | 78 |
 
 The first three rows are new in `creature_body_reach`. The gecko and the adult cazador
 agree with the rows fitted before (66 and 60, the latter to a young one, so there the
@@ -180,9 +180,9 @@ of that in: with the old 0.9 stop Violet's dogs began at 115 (original 133), now
 
 **Lunges (#10552, 2026-12-28).** A forward power attack carried a creature past that
 distance until the blocks touched, and nothing took it back: against a still god-mode
-player on the airport runway the later blows began at a median 72 units (cazador, reach
-160), 82 (fire gecko, reach 249; the original's 200-240), 54 (gecko, 81), 93 (giant
-radscorpion, 188) and 46 (mole rat, 84) [observed in NVForever]. A lunge of a creature
+player on the airport runway the later blows began at a median 72 units (cazador), 82
+(fire gecko; the original's 200-240), 54 (gecko), 93 (giant radscorpion) and 46 (mole
+rat) [observed in NVForever]. A lunge of a creature
 with a measured skeleton (since the rows of 2026-12-28 also the mole rat and the
 deathclaw) now ends at its stop (`npc_combat::lunge_stop`, actors.md §8.13).
 

@@ -408,11 +408,11 @@ fn measured_body_reach(path: &str) -> Option<f32> {
         // Coyotes (48 × 1.0) 109 (campaign melee_spacing; o12_reach 84-117) and Violet's
         // dogs (48 × 1.2) 133.
         "dog" => 62.0,
-        // Deathclaw (VCrTier4DeathClawMed, 192 × 1.0): 284, 109 swings.
+        // Deathclaw (VCrTier4DeathClawMed): 284, 109 swings.
         "deathclaw" => 92.0,
-        // Mole rat (VCrTier1MoleRatMed, 25 × 1.0): 111.5, 60 swings.
+        // Mole rat (VCrTier1MoleRatMed): 111.5, 60 swings.
         "molerat" => 86.0,
-        // Giant rat (VCrTier1GiantRatMed, 25 × 1.1): 88.5, 62 swings.
+        // Giant rat (VCrTier1GiantRatMed): 88.5, 62 swings.
         "nvgiantrat" => 55.0,
         _ => return None,
     })
@@ -5407,17 +5407,16 @@ mod tests {
             ("creatures/nvbighorner/skeleton.nif", 50.0, 1.7, 232.0),
             ("creatures/dog/skeleton.nif", 48.0, 1.2, 133.0),
             ("creatures/dog/skeleton.nif", 48.0, 1.0, 109.0),
-            ("creatures/deathclaw/skeleton.nif", 192.0, 1.0, 284.0),
-            ("creatures/molerat/skeleton.nif", 25.0, 1.0, 111.5),
-            ("creatures/nvgiantrat/skeleton.nif", 25.0, 1.1, 88.5),
-            // The adult of a row fitted to its young (2026-12-28).
-            ("creatures/nvcazadores/skeleton.nif", 100.0, 1.0, 162.0),
             // No row of its own: the giant mantis (100, 1.0) 163.
             ("creatures/nvmantis/skeleton.nif", 100.0, 1.0, 163.0),
         ];
         for (skel, rnam, scale, original) in rows {
             let (stop, strike) = creature_spacing(None, creature_reach(Some(rnam), Some(skel), scale));
             assert!(stop < strike && (strike - original).abs() < 0.05 * original, "{skel} {strike} {original}");
+        }
+        // The rows of 2026-12-28, with a made-up Attack Reach and scale.
+        for (folder, body) in [("deathclaw", 92.0), ("molerat", 86.0), ("nvgiantrat", 55.0)] {
+            assert_eq!(creature_reach(Some(80.0), Some(&format!("creatures/{folder}/skeleton.nif")), 1.5), (80.0 + body) * 1.5, "{folder}");
         }
         assert_eq!(creature_reach(None, Some("creatures/dog/skeleton.nif"), 2.0), CREATURE_REACH * 2.0);
         assert_eq!(creature_body_reach(None), CREATURE_BODY_REACH);
@@ -6074,7 +6073,7 @@ mod tests {
     /// from in the original, where it then stayed.
     #[test]
     fn a_measured_creatures_lunge_ends_where_it_strikes_from() {
-        // A medium cazador (reach 160, blocks 72 apart).
+        // Made up: a creature that reaches 160 units, blocks 72 apart.
         let (stop, _) = creature_spacing(Some(72.0), 160.0);
         assert_eq!(stop, 154.0);
         assert_eq!(lunge_stop(stop, 82.0, true, false), stop, "it stays where its reach takes it");
