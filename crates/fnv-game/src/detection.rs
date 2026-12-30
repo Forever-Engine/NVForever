@@ -738,7 +738,7 @@ impl Game<'_> {
             perception: capped(PERCEPTION, av(self, PERCEPTION)),
             night_eye: av(self, NIGHT_EYE) != 0.0,
             sneak: capped(SNEAK, av(self, SNEAK)),
-            invisible: av(self, INVISIBILITY) >= 1.0 || av(self, CHAMELEON) >= 1.0,
+            invisible: av(self, INVISIBILITY) >= 1.0 || av(self, CHAMELEON) >= 1.0 || self.coop_cloaked.contains(&r),
             armor_weight,
             armor_class,
             level: self.actor_level(r),

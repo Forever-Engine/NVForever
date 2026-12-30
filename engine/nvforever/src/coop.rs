@@ -199,6 +199,7 @@ mod replication;
 mod revive;
 mod scene;
 mod social;
+mod cloak;
 mod stealth;
 mod story;
 mod syncing;
@@ -411,6 +412,8 @@ pub(crate) struct Coop {
     session_seen: bool,
     /// Item uses taken from other players on the optional lane, waiting for `peer_uses`.
     uses_heard: Vec<nvf_coop::item_use::ItemUse>,
+    /// The other players' cloaks, waiting for `cloak::cloaks` (#10905).
+    cloaks_heard: Vec<nvf_coop::cloak::Cloak>,
     /// A guest's: the host's newest stealth-field snapshot, waiting for `stealth::take`
     /// (#9147).
     stealth_heard: Option<nvf_coop::stealth::Fields>,
@@ -663,6 +666,7 @@ impl Coop {
             voice_heard: Vec::new(),
             session_seen: false,
             uses_heard: Vec::new(),
+            cloaks_heard: Vec::new(),
             stealth_heard: None,
             out_cold_heard: None,
             local: None,
@@ -931,6 +935,8 @@ impl Plugin for CoopPlugin {
             // The host's actors' stealth fields (#9147): sent after the events were taken, and
             // a guest's put in place before the field is drawn (PostUpdate).
             .add_systems(Update, stealth::fields.after(take_events).run_if(coop_runs))
+            // The players' own cloaks (#10905): this one's told, the others' put in place.
+            .add_systems(Update, cloak::cloaks.after(take_events).run_if(coop_runs))
             // The host's out-cold actors (#9276): sent after the events were taken, and a
             // guest's put on its copies as they come (the idles and the compass read them
             // the next frame at the latest). Always: outside a lobby it takes off what a
@@ -3746,6 +3752,8 @@ fn take_events(
                     coop.repl.inbox.push(Event::Acts { from, acts: npcs_acts });
                 }
             }
+            // Another player's Stealth Boy (`cloak`, #10905).
+            Event::Cloak(c) => coop.cloaks_heard.push(c),
             // The host's cloaked actors near this guest (`stealth`, #9147): the newest only.
             Event::Stealth(f) => {
                 if !is_host {
@@ -4192,6 +4200,7 @@ fn stand_ins(
             rt.game.coop_standing.worn.remove(&r);
             rt.game.coop_weapons.remove(&r);
             rt.game.coop_player_perks.remove(&r);
+            rt.game.coop_cloaked.remove(&r);
             rt.game.coop_player_vars.retain(|(_, p), _| *p != r);
             rt.game.coop_trigger_spent.retain(|(_, p)| *p != r);
             // Who had detected it: it may come back under the same number, not seen yet.
