@@ -237,6 +237,25 @@ pub struct LimbHit {
     pub points: bool,
 }
 
+/// Who took a hit on an object ([`Game::object_hit`]).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ObjectHit {
+    /// A hit block of its script ran.
+    pub blocks: bool,
+    /// How many extender handlers took it.
+    pub handlers: usize,
+    /// How many of them are set on the object itself, not on every hit of the game (a hit
+    /// marker, a combat log).
+    pub own_handlers: usize,
+}
+
+impl ObjectHit {
+    /// Whether something of the object's own took the hit.
+    pub fn taken(&self) -> bool {
+        self.blocks || self.own_handlers > 0
+    }
+}
+
 /// A hit's circumstances.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct HitInfo {
@@ -1368,18 +1387,30 @@ impl Game<'_> {
     /// questions answer for the guest's shot ([`Game::shot_for_player`]), so a placed
     /// object a script counts the player's hits on counts a guest's too [design].
     pub fn hit_object(&mut self, target: FormId, info: HitInfo) -> bool {
+        self.object_hit(target, info).blocks
+    }
+
+    /// [`Game::hit_object`], and how many extender handlers of `OnHit` and `OnHitWith` took
+    /// the hit: a mod can move an object's hit block into one (#10828).
+    pub fn object_hit(&mut self, target: FormId, info: HitInfo) -> ObjectHit {
         let guest = info.attacker.filter(|&a| self.is_coop_actor(a));
         let attacker = info.attacker.map(|a| self.as_player(a));
         let was = self.shot_for_player;
         if guest.is_some() {
             self.shot_for_player = info.weapon.or(Some(FormId(0)));
         }
-        let mut ran = self.ref_event(target, event::ON_HIT, attacker.map(|a| Value::Ref(a.0)), attacker);
-        if let Some(w) = info.weapon {
-            ran |= self.ref_event(target, event::ON_HIT_WITH, Some(Value::Ref(w.0)), attacker);
+        let mut hit = ObjectHit::default();
+        let subjects = [(event::ON_HIT, attacker, true), (event::ON_HIT_WITH, info.weapon, info.weapon.is_some())];
+        for (event, subject, sent) in subjects {
+            if sent {
+                hit.own_handlers += self.hit_handlers_on(event, target, subject);
+                let subject = subject.map(|s| Value::Ref(s.0));
+                hit.handlers += self.ext_event(event, target, subject);
+                hit.blocks |= self.ref_blocks(target, event, subject, attacker);
+            }
         }
         self.shot_for_player = was;
-        ran
+        hit
     }
 
     /// A hit that deals no damage: a Use Weapon package's or UseWeapon's Do No Damage
@@ -1722,6 +1753,14 @@ impl Game<'_> {
         }
         let def = base_of(self, r).and_then(|b| self.destruction(b))?;
         def.stages.iter().filter(|s| i32::from(s.index) <= stage && s.model.is_some()).max_by_key(|s| s.index).and_then(|s| s.model.as_deref())
+    }
+
+    /// Whether object damage took `r` to a stage that disables it: it is gone because it was
+    /// destroyed, not because a script disabled it.
+    pub fn disabled_by_damage(&self, r: FormId) -> bool {
+        let stage = crate::functions::objects_destruction_stage(self, r);
+        stage >= 0
+            && self.ref_destruction(r).is_some_and(|d| d.stages.iter().any(|s| i32::from(s.index) <= stage && s.flags & crate::data::DestructionStage::DISABLE != 0))
     }
 
     /// The references that have taken object damage (destruction stages).

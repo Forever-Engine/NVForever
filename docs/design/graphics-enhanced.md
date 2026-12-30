@@ -85,7 +85,7 @@ Code: `graphics.rs` (preset, switches, applying them), `ssao.rs`/`ssao.wesl`,
 `settings.rs`.
 
 [design: `engine/nvf-play/src/graphics_resume.rs`, `settings.rs`, `pause.rs`;
-`engine/nvforever/src/settings.rs`, `pipeline_gate.rs`] **Resuming after graphics edits
+`engine/nvf-platform/src/settings.rs`, `pipeline_gate.rs`] **Resuming after graphics edits
 (pipeline portion of #1820).** Effective edits to the registered renderer rows latch for
 the pause session, including Defaults. Continue, Esc and the timed resume aid use one
 request. An unchanged session resumes immediately. A changed session keeps
@@ -3098,7 +3098,9 @@ of it is measured in game yet**:
   1,024-unit cells (larger than 512 units, unbounded or not culled: listed for every light),
   kept up to date from what moved or went; each drawing lamp is tested only against the
   meshes of the cells its sphere (grown by 512) overlaps. The flashlight and the menu
-  scenes' lights keep Bevy's search. Aid `NVF_LIGHT_SHADOW_CASTER_GRID=0`.
+  scenes' lights keep Bevy's search. A lamp whose box holds more cells than have a mesh (its
+  range is the data's, not capped) goes over the filed cells instead, so its search ends
+  (#9544). Aid `NVF_LIGHT_SHADOW_CASTER_GRID=0`.
 - **Fade by distance** (`distance_fade`, `DISTANCE_FADE` 20 %): a light's shadow weakens over
   the last fifth of the reach to none at it, times its time fade, instead of ending there.
   Transients keep full strength. Aid `NVF_LIGHT_SHADOW_DISTANCE_FADE=0`.
@@ -5233,8 +5235,10 @@ and names its functions `vc_m2_*`); a run draws with it and nothing else.
     physical_ibl.rs; the values design]: outdoors, with the archetype clouds active, three compute passes
     rewrite the Physical environment map in place (`nvf_cloud_ibl`): a 10-step march of the maps and the
     height table with the shadow field plus the cirrus over the clear sky and ground cube (32x32 a face),
-    the sun's disc and aureole dimmed by the clouds' transmittance; a 32-tap diffuse convolution (16x16 a
-    face); a GGX prefilter of specular levels 1 to 4. It runs every 12 frames (`CLOUD_IBL_REFRESH_INTERVAL`)
+    the sun's disc and aureole dimmed by the clouds' transmittance; a diffuse convolution (16x16 a face)
+    over every 2x2 cell of that cube, so that a lit cloud's edge cannot fall between samples and draw
+    bands on faces and arms (#10284; it was 32 point samples; the three passes took 0.45 ms
+    where they took 0.12, once in 12 frames, on a GTX 1050); a GGX prefilter of specular levels 1 to 4. It runs every 12 frames (`CLOUD_IBL_REFRESH_INTERVAL`)
     and at once when the clear-sky cubes are rewritten, when the camera has moved over 2,500 units, when
     the cloud amount has moved by over 0.015, and during a flash; when the clouds go, the CPU's clear-sky
     cubes are written back. A visual preset reaches it only through the environment map's intensity

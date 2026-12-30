@@ -182,11 +182,8 @@ pub(crate) fn menu_key(
     mut inventory: MessageWriter<OpenInventory>,
     tweaks: Option<Res<crate::tweaks::TweakSettings>>,
     sim: Option<Res<crate::sim::SimState>>,
-    dialogue: Option<Res<crate::codemod_p2c::Phase2cBridge>>,
-    (phase3f, phase3g): (
-        Option<Res<crate::codemod_p3f::Phase3fBridge>>,
-        Option<Res<crate::codemod_p3g::Phase3gBridge>>,
-    ),
+    dialogue: Option<Res<crate::codemod_hooks::CodemodDialogueHooks>>,
+    modals: Option<Res<crate::codemod_hooks::CodemodModalHooks>>,
     locks: crate::seamless::fade::LockSources,
 ) {
     // The player's Night Vision Toggle tweak: with a night-vision scope up, the light's
@@ -200,8 +197,7 @@ pub(crate) fn menu_key(
         None => light.toggle(),
     };
     let playing = *state.get() == PlayState::Playing
-        && !phase3f.is_some_and(|b| b.has_modal_open())
-        && !phase3g.is_some_and(|b| b.is_devtools_open());
+        && !modals.is_some_and(|b| b.any_open());
     // The night-vision switch is the scope's, not the Pip-Boy light's: the lock leaves it alone.
     let may = nv.is_some() || key_may_switch(light.on, script_holds_pipboy(&locks));
     let light_on_hold = may && !input.bindings.split_moved(Control::ToggleLight);
@@ -210,7 +206,7 @@ pub(crate) fn menu_key(
     // Only reserve Menu Mode. A separate Toggle Light press still works below.
     let dialogue_tab = input.keys.just_pressed(KeyCode::Tab)
         && input.bindings.get(Control::MenuMode).key == Some(KeyCode::Tab)
-        && dialogue.is_some_and(|b| b.takes_dialogue_exit());
+        && dialogue.is_some_and(|b| b.0.takes_dialogue_exit());
     match hold.step_with_threshold(input.pressed(Control::MenuMode), input.just_pressed(Control::MenuMode), time.delta_secs(), playing && !dialogue_tab, light_on_hold, threshold) {
         KeyOutcome::Nothing => {}
         KeyOutcome::OpenInventory => {
@@ -227,6 +223,12 @@ pub(crate) fn menu_key(
             info!("flashlight: Toggle Light ignored, a script has disabled the player's controls (Pip-Boy)");
         }
     }
+}
+
+#[cfg(feature = "test-support")]
+pub fn run_menu_key(world: &mut World) {
+    use bevy::ecs::system::RunSystemOnce;
+    world.run_system_once(menu_key).unwrap();
 }
 
 #[cfg(test)]

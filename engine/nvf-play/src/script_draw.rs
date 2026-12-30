@@ -440,7 +440,9 @@ pub(crate) fn sync(
                             // turns to the camera, as render streaming draws them (#2549).
                             let mut boards = nvf_assets::model::BakedBillboards::default();
                             let mut skins_posed = 0;
-                            for s in &model.shapes {
+                            let mut shapes = 0;
+                            for (_, s) in model.shapes_at_rest() {
+                                shapes += 1;
                                 let (mesh, shape) = clutter_pose::shape_mesh(posed.as_ref(), s, &mut models.meshes);
                                 skins_posed += usize::from(mesh != s.mesh);
                                 let (parent, shape) = posed.is_none().then(|| boards.place(&mut commands, root, &model, Affine3A::IDENTITY, s, ())).flatten().unwrap_or((root, shape));
@@ -458,7 +460,7 @@ pub(crate) fn sync(
                             if skins_posed > 0 {
                                 info!("clutter pose: 0x{id:08X} {}: {skins_posed} skinned shape(s) drawn from the posed bones", d.path);
                             }
-                            model.shapes.len()
+                            shapes
                         }
                     };
                     info!("reference 0x{id:08X} drawn (enabled at run time): {}, {shapes} shapes, in {cell:?}", d.path);
@@ -479,18 +481,18 @@ pub(crate) fn sync(
     }
 }
 
-#[cfg(test)]
-pub(crate) mod tests {
+#[cfg(any(test, feature = "test-support"))]
+pub mod tests {
     use super::*;
     use fnv_esm::raw::{write_subrecords, Subrecord};
     use fnv_esm::{LoadOrder, Plugin, Schema};
     use fnv_world::WorldIndex;
 
-    pub(crate) fn sub(sig: &[u8; 4], data: Vec<u8>) -> Subrecord {
+    pub fn sub(sig: &[u8; 4], data: Vec<u8>) -> Subrecord {
         Subrecord { sig: *sig, data, extended: false }
     }
 
-    pub(crate) fn record(sig: &[u8; 4], flags: u32, fid: u32, subs: &[Subrecord]) -> Vec<u8> {
+    pub fn record(sig: &[u8; 4], flags: u32, fid: u32, subs: &[Subrecord]) -> Vec<u8> {
         let payload = write_subrecords(subs);
         [&sig[..], &(payload.len() as u32).to_le_bytes(), &flags.to_le_bytes(), &fid.to_le_bytes(), &[0; 4], &15u16.to_le_bytes(), &[0; 2], &payload].concat()
     }
@@ -499,13 +501,13 @@ pub(crate) mod tests {
         [&b"GRUP"[..], &((24 + body.len()) as u32).to_le_bytes(), &label, &kind.to_le_bytes(), &[0; 8], body].concat()
     }
 
-    pub(crate) fn top(sig: &[u8; 4], body: &[u8]) -> Vec<u8> {
+    pub fn top(sig: &[u8; 4], body: &[u8]) -> Vec<u8> {
         group(*sig, 0, body)
     }
 
     /// The plugins' side of a game over one synthetic plugin, decoded through the
     /// repository schemas (no game data; the builders follow menu/model/tests.rs).
-    pub(crate) fn play_over(groups: &[Vec<u8>]) -> PlayWorld {
+    pub fn play_over(groups: &[Vec<u8>]) -> PlayWorld {
         let hedr = [&1.34f32.to_le_bytes()[..], &0i32.to_le_bytes(), &0x800u32.to_le_bytes()].concat();
         let mut bytes = record(b"TES4", 1, 0, &[sub(b"HEDR", hedr)]);
         bytes.extend(groups.concat());
@@ -745,6 +747,7 @@ pub(crate) mod tests {
             missing_diffuse: None,
             block: 0,
             skin: None,
+            hidden_at_rest: false,
         };
         let model = PreparedModel {
             nodes: vec![node("Torso", None, Vec3::new(0.0, 0.0, 69.0)), node("Head", Some(0), Vec3::new(45.0, 0.0, 0.0))],

@@ -804,6 +804,86 @@ fn after_a_conversation_the_actor_greets_where_the_player_stands() {
     assert!(s.events().iter().any(|e| matches!(e, AiEvent::AwaitsTrigger { .. })), "{:?}", s.events());
 }
 
+/// #10678: a force greet the world cuts short (`Game::break_off_dialogue`) is offered again
+/// after `CUT_TALK_WAIT`, its package neither talked nor left out; one the player left is over.
+#[test]
+fn a_talk_the_world_cuts_short_is_offered_again() {
+    let f = fixture();
+    let actor = FormId(R_HOLD);
+    let mut s = sim(&f, R_HOLD, [750.0, 902.0, 0.0]);
+    s.run(1.0);
+    assert_eq!(s.talks(), 1, "{:?}", s.events());
+    let package = s.game.extra[&actor].current_package;
+    assert!(s.game.break_off_dialogue());
+    let e = &s.game.extra[&actor];
+    assert_eq!((e.current_package, e.talked_package, e.package_goal_met), (package, None, false));
+    s.run(fnv_game::ai::CUT_TALK_WAIT - 1.0);
+    assert_eq!(s.talks(), 1, "not at once: {:?}", s.events());
+    s.run(2.0);
+    assert_eq!(s.talks(), 2, "{:?}", s.events());
+    assert!(s.game.end_dialogue());
+    assert_eq!(s.game.extra[&actor].talked_package, package);
+    s.run(30.0);
+    assert_eq!(s.talks(), 2, "the player left it: {:?}", s.events());
+}
+
+/// A co-op game with `actor` in the player's talk, as nvf-play's `coop_talk` tells the game,
+/// up to the moment the talk ends.
+fn co_op_talk<'a>(f: &'a Fixture, actor: FormId) -> Sim<'a> {
+    let mut s = sim(f, R_HOLD, [750.0, 902.0, 0.0]);
+    s.game.coop_game = true;
+    s.run(1.0);
+    assert_eq!(s.talks(), 1, "{:?}", s.events());
+    s.game.coop_talking.insert(actor);
+    s.run(0.25);
+    s
+}
+
+/// #10678 in co-op: the engine tells the game a frame later that the talk is over. In that
+/// frame the actor was taken for one in another player's talk, its package's fresh start was
+/// held back and the cut talk marked as had, so it never greeted again.
+#[test]
+fn a_co_op_talk_the_world_cuts_short_is_offered_again() {
+    let f = fixture();
+    let actor = FormId(R_HOLD);
+    let mut s = co_op_talk(&f, actor);
+    let package = s.game.extra[&actor].current_package;
+    assert!(s.game.break_off_dialogue());
+    s.run(0.25);
+    s.game.coop_talking.clear();
+    let e = &s.game.extra[&actor];
+    assert_eq!((e.current_package, e.talked_package, e.package_goal_met), (package, None, false));
+    s.run(fnv_game::ai::CUT_TALK_WAIT + 1.0);
+    assert_eq!(s.talks(), 2, "{:?}", s.events());
+    // The player leaves this one: talked, in co-op as well.
+    s.game.coop_talking.insert(actor);
+    assert!(s.game.end_dialogue());
+    assert_eq!(s.game.extra[&actor].talked_package, package);
+    s.run(0.25);
+    s.game.coop_talking.clear();
+    s.run(30.0);
+    assert_eq!(s.talks(), 2, "the player left it: {:?}", s.events());
+}
+
+/// The same with another player really in a talk with the actor for a while after the cut:
+/// it stays held by that talk, and greets once it is over.
+#[test]
+fn a_cut_co_op_talk_waits_for_another_players_talk_and_is_offered_again() {
+    let f = fixture();
+    let actor = FormId(R_HOLD);
+    let mut s = co_op_talk(&f, actor);
+    s.game.coop_talking_others.insert(actor);
+    assert!(s.game.break_off_dialogue());
+    assert!(s.game.in_another_players_talk(actor), "the other player's talk still holds it");
+    s.run(fnv_game::ai::CUT_TALK_WAIT + 5.0);
+    assert_eq!(s.talks(), 1, "{:?}", s.events());
+    assert!(!s.game.extra[&actor].package_goal_met, "not taken for a talk it had: {:?}", s.events());
+    s.game.coop_talking.clear();
+    s.game.coop_talking_others.clear();
+    s.run(2.0);
+    assert_eq!(s.talks(), 2, "{:?}", s.events());
+}
+
 /// A wall or a closed door between the actor and the player holds the force greet back
 /// (`Game::greet_sight`, owner's playtest list 7 items 41/42): the actor waits, logged
 /// once, and greets once the engine measures a clear line.

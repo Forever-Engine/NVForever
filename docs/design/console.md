@@ -67,6 +67,11 @@ A statement is one script function call, spelled as script source spells it:
     design: `<line> >> <value>` / `<line> >> ran` reply format]. Bare declarations with
     no initializer (`int x`) reply `<line> >> ran`. Compile-mode selection happens before
     execution so a failing host call is never retried.
+  - A FormID in front of a dot (`104f0a.SetActorTiltAngle y 20`, `0x104f0a.…`,
+    `00104f0a.…`, a reference made during play too) names that reference here as it does
+    for the commands above; a console local or an Editor ID of the same spelling wins. A
+    name that is neither replies `unresolved name: <name>` (#10629) [design]. Scripts in
+    mods keep the compiler's own rules.
   - `eval <expression>` remains supported and shares the same persistent console locals
     and formatting: numbers, forms, quoted strings, and a bounded preview of up to 16
     array entries (nested arrays by ID) [design: 16-entry preview cap and non-recursive

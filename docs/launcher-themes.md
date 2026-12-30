@@ -139,6 +139,37 @@ or a path and **Use**).
 - PNG, JPEG or WebP, up to 20 MB. Button pictures are shrunk to 1024 pixels on the long side, the
   icon to 256.
 
+## Add a heading font
+
+[design: `docs/design/launcher-custom-themes.md` "Phase 5", #9516]
+
+In the theme editor's **Advanced** mode, under **Button pictures and window icon**, **Heading font**
+lets you set a custom TTF or OTF font for the launcher's headings, the same ways as the background
+picture:
+
+- **Choose…** opens the system's file dialog (or a box for the path, where Linux has none).
+- Type or paste the font's full path in the box and press **Use**.
+- Drop a `.ttf` or `.otf` font file on the editor.
+- Put the file in the theme's folder (**Open this theme's folder**) and pick it under **In this
+  theme's folder**; **Refresh** reads the folder again and reloads the font.
+
+- It replaces the launcher title in the top bar, page headings, and sidebar labels. Body text,
+  dialogs, menus, the editor itself, news titles, and the Mods page heading keep the system font.
+- Files must be TTF or OTF, up to 2 MB, and count toward the 200 MB theme folder limit.
+- Missing letters fall back to the system font letter by letter. A file that cannot be read or is too
+  large shows a message in the editor and falls back to the system font without crashing.
+- The editor shows a live preview line once loaded. Turn on **Show** to preview it across the
+  launcher; **Save & Apply** copies it into the theme's folder (`heading-font.ttf` or `.otf`).
+  **Remove** clears it and moves the launcher's copy to the bin when you save.
+
+![Launcher Home page with a custom heading font applied](images/launcher-heading-font-home.png)
+
+![Theme Editor in Advanced mode keeping the system font](images/launcher-heading-font-editor.png)
+
+*Example screenshots using the open-licensed `Noto Serif ExtraBold` test font (SIL OFL 1.1; not
+bundled): the top-bar title, page heading and sidebar labels switch to the custom font while body
+text, cards, buttons and the Theme Editor stay on the system font.*
+
 ## Change, rename or delete a theme
 
 While your theme is in use, the dropdown has **Edit <name>…**. Close the editor before switching
@@ -206,5 +237,5 @@ the launcher copied there, the only kind it ever replaces or deletes.
 ## What themes do not change
 
 - The game's own menus and HUD.
-- The fonts and the NVForever logo.
+- The body font and the NVForever logo (a custom theme can change the heading font in Advanced mode).
 - The Android launcher, which stays Classic.

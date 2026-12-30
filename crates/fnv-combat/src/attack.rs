@@ -408,6 +408,23 @@ impl Cycle {
         !self.no_ammo && self.regen.is_none() && self.magazine < self.clip_size && carried > 0
     }
 
+    /// Start a scripted forced reload using this weapon's own reload kind (whole magazine
+    /// or round-by-round), even when the magazine is full or no reserve ammo is carried
+    /// [design]. Returns `true` once the cycle takes the reload (from `Ready`, or from
+    /// `Cooldown` when `reload_in_recovery` is set).
+    pub fn force_reload(&mut self) -> bool {
+        if self.no_ammo || self.regen.is_some() || self.reloading() || self.jammed() {
+            return false;
+        }
+        let can_start = matches!(self.phase, Phase::Ready)
+            || (self.reload_in_recovery && matches!(self.phase, Phase::Cooldown { .. }));
+        if !can_start {
+            return false;
+        }
+        self.phase = self.start_reload();
+        true
+    }
+
     /// The whole magazine, or round by round when the weapon's clips say so.
     fn start_reload(&mut self) -> Phase {
         self.spun = false;
@@ -628,7 +645,7 @@ impl Cycle {
                         self.phase = Phase::Reloading { left: left - dt };
                         break;
                     }
-                    let taken = (self.clip_size - self.magazine).min(i.carried);
+                    let taken = (self.clip_size.saturating_sub(self.magazine)).min(i.carried);
                     self.magazine += taken;
                     out.push(Event::Reloaded { taken });
                     self.phase = Phase::Ready;
@@ -656,8 +673,8 @@ impl Cycle {
                     }
                     dt -= left;
                     let r = self.timing.rounds.unwrap_or(RoundReload { open: 0.0, round: 0.0, close: 0.0 });
-                    // The round in hand goes in, if one is still carried.
-                    let taken = if i.carried > loaded {
+                    // The round in hand goes in, if the magazine has room and one is still carried.
+                    let taken = if self.magazine < self.clip_size && i.carried > loaded {
                         self.magazine += 1;
                         loaded += 1;
                         out.push(Event::RoundLoaded);

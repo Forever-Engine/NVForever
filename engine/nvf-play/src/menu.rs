@@ -83,7 +83,7 @@ use crate::ui_pointer::PointerState;
 use bevy::ui::{RelativeCursorPosition,UiGlobalTransform};
 use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow};
 use fnv_sim::FormId;
-pub(crate) use model::Mode;
+pub use model::Mode;
 use model::{Command, MenuModel, Side};
 use nvf_assets::GameData;
 
@@ -205,9 +205,14 @@ pub struct WheelHoldSet;
 pub struct QuantitySelectShortKeys(pub bool);
 
 /// Keep the active menu's `qtt_select_short_keys` flag aligned with the live Gameplay
-/// setting (so toggling it from the pause menu takes effect immediately).
-pub(crate) fn sync_quantity_select_short_keys(setting: Option<Res<QuantitySelectShortKeys>>, mut active: ResMut<ActiveMenu>) {
-    let want = setting.as_deref().is_some_and(|s| s.0);
+/// setting and any `SetOptionalPatch "bQttSelectShortKeys"` script override.
+pub(crate) fn sync_quantity_select_short_keys(
+    setting: Option<Res<QuantitySelectShortKeys>>,
+    mut script: Option<ResMut<crate::script::ScriptState>>,
+    mut active: ResMut<ActiveMenu>,
+) {
+    let setting_on = setting.as_deref().is_some_and(|s| s.0);
+    let want = crate::script::optional_patch_setting(&mut script, "bQttSelectShortKeys", setting_on);
     if let Some(m) = active.bypass_change_detection().0.as_mut() {
         if m.qtt_select_short_keys != want {
             m.qtt_select_short_keys = want;
@@ -471,7 +476,7 @@ type CombatGate<'w> = (Option<Res<'w, crate::after_combat::AfterCombat>>, Option
 /// container still opens (a script's own `Activate` asks for it). The barter menu also
 /// opens over a conversation, and so does the companion's inventory its line asked for.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn open_menus(
+pub fn open_menus(
     (mut containers, mut steals): (MessageReader<OpenContainer>, MessageReader<crate::pickpocket::OpenPickpocket>),
     mut inventory: MessageReader<OpenInventory>,
     mut barters: MessageReader<OpenBarter>,

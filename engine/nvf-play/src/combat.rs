@@ -475,7 +475,7 @@ pub struct By {
 /// the weakpoint token captured on `by.vats_weakpoint` at shot-launch time (never
 /// transient `Combat::active_vats_weakpoint`).
 pub(crate) fn resolve_projectile_vats_weakpoint_damage(
-    p4b: Option<&crate::codemod_p4b::Phase4bBridge>,
+    p4b: Option<&crate::codemod_hooks::CodemodCombatHooks>,
     by: &By,
     target: FormId,
     dealt: f32,
@@ -498,7 +498,7 @@ pub(crate) fn resolve_projectile_vats_weakpoint_damage(
 /// Resolve custom Code Mods 0.4 VATS weakpoint damage for a melee impact using the
 /// active melee VATS weakpoint token (only when the melee blow is a VATS attack).
 pub(crate) fn resolve_melee_vats_weakpoint_damage(
-    p4b: Option<&crate::codemod_p4b::Phase4bBridge>,
+    p4b: Option<&crate::codemod_hooks::CodemodCombatHooks>,
     active_vats_weakpoint: Option<(u32, u64)>,
     is_vats: bool,
     target: FormId,
@@ -1862,9 +1862,9 @@ pub struct Combat {
     /// Debris of destroyed objects for the engine to throw (nvforever `dismember.rs`).
     pub debris: Vec<ObjectDebris>,
     /// Code Mods 0.4 Cut 4A bridge for live destructibles & custom VATS weakpoints.
-    pub phase4b: Option<crate::codemod_p4b::Phase4bBridge>,
+    pub phase4b: Option<crate::codemod_hooks::CodemodCombatHooks>,
     /// Code Mods 0.4 Cut 4C bridge for joint-bound rig hit proxies.
-    pub phase4c_world: Option<crate::codemod_p4c_world::Phase4cWorldBridge>,
+    pub phase4c_world: Option<crate::codemod_hooks::CodemodWorldHooks>,
     /// Active VATS custom weakpoint `(target_ref, weakpoint_token)` synced from `VatsMode`.
     /// `None` for all vanilla VATS body-part shots so custom parts can never hijack vanilla hits.
     pub active_vats_weakpoint: Option<(u32, u64)>,
@@ -1993,6 +1993,9 @@ pub struct Combat {
     blood_chance_logged: bool,
     /// A reload ended and no shot has been fired since (No Jam After Reload).
     pub fresh_reload: bool,
+    /// Pending player `ForceReload` request kept until the weapon is drawn and the cycle
+    /// can take a reload; cleared when the weapon changes [design].
+    itr_reload_pending: bool,
     /// Named NVForever option `localized-dt-dr` (off by default; #3843), synced live from
     /// [`LocalizedDtDr`].
     pub localized_dt_dr: bool,
@@ -2031,7 +2034,7 @@ impl Combat {
     /// Build a [`Combat`] resource from [`CombatForms`] with default runtime state.
     /// Shared by [`init_combat`] and unit tests so adding a field to `Combat` updates one
     /// production constructor.
-    pub(crate) fn from_forms(forms: CombatForms) -> Self {
+    pub fn from_forms(forms: CombatForms) -> Self {
         let rules = Rules::from_forms(&forms);
         // A thrown grenade's restitution (combat-rules.md §5).
         let grenade_restitution = forms.setting(live_settings::GRENADE_RESTITUTION).unwrap_or(CombatTuning::default().grenade_restitution);
@@ -2087,6 +2090,7 @@ impl Combat {
             guarding: HashMap::new(),
             blocked_blows: Vec::new(),
             fresh_reload: false,
+            itr_reload_pending: false,
             guard_down_until: 0.0,
             coop_guards: CoopGuards::default(),
             marks: Vec::new(),
@@ -2261,8 +2265,8 @@ impl Combat {
         None
     }
 
-    #[cfg(test)]
-    pub(crate) fn insert_test_flying(&mut self, id: u64, pos: V3, vel: V3) {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn insert_test_flying(&mut self, id: u64, pos: V3, vel: V3) {
         let speed = vec::len(vel).max(1.0);
         let dir = if vec::len(vel) > 1e-3 { vec::normalize(vel) } else { [0.0, 1.0, 0.0] };
         let stats = fnv_combat::data::ProjectileStats { kind: Some("Missile".into()), speed, range: 4000.0, ..Default::default() };
@@ -2334,8 +2338,8 @@ impl Combat {
         });
     }
 
-    #[cfg(test)]
-    pub(crate) fn move_test_flying(&mut self, id: u64, pos: V3, vel: V3) {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn move_test_flying(&mut self, id: u64, pos: V3, vel: V3) {
         if let Some(f) = self.flying.iter_mut().find(|f| f.id == id) {
             f.p.pos = pos;
             f.p.vel = vel;
@@ -2345,8 +2349,8 @@ impl Combat {
         }
     }
 
-    #[cfg(test)]
-    pub(crate) fn remove_test_flying(&mut self, id: u64) {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn remove_test_flying(&mut self, id: u64) {
         self.flying.retain(|f| f.id != id);
     }
 
@@ -2596,6 +2600,12 @@ impl Combat {
     /// The player's remembered ammo type for weapon base form `weapon`, if any (#3305).
     pub fn chosen_ammo_of(&self, weapon: FormId) -> Option<FormId> {
         self.chosen_ammo.get(&weapon).copied()
+    }
+
+    /// Read-only view of all remembered per-weapon ammo choices (`#3305`), published to
+    /// `Game` for VHeyes `GetStoredAmmoType`.
+    pub fn chosen_ammo(&self) -> &std::collections::BTreeMap<FormId, FormId> {
+        &self.chosen_ammo
     }
 
     /// The player's remembered per-weapon ammo choices, for a save (#3305).
@@ -3003,10 +3013,16 @@ pub struct VatsWeapon {
 #[derive(Resource, Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct LocalizedDtDr(pub bool);
 
-/// Keep [`Combat::localized_dt_dr`] aligned with the live [`LocalizedDtDr`] setting so
-/// toggling it from the pause menu takes effect immediately.
-pub(crate) fn sync_localized_dt_dr(setting: Option<Res<LocalizedDtDr>>, mut combat: ResMut<Combat>) {
-    let want = setting.as_deref().is_some_and(|s| s.0);
+/// Keep [`Combat::localized_dt_dr`] aligned with the live [`LocalizedDtDr`] setting and
+/// any `SetOptionalPatch "bLocalizedDTDR"` script override so toggling either takes
+/// effect immediately.
+pub(crate) fn sync_localized_dt_dr(
+    setting: Option<Res<LocalizedDtDr>>,
+    mut script: Option<ResMut<crate::script::ScriptState>>,
+    mut combat: ResMut<Combat>,
+) {
+    let setting_on = setting.as_deref().is_some_and(|s| s.0);
+    let want = crate::script::optional_patch_setting(&mut script, "bLocalizedDTDR", setting_on);
     if combat.localized_dt_dr != want {
         combat.localized_dt_dr = want;
     }
@@ -3129,7 +3145,8 @@ impl Plugin for CombatPlugin {
             // [`RemoteHit`] is ever written, so this does nothing [design].
             .add_systems(Update, remote_impacts.in_set(CombatSteps).after(fly).after(fly_remote).before(remote_hits).run_if(remote_hits_land))
             .add_systems(Update, remote_hits.in_set(CombatSteps).after(fly).after(fly_remote).before(crate::dismember::resolve).run_if(remote_hits_land).run_if(resource_exists::<Combat>))
-            .add_systems(Update, apply_codemod_projectile_impacts.in_set(CombatSteps).after(fly).before(crate::dismember::resolve).run_if(crate::coop_hold::world_steps).run_if(crate::seamless::world_runs).run_if(crate::codemods::host_active_or_standalone).run_if(resource_exists::<Combat>))
+            .add_systems(Update, apply_codemod_melee_strikes.in_set(CombatSteps).after(fly).after(fly_remote).after(remote_hits).before(crate::dismember::resolve).run_if(crate::coop_hold::world_steps).run_if(crate::seamless::world_runs).run_if(crate::codemod_hooks::host_active_or_ending).run_if(resource_exists::<Combat>))
+            .add_systems(Update, apply_codemod_projectile_impacts.in_set(CombatSteps).after(fly).before(crate::dismember::resolve).run_if(crate::coop_hold::world_steps).run_if(crate::seamless::world_runs).run_if(crate::codemod_hooks::host_active_or_standalone).run_if(resource_exists::<Combat>))
             .configure_sets(Update, CombatSteps.in_set(PlaySet::Activation))
             .configure_sets(
                 Update,
@@ -4286,6 +4303,7 @@ fn sync_equipment(c: &mut Combat, sim: &mut SimState, anim: &mut WeaponAnim, kee
     c.mods = mods;
     c.weapon = weapon;
     c.cycle = None;
+    c.itr_reload_pending = false;
     c.ammo = None;
     c.melee = false;
     c.swings.reset();
@@ -4307,6 +4325,14 @@ fn sync_equipment(c: &mut Combat, sim: &mut SimState, anim: &mut WeaponAnim, kee
     let timing = Timing::of(&w, &anim.timing, &c.tuning);
     // Ranged weapons without a projectile (the detonator, binoculars) use no ammo.
     let no_ammo = melee || c.self_ammo || (chain.projectile.is_none() && chain.ammo_choices.is_empty());
+    // Under Keep Chosen Ammo (`bRememberWeaponAmmos`), record the initial loaded ammo on
+    // first equip without overwriting an existing remembered choice (e.g. during out-of-
+    // stock fallback).
+    if keep_chosen && !no_ammo {
+        if let Some(a) = c.ammo {
+            c.chosen_ammo.entry(id).or_insert(a);
+        }
+    }
     c.cycle = Some(Cycle::new(&w, timing, no_ammo, carried));
     if let (Some(n), Some(cy)) = (kept, c.cycle.as_mut()) {
         cy.magazine = n.min(cy.clip_size).min(carried);
@@ -4359,9 +4385,28 @@ fn model_base(script: Option<&ScriptState>, sim: &SimState, actor: u32) -> Optio
 }
 
 /// An actor's Impact Material Type (NPC_ / CREA `NAM4`) from its Model/Animation source
-/// ([`model_base`]), organic without one [design].
+/// ([`model_base`]), organic without one [design]; a screen's is glass
+/// ([`shown_material`]).
 fn actor_material(s: &Sfx, script: Option<&ScriptState>, sim: &SimState, actor: u32) -> &'static str {
-    model_base(script, sim, actor).and_then(|b| s.forms.actor_material(b)).unwrap_or("organic")
+    let own = model_base(script, sim, actor).and_then(|b| s.forms.actor_material(b)).unwrap_or("organic");
+    // Asked only for flesh: anything else is already no flesh.
+    shown_material(own, own.starts_with("organic") && is_screen(script, sim, actor))
+}
+
+/// What an actor whose Impact Material Type is `own` is struck as: glass for a machine's
+/// screen ([`fnv_game::Game::is_screen_base`]) whose record calls it flesh, else its own
+/// [design, #10555: the owner wants sparks or broken glass, not blood, from Mr. House's
+/// and Yes Man's penthouse screens; their models hold no collision material to go by].
+fn shown_material(own: &'static str, screen: bool) -> &'static str {
+    if screen && own.starts_with("organic") { "glass" } else { own }
+}
+
+/// Whether `actor` is a machine's screen ([`fnv_game::Game::is_screen_base`]); no without
+/// the game.
+fn is_screen(script: Option<&ScriptState>, sim: &SimState, actor: u32) -> bool {
+    let (Some(rt), Some(b)) = (script.and_then(|s| s.rt.as_ref()), sim.base_of(actor)) else { return false };
+    let (seed, at) = sim.pick(&rt.game, FormId(actor));
+    rt.game.is_screen_base(b, seed, at)
 }
 
 /// The impact a weapon's impact data set names for what a hit struck, and the material
@@ -5184,7 +5229,7 @@ pub(crate) fn fire(
     mut sounds: MessageWriter<PlaySound>,
     mut casings: MessageWriter<CasingFx>,
     mut loops: MessageWriter<LoopSound>,
-    (mut hud, mut vats, lens_sway, inertia, mut scaled, tweaks, location, ws, kill_cam): (Option<ResMut<HudMessage>>, Option<ResMut<crate::vats_mode::VatsMode>>, Option<Res<crate::aim_zoom::LensSway>>, Option<Res<crate::inertia::MovementInertia>>, MessageWriter<ScaledSound>, Option<Res<crate::tweaks::TweakSettings>>, Option<Res<crate::Location>>, Option<Res<crate::world_sounds::WorldSounds>>, Option<Res<crate::kill_cam::KillCam>>),
+    (mut hud, mut vats, lens_sway, inertia, mut scaled, tweaks, location, ws, kill_cam): (Option<ResMut<HudMessage>>, Option<ResMut<crate::vats_mode::VatsMode>>, Option<Res<crate::aim_zoom::LensSway>>, Option<Res<crate::inertia::MovementInertia>>, MessageWriter<ScaledSound>, Option<Res<crate::tweaks::TweakSettings>>, Option<Res<crate::Location>>, Option<Res<crate::world_sounds::WorldSounds>>, Option<Res<crate::camera_hooks::KillCamState>>),
 ) {
     let keep_chosen = tweaks.as_deref().is_some_and(|t| t.keep_chosen_ammo);
     let dt = time.delta_secs();
@@ -5255,17 +5300,24 @@ pub(crate) fn fire(
     c.player_spread = None;
     // Scripts' EjectCasing requests (`fnv_extender::nvse_jg10`) are taken every frame, so
     // those made with no gun out (or for other actors) do not pile up or fire later.
-    let (asked, allow_attack, force_jam) = script
+    let (asked, allow_attack, force_jam, itr_reload) = script
         .as_deref_mut()
         .and_then(|s| s.rt.as_mut())
         .map(|rt| {
+            // NPC `ForceReload` requests are currently left unapplied (only the player's
+            // weapon cycle consumes them) [design].
+            let reloads = rt.game.take_itr_reload_requests();
             (
                 rt.game.take_casing_requests(),
                 rt.game.take_allow_attack(),
                 rt.game.take_force_jam_requests().contains(&FormId::PLAYER_REF),
+                reloads.contains(&FormId::PLAYER_REF),
             )
         })
         .unwrap_or_default();
+    if itr_reload {
+        c.itr_reload_pending = true;
+    }
     // kNVSE `AllowAttack`: clear the player's current attack/cooldown/flinch lock so
     // the next attack may start at once [documented: GECK wiki AllowAttack; design].
     if allow_attack.contains(&FormId::PLAYER_REF) {
@@ -5278,10 +5330,12 @@ pub(crate) fn fire(
     }
     if c.melee {
         c.vats_cone = None;
+        c.itr_reload_pending = false;
         return;
     }
     let Some((id, w)) = c.weapon.and_then(|id| c.player_stats_session(id, script.as_deref().and_then(|s| s.rt.as_ref()).map(|rt| &rt.game)).map(|w| (id, w))) else {
         c.vats_cone = None;
+        c.itr_reload_pending = false;
         return;
     };
     // VATS mode's cone is set before the weapon's readiness: entering the mode with the
@@ -5453,8 +5507,23 @@ pub(crate) fn fire(
     let own_dt = held_left.map_or(own_dt, |left| (left - 1e-4).max(0.0));
     let trigger = control.trigger && !broken_in_hand(&sim, id);
     let input = Input { trigger, reload: reload && !god, dt: own_dt, carried };
+    // ITR `ForceReload` requires a weapon in hand [documented: ForceReload]; keeping the
+    // player request across draw/recovery and forcing the weapon's own reload cycle even
+    // when the magazine is already full or god mode is active are [design].
+    if force_jam || c.self_ammo || cycle.no_ammo || cycle.regen.is_some() || cycle.reloading() {
+        c.itr_reload_pending = false;
+    }
+    let forced_reload_started = if c.itr_reload_pending && cycle.force_reload() {
+        c.itr_reload_pending = false;
+        true
+    } else {
+        false
+    };
     let mut before_rt = vats.as_deref().filter(|v| v.real_time_active()).map(|_| cycle.clone());
-    let events = cycle.step(&c.tuning, input);
+    let mut events = cycle.step(&c.tuning, input);
+    if forced_reload_started {
+        events.insert(0, Event::ReloadStarted);
+    }
     // VATS mode's throw that wound up leaves now, at its point; one that no longer winds
     // up (the weapon went) is forgotten. Either way the mode goes on.
     let fired_now = events.iter().any(|e| matches!(e, Event::Fired { .. }));
@@ -5739,7 +5808,7 @@ pub(crate) fn fire(
                 note_launch(&mut c.launched, shots.first(), proj, id, FormId::PLAYER_REF, leaving.seen.at(leaving.origin, 0.0));
                 // ShowOff's SetProjectileTracerChanceOverride and SetForceDrawHitscanProjectiles.
                 let (tracer_over, draw_hitscan) = shot_switches(script.as_deref());
-                let suppress_tracer = kill_cam.as_deref().is_some_and(crate::kill_cam::KillCam::no_tracer) && c.tracer_hold.is_none();
+                let suppress_tracer = kill_cam.as_deref().is_some_and(crate::camera_hooks::KillCamState::no_tracer) && c.tracer_hold.is_none();
                 let vats_weakpoint = if vats_shot.is_some() {
                     vats.as_deref()
                         .and_then(|v| v.active_shooting_part())
@@ -7045,23 +7114,23 @@ fn classify_pre_damage_kind(
     weapon_skills: &std::collections::HashMap<FormId, i64>,
     info: &HitInfo,
     has_blast: bool,
-) -> fnv_codemod::phase2b1::DamageKind {
+) -> crate::codemod_hooks::DamageKindView {
     if info.explosion || has_blast {
-        fnv_codemod::phase2b1::DamageKind::Explosion
+        crate::codemod_hooks::DamageKindView::Explosion
     } else if info.projectile.is_some() {
-        fnv_codemod::phase2b1::DamageKind::Projectile
+        crate::codemod_hooks::DamageKindView::Projectile
     } else if let Some(w) = info.weapon {
         let is_melee = matches!(weapon_anim_types.get(&w), Some(0..=2))
             || matches!(weapon_skills.get(&w), Some(38 | 45));
         if is_melee {
-            fnv_codemod::phase2b1::DamageKind::Melee
+            crate::codemod_hooks::DamageKindView::Melee
         } else {
-            fnv_codemod::phase2b1::DamageKind::Ballistic
+            crate::codemod_hooks::DamageKindView::Ballistic
         }
     } else if info.attacker.is_some() {
-        fnv_codemod::phase2b1::DamageKind::Melee
+        crate::codemod_hooks::DamageKindView::Melee
     } else {
-        fnv_codemod::phase2b1::DamageKind::Fall
+        crate::codemod_hooks::DamageKindView::Fall
     }
 }
 
@@ -7123,7 +7192,7 @@ fn hit_actor_inner(
                     !blast.is_empty(),
                 );
                 let is_headshot = info.limb.is_some_and(|l| l.condition == fnv_game::combat::HEAD) || info.location == 1;
-                let pre_event = fnv_codemod::phase2b1::PreDamageEvent {
+                let pre_event = crate::codemod_hooks::PreDamageInput {
                     attacker: info.attacker.map(|f| f.0),
                     target: target.0,
                     base_damage: dealt,
@@ -7133,7 +7202,7 @@ fn hit_actor_inner(
                     is_headshot,
                     hit_pos: ref_pos(sim, target),
                 };
-                crate::codemods::run_pre_damage(rt, sim, &pre_event)
+                crate::codemod_hooks::run_pre_damage(rt, sim, &pre_event)
             });
         if let Some(folded) = folded {
             dealt = folded.effective_damage;
@@ -7244,7 +7313,7 @@ fn hit_actor_inner(
     }
     if r.died {
         if mine {
-            // For a kill camera outside VATS mode (`crate::kill_cam`, the player's tweak):
+            // For a kill camera outside VATS mode (`nvf_play_photo::kill_cam`, the player's tweak):
             // skip VATS-originated hits and hits while VATS is active so they never leak
             // into real-time kill cameras if VATS ends on the same frame or a slow VATS
             // projectile lands after `WATCH_AFTER`.
@@ -7305,8 +7374,8 @@ fn hit_actor_inner(
 
 /// A limb's name by its condition code (25–31).
 /// The player's kills this frame: the actor, the weapon and the condition of the part
-/// struck (`crate::kill_cam` takes them for its camera outside VATS mode).
-pub(crate) static PLAYER_KILLS: std::sync::Mutex<Vec<(FormId, FormId, Option<u16>)>> = std::sync::Mutex::new(Vec::new());
+/// struck (`nvf_play_photo::kill_cam` takes them for its camera outside VATS mode).
+pub static PLAYER_KILLS: std::sync::Mutex<Vec<(FormId, FormId, Option<u16>)>> = std::sync::Mutex::new(Vec::new());
 
 /// How long the critical-hit corner message shows, seconds [design].
 const CRIT_NOTE_SECONDS: f32 = 2.0;
@@ -7412,7 +7481,7 @@ fn hit_player(rt: &mut crate::script::Runtime, sim: &mut SimState, dealt: f32, i
 /// `combat-pipeline.spawn-projectile` hits.
 #[allow(clippy::too_many_arguments)]
 fn apply_codemod_projectile_impacts(
-    bridge: Option<Res<crate::codemod_p2b1::Phase2b1Bridge>>,
+    bridge: Option<Res<crate::codemod_hooks::CodemodCombatHooks>>,
     mut script: Option<ResMut<ScriptState>>,
     mut sim: ResMut<SimState>,
     phys: Res<PhysState>,
@@ -7425,7 +7494,7 @@ fn apply_codemod_projectile_impacts(
     let Some(bridge) = bridge else {
         return;
     };
-    let impacts = bridge.drain_projectile_impacts();
+    let impacts = bridge.0.drain_projectile_impacts();
     if impacts.is_empty() {
         return;
     }
@@ -7457,7 +7526,7 @@ fn apply_codemod_projectile_impacts(
             hit_targets.push(target);
         }
         if impact.impact_radius > 0.0 {
-            let candidates = crate::codemod_p2b::actors_in_radius(
+            let candidates = crate::codemod_hooks::actors_in_radius(
                 &sim,
                 &phys,
                 player.as_deref(),
@@ -7493,6 +7562,97 @@ fn apply_codemod_projectile_impacts(
                     None,
                 );
             }
+        }
+    }
+}
+
+/// A code mod's strike waiting on its `delay`: the seconds left, the owner that asked
+/// for it and the strike.
+type WaitingStrike = (f32, crate::codemod_hooks::OwnerScopeKey, crate::codemod_hooks::MeleeStrikeSpecView);
+
+/// The strikes due this step: `waiting` counts down by `dt`, takes the `fresh` strikes,
+/// and drops every strike, waiting or fresh, of an owner in `retired` (the mod was
+/// unloaded or reloaded, or a save loaded), so a blow queued before then never lands.
+fn due_melee_strikes(
+    waiting: &mut Vec<WaitingStrike>,
+    dt: f32,
+    fresh: Vec<(crate::codemod_hooks::OwnerScopeKey, crate::codemod_hooks::MeleeStrikeSpecView)>,
+    retired: &[crate::codemod_hooks::OwnerScopeKey],
+) -> Vec<crate::codemod_hooks::MeleeStrikeSpecView> {
+    for w in waiting.iter_mut() {
+        w.0 -= dt;
+    }
+    for (o, s) in fresh {
+        let delay = s.delay.unwrap_or(0.0);
+        if delay > 0.0 && waiting.iter().filter(|(_, w, _)| *w == o).count() >= crate::codemod_hooks::consts::MAX_MELEE_STRIKES_WAITING {
+            warn!("codemod[{}]: melee strike dropped: {} wait already", o.mod_id, crate::codemod_hooks::consts::MAX_MELEE_STRIKES_WAITING);
+            continue;
+        }
+        waiting.push((delay, o, s));
+    }
+    waiting.retain(|(_, o, _)| !retired.contains(o));
+    let (due, later): (Vec<_>, Vec<_>) = waiting.drain(..).partition(|(left, _, _)| *left <= 0.0);
+    *waiting = later;
+    due.into_iter().map(|(_, _, s)| s).collect()
+}
+
+/// The blows code mods asked the player to strike (`player-melee.strike`, #8651): each is
+/// the player's own swing (the fan of rays from the eye along the view and the reach
+/// across the ground, `swing_reaching`) with no weapon. Its reach is the mod's, or the
+/// Fists' (`fCombatDistance` × Reach 1, plus the capsule radius, as [`melee`] reaches);
+/// every actor struck takes the mod's damage as a melee blow from the player, with the
+/// impacts of the Fists the load order names (`Combat::fists`, by EditorID) [design].
+#[allow(clippy::too_many_arguments)]
+fn apply_codemod_melee_strikes(
+    bridge: Option<Res<crate::codemod_hooks::CodemodCombatHooks>>,
+    c: Res<Combat>,
+    mut script: Option<ResMut<ScriptState>>,
+    mut sim: ResMut<SimState>,
+    mut phys: ResMut<PhysState>,
+    player: Res<Player>,
+    mut stats: ResMut<CombatStats>,
+    mut feedback: ResMut<HitFeedback>,
+    mut hud: Option<ResMut<HudMessage>>,
+    mut messages: MessageWriter<ActorHit>,
+    (sfx, mut sounds, mut impacts): (Option<Res<Sfx>>, MessageWriter<PlaySound>, MessageWriter<ImpactFx>),
+    (time, mut waiting): (Res<Time>, Local<Vec<WaitingStrike>>),
+) {
+    let Some(bridge) = bridge else {
+        return;
+    };
+    // A strike with a delay waits for it (`player-melee.strike`'s `delay`, #8654), so its
+    // blow lands at the peak of the mod's `viewmodel` motion.
+    // A strike queued just before its mod retires is dropped.
+    let retired = bridge.0.drain_melee_retired();
+    let strikes = due_melee_strikes(&mut waiting, time.delta_secs(), bridge.0.drain_melee_strikes(), &retired);
+    if strikes.is_empty() {
+        return;
+    }
+    let radius = phys.player.as_ref().map_or(0.0, |p| p.params.radius);
+    let eye = player.eye();
+    let dir = player.look_dir();
+    for strike in strikes {
+        let reach = strike.reach.map_or_else(|| player_melee_reach(radius, c.rules.combat_distance, 1.0), |r| r + radius);
+        let hits = {
+            let world = view(&mut phys, script.as_deref(), Some(&sim)).for_melee();
+            fnv_combat::projectile::swing_reaching(&world, &c.tuning, eye, player.feet[2], dir, reach, PLAYER)
+        };
+        info!("combat: code mod melee strike (damage {:.0}, reach {reach:.0}) lands on {} actors", strike.damage, hits.len());
+        for (actor, h) in &hits {
+            if h.part == Some(WEAPON_PART) {
+                continue;
+            }
+            if let (Some(s), Some(fists)) = (sfx.as_deref(), c.fists) {
+                if let (Some(impact), _) = impact_for(s, script.as_deref(), &sim, fists, Some(*actor), h.material) {
+                    let fx = ImpactFx { impact, shooter: FormId::PLAYER_REF, point: h.point, normal: h.normal, dir, actor: Some(*actor as u32), no_spray: false, no_decal: false, splatter: false, shot: None, stump: None };
+                    show_impact(s, script.as_deref(), &sim, fx, &mut sounds, &mut impacts);
+                }
+            }
+            if strike.damage <= 0.0 {
+                continue;
+            }
+            let info = HitInfo { attacker: Some(FormId::PLAYER_REF), hit_pos: Some(h.point), hit_dir: Some(dir), ..HitInfo::default() };
+            let _ = apply_hit(script.as_deref_mut(), &mut sim, FormId(actor_ref(*actor)), strike.damage, info, &mut stats, &mut feedback, hud.as_deref_mut(), &mut messages, &[], false, None);
         }
     }
 }
@@ -7537,7 +7697,7 @@ fn melee(
     (parts, limbs): (Res<ActorParts>, Res<PlayerLimbs>),
     (sfx, mut sounds, mut impacts, mut loops): (Option<Res<Sfx>>, MessageWriter<PlaySound>, MessageWriter<ImpactFx>, MessageWriter<LoopSound>),
     (mut vats, mut dm, mut knocks): (Option<ResMut<crate::vats_mode::VatsMode>>, ResMut<crate::dismember::Dismemberment>, MessageWriter<Knockback>),
-    (tweaks, mut p2b_hooks): (Option<Res<crate::tweaks::TweakSettings>>, Option<ResMut<crate::codemod_p2b::Phase2bEventQueue>>),
+    (tweaks, mut p2b_hooks): (Option<Res<crate::tweaks::TweakSettings>>, Option<ResMut<crate::codemod_hooks::Phase2bEventQueue>>),
 ) {
     sync_condition_penalty(&mut c, script.as_deref());
     let dt = time.delta_secs();
@@ -7760,12 +7920,12 @@ fn melee(
         // blow itself is dealt at the condition the weapon had.
         // One111's damage vector at that condition (ext-one111.md §3.1).
         let weapon_condition = one111_vectors::damage(script.as_deref().and_then(|s| s.rt.as_ref()).map(|rt| &rt.game), id, item_condition(&sim, FormId::PLAYER_REF, id), &mut w);
-        if let Some(q) = p2b_hooks.as_deref_mut().filter(|q| q.wants(crate::codemod_p2b::Phase2bHook::ProjectileHit)) {
+        if let Some(q) = p2b_hooks.as_deref_mut().filter(|q| q.wants(crate::codemod_hooks::Phase2bHook::ProjectileHit)) {
             for (actor, h) in hits.iter().map(|(a, h)| (Some(*a), h)).chain(struck_world.iter().map(|h| (None, h))) {
                 if h.part == Some(WEAPON_PART) {
                     continue;
                 }
-                q.push(crate::codemod_p2b::Phase2bEvent::ProjectileHit {
+                q.push(crate::codemod_hooks::Phase2bEvent::ProjectileHit {
                     shooter: FormId::PLAYER_REF,
                     weapon: id,
                     projectile: None,
@@ -8115,7 +8275,7 @@ fn queue_destruction(c: &mut Combat, sim: &SimState, r: FormId, ch: &Destruction
 fn damage_destructible(c: &mut Combat, sim: &mut SimState, script: Option<&mut ScriptState>, r: FormId, amount: f32, cause: Option<Cause>) {
     if let Some(p4b) = c.phase4b.as_ref() {
         let pos = sim.world.peek(r).map(|s| s.pos).or_else(|| sim.refs.get(r).map(|p| p.pos)).unwrap_or([0.0; 3]);
-        p4b.apply_world_ref_damage(r.0, pos, [0.0, 0.0, 64.0], amount);
+        p4b.0.apply_world_ref_damage(r.0, pos, [0.0, 0.0, 64.0], amount);
     }
     let Some(rt) = script.and_then(|s| s.rt.as_mut()) else { return };
     let ch = with_world(rt, sim, |rt| rt.game.damage_object(r, amount as f64));
@@ -8192,8 +8352,9 @@ fn blast_reaching(sim: &SimState, id: FormId, at: V3, r: FormId) -> HitMore {
 /// A gas cloud `r` reached by `attacker`'s `weapon` (`crate::gas_traps`, #2687): its
 /// OnHit and OnHitWith blocks, then OnMagicEffectHit for the weapon's object effect, as
 /// for a shot on any object; with `spark` (a gun fired inside it, a blast), a hit with
-/// `GasTrapDummy` too when none of those ran a block. Its scripts damage it, and its
-/// destruction stages burn it and set off its explosion, in a co-op game `cause`'s as the
+/// `GasTrapDummy` too when none of those ran a block or an event handler set on the cloud
+/// (one set on every hit, a hit marker's, takes nothing from it). Its scripts damage it,
+/// and its destruction stages burn it and set off its explosion, in a co-op game `cause`'s as the
 /// hit is ([`credit_scripted_changes`]).
 fn gas_hit(c: &mut Combat, sim: &mut SimState, mut script: Option<&mut ScriptState>, r: FormId, cause: Option<Cause>, spark: bool, what: &str) {
     let before = scripted_changes(script.as_deref());
@@ -8201,19 +8362,22 @@ fn gas_hit(c: &mut Combat, sim: &mut SimState, mut script: Option<&mut ScriptSta
     let attacker = cause.map(|k| k.actor).filter(|a| *a != FormId(0));
     let weapon = cause.map(|k| k.weapon).filter(|w| *w != FormId(0));
     let items: Vec<FormId> = weapon.and_then(|w| hit_effects::object_effect(&c.forms, Some(&rt.game), w)).into_iter().collect();
-    let (ran, dummy) = with_world(rt, sim, |rt| {
+    let (hit, dummy) = with_world(rt, sim, |rt| {
         let info = HitInfo { attacker, weapon, location: -1, ..HitInfo::default() };
-        let ran = rt.game.hit_object(r, info) | rt.game.magic_effect_hits(r, &items, attacker);
-        if ran || !spark {
-            return (ran, false);
+        let mut hit = rt.game.object_hit(r, info);
+        hit.blocks |= rt.game.magic_effect_hits(r, &items, attacker);
+        if hit.taken() || !spark {
+            return (hit, false);
         }
         let dummy = HitInfo { weapon: Some(crate::gas_traps::GAS_TRAP_DUMMY), ..info };
-        (rt.game.hit_object(r, dummy), true)
+        (rt.game.object_hit(r, dummy), true)
     });
     info!(
-        "combat: {what} reaches gas cloud {r}{}{}",
+        "combat: {what} reaches gas cloud {r}{}{}{}",
         if dummy { ", hit with GasTrapDummy" } else { "" },
-        if ran { ": its hit blocks ran" } else { ": no hit block ran" }
+        if hit.blocks { ": its hit blocks ran" } else { ": no hit block ran" },
+        // A mod can take the hits in a SetEventHandler function instead (#10828).
+        if hit.handlers > 0 { format!(", {} event handler(s) ran, {} set on it", hit.handlers, hit.own_handlers) } else { String::new() }
     );
     if let Some(cause) = cause {
         credit_scripted_changes(c, sim, script, before, cause);
@@ -8317,7 +8481,7 @@ fn actor_attacks(
     mut dm: ResMut<crate::dismember::Dismemberment>,
     mut grenade_probe: ResMut<held_grenade_probe::Probe>,
     mut launch_probe: Option<ResMut<projectile_launch_probe::Probe>>,
-    (time, kill_cam): (Res<Time>, Option<Res<crate::kill_cam::KillCam>>),
+    (time, kill_cam): (Res<Time>, Option<Res<crate::camera_hooks::KillCamState>>),
 ) {
     sync_condition_penalty(&mut c, script.as_deref());
     let c = &mut *c;
@@ -8407,7 +8571,7 @@ fn actor_attacks(
         let probe_created = ps.len();
         note_launch(&mut c.launched, ps.first(), proj, s.weapon, s.shooter, seen_from);
         let (tracer_over, draw_hitscan) = shot_switches(script.as_deref());
-        let suppress_tracer = kill_cam.as_deref().is_some_and(crate::kill_cam::KillCam::no_tracer) && c.tracer_hold.is_none();
+        let suppress_tracer = kill_cam.as_deref().is_some_and(crate::camera_hooks::KillCamState::no_tracer) && c.tracer_hold.is_none();
         for p in ps {
             let roll = c.rng.next_f32() < tracer_chance;
             let rolled = !suppress_tracer && (tracer_over.map_or(roll, |o| o && tracer_chance > 0.0) || c.tracer_hold.is_some());
@@ -8860,7 +9024,7 @@ fn fly(
     anim: Res<WeaponAnim>,
     sfx: Option<Res<Sfx>>,
     mut effects: ShotEffects,
-    (mut dm, mut snap, kill_cam, mut p2b_hooks): (ResMut<crate::dismember::Dismemberment>, Option<ResMut<crate::bullet_snap::BulletSnap>>, Option<Res<crate::kill_cam::KillCam>>, Option<ResMut<crate::codemod_p2b::Phase2bEventQueue>>),
+    (mut dm, mut snap, kill_cam, mut p2b_hooks): (ResMut<crate::dismember::Dismemberment>, Option<ResMut<crate::bullet_snap::BulletSnap>>, Option<Res<crate::camera_hooks::KillCamState>>, Option<ResMut<crate::codemod_hooks::Phase2bEventQueue>>),
 ) {
     sync_condition_penalty(&mut c, script.as_deref());
     let dt = time.delta_secs();
@@ -9035,7 +9199,7 @@ fn fly(
     {
         let mut world = view(&mut phys, script.as_deref(), Some(&sim));
         let hold = c.tracer_hold;
-        let suppress_tracer = kill_cam.as_deref().is_some_and(crate::kill_cam::KillCam::no_tracer) && hold.is_none();
+        let suppress_tracer = kill_cam.as_deref().is_some_and(crate::camera_hooks::KillCamState::no_tracer) && hold.is_none();
         for f in &mut c.flying {
             let before = f.p.pos;
             // Where it is drawn: from the muzzle, closing on its path (`Seen`).
@@ -9813,8 +9977,8 @@ fn fly(
         });
         // The reference struck: the player's, not the shots' sentinel for it.
         let struck = p.actor.map(actor_ref);
-        if let Some(q) = p2b_hooks.as_deref_mut().filter(|q| q.wants(crate::codemod_p2b::Phase2bHook::ProjectileHit)) {
-            q.push(crate::codemod_p2b::Phase2bEvent::ProjectileHit {
+        if let Some(q) = p2b_hooks.as_deref_mut().filter(|q| q.wants(crate::codemod_hooks::Phase2bHook::ProjectileHit)) {
+            q.push(crate::codemod_hooks::Phase2bEvent::ProjectileHit {
                 shooter,
                 weapon: id,
                 projectile: p.rref,
@@ -9930,7 +10094,7 @@ fn fly(
                 if let Some((scaled, _)) = c
                     .phase4c_world
                     .as_ref()
-                    .and_then(|w| w.apply_hit_to_rig_proxy(p.point, dealt))
+                    .and_then(|w| w.0.apply_hit_to_rig_proxy(p.point, dealt))
                 {
                     dealt = scaled;
                 }
@@ -10025,7 +10189,7 @@ fn fly(
         if let Some((scaled, _)) = c
             .phase4c_world
             .as_ref()
-            .and_then(|w| w.apply_hit_to_rig_proxy(p.point, dealt))
+            .and_then(|w| w.0.apply_hit_to_rig_proxy(p.point, dealt))
         {
             dealt = scaled;
         }
@@ -10388,6 +10552,16 @@ mod tests {
         assert_eq!(weapon_wear(&rules, Some(&script), gun, &w, &[&hot]), 1.0);
         // Another weapon keeps the setting's value.
         assert_eq!(weapon_wear(&rules, Some(&script), other, &w, &[]), base);
+    }
+
+    /// #10555: Mr. House's screen gives glass; flesh stays flesh, metal metal.
+    #[test]
+    fn a_screen_called_flesh_is_struck_as_glass() {
+        assert_eq!(super::shown_material("organic", true), "glass");
+        assert_eq!(super::shown_material("organic", false), "organic", "people, animals");
+        assert_eq!(super::shown_material("metal", true), "metal", "its own material is no flesh");
+        // No blood on the wall behind it either.
+        assert_eq!(super::splatter_impact(&fnv_combat::fx::FxForms::default(), None, None, "glass"), None);
     }
 
     #[test]
@@ -11852,6 +12026,7 @@ mod tests {
                 guarding: HashMap::new(),
                 blocked_blows: Vec::new(),
                 fresh_reload: false,
+                itr_reload_pending: false,
                 guard_down_until: 0.0,
                 coop_guards: CoopGuards::default(),
                 marks: Vec::new(),
@@ -12146,6 +12321,7 @@ mod tests {
                 guarding: HashMap::new(),
                 blocked_blows: Vec::new(),
                 fresh_reload: false,
+                itr_reload_pending: false,
                 guard_down_until: 0.0,
                 coop_guards: CoopGuards::default(),
                 marks: Vec::new(),
@@ -12206,10 +12382,13 @@ mod tests {
             let (mut sim, mut combat) = make_sim_and_combat();
             let mut anim = WeaponAnim::default();
 
-            // 1. Initial equip picks default first carried ammo (Plain), then Ammo Swap picks JHP.
+            // 1. Initial equip picks default first carried ammo (Plain) and records it in
+            //    chosen_ammo; then Ammo Swap updates it to JHP.
             sim.world.equip(FormId::PLAYER_REF, PISTOL).unwrap();
             equip_sync_step(&mut combat, &mut sim, &mut anim, true);
             assert_eq!(combat.player_ammo(), Some(AMMO_PLAIN));
+            assert_eq!(combat.chosen_ammo_of(PISTOL), Some(AMMO_PLAIN));
+            assert_eq!(combat.chosen_ammo().get(&PISTOL), Some(&AMMO_PLAIN));
             let swapped = combat.swap_ammo_choice(PISTOL, true, |a| player_count(&sim, Some(a)) > 0);
             assert_eq!(swapped, Some(AMMO_JHP));
             assert_eq!(combat.player_ammo(), Some(AMMO_JHP));
@@ -12589,6 +12768,7 @@ mod tests {
                 guarding: HashMap::new(),
                 blocked_blows: Vec::new(),
                 fresh_reload: false,
+                itr_reload_pending: false,
                 guard_down_until: 0.0,
                 coop_guards: CoopGuards::default(),
                 marks: Vec::new(),
@@ -12944,6 +13124,7 @@ mod tests {
                 guarding: HashMap::new(),
                 blocked_blows: Vec::new(),
                 fresh_reload: false,
+                itr_reload_pending: false,
                 guard_down_until: 0.0,
                 coop_guards: CoopGuards::default(),
                 marks: Vec::new(),
@@ -13220,7 +13401,6 @@ mod tests {
 
         #[test]
         fn classify_pre_damage_kind_distinguishes_melee_unarmed_and_ballistic() {
-            use fnv_codemod::phase2b1::DamageKind;
             let mut anim_types = std::collections::HashMap::new();
             let mut skills = std::collections::HashMap::new();
             let sword = FormId(0x1001);
@@ -13231,6 +13411,7 @@ mod tests {
             anim_types.insert(rifle, 5); // 2H Automatic
 
             // Unblocked melee weapon must still classify as Melee, never Ballistic.
+            use crate::codemod_hooks::DamageKindView as DamageKind;
             let melee_info = HitInfo {
                 attacker: Some(FormId::PLAYER_REF),
                 weapon: Some(sword),
@@ -13431,42 +13612,18 @@ mod undrawn_death_drop_tests {
         assert_eq!(out, vec![(far, gun)], "only the undrawn, non-player, armed actor, and once");
     }
 
-    #[test]
-    fn delayed_projectile_impact_resolves_its_own_vats_weakpoint_not_transient_combat_state() {
-        use fnv_codemod::modifiers::{InstanceGeneration, OwnerScope, SessionEpoch, TierKind};
-        use fnv_codemod::owned_handles::HandleToken;
-        use fnv_codemod::phase4b::{EventV04, Phase4bCommand, Phase4bHost, VatsPartSpec, VatsTarget};
 
-        const TARGET: FormId = FormId(0x0010_8888);
-        let bridge = crate::codemod_p4b::Phase4bBridge::new();
-        let owner = OwnerScope::new(
-            SessionEpoch(1),
-            "vats-proj-mod",
-            InstanceGeneration(1),
-            TierKind::Gameplay,
-        );
-        let tok = HandleToken::new(901).unwrap();
-        bridge
-            .execute(Phase4bCommand::RegisterVatsPart {
-                owner,
-                token: tok,
-                target: VatsTarget::ActorRef(TARGET.0),
-                spec: VatsPartSpec {
-                    part_id: "fuel_cell".into(),
-                    display_name: "Fuel Cell".into(),
-                    bone_or_node: "Spine".into(),
-                    local_offset: [0.0; 3],
-                    hit_radius: 15.0,
-                    hit_chance_mod: 0.0,
-                    damage_mult: 3.0,
-                    max_hp: 100.0,
-                    destructible: true,
-                },
-            })
-            .unwrap();
+}
 
+#[cfg(feature = "test-support")]
+pub mod codemod_test_support {
+    use super::*;
+
+    use crate::codemod_hooks::CodemodCombatHooks;
+
+    pub fn check_delayed(bridge: CodemodCombatHooks, target: FormId, tok: u64, check_hit: impl FnOnce()) {
         let mut combat = Combat::from_forms(fnv_combat::CombatForms::default());
-        combat.phase4b = Some(bridge.clone());
+        combat.phase4b = Some(bridge);
 
         // Shot 1 launched targeting custom weakpoint `tok`.
         let shot1_by = By {
@@ -13479,7 +13636,7 @@ mod undrawn_death_drop_tests {
             sneaking: false,
             vats_crit_roll: None,
             vats_dismember_roll: None,
-            vats_weakpoint: Some((TARGET.0, tok.get())),
+            vats_weakpoint: Some((target.0, tok)),
             sound: None,
         };
         // Shot 2 launched targeting a vanilla body part (no custom weakpoint).
@@ -13490,91 +13647,30 @@ mod undrawn_death_drop_tests {
 
         // Transient combat state has ALREADY moved on to Shot 2 (vanilla = None) before Shot 1 lands!
         combat.active_vats_weakpoint = None;
-        let shot1_dealt = resolve_projectile_vats_weakpoint_damage(
-            combat.phase4b.as_ref(),
-            &shot1_by,
-            TARGET,
-            20.0,
-        );
+        let shot1_dealt = resolve_projectile_vats_weakpoint_damage(combat.phase4b.as_ref(), &shot1_by, target, 20.0);
         assert!(
             (shot1_dealt - 60.0).abs() < 1e-3,
             "delayed Shot 1 impact must still resolve its captured weakpoint token (3.0x)"
         );
-        let evs1 = bridge.drain_events();
-        assert!(evs1.iter().any(|e| matches!(e, EventV04::VatsPartHit { .. })));
+        check_hit();
 
         // Conversely, even if transient combat state is pointing at `tok`, vanilla Shot 2 must NOT hit `tok`.
-        combat.active_vats_weakpoint = Some((TARGET.0, tok.get()));
-        let shot2_dealt = resolve_projectile_vats_weakpoint_damage(
-            combat.phase4b.as_ref(),
-            &shot2_by,
-            TARGET,
-            20.0,
-        );
+        combat.active_vats_weakpoint = Some((target.0, tok));
+        let shot2_dealt = resolve_projectile_vats_weakpoint_damage(combat.phase4b.as_ref(), &shot2_by, target, 20.0);
         assert!(
             (shot2_dealt - 20.0).abs() < 1e-3,
             "vanilla Shot 2 must not inherit transient active_vats_weakpoint"
         );
-        assert!(
-            bridge.drain_events().is_empty(),
-            "vanilla Shot 2 must not fire custom weakpoint events"
-        );
     }
 
-    #[test]
-    fn vehicle_and_rig_object_impacts_resolve_custom_vats_weakpoints() {
-        use fnv_codemod::modifiers::{InstanceGeneration, OwnerScope, SessionEpoch, TierKind};
-        use fnv_codemod::owned_handles::HandleToken;
-        use fnv_codemod::phase4b::{EventV04, Phase4bCommand, Phase4bHost, VatsPartSpec, VatsTarget};
-
-        const VEHICLE_OBJ: u32 = 0x0000_0500;
-        const RIG_OBJ: u32 = 0x0000_0501;
-        let bridge = crate::codemod_p4b::Phase4bBridge::new();
-        let owner = OwnerScope::new(
-            SessionEpoch(1),
-            "obj-vats-mod",
-            InstanceGeneration(1),
-            TierKind::Gameplay,
-        );
-        let veh_wp = HandleToken::new(910).unwrap();
-        let rig_wp = HandleToken::new(911).unwrap();
-        bridge
-            .execute(Phase4bCommand::RegisterVatsPart {
-                owner: owner.clone(),
-                token: veh_wp,
-                target: VatsTarget::Vehicle(HandleToken::new(u64::from(VEHICLE_OBJ)).unwrap()),
-                spec: VatsPartSpec {
-                    part_id: "tire".into(),
-                    display_name: "Front Tire".into(),
-                    bone_or_node: "Wheel_FL".into(),
-                    local_offset: [0.0; 3],
-                    hit_radius: 20.0,
-                    hit_chance_mod: 0.0,
-                    damage_mult: 2.5,
-                    max_hp: 40.0,
-                    destructible: true,
-                },
-            })
-            .unwrap();
-        bridge
-            .execute(Phase4bCommand::RegisterVatsPart {
-                owner,
-                token: rig_wp,
-                target: VatsTarget::Rig(HandleToken::new(u64::from(RIG_OBJ)).unwrap()),
-                spec: VatsPartSpec {
-                    part_id: "sensor".into(),
-                    display_name: "Optic Sensor".into(),
-                    bone_or_node: "Head".into(),
-                    local_offset: [0.0; 3],
-                    hit_radius: 15.0,
-                    hit_chance_mod: 0.0,
-                    damage_mult: 4.0,
-                    max_hp: 30.0,
-                    destructible: true,
-                },
-            })
-            .unwrap();
-
+    pub fn check_impacts(
+        bridge: CodemodCombatHooks,
+        vehicle_obj: u32,
+        rig_obj: u32,
+        veh_wp: u64,
+        rig_wp: u64,
+        check_projectile: impl FnOnce(),
+    ) {
         // 1. Projectile object impact on Vehicle weakpoint applies 2.5x and destroys weakpoint.
         let proj_by = By {
             actor: FormId::PLAYER_REF,
@@ -13586,31 +13682,49 @@ mod undrawn_death_drop_tests {
             sneaking: false,
             vats_crit_roll: None,
             vats_dismember_roll: None,
-            vats_weakpoint: Some((VEHICLE_OBJ, veh_wp.get())),
+            vats_weakpoint: Some((vehicle_obj, veh_wp)),
             sound: None,
         };
-        let proj_dealt = resolve_projectile_vats_weakpoint_damage(
-            Some(&bridge),
-            &proj_by,
-            FormId(VEHICLE_OBJ),
-            20.0,
-        );
+        let proj_dealt = resolve_projectile_vats_weakpoint_damage(Some(&bridge), &proj_by, FormId(vehicle_obj), 20.0);
         assert!((proj_dealt - 50.0).abs() < 1e-3);
-        let evs_proj = bridge.drain_events();
-        assert!(evs_proj.iter().any(|e| matches!(e, EventV04::VatsPartHit { .. })));
-        assert!(evs_proj.iter().any(|e| matches!(e, EventV04::VatsPartDestroyed { .. })));
+        check_projectile();
 
         // 2. Melee object impact on Rig weakpoint applies 4.0x and destroys weakpoint.
-        let melee_dealt = resolve_melee_vats_weakpoint_damage(
-            Some(&bridge),
-            Some((RIG_OBJ, rig_wp.get())),
-            true,
-            FormId(RIG_OBJ),
-            10.0,
-        );
+        let melee_dealt =
+            resolve_melee_vats_weakpoint_damage(Some(&bridge), Some((rig_obj, rig_wp)), true, FormId(rig_obj), 10.0);
         assert!((melee_dealt - 40.0).abs() < 1e-3);
-        let evs_melee = bridge.drain_events();
-        assert!(evs_melee.iter().any(|e| matches!(e, EventV04::VatsPartHit { .. })));
-        assert!(evs_melee.iter().any(|e| matches!(e, EventV04::VatsPartDestroyed { .. })));
+    }
+}
+
+#[cfg(test)]
+mod codemod_melee_strike_tests {
+    use super::*;
+    use crate::codemod_hooks::{consts::MAX_MELEE_STRIKES_WAITING, MeleeStrikeSpecView, OwnerScopeKey};
+
+    fn owner(id: &str) -> OwnerScopeKey {
+        OwnerScopeKey::new(1, id, 1, 0, 0)
+    }
+
+    fn strike(damage: f32, delay: Option<f32>) -> MeleeStrikeSpecView {
+        MeleeStrikeSpecView { damage, reach: None, delay }
+    }
+
+    /// A delayed strike lands once its delay has run; one of a mod retired before then
+    /// (unloaded, reloaded or a save loaded) never lands, while another mod's still does.
+    #[test]
+    fn a_delayed_strike_waits_and_a_retired_mods_is_dropped() {
+        let mut waiting = Vec::new();
+        let due = due_melee_strikes(&mut waiting, 0.0, vec![(owner("a"), strike(1.0, None)), (owner("a"), strike(2.0, Some(0.5))), (owner("b"), strike(3.0, Some(0.5)))], &[]);
+        assert_eq!(due, [strike(1.0, None)], "no delay: at once");
+        assert_eq!(waiting.len(), 2);
+        assert!(due_melee_strikes(&mut waiting, 0.25, vec![], &[]).is_empty(), "still waiting");
+        let due = due_melee_strikes(&mut waiting, 0.25, vec![(owner("a"), strike(4.0, None))], &[owner("a")]);
+        assert_eq!(due, [strike(3.0, Some(0.5))], "only the other mod's strike lands");
+        assert!(waiting.is_empty());
+        // No mod saves up more than the most to land together.
+        let most = MAX_MELEE_STRIKES_WAITING;
+        let many = |n: usize| (0..n).map(|_| (owner("a"), strike(1.0, Some(1.0)))).collect::<Vec<_>>();
+        assert!(due_melee_strikes(&mut waiting, 0.0, many(most + 5), &[]).is_empty());
+        assert_eq!(due_melee_strikes(&mut waiting, 1.0, many(1), &[]).len(), most);
     }
 }
