@@ -389,8 +389,9 @@ engine/         Bevy workspace (its own):
   nvf-minigames  casino, parlor and co-op table minigames, above nvf-play
   nvf-platform   platform integration: crash reports, handoff, settings, quality, memory
                  budget, tone presets, Android lifecycle
-  nvf-play      --play: player, physics, activation, menus, HUD, dialogue, audio, scripts
+  nvf-play      --play: player, physics, activation, menus, HUD, dialogue, audio, scripts (zero wasmtime/fnv-codemod)
   nvf-play-photo  photo mode, camera paths and kill cameras, above nvf-play
+  nvf-codemods  Code Mods Wasm/Luau bridges sitting above nvf-play (#9334)
   nvf-shader-types  shared GPU uniform types
   nvf-tool-kit      shared egui widgets for live tools
   nvf-touch         Android touch controls, gesture overlays and Pip-Boy model projection

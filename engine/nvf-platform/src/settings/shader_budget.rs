@@ -1,8 +1,8 @@
 //! Player-owned registration limits [design, #7469]. An absent mod host stays absent.
 use bevy::prelude::*;
 use nvf_play::settings::{add_choice_list, ChoiceList, Setting};
-use nvf_play::codemod_p2a::fnv_codemod::phase3c::{ShaderBudget, ShaderLimit};
-use nvf_play::codemod_p3c::Phase3cBridge;
+use nvf_codemods::codemod_p2a::fnv_codemod::phase3c::{ShaderBudget, ShaderLimit};
+use nvf_codemods::codemod_p3c::Phase3cBridge;
 
 #[derive(Resource, Default)]
 struct PlayerBudget(ShaderBudget);

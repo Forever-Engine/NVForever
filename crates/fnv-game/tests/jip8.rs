@@ -471,6 +471,86 @@ fn enable_button_clears_only_selected_bits() {
 }
 
 #[test]
+fn disable_trigger_keeps_script_trigger_events_active() {
+    let f = fixture();
+    let mut g = game(&f);
+    q(
+        &mut g,
+        r#"
+        SetOnTriggerDownEventHandler (Begin Function {int iTrig}
+            PlayerREF.AuxVarSetFlt "*tr_dn_l" ((PlayerREF.AuxVarGetFlt "*tr_dn_l") + 1)
+        End) 1 0
+        SetOnTriggerUpEventHandler (Begin Function {int iTrig}
+            PlayerREF.AuxVarSetFlt "*tr_up_l" ((PlayerREF.AuxVarGetFlt "*tr_up_l") + 1)
+        End) 1 0
+        SetOnTriggerDownEventHandler (Begin Function {int iTrig}
+            PlayerREF.AuxVarSetFlt "*tr_dn_r" ((PlayerREF.AuxVarGetFlt "*tr_dn_r") + 1)
+        End) 1 1
+        SetOnTriggerUpEventHandler (Begin Function {int iTrig}
+            PlayerREF.AuxVarSetFlt "*tr_up_r" ((PlayerREF.AuxVarGetFlt "*tr_up_r") + 1)
+        End) 1 1
+        "#,
+    );
+    let counts = |g: &mut Game| {
+        (
+            n(g, r#"PlayerREF.AuxVarGetFlt "*tr_dn_l""#) as i32,
+            n(g, r#"PlayerREF.AuxVarGetFlt "*tr_up_l""#) as i32,
+            n(g, r#"PlayerREF.AuxVarGetFlt "*tr_dn_r""#) as i32,
+            n(g, r#"PlayerREF.AuxVarGetFlt "*tr_up_r""#) as i32,
+        )
+    };
+
+    // 1) Press left trigger while enabled -> fires L down once.
+    g.set_pad_triggers(0.9, 0.0);
+    assert_eq!(counts(&mut g), (1, 0, 0, 0));
+
+    // 2) Held-disable: disabling physically held L trigger must NOT synthesize fake triggerup.
+    q(&mut g, "DisableTrigger 0");
+    g.set_pad_triggers(0.9, 0.0);
+    assert_eq!(counts(&mut g), (1, 0, 0, 0));
+
+    // 3) Held-enable: re-enabling still-held L trigger must NOT synthesize fake triggerdown.
+    q(&mut g, "EnableTrigger 0");
+    g.set_pad_triggers(0.9, 0.0);
+    assert_eq!(counts(&mut g), (1, 0, 0, 0));
+
+    // 4) While disabled, scripts still register trigger input (GetLeftTrigger and trigger events).
+    q(&mut g, "DisableTrigger 0");
+    g.set_pad_triggers(0.0, 0.0);
+    assert_eq!(counts(&mut g), (1, 1, 0, 0));
+    g.set_pad_triggers(0.9, 0.0);
+    assert_eq!(counts(&mut g), (2, 1, 0, 0));
+    assert!((n(&mut g, "GetLeftTrigger") - 0.9).abs() < 1e-4);
+    g.set_pad_triggers(0.0, 0.0);
+    assert_eq!(counts(&mut g), (2, 2, 0, 0));
+    q(&mut g, "EnableTrigger 0");
+    g.set_pad_triggers(0.0, 0.0);
+    assert_eq!(counts(&mut g), (2, 2, 0, 0));
+
+    // 5) Right trigger independence: physical edges and script HoldTrigger/ReleaseTrigger
+    //    both drive trigger events while disabled.
+    q(&mut g, "DisableTrigger 1");
+    g.set_pad_triggers(0.0, 0.9);
+    g.set_pad_triggers(0.0, 0.0);
+    assert_eq!(counts(&mut g), (2, 2, 1, 1));
+    q(&mut g, "HoldTrigger 1");
+    g.set_pad_triggers(0.0, 0.0);
+    assert_eq!(counts(&mut g), (2, 2, 2, 1));
+    q(&mut g, "ReleaseTrigger 1");
+    g.set_pad_triggers(0.0, 0.0);
+    assert_eq!(counts(&mut g), (2, 2, 2, 2));
+    q(&mut g, "EnableTrigger 1");
+
+    // 6) Session reset: fresh Game starts with triggers enabled.
+    let mut fresh = game(&f);
+    q(&mut fresh, "DisableTrigger 0\nDisableTrigger 1");
+    assert_eq!(n(&mut fresh, "IsTriggerDisabled 0"), 1.0);
+    let mut reloaded = game(&f);
+    assert_eq!(n(&mut reloaded, "IsTriggerDisabled 0"), 0.0);
+    assert_eq!(n(&mut reloaded, "IsTriggerDisabled 1"), 0.0);
+}
+
+#[test]
 fn attack_damage_override_reaches_script_calculation() {
     let f = fixture();
     let mut g = game(&f);

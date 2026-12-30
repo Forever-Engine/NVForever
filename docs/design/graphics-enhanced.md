@@ -733,10 +733,11 @@ nearer the sun than those away. Smoke `freeside-store-shadow` keeps the frame.
 
 ### 3.3 Bloom (`bloom`)
 
-On the tonemapped picture (linear values 0..1): the brightest channel over 0.82 with a soft knee
-of 0.12 is kept at a quarter of the size (four bilinear taps over 4 × 4 pixels), blurred across
-and down with a 9-tap Gaussian two texels a step (about 34 quarter-size texels wide, ~136 pixels
-of the full picture), and added back at 0.9. This is how bloom was done in the original's era,
+On the tonemapped picture (linear values 0..1, with HDR output values above 1 held to white
+while preserving hue): the brightest channel over 0.82 with a soft knee of 0.12 is kept at a
+quarter of the size (four bilinear taps over 4 × 4 pixels), blurred across and down with a
+9-tap Gaussian 1.5 texels a step (about 26 quarter-size texels wide, ~102 pixels of the full
+picture), and added back at 0.9. This is how bloom was done in the original's era,
 on display values; it does not touch the HDR parameters of the game's image spaces, which are
 still not decoded (image-modifiers.md §5).
 
@@ -5235,8 +5236,10 @@ and names its functions `vc_m2_*`); a run draws with it and nothing else.
     physical_ibl.rs; the values design]: outdoors, with the archetype clouds active, three compute passes
     rewrite the Physical environment map in place (`nvf_cloud_ibl`): a 10-step march of the maps and the
     height table with the shadow field plus the cirrus over the clear sky and ground cube (32x32 a face),
-    the sun's disc and aureole dimmed by the clouds' transmittance; a 32-tap diffuse convolution (16x16 a
-    face); a GGX prefilter of specular levels 1 to 4. It runs every 12 frames (`CLOUD_IBL_REFRESH_INTERVAL`)
+    the sun's disc and aureole dimmed by the clouds' transmittance; a diffuse convolution (16x16 a face)
+    over every 2x2 cell of that cube, so that a lit cloud's edge cannot fall between samples and draw
+    bands on faces and arms (#10284; it was 32 point samples; the three passes took 0.45 ms
+    where they took 0.12, once in 12 frames, on a GTX 1050); a GGX prefilter of specular levels 1 to 4. It runs every 12 frames (`CLOUD_IBL_REFRESH_INTERVAL`)
     and at once when the clear-sky cubes are rewritten, when the camera has moved over 2,500 units, when
     the cloud amount has moved by over 0.015, and during a flash; when the clouds go, the CPU's clear-sky
     cubes are written back. A visual preset reaches it only through the environment map's intensity

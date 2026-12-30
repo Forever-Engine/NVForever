@@ -552,3 +552,52 @@ fn climate_refresh_generation_survives_session_transfer() {
     loaded.put_session(startup.take_session());
     assert_eq!(loaded.other.jip12.climate_refresh_gen, 7);
 }
+
+/// #10387: a plugin's climate, weathers, globals and image spaces come back in the load
+/// order's numbers wherever the plugin stands, though its own numbering stays the same. The
+/// second load order puts another plugin before it, as in the report.
+#[test]
+fn climate_and_image_space_functions_give_load_order_forms_wherever_the_plugin_stands() {
+    let hedr = [&1.34f32.to_le_bytes()[..], &10i32.to_le_bytes(), &0x800u32.to_le_bytes()].concat();
+    let plugin = |name: &str, body: &[u8]| {
+        let head = record(b"TES4", 0, 0, &[sub(b"HEDR", hedr.clone()), sub(b"MAST", z("base.esm")), sub(b"DATA", 0u64.to_le_bytes().to_vec())]);
+        Plugin::parse(&[head, body.to_vec()].concat(), name.into()).unwrap()
+    };
+    // The plugin's own forms, by their numbers in its file.
+    let own = |id: u32| 0x0100_0000 | id;
+    let (glob, wthr, clmt, imgs) = (0xB80, 0xB60, 0xB50, 0xB70);
+    let body = [
+        group(*b"GLOB", 0, &edid(b"GLOB", own(glob), "SkyGate", &[sub(b"FNAM", vec![b'f']), sub(b"FLTV", 1.0f32.to_le_bytes().to_vec())])),
+        group(*b"WTHR", 0, &edid(b"WTHR", own(wthr), "SkyWeather", &[])),
+        group(*b"IMGS", 0, &edid(b"IMGS", own(imgs), "SkyImageSpace", &[])),
+        group(*b"CLMT", 0, &edid(b"CLMT", own(clmt), "SkyClimate", &[sub(b"WLST", wlst(&[(WTHR_CLEAR, 10, 0), (own(wthr), 50, own(glob))])), sub(b"TNAM", vec![36, 48, 108, 120, 0, 0x83])])),
+        group(*b"WRLD", 0, &edid(b"WRLD", WRLD_MAIN, "MainWorld", &[sub(b"CNAM", u32s(&[own(clmt)])), sub(b"INAM", u32s(&[own(imgs)]))])),
+    ]
+    .concat();
+    let schema = Schema::load_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../../schemas/fnv")).unwrap();
+    let functions = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../schemas/script/functions.json");
+    let catalogue: Json = serde_json::from_str(&std::fs::read_to_string(&functions).unwrap()).unwrap();
+    for before in [0u32, 1] {
+        let mut plugins = vec![Plugin::parse(&plugin_bytes(), "base.esm".into()).unwrap()];
+        plugins.extend((0..before).map(|k| plugin(&format!("other{k}.esm"), &[])));
+        plugins.push(plugin("sky.esp", &body));
+        let lo = LoadOrder::new(&plugins).unwrap();
+        let (forms, refs) = (FormStore::build(&lo, &schema), RefTable::build(&lo, &schema));
+        let data = GameData::build(&lo, &schema, FunctionTable::load(&functions).unwrap(), &catalogue, &refs);
+        let mut g = fnv_extender::new_game(&data, World::new(&forms, &refs, SimConfig::default()), GameConfig { strict: true, ..GameConfig::default() });
+        enter(&mut g, EXT_MAIN);
+        for (expr, want) in [
+            ("GetCurrentClimate", clmt),
+            ("GetWorldspaceClimate MainWorld", clmt),
+            ("GetWorldspaceImagespace MainWorld", imgs),
+            ("GetClimateNthWeatherType SkyClimate 1", wthr),
+            ("GetClimateNthWeatherGlobal SkyClimate 1", glob),
+        ] {
+            assert_eq!(num(&mut g, expr), f64::from((before + 1) << 24 | want), "{expr}, {before} plugin(s) before it");
+        }
+        assert_eq!(num(&mut g, "GetClimateNthWeatherType SkyClimate 0"), f64::from(WTHR_CLEAR), "a master's own form");
+        // The report's script guard: the climate is the named one.
+        let same = "Begin Function {}\nif GetCurrentClimate == SkyClimate\nSetFunctionValue 1\nendif\nEnd\n";
+        assert_eq!(g.run_query(same, RunCtx::default()).unwrap(), XVal::Num(1.0));
+    }
+}

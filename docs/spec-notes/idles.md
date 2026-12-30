@@ -634,8 +634,9 @@ record order; `GetRandomPercent` in percent):
   the weapon out below the roots (`NPCWeaponIdles`, `PlayerOrNPCIdles`), judging its own
   conditions and those below, so the player gets the people's rifle fidgets. Only in
   third person (a fidget would sway the first-person view, which follows the body), with
-  the feet still, the weapon ready and not aiming, firing or reloading, and no script
-  package.
+  the feet still, not sneaking (`GeneralIdles` wants `IsSneaking` 0, §11.1, but the walk
+  starts below it, so the player's stance is asked before it), the weapon ready and not
+  aiming, firing or reloading, and no script package.
 - **When** [design]: an NPC standing still (no walking velocity) with its weapon in the
   hand, not in an idle collection and not playing another idle, is checked every 2 s;
   with the rifle branch's three 5% leaves that is a fidget about every 14 s, an automatic

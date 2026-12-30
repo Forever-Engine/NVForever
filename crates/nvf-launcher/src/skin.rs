@@ -30,6 +30,8 @@ pub struct BuiltIn {
     pub json: &'static str,
     /// Its pictures by the names `skin.json` gives them.
     pub pictures: &'static [(&'static str, &'static [u8])],
+    /// Optional heading font files (TTF/OTF) by the name `skin.json` gives them.
+    pub fonts: &'static [(&'static str, &'static [u8])],
 }
 
 impl BuiltIn {
@@ -82,6 +84,7 @@ pub const STYLES: &[BuiltIn] = &[BuiltIn {
         "top_bar.webp",
         "warning_plate.webp",
     ),
+    fonts: &[],
 }, BuiltIn {
     id: "atomic",
     name: "Atomic Radio",
@@ -126,6 +129,7 @@ pub const STYLES: &[BuiltIn] = &[BuiltIn {
         "top_bar_readout.webp",
         "warning_plate.webp",
     ),
+    fonts: &[],
 }, BuiltIn {
     id: "dusk",
     name: "Desert Dusk",
@@ -173,6 +177,7 @@ pub const STYLES: &[BuiltIn] = &[BuiltIn {
         "top_bar_readout.webp",
         "warning_plate.webp",
     ),
+    fonts: &[],
 }];
 
 /// A style's `skin.json`. What it draws beside `main_button`, `button`, `page_button` and `icons` stands
@@ -182,6 +187,8 @@ struct File {
     #[serde(rename = "format")]
     _format: IgnoredAny,
     author: Option<String>,
+    /// Optional heading font file name inside `BuiltIn::fonts`.
+    font: Option<String>,
     #[serde(default)]
     metrics: Metrics,
     blend: Option<Blend>,
@@ -365,6 +372,8 @@ pub struct Worn {
     pub looks: [Option<Look>; 3],
     /// Play keeps the launcher's triangle on the style's picture.
     pub play_mark: bool,
+    /// Validated heading font bytes (TTF/OTF) for [`crate::fonts::SKIN_TITLE`].
+    pub font: Option<std::sync::Arc<Vec<u8>>>,
     /// All its pictures, by the names of [`File::pictures`].
     art: BTreeMap<String, Rc<Art>>,
 }
@@ -468,6 +477,7 @@ struct Files {
     shade: Option<Shade>,
     play_mark: bool,
     ink: Option<Ink>,
+    font: Option<std::sync::Arc<Vec<u8>>>,
     /// Each file, and whether it is drawn whole at other sizes than its own (then it needs mipmaps).
     pictures: Vec<(String, Decoded, bool)>,
     parts: Vec<(String, Read)>,
@@ -489,6 +499,19 @@ fn range_inside(d: &Decoded, text: Insets) -> Range {
 fn read(style: &BuiltIn, max_side: u32, p: &Palette) -> Option<Files> {
     let file: File = serde_json::from_str(style.json).ok()?;
     let (metrics, blend) = (file.metrics, file.blend);
+    let font = file.font.clone().and_then(|font_name| {
+        let Some(&(_, bytes)) = style.fonts.iter().find(|(n, _)| *n == font_name) else {
+            eprintln!("launcher: style {} font {font_name:?} not found; using system heading font", style.id);
+            return None;
+        };
+        match crate::fonts::validate_font(bytes) {
+            Ok(_) => Some(std::sync::Arc::new(bytes.to_vec())),
+            Err(r) => {
+                eprintln!("launcher: style {} font {font_name:?} skipped: {}; using system heading font", style.id, r.text());
+                None
+            }
+        }
+    });
     let ink = file.ink.or(blend.and_then(|b| b.ink).filter(|_| theme::dark_text(p)));
     let play_mark = file.main_button.get("normal").is_some_and(|part| part.mark);
     let painter = blend.and_then(|b| b.painter(p));
@@ -518,7 +541,7 @@ fn read(style: &BuiltIn, max_side: u32, p: &Palette) -> Option<Files> {
         let cut = Slice { size: [d.width, d.height], insets: part.insets, text, face: part.face.unwrap_or(text), corner: part.corner, density: part.density, edge: part.edge };
         parts.push((name, Read { file, cut, range: range_inside(d, text), part }));
     }
-    Some(Files { metrics, colours: blend.map(|b| b.colours(p)), shade: blend.and_then(|b| b.page_shade(p)), play_mark, ink, pictures, parts })
+    Some(Files { metrics, colours: blend.map(|b| b.colours(p)), shade: blend.and_then(|b| b.page_shade(p)), play_mark, ink, font, pictures, parts })
 }
 
 /// A picture that is cut keeps its size, so it needs no mipmaps; one drawn whole (an icon) may be
@@ -544,7 +567,7 @@ fn upload(id: &str, files: Files, ctx: &Context) -> Worn {
         let of = |state: &str| pics.get(&format!("{kind}.{state}")).copied();
         of("normal").map(|normal| Look { normal, hover: of("hovered"), pressed: of("pressed"), selected: of("selected"), disabled: of("disabled"), on_page: true })
     });
-    Worn { metrics: files.metrics, colours: files.colours, shade: files.shade, looks, play_mark: files.play_mark, art }
+    Worn { metrics: files.metrics, colours: files.colours, shade: files.shade, looks, play_mark: files.play_mark, font: files.font, art }
 }
 
 /// Which style the player wants, how far it has got, and its textures.
@@ -662,7 +685,7 @@ pub(crate) mod tests {
             .iter()
             .map(|(id, json, pictures)| {
                 let pictures: Vec<(&'static str, &'static [u8])> = pictures.iter().map(|(n, b)| (*n, &*b.clone().leak())).collect();
-                BuiltIn { id, name: id, made_for: "classic", json: json.to_string().leak(), pictures: pictures.leak() }
+                BuiltIn { id, name: id, made_for: "classic", json: json.to_string().leak(), pictures: pictures.leak(), fonts: &[] }
             })
             .collect();
         all.leak()
@@ -673,7 +696,7 @@ pub(crate) mod tests {
     }
 
     /// What a `skin.json` can hold beside its [`PARTS`].
-    const KEYS: [&str; 9] = ["format", "author", "metrics", "ink", "blend", "icons", "main_button", "button", "page_button"];
+    const KEYS: [&str; 10] = ["format", "author", "font", "metrics", "ink", "blend", "icons", "main_button", "button", "page_button"];
 
     const PLAIN: &str = r#"{"format":1,"author":"A","metrics":{"top_bar_height":88},
         "top_bar":{"file":"bar.png","insets":[8,2,6,2],"text":[4,4,4,4],"edge":"repeat"},
@@ -1180,8 +1203,31 @@ pub(crate) mod tests {
             assert_eq!(named, embedded, "{}: files named and files embedded", s.id);
             let (loaded, _ctx) = load(STYLES, s.id);
             let worn = loaded.worn().unwrap_or_else(|| panic!("{} does not load", s.id));
+            assert!(worn.font.is_none(), "{}: no heading font bundled yet", s.id);
             let m = worn.metrics.fit(egui::vec2(900.0, 560.0));
             assert!(896.0 - SIDE_BAR_WIDTH - 2.0 * m.content_margin >= MIN_CONTENT_WIDTH, "{}: the smallest window", s.id);
         }
+    }
+
+    #[test]
+    fn style_font_loads_or_falls_back_cleanly() {
+        let valid_ttf: &'static [u8] = crate::fonts::tests::test_ttf_bytes().leak();
+        let json = r#"{"format":1,"author":"A","font":"display.ttf","metrics":{"top_bar_height":88},
+            "top_bar":{"file":"bar.png","insets":[8,2,6,2],"text":[4,4,4,4],"edge":"repeat"},
+            "button":{"normal":{"file":"button.png","insets":[4,4,4,4]},"hovered":{"file":"bar.png"}},
+            "icons":{"home":{"file":"icon.png"}}}"#;
+        let pics: &'static [(&'static str, &'static [u8])] = plain().into_iter().map(|(n, b)| (n, &*b.leak())).collect::<Vec<_>>().leak();
+        let ok_style: &'static [BuiltIn] = vec![BuiltIn { id: "withfont", name: "With Font", made_for: "classic", json, pictures: pics, fonts: vec![("display.ttf", valid_ttf)].leak() }].leak();
+        let (loaded, _ctx) = load(ok_style, "withfont");
+        assert!(loaded.worn().unwrap().font.is_some());
+
+        let missing_style: &'static [BuiltIn] = vec![BuiltIn { id: "nofont", name: "No Font", made_for: "classic", json, pictures: pics, fonts: &[] }].leak();
+        let (loaded, _ctx) = load(missing_style, "nofont");
+        assert!(loaded.worn().unwrap().font.is_none());
+
+        let bad_bytes: &'static [u8] = b"\x00\x01\x00\x00broken-font-data";
+        let bad_style: &'static [BuiltIn] = vec![BuiltIn { id: "badfont", name: "Bad Font", made_for: "classic", json, pictures: pics, fonts: vec![("display.ttf", bad_bytes)].leak() }].leak();
+        let (loaded, _ctx) = load(bad_style, "badfont");
+        assert!(loaded.worn().unwrap().font.is_none());
     }
 }

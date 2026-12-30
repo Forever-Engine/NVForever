@@ -7501,6 +7501,33 @@ fn an_actor_whose_chair_was_taken_when_it_came_sits_once_it_is_free() {
     assert_eq!(s.events(R_TO_CHAIR).iter().filter(|e| matches!(e, AiEvent::Furniture { .. })).count(), 1, "told once");
 }
 
+/// #10827, in the report's order: the actor has set off for its chair on a Travel package
+/// with Must Complete, the player takes the chair before it comes, gets up again and sits
+/// down elsewhere. The actor sits on its chair then, and stays there.
+#[test]
+fn an_actor_on_a_must_complete_travel_sits_after_the_player_leaves_its_chair_for_another() {
+    let mut f = fixture();
+    f.data.package_defs.get_mut(&FormId(P_TO_CHAIR)).unwrap().flags |= flags::MUST_COMPLETE;
+    let mut s = sim(&f, &[R_TO_CHAIR]);
+    let actor = FormId(R_TO_CHAIR);
+    let on = |reference: u32| Some(fnv_game::game::FurnitureUse { reference: FormId(reference), marker_id: 0, state: 3 });
+    s.run(1.0);
+    assert_eq!(s.ai.agents[&actor].activity, Activity::Travelling, "on its way");
+    s.game.extra.entry(FormId::PLAYER_REF).or_default().furniture = on(CHAIR_C);
+    s.run(40.0);
+    let a = &s.ai.agents[&actor];
+    assert_eq!((a.activity, a.using), (Activity::There, None), "{:?}", s.events(R_TO_CHAIR));
+    s.game.extra.get_mut(&FormId::PLAYER_REF).unwrap().furniture = None;
+    s.run(1.0);
+    s.game.extra.get_mut(&FormId::PLAYER_REF).unwrap().furniture = on(BED_C);
+    s.run(6.0);
+    assert_eq!(s.ai.agents[&actor].using, Some(FormId(CHAIR_C)), "{:?}", s.events(R_TO_CHAIR));
+    s.run(30.0);
+    let a = &s.ai.agents[&actor];
+    assert_eq!((a.activity, a.using), (Activity::There, Some(FormId(CHAIR_C))));
+    assert_eq!(s.game.current_package(actor), Some(FormId(P_TO_CHAIR)));
+}
+
 #[test]
 fn an_arriving_sandboxer_is_already_at_what_it_chose() {
     let f = fixture();

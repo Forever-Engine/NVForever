@@ -292,7 +292,7 @@ pub fn register(app: &mut App) {
     }
     register_terrain_wireframe(app);
     register_phys_step_off_chain(app);
-    if app.world().contains_resource::<nvf_play::codemods::Launch>() {
+    if app.world().contains_resource::<nvf_codemods::codemods::Launch>() {
         crate::codemod_gltf::budget::register(app);
         shader_budget::register(app);
         motion_budget::register(app);
@@ -551,7 +551,7 @@ fn register_third_motion(app: &mut App) {
     );
     // A code mod that poses the player's body leans it itself (`player_body::drive_body`).
     nvf_play::settings::set_disabled_status(app, "detached-camera-lean", |w| {
-        w.get_resource::<nvf_play::codemod_p4a::PlayerPosedByMod>().is_some_and(|m| m.0).then_some("Off (set by a code mod)")
+        w.get_resource::<nvf_codemods::codemod_p4a::PlayerPosedByMod>().is_some_and(|m| m.0).then_some("Off (set by a code mod)")
     });
 }
 

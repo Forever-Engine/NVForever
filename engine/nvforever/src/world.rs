@@ -2486,7 +2486,7 @@ pub fn travel(
     script: Option<Res<nvf_play::script::ScriptState>>,
     (seamless, slots, current, children, layered): TravelSlots,
     (mut budget, mut trim, mut limits): TravelMemory,
-    p3b: Option<Res<nvf_play::codemod_p3b::Phase3bBridge>>,
+    p3b: Option<Res<nvf_codemods::codemod_p3b::Phase3bBridge>>,
     mut saved_climate_res: Option<ResMut<ZeroEspClimateBackup>>,
     mut saved_climate_local: Local<Option<SavedZeroEspClimate>>,
 ) {
@@ -2548,7 +2548,7 @@ pub(crate) struct ZeroEspClimateBackup(pub(crate) Option<SavedZeroEspClimate>);
 fn sync_zero_esp_cell_climate(
     world: &WorldData,
     sky: &mut crate::sky::SkyState,
-    p3b: Option<&nvf_play::codemod_p3b::Phase3bBridge>,
+    p3b: Option<&nvf_codemods::codemod_p3b::Phase3bBridge>,
     interior: Option<u32>,
     saved_climate: &mut Option<SavedZeroEspClimate>,
 ) {
@@ -2602,7 +2602,7 @@ pub fn cell_lighting(
     streamer: Res<Streamer>,
     world: Res<WorldData>,
     script: Option<Res<nvf_play::script::ScriptState>>,
-    p3b: Option<Res<nvf_play::codemod_p3b::Phase3bBridge>>,
+    p3b: Option<Res<nvf_codemods::codemod_p3b::Phase3bBridge>>,
     mut sky: ResMut<crate::sky::SkyState>,
     mut saved_climate_res: Option<ResMut<ZeroEspClimateBackup>>,
     mut saved_climate_local: Local<Option<SavedZeroEspClimate>>,
@@ -3469,6 +3469,11 @@ pub fn spawn_model(
             commands.entity(*e).insert(RefVisual(r));
             if fixture {
                 commands.entity(*e).insert(crate::light_shadows::LightFixture);
+            }
+        }
+        if let Some(x) = p.emittance {
+            for (e, material) in emittance.rig_materials(world, &mut models.materials, rig, &drawn, x) {
+                commands.entity(e).insert(MeshMaterial3d(material));
             }
         }
         // Drawn only: its idle plays, and that is all (no door, group, emitter, light or
@@ -5727,13 +5732,13 @@ mod late_mesh_tests {
 mod zero_esp_climate_tests {
     use super::*;
     use crate::authored_test_records::{record, sub, tes4, top, z};
-    use nvf_play::codemod_p3b::{EnvironmentKind, EnvironmentSpec, Phase3bBridge};
-    use nvf_play::codemods::host_api::owned_handles::HandleToken;
-    use nvf_play::codemods::host_api::phase2b1::Rgba;
-    use nvf_play::codemods::host_api::phase3b::{
+    use nvf_codemods::codemod_p3b::{EnvironmentKind, EnvironmentSpec, Phase3bBridge};
+    use nvf_codemods::codemods::host_api::owned_handles::HandleToken;
+    use nvf_codemods::codemods::host_api::phase2b1::Rgba;
+    use nvf_codemods::codemods::host_api::phase3b::{
         InteriorCellSpec, Phase3bAction, Phase3bCommand, Phase3bHost, SpawnPoint,
     };
-    use nvf_play::codemods::host_api::modifiers::{
+    use nvf_codemods::codemods::host_api::modifiers::{
         InstanceGeneration, OwnerScope, SessionEpoch, TierKind,
     };
 

@@ -13,6 +13,7 @@ mod coop_companion_downed_leader;
 #[path = "common/model_has_block.rs"]
 mod model_queries;
 mod coop_guest_hostile;
+mod event_handler_gas;
 mod far_fight_sneak;
 mod string_settings;
 #[path = "common/digest.rs"]
@@ -75,6 +76,7 @@ mod itr_effect_events;
 mod experience;
 mod explosion_overrides;
 mod drivables_rides;
+mod drop_alt_list_ownership;
 mod extra_camera;
 mod player_source_commands;
 mod players_fight;
@@ -314,7 +316,6 @@ mod coop_sink_data;
 mod coop_story_gate;
 mod coop_uniques;
 mod stand_in_on_death;
-mod story_guards;
 mod talked_to_pc_param;
 mod menu_world_runs;
 mod menumode_step_budget;
