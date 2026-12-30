@@ -874,6 +874,11 @@ byte, not needed yet) and 8 WATR records whose DATA holds an older 186-byte layo
   street at 21:00 looking east, median: original (43, 43, 50), opposite the sun at 0.5 (32, 31,
   36), this (41, 41, 47). Physical lighting and the volumetric clouds keep 0.5, which they were
   tuned with [design].
+  It casts no shadows from the world [observed in the original, same job]: in the difference
+  pictures the porch floor of the Prospector Saloon is lit at 01:00 through the building and its
+  roof, and the truck, the boulders and the telegraph poles leave no shadow at 21:00, 01:00 or
+  05:00. NVForever's night shadows are an enhancement, on with Sun shadows (owner decisions
+  2026-10-26 and, on their cost, 2026-11-02, #1369).
   **No sun shadows from the world** [observed]: the reference frame goodsprings_dusk
   (19:06, looking north-east) shows the crate's front, the boulder's west flank and the
   ground around them lit warm by the sun, and no long shadows east of the boulder or
