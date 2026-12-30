@@ -3239,6 +3239,7 @@ fn take_events(
             }
         }
         if let Some(id) = guest_started_over(&e, is_host) {
+            coop.repl.forget_guest_drops(id);
             forget_player(&coop.social_open, id);
             if seat_replaced(&mut coop.vacant_seats, &e) {
                 coop.new_runs.push(id);

@@ -104,7 +104,11 @@ A refused action is dropped and counted (`Session::guard_stats`). A guest's stat
     pickups. The host still controls whether the item is available. A stream change blocks
     pickups and carries until the guest receives the reset.
   - [design] Disabling a drop transfers nothing. A guest asks for a pickup
-    on deletion, even if it took its own drop back before the host named it.
+    on deletion. Taking back a drop still in the local queue cancels the drop.
+    Once the link accepts the drop, hold the pickup under its local number
+    until `Made` supplies the host number for the request. A departure waits
+    for this hold too. If the wait ends before `Made`, no pickup request
+    entered the link and the held units stay out of the save.
     Older item and enable messages cannot restore the drop while the guest
     waits. Even after a timeout returns the held units for a request the link accepted,
     the guest waits for an answer or a stream restart before showing the item again.
@@ -113,9 +117,13 @@ A refused action is dropped and counted (`Session::guard_stats`). A guest's stat
   - [design] Before a guest's departure autosave, wait up to 30 seconds for outstanding
     holds to settle. When the host has gone or the wait ends, settle them as on disconnect
     before saving the inventory.
-  - [design] A guest's old drops stay in its solo save. Hide them while
-    visiting so the player cannot take them into the inventory that goes
-    back into that same save. Restore them if the link goes away.
+  - [design] The host repeats its drop assignments (`Made`) before the fresh
+    sweep on a reconnect by the same guest run. A new run or a change of
+    player in that slot starts without the previous assignments.
+  - [design] A guest's old player drops and NPC death drops stay in its solo
+    save. Hide them while visiting so the player cannot take them into the
+    inventory that goes back into that same save. On disconnect re-enable
+    only drops hidden here that still match the saved reference and base.
   - [design] A guest sends new drops from its saved counter or the start of
     the guest range, whichever is higher. Local drops and placements skip
     occupied numbers. A host drop can reuse a deleted dynamic entry once

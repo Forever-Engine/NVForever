@@ -205,7 +205,7 @@ pub(super) fn guest_leaves(
     (loading, mut loads, mut exit): (Option<Res<nvf_play::loading::Loading>>, ResMut<Messages<nvf_play::save::LoadRequest>>, MessageWriter<AppExit>),
     (menu, script): (Option<Res<nvf_play::main_menu::MainMenu>>, Option<Res<nvf_play::script::ScriptState>>),
     tables: Option<Res<nvf_play::coop_tables::Tables>>,
-    sim: Option<ResMut<nvf_play::sim::SimState>>,
+    mut sim: Option<ResMut<nvf_play::sim::SimState>>,
 ) {
     let now = real.elapsed_secs_f64();
     let quit = to_menu.read().last().is_some();
@@ -256,8 +256,11 @@ pub(super) fn guest_leaves(
         if staked && !late {
             return;
         }
-        // Held units are missing from the inventory the autosave copies.
-        if !coop.repl.held.is_empty() {
+        // An activation can follow replication in the departure frame.
+        if let Some(sim) = sim.as_deref_mut() {
+            coop.repl.hold_sent_pickups(sim);
+        }
+        if coop.repl.pickups_pending() {
             if !ended && now - *since < f64::from(replication::HELD_SECONDS) {
                 return;
             }
