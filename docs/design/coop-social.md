@@ -245,8 +245,9 @@ A refused action is dropped and counted (`Session::guard_stats`). A guest's stat
   a blast's damage and centre against its explosion record, allowing for perks and target
   size. A missing centre or a failed check drops the blast hit. If only the tighter
   `HIT_POINT_REACH` limit fails, the damage still lands without a body shove.
-  An unresolved weapon loses ammunition effects. Direct hits then use unarmed bounds,
-  while blasts keep the explosion's bounds [design].
+  For an actor blast, both distance checks and the point limit use the host's
+  ragdoll part nearest the centre when available. An unresolved weapon still
+  uses unarmed bounds for direct hits and the explosion's bounds for blasts [design].
 - An effect is only given by a weapon that can give it: a blast's effect only for a weapon
   that can set that explosion off (`blast_effect`), a poison only on a weapon that takes one
   (melee and unarmed, not a gun).

@@ -114,19 +114,21 @@ fn a_hit_with_a_weapon_without_an_object_effect_applies_none() {
 }
 
 #[test]
-fn an_unresolved_guest_weapon_keeps_the_damage_but_loses_the_round() {
+fn only_the_blast_loses_its_round_when_the_weapon_is_unknown() {
     let mut a = app();
-    let (forms, launcher, _, _, _) = weapon_forms();
+    let (forms, _, _, explosion, _) = weapon_forms();
     a.world_mut().resource_mut::<Combat>().forms = forms;
     a.world_mut().resource_mut::<ScriptState>().rt.as_mut().unwrap().game.coop_actors.insert(TARGET, String::new());
-    for weapon in [None, Some(FormId(0xb99)), Some(launcher)] {
-        let more = HitMore { ammo: Some(FormId(0x200)), ..Default::default() };
-        let hit = RelayedHit { target: TARGET, weapon, more, ..player_relay(10.0, 0) };
+    let ammo = Some(FormId(0x200));
+    for blast in [Some(explosion), None] {
+        let more = HitMore { ammo, blast, ..Default::default() };
+        let hit = RelayedHit { target: TARGET, weapon: Some(FormId(0xb99)), more, ..player_relay(10.0, -1) };
         a.world_mut().write_message(RemoteHit { from_guest: true, by: SHOOTER, hit });
         a.update();
-        let (_, forwarded) = a.world_mut().resource_mut::<CombatStats>().coop_hits.pop().unwrap();
-        assert_eq!(forwarded.dealt, hit.dealt);
-        assert_eq!(forwarded.more.ammo, more.ammo.filter(|_| weapon == Some(launcher)));
+        let (_, sent) = a.world_mut().resource_mut::<CombatStats>().coop_hits.pop().unwrap();
+        assert_eq!(sent.dealt, hit.dealt);
+        assert_eq!(sent.more.blast, None);
+        assert_eq!(sent.more.ammo, ammo.filter(|_| blast.is_none()));
     }
 }
 

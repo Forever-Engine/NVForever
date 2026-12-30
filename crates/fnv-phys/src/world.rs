@@ -1181,25 +1181,31 @@ impl PhysWorld {
     /// nothing: every distance to it is no number, so it read as inside the radius and every
     /// loose body of the area took an impulse that was none either (#10431).
     pub fn push_dynamic_but(&mut self, center: [f32; 3], radius: f32, speed: f32, spared: &dyn Fn(u32) -> bool) -> usize {
-        self.push_dynamic_reporting(center, radius, speed, spared, &mut |_| {})
+        self.push_dynamic_inner(center, radius, speed, spared, None)
     }
 
-    /// As [`Self::push_dynamic_but`], reporting each ragdoll part given a nonzero impulse.
+    /// A firing guest skips zero force and the radius boundary, and reports
+    /// each ragdoll part given a nonzero impulse.
     pub fn push_dynamic_reporting(&mut self, center: [f32; 3], radius: f32, speed: f32, spared: &dyn Fn(u32) -> bool, moved: &mut dyn FnMut(u32)) -> usize {
+        self.push_dynamic_inner(center, radius, speed, spared, Some(moved))
+    }
+
+    fn push_dynamic_inner(&mut self, center: [f32; 3], radius: f32, speed: f32, spared: &dyn Fn(u32) -> bool, mut moved: Option<&mut dyn FnMut(u32)>) -> usize {
         if !center.iter().chain([&radius, &speed]).all(|v| v.is_finite()) {
             return 0;
         }
-        // Check the scaled inputs before rebuilding sleeping bodies. A finite
-        // negative speed still pulls loose bodies towards the centre.
         let k = self.k;
         let c = vec3(center) * k;
         let r = radius * k;
         let speed = speed * k;
-        if r <= 0.0 || speed == 0.0 || !r.is_finite() || !speed.is_finite() || !c.is_finite() {
+        // Ordinary blasts wake and interrupt settling even at zero force or
+        // exactly at the edge. Only the guest's reporting pass excludes those.
+        let reporting = moved.is_some();
+        if reporting && (r <= 0.0 || speed == 0.0 || !r.is_finite() || !speed.is_finite() || !c.is_finite()) {
             return 0;
         }
-        // Corpses lying at rest in the blast are thrown too.
-        for id in self.ragdolls_at_rest_near(center, radius) {
+        let r = if reporting { r } else { r.max(1e-4) };
+        for id in self.ragdolls_at_rest_near(center, radius, reporting) {
             if !spared(id) {
                 self.rouse_ragdoll(id);
             }
@@ -1215,12 +1221,12 @@ impl PhysWorld {
             }
             let d = b.position().translation - c;
             let dist = d.length();
-            if !dist.is_finite() || dist >= r {
+            if !dist.is_finite() || dist > r {
                 continue;
             }
             let dir = if dist > 1e-4 { d / dist } else { Vector::Z };
             let impulse = dir * (speed * (1.0 - dist / r) * b.mass());
-            if impulse == Vector::ZERO || !impulse.is_finite() {
+            if reporting && (impulse == Vector::ZERO || !impulse.is_finite()) {
                 continue;
             }
             b.apply_impulse(impulse, true);
@@ -1228,7 +1234,9 @@ impl PhysWorld {
             self.struck.push(h);
             if let Some(&(id, _)) = self.ragdoll_of.get(&h) {
                 struck_ragdolls.push(id);
-                moved(id);
+                if let Some(report) = moved.as_deref_mut() {
+                    report(id);
+                }
             }
             n += 1;
         }
