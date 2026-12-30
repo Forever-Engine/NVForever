@@ -2,7 +2,7 @@
 
 Priority: P3
 Needs: Tale of Two Wastelands (or Fallout 3) at `Vault87b`, unattended, screenshots
-Spec: #9510
+Spec: #9510; docs/spec-notes/nif.md §6
 
 **What NVForever does now** [observed: `fnvtool nif decode`, the picture at the report's place]:
 with the Pip-Boy light on, a thin black triangle lies on the floor by the corner of the wall;

@@ -2,7 +2,7 @@
 
 Priority: P3
 Needs: Tale of Two Wastelands (or Fallout 3) at `PFallsEulogysPad`, unattended, screenshots
-Spec: #3037
+Spec: #3037; docs/spec-notes/nif.md §6
 
 **What NVForever does now** [observed: `fnvtool nif decode`, the picture at the report's place]:
 under the Pip-Boy light the joints between the floor tiles are bright thin lines, and lumps of
