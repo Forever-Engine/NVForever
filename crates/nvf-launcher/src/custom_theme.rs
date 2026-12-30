@@ -55,6 +55,8 @@ pub struct Custom {
     pub buttons: Option<Map<String, Value>>,
     /// The window icon (phase 3): the `icon` object as the file holds it.
     pub icon: Option<Map<String, Value>>,
+    /// The custom heading font (phase 5): the `font` object as the file holds it.
+    pub font: Option<Map<String, Value>>,
     /// The file's fields this launcher does not know, written back unchanged.
     pub extra: Map<String, Value>,
 }
@@ -351,6 +353,7 @@ impl Custom {
             picture: None,
             buttons: None,
             icon: None,
+            font: None,
             extra: Map::new(),
         }
     }
@@ -447,6 +450,33 @@ impl Custom {
         }
     }
 
+    /// The heading font's file name, as written in `theme.json`, if it has one.
+    pub fn font_file(&self) -> Option<&str> {
+        self.font.as_ref()?.get("file").and_then(Value::as_str)
+    }
+
+    /// Whether the launcher copied the heading font into the theme folder: only `true` counts.
+    pub fn font_copied(&self) -> bool {
+        self.font.as_ref().and_then(|m| m.get("copied")) == Some(&Value::Bool(true))
+    }
+
+    /// Whether `theme.json` has a `file` entry in `font`, whether a string or not.
+    pub fn font_named(&self) -> bool {
+        self.font.as_ref().is_some_and(|m| m.contains_key("file"))
+    }
+
+    /// Names `file` for the theme's heading font, keeping any unknown keys in `font`.
+    pub fn set_font(&mut self, file: &str, copied: bool) {
+        self.extra.remove("font");
+        put(self.font.get_or_insert_default(), [("file", file.into()), ("copied", copied.into())]);
+    }
+
+    /// Removes the theme's heading font, including any unreadable `font` value in `extra`.
+    pub fn remove_font(&mut self) {
+        self.font = None;
+        self.extra.remove("font");
+    }
+
     /// `theme.json`'s text.
     pub fn to_json(&self) -> String {
         let p = &self.palette;
@@ -474,7 +504,12 @@ impl Custom {
         );
         // Without a picture, a `picture` value this launcher could not read stays as it was
         // (in `extra`); `remove_picture` takes that away too.
-        let pictures = [("picture", self.picture.as_ref().map(|p| &p.0)), ("buttons", self.buttons.as_ref()), ("icon", self.icon.as_ref())];
+        let pictures = [
+            ("picture", self.picture.as_ref().map(|p| &p.0)),
+            ("buttons", self.buttons.as_ref()),
+            ("icon", self.icon.as_ref()),
+            ("font", self.font.as_ref()),
+        ];
         put(&mut o, pictures.into_iter().filter_map(|(k, m)| Some((k, m?.clone().into()))));
         let mut s = serde_json::to_string_pretty(&Value::Object(o)).unwrap_or_default();
         s.push('\n');
@@ -493,7 +528,7 @@ impl Custom {
             o.remove(k);
             Some(m)
         };
-        let (picture, buttons, icon) = (take("picture").map(Picture), take("buttons"), take("icon"));
+        let (picture, buttons, icon, font) = (take("picture").map(Picture), take("buttons"), take("icon"), take("font"));
         let text = |k: &str| o.get(k).and_then(Value::as_str).unwrap_or_default();
         let colour = |k: &str, key: &str| o.get(k)?.get(key)?.as_str().and_then(parse_hex);
         let look = |key: &str| o.get("look").and_then(|l| l.get(key));
@@ -538,6 +573,7 @@ impl Custom {
             picture,
             buttons,
             icon,
+            font,
             extra: Map::new(),
         };
         for k in ["version", "name", "author", "based_on", "mode", "simple", "hand_picked", "passed"] {
@@ -692,6 +728,9 @@ pub fn drop_route(paths: &[&Path], is_file: impl Fn(&Path) -> bool) -> (Option<u
 /// The stem a copied background picture is written under.
 const BACKGROUND: &str = "background";
 
+/// The stem a copied heading font is written under.
+const HEADING_FONT: &str = "heading-font";
+
 /// The stem a copied picture `part` is written under: `button-play`, `button-play-hover`,
 /// `button-play-pressed` (and `regular`, `tab`), or `icon`.
 fn part_stem(part: usize) -> String {
@@ -733,8 +772,24 @@ pub fn deletable_part(theme: &Custom, part: usize) -> Option<String> {
     deletable(theme.part_file(part), theme.part_copied(part), &part_stem(part))
 }
 
-/// Files copied by the launcher in `before` that are no longer named by any slot (background or
-/// button/icon part) in `after`. Deduplicated, preserving order.
+/// Whether the launcher made a font file of this name, so it may delete it (with `copied` true):
+/// `<stem>(-N).(ttf|otf)`, lowercase.
+fn own_font_name(stem: &str, name: &str) -> bool {
+    let Some((n, "ttf" | "otf")) = name.rsplit_once('.') else { return false };
+    let numbered = |rest: &str| rest.strip_prefix('-').is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
+    n.strip_prefix(stem).is_some_and(|rest| rest.is_empty() || numbered(rest))
+}
+
+/// The heading font file of `theme` the launcher may delete: copied by it, under its own name.
+pub fn deletable_font(theme: &Custom) -> Option<String> {
+    theme
+        .font_file()
+        .filter(|f| theme.font_copied() && own_font_name(HEADING_FONT, f) && crate::fonts::check_file(f).is_ok())
+        .map(str::to_string)
+}
+
+/// Files copied by the launcher in `before` that are no longer named by any slot (background,
+/// button/icon part, or heading font) in `after`. Deduplicated, preserving order.
 pub fn files_to_bin(before: &Custom, after: &Custom) -> Vec<String> {
     let mut kept = std::collections::HashSet::new();
     if let Some(f) = after.picture.as_ref().and_then(|p| p.file()) {
@@ -745,9 +800,16 @@ pub fn files_to_bin(before: &Custom, after: &Custom) -> Vec<String> {
             kept.insert(f);
         }
     }
+    if let Some(f) = after.font_file() {
+        kept.insert(f);
+    }
     let mut out = Vec::new();
     let mut seen = std::collections::HashSet::new();
-    for old in deletable_picture(before).into_iter().chain((0..PARTS).filter_map(|i| deletable_part(before, i))) {
+    let olds = deletable_picture(before)
+        .into_iter()
+        .chain((0..PARTS).filter_map(|i| deletable_part(before, i)))
+        .chain(deletable_font(before));
+    for old in olds {
         if !kept.contains(old.as_str()) && seen.insert(old.clone()) {
             out.push(old);
         }
@@ -759,6 +821,28 @@ pub fn files_to_bin(before: &Custom, after: &Custom) -> Vec<String> {
 pub struct NewPicture<'a> {
     pub bytes: &'a [u8],
     pub ext: &'static str,
+}
+
+/// A heading font to write with the theme: its bytes and extension (`ttf` or `otf`).
+pub struct NewFont<'a> {
+    pub bytes: &'a [u8],
+    pub ext: &'static str,
+}
+
+/// Total size in bytes of regular files directly inside `folder`, skipping names in `skip`.
+pub fn folder_bytes(folder: &Path, skip: &[&str]) -> u64 {
+    let Ok(entries) = std::fs::read_dir(folder) else { return 0 };
+    entries
+        .flatten()
+        .filter_map(|e| {
+            let name = e.file_name().into_string().ok()?;
+            if skip.contains(&name.as_str()) {
+                return None;
+            }
+            let meta = std::fs::symlink_metadata(e.path()).ok()?;
+            meta.is_file().then_some(meta.len())
+        })
+        .fold(0u64, u64::saturating_add)
 }
 
 /// `<home>/themes`.
@@ -815,7 +899,7 @@ fn read_capped(file: &Path) -> Result<String, String> {
 /// rename, so a cut-short save leaves no half theme; an existing one file by file.
 #[cfg(test)]
 pub fn save(themes: &Path, theme: &Custom) -> Result<(), String> {
-    save_with(themes, &mut theme.clone(), None, Vec::new()).map(|_| ())
+    save_with(themes, &mut theme.clone(), None, Vec::new(), None).map(|_| ())
 }
 
 /// [`save`] with a new picture: written first under [`free_name`] (into the staging folder
@@ -824,26 +908,47 @@ pub fn save(themes: &Path, theme: &Custom) -> Result<(), String> {
 ///
 /// `parts` are new button pictures and the icon (their index, see [`part_keys`]), written the
 /// same way: each names its file in the theme (`copied` true) and a failure removes them all.
-pub fn save_with(themes: &Path, theme: &mut Custom, picture: Option<NewPicture>, parts: Vec<(usize, NewPicture)>) -> Result<Option<String>, String> {
+/// `font` is an optional new heading font (`heading-font.ttf` / `.otf`, capped by the 200 MiB
+/// theme folder limit).
+pub fn save_with(
+    themes: &Path,
+    theme: &mut Custom,
+    picture: Option<NewPicture>,
+    parts: Vec<(usize, NewPicture)>,
+    font: Option<NewFont>,
+) -> Result<Option<String>, String> {
     let dest = themes.join(&theme.folder);
+    let incoming = picture
+        .as_ref()
+        .map_or(0u64, |p| p.bytes.len() as u64)
+        .saturating_add(parts.iter().fold(0u64, |acc, (_, p)| acc.saturating_add(p.bytes.len() as u64)))
+        .saturating_add(font.as_ref().map_or(0u64, |f| f.bytes.len() as u64));
+    let existing = if dest.is_dir() { folder_bytes(&dest, &[FILE]) } else { 0 };
+    if incoming > 0 && existing.saturating_add(incoming) > crate::fonts::MAX_THEME_FOLDER_BYTES {
+        return Err(crate::fonts::FontReason::FolderFull.text().into());
+    }
     let write = |folder: &Path, theme: &mut Custom| -> Result<Option<String>, String> {
         let mut made: Vec<String> = Vec::new();
-        let mut copy = |stem: &str, p: &NewPicture| -> Result<String, String> {
-            let n = free_name(folder, stem, p.ext);
-            fnv_install::write_whole(&folder.join(&n), p.bytes).map_err(|e| e.to_string())?;
+        let mut copy = |stem: &str, bytes: &[u8], ext: &str| -> Result<String, String> {
+            let n = free_name(folder, stem, ext);
+            fnv_install::write_whole(&folder.join(&n), bytes).map_err(|e| e.to_string())?;
             made.push(n.clone());
             Ok(n)
         };
         let mut all = || {
             let mut name = None;
             if let Some(p) = &picture {
-                let n = copy(BACKGROUND, p)?;
+                let n = copy(BACKGROUND, p.bytes, p.ext)?;
                 theme.picture.get_or_insert_default().set_file(&n, true);
                 name = Some(n);
             }
             for (part, p) in &parts {
-                let n = copy(&part_stem(*part), p)?;
+                let n = copy(&part_stem(*part), p.bytes, p.ext)?;
                 theme.set_part(*part, &n, true);
+            }
+            if let Some(f) = &font {
+                let n = copy(HEADING_FONT, f.bytes, f.ext)?;
+                theme.set_font(&n, true);
             }
             fnv_install::write_whole(&folder.join(FILE), theme.to_json().as_bytes()).map_err(|e| e.to_string())?;
             Ok(name)
@@ -978,19 +1083,19 @@ mod tests {
         t.picture = Some(Picture::new("", false));
         t.picture.as_mut().unwrap().set_request(70);
         // A new theme: through the staging folder.
-        let name = save_with(&dir, &mut t, Some(NewPicture { bytes: b"one", ext: "png" }), Vec::new()).unwrap();
+        let name = save_with(&dir, &mut t, Some(NewPicture { bytes: b"one", ext: "png" }), Vec::new(), None).unwrap();
         assert_eq!(name.as_deref(), Some("background.png"));
         assert_eq!(std::fs::read(dir.join("Pink/background.png")).unwrap(), b"one");
         let back = Custom::from_json("Pink", &std::fs::read_to_string(dir.join("Pink").join(FILE)).unwrap()).unwrap();
         let p = back.picture.unwrap();
         assert_eq!((p.file(), p.copied(), p.request()), (Some("background.png"), true, 70));
         // An existing theme: the next free name, never the file there.
-        let name = save_with(&dir, &mut t, Some(NewPicture { bytes: b"two", ext: "png" }), Vec::new()).unwrap();
+        let name = save_with(&dir, &mut t, Some(NewPicture { bytes: b"two", ext: "png" }), Vec::new(), None).unwrap();
         assert_eq!(name.as_deref(), Some("background-2.png"));
         assert_eq!(std::fs::read(dir.join("Pink/background.png")).unwrap(), b"one");
         // Saved without a picture, theme.json has no `picture` key.
         t.remove_picture();
-        save_with(&dir, &mut t, None, Vec::new()).unwrap();
+        save_with(&dir, &mut t, None, Vec::new(), None).unwrap();
         assert!(!std::fs::read_to_string(dir.join("Pink").join(FILE)).unwrap().contains("\"picture\""));
         std::fs::remove_dir_all(&dir).unwrap();
     }
@@ -1051,7 +1156,7 @@ mod tests {
         let mut t = Custom::new("Pink", "classic", builtin("classic").palette);
         t.folder = "Pink".into();
         let parts = vec![(0, NewPicture { bytes: b"a", ext: "png" }), (ICON_PART, NewPicture { bytes: b"b", ext: "webp" })];
-        save_with(&dir, &mut t, None, parts).unwrap();
+        save_with(&dir, &mut t, None, parts, None).unwrap();
         assert_eq!(std::fs::read(dir.join("Pink/button-play.png")).unwrap(), b"a");
         let back = Custom::from_json("Pink", &std::fs::read_to_string(dir.join("Pink").join(FILE)).unwrap()).unwrap();
         assert_eq!((back.part_file(0), back.part_copied(0), back.part_file(ICON_PART)), (Some("button-play.png"), true, Some("icon.webp")));
@@ -1315,6 +1420,50 @@ mod tests {
         rename(&themes, "Hot Pink", "Pinker").unwrap();
         let (found, _) = scan(&themes, false);
         assert!(found.iter().any(|c| c.folder == "Pinker"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn heading_font_round_trips_and_bins_replaced_copy() {
+        let root = std::env::temp_dir().join(format!("nvf-theme-font-{}", uuid::Uuid::new_v4().simple()));
+        let dir = dir(&root);
+        let mut t = Custom::new("Font Test", "classic", builtin("classic").palette);
+        t.folder = check_name(&t.name, &[]).unwrap();
+        let bytes = crate::fonts::tests::test_ttf_bytes();
+        save_with(&dir, &mut t, None, Vec::new(), Some(NewFont { bytes: &bytes, ext: "ttf" })).unwrap();
+        assert_eq!(t.font_file(), Some("heading-font.ttf"));
+        assert!(t.font_copied());
+        assert!(t.font_named());
+
+        // Unknown keys inside `font` round-trip unchanged.
+        let mut obj = t.font.clone().unwrap();
+        obj.insert("future_key".into(), serde_json::json!(42));
+        t.font = Some(obj);
+        let reparsed = Custom::from_json(&t.folder, &t.to_json()).unwrap();
+        assert_eq!(reparsed.font_file(), Some("heading-font.ttf"));
+        assert!(reparsed.font_copied());
+        assert_eq!(reparsed.font.as_ref().unwrap().get("future_key"), Some(&serde_json::json!(42)));
+
+        // Replacing a launcher-copied font queues the old copy for deletion.
+        let mut after = reparsed.clone();
+        after.set_font("heading-font-2.ttf", true);
+        assert_eq!(files_to_bin(&reparsed, &after), vec!["heading-font.ttf"]);
+
+        // A hand-placed font (`copied: false`) is never deleted.
+        let mut hand = Custom::new("Hand Font", "classic", builtin("classic").palette);
+        hand.set_font("custom.ttf", false);
+        let mut removed = hand.clone();
+        removed.remove_font();
+        assert!(files_to_bin(&hand, &removed).is_empty());
+
+        // Saving over the 200 MiB theme folder cap is refused cleanly.
+        let huge = NewFont { bytes: &bytes, ext: "ttf" };
+        let filler = dir.join(&t.folder).join("filler.bin");
+        let file = std::fs::File::create(&filler).unwrap();
+        file.set_len(crate::fonts::MAX_THEME_FOLDER_BYTES).unwrap();
+        drop(file);
+        let err = save_with(&dir, &mut t, None, Vec::new(), Some(huge)).unwrap_err();
+        assert_eq!(err, crate::fonts::FontReason::FolderFull.text());
         let _ = std::fs::remove_dir_all(&root);
     }
 }

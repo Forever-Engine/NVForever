@@ -35,7 +35,7 @@
 
 use fnv_extender::traits::*;
 use crate::bindings::{Binding, Bindings, Control, ControlInput, InputDevice};
-use crate::codemod_p2b::Phase2bBridge;
+use crate::codemod_hooks::{CodemodInputHooks, LightToggleView};
 use crate::menu::OpenInventory;
 use crate::pad::binding::PadBinding;
 use crate::{PlaySet, PlayState};
@@ -208,13 +208,13 @@ impl LightFrame {
         }
     }
 
-    pub(crate) fn snapshot(&self) -> fnv_codemod::phase2b::LightToggle {
+    pub(crate) fn snapshot(&self) -> LightToggleView {
         let label = match self.binding {
             Some(LightBinding::Keys(key)) => Some(key.text()),
             Some(LightBinding::Pad(pad)) => pad.shown(crate::pad::pad_labels()),
             None => None,
         };
-        fnv_codemod::phase2b::LightToggle {
+        LightToggleView {
             // Scope switches must reach native_toggle even when a mod takes personal light input.
             fired: self.pending != 0 && self.night_vision.is_none(),
             hint: label.map(|label| (label, self.hold)),
@@ -262,7 +262,7 @@ impl Plugin for FlashlightPlugin {
 pub fn script_light(
     mut light: ResMut<Flashlight>,
     mut script: Option<ResMut<crate::script::ScriptState>>,
-    bridge: Option<Res<Phase2bBridge>>,
+    bridge: Option<Res<CodemodInputHooks>>,
     mut hold: ResMut<MenuKeyHold>,
 ) {
     // Resolve even when the guest skipped this tick, before script readback and detection.
@@ -287,20 +287,16 @@ pub(crate) fn menu_key(
     mut inventory: MessageWriter<OpenInventory>,
     tweaks: Option<Res<crate::tweaks::TweakSettings>>,
     sim: Option<Res<crate::sim::SimState>>,
-    (phase3f, phase3g): (
-        Option<Res<crate::codemod_p3f::Phase3fBridge>>,
-        Option<Res<crate::codemod_p3g::Phase3gBridge>>,
-    ),
+    modals: Option<Res<crate::codemod_hooks::CodemodModalHooks>>,
     locks: crate::seamless::fade::LockSources,
-    bridge: Option<Res<Phase2bBridge>>,
+    bridge: Option<Res<CodemodInputHooks>>,
     script: Option<Res<crate::script::ScriptState>>,
 ) {
     // The player's Night Vision Toggle tweak: with a night-vision scope up, the light's
     // key switches its night vision instead [design: docs/design/tweaks.md].
     let nv = tweaks.as_ref().filter(|t| t.night_vision_toggle && crate::aim_zoom::night_scope_up()).map(|t| t.night_vision_off_first);
     let playing = *state.get() == PlayState::Playing
-        && !phase3f.is_some_and(|b| b.has_modal_open())
-        && !phase3g.is_some_and(|b| b.is_devtools_open());
+        && !modals.is_some_and(|b| b.any_open());
     // The night-vision switch is the scope's, not the Pip-Boy light's: the lock leaves it alone.
     let may = nv.is_some() || key_may_switch(light.on, script_holds_pipboy(&locks));
     let light_on_hold = may && !input.bindings.split_moved(Control::ToggleLight);
@@ -323,8 +319,9 @@ pub(crate) fn menu_key(
     let can_claim = || {
         script
             .as_deref()
-            .and_then(crate::codemods::visual_host)
-            .is_some_and(|host| host.try_lock().is_ok_and(|h| h.accepts_light_input()))
+            .and_then(|s| s.rt.as_ref())
+            .and_then(|rt| rt.codemods.as_deref())
+            .is_some_and(|session| session.accepts_light_input())
     };
     if let Some(bridge) = bridge.filter(|_| playing && can_claim()) {
         bridge.replace_light_frame(LightFrame::new(&input.bindings, held, direct && may, nv));
@@ -368,9 +365,9 @@ mod tests {
         let mut app = App::new();
         app.init_resource::<Flashlight>()
             .init_resource::<MenuKeyHold>()
-            .init_resource::<Phase2bBridge>()
+            .init_resource::<CodemodInputHooks>()
             .add_systems(Update, script_light);
-        let bridge = app.world().resource::<Phase2bBridge>().clone();
+        let bridge = app.world().resource::<CodemodInputHooks>().clone();
         let toggle = || LightFrame::new(&Bindings::default(), false, true, None);
         bridge.replace_light_frame(toggle());
         app.update();

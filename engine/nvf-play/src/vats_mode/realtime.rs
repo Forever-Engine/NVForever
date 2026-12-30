@@ -550,7 +550,7 @@ mod tests {
 
     #[test]
     fn a_fire_hold_allows_only_aimed_real_time_rounds_including_a_released_tap() {
-        use crate::{codemod_p2b::ControlConsumeState, combat::CombatStats};
+        use crate::{codemod_hooks::ControlConsumeState, combat::CombatStats};
 
         for delayed in [false, true] {
             let (mut app, gun) = crate::vats_mode::tests::rifle_app();

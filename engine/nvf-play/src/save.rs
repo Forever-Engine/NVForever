@@ -95,8 +95,6 @@ use std::sync::{
 
 mod death_recovery;
 mod null_floats;
-#[cfg(test)]
-mod codemod_tests;
 
 pub const BODY_FORMAT: &str = "nvf.save.body/1";
 pub const ENGINE_FORMAT: &str = "nvf.engine.state/1";
@@ -223,9 +221,14 @@ pub struct PendingLoad {
 }
 
 impl PendingLoad {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn into_pending_game(self) -> crate::script::PendingGame {
+        self.into_parts().1
+    }
+
     fn into_parts(self) -> (PendingEngine, crate::script::PendingGame) {
         let Self { path, body, code_mod_versions, order } = self;
-        let scripts = crate::script::PendingGame(Box::new(body.game), path.clone(), crate::codemods::Saved {
+        let scripts = crate::script::PendingGame(Box::new(body.game), path.clone(), crate::codemod_hooks::SavedCodemods {
             records: body.codemods,
             versions: code_mod_versions,
             runtime_forms_v1: body.runtime_forms_v1,
@@ -463,6 +466,13 @@ impl Default for SaveWrites {
 }
 
 impl SaveWrites {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn pop_waiting_for_test(&mut self) -> Option<(PathBuf, SaveHeader, Vec<u8>)> {
+        let q = self.waiting.pop()?;
+        let bytes = q.body.into_bytes().unwrap();
+        Some((q.path, q.header, bytes))
+    }
+
     fn new_with_bridge() -> (Self, ShotBridge) {
         let (tx, rx) = mpsc::channel();
         let (shot_tx, shot_rx) = mpsc::channel();
@@ -839,7 +849,7 @@ pub fn plugin_list(d: &crate::PlayData) -> Vec<PluginEntry> {
 
 /// A followed save taken now, at quit or load, for [`flush_on_exit`] to write
 /// (`coop_progress`).
-pub(crate) fn save_now_for_exit(world: &mut World, r: &SaveRequest) -> Result<(), String> {
+pub fn save_now_for_exit(world: &mut World, r: &SaveRequest) -> Result<(), String> {
     save_as(world, r, true)
 }
 
@@ -888,7 +898,7 @@ fn save_file_names(path: &std::path::Path, dir: Option<&std::path::Path>) -> (St
     (path.to_string_lossy().into_owned(), relative.to_string_lossy().into_owned())
 }
 
-fn save_now(world: &mut World, r: &SaveRequest) -> Result<(), String> {
+pub fn save_now(world: &mut World, r: &SaveRequest) -> Result<(), String> {
     let ends = world.contains_resource::<LeaveSave>();
     save_as(world, r, ends)
 }
@@ -977,17 +987,17 @@ fn save_as(world: &mut World, r: &SaveRequest, ends: bool) -> Result<(), String>
     let mut body = SaveBody::new(game, engine);
     body.codemods = codemods;
     body.runtime_forms_v1 = world
-        .get_resource::<crate::codemod_p2c::Phase2cBridge>()
-        .and_then(|b| b.export_runtime_forms_section());
+        .get_resource::<crate::codemod_hooks::CodemodDialogueHooks>()
+        .and_then(|b| b.0.export_runtime_forms_section());
     body.codemod_world_v1 = world
-        .get_resource::<crate::codemod_p2c1::Phase2c1Bridge>()
-        .and_then(|b| b.export_world_section());
+        .get_resource::<crate::codemod_hooks::CodemodWorldHooks>()
+        .and_then(|b| b.0.export_world_section());
     body.codemod_vehicles_v1 = world
-        .get_resource::<crate::codemod_p2d::Phase2dBridge>()
+        .get_resource::<crate::codemod_hooks::CodemodVehicleHooks>()
         .and_then(|b| {
             world
                 .get_resource::<crate::sim::SimState>()
-                .and_then(|sim| b.build_save_section(sim))
+                .and_then(|sim| b.0.export_vehicles_section(sim))
         });
     let snapshot_ms = t0.elapsed().as_secs_f64() * 1e3;
     world.resource_mut::<SaveWrites>().waiting.push(Unwritten {
@@ -1468,7 +1478,7 @@ fn report_written(world: &mut World) {
 
 /// Quitting (or starting again for a load) while saves are not on disk: write those still
 /// waiting for their picture without one and wait for the writer threads.
-pub(crate) fn flush_on_exit(world: &mut World) {
+pub fn flush_on_exit(world: &mut World) {
     if !world.resource::<Messages<AppExit>>().is_empty() {
         write_out_now(world);
     }
@@ -1576,6 +1586,7 @@ fn engine_snapshot(world: &World) -> EngineSnapshot {
         Some(d) => d.active_quest(game),
         None => game.and_then(|g| g.ui.active_quest).map(|q| q.0),
     };
+    e.no_active_quest = e.active_quest.is_none() && game.is_some_and(|g| g.ui.no_active_quest);
     e.coop = world.get_resource::<CoopEngineState>().map(|c| c.0.clone()).unwrap_or_default();
     let hooks = world.resource::<SaveHooks>().0.clone();
     for h in hooks {
@@ -1765,6 +1776,8 @@ fn apply_engine(world: &mut World) {
     }
     if let Some(q) = e.active_quest {
         crate::pipboy::data::DataState::restore_active_quest(world, q);
+    } else if e.no_active_quest {
+        crate::pipboy::data::DataState::restore_no_active_quest(world);
     }
     if let Some(mut falls) = world.get_resource_mut::<crate::falls::Falls>() {
         falls.reset_landing_airtime();
@@ -2593,6 +2606,7 @@ mod tests {
             magazine_ammo: Some(0x2345),
             chosen_ammo: [(0x1234, 0x2345), (0x1235, 0x2346)].into(),
             active_quest: Some(0x104C1C),
+            no_active_quest: true,
             extra: [("sky".to_string(), serde_json::json!({"weather": "NVWastelandClear"}))].into(),
             coop: vec![CoopEngine { slot: 3, third_person: true, distance: 90.0, sneak: true, always_run: false, flashlight: true, magazine: Some((0x1235, 2)) }],
         };
@@ -2602,6 +2616,24 @@ mod tests {
         let minimal = serde_json::to_string(&EngineSnapshot { format: ENGINE_FORMAT.into(), ..default() }).unwrap();
         assert!(!minimal.contains("coop"));
         assert!(!minimal.contains("chosen_ammo"));
+        assert!(!minimal.contains("no_active_quest"));
+    }
+
+    /// #10773: no quest active by choice is in the save; a page that has only not picked one
+    /// yet is not that.
+    #[test]
+    fn a_save_says_when_no_quest_is_active_by_choice() {
+        let mut world = World::new();
+        world.init_resource::<SaveHooks>();
+        world.init_resource::<crate::pipboy::data::DataState>();
+        world.insert_resource(ScriptState::over_no_plugins());
+        assert!(!engine_snapshot(&world).no_active_quest);
+        world.resource_mut::<ScriptState>().rt.as_mut().unwrap().game.ui.clear_active();
+        let e = engine_snapshot(&world);
+        assert_eq!((e.active_quest, e.no_active_quest), (None, true));
+        world.resource_mut::<ScriptState>().rt.as_mut().unwrap().game.ui.force_active(fnv_sim::FormId(0x104C1C));
+        let e = engine_snapshot(&world);
+        assert_eq!((e.active_quest, e.no_active_quest), (Some(0x104C1C), false));
     }
 
     #[test]

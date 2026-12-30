@@ -773,14 +773,25 @@ impl Default for Particles {
     }
 }
 
+/// Populates `out` with the placed reference FormIDs that currently own at least one
+/// live particle system instance (`crate::nif_mirror`), reusing `out`'s allocation
+/// across frames [design, #10864].
+pub(crate) fn placed_ref_set_into(p: &Particles, out: &mut HashSet<u32>) {
+    out.clear();
+    if p.systems.is_empty() || p.instance_refs.is_empty() {
+        return;
+    }
+    out.extend(p.instance_refs.values().copied());
+}
+
 /// The set of placed reference FormIDs that currently own at least one live particle system
 /// instance (`crate::nif_mirror`), built once per frame so watched references without
 /// particles skip scanning `instance_refs` and `systems` [design].
+#[cfg(test)]
 pub(crate) fn placed_ref_set(p: &Particles) -> HashSet<u32> {
-    if p.systems.is_empty() || p.instance_refs.is_empty() {
-        return HashSet::new();
-    }
-    p.instance_refs.values().copied().collect()
+    let mut out = HashSet::new();
+    placed_ref_set_into(p, &mut out);
+    out
 }
 
 /// The live systems of placed reference `r`'s models (each model instance's own,

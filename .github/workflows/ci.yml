@@ -27,7 +27,7 @@ name: ci
 #   placement, the launcher) that the Linux jobs never compile, and a Windows-only clippy
 #   failure reached main that way (#3059). Clippy only, no build and no tests: it checks
 #   every Windows item at a fraction of a build's time. A second, `windows-play-tests`,
-#   builds nvf-play's library tests and runs only the ones that reach Windows-only code
+#   builds nvf-play and nvf-codemods library tests and runs the Windows-specific paths
 #   (#7904), on main and not on pull requests (#9646, at the job). The rest of the tests on Windows and all of macOS are still covered by the
 #   local checks in CLAUDE.md before each push.
 # - a draft pull request runs `changes` and `tools` only (#9641): the Rust jobs (about 165
@@ -482,10 +482,9 @@ jobs:
   # page tests), the console's key layout, memory figures, the clipboard, the system
   # font lookup, the FOS import's folder picker, the full-screen key, the codemod UI
   # loader's junctions, and the Stewie profile controls (each run in a fresh process,
-  # so the path handling is checked on Windows too). Only these tests run: the same
-  # command as engine-play-tests with test names after `--`, so the build is the one
-  # cost (it is most of the Linux job too); the rest of the suite is platform-neutral
-  # and runs on Linux.
+  # so the path handling is checked on Windows too). Filter each library separately.
+  # The Linux workspace suite already includes nvf-codemods, while engine-play-tests
+  # runs the nvf-play library tests.
   # Not on pull requests (#9646): the build is 38 of the job's 39 minutes, a quarter of a
   # run's job-minutes and its critical path, for about a dozen test groups. It runs on a
   # push to main, on a run by hand and on a merge queue's run (`merge_group`), so a
@@ -505,7 +504,11 @@ jobs:
         with:
           workspaces: engine -> target
       - name: Play library tests (Windows-only paths)
-        run: cargo test --release --locked -p nvf-play --lib --features nvf-play/test-support,nvf-play/report-test-support,nvf-play/test-fixtures,nvf-play/dev-aids,nvf-assets/test-support --timings -- script_cursor script_input::mcm_page_tests script_switches os_key_layout mem_status clipboard cjk_font full_screen_key pause::fos_import codemods::m3b_tests::codemod_ui_xml stewie_profile_controls
+        run: cargo test --release --locked -p nvf-play --lib --features nvf-play/test-support,nvf-play/report-test-support,nvf-play/test-fixtures,nvf-play/dev-aids,nvf-assets/test-support --timings -- script_cursor script_input::mcm_page_tests script_switches os_key_layout mem_status clipboard cjk_font full_screen_key pause::fos_import stewie_profile_controls
+        working-directory: engine
+        timeout-minutes: 75
+      - name: Code Mods XML tests (Windows-only paths)
+        run: cargo test --release --locked -p nvf-codemods --lib -- codemods::m3b_tests::codemod_ui_xml
         working-directory: engine
         timeout-minutes: 75
       - name: Build timings

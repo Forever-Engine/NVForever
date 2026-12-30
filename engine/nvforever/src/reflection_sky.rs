@@ -1470,7 +1470,7 @@ pub fn produce(
     mut probes: Query<(Entity, &mut room_probes::RoomProbe)>,
     (shown_room, p4c_world): (
         Option<Res<ShownCaptureRoom>>,
-        Option<Res<nvf_play::codemod_p4c_world::Phase4cWorldBridge>>,
+        Option<Res<nvf_codemods::codemod_p4c_world::Phase4cWorldBridge>>,
     ),
 ) {
     if matches!(state.phase, Phase::Off(_)) {
@@ -1567,7 +1567,7 @@ pub fn produce(
 /// override into the world camera's reflection cube inputs.
 pub(crate) fn apply_codemod_reflection_probe(
     inputs: &mut Inputs,
-    probe: nvf_play::codemod_p4c_world::BlendedReflectionProbe,
+    probe: nvf_codemods::codemod_p4c_world::BlendedReflectionProbe,
 ) {
     let w = probe.weight.clamp(0.0, 1.0);
     if w <= 1e-4 {

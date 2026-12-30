@@ -269,7 +269,7 @@ pub fn zoom(
     inertia: Option<Res<crate::inertia::MovementInertia>>,
     mut cams: Query<&mut Projection, With<PlayerCamera>>,
     tweaks: Option<Res<crate::tweaks::TweakSettings>>,
-    (consumed, fx): (Option<Res<crate::codemod_p2b::ControlConsumeState>>, Option<Res<crate::codemod_p3c::Phase3cBridge>>),
+    (consumed, fx): (Option<Res<crate::codemod_hooks::ControlConsumeState>>, Option<Res<crate::codemod_hooks::CodemodFxHooks>>),
     scroll: Option<Res<bevy::input::mouse::AccumulatedMouseScroll>>,
 ) {
     let Ok(mut proj) = cams.single_mut() else { return };

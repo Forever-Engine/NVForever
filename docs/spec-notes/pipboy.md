@@ -1545,7 +1545,15 @@ with `page=data` and `tab=5` in a negotiated session.
   active (`ClearActiveQuest`): then no row has a square, also after a save and a load, until
   a quest starts or shows an objective, which makes it active [observed: the same and
   `p58e_no_active_quest_loaded_9935`]. In ours, until the player
-  picks one, the newest running quest is active [design]. When the page comes up the
+  picks one, the newest running quest is active [design]. **Ours differs on purpose**
+  [design, #10773]: the active quest used again (click, Enter, controller A) leaves no quest
+  active, the state `ClearActiveQuest` gives (`UiRequests::no_active_quest`), kept in the
+  save as `no_active_quest`. Nothing picks a quest then but the player, a script, a stage's
+  Next Quest or an objective that comes on show, which makes its quest active; the tweaks No
+  Active Quest From New Objectives / After Completing One stop that last one. A code mod's
+  quest does not end the state. On the active quest the controller's A hint is our own
+  "Unset Active". A co-op guest's list stays read only, and guests show no quest while the
+  host has none. When the page comes up the
   active quest is selected [hypothesis: the screenshot shows its objectives with the
   pointer elsewhere].
   - Objectives at the right: 400 wide at the menus' right edge, under the buttons' place

@@ -289,6 +289,9 @@ pub struct App {
     /// The style in use, and whether it was picked just now (src/app/styles.rs).
     skins: crate::skin::Skins,
     style_retry: bool,
+    /// Custom heading font loader and transition tracker (phase 5, src/app/styles.rs).
+    theme_fonts: styles::ThemeFonts,
+    heading_fonts: crate::fonts::HeadingFonts,
     words: HashMap<&'static str, &'static [&'static str]>,
     lists: HashMap<&'static str, &'static [&'static str]>,
     stored: BTreeMap<String, String>,
@@ -835,6 +838,8 @@ enum PathFor {
     /// The theme editor's Choose…: the background picture, or picture `part`, of the editor that
     /// asked. An answer after it closed is dropped.
     ThemePicture { editor: u64, part: Option<usize> },
+    /// The theme editor's Choose… for a heading font (phase 5).
+    ThemeFont { editor: u64 },
 }
 
 /// What a click on the Home folder row asked for (#6080). Applied after the card is drawn.
@@ -1092,6 +1097,8 @@ impl App {
             pictures: pictures::Pictures::default(),
             skins: crate::skin::Skins::new(crate::skin::STYLES),
             style_retry: false,
+            theme_fonts: styles::ThemeFonts::default(),
+            heading_fonts: crate::fonts::HeadingFonts::default(),
             words: catalog::step_words(),
             lists: catalog::list_choices(),
             stored: BTreeMap::new(),
@@ -2435,7 +2442,7 @@ fn take_links(ctx: &egui::Context) -> Vec<String> {
 
 impl App {
     fn test_shot(&mut self, ctx: &egui::Context) {
-        let loading = self.pictures.loading() || self.skins.loading();
+        let loading = self.pictures.loading() || self.skins.loading() || self.theme_fonts.loading();
         let sources = self.page == Page::CodeMods && self.code_mods.loading();
         let Some((path, frames)) = &mut self.shot else { return };
         // A background picture, a style, or a code-mod source/picture must settle before the
@@ -2487,7 +2494,7 @@ impl App {
                 ui.add(egui::Image::from_bytes("bytes://nvf-logo.png", LOGO).fit_to_exact_size(Vec2::splat(if styled { 42.0 } else { 36.0 })));
                 let title = |ui: &mut egui::Ui| {
                     let p = theme::p();
-                    let name = skin_paint::words(ui, "top_bar", p.panel, p.accent_text, p.text, |ui, ink| ui.label(RichText::new("NVForever").font(crate::fonts::title(22.0)).color(ink)));
+                    let name = skin_paint::words(ui, "top_bar", p.panel, p.accent_text, p.text, |ui, ink| ui.label(RichText::new("NVForever").font(crate::fonts::heading(ui, 22.0)).color(ink)));
                     skin_paint::title_ornament(ui, name.rect);
                 };
                 let mut picker = |ui: &mut egui::Ui| {
@@ -2993,6 +3000,51 @@ fn overwrite_files(dir: &Path) -> Vec<(String, u64)> {
     out
 }
 
+/// Whether a top-level entry in `<home>/overwrite` is `GameRoot` (case-insensitive), which
+/// stays in `overwrite` when turning the folder into a mod because mods under `<home>/mods/<name>`
+/// do not read `GameRoot`.
+fn is_overwrite_game_root_name(name: &std::ffi::OsStr) -> bool {
+    name.to_str().is_some_and(|s| s.eq_ignore_ascii_case("GameRoot"))
+}
+
+/// Whether a relative forward-slash path from `overwrite_files` sits under `GameRoot`.
+fn is_overwrite_game_root_rel(rel: &str) -> bool {
+    rel.split('/').next().is_some_and(|first| first.eq_ignore_ascii_case("GameRoot"))
+}
+
+/// Moves every top-level entry of `dir` (`<home>/overwrite`) except `GameRoot` into `dest`
+/// (`<home>/mods/<name>`), keeping `dir` and any `dir/GameRoot` in place. Returns `Ok(false)`
+/// without creating `dest` when there are no movable files outside `GameRoot`.
+fn move_overwrite_to_mod(dir: &Path, dest: &Path) -> std::io::Result<bool> {
+    if !dir.is_dir() || !overwrite_files(dir).iter().any(|(rel, _)| !is_overwrite_game_root_rel(rel)) {
+        return Ok(false);
+    }
+    let mut entries = Vec::new();
+    for entry in std::fs::read_dir(dir)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        if !is_overwrite_game_root_name(&name) {
+            entries.push((entry.path(), dest.join(name)));
+        }
+    }
+    if entries.is_empty() {
+        return Ok(false);
+    }
+    std::fs::create_dir_all(dest)?;
+    let mut moved: Vec<(PathBuf, PathBuf)> = Vec::with_capacity(entries.len());
+    for (src, dst) in entries {
+        if let Err(e) = std::fs::rename(&src, &dst) {
+            for (orig, placed) in moved.into_iter().rev() {
+                let _ = std::fs::rename(&placed, &orig);
+            }
+            let _ = std::fs::remove_dir(dest);
+            return Err(e);
+        }
+        moved.push((src, dst));
+    }
+    Ok(true)
+}
+
 /// One archive copy into the Downloads folder running off the UI thread (`keep_download`).
 struct KeepJob {
     /// The mod the archive was installed as, for the message when the copy fails.
@@ -3405,7 +3457,7 @@ fn nav_button(ui: &mut egui::Ui, name: &str, on: bool) -> egui::Response {
     let pad = ui.spacing().button_padding;
     let pad = crate::button_look::look_for(ui, theme::Kind::Tab).and_then(|l| crate::button_look::room(&l, pad, false)).map_or(pad.x, |r| r.0.x);
     let room = ui.available_width() - pad - icon.map_or(pad, |(_, room)| room + 8.0);
-    let (words, font) = fit_button_line(ui.painter(), &theme::heading_text(name), crate::fonts::title(15.0), ink, room);
+    let (words, font) = fit_button_line(ui.painter(), &theme::heading_text(name), crate::fonts::heading(ui, 15.0), ink, room);
     let text = RichText::new(words).font(font).color(ink);
     let b = if icon.is_some() { theme::button(theme::Kind::Tab, (text, egui::Atom::grow())) } else { theme::button(theme::Kind::Tab, text) }
         .on(on)
@@ -5305,12 +5357,15 @@ impl App {
                 launch::open_folder(&dir);
             }
             let running = self.running();
-            let can_make = !running && !files.is_empty();
+            let has_movable = files.iter().any(|(rel, _)| !is_overwrite_game_root_rel(rel));
+            let can_make = !running && has_movable;
             let make = ui.add_enabled(can_make, theme::button(theme::Kind::Regular, "Make a mod from it"));
             let make = if can_make {
-                make.on_hover_text("Moves everything here into a new mod at the bottom of the list, where its files win.")
+                make.on_hover_text("Moves everything here except GameRoot into a new mod at the bottom of the list, where its files win.")
             } else if running {
                 make.on_disabled_hover_text("The game is running.")
+            } else if !files.is_empty() {
+                make.on_disabled_hover_text("Nothing to move yet: only GameRoot files are in Overwrite, which stay there.")
             } else {
                 make.on_disabled_hover_text("Nothing to move yet: Overwrite is empty.")
             };
@@ -6906,6 +6961,7 @@ impl App {
                 None => self.set_launcher_key("Exe", &path.display().to_string()),
             },
             PathFor::ThemePicture { editor, part } => self.picture_chosen(editor, part, path),
+            PathFor::ThemeFont { editor } => self.font_chosen(editor, path),
         }
     }
 
@@ -9377,8 +9433,14 @@ impl App {
             self.message = Some(("Overwrite is not available.".into(), true));
             return;
         };
-        if !dir.is_dir() || mod_file_keys(&dir).is_empty() {
-            self.message = Some(("Overwrite is empty.".into(), true));
+        let files = if dir.is_dir() { overwrite_files(&dir) } else { Vec::new() };
+        if !files.iter().any(|(rel, _)| !is_overwrite_game_root_rel(rel)) {
+            let msg = if files.is_empty() {
+                "Overwrite is empty."
+            } else {
+                "Only GameRoot files are in Overwrite; they stay there because mods do not read GameRoot."
+            };
+            self.message = Some((msg.into(), true));
             return;
         }
         let Some(home) = self.home.clone() else { return };
@@ -9393,9 +9455,8 @@ impl App {
             return;
         }
         let _ = std::fs::create_dir_all(home.mods());
-        match std::fs::rename(&dir, &dest) {
-            Ok(()) => {
-                let _ = std::fs::create_dir_all(&dir);
+        match move_overwrite_to_mod(&dir, &dest) {
+            Ok(true) => {
                 let at = crate::modlist::new_mod_position(self.mod_rows.len(), below);
                 let bottom = at == self.mod_rows.len();
                 self.mod_rows.insert(at, ModRow::module(name.clone(), true));
@@ -9405,6 +9466,7 @@ impl App {
                 let where_ = if bottom { "at the bottom of the list" } else { "under this row" };
                 self.message = Some((format!("Made {name} {where_}. The game folder was not used. Rename it from the menu if you want another name."), false));
             }
+            Ok(false) => self.message = Some(("Overwrite has no movable files outside GameRoot.".into(), true)),
             Err(e) => self.message = Some((format!("{}: {e}", dir.display()), true)),
         }
     }
@@ -11248,7 +11310,7 @@ mod tests {
         assert!(size.contains('x') && BENCH_FIXED.contains(&size.replace('x', "×")), "{size}");
         assert!(BENCH_TIME.contains("{n}"));
         // The Quality choice names the game's own row, where it is, and the files the engine reads.
-        let quality = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../engine/nvforever/src/quality.rs")).unwrap();
+        let quality = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../engine/nvf-platform/src/quality.rs")).unwrap();
         assert!(quality.contains("label: \"Quality preset\",") && BENCH_QUALITY.contains("Quality preset row") && BENCH_QUALITY.contains("Settings › Graphics"));
         for t in [crate::bench::Tier::Low, crate::bench::Tier::VeryHigh] {
             assert!(BENCH_QUALITY.contains(t.file()) && BENCH_NO_QUALITY.contains(t.file()), "{}", t.file());
@@ -12846,5 +12908,42 @@ mod codemods_gate_tests {
         assert!(nav.contains(&(Page::CodeMods, "CODE MODS")), "no environment switch hides it (#8194)");
         let at = |p: Page| nav.iter().position(|(page, _)| *page == p).unwrap();
         assert_eq!(at(Page::CodeMods), at(Page::Mods) + 1, "CODE MODS follows MODS");
+    }
+}
+
+#[cfg(test)]
+mod overwrite_mod_tests {
+    use super::*;
+
+    #[test]
+    fn move_overwrite_to_mod_leaves_gameroot_in_place() {
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!("nvf-overwrite-mod-{}-{stamp}", std::process::id()));
+        let overwrite = root.join("overwrite");
+        let dest = root.join("mods/Overwrite");
+        std::fs::create_dir_all(overwrite.join("Config")).unwrap();
+        std::fs::create_dir_all(overwrite.join("GameRoot")).unwrap();
+        std::fs::write(overwrite.join("Config/a.ini"), b"cfg").unwrap();
+        std::fs::write(overwrite.join("Over.esp"), b"esp").unwrap();
+        std::fs::write(overwrite.join("GameRoot/settings.txt"), b"stay").unwrap();
+
+        assert!(move_overwrite_to_mod(&overwrite, &dest).unwrap());
+        assert_eq!(std::fs::read(dest.join("Config/a.ini")).unwrap(), b"cfg");
+        assert_eq!(std::fs::read(dest.join("Over.esp")).unwrap(), b"esp");
+        assert!(!dest.join("GameRoot").exists());
+        assert!(!overwrite.join("Config").exists());
+        assert!(!overwrite.join("Over.esp").exists());
+        assert_eq!(std::fs::read(overwrite.join("GameRoot/settings.txt")).unwrap(), b"stay");
+
+        // GameRoot-only overwrite is a no-op and does not create dest.
+        let dest2 = root.join("mods/Overwrite 2");
+        assert!(!move_overwrite_to_mod(&overwrite, &dest2).unwrap());
+        assert!(!dest2.exists());
+        assert_eq!(std::fs::read(overwrite.join("GameRoot/settings.txt")).unwrap(), b"stay");
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

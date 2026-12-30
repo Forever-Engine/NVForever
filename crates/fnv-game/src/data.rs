@@ -24,6 +24,8 @@ pub struct Compiled {
     pub program: Program,
     /// Undecodable pieces (none in the shipped masters).
     pub raw: usize,
+    /// Pieces read from the script extender's own byte forms (`fnv_script::decode::xnvse`).
+    pub nvse: usize,
     /// [`ScriptUnit::key`], built once in [`Compiled::new`] (#1389).
     key: Arc<str>,
     /// Whether this unit is enabled for attached quest/object/effect execution and
@@ -44,7 +46,7 @@ impl Compiled {
     /// for #1389]. Such a change would have to build a new `Compiled`.
     pub fn new(unit: ScriptUnit, program: Program, raw: usize) -> Self {
         let key: Arc<str> = Arc::from(unit.key());
-        Compiled { unit, program, raw, key, enabled: true }
+        Compiled { unit, program, raw, nvse: 0, key, enabled: true }
     }
 
     /// `<plugin>|<owner label>` ([`ScriptUnit::key`]).
@@ -1458,6 +1460,8 @@ pub struct GameData {
     pub source_units: Vec<crate::source_compile::SourceUnit>,
     /// [`GameData::scripts_use_nif_blocks`], found the first time it is asked.
     nif_block_scripts: OnceLock<bool>,
+    /// [`GameData::scripts_use_ni_bounds`], found the first time it is asked.
+    ni_bound_scripts: OnceLock<bool>,
     /// [`GameData::story_reads`], found the first time it is asked.
     story_reads: OnceLock<crate::coop::StoryReads>,
     /// [`GameData::quest_tools`], found the first time it is asked.
@@ -2517,6 +2521,7 @@ impl GameData {
             read_issues: ReadIssues::default(),
             source_units: Vec::new(),
             nif_block_scripts: OnceLock::new(),
+            ni_bound_scripts: OnceLock::new(),
             story_reads: OnceLock::new(),
             quest_tools: OnceLock::new(),
             divided_factions: OnceLock::new(),
@@ -2535,7 +2540,9 @@ impl GameData {
             .map(|unit| {
                 let dec = decode_unit(&unit, &d.table);
                 let raw = dec.report.raw_total();
-                Compiled::new(unit, dec.program, raw)
+                let mut c = Compiled::new(unit, dec.program, raw);
+                c.nvse = dec.report.nvse;
+                c
             })
             .collect();
         clock.lap(&format!("{unit_count} units decoded"));
@@ -2891,6 +2898,7 @@ impl GameData {
             }
         }
         d.units = units;
+        crate::source_compile::log_unread(&d.units, &d.table);
         clock.lap("source compile results put in");
         for stages in d.need_stages.values_mut() {
             stages.sort_by_key(|s| (s.threshold, s.stage));
@@ -2973,6 +2981,20 @@ impl GameData {
     pub fn scripts_use_nif_blocks(&self) -> bool {
         *self.nif_block_scripts.get_or_init(|| {
             let finder = crate::nif_blocks::NifCallFinder::new(&self.table);
+            self.units.par_iter().any(|c| finder.program(&c.program))
+        })
+    }
+
+    /// Whether any compiled unit of the load order calls JohnnyGuitar's `GetNiBound`,
+    /// the sole script reader of per-node bounding spheres (`NodeInfo::bound`): when
+    /// false, the engine mirror skips computing per-node bounds every frame
+    /// (`SceneMirror::needs_bounds`) [design, #10864].
+    pub fn scripts_use_ni_bounds(&self) -> bool {
+        *self.ni_bound_scripts.get_or_init(|| {
+            if !self.scripts_use_nif_blocks() {
+                return false;
+            }
+            let finder = crate::nif_blocks::NifCallFinder::for_bounds(&self.table);
             self.units.par_iter().any(|c| finder.program(&c.program))
         })
     }
@@ -3558,8 +3580,8 @@ impl GameData {
     /// shares the answer of the topic with the same prompt (VMS38VMS38RedLucyTopic004); of the 257
     /// player lines whose choices all lack lines of their own, 250 get a choice with
     /// lines this way, dialogue.md §1.2], sorted as [`GameData::lines_by_priority`]. That a
-    /// topic with only shared lines says one of them when chosen is [hypothesis: Veronica's
-    /// `…Topic009`, #10550, probe p212].
+    /// topic with only shared lines says one of them when chosen is [observed: Veronica's
+    /// `…Topic009`, #10550, capture `p212_veronica_asked_later_10550`, 2026-12-29].
     pub fn lines_tried(&self, topic: FormId) -> Vec<FormId> {
         let Some(merged) = self.shared_lines.get(&topic) else { return self.lines_by_priority(topic) };
         self.in_tried_order(topic, merged.clone())
