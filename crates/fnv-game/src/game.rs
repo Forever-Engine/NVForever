@@ -2626,7 +2626,7 @@ pub struct Game<'a> {
     next_lambda: u32,
     /// Extender handlers and queued calls whose function cannot run, by (where, error),
     /// reported once each ([`Game::handler_failed`], #2280).
-    unusable_reported: std::collections::HashSet<(String, String)>,
+    pub(crate) unusable_reported: std::collections::HashSet<(String, String)>,
     /// CompileScript's scripts and their exact owned handles; file paths are lower case.
     compiled_files: Vec<&'a Compiled>,
     compiled_slots: std::collections::HashMap<u32, usize>,
