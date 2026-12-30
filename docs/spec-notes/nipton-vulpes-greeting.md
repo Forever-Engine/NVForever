@@ -65,9 +65,19 @@ the 27 s the player stayed there. Once the player was at 0x0016B095, his Dialogu
 started the conversation in the same frame. Its GREETING line 0x0013AC1B completed
 objective 10 at the line's end, and the stage stayed 10 [observed: smoke run, 2026-12-10].
 
-Whether the original's greeting starts at the same place, and whether the objective ticks
-on it, is observer check 7010-nipton-vulpes-greeting-objective. Until that is answered the
-claim that the original behaves this way is [hypothesis], read from its data.
+The original does the same [observed: capture job `n7010a`, 2026-12-30, base game with its
+add-ons, noon, vMojaveGhost at stage 10]. The player was put in the south road's trigger
+0x0016B0AC, then moved north in steps of 150 units, a second apart. Vulpes came out and
+walked to meet the player, and nothing was said for as long as the player was 976 units or
+more from the objective's marker 0x00144B8A. At the next step, 827 units from it, the
+conversation was open (MenuMode 1009) with Vulpes talking; the limit in step 3 lies between
+the two. Objective 10 was still open while he spoke his greeting. When the greeting ended it
+was completed, objective 20 was shown and the stage was still 10. The player had not been in
+the town hall. So the objective ticks on Vulpes's greeting in the original too.
+
+A player who talks to Vulpes first, at the meeting point, was not tried. That point is about
+220 units from 0x0016B095, so a player beside him there is already inside the 600 units of
+step 3.
 
 ## 3. What stops Booted, and Vulpes with it
 
