@@ -82,7 +82,8 @@ impl Climate {
 }
 
 /// Index into [`MOON_PHASES`] after `days_passed` game days (phase 0 on day 0)
-/// [hypothesis].
+/// [observed for the phases new, one_wax, three_wax and the full moon's number: the original's
+/// picture and its `GetMoonPhase`; world.md §6, "The moon"].
 pub fn moon_phase(days_passed: f32, phase_length: u8) -> usize {
     if phase_length == 0 {
         return 0;
@@ -761,8 +762,8 @@ pub fn day_factor(c: &Climate, hour: f32) -> f32 {
 /// a path held `south` radians south of the east-west line: the direction is
 /// normalize(cos θ, −tan(south), sin θ) with θ going from 0 to π over that time. Below the
 /// horizon at night, where θ goes from π to 2π at the night's own constant rate, so the
-/// path closes at sunrise and the moon drawn opposite peaks halfway through the night
-/// (one rate for the whole day jumped θ by 51° at midnight in the Mojave). [hypothesis
+/// path closes at sunrise and the night light, which comes from the opposite side, peaks
+/// halfway through the night (one rate for the whole day jumped θ by 51° at midnight in the Mojave). [hypothesis
 /// fitted to sun positions in screenshots of the original game at Goodsprings,
 /// 08:36-18:21, with south = 9°: 3.6° RMS over 14 positions; the night half is
 /// unobserved; docs/spec-notes/world.md §6.]
@@ -776,6 +777,61 @@ pub fn sun_direction(c: &Climate, hour: f32, south: f32) -> [f32; 3] {
     let k = -south.tan();
     let n = (co * co + k * k + s * s).sqrt();
     [co / n, k / n, s / n]
+}
+
+/// How far the moon's circle is held toward the east (degrees): the moon culminates at
+/// 90 - this, due east [observed: world.md §6, "The moon"].
+pub const MOON_TILT: f32 = 35.0;
+
+/// Where the moon stands in game space (x east, y north, z up): the unit vector toward it, and
+/// the directions its texture's right edge and top point in.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct MoonPlace {
+    pub toward: [f32; 3],
+    /// The texture's right: toward the east end of the circle's axis.
+    pub right: [f32; 3],
+    /// The texture's top: the way the moon moves.
+    pub up: [f32; 3],
+}
+
+/// The moon's place at `hour`. It turns about the east-west axis at 15 degrees an hour, held
+/// [`MOON_TILT`] toward the east: up in the north-east from 18:00, highest due east at
+/// midnight, down in the south-east at 06:00. It is not opposite the sun. [observed: the
+/// original game at Goodsprings, 21:00, 00:00 and 03:30, NVDefaultClimate; world.md §6, "The
+/// moon"]. That it keeps to the clock in a climate with other sunrise and sunset times is a
+/// [hypothesis].
+pub fn moon_place(hour: f32) -> MoonPlace {
+    let (s, c) = ((hour.rem_euclid(24.0) - 24.0) * 15.0).to_radians().sin_cos();
+    let (t, r) = MOON_TILT.to_radians().sin_cos();
+    MoonPlace { toward: [t, -r * s, r * c], right: [r, t * s, -t * c], up: [0.0, -c, -s] }
+}
+
+/// Hours before the climate's sunrise begins at which the moon starts to fade, and at which it
+/// is gone: 3:40 and 4:40 with NVDefaultClimate's 6:00 [observed: world.md §6, "The moon"].
+/// That the hours move with the climate's own is a [hypothesis].
+const MOON_OUT: (f32, f32) = (7.0 / 3.0, 4.0 / 3.0);
+/// Hours after the climate's sunset ends at which the moon starts to show, and at which it is
+/// whole: 19:20 and 20:20 with NVDefaultClimate's 20:00 [as [`MOON_OUT`]].
+const MOON_IN: (f32, f32) = (-2.0 / 3.0, 1.0 / 3.0);
+
+/// How opaque the moon is at `hour` (0..1): it comes evenly within an hour around the end of
+/// the sunset and goes evenly within an hour before the sunrise, by the clock and not by the
+/// sun's height ([`MOON_IN`], [`MOON_OUT`]).
+pub fn moon_opacity(c: &Climate, hour: f32) -> f32 {
+    let start = c.sunset.1 + MOON_IN.0;
+    let since = (hour - start).rem_euclid(24.0);
+    let night = (c.sunrise.0 - MOON_OUT.1 - start).rem_euclid(24.0);
+    let come = since / (MOON_IN.1 - MOON_IN.0);
+    let go = (night - since) / (MOON_OUT.0 - MOON_OUT.1);
+    come.min(go).clamp(0.0, 1.0)
+}
+
+/// Index into [`MOON_PHASES`] of the moon shown `days` game days (with the hour as the
+/// fraction) after the start: the phase stays the evening's until the moon is down, also past
+/// midnight, where the day count moves on [observed: world.md §6, "The moon"]. The change at
+/// noon is ours: the original's hour for it, with no moon in the sky, was not looked for.
+pub fn night_moon_phase(days: f32, phase_length: u8) -> usize {
+    moon_phase((days - 0.5).max(0.0), phase_length)
 }
 
 /// One of the three scrolling noise layers of a water type (WATR DNAM) [documented: field
@@ -1191,6 +1247,66 @@ mod tests {
         let partial = [Some(f32::NAN), Some(20_000.0), None, Some(f32::INFINITY), None, None];
         assert_eq!(w.fog_at_with(&c, 12.0, Some(partial)), Some((1000.0, 20_000.0)));
         assert_eq!(w.fog_at_with(&c, 0.0, Some(partial)), Some((500.0, 50_000.0)));
+    }
+
+    /// #9448: the original's moon at three hours of a night (heading from north, height, both
+    /// in degrees), and how its texture lies there.
+    /// #9448: the original's hours at Goodsprings (sunrise 6:00-8:00, sunset 18:00-20:00).
+    #[test]
+    fn the_moon_comes_and_goes_within_an_hour_by_the_clock() {
+        let c = Climate { sunrise: (6.0, 8.0), sunset: (18.0, 20.0), ..Default::default() };
+        for (hour, want) in [
+            (19.25, 0.0),
+            (19.0 + 50.0 / 60.0, 0.5),
+            (20.0 + 20.0 / 60.0, 1.0),
+            (0.0, 1.0),
+            (3.0 + 40.0 / 60.0, 1.0),
+            (4.0 + 10.0 / 60.0, 0.5),
+            (4.7, 0.0),
+            (12.0, 0.0),
+        ] {
+            assert!((moon_opacity(&c, hour) - want).abs() < 1e-3, "{hour}: {}", moon_opacity(&c, hour));
+        }
+        // A climate whose sunset ends at midnight fades across it.
+        let late = Climate { sunrise: (6.0, 8.0), sunset: (22.0, 24.0), ..Default::default() };
+        assert!((moon_opacity(&late, 23.75) - 5.0 / 12.0).abs() < 1e-3);
+        assert!((moon_opacity(&late, 0.25) - 11.0 / 12.0).abs() < 1e-3);
+    }
+
+    /// #9448: the disc does not change its phase at midnight, with the moon in the sky.
+    #[test]
+    fn the_moon_keeps_its_phase_through_the_night() {
+        assert_eq!(night_moon_phase(2.9, 3), 0);
+        assert_eq!(night_moon_phase(3.2, 3), 0);
+        assert_eq!(night_moon_phase(3.9, 3), 1);
+        assert_eq!(night_moon_phase(0.1, 3), 0);
+    }
+
+    #[test]
+    fn the_moon_goes_from_north_east_over_east_to_south_east() {
+        let at = |h: f32| {
+            let [x, y, z] = moon_place(h).toward;
+            (x.atan2(y).to_degrees().rem_euclid(360.0), z.asin().to_degrees())
+        };
+        for (hour, heading, height) in [(0.0, 90.0, 55.0), (24.0, 90.0, 55.0), (21.0, 44.7, 35.4), (3.0, 135.3, 35.4)] {
+            let (a, e) = at(hour);
+            assert!((a - heading).abs() < 0.2 && (e - height).abs() < 0.2, "{hour}: {a} {e}");
+        }
+        assert!(at(18.0).1.abs() < 1e-3 && at(6.0).1.abs() < 1e-3 && at(12.0).1 < -50.0);
+        let dot = |a: [f32; 3], b: [f32; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+        for h in [0.0, 3.5, 12.0, 18.0, 21.0] {
+            let p = moon_place(h);
+            for (a, b, want) in [(p.toward, p.toward, 1.0), (p.right, p.right, 1.0), (p.up, p.up, 1.0), (p.toward, p.right, 0.0), (p.toward, p.up, 0.0), (p.right, p.up, 0.0)] {
+                assert!((dot(a, b) - want).abs() < 1e-5, "{h}");
+            }
+            // Seen from below, not mirrored: right x up points back at the eye.
+            let (r, u) = (p.right, p.up);
+            let n = [r[1] * u[2] - r[2] * u[1], r[2] * u[0] - r[0] * u[2], r[0] * u[1] - r[1] * u[0]];
+            assert!((dot(n, p.toward) + 1.0).abs() < 1e-5, "{h}");
+        }
+        // At midnight the texture's right edge is the lower one, its top toward the south.
+        let p = moon_place(0.0);
+        assert!(p.right[2] < -0.5 && p.up[1] < -0.99);
     }
 
     #[test]

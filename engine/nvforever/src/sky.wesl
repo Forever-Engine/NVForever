@@ -62,10 +62,17 @@ struct SkyLight {
 // image's sampler (repeat): only the outermost bilinear taps differ (sky.rs `SkyDisplay`).
 @group(constants::MATERIAL_BIND_GROUP) @binding(105) var atmo_lut_texture: texture_2d<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(106) var atmo_lut_sampler: sampler;
-@group(constants::MATERIAL_BIND_GROUP) @binding(107) var<storage, read> smooth_sun: vec4<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(107) var<storage, read> smooth_sky: array<vec4<f32>, 2>;
 
 fn live_sun_dir() -> vec3<f32> {
-    return normalize(select(sky.sun_dir.xyz, smooth_sun.xyz, smooth_sun.w > 0.5));
+    return normalize(select(sky.sun_dir.xyz, smooth_sky[0].xyz, smooth_sky[0].w > 0.5));
+}
+
+// The alpha the moon disc is blended with: it adds its light and covers nothing.
+const MOON_COVER: f32 = 0.00390625;
+// The moon disc's direction (sky.rs `moon_axes_at`): on its own path, not opposite the sun.
+fn live_moon_dir() -> vec3<f32> {
+    return normalize(select(-live_sun_dir(), smooth_sky[1].xyz, smooth_sky[1].w > 0.5));
 }
 
 // A texture spread over the angular square of half-size atan(half_tan) around the sun
@@ -369,7 +376,7 @@ fn night_moon_part(instance_index: u32, own: vec3<f32>, dir: vec3<f32>) -> vec3<
     if sky.night.w <= 0.0 {
         return vec3(0.0);
     }
-    let moon_offset = select(sky.moon.xyz, -live_sun_dir() * length(sky.moon.xyz), smooth_sun.w > 0.5);
+    let moon_offset = select(sky.moon.xyz, smooth_sky[1].xyz * length(sky.moon.xyz), smooth_sky[1].w > 0.5);
     let to_moon = night_centre(instance_index) + moon_offset - view.world_position.xyz;
     return night_moon(select(own, vec3(1.0), sky.params.w > 1.5), dir, to_moon);
 }
@@ -443,7 +450,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             // Physical lunar Rayleigh + Mie scattering in the night atmosphere (zero by day and
             // on moonless climates; driven by BETA_R and phase/visibility in `sky.twilight.w`).
             if sky.twilight.w > 0.0 {
-                let md = -sd;
+                let md = live_moon_dir();
                 let cos_m = clamp(dot(dir, md), -1.0, 1.0);
                 let mu_m = max(dir.y, 0.0);
                 let above_h = smoothstep(-0.08, 0.02, dir.y);
@@ -521,18 +528,15 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         a *= night_star_factor(in.instance_index, in.world_position.xyz, a);
         out.color = vec4(to_tonemap_input(a, sky.glow.w), 1.0);
     } else if sky.params.y > 0.5 {
-        // Moon disc (masser_*.dds): authored with a bright background behind a faint DXT5
-        // alpha halo intended for D3D9 sRGB blending (~alpha^2.2 in linear light). Convert
-        // alpha to linear space so the noisy DXT5 halo disappears; under linear-HDR
-        // tonemapping (`!is_tone_clipped(sky.glow.w)`: Tony McMapface, AgX, Blender Filmic)
-        // emit direct HDR lunar radiance so optical Bloom produces a smooth phase-matched
-        // halo without inverse-curve asymptote shifts.
-        let a = clamp(c.a, 0.0, 1.0);
-        let clipped = is_tone_clipped(sky.glow.w);
-        let moon_exp = select(2.6, 2.2, clipped);
-        let moon_gain = select(4.5, 1.5, clipped);
-        let moon_alpha = select(0.0, pow(a, moon_exp), a > 1e-5);
-        out.color = vec4(c.rgb * moon_gain, moon_alpha);
+        // Moon disc (masser_*.dds). The original adds it to the sky in display values, its own
+        // colour by its alpha, and grades it with the sky [observed: world.md §6, "The moon"].
+        // The sky behind it (sky.rs `sky_behind`, linear) comes in night.rgb: what the sum of
+        // the two gives before the tonemapper, less what the sky gives alone, is added here.
+        // The blend covers what is behind by alpha, so the alpha is next to nothing.
+        let behind = max(sky.night.rgb, vec3(0.0));
+        let sum = pow(pow(behind, vec3(1.0 / 2.2)) + pow(max(c.rgb, vec3(0.0)), vec3(1.0 / 2.2)) * clamp(c.a, 0.0, 1.0), vec3(2.2));
+        let add = max(to_tonemap_input(sum, sky.glow.w) - to_tonemap_input(behind, sky.glow.w), vec3(0.0));
+        out.color = vec4(add / MOON_COVER, MOON_COVER);
     } else {
         out.color = vec4(to_tonemap_input(c.rgb, sky.glow.w), c.a);
     }
