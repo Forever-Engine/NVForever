@@ -3683,10 +3683,6 @@ pub struct Game<'a> {
     /// Actors whose talk with the player the world cut short, and when
     /// ([`Game::offer_cut_talk_again`]). Not saved.
     pub(crate) cut_talks: BTreeMap<FormId, f64>,
-    /// The line the player chose last in this conversation (or the failure line a Fallout 3
-    /// speech challenge said instead), while it is said: cut by the conversation's end, it
-    /// still teaches its Add Topics ([`Game::end_dialogue_as`], #10550). Not saved.
-    pub(crate) chosen_line: Option<FormId>,
     /// The actor that last answered the player's own talk with its Goodbye greeting, and
     /// the package it was in then ([`Game::greeted_in`]). Not saved.
     pub(crate) greeted_in: Option<(FormId, Option<FormId>)>,
@@ -5506,7 +5502,6 @@ impl<'a> Game<'a> {
             last_line_said: None,
             break_after_line: None,
             cut_talks: BTreeMap::new(),
-            chosen_line: None,
             greeted_in: None,
             coop_talk_kill: true,
             coop_listen_boost: BTreeMap::new(),
