@@ -5199,6 +5199,20 @@ fn a_creature_keeps_its_length_off_a_target_that_backs_away_and_stops() {
     }
 }
 
+/// #9452: a creature walks up to a target a little out of its reach, and runs to one
+/// farther off, then all the way.
+#[test]
+fn a_creature_walks_up_to_a_near_target_and_runs_to_a_far_one() {
+    use fnv_ai::alert::{creature_pace, CREATURE_RUN_BEYOND};
+    let edge = 80.0 + CREATURE_RUN_BEYOND;
+    assert_eq!(creature_pace(43.0, 339.0, 85.0, 80.0, false), 43.0);
+    assert_eq!(creature_pace(43.0, 339.0, edge, 80.0, false), 43.0);
+    assert_eq!(creature_pace(43.0, 339.0, edge + 1.0, 80.0, false), 339.0);
+    assert_eq!(creature_pace(43.0, 339.0, 85.0, 80.0, true), 339.0, "once running it runs on");
+    assert_eq!(creature_pace(0.0, 339.0, 85.0, 80.0, false), 339.0, "one with no walk");
+    assert_eq!(creature_pace(43.0, 20.0, 85.0, 80.0, false), 20.0, "slowed below its walk");
+}
+
 #[test]
 fn within_its_distance_a_creature_goes_no_faster_than_its_target() {
     use fnv_ai::alert::chase_speed;

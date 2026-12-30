@@ -1268,10 +1268,29 @@ Goodsprings, read from its log [observed in NVForever, 2026-12-24].
 
 - **The pace is not steady.** Between blows comes a pause that varies from blow to blow, up
   to several seconds, on top of the attack itself (action 2 and 3 together 0.34 s in the
-  median for the gecko, 0.94 for the radscorpion, 0.78 for the mutant). What chooses its
-  length was not found. In NVForever the mutant strikes like a clock, and the mole rat,
+  median for the gecko, 0.94 for the radscorpion, 0.78 for the mutant). Part of it is the
+  hit's push: it moves the standing player back over about a second (some 80 to 90
+  units), often out of reach, while a slow creature stands through its swing and then
+  walks up again [observed: the recordings of 2026-12-28, below]. What chooses the rest was
+  not found. In NVForever the mutant strikes like a clock, and the mole rat,
   the giant rat, the gecko and the mutant land 1.7 to 2.7 times as many blows a second as in
   the original; the night stalker's pace is the same, the deathclaw's nearly.
+- **Creatures seldom chain blows** [observed: campaigns `creature_blows` and
+  `creature_idles`, recorded anew 2026-12-28, one creature at a time against a standing
+  player who was not in god mode, #9452]. The shortest gaps
+  fall on the clips' `a:` keys: 0.97 s for the deathclaw, 1.0 the cazador, 0.54 the fire
+  gecko, 1.38 the night stalker, so creatures do go on at the key. But of the 204 blows that
+  found the player still within reach at the key (within the distance nine in ten of that
+  fight's swings began from), 28 were followed by one there: deathclaw 8 of 89, cazador 9 of
+  45, fire gecko 5 of 13, night stalker 4 of 8, radscorpion 2 of 38, mole rat 0 of 9, giant
+  rat 0 of 2; the gecko never had the player in reach then. NVForever uses one chance for
+  all of them, 0.14 [design; docs/design/combat-ai.md §15.1].
+- **Walk or run back after a blow** [observed: the same recordings]. A creature whose hit
+  pushed the player out of reach walks up again when the player is no more than about 100
+  units beyond where its swings begin (gecko at 48 units/s, mole rat 38, giant rat 54), and
+  runs from farther off, usually until it is there. That one distance tells 569 of 630 such
+  choices; the night stalker often ran from nearer. NVForever:
+  `fnv_ai::alert::creature_pace` [the one distance for all: design].
 - **Damage of a hit.** Every blow that was no critical did the same amount: for a creature
   with its own attack, its CREA DATA Damage whole. NVForever does the same. The mutant's
   varied from one spawned mutant to the next (45.2, 49.8; NVForever's did 55.3), never within a
