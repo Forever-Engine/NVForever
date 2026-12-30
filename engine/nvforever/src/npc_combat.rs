@@ -236,7 +236,7 @@ use fnv_game::awareness::State;
 use fnv_game::combat_style::{melee_attack_chance, melee_block_chance, Opponent};
 use fnv_sim::FormId;
 use nvf_play::blocking::{ActorBlocks, Block};
-use nvf_play::combat::{ActorFire, ActorStrike, BlockedBlow, Combat, CombatStats};
+use nvf_play::combat::{ActorFire, ActorStrike, BlockedBlow, Combat, CombatStats, Knockback};
 use nvf_play::control::PlayerControl;
 use nvf_play::phys::PhysState;
 use nvf_play::player::{Player, EYE_HEIGHT};
@@ -758,6 +758,10 @@ struct Fighter {
     /// units/s, for how fast it gains on it ([`closing_speed`]).
     target_feet: Option<(FormId, V3)>,
     target_velocity: [f32; 2],
+    /// The same without a blow's push ([`Push`]): how it moves of itself.
+    target_walk: [f32; 2],
+    /// The push its target still takes from a blow.
+    push: Option<Push>,
     /// When (clock) a creature's target last backed away from it ([`chase`]), and its step
     /// back to its usual distance once the target has stopped, until when ([`step_back`]).
     chased: Option<f32>,
@@ -1604,6 +1608,50 @@ pub fn lunge_reaches(retreat: f32, hit: f32, room: f32) -> bool {
     retreat.max(0.0) * hit.max(0.0) <= room.max(0.0)
 }
 
+/// Seconds after a push's end in which what is left of it may still be moved.
+const PUSH_SLACK: f32 = 0.1;
+
+/// A blow's push on a fighter's target (`nvf_play::combat::Knockback`), kept apart from how
+/// the target moves of itself: a player standing still and pushed back by a blow does not
+/// back away (#10552). Taken for backing away, every blow set the creature on a chase
+/// to the player's body ([`chase`]) at its run.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Push {
+    knock: Knockback,
+    /// Seconds of it left; below 0 it is over.
+    left: f32,
+    /// Units it has pushed so far that the target has not been seen to move yet: the
+    /// target's steps come in the physics' time, not the frame's.
+    owed: f32,
+}
+
+impl Push {
+    /// `knock` begins, taking over from `before` and what that still owes along its way.
+    fn begin(knock: Knockback, before: Option<Push>) -> Push {
+        let owed = before.map_or(0.0, |p| p.owed * (p.knock.dir[0] * knock.dir[0] + p.knock.dir[1] * knock.dir[1]).max(0.0));
+        Push { knock, left: knock.secs, owed }
+    }
+
+    /// Of the target's `step` (units, game x, y) in this frame of `dt` seconds, what it
+    /// moved of itself.
+    fn own_step(&mut self, step: [f32; 2], dt: f32) -> [f32; 2] {
+        if self.left > 0.0 {
+            self.owed += self.knock.step(self.left, dt);
+        }
+        self.left -= dt;
+        let dir = self.knock.dir;
+        // (A frame's push ahead too: who moves first, the target or this, may differ.)
+        let most = (self.owed + self.knock.step(self.left, dt)).max(0.0);
+        let pushed = (step[0] * dir[0] + step[1] * dir[1]).clamp(0.0, most);
+        self.owed -= pushed;
+        [step[0] - dir[0] * pushed, step[1] - dir[1] * pushed]
+    }
+
+    fn over(&self) -> bool {
+        self.left < -PUSH_SLACK
+    }
+}
+
 /// How fast a target moves away from its attacker along the line to it (`to`, attacker to
 /// target), units/s; negative when it comes at it ([`closing_speed`]'s target part).
 pub fn target_away(target: [f32; 2], to: [f32; 2]) -> f32 {
@@ -2392,7 +2440,7 @@ pub(crate) fn fight(
     actors: Query<Fought>,
     (held, body, body_melee, body_away): Drawn,
     (muzzles, nodes, staged): (Query<(&Muzzle, &GlobalTransform)>, Query<&GlobalTransform>, crate::world::StagedHold),
-    (mut fire, mut strike, mut anims): (MessageWriter<ActorFire>, MessageWriter<ActorStrike>, MessageWriter<PlayAttack>),
+    (mut fire, mut strike, mut anims, mut knocks): (MessageWriter<ActorFire>, MessageWriter<ActorStrike>, MessageWriter<PlayAttack>, Option<MessageReader<Knockback>>),
     (mut times, shooters, door): (ResMut<AttackTimes>, Option<Res<crate::use_weapon::Shooters>>, Option<Res<nvf_play::seamless::Staged>>),
     (cstats, control, mut grenade_probe): (Option<Res<CombatStats>>, Option<Res<PlayerControl>>, ResMut<nvf_play::combat::held_grenade_probe::Probe>),
 ) {
@@ -2406,6 +2454,8 @@ pub(crate) fn fight(
     }
     // Blows blocked since last frame (docs/design/combat-ai.md §14.3).
     let blocked_blows: Vec<BlockedBlow> = std::mem::take(&mut combat.blocked_blows);
+    // Whom blows pushed back since last frame (`Push`).
+    let knocked: HashMap<u32, Knockback> = knocks.as_mut().map(|r| r.read().map(|k| (k.form_id, *k)).collect()).unwrap_or_default();
     // Who is crouched to fire: their eyes are lower (§14.2).
     let crouched_now: std::collections::HashSet<u32> = rt.game.awareness.crouching.iter().map(|a| a.0).collect();
     let mut guarding: HashMap<FormId, [f32; 2]> = HashMap::new();
@@ -2797,6 +2847,8 @@ pub(crate) fn fight(
                         run_up: RunUp::default(),
                         target_feet: None,
                         target_velocity: [0.0, 0.0],
+                        target_walk: [0.0, 0.0],
+                        push: None,
                         chased: None,
                         step_back: None,
                         anchor,
@@ -2998,7 +3050,7 @@ pub(crate) fn fight(
                     let to = [tfeet[0] - feet[0], tfeet[1] - feet[1]];
                     let chase = chase(stop, bodies, ahead);
                     keep_off = Some(chase.keep_off);
-                    let backs = backs_away(target_away(fighter.target_velocity, to));
+                    let backs = backs_away(target_away(fighter.target_walk, to));
                     // The chase over, it steps back to its usual distance, once.
                     if backs || fleeing || !g.fighter_sees(me, target) {
                         fighter.step_back = None;
@@ -4235,6 +4287,28 @@ pub(crate) fn fight(
                     fighter.walk_feet = Some(feet);
                     // How its target moves: this frame's step evened with the last
                     // (a frame without a physics step reads as standing still).
+                    if let Some(k) = knocked.get(&target.0) {
+                        fighter.push = Some(Push::begin(*k, fighter.push));
+                    }
+                    fighter.target_walk = match fighter.target_feet {
+                        Some((t, l)) if t == target && dt > 0.0 => {
+                            let step = [tfeet[0] - l[0], tfeet[1] - l[1]];
+                            let own = fighter.push.as_mut().map_or(step, |p| p.own_step(step, dt));
+                            if step[0].hypot(step[1]) > TARGET_SPEED_MAX * dt {
+                                [0.0, 0.0]
+                            } else {
+                                [0, 1].map(|i| (own[i] / dt + fighter.target_walk[i]) * 0.5)
+                            }
+                        }
+                        Some((t, _)) if t == target => fighter.target_walk,
+                        _ => {
+                            fighter.push = None;
+                            [0.0, 0.0]
+                        }
+                    };
+                    if fighter.push.is_some_and(|p| p.over()) {
+                        fighter.push = None;
+                    }
                     fighter.target_velocity = match fighter.target_feet {
                         Some((t, l)) if t == target && dt > 0.0 => {
                             let now = [(tfeet[0] - l[0]) / dt, (tfeet[1] - l[1]) / dt];
@@ -4261,7 +4335,7 @@ pub(crate) fn fight(
                         let end = lunge_end(away - gap, ahead);
                         let to = [tfeet[0] - feet[0], tfeet[1] - feet[1]];
                         let measured = matches!(arm, Arm::Creature(..)) && rigs.get(&id).is_some_and(|r| measured_body_reach(&r.skeleton).is_some());
-                        lunge_stop(stop, end, measured, backs_away(target_away(fighter.target_velocity, to)))
+                        lunge_stop(stop, end, measured, backs_away(target_away(fighter.target_walk, to)))
                     });
                     if let Some(p) = f.poses.get_mut(&id) {
                         p.stop = Some(stop);
@@ -5964,6 +6038,38 @@ mod tests {
         assert_eq!(lunge_end(44.0, 0.0), 44.0);
     }
 
+    /// #10552: a player who stands still and is pushed back by a blow does not back
+    /// away, whatever frames the push's steps fall in; one who runs while pushed does.
+    #[test]
+    fn a_pushed_target_does_not_back_away() {
+        let knock = Knockback::of(7, [1.0, 0.0, 0.0], 210.0, 1.0).unwrap();
+        let retreat = |own: f32, every: usize| {
+            let (dt, mut p, mut left, mut debt, mut v, mut most) = (1.0 / 60.0, Push::begin(knock, None), knock.secs, 0.0, own, 0.0f32);
+            for i in 0..90 {
+                debt += knock.step(left.max(0.0), dt) + own * dt;
+                left -= dt;
+                // The target moves only every so many frames, by all of it.
+                let step = if i % every == 0 { std::mem::take(&mut debt) } else { 0.0 };
+                v = (p.own_step([step, 0.0], dt)[0] / dt + v) * 0.5;
+                most = most.max(v);
+            }
+            assert!(p.over());
+            (v, most)
+        };
+        for every in [1, 2, 3] {
+            assert!(!backs_away(retreat(0.0, every).1), "a push alone, every {every}: {:?}", retreat(0.0, every));
+        }
+        assert!(backs_away(retreat(272.8, 1).0));
+        // A wall that stops the push: nothing owed outlasts it.
+        let mut p = Push::begin(knock, None);
+        (0..70).for_each(|_| assert_eq!(p.own_step([0.0, 0.0], 1.0 / 60.0), [0.0, 0.0]));
+        assert!(p.over());
+        // A second push takes over what the first still owes along its own way.
+        let first = Push { owed: 10.0, ..Push::begin(knock, None) };
+        assert_eq!(Push::begin(knock, Some(first)).owed, 10.0);
+        assert_eq!(Push::begin(Knockback { dir: [-1.0, 0.0], ..knock }, Some(first)).owed, 0.0);
+    }
+
     /// #10552: a lunge at a standing target does not carry a creature nearer than it strikes
     /// from in the original, where it then stayed.
     #[test]
@@ -6401,6 +6507,8 @@ mod tests {
             run_up: RunUp::default(),
             target_feet: None,
             target_velocity: [0.0, 0.0],
+            target_walk: [0.0, 0.0],
+            push: None,
             chased: None,
             step_back: None,
             anchor: [100.0, 200.0, 0.0],

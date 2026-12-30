@@ -2417,7 +2417,8 @@ as their clips.
   [design, #10552: a mole rat 73 units from the player was carried on to 46, its head
   inside them; observed in NVForever: smoke `molerat-stands-off-after-a-chase`]. One whose
   reach was measured in the original (npc-behaviour-compare.md §3) ends its lunge where its
-  walk stops, unless its target backs away (`npc_combat::lunge_stop`) [design, #10552: a
+  walk stops, unless its target backs away of itself: a blow's knockback on a standing
+  player is no retreat (`npc_combat::Push`; `npc_combat::lunge_stop`) [design, #10552: a
   lunge at a standing player left a cazador at 72-82 units and a deathclaw at 72-78, where
   the original's begin their swings at a median 162 and 284; observed in NVForever: smoke
   `creature-lunge-spacing`]. The dog's

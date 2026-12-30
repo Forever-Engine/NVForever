@@ -186,6 +186,15 @@ radscorpion, 188) and 46 (mole rat, 84) [observed in NVForever]. A lunge of a cr
 with a measured skeleton (since the rows of 2026-12-28 also the mole rat and the
 deathclaw) now ends at its stop (`npc_combat::lunge_stop`, actors.md §8.13).
 
+A player not in god mode is pushed back by each hit, and that push read as backing away: the
+creature chased to the player's body after every blow. It no longer does
+(`npc_combat::Push`). Where swings begin against a standing player not in god mode, median
+units, three fights of 65 s each, before both changes / after / the original [observed in
+NVForever, 2026-12-29; campaigns `creature_blows` and `creature_idles`, 2026-12-28]:
+deathclaw 94 / 265 / 284, fire gecko 134 / 234 / 225, cazador 94 / 146 / 162, giant
+radscorpion 160 / 173 / 198, mole rat 74 / 97 / 111, gecko 72 / 73 / 83, giant rat 84 / 80 /
+88, night stalker 123 / 118 / 126. The last three are no nearer to the original than before.
+
 ## 4. Encounters
 
 | | Original | Ours |
