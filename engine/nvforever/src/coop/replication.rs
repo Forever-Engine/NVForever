@@ -3695,9 +3695,9 @@ pub(super) fn corpses_out(mut coop: ResMut<Coop>, ragdolls: Res<crate::ragdoll::
     *last = now;
     let r = &mut coop.repl;
     // A stored pose still due to settle is not where the host's body came to rest.
-    r.host_rest.retain(|id, _| ragdolls.rest.contains_key(id) && !ragdolls.falling.contains(id) && !ragdolls.settle_from_stored.contains(id));
+    r.host_rest.retain(|id, _| ragdolls.rest.contains_key(id) && !ragdolls.falling.contains_key(id) && !ragdolls.settle_from_stored.contains(id));
     for (&id, rest) in &ragdolls.rest {
-        if id == FormId::PLAYER_REF.0 || ragdolls.falling.contains(&id) || ragdolls.settle_from_stored.contains(&id) {
+        if id == FormId::PLAYER_REF.0 || ragdolls.falling.contains_key(&id) || ragdolls.settle_from_stored.contains(&id) {
             continue;
         }
         let pose = Value::Pose { bones: rest.iter().map(|b| b.as_ref().map(pose_bone)).collect() };
@@ -6775,7 +6775,7 @@ mod tests {
         let mut bodies = crate::ragdoll::Ragdolls::default();
         let pose = vec![Some(fnv_collide::Iso::IDENTITY)];
         bodies.rest.insert(BODY, pose.clone());
-        bodies.falling.insert(BODY);
+        bodies.falling.insert(BODY, crate::ragdoll::Falling::On);
         bodies.settle_from_stored.insert(BODY);
         bodies.designed.insert(BODY);
         lay_down(&mut bodies, &mut HashSet::new(), BODY, pose.clone());
