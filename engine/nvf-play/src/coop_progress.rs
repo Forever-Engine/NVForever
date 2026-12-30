@@ -1591,12 +1591,12 @@ mod tests {
 
     #[test]
     fn one_line_per_item_handed_out_with_its_count() {
-        let mut handed = vec![(0x15, "Stimpak".to_string(), 4), (0x0A, "Bobby Pin".to_string(), 6), (0xE3778, "9mm Pistol".to_string(), 1)];
+        let mut handed = vec![(0x15, "Stimlet".to_string(), 4), (0x0A, "Bent Wire".to_string(), 6), (0xE3778, "7mm Pistol".to_string(), 1)];
         // Doc Mitchell's 9mm rounds: one AddItem of 1 each, 25 times.
-        handed.extend(std::iter::repeat_n((0x4241, "9mm Round".to_string(), 1), 25));
+        handed.extend(std::iter::repeat_n((0x4241, "7mm Round".to_string(), 1), 25));
         assert_eq!(
             gift_lines("Host", &handed),
-            ["Host handed out Stimpak (4)", "Host handed out Bobby Pin (6)", "Host handed out 9mm Pistol", "Host handed out 9mm Round (25)"]
+            ["Host handed out Stimlet (4)", "Host handed out Bent Wire (6)", "Host handed out 7mm Pistol", "Host handed out 7mm Round (25)"]
         );
         // An item that comes again later in the same inbox joins its first line.
         let again = [(1, "A".to_string(), 1), (2, "B".to_string(), 2), (1, "A".to_string(), 2)];
@@ -1609,26 +1609,26 @@ mod tests {
         let t0 = std::time::Instant::now();
         let ms = |n: u64| t0 + std::time::Duration::from_millis(n);
         let mut h = HandOuts::default();
-        h.add(t0, 0xE3778, "9mm Pistol".into(), 1);
+        h.add(t0, 0xE3778, "7mm Pistol".into(), 1);
         for _ in 0..7 {
-            h.add(t0, 0x4241, "9mm Round".into(), 1);
+            h.add(t0, 0x4241, "7mm Round".into(), 1);
         }
         // The next frame: still waiting for more.
         assert!(h.due("Host", ms(5)).is_empty());
         for _ in 0..15 {
-            h.add(ms(5), 0x4241, "9mm Round".into(), 1);
+            h.add(ms(5), 0x4241, "7mm Round".into(), 1);
         }
         assert!(h.due("Host", ms(400)).is_empty(), "under HOLD since the last piece");
-        assert_eq!(h.due("Host", ms(505)), ["Host handed out 9mm Pistol", "Host handed out 9mm Round (22)"]);
+        assert_eq!(h.due("Host", ms(505)), ["Host handed out 7mm Pistol", "Host handed out 7mm Round (22)"]);
         assert!(h.due("Host", ms(2000)).is_empty(), "told once");
     }
 
     #[test]
     fn hand_outs_show_the_items_name_not_its_editor_id() {
         let mut full = std::collections::HashMap::new();
-        full.insert(FormId(0x000E3778), "9mm Pistol".to_string());
+        full.insert(FormId(0x000E3778), "7mm Pistol".to_string());
         full.insert(FormId(0x0000000F), String::new());
-        assert_eq!(item_label(&full, FormId(0x000E3778), || "WeapNV9mmPistol".into()), "9mm Pistol");
+        assert_eq!(item_label(&full, FormId(0x000E3778), || "WeapNV9mmPistol".into()), "7mm Pistol");
         // No name to show: the Editor ID, as before.
         assert_eq!(item_label(&full, FormId(0x00001234), || "SomeItem".into()), "SomeItem");
         assert_eq!(item_label(&full, FormId(0x0000000F), || "Caps001".into()), "Caps001");
@@ -1858,9 +1858,9 @@ mod tests {
         assert!(r.away_sharing(), "its stages are still offered while it is away");
         assert_eq!(r.track(&joint, &only2, &names, t0).0, Vec::<String>::new(), "told once");
         let stage = |s: i32, prior: Vec<i32>| Shared::Stage { quest: 0x21A, stage: s, line: 0, line_end: false, prior, to: 0b100 };
-        let name = |q: u32| (q == 0x21A).then(|| "Bye Bye Love".to_string());
+        let name = |q: u32| (q == 0x21A).then(|| "Two Tin Spoons".to_string());
         let w = r.record(&stage(40, vec![5, 10, 20, 30]), name, t0 + Duration::from_secs(10));
-        assert_eq!(w, vec!["Rowan dropped 10 s ago: they get Bye Bye Love when they are back".to_string()]);
+        assert_eq!(w, vec!["Rowan dropped 10 s ago: they get Two Tin Spoons when they are back".to_string()]);
         assert!(r.record(&stage(50, vec![5, 10, 20, 30, 40]), name, t0 + Duration::from_secs(12)).is_empty(), "once per quest");
         assert!(r.record(&Shared::Reward { quest: 0x19, award: 5, xp: 100, caps: 0 }, name, t0 + Duration::from_secs(70)).is_empty(), "past the minute: no warning");
         assert!(r.record(&Shared::Save { stamp: 1, kind: SaveKind::Auto }, name, t0).is_empty());
@@ -1944,8 +1944,8 @@ mod tests {
     /// A reward's corner line names the quest as the player sees it, never by editor ID.
     #[test]
     fn a_reward_line_names_the_quest_by_its_shown_name() {
-        assert_eq!(reward_line("Host", Some("G.I. Blues"), 1200, 0), "Host completed G.I. Blues: +1200 XP");
-        assert_eq!(reward_line("Host", Some("Bye Bye Love"), 200, 50), "Host completed Bye Bye Love: +200 XP, +50 caps");
+        assert_eq!(reward_line("Host", Some("Soup Night"), 1200, 0), "Host completed Soup Night: +1200 XP");
+        assert_eq!(reward_line("Host", Some("Two Tin Spoons"), 200, 50), "Host completed Two Tin Spoons: +200 XP, +50 caps");
         assert_eq!(reward_line("Host", None, 100, 0), "Host completed a quest: +100 XP");
     }
 

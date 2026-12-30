@@ -74,7 +74,7 @@ pub(super) struct Shared {
     /// news ([`Shared::hear`]).
     quest_anchor: Option<Anchor>,
     any_anchor: Option<Anchor>,
-    settled: bool,
+    pub(super) settled: bool,
     /// A guest's: what this run of the host's game has sent ([`HostRun`]).
     pub(super) host_run: HostRun,
     /// A guest's: the quest lines shown for the host's quests ([`Told`]), so the story's and
