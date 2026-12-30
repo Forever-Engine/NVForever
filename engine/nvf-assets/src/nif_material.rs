@@ -1218,6 +1218,9 @@ pub struct SolidCoreSource {
     /// The material's alpha outline was seen changing (nvforever solid_cores.rs, which marks it when
     /// it stops following).
     pub animated: bool,
+    /// The file marks the shape as one with an environment map (a shiny one, not a window's), whether or not it
+    /// names the map: the virtual reality pod's lid names only the map's mask (#10908).
+    pub shiny: bool,
 }
 
 /// The values of a [`NifSurface`] the shaders read (`nif_surface_bindings.wesl`, shared
