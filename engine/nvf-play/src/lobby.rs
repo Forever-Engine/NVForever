@@ -2684,11 +2684,11 @@ mod tests {
     #[test]
     fn a_guest_sees_the_players_and_can_leave_not_create() {
         let screen = opened(Mode::Host);
-        let state = LobbyState { players: vec!["Cass (you)".into(), "Veronica (host)".into()], guest: true, ..default() };
+        let state = LobbyState { players: vec!["Cleo (you)".into(), "Valentia (host)".into()], guest: true, ..default() };
         assert_eq!(acts(&screen, &state), vec![Act::Leave, Act::Back]);
         let p = pieces(&screen, &state);
-        assert!(p.contains(&Piece::Line("You are in Veronica's lobby.".into(), Shade::Bright)));
-        assert!(p.contains(&Piece::Line("  Cass (you)".into(), Shade::Bright)) && p.contains(&Piece::Line("  Veronica (host)".into(), Shade::Bright)));
+        assert!(p.contains(&Piece::Line("You are in Valentia's lobby.".into(), Shade::Bright)));
+        assert!(p.contains(&Piece::Line("  Cleo (you)".into(), Shade::Bright)) && p.contains(&Piece::Line("  Valentia (host)".into(), Shade::Bright)));
         assert!(p.contains(&Piece::Button(Act::Leave, "Leave Lobby".into())));
         assert!(!p.iter().any(|x| matches!(x, Piece::Button(Act::Create | Act::Close, _))), "nothing of the host's");
         // Left: the normal choice again.
@@ -2710,9 +2710,9 @@ mod tests {
         let finding = LobbyState { joining: Joining::Finding, ..default() };
         assert!(!typing(&screen, &finding));
         assert_eq!(acts(&screen, &finding), vec![Act::Back]);
-        let found = LobbyState { joining: Joining::Found, guest: true, players: vec!["Cass (you)".into(), "Veronica (host)".into()], ..default() };
+        let found = LobbyState { joining: Joining::Found, guest: true, players: vec!["Cleo (you)".into(), "Valentia (host)".into()], ..default() };
         assert_eq!(acts(&screen, &found), vec![Act::Leave, Act::Back]);
-        assert!(pieces(&screen, &found).contains(&Piece::Line("You are in Veronica's lobby.".into(), Shade::Bright)));
+        assert!(pieces(&screen, &found).contains(&Piece::Line("You are in Valentia's lobby.".into(), Shade::Bright)));
         let failed = LobbyState { joining: Joining::Failed("No answer.".into()), ..default() };
         assert!(pieces(&screen, &failed).contains(&Piece::Line("No answer.".into(), Shade::Bright)));
     }
@@ -2720,7 +2720,7 @@ mod tests {
     #[test]
     fn the_host_lets_players_in_and_kicks_or_bans_guests() {
         let screen = opened(Mode::Host);
-        let state = LobbyState { hosting: Hosting::Open { code: "K7Q-M2X".into(), note: None }, guests: vec![(1, "Cass".into())], asks: vec![(7, "Boone".into())], ..default() };
+        let state = LobbyState { hosting: Hosting::Open { code: "K7Q-M2X".into(), note: None }, guests: vec![(1, "Cleo".into())], asks: vec![(7, "Brock".into())], ..default() };
         let list = acts(&screen, &state);
         assert_eq!(list, vec![Act::LetIn(7), Act::TurnAway(7), Act::Kick(1), Act::Ban(1), Act::Close, Act::Back]);
         let buttons: Vec<Act> = pieces(&screen, &state).into_iter().filter_map(|p| if let Piece::Button(a, _) = p { Some(a) } else { None }).collect();
@@ -2731,7 +2731,7 @@ mod tests {
     fn a_full_lobby_of_six_lists_every_player_and_fits_the_screen() {
         // The lobby takes the host and `nvf_coop::net::MAX_GUESTS` (5) guests.
         let screen = opened(Mode::Host);
-        let names = ["Veronica (host, you)", "Cass", "Boone", "Arcade", "Lily", "Raul"];
+        let names = ["Valentia (host, you)", "Cleo", "Brock", "Arnold", "Lola", "Rolf"];
         let state = LobbyState { hosting: Hosting::Open { code: "ABCD-EFGH".into(), note: None }, players: names.iter().map(|n| n.to_string()).collect(), ..default() };
         let p = pieces(&screen, &state);
         for n in names {
@@ -2794,7 +2794,7 @@ mod tests {
     }
 
     fn lobby_row(code: &str, title: &str, players: u8, ping: Option<u32>) -> PublicLobby {
-        PublicLobby { code: code.into(), title: title.into(), host_name: "Host".into(), place: "Goodsprings".into(), players, max_players: 6, ping_ms: ping, host_fp: format!("fp{code}"), region: "OC/AU".into(), ..default() }
+        PublicLobby { code: code.into(), title: title.into(), host_name: "Host".into(), place: "Dustyhollow".into(), players, max_players: 6, ping_ms: ping, host_fp: format!("fp{code}"), region: "OC/AU".into(), ..default() }
     }
 
     /// The Browse tab (docs/design/coop-lobby-browser.md §7): favourites first, then by
@@ -2907,7 +2907,7 @@ mod tests {
     }
 
     fn guest_state() -> LobbyState {
-        LobbyState { players: vec!["Cass (you)".into(), "Veronica (host)".into()], guest: true, ..default() }
+        LobbyState { players: vec!["Cleo (you)".into(), "Valentia (host)".into()], guest: true, ..default() }
     }
 
     fn guest_screen(on: Option<bool>, busy: &[&str]) -> LobbyScreen {
@@ -3026,7 +3026,7 @@ mod tests {
         let names: Vec<String> = (1..=5).map(|i| format!("Guest {i} (direct, {} ms)", 30 + i)).collect();
         let state = LobbyState {
             hosting: Hosting::Open { code: "ABCD-EFGH".into(), note: None },
-            players: std::iter::once("Cass (host, you)".to_string()).chain(names.clone()).collect(),
+            players: std::iter::once("Cleo (host, you)".to_string()).chain(names.clone()).collect(),
             guests: names.iter().enumerate().map(|(i, n)| (i as u8 + 1, n.clone())).collect(),
             ..default()
         };
@@ -3152,7 +3152,7 @@ mod tests {
         let list = mutes_of(Some(&chat), Some(&mates));
         assert_eq!(list, vec![(2, "Ada".to_string(), false), (3, "Bo".to_string(), true)]);
 
-        let state = LobbyState { players: vec!["Cass (you)".into(), "Ada".into(), "Bo".into()], guest: true, ..default() };
+        let state = LobbyState { players: vec!["Cleo (you)".into(), "Ada".into(), "Bo".into()], guest: true, ..default() };
         let mut screen = opened(Mode::Options);
         screen.mutes = list;
         let tabs = LobbyTab::ALL.map(Act::Pane).to_vec();
@@ -3218,7 +3218,7 @@ mod tests {
         run_take(&mut host, &state, &[tabs[2]]);
         let list = acts(&host, &open);
         assert!(list.contains(&Act::Emotes));
-        assert_eq!(list.into_iter().map(key).filter(|k| !k.is_empty()).collect::<Vec<_>>(), ["extra-coop-games", "party-mode", "chat-limit"]);
+        assert_eq!(list.into_iter().map(key).filter(|k| !k.is_empty()).collect::<Vec<_>>(), ["extra-coop-games", "party-mode", "listen", "listen-skills", "chat-limit"]);
         assert!(pieces(&host, &open).contains(&Piece::Off("Username: (Courier / character name)".into())));
         // A press asks for the row turned over; the store keeps it next frame.
         let games = ROWS.iter().position(|r| r.key == "extra-coop-games").unwrap();
@@ -3246,7 +3246,8 @@ mod tests {
         run_take(&mut guest, &gs, &[Act::Back]);
         assert!(!guest.lines && guest.mode == Some(Mode::Options));
         run_take(&mut guest, &gs, &[tabs[2]]);
-        assert_eq!(acts(&guest, &gs), [tabs.clone(), vec![Act::Emotes, Act::Back]].concat(), "Social: only Emotes during a session");
+        let listen = ROWS.iter().position(|r| r.key == "listen").unwrap();
+        assert_eq!(acts(&guest, &gs), [tabs.clone(), vec![Act::Emotes, Act::Setting(listen), Act::Back]].concat(), "Social: Emotes and its own listening row; the games options are the host's, the username is locked during a session");
         let p = pieces(&guest, &gs);
         assert!(p.contains(&Piece::Off("Extra co-op games: On".into())));
         assert!(fits(&p));
@@ -3376,17 +3377,22 @@ mod tests {
                 }
             }
         }
-        // Social (host) keeps Username on its own line and pairs chat length with Back.
+        // Social (host): Username has its own line under Emotes; the games options, the two
+        // listening rows, the chat length and Back follow in even rows (as many across as the
+        // longest words leave room for, `place`).
         host.lobby_tab = LobbyTab::Social;
         let list = acts(&host, &host_state);
         host.selected = list.iter().position(|a| *a == Act::Emotes).unwrap();
         let p = pieces(&host, &host_state);
         let grid: Vec<Slot> = slots_of(&p).into_iter().zip(&p).filter(|(_, x)| matches!(x, Piece::Button(..) | Piece::Input(..))).map(|(s, _)| s).collect();
-        assert_eq!(grid.len(), 6);
+        assert_eq!(grid.len(), 8);
         assert!(grid[0].y < grid[1].y && grid[1].y < grid[2].y, "Username has its own line");
-        assert_eq!(grid[2].y, grid[3].y, "the games options share a line");
-        assert!(grid[4].y > grid[3].y, "chat length is below the games options");
-        assert_eq!(grid[4].y, grid[5].y, "chat length and Back share a line");
+        let rest = &grid[2..];
+        let across = rest.iter().filter(|s| s.y == rest[0].y).count();
+        for (k, s) in rest.iter().enumerate() {
+            assert_eq!(s.y, rest[k - k % across].y, "rows of {across}: {grid:?}");
+        }
+        assert!(rest[5].y > rest[0].y, "Back is on the last row: {grid:?}");
         assert!(matches!(p.last(), Some(Piece::Note(t, _)) if t.starts_with("Emotes:")), "{p:?}");
         assert!(!p.iter().any(|x| matches!(x, Piece::Line(t, _) if t.starts_with("Emotes:"))), "no note above the grid");
         host.selected = 0;

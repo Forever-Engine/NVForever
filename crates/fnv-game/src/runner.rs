@@ -628,6 +628,25 @@ pub fn resolve(g: &Game, s: &str) -> Result<FormId, String> {
             .map(|p| p.id)
             .ok_or_else(|| format!("no placed reference number {n} runs {script}"));
     }
+    if let Some(cell) = s.strip_prefix("door-to:") {
+        // The load door nearest the player, in the player's own interior or worldspace, that
+        // leads into `cell` (a cell's EditorID or FormID): a scene can go through a door
+        // whose reference it does not name.
+        let to = resolve(g, cell)?;
+        let placed = &g.world.placed;
+        let space = |c: FormId| placed.cell_world.get(&c).copied().unwrap_or(c);
+        let me = g.world.peek(FormId::PLAYER_REF).ok_or("the player is not in the world")?;
+        let here = me.cell.map(space).ok_or("the player is in no cell")?;
+        let d2 = |p: [f32; 3]| (0..3).map(|i| (p[i] - me.pos[i]).powi(2)).sum::<f32>();
+        return placed
+            .refs
+            .values()
+            .filter(|p| p.cell.map(space) == Some(here))
+            .filter(|p| p.teleport.as_ref().and_then(|t| placed.teleport_cell(t)).is_some_and(|c| c == to || space(c) == to))
+            .min_by(|a, b| d2(a.pos).total_cmp(&d2(b.pos)).then(a.id.cmp(&b.id)))
+            .map(|p| p.id)
+            .ok_or_else(|| format!("no load door near the player leads into {cell}"));
+    }
     if let Some(base) = s.strip_prefix("placed:") {
         // The first placed reference (FormID order) of a base form.
         let b = resolve(g, base)?;
@@ -638,6 +657,21 @@ pub fn resolve(g: &Game, s: &str) -> Result<FormId, String> {
         // is still there, as the sim runner names it: its FormID is not known in advance.
         let b = resolve(g, base)?;
         return g.world.newest_created(b).ok_or_else(|| format!("no reference of {base} was created"));
+    }
+    // Runtime EditorIDs assigned via SetEditorID (`other.edids`) resolve ahead of static
+    // plugin EditorIDs, matching `EditorIDToFormID`, with deterministic FormID ordering
+    // [design].
+    if !s.is_empty() {
+        if let Some(id) = g
+            .other
+            .edids
+            .iter()
+            .filter(|(_, e)| e.eq_ignore_ascii_case(s))
+            .map(|(&f, _)| f)
+            .min()
+        {
+            return Ok(id);
+        }
     }
     if let Some(r) = g.world.placed.by_edid(s) {
         return Ok(r);
@@ -2186,6 +2220,8 @@ fn step(g: &mut Game, st: &mut RunState, a: &Action) -> Result<Observed, String>
                 p.pos = pos;
             }
             g.emit(EventKind::Moved { reference: FormId::PLAYER_REF, cell: Some(c), pos });
+            // coc lifts no fast-travel ban (`Game::player_entered`, #10423).
+            g.other.console_cell_move = true;
             g.player_entered(Some(c));
             g.settle_start_weather();
             // "Changing cells will teleport the teammate to the player" [documented: GECK
@@ -2801,6 +2837,68 @@ mod combat_style_save_tests {
         assert!(g.combat_style_form(FormId(alias)).is_none());
         assert_eq!(g.combat_style_id(FormId::PLAYER_REF), None);
         assert_eq!(*g.combat_style(FormId::PLAYER_REF).unwrap(), f.data.combat_styles[&FormId(0x3D)], "the old authored default remains the fallback");
+    }
+
+    #[test]
+    fn resolve_honors_set_editor_id_precedence_case_determinism_and_rejects_non_imad_clone() {
+        let f = fixture();
+        let mut g = game(&f);
+        let clone_a = FormId(0xFE00_0010);
+        let clone_b = FormId(0xFE00_0020);
+        g.clones.insert(clone_a, FormId(0x3D));
+        g.other.edids.insert(clone_b, "SynthRuntimeForm".into());
+        g.other.edids.insert(clone_a, "synthruntimeform".into());
+        // Case-insensitive match + deterministic lowest-FormId tie break.
+        assert_eq!(super::resolve(&g, "SYNTHRUNTIMEFORM"), Ok(clone_a));
+        // Runtime EditorID takes precedence over static EditorID.
+        g.other.edids.insert(clone_b, "OwnedStyle".into());
+        assert_eq!(super::resolve(&g, "OwnedStyle"), Ok(clone_b));
+        // Empty runtime EditorID never matches empty lookup; unknown name still fails.
+        g.other.edids.insert(FormId(0xFE00_0030), String::new());
+        assert!(super::resolve(&g, "").is_err());
+        assert!(super::resolve(&g, "MissingRuntimeEdid").is_err());
+        // Negative control: ApplyImageSpaceModifier still rejects a non-IMAD TempCloneForm.
+        let err = crate::functions::console::call_words(
+            &mut g,
+            None,
+            "ApplyImageSpaceModifier",
+            &["SynthRuntimeForm".to_string()],
+            "test",
+        );
+        assert!(err.is_err());
+
+        // Cycle controls: self-cycle and two-node cycle must never loop or apply effects.
+        let self_cyc = FormId(0xFE00_0040);
+        g.clones.insert(self_cyc, self_cyc);
+        g.other.edids.insert(self_cyc, "SelfCycleForm".into());
+        assert_eq!(g.unclone_checked(self_cyc), None);
+        assert_eq!(g.image_modifier_timing(self_cyc), None);
+        assert_eq!(g.image_modifier_trait_override(self_cyc, 0), None);
+        assert!(crate::functions::console::call_words(
+            &mut g,
+            None,
+            "ApplyImageSpaceModifier",
+            &["SelfCycleForm".to_string()],
+            "test",
+        )
+        .is_err());
+
+        let cyc_a = FormId(0xFE00_0041);
+        let cyc_b = FormId(0xFE00_0042);
+        g.clones.insert(cyc_a, cyc_b);
+        g.clones.insert(cyc_b, cyc_a);
+        g.other.edids.insert(cyc_a, "TwoCycleForm".into());
+        assert_eq!(g.unclone_checked(cyc_a), None);
+        assert_eq!(g.image_modifier_timing(cyc_a), None);
+        assert_eq!(g.image_modifier_trait_override(cyc_a, 0), None);
+        assert!(crate::functions::console::call_words(
+            &mut g,
+            None,
+            "ApplyImageSpaceModifier",
+            &["TwoCycleForm".to_string()],
+            "test",
+        )
+        .is_err());
     }
 
     #[test]

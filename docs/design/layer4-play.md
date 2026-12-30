@@ -420,7 +420,7 @@ keep the positions. Changed in `nvf-play` (`player.rs` `keys`, `read_keys`):
   - A switch is an `nvf_play::settings::Setting`: a key, a label, a note, and a `get` and
     `set` over the state its module already uses (so there is no second copy to keep in
     step). The owning module registers it (`add_setting`): nvf-play its own in its
-    plugins, nvforever the renderer's in `nvforever/src/settings.rs`.
+    plugins, nvforever the renderer's in `nvf-platform/src/settings.rs`.
   - The switches: `menu-pause` (the picture stands still in dialogue and menus,
     `--menu-pause`), `voice` (`--no-voice`), `dialogue-look` (`--no-dialogue-look`),
     `dialogue-recentre` (`--dialogue-recentre`), `dialogue-zoom` (`--no-dialogue-zoom`), `lip-sync` (`--no-lip`),
@@ -459,8 +459,9 @@ keep the positions. Changed in `nvf-play` (`player.rs` `keys`, `read_keys`):
 - Menu errors name items in words ("Cannot equip or use 10mm Round") instead of
   "Cannot: 0x00004241 cannot be equipped" (`menu/model.rs` `plain_error`).
 - Lock prompts name the level: Very Easy, Easy, Average, Hard, Very Hard, Requires Key
-  for 0/25/50/75/100/255 [documented: GECK "Non-NPC population", level-design.md §7;
-  255 = Requires Key hypothesis], other levels as numbers.
+  for 0/25/50/75/100/255 [observed: p132_lock_level_names_9668,
+  p132b_lock_level_names_9668, the original's prompt (#9668); documented: GECK "Non-NPC
+  population", level-design.md §7], other levels as numbers.
 Kept, with the reason: mouse look stays 0.0025 rad per count (what the original's
 `fMouseSensitivity` 0.002 measures is not known) and is not inverted (the original's
 default); F9 stays the test aid that opens the nearest container (in the original it is

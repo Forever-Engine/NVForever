@@ -67,6 +67,9 @@ pub enum Action {
     /// An NPC in a conversation with another player (co-op): E only says to wait for
     /// them (`host`: that player's name) [design: one conversation per NPC].
     HostOnly { host: String },
+    /// Co-op: an NPC another player talks to, or that player: E listens to their
+    /// conversation (`crate::coop_listen`; `player`: their id).
+    Listen { player: u8 },
     /// A knocked-out companion a Stimpak gets up (the player's Revive Unconscious
     /// Companions tweak, docs/design/tweaks.md).
     ReviveCompanion,
@@ -74,11 +77,13 @@ pub enum Action {
     Custom(String),
 }
 
-/// A lock level by the name the game gives it: the levels the editor offers, 0 Very Easy,
-/// 25 Easy, 50 Average, 75 Hard, 100 Very Hard and Requires Key [documented: GECK wiki
-/// "Non-NPC population", docs/spec-notes/level-design.md §7; the only levels placed locks
-/// use, simulation.md §5 [observed]]; 255 is Requires Key [hypothesis, simulation.md §5].
-/// Any other level is shown as a number.
+/// A lock level by the name the game gives it: 0 Very Easy, 25 Easy, 50 Average, 75 Hard,
+/// 100 Very Hard and 255 Requires Key [observed: p132_lock_level_names_9668,
+/// p132b_lock_level_names_9668, the prompt under the crosshair in the original, 1.4.0.525
+/// English (#9668)]: the levels the editor offers [documented: GECK wiki "Non-NPC
+/// population", docs/spec-notes/level-design.md §7] and the only ones placed locks use
+/// [observed: simulation.md §5]. Any other level is shown as a number. A terminal's prompt
+/// ([`terminal_lock_level`]) was not looked at there.
 pub fn lock_text(level: u8) -> String {
     // A localized install's language plugin names the levels (`sLockLevelName*`)
     // [observed: the GMST records of a Russian install's `FalloutNV_lang.esp`, read with `fnvtool esm decode --edid`, 2026-12-14, #5956];
@@ -107,8 +112,8 @@ pub fn terminal_lock_level(code: u8) -> u8 {
 impl Action {
     /// The prompt's verb: plain functional words of NVForever's own ("Take", "Open",
     /// "Talk", ...), no game setting naming them in the data files [design, #4495; LEGAL.md:
-    /// the engine's short functional phrases]. A lock's level is named as the editor's
-    /// documentation names it ([`lock_text`]).
+    /// the engine's short functional phrases]. A lock's level is named as the original's
+    /// prompt names it ([`lock_text`]).
     ///
     /// A localized install's language plugin names most verbs (`sTargetTypeTake`,
     /// `sTargetTypeOpen`, `sSteal`, `sLocked` …) [observed: the GMST records of a Russian install's `FalloutNV_lang.esp`, read with `fnvtool esm decode --edid`, 2026-12-14, #5956],
@@ -147,6 +152,8 @@ impl Action {
             Action::Player => tr("Interact").into(),
             // [design: "Wait for <name>"]
             Action::HostOnly { host } => trf("Wait for {host}", &[("host", host)]),
+            // [design: "Listen to Conversation"]
+            Action::Listen { .. } => tr("Listen to Conversation").into(),
             // Our word for the tweak's prompt.
             Action::ReviveCompanion => tr("Revive").into(),
             // The mod's own words, shown as it registered them.
@@ -177,6 +184,17 @@ pub enum Destination {
     Exterior { world: u32 },
     /// No cell, or a cell the index does not know.
     Unknown,
+}
+
+impl Destination {
+    /// The player's place once there, from `here`: an unknown destination leaves them.
+    pub fn from_here(self, here: crate::Location) -> crate::Location {
+        match self {
+            Destination::Interior(c) => crate::Location { interior: Some(c), ..here },
+            Destination::Exterior { world } => crate::Location { world, interior: None },
+            Destination::Unknown => here,
+        }
+    }
 }
 
 /// Interior cells are those without a worldspace (`fnv_world::Cell::world`), as
@@ -444,9 +462,9 @@ mod tests {
     #[test]
     fn prompts() {
         let p = |a: &str, b: &str| (a.to_string(), b.to_string());
-        assert_eq!(prompt("Stimpak", &Action::Take { count: 3 }), p("Take", "Stimpak (3)"));
-        assert_eq!(prompt("Stimpak", &Action::Take { count: 1 }), p("Take", "Stimpak"));
-        assert_eq!(prompt("Door", &Action::Travel { to: Some("Goodsprings".into()) }), p("Open", "Goodsprings"));
+        assert_eq!(prompt("Stimlet", &Action::Take { count: 3 }), p("Take", "Stimlet (3)"));
+        assert_eq!(prompt("Stimlet", &Action::Take { count: 1 }), p("Take", "Stimlet"));
+        assert_eq!(prompt("Door", &Action::Travel { to: Some("Dustyhollow".into()) }), p("Open", "Dustyhollow"));
         assert_eq!(prompt("Door", &Action::Travel { to: None }), p("Open", "Door"));
         assert_eq!(prompt("Safe", &Action::Locked { level: 50 }), p("Locked (Average)", "Safe"));
         assert_eq!(Action::Locked { level: 255 }.label(), "Locked (Requires Key)");

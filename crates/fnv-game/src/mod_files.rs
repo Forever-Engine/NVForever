@@ -175,6 +175,9 @@ pub fn data_files(folder: &str) -> Vec<(String, PathBuf)> {
         let Ok(rd) = std::fs::read_dir(&dir) else { continue };
         for e in rd.flatten() {
             let n = e.file_name().to_string_lossy().to_string();
+            if is_mo_hidden(&n) {
+                continue;
+            }
             if e.path().is_file() && !out.iter().any(|(x, _)| x.eq_ignore_ascii_case(&n)) {
                 out.push((n, e.path()));
             }
@@ -262,6 +265,12 @@ pub fn exists(path: &str) -> bool {
     r.lookup.as_ref().is_some_and(|f| f(path) > 0) || r.disk_roots_for(path).into_iter().any(|root| on_disk(root, path).is_some_and(|p| p.is_file()) || find_file(root, path).is_some())
 }
 
+/// Resolve a lexically safe relative path under `base`, matching directory/file names
+/// case-insensitively on disk when exact case does not exist [design].
+pub fn resolve_disk_any_case(base: &Path, rel: &str) -> Option<PathBuf> {
+    on_disk_any_case(base, rel)
+}
+
 /// Whether the host answers for the archives (the engine, once the game's Data is open):
 /// without, [`exists`] can say no for a file that is in an archive.
 pub fn knows_archives() -> bool {
@@ -335,6 +344,17 @@ fn cell_text(v: &XVal) -> String {
     }
 }
 
+/// Whether a file or folder name ends in `.mohidden` (case-insensitive; MO2 hidden-file
+/// convention, maintainer decision on #7235, 2026-12-29).
+fn is_mo_hidden(name: &str) -> bool {
+    name.len() >= 9 && name.as_bytes()[name.len() - 9..].eq_ignore_ascii_case(b".mohidden")
+}
+
+/// Whether any component of a Data-relative path ends in `.mohidden`.
+fn path_has_mo_hidden(rel: &str) -> bool {
+    rel.split(['\\', '/']).any(is_mo_hidden)
+}
+
 /// `base` joined with a Data-relative path whose parts are split at `\` or `/`: the
 /// same path on Windows, and a real subfolder (not a name with a backslash in it) on
 /// other systems. `None` for a path that could leave `base`: one that starts at a root
@@ -343,7 +363,7 @@ fn cell_text(v: &XVal) -> String {
 /// folder it is meant for (CLAUDE.md charter; PR #1291 review). A part that Windows
 /// would not take as a file of that name is refused too ([`windows_safe_part`], #7911).
 pub(crate) fn on_disk(base: &Path, rel: &str) -> Option<PathBuf> {
-    if rel.starts_with(['\\', '/']) || rel.contains(':') {
+    if rel.starts_with(['\\', '/']) || rel.contains(':') || path_has_mo_hidden(rel) {
         return None;
     }
     let mut p = base.to_path_buf();
@@ -415,6 +435,9 @@ pub fn entries_in(rel: &str) -> Vec<String> {
         let Ok(rd) = std::fs::read_dir(&dir) else { continue };
         for e in rd.flatten() {
             let name = e.file_name().to_string_lossy().to_string();
+            if is_mo_hidden(&name) {
+                continue;
+            }
             if seen.insert(name.to_ascii_lowercase()) {
                 out.push(name);
             }
@@ -444,6 +467,9 @@ fn walk_files(dir: &Path, prefix: &str, deep: bool, open: &mut Vec<PathBuf>, see
     let Ok(rd) = std::fs::read_dir(dir) else { return };
     for e in rd.flatten() {
         let name = e.file_name().to_string_lossy().to_string();
+        if is_mo_hidden(&name) {
+            continue;
+        }
         let rel = if prefix.is_empty() { name } else { format!("{prefix}\\{name}") };
         let path = e.path();
         // The listing already says what a plain file or folder is; only a link's target
@@ -676,6 +702,11 @@ impl ModFiles {
         self.generation
     }
 
+    /// Whether a Data-relative path has been written into this session's in-memory overlay.
+    pub(crate) fn has_written(&self, rel: &str) -> bool {
+        self.written.contains_key(&norm(rel))
+    }
+
     /// [`ModFiles::read`] for the other files of the crate: a Data file's text, this
     /// session's write first.
     pub fn read_text(&self, rel: &str) -> Option<String> {
@@ -876,6 +907,22 @@ impl ModFiles {
         if norm_key == "nvse\\plugins\\ttw.ini" {
             let _ = self.ttw_karma_titles.take();
         }
+    }
+
+    /// Synchronize session INI caches after the host writes a Data/Config INI directly to
+    /// disk (for example a Native MCM JSON save) so subsequent script `GetINI*`, `SetINI*`,
+    /// and cached INI calls observe the saved bytes instead of stale `self.written` text
+    /// [design].
+    pub(crate) fn sync_external_ini_write(&mut self, rel: &str, bytes: &[u8]) {
+        let key = norm(rel);
+        self.invalidate_plugin_ini_cache(&key);
+        if self.written.contains_key(&key) || self.written_bytes.contains_key(&key) {
+            self.written_bytes.insert(key.clone(), bytes.to_vec());
+            self.written.insert(key.clone(), latin1(bytes));
+        }
+        self.cache.remove(&key);
+        self.generation = self.generation.wrapping_add(1);
+        files_changed();
     }
 
     /// Read a plugin INI under `Data` (case-insensitive across read roots and VFS
@@ -1162,21 +1209,24 @@ fn ini_remove_key(text: &str, section: &str, key: &str) -> Option<String> {
 }
 
 /// INI text without a section, its heading and its keys; `None` when it has none.
+/// Preserves retained byte spans and original line terminators verbatim (LF, CRLF,
+/// mixed, comments, indentation, missing final newline) and yields `""` when the
+/// sole section is removed.
 fn ini_remove_section(text: &str, section: &str) -> Option<String> {
     let mut cur = String::new();
-    let mut out: Vec<&str> = Vec::new();
+    let mut out = String::with_capacity(text.len());
     let mut found = false;
-    for line in text.lines() {
+    for line in text.split_inclusive('\n') {
         let l = line.trim();
         if let Some(s) = l.strip_prefix('[') {
             cur = s.trim_end_matches(']').trim().to_ascii_lowercase();
             found |= cur == section;
         }
         if cur != section {
-            out.push(line);
+            out.push_str(line);
         }
     }
-    found.then(|| out.join("\r\n") + "\r\n")
+    found.then_some(out)
 }
 
 /// A number as LU writes it: no decimals for a whole number [observed: "fNum=6",
@@ -2023,14 +2073,22 @@ pub fn call(g: &mut Game, name: &str, args: &[XVal]) -> Option<Result<XVal, Stri
             }
             zero
         }
-        // `section [file]`: the section and its keys removed [documented: RemoveINISection].
+        // `section [file]`: removes the named section and its keys (case-insensitive)
+        // when present, returning 1 whenever the target file exists and 0 only when the
+        // file is absent without creating it [documented: RemoveINISection; observed:
+        // `tools/capture/probes/remove_ini_section/`, `PROBE|remove_ini_section|abs=1,nof=0,hit=1`].
         "removeinisection" => {
             let sec = text(args, 0).unwrap_or_default().trim().to_ascii_lowercase();
             let path = ini_path(g, text(args, 1).as_deref());
-            if let Some(t) = g.mod_files.read(&path).and_then(|t| ini_remove_section(&t, &sec)) {
-                g.mod_files.write(&path, t);
+            match g.mod_files.read(&path) {
+                Some(t) => {
+                    if let Some(updated) = ini_remove_section(&t, &sec) {
+                        g.mod_files.write(&path, updated);
+                    }
+                    XVal::Num(1.0)
+                }
+                None => zero,
             }
-            zero
         }
         "getinisection" => {
             let sec = text(args, 0).unwrap_or_default().to_ascii_lowercase();
@@ -2100,11 +2158,27 @@ pub fn call(g: &mut Game, name: &str, args: &[XVal]) -> Option<Result<XVal, Stri
                 }
             }
         }
+        // `filePath toClearType`: evicts the matching ShowOff file cache entry by exact
+        // canonical normalized key per namespace: `0` INI (`ModFiles::cache`), `1` JSON
+        // (`ModFiles::showoff_json`), other values evict neither and return `0`
+        // [observed: `w4_closefileso_t12`, `w4_closefileso_t0`].
         "clearfilecacheshowoff" => {
-            let path = norm(&text(args, 0).unwrap_or_default());
-            let had = g.mod_files.cache.keys().chain(g.mod_files.showoff_json.keys()).any(|k| k.ends_with(&path) && !path.is_empty());
-            g.mod_files.cache.retain(|k, _| path.is_empty() || !k.ends_with(&path));
-            g.mod_files.showoff_json.retain(|k, _| path.is_empty() || !k.ends_with(&path));
+            let raw = text(args, 0).unwrap_or_default();
+            if raw.trim().is_empty() {
+                return Some(Ok(zero));
+            }
+            let clear_type = num(args, 1, 0.0) as i32;
+            let had = match clear_type {
+                0 => {
+                    let key = norm(&ini_path(g, Some(&raw)));
+                    g.mod_files.cache.remove(&key).is_some()
+                }
+                1 => {
+                    let key = norm(&raw);
+                    g.mod_files.showoff_json.remove(&key).is_some()
+                }
+                _ => false,
+            };
             XVal::Num(f64::from(u8::from(had)))
         }
         // `sectionAndKey [iniPath]`: whether the cached file has the key; the file is
@@ -2990,6 +3064,78 @@ mod on_disk_tests {
             assert!(!outside.join("victim_root.txt").exists());
             let _ = std::fs::remove_dir(&gr_link);
         }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Exact-byte survival controls for `ini_remove_section`: original line endings
+    /// (LF-only, CRLF, mixed), unrelated comments/indentation, and missing final
+    /// newlines are preserved byte-for-byte; removing the sole section yields `""`.
+    #[test]
+    fn ini_remove_section_exact_bytes_and_sole_section() {
+        let lf = "[KeepSec]\nkeepKey=1\n\n[TargetSec]\nfoo=bar\n";
+        assert_eq!(super::ini_remove_section(lf, "absentsec"), None);
+        assert_eq!(super::ini_remove_section(lf, "targetsec").as_deref(), Some("[KeepSec]\nkeepKey=1\n\n"));
+
+        let mixed = "; header comment\n[KeepA]\n  indented = 1\r\n; keep comment\r\n[TargetSec]\r\nfoo=bar\n[KeepB]\nk2=2";
+        assert_eq!(
+            super::ini_remove_section(mixed, "targetsec").as_deref(),
+            Some("; header comment\n[KeepA]\n  indented = 1\r\n; keep comment\r\n[KeepB]\nk2=2")
+        );
+        assert_eq!(
+            super::ini_remove_section(mixed, "keepb").as_deref(),
+            Some("; header comment\n[KeepA]\n  indented = 1\r\n; keep comment\r\n[TargetSec]\r\nfoo=bar\n")
+        );
+
+        assert_eq!(super::ini_remove_section("[OnlySec]\nk=1\n", "onlysec").as_deref(), Some(""));
+        assert_eq!(super::ini_remove_section("[OnlySec]\r\nk=1", "onlysec").as_deref(), Some(""));
+    }
+
+    #[test]
+    fn mohidden_paths_are_skipped_by_disk_queries() {
+        let root = std::env::temp_dir().join(format!("nvf-modfiles-mohidden-{}", std::process::id()));
+        let data = root.join("Data");
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(data.join("Config/sub.mohidden")).unwrap();
+        std::fs::create_dir_all(data.join("Config/SUB.MOHIDDEN")).unwrap();
+        std::fs::create_dir_all(data.join("Config/sub")).unwrap();
+        std::fs::write(data.join("Config/visible.ini"), b"ok").unwrap();
+        std::fs::write(data.join("Config/hidden.ini.mohidden"), b"no").unwrap();
+        std::fs::write(data.join("Config/sub.mohidden/a.ini"), b"no").unwrap();
+        std::fs::write(data.join("Config/SUB.MOHIDDEN/b.ini"), b"no").unwrap();
+        std::fs::write(data.join("Config/sub/keep.ini"), b"ok").unwrap();
+
+        let mut prev = None;
+        super::update_roots(|r| {
+            prev = Some(r.clone());
+            *r = super::Roots { read: vec![data.clone()], ..Default::default() };
+        });
+        struct Guard(Option<super::Roots>);
+        impl Drop for Guard {
+            fn drop(&mut self) {
+                if let Some(r) = self.0.take() {
+                    super::set_roots(r);
+                }
+            }
+        }
+        let _guard = Guard(prev);
+
+        assert!(super::exists("Config\\visible.ini"));
+        assert!(!super::exists("Config\\hidden.ini.mohidden"));
+        assert!(!super::exists("Config\\sub.mohidden\\a.ini"));
+        assert!(!super::exists("Config\\SUB.MOHIDDEN\\b.ini"));
+        assert_eq!(super::read_loose_data_file("Config\\visible.ini").as_deref(), Some(&b"ok"[..]));
+        assert!(super::read_loose_data_file("Config\\hidden.ini.mohidden").is_none());
+        assert!(super::read_loose_data_file("Config\\sub.mohidden\\a.ini").is_none());
+
+        let df: Vec<String> = super::data_files("Config").into_iter().map(|(n, _)| n).collect();
+        assert_eq!(df, ["visible.ini"]);
+        let mut ei = super::entries_in("Config");
+        ei.sort();
+        assert_eq!(ei, ["sub", "visible.ini"]);
+        let mut fu = super::files_under("Config");
+        fu.sort();
+        assert_eq!(fu, ["sub\\keep.ini", "visible.ini"]);
+
         let _ = std::fs::remove_dir_all(&root);
     }
 }
