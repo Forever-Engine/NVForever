@@ -80,11 +80,37 @@ player won:
   8%, 13% and 17% of the spins; at blackjack the first from Luck 7 up, the second up to Luck
   3, and neither at 4 to 6. At roulette every win from Luck 6 up says it, though there are no
   more of them.
-- **Slots** [observed]: one cherry grows with Luck, two cherries do not, and three of a kind
-  are rare up to Luck 5 (1 in 400) and come mostly on "lucky" spins above it.
+- **Slots, counted again** [observed: the same setup, 2026-12-29, 90,000 more spins; with
+  the ones above 120,300]. Every kind of win grows with Luck. "Lucky" is a win whose line opens
+  with "You feel lucky.":
+
+  | Luck | Spins | Lost | One cherry | lucky | Two cherries | Three alike | lucky |
+  |---|---|---|---|---|---|---|---|
+  | 1 | 8,000 | 6,950 | 950 | 0 | 85 | 15 | 0 |
+  | 2 | 8,000 | 6,736 | 1,150 | 0 | 91 | 23 | 0 |
+  | 3 | 8,120 | 6,726 | 1,249 | 0 | 123 | 22 | 0 |
+  | 4 | 8,000 | 6,482 | 1,369 | 0 | 126 | 23 | 0 |
+  | 5 | 10,180 | 7,856 | 2,092 | 0 | 200 | 32 | 0 |
+  | 6 | 14,000 | 10,701 | 2,967 | 217 | 231 | 101 | 51 |
+  | 7 | 14,000 | 10,394 | 3,188 | 579 | 262 | 156 | 100 |
+  | 8 | 16,000 | 11,501 | 3,935 | 1,024 | 313 | 251 | 185 |
+  | 9 | 14,000 | 9,524 | 3,787 | 1,480 | 275 | 414 | 349 |
+  | 10 | 20,000 | 12,844 | 5,962 | 2,954 | 441 | 753 | 657 |
+
+  Two cherries never say it. Two short formulas written down before the new spins came
+  near them (within 1.7 points of the wins) and failed the test; the rule of §5 came
+  after them.
 - **Blackjack** [observed]: standing on the deal won 10.1% at Luck 1, 38.2% at 5 and 49.5% at
   10. The player's naturals went from 4% of the deals at Luck 5 to 15% at 10; the dealer's
   from 4% to 8%, 10% and 12% at Luck 3, 2 and 1.
+- **Blackjack, counted again** [observed: the same setup, 2026-12-29, 29,700 more hands]. The
+  share won, all counted hands together (3,000 to 9,000 a level doubling, 2,000 to 3,000
+  standing):
+
+  | Luck | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 |
+  |---|---|---|---|---|---|---|---|---|---|---|
+  | Doubling | 14.6% | 16.5% | 21.0% | 31.1% | 32.5% | 30.4% | 42.8% | 50.0% | 56.9% | 60.9% |
+  | Standing on the deal | 10.6% | 12.5% | 20.8% | 39.1% | 38.8% | 38.9% | 44.6% | 46.4% | 49.1% | 50.4% |
 - **Luck above 10 counts as 10, and a trait's Luck counts** [observed: the same setup and
   day, always at 9 AM, 2,000 spins and 2,016 doubled hands for each entry]. The trait is
   Early Bird (OldWorldBlues.esm PERK 0x012767, which adds 2 to every S.P.E.C.I.A.L. until
@@ -105,8 +131,13 @@ player won:
   as cards were dealt after the 19th hand or later; they were played again. Hands 1 to 19, which no
   crash took away, give the same shares: 14.5%, 30.4% and 59.9% at Luck 1, 5 and 10, and 18-hand
   stretches 60.9% at 10. (The worst case, every hand not seen going against the trend: 27% at Luck
-  1, 50% at 10.) Counts by Luck: the README named above. Nobody else has repeated the count yet. Red and the other roulette bets were not tried, nor Luck raised by items, nor another
-  casino than The Tops.
+  1, 50% at 10.) Counts by Luck: the README named above. Red and the other roulette bets were not
+  tried, nor Luck raised by items, nor another casino than The Tops.
+- **Repeated by the maintainer** [observed: 2026-12-28, the same scripts (`run_repeat.py`), xNVSE
+  6.4.9, JIP LN 57.30, on another PC; the output is in a comment on #10495]: 1,000 spins and 1,008
+  doubled hands at each of Luck 1, 5 and 10. Slots 12.8%, 22.8% and 36.7%, blackjack 16.1%, 30.8%
+  and 59.7%, none of the six a significant difference from the table above. The later counts and
+  the tests of §5 and §6 were not repeated.
 
 ## 3. The level
 
@@ -120,34 +151,132 @@ outcomes (`NVF_PLAY_TEST_*`: stacked cards, a forced pocket, a forced line) are 
 ## 4. Roulette
 
 Luck does nothing: every pocket is as likely at every level [observed for the split of §2;
-hypothesis for the other bets].
+hypothesis for the other bets]. Every win from Luck 6 up opens with "You feel lucky."
+[observed: §2] (`roulette::feel`), except at a shared (co-op) wheel, which says nothing of Luck,
+as the other shared tables [design].
 
 ## 5. Slots
 
-The kind of line is drawn first, by the shares counted in §2 (`ONE_CHERRY`, `TWO_CHERRIES`,
-`THREE_ALIKE` in `fnv_game::slots`), then one of the stops that show such a line, each as
-likely. A casino record with other reel stops than the shipped two of each symbol moves the
+The rule [hypothesis; found in the counts of §2 and the pictures below, then tested on spins it
+was not made from], `fnv_game::slots::spin_with_luck`:
+
+1. **Plain odds**: each reel stops on one of 13 places, each as likely: 7 symbols and 6 blanks.
+   One cherry comes on 19.7% of the spins, two on 1.6%, three of a kind on 0.3%.
+2. **Below Luck 5** each level takes away 10% of the wins: at Luck 1 a win stands with a chance
+   of 60%.
+3. **From Luck 5** Luck deals the spin itself with a chance of ((Luck - 4) / 12)², 25% at Luck 10,
+   always with the same shares: one cherry 62%, three of a kind 14%, two cherries 4%, lost 20%.
+   From Luck 6 "You feel lucky." opens the line of 60 of those 62 and 13 of those 14, and never
+   that of two cherries or of a plain win.
+
+The test [observed: the same setup, 2026-12-29; `slots_rule.py` and `counts/slots-rule.txt` in
+[tools/capture/casino_luck](../../tools/capture/casino_luck/README.md)]. The rule was written down with its numbers,
+then 27,000 new spins were played at Luck 2 to 4 and 6 to 9: chi-squared is 27.0 with 29 degrees
+of freedom (p 0.57), and no number was changed afterward. On 17,000 spins at Luck 1, 5 and 10
+that it was not made from, but that had been seen when it was written down, it is 10.0 with 11 (p
+0.53). On the 120,300 spins of §2, which it was made from, it is 53.7 with 40 (p 0.07). The
+shares of the 44,000:
+
+| Luck | Spins | Won | The rule | "You feel lucky." | The rule |
+|---|---|---|---|---|---|
+| 1 | 2,700 | 13.4% | 13.0% | 0 | 0 |
+| 2 | 3,000 | 16.0% | 15.1% | 0 | 0 |
+| 3 | 3,000 | 17.2% | 17.3% | 0 | 0 |
+| 4 | 3,000 | 19.2% | 19.5% | 0 | 0 |
+| 5 | 2,700 | 21.1% | 22.0% | 0 | 0 |
+| 6 | 4,500 | 23.1% | 23.2% | 2.1% | 2.0% |
+| 7 | 4,500 | 26.1% | 25.3% | 4.5% | 4.6% |
+| 8 | 4,500 | 28.8% | 28.1% | 8.5% | 8.1% |
+| 9 | 4,500 | 31.8% | 31.8% | 13.0% | 12.7% |
+| 10 | 11,600 | 35.9% | 36.2% | 17.8% | 18.3% |
+
+What the reels showed [observed: pictures at Luck 1, 5 and 10, 2026-12-29, of 2,998 spins and of
+the wins among 6,000 more; they hold the game's art and are not in the repository]:
+
+- A blank lies between each two symbols, 14 places in all. The blank just above the cherry came
+  up only at Luck 1, on lost spins (88 of 899): there a cherry has stopped one place too far.
+  At Luck 5 and 10 it never came, so 13 places count.
+- A cherry pays on any reel, not from the left reel on.
+- At Luck 10 about 2 pictures in 100 show one reel on another place than the prize says, nine
+  lost spins with a cherry on the line among them. Why is not known.
+
+NVForever's reels show two of each symbol and no blanks, and count cherries from the left: the
+kind of line is drawn by the rule, then one of the stops that show such a line, each as likely
+[design]. A casino record with other reel stops than the shipped two of each symbol moves the
 shares by as much as its reels make the kind likelier or rarer [design]. A shared (co-op)
-machine still spins plain reels: its host does not know the guest's Luck [design].
+machine still spins plain reels and says nothing of Luck: its host does not know the guest's
+[design].
 
 ## 6. Blackjack
 
-How the original picks the cards is not known. NVForever's rule is the simplest found that gives
-the outcomes counted [design]; test `luck_gives_the_originals_odds` holds the share of
-hands won within 3 points of the original's at every level. The cards come from the casino's
-shoe, and it keeps its cards: one that Luck picks changes places with the one drawn.
+The rule [hypothesis; found in pictures of the cards, then tested on hands it was not made from],
+`fnv_game::blackjack::Table` (`luck_looks_at`, `worth`, `Shoe::best_of`):
 
-- **From Luck 7** the player's second card is the best one left (closest to 21 without a
-  bust) with a chance of 8.3% a level above 6; a later card with 20%, 27%, 33% and 36%. A
-  card with which the dealer would beat the player is drawn again with 10% a level above 6.
-- **Up to Luck 3** the dealer's second card is the best one left with 8.3% a level below 4; a
-  later card with 40%, 60% and 70% at Luck 3, 2 and 1.
-- **Luck 4 to 6** deals straight, and rolls nothing for Luck.
-- Pushes at Luck 7 to 10 come about 2 points too seldom.
+1. **Who**: from Luck 7 the player is favored, up to Luck 3 the dealer. At Luck 4 to 6 nobody is,
+   and the other side's cards always fall as they come.
+2. **What**: for each card of the favored side after its first, the game looks at as many cards of
+   the shoe as there are levels between Luck and 5, picked at random, and deals the best of them:
+   two at Luck 7 and 3, five at Luck 10, four at Luck 1. A hand of 2 or 3 gets its next card as it
+   comes.
+3. **The best card** is the one that makes the hand, in this order: 21, 20, 19, 18, 11, 10, 17, 16
+   without an ace counted 11. All other totals are worth the same, and one over 21 the least. An
+   ace counts 11 where it fits, and one already in the hand stays 11 for this comparison.
+4. **"You feel lucky." and "You feel unlucky."** open the round's line when the favored side won
+   and one of its cards was a better one than the first the game looked at, and made 10, 11 or 18
+   to 20 of a hand of 4 to 9. Never with a natural on either side [observed].
+
+No number in it is fitted, and the shoe is the casino record's (blackjack.md §2: at The Tops four
+decks, shuffled once 35% are dealt).
+
+How it was found [observed: the same setup as in §2, 2026-12-29, bet 2, Luck 1, 5 and 10: a
+picture of the table at the end of each of 6,250 hands, read by a program that compared the cards
+with each other; its totals agree with the result the menu showed on all but 11 of the 6,236
+hands it could read. The pictures hold the game's art and are not in the repository]. Luck 5
+showed plain cards on both sides. At Luck 10 only the player's cards after the first were better
+than chance, at Luck 1 only the dealer's. How often each card came on each total gave the order.
+How much oftener gave the number of cards looked at, four or five there; that it is one for each
+level came from the 29,700 hands of §2, which were played at every Luck. The favored side's cards
+after the first in the first two batches, 3,799 of them, fit the rule with a chi-squared of 227.5
+with 220 degrees of freedom (p 0.35). The rule was written down then, and the 3,754 of the other two batches, read after
+that, give 228.8 with 208 (p 0.15).
+
+The test [observed: the same setup, 2026-12-29; `blackjack_rule.py`, `counts/blackjack-rule.json`
+and `counts/blackjack-rule.txt` in
+[tools/capture/casino_luck](../../tools/capture/casino_luck/README.md)]. After the rule was
+written down, 17,820 new hands were played at Luck 1 to 10, a third each stood on, doubled, and
+hit once and then stood on. All their results (naturals, wins, ties and losses, with and without
+a line) were counted once, at the end: chi-squared is 85.9 with 121 degrees of freedom (p 0.99),
+and nothing was changed afterward. On the 29,700 hands of §2, which helped to find the rule, it is
+85.7 with 84 (p 0.43). Five stretches were cut
+off because another program got in the way, four before their first hand and one after 14 hands at
+Luck 10; they were played again. The shares of the 17,820, hands won and hands with a line:
+
+| Luck | Standing | The rule | Doubling | The rule | The line, all hands | The rule |
+|---|---|---|---|---|---|---|
+| 1 | 10.3% | 10.5% | 14.1% | 14.4% | 18.7% | 19.5% |
+| 2 | 13.0% | 13.3% | 16.3% | 16.7% | 15.8% | 15.1% |
+| 3 | 19.5% | 19.7% | 22.9% | 20.8% | 8.5% | 8.9% |
+| 4 | 37.5% | 38.5% | 32.5% | 31.1% | 0 | 0 |
+| 5 | 36.9% | 38.4% | 31.5% | 31.1% | 0 | 0 |
+| 6 | 38.4% | 38.5% | 31.1% | 31.1% | 0 | 0 |
+| 7 | 44.4% | 44.2% | 43.6% | 42.8% | 5.6% | 5.3% |
+| 8 | 46.0% | 47.7% | 52.0% | 50.7% | 10.3% | 9.7% |
+| 9 | 48.1% | 49.9% | 56.6% | 56.6% | 13.7% | 13.2% |
+| 10 | 51.5% | 51.4% | 60.9% | 61.2% | 16.4% | 16.1% |
+
+Two rules before it failed such a test and were dropped. Test `luck_gives_the_originals_odds` holds
+the hands won, `luck_says_so_as_often_as_the_original` the line.
+
 - A shared (co-op) table plays straight: one dealer deals for every seat [design].
+- With split hands Luck looks at each hand by itself, and one helped hand that wins is enough for
+  the line, if the round wins chips [design: not looked at in the original]. A split keeps what
+  Luck did for the dealer, which has both its cards by then [design].
+- A surrender counts as a round the dealer won: up to Luck 3, "You feel unlucky." can open its line
+  [design: no hand was surrendered in the counts].
 
 ## 7. Open
 
+- Split hands, a surrender, and a hand hit more than once, for the player at a high Luck; blackjack's rule at a
+  casino other than The Tops.
 - Red, black and the other roulette bets; Luck raised by items; other casinos; normal pace at a
   Luck other than 5.
-- The two status lines of §2 are not shown yet.

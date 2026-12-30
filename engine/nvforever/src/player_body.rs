@@ -6676,13 +6676,13 @@ fn apply_root_hide_mask(
 /// right before `VisibilityPropagate`, auto-restoring the prior visibility when cleared.
 fn sync_codemod_body_visibility_mask(
     body: Res<PlayerBody>,
-    cam_layers: Option<Res<nvf_play::codemod_p2b::CameraLayerState>>,
+    cam_layers: Option<Res<nvf_codemods::codemod_p2b::CameraLayerState>>,
     mut visibility: Query<&mut Visibility>,
     mut backup: Local<CodemodBodyMaskBackup>,
 ) {
     let policy = cam_layers
         .as_deref()
-        .map_or(nvf_play::codemod_p2b::BodyVisibility::Inherit, |c| {
+        .map_or(nvf_codemods::codemod_p2b::BodyVisibility::Inherit, |c| {
             c.resolved_body_visibility()
         });
     let third_target = body.body.as_ref().map(|b| b.third.root);
@@ -6699,10 +6699,10 @@ fn sync_codemod_body_visibility_mask(
 
     let hide_third = matches!(
         policy,
-        nvf_play::codemod_p2b::BodyVisibility::HideThirdPerson
-            | nvf_play::codemod_p2b::BodyVisibility::HideAll
+        nvf_codemods::codemod_p2b::BodyVisibility::HideThirdPerson
+            | nvf_codemods::codemod_p2b::BodyVisibility::HideAll
     );
-    let hide_first = matches!(policy, nvf_play::codemod_p2b::BodyVisibility::HideAll);
+    let hide_first = matches!(policy, nvf_codemods::codemod_p2b::BodyVisibility::HideAll);
 
     apply_root_hide_mask(third_target, hide_third, None, &mut backup.third_root, &mut visibility);
     apply_root_hide_mask(
@@ -7077,10 +7077,10 @@ fn drive_body(
         (Option<Res<nvf_play::free_cam::FirstPersonFov>>, Option<Res<crate::Args>>, Option<Res<nvf_play::pipboy::touch_presentation::PipBoySize>>, Option<Res<crate::split::view::HalfAspect>>, Option<Res<nvf_play::pipboy::glance::GlanceSize>>),
         Option<Res<nvf_play::combat::PlayerLimbs>>,
         (Res<crate::death_cam::DeathCam>, Res<crate::player_knockdown::PlayerKnockdown>),
-        (Option<Res<nvf_play::aim_zoom::AimZoom>>, Option<Res<nvf_play::combat::Combat>>, Option<Res<ScriptState>>, Option<ResMut<nvf_play::aim_zoom::TrueSights>>, Option<Res<nvf_play::aim_zoom::Scope>>, (Option<Res<crate::scope_view::ScopeCompositeTargets>>, Option<Res<nvf_play::codemod_p3c::Phase3cBridge>>), Option<ResMut<nvf_play::aim_zoom::Scope3d>>, Option<Res<nvf_play::aim_zoom::LensSway>>),
+        (Option<Res<nvf_play::aim_zoom::AimZoom>>, Option<Res<nvf_play::combat::Combat>>, Option<Res<ScriptState>>, Option<ResMut<nvf_play::aim_zoom::TrueSights>>, Option<Res<nvf_play::aim_zoom::Scope>>, (Option<Res<crate::scope_view::ScopeCompositeTargets>>, Option<Res<nvf_codemods::codemod_p3c::Phase3cBridge>>), Option<ResMut<nvf_play::aim_zoom::Scope3d>>, Option<Res<nvf_play::aim_zoom::LensSway>>),
         (Res<crate::weapon_lower::Ahead>, ResMut<nvf_play::player::Lunge>, Option<Res<nvf_play::console::ShowFirstPerson>>, Option<Res<nvf_play::vats_mode::VatsMode>>, Option<Res<nvf_play::inertia::MovementInertia>>, Option<ResMut<PlayerBlows>>, Option<Res<nvf_play_photo::photo_mode::PhotoMode>>),
     ),
-    (mut driven, parents, sighting_nodes, sighting_changed, mut toddler, script_nodes, script_edited, location, free_turn, (posed_by_mod, root_by_mod, view_motions)): (ResMut<nvf_play::player::ViewDriven>, Query<&ChildOf>, Query<(Option<&Name>, Option<&Children>)>, SightingChangedQuery, Option<ResMut<nvf_play::player::PlayerToddler>>, ScriptNodes, ScriptEditedQuery, Option<Res<nvf_play::Location>>, Option<Res<nvf_play::control::FreeTurn>>, (Option<Res<nvf_play::codemod_p4a::PlayerPosedByMod>>, Option<Res<nvf_play::codemod_p4a::RootMotionOverride>>, Option<Res<crate::codemod_viewmodel::CodemodViewMotions>>)),
+    (mut driven, parents, sighting_nodes, sighting_changed, mut toddler, script_nodes, script_edited, location, free_turn, (posed_by_mod, root_by_mod, view_motions)): (ResMut<nvf_play::player::ViewDriven>, Query<&ChildOf>, Query<(Option<&Name>, Option<&Children>)>, SightingChangedQuery, Option<ResMut<nvf_play::player::PlayerToddler>>, ScriptNodes, ScriptEditedQuery, Option<Res<nvf_play::Location>>, Option<Res<nvf_play::control::FreeTurn>>, (Option<Res<nvf_codemods::codemod_p4a::PlayerPosedByMod>>, Option<Res<nvf_codemods::codemod_p4a::RootMotionOverride>>, Option<Res<crate::codemod_viewmodel::CodemodViewMotions>>)),
 ) {
     let state = &mut *state;
     // Third-person body motion's main switch, said at the start and when it changes.
@@ -7637,7 +7637,7 @@ fn drive_body(
     // camera's lean into starts, stops and turns stands aside the same way but for the main
     // switch and the Global Toggle (`ThirdMotionInput::body_own`).
     // A code mod that poses the player's body (`pose-control`) leans it itself: the lean
-    // into starts, stops and turns stands aside (`nvf_play::codemod_p4a::PlayerPosedByMod`).
+    // into starts, stops and turns stands aside (`nvf_codemods::codemod_p4a::PlayerPosedByMod`).
     let mut settings = state.third_motion;
     settings.accel_lean &= !posed_by_mod.as_deref().is_some_and(|m| m.0);
     let scripted = (settings.on || settings.accel_lean) && script_moves_body(&body.third.animator, &parents, &script_nodes);
@@ -11489,14 +11489,14 @@ mod tests {
             ..Default::default()
         };
         world.insert_resource(pb);
-        let mut cam = nvf_play::codemod_p2b::CameraLayerState::default();
+        let mut cam = nvf_codemods::codemod_p2b::CameraLayerState::default();
         cam.set_layer(
             "mod_a",
             "cutscene",
-            nvf_play::codemod_p2b::CameraLayerSpec {
+            nvf_codemods::codemod_p2b::CameraLayerSpec {
                 priority: 10,
                 weight: 1.0,
-                body_visibility: nvf_play::codemod_p2b::BodyVisibility::HideThirdPerson,
+                body_visibility: nvf_codemods::codemod_p2b::BodyVisibility::HideThirdPerson,
                 ..default()
             },
         );
@@ -11509,13 +11509,13 @@ mod tests {
         assert_eq!(*world.get::<Visibility>(first_root).unwrap(), Visibility::Inherited);
 
         // Escalate to HideAll -> both roots hidden.
-        world.resource_mut::<nvf_play::codemod_p2b::CameraLayerState>().set_layer(
+        world.resource_mut::<nvf_codemods::codemod_p2b::CameraLayerState>().set_layer(
             "mod_a",
             "cutscene",
-            nvf_play::codemod_p2b::CameraLayerSpec {
+            nvf_codemods::codemod_p2b::CameraLayerSpec {
                 priority: 10,
                 weight: 1.0,
-                body_visibility: nvf_play::codemod_p2b::BodyVisibility::HideAll,
+                body_visibility: nvf_codemods::codemod_p2b::BodyVisibility::HideAll,
                 ..default()
             },
         );
@@ -11525,7 +11525,7 @@ mod tests {
 
         // Clear layer -> both restore cleanly.
         world
-            .resource_mut::<nvf_play::codemod_p2b::CameraLayerState>()
+            .resource_mut::<nvf_codemods::codemod_p2b::CameraLayerState>()
             .clear_layer("mod_a", "cutscene");
         schedule.run(&mut world);
         assert_eq!(*world.get::<Visibility>(third_root).unwrap(), Visibility::Inherited);

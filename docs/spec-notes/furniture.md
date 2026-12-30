@@ -423,8 +423,11 @@ Code: `engine/nvforever/src/furniture.rs` (actors and the player), `nvf_play::fu
   package's place and looks again every 5 s (`fnv_ai::Ai::look_for_freed_seat`), the wait
   of a refused one below, and takes the furniture once it is free. Before, it settled
   without furniture for good: Easy Pete stood beside his empty chair [observed in
-  NVForever: smoke `resident-furniture-refusal-retry`]. What the original does is not
-  captured.
+  NVForever: smoke `resident-furniture-refusal-retry`]. The player counts as the others do:
+  in 0.10.2, which had no such look, Doc Mitchell stood by his chair for good when the
+  player sat on it as he came and then on the couch, and the psych test never started
+  (#10827, smoke `doc-chair-player-took-it`). What the original does is not captured;
+  observer check 10827-player-stays-on-docs-chair asks.
 - **A refused resident** [design, #1506; an NVForever choice, not checked against the
   original game]. `Furnishings::plan` says why it refuses (`furniture_retry::Refusal`);
   the words stay those of the log and the player's message. `drive_actors` takes the

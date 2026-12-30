@@ -816,6 +816,10 @@ PROBE|rg26_06b_showoff_sayto_status_clear|st=1,1|cmb=0|st3=0,0,0|clr2=1,0,0|clr1
   (pre-call existence of the persistent timers was not printed and `"rg26_prv"` was not
   restarted before mode `1`, so timer deletion is not yet independently proven; row stays
   in `review` pending a follow-up probe with pre-call checks).
+- **Wave 4 Live Observation (`ClearFileCacheShowOff` / `CloseFileSO` `toClearType`, 2026-12-29)** [documented: GECK wiki `ClearFileCacheShowOff` (`toClearType = 0` targets cached INI files under `Data\Config\` / INI base; `toClearType = 1` targets cached JSON files relative to the game root folder, where the exe is); observed 2026-12-29, Fallout: New Vegas 1.4.0.525 (`040020D0`) + `xNVSE 6.4.9` + `JIP LN NVSE 57.30 (5730)` + `JohnnyGuitarNVSE 5.28 (528)` + `ShowOffNVSE 1.84 (184)`, 10 official base masters, isolated clean-room staging, standalone probe `tools/capture/probes/closefileso_clear_type/closefileso_clear_type_probe.gek` and companion harness-safe `ClearFileCacheShowOff`-only catalog `tools/capture/nvse/catalogs/w4_closefileso_clear_type_20261229.json`; no DLL, PDB, or third-party source consulted]: `toClearType = 0` evicts only the INI cache (`rI0=1`, `vI0=0`, `rJ0=0`, `vJ0=88`), `toClearType = 1` evicts only the JSON cache (`rI1=0`, `vI1=77`, `rJ1=1`, `vJ1=22`), and `toClearType = 2` evicts neither (`rI2=0`, `vI2=77`, `rJ2=0`, `vJ2=88`); the `CloseFileSO` alias behaves identically (`rCI1=0`, `rCJ1=1`, `rCJ2=0`), and the read-only catalog probe matches (`rI1=0`, `vI1=77`, `rJ1=1`, `rI2=0`, `rJ2=0`, `rI0=1`, `vI0=0`, `rJ0=0`, `rJ1b=1`).
+  `PROBE|w4_closefileso_t12|rI1=0|vI1=77|rJ1=1|vJ1=22|rI2=0|vI2=77|rJ2=0|vJ2=88`
+  `PROBE|w4_closefileso_t0|rI0=1|vI0=0|rJ0=0|vJ0=88|rCI1=0|rCJ1=1|rCJ2=0`
+  `PROBE|w4_closefileso_clear_type|rI1=0|vI1=77|rJ1=1|rI2=0|rJ2=0|rI0=1|vI0=0|rJ0=0|rJ1b=1`
 
 ## Wave 2 Top-20 Real-Mod Review Live Observations (2026-12-29)
 

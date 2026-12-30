@@ -719,6 +719,10 @@ impl Game<'_> {
         if value.is_finite() { value.clamp(0.0, 1.0) } else { 0.0 }
     }
 
+    /// Trigger pressed bitmask (bit 0 = left, bit 1 = right) combining physical
+    /// trigger threshold and `HoldTrigger`. `DisableTrigger` only keeps the game
+    /// from registering the trigger; script functions still register the input
+    /// [documented: DisableTrigger].
     fn trigger_mask(&self) -> u8 {
         let p = &self.jip2.told.pad;
         let left = p.held_triggers[0] || p.triggers[0] >= TRIGGER_PRESS_THRESHOLD;
@@ -745,6 +749,11 @@ impl Game<'_> {
         self.trigger_edges(now);
     }
 
+    /// Update held-trigger history and dispatch `triggerdown` / `triggerup` edges
+    /// (`0` left, `1` right). `DisableTrigger` only keeps the game from registering
+    /// the trigger; script functions and trigger handlers still register the input
+    /// [documented: DisableTrigger; SetOnTriggerDownEventHandler;
+    /// SetOnTriggerUpEventHandler].
     fn trigger_edges(&mut self, now: u8) {
         let before = std::mem::replace(&mut self.jip.triggers_held, now);
         let changed = now ^ before;

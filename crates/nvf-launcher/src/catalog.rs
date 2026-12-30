@@ -497,7 +497,7 @@ const OLDER_SCENE_REFLECTIONS_KEY: &str = "scene-reflections";
 /// Reflect the scene was a row of its own, with `scene-reflections` on beside
 /// `authored-reflections` on or absent (its default then, on), reads as
 /// `authored-reflections=Scene`. The same rule as the
-/// game's INI migration `with_older_scene_row` (engine/nvforever/src/settings.rs; a test here
+/// game's INI migration `with_older_scene_row` (engine/nvf-platform/src/settings.rs; a test here
 /// fails when it changes). Only what is read changes: a save writes only the rows the player
 /// changed ([`with_edits`]), so a row left alone keeps the pair in the file and the game reads
 /// Scene from it too; a choice picked is written by its name, which the rule leaves alone.
@@ -917,7 +917,7 @@ mod tests {
         // the words it takes for on, and the name it writes.
         let engine = concat!(env!("CARGO_MANIFEST_DIR"), "/../../engine/");
         let read = |p: &str| std::fs::read_to_string(format!("{engine}{p}")).unwrap_or_else(|e| panic!("{p}: {e}")).replace("\r\n", "\n");
-        let settings = read("nvforever/src/settings.rs");
+        let settings = read("nvf-platform/src/settings.rs") + &read("nvforever/src/platform_rows.rs");
         for line in [
             "add_ini_migration(app, crate::graphics::AUTHORED_REFLECTIONS_KEY, with_older_scene_row);",
             "const OLDER_SCENE_REFLECTIONS_KEY: &str = \"scene-reflections\";",
@@ -926,7 +926,7 @@ mod tests {
             "if (on(crate::graphics::AUTHORED_REFLECTIONS_KEY) || absent(crate::graphics::AUTHORED_REFLECTIONS_KEY)) && on(OLDER_SCENE_REFLECTIONS_KEY) {",
             "fnv_install::ini_set(text, section, crate::graphics::AUTHORED_REFLECTIONS_KEY, graphics::Reflections::Scene.name())",
         ] {
-            assert!(settings.contains(line), "the game's with_older_scene_row changed (engine/nvforever/src/settings.rs): update stored_rows to match; missing {line}");
+            assert!(settings.contains(line), "the game's with_older_scene_row changed (engine/nvf-platform/src/settings.rs): update stored_rows to match; missing {line}");
         }
         assert!(read("nvf-play/src/settings.rs").contains("nvf_settings_layout::parse_switch(v)"), "the game's parse_switch no longer hands on to nvf_settings_layout's, which stored_rows uses");
         let graphics = read("nvforever/src/graphics.rs");

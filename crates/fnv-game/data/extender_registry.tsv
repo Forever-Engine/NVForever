@@ -304,7 +304,7 @@ cccsettrait	nvse_unlisted	implemented	Trait 0 recomputes the avatar slot health,
 cccsms	nvse_unlisted	stub	Returns 0 and sends no message, ignoring subject and arguments.
 ccctaskpackageflags	nvse_unlisted2	stub	Shared fallback returns 0 without reading arguments or changing state.
 ceil	script	implemented	Rounds up to an integer.
-centeroncellalt	nvse_itr2	stub	Reports success by forwarding to CenterOnCell but performs no cell travel in the game layer.
+centeroncellalt	nvse_itr2	partial	Resolves cell by EditorID/FormID and emits ConsoleRequest::CenterOnCell into nvf-play coc travel (console_cell_move is set only when travel succeeds); returns 1 without queuing travel for unknown cell names [observed] and 0 for empty/missing args [design]; live arrival is untested; starting a new session when called from the main menu [documented] is [not built].
 cetcellfactionrank	script	implemented	Returns the required owning-faction rank of the calling reference's parent cell, or 0 when the cell has no owner rank.
 changeradiotrack	nvse_itr1	partial	Bumps radio_skips while a radio track is playing; nvf-play radio::step_itr_radio drains skips to advance injected tracks or skip the active Pip-Boy station line (live audio skip parity is design).
 chartoascii	script	implemented	Returns the ASCII code of a one-character string, or -1 for empty, longer or non-string input.
@@ -321,7 +321,7 @@ cleardeadactors	nvse_jip11	implemented	Disables dead actors in loaded cells exce
 cleardialoguetopicoverrides	nvse_itr2	implemented	Removes the hidden and order rules and returns how many rules were removed which the next dialogue list then reflects.
 cleareyemesh	nvse_itr1	partial	Removes the stored eye mesh pair for an EYES form; appearance::sync_eye_meshes syncs to ActorWorld and fnv_actor::resolve restores race default eye meshes on the actor's next Update3D; live visual eye-mesh reload parity remains [design]/[hypothesis].
 clearfalldamagemult	nvse_itr1	implemented	Clears the named actor override, or every override plus the global multiplier with no actor. The fall damage path reads the remaining multiplier.
-clearfilecacheshowoff	mod_files	partial	Evicts matching INI and JSON cache entries together, ignoring toClearType.
+clearfilecacheshowoff	mod_files	partial	Evicts matching INI (toClearType 0, Data\Config\ INI base) or JSON (toClearType 1, game root folder) ShowOff cache entries by exact canonical key [documented: GECK wiki ClearFileCacheShowOff; observed 2026-12-29]; other types return 0 (unprobed path-normalization edge cases remain partial).
 clearhotkey	nvse_other	partial	Clears a script hotkey without changing the live hotkey wheel.
 clearjipsaveddata	nvse_jip10	partial	Variable and link cleanup spans all owners. Only aux variables and RefMaps have scoped filtering.
 clearmedialocationcontrolleroverride	nvse_unlisted2	stub	Always returns 1 without reading arguments or changing state.
@@ -344,8 +344,8 @@ climateaddweathertype	nvse_jip7	partial	WLST insertion or update. Scripts read t
 climateremoveweathertype	nvse_jip7	partial	WLST removal. Scripts read the edit immediately. The sky picks it up on RefreshCurrentClimate or climate change.
 clipboardtostring	nvse_sup5	intentional	Desktop or host integration disabled. Returns a neutral result.
 closeactivemenu	nvse_jip9	implemented	Closes the active menu as the player OK button does, and every open menu when the argument is nonzero.
-closefileso	script	partial	Evicts matching INI and JSON cache entries together, ignoring toClearType.
-coca	nvse_itr2	stub	Reports success by forwarding to CenterOnCell but performs no cell travel in the game layer.
+closefileso	script	partial	Alias for ClearFileCacheShowOff; evicts matching INI (toClearType 0, Data\Config\ INI base) or JSON (toClearType 1, game root folder) ShowOff cache entries by exact canonical key [documented: GECK wiki ClearFileCacheShowOff; observed 2026-12-29] (unprobed path-normalization edge cases remain partial).
+coca	nvse_itr2	partial	Alias of CenterOnCellAlt; resolves cell by EditorID/FormID and emits ConsoleRequest::CenterOnCell into nvf-play coc travel (console_cell_move is set only when travel succeeds); returns 1 without queuing travel for unknown cell names [observed] and 0 for empty/missing args [design]; live arrival is untested; starting a new session when called from the main menu [documented] is [not built].
 comparenames	nvse_misc	partial	Compares firstForm (args[1] or calling ref when omitted) against secondForm (args[0]) lowercased full names (base of ref, including overrides and clones), returning -1/0/1; returns 0 when args[0] is null or either form is unnamed, and -2 when args[0] is non-null and firstForm is null (ext-last-core.md). Case-only renaming and SetRefName reference-name vs base-name precedence remain unverified [hypothesis].
 comparenifblocks	nvse_unlisted2	stub	Allocates an empty list regardless of input.
 comparescripts	nvse_items	stub	Always returns 0, matching observed xNVSE 6.4.9 probes where identical, distinct, and non-script forms all returned 0 (nvse-fourth, w6d4_11) instead of the documented comparison.
@@ -474,7 +474,7 @@ disablenavmeshalt	nvse_gaps	implemented	Marks the specified navigation mesh disa
 disableplayercontrolsalt	nvse_other	review	Locks player-control groups per calling plugin (runtime callers share runtime:ff) for the session; cleared on load and consumed by controls_locked/story_locks/scene_locks/reports. Omitted Pip-Boy locking on DisablePlayerControlsAlt 1 is [observed: nvse-fifth]; other omitted trailing flags taking no-arg defaults [true,true,true,true,false,false,false] is [hypothesis]. Direct non-Ex unit test absent (synthetic.rs tests AltEx).
 disableplayercontrolsaltex	nvse_other	implemented	Applies extended control locks for the calling plugin.
 disablescriptedactivate	nvse_unlisted	partial	Records a per-reference switch. No simulation code reads it.
-disabletrigger	nvse_jip2	partial	Sets the script-visible trigger disable flag. Physical input and trigger events still pass through.
+disabletrigger	nvse_jip2	partial	Sets the trigger disable flag and suppresses gameplay controller trigger input and bindings while script trigger queries and trigger event handlers still register the input ([documented: DisableTrigger]); live FNV controller behavior remains unprobed.
 dismemberlimb	nvse_jip14	implemented	Queues dismemberment of the selected body part with an optional explosion.
 dispatchevent	script	implemented	Dispatches a named event with an optional data map and sender string.
 dispatcheventalt	script	implemented	Dispatches a named event with positional arguments and the optional calling reference.
@@ -482,8 +482,8 @@ dk	script	implemented	Disables the scan code for input queries and controls boun
 donnerreedkuruparty	nvse_ttw	implemented	Marks the calling actor's corpse as eaten (1) or not (0). HasBeenEaten reads the flag.
 dprintv	script	partial	Alias of DebugPrintVar. Source calls print each variable as name: value only while debug mode is on. Compiled bytecode does not dispatch and map formatting is hypothesis.
 drawgraphicstoddstextureandsave	nvse_sup5	stub	Returns 0 without drawing or saving a DDS file.
-dropalt	nvse_gaps	partial	Drops a quantity of one item. List expansion and the clearOwnership argument are ignored.
-dropmealt	nvse_jip3	partial	Drops the requested quantity from an inventory reference but ignores the clearOwnership argument.
+dropalt	nvse_gaps	partial	Drops a quantity (all when omitted or <= 0) of an item or each FormList member, honoring clearOwnership and firing OnDrop (SetEventHandler + item Begin OnDrop); mixed-stack Pick::ANY selection and standalone temp-FLST forms remain [not built].
+dropmealt	nvse_jip3	partial	Drops a quantity (all when omitted or <= 0) from an inventory reference, honoring clearOwnership and firing OnDrop (SetEventHandler + item Begin OnDrop); mixed-stack Pick::ANY selection remains [not built].
 drvadddriver	script	partial	Spawns a driver at the calling vehicle and records a wandering assignment that no live traffic consumes to start a ride. Native argument decoding is deferred.
 drvcontinueride	script	partial	Clears a route-mark wait on the ride. Waits are only set by a host waypoint hook with no live caller, and native decoding is deferred.
 drvdamagevehicle	script	partial	Applies raw health damage to a tracked vehicle, updating condition and wrecking at zero with events. Native argument decoding is deferred. Source and console work.
@@ -571,7 +571,7 @@ enablemenuarrowkeys	nvse_jg7	partial	Clears the menu arrow keys off switch. Menu
 enablenavmeshalt	nvse_gaps	implemented	Marks the specified navigation mesh enabled in the simulation's navigation switches.
 enableplayercontrolsalt	nvse_other	review	Releases the calling plugin's Alt locks (removes empty entry). Zero-arg form tested in synthetic.rs and called in nvse-fifth; omitted trailing flags (1-6 args) taking the all-groups default is [hypothesis].
 enableplayercontrolsaltex	nvse_other	implemented	Releases the calling plugin's extended control locks for the selected controls.
-enabletrigger	nvse_jip2	partial	Clears the script-visible trigger disable flag. Controller input does not use the flag.
+enabletrigger	nvse_jip2	partial	Clears the trigger disable flag and restores gameplay controller trigger input and bindings; live FNV controller behavior remains unprobed.
 endvatscam	nvse_other	partial	Clears VATS mode/targeting state and queues a one-shot engine camera-exit request. No engine caller drains take_end_vats_cam_request, so the engine VATS phase is not ended by it.
 equipitem2	nvse_items	partial	Forwards the item and flag arguments to EquipItem so OnEquip and OnActorEquip fire through equip_events, but the item is resolved to its base form so a specific inventory stack cannot be targeted and no unit test isolates the OnEquip block.
 equipitemalt	nvse_jip	implemented	Equips an item through the scripted equip path, forwarding the lock and message flags.
@@ -693,8 +693,8 @@ getactiveuicomponentname	ui_functions	implemented	Returns the highlighted tile n
 getactoralpha	nvse_jip11	implemented	Returns SetActorAlpha's value for the subject, 1 opaque by default. Tested.
 getactorbaseflagshigh	call	implemented	Returns the high 16 bits of the actor base's ACBS flags, including session setter changes, resolving placed references through leveled carriers to the spawned base.
 getactorbaseflagslow	nvse_plugins	implemented	Returns the low 16 bits of the actor base's ACBS flags, including session setter changes, resolving placed references through leveled carriers to the spawned base.
-getactorcoverinfo	nvse_itr2	partial	Locates a navmesh and triangle. Both cover flags stay false and state stays -1.
-getactorcoverstate	nvse_itr2	stub	Returns -1 for every actor.
+getactorcoverinfo	nvse_itr2	partial	Locates a navmesh and triangle lazily and reports hasCover=0, hasProcedure=0, state=-1 (-1 confirmed outside combat cover; positive state numbers and hasCover vs hasProcedure distinction remain unverified pending a live combat-cover probe).
+getactorcoverstate	nvse_itr2	partial	Returns -1 lazily without building the cover navmesh index (-1 confirmed outside combat cover; positive in-cover state numbers remain unverified pending a live combat-cover probe).
 getactordivebreath	nvse_jip11	intentional	Player breath synced from the engine each frame, full breath on land. NPCs return 0 by design, NPCs do not drown.
 getactoreffecttype	nvse_jg5	implemented	Returns SPEL SPIT type via spell_type (follows clones), -1 for non-effects, tested
 getactorfadestate	nvse_showoff4	partial	Returns 0 for loaded present actors and -1 for unloaded actors or non-actor references (observed fd=0,-1,-1 in rg26_06_showoff_reset_fade_vats). Non-zero actor fade states are not yet tracked in NVForever.
@@ -1167,7 +1167,7 @@ gethairlength	call	implemented	Returns the NPC base LNAM hair length for the arg
 gethandgrip	script	partial	Alias of GetWeaponHandGrip (canonical partial): maps WEAP DNAM grip_animation codes 230-235 to 1-6 and others (default 255) to 0. SetWeaponHandGrip stores raw values, so script-written 1-6 read back as 0; grip table mapping is [hypothesis] with no getter test.
 gethardcorestageeffect	nvse_jip11	implemented	Session override or NEEDS record spell for the stage form, 0 for an unknown stage. Tested.
 gethardcorestagethreshold	nvse_jip2	implemented	Returns the session threshold overriding the authored hardcore need stage threshold, else 0.
-gethardcoretracking	nvse_gaps	implemented	Returns 1 only while Hardcore mode is on and hardcore tracking has not been toggled off, else 0.
+gethardcoretracking	nvse_gaps	implemented	Returns 1 only while Hardcore mode is on and tracking has been paused via ToggleHardcoreTracking 0, else 0 (observed in FNV 1.4.0.525 + JIP 57.30: w6d7p2_25b_hardcore_tracking_toggle 2026-11-25 and w4_toggle_hc_polarity 2026-12-29).
 gethascontact	nvse_jip13	implemented	Tests contact against a reference or form list expanded from the engine physics view.
 gethascontactbase	nvse_jip13	implemented	Tests contact by the contacting reference's base form or list, from the engine physics view.
 gethascontacttype	nvse_jip13	partial	Tests contact using nvse_jip9::type_code (only 19 record types), not GetType's full 121-type form_type_code table; misses STAT (32), SCOL (33), MSTT (34), CLOT (26), TREE (37), PROJ (51), ARMA (24), etc. CREA 43 is also a hypothesis and this spelling is untested in jip13.rs.
@@ -1706,10 +1706,11 @@ getspellusagenumex	nvse_showoff5	implemented	usage-monitor count times magnitude
 getspread	script	partial	Reads DNAM spread including session edits, but SetWeaponSpread does not change shot spread in combat, which uses the authored record value.
 getstaticform	nvse_pp	implemented	Returns the base form the given form instance or reference was made from (the form itself when it is not an instance), or 0 with no form.
 getstencilpropertyvalue	nvse_jg_nif	partial	Reads unpacked NiStencilProperty items 0-7 from the scene mirror. Items 0/4/5 bit positions are hypothesis and pc is ignored.
-getstoredammoform	nvse_vheyes	stub	Always returns a null form. No stored ammo history is available.
-getstoredammorounds	nvse_vheyes	stub	Always returns -1. No stored ammo history is available.
-getstoredammotype	nvse_vheyes	stub	Always returns a null form. No stored ammo history is available.
-getstoredclip	nvse_vheyes	stub	Always returns -1. No stored ammo history is available.
+getstoredammo	nvse_vheyes	partial	Reads engine-published Combat::chosen_ammo (persisted in EngineSnapshot::chosen_ammo) for player weapon inventory references when TweakSettings::keep_chosen_ammo (bRememberWeaponAmmos) is enabled, returning 0 otherwise.
+getstoredammoform	nvse_vheyes	partial	Reads engine-published Combat::chosen_ammo (persisted in EngineSnapshot::chosen_ammo) for player weapon inventory references when TweakSettings::keep_chosen_ammo (bRememberWeaponAmmos) is enabled, returning 0 otherwise.
+getstoredammorounds	nvse_vheyes	partial	Gated on both TweakSettings::keep_chosen_ammo (bRememberWeaponAmmos) and keep_chosen_ammo_include_count ([Remember Weapon Ammos] bIncludeCount) for player weapon inventory references; returns -1 (no data) until engine per-weapon magazine-count persistence is implemented [design].
+getstoredammotype	nvse_vheyes	partial	Reads engine-published Combat::chosen_ammo (persisted in EngineSnapshot::chosen_ammo) for player weapon inventory references when TweakSettings::keep_chosen_ammo (bRememberWeaponAmmos) is enabled, returning 0 otherwise.
+getstoredclip	nvse_vheyes	partial	Gated on both TweakSettings::keep_chosen_ammo (bRememberWeaponAmmos) and keep_chosen_ammo_include_count ([Remember Weapon Ammos] bIncludeCount) for player weapon inventory references; returns -1 (no data) until engine per-weapon magazine-count persistence is implemented [design].
 getstringgamesetting	nvse_misc	implemented	Returns a string game setting or empty text for a missing or non-string setting.
 getstringhash	nvse_jip12	stub	Returns 0 for every input. The hash algorithm is unresolved.
 getstringinisetting	nvse_settings	implemented	Reads the named Category:Name INI value case-insensitively from the host's INI texts for the session and fails the call when no file has it. ISize W and H read the live window size instead.
@@ -2691,7 +2692,7 @@ setarmorconditionpenalty	nvse_jip7	partial	Returns the prior value and the scrip
 setarmordt	call	partial	Changes script-visible armor DT. Worn armor calculations and Pip-Boy displays use static values.
 setarmorrct	nvse_jip7	partial	GetArmorRCT reads BMCT. Engine ragdoll templates still load the ESM BMCT path
 setattackanim	script	implemented	Alias of SetWeaponAttackAnimation. Sets the attack animation for this session by its place in the getter's list or by the record code. The attack clip played follows it, for the player and NPCs.
-setattackdamage	call	partial	Updates the weapon damage field for script queries and calculated damage. The simulation's base damage is unchanged.
+setattackdamage	call	partial	Updates the weapon base damage for script queries, calculated damage, simulation item overrides, and live combat weapon stats; session-only persistence and unprobed edge cases remain partial.
 setautomove	nvse_jg9	implemented	Sets the player's auto move for the engine controls and reads back through GetAutoMove in the same frame. A non-integer argument returns 0.
 setavalt	nvse_jg6	implemented	Alias of SetActorValueAlt: sets the coded actor value's base via the watched vanilla SetAV handler and records the pre-first-set base for UnsetAV. Out-of-range codes are rejected without change.
 setbarterpricemult	nvse_jip12	implemented	Sets the buying or selling multiplier for the open trade only, with buying at least 1 and selling at most 1. The menu reprices with it and closing clears it. Tested.
@@ -3251,7 +3252,7 @@ setspeedmult	nvse_jip2	implemented	Sets the calling actor's SpeedMult through th
 setspread	script	partial	Alias of SetWeaponSpread. Stores the DNAM spread read by the getter only. That field is unused for live spread, which uses minimum spread from the authored weapon stats.
 setstagealt	nvse_jip10	implemented	Sets the stage like SetStage and makes GetStage return it even below the highest completed stage without clearing higher done stages.
 setstencilpropertyvalue	nvse_jg_nif	partial	Writes items 0-7 to the mirror, but only item 1 draw mode changes the drawn material (culling). Items 0 and 2-7 are mirrored only and pc is ignored.
-setstickdisabled	nvse_jip2	partial	Stores the disabled stick state for scripts without suppressing controller movement.
+setstickdisabled	nvse_jip2	partial	Sets or clears the disabled stick state and suppresses gameplay controller left/right stick input while script stick getters still read the stick ([design]); live FNV controller behavior remains unprobed.
 setstringgamesettingex	nvse_rest	partial	Applies a Name|Value string to a string game setting through the console setter, but discards the setter's error so unknown names and non-string settings fail silently with no change reported.
 setstringinisetting	nvse_settings	review	Updates an existing name:category INI key for the session only and returns 0, leaving missing keys untouched. Whether the original creates a missing key is [hypothesis] and unproven.
 setstringsetting	nvse_rest	implemented	Sets a string game setting for the session after a typed name and value check, failing the call for missing, mistyped or non-string settings. Readers see the new text immediately.
@@ -3442,7 +3443,7 @@ startnewgame	nvse_itr2	partial	Sets a request flag and returns 1. No engine code
 stewiegetvalue	nvse_small	implemented	Reads a Stewie Tweaks setting from the effective configuration.
 stewval	nvse_small	implemented	Reads a Stewie Tweaks setting from the effective configuration.
 stopholotape	nvse_jg9	review	Stops the playing holotape via engine holotape player with stop sound unless arg is 0 (tested in jg9.rs). Stopping without running a Voice note's end script remains [hypothesis].
-stopidle	nvse_plugins	partial	Stops the actor's idles together even when a specific idle form is supplied.
+stopidle	nvse_plugins	implemented	Stops the actor's active and pending idles unconditionally, with or without a trailing form argument, matching live FNV 1.4.0.525 + JIP LN 57.30 probe w4_stopidle_specific_form.
 stopscriptwaiting	nvse_ttw	review	Drops waiting entry from g.jip.waits so the block runs from its start next cycle. Whether the original runs the rest of the block instead is [hypothesis] and unverified.
 stopsound	nvse_sound	implemented	Stops outstanding plays of the specified sound, leaving later requests unaffected.
 stopsound3dfrompath	nvse_jg9	review	Stops sounds played from a Data path at the calling ref with fade; live probes w6d3_39, rg26_03, and w2_18_rad_region_sound3d confirmed return 0 across idle, after a play call that returned 1 on the calling ref, other ref, and fade calls. Audible cessation, other-ref isolation, and fade-out behavior remain [hypothesis].
@@ -3525,7 +3526,7 @@ toggledepthclear	nvse_unlisted2	stub	Shared fallback returns 0 without reading a
 toggledetectionfix	nvse_unlisted	partial	Records a per-reference switch. No simulation code reads it.
 toggledisablesaves	nvse_jg7	implemented	Disables saving for the calling script's plugin until that plugin re-enables it or a save is loaded.
 togglefirstperson	nvse_gaps	implemented	Requests first-person (1) or third-person (0) view, applied by the engine on its next frame.
-togglehardcoretracking	nvse_jip2	partial	Changes the reported tracking flag but does not pause Hardcore needs accumulation.
+togglehardcoretracking	nvse_jip2	review	Pauses/resumes Hardcore H2O/FOD/SLP accumulation (session-only, preserving sleep recovery [design]) and flips GetHardcoreTracking (1 only in Hardcore while paused, per w6d7p2_25b_hardcore_tracking_toggle and w4_toggle_hc_polarity); post-chargen needs-delta/sleep-recovery verification remains open.
 togglehiteffects	nvse_unlisted2	partial	Updates and returns the previous switch value. No effects renderer consumes it.
 togglehudcursor	nvse_jip9	implemented	Returns the previous HUD cursor state and can enable it outside menus.
 toggleignorelockeddoors	nvse_unlisted	partial	Records a per-reference switch. No simulation code reads it.

@@ -818,7 +818,14 @@ pub fn sync(home: &EngineHome, game: &GameInstall) -> Result<PluginSync, Install
         Err(e) => return Err(InstallError::Io(path, e)),
     };
     let mods = home.mods();
-    let found = mod_plugin_map(&mods);
+    let mut found = mod_plugin_map(&mods);
+    let overwrite = home.overwrite();
+    if overwrite.is_dir() {
+        let over_map = std::sync::Arc::make_mut(&mut found);
+        for (name, path) in plugins_in_tree(&overwrite) {
+            over_map.insert(name.to_ascii_lowercase(), path);
+        }
+    }
     let present = present_plugins_in(game, &found)?;
     let added = list.add_new(&present);
     let written = !added.is_empty() || !path.exists();
@@ -1308,6 +1315,32 @@ mod layer_tests {
         for name in ["Real Mod", "Configurable Stuff", "NVSE Plugins Pack", "Separator Mod", "Data"] {
             assert!(!not_a_mod_folder(name), "{name}");
         }
+    }
+
+    #[test]
+    fn sync_discovers_plugins_in_overwrite_folder() {
+        let t = std::env::temp_dir().join(format!("nvf-sync-overwrite-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&t);
+        let home = crate::EngineHome::new(t.join("home"));
+        let game_root = t.join("FNV");
+        let data = game_root.join("Data");
+        std::fs::create_dir_all(&data).unwrap();
+        std::fs::create_dir_all(home.overwrite().join("Sub.mohidden")).unwrap();
+        std::fs::create_dir_all(home.overwrite().join("SUB.MOHIDDEN")).unwrap();
+        std::fs::write(data.join("FalloutNV.esm"), b"TES4").unwrap();
+        std::fs::write(home.overwrite().join("OverOnly.esp"), b"TES4").unwrap();
+        std::fs::write(home.overwrite().join("Hidden.esp.mohidden"), b"TES4").unwrap();
+        std::fs::write(home.overwrite().join("Sub.mohidden/HiddenSub.esp"), b"TES4").unwrap();
+        std::fs::write(home.overwrite().join("SUB.MOHIDDEN/HiddenSub2.esp"), b"TES4").unwrap();
+        let game = crate::GameInstall::open(&data).unwrap();
+        let s = super::sync(&home, &game).unwrap();
+        assert!(s.present.iter().any(|n| n == "OverOnly.esp"), "present={:?}", s.present);
+        assert!(s.added.iter().any(|n| n == "OverOnly.esp"), "added={:?}", s.added);
+        for hidden in ["Hidden.esp.mohidden", "HiddenSub.esp", "HiddenSub2.esp"] {
+            assert!(!s.present.iter().any(|n| n.eq_ignore_ascii_case(hidden)), "unexpected {hidden} in present={:?}", s.present);
+            assert!(!s.added.iter().any(|n| n.eq_ignore_ascii_case(hidden)), "unexpected {hidden} in added={:?}", s.added);
+        }
+        std::fs::remove_dir_all(&t).ok();
     }
 
     #[test]

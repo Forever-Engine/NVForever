@@ -1092,17 +1092,39 @@ pub(crate) fn call(g: &mut Game, ctx: &RunCtx, name: &str, subject: Option<FormI
                 _ => XVal::Ref(0),
             }
         }
-        // `item [count] [clearOwnership]`: as Drop [documented: DropAlt; observed: gaps3,
-        // nine stimpaks leave eight].
+        // `itemOrList [count] [clearOwnership]`: drops up to `count` (all when omitted
+        // or `<= 0`) of `item` or each member of a FormList, honoring `clearOwnership`
+        // and triggering `OnDrop` [documented: GECK wiki DropAlt; observed: gaps3,
+        // positive quantity drop]; see `docs/spec-notes/jip-drop-alt.md` for [design]
+        // details (repeated FormList entries, pre-`OnDrop` ownership clearing, and
+        // `SetEventHandler` vs item-block dispatch order) and remaining limitations.
         "dropalt" => {
-            let (Some(a), Some(item)) = (subject, form(args, 0)) else { return Some(Ok(zero)) };
-            let n = g.world.item_count(a, item).unwrap_or(0).min(num(args, 1, 1.0).max(1.0) as i32);
-            if n > 0 {
-                g.itr_before_weapon_stack_drop(a, item, n, fnv_sim::inventory::Pick::ANY);
-                if let Ok(made) = g.world.drop_item(a, item, n) {
-                    g.emit(fnv_game::trace::EventKind::ItemRemoved { from: a, item, count: n, silent: false });
-                    for r in made {
-                        fnv_game::functions::objects::note_created(g, r);
+            let (Some(a), Some(target)) = (subject, form(args, 0)) else { return Some(Ok(zero)) };
+            let want = num(args, 1, 0.0) as i32;
+            let clear_owner = num(args, 2, 0.0) != 0.0;
+            let items: Vec<FormId> = if g.unclone_checked(target).and_then(|o| g.data.sig(o)) == Some(*b"FLST") {
+                fnv_game::functions::list_members(g, target)
+            } else {
+                vec![target]
+            };
+            for item in items {
+                let have = g.world.item_count(a, item).unwrap_or(0);
+                let n = if want <= 0 { have } else { want.min(have) };
+                if n > 0 {
+                    g.itr_before_weapon_stack_drop(a, item, n, fnv_sim::inventory::Pick::ANY);
+                    if let Ok(made) = g.world.drop_item(a, item, n) {
+                        g.emit(fnv_game::trace::EventKind::ItemRemoved { from: a, item, count: n, silent: false });
+                        for r in made {
+                            if clear_owner {
+                                if let Ok(state) = g.world.get(r) {
+                                    state.extra.owner = None;
+                                }
+                                g.showoff.temp_owners.remove(&r);
+                            }
+                            fnv_game::functions::objects::note_created(g, r);
+                            g.dispatch_event("OnDrop", vec![XVal::Ref(a.0), XVal::Ref(r.0)], Some(a));
+                            g.item_event(a, item, fnv_game::game::event::ON_DROP, Some(fnv_script::vm::Value::Ref(a.0)));
+                        }
                     }
                 }
             }
@@ -1637,10 +1659,12 @@ pub(crate) fn call(g: &mut Game, ctx: &RunCtx, name: &str, subject: Option<FormI
             let cap = fnv_game::functions::actor::actor_value(g, a, fnv_game::actor_values::CARRY_WEIGHT).unwrap_or(0.0);
             XVal::Num(if cap > 0.0 { w / cap * 100.0 } else { 0.0 })
         }
-        // Tracking is on while Hardcore is and ToggleHardcoreTracking has not turned it
-        // off [observed: gaps7 hctracking reads 0 in a game that is not Hardcore, where
-        // gaps5 save.hardcore reads 0, issue #2130].
-        "gethardcoretracking" => yes(g.hardcore() && !g.jip2.hardcore_tracking_off),
+        // Reads 1 only in Hardcore while ToggleHardcoreTracking 0 has paused tracking,
+        // else 0 [observed: gaps7 hctracking reads 0 outside Hardcore (#2130); 2026-11-25
+        // w6d7p2_25b_hardcore_tracking_toggle and 2026-12-29 w4_toggle_hc_polarity in
+        // Hardcore read 0 initially, 1 after ToggleHardcoreTracking 0, and 0 after
+        // ToggleHardcoreTracking 1].
+        "gethardcoretracking" => yes(g.hardcore() && g.jip2.hardcore_tracking_off),
         // `frames "source"` (formatted by the VM, `%r` a new line): the lines run on the
         // calling reference, the player when there is none, at once for 0, else that many
         // frames later [documented: RunScriptSnippet; observed: gaps10, "ModAV Luck 1"

@@ -76,7 +76,7 @@ Graphics, the launcher on High performance [design].
   (`crates/nvf-settings-layout/default-menu.json`, #9903): the page as a player's start on a
   fresh install registers it. A test of the game builds that registry without game data and
   fails when the file is not it, saying how to write it again
-  (`engine/nvforever/src/settings/default_menu.rs`). A row in neither goes by the value in the INI: `1`/`0` a switch, `0.50` a
+  (`engine/nvforever/src/platform_rows/default_menu.rs`). A row in neither goes by the value in the INI: `1`/`0` a switch, `0.50` a
   slider (as a percentage, or the step's words for Difficulty; the words can be typed into it too), anything else text; Kill camera, V.A.T.S. style and the Display rows (Resolution as a Window and a Full screen
   list of the chosen display's sizes, Monitor from the displays Windows lists, Display sync,
   Frame rate limit; `src/display.rs`, words and values the game's)
