@@ -48,6 +48,8 @@ nothing worn (except in the `worn` cases) and has 50,000 Health and full poison 
   `original-full-jip-defaults`, `original-extra` and the `full` and `guns` runs of 5fff421f6 there was some keyboard or
   mouse input to the PC, and a video played on another monitor during NVForever's. Whether any
   input reached a game isn't known. No hit is out of line.
+- **Crashes while closing**: Windows' log shows that the original crashed in `nvse_1_4.dll` as it closed,
+  after each of its six runs above. Every log had its `DONE` line before that, so no measurement was cut short.
 - **Small losses**: in NVForever's `guns` and `worn` runs the player also lost tiny amounts of Health,
   frame by frame, in the first seconds of the first case: 33.94 in all in `nvforever-5fff421f6-guns`, about 1 in
   the runs of 0.10.2. They blur that case (16.10 to 16.14 in place of 16.06). The cause was not looked into.
@@ -75,11 +77,16 @@ nothing worn (except in the `worn` cases) and has 50,000 Health and full poison 
    meanwhile.
 3. With JIP LN's defaults: `run_original.py C:\CreatureDT short --jip-defaults`, about 45 seconds.
 
+The copy's settings must name your graphics card. The script takes the name from your own
+`Documents\My Games\FalloutNV\FalloutPrefs.ini`, which it only reads; without one there, start the game
+once from Steam or add `--device "<name>"`. It stops if the game opens its launcher all the same, and closes that launcher.
+
 The scripts start a new game, travel to the runway and close the game by themselves. The window is
 800x600, so the frame rate can differ from the first runs'.
 
-**Not tried with the game yet:** `run_original.py`. The runs above were started by another script of
-ours; so far this one was only tried on a stand-in folder (`tests/test_creature_dt.py`).
+**`run_original.py` has not finished a run yet.** The runs above were started by another script of
+ours. Its first try with the game failed (below); the version here was only tried on a stand-in
+folder (`tests/test_creature_dt.py`).
 
 **What counts as agreement**: at 30 DR and 20 DT the radscorpion takes 22 (64 on a critical) with
 JIP's patches off, and 28 (70) with its defaults. The amounts don't vary, so one hit of each is
@@ -110,5 +117,8 @@ None of these is used.
 - The worn cases of `original-extra`: no DT applied, 60 a hit. The script had set DamageThreshold to 0
   with `SetAV` before the armor went on. The last case of `original-worn` repeats this on purpose,
   with the same result.
+- `run_original.py`, first try, 9:34 PM: the game quit before its main menu and opened its launcher, and
+  the launcher rewrote the user's own `FalloutPrefs.ini` with the same content. The copy's settings had no
+  `sD3DDevice` line, unlike those of the runs above; that this was the cause is a [hypothesis].
 - NVForever, first try from the start house: `MoveToCell` doesn't move the player there. Started
   outdoors instead.

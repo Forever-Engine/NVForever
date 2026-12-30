@@ -5,6 +5,7 @@ import io
 import re
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 FOLDER = Path(__file__).resolve().parent.parent / "creature_dt"
@@ -138,14 +139,53 @@ class Runner(unittest.TestCase):
             old.parent.mkdir(parents=True)
             old.write_text("", encoding="ascii")
             ini = game / "Data/NVSE/Plugins/jip_nvse.ini"
-            run_original.prepare(game, "guns", False)
+            run_original.prepare(game, "guns", False, '"Card 1"')
             self.assertIn("iFPSClamp=0", (game / "Fallout.ini").read_text("cp1252"))
+            self.assertEqual(run_original.device_in(game / "FalloutPrefs.ini"), '"Card 1"')
             self.assertIn("bIgnoreDTDRFix=0", ini.read_text("ascii"))
             self.assertIn("gun laser DR 30", (old.parent / "lk_start.gek").read_text("ascii"))
             self.assertFalse(old.exists())
-            run_original.prepare(game, "short", True)
+            run_original.prepare(game, "short", True, '"Card 1"')
             self.assertFalse(ini.exists())
             self.assertIn("iFPSClamp=3", (game / "Fallout_default.ini.before-creature-dt").read_text("cp1252"))
+
+    def test_where_the_graphics_card_comes_from(self):
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(run_original, "documents", return_value=Path(d, "docs")):
+            game, own = Path(d, "game"), Path(d, "docs/My Games/FalloutNV/FalloutPrefs.ini")
+            game.mkdir()
+            own.parent.mkdir(parents=True)
+            with self.assertRaisesRegex(SystemExit, "sD3DDevice"):
+                run_original.find_device(game)
+            own.write_text('[Display]\nsD3DDevice="Own card"\n', encoding="cp1252")
+            saved = own.read_bytes()
+            self.assertEqual(run_original.find_device(game), '"Own card"')
+            (game / "FalloutPrefs.ini").write_text('[Display]\nsD3DDevice=""\n', encoding="cp1252")
+            self.assertEqual(run_original.find_device(game), '"Own card"')
+            (game / "FalloutPrefs.ini").write_text('[Display]\nsD3DDevice="Copy card"\n', encoding="cp1252")
+            self.assertEqual(run_original.find_device(game), '"Copy card"')
+            self.assertEqual(run_original.find_device(game, "Given"), '"Given"')
+            self.assertEqual(own.read_bytes(), saved)
+
+    def launcher(self, parent):
+        """The game (id 10) goes at once and a launcher (id 20) comes; another (id 5) was open before. What gets closed, and the message."""
+        seen, killed = {"FalloutNV.exe": iter([{10}]), "FalloutNVLauncher.exe": iter([{5}, {5}])}, []
+        later = {"FalloutNV.exe": set(), "FalloutNVLauncher.exe": {5, 20}}
+        run = mock.Mock(side_effect=lambda cmd, **_: killed.append(cmd))
+        with tempfile.TemporaryDirectory() as d, contextlib.redirect_stdout(io.StringIO()), \
+                mock.patch.object(run_original, "processes", lambda name: next(seen[name], later[name])), \
+                mock.patch.object(run_original, "parent", return_value=parent), mock.patch.object(run_original.time, "sleep"), \
+                mock.patch.object(run_original.subprocess, "run", run), mock.patch.object(run_original.subprocess, "Popen"):
+            with self.assertRaises(SystemExit) as stop:
+                run_original.play(Path(d), "guns")
+        return killed, str(stop.exception)
+
+    def test_only_a_launcher_of_its_own_game_is_closed(self):
+        killed, said = self.launcher(parent=10)
+        self.assertEqual(killed, [["taskkill", "/F", "/PID", "20"]])
+        self.assertIn("It was closed", said)
+        killed, said = self.launcher(parent=4)
+        self.assertEqual(killed, [])
+        self.assertIn("close it yourself", said)
 
     def test_its_jobs_exist(self):
         self.assertLessEqual(set(run_original.JOBS), set(make_scripts.JOBS))
