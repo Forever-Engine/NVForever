@@ -163,6 +163,10 @@ and the [Render FX design](../design/code-mods-0.3.md) for the budgets and
   own depth interval and disable distance fog across the entire view. A negative HUD
   z_order at bind time on an orthographic camera places it behind ordinary
   Code Mod overlays. Existing perspective bindings retain their stacking order.
+  For a camera post shader (`render.shader`, API 0.3.1), `mod_view_ray(uv)`
+  points forward at every pixel. When depth is available (`mod_camera.up.w`
+  is 1), `mod_depth(uv)` returns linear reverse depth from 1 at the near plane
+  to 0 at the far plane, without the perspective sky cutoff.
   See [Survey View](../../examples/codemods/survey-view/) for both calls.
 - **Layered PBR material overrides (`render.material`):** `set-material-override-layer` /
   `clear-material-override-layer` (`<= 32` layers/mod) targeting `world-ref`,
