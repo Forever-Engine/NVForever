@@ -75,6 +75,22 @@ password challenges or refusals. Once it accepts a slot, even provisionally,
 a late Welcome for a different slot cannot replace it. A new reliable epoch
 still starts a fresh stream in its own right.
 
+[design] Optional feature 10015 revision 1 distinguishes answers to successive
+rejoins at the same address. After Restarting, Who or loss (including a
+partial profile), a guest that negotiated it picks a fresh nonzero u64 for
+all retries of that exchange. Kind 32 carries that little-endian number
+and one complete Hello, PasswordReply, PasswordRequest, WrongPassword,
+Full or Welcome. The host checks the enclosed request as usual, selects
+the feature again and echoes the number. This correlates replies only.
+Admission, profiles, kicks and incompatibility keep their existing checks.
+
+Initial joins, moves to another address and links without agreement use
+plain packets. After four seconds of silence alternate numbered retries
+with plain Hellos for an older replacement host. After the first probe,
+plain answers can arrive across retries, but a Welcome selecting 10015
+must still match the number. Legacy replies lack this freshness check.
+Once a Welcome is accepted, even provisionally, ignore Full and WrongPassword.
+
 Required feature 7452 revision 1 keeps family 256 and the Hello layout.
 After admission and feature selection, a password-protected host sends
 PasswordRequest (kind 43, u64 refusal proof) before assigning or reusing a
