@@ -406,7 +406,7 @@ pub struct PeerPose {
     pub actor_ref: Option<u32>,
 }
 
-/// Engine bridge trait implemented by `nvf_play::codemod_p3a::Phase3aBridge`
+/// Engine bridge trait implemented by `nvf_codemods::codemod_p3a::Phase3aBridge`
 /// (and test doubles in `fnv-codemod` unit tests).
 pub trait Phase3aHost: Send + Sync {
     fn apply_actions(&self, actions: &[Phase3aAction]);

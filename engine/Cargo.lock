@@ -439,7 +439,7 @@ dependencies = [
  "futures-lite",
  "parking",
  "polling",
- "rustix 1.1.5",
+ "rustix 1.1.6",
  "slab",
  "windows-sys 0.61.2",
 ]
@@ -2396,7 +2396,7 @@ dependencies = [
  "io-lifetimes 3.0.2",
  "ipnet",
  "maybe-owned",
- "rustix 1.1.5",
+ "rustix 1.1.6",
  "rustix-linux-procfs",
  "windows-sys 0.61.2",
  "winx",
@@ -2411,7 +2411,7 @@ dependencies = [
  "cap-primitives",
  "io-extras",
  "io-lifetimes 3.0.2",
- "rustix 1.1.5",
+ "rustix 1.1.6",
 ]
 
 [[package]]
@@ -4072,7 +4072,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7faf4684e58845f735514afb09ff7404ab7c26faf9f4d84dbc783a691256ee07"
 dependencies = [
  "io-lifetimes 2.0.4",
- "rustix 1.1.5",
+ "rustix 1.1.6",
  "windows-sys 0.61.2",
 ]
 
@@ -4202,7 +4202,7 @@ version = "1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1bd49230192a3797a9a4d6abe9b3eed6f7fa4c8a8a4947977c6f80025f92cbd8"
 dependencies = [
- "rustix 1.1.5",
+ "rustix 1.1.6",
  "windows-link",
 ]
 
@@ -5446,7 +5446,7 @@ version = "0.6.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "57804b2c9b69967f1536a56f86297e367a33b19e98852ed624b84551cdbc0d90"
 dependencies = [
- "rustix 1.1.5",
+ "rustix 1.1.6",
 ]
 
 [[package]]
@@ -5890,6 +5890,44 @@ dependencies = [
 ]
 
 [[package]]
+name = "nvf-codemods"
+version = "0.10.1"
+dependencies = [
+ "bevy",
+ "fnv-actor",
+ "fnv-codemod",
+ "fnv-collide",
+ "fnv-combat",
+ "fnv-dds",
+ "fnv-esm",
+ "fnv-extender",
+ "fnv-game",
+ "fnv-install",
+ "fnv-nif",
+ "fnv-phys",
+ "fnv-save",
+ "fnv-script",
+ "fnv-sim",
+ "fnv-ui",
+ "fnv-util",
+ "fnv-vfs",
+ "fnv-voice",
+ "fnv-world",
+ "nvf-assets",
+ "nvf-base",
+ "nvf-coop",
+ "nvf-play",
+ "nvf-settings-layout",
+ "semver",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "toml",
+ "tracing-subscriber",
+ "wat",
+]
+
+[[package]]
 name = "nvf-coop"
 version = "0.10.1"
 dependencies = [
@@ -5953,10 +5991,67 @@ dependencies = [
 ]
 
 [[package]]
+name = "nvf-minigames"
+version = "0.10.1"
+dependencies = [
+ "bevy",
+ "bevy_winit",
+ "fnv-actor",
+ "fnv-esm",
+ "fnv-extender",
+ "fnv-font",
+ "fnv-game",
+ "fnv-phys",
+ "fnv-sim",
+ "fnv-util",
+ "nvf-assets",
+ "nvf-base",
+ "nvf-play",
+ "rand_chacha",
+ "rand_core 0.9.5",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "nvf-nat"
 version = "0.10.1"
 dependencies = [
  "sha2 0.10.9",
+]
+
+[[package]]
+name = "nvf-platform"
+version = "0.10.1"
+dependencies = [
+ "ash",
+ "bevy",
+ "bevy_egui",
+ "bevy_winit",
+ "clap",
+ "fnv-font",
+ "fnv-install",
+ "fnv-save",
+ "fnv-util",
+ "fnv-world",
+ "jni 0.21.1",
+ "libc",
+ "mimalloc",
+ "nvf-assets",
+ "nvf-build",
+ "nvf-cli",
+ "nvf-codemods",
+ "nvf-dlss-files",
+ "nvf-play",
+ "nvf-tool-kit",
+ "rfd",
+ "serde_json",
+ "tempfile",
+ "toml",
+ "uuid",
+ "wgpu",
+ "windows-sys 0.61.2",
+ "winit",
 ]
 
 [[package]]
@@ -5968,7 +6063,6 @@ dependencies = [
  "bevy_winit",
  "directories",
  "fnv-actor",
- "fnv-codemod",
  "fnv-collide",
  "fnv-combat",
  "fnv-dds",
@@ -6001,7 +6095,6 @@ dependencies = [
  "rand_core 0.9.5",
  "rfd",
  "rodio",
- "semver",
  "serde",
  "serde_json",
  "serde_path_to_error",
@@ -6009,7 +6102,6 @@ dependencies = [
  "tempfile",
  "toml",
  "tracing-subscriber",
- "wat",
  "windows-sys 0.61.2",
 ]
 
@@ -6207,9 +6299,12 @@ dependencies = [
  "nvf-assets",
  "nvf-build",
  "nvf-cli",
+ "nvf-codemods",
  "nvf-coop",
  "nvf-coop-voice",
  "nvf-dlss-files",
+ "nvf-minigames",
+ "nvf-platform",
  "nvf-play",
  "nvf-play-photo",
  "nvf-rtgi",
@@ -7001,7 +7096,7 @@ dependencies = [
  "concurrent-queue",
  "hermit-abi",
  "pin-project-lite",
- "rustix 1.1.5",
+ "rustix 1.1.6",
  "windows-sys 0.61.2",
 ]
 
@@ -7619,9 +7714,9 @@ dependencies = [
 
 [[package]]
 name = "rustix"
-version = "1.1.5"
+version = "1.1.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "891efababe418670775f199f0d233d84843c227a0949a883ce15b37c78d6629d"
+checksum = "e5e76742e5294153d4dde1207dbec5bdd81eef6fabdc0d2118babadabfd858aa"
 dependencies = [
  "bitflags 2.13.2",
  "errno",
@@ -7637,7 +7732,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2fc84bf7e9aa16c4f2c758f27412dc9841341e16aa682d9c7ac308fe3ee12056"
 dependencies = [
  "once_cell",
- "rustix 1.1.5",
+ "rustix 1.1.6",
 ]
 
 [[package]]
@@ -8348,7 +8443,7 @@ dependencies = [
  "fastrand",
  "getrandom 0.4.3",
  "once_cell",
- "rustix 1.1.5",
+ "rustix 1.1.6",
  "windows-sys 0.61.2",
 ]
 
@@ -9098,7 +9193,7 @@ dependencies = [
  "once_cell",
  "postcard",
  "pulley-interpreter",
- "rustix 1.1.5",
+ "rustix 1.1.6",
  "semver",
  "serde",
  "serde_derive",
@@ -9213,7 +9308,7 @@ version = "51.0.2"
 dependencies = [
  "cc",
  "libc",
- "rustix 1.1.5",
+ "rustix 1.1.6",
  "wasmtime-environ",
  "wasmtime-internal-versioned-export-macros",
  "windows-sys 0.61.2",
@@ -9289,7 +9384,7 @@ dependencies = [
  "futures",
  "libc",
  "rand",
- "rustix 1.1.5",
+ "rustix 1.1.6",
  "rustix-linux-procfs",
  "thiserror 2.0.21",
  "tokio",
@@ -9343,7 +9438,7 @@ checksum = "38a91b4eaddff87b1cd1074985e3713da4af2c49742d1b356b2c01670a67a078"
 dependencies = [
  "cc",
  "downcast-rs 1.2.1",
- "rustix 1.1.5",
+ "rustix 1.1.6",
  "scoped-tls",
  "smallvec",
  "wayland-sys",
@@ -9356,7 +9451,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e3c36a0f861ad76d0901f2800b46321410d9f73f2ea88aac0650d86c32688073"
 dependencies = [
  "bitflags 2.13.2",
- "rustix 1.1.5",
+ "rustix 1.1.6",
  "wayland-backend",
  "wayland-scanner",
 ]
@@ -9378,7 +9473,7 @@ version = "0.31.14"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4a52d18780be9b1314328a3de5f930b73d2200112e3849ca6cb11822793fb34d"
 dependencies = [
- "rustix 1.1.5",
+ "rustix 1.1.6",
  "wayland-client",
  "xcursor",
 ]
@@ -10255,7 +10350,7 @@ dependencies = [
  "libc",
  "log",
  "os_pipe",
- "rustix 1.1.5",
+ "rustix 1.1.6",
  "thiserror 2.0.21",
  "tree_magic_mini",
  "wayland-backend",
@@ -10313,7 +10408,7 @@ dependencies = [
  "libc",
  "libloading",
  "once_cell",
- "rustix 1.1.5",
+ "rustix 1.1.6",
  "x11rb-protocol",
 ]
 

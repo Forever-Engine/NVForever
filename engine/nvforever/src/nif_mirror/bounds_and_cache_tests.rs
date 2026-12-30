@@ -181,6 +181,7 @@ fn mirror_published_cache_skips_unchanged_and_invalidates_on_transform_or_hidden
     let forms = Box::leak(Box::<fnv_sim::FormStore>::default());
     let refs = Box::leak(Box::<fnv_sim::RefTable>::default());
     let mut game = crate::outfits::tests::game(fnv_sim::World::new(forms, refs, Default::default()));
+    game.scene.set_needs_bounds(true);
     game.scene.watch(FormId(R));
 
     let root = app
@@ -1513,4 +1514,224 @@ fn remove_inserted_unwraps_parent_helper_and_preserves_original_nodes() {
     assert!(app.world().get_entity(head).is_ok(), "original Bip01 Head must survive parent unwrap");
     assert_eq!(app.world().get::<ChildOf>(head).map(|p| p.parent()), Some(root), "Bip01 Head must be restored to Root");
     assert!(app.world().get_entity(preexisting).is_ok(), "pre-existing node without InsertedNode must never be despawned");
+}
+
+#[test]
+fn mirror_in_place_tier2_skips_unrelated_material_edits_and_preserves_static_metadata() {
+    const R: u32 = 0x0012_555B;
+    let mut app = App::new();
+    app.init_resource::<Assets<NifMaterial>>();
+    app.init_resource::<Assets<Mesh>>();
+
+    let make_mat = |spec: [f32; 3], alpha: f32| {
+        let mut m = NifMaterial::default();
+        m.base.specular_tint = Color::linear_rgb(spec[0], spec[1], spec[2]);
+        m.base.base_color = Color::srgba(1.0, 1.0, 1.0, alpha);
+        m
+    };
+    let live_handle = app.world_mut().resource_mut::<Assets<NifMaterial>>().add(make_mat([0.2, 0.3, 0.4], 0.75));
+    let unrelated_handle = app.world_mut().resource_mut::<Assets<NifMaterial>>().add(make_mat([0.1, 0.1, 0.1], 1.0));
+
+    let forms = Box::leak(Box::<fnv_sim::FormStore>::default());
+    let refs = Box::leak(Box::<fnv_sim::RefTable>::default());
+    let mut game = crate::outfits::tests::game(fnv_sim::World::new(forms, refs, Default::default()));
+    game.scene.watch(FormId(R));
+    fnv_extender::nvse::call(
+        &mut game,
+        &fnv_game::game::RunCtx::default(),
+        "setmodelpath",
+        Some(FormId(R)),
+        &[fnv_script::vm::XVal::Str("model-in-place.nif".into())],
+    )
+    .unwrap()
+    .unwrap();
+
+    let root = app
+        .world_mut()
+        .spawn((RefVisual(R), Name::new("Root"), Transform::IDENTITY, GlobalTransform::IDENTITY))
+        .id();
+    let static_shape = app
+        .world_mut()
+        .spawn((Name::new("StaticShape"), Transform::from_xyz(1.0, 2.0, 3.0), GlobalTransform::IDENTITY, ChildOf(root)))
+        .id();
+    let live_shape = app
+        .world_mut()
+        .spawn((
+            Name::new("LiveShape"),
+            Transform::IDENTITY,
+            GlobalTransform::IDENTITY,
+            MeshMaterial3d(live_handle.clone()),
+            ChildOf(root),
+        ))
+        .id();
+
+    let mut memory = Memory::default();
+    memory.tables.insert("model-in-place.nif".into(), [("StaticShape".into(), [0.25; 9])].into());
+    memory.props.insert(
+        "model-in-place.nif".into(),
+        [("StaticShape".into(), (Some([4845.0, 128.0]), Some([19840.0, 7.0, 255.0])))].into(),
+    );
+
+    app.insert_resource(CacheTestGame(game))
+        .insert_resource(CacheTestMemory(memory))
+        .add_systems(Update, produce_with_cache);
+
+    let counts = |app: &App| {
+        let mem = &app.world().resource::<CacheTestMemory>().0;
+        (mem.full_rebuilds, mem.fast_updates)
+    };
+
+    // Frame 1: initial full publish.
+    app.update();
+    assert_eq!(counts(&app), (1, 0));
+
+    // Frame 2: mutating an unrelated NifMaterial asset must NOT trigger Tier 2.
+    app.world_mut()
+        .resource_mut::<Assets<NifMaterial>>()
+        .insert(&unrelated_handle, make_mat([0.9, 0.8, 0.7], 0.5))
+        .unwrap();
+    app.update();
+    assert_eq!(counts(&app), (1, 0), "unrelated Assets<NifMaterial> change must stay in Tier 1");
+
+    // Frame 3: transform + NifHidden updates patch the tree in place and preserve static metadata.
+    app.world_mut().get_mut::<Transform>(static_shape).unwrap().translation = Vec3::new(7.0, 8.0, 9.0);
+    app.world_mut().entity_mut(live_shape).insert(NifHidden);
+    app.update();
+    assert_eq!(counts(&app), (1, 1));
+    let s3 = app
+        .world_mut()
+        .resource_mut::<CacheTestGame>()
+        .0
+        .scene
+        .node_for_model(FormId(R), ModelView::Reference, "StaticShape")
+        .unwrap();
+    assert_eq!(s3.translation, [7.0, 8.0, 9.0]);
+    assert_eq!(s3.material, Some([0.25; 9]));
+    let s3_info = s3.info.unwrap();
+    assert_eq!(s3_info.alpha, Some([4845.0, 128.0]));
+    assert_eq!(s3_info.stencil, Some([19840.0, 7.0, 255.0]));
+    assert_eq!(s3_info.identity, Some(SceneIdentity { model: root.to_bits(), node: static_shape.to_bits() }));
+    let l3 = app
+        .world_mut()
+        .resource_mut::<CacheTestGame>()
+        .0
+        .scene
+        .node_for_model(FormId(R), ModelView::Reference, "LiveShape")
+        .unwrap();
+    assert_eq!(l3.flags & 1, 1);
+    let l3_mat = l3.material.expect("live material preserved");
+    assert!((l3_mat[0] - 0.2).abs() < 1e-4 && (l3_mat[7] - 0.75).abs() < 1e-4);
+
+    // Frame 4: mutating the watched shape's own NifMaterial updates it in place.
+    app.world_mut()
+        .resource_mut::<Assets<NifMaterial>>()
+        .insert(&live_handle, make_mat([0.6, 0.5, 0.4], 0.3))
+        .unwrap();
+    app.update();
+    assert_eq!(counts(&app), (1, 2));
+    let l4_mat = app
+        .world_mut()
+        .resource_mut::<CacheTestGame>()
+        .0
+        .scene
+        .node_for_model(FormId(R), ModelView::Reference, "LiveShape")
+        .unwrap()
+        .material
+        .expect("updated live material");
+    assert!((l4_mat[0] - 0.6).abs() < 1e-4 && (l4_mat[7] - 0.3).abs() < 1e-4);
+}
+
+#[test]
+fn model_of_matches_agrees_with_model_of_across_empty_and_overridden_forms() {
+    const R: u32 = 0x0012_555C;
+    let forms = Box::leak(Box::<fnv_sim::FormStore>::default());
+    let refs = Box::leak(Box::<fnv_sim::RefTable>::default());
+    let mut game = crate::outfits::tests::game(fnv_sim::World::new(forms, refs, Default::default()));
+
+    assert_eq!(fnv_game::nif_blocks::model_of(&game, FormId(R)), None);
+    assert!(fnv_game::nif_blocks::model_of_matches(&game, FormId(R), None));
+    assert!(!fnv_game::nif_blocks::model_of_matches(&game, FormId(R), Some("model-a.nif")));
+
+    fnv_extender::nvse::call(
+        &mut game,
+        &fnv_game::game::RunCtx::default(),
+        "setmodelpath",
+        Some(FormId(R)),
+        &[fnv_script::vm::XVal::Str("model-a.nif".into())],
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(fnv_game::nif_blocks::model_of(&game, FormId(R)).as_deref(), Some("model-a.nif"));
+    assert!(fnv_game::nif_blocks::model_of_matches(&game, FormId(R), Some("model-a.nif")));
+    assert!(!fnv_game::nif_blocks::model_of_matches(&game, FormId(R), Some("model-b.nif")));
+    assert!(!fnv_game::nif_blocks::model_of_matches(&game, FormId(R), None));
+}
+
+#[test]
+fn mirror_skips_bounds_when_not_needed_and_rebuilds_when_enabled() {
+    const R: u32 = 0x0012_555D;
+    let mut app = App::new();
+    app.init_resource::<Assets<NifMaterial>>();
+    app.init_resource::<Assets<Mesh>>();
+
+    let forms = Box::leak(Box::<fnv_sim::FormStore>::default());
+    let refs = Box::leak(Box::<fnv_sim::RefTable>::default());
+    let mut game = crate::outfits::tests::game(fnv_sim::World::new(forms, refs, Default::default()));
+    game.scene.set_needs_bounds(false);
+    game.scene.watch(FormId(R));
+
+    let root = app
+        .world_mut()
+        .spawn((RefVisual(R), Name::new("Root"), Transform::IDENTITY, GlobalTransform::IDENTITY))
+        .id();
+    let child = app
+        .world_mut()
+        .spawn((
+            Name::new("Mesh"),
+            Transform::IDENTITY,
+            GlobalTransform::IDENTITY,
+            Aabb::from_min_max(Vec3::splat(-2.0), Vec3::splat(2.0)),
+            ChildOf(root),
+        ))
+        .id();
+
+    app.insert_resource(CacheTestGame(game))
+        .insert_resource(CacheTestMemory::default())
+        .add_systems(Update, produce_with_cache);
+
+    let counts = |app: &App| {
+        let mem = &app.world().resource::<CacheTestMemory>().0;
+        (mem.full_rebuilds, mem.fast_updates)
+    };
+
+    // Frame 1: initial publish skips bounds computation when `needs_bounds` is false.
+    app.update();
+    assert_eq!(counts(&app), (1, 0));
+    let n1 = app
+        .world_mut()
+        .resource_mut::<CacheTestGame>()
+        .0
+        .scene
+        .node_for_model(FormId(R), ModelView::Reference, "Mesh")
+        .unwrap();
+    assert_eq!(n1.info.and_then(|i| i.bound), None);
+
+    // Frame 2: GlobalTransform + Aabb mutations must stay in Tier 1 while bounds are unneeded.
+    app.world_mut().get_mut::<GlobalTransform>(child).unwrap().set_changed();
+    app.world_mut().get_mut::<Aabb>(child).unwrap().set_changed();
+    app.update();
+    assert_eq!(counts(&app), (1, 0), "GlobalTransform/Aabb changes must not trigger Tier 2 when bounds are unneeded");
+
+    // Frame 3: enabling `needs_bounds` invalidates cache and populates bounds immediately.
+    app.world_mut().resource_mut::<CacheTestGame>().0.scene.set_needs_bounds(true);
+    app.update();
+    assert_eq!(counts(&app), (2, 0));
+    let n3 = app
+        .world_mut()
+        .resource_mut::<CacheTestGame>()
+        .0
+        .scene
+        .node_for_model(FormId(R), ModelView::Reference, "Mesh")
+        .unwrap();
+    assert!(n3.info.and_then(|i| i.bound).is_some_and(|b| b[3] > 0.0));
 }

@@ -258,7 +258,7 @@ fn cnd() -> &'static str {
 
 /// The font of every text on the HUD: font 7 [documented: `hudtemplates.xml`;
 /// Fallout_default.ini `sFontFile_7`].
-pub(crate) const FONT: &str = "textures\\fonts\\baked-in_monofonto_large.fnt";
+pub const FONT: &str = "textures\\fonts\\baked-in_monofonto_large.fnt";
 
 const HUD_TEXTURES: &str = "textures\\interface\\hud\\";
 
@@ -579,7 +579,7 @@ fn gather(
     driven: Option<Res<crate::player::ViewDriven>>,
     kill_cam: Option<Res<crate::camera_hooks::KillCamState>>,
     tweaks: Option<Res<crate::tweaks::TweakSettings>>,
-    arm: Option<Res<crate::armwrestle_coop::ArmSeat>>,
+    minigames: Option<Res<crate::minigame_hooks::MinigameState>>,
 ) {
     // [documented: GECK wiki DisablePlayerControls, the movement flag: "HUD is partially
     // disabled: Action Points, Health, Crosshair".]
@@ -602,7 +602,7 @@ fn gather(
     // Nor over an arm-wrestling bout and its result, which the table's own HUD draws
     // (`ArmSeat::hud`): play runs under the match, and Health, AP and the compass sat under
     // the meter [design].
-    let wrestling = arm.is_some_and(|a| a.hud);
+    let wrestling = minigames.is_some_and(|m| m.armwrestle_hud);
     if killcam != view.kill_cam {
         let why = if camera { "the kill camera has the view" } else { "the VATS attacks play" };
         info!("hud: {}", if killcam { format!("hidden: {why}") } else { "back after the kill camera".to_string() });
@@ -951,7 +951,7 @@ impl HudHidden {
 /// itself.
 #[allow(clippy::type_complexity)]
 fn hide_parts(
-    (hidden, fx): (Res<HudHidden>, Option<Res<crate::codemod_p3c::Phase3cBridge>>),
+    (hidden, fx): (Res<HudHidden>, Option<Res<crate::codemod_hooks::CodemodFxHooks>>),
     mut ap_meter: Query<&mut Visibility, (With<ApMeter>, Without<AmmoText>, Without<HpPiece>, Without<ApPiece>, Without<SneakText>, Without<crate::tiles::vanilla::WordsRoot>)>,
     mut ammo: Query<&mut Visibility, (With<AmmoText>, Without<HpPiece>, Without<ApPiece>, Without<SneakText>, Without<crate::tiles::vanilla::WordsRoot>)>,
     mut hp: Query<(&mut Visibility, Has<CompassPiece>), (With<HpPiece>, Without<ApPiece>, Without<SneakText>, Without<crate::tiles::vanilla::WordsRoot>)>,

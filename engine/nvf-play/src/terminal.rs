@@ -651,7 +651,7 @@ fn parse_aid(v: &str) -> Result<Vec<(f32, AidStep)>, String> {
 }
 
 #[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub(crate) struct TerminalDrawSet;
+pub struct TerminalDrawSet;
 
 pub struct TerminalPlugin;
 
@@ -1232,7 +1232,7 @@ type TerminalApplyOut<'w> = (
     MessageWriter<'w, crate::lockpick::LockOpened>,
     ResMut<'w, ReadEntries>,
     Res<'w, MenuRows>,
-    Option<ResMut<'w, crate::codemod_p2b::Phase2bEventQueue>>,
+    Option<ResMut<'w, crate::codemod_hooks::Phase2bEventQueue>>,
     // Optional: a test app without the plugin's messages still runs `apply`.
     Option<ResMut<'w, Messages<TerminalLockedOut>>>,
 );
@@ -1333,8 +1333,8 @@ fn apply(
                         // karma, and the owner's side that sees it turns hostile
                         // (`crate::crime`; the owner, 2026-10-22).
                         opened.write(crate::lockpick::LockOpened { reference: reference.0, owner: None, how: crate::lockpick::OpenedBy::Hacked });
-                        if let Some(q) = p2b_hooks.as_deref_mut().filter(|q| q.wants(crate::codemod_p2b::Phase2bHook::Hack)) {
-                            q.push(crate::codemod_p2b::Phase2bEvent::Hack { reference, granted: true, locked_out: false, guesses: stats.guesses });
+                        if let Some(q) = p2b_hooks.as_deref_mut().filter(|q| q.wants(crate::codemod_hooks::Phase2bHook::Hack)) {
+                            q.push(crate::codemod_hooks::Phase2bEvent::Hack { reference, granted: true, locked_out: false, guesses: stats.guesses });
                         }
                         h.ended = Some(now);
                     }
@@ -1349,8 +1349,8 @@ fn apply(
                                 m.write(TerminalLockedOut { reference: reference.0 });
                             }
                         }
-                        if let Some(q) = p2b_hooks.as_deref_mut().filter(|q| q.wants(crate::codemod_p2b::Phase2bHook::Hack)) {
-                            q.push(crate::codemod_p2b::Phase2bEvent::Hack { reference, granted: false, locked_out: true, guesses: stats.guesses });
+                        if let Some(q) = p2b_hooks.as_deref_mut().filter(|q| q.wants(crate::codemod_hooks::Phase2bHook::Hack)) {
+                            q.push(crate::codemod_hooks::Phase2bEvent::Hack { reference, granted: false, locked_out: true, guesses: stats.guesses });
                         }
                         h.ended = Some(now);
                     }
