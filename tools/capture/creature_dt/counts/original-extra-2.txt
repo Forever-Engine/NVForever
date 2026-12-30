@@ -10,13 +10,13 @@ CHECK 156.984 6 1 0 37001.6 -117160.0 2 0 0 0 50000 0 0 100 2 1 117.6
 CHECK 180.125 7 1 0 37000.3 -117159.6 2 0 0 0 50000 0 0 100 2 1 100.0
 DONE 205.812 8
 
-Giant Radscorpion critical: record 60, 12 hits, 12 blows
+Giant Radscorpion critical: damage 60, 12 hits, 12 blows
   pace by the game's clock, 11 gaps: average 2.45 s, median 2.32 (1.88-3.34)
   pace in real time, 11 gaps: average 1.77 s, median 1.67 (1.36-2.39); the clock ran 1.38 times as fast
   DT 0 critical: lost [120.0] on 6 | rule 120.00
   DT 200 critical: lost [24.0] on 6 | rule 24.00
 
-Giant Radscorpion DR 30: record 60, 9 hits, 11 blows
+Giant Radscorpion DR 30: damage 60, 9 hits, 11 blows
   pace by the game's clock, 10 gaps: average 3.01 s, median 2.96 (1.87-3.97)
   pace in real time, 10 gaps: average 2.16 s, median 2.12 (1.34-2.88); the clock ran 1.39 times as fast
   only between two blows that both hit, 6 gaps: average 3.15 s
@@ -25,7 +25,7 @@ Giant Radscorpion DR 30: record 60, 9 hits, 11 blows
   DT 20 DR 30: lost [22.0] on 3 | rule 22.00 (DT first 28.00; if DR also cut the minimum 22.00)
   DT 200 DR 30: lost [12.0] on 3 | rule 12.00 (DT first 12.00; if DR also cut the minimum 8.40)
 
-Giant Radscorpion Hard DR 30: record 60, 9 hits, 10 blows
+Giant Radscorpion Hard DR 30: damage 60, 9 hits, 10 blows
   pace by the game's clock, 9 gaps: average 2.36 s, median 2.17 (1.71-3.10)
   pace in real time, 9 gaps: average 1.69 s, median 1.56 (1.22-2.22); the clock ran 1.39 times as fast
   only between two blows that both hit, 7 gaps: average 2.37 s
@@ -34,7 +34,7 @@ Giant Radscorpion Hard DR 30: record 60, 9 hits, 10 blows
   DT 20 DR 30: lost [33.0] on 3 | rule 33.00 (DT first 42.00; if DR also cut the minimum 33.00) (difficulty before armor 43.00)
   DT 200 DR 30: lost [18.0] on 3 | rule 18.00 (DT first 18.00; if DR also cut the minimum 12.60) (difficulty before armor 18.00)
 
-Giant Radscorpion: record 60, 12 hits, 13 blows
+Giant Radscorpion: damage 60, 12 hits, 13 blows
   pace by the game's clock, 12 gaps: average 2.65 s, median 2.41 (1.72-3.68)
   pace in real time, 12 gaps: average 1.90 s, median 1.73 (1.23-2.64); the clock ran 1.39 times as fast
   only between two blows that both hit, 10 gaps: average 2.76 s
@@ -42,7 +42,7 @@ Giant Radscorpion: record 60, 12 hits, 13 blows
   DT 0: lost [60.0] on 11 | rule 60.00
   DT 0 critical: lost [120.0] on 1 | rule 120.00
 
-Giant Radscorpion Hard: record 60, 12 hits, 16 blows
+Giant Radscorpion Hard: damage 60, 12 hits, 16 blows
   pace by the game's clock, 15 gaps: average 2.46 s, median 2.42 (1.38-4.24)
   pace in real time, 15 gaps: average 1.77 s, median 1.73 (0.98-3.05); the clock ran 1.39 times as fast
   only between two blows that both hit, 8 gaps: average 2.56 s
@@ -53,18 +53,18 @@ Giant Radscorpion Hard: record 60, 12 hits, 16 blows
   DT 200: lost [18.0] on 2 | rule 18.00 (difficulty before armor 18.00)
   DT 200 critical: lost [36.0] on 1 | rule 36.00 (difficulty before armor 36.00)
 
-Giant Radscorpion Very Hard: record 60, 6 hits, 6 blows
+Giant Radscorpion Very Hard: damage 60, 6 hits, 6 blows
   pace by the game's clock, 5 gaps: average 3.00 s, median 3.14 (2.29-3.68)
   pace in real time, 5 gaps: average 2.15 s, median 2.25 (1.66-2.62); the clock ran 1.39 times as fast
   DT 0: lost [120.0] on 3 | rule 120.00 (difficulty before armor 120.00)
   DT 20: lost [80.0] on 3 | rule 80.00 (difficulty before armor 100.00)
 
-Gecko: record 30, 12 hits, 12 blows
+Gecko: damage 30, 12 hits, 12 blows
   pace by the game's clock, 11 gaps: average 2.39 s, median 2.38 (2.15-2.61)
   pace in real time, 11 gaps: average 1.72 s, median 1.72 (1.55-1.88); the clock ran 1.39 times as fast
   DT 0: lost [30.0] on 12 | rule 30.00
 
-Spore Carrier: record 50, 24 hits, 24 blows
+Spore Carrier: damage 50, 24 hits, 24 blows
   pace by the game's clock, 23 gaps: average 1.35 s, median 1.36 (0.97-1.99)
   pace in real time, 23 gaps: average 0.97 s, median 0.97 (0.70-1.44); the clock ran 1.39 times as fast
   DT 0: lost [50.0] on 4 | rule 50.00

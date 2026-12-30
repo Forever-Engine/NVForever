@@ -19,7 +19,7 @@ Log, fields split by "|":
         Health|DT|DR|PoisonResist|difficulty|creature there and alive|its distance
   FAIL|time|case                         the check failed: the case is skipped (the trial quits)
   JIP|state of three JIP LN patches (GetOptionalPatch), 1 on   missing in NVForever versions without that function
-  CASE|time|case|name|creature damage in its record|difficulty|armor worn|start condition %|player DT|DR|level
+  CASE|time|case|name|creature damage measured at DT 0, DR 0 (0 for guns)|difficulty|armor worn|start condition %|player DT|DR|level
   BLOW|time|case|DT step|distance|player x|y|game clock, s|TimeScale|main loops so far        the creature's GetAnimAction enters 2 or 3 (an attack starts)
   HIT|time|case|DT step|player DT|DR|Health lost   (a loss under 2 is logged but not counted as a hit)
   MORE|critical|JIP's damage of the hit|body armor health|head armor health     belongs to the HIT above it
@@ -37,7 +37,9 @@ NV, HH = "FalloutNV.esm", "HonestHearts.esm"
 SWEEP = [0, 10, 20, 40, 80, 200]
 HITS, CAP = 4, 22        # hits at each DT, and seconds at most
 BODY, HEAD = "15EF66", "15EF67"  # Combat Armor and Helmet, Reinforced Mark 2
-# name, plugin, form, record damage, difficulty (2 Normal, 3 Hard), DT steps, hits per step, seconds per step, worn, condition %
+# The damage is the Health lost at DT 0 and DR 0 on Normal, without a critical, measured in the original: counts/original-full-3.txt has a
+# "DT 0" line for each of the six creatures. The jobs only log it, for the readers; it changes nothing in the game.
+# name, plugin, form, damage measured at DT 0, DR 0, difficulty (2 Normal, 3 Hard), DT steps, hits per step, seconds per step, worn, condition %
 CASES = [("Giant Radscorpion", NV, "14F401", 60, 2, SWEEP, HITS, CAP, 0, 100),
          ("Deathclaw", NV, "14F42C", 125, 2, SWEEP, HITS, CAP, 0, 100),
          ("Cazador", NV, "14F3FE", 50, 2, SWEEP, HITS, CAP, 0, 100),
@@ -49,14 +51,14 @@ CASES = [("Giant Radscorpion", NV, "14F401", 60, 2, SWEEP, HITS, CAP, 0, 100),
          ("Giant Radscorpion Hard DR 30", NV, "14F401", 60, 3, [0, 20, 200], 3, CAP, 0, 100),
          ("Giant Radscorpion critical", NV, "14F401", 60, 2, [100, 200], 6, 30, 0, 100),
          ("Spore Carrier", NV, "E60F7", 50, 2, SWEEP, HITS, CAP, 0, 100)]
-# The spore carrier's own script keeps it unconscious until the player is within 200 units: it is placed close. PlaceAtMe
-# still put it 214 to 223 units away in two runs of the original, so it is moved there too, and the check wants it nearer than CLOSE_MAX.
+# The spore carrier slept on in the two runs of the original where it stood 214 and 223 units away, and struck in those where it stood
+# 51 to 60 away. So it is placed close and moved there too, and the check wants it nearer than CLOSE_MAX (our choice).
 CLOSE, CLOSE_MAX = {"Spore Carrier": 100}, 190
 # The first step's DT is never set: a case starts at DT 0 (its STEP lines begin with the second). So this one ran at DT 0 and 200.
 CRIT = "Giant Radscorpion critical"   # its CritChance is set to 100, to see criticals against the 20% minimum
 DR = {"Giant Radscorpion DR 30": 30, "Giant Radscorpion Hard DR 30": 30}             # case: the player's DamageResist (0 in the others), to tell the order of DT and DR
 NAME = "creaturedt"
-X, Y, Z = 37000, -117160, 6096   # the runway marker 13DA13 (36149, -117388, 6056 in the plugin) plus upstream's offsets 851 228 40
+X, Y, Z = 37000, -117160, 6096   # where MoveTo the runway marker 13DA13 with upstream's offsets 851 228 40 leads
 # The marker is a temporary reference: it exists only once its cell is loaded, so MoveTo comes after a FAR way.
 FAR = [("MoveToCell", f"Player.MoveToCell rWorld {X} {Y} {Z}"), ("console cow", 'Console "cow WastelandNV 9 -29"'), ("CenterOnWorld", "CenterOnWorld WastelandNV 9 -29")]
 NEAR = [("MoveTo marker", "Player.MoveTo rSpot 851 228 40"), ("SetPosEx", f"Player.SetPosEx {X} {Y} {Z}")]
@@ -70,7 +72,7 @@ SHORT = [NAMED["Giant Radscorpion DR 30"], ("Giant Radscorpion", NV, "14F401", 6
 
 
 # guns: an NCR trooper with one gun shoots the player, DT and DR alone and together. The damage before armor is read off the DT 0, DR 0
-# row, so the record's damage is given as 0. The hit's location is logged, since a head hit counts more.
+# row, so the damage is given as 0 here. The hit's location is logged, since a head hit counts more.
 TROOPER = "9A24F"  # NCRTrooperCM
 GUNS = [(f"gun {n} DR {d}", NV, TROOPER, 0, 2, [0, 5], 8, 25, 0, 100) for n in ("10mm", "laser") for d in (0, 30)]
 ARMED = {"gun 10mm": ("434F", "4241"), "gun laser": ("4336", "4485")}  # Weap10mmPistol with Ammo10mm, WeapLaserRifle with AmmoMicroFusionCell

@@ -58,6 +58,8 @@ nothing worn (except in the `worn` cases) and has 50,000 Health and full poison 
   result in the original, and only placed the spore carrier near the player, without moving it there. Both are
   changed now, and those two runs are of today's scripts; the other cases are the same. The scripts of `guns`, `short`, `worn`, `wear` and `wear3` are byte for
   byte what `make_scripts.py` writes today.
+- **Damage** in the output is the Health a creature's blow took at DT 0 and DR 0 on Normal in the original, no critical:
+  the `DT 0` lines of `original-full-3`, all six creatures. For the guns it is not given; their DT 0, DR 0 case shows it.
 - **Cases that aren't valid** are marked `NOT VALID` in the output, with the reason: no hit, cut short, a DT step
   without a hit, or worn armor that gave no DT and didn't wear. No value in the notes comes from one, except that the last
   case of `worn` shows this last fault on purpose.

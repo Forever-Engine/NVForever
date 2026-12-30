@@ -1379,10 +1379,10 @@ and `counts/`. Every hit of the original's runs with JIP's patches off fits one 
 loss = difficulty × part × max(D × (1 − DR) − DT, 0.2 × D)
 ```
 
-D is the damage before armor, on a critical with the critical's damage added (a creature's own
-attack: its damage again). What each part of it was seen on:
+D is the damage before armor, measured as the Health lost at DT 0 and DR 0 on Normal; on a critical
+with the critical's damage added (a creature's own attack: its damage again). What each part of it was seen on:
 
-- **DT, no DR** [observed]: 24 hits each of the giant radscorpion (60), deathclaw (125), cazador
+- **DT, no DR** [observed]: 24 hits each of the giant radscorpion (60 at DT 0), deathclaw (125), cazador
   (50), gecko (30), green gecko (75) and spore carrier (50) at DT 0, 10, 20, 40, 80 and 200,
   Normal. No creature's melee hit skips DT. The radscorpion: 60, 50, 40, 20, 12, 12. NVForever,
   both versions: the same amounts, 144 hits each.
@@ -1408,7 +1408,7 @@ attack: its damage again). What each part of it was seen on:
   | 30, 0 | 11.24 | 11.24 | 8.86 | 8.86 |
   | 30, 5 | **6.24** | **7.74** | **5.86** | **6.75** |
 
-  The laser's Microfusion Cell takes 2 off DT (damage-armour.md §5). A head hit was twice the
+  At DT 5 the laser lost 3, not 5: its Microfusion Cell takes DT down (damage-armour.md §5). A head hit was twice the
   body's, after armor (12.48 and 11.71 at DR 30, DT 5). A second run on the 30th gave the same. A deathclaw's blow that landed
   on the head was not doubled (three hits in the wear runs below). The original's gun criticals added
   22 to D. NVForever 5fff421f6 gave the same figures as 0.10.2, but its first case (10mm, DR 0)
@@ -1416,7 +1416,7 @@ attack: its damage again). What each part of it was seen on:
 - **Difficulty** [observed: radscorpion]: × 1.5 on Hard, × 2 on Very Hard, after DT, DR and the
   minimum: at DT 20 60 and 80, not 70 and 100; at DT 200 on Hard 18. NVForever does the same.
   Other creatures and the easier difficulties are not measured here.
-- **Worn armor** [observed: Combat Armor and Helmet, Reinforced Mark 2, DT 20 + 5]: 25 DT at 100
+- **Worn armor** [observed: Combat Armor and Helmet, Reinforced Mark 2, worn together]: 25 DT at 100
   and 60 % condition in both games (radscorpion 35; at 100 % deathclaw 100). At 30 % the
   original gave 20 DT on four of four hits (40), NVForever 21 falling to 20.5 as the armor wore
   (39.00 to 39.54, a critical 99.36).

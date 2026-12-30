@@ -169,7 +169,7 @@ class Counts(unittest.TestCase):
     def test_todays_full_and_extra_ran_and_every_case_was_valid(self):
         for name, kind in (("original-full-3", "full"), ("original-extra-2", "extra")):
             text = (FOLDER / "counts" / f"{name}.txt").read_text(encoding="utf-8")
-            self.assertEqual(re.findall(r"^(.*): record", text, re.M), [c[0] for c in make_scripts.JOBS[kind]])
+            self.assertEqual(re.findall(r"^(.*): damage", text, re.M), [c[0] for c in make_scripts.JOBS[kind]])
             self.assertNotIn("NOT VALID", text)
 
     def test_the_pace_table_of_the_notes(self):
@@ -181,6 +181,16 @@ class Counts(unittest.TestCase):
                 text = "\n".join((FOLDER / "counts" / f"{n}.txt").read_text(encoding="utf-8") for n in names)
                 seen = re.findall(rf"^{creature}: .*\n  pace by the game's clock, (\d+) gaps: average ([\d.]+)", text, re.M)
                 self.assertEqual(re.findall(r"([\d.]+) \((\d+)", told), [(mean, n) for n, mean in seen], creature)
+
+    def test_each_creatures_damage_is_what_was_measured(self):
+        """Every damage the jobs give a creature is the Health it took at DT 0, DR 0 in the original's last full run."""
+        text = (FOLDER / "counts/original-full-3.txt").read_text(encoding="utf-8")
+        seen = {n: float(d) for n, d in re.findall(r"^(.*): damage .*\n(?:  [^D].*\n)*  DT 0: lost \[([\d.]+)\]", text, re.M)}
+        creatures = ("Giant Radscorpion", "Deathclaw", "Cazador", "Green Gecko", "Gecko", "Spore Carrier")
+        for kind, cases in make_scripts.JOBS.items():
+            for c in cases:
+                if not c[0].startswith("gun "):
+                    self.assertEqual(c[3], seen[next(n for n in creatures if c[0].startswith(n))], (kind, c[0]))
 
     def test_guns_in_parts_gave_what_the_whole_job_gave(self):
         def hits(name):
@@ -200,7 +210,7 @@ class Counts(unittest.TestCase):
         n = d = 0
         for name in ("original-worn", "original-wear"):
             for line in (FOLDER / "counts" / f"{name}.txt").read_text(encoding="utf-8").splitlines():
-                m = re.match(r".*: record (\d+),", line)
+                m = re.match(r".*: damage (\d+),", line)
                 d = float(m[1]) if m else d
                 hit = re.match(r"  t \S+ lost ([\d.]+)( critical)?, DT read ([\d.]+), DR (\d+)", line)
                 if hit:

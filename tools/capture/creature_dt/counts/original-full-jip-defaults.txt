@@ -16,7 +16,7 @@ CHECK 339.797 10 0 0 37000.0 -117160.0 4 0 1 0 50000 0 0 100 2 1 194.4
 FAIL 339.797 10
 DONE 342.328 11
 
-Giant Radscorpion: record 60, 24 hits, 24 blows
+Giant Radscorpion: damage 60, 24 hits, 24 blows
   pace in real time, 23 gaps: average 1.85 s, median 1.69 (1.58-2.86)
   DT 0: lost [60.0] on 4 | rule 60.00
   DT 10: lost [50.0] on 4 | rule 50.00
@@ -25,7 +25,7 @@ Giant Radscorpion: record 60, 24 hits, 24 blows
   DT 80: lost [12.0] on 4 | rule 12.00
   DT 200: lost [12.0] on 4 | rule 12.00
 
-Deathclaw: record 125, 24 hits, 25 blows
+Deathclaw: damage 125, 24 hits, 25 blows
   pace in real time, 24 gaps: average 1.23 s, median 1.24 (0.70-1.77)
   only between two blows that both hit, 23 gaps: average 1.22 s
   blows without a hit, at distance: [542]
@@ -39,7 +39,7 @@ Deathclaw: record 125, 24 hits, 25 blows
   DT 200: lost [25.0] on 3 | rule 25.00
   DT 200 critical: lost [50.0] on 1 | rule 50.00
 
-Cazador: record 50, 24 hits, 24 blows
+Cazador: damage 50, 24 hits, 24 blows
   pace in real time, 23 gaps: average 1.27 s, median 1.20 (0.76-1.84)
   DT 0: lost [50.0] on 4 | rule 50.00
   DT 10: lost [40.0] on 3 | rule 40.00
@@ -50,7 +50,7 @@ Cazador: record 50, 24 hits, 24 blows
   DT 200: lost [10.0] on 3 | rule 10.00
   DT 200 critical: lost [20.0] on 1 | rule 20.00
 
-Gecko: record 30, 24 hits, 24 blows
+Gecko: damage 30, 24 hits, 24 blows
   pace in real time, 23 gaps: average 1.77 s, median 1.76 (1.53-2.02)
   DT 0: lost [30.0] on 4 | rule 30.00
   DT 10: lost [20.0] on 4 | rule 20.00
@@ -59,7 +59,7 @@ Gecko: record 30, 24 hits, 24 blows
   DT 80: lost [6.0] on 4 | rule 6.00
   DT 200: lost [6.0] on 4 | rule 6.00
 
-Spore Carrier: record 50, 24 hits, 24 blows
+Spore Carrier: damage 50, 24 hits, 24 blows
   pace in real time, 23 gaps: average 0.96 s, median 0.97 (0.72-1.36)
   DT 0: lost [50.0] on 4 | rule 50.00
   DT 10: lost [40.0] on 3 | rule 40.00
@@ -70,7 +70,7 @@ Spore Carrier: record 50, 24 hits, 24 blows
   DT 80: lost [10.0] on 4 | rule 10.00
   DT 200: lost [10.0] on 4 | rule 10.00
 
-Green Gecko: record 75, 24 hits, 32 blows
+Green Gecko: damage 75, 24 hits, 32 blows
   pace in real time, 31 gaps: average 1.00 s, median 0.72 (0.39-3.22)
   only between two blows that both hit, 15 gaps: average 1.40 s
   blows without a hit, at distance: [273, 273, 278, 273, 274, 273, 274, 275]
@@ -82,12 +82,12 @@ Green Gecko: record 75, 24 hits, 32 blows
   DT 200: lost [15.0] on 3 | rule 15.00
   DT 200 critical: lost [30.0] on 1 | rule 30.00
 
-Giant Radscorpion Hard: record 60, 8 hits, 8 blows
+Giant Radscorpion Hard: damage 60, 8 hits, 8 blows
   pace in real time, 7 gaps: average 1.73 s, median 1.69 (1.53-2.12)
   DT 0: lost [90.0] on 4 | rule 90.00 (difficulty before armor 90.00)
   DT 20: lost [60.0] on 4 | rule 60.00 (difficulty before armor 70.00)
 
-Giant Radscorpion DR 30: record 60, 8 hits, 10 blows
+Giant Radscorpion DR 30: damage 60, 8 hits, 10 blows
   pace in real time, 9 gaps: average 1.57 s, median 1.67 (1.08-1.75)
   only between two blows that both hit, 5 gaps: average 1.70 s
   blows without a hit, at distance: [198, 204]

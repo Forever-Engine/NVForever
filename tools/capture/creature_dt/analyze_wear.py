@@ -12,7 +12,10 @@ import sys
 from pathlib import Path
 
 GUN, GUN_CRIT, SHARE = 16.06, 22.0, 0.35   # the 10mm Pistol's hit at DT 0, DR 0, and its critical's addition, both from the guns run
-BODY, HEAD = 649.35, 99.9                  # condition when put on at 100%; below that, the share of 650 and 100
+BODY, HEAD = 649.35, 99.9                  # condition read when put on at 100% (counts/original-full-2.txt)
+# Below that, so much for each percent: worked out from the readings at 30% there, 195.00 and 30.00. That makes 650 and 100 in full. The readings
+# at 10, 20, 40 and 60% (original-wear, original-worn), taken after the first hit, fit it.
+BODY_EACH, HEAD_EACH = 195.00 / 30, 30.00 / 30
 
 
 def lost(d, dt, r):
@@ -37,7 +40,7 @@ def read(path):
         elif p[0] == "CASE":
             b, condition = p[2], float(p[7])
             case[b] = p[3], float(p[4])
-            body[b], head[b] = (BODY, HEAD) if condition == 100 else (6.5 * condition, condition)
+            body[b], head[b] = (BODY, HEAD) if condition == 100 else (BODY_EACH * condition, HEAD_EACH * condition)
         elif p[0] == "HIT":
             hit = p
         elif p[0] == "MORE" and hit and float(hit[6]) >= 2:

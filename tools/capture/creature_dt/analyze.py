@@ -3,7 +3,7 @@
 Usage: python analyze.py LOG [LOG ...]
 
 The rule, before the body part and difficulty: max(D x (1 - DR) - DT, 0.2 x D), D doubled on a critical (a creature's own
-attack). With DR above 0 the other order, max((D - DT) x (1 - DR), 0.2 x D), is printed too.
+attack). D is the damage make_scripts.py gives, measured at DT 0, DR 0. With DR above 0 the other order, max((D - DT) x (1 - DR), 0.2 x D), is printed too.
 A blow is the start of an attack; it landed when a hit follows before the next blow. The pace is the time from one attack's start
 to the next one's, whether they hit or not. The second line counts only two blows in a row that both hit: it runs long for a
 creature that often misses the quick second blow of a pair (the green gecko), so don't compare creatures by it. Averages, since some creatures strike in bursts with pauses between.
@@ -87,7 +87,7 @@ def spread(v):
 
 def report(c):
     h = c["hits"]
-    print(f"\n{c['name']}: record {c['d']:g}, {len(h)} hits, {len(c['blows'])} blows")
+    print(f"\n{c['name']}: damage {format(c['d'], 'g') if c['d'] else 'not given'}, {len(h)} hits, {len(c['blows'])} blows")
     if not_valid(c):
         print(f"  NOT VALID: {not_valid(c)}")
     guns = c["name"].startswith("gun ")
