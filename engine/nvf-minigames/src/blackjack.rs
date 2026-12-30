@@ -1202,7 +1202,8 @@ fn schedule(s: &mut Session, events: Vec<Event>, mut t: f32, stats: &mut Blackja
                 }
                 s.earnings = rules::add_earnings(&mut rt.game, s.casino, net, s.max_winnings);
                 let level = rules::winnings_level(s.earnings, s.max_winnings);
-                let line = result_line(&outcomes, dealer, net);
+                // Read before the next deal clears the table; a shared table never has any.
+                let line = fnv_game::casino::with_feel(s.table.feel(), result_line(&outcomes, dealer, net));
                 let names: Vec<&str> = outcomes.iter().map(|(o, _)| o.name()).collect();
                 info!("blackjack: round {} over: {} (dealer {dealer}); paid {paid}, net {net}; {} chips, earnings {} (level {level}); on screen: {line:?}", s.table.rounds, names.join(", "), s.chips, s.earnings);
                 stats.net += net;

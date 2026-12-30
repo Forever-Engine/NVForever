@@ -946,6 +946,145 @@ fn vheyes_moon_stamps_and_queued_command() {
 }
 
 #[test]
+fn vheyes_stored_ammo_getters_gate_on_engine_switches_and_do_not_prune_on_drop() {
+    let f = fixture();
+    let mut g = game(&f);
+    q(&mut g, "SetWeaponAmmo TestAmmo TestGun\nPlayerREF.AddItem TestGun 1 1\nPlayerREF.AddItem TestAmmo 24 1");
+
+    let query_inv = |g: &mut Game, fn_name: &str| {
+        q(
+            g,
+            &format!(
+                "array_var a\nref r\nlet a := PlayerREF.GetInvRefsForItem TestGun\nlet r := a[0]\nSetFunctionValue (r.{fn_name})"
+            ),
+        )
+    };
+
+    // Base nvse_stewie_tweaks.ini alone must NOT enable VHeyes stored-ammo getters; only
+    // engine-published TweakSettings::keep_chosen_ammo / keep_chosen_ammo_include_count do.
+    assert!(g.mod_files.write_bytes("NVSE/Plugins/nvse_stewie_tweaks.ini", b"[Tweaks]\nbRememberWeaponAmmos = 1\n[Remember Weapon Ammos]\nbIncludeCount = 1\n"));
+    let chosen = std::collections::BTreeMap::from([(FormId(WEAPON), FormId(AMMO))]);
+    g.sync_stored_ammo_types(&chosen);
+    g.set_stored_ammo_rounds(FormId(WEAPON), 9);
+
+    // Script EquipItem alone does not fabricate stale counts or bypass the engine switch.
+    q(&mut g, "PlayerREF.EquipItem TestGun 0 1");
+    assert_eq!(query_inv(&mut g, "GetStoredAmmoRounds"), n(-1.0));
+    assert_eq!(query_inv(&mut g, "GetStoredClip"), n(-1.0));
+    assert_eq!(query_inv(&mut g, "GetStoredAmmoType"), XVal::Ref(0));
+    assert_eq!(query_inv(&mut g, "GetStoredAmmo"), XVal::Ref(0));
+    assert_eq!(query_inv(&mut g, "GetStoredAmmoForm"), XVal::Ref(0));
+
+    // Bare, PlayerREF, and placed non-weapon ref return -1 / 0 even when both switches are on.
+    g.set_remember_weapon_ammos(true);
+    g.set_remember_weapon_ammo_count(true);
+    assert_eq!(q(&mut g, "SetFunctionValue (GetStoredAmmoRounds)"), n(-1.0));
+    assert_eq!(q(&mut g, "SetFunctionValue (PlayerREF.GetStoredAmmoRounds)"), n(-1.0));
+    assert_eq!(q(&mut g, "SetFunctionValue (TestBoxRef.GetStoredAmmoType)"), XVal::Ref(0));
+    assert_eq!(q(&mut g, "SetFunctionValue (TestBoxRef.GetStoredAmmo)"), XVal::Ref(0));
+
+    // With keep_chosen_ammo=true and bIncludeCount=false: type answers, count returns -1.
+    g.set_remember_weapon_ammo_count(false);
+    assert_eq!(query_inv(&mut g, "GetStoredAmmoType"), XVal::Ref(AMMO));
+    assert_eq!(query_inv(&mut g, "GetStoredAmmo"), XVal::Ref(AMMO));
+    assert_eq!(query_inv(&mut g, "GetStoredAmmoForm"), XVal::Ref(AMMO));
+    assert_eq!(query_inv(&mut g, "GetStoredAmmoRounds"), n(-1.0));
+    assert_eq!(query_inv(&mut g, "GetStoredClip"), n(-1.0));
+
+    // With keep_chosen_ammo=false and bIncludeCount=true: both return 0 / -1.
+    g.set_remember_weapon_ammos(false);
+    g.set_remember_weapon_ammo_count(true);
+    assert_eq!(query_inv(&mut g, "GetStoredAmmoType"), XVal::Ref(0));
+    assert_eq!(query_inv(&mut g, "GetStoredAmmoRounds"), n(-1.0));
+    assert_eq!(query_inv(&mut g, "GetStoredClip"), n(-1.0));
+
+    // With both switches on: both type and engine-published rounds answer.
+    g.set_remember_weapon_ammos(true);
+    assert_eq!(query_inv(&mut g, "GetStoredAmmoRounds"), n(9.0));
+    assert_eq!(query_inv(&mut g, "GetStoredClip"), n(9.0));
+    assert_eq!(query_inv(&mut g, "GetStoredAmmoType"), XVal::Ref(AMMO));
+
+    // Stored entries survive unequip, drop, and removal (no inventory pruning, matching
+    // Combat::chosen_ammo).
+    q(&mut g, "PlayerREF.UnequipItem TestGun 0 1\nPlayerREF.Drop TestGun 1\nPlayerREF.AddItem TestGun 1 1");
+    assert_eq!(query_inv(&mut g, "GetStoredAmmoType"), XVal::Ref(AMMO));
+    assert_eq!(query_inv(&mut g, "GetStoredAmmo"), XVal::Ref(AMMO));
+    assert_eq!(query_inv(&mut g, "GetStoredAmmoRounds"), n(9.0));
+}
+
+#[test]
+fn vheyes_stored_ammo_ignores_npc_inventory_and_returns_no_data_without_engine_counts() {
+    const NPC_BASE: u32 = 0x903;
+    const NPC_REF: u32 = 0x904;
+
+    let mut dnam = vec![0u8; 204];
+    dnam[104..108].copy_from_slice(&38u32.to_le_bytes());
+    let weap_data = [&10i32.to_le_bytes()[..], &100i32.to_le_bytes(), &0.5f32.to_le_bytes(), &10i16.to_le_bytes(), &[8u8]].concat();
+    let ammo = record(b"AMMO", 0, AMMO, &[sub(b"EDID", z("AmmoFirst"))]);
+    let weap = record(
+        b"WEAP",
+        0,
+        WEAPON,
+        &[
+            sub(b"EDID", z("ListGun")),
+            sub(b"DATA", weap_data),
+            sub(b"DNAM", dnam),
+            sub(b"NAM0", AMMO.to_le_bytes().to_vec()),
+        ],
+    );
+    let npc = record(b"NPC_", 0, NPC_BASE, &[sub(b"EDID", z("TestNpc"))]);
+    let inside = record(b"CELL", 0, INSIDE, &[sub(b"EDID", z("TestCell")), sub(b"DATA", vec![1])]);
+    let npc_ref = record(b"ACHR", 0, NPC_REF, &[sub(b"EDID", z("TestNpcRef")), sub(b"NAME", NPC_BASE.to_le_bytes().to_vec()), sub(b"DATA", vec![0; 24])]);
+    let children = group(INSIDE.to_le_bytes(), 6, &group(INSIDE.to_le_bytes(), 9, &npc_ref));
+    let bytes = [
+        tes4(),
+        top(b"AMMO", &ammo),
+        top(b"WEAP", &weap),
+        top(b"NPC_", &[record(b"NPC_", 0, FormId::PLAYER_BASE.0, &[sub(b"EDID", z("Player"))]), npc].concat()),
+        top(b"CELL", &group(0i32.to_le_bytes(), 2, &group(0i32.to_le_bytes(), 3, &[inside, children].concat()))),
+    ]
+    .concat();
+    let plugins = vec![Plugin::parse(&bytes, "AmmoTest.esm".into()).unwrap()];
+    let lo = LoadOrder::new(&plugins).unwrap();
+    let schema = Schema::load_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../../schemas/fnv")).unwrap();
+    let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../schemas/script/functions.json");
+    let j: Json = serde_json::from_str(&std::fs::read_to_string(&p).unwrap()).unwrap();
+    let table = FunctionTable::load(&p).unwrap();
+    let forms = FormStore::build(&lo, &schema);
+    let refs = RefTable::build(&lo, &schema);
+    let data = GameData::build(&lo, &schema, table, &j, &refs);
+    let world = World::new(&forms, &refs, SimConfig::default());
+    let mut g = fnv_extender::new_game(&data, world, GameConfig { strict: true, ..GameConfig::default() });
+    g.player_entered(Some(FormId(INSIDE)));
+    g.set_remember_weapon_ammos(true);
+    g.set_remember_weapon_ammo_count(true);
+    g.sync_stored_ammo_types(&std::collections::BTreeMap::from([(FormId(WEAPON), FormId(AMMO))]));
+
+    // Player weapon with engine-published ammo type but no engine-published round count
+    // returns the ammo form and -1 ("no data") for rounds even after script EquipItem.
+    q(&mut g, "PlayerREF.AddItem ListGun 1 1\nPlayerREF.AddItem AmmoFirst 16 1\nPlayerREF.EquipItem ListGun 0 1");
+    assert_eq!(
+        q(&mut g, "array_var a\nref r\nlet a := PlayerREF.GetInvRefsForItem ListGun\nlet r := a[0]\nSetFunctionValue (r.GetStoredAmmoRounds)"),
+        n(-1.0)
+    );
+    assert_eq!(
+        q(&mut g, "array_var a\nref r\nlet a := PlayerREF.GetInvRefsForItem ListGun\nlet r := a[0]\nSetFunctionValue (r.GetStoredAmmo)"),
+        XVal::Ref(AMMO)
+    );
+
+    // NPC-owned weapon inventory ref always returns -1 / 0 even when the player has a stored entry.
+    q(&mut g, "TestNpcRef.AddItem ListGun 1 1\nTestNpcRef.AddItem AmmoFirst 20 1\nTestNpcRef.EquipItem ListGun 0 1");
+    assert_eq!(
+        q(&mut g, "array_var a\nref r\nlet a := TestNpcRef.GetInvRefsForItem ListGun\nlet r := a[0]\nSetFunctionValue (r.GetStoredAmmoRounds)"),
+        n(-1.0)
+    );
+    assert_eq!(
+        q(&mut g, "array_var a\nref r\nlet a := TestNpcRef.GetInvRefsForItem ListGun\nlet r := a[0]\nSetFunctionValue (r.GetStoredAmmo)"),
+        XVal::Ref(0)
+    );
+}
+
+#[test]
 fn vheyes_clone_queue_count_midclone_and_guards() {
     let f = fixture();
     let mut g = game(&f);

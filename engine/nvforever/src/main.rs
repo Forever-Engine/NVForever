@@ -1066,10 +1066,20 @@ fn run_with_args(line: Vec<String>) -> AppExit {
     // turned-off folder's plugin is not opened and the list order picks between two copies.
     let t0 = std::time::Instant::now();
     let mods_dir = mods.first().cloned().unwrap_or_default();
-    let launcher_layers = setup::resolve_launcher_layers(mo2.is_some(), &args.mod_layers, args.no_mod_layers, &mods_dir);
+    let mut launcher_layers = setup::resolve_launcher_layers(mo2.is_some(), &args.mod_layers, args.no_mod_layers, &mods_dir);
+    let overwrite_active = mo2.is_none() && !stock_benchmark && launcher_mods;
+    let overwrite_dir = overwrite_active
+        .then(|| fnv_install::EngineHome::user().map(|h| h.overwrite()))
+        .flatten();
+    let overwrite_layered = setup::append_overwrite_layer(&mut launcher_layers, overwrite_dir.as_deref(), overwrite_active);
     if mo2.is_none() && !stock_benchmark {
         let mod_layers_given = !args.mod_layers.is_empty() || args.no_mod_layers;
         eprintln!("{}", setup::launcher_mods_line(launcher_mods, mo2_start, mod_layers_given, launcher_layers.len()));
+        if overwrite_layered {
+            if let Some(dir) = &overwrite_dir {
+                eprintln!("setup: launcher overwrite folder layered on top: {}", dir.display());
+            }
+        }
     }
     let mut opened = if stock_benchmark {
         world::open_plugins(&args.plugins, |n| fnv_install::plugins::plugin_path_in(args.data(), &[], n))

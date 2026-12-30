@@ -109,8 +109,18 @@ also omits `not_a_mod_folder` directories [design: maintainer decision on #7235,
 
 [design] Files and directories whose name ends in `.mohidden` (case-insensitive) are skipped
 by loose-file VFS indexing and nested archive scans (`fnv-vfs`), plugin scans
-(`fnv-install::plugins::skip_plugin_dir`), and `fnv-game::mod_files` disk queries (maintainer
-decision on #7235, 2026-12-29).
+(`fnv-install::plugins::skip_plugin_dir`), and `fnv-game::mod_files` disk queries and folder
+listings (including `<home>/overwrite`; maintainer decision on #7235, 2026-12-29).
+
+## Overwrite folder (`<home>/overwrite`)
+
+[design] When not under `--mo2`, `stock_benchmark`, or an MO2 `usvfs` start without
+`--mod-layer`, the engine layers `<home>/overwrite` directly above all enabled mod layers
+(without `mod_content_root` unwrapping, below temporary test-aid overlays) and routes runtime
+mod writes there instead of into `<home>/mods/`, while keeping `<home>/mods/` readable below
+it for legacy files (maintainer decision on #7235, 2026-12-29). `plugins::sync` also scans
+`<home>/overwrite` and prefers its copies over `<home>/mods/`. `.mohidden` files and
+directories inside `<home>/overwrite` are skipped just as in mod folders.
 
 ## Archives in mods
 
