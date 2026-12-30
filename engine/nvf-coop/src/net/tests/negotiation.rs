@@ -336,7 +336,9 @@ fn lying_bodies_reach_only_the_guests_that_agreed_to_the_lane() {
         host.send_npc_acts_once(id, &down);
     }
     assert_eq!(host.sent.borrow().get(&addr(3)), before.get(&addr(3)), "nothing it did not agree to");
-    assert_ne!(host.sent.borrow().get(&addr(2)), before.get(&addr(2)));
+    // Count bytes before the receiver can hide extra copies.
+    let once: u64 = crate::acts::packets(&down).map(|p| encode(&Msg::Acts(p.to_vec())).len() as u64 + UDP_OVERHEAD).sum();
+    assert_eq!(host.sent.borrow()[&addr(2)] - before.get(&addr(2)).copied().unwrap_or_default(), once);
     for g in [&mut new, &mut old] {
         g.tick(clock);
     }

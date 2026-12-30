@@ -5264,7 +5264,7 @@ fn follow_npcs(
 
 fn follow_falls(g: &mut fnv_game::Game, coop: &mut Coop, now: f32) {
     for id in coop.host_disabled.end_knockdowns(g) {
-        coop.repl.forget_pose(id.0);
+        coop.repl.forget_fall(id.0);
         info!("co-op: the host disabled {} while it lay knocked down: its knockdown ends with no get-up", g.data.name(id));
     }
     let knocked = follow_knockdowns(g, &coop.npcs, &coop.host_disabled.current);
@@ -5277,7 +5277,7 @@ fn follow_falls(g: &mut fnv_game::Game, coop: &mut Coop, now: f32) {
             if let (Some(t), Some(k)) = (coop.npcs.get(&id.0), g.extra.get_mut(&id).and_then(|e| e.knocked_out.as_mut())) {
                 t.acts.lies.get_up(k, coop.falls.get(&id.0), g.time, now);
             }
-            coop.repl.forget_pose(id.0);
+            coop.repl.forget_fall(id.0);
             // A drawn fall keeps its last sample for the get-up log in lies_in.
             if !coop.falls.contains_key(&id.0) {
                 if let Some(t) = coop.npcs.get_mut(&id.0) {
@@ -5316,7 +5316,12 @@ fn late_throws(time: Res<Time>, mut coop: ResMut<Coop>, mut script: Option<ResMu
             p.world.stop_steering(id.0);
         }
         if !whole {
-            coop.repl.forget_pose(id.0);
+            if phys.as_deref().is_some_and(|p| p.world.ragdoll_held(id.0)) {
+                // Keep the last host pose to compare with the first one after release.
+                coop.repl.forget_pose(id.0);
+            } else {
+                coop.repl.forget_fall(id.0);
+            }
             if let Some(fall) = coop.falls.get_mut(&id.0) {
                 fall.pushed();
             }

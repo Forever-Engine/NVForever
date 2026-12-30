@@ -2196,6 +2196,23 @@ fn letting_go_does_not_resume_steering() {
     assert!(!w.ragdoll_steered(0x10));
 }
 
+#[test]
+fn steering_follows_a_snapshot_but_not_a_rebuilt_body() {
+    let rag = person();
+    let poses = person_at(&rag, 0.0, FACE_DOWN, [100.0, 100.0, 120.0]);
+    let mut w = ground();
+    w.add_ragdoll(&start(0x10, &rag, &poses));
+    assert!(w.steer_ragdoll(0x10, &steer_to([200.0, 100.0, 0.0], &poses), SteerParams::default()));
+    let invalid = SteerParams { stiffness: f32::NAN, ..SteerParams::default() };
+    assert!(!w.steer_ragdoll(0x10, &steer_to([0.0; 3], &poses), invalid));
+    let mut copy = w.snapshot();
+    assert!(w.set_ragdoll_aside(0x10));
+    w.add_ragdoll(&start(0x10, &rag, &poses));
+    assert!(!w.ragdoll_steered(0x10) && copy.ragdoll_steered(0x10));
+    copy.step();
+    assert!(copy.ragdoll_mass_center(0x10).unwrap().1[0] > 0.0);
+}
+
 /// What cannot be steered is refused, and steering that is over stays over until it is
 /// stopped and begun anew.
 #[test]
@@ -2207,6 +2224,11 @@ fn steering_is_refused_without_a_fall_and_ends_by_itself() {
     let mut w = ground();
     assert!(!w.steer_ragdoll(0x10, &to, p), "no ragdoll");
     w.add_ragdoll(&start(0x10, &rag, &poses));
+    for bad in [f32::NAN, f32::INFINITY, -1.0] {
+        assert!(!w.steer_ragdoll(0x10, &to, SteerParams { stiffness: bad, ..p }));
+        assert!(!w.steer_ragdoll(0x10, &to, SteerParams { max_torque: bad, ..p }));
+        assert!(!w.steer_ragdoll(0x10, &to, SteerParams { lying_time: bad, ..p }));
+    }
     assert!(!w.steer_ragdoll(0x10, &RagdollSteer { at: [f32::NAN, 0.0, 0.0], ..to }, p));
     assert!(!w.steer_ragdoll(0x10, &RagdollSteer { turn: [0.0; 9], ..to }, p));
     assert!(!w.steer_ragdoll(0x10, &RagdollSteer { chest: Some((CHEST, [f32::NAN; 9])), ..to }, p));

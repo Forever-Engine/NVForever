@@ -162,23 +162,30 @@ these go in one.
   each time. The frame rate and replication ticks can make that 8 Hz at 32 frames/s. The
   next sample replaces a lost one. At rest it is a state like swimming: one count for as long as
   nothing changes, told three times at once and again every second, so a guest that comes later
-  has it too. Once more as it gets up, from where. The dead are told by their whole pose
-  (`replication::corpses_out`).
+  has it too. The final sample uses the sides the host chose at the rise. A change of
+  KNOCKED goes out on that replication tick even for distant actors. Within a stream, only rest
+  samples refresh on a repeated count. The dead are told by their whole pose (`replication::corpses_out`).
 - **Steered.** A guest pulls its own falling ragdoll there ([ragdoll](../spec-notes/ragdoll.md),
   "Steering"), from the moment it has its throw, or 0.1 s into a fall without one. What is told
   is a little old, so it is compared with where the guest's own body was 0.1 s ago, and that gap
   is added to where the body is now: two equal falls have no gap. Told nothing for 0.2 s, it
   falls on by itself. A rest sample lasts up to 4 s. Samples arriving together are spaced
   back in time so the newest is at most 0.1 s ahead. Another shove cancels the old rest
-  target and local comparison history, keeping new movement already heard.
+  target and local comparison history, keeping new movement already heard. If the push
+  arrives after the new rest, the guest ignores repeats for 0.2 s, then waits for two
+  reports of that count at least 0.2 s apart. This keeps one late copy of the retired
+  count from restoring the previous target.
+  A repeat push also ends the exemption for a body the guest carried and released.
 - **Lying in sight it is left as it lies.** Out of every camera's view for half a second, and
   not looked through, a body more than 10 units or 15° from the host's is moved there as one
   piece. One that lay before the guest came can be moved at once. [design] Once placed,
   that drawn body waits out of view for later moves even across a stream restart. A whole pose takes
   precedence and has no distance threshold. Both placements wait while the body is looted.
   A whole pose may precede the first knockdown by up to a second. A rise clears pending
-  poses. After a rise or repeat push, a tracked copy checks an ambiguous whole pose against
-  the new resting pelvis within the same 10 units and 15° when the host sends this tag.
+  poses. For an NPC tracked with this tag, a later pose can also wait up to a second
+  for the knockdown. After a rise or repeat push, that copy checks an ambiguous whole
+  pose against the new resting pelvis within the same 10 units and 15°. If the track
+  disappears or the actor dies while the pose waits for that check, the guest drops it.
   A death has its own whole pose.
 - **Getting up** [design] the guest takes each known side from the latest fresh lie when
   the host clears KNOCKED. A missing side stays local. A later packet cannot change the clip.

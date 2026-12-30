@@ -58,6 +58,7 @@ fn a_zero_push_cancels_the_throw_waiting_for_guests() {
     let npc = FormId(NPC_REF);
     g.take_throws(true);
     assert!(g.push_actor_away(None, npc, 10.0));
+    assert_ne!(g.throws.as_ref().unwrap()[&npc], [0.0; 3], "a nonzero throw was queued");
     assert!(g.push_actor_away(None, npc, 0.0));
     assert_eq!(g.take_shove(npc), Some([0.0; 3]));
     assert!(g.take_throws(true).is_empty());

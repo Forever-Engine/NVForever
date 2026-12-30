@@ -45,6 +45,7 @@ pub mod calm;
 mod motors;
 mod steer;
 pub use motors::{axis_angles, BodyMode, MotorTarget, RigTouch};
+pub(crate) use steer::Steering;
 pub use steer::{RagdollSteer, SteerParams};
 
 /// Largest friction given to a ragdoll collider [design: some stored values (10 on the
@@ -239,9 +240,6 @@ pub(crate) struct RagdollBodies {
     through: Vec<(u16, u32)>,
     /// The joints it last found parted (by stored index).
     parted: Vec<usize>,
-    /// Where it is steered to as it falls ([`PhysWorld::steer_ragdoll`]); forgotten when it is
-    /// built again.
-    steer: Option<steer::Steering>,
 }
 
 /// A joint whose two pivots are farther apart than this, game units, is held open by what
@@ -595,7 +593,7 @@ impl PhysWorld {
         let start_velocity = Some(vec3(velocity) * k).filter(|v| v.is_finite()).unwrap_or_default();
         let n = data.bodies.len();
         let joints = vec![Vec::new(); data.joints.len()];
-        let mut rag = RagdollBodies { bodies: vec![None; n], local: Vec::with_capacity(n), collide: vec![0; n], at_rest, data: data.clone(), scale, parts, joints, cut, small: false, object, settle: None, living: false, through: Vec::new(), parted: Vec::new(), steer: None };
+        let mut rag = RagdollBodies { bodies: vec![None; n], local: Vec::with_capacity(n), collide: vec![0; n], at_rest, data: data.clone(), scale, parts, joints, cut, small: false, object, settle: None, living: false, through: Vec::new(), parted: Vec::new() };
         // The bodies' shapes in the bind pose, for the self-collision pairs.
         let mut rest: Vec<Vec<(Pose, SharedShape)>> = Vec::with_capacity(n);
         for (i, b) in data.bodies.iter().enumerate() {
@@ -863,6 +861,7 @@ impl PhysWorld {
 
     /// Remove an actor's ragdoll.
     pub fn remove_ragdoll(&mut self, form_id: u32) -> bool {
+        self.steering.remove(&form_id);
         self.kept_cuts.remove(&form_id);
         let Some(r) = self.ragdolls.remove(&form_id) else {
             // Bodies of a build that stopped part way (a panic its caller caught) are

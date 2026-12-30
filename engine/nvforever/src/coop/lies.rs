@@ -181,12 +181,14 @@ pub(super) fn lies_out(time: Res<Time>, mut coop: ResMut<Coop>, script: Option<R
             return true;
         }
         // Up again (not dead, nor out of this game's sight): where it gets up from.
-        if rt.game.knockout(FormId(r)).is_some_and(|k| !k.lying()) && !rt.game.is_dead(FormId(r)) {
+        if let Some(k) = rt.game.knockout(FormId(r)).filter(|k| !k.lying() && !rt.game.is_dead(FormId(r))) {
+            // The latest side reading can be newer than the last physics sample.
+            let last = Lie { face_up: k.facing_up, left_up: k.left_up, ..t.last };
             let counts = &mut npc_attacks.entry(r).or_default().lied;
             *counts = counts.wrapping_add(1);
-            repl.npc_acts.push(Act { who: Who::Npc(r), count: *counts, what: What::Lies(t.last) });
-            let p = t.last.pelvis.at;
-            info!("co-op: {r:08X} gets up here, its pelvis at ({:.0}, {:.0}, {:.0}), face {}: told to the guests", p[0], p[1], p[2], side(t.last.face_up));
+            repl.npc_acts.push(Act { who: Who::Npc(r), count: *counts, what: What::Lies(last) });
+            let p = last.pelvis.at;
+            info!("co-op: {r:08X} gets up here, its pelvis at ({:.0}, {:.0}, {:.0}), face {}: told to the guests", p[0], p[1], p[2], side(last.face_up));
         }
         false
     });
@@ -265,14 +267,24 @@ pub(super) struct Heard {
     again: bool,
     /// [design] An early rest is ambiguous until a periodic resend confirms it.
     confirm_after: Option<f32>,
+    /// After a push, one late copy of the old rest must not bring it back.
+    need_repeat: bool,
 }
 
 impl Heard {
     pub fn told(&mut self, lie: &Lie, count: u16, now: f32) {
-        if self.newest.is_none() && self.count == Some(count) && self.confirm_after.is_none_or(|at| now < at) {
-            return; // A repeat of the state we just retired.
+        if self.newest.is_none() && self.count == Some(count) {
+            if !lie.at_rest || self.confirm_after.is_none_or(|at| now < at) {
+                return; // A repeat of the state we just retired.
+            }
+            if self.need_repeat {
+                self.need_repeat = false;
+                self.confirm_after = Some(now + HOLD);
+                return;
+            }
         }
         self.confirm_after = None;
+        self.need_repeat = false;
         let mut at = now;
         if let Some(&(last, _)) = self.kept.back() {
             if now - last > HOLD || (!lie.at_rest && self.newest.is_some_and(|l| l.at_rest)) {
@@ -303,7 +315,10 @@ impl Heard {
     /// A rise ends the fall. On another push the new motion can beat the throw here.
     pub fn restart(&mut self, pushed: bool, now: f32) {
         self.again = true;
-        self.confirm_after = None;
+        // The push may trail the new rest. Allow a continuing state to confirm
+        // it, even across another push, but never accept a lone delayed copy.
+        self.need_repeat = pushed && (self.newest.is_some_and(|l| l.at_rest) || self.confirm_after.is_some());
+        self.confirm_after = self.need_repeat.then_some(now + HOLD);
         if pushed && self.kept.back().is_some_and(|(at, _)| now - at <= HOLD) && self.lies(0.0, now).is_none() {
             return;
         }
@@ -314,7 +329,7 @@ impl Heard {
     /// No fall number travels with a whole pose. After a rise or shove, use the resting
     /// pelvis to identify it. An older host that never sent this tag has only whole poses.
     pub fn accepts(&self, pelvis: Option<&nvf_coop::repl::PoseBone>, now: f32) -> bool {
-        if !self.again || self.count.is_none() {
+        if !self.needs_rest() {
             return true;
         }
         // The cached pose and the fixed ragdoll can differ by a round trip through physics.
@@ -322,8 +337,12 @@ impl Heard {
         lie.at_rest && pelvis.is_some_and(|&pelvis| trunk.near(&Trunk::told(&Lie { pelvis, ..*lie })))
     }
 
-    pub fn may_arrive_early(&self) -> bool {
-        !self.again
+    pub fn needs_rest(&self) -> bool {
+        self.again && self.count.is_some()
+    }
+
+    pub fn later_fall(&self) -> bool {
+        self.again
     }
 
     /// A final get-up sample may have followed the standing state. It cannot confirm
@@ -746,6 +765,34 @@ mod tests {
     }
 
     #[test]
+    fn the_final_act_uses_the_sides_at_the_rise() {
+        use bevy::ecs::system::RunSystemOnce;
+        use fnv_game::unconscious::{Cause, KnockOut};
+        use nvf_play::script::ScriptState;
+        let session = Session::host_on(Box::new(super::super::tests::NoTransport), Box::new(SharedSecret::new(7).unwrap()));
+        let mut coop = Coop::new(String::new());
+        coop.link = Some(Link::new(session).unwrap());
+        coop.peers.insert(1, Peer::default());
+        let last = lie([70.0; 3], Quat::IDENTITY, false);
+        coop.lying.insert(7, Told { lie: last, last, at: 1.95 });
+        coop.npc_attacks.entry(7).or_default().lied = 1;
+        let mut script = ScriptState::over_plugins(&[]);
+        script.rt.as_mut().unwrap().game.extra.entry(FormId(7)).or_default().knocked_out = Some(KnockOut {
+            cause: Cause::KnockedDown, at: 1.0, facing_up: Some(false), left_up: Some(true),
+            held: false, rising: Some(2.0), pushed: false, shove: None,
+        });
+        let mut w = World::new();
+        w.insert_resource(coop);
+        w.insert_resource(script);
+        w.init_resource::<PhysState>();
+        w.init_resource::<Time>();
+        w.resource_mut::<Time>().advance_by(std::time::Duration::from_secs(2));
+        w.run_system_once(lies_out).unwrap();
+        let expected = Lie { face_up: Some(false), left_up: Some(true), ..last };
+        assert_eq!(w.resource::<Coop>().repl.npc_acts, [Act { who: Who::Npc(7), count: 2, what: What::Lies(expected) }]);
+    }
+
+    #[test]
     fn only_fresh_known_sides_replace_the_local_ones() {
         use fnv_game::unconscious::{Cause, KnockOut};
         let local = KnockOut {
@@ -784,6 +831,21 @@ mod tests {
         heard.restart(false, 2.1);
         heard.told(&new, 2, 3.0);
         assert!(heard.lies(2.1, 3.0).is_none());
+    }
+
+    #[test]
+    fn a_rest_that_beat_the_repeat_push_can_be_confirmed() {
+        let mut heard = Heard::default();
+        let rest = lie([90.0; 3], Quat::IDENTITY, true);
+        heard.told(&rest, 6, 2.0);
+        heard.restart(true, 2.05);
+        heard.told(&rest, 6, 2.1);
+        assert!(heard.lies(0.0, 2.1).is_none());
+        heard.told(&rest, 6, 3.0);
+        assert!(heard.lies(0.0, 3.0).is_none(), "one delayed copy is ambiguous");
+        heard.told(&rest, 6, 4.0);
+        assert_eq!(heard.lies(0.0, 4.0), Some(rest));
+        assert!(heard.accepts(Some(&rest.pelvis), 4.0));
     }
 
     #[test]

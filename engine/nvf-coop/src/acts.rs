@@ -375,7 +375,10 @@ impl Receiver {
         }
         acts.retain(|a| {
             let key = (a.who, a.what.tag());
-            let new = self.last.get(&key).is_none_or(|&(last, at)| quiet(at) || newer(a.count, last) || (a.count == last && matches!(a.what, What::Moves { .. } | What::Limps { .. } | What::Lies(_)) && now.saturating_duration_since(at) >= TOLD_AGAIN));
+            let state = matches!(a.what, What::Moves { .. } | What::Limps { .. } | What::Lies(Lie { at_rest: true, .. }));
+            let new = self.last.get(&key).is_none_or(|&(last, at)| {
+                quiet(at) || newer(a.count, last) || (a.count == last && state && now.saturating_duration_since(at) >= TOLD_AGAIN)
+            });
             if new {
                 self.last.insert(key, (a.count, now));
             }
@@ -560,7 +563,10 @@ mod tests {
         let mut r = Receiver::default();
         let mut take = |count, after: Duration| r.take(vec![lies(7, count, lie())], t + after).len();
         assert_eq!((take(2, Duration::ZERO), take(1, Duration::ZERO), take(2, Duration::ZERO)), (1, 0, 0));
-        assert_eq!((take(2, TOLD_AGAIN), take(1, TOLD_AGAIN), take(3, TOLD_AGAIN)), (1, 0, 1));
+        assert_eq!((take(2, TOLD_AGAIN), take(1, TOLD_AGAIN), take(3, TOLD_AGAIN)), (0, 0, 1));
+        let rest = lies(7, 4, Lie { at_rest: true, ..lie() });
+        assert_eq!(r.take(vec![rest, rest], t + TOLD_AGAIN), [rest]);
+        assert_eq!(r.take(vec![rest], t + 2 * TOLD_AGAIN), [rest]);
         assert!(!check(2, &[lies(7, 1, lie())]), "a guest has no word on the host's bodies");
         assert!(!check(2, &[Act { who: Who::Player(2), ..lies(7, 1, lie()) }]), "nor on its own this way");
     }

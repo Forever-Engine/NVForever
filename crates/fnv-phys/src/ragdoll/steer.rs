@@ -92,6 +92,15 @@ impl Default for SteerParams {
     }
 }
 
+impl SteerParams {
+    fn valid(&self) -> bool {
+        [
+            self.stiffness, self.max_speed, self.max_force, self.turn_stiffness, self.max_spin,
+            self.max_torque, self.lying_speed, self.lying_torque, self.lying_turn, self.lying_time,
+        ].into_iter().all(|v| v.is_finite() && v >= 0.0)
+    }
+}
+
 /// A ragdoll's steering.
 #[derive(Debug, Clone)]
 pub(crate) struct Steering {
@@ -123,12 +132,13 @@ impl PhysWorld {
     /// steer: no ragdoll, a placed object's, a living actor's rig, one at rest, asleep or
     /// settling, one the player holds, one whose steering is over
     /// ([`SteerParams::lying_time`]; until [`PhysWorld::stop_steering`]), or values that are
-    /// not finite or no rotation. A chest that was not built is left out.
+    /// not finite, negative steering parameters or an invalid rotation.
+    /// A chest that was not built is left out.
     pub fn steer_ragdoll(&mut self, form_id: u32, to: &RagdollSteer, params: SteerParams) -> bool {
         if self.ragdoll_held(form_id) || self.ragdoll_asleep(form_id) || self.ragdoll_settling(form_id) {
             return false;
         }
-        if !to.at.iter().chain(&to.velocity).all(|v| v.is_finite()) {
+        if !params.valid() || !to.at.iter().chain(&to.velocity).all(|v| v.is_finite()) {
             return false;
         }
         let Ok(pelvis) = convert::rotation(&to.turn) else { return false };
@@ -137,49 +147,46 @@ impl PhysWorld {
             Some((i, Ok(r))) => Some((i, r)),
             None => None,
         };
-        let Some(r) = self.ragdolls.get_mut(&form_id).filter(|r| !r.object && !r.living) else { return false };
-        if r.bodies.first().copied().flatten().is_none() || r.steer.as_ref().is_some_and(Steering::over) {
+        let Some(r) = self.ragdolls.get(&form_id).filter(|r| !r.object && !r.living) else { return false };
+        if r.bodies.first().copied().flatten().is_none() || self.steering.get(&form_id).is_some_and(Steering::over) {
             return false;
         }
         let chest = chest.filter(|&(i, _)| i != 0 && r.bodies.get(i).copied().flatten().is_some());
-        let lain = r.steer.as_ref().map_or(0.0, |s| s.lain);
-        r.steer = Some(Steering { to: *to, params, pelvis, chest, lain });
+        let lain = self.steering.get(&form_id).map_or(0.0, |s| s.lain);
+        self.steering.insert(form_id, Steering { to: *to, params, pelvis, chest, lain });
         true
     }
 
     /// Let a steered ragdoll fall on by itself; one whose steering was over can be steered
     /// anew (it was thrown again). Returns whether it was steered until now.
     pub fn stop_steering(&mut self, form_id: u32) -> bool {
-        let steered = self.ragdoll_steered(form_id);
-        if let Some(r) = self.ragdolls.get_mut(&form_id) {
-            r.steer = None;
-        }
-        steered
+        self.steering.remove(&form_id).is_some_and(|s| !s.over())
     }
 
     /// Whether the ragdoll is being steered ([`PhysWorld::steer_ragdoll`]).
     pub fn ragdoll_steered(&self, form_id: u32) -> bool {
-        self.ragdolls.get(&form_id).and_then(|r| r.steer.as_ref()).is_some_and(|s| !s.over())
+        self.steering.get(&form_id).is_some_and(|s| !s.over())
     }
 
     /// Set the steered ragdolls' velocities for the next step (see the module notes).
     pub(crate) fn drive_steering(&mut self) {
-        let steered: Vec<(u32, Steering)> = self.ragdolls.iter().filter_map(|(&id, r)| Some((id, r.steer.clone().filter(|s| !s.over())?))).collect();
-        for (id, s) in steered {
-            if self.ragdoll_held(id) || self.ragdoll_settling(id) || self.ragdoll_asleep(id) {
+        if self.steering.is_empty() {
+            return;
+        }
+        let mut targets = std::mem::take(&mut self.steering);
+        for (&id, s) in &mut targets {
+            if s.over() || self.ragdoll_held(id) || self.ragdoll_settling(id) || self.ragdoll_asleep(id) {
                 continue;
             }
             let lies = self.touches_other(id, 0) || s.chest.is_some_and(|(i, _)| self.touches_other(id, i));
-            self.steer_place(id, &s, lies);
-            self.steer_turn(id, &s, lies);
+            self.steer_place(id, s, lies);
+            self.steer_turn(id, s, lies);
             let slow = self.ragdoll_mass_center(id).is_some_and(|(_, v, _)| vec3(v).length() < SLOW);
             if lies || slow {
-                let dt = self.params.dt;
-                if let Some(s) = self.ragdolls.get_mut(&id).and_then(|r| r.steer.as_mut()) {
-                    s.lain += dt;
-                }
+                s.lain += self.params.dt;
             }
         }
+        self.steering = targets;
     }
 
     /// Whether body `body` of the ragdoll touches anything but the ragdoll's own bodies.
