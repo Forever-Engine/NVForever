@@ -2229,9 +2229,21 @@ quaternions [documented: nif.xml hkQuaternion vs Quaternion].
     at night. It lies in the iris' upper half, left of its middle in the eye on the picture's
     left and right of it in the other. A tiny second spot is up and right of it in both. The
     rest of the eye is not lightened.
-  - So the scene's light does not scale it, as "light doesn't fade" (the GECK wiki, above) says.
-  - Read by the x and y of the view direction reflected about the vertex normal, in view space
-    (`env_map::eye_glint_uv`) [hypothesis]. The first try, a sphere map, drew the spot about
+  - A second set, 2026-12-30, the characters' AI off [observed: p199b, read by eye, offsets in
+    half iris widths, about 0.05 either way]: from the front -0.17 and +0.47 in a room, -0.26
+    and +0.51 outdoors, a fifth of the iris wide. With the camera going from -45 to +45 degrees
+    round her the spot moves only about 0.4, fades to the sides and is all but gone at 45 to 60.
+    Peaks of 115 at noon, 91 to 99 at 23:00 and 163 to 171 in a room, there as warm as the
+    room's light. The Pip-Boy light raises it outdoors (245 at noon, 141 at night), not in the
+    room. A hood makes no difference.
+  - So some light at the face does scale it, though not as the scene's ambient and sun light
+    would; which light is open. Ours is the same in every light, too dim in a room.
+  - Ours is read by the x and y of the view direction reflected about the vertex normal, in view
+    space (`env_map::eye_glint_uv`). It fits the front only, and p199b contradicts it: on round
+    eyes it slides 2 to 4 half iris widths over those 90 degrees [calculated]. The same lookup
+    fixed to the head instead of the camera gives 0.2 to 0.6 there and the same front view, so
+    the picture is taken to be fixed to the head or the eye [hypothesis]. Which of the two, and
+    by normals or texture coordinates, is open. The first try, a sphere map, drew the spot about
     60 % of the iris wide and right of the middle in both eyes. For a view from the front a
     sphere map is the same as reading by the normal alone. The reflection itself turns twice as
     fast as the normal, which halves the spot and its distance from the eyeball's middle. With

@@ -11,10 +11,11 @@ Ours: the game's `textures\effects\eyereflection.dds` is added over eyes that as
 reflection and name none, as bright in every light. It is read by the reflected view direction
 in the camera's own axes [hypothesis], so the spot stays put on the eyeball as the camera sees it.
 
-**Partly answered** (2026-12-29, p199_veronica_eye_glint_10669) [observed]: from the front, the
-spot's size, brightness and place at noon and at 23:00 on a shaded face; nif.md has the values.
-Open: whether it moves with the camera, the head or the eyes; a lit face; a dim room; the far
-view; a ghoul and a child; the coloured test picture. Queued: p199b.
+**Mostly answered** (2026-12-29, p199_veronica_eye_glint_10669; 2026-12-30, p199b) [observed];
+nif.md §6 "Eye glint" has the values. The spot mostly stays with the eye as the camera goes
+round, which contradicts ours, and it is brighter in a lit room.
+Open, most useful first: whether the spot stays on the eyeball or moves with the iris when only
+the eyes turn; a turned head; the coloured test picture; a ghoul and a child; the far view.
 
 **In the original**, with the same place, hour, weather and camera for both games, report:
 
