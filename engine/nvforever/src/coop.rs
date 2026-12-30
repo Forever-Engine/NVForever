@@ -168,7 +168,7 @@ use nvf_play::lockpick::{LockOpened, OpenedBy};
 use nvf_play::player::Player;
 use nvf_play::sfx::{Ear, PlaySound, SecondListener, Sfx};
 use nvf_play::{Location, PlayState, RefVisual, Travel};
-use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 
 mod acts;
@@ -1274,11 +1274,12 @@ impl Coop {
 
     /// Discard the old run's positions and action counts. Retire its body too so a
     /// clip already playing cannot continue while we wait for the first new state.
-    fn restart_peer(&mut self, id: u8, fighters: &mut Fighters) {
+    fn restart_peer(&mut self, id: u8, fighters: &mut Fighters, now: f32) {
         if let Some(p) = self.peers.get_mut(&id) {
             fighters.set_puppet(p.reference(id), None);
             p.undraw();
             p.samples.clear();
+            p.heard_at = now;
             p.played_attack = None;
             p.told = None;
             p.attacked_at = None;
@@ -2226,6 +2227,13 @@ fn at_main_menu(m: Option<&nvf_play::main_menu::MainMenu>) -> bool {
 /// A guest behind a loading screen for longer than this (seconds) is held as out of touch.
 const LOADING_CAP: f32 = 120.0;
 
+/// A player in touch whose game has told no place for this long (seconds) is not in the world:
+/// on its main menu, picking a character ([`Peer::away`]) [design, #10895: a game in the world
+/// tells its place 20 times a second, behind a loading screen too; only one that started
+/// again, for a load or a pick, tells none until its save is in, and that gets the time of
+/// two loading screens].
+const AWAY_AFTER: f32 = 30.0;
+
 /// A player in the lobby besides this one.
 #[derive(Default)]
 struct Peer {
@@ -2238,6 +2246,9 @@ struct Peer {
     /// What its states' times count from and how far behind them it is drawn ([`Peer::heard`]).
     clock: player_clock::PlayerClock,
     lost: bool,
+    /// When it last told its place, started again or came back in touch (seconds of `Time`;
+    /// [`Peer::away`]).
+    heard_at: f32,
     spawned: bool,
     root: Option<Entity>,
     /// The space the puppet was drawn in.
@@ -2368,6 +2379,11 @@ impl Peer {
         }
     }
 
+    /// Whether its game is in touch but in no world ([`AWAY_AFTER`]).
+    fn away(&self, now: f32) -> bool {
+        !self.lost && now - self.heard_at >= AWAY_AFTER
+    }
+
     /// The newest state, when it has one.
     fn newest(&self) -> Option<PlayerState> {
         self.samples.back().map(|&(_, s)| s)
@@ -2376,6 +2392,7 @@ impl Peer {
     /// Its state number `seq` heard at `now`, stamped by its own clock rather than when it
     /// came (`player_clock`, #6391). `speed`: how fast this game's clock runs (0: stopped).
     fn heard(&mut self, now: f32, speed: f32, seq: u32, state: PlayerState) {
+        self.heard_at = now;
         // A loading pose is not a step towards the arrival point, even in one worldspace.
         if let Some(was) = self.newest().filter(|s| s.loading() != state.loading() || s.place != state.place) {
             if !was.loading() {
@@ -2689,8 +2706,13 @@ fn send(coop: Res<Coop>, player: Option<Res<Player>>, loc: Option<Res<Location>>
         *was_loading = false;
     }
     let (Some(link), Some(player), Some(loc)) = (coop.link.as_ref(), player, loc) else { return };
-    // At the main menu there is no player in the world yet.
+    // At the main menu there is no player in the world yet. The link sends the last state it
+    // was given again and again: one from a frame before the menu came up (split screen's
+    // player 2 on its picker) is taken back, or the host has the player stand there (#10895).
     if at_main_menu(main_menu.as_deref()) {
+        if last.take().is_some() {
+            link.clear_state();
+        }
         return;
     }
     // Behind a loading screen the place is the one being left: the last state sent goes on,
@@ -3300,7 +3322,7 @@ fn take_events(
             // A guest's restart (`guest_started_over` forgot its sessions above): its new run
             // is in no match (`social::pump` tells every game).
             Event::Restarted { id } => {
-                coop.restart_peer(id, &mut fighters);
+                coop.restart_peer(id, &mut fighters, now);
                 coop.new_runs.push(id);
                 // The same player in its slot, so no "joined": split screen's player 2 after a
                 // pick or a load, a guest whose game started again (#10062).
@@ -3312,7 +3334,7 @@ fn take_events(
             // The host crashed and hosts again: its new run is in no match either.
             Event::HostNewRun => {
                 info!("co-op: the host's game started again");
-                coop.restart_peer(0, &mut fighters);
+                coop.restart_peer(0, &mut fighters, now);
                 coop.new_runs.push(0);
             }
             Event::Joined { id, name } => {
@@ -3359,6 +3381,7 @@ fn take_events(
             Event::Back(id) => {
                 let p = coop.peers.entry(id).or_default();
                 p.lost = false;
+                p.heard_at = now;
                 if id != 0 || is_host {
                     notes.push(trf("{name} reconnected", &[("name", &p.shown_name(id))]));
                 }
@@ -3432,7 +3455,7 @@ fn take_events(
             Event::HostLost | Event::HostRestarting | Event::HostBack | Event::HostGone => {
                 // The host's new run is in no match either.
                 if matches!(e, Event::HostRestarting) {
-                    coop.restart_peer(0, &mut fighters);
+                    coop.restart_peer(0, &mut fighters, now);
                     coop.new_runs.push(0);
                 }
                 if let Some(n) = coop.host_event(&e) {
@@ -4178,6 +4201,21 @@ fn stand_ins(
             rt.game.extra.remove(&r);
             info!("co-op: {r}, a player's actor, is gone");
         }
+    }
+    // The players whose game is not in this world: a story scene that holds the host does not
+    // wait for them (`Game::waited_for`).
+    let now = time.elapsed_secs();
+    let away: BTreeSet<FormId> = if host { coop.peers.values().filter(|p| p.away(now)).filter_map(|p| p.actor).collect() } else { BTreeSet::new() };
+    if rt.game.coop_away != away {
+        for (id, p) in &coop.peers {
+            let Some(r) = p.actor else { continue };
+            match (rt.game.coop_away.contains(&r), away.contains(&r)) {
+                (false, true) => info!("co-op: {} is in touch but in no world (picking a character?): a scene that holds the host does not wait for it", label(*id, &p.name)),
+                (true, false) => info!("co-op: {} is no longer away from the world", label(*id, &p.name)),
+                _ => {}
+            }
+        }
+        rt.game.coop_away = away;
     }
     // The guests' stand-ins, for the progress side (`nvf_play::coop_downed`).
     if let Some(pa) = peer_actors.as_deref_mut() {
@@ -6770,7 +6808,7 @@ mod tests {
         p.blocked = Some(3);
         p.told = Some((1, Default::default()));
 
-        coop.restart_peer(1, &mut Fighters::default());
+        coop.restart_peer(1, &mut Fighters::default(), 1.0);
         let p = coop.peers.get_mut(&1).unwrap();
         assert!(p.purge);
         assert!(p.drawn_at(1.5).is_none());
@@ -6786,6 +6824,30 @@ mod tests {
         assert_eq!(p.new_actions(1, 1, gun, 2.2), (false, true));
         assert_eq!(p.new_actions(1, 1, gun, 2.3), (false, false));
         assert!(block_pulse(&mut p.blocked, 1, u8::MAX));
+    }
+
+    /// #10895: a guest in touch that tells no place is on its picker; one that loads a save,
+    /// is out of touch or tells its place (behind a loading screen too) is not.
+    #[test]
+    fn a_guest_that_tells_no_place_is_away_from_the_world() {
+        let mut coop = Coop::new("Host".into());
+        let place = Place::Interior(1);
+        let mut loading = PlayerState::at(place, [0.0; 3], 0.0);
+        loading.more |= net::more_flag::LOADING;
+        let p = coop.peers.entry(1).or_default();
+        p.heard(100.0, 1.0, 1, loading);
+        p.heard(100.0 + AWAY_AFTER, 1.0, 2, loading);
+        assert!(!p.away(101.0 + AWAY_AFTER), "behind a loading screen it tells its place");
+
+        coop.restart_peer(1, &mut Fighters::default(), 200.0);
+        let p = coop.peers.get_mut(&1).unwrap();
+        assert!(!p.away(199.0 + AWAY_AFTER), "it may only be loading its save");
+        assert!(p.away(200.0 + AWAY_AFTER), "it is on its picker");
+        p.lost = true;
+        assert!(!p.away(300.0), "out of touch: the link's to end");
+        p.lost = false;
+        p.heard(300.0, 1.0, 1, PlayerState::at(place, [0.0; 3], 0.0));
+        assert!(!p.away(300.0), "it has picked");
     }
 
     #[test]

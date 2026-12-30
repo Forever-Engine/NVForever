@@ -286,7 +286,14 @@ Single player is unchanged.
   - **A guest that is down counts for 15 s (`DOWN_WAIT`)**, then the greeting goes on
     without it: it can neither come nor be reached. One that is loading is waited for, one
     out of touch until it is back or dropped from the lobby (`net::GRACE`, 120 s).
-    Otherwise the wait has no limit.
+  - **A guest on its character picker does not count (#10895).** Its game is in touch but
+    tells no place, and it cannot come until it has picked. It counts as such once it has
+    told none for 30 s (`coop::AWAY_AFTER`, `Game::coop_away`): a guest that loads a save
+    starts its game again too, and is waited for that long. While the host is free to move
+    the talk waits for it as for any far player. Once it is in the world it is waited for
+    again, and summoned if a greeting still waits. A game on its main menu no longer sends
+    its last place on (`Session::clear_state`).
+  - Otherwise the wait has no limit.
 - A soft-lock finding on a held host names the NPC whose talk waits for other players
   (`fnv_game::softlock`).
 

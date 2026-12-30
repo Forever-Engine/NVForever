@@ -563,6 +563,17 @@ fn a_held_host_does_not_wait_for_good_for_a_player_that_cannot_come() {
     g.world.set_enabled(other, false).unwrap();
     assert_eq!(waits(&mut g, cashier, 120.0), None, "loading: waited for");
     g.world.set_enabled(other, true).unwrap();
+    // On its character picker (#10895): it cannot come, so the held host does not wait, at
+    // once; it is waited for again when it is in the world, and while the host is free.
+    g.coop_away.insert(other);
+    assert_eq!(waits(&mut g, cashier, 1.0), Some(0.0));
+    assert!(g.coop_story_wait.is_none(), "nothing left to show or to summon it for");
+    hold(&mut g, false);
+    assert_eq!(waits(&mut g, cashier, 30.0), None);
+    hold(&mut g, true);
+    g.coop_away.clear();
+    assert_eq!(waits(&mut g, cashier, 30.0), None);
+    assert_eq!(g.story_wait_live(), Some((cashier, vec![other])), "summoned as any late player");
     // Down, but the host is free to go to it: as before.
     g.extra.entry(other).or_default().dead = true;
     hold(&mut g, false);
