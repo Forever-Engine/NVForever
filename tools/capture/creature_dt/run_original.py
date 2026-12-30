@@ -3,9 +3,9 @@
 Usage: python run_original.py COPY [JOB ...] [--jip-defaults] [--device NAME] [--prepare]
 
 COPY is a folder made as tools/capture/casino_luck/README.md says (steps 1 to 3): xNVSE and JIP LN, no other plugin.
-JOB: full (default), extra, guns, worn, wear, short. Each is one start of the game, which closes by itself.
+JOB: full (default), extra, guns, worn, wear, wear2, wear3, short. Each is one start of the game, which closes by itself.
 Every JIP LN game patch is switched off, unless --jip-defaults is given. --prepare writes the files and starts nothing.
-The logs are COPY\\creaturedt-JOB.log. This script writes nothing outside COPY.
+The logs are COPY\\creaturedt-JOB.log, with JIP's defaults creaturedt-JOB-jip-defaults.log. This script writes nothing outside COPY.
 
 The copy's settings must name the graphics card (sD3DDevice): in the one start without that line the game opened its launcher
 instead. The name comes from --device, else from the copy's FalloutPrefs.ini, else from your own in Documents, which is only read.
@@ -38,7 +38,7 @@ run_repeat = load("casino_run_repeat", HERE.parent / "casino_luck/run_repeat.py"
 make_scripts = load("creature_dt_make_scripts", HERE / "make_scripts.py")
 
 GAME, LAUNCHER = "FalloutNV.exe", "FalloutNVLauncher.exe"
-JOBS = ("full", "extra", "guns", "worn", "wear", "short")
+JOBS = ("full", "extra", "guns", "worn", "wear", "wear2", "wear3", "short")
 TRIES = 3   # starts of a job, when the game crashes in the middle of it
 # As in the runs in counts/: real speed, and no autosaves.
 SETTINGS = {"General": {**run_repeat.SETTINGS["General"], "iFPSClamp": "0"}, "Display": run_repeat.SETTINGS["Display"],
@@ -123,26 +123,27 @@ def prepare(game, job, jip_defaults, device):
         ini.write_bytes((HERE / "jip-all-off.ini").read_bytes())
 
 
-def play(game, job):
+def play(game, job, name=None):
+    name = name or job
     for n in range(1, TRIES + 1):
-        if start(game, job):
+        if start(game, name):
             return
         log = game / "creaturedt.log"
         cases = log.read_text("latin-1").count("END|") if log.exists() else 0
         if log.exists():
-            log.replace(game / f"creaturedt-{job}-unfinished-{n}.log")
-        print(f"{job}: start {n} of at most {TRIES} did not finish, {cases} cases were done", flush=True)
+            log.replace(game / f"creaturedt-{name}-unfinished-{n}.log")
+        print(f"{name}: start {n} of at most {TRIES} did not finish, {cases} cases were done", flush=True)
         if not cases:
             break
-    sys.exit(f"{job}: stopped. nvse.log and creaturedt-{job}-unfinished-*.log say how far it came.")
+    sys.exit(f"{name}: stopped. nvse.log and creaturedt-{name}-unfinished-*.log say how far it came.")
 
 
-def start(game, job):
+def start(game, name):
     """One start of the game. True when the job came to its end."""
     log = game / "creaturedt.log"
     log.unlink(missing_ok=True)
     before, games = processes(LAUNCHER), set()
-    print(f"{job}: starting", flush=True)
+    print(f"{name}: starting", flush=True)
     subprocess.Popen([str(game / "nvse_loader.exe")], cwd=game)
     for _ in range(120):
         games |= processes(GAME)
@@ -161,8 +162,8 @@ def start(game, job):
             stop_at_launcher(before, games)
             time.sleep(1)
         return False
-    log.replace(game / f"creaturedt-{job}.log")
-    print(f"{job}: done", flush=True)
+    log.replace(game / f"creaturedt-{name}.log")
+    print(f"{name}: done", flush=True)
     return True
 
 
@@ -185,7 +186,7 @@ def main(args):
     for job in jobs:
         prepare(game, job, "--jip-defaults" in args, device)
         if "--prepare" not in args:
-            play(game, job)
+            play(game, job, job + ("-jip-defaults" if "--jip-defaults" in args else ""))
 
 
 if __name__ == "__main__":

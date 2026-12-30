@@ -1298,7 +1298,7 @@ Goodsprings, read from its log [observed in NVForever, 2026-12-24].
   45 s; the log's last distance for it is 144 units. Not looked into.
 - Not measured: a player who moves or fights back, several creatures at once, other levels.
 
-#### Higher DT, DR, difficulty and worn armor (2026-12-29, #10889, #10893)
+#### Higher DT, DR, difficulty and worn armor (2026-12-29, #10889, #10893, #6157)
 
 [observed: `tools/capture/creature_dt`, 2026-12-29, Fallout: New Vegas 1.4.0.525 (Steam), no
 mods, xNVSE 6.4.8, JIP LN NVSE 57.30; every `[GamePatches]` entry of JIP at 0 unless a line
@@ -1325,7 +1325,10 @@ attack: its damage again). What each part of it was seen on:
   rows with both do not state JIP's settings. Which order is the target is open in #10893.
 - **With JIP's defaults** (no settings file) the original took 28 at DR 30 and DT 20, on four of
   four hits: DT first [observed]. Its rows without DR were the same as with the patches off. The defaults
-  switch several patches together; that `bIgnoreDTDRFix` is the one is a [hypothesis].
+  switch several patches together. A 10mm Pistol on 40 DR and armor: 6.64 at DT 5 with the
+  defaults (DT first), 4.64 without (DR first), five of five and four of four hits.
+  In the wear runs below, at DR 20 to 70, every hit's Health fits DR first with the patches off and DT
+  first with the defaults. That `bIgnoreDTDRFix` is the one is a [hypothesis].
 - **Guns** [observed: an NCR trooper with a 10mm Pistol and with a Laser Rifle, Normal; body hits]:
 
   | DR, DT | 10mm, original | 10mm, NVForever | Laser, original | Laser, NVForever |
@@ -1336,7 +1339,8 @@ attack: its damage again). What each part of it was seen on:
   | 30, 5 | **6.24** | **7.74** | **5.86** | **6.75** |
 
   The laser's Microfusion Cell takes 2 off DT (damage-armour.md §5). A head hit was twice the
-  body's, after armor (12.48 and 11.71 at DR 30, DT 5). The original's three gun criticals added
+  body's, after armor (12.48 and 11.71 at DR 30, DT 5). A deathclaw's blow that landed
+  on the head was not doubled (three hits in the wear runs below). The original's three gun criticals added
   22 to D. NVForever 5fff421f6 gave the same figures as 0.10.2, but its first case (10mm, DR 0)
   read 16.10 to 16.14 and 11.06 to 11.17: tiny losses of unknown cause fell in the same frames.
 - **Difficulty** [observed: radscorpion]: × 1.5 on Hard, × 2 on Very Hard, after DT, DR and the
@@ -1350,7 +1354,7 @@ attack: its damage again). What each part of it was seen on:
   figures fit the documented formula of §17 without the 0.8, `DT × (1 − (0.5 − condition))`,
   rounded up, and so do the three Pip-Boy card figures there (10, 8, 6) [hypothesis: the rounding, and
   whether it is per piece or on the total; both fit here].
-- **Condition lost per hit at DT 25** [observed]: the deathclaw's 100 took 8.75 off the body
+- **Condition lost per hit** [observed]: at DT 25 the deathclaw's 100 took 8.75 off the body
   armor in both games. The radscorpion's 35 took 8.05 in the original and 8.75 in NVForever; at 30 % condition
   (DT 20) 7.00 in the original. The helmet lost nothing. The original's radscorpion at other DT, body
   armor's loss per hit, two or more hits each and always the same [observed]:
@@ -1359,7 +1363,28 @@ attack: its damage again). What each part of it was seen on:
   |---|---|---|---|---|---|---|---|---|
   | DR 0 | 5.25 | 6.30 | 7.70 | 8.05 | 8.40 | 8.05 | 6.30 | 2.80 |
 
-  With DR 40: 10.15 at DT 5, 11.55 at 15, 8.05 at 25, 2.80 at 40. The rule is not given here (#6157).
+  With DR 40: 10.15 at DT 5, 11.55 at 15, 8.05 at 25, 2.80 at 40.
+- **The rule of the wear** [observed: `original-wear2` and `-wear3`, a 10mm Pistol, deathclaw, giant
+  radscorpion and gecko, DT 0 to 200, DR 0 to 70, criticals, Hard]. With JIP's patches off:
+
+  ```
+  wear = 0.35 × max(0, D − max(L, DT + 0.2 × D))
+  ```
+
+  L is the Health lost before difficulty and body part, `max(D × (1 − DR) − DT, 0.2 × D)`; DT is the
+  total worn; the piece hit loses the condition. With JIP's defaults:
+
+  ```
+  wear = 0.35 × ((1 − DR) × min(DT, max(D − DT, 0.2 × D)) + DR × 0.2 × D)
+  ```
+
+  The first was made from the 57 hits of the `worn` and `wear` runs, the second from the five figures of
+  13 December in §17. Both predictions were fixed before 83 new hits with the patches off and 78 with
+  the defaults, and each run followed its own rule (two hits show extra wear from hits before the
+  log began: README.md). Without DR the second is the rule NVForever has. So §17's 1.75, 1.12, 6.30 and 1.50 are what
+  the original gives with JIP's defaults, measured again; its 2.116 fits too, but the game crashed before that case.
+  With the patches off the same five hits wore 1.75, 0, 4.36, 2.75 and 7.08. Which is the target is open,
+  as in #10893. Not covered: blasts, energy weapons, other armor, NPCs' armor.
 - **GetAV and SetAV DamageThreshold** [observed]: in the original GetAV counts the worn armor (25), in
   NVForever it read 0. SetAV to 0 before the armor went on left the original's player with no DT
   from it (60 a hit, no wear); NVForever's kept it (35).
@@ -1383,8 +1408,9 @@ deathclaw averaged 2.10 (7 gaps) and the radscorpion 2.39 (9). 5fff421f6 has the
 run of blows (#10161); in its armor run the radscorpion averaged 1.81 (9 gaps) against 1.34 (9)
 in 0.10.2's, the deathclaw 1.21 (7) against 1.24 (6). These are few gaps, so a first reading (#9452).
 
-Not covered: explosions, fire, plasma and named resistances; targets other than the player; any
-DR but 30 and 40; NVForever at 10, 20 and 40 % condition or with DR 40; creatures' ranged attacks and poison; a moving player; third person; co-op.
+Not covered: explosions, fire, plasma and named resistances; targets other than the player; DR
+above 70; NVForever at 10, 20 and 40 % condition or at any DR but 30; creatures' ranged attacks and
+poison; a moving player; third person; co-op.
 
 ## 11. Explosives and destructible objects (step C7)
 
@@ -2350,7 +2376,7 @@ Owner's request, 2026-10-11. Code: `fnv_combat::condition`, `fnv_sim::inventory`
   - **What is built** is the gunshot rule for armour without DR, as o41 measured it.
     Two cases wear otherwise in the original (batch o44 below) and are **open, not
     built**: ours still takes 0.35 × min(D, DT) for them.
-  - **Open: armour with DR** [observed: batch o44, 2026-12-13, #7739, observer check
+  - **Armour with DR** (the rule was found later: §10.2, 2026-12-29) [observed: batch o44, 2026-12-13, #7739, observer check
     6157-armour-wear-rate rerun, posted on #7947]. Settler outfit and combat helmet
     (total DT 5) with `player.ModAV DamageResist 40`, the same NCR trooper's 10mm
     Pistol, 38 hits: body hits took 6.64 Health (= (16.06 − 5) × 0.6) and **1.50** body

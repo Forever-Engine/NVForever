@@ -19,7 +19,8 @@ def load(name):
     return module
 
 
-analyze, make_scripts, run_original = load("analyze"), load("make_scripts"), load("run_original")
+analyze, analyze_wear = load("analyze"), load("analyze_wear")
+make_scripts, run_original = load("make_scripts"), load("run_original")
 
 
 def scripts(kind, first=""):
@@ -55,7 +56,7 @@ class Scripts(unittest.TestCase):
 
     def test_dt_is_left_alone_where_armor_is_worn(self):
         # SetAV DamageThreshold cancels the armor's DT in the original.
-        self.assertNotIn("SetAV DamageThreshold", scripts("wear")["lk_case.gek"] + scripts("wear")["lk_step.gek"])
+        self.assertNotIn("SetAV DamageThreshold", "".join(scripts(k)[n] for k in ("wear", "wear2", "wear3") for n in ("lk_case.gek", "lk_step.gek")))
         self.assertRegex(scripts("worn")["lk_case.gek"], r"if b == 4\s+Player.SetAV DamageThreshold 0\s+endif")
 
 
@@ -128,6 +129,46 @@ class Counts(unittest.TestCase):
                     n += 1
                     self.assertAlmostEqual(float(hit[1]), analyze.rule(d * (2 if hit[2] else 1), float(hit[3]), float(hit[4])), places=2, msg=line)
         self.assertEqual(n, 57)
+
+
+class Wear(unittest.TestCase):
+    def test_the_two_rules(self):
+        # D, DT, DR as a share, plain, JIP's defaults: hits of combat-rules.md 10.2.
+        for d, dt, r, plain, jip in ((60, 25, 0, 8.05, 8.75), (60, 50, 0, 0, 4.2), (125, 10, .7, 31.5, 7.175), (38.06, 18, 0, 4.357, 6.3), (16.06, 5, .4, 2.747, 1.5)):
+            self.assertAlmostEqual(analyze_wear.plain(d, dt, r), plain, places=2)
+            self.assertAlmostEqual(analyze_wear.jip(d, dt, r), jip, places=2)
+
+    def test_a_log(self):
+        with tempfile.TemporaryDirectory() as d:
+            log = Path(d, "x.log")
+            log.write_text("CASE|1|0|Rad|60|2|1|100|25|0|1\nHIT|2|0|0|25|0|35\nMORE|0|35|641.30|99.9|0\nHIT|3|0|0|25|0|70\nMORE|0|70|641.30|91.85|1\n", encoding="latin-1")
+            seen, _ = analyze_wear.read(log)
+        self.assertEqual(list(seen.values()), [[(35, 8.05, 0)], [(70, 0, 8.05)]])
+
+    def test_each_setup_follows_its_own_rule(self):
+        """Every saved hit fits, but one line in each last run, which README.md explains."""
+        for name, rule, total, odd in (("original-worn-wear-rule", "plain", 57, 0), ("original-wear2", "plain", 43, 0), ("original-wear3", "plain", 40, 1),
+                                       ("original-wear2-jip-defaults", "jip defaults", 43, 0), ("original-wear3-jip-defaults", "jip defaults", 35, 1)):
+            hits = none = 0
+            for line in (FOLDER / "counts" / f"{name}.txt").read_text(encoding="utf-8").splitlines():
+                m = re.search(r", (\d+) hits, .*\| fits (.*)", line)
+                if m:
+                    hits += int(m[1])
+                    none += m[2] == "NONE"
+                    self.assertTrue(m[2] == "NONE" or rule in m[2].split(", "), (name, line))
+            self.assertEqual((hits, none), (total, odd), name)
+
+
+    def test_the_health_of_the_wear_runs_fits_each_setups_order(self):
+        for name in ("original-worn-wear-rule", "original-wear2", "original-wear3", "original-wear2-jip-defaults", "original-wear3-jip-defaults"):
+            order = analyze.dt_first if name.endswith("defaults") else analyze.rule
+            for line in (FOLDER / "counts" / f"{name}.txt").read_text(encoding="utf-8").splitlines():
+                m = re.match(r"(.*): D ([\d.]+)(?: critical)?, DT ([\d.]+), DR ([\d.]+), part (\S+), .*Health \[(.*?)\]", line)
+                if m:
+                    head = 2 if m[5] == "1" and m[1].startswith("gun") else 1   # a creature's blow has no head bonus
+                    want = order(float(m[2]), float(m[3]), float(m[4])) * head * (1.5 if "Hard" in m[1] else 1)
+                    for got in m[6].split(", "):
+                        self.assertAlmostEqual(float(got), want, delta=.02, msg=(name, line))
 
 
 class Runner(unittest.TestCase):

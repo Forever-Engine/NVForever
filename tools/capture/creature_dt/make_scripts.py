@@ -1,8 +1,9 @@
 """Write the in-game scripts that measure creatures' hits on the player at different armor (issue 10889).
 
 Jobs: full, six creatures and the armor cases; extra, criticals, difficulty, DR and the pace by both clocks; short, what JIP LN's
-defaults could change; guns, a 10mm Pistol and a Laser Rifle; worn, real armor; wear, its condition; trial, one minute.
-Usage: python make_scripts.py OUTDIR [full|extra|short|guns|worn|wear|trial] [moveto]
+defaults could change; guns, a 10mm Pistol and a Laser Rifle; worn, real armor; wear, its condition;
+wear2 and wear3, the test of the wear rule; trial, one minute.
+Usage: python make_scripts.py OUTDIR [full|extra|short|guns|worn|wear|wear2|wear3|trial] [moveto]
        moveto: for NVForever only, MoveTo the marker comes first. There the marker always exists, and MoveToCell and a script's cow don't move the player.
 The same scripts run in the original (xNVSE + JIP LN NVSE) and in NVForever. Only documented script functions; nothing
 reads or patches a game binary. One creature at a time on the Searchlight Airport runway (WastelandNV 37000, -117160), the place of upstream's
@@ -124,8 +125,19 @@ WEAR = [("Giant Radscorpion worn 10%", NV, "14F401", 60, 2, [0], 2, 20, 1, 10), 
         ("Giant Radscorpion worn 40%", NV, "14F401", 60, 2, [0], 2, 20, 1, 40),
         ("Giant Radscorpion wear by DT", NV, "14F401", 60, 2, [0, 15, 22, 24, 30, 40, 25], 2, 20, 1, 100),
         ("Giant Radscorpion wear by DT, DR 40", NV, "14F401", 60, 2, [25, 5, 15, 40], 2, 20, 1, 100)]
+# wear2: the fresh test of the wear rule found in run "wear" (its predictions were fixed first; analyze_wear.py computes them). New damage values, DT and DR; every DT, the first too, is set with ModAV.
+WEAR2 = [("gun 10mm wear", NV, TROOPER, 0, 2, [5, 10, 18], 5, 25, 1, 100), ("gun 10mm wear DR 40", NV, TROOPER, 0, 2, [5, 10], 5, 25, 1, 100),
+         ("Deathclaw wear", NV, "14F42C", 125, 2, [35, 60, 90, 110], 2, 20, 1, 100), ("Deathclaw wear DR 20", NV, "14F42C", 125, 2, [10, 45], 2, 20, 1, 100),
+         ("Deathclaw wear DR 70", NV, "14F42C", 125, 2, [5, 10], 2, 20, 1, 100), ("Giant Radscorpion wear at the minimum", NV, "14F401", 60, 2, [50, 60, 200], 2, 20, 1, 100),
+         (CRIT, NV, "14F401", 60, 2, [30, 40, 70], 2, 20, 1, 100), ("Giant Radscorpion wear Hard", NV, "14F401", 60, 3, [15, 30], 2, 20, 1, 100), ("Gecko wear", NV, "14F3FD", 30, 2, [7, 16], 2, 20, 1, 100)]
+# wear3: the cases of wear2 that a fault in lk_put left out, and gun criticals at the two points where upstream has them (#6157).
+WEAR3 = [("Deathclaw wear", NV, "14F42C", 125, 2, [35], 2, 20, 1, 100), *WEAR2[3:],
+         ("gun 10mm wear critical", NV, TROOPER, 0, 2, [18], 5, 25, 1, 100), ("gun 10mm wear critical DR 40", NV, TROOPER, 0, 2, [5], 5, 25, 1, 100)]
+CRITS = [CRIT, "gun 10mm wear critical", "gun 10mm wear critical DR 40"]
+WEAR2_DR = {"gun 10mm wear critical DR 40": 40, "gun 10mm wear DR 40": 40, "Deathclaw wear DR 20": 20, "Deathclaw wear DR 70": 70}
+DR |= WEAR2_DR
 
-JOBS = dict(full=CASES, trial=TRIAL, extra=EXTRA, short=SHORT, guns=GUNS, worn=WORN, wear=WEAR)
+JOBS = dict(full=CASES, trial=TRIAL, extra=EXTRA, short=SHORT, guns=GUNS, worn=WORN, wear=WEAR, wear2=WEAR2, wear3=WEAR3)
 
 
 def main(outdir, kind="full", first=""):
@@ -163,7 +175,7 @@ def main(outdir, kind="full", first=""):
     for i, c in enumerate(cases):
         forms += [f"{'if' if i == 0 else 'elseif'} b == {i}", f'  let rBase := GetFormFromMod "{c[1]}" "{c[2]}"']
     setdt = ["Player.SetAV DamageThreshold 0", f"float dres = {g('dres')}", "Player.SetAV DamageResist dres"]
-    if kind == "wear":
+    if kind in ("wear", "wear2", "wear3"):
         setdt = []
     if kind == "worn":
         setdt = [f"if b == {len(cases) - 1}", "  Player.SetAV DamageThreshold 0", "endif"]
@@ -173,7 +185,7 @@ def main(outdir, kind="full", first=""):
             f"int dif = {g('dif')}", "SetGameDifficulty dif", "Player.SetAV Health 50000", "Player.RestoreAV Health 50000", *[f"Player.RestoreAV {x}Condition 100" for x in ("Perception", "Endurance", "LeftAttack", "RightAttack", "LeftMobility", "RightMobility")], *setdt, "Player.SetAV PoisonResist 100",
             f"int w = {g('worn')}", f"float cnd = {g('cnd')}",
             f'ref rBody = GetFormFromMod "FalloutNV.esm" "{BODY}"', f'ref rHead = GetFormFromMod "FalloutNV.esm" "{HEAD}"',
-            "if w", "  Player.AddItemHealthPercent rBody 1 (cnd / 100)", "  Player.AddItemHealthPercent rHead 1 (cnd / 100)", "  Player.EquipItem rBody 0 1", "  Player.EquipItem rHead 0 1", "endif", *(["if b == 4", "  Player.ModAV DamageResist 40", "endif"] if kind == "wear" else []), *did("set"), "sv_Destruct sOut"]
+            "if w", "  Player.AddItemHealthPercent rBody 1 (cnd / 100)", "  Player.AddItemHealthPercent rHead 1 (cnd / 100)", "  Player.EquipItem rBody 0 1", "  Player.EquipItem rHead 0 1", "endif", *(["if b == 4", "  Player.ModAV DamageResist 40", "endif"] if kind == "wear" else [f"float dres = {g('dres')}", "float had = Player.GetAV DamageResist", "float d = dres - had", "Player.ModAV DamageResist d"] if kind in ("wear2", "wear3") else []), *did("set"), "sv_Destruct sOut"]
     # The way is the last line of its script: a command that fails ends the script it is in.
     def ways(names, var, first):
         out = []
@@ -195,10 +207,14 @@ def main(outdir, kind="full", first=""):
         gear = next((v for k, v in ARMED.items() if c[0].startswith(k + " ")), None)
         if gear:
             arm += [f"if b == {i}", f'  let rGun := GetFormFromMod "{NV}" "{gear[0]}"', f'  let rAmm := GetFormFromMod "{NV}" "{gear[1]}"', "endif"]
+    # A creature case beside gun cases gets no gun: AddItem with the Player as the item ended this script (wear2).
     if arm:
-        arm = ["ref rGun = Player", "ref rAmm = Player", *arm, "rC.RemoveAllItems", "rC.SetAV Confidence 4", "rC.AddItem rAmm 500 1", "rC.AddItem rGun 1 1", "rC.EquipItem rGun 0 1"]
+        give = ["rC.RemoveAllItems", "rC.SetAV Confidence 4", "rC.AddItem rAmm 500 1", "rC.AddItem rGun 1 1", "rC.EquipItem rGun 0 1"]
+        if len(arm) < 4 * len(cases):
+            give = ["int armed = 0", *[x for i, c in enumerate(cases) if c[0].startswith("gun ") for x in (f"if b == {i}", "  let armed := 1", "endif")], "if armed", *["  " + x for x in give], "endif"]
+        arm = ["ref rGun = Player", "ref rAmm = Player", *arm, *give]
     put = [f"int b = {g('b')}", "ref rBase = Player", *forms, "endif", "float t = GetSessionTime", 'string_var sOut = ""',
-            f"int away = {g('dist')}", "ref rC = Player.PlaceAtMe rBase 1 away 0", "rC.SetAV Aggression 3", *([f"if b == {[c[0] for c in cases].index(CRIT)}", "  rC.SetAV CritChance 100", "endif"] if CRIT in [c[0] for c in cases] else []), *arm, 'Player.AuxVarSetRef "*lk_c" rC', s("k", 0), s("n", 0), s("kn", 0), s("was", 0), *did("placed"), "sv_Destruct sOut"]
+            f"int away = {g('dist')}", "ref rC = Player.PlaceAtMe rBase 1 away 0", "rC.SetAV Aggression 3", *[x for i, c in enumerate(cases) if c[0] in CRITS for x in (f"if b == {i}", "  rC.SetAV CritChance 100", "endif")], *arm, 'Player.AuxVarSetRef "*lk_c" rC', s("k", 0), s("n", 0), s("kn", 0), s("was", 0), *did("placed"), "sv_Destruct sOut"]
     check = [f"int b = {g('b')}", f"int w = {g('worn')}", f"int dif = {g('dif')}", f"float dres = {g('dres')}", "float t = GetSessionTime",
              "int inside = Player.IsInInterior", "float px = Player.GetPos X", "float py = Player.GetPos Y", "int kinds = Player.GetNumItems",
              *[x for n, slot in (("Arm", 5), ("Bod", 2), ("Hat", 0), ("Hair", 1)) for x in (f"ref r{n} = Player.GetEquippedObject {slot}", f"int i{n} = 0", f"if r{n}", f"  let i{n} := 1", "endif")],
@@ -211,7 +227,7 @@ def main(outdir, kind="full", first=""):
     names = []
     for i, c in enumerate(cases):
         names += [f"{'if' if i == 0 else 'elseif'} b == {i}", f'  let sN := "{c[0]}"']
-    start = [f"int b = {g('b')}", 'string_var sN = ""', *names, "endif", "float t = GetSessionTime", 'ref rC = Player.AuxVarGetRef "*lk_c"', "rC.StartCombat Player",
+    start = [*(["ref rFn = Player", *call("lk_step")] if kind in ("wear2", "wear3") else []), f"int b = {g('b')}", 'string_var sN = ""', *names, "endif", "float t = GetSessionTime", 'ref rC = Player.AuxVarGetRef "*lk_c"', "rC.StartCombat Player",
              f"int rec = {g('rec')}", f"int w = {g('worn')}", f"int cnd = {g('cnd')}", "int dif = GetGameDifficulty", "float dt = Player.GetAV DamageThreshold", "float dr = Player.GetAV DamageResist", "int lv = Player.GetLevel",
              'string_var sOut = sv_Construct "CASE|%.3f|%g|%z|%g|%g|%g|%g|%g|%g|%g" t b sN rec dif w cnd dt dr lv', log(), "sv_Destruct sOut sN",
              "float hp = Player.GetAV Health", s("hp", "hp"), s("tk", "t"), s("lb", "t"), s("la", "t")]
@@ -221,7 +237,7 @@ def main(outdir, kind="full", first=""):
         for j, v in enumerate(c[5]):
             chain += [f"  {'if' if j == 0 else 'elseif'} k == {j}", f"    let v := {v}"]
         chain.append("  endif")
-    step = [f"int b = {g('b')}", f"int k = {g('k')}", "float v = 0", *chain, "endif", *(["float had = Player.GetAV DamageThreshold", "float d = v - had", "Player.ModAV DamageThreshold d"] if kind == "wear" else ["Player.SetAV DamageThreshold v"]), "float t = GetSessionTime", f"int n = {g('n')}",
+    step = [f"int b = {g('b')}", f"int k = {g('k')}", "float v = 0", *chain, "endif", *(["float had = Player.GetAV DamageThreshold", "float d = v - had", "Player.ModAV DamageThreshold d"] if kind in ("wear", "wear2", "wear3") else ["Player.SetAV DamageThreshold v"]), "float t = GetSessionTime", f"int n = {g('n')}",
             'string_var sOut = sv_Construct "STEP|%.3f|%g|%g|%g|%g" t b k v n', log(), "sv_Destruct sOut"]
     frame = ["ref rFn = Player", *[f"int {k} = {g(k)}" for k in ("b", "k", "n", "kn", "was", "need", "cap", "nstep")], f"float hp = {g('hp')}", f"float tStep = {g('tk')}", "float t = GetSessionTime",
              'ref rC = Player.AuxVarGetRef "*lk_c"', "int act = rC.GetAnimAction", "int now = 0", "if act == 2 || act == 3", "  let now := 1", "endif", 'string_var sOut = ""',
@@ -235,7 +251,7 @@ def main(outdir, kind="full", first=""):
              '    let sOut := sv_Construct "END|%.3f|%g|%g" t b n', "    " + log(), f"    {s('t0', 't')}", f"    {s('s', 3)}", "  else", f"    {s('k', '(k + 1)')}", *call("lk_step", "    "), "  endif", "endif", "sv_Destruct sOut"]
     more = ["int cr = Player.GetHitExtendedFlag 1", "float jd = Player.GetHitHealthDamage", "float ab = Player.GetEquippedCurrentHealth 2", "float ah = Player.GetEquippedCurrentHealth 1",
             'string_var sOut = sv_Construct "MORE|%g|%.3f|%.3f|%.3f" cr jd ab ah', log(), "sv_Destruct sOut"]
-    if kind == "guns":
+    if kind in ("guns", "wear2", "wear3"):
         more = ["int part = Player.GetHitLocation", *more]
         more[-3] = 'string_var sOut = sv_Construct "MORE|%g|%.3f|%.3f|%.3f|%g" cr jd ab ah part'
     clear = ['ref rC = Player.AuxVarGetRef "*lk_c"', "if rC.IsInCombat", "  rC.StopCombat", "endif", "rC.Disable", "rC.MarkForDelete", "Player.StopCombat", "Player.RemoveAllItems"]
@@ -247,7 +263,7 @@ def main(outdir, kind="full", first=""):
         p = Path(outdir) / "Data/NVSE" / rel
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_bytes(text.replace("\n", "\r\n").encode("ascii"))
-    (Path(outdir) / "run.json").write_text(json.dumps({"log": NAME + ".log", "max_seconds": dict(trial=150, short=240, guns=300, worn=300, wear=300, extra=480, full=1000)[kind], "fps_clamp": 0}))
+    (Path(outdir) / "run.json").write_text(json.dumps({"log": NAME + ".log", "max_seconds": dict(trial=150, short=240, guns=300, worn=300, wear=300, wear2=420, wear3=420, extra=480, full=1000)[kind], "fps_clamp": 0}))
 
 
 if __name__ == "__main__":
