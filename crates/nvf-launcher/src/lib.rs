@@ -70,6 +70,8 @@ mod tools;
 #[cfg(feature = "desktop")]
 mod update;
 pub mod watch;
+#[cfg(feature = "desktop")]
+mod xedit;
 
 #[cfg(feature = "desktop")]
 pub use app::App;

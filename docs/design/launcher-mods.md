@@ -99,6 +99,19 @@ come from MO2; its code does not. Only this page changes.
     `name<TAB>path<TAB>arguments<TAB>folder`. A tool with the close box set takes a fifth
     field, `…<TAB>1`; a tool without it keeps the four-field line, which older launchers still read; they skip a
     five-field line, so a tool with the close box set is missing from their list, and lost if an older launcher saves the list `[design]`. A line with more than five fields is skipped.
+  - xEdit on the mod list `[design]` (Windows): a tool called `FNVEdit*`, `xFOEdit*` or `xEdit*`
+    started from the Tools tab, or by **xEdit…** over the plugin list, gets a `Data` of copies in
+    `<home>/xedit`: every plugin that is on and has its masters above it, and a `plugins.txt`. xEdit
+    is given both with its `-D:` and `-P:` switches `[documented: STEP wiki, Guide:XEdit/Advanced Topics,
+    command line arguments]`. It orders New Vegas plugins by the files' dates and puts those with the
+    header's master flag first `[observed: xEdit 4.1.5p, 2026-12-30: its Background Loader lines, for
+    89 plugins of which 7 were flagged `.esp` files]`. The game goes by `plugins.txt` alone, so the
+    copies are dated a minute apart in the list's order, and the flag is taken off a copy that would
+    move up, and put back when it is saved. When xEdit closes, a box lists the copies that differ
+    from what they were (by their content) and the files that are new. Ticked: a mod's plugin goes
+    back into its mod, with the old one kept in `xedit/backups`; a changed plugin of the game's or a
+    new one becomes a mod. Unticked: copied to `xedit/not saved`. The game's folder is never written.
+    Meshes, textures and archives are not in the copies.
   - Profile: the name box and Add profile, then the profiles as a list: a left click picks
     one, a double click loads it, and Load, Open folder, Duplicate, Rename and Delete act on
     the picked one (right-click a profile for the same menu).
