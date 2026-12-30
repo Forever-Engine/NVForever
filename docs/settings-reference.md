@@ -418,6 +418,16 @@ The [Android settings supplement](settings-reference-android.md) covers the mobi
 - Command-line switches: `--no-weapon-lower`
 - Registered in `engine/nvforever/src/platform_rows.rs`
 
+### `camera-recoil`: Camera Recoil
+
+- On the page: On: each shot kicks your aim up and a little sideways, and you pull it back down. Off: firing leaves your aim where it was, as in the original.
+- In full: NVForever's own kick, 0.6° + 0.04° per point of damage a shot, half for
+  automatics (docs/spec-notes/combat-rules.md §3). Until this row it was always on.
+  Advanced Recoil (NVF Features) says how it moves the view.
+- Command-line switches: `--camera-recoil`, `--no-camera-recoil`
+- Off by default
+- Registered in `engine/nvf-play/src/player.rs`
+
 ### `gore-shake`: Gore shake
 
 - On the page: On: a body part blown apart right by you (a melee or point-blank kill)
@@ -2888,7 +2898,8 @@ Gameplay, Progression and Social tabs (the pause menu's Lobby entry, between Co-
 
 ### `advanced-recoil`: Advanced Recoil
 
-- On the page: On: a shot's kick eases the view up and part of it settles back down, and the view nudges back. Off: the whole kick stays, as in the original.
+- On the page: On: a shot's kick eases the view up and part of it settles back down, and the view nudges back. Off: the whole kick comes at once and stays.
+- In full: greyed while Camera Recoil (Gameplay › Camera) is off, as there is no kick then.
 - Command-line switches: `--no-advanced-recoil`
 - On by default, the one Advanced Movement part that is.
 - Registered in `engine/nvf-play/src/player.rs`

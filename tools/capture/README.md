@@ -802,6 +802,12 @@ or in real armor, and logs the Health each hit takes and the time between blows,
 in NVForever (docs/spec-notes/combat-rules.md §10.2):
 [creature_dt/README.md](creature_dt/README.md).
 
+## The camera while a gun fires (`camera_recoil/`)
+
+Fires the original's guns by script and reads, frame by frame, the player's aim and where a point
+ahead is drawn (docs/spec-notes/combat-rules.md §3), and reads the same turn from the animation
+clips: [camera_recoil/README.md](camera_recoil/README.md).
+
 ## NVSE / extender black-box probe harness (`nvse/`)
 
 `tools/capture/nvse/` contains a strictly read-only clean-room black-box
