@@ -2840,7 +2840,8 @@ mod tests {
             app.world_mut().resource_mut::<Tables>().actions_out.clear();
         }
         app.world_mut().resource_mut::<crate::menu::ActiveMenu>().0 = None;
-        app.update();
+        // The closed pack drains only once the gap since the last page has passed.
+        advance(&mut app);
         let accepted = inv_list(ACTOR.0, 2, false, &[(TAKE, 1)], vec![]);
         hear(&mut app, &accepted);
         hear(&mut app, &accepted);
