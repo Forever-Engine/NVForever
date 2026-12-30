@@ -16,10 +16,12 @@ use bevy::render::storage::ShaderBuffer;
 use bevy::shader::Shader;
 use bevy::tasks::futures::check_ready;
 use bevy::tasks::AsyncComputeTaskPool;
+#[cfg(test)]
 use fnv_world::land::SIDE;
 use fnv_world::sky::ColorType;
 use fnv_world::CELL_SIZE;
 use nvf_assets::model::ModelCtx;
+#[cfg(test)]
 use std::collections::BTreeSet;
 use std::collections::HashMap;
 use std::collections::HashSet;
@@ -345,6 +347,7 @@ fn spawn_distant_plane(
         .id();
     commands.entity(root).add_child(e);
     dw.planes.insert(c, e);
+    dw.planes_rev = dw.planes_rev.wrapping_add(1);
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -379,6 +382,7 @@ pub fn distant_water(
         let gone: Vec<(i32, i32)> = dw.planes.keys().filter(|c| !want.contains(c)).copied().collect();
         for c in gone {
             if let Some(e) = dw.planes.remove(&c) {
+                dw.planes_rev = dw.planes_rev.wrapping_add(1);
                 commands.entity(e).try_despawn();
             }
         }
@@ -426,6 +430,7 @@ pub fn distant_water(
         for &c in &want {
             if streamer.loaded.contains_key(&c) {
                 if let Some(e) = dw.planes.remove(&c) {
+                    dw.planes_rev = dw.planes_rev.wrapping_add(1);
                     commands.entity(e).try_despawn();
                 }
                 continue;

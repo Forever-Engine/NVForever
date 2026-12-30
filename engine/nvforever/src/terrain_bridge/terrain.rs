@@ -2,26 +2,32 @@
 
 pub(crate) use nvf_terrain::terrain::*;
 use crate::world::WorldData;
+#[cfg(test)]
 use bevy::asset::{uuid_handle, RenderAssetUsages};
 use bevy::ecs::system::SystemParam;
+#[cfg(test)]
 use bevy::mesh::Indices;
+#[cfg(test)]
 use bevy::mesh::PrimitiveTopology;
 use bevy::prelude::*;
+#[cfg(test)]
 use bevy::render::render_resource::RenderPipelineDescriptor;
 use fnv_world::land::land_texture;
 use fnv_world::land::Land;
 use fnv_world::land::Layer;
 use fnv_world::land::DEFAULT_DIFFUSE;
 use fnv_world::land::DEFAULT_NORMAL;
+#[cfg(test)]
 use fnv_world::land::QUAD_SIDE;
+#[cfg(test)]
 use fnv_world::land::SIDE;
 use fnv_world::land_surface::QuadrantDraw;
 use fnv_world::land_surface::Surface;
 use nvf_assets::model::ModelCtx;
 use nvf_assets::nif_material::sort_first;
-use nvf_assets::{nif_material, NifMaterial};
-use std::collections::HashSet;
-use std::sync::OnceLock;
+use nvf_assets::NifMaterial;
+#[cfg(test)]
+use nvf_assets::nif_material;
 #[cfg(test)]
 use crate::decals::bc5_fixture;
 
@@ -881,6 +887,7 @@ fn quadrant_draws(mut near: Option<NearDraw>, world: &WorldData, drawn: &[Layer]
 mod tests {
     use super::*;
     use bevy::mesh::VertexAttributeValues;
+    use bevy::render::render_resource::{AsBindGroup, ShaderType};
     use fnv_world::land::SPACING;
 
     #[test]

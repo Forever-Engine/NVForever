@@ -120,6 +120,9 @@ pub struct ActorWorld {
     /// `appearance.rs`): a creature drawn from then on is drawn from them (actors.md
     /// §10.7, #9134).
     pub creature_models: Mutex<fnv_actor::CreatureModelChanges>,
+    /// ITR `SetEyeMesh` / `ClearEyeMesh` overrides by `EYES` form, synced from
+    /// `Game::other.itr.eye_meshes` by `appearance.rs` [design].
+    pub eye_meshes: Mutex<fnv_actor::resolve::EyeMeshes>,
     /// `fnv_game::Game::creature_model_stamp` when [`Self::creature_models`] was last
     /// taken from the game; 0 (the stamp of no changes) for the empty list it starts with.
     pub creature_models_stamp: std::sync::atomic::AtomicU64,
@@ -181,6 +184,7 @@ impl ActorWorld {
             drawn_picks: Mutex::new(HashMap::new()),
             picks_epoch: std::sync::atomic::AtomicU64::new(0),
             creature_models: Mutex::new(HashMap::new()),
+            eye_meshes: Mutex::new(HashMap::new()),
             creature_models_stamp: Default::default(),
         }
     }
@@ -271,15 +275,16 @@ impl ActorWorld {
         let resolver = Resolver { actors: &self.actors, forms: &self.forms };
         let (seed, level) = (self.seed(reference), self.level(reference));
         let pinned = self.pinned_for(seed);
+        let eye_meshes = self.eye_meshes.lock().ok().map(|m| m.clone());
         let (mut app, recorded) = resolver
-            .resolve_with_biped_models_pinned(FormId(base), seed, wearing, look, (change, level), biped_models, pinned.as_ref())
+            .resolve_with_biped_models_pinned_eyes(FormId(base), seed, wearing, look, (change, level), biped_models, pinned.as_ref(), eye_meshes.as_ref())
             .map_err(|e| e.to_string())?;
         // BaseCopyFaceGenFrom: the source NPC's look (race, sex, face, skin, hair, eyes,
         // head parts) wearing this actor's own clothes, as this actor [documented:
         // CopyFaceGenFrom; hypothesis: height and outfit stay the actor's own].
         let source = self.face_bases.lock().ok().and_then(|m| m.get(&base).copied());
         if let (Some(src), None) = (source, look) {
-            match resolver.resolve_with_biped_models_pinned(FormId(src), seed, Some(wearing.unwrap_or(&app.worn)), None, (change, level), biped_models, pinned.as_ref()) {
+            match resolver.resolve_with_biped_models_pinned_eyes(FormId(src), seed, Some(wearing.unwrap_or(&app.worn)), None, (change, level), biped_models, pinned.as_ref(), eye_meshes.as_ref()) {
                 Ok((mut copy, _)) => {
                     copy.npc = app.npc;
                     copy.edid = app.edid.take();

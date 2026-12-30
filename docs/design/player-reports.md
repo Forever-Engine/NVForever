@@ -9,7 +9,7 @@ Cloudflare.
 
 What exists already and is reused, not rewritten:
 
-- [documented: `engine/nvforever/src/crash.rs`] The run log
+- [documented: `engine/nvf-platform/src/crash.rs`] The run log
   (`<home>\logs\nvforever-<UTC time>-<pid>.log`, last 10 kept), the `CLEAN_EXIT` line, the
   check at start for an earlier run that ended with no clean exit and no crash report (a
   native crash, a kill), crash reports for panics (`crash-<time>-<pid>.txt`: thread,
@@ -160,7 +160,7 @@ not link it, since its Apple CPU reader calls macOS-only symbols [observed: buil
 
 ### 3.2 Crash report (automatic when opted in)
 
-[documented: `engine/nvforever/src/crash.rs`] Local panic reports keep the established
+[documented: `engine/nvf-platform/src/crash.rs`] Local panic reports keep the established
 `crash-<UTC second>-<pid>.txt` name. Concurrent or successive panics using that same
 name preserve the first report and its recorder/snapshot sidecars. Each later panic
 still logs its own thread, message and location, and says that the earlier report was
@@ -193,7 +193,7 @@ collection is still attempted when writing the text fails.
   `nvforever.exe` from it; for ReShade, that it is not supported and how to remove it); the
   next start repeats that line as a warning, and the launcher shows it when the game ends
   (`crates/nvf-launcher/src/watch.rs` `OVERLAY_MARKER`) [documented:
-  `engine/nvforever/src/crash.rs` `KNOWN_OVERLAYS`: RTSS's `RTSSHooks64.dll` and ASUS GPU
+  `engine/nvf-platform/src/crash.rs` `KNOWN_OVERLAYS`: RTSS's `RTSSHooks64.dll` and ASUS GPU
   Tweak III's `GTIII-OSD64-VK.dll` (#4958), and ReShade's `reshade64.dll` (#9767) so far; more as the store shows them]. While the game
   runs, the log also names each of them once it is loaded, wherever from (`overlay loaded in
   the game: ReShade, in reshade64.dll. …`, `foreign_modules.rs`).
@@ -226,7 +226,7 @@ collection is still attempted when writing the text fails.
   code by design; it points at the `foreign modules` line only when that line was written
   in the run (#9503, `crash.rs` `GPU_DRIVER_MODULES`).
 
-  Linux [documented: `engine/nvforever/src/native_crash_unix.rs`, #2167]: there is no
+  Linux [documented: `engine/nvf-platform/src/native_crash_unix.rs`, #2167]: there is no
   minidump; a `sigaction` handler for `SIGSEGV`, `SIGBUS`, `SIGABRT`, `SIGFPE` and
   `SIGILL`, on a `sigaltstack` of its own (so a stack overflow is covered too), writes the
   evidence into the session's run log at the moment of the signal — a line, then the top
@@ -318,11 +318,12 @@ tells them apart is the process's exit code, which only another process can read
   - The same line names the systems that were running, each with its thread and schedule
     (`main thread in PostUpdate: nvforever::…`), those found in the most looks first (#9544)
     [design] (`system_marks.rs`): function paths of the program, nothing of the player's. They
-    are named only when `NVF_SYSTEM_MARKS` asks for it: `loads` while the game starts and
-    under a loading screen, `1` always. Otherwise the line says that they were not marked.
-    It is off because it costs time in play: in the Tops at 20:00 0.36 ms a frame when every
-    frame is marked (12.78 against 12.42 ms), and still 0.32 ms with `loads` (11.34 against
-    11.02 ms) [observed: measured, remote test machine, 2026-12-29].
+    are marked only in the run after one whose log says that no frame came for 8 s under a
+    loading screen or 10 s in play, however it ended; any other run's line says that they were
+    not marked. Marking them takes about 3 % of a frame: 0.36 ms (12.78 against 12.42) in the
+    Tops at 20:00, and still 0.32 ms (11.34 against 11.02) when a wrapped system marked itself
+    only while the game loaded, so it is the wrapping that costs [observed: measured, remote
+    test machine, 2026-12-29]. `NVF_SYSTEM_MARKS=1` marks in every run, `=0` in none.
   - Under a loading screen the stall is said after a minute, and the player may close the game
     before that. After 8 s without a frame there the log gets `loading: no frame for 8 s under
     the loading screen so far` and the looks up to then, once a wait; no dump is asked (#9544)

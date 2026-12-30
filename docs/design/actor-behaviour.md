@@ -382,17 +382,26 @@ plays the run clip faster to match (up to its 2.5 rate limit), so the feet do no
   Victor the quest state the run does not have. Victor's patrol is the weak point: ours
   walks the eleven points without stopping (§7, note 6).
 - **`fnvtool ai reach`** asks, for every placed actor and every package of its list,
-  whether the place can be reached from where the actor stands in the editor (15,603
-  pairs, 17 seconds): 9,488 reachable (8,246 without a door, 762 through one, 257 two,
-  144 three, 79 four or more, up to eight) and 18 with a key the actor carries; 1,571
-  stay where they are; 512 cannot be reached (§7, notes 1 to 4); 2,810 are never chosen
-  (a linked reference the actor lacks); 177 are located at the player; 126 are
-  Dialogue packages without a wait location (the actor goes up to its target from
-  where it is); 901 are of types not carried out yet. (Before Dialogue packages were
-  carried out, 2026-10-10: 9,417 reachable, 17 with a key, 504 not reachable, 1,107
-  not carried out. The whole difference is the 209 Dialogue pairs: the wait location
-  of 71 is reachable, of 1 with a key, of 8 not; 126 have none; 3 are conversations
-  between two actors.)
+  whether the place can be reached from where the actor stands in the editor. On main of
+  2026-12-29 (FalloutNV.esm; the smoke scene `ai-packages` checks these figures): 16,935
+  pairs; 10,481 reachable and 31 with a key the actor carries; 61 only past a locked door
+  that opens in place (shut only while a player is there, #10219); 122 reached from where a
+  script moves the actor (MoveTo); 1,923 stay where they are; 3,134 are never chosen (a
+  linked reference the actor lacks); 182 are located at the player; 127 are Dialogue
+  packages that go up to their target from where the actor is; no package type is left
+  not carried out (§5.10). The pairs that cannot be reached, and how many doors a
+  reachable pair passes, were not read that day.
+
+  How the figures came to be, for a change to be explained against: on 2026-10-10,
+  15,603 pairs, 9,488 reachable, 1,571 staying, 512 not reachable, 2,810 never chosen,
+  177 at the player, 901 of types not carried out; on 2026-10-11, 16,935 pairs, 10,258
+  reachable, 1,602 staying, 3,185 never chosen, 182 at the player; every package type
+  carried out from 2026-10-17 (§5.10: reachable 10,403 to 10,620, staying 1,691 to 1,835);
+  staying 1,872 by 2026-12-14 (the 37 more come from a change not known); since #7659
+  (185143dfbb, 2026-12-14) a Follow package aimed at a linked reference the actor lacks is
+  chosen and the actor stays: 51 pairs from never chosen to staying (3,134 and 1,923);
+  since fb272f4518 (#10219) a locked door that opens in place is judged too: 10,481
+  reachable, 31 with a key, 61 past such a door.
 
 ### 5.4 In the engine (step 4b)
 

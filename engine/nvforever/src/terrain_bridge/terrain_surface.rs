@@ -2,11 +2,12 @@
 
 pub(crate) use nvf_terrain::terrain_surface::*;
 use crate::terrain::TerrainMaterial;
-use crate::world::{bevy_to_game, game_to_bevy, Streamer, WorldData};
+use crate::world::{bevy_to_game, Streamer, WorldData};
 use bevy::asset::RenderAssetUsages;
 use bevy::camera::{visibility::RenderLayers, Hdr, RenderTarget, ScalingMode};
 use bevy::core_pipeline::tonemapping::{DebandDither, Tonemapping};
 use bevy::image::ImageSampler;
+#[cfg(test)]
 use bevy::mesh::VertexAttributeValues;
 use bevy::prelude::*;
 use bevy::render::ExtractSchedule;
@@ -17,6 +18,7 @@ use std::collections::HashMap;
 use std::collections::HashSet;
 use std::sync::Arc;
 use std::sync::Mutex;
+#[cfg(test)]
 use std::sync::atomic::AtomicBool;
 use std::sync::atomic::Ordering;
 use bevy::render::render_resource::Extent3d;
@@ -24,7 +26,6 @@ use bevy::render::render_resource::TextureDimension;
 use bevy::render::render_resource::TextureFormat;
 use bevy::render::render_resource::TextureUsages;
 use bevy::pbr::MaterialGate;
-use nvf_assets::nif_surface_blend::{PALETTE_IMAGES, PALETTE_SAMPLERS};
 
 #[derive(Resource)]
 pub struct SurfaceCache {

@@ -209,15 +209,15 @@ impl Prompt {
 
     /// Whether a mod's second action joins this prompt: it has an action to stand beside
     /// and no second one of the engine's own.
-    fn takes_mod_second(&self, claim: Option<&crate::codemod_p2c::ModSecondAction>) -> bool {
+    fn takes_mod_second(&self, claim: Option<&crate::codemod_hooks::ModSecondAction>) -> bool {
         claim.is_some() && self.second.is_none() && !self.action.is_empty()
     }
 
     /// With the second action a code mod claimed on this reference (`second-action-v04`,
-    /// `crate::codemod_second_action`): the mod's word on Ready Item, and its word for
+    /// `crate::codemod_hooks::SECOND`): the mod's word on Ready Item, and its word for
     /// Activate when it gave one. The engine's own second action, where there is one,
     /// stays; without a claim the prompt is left as it is.
-    pub(crate) fn with_mod_second(mut self, claim: Option<&crate::codemod_p2c::ModSecondAction>, bindings: Option<&crate::bindings::Bindings>) -> Prompt {
+    pub(crate) fn with_mod_second(mut self, claim: Option<&crate::codemod_hooks::ModSecondAction>, bindings: Option<&crate::bindings::Bindings>) -> Prompt {
         if !self.takes_mod_second(claim) {
             return self;
         }
@@ -225,7 +225,7 @@ impl Prompt {
         if let Some(word) = &claim.activate_word {
             self.action = word.clone();
         }
-        let key = bindings.map(|b| b.prompt(crate::codemod_second_action::SECOND)).unwrap_or_else(|| "R)".into());
+        let key = bindings.map(|b| b.prompt(crate::codemod_hooks::SECOND)).unwrap_or_else(|| "R)".into());
         self.second = Some((key, claim.word.clone()));
         self
     }
@@ -887,14 +887,14 @@ fn draw(
     mut images: ResMut<Assets<Image>>,
     formats: Option<Res<CompressedImageFormatSupport>>,
     mut kit: Local<Option<Kit>>,
-    (mut shown, mut mod_second, mut sweep, campfires, p2c): (Local<Option<Prompt>>, Option<ResMut<crate::codemod_second_action::ShownSecond>>, Option<ResMut<crate::test_aid::activation_sweep::ActivationSweep>>, Option<Res<crate::campfire::Campfires>>, Option<Res<crate::codemod_p2c::Phase2cBridge>>),
+    (mut shown, mut mod_second, mut sweep, campfires, p2c): (Local<Option<Prompt>>, Option<ResMut<crate::codemod_hooks::ShownSecond>>, Option<ResMut<crate::test_aid::activation_sweep::ActivationSweep>>, Option<Res<crate::campfire::Campfires>>, Option<Res<crate::codemod_hooks::CodemodWorldHooks>>),
     mut root: Query<&mut Visibility, With<Root>>,
     (mut crosses, mut bars, mut rings): (
         Query<(&Cross, &mut Visibility, &mut Node, Option<&mut ImageNode>), (Without<Root>, Without<look::Ring>)>,
         Query<(&Drawn, &mut Visibility, &mut Node, &mut BackgroundColor, &mut Outline, Option<&Children>), (Without<Root>, Without<Cross>, Without<look::Ring>)>,
         look::Rings,
     ),
-    (texts, (roots, mut rebuild, mut seen), glance, minigames, script, fx): (Query<Entity, With<Texts>>, (Query<Entity, With<Root>>, crate::interface::HudRebuild, Local<u32>), Option<Res<crate::pipboy::glance::Glance>>, Option<Res<crate::minigame_hooks::MinigameState>>, Option<Res<crate::script::ScriptState>>, Option<Res<crate::codemod_p3c::Phase3cBridge>>),
+    (texts, (roots, mut rebuild, mut seen), glance, minigames, script, fx): (Query<Entity, With<Texts>>, (Query<Entity, With<Root>>, crate::interface::HudRebuild, Local<u32>), Option<Res<crate::pipboy::glance::Glance>>, Option<Res<crate::minigame_hooks::MinigameState>>, Option<Res<crate::script::ScriptState>>, Option<Res<crate::codemod_hooks::CodemodFxHooks>>),
 ) {
     // A mod's second action is on the screen only if this pass gets to draw it.
     if let Some(m) = mod_second.as_deref_mut().filter(|m| m.0.is_some()) {
@@ -1113,7 +1113,7 @@ fn draw(
     // a HUD mod that hides or moves `HUDMainMenu/Info` (or `InfoWrap`) offscreen
     // suppresses the hand-built prompt so no duplicate draws alongside its replacement.
     let want = target.0.as_ref().filter(|t| !info_hidden && !locks.rollover && t.prompted() && !barred(t) && !crate::quick_loot::holds_input()).map(|t| {
-        let claim = p2c.as_deref().and_then(|b| b.second_action_for(t.form_id));
+        let claim = p2c.as_deref().and_then(|b| b.0.second_action_for(t.form_id));
         let own = Prompt::bound(t, &sim, bindings.as_deref()).with_second(t, campfires.as_deref(), bindings.as_deref());
         // The Tweaks tab's crosshair key hides the prompt with the crosshair (`Root` above).
         if own.takes_mod_second(claim.as_ref()) && !tweaks.as_ref().is_some_and(|t| t.crosshair_hidden) {
@@ -1309,7 +1309,7 @@ mod tests {
     /// with no action, and where the engine's own second action already stands.
     #[test]
     fn a_mods_second_action_joins_the_prompt() {
-        use crate::codemod_p2c::ModSecondAction;
+        use crate::codemod_hooks::ModSecondAction;
         let claim = |activate: Option<&str>| ModSecondAction { mod_id: "mod-a".into(), target: 0x501, word: "Light fire".into(), activate_word: activate.map(str::to_owned) };
         let p = prompt("Activate", "Campfire", None).with_mod_second(Some(&claim(Some("Craft"))), None);
         assert_eq!((p.action.as_str(), p.second.clone()), ("Craft", Some(("R)".to_string(), "Light fire".to_string()))));

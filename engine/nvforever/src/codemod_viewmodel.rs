@@ -11,7 +11,7 @@
 //! stops them (`stop-motions`) or stops itself.
 
 use bevy::prelude::*;
-use nvf_play::codemod_p2a::fnv_codemod;
+use nvf_codemods::codemod_p2a::fnv_codemod;
 use fnv_codemod::modifiers::OwnerScope;
 use fnv_codemod::phase2b1::{Phase2b1Action, Phase2b1Command, ViewMotionSpec, MAX_VIEW_MOTIONS_PER_MOD};
 use fnv_codemod::ScopeEvent;
@@ -106,7 +106,7 @@ impl CodemodViewMotions {
 /// Take the mods' viewmodel commands and move the motions on (before the body is posed).
 pub fn drive_codemod_view_motions(
     time: Res<Time>,
-    bridge: Option<Res<nvf_play::codemod_p2b1::Phase2b1Bridge>>,
+    bridge: Option<Res<nvf_codemods::codemod_p2b1::Phase2b1Bridge>>,
     mut motions: ResMut<CodemodViewMotions>,
 ) {
     if let Some(bridge) = bridge {

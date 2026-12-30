@@ -5,10 +5,12 @@ use crate::sky::SkyState;
 use crate::water::{DistantWater, WaterCache, WaterMaterial, WaterRemaps};
 use crate::world::{bevy_to_game, Streamer, WorldData};
 use bevy::prelude::*;
+#[cfg(test)]
 use bevy::render::texture::GpuImage;
 use bevy::render::ExtractSchedule;
 use bevy::render::Render;
 use bevy::render::RenderApp;
+#[cfg(test)]
 use bevy::render::RenderSystems;
 use fnv_world::cell_of;
 

@@ -80,10 +80,6 @@ pub fn enabled(lo: &LoadOrder, schema: &EsmSchema, p: &Placement, depth: usize) 
     }
 }
 
-/// Marks the root that maps game space (Z up) to Bevy space (Y up).
-#[derive(Component)]
-pub struct WorldRoot;
-
 /// Game space → Bevy space.
 pub fn game_to_bevy() -> Transform {
     Transform::from_rotation(Quat::from_rotation_x(-FRAC_PI_2))

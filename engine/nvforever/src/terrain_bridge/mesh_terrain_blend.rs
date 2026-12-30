@@ -7,7 +7,9 @@ use bevy::light::NotShadowCaster;
 use bevy::log::tracing;
 use bevy::pbr::MaterialGate;
 use bevy::prelude::*;
-use nvf_assets::nif_material::{Falloff, MaterialOverride, NifMaterial, SeeThroughNoShadow};
+use nvf_assets::nif_material::{Falloff, NifMaterial, SeeThroughNoShadow};
+#[cfg(test)]
+use nvf_assets::nif_material::MaterialOverride;
 use nvf_assets::nif_surface_blend::{ContactShape, ContactWidths, NifBlendMaterial, NifSurfaceBlend, Shading, DEFAULT_RESOLUTION, RESOLUTIONS};
 use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};

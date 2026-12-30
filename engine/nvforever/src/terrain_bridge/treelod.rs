@@ -3,7 +3,9 @@
 pub(crate) use nvf_terrain::treelod::*;
 use crate::draw_distance::DrawDistances;
 use crate::fade;
-use crate::lod::{square_distance, LodState};
+use crate::lod::LodState;
+#[cfg(test)]
+use crate::lod::square_distance;
 use crate::tree::BillboardMaterial;
 use crate::world::{bevy_to_game, WorldData, WorldRoot};
 use bevy::camera::visibility::NoAutoAabb;

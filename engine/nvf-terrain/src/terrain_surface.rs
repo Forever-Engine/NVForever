@@ -27,7 +27,6 @@
 use crate::terrain::TerrainMaterial;
 use crate::world::game_to_bevy;
 use bevy::asset::RenderAssetUsages;
-use bevy::image::ImageSampler;
 use bevy::mesh::VertexAttributeValues;
 use bevy::prelude::*;
 use bevy::render::Extract;

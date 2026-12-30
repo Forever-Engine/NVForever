@@ -14,6 +14,9 @@ import sys
 import time
 from pathlib import Path
 
+if sys.version_info < (3, 11):
+    sys.exit(f"This needs Python 3.11 or newer, and this is {sys.version.split()[0]}. If a newer one is installed too, start it with: py -3.11 (or py -3.12, ...)")
+
 HERE = Path(__file__).resolve().parent
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
@@ -24,6 +27,9 @@ import plans  # noqa: E402
 # FalloutNV.exe 1.4.0.525 as Steam ships it: the first run's.
 STEAM_EXE = "3a87f92f011e5dc9179ddf733cf08be2b39ea6e5b7a8a9e3a9a72dafcc1b104d"
 RUNS = ("repeat", "crashes")
+# Files with which graphics and input add-ons load into the game: Steam ships none of them, and
+# verifying the files leaves them in place.
+ADD_ONS = ("d3d9.dll", "dxgi.dll", "dinput8.dll")
 # The game's own settings: its files stay in the copy, it keeps running in the background, every
 # frame passes a third of a second of game time (the fast pace of the first run), a small window.
 SETTINGS = {"General": {"bUseMyGamesDirectory": "0", "iFPSClamp": "3", "bAlwaysActive": "1", "SIntroMovie": ""},
@@ -57,6 +63,7 @@ def problems(game):
     need = ("FalloutNV.exe", "Fallout_default.ini", "nvse_loader.exe", "Data/FalloutNV.esm", "Data/NVSE/Plugins/jip_nvse.dll")
     out = [f"{x} is missing" for x in need if not (game / x).is_file()]
     out += [f"another plugin is there: {p.name} (the run wants JIP LN alone)" for p in (game / "Data/NVSE/Plugins").glob("*.dll") if p.name.lower() != "jip_nvse.dll"]
+    out += [f"an add-on is there: {x} (Steam ships no such file: take it out of the copy)" for x in ADD_ONS if (game / x).is_file()]
     exe = game / "FalloutNV.exe"
     if exe.is_file() and hashlib.sha256(exe.read_bytes()).hexdigest() != STEAM_EXE:
         out.append("FalloutNV.exe is not the one Steam ships (a 4 GB patch changes it too): let Steam verify the files, then copy it again")

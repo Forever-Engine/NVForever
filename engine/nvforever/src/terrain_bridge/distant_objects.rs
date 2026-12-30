@@ -13,12 +13,18 @@ use bevy::math::Affine3A;
 use bevy::prelude::*;
 use bevy::tasks::{futures::check_ready, Task};
 use fnv_esm::{LoadOrder, Schema as EsmSchema};
-use fnv_world::placed::{base_object, placement_visible_when_distant, BaseObject, Placement};
+use fnv_world::placed::{base_object, placement_visible_when_distant, BaseObject};
+#[cfg(test)]
+use fnv_world::placed::Placement;
 use fnv_world::CELL_SIZE;
 use nvf_assets::model::ModelCtx;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
+#[cfg(test)]
+use std::collections::BTreeMap;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Instant;
+#[cfg(test)]
+use std::time::Duration;
 
 /// On a distant cell's entity: the grid square it draws (module notes).
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]

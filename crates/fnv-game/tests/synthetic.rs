@@ -6051,7 +6051,7 @@ fn compile_script_reads_a_udf_file_and_print_var_names_variables() {
     let reader: fnv_game::mod_files::Reader = std::sync::Arc::new(|p: &str| {
         (p.eq_ignore_ascii_case("nvse\\user_defined_functions\\sub\\add.txt")).then(|| b"begin Function { int iA, int iB }\nSetFunctionValue iA + iB\nend\n".to_vec())
     });
-    fnv_game::mod_files::set_roots(fnv_game::mod_files::Roots { hosted_from: None, read: Vec::new(), config: None, write: None, lookup: None, reader: Some(reader), archives: Vec::new(), list: None });
+    fnv_game::mod_files::set_roots(fnv_game::mod_files::Roots { hosted_from: None, read: Vec::new(), config: None, write: None, legacy: None, lookup: None, reader: Some(reader), archives: Vec::new(), list: None });
     let f = udf_fixture();
     let mut g = game(&f);
     let ctx = fnv_game::game::RunCtx::default;
@@ -6061,7 +6061,7 @@ fn compile_script_reads_a_udf_file_and_print_var_names_variables() {
     assert_eq!(q(&mut g, "let rF := CompileScript \"Sub/Add.txt\"\nSetFunctionValue (IsFormValid rF)"), Ok(XVal::Num(1.0)));
     assert_eq!(q(&mut g, "let rF := CompileScript \"sub\\add.txt\"\nlet rG := GetUDFFromFile \"Sub/Add.txt\"\nSetFunctionValue (rF == rG)"), Ok(XVal::Num(1.0)), "cached by path");
     assert_eq!(q(&mut g, "SetFunctionValue (CompileScript \"Sub/None.txt\")"), Ok(XVal::Ref(0)), "no file");
-    fnv_game::mod_files::set_roots(fnv_game::mod_files::Roots { hosted_from: None, read: Vec::new(), config: None, write: None, lookup: None, reader: None, archives: Vec::new(), list: None });
+    fnv_game::mod_files::set_roots(fnv_game::mod_files::Roots { hosted_from: None, read: Vec::new(), config: None, write: None, legacy: None, lookup: None, reader: None, archives: Vec::new(), list: None });
 
     g.console_out.clear();
     q(&mut g, "let fRes := 2.5\nlet aA := ar_List 2, 4\nPrintVar fRes, aA").unwrap();
@@ -6437,6 +6437,103 @@ fn lines_a_later_plugin_adds_follow_their_previous_info() {
     let refs = RefTable::build(&lo, &schema);
     let data = GameData::build(&lo, &schema, table, &j, &refs);
     assert_eq!(data.topics[&FormId(TOPIC)], [0xA01, 0xA02, 0xA03].map(FormId));
+}
+
+/// A form whose winning record is deleted holds nothing (#10470): a deleted line is in no
+/// topic, one put behind it by Previous INFO keeps that place (also when the deleted one was
+/// itself put behind another), a deleted topic is gone with its lines, and a deleted record
+/// that still has its data gives none of it. A line that a still later plugin brings back is
+/// there again.
+#[test]
+fn deleted_records_are_read_as_nothing() {
+    const DELETED: u32 = 0x20;
+    const TOPIC: u32 = 0x900;
+    const GONE_TOPIC: u32 = 0x910;
+    const EMPTIED_TOPIC: u32 = 0x920;
+    const LIST: u32 = 0x930;
+    const QUEST: u32 = 0x940;
+    let info = |id: u32, pnam: Option<u32>| {
+        let mut subs = vec![sub(b"DATA", vec![0, 0, 0, 0]), sub(b"NAM1", z("line"))];
+        subs.extend(pnam.map(|p| sub(b"PNAM", p.to_le_bytes().to_vec())));
+        record(b"INFO", 0, id, &subs)
+    };
+    let gone = |id: u32| record(b"INFO", DELETED, id, &[]);
+    // DATA: type Topic, flag Top-level.
+    let dial = |id: u32, edid: &str| record(b"DIAL", 0, id, &[sub(b"EDID", z(edid)), sub(b"DATA", vec![0, 2])]);
+    let lines = |topic: u32, body: &[Vec<u8>]| group(topic.to_le_bytes(), 7, &body.concat());
+    let base = [
+        tes4(),
+        top(b"QUST", &record(b"QUST", 0, QUEST, &[sub(b"EDID", z("GoneQuest"))])),
+        top(b"FLST", &record(b"FLST", 0, LIST, &[sub(b"EDID", z("GoneList")), sub(b"LNAM", TOPIC.to_le_bytes().to_vec())])),
+        top(
+            b"DIAL",
+            &[
+                dial(TOPIC, "TestTopic"),
+                lines(TOPIC, &[info(0xA01, None), info(0xA02, None), info(0xA03, None), info(0xA04, None)]),
+                dial(GONE_TOPIC, "GoneTopic"),
+                lines(GONE_TOPIC, &[info(0xA11, None)]),
+                dial(EMPTIED_TOPIC, "EmptiedTopic"),
+                lines(EMPTIED_TOPIC, &[info(0xA21, None)]),
+            ]
+            .concat(),
+        ),
+    ]
+    .concat();
+    let header = |masters: &[&str]| {
+        let hedr = [1.34f32.to_le_bytes(), 0i32.to_le_bytes(), 0x800u32.to_le_bytes()].concat();
+        let mut subs = vec![sub(b"HEDR", hedr)];
+        for m in masters {
+            subs.extend([sub(b"MAST", z(m)), sub(b"DATA", vec![0; 8])]);
+        }
+        record(b"TES4", 0, 0, &subs)
+    };
+    // Two lines of the patch: `added` behind a line it deletes, `chained` behind `between`,
+    // which Back.esp deletes.
+    let (added, between, chained) = (0x0100_0B01, 0x0100_0B02, 0x0100_0B03);
+    let patch = [
+        header(&["Base.esm"]),
+        top(b"QUST", &record(b"QUST", DELETED, QUEST, &[])),
+        // Deleted, its data left in.
+        top(b"FLST", &record(b"FLST", DELETED, LIST, &[sub(b"EDID", z("GoneList")), sub(b"LNAM", TOPIC.to_le_bytes().to_vec())])),
+        top(
+            b"DIAL",
+            &[
+                dial(TOPIC, "TestTopic"),
+                lines(TOPIC, &[gone(0xA02), gone(0xA04), info(added, Some(0xA02)), info(between, Some(0xA01)), info(chained, Some(between))]),
+                record(b"DIAL", DELETED, GONE_TOPIC, &[]),
+                dial(EMPTIED_TOPIC, "EmptiedTopic"),
+                lines(EMPTIED_TOPIC, &[gone(0xA21)]),
+            ]
+            .concat(),
+        ),
+    ]
+    .concat();
+    let back = [header(&["Base.esm", "Patch.esp"]), top(b"DIAL", &[dial(TOPIC, "TestTopic"), lines(TOPIC, &[info(0xA04, None), gone(between)])].concat())].concat();
+    let plugins = vec![
+        Plugin::parse(&base, "Base.esm".into()).unwrap(),
+        Plugin::parse(&patch, "Patch.esp".into()).unwrap(),
+        Plugin::parse(&back, "Back.esp".into()).unwrap(),
+    ];
+    let lo = LoadOrder::new(&plugins).unwrap();
+    let schema = schema();
+    let (table, j) = catalogue();
+    let refs = RefTable::build(&lo, &schema);
+    let data = GameData::build(&lo, &schema, table, &j, &refs);
+    let f = FormId;
+    assert_eq!(data.topics[&f(TOPIC)], [0xA01, chained, added, 0xA03, 0xA04].map(f), "the added lines stand where the deleted ones were");
+    assert!(!data.infos.contains_key(&f(0xA02)) && !data.infos.contains_key(&f(between)) && data.infos.contains_key(&f(0xA04)));
+    assert!(!data.topic_defs.contains_key(&f(GONE_TOPIC)) && !data.topics.contains_key(&f(GONE_TOPIC)));
+    assert!(!data.infos.contains_key(&f(0xA11)), "a line of a deleted topic is gone with it");
+    assert_eq!(data.sig(f(0xA11)), None);
+    assert!(data.topic_defs.contains_key(&f(EMPTIED_TOPIC)) && !data.topics.contains_key(&f(EMPTIED_TOPIC)));
+    let mut top_level = data.top_level.clone();
+    top_level.sort();
+    assert_eq!(top_level, [TOPIC, EMPTIED_TOPIC].map(f));
+    assert!(!data.is_quest(f(QUEST)) && !data.form_lists.contains_key(&f(LIST)));
+    assert_eq!(data.by_edid("GoneList"), None);
+    // Only the flags stay known: scripts find no form.
+    assert_eq!((data.sig(f(LIST)), data.form_flags.get(&f(LIST))), (None, Some(&DELETED)));
+    assert!(!data.forms_of_type(fnv_game::data::loaded_type_code(b"FLST").unwrap()).contains(&f(LIST)));
 }
 
 /// `killall` (KillAllActors, #1046): the console word reaches it by alias; every actor of

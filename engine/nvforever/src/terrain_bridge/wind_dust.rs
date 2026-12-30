@@ -1,10 +1,12 @@
 //! Host systems and integration tests for nvf_terrain::wind_dust.
 
-pub(crate) use nvf_terrain::wind_dust::*;
 #![cfg_attr(not(test), allow(dead_code))]
+
+pub(crate) use nvf_terrain::wind_dust::*;
 
 use crate::sky::SkyState;
 use crate::weather_fx::{fade_share_on, Role};
+#[cfg(test)]
 use bevy::math::DVec2;
 use bevy::prelude::*;
 use fnv_world::sky::{ColorType, Weather};

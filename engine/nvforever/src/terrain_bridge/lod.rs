@@ -4,16 +4,21 @@ pub(crate) use nvf_terrain::lod::*;
 use crate::fade;
 use crate::lodgen;
 use crate::world::{bevy_to_game, WorldData, WorldRoot};
+#[cfg(test)]
 use bevy::asset::RenderAssetUsages;
 use bevy::camera::visibility::VisibilityRange;
 use bevy::image::{CompressedImageFormats, ImageAddressMode, ImageFilterMode, ImageSampler, ImageSamplerDescriptor};
+#[cfg(test)]
 use bevy::math::Affine3A;
+#[cfg(test)]
 use bevy::mesh::{Indices, PrimitiveTopology, VertexAttributeValues};
 use bevy::prelude::*;
 use fnv_world::{cell_of, CELL_SIZE};
 use nvf_assets::model::ModelCtx;
 use nvf_assets::texture::dds_image;
-use nvf_assets::{nif_material, NifMaterial, PreparedModel, PreparedShape};
+use nvf_assets::{nif_material, NifMaterial, PreparedModel};
+#[cfg(test)]
+use nvf_assets::PreparedShape;
 use std::collections::HashMap;
 use std::collections::HashSet;
 use std::sync::Arc;

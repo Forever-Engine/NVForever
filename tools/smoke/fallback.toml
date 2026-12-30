@@ -33,6 +33,8 @@ name = "extender"
 always = true
 why = "#7893: a change to the script compiler or VM, or to the extender functions, can break every mod that uses the extenders; vm.rs alone selected 3 scenarios and 70 of 95 nvse-named files none."
 paths = [
+  "crates/fnv-script/src/decode/",
+  "crates/fnv-script/src/lineup.rs",
   "crates/fnv-script/src/lib.rs", "crates/fnv-script/src/compile/", "crates/fnv-script/src/vm.rs",
   "crates/fnv-script/src/vm/", "crates/fnv-script/src/table.rs", "crates/fnv-script/src/unit.rs",
   "crates/fnv-extender/src/", "crates/fnv-game/src/knvse*.rs", "crates/fnv-game/src/jip*.rs",
@@ -46,6 +48,16 @@ always = true
 why = "#1232: ResetQuest in functions/quest.rs broke the MCM pages for three weeks, and no scenario that opens them named the file."
 paths = ["crates/fnv-game/src/functions/quest.rs", "crates/fnv-game/src/quest.rs"]
 scenarios = ["pause-mods-page", "pause-mods-page-jam", "pause-mods-json-menu"]
+
+[[rule]]
+name = "pause-mods-page"
+why = "#1232: keep the pause Mods/MCM page covered for nvf-play pause, tile, menu and settings files after moving pause-mods-page out of nvf-play's crate baseline so coop files stay within MOST_PER_FILE."
+paths = [
+  "engine/nvf-play/src/pause.rs", "engine/nvf-play/src/pause/",
+  "engine/nvf-play/src/tiles/", "engine/nvf-play/src/settings*.rs",
+  "engine/nvf-play/src/menu*.rs",
+]
+scenarios = ["pause-mods-page"]
 
 [[rule]]
 name = "dependencies"
@@ -73,6 +85,13 @@ name = "launcher-mod-install"
 always = true
 why = "#10482: the launcher's mod installing (archives, FOMOD installers, the outside unpackers it looks for). No scenario starts the launcher's Mods page, so none tests these files: the launcher's own tests do. A change selects the crate's baseline, as it would without this rule."
 paths = ["crates/nvf-launcher/src/archive_tools.rs", "crates/nvf-launcher/src/fomod.rs", "crates/nvf-launcher/src/mod_archive.rs"]
+scenarios = ["settings-launcher-menu"]
+
+[[rule]]
+name = "launcher-update"
+always = true
+why = "#9864: the AppImage's updater. No scenario starts the launcher, so none tests this file: the launcher's own tests do (`update::appimage`). A change selects the crate's baseline, as it would without this rule."
+paths = ["crates/nvf-launcher/src/update/appimage.rs"]
 scenarios = ["settings-launcher-menu"]
 
 [[rule]]
@@ -272,6 +291,10 @@ dir = "engine/nvf-assets"
 baseline = ["auto-fly", "pbr-authored-field", "placed-smoke-scroll"]
 
 [[crate]]
+dir = "engine/nvf-codemods"
+baseline = ["codemod-hello"]
+
+[[crate]]
 dir = "engine/nvf-coop-voice"
 baseline = ["coop-voice-settings"]
 
@@ -297,7 +320,7 @@ baseline = ["photo-mode", "vats-kill-cam"]
 
 [[crate]]
 dir = "engine/nvf-play"
-baseline = ["load-phases-goodsprings", "tiles-hud-hardcore", "tiles-container", "save-write", "save-load", "pause-mods-page"]
+baseline = ["load-phases-goodsprings", "tiles-hud-hardcore", "tiles-container", "save-write", "save-load"]
 
 [[crate]]
 dir = "engine/nvf-rtgi"
@@ -338,6 +361,18 @@ baseline = ["android-start-options"]
 [[crate]]
 dir = "engine/nvf-viewer"
 none = "The model viewer is a program of its own; no smoke scenario starts it."
+
+[[rule]]
+name = "nvf-platform"
+why = "Keep settings round-trip coverage on uncovered nvf-platform files without pushing engine/nvf-play/src/coop_* past MOST_PER_FILE (50) via the reverse dependency edge."
+paths = ["engine/nvf-platform/"]
+scenarios = ["settings-write", "settings-read", "save-load"]
+
+# nvforever contributes its baseline as a direct dependent. Keeping only save-load here
+# avoids pushing engine/nvf-play/src/coop_* past MOST_PER_FILE (50).
+[[crate]]
+dir = "engine/nvf-platform"
+baseline = ["save-load"]
 
 [[crate]]
 dir = "engine/nvforever"

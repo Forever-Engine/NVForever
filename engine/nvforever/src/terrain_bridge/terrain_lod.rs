@@ -5,16 +5,20 @@ use crate::terrain::build_quadrant;
 use crate::terrain::spawn_quadrant;
 use crate::terrain::TerrainCtx;
 use crate::terrain::TerrainMaterials;
-use crate::terrain::TerrainSource;
 use crate::fade;
 use crate::world::{bevy_to_game, Streamer, WorldData};
 use bevy::camera::visibility::VisibilityRange;
 use bevy::prelude::*;
 use bevy::render::{Render, RenderApp, RenderSystems};
 use bevy::tasks::futures::check_ready;
+#[cfg(test)]
+use crate::terrain::TerrainSource;
+#[cfg(test)]
 use fnv_world::land_surface::{QuadrantDraw, QUADRANT_EAST, QUADRANT_NORTH, QUADRANT_SOUTH, QUADRANT_WEST};
 use nvf_assets::model::ModelCtx;
+#[cfg(test)]
 use nvf_play::smooth_terrain::DistanceRule;
+#[cfg(test)]
 use std::sync::Arc;
 use std::time::Instant;
 

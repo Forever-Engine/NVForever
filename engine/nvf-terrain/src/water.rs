@@ -345,6 +345,9 @@ pub struct DistantWater {
     /// land, `[x0, y0, x1, y1]` in game units ([`DistantWater::wet_area`]).
     pub wet: HashMap<(i32, i32), [f32; 4]>,
     pub planes: HashMap<(i32, i32), Entity>,
+    /// [design, #10848] Monotonic revision bumped whenever `planes` changes or `clear` runs,
+    /// so reflection cell-visibility caches know when to rebuild.
+    pub planes_rev: u64,
     /// The worldspace's cells that can have distant water ([`water_candidates`]), found
     /// once per worldspace (its FormID).
     pub candidates: Option<(u32, BTreeSet<(i32, i32)>)>,
@@ -436,8 +439,16 @@ impl DistantWater {
         self.planes.keys().copied()
     }
 
+    /// Monotonic revision bumped whenever distant water planes change or the cache clears.
+    pub fn planes_rev(&self) -> u64 {
+        self.planes_rev
+    }
+
     /// Forget every surface and remove every plane (the worldspace changed).
     pub fn clear(&mut self, commands: &mut Commands) {
+        if !self.planes.is_empty() || !self.surfaces.is_empty() {
+            self.planes_rev = self.planes_rev.wrapping_add(1);
+        }
         // `try_despawn`: a plane is a child of the `WorldRoot`, which may be gone first.
         for (_, e) in self.planes.drain() {
             commands.entity(e).try_despawn();
