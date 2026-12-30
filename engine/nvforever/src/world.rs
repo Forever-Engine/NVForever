@@ -2765,7 +2765,10 @@ pub fn cell_image_space(
                         if scripted {
                             info!("cell image space: {cell:#010x} graded with {id:#010x} (SetCellImageSpace)");
                         }
+                        // The fog carries its Emissive Mult to the glow maps, and is only
+                        // written again indoors when the sky is refreshed.
                         sky.interior_grade = Some(grade);
+                        sky.refresh();
                     }
                 }
                 None => warn!("cell image space: {id:#010x} for {cell:#010x} is not an image space the grade reads"),

@@ -778,6 +778,27 @@ pub fn sun_direction(c: &Climate, hour: f32, south: f32) -> [f32; 3] {
     [co / n, k / n, s / n]
 }
 
+/// The night light's path in the original: at the night's start it stands this many times as
+/// far to the west as to the north (and as far to the east at its end), and this many times
+/// as high as to the north all night [fitted: [`night_light_direction`]].
+const NIGHT_LIGHT_WEST: f32 = 9.25;
+const NIGHT_LIGHT_UP: f32 = 1.3;
+
+/// Unit vector towards the night light in game space (x east, y north, z up), from sunset end
+/// to sunrise begin: in the west at the start, 52° up in the north halfway, in the east at the
+/// end, so it goes the other way round than the point opposite the sun, and than the moon
+/// [observed at Goodsprings, eleven hours of one night; the path is fitted to them, 3.6° RMS;
+/// docs/spec-notes/world.md §6, "The night light"]. By day it stays at the nearer end.
+pub fn night_light_direction(c: &Climate, hour: f32) -> [f32; 3] {
+    let (rise, set) = (c.sunrise.0, c.sunset.1);
+    let night = (rise - set).rem_euclid(24.0).max(1e-3);
+    let t = (hour - set).rem_euclid(24.0);
+    let share = if t <= night { t / night } else if t < (night + 24.0) / 2.0 { 1.0 } else { 0.0 };
+    let (x, y, z) = (NIGHT_LIGHT_WEST * (2.0 * share - 1.0), 1.0, NIGHT_LIGHT_UP);
+    let n = (x * x + y * y + z * z).sqrt();
+    [x / n, y / n, z / n]
+}
+
 /// One of the three scrolling noise layers of a water type (WATR DNAM) [documented: field
 /// names, xEdit]. How the engine uses them is a hypothesis (world.md §6).
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
@@ -1115,6 +1136,30 @@ mod tests {
             let cos = a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
             assert!(cos > 0.5f32.to_radians().cos(), "jump at minute {m}");
         }
+    }
+
+    #[test]
+    fn the_night_light_goes_from_west_to_east() {
+        let c = clim();
+        let dir = |h: f32| night_light_direction(&c, h);
+        // In the west at sunset end, 52° up in the north at 01:00, in the east at sunrise begin.
+        assert!(dir(20.0)[0] < -0.95 && dir(6.0)[0] > 0.95);
+        assert!(dir(1.0)[0].abs() < 1e-5 && (dir(1.0)[2].asin().to_degrees() - 52.4).abs() < 0.1 && dir(1.0)[1] > 0.0);
+        // Within 9° of the original's at each hour measured (azimuth, elevation).
+        for (h, az, el) in [(20.5, 275.0, 8.0), (21.0, 277.0, 10.0), (22.0, 281.0, 13.0), (23.0, 289.0, 19.0), (0.2, 312.0, 40.0), (1.0, 2.0, 56.0), (2.0, 61.0, 30.0), (3.0, 76.0, 15.0), (4.0, 81.0, 9.0), (5.0, 82.0, 6.0), (5.6, 83.0, 6.0f32)] {
+            let (a, e) = (f32::to_radians(az), f32::to_radians(el));
+            let (d, seen) = (dir(h), [e.cos() * a.sin(), e.cos() * a.cos(), e.sin()]);
+            let cos: f32 = d.iter().zip(seen).map(|(x, y)| x * y).sum();
+            assert!(cos > 9f32.to_radians().cos(), "{h}: {d:?}");
+        }
+        // Above the horizon and without a jump all night; by day it waits at the nearer end.
+        for m in 0..10 * 60 {
+            let (a, b) = (dir((20.0 + m as f32 / 60.0) % 24.0), dir((20.0 + (m + 1) as f32 / 60.0) % 24.0));
+            let cos: f32 = a.iter().zip(b).map(|(x, y)| x * y).sum();
+            assert!(a[2] > 0.1 && cos > 2f32.to_radians().cos(), "minute {m}");
+        }
+        assert_eq!(dir(8.0), dir(6.0));
+        assert_eq!(dir(18.0), dir(20.0));
     }
 
     #[test]

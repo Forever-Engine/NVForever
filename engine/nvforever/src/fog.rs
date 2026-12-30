@@ -171,6 +171,23 @@ pub fn falloff(near: f32, far: f32, power: f32, display: bool, emissive_scale: f
     }
 }
 
+/// Puts the image space's Emissive Mult itself (`mult`) into a falloff, for the glow maps that
+/// are lit in display values (nif_material.wesl `view_emissive_mult`; world.md §8 "External
+/// emittance"). The uniform has no field left, so it shares `inscattering.x`, of which every
+/// reader asks only whether it is above 0.5: 1 + mult blending in display values, -mult in
+/// linear light. A plain 1 or 0 stands for a mult of 1.
+pub fn with_emissive_mult(falloff: &mut FogFalloff, mult: f32) {
+    let FogFalloff::Atmospheric { inscattering, .. } = falloff else { return };
+    let display = inscattering.x > 0.5;
+    let mult = if mult.is_finite() { mult.max(1e-4) } else { 1.0 };
+    inscattering.x = match (display, mult == 1.0) {
+        (true, true) => 1.0,
+        (false, true) => 0.0,
+        (true, false) => 1.0 + mult,
+        (false, false) => -mult,
+    };
+}
+
 /// The power the interior fog's curve takes for a cell's stored fog power (XCLL, or its
 /// lighting template's): 1, a straight line from near to far, whatever is stored
 /// [hypothesis, #5330; world.md §6 "Fog power"]. The power curve was fitted on exterior
@@ -293,6 +310,34 @@ pub(crate) fn patched_vendored_fog() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_emissive_mult_shares_the_blend_field() {
+        // As nif_material.wesl `view_emissive_mult` reads it back.
+        let shader = include_str!("../../nvf-assets/src/nif_material.wesl");
+        assert!(shader.contains("select(-fog.bi.x, fog.bi.x - 1.0, fog.bi.x > 0.5)"));
+        for display in [false, true] {
+            for mult in [0.0, 0.3, 1.0, 1.5, 5.25] {
+                let plain = if display { 1.0 } else { 0.0 };
+                let mut f = FogFalloff::Atmospheric { extinction: Vec3::ONE, inscattering: Vec3::new(plain, 2.0, 3.0) };
+                with_emissive_mult(&mut f, mult);
+                let FogFalloff::Atmospheric { inscattering: i, .. } = f else { unreachable!() };
+                assert_eq!(i.x > 0.5, display, "the blend is unchanged at {mult}");
+                assert_eq!((i.y, i.z), (2.0, 3.0));
+                let read = if i.x > 0.5 { i.x - 1.0 } else { -i.x };
+                let read = if read > 0.0 { read } else { 1.0 };
+                assert!((read - mult).abs() < 2e-4, "{mult} read as {read}");
+                // Set again on the same falloff, it holds the new value.
+                with_emissive_mult(&mut f, 1.0);
+                assert_eq!(f_x(&f), plain);
+            }
+        }
+    }
+
+    fn f_x(f: &FogFalloff) -> f32 {
+        let FogFalloff::Atmospheric { inscattering, .. } = f else { unreachable!() };
+        inscattering.x
+    }
 
     #[test]
     fn the_game_fog_replaces_bevys_atmospheric_fog_once() {

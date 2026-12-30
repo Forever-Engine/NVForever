@@ -41,7 +41,7 @@
 
 use crate::anim_blend::Animator;
 use crate::anim_play::{cycle_time, BlendPlayer, MaterialTarget, MaterialTrack, Playing};
-use crate::nif_material::{display_emissive, emissive_in_display, plain_material, MaterialOverride, NifMaterial};
+use crate::nif_material::{display_emissive, emissive_in_display, lit_glow_map, set_display_glow, plain_material, MaterialOverride, NifMaterial};
 use bevy::ecs::system::SystemParam;
 use bevy::math::Affine2;
 use bevy::prelude::*;
@@ -176,7 +176,10 @@ impl Driven {
 /// while an unlit shape here otherwise draws its texture as it is, so its emissive light
 /// would not show]. An additive or multiply-blended shape forms its light in display
 /// values, so the value is raised to the display gamma (nif_material
-/// `display_emissive`). A shape whose model stores multiplier 0 has no glow to draw by:
+/// `display_emissive`). So does the lit glow map of a placed object (`unlit_glow` `None`):
+/// the Prospector Saloon's windows, whose night clip sets multiplier 3, follow the image
+/// space's Emissive Mult in display values in the original [observed: world.md §8 "External
+/// emittance"]; an actor's keeps the linear rule, not compared yet. A shape whose model stores multiplier 0 has no glow to draw by:
 /// it keeps its texture as it is, whatever a track keys [hypothesis: the Securitron
 /// lip-sync screen meshes (`nvsecuritron*screen01.nif` as Nuclear Sunset packs them)
 /// store multiplier 0 on both face shapes, `Screen01:0` and the talking shape, and are
@@ -194,6 +197,8 @@ pub fn pose_material(m: &mut NifMaterial, look: &Look, driven: Driven, unlit_glo
                 let a = m.base.base_color.alpha();
                 m.base.base_color = Color::LinearRgba(LinearRgba::new(value(colour[0]), value(colour[1]), value(colour[2]), a));
             }
+        } else if unlit_glow.is_none() && lit_glow_map(m) {
+            set_display_glow(m, colour.map(|c| c * mult));
         } else {
             m.base.emissive = LinearRgba::rgb(value(colour[0]), value(colour[1]), value(colour[2]));
         }
@@ -774,6 +779,25 @@ mod tests {
         pose_material(&mut m, &Look::stored([0.032; 3], 0.0, 0.25), Driven { emissive: true, alpha: true, ..default() }, Some(0.0));
         assert_eq!(m.base.base_color.alpha(), 0.25);
         assert_eq!(m.base.base_color.to_linear().red, before.red);
+    }
+
+    #[test]
+    fn a_placed_objects_glow_map_is_lit_in_display_values() {
+        // The Prospector Saloon's windows: a lit glow map, white × 3 in the night clip.
+        let emissive = Driven { emissive: true, ..default() };
+        let glow = || NifMaterial { base: StandardMaterial { emissive_texture: Some(Handle::default()), ..default() }, extension: default() };
+        let mut m = glow();
+        pose_material(&mut m, &Look::stored([1.0; 3], 3.0, 1.0), emissive, None);
+        assert!((m.base.emissive.red - 3.0).abs() < 1e-4, "the bounce light reads the shape's own level");
+        assert!((m.base.emissive.red * m.extension.emissive_rule.y - display_emissive(3.0)).abs() < 1e-3);
+        // The day clip's black: dark, and back to the plain rule.
+        pose_material(&mut m, &Look::stored([0.0; 3], 1.0, 1.0), emissive, None);
+        assert_eq!((m.base.emissive, m.extension.emissive_rule.y), (LinearRgba::BLACK, 0.0));
+        // An actor's keeps the linear rule.
+        let mut actor = glow();
+        pose_material(&mut actor, &Look::stored([1.0; 3], 3.0, 1.0), emissive, Some(3.0));
+        assert_eq!(actor.extension.emissive_rule.y, 0.0);
+        assert!((actor.base.emissive.red - 3.0).abs() < 1e-5);
     }
 
     #[test]

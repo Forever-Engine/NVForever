@@ -54,7 +54,7 @@ use fnv_nif::NifFile;
 use fnv_world::imagespace::{adapter, cinematic_at, image_space, weather_adapters, Adapter, Cinematic};
 use std::collections::HashMap;
 use fnv_world::sky::{
-    climate, default_weather, eligible, global_value, moon_phase, roll, roll_due, smoothstep, sun_direction, weather, Climate, ColorType,
+    climate, default_weather, eligible, global_value, moon_phase, night_light_direction, roll, roll_due, smoothstep, sun_direction, weather, Climate, ColorType,
     RegionWeather, Weather, WeatherChoice, MOON_PHASES,
 };
 use nvf_assets::{GameData, TextureCache};
@@ -418,6 +418,10 @@ impl CascadeLayout {
 pub const AMBIENT_SHARE: f32 = 0.9;
 pub const SUN_SHARE: f32 = 0.75;
 pub const MOON_SHARE: f32 = 0.5;
+/// The night light's share under the default (display) lighting. [`MOON_SHARE`] stays what the
+/// Physical lighting and the volumetric clouds were tuned with [fitted: world.md §6, "The
+/// night light"].
+pub const NIGHT_LIGHT_SHARE: f32 = 0.9;
 pub const INTERIOR_AMBIENT_SHARE: f32 = 1.0;
 pub const INTERIOR_DIRECTIONAL_SHARE: f32 = 1.0;
 const PHYSICAL_SUN_GAIN: f32 = 6.8;
@@ -2379,6 +2383,15 @@ impl SkyState {
         game_to_bevy().rotation * Vec3::from_array(sun_direction(&self.climate, self.sun_light_hour(), SUN_SOUTH))
     }
 
+    /// Direction towards the night light, in Bevy's axes ([`night_light_direction`]); opposite
+    /// a code mod's own sun, as its documentation says.
+    pub(crate) fn night_light_dir(&self) -> Vec3 {
+        if self.codemod_override.as_deref().is_some_and(|o| o.sun_direction_game.is_some()) {
+            return -self.sun_light_dir();
+        }
+        game_to_bevy().rotation * Vec3::from_array(night_light_direction(&self.climate, self.sun_light_hour()))
+    }
+
     /// Sun elevation above the horizon in degrees at [`Self::sun_light_hour`].
     pub(crate) fn sun_light_elevation(&self) -> f32 {
         self.sun_elevation_at(self.sun_light_hour())
@@ -2783,6 +2796,19 @@ impl SkyState {
         let Some(base) = self.image_space.as_ref().map(|c| c.hdr.v[HDR_EMISSIVE_MULT]).filter(|&v| v > 0.0) else { return 1.0 };
         let now = self.cinematic().hdr.v[HDR_EMISSIVE_MULT];
         if now > 0.0 { now / base } else { 1.0 }
+    }
+
+    /// The image space's Emissive Mult itself, indoors and outdoors, for the glow maps lit in
+    /// display values (`fog::with_emissive_mult`); 1 without an image space [observed at
+    /// Goodsprings: the saloon's windows follow the value itself; world.md §8].
+    pub fn emissive_mult(&self) -> f32 {
+        use fnv_world::imagespace::HDR_EMISSIVE_MULT;
+        let grade = match self.interior {
+            Some(_) => self.interior_grade,
+            None if self.grade => self.image_space.map(|_| self.cinematic()),
+            None => self.image_space,
+        };
+        grade.map(|c| c.hdr.v[HDR_EMISSIVE_MULT]).filter(|v| v.is_finite() && *v >= 0.0).unwrap_or(1.0)
     }
 
     /// Recompute sky, light and fog next frame (e.g. after something else changed the fog).
@@ -4631,6 +4657,7 @@ pub(crate) fn apply_cell_fog_scaled(
         let far = if scale == 1.0 { far } else { (far * scale).max(near + 1.0) };
         fog.falloff = crate::fog::falloff(near, far, sky.fog_power(), true, sky.emissive_scale() * emissive_mod);
     }
+    crate::fog::with_emissive_mult(&mut fog.falloff, sky.emissive_mult() * emissive_mod);
 }
 
 /// Before the sky follows the game's clock (main.rs): a weather fade moves between the sky's
@@ -4842,7 +4869,7 @@ pub fn update_sky(
             .unwrap_or(1.0);
         let base_full = PI * unit * sky.sun_scale() * sun_mod * dir_mult;
         let full = if preset_light.sun == 1.0 { base_full } else { base_full * preset_light.sun };
-        aim_sun(&mut light, &mut t, light_dir, to_bevy.rotation * Vec3::Y, full, moon_mult);
+        aim_sun(&mut light, &mut t, light_dir, sky.night_light_dir(), to_bevy.rotation * Vec3::Y, full, moon_mult);
         // The display lighting's illuminance, whatever the mode (DisplayLights).
         sky.display_lights.sun_illuminance = sun_illuminance(light_dir.y, full, moon_mult, false);
     }
@@ -5013,10 +5040,10 @@ pub fn initial_fog() -> DistanceFog {
 /// about it as the sun moves, instead of also rolling as they did with the world's up:
 /// less crawl along the shadows' edges while the sun light follows the clock every frame
 /// (`SkyState::sun_light_hour`). [engineering choice]
-pub(crate) fn aim_sun(light: &mut Mut<DirectionalLight>, t: &mut Mut<Transform>, sun_dir: Vec3, axis: Vec3, full: f32, moon_mult: f32) {
-    // Below the horizon the light comes from the opposite side (moonlight colour is the
-    // weather's night "sunlight") [hypothesis].
-    let from = if sun_dir.y >= 0.0 { sun_dir } else { -sun_dir };
+pub(crate) fn aim_sun(light: &mut Mut<DirectionalLight>, t: &mut Mut<Transform>, sun_dir: Vec3, night_dir: Vec3, axis: Vec3, full: f32, moon_mult: f32) {
+    // With the sun below the horizon the light is the night light, on a path of its own
+    // (its colour is the weather's night "sunlight") [observed: world.md §6].
+    let from = if sun_dir.y >= 0.0 { sun_dir } else { night_dir };
     t.set_if_neq(Transform::IDENTITY.looking_to(-from, axis));
     let physical = nvf_assets::authored::physical_pbr();
     let illuminance = sun_illuminance(sun_dir.y, full, moon_mult, physical);
@@ -5066,7 +5093,7 @@ pub(crate) fn sun_illuminance(sun_y: f32, full: f32, moon_mult: f32, physical: b
     let share = if sun_y >= 0.0 {
         SUN_SHARE * gain
     } else {
-        let moon = MOON_SHARE * gain;
+        let moon = if physical { MOON_SHARE * gain } else { NIGHT_LIGHT_SHARE };
         if moon_mult == 1.0 { moon } else { moon * moon_mult }
     };
     full * (sun_y.abs() / HORIZON_FADE.sin()).min(1.0) * share

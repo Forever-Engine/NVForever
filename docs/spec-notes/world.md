@@ -852,6 +852,27 @@ byte, not needed yet) and 8 WATR records whose DATA holds an older 186-byte layo
   sky was not measured]. Running the day's rate on through the night instead made
   theta jump 51° at midnight, which flipped the moonlight's shadows east to west in
   the time-lapse [observed in nvforever].
+  **The night light** (#10920) [observed in the original, 2026-12-30: capture job h10920e,
+  Goodsprings, NVWastelandClear, four headings at eleven hours of one night]. At each hour the
+  scene was taken with the Sunlight Dimmer at 0 and at 2.2; the difference is what the night
+  light gives. NVForever's picture of the same scene, lit in turn from east, north, west,
+  south, above and below, gives how each surface faces; the direction is the one whose light
+  matches best over the four headings (correlation 0.79-0.84):
+
+  | hour | 20:30 | 21:00 | 22:00 | 23:00 | 00:12 | 01:00 | 02:00 | 03:00 | 04:00 | 05:00 | 05:36 |
+  |---|---|---|---|---|---|---|---|---|---|---|---|
+  | azimuth (north 0°, east 90°) | 275° | 277° | 281° | 289° | 312° | 2° | 61° | 76° | 81° | 82° | 83° |
+  | elevation | 8° | 10° | 13° | 19° | 40° | 56° | 30° | 15° | 9° | 6° | 6° |
+
+  So it starts in the west, passes high in the north halfway through the night and ends in the
+  east: the other way round than the point opposite the sun, where NVForever put it before.
+  NVForever's path [hypothesis, fitted to these, 3.6° RMS]: normalize(9.25 (2 s - 1), 1, 1.3)
+  (x east, y north, z up), s going from 0 at sunset end to 1 at sunrise begin
+  (`fnv_world::sky::night_light_direction`). Only this climate was measured.
+  Its strength is 1.76-1.89 times that of the share it had (0.5), so the share is 0.9, the
+  same at every hour. Primm's street at 21:00 looking east, median: original (43, 43, 50),
+  opposite the sun at 0.5 (32, 31, 36), this (41, 41, 47). Physical lighting and the volumetric clouds keep 0.5, which they were
+  tuned with [design].
   **No sun shadows from the world** [observed]: the reference frame goodsprings_dusk
   (19:06, looking north-east) shows the crate's front, the boulder's west flank and the
   ground around them lit warm by the sun, and no long shadows east of the boulder or
@@ -1387,13 +1408,15 @@ byte, not needed yet) and 8 WATR records whose DATA holds an older 186-byte layo
   measured: the fix has not been run with game data yet.
 - **Emissive mult** (2026-10-23). "Emissive Mult: (non-imagespace) Multiplier applied to
   the emittance of an object" [documented: GECK wiki ImageSpace, HDR tab]. Values
-  [observed]: NVDefaultExterior 1.5 (the Mojave's adapters leave it), interiors 1.0-1.3;
+  [observed]: NVDefaultExterior 1.5 (the Mojave's adapters leave it), most interiors 1.0-1.3,
+  some more (Vault 3 1.9, Vault 19 3.5);
   Dead Money's NVDLC01VillaExtIS ×3.5 (5.25) and NVDLC01WestTownIS ×2 (3.0). In the
   original's frame of Puesta del Sol the lantern glass (emissive (0.76, 0.55, 0.20) ×
   10) burns near white; ours was dim orange. As built [hypothesis]: outdoors, emitted
   light (lit shapes' emissive and unlit shapes' emissive brightness) is scaled by the
   adapted value over the worldspace base image space's own (the Mojave 1, the Villa
-  3.5, Puesta del Sol 2); indoors 1. Carried to the NIF shader in the view's fog
+  3.5, Puesta del Sol 2); indoors 1. Glow maps lit in display values take the value itself
+  instead (§8 "External emittance"). Carried to the NIF shader in the view's fog
   uniform (`nvforever/src/fog.rs`).
   Not on additive shapes since 2026-10-25 (nif.md §6 "Additive blend"): the Strip's lamp
   beams blew out under the Strip's night value 4. Dead Money's lantern glow card (additive)
@@ -2559,6 +2582,30 @@ Textures2.bsa`, `Fallout - Misc.bsa`, DLC archives]:
   mostly vault lamps and Old World Blues crystals. Of these only the Tops' panes were compared
   with the original [hypothesis for the rest].
 
+  **The multiplier is the Emissive Mult itself, and glow maps a clip drives follow the same
+  rule** (#10920) [observed in the original, 2026-12-30: capture job h10920a, the Prospector
+  Saloon at 21:00, NVWastelandClear, one value of the image space changed at a time]. The
+  saloon's windows (`nv_prospectorsaloon_lights.nif`) store black; their night clip sets
+  multiplier 3. 90th percentile of their brightness, of 255:
+
+  | Emissive Mult | 0 | 0.5 | 0.75 | 1.5 (as stored) | 2.25 | 3 |
+  |---|---|---|---|---|---|---|
+  | original | 41 | 74 | 93 | 162 | 228 | 246 |
+
+  That is a straight line in display values up to white. NVForever showed 51: it counted the
+  Mojave's 1.5 as 1, and lit glow maps that a clip drives with the linear rule. Now both kinds
+  of glow map (driven by a source or by a placed object's clip) take the value itself, indoors
+  too (`emissive_mult`, `fog::with_emissive_mult`). An actor's clip-driven glow map keeps the
+  linear rule and the relative scale; it was not compared.
+
+  Indoors [observed, 2026-12-30: capture jobs h10920p and h10920v, noon]: Vault 19 stores 3.5;
+  the brightest part of a security camera's eye is (255, 95, 43) in the original, (165, 45, 17)
+  in NVForever with the value left out and (255, 107, 63) with it. The Hoover Dam ceiling lamp
+  above is in a room that stores 1, and does not change. A lit sign with a glow map in the same
+  Vault 19 view, which neither a source nor a clip drives, is about twice as bright in the
+  original (90th percentile (255, 229, 41) against (129, 106, 21)): such maps seem to follow
+  the value too [hypothesis], and keep the linear rule until they are measured.
+
   Other lit shapes, and a driven one without a
   glow map, keep the linear rule (nif.md §6 "Emissive light"). The driven material is
   also given to the shapes of animated models, except those whose material a clip drives
@@ -2723,7 +2770,8 @@ Textures2.bsa`, `Fallout - Misc.bsa`, DLC archives]:
     of Tony McMapface;
   - shares in the sum [fitted]: interiors XCLL's ambient and directional colours × 1.0;
     outdoors the weather's ambient × 0.9, its sunlight × 0.75 by day (× the Sunlight
-    Dimmer's scale) and its night "sunlight" (moonlight) × 0.5; lights × 1 (colour ×
+    Dimmer's scale) and its night "sunlight" (moonlight) × 0.9 (0.5 until #10920; §6 "The
+    night light"); lights × 1 (colour ×
     fade); grass's own weights 1.3 and 0.25 (grass.md §5). Fitting showed: interiors
     want the ambient as stored (× 1.0: every Doc Mitchell frame then beats the linear
     sum); stronger lights help the saloon and hurt Doc Mitchell's house, so the lights

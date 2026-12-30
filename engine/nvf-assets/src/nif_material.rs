@@ -2015,6 +2015,30 @@ pub fn display_emissive(value: f32) -> f32 {
     value.max(0.0).powf(MULTIPLY_GAMMA)
 }
 
+/// Whether `m` is a lit shape with a glow map that is not blended additively or by
+/// multiplying (those form their own display sums, [`emissive_in_display`]).
+pub fn lit_glow_map(m: &NifMaterial) -> bool {
+    !m.base.unlit && m.base.emissive_texture.is_some() && !emissive_in_display(m.base.alpha_mode)
+}
+
+/// Gives a [`lit_glow_map`] shape the emissive colour × multiplier `value`, to be added to the
+/// lit surface in display values (`emissive_rule.y`, nif_material.wesl `glow_map_light`;
+/// docs/spec-notes/world.md §8 "External emittance"). The step from the level to its display
+/// value goes to the shader, so the bounce light, which reads the emissive colour, keeps the
+/// shape's own level. Black is dark by either rule and keeps the plain one.
+pub fn set_display_glow(m: &mut NifMaterial, value: [f32; 3]) {
+    let level = value[0].max(value[1]).max(value[2]);
+    if level <= 0.0 {
+        m.base.emissive = LinearRgba::BLACK;
+        m.extension.emissive_rule.y = 0.0;
+        return;
+    }
+    let rise = display_emissive(level) / level;
+    let [r, g, b] = value.map(|c| display_emissive(c) / rise);
+    m.base.emissive = LinearRgba::rgb(r, g, b);
+    m.extension.emissive_rule.y = rise;
+}
+
 /// The largest display value the sum of a frame and an additive shape reaches in
 /// [`add_display`] [engineering choice: it keeps a shape of a very large emissive
 /// multiplier (the Securitron's screen flash, 0.99 × 30) from adding thousands of times

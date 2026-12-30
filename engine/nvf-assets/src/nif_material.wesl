@@ -659,6 +659,14 @@ fn stacked_blend(colour: vec3<f32>, a: f32, behind: vec3<f32>, estimate: f32) ->
     @if(!PREPASS_PIPELINE && !DISTANCE_FOG) return 1.0;
 }
 
+// The image space's Emissive Mult itself, for the glow maps lit in display values: in the
+// view's game fog too, sharing `bi.x` with the fog's blend (fog.rs `with_emissive_mult`).
+@if(!PREPASS_PIPELINE) fn view_emissive_mult() -> f32 {
+    @if(!PREPASS_PIPELINE && DISTANCE_FOG) let mult = select(-fog.bi.x, fog.bi.x - 1.0, fog.bi.x > 0.5);
+    @if(!PREPASS_PIPELINE && DISTANCE_FOG) return select(1.0, mult, fog.mode == FOG_MODE_ATMOSPHERIC && mult > 0.0);
+    @if(!PREPASS_PIPELINE && !DISTANCE_FOG) return 1.0;
+}
+
 // Soft intersections (nif_material.rs module notes): the share of the shape kept at this
 // fragment, falling from 1 at `distance` in front of the opaque surface behind it (the
 // depth prepass) to 0 on it. Not faded where the shape lies along that surface (the two
@@ -1868,7 +1876,7 @@ fn nif_fragment(
     // A lit shape's glow map under an emittance source takes the multiplier and this scale in
     // display values (emissive_rule.y, `glow_map_light`; world.md §8 "External emittance").
     let glow_driven = surface.emissive_rule.y > 0.0 && (pbr_input.material.flags & STANDARD_MATERIAL_FLAGS_UNLIT_BIT) == 0u;
-    let glow_scale = surface.emissive_rule.y * pow(view_emissive_scale(), 2.2);
+    let glow_scale = surface.emissive_rule.y * pow(view_emissive_mult(), 2.2);
     let emissive_scale = select(view_emissive_scale(), 1.0, surface.emissive_rule.x > 0.5 || (pbr_input.material.flags & STANDARD_MATERIAL_FLAGS_ALPHA_MODE_RESERVED_BITS) == STANDARD_MATERIAL_FLAGS_ALPHA_MODE_ADD);
     let e = vec4(pbr_input.material.emissive.rgb * select(emissive_scale, glow_scale, glow_driven), pbr_input.material.emissive.a);
     pbr_input.material.emissive = vec4(e.rgb * pbr_input.material.base_color.rgb, e.a);
