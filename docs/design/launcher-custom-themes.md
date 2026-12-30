@@ -446,20 +446,22 @@ glyph it lacks, falls back to the system font, glyph by glyph, and is logged, ne
 new dependency (egui already loads fonts). The font must be open-licensed (OFL or
 similar) and sit beside its licence text, and the credit names its author.
 
-### Phase 6: animation (proposed)
+### Phase 6: animation (6a agreed conditionally; 6b open)
 
-All items are `[design]` (#6949, #9517; proposed design, pending maintainer agreement before any
-code). Styles up to Phase 5 remain static. Implementation splits into two follow-up code phases:
+All items are `[design]` (#6949, #9517). Styles up to Phase 5 remain static. Per the maintainer
+decision (2026-12-30), implementation splits into two follow-up code phases:
 
-- **Phase 6a — built-in style animations and governor (zero new dependencies):** `skin.json`
-  emissive/glow overlays and optional discrete frame swaps, the master off-switch, OS
-  reduced-motion handling, the two-stage weak-hardware governor, and measured idle cost at
-  `1180×760`.
-- **Phase 6b — player-made custom-theme animations:** animated WebP, APNG, and GIF on background
-  and buttons (adds `image`'s `"gif"` feature), per-slot caps, worst-case `Range` across frames,
-  and editor refusal messages.
+- **Phase 6a — built-in style animations and governor (agreed conditionally, zero new
+  dependencies):** `skin.json` small glows and lamps (`<= 2 Hz` at most), the master off-switch,
+  OS reduced-motion handling, the two-stage weak-hardware governor, and measured idle cost at
+  `1180×760`. Agreed only if cost is small: on by default only if measured cost is small, and
+  off when Windows has animations turned off.
+- **Phase 6b — player-made custom-theme animations (open — not decided, no code yet):** animated
+  WebP, APNG, and GIF on background and buttons (adds `image`'s `"gif"` feature), per-slot caps,
+  worst-case `Range` across frames, and editor refusal messages. Deferred for maintainer decision
+  until after 6a.
 
-**6a — Built-in styles (`skin.json`):**
+**6a — Built-in styles (`skin.json`, agreed conditionally):**
 
 - **Mechanisms** (on decorative, non-text parts such as `top_bar_centre`, `bottom_bar_strip`,
   `title_ornament`, `content_decoration`):
@@ -471,7 +473,7 @@ code). Styles up to Phase 5 remain static. Implementation splits into two follow
   enforced by unit test). Any animated part overlapping text computes the worst-case
   `theme_picture::Range` union across all states and frames so text stays at 4.5:1.
 
-**6b — Player-made custom themes (`theme.json`):**
+**6b — Player-made custom themes (`theme.json`, open — not decided, no code yet):**
 
 - **Formats and slots:** animated **WebP**, **APNG**, and **GIF** on **Background** and
   **Buttons** (`play`, `regular`, `tab` × `normal`, `hover`, `pressed`). **The window icon stays
@@ -517,9 +519,10 @@ code). Styles up to Phase 5 remain static. Implementation splits into two follow
 
 - **One master switch:** `[Launcher] Animations=0|1`, exposed as a single tick box in the theme
   dropdown covering both built-in styles and custom themes.
-- **Default = auto:** when the key is missing, animations are on unless Windows
-  `SPI_GETCLIENTAREAANIMATION` is disabled (Linux defaults on; no `zbus`/D-Bus per `deny.toml`).
-  Explicit `0` or `1` always overrides the OS setting.
+- **Default = auto:** when the key is missing, animations are on by default only if 6a's
+  measured cost is small, and off when Windows `SPI_GETCLIENTAREAANIMATION` is disabled (Linux
+  defaults on under the same condition; no `zbus`/D-Bus per `deny.toml`). Explicit `0` or `1`
+  always overrides the OS setting.
 - **Android untouched:** all new code stays behind the `desktop` feature.
 
 ### Tests
@@ -539,7 +542,7 @@ code). Styles up to Phase 5 remain static. Implementation splits into two follow
   the brightest colour of test-made pictures, for every built-in's colours, with and without a tint, and
   is absent over a picture easy to read on; both lines of a big button keep 4.5:1 on it; themes without
   pictures draw exactly as before; the three kinds are dressed on a page and nothing else is.
-- Phase 6 (planned): 6a checks the `<= 2 Hz` built-in flash ceiling, worst-case `Range` across
+- Phase 6 (6a agreed conditionally; 6b open): 6a checks the `<= 2 Hz` built-in flash ceiling, worst-case `Range` across
   states/frames, hard stops (`running()`, unfocused, minimized, `NVF_LAUNCHER_SHOT` frozen at
   `t = 0`), two-stage governor step-down/pause transitions, `[Launcher] Animations=0|1` INI
   round-trip, and measured `1180×760` idle cost; 6b checks per-slot cap refusals, the `50 ms`
