@@ -30,10 +30,11 @@ The first game on this layer is blackjack (rules: `blackjack.md`); the others ar
 - [design] Keep the result as soon as the dealer pays. Send it before any seat
   removal or new deal processed in the same frame.
 - [design] A later change of seats can repeat a paid hand. On a return to
-  the table, do not charge or pay that hand again.
+  the table, accept the roster even if an older host still includes that hand.
+  Count the local steps as already applied until the seat leaves or a fresh deal arrives.
 - [design] A roster without our seat ends the previous visit. A recreated table
-  can repeat even the round number and opening cards. If Leave was missed, a
-  return after settlement starts watching again with a fresh balance and no log.
+  can repeat even the round number and opening cards. If Leave was missed, the
+  current host clears the settled log on return and uses the new balance.
 - **One game.** The host decides every card; every viewer sees the same dealer, the same
   cards and the same result. **Each player's chips are its own**: a game takes its own
   player's bet and pays its own player's hands [design].
@@ -71,9 +72,11 @@ A seat that has not moved for 45 s is stood for by the host, one hand at a time 
 table must not wait for a player who stepped away].
 
 [design] During a hand, neither a choice nor a repeat arrival can restore chips
-already staked. After settlement the host keeps the resulting balance for bets
-and deals, even if the seat sits out a round. Those asks can still carry the
-balance from before the payout. A bet must also fit the chips its sender reports.
+already staked. A choice's reported chips only limit what it can afford. The host
+deducts any extra stake from its own count for the seat. After settlement the host
+keeps the resulting balance for bets and deals, even if the seat sits out a round.
+Those asks can still carry the balance from before the payout. A bet must also fit
+the chips its sender reports.
 
 ## 4. Asks (guest to host)
 

@@ -180,6 +180,16 @@ impl Coop {
         Coop { table, me, view: None, names: Vec::new(), round: 0, applied: 0, asked: None }
     }
 
+    fn show_roster(&mut self, view: &View, tables: Option<&Tables>) {
+        if self.view.as_ref() != Some(view) {
+            self.view = Some(view.clone());
+            self.asked = None;
+            if let Some(t) = tables {
+                self.names = t.names.keys().map(|&p| (p, t.name(p))).collect();
+            }
+        }
+    }
+
     /// This player's place at the table, as told.
     pub fn mode(&self) -> Option<Mode> {
         self.view.as_ref()?.seat(self.me).map(|s| s.mode)
@@ -1037,6 +1047,14 @@ fn follow(
         }
         return;
     }
+    if net.already_applied {
+        // Display the previous visit's result without advancing this visit's step count.
+        if let (Some(c), Some(view)) = (&mut s.coop, &net.view) {
+            c.show_roster(view, tables.as_deref());
+            s.table.rules = view.rules;
+        }
+        return;
+    }
     // Every tell in the order it came: one that ended a hand, then one that dealt the next.
     for view in std::mem::take(&mut net.queue) {
         follow_view(s, rt, &mut sim, &mut stats, &view, tables.as_deref(), now);
@@ -1051,13 +1069,7 @@ fn follow(
 fn follow_view(s: &mut Session, rt: &mut crate::script::Runtime, sim: &mut SimState, stats: &mut BlackjackStats, view: &View, tables: Option<&Tables>, now: f32) {
     let (me, mut applied, new_round) = {
         let c = s.coop.as_mut().expect("a shared table");
-        if c.view.as_ref() != Some(view) {
-            c.view = Some(view.clone());
-            c.asked = None;
-            if let Some(t) = tables {
-                c.names = t.names.keys().map(|&p| (p, t.name(p))).collect();
-            }
-        }
+        c.show_roster(view, tables);
         // A new hand: this seat's steps start again.
         let new_round = view.round != c.round;
         if new_round {
@@ -1744,6 +1756,53 @@ mod tests {
         }
         assert!(r.s().leaving.is_some(), "no word from the host in {TABLE_WAIT_SECONDS} s");
         assert_eq!(r.s().status.as_deref(), Some("The host did not answer for the table."));
+    }
+
+    #[test]
+    fn an_older_hosts_settled_roster_answers_arrive_without_paying_again() {
+        use crate::coop_tables::blackjack::{pump, Tell};
+
+        let mut first = Rig::new(200);
+        first.frame(0.1);
+        first.host.stack(T, &cards("Ah 9c Kd 7s"));
+        first.wait(10);
+        first.press(BlackjackInput::Deal);
+        assert_eq!(first.chips(), 207);
+        let mut reply = first.host.table(T).unwrap().view();
+        let mut net = first.app.world_mut().remove_resource::<BlackjackNet>().unwrap();
+        net.leave();
+        net.out.clear(); // The stream refused Leave.
+
+        let mut r = Rig::new(100);
+        net.arrive(T, 7, 5, 100, 100);
+        r.app.insert_resource(net).init_resource::<Time<Real>>().add_systems(Update, pump.before(follow));
+        r.app.update();
+        let tell = |r: &mut Rig, v: &View| {
+            let blob = Tell::State(v.clone()).encode().unwrap();
+            r.app.world_mut().resource_mut::<Tables>().actions_in.push((0, T, crate::coop_tables::game::BLACKJACK, blob));
+            r.app.update();
+        };
+        // The older host refreshes the chips but keeps the same settled steps.
+        reply.seats[0].chips = 100;
+        tell(&mut r, &reply);
+        r.wait(TABLE_WAIT_SECONDS as u64 + 1);
+        r.app.update();
+        assert!(r.s().leaving.is_none());
+        assert!(r.s().between_hands());
+        reply.seats[0].bet = 10;
+        tell(&mut r, &reply);
+        assert_eq!(r.s().coop.as_ref().unwrap().view.as_ref(), Some(&reply));
+        assert_eq!(r.s().table.rounds, 0);
+        assert_eq!(r.chips(), 100);
+
+        // Even the same cards in a fresh round must be played once.
+        reply.round += 1;
+        reply.seats[0].bet = 5;
+        reply.seats[0].chips = 107;
+        tell(&mut r, &reply);
+        tell(&mut r, &reply);
+        assert_eq!(r.s().table.rounds, 1);
+        assert_eq!(r.chips(), 107);
     }
 
     #[test]

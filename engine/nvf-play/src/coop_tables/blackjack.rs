@@ -417,6 +417,8 @@ pub struct BlackjackNet {
     pub at: Option<u32>,
     /// The table as the host last told it.
     pub view: Option<View>,
+    /// The roster answers Arrive, but this seat's entire log was applied on the last visit.
+    pub(crate) already_applied: bool,
     /// The tells not yet followed, in order: two in one frame (the end of a hand and the
     /// next deal) are both played, so no step of this seat's round is skipped.
     pub queue: Vec<View>,
@@ -433,6 +435,7 @@ impl BlackjackNet {
     pub fn arrive(&mut self, table: u32, casino: u32, min: u32, max: u32, chips: u32) {
         self.at = Some(table);
         self.view = None;
+        self.already_applied = false;
         self.queue.clear();
         self.refused = None;
         self.out.push((table, Intent::Arrive { casino, min, max, chips }));
@@ -472,6 +475,7 @@ impl BlackjackNet {
                 self.closed.truncate(MAX_TABLES);
             }
         }
+        self.already_applied = false;
         self.queue.clear();
         self.refused = None;
     }
@@ -487,16 +491,25 @@ impl BlackjackNet {
         }
         match tell {
             Tell::State(v) => {
-                if self.view.is_none() {
-                    // An old roster can arrive before the host sees our new Arrive.
+                if self.view.is_none() || self.already_applied {
+                    // The last visit must not set the round floor for a recreated table.
+                    self.view = None;
+                    self.already_applied = false;
                     let Some(seat) = v.seat(me) else { return };
                     if let Some(deal) = seat.steps.first() {
                         if self.closed.iter().any(|(t, old)| {
                             *t == table && old.round == v.round && old.seat(me).and_then(|s| s.steps.first()) == Some(deal)
                         }) {
+                            // An older host can keep the settled log on Arrive. Show
+                            // every roster update without queuing the hand again.
+                            if v.phase == Phase::Over {
+                                self.already_applied = true;
+                                self.view = Some(v);
+                            }
                             return;
                         }
                     }
+                    self.closed.retain(|(t, _)| *t != table);
                 }
                 if self.view.as_ref().is_none_or(|held| not_older(held, &v)) {
                     // Keep the latest roster for each local log. After removal even
@@ -942,11 +955,14 @@ mod tests {
         h.handle(2.0, 0, T, &Intent::Leave, &lookup);
         let late = h.table(T).unwrap().view();
         n.arrive(T, 7, 5, 100, 195);
-        n.hear(T, Tell::State(late), 1);
+        n.hear(T, Tell::State(late.clone()), 1);
+        assert_eq!(n.view.as_ref(), Some(&late));
+        assert!(n.already_applied);
         assert!(n.queue.is_empty());
         h.handle(3.0, 1, T, &Intent::Leave, &lookup);
         h.handle(3.0, 1, T, &arrive(195), &lookup);
         n.hear(T, Tell::State(h.table(T).unwrap().view()), 1);
+        assert!(!n.already_applied);
         assert_eq!(n.queue.len(), 1);
         assert!(n.queue[0].seat(1).unwrap().steps.is_empty());
     }

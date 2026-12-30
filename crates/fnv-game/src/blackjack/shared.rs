@@ -348,13 +348,13 @@ impl Shared {
             let short = matches!(action, Action::Double | Action::Split) && !s.table.waiting && s.table.hands.get(s.table.active).is_some_and(|h| chips < h.bet);
             return Err(if short { Refusal::Chips } else { Refusal::NotNow });
         }
-        self.take_step(i, action, chips, now);
+        self.take_step(i, action, now);
         self.advance();
         Ok(())
     }
 
     /// Run a choice already judged legal on seat `i`, with its cards from the shoe.
-    fn take_step(&mut self, i: usize, action: Action, chips: u32, now: f32) {
+    fn take_step(&mut self, i: usize, action: Action, now: f32) {
         let n = match action {
             Action::Hit | Action::Double => 1,
             Action::Split => 2,
@@ -365,8 +365,9 @@ impl Shared {
         let s = &mut self.seats[i];
         let staked = s.table.staked();
         let _ = apply_step(&mut s.table, &step);
-        // The chips a double or a split took from the player.
-        s.chips = chips.saturating_sub(s.table.staked().saturating_sub(staked));
+        // A late choice may report fewer chips than the last hand paid.
+        // Only a new stake changes the balance the host holds.
+        s.chips = s.chips.saturating_sub(s.table.staked().saturating_sub(staked));
         s.log.push(step);
         s.moved = now;
         self.dirty = true;
@@ -380,8 +381,7 @@ impl Shared {
             if s.table.waiting || !s.table.legal(s.chips).stay {
                 break;
             }
-            let chips = s.chips;
-            self.take_step(i, Action::Stay, chips, now);
+            self.take_step(i, Action::Stay, now);
         }
     }
 
@@ -796,6 +796,25 @@ mod tests {
         t.deal(1, 5, now).unwrap();
         assert_eq!(t.seat_of(1).unwrap().chips, 0);
         assert!(t.seat_of(1).unwrap().log.is_empty());
+    }
+
+    #[test]
+    fn a_delayed_stay_cannot_erase_chips_won_before_the_next_deal() {
+        let mut t = two("10h 10c 8h 7s 9d 10s", "10h 9c 8h 7s 6d 10c 10h 9c 8h 7s 6d 10c");
+        t.seat(1, 5, 5).unwrap();
+        t.deal(0, 500, 0.0).unwrap();
+        assert_eq!(t.seat_of(1).unwrap().chips, 0);
+        let now = TURN_SECONDS + 1.0;
+        assert!(t.tick(now)); // The guest's 19 beats 18 before its Stay arrives.
+        assert_eq!(t.seat_of(1).unwrap().chips, 10);
+        t.deal(0, 495, now).unwrap();
+        t.act(1, Action::Stay, 0, now).unwrap(); // Sent during the first hand.
+        t.act(0, Action::Stay, 490, now).unwrap();
+        assert_eq!(outcome(&t, 1), vec![(Outcome::Lose, 0)]);
+        assert_eq!(t.seat_of(1).unwrap().chips, 5);
+        t.seat(1, 5, 5).unwrap();
+        t.deal(0, 490, now).unwrap();
+        assert_eq!(t.seat_of(1).unwrap().mode, Mode::Playing);
     }
 
     #[test]
