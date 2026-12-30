@@ -2074,7 +2074,7 @@ mod tests {
             app.world_mut().entity_mut(spot).insert(light);
             let material = app.world_mut().run_system_once(|world: Res<WorldData>, mut state: ResMut<EmittanceState>, mut materials: ResMut<Assets<nvf_assets::NifMaterial>>| {
                 let shared = materials.add(nvf_assets::nif_material::nif_material(StandardMaterial { emissive: LinearRgba::WHITE, ..default() }));
-                state.material(&world, &mut materials, &shared, SPOT, ([1.0; 3], 1.0)).unwrap()
+                state.material(&world, &mut materials, &shared, SPOT, ([1.0; 3], 1.0), false).unwrap()
             }).unwrap();
             app.update();
             let hour = app.world().resource::<crate::sky::SkyState>().hour;

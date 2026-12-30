@@ -526,6 +526,35 @@ fn cold_gameplay_queries_preserve_serialized_world_and_simulation_rng() {
 }
 
 #[test]
+fn sound_falloff_requires_audio_control_and_is_purged_with_its_owner() {
+    let fixture_game = WorldFixture::new();
+    let mut game = fixture_game.game();
+    let mut host = host();
+    host.load(&allowed(), &fixture("", "", "", "", "")).unwrap();
+    let mut tier = host.mods[0].gameplay.take().unwrap();
+    let bridge = tier.store.data().bridge.clone();
+    let data = tier.store.data_mut();
+    let name = "NVFSetSoundClassFalloff";
+    let args = vec![types::Value::Text("gunshot_pistol".into())];
+    let call = script::Host::call(data, name.into(), None, args.clone());
+    let err = bridge.drive(&mut host, Some(&mut game), call).unwrap().unwrap_err();
+    assert_eq!(err.code, ErrorCode::Denied);
+    assert!(game.traits.falloff_classes.is_empty());
+    data.permissions.insert("audio.control".into());
+    let call = script::Host::call(data, name.into(), None, args);
+    bridge.drive(&mut host, Some(&mut game), call).unwrap().unwrap();
+    let owner = data.instance_id;
+    assert_eq!(game.traits.falloff_owner, Some(owner));
+    game.code_mod_purge_boxes(owner + 1);
+    assert!(game.traits.falloff_classes.contains_key("gunshot_pistol"));
+    let revision = game.traits.falloff_revision;
+    game.code_mod_purge_boxes(owner);
+    assert!(game.traits.falloff_classes.is_empty());
+    assert_eq!(game.traits.falloff_owner, None);
+    assert_ne!(game.traits.falloff_revision, revision);
+}
+
+#[test]
 fn script_call_enforces_capability_and_numeric_targets() {
     let fixture_game = WorldFixture::new();
     let mut game = fixture_game.game();

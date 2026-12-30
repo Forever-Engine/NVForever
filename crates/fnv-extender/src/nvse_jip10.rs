@@ -186,9 +186,7 @@ pub(crate) fn call(g: &mut Game, _ctx: &RunCtx, name: &str, subject: Option<Form
             refs(g, qs)
         }
         "clearactivequest" => {
-            if g.ui.active_quest.take().is_some() {
-                g.ui.active_quest_count += 1;
-            }
+            g.ui.clear_active();
             zero
         }
         // `quest stage`: as SetStage, then GetStage is the stage even below the highest

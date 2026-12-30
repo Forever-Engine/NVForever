@@ -5890,6 +5890,44 @@ dependencies = [
 ]
 
 [[package]]
+name = "nvf-codemods"
+version = "0.10.1"
+dependencies = [
+ "bevy",
+ "fnv-actor",
+ "fnv-codemod",
+ "fnv-collide",
+ "fnv-combat",
+ "fnv-dds",
+ "fnv-esm",
+ "fnv-extender",
+ "fnv-game",
+ "fnv-install",
+ "fnv-nif",
+ "fnv-phys",
+ "fnv-save",
+ "fnv-script",
+ "fnv-sim",
+ "fnv-ui",
+ "fnv-util",
+ "fnv-vfs",
+ "fnv-voice",
+ "fnv-world",
+ "nvf-assets",
+ "nvf-base",
+ "nvf-coop",
+ "nvf-play",
+ "nvf-settings-layout",
+ "semver",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "toml",
+ "tracing-subscriber",
+ "wat",
+]
+
+[[package]]
 name = "nvf-coop"
 version = "0.10.1"
 dependencies = [
@@ -5983,6 +6021,40 @@ dependencies = [
 ]
 
 [[package]]
+name = "nvf-platform"
+version = "0.10.1"
+dependencies = [
+ "ash",
+ "bevy",
+ "bevy_egui",
+ "bevy_winit",
+ "clap",
+ "fnv-font",
+ "fnv-install",
+ "fnv-save",
+ "fnv-util",
+ "fnv-world",
+ "jni 0.21.1",
+ "libc",
+ "mimalloc",
+ "nvf-assets",
+ "nvf-build",
+ "nvf-cli",
+ "nvf-codemods",
+ "nvf-dlss-files",
+ "nvf-play",
+ "nvf-tool-kit",
+ "rfd",
+ "serde_json",
+ "tempfile",
+ "toml",
+ "uuid",
+ "wgpu",
+ "windows-sys 0.61.2",
+ "winit",
+]
+
+[[package]]
 name = "nvf-play"
 version = "0.10.1"
 dependencies = [
@@ -5991,7 +6063,6 @@ dependencies = [
  "bevy_winit",
  "directories",
  "fnv-actor",
- "fnv-codemod",
  "fnv-collide",
  "fnv-combat",
  "fnv-dds",
@@ -6024,7 +6095,6 @@ dependencies = [
  "rand_core 0.9.5",
  "rfd",
  "rodio",
- "semver",
  "serde",
  "serde_json",
  "serde_path_to_error",
@@ -6032,7 +6102,6 @@ dependencies = [
  "tempfile",
  "toml",
  "tracing-subscriber",
- "wat",
  "windows-sys 0.61.2",
 ]
 
@@ -6230,10 +6299,12 @@ dependencies = [
  "nvf-assets",
  "nvf-build",
  "nvf-cli",
+ "nvf-codemods",
  "nvf-coop",
  "nvf-coop-voice",
  "nvf-dlss-files",
  "nvf-minigames",
+ "nvf-platform",
  "nvf-play",
  "nvf-play-photo",
  "nvf-rtgi",

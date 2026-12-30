@@ -48,8 +48,12 @@ Not in this sync:
 
 - On Hit, sight field of view, scope, models, sounds, mods: they reach the engine by readers
   of their own (weapon-mods.md, weapon-scopes.md, weapon-sound-bridge.md).
-- Which weapon an NPC picks from its inventory: still by the record's damage.
 - Rumble, and the item's value and weight.
+
+Which weapon an NPC picks from its inventory is handled separately in the simulation: it now
+reads `SetAttackDamage` overrides via `World::effective_weapon_damage` [design], preserving
+projectile/explosion choice damage and per-field clone inheritance [hypothesis: the original's
+NPCs choose by the changed base-form value].
 
 ## 4. The type, the grip and the animations
 

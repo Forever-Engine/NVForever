@@ -736,7 +736,7 @@ pub(crate) fn show_screen(
     mut swapped: Local<Swapped>,
     worn: Option<ResMut<MenusWorn>>,
     transmitting: Option<ResMut<nvf_play::pipboy::TransmittingDisplay>>,
-    (fx, bridge): (Option<Res<crate::codemod_render_fx::CodemodRenderFxState>>, Option<Res<nvf_play::codemod_p3c::Phase3cBridge>>),
+    (fx, bridge): (Option<Res<crate::codemod_render_fx::CodemodRenderFxState>>, Option<Res<nvf_codemods::codemod_p3c::Phase3cBridge>>),
     (projected, claim): (Option<Res<crate::ui_project::BoundSurfaces>>, Option<Res<ModelScreenClaim>>),
 ) {
     let Some(screen) = screen else { return };

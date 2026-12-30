@@ -36,7 +36,6 @@ pub mod audio_probe;
 pub mod audio_out;
 pub mod bindings;
 pub mod blocking;
-pub mod codemod_barrier;
 pub mod bullet_snap;
 pub mod campfire;
 pub mod codemod_second_action;
@@ -49,32 +48,12 @@ pub mod remote_shot;
 pub mod compass;
 pub mod compass_strip;
 pub mod clipboard;
-pub mod codemod_p2a;
-pub mod codemods;
-pub mod codemod_p2b;
-pub mod codemod_p2b1;
-pub mod codemod_p2c;
-pub mod codemod_p2c1;
-pub mod codemod_p2d;
+pub mod codemod_hooks;
 pub mod minigame_hooks;
 pub mod caravan {
     pub use crate::minigame_hooks::caravan_pvp::*;
 }
 mod vehicle_prompt;
-pub mod codemod_p3a;
-pub mod codemod_p3_1_assets;
-pub mod codemod_p3b;
-pub mod codemod_p3c;
-pub mod codemod_p3e;
-pub mod codemod_p3f;
-pub mod codemod_p3g;
-pub mod codemod_p3h;
-pub mod codemod_audio_live;
-pub mod codemod_p4a;
-pub mod codemod_p4b;
-pub mod codemod_p4c_bridge;
-pub mod codemod_p4c_procedural;
-pub mod codemod_p4c_world;
 pub mod console;
 pub mod soft_keyboard;
 pub mod editor;
@@ -359,7 +338,7 @@ impl ScriptStep {
     /// Puts this step in [`PlaySet::Scripts`]: done by each plugin that adds a system to
     /// it, so the system stays in the set in apps built without `script::ScriptPlugin`
     /// (tests), which chains the steps.
-    pub(crate) fn configure(self, app: &mut App) {
+    pub fn configure(self, app: &mut App) {
         app.configure_sets(Update, self.in_set(PlaySet::Scripts));
     }
 }
@@ -581,7 +560,7 @@ impl Plugin for PlayPlugin {
             .add_plugins(furniture::register)
             .configure_sets(Update, (PlaySet::Input, PlaySet::Physics, PlaySet::Activation, PlaySet::Scripts, PlaySet::Ui, PlaySet::Sync).chain())
             .add_plugins((sim::SimPlugin, phys::PhysPlugin, player::PlayerPlugin, activate::ActivatePlugin, menu::MenuPlugin, dropped::DroppedPlugin, moved::MovedPlugin, pause::PausePlugin, wait::WaitPlugin, flashlight::FlashlightPlugin))
-            .add_plugins((script::ScriptPlugin, codemod_p2a::CodemodPhase2aPlugin, codemod_audio_live::CodemodAudioLivePlugin, hitvol::HitVolumePlugin, combat::CombatPlugin, bullet_snap::BulletSnapPlugin, sfx::SfxPlugin, music::MusicPlugin, ambient::AmbientPlugin))
+            .add_plugins((script::ScriptPlugin, hitvol::HitVolumePlugin, combat::CombatPlugin, bullet_snap::BulletSnapPlugin, sfx::SfxPlugin, music::MusicPlugin, ambient::AmbientPlugin))
             .add_plugins((radio::RadioPlugin, voice::VoicePlugin, holotape::HolotapePlugin, loading::LoadingPlugin, dialogue_look::DialogueLookPlugin, hud::HudPlugin, compass::CompassPlugin))
             .add_plugins((world_sounds::WorldSoundsPlugin, effect_sounds::EffectSoundsPlugin, reticle::ReticlePlugin, quick_loot::QuickLootPlugin, xp_meter::XpMeterPlugin, radiation::RadiationPlugin, borders::BordersPlugin))
             .add_plugins((ui_sounds::UiSoundsPlugin, pad::PadPlugin, key_repeat::KeyRepeatPlugin, rumble::RumblePlugin, shake::ShakePlugin, script_input::ScriptInputPlugin, aim_assist::AimAssistPlugin))
@@ -648,14 +627,7 @@ impl Plugin for PlayPlugin {
             .add_plugins(tweaks::TweaksPlugin)
             .add_plugins(hardcore::HardcorePlugin)
             .add_plugins((ui_colour::UiColourPlugin, language::LanguagePlugin))
-            .add_plugins(codemod_p2b::CodemodPhase2bPlugin)
-            .add_plugins(codemod_p2b1::CodemodPhase2b1Plugin)
-            .add_plugins(codemod_p2c::Phase2cPlugin)
-            .add_plugins(codemod_p2c1::CodemodPhase2c1Plugin)
-            .add_plugins(codemod_p2d::CodemodPhase2dPlugin)
-            .add_plugins(vehicle_prompt::VehiclePromptPlugin)
-            .add_plugins(codemod_p4b::CodemodPhase4bPlugin)
-            .add_plugins(codemod_p4c_bridge::CodemodPhase4cBridgePlugin);
+            .add_plugins(vehicle_prompt::VehiclePromptPlugin);
         test_aid::setup(app);
         stress::setup(app);
         if benchmark {
@@ -698,9 +670,11 @@ mod tests {
         let mut texts = Vec::new();
         sources(&root.join("src"), &mut texts);
         sources(&root.join("../nvf-minigames/src"), &mut texts);
+        sources(&root.join("../nvf-platform/src"), &mut texts);
         sources(&root.join("../nvf-play-photo/src"), &mut texts);
         sources(&root.join("../nvf-touch/src"), &mut texts);
         sources(&root.join("../nvforever/src"), &mut texts);
+        sources(&root.join("../nvf-codemods/src"), &mut texts);
         let plugins: Vec<String> = texts
             .iter()
             .flat_map(|t| t.lines())

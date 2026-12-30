@@ -321,7 +321,9 @@ the eligibility flag.
 This is separate from `ToggleHardcoreTracking` and `GetHardcoreTracking`, whose
 existing needs-tracking switch is unchanged. `GetHardcoreTracking` reads 0 while the game
 is not Hardcore [observed: extender lab gaps7 `hctracking` 0 where gaps5 `save.hardcore`
-(IsHardcore) reads 0, #2130], and 1 in Hardcore until `ToggleHardcoreTracking 0`.
+(IsHardcore) reads 0, #2130], and 1 only in Hardcore while `ToggleHardcoreTracking 0`
+has paused tracking [observed: 2026-11-25 `w6d7p2_25b_hardcore_tracking_toggle` and
+2026-12-29 `w4_toggle_hc_polarity`].
 
 [hypothesis] Receiver quirks, exact native return values and native command/condition
 encoding remain capture work. Source compiler support is exercised independently

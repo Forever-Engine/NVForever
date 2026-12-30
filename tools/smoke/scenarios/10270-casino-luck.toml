@@ -7,6 +7,7 @@ env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_CONSOLE = "10:player.s
 args = ["--cell", "GSHouseInterior02", "--play", "--no-voice"]
 run_seconds = 66
 order = [[
+  "roulette: played at Luck 10 (casino-luck.md)",
   "roulette: spin (Spin_",
   "roulette: the ball stops in",
   "roulette: closed (the player left",

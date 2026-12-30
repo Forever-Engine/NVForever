@@ -330,6 +330,16 @@ to `"RAD/SEC"` in `fnv_ui::strings::BUILT_IN` is [hypothesis] because no `GMST` 
 that Editor ID appears in the vanilla masters or MAPMO plugins. Load-order `GMST` overrides
 still take precedence.
 
+**Mod-derived `BUILT_IN` addition (`sKBColon`)** [hypothesis]: also outside the vanilla menu
+census. The mod Sleep Wait Hardcore Needs (Nexus `#85148`, version 3.0.1.0,
+`menus/prefabs/stentorious/sleepwaithardcoreneeds/sleepwaitmenu/swm_hardcoreneeds.xml`)
+writes each label of its Wait menu row as two unprefixed names side by side,
+`&sStatsFODAbbrev;&sKBColon;`, and places the number after it from the label's width. With
+no text for `sKBColon` the name itself was drawn, and the longer labels pushed the numbers
+into the next label and the Wait button. NVForever's text is `":"`, read from the setting's
+name and from its place between a word and its value; the original's own text for it has not
+been looked at.
+
 ## 3. Traits
 
 - A trait holds a number or a string; in the original it is both at once [documented:

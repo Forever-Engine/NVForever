@@ -4255,6 +4255,78 @@ fn an_alerted_actor_searches_where_the_alarm_is_and_goes_back_after() {
     assert!(s.ai.agents[&FormId(R_RADIUS)].search.is_none());
 }
 
+/// One update of `actor` with the player measured in `band` at `at`.
+fn measured(s: &mut Sim, actor: u32, band: Band, at: [f32; 3]) {
+    let value = match band {
+        Band::Hidden => -40.0,
+        Band::Noticed => -10.0,
+        Band::Detected => 20.0,
+    };
+    s.game.observe_threat(FormId(actor), FormId::PLAYER_REF, &Detection { value, band, clear: true, ..Detection::default() }, at);
+    s.game.settle_awareness();
+    s.run(0.5);
+}
+
+/// #10426: an enemy that only notices the player takes them as its target and closes in on
+/// where they are now, at a walk, calling nobody and in Alert; once it detects them it is in
+/// Combat; hidden, they are searched for, and 10 s later it is over (#5581).
+#[test]
+fn an_enemy_that_notices_the_player_walks_at_them_until_they_hide() {
+    let f = fixture();
+    let mut s = sim(&f, &[R_SB_NOTHING]);
+    let actor = FormId(R_SB_NOTHING);
+    s.game.awareness.forced.insert((actor, FormId::PLAYER_REF));
+    s.run(1.0);
+    let start = s.feet(R_SB_NOTHING);
+    let (one, two) = ([10950.0, 10450.0, 0.0], [10950.0, 10050.0, 0.0]);
+    let mut fastest = 0.0f32;
+    for _ in 0..4 {
+        let before = s.feet(R_SB_NOTHING);
+        measured(&mut s, R_SB_NOTHING, Band::Noticed, one);
+        fastest = fastest.max(dist(before, s.feet(R_SB_NOTHING)) / 0.5);
+    }
+    let walk = s.ai.alert_speeds(actor).walk;
+    assert!(fastest > 0.5 * walk && fastest <= walk * 1.05, "at a walk: {fastest} of {walk}");
+    assert!(dist(s.feet(R_SB_NOTHING), one) < dist(start, one) - 50.0, "{:?}", s.feet(R_SB_NOTHING));
+    assert_eq!(s.game.awareness.state(actor), State::Alert);
+    assert_eq!(s.game.combat_target_of(actor), Some(FormId::PLAYER_REF));
+    // They move: after them, not to where they were.
+    for _ in 0..60 {
+        measured(&mut s, R_SB_NOTHING, Band::Noticed, two);
+    }
+    assert!(dist(s.feet(R_SB_NOTHING), two) < fnv_ai::alert::NOTICED_STOP + 40.0, "{:?}", s.feet(R_SB_NOTHING));
+    assert_eq!(s.game.awareness.state(actor), State::Alert, "as long as it notices them");
+    let ev = s.events(R_SB_NOTHING);
+    assert_eq!(ev.iter().filter(|e| matches!(e, AiEvent::GoesForNoticed { .. })).count(), 1, "{ev:?}");
+    assert!(!ev.iter().any(|e| matches!(e, AiEvent::Search { .. } | AiEvent::SearchLook { .. } | AiEvent::Close { .. })), "{ev:?}");
+    // Detected: a fight.
+    measured(&mut s, R_SB_NOTHING, Band::Detected, two);
+    assert_eq!(s.game.awareness.state(actor), State::Combat);
+}
+
+/// #5581 still holds: a player noticed for a moment who hides is looked for, and the enemy is
+/// back to Normal 10 s after they hid.
+#[test]
+fn a_player_noticed_for_a_moment_shakes_off_the_enemy_that_went_for_them() {
+    let f = fixture();
+    let mut s = sim(&f, &[R_SB_NOTHING]);
+    let actor = FormId(R_SB_NOTHING);
+    s.game.awareness.forced.insert((actor, FormId::PLAYER_REF));
+    s.run(1.0);
+    let at = [10950.0, 10450.0, 0.0];
+    for _ in 0..6 {
+        measured(&mut s, R_SB_NOTHING, Band::Noticed, at);
+    }
+    let hid = s.game.time;
+    while s.game.awareness.state(actor) == State::Alert && s.game.time - hid < 30.0 {
+        measured(&mut s, R_SB_NOTHING, Band::Hidden, at);
+        assert_eq!(s.game.goes_for_noticed(actor), None);
+    }
+    assert_eq!(s.game.awareness.state(actor), State::Normal);
+    assert!((s.game.time - hid - 10.0).abs() < 1.0, "{}", s.game.time - hid);
+    assert!(s.events(R_SB_NOTHING).iter().any(|e| matches!(e, AiEvent::Search { .. })), "looked for meanwhile");
+}
+
 /// #8958: an actor searching for the player when an hour is waited does not walk the
 /// search to where the player waits; its alert has run out in the hour, and it is back
 /// at its package's place, in Normal, when the menu closes.
@@ -7429,6 +7501,33 @@ fn an_actor_whose_chair_was_taken_when_it_came_sits_once_it_is_free() {
     assert_eq!(s.events(R_TO_CHAIR).iter().filter(|e| matches!(e, AiEvent::Furniture { .. })).count(), 1, "told once");
 }
 
+/// #10827, in the report's order: the actor has set off for its chair on a Travel package
+/// with Must Complete, the player takes the chair before it comes, gets up again and sits
+/// down elsewhere. The actor sits on its chair then, and stays there.
+#[test]
+fn an_actor_on_a_must_complete_travel_sits_after_the_player_leaves_its_chair_for_another() {
+    let mut f = fixture();
+    f.data.package_defs.get_mut(&FormId(P_TO_CHAIR)).unwrap().flags |= flags::MUST_COMPLETE;
+    let mut s = sim(&f, &[R_TO_CHAIR]);
+    let actor = FormId(R_TO_CHAIR);
+    let on = |reference: u32| Some(fnv_game::game::FurnitureUse { reference: FormId(reference), marker_id: 0, state: 3 });
+    s.run(1.0);
+    assert_eq!(s.ai.agents[&actor].activity, Activity::Travelling, "on its way");
+    s.game.extra.entry(FormId::PLAYER_REF).or_default().furniture = on(CHAIR_C);
+    s.run(40.0);
+    let a = &s.ai.agents[&actor];
+    assert_eq!((a.activity, a.using), (Activity::There, None), "{:?}", s.events(R_TO_CHAIR));
+    s.game.extra.get_mut(&FormId::PLAYER_REF).unwrap().furniture = None;
+    s.run(1.0);
+    s.game.extra.get_mut(&FormId::PLAYER_REF).unwrap().furniture = on(BED_C);
+    s.run(6.0);
+    assert_eq!(s.ai.agents[&actor].using, Some(FormId(CHAIR_C)), "{:?}", s.events(R_TO_CHAIR));
+    s.run(30.0);
+    let a = &s.ai.agents[&actor];
+    assert_eq!((a.activity, a.using), (Activity::There, Some(FormId(CHAIR_C))));
+    assert_eq!(s.game.current_package(actor), Some(FormId(P_TO_CHAIR)));
+}
+
 #[test]
 fn an_arriving_sandboxer_is_already_at_what_it_chose() {
     let f = fixture();
@@ -9877,12 +9976,14 @@ fn reachable_then_unreachable_moving_alarm_abandons_instead_of_looping() {
     let f = fixture();
     let mut s = sim(&f, &[R_SHOOTER]);
     let actor = FormId(R_SHOOTER);
-    s.game.awareness.forced.insert((actor, FormId::PLAYER_REF));
+    let other = FormId(R_TRAVEL);
+    s.game.awareness.forced.insert((actor, other));
+    // An NPC: a player noticed is gone for, not searched for (#10426).
     let noticed = Detection { value: -10.0, band: Band::Noticed, ..Detection::default() };
 
     // Step 1: reachable alarm on cell A's navmesh so the actor walks there (`walked = true`).
     for _ in 0..30 {
-        s.game.observe_threat(actor, FormId::PLAYER_REF, &noticed, [250.0, 250.0, 0.0]);
+        s.game.observe_threat(actor, other, &noticed, [250.0, 250.0, 0.0]);
         s.game.settle_awareness();
         s.run(0.5);
         if matches!(s.ai.agents[&actor].search, Some(fnv_ai::alert::Search::Looking { walked: true, .. })) {
@@ -9900,7 +10001,7 @@ fn reachable_then_unreachable_moving_alarm_abandons_instead_of_looping() {
     for _ in 0..100 {
         patrol += 100.0;
         let far_unreachable = [9000.0 + (patrol % 400.0), 9000.0, 2000.0];
-        s.game.observe_threat(actor, FormId::PLAYER_REF, &noticed, far_unreachable);
+        s.game.observe_threat(actor, other, &noticed, far_unreachable);
         s.game.settle_awareness();
         s.run(0.5);
         if s.game.awareness.state(actor) == State::Normal && s.game.active_weapon_use(actor).is_some_and(|w| w.in_place) {
@@ -9923,11 +10024,13 @@ fn reachable_alert_search_restarts_when_noticed_alarm_stays_active() {
     let f = fixture();
     let mut s = sim(&f, &[R_RADIUS]);
     let actor = FormId(R_RADIUS);
-    s.game.awareness.forced.insert((actor, FormId::PLAYER_REF));
+    let other = FormId(R_TRAVEL);
+    s.game.awareness.forced.insert((actor, other));
+    // An NPC: a player noticed is gone for, not searched for (#10426).
     let noticed = Detection { value: -10.0, band: Band::Noticed, ..Detection::default() };
 
     for _ in 0..100 {
-        s.game.observe_threat(actor, FormId::PLAYER_REF, &noticed, [250.0, 250.0, 0.0]);
+        s.game.observe_threat(actor, other, &noticed, [250.0, 250.0, 0.0]);
         s.game.settle_awareness();
         s.run(0.5);
         let looks = s.events(R_RADIUS).iter().filter(|e| matches!(e, AiEvent::SearchLook { .. })).count();

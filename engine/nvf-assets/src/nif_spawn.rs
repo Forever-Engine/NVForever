@@ -1342,6 +1342,23 @@ pub fn outside_emission(unlit: bool, alpha_mode: AlphaMode, mult: f32) -> Linear
     shape_emissive(&props, alpha_mode).unwrap_or(LinearRgba::BLACK)
 }
 
+/// What a lit shape with External Emittance and a glow map emits per unit of its source's
+/// colour when its own emissive colour is black: the source's colour then stands in for it,
+/// at the shape's multiplier [hypothesis, docs/spec-notes/world.md §8 "External emittance"].
+/// `None` for every other shape: one without a glow map would light up whole and stays dark
+/// until the original is compared; one with a colour of its own keeps it, scaled by the source; a black
+/// unlit one already draws its surface colour ([`unlit_emissive`]); one whose emissive colour
+/// or multiplier a controller drives keeps to its keys.
+pub(crate) fn shape_outside_glow(props: &Props, alpha_mode: AlphaMode) -> Option<f32> {
+    let black = props.emissive.is_some_and(|e| e.iter().all(|&c| c <= 0.0));
+    if !black || !props.external_emittance || props.glow.is_none() || props.unlit || props.animated_emissive {
+        return None;
+    }
+    let m = shape_emissive_mult(props, alpha_mode);
+    let level = if emissive_in_display(alpha_mode) { display_emissive(m) } else { m };
+    (level > 0.0).then_some(level)
+}
+
 /// Static and live unlit additive materials share one display transfer.
 /// The hue is already raised to the display gamma, so raise the brightness too.
 pub fn unlit_additive_emission(e: [f32; 3], m: f32) -> LinearRgba {
@@ -1378,6 +1395,30 @@ fn mesh_extent(mesh: &Mesh) -> f32 {
         hi = hi.max(p);
     }
     if ps.is_empty() { 0.0 } else { (hi - lo).max_element() }
+}
+
+/// How far a mesh leaves its own plane, in its own units (0 for a flat card): the plane goes
+/// through its first vertex, the one farthest from it and the one farthest from their line.
+fn mesh_depth(mesh: &Mesh) -> f32 {
+    let Some(bevy::mesh::VertexAttributeValues::Float32x3(ps)) = mesh.attribute(Mesh::ATTRIBUTE_POSITION) else { return 0.0 };
+    let Some(first) = ps.first().map(|p| Vec3::from_array(*p)) else { return 0.0 };
+    let from_first = || ps.iter().map(|p| Vec3::from_array(*p) - first);
+    let along = from_first().max_by(|a, b| a.length_squared().total_cmp(&b.length_squared())).unwrap_or(Vec3::ZERO);
+    let normal = from_first().map(|d| along.cross(d)).max_by(|a, b| a.length_squared().total_cmp(&b.length_squared())).unwrap_or(Vec3::ZERO);
+    let normal = normal.normalize_or_zero();
+    from_first().map(|d| d.dot(normal).abs()).fold(0.0, f32::max)
+}
+
+/// Whether a soft shape is a volume of several panels (a window's light rays, a lamp's beam)
+/// rather than one card laid on a floor or wall (a pool of light, a stain), which a kerb or
+/// a rounded table edge under it must not break up: only a volume passes through things as
+/// wide as a head without lying on them (`roundness_behind` in nif_material.wesl, #8594).
+/// Asked of shapes that add light, with the view-angle falloff of a beam and without the decal
+/// flags: the blended ones of several panels are often grime laid round a room piece's corners,
+/// the additive ones without a falloff a glow laid on a curved wall (the mothership's)
+/// [engineering choice: 8 units, a head's width, and a twentieth of its largest side].
+fn soft_volume(mesh: &Mesh, extent: f32) -> bool {
+    mesh_depth(mesh) > (0.05 * extent).max(8.0)
 }
 
 /// Where a shape's material takes its textures from: the texture cache and image store on
@@ -1944,6 +1985,8 @@ fn shape_material_inner(props: &Props, mesh: &mut Mesh, textures: &mut impl Text
     let glow = props.glow.as_deref()
         .filter(|_| bind_glow)
         .and_then(|t| textures.texture(t, true));
+    let outside_glow = shape_outside_glow(props, alpha_mode)
+        .and_then(|level| Some(crate::nif_material::OutsideGlow { level, mask: textures.texture(props.glow.as_deref()?, true)? }));
     let (reflectance, masked) = specular(props, normal.is_some(), unmasked);
     let physical = crate::authored::physical_pbr();
     let sss = crate::authored::sss_enabled();
@@ -1994,6 +2037,7 @@ fn shape_material_inner(props: &Props, mesh: &mut Mesh, textures: &mut impl Text
     if !bind_glow && props.actor_clip_target {
         material.extension.actor_clip_glow_path = props.glow.as_deref().map(std::sync::Arc::from);
     }
+    material.extension.outside_glow = outside_glow;
     if let Some(f) = shape_falloff(props, alpha_mode) {
         material.extension.falloff = f.params;
     }
@@ -2046,10 +2090,15 @@ fn shape_material_inner(props: &Props, mesh: &mut Mesh, textures: &mut impl Text
     // A billboard glow card's largest side goes with its fade distance, so the shader can
     // scale it by the reference's scale (`NifSurface::soft`; the model's own scale of the
     // shape, z, is the model loader's to give), unless a clip animates its scale or it is
-    // skinned. Every other soft shape stores no side and keeps its distance at every scale.
+    // skinned. Every other soft shape stores no side and keeps its distance at every scale; one
+    // of several panels is marked in the side's place ([`soft_volume`], #8594).
     if !props.shadow_patch && crate::nif_material::soft_intersections(alpha_mode, props.unlit, props.refraction.is_some(), burns(props)) {
         let extent = mesh_extent(mesh);
-        let side = if billboard_glow_card(props) && !props.scale_animated && !props.skinned { extent } else { 0.0 };
+        let side = match billboard_glow_card(props) {
+            true if !props.scale_animated && !props.skinned => extent,
+            false if alpha_mode == AlphaMode::Add && props.falloff.is_some() && !props.decal && soft_volume(mesh, extent) => crate::nif_material::SOFT_VOLUME,
+            _ => 0.0,
+        };
         material.extension.soft = Vec4::new(crate::nif_material::soft_distance(extent), side, 0.0, 0.0);
     }
     if let Some(strength) = props.refraction {
@@ -3027,6 +3076,40 @@ mod tests {
         }
     }
 
+    /// Two crossed panels, as a street lamp's beam, and one card tilted any way: only the
+    /// panels are marked as a volume (#8594), and the mark changes no fade distance.
+    #[test]
+    fn a_beam_of_two_panels_is_a_volume_and_a_card_is_not() {
+        use crate::nif_material::{placed_soft_distance, SOFT_VOLUME};
+        let mesh = |ps: Vec<[f32; 3]>, tris: Vec<u32>| {
+            let mut m = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default());
+            m.insert_attribute(Mesh::ATTRIBUTE_POSITION, ps);
+            m.insert_indices(Indices::U32(tris));
+            m
+        };
+        let quads = vec![0, 1, 2, 2, 1, 3, 4, 5, 6, 6, 5, 7];
+        let beam = vec![
+            [-20.0f32, 0.0, 0.0], [20.0, 0.0, 0.0], [-20.0, 0.0, 200.0], [20.0, 0.0, 200.0],
+            [0.0, -20.0, 0.0], [0.0, 20.0, 0.0], [0.0, -20.0, 200.0], [0.0, 20.0, 200.0],
+        ];
+        let mut beam = mesh(beam, quads);
+        let light = Props { falloff: Falloff::from_fields(0.7, 0.0, 1.0, 0.0), ..white_glow(1.0) };
+        assert!(light.falloff.is_some());
+        let (m, _) = shape_material_with(&light, &mut beam, &mut NoTextures, Tangents::Generate);
+        assert_eq!(m.extension.soft, Vec4::new(50.0, SOFT_VOLUME, 0.0, 0.0));
+        assert_eq!(placed_soft_distance(m.extension.soft.with_z(1.0), Mat3::from_diagonal(Vec3::splat(0.2))), 50.0);
+        // Blended (0x10ED), a decal, or without the falloff: laid on what it touches.
+        for props in [Props { alpha: Some((0x10ED, 0)), ..light.clone() }, Props { decal: true, ..light.clone() }, white_glow(1.0)] {
+            let (m, _) = shape_material_with(&props, &mut beam, &mut NoTextures, Tangents::Generate);
+            assert_eq!(m.extension.soft, Vec4::new(50.0, 0.0, 0.0, 0.0), "{props:?}");
+        }
+        let turn = Quat::from_euler(EulerRot::XYZ, 0.4, 0.9, 0.2);
+        // Slightly uneven, as a pool of light draped over a road is.
+        let pool = [[0.0f32, 0.0, 0.0], [200.0, 0.0, 3.0], [0.0, 200.0, 2.0], [200.0, 200.0, 0.0]].map(|p| (turn * Vec3::from_array(p)).to_array());
+        let (m, _) = shape_material_with(&light, &mut mesh(pool.to_vec(), vec![0, 1, 2, 2, 1, 3]), &mut NoTextures, Tangents::Generate);
+        assert!(m.extension.soft.x > 0.0 && m.extension.soft.y == 0.0, "{}", m.extension.soft);
+    }
+
     #[test]
     fn a_skinned_billboard_card_keeps_its_model_size_distance() {
         use crate::nif_material::placed_soft_distance;
@@ -3735,6 +3818,38 @@ mod tests {
             assert_eq!(shape_emissive(&lit, AlphaMode::Opaque).unwrap().red, 30.0);
             assert_eq!(shape_emissive_rule(&Props { emissive_mult: Some(4.0), ..lit }, AlphaMode::Mask(0.5)), Vec4::ZERO);
         }
+    }
+
+    /// A lit shape with External Emittance and a black emissive colour stays dark by itself and
+    /// keeps its multiplier and glow map for an emittance source (nvforever `emittance.rs`);
+    /// no other shape does.
+    #[test]
+    fn a_black_flagged_shape_keeps_its_glow_for_a_source() {
+        let mut sink = ActorGlowAssets { mask: Handle::Uuid(bevy::asset::uuid::Uuid::from_u128(7), default()), ..default() };
+        let mut build = |p: &Props| shape_material_with(p, &mut crate::texture::bc5_tests::triangle(), &mut sink, Tangents::Generate).0;
+        let pane = Props {
+            textures: vec!["pane.dds".into(), String::new(), "pane_g.dds".into()], glow: Some("pane_g.dds".into()),
+            external_emittance: true, emissive: Some([0.0; 3]), emissive_mult: Some(6.0), ..Default::default()
+        };
+        let m = build(&pane);
+        assert_eq!((m.base.emissive, m.base.emissive_texture.is_none()), (LinearRgba::BLACK, true), "dark without a source");
+        let glow = m.extension.outside_glow.clone().expect("kept for a source");
+        assert_eq!(glow.level, 6.0);
+        assert!(crate::release::material_images(&m).any(|h| h == &glow.mask), "its glow map is counted");
+        for (what, other) in [
+            ("no flag", Props { external_emittance: false, ..pane.clone() }),
+            ("no glow map", Props { glow: None, ..pane.clone() }),
+            ("a colour of its own", Props { emissive: Some([0.0, 0.1, 0.0]), ..pane.clone() }),
+            ("no material", Props { emissive: None, ..pane.clone() }),
+            ("multiplier 0", Props { emissive_mult: Some(0.0), ..pane.clone() }),
+            ("unlit", Props { unlit: true, ..pane.clone() }),
+            ("keyed", Props { animated_emissive: true, ..pane.clone() }),
+        ] {
+            assert_eq!(build(&other).extension.outside_glow, None, "{what}");
+        }
+        // Blending that forms light in display values takes the multiplier so.
+        let level = shape_outside_glow(&pane, AlphaMode::Add).unwrap();
+        assert!((level - 6f32.powf(2.2)).abs() < 1e-2);
     }
 
     #[test]

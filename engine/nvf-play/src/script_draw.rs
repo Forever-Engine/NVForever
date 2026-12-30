@@ -66,6 +66,8 @@ pub struct WantsEmittance {
     pub source: u32,
     /// The shape's stored emissive colour and multiplier.
     pub emissive: ([f32; 3], f32),
+    /// A clip of its model drives the shape's material.
+    pub clip: bool,
 }
 
 /// A shape drawn here of a placeable water (PWAT): the renderer draws it with the base's
@@ -432,7 +434,7 @@ pub(crate) fn sync(
                             for (e, s) in drawn.iter().zip(&rig.shapes) {
                                 commands.entity(*e).insert(RefVisual(id));
                                 if let Some(source) = source.filter(|_| rig.takes_emittance(s)) {
-                                    commands.entity(*e).insert(WantsEmittance { source, emissive: (s.look.1, s.look.2) });
+                                    commands.entity(*e).insert(WantsEmittance { source, emissive: (s.look.1, s.look.2), clip: s.animated });
                                 }
                             }
                             drawn.len()
@@ -456,7 +458,7 @@ pub(crate) fn sync(
                                 let (parent, shape) = posed.is_none().then(|| boards.place(&mut commands, root, &model, Affine3A::IDENTITY, s, ())).flatten().unwrap_or((root, shape));
                                 let e = commands.spawn((Mesh3d(mesh), MeshMaterial3d(s.material.clone()), Transform::from_matrix(Mat4::from(shape)), RefVisual(id), ChildOf(parent))).id();
                                 if let Some(source) = source.filter(|_| s.external_emittance) {
-                                    commands.entity(e).insert(WantsEmittance { source, emissive: (s.look.colour, s.look.mult) });
+                                    commands.entity(e).insert(WantsEmittance { source, emissive: (s.look.colour, s.look.mult), clip: false });
                                 }
                                 if let Some(w) = wants_water {
                                     commands.entity(e).insert(w);
@@ -490,34 +492,32 @@ pub(crate) fn sync(
 }
 
 #[cfg(any(test, feature = "test-support"))]
-pub(crate) mod tests {
+pub mod tests {
     use super::*;
     use fnv_esm::raw::{write_subrecords, Subrecord};
     use fnv_esm::{LoadOrder, Plugin, Schema};
     use fnv_world::WorldIndex;
 
-    pub(crate) fn sub(sig: &[u8; 4], data: Vec<u8>) -> Subrecord {
+    pub fn sub(sig: &[u8; 4], data: Vec<u8>) -> Subrecord {
         Subrecord { sig: *sig, data, extended: false }
     }
 
-    pub(crate) fn record(sig: &[u8; 4], flags: u32, fid: u32, subs: &[Subrecord]) -> Vec<u8> {
+    pub fn record(sig: &[u8; 4], flags: u32, fid: u32, subs: &[Subrecord]) -> Vec<u8> {
         let payload = write_subrecords(subs);
         [&sig[..], &(payload.len() as u32).to_le_bytes(), &flags.to_le_bytes(), &fid.to_le_bytes(), &[0; 4], &15u16.to_le_bytes(), &[0; 2], &payload].concat()
     }
 
-    #[cfg(test)]
     fn group(label: [u8; 4], kind: i32, body: &[u8]) -> Vec<u8> {
         [&b"GRUP"[..], &((24 + body.len()) as u32).to_le_bytes(), &label, &kind.to_le_bytes(), &[0; 8], body].concat()
     }
 
-    #[cfg(test)]
-    pub(crate) fn top(sig: &[u8; 4], body: &[u8]) -> Vec<u8> {
+    pub fn top(sig: &[u8; 4], body: &[u8]) -> Vec<u8> {
         group(*sig, 0, body)
     }
 
     /// The plugins' side of a game over one synthetic plugin, decoded through the
     /// repository schemas (no game data; the builders follow menu/model/tests.rs).
-    pub(crate) fn play_over(groups: &[Vec<u8>]) -> PlayWorld {
+    pub fn play_over(groups: &[Vec<u8>]) -> PlayWorld {
         let hedr = [&1.34f32.to_le_bytes()[..], &0i32.to_le_bytes(), &0x800u32.to_le_bytes()].concat();
         let mut bytes = record(b"TES4", 1, 0, &[sub(b"HEDR", hedr)]);
         bytes.extend(groups.concat());
