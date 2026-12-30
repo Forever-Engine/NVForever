@@ -2204,11 +2204,27 @@ pub fn call(g: &mut Game, name: &str, args: &[XVal]) -> Option<Result<XVal, Stri
                 }
             }
         }
+        // `filePath toClearType`: evicts the matching ShowOff file cache entry by exact
+        // canonical normalized key per namespace: `0` INI (`ModFiles::cache`), `1` JSON
+        // (`ModFiles::showoff_json`), other values evict neither and return `0`
+        // [observed: `w4_closefileso_t12`, `w4_closefileso_t0`].
         "clearfilecacheshowoff" => {
-            let path = norm(&text(args, 0).unwrap_or_default());
-            let had = g.mod_files.cache.keys().chain(g.mod_files.showoff_json.keys()).any(|k| k.ends_with(&path) && !path.is_empty());
-            g.mod_files.cache.retain(|k, _| path.is_empty() || !k.ends_with(&path));
-            g.mod_files.showoff_json.retain(|k, _| path.is_empty() || !k.ends_with(&path));
+            let raw = text(args, 0).unwrap_or_default();
+            if raw.trim().is_empty() {
+                return Some(Ok(zero));
+            }
+            let clear_type = num(args, 1, 0.0) as i32;
+            let had = match clear_type {
+                0 => {
+                    let key = norm(&ini_path(g, Some(&raw)));
+                    g.mod_files.cache.remove(&key).is_some()
+                }
+                1 => {
+                    let key = norm(&raw);
+                    g.mod_files.showoff_json.remove(&key).is_some()
+                }
+                _ => false,
+            };
             XVal::Num(f64::from(u8::from(had)))
         }
         // `sectionAndKey [iniPath]`: whether the cached file has the key; the file is

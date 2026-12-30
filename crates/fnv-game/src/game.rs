@@ -5219,6 +5219,7 @@ impl<'a> Game<'a> {
             // order's scripts use NIF block functions (docs/design/nif-blocks.md, #5247).
             scene: {
                 let mut scene = crate::nif_blocks::SceneMirror::for_load_order(data.scripts_use_nif_blocks());
+                scene.set_needs_bounds(data.scripts_use_ni_bounds());
                 for m in data.attached_models() {
                     scene.want_model(m);
                 }
@@ -6499,6 +6500,9 @@ impl<'a> Game<'a> {
     pub(crate) fn note_runtime_unit(&mut self, unit: &Compiled) {
         if !self.scene.tells_created_trees() && crate::nif_blocks::NifCallFinder::new(&self.data.table).program(&unit.program) {
             self.scene.set_nif_scripts();
+        }
+        if !self.scene.needs_bounds() && crate::nif_blocks::NifCallFinder::for_bounds(&self.data.table).program(&unit.program) {
+            self.scene.set_needs_bounds(true);
         }
     }
 
@@ -7900,12 +7904,17 @@ impl<'a> Game<'a> {
             .into_iter()
             .filter(|(id, _)| (id.0 >> 24) != 0xFF)
             .collect();
-        // A runtime clone's id can name another form after the load, so its keywords go.
+        // A runtime clone's id can name another form after the load, so its keywords and
+        // temporary form-list snapshots go.
         let keywords = std::mem::take(&mut self.jip2.keywords)
             .into_iter()
             .filter(|(id, _)| self.data.sigs.contains_key(id))
             .collect();
-        Session { handlers, jip_handlers, main_loop, jip_registrars, jip_seq, jip_temp: std::mem::take(&mut self.ext.jip_temp).for_session(), restarted_seen: std::mem::take(&mut self.restarted_seen), handler_seq: self.handler_seq, pp, itr_kept: std::mem::take(&mut self.other.itr.kept), temp_particles: self.take_temp_particle_requests(), sr_registered, jip_kept: std::mem::take(&mut self.jip.kept), dialogue_edits: self.dialogue_edits.for_session(), save_files: std::mem::take(&mut self.save_files), kept_calls: self.take_kept_calls(), list_edits: std::mem::take(&mut self.list_edits), owner_ranks: std::mem::take(&mut self.other.owner_ranks), destruction: std::mem::take(&mut self.other.jip6.destruction), perk_edits: std::mem::take(&mut self.lu3.perk_edits), ref_radius: std::mem::take(&mut self.other.lutana.ref_radius), radiation: std::mem::take(&mut self.showoff.radiation), terminal_password_notes: std::mem::take(&mut self.terminals.password_notes), package_overrides, zone_changes: std::mem::take(&mut self.other.zone_changes), base_field_overrides, effect_edits: self.take_effect_edits(), acbs_flags, power_armor, playable_overrides, drivables_encounters: std::mem::take(&mut self.other.drivables.encounters), drivables_references: std::mem::take(&mut self.other.drivables.references), drivables_specs: std::mem::take(&mut self.other.drivables.lifecycle_specs), jippp_nodes, lev_actors: std::mem::take(&mut self.other.lev_actors), lev_flags: std::mem::take(&mut self.other.lev_flags), keywords, ..session }
+        let list_edits = std::mem::take(&mut self.list_edits)
+            .into_iter()
+            .filter(|(id, _)| !crate::ext_state::nvse_data::is_clone_alias(*id) && !self.clones.contains_key(id))
+            .collect();
+        Session { handlers, jip_handlers, main_loop, jip_registrars, jip_seq, jip_temp: std::mem::take(&mut self.ext.jip_temp).for_session(), restarted_seen: std::mem::take(&mut self.restarted_seen), handler_seq: self.handler_seq, pp, itr_kept: std::mem::take(&mut self.other.itr.kept), temp_particles: self.take_temp_particle_requests(), sr_registered, jip_kept: std::mem::take(&mut self.jip.kept), dialogue_edits: self.dialogue_edits.for_session(), save_files: std::mem::take(&mut self.save_files), kept_calls: self.take_kept_calls(), list_edits, owner_ranks: std::mem::take(&mut self.other.owner_ranks), destruction: std::mem::take(&mut self.other.jip6.destruction), perk_edits: std::mem::take(&mut self.lu3.perk_edits), ref_radius: std::mem::take(&mut self.other.lutana.ref_radius), radiation: std::mem::take(&mut self.showoff.radiation), terminal_password_notes: std::mem::take(&mut self.terminals.password_notes), package_overrides, zone_changes: std::mem::take(&mut self.other.zone_changes), base_field_overrides, effect_edits: self.take_effect_edits(), acbs_flags, power_armor, playable_overrides, drivables_encounters: std::mem::take(&mut self.other.drivables.encounters), drivables_references: std::mem::take(&mut self.other.drivables.references), drivables_specs: std::mem::take(&mut self.other.drivables.lifecycle_specs), jippp_nodes, lev_actors: std::mem::take(&mut self.other.lev_actors), lev_flags: std::mem::take(&mut self.other.lev_flags), keywords, ..session }
     }
 
     /// Take over what lasts for the session ([`Game::take_session`]).
@@ -9463,6 +9472,12 @@ impl<'a> Game<'a> {
 
     /// Discard an instance's pending boxes and replies without choosing a button.
     pub fn code_mod_purge_boxes(&mut self, instance_id: u64) {
+        if self.traits.falloff_owner == Some(instance_id) {
+            self.traits.falloff_owner = None;
+            self.traits.falloffs.clear();
+            self.traits.falloff_classes.clear();
+            self.traits.note_sound_falloff_change();
+        }
         let Some(state) = &mut self.code_mod_events else {
             return;
         };
@@ -14459,7 +14474,7 @@ impl Host for Exec<'_, '_> {
 
     fn members(&mut self, form: u32) -> Option<Vec<u32>> {
         let f = FormId(form);
-        if self.game.data.sig(f) == Some(*b"FLST") {
+        if self.game.is_form_list(f) {
             return Some(functions::list_members(self.game, f).into_iter().map(|m| m.0).collect());
         }
         // A container's items, one temporary reference per kind of item [documented:

@@ -33,6 +33,8 @@ name = "extender"
 always = true
 why = "#7893: a change to the script compiler or VM, or to the extender functions, can break every mod that uses the extenders; vm.rs alone selected 3 scenarios and 70 of 95 nvse-named files none."
 paths = [
+  "crates/fnv-script/src/decode/",
+  "crates/fnv-script/src/lineup.rs",
   "crates/fnv-script/src/lib.rs", "crates/fnv-script/src/compile/", "crates/fnv-script/src/vm.rs",
   "crates/fnv-script/src/vm/", "crates/fnv-script/src/table.rs", "crates/fnv-script/src/unit.rs",
   "crates/fnv-extender/src/", "crates/fnv-game/src/knvse*.rs", "crates/fnv-game/src/jip*.rs",
@@ -333,6 +335,18 @@ baseline = ["android-start-options"]
 [[crate]]
 dir = "engine/nvf-viewer"
 none = "The model viewer is a program of its own; no smoke scenario starts it."
+
+[[rule]]
+name = "nvf-platform"
+why = "Keep settings round-trip coverage on uncovered nvf-platform files without pushing engine/nvf-play/src/coop_* past MOST_PER_FILE (50) via the reverse dependency edge."
+paths = ["engine/nvf-platform/"]
+scenarios = ["settings-write", "settings-read", "save-load"]
+
+# nvforever contributes its baseline as a direct dependent. Keeping only save-load here
+# avoids pushing engine/nvf-play/src/coop_* past MOST_PER_FILE (50).
+[[crate]]
+dir = "engine/nvf-platform"
+baseline = ["save-load"]
 
 [[crate]]
 dir = "engine/nvforever"

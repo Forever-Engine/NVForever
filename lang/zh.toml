@@ -3083,7 +3083,7 @@ name = "简体中文"
 "{folder} is not writable" = "{folder} 无法写入"
 "{folder} is not writable ({why})" = "{folder} 无法写入（{why}）"
 
-# [design, #5831; engine/nvforever/src/preset_editor/] The visual preset editor.
+# [design, #5831; engine/nvf-platform/src/preset_editor/] The visual preset editor.
 "Visual Preset Editor" = "视觉预设编辑器"
 "Presets" = "预设"
 "Tone" = "色调"

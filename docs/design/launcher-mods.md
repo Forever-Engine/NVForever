@@ -262,7 +262,7 @@ writes these six text files (`write_profile_lists` and `write_profile_side`):
 | `loadorder.txt` | Every plugin on the page, first loaded first. |
 | `locks.txt` | The locked mod folders, one name per line. Mod Organizer 2's list has no lock mark, so locks are kept beside it. |
 | `note.txt` | The note on the profile. |
-| `archives.txt` | Archive names stored with the profile, one per line. The mod list does not show them. |
+| `archives.txt` | Archive names stored with the profile, one per line. On non-`--mo2` starts with `--profile <name>`, the engine reads this file in order with precedence `NVF_ARCHIVE_ORDER` > non-empty `archives.txt` > `NVForever.ini` `SArchiveList` > shipped default (`[design]`, maintainer decision on #7235, 2026-12-29; launcher-side order preservation and passing `--profile` follow after `#10610`). |
 
 Saving the same name again replaces those six files and leaves any other file
 in the folder. Nothing is copied. The mods folder is not the place a profile is

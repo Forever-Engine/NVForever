@@ -1329,6 +1329,9 @@ pub fn distance_gain(s: &Sound, distance: f32) -> f32 {
     if !distance.is_finite() {
         return 0.0;
     }
+    if let Some(ref pf) = s.physical_falloff {
+        return pf.gain(distance);
+    }
     let curve = s.attenuation_curve.unwrap_or(DEFAULT_ATTENUATION_CURVE).map(|p| (p / 100.0).clamp(0.0, 1.0));
     let (min, max) = (s.min_distance.max(1.0), s.max_distance);
     if distance <= min {
@@ -1450,6 +1453,9 @@ pub struct Sfx {
     voices: usize,
     same: HashMap<FormId, Vec<Slot>>,
     pending: Vec<Replacement>,
+    /// One-shots delayed in transit by physical speed-of-sound propagation.
+    delayed: Vec<DelayedOneShot>,
+    transit_paused: Option<Instant>,
     /// The start number of the next one-shot ([`OneShot`]), so the oldest is known.
     next_voice: u64,
     pub most_voices: usize,
@@ -1536,6 +1542,8 @@ impl Sfx {
             voices: 0,
             same: HashMap::new(),
             pending: Vec::new(),
+            delayed: Vec::new(),
+            transit_paused: None,
             next_voice: 0,
             most_voices: 0,
             most_same: 0,
@@ -2503,10 +2511,13 @@ fn play(
             w.sound == stop.sound && matches!(w.wanted, Wanted::Script { source, .. } if stop.source.is_none_or(|r| source == Some(r)))
         });
     }
-    // A script's one-shot waiting for a voice slot is stopped as one waiting for its file.
+    // A script's one-shot waiting for a voice slot or in speed-of-sound transit is stopped
+    // as one waiting for its file.
     sfx.cancel_replacements(|p| matches!(p.wanted, Wanted::Script { id, source, .. } if stopped_before(&stops, p.sound, source, id)));
+    sfx.cancel_delayed(|d| matches!(d.wanted, Wanted::Script { id, source, .. } if stopped_before(&stops, d.sound, source, id)));
     // The replacements whose slot has emptied, then the requests whose file is now ready
     // (or will not play), oldest first, then this frame's.
+    start_delayed(&mut out, sfx, &mut ss.heard);
     start_replacements(&mut out, sfx, &mut ss.heard);
     start_decided(&mut out, sfx, vfs, &mut ss.heard, false);
     for r in requests.read() {
@@ -2631,7 +2642,7 @@ pub(crate) fn late_start(
     mut pipeline: Option<ResMut<crate::audio_decide::AudioPipeline>>,
 ) {
     let (Some(mut sfx), Some(data)) = (sfx, data) else { return };
-    if sfx.waiting.is_empty() && sfx.pending.is_empty() {
+    if sfx.waiting.is_empty() && sfx.pending.is_empty() && sfx.delayed.is_empty() {
         return;
     }
     let sfx = &mut *sfx;
@@ -2644,9 +2655,11 @@ pub(crate) fn late_start(
         let stops = &ss.stops;
         sfx.waits.cancelled += cancel(&mut sfx.waiting, |w| matches!(w.wanted, Wanted::Script { id, source, .. } if stopped_before(stops, w.sound, source, id)));
         sfx.cancel_replacements(|p| matches!(p.wanted, Wanted::Script { id, source, .. } if stopped_before(stops, p.sound, source, id)));
+        sfx.cancel_delayed(|d| matches!(d.wanted, Wanted::Script { id, source, .. } if stopped_before(stops, d.sound, source, id)));
     }
     reconcile(sfx, &playing);
     let mut out = Out { commands: &mut commands, assets: &mut assets, settings: &settings, player: player.as_deref(), second: second.as_deref(), pipeline: pipeline.as_deref_mut() };
+    start_delayed(&mut out, sfx, &mut ss.heard);
     start_replacements(&mut out, sfx, &mut ss.heard);
     start_decided(&mut out, sfx, &data.vfs, &mut ss.heard, true);
 }
@@ -2804,6 +2817,96 @@ impl Sfx {
             }
         }
     }
+
+    /// Drop the speed-of-sound delayed one-shots `drop` picks (a StopSound).
+    fn cancel_delayed(&mut self, drop: impl Fn(&DelayedOneShot) -> bool) {
+        let mut i = 0;
+        while i < self.delayed.len() {
+            if drop(&self.delayed[i]) {
+                self.delayed.remove(i);
+                self.waits.cancelled += 1;
+            } else {
+                i += 1;
+            }
+        }
+    }
+}
+
+/// A one-shot queued in transit while its acoustic wavefront propagates at the speed of
+/// sound (`PhysicalFalloff::delay_secs`).
+struct DelayedOneShot {
+    play_at: Instant,
+    sound: FormId,
+    r: Resolved,
+    handle: Handle<PcmSound>,
+    wanted: Wanted,
+    asked_frame: u64,
+}
+
+/// Cap on simultaneously in-flight speed-of-sound delayed one-shots.
+const MAX_DELAYED_ONE_SHOTS: usize = 128;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum TransitScene {
+    Interior(u64, u32),
+    Exterior(u64, u32),
+}
+
+fn transit_scene(instance: u64, space: crate::phys::cells::Space, worldspace: u32) -> TransitScene {
+    use crate::phys::cells::Space;
+    match space {
+        Space::Interior(cell) => TransitScene::Interior(instance, cell),
+        Space::Exterior => TransitScene::Exterior(instance, worldspace),
+    }
+}
+
+/// Flight pauses in menus. Exterior grid borders do not interrupt a wave.
+fn sync_transit(
+    sfx: Option<ResMut<Sfx>>,
+    sim: Option<Res<crate::sim::SimState>>,
+    paused: Option<Res<crate::pause::Paused>>,
+    state: Option<Res<State<crate::PlayState>>>,
+    phys: Option<Res<crate::phys::PhysState>>,
+    mut scene: Local<Option<TransitScene>>,
+) {
+    let Some(mut sfx) = sfx else { return };
+    let current = sim.zip(phys).map(|(sim, phys)| transit_scene(sim.world.instance_id(), phys.space, phys.worldspace));
+    let mode = state.as_ref().map(|s| *s.get());
+    if *scene != current || mode == Some(crate::PlayState::Loading) {
+        sfx.cancel_delayed(|_| true);
+        *scene = current;
+    }
+    let now = Instant::now();
+    if paused.is_some_and(|p| p.0) || mode.is_some_and(|m| m != crate::PlayState::Playing) {
+        sfx.transit_paused.get_or_insert(now);
+    } else if let Some(start) = sfx.transit_paused.take() {
+        for shot in &mut sfx.delayed {
+            shot.play_at += now.duration_since(start);
+        }
+    }
+}
+
+/// Start any speed-of-sound delayed one-shots whose wavefront has reached the listener.
+fn start_delayed(out: &mut Out, sfx: &mut Sfx, heard: &mut Vec<(u32, Option<f32>)>) {
+    if sfx.transit_paused.is_some() || sfx.delayed.is_empty() {
+        return;
+    }
+    let now = Instant::now();
+    let mut i = 0;
+    while i < sfx.delayed.len() {
+        if sfx.delayed[i].play_at > now {
+            i += 1;
+            continue;
+        }
+        let d = sfx.delayed.remove(i);
+        // Count replacement wait age from arrival (`now`), not emission, so a shot
+        // arriving after > MAX_ONE_SHOT_WAIT in transit is not dropped at the voice limit.
+        let (seconds, begun) = one_shot_ready_inner(out, sfx, &d.r, d.handle, d.sound, d.wanted, now, d.asked_frame, None, false);
+        if begun != Begun::Waiting {
+            sfx.waits.decided(sfx.frame.saturating_sub(d.asked_frame), matches!(begun, Begun::Started(_)));
+        }
+        one_shot_decided(out, sfx, heard, d.sound, d.wanted, seconds, begun);
+    }
 }
 
 /// The replacements whose slot's sound has ended start in it, oldest first: as they
@@ -2855,6 +2958,11 @@ fn slot_to_take(list: &[Slot]) -> Option<usize> {
 /// the limits again) and the pitch chosen when it was asked for (not rolled again).
 #[allow(clippy::too_many_arguments)]
 fn one_shot_ready(out: &mut Out, sfx: &mut Sfx, r: &Resolved, handle: Handle<PcmSound>, sound: FormId, wanted: Wanted, asked: Instant, asked_frame: u64, kept: Option<(Entity, f32)>) -> (f32, Begun) {
+    one_shot_ready_inner(out, sfx, r, handle, sound, wanted, asked, asked_frame, kept, kept.is_none())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn one_shot_ready_inner(out: &mut Out, sfx: &mut Sfx, r: &Resolved, handle: Handle<PcmSound>, sound: FormId, wanted: Wanted, asked: Instant, asked_frame: u64, kept: Option<(Entity, f32)>, allow_delay: bool) -> (f32, Begun) {
     let slot = kept.map(|k| k.0);
     let (at, scale) = match wanted {
         Wanted::Once(at) | Wanted::Script { at, .. } => (at, 1.0),
@@ -2918,6 +3026,29 @@ fn one_shot_ready(out: &mut Out, sfx: &mut Sfx, r: &Resolved, handle: Handle<Pcm
         }
         return (seconds, Begun::Refused);
     }
+    // Optional speed-of-sound propagation delay for placed non-UI one-shots (checked
+    // before cover_notes so sneak sound-cover activates when the wavefront arrives).
+    let interface = is_interface(s.edid.as_deref());
+    if allow_delay && settings.play && gain >= 0.001 && !interface && !matches!(wanted, Wanted::Loop) && !(s.has("2D") && !own_place) && placed.is_some() {
+        if let (Some((at, eye)), Some(ref pf)) = (at.zip(eye), s.physical_falloff) {
+            let delay = pf.delay_secs(heard_distance(eye, out.second, at));
+            if delay >= 0.005 {
+                if sfx.delayed.len() >= MAX_DELAYED_ONE_SHOTS {
+                    // Refuse the newcomer through the normal decision/accounting path.
+                    return (seconds, Begun::Refused);
+                }
+                sfx.delayed.push(DelayedOneShot {
+                    play_at: sfx.transit_paused.unwrap_or_else(Instant::now) + Duration::from_secs_f32(delay),
+                    sound,
+                    r: r.clone(),
+                    handle,
+                    wanted,
+                    asked_frame,
+                });
+                return (seconds, Begun::Waiting);
+            }
+        }
+    }
     // Heard at the listener, for the sound cover (`crate::sound_cover`): what the record
     // and the distance leave, the effects volume not in it.
     // At most a battle's worth waits, should nothing take them.
@@ -2940,7 +3071,6 @@ fn one_shot_ready(out: &mut Out, sfx: &mut Sfx, r: &Resolved, handle: Handle<Pcm
         }
         return (seconds, Begun::Refused);
     }
-    let interface = is_interface(s.edid.as_deref());
     // Started in the slot of another one-shot of its SOUN (the voice limit's steal).
     let mut over_oldest = slot.is_some();
     if let Some(slot) = slot {
@@ -3204,7 +3334,7 @@ impl Plugin for SfxPlugin {
             .add_systems(Startup, init)
             .configure_sets(Update, SfxSet.after(crate::PlaySet::Sync))
             .configure_sets(Update, (SfxStep::Prepare, SfxStep::Ambient, SfxStep::Play).chain().in_set(SfxSet))
-            .add_systems(Update, (listener_submerged, prepare).chain().in_set(SfxStep::Prepare))
+            .add_systems(Update, (listener_submerged, sync_transit, prepare).chain().in_set(SfxStep::Prepare))
             .init_resource::<LoopScale>()
             .add_systems(Update, (play, pan_sounds, script_fades, loop_scales).chain().in_set(SfxStep::Play))
             .add_systems(Last, (release_files, report));
@@ -3218,6 +3348,23 @@ impl Plugin for SfxPlugin {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn delayed_shots_cross_exterior_grid_borders_only_in_the_same_world() {
+        use crate::phys::cells::Space;
+        let walk = |x| {
+            let space = Space::Exterior;
+            (space.cell_at([x, 0.0, 0.0]), transit_scene(1, space, 42))
+        };
+        let (west, before) = walk(4095.0);
+        let (east, after) = walk(4097.0);
+        assert_ne!(west, east);
+        assert_eq!(before, after);
+        assert_ne!(before, transit_scene(1, Space::Exterior, 43));
+        assert_ne!(before, transit_scene(2, Space::Exterior, 42));
+        assert_ne!(before, transit_scene(1, Space::Interior(42), 42));
+        assert_ne!(transit_scene(1, Space::Interior(7), 42), transit_scene(1, Space::Interior(8), 42));
+    }
 
     #[test]
     fn the_voice_limit_holds_back_a_crowd() {
@@ -4472,6 +4619,24 @@ mod tests {
     }
 
     #[test]
+    fn placed_request_waits_only_when_both_listeners_are_far() {
+        let (mut app, _files) = sound_app_with_output();
+        beep_ready(&mut app);
+        app.insert_resource(Player { heading: 0.0, pitch: 0.0, eye_height: 100.0, feet: [0.0; 3], body_eye: None, body_view: None, placed: None });
+        app.world_mut().resource_mut::<Sfx>().forms.sounds.get_mut(&BEEP).unwrap().physical_falloff =
+            Some(fnv_util::sound_falloff::PhysicalFalloff { speed_of_sound_m_s: 10.0, ..Default::default() });
+        let at = [1400.0, 0.0, 100.0];
+        app.world_mut().write_message(PlaySound { sound: BEEP, at: Some(at) });
+        app.update();
+        assert_eq!(app.world().resource::<Sfx>().delayed.len(), 1);
+        app.insert_resource(SecondListener(Some(Ear { eye: at, heading: 0.0 })));
+        app.world_mut().write_message(PlaySound { sound: BEEP, at: Some(at) });
+        app.update();
+        assert_eq!(app.world().resource::<Sfx>().delayed.len(), 1);
+        assert_eq!(count::<OneShot>(&mut app), 1);
+    }
+
+    #[test]
     fn a_steal_waits_for_its_fading_slot() {
         let (mut app, _files) = sound_app_with_output();
         beep_ready(&mut app);
@@ -4932,5 +5097,125 @@ mod tests {
         let allocated = fresh.ensure_anim_path_sound(&vfs, "fx\\beep.wav").unwrap();
         assert_eq!(allocated, FormId(ANIM_PATH_SOUND_BASE + 1));
         assert_eq!(fresh.forms.sounds[&occupied].edid.as_deref(), Some("ExistingSound"));
+    }
+
+    #[test]
+    fn stop_sound_cancels_delayed_script_sounds_in_play_and_late_start() {
+        let (mut app, _files) = sound_app();
+        // Warm up decode so `BEEP` resolves immediately.
+        script_plays(&mut app, &[(1, BEEP)]);
+        run_until(&mut app, |w| !w.resource::<ScriptSounds>().heard.is_empty());
+        heard(&mut app);
+        let (handle, r) = {
+            let sfx = app.world().resource::<Sfx>();
+            let Some((path, FileState::Ready(h))) = sfx.files.iter().find(|(k, _)| k.contains("beep")) else {
+                panic!("expected decoded beep handle, got keys: {:?}", sfx.files.keys().collect::<Vec<_>>());
+            };
+            let s = sfx.forms.sounds[&BEEP].clone();
+            (h.clone(), Resolved { s, name: "Beep".into(), path: path.clone() })
+        };
+        let far_future = Instant::now() + Duration::from_secs(10);
+        // 1. `play` drops delayed id 10 (<= stop 10) and keeps id 11 (> stop 10).
+        {
+            let mut sfx = app.world_mut().resource_mut::<Sfx>();
+            sfx.delayed.push(DelayedOneShot {
+                play_at: far_future,
+                sound: BEEP,
+                r: r.clone(),
+                handle: handle.clone(),
+                wanted: Wanted::Script { id: 10, source: None, at: None, looping: false, away: false },
+                asked_frame: 0,
+            });
+            sfx.delayed.push(DelayedOneShot {
+                play_at: far_future,
+                sound: BEEP,
+                r: r.clone(),
+                handle: handle.clone(),
+                wanted: Wanted::Script { id: 11, source: None, at: None, looping: false, away: false },
+                asked_frame: 0,
+            });
+        }
+        app.world_mut().resource_mut::<ScriptSounds>().stops.push(stop_all(BEEP, 10));
+        app.update();
+        {
+            let sfx = app.world().resource::<Sfx>();
+            assert_eq!(sfx.delayed.len(), 1);
+            assert!(matches!(sfx.delayed[0].wanted, Wanted::Script { id: 11, .. }));
+            assert_eq!(sfx.waits.cancelled, 1);
+        }
+        // 2. `late_start` also cancels delayed sounds matching `stopped_before`.
+        let (mut late_app, _late_files) = sound_app_with_output();
+        script_plays(&mut late_app, &[(1, BEEP)]);
+        run_until(&mut late_app, |w| !w.resource::<ScriptSounds>().heard.is_empty());
+        heard(&mut late_app);
+        let (late_handle, late_r) = {
+            let sfx = late_app.world().resource::<Sfx>();
+            let Some((path, FileState::Ready(h))) = sfx.files.iter().find(|(k, _)| k.contains("beep")) else {
+                panic!("expected decoded beep handle, got keys: {:?}", sfx.files.keys().collect::<Vec<_>>());
+            };
+            let s = sfx.forms.sounds[&BEEP].clone();
+            (h.clone(), Resolved { s, name: "Beep".into(), path: path.clone() })
+        };
+        let late_cancelled_before = late_app.world().resource::<Sfx>().waits.cancelled;
+        {
+            let mut sfx = late_app.world_mut().resource_mut::<Sfx>();
+            sfx.delayed.push(DelayedOneShot {
+                play_at: far_future,
+                sound: BEEP,
+                r: late_r.clone(),
+                handle: late_handle.clone(),
+                wanted: Wanted::Script { id: 20, source: None, at: None, looping: false, away: false },
+                asked_frame: 0,
+            });
+            sfx.delayed.push(DelayedOneShot {
+                play_at: far_future,
+                sound: BEEP,
+                r: late_r,
+                handle: late_handle,
+                wanted: Wanted::Script { id: 21, source: None, at: None, looping: false, away: false },
+                asked_frame: 0,
+            });
+        }
+        late_app.add_systems(Update, (|mut ss: ResMut<ScriptSounds>| ss.stops.push(stop_all(BEEP, 20))).after(play));
+        late_app.update();
+        let sfx = late_app.world().resource::<Sfx>();
+        assert_eq!(sfx.delayed.len(), 1);
+        assert!(matches!(sfx.delayed[0].wanted, Wanted::Script { id: 21, .. }));
+        assert_eq!(sfx.waits.cancelled, late_cancelled_before + 1);
+        assert!(heard(&mut late_app).is_empty());
+    }
+
+    #[test]
+    fn delayed_one_shot_resets_wait_age_on_arrival() {
+        let (mut app, _files) = sound_app();
+        app.world_mut().resource_mut::<Sfx>().one_shot_wait = MAX_ONE_SHOT_WAIT;
+        // Fill all MAX_SAME slots so an arriving delayed shot must queue as a Replacement.
+        app.world_mut().write_message_batch(std::iter::repeat_n(PlaySound { sound: BEEP, at: None }, MAX_SAME));
+        run_until(&mut app, |w| w.resource::<Sfx>().played >= MAX_SAME as u32);
+        assert_eq!(app.world().resource::<Sfx>().same.get(&BEEP).map_or(0, Vec::len), MAX_SAME);
+        let (handle, s, path) = {
+            let sfx = app.world().resource::<Sfx>();
+            let Some((path, FileState::Ready(h))) = sfx.files.iter().find(|(k, _)| k.contains("beep")) else {
+                panic!("expected decoded beep handle, got keys: {:?}", sfx.files.keys().collect::<Vec<_>>());
+            };
+            (h.clone(), sfx.forms.sounds[&BEEP].clone(), path.clone())
+        };
+        let before_arrival = Instant::now();
+        app.world_mut().resource_mut::<Sfx>().delayed.push(DelayedOneShot {
+            play_at: before_arrival - Duration::from_millis(5),
+            sound: BEEP,
+            r: Resolved { s, name: "Beep".into(), path },
+            handle,
+            wanted: Wanted::Once(None),
+            asked_frame: 0,
+        });
+        app.update();
+        let sfx = app.world().resource::<Sfx>();
+        assert!(sfx.delayed.is_empty());
+        assert_eq!(sfx.pending.len(), 1);
+        assert_eq!(sfx.waits.too_late, 0);
+        // Age must be measured from arrival (`>= before_arrival`), not emission.
+        assert!(sfx.pending[0].asked >= before_arrival);
+        assert!(sfx.pending[0].asked.elapsed() < MAX_ONE_SHOT_WAIT);
     }
 }
