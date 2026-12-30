@@ -1,7 +1,7 @@
 [[scenario]]
 name = "collision-scaled-transform-shapes"
 kind = "tool"
-source = "issue #9489; docs/spec-notes/collision.md §3 (Transform matrices): a scale of 1/7 in a bhkTransformShape's matrix is not a scale of the shape under it [observed: the shapes then have the size and place of the visible mesh; hypothesis: the original drops it too, observer check 9489-scaled-transform-shapes]"
+source = "issue #9489; docs/spec-notes/collision.md §3 (Transform matrices): a scale of 1/7 in a bhkTransformShape's matrix is not a scale of the shape under it [observed: the shapes then have the size and place of the visible mesh, and in the original the player is held where that puts a fence's box, observer check 9489-scaled-transform-shapes]"
 note = "The four stools of nv_blackjacktablegambler.nif: the visible mesh reaches from (-88, -105, 0) to (21, 104, 73), the table included. With the scale applied the stools' collision was four bricks of 4 units, 20 up in the air: (-74, -94, 20) to (-33, 94, 27) [fnvtool collide objects, 2026-12-29]."
 areas = ["physics", "assets"]
 paths = ["crates/fnv-collide/src/nif.rs", "crates/fnv-collide/src/shape.rs"]
