@@ -1979,8 +1979,10 @@ impl Game<'_> {
     /// script holds the host ([`Game::story_script_holds`]) one that is down
     /// counts for [`DOWN_WAIT`] seconds only. It cannot come, and the host can neither
     /// revive it nor leave [design, #9673]. How long is counted over the asks; a break of
-    /// [`STORY_WAIT_LIVE`] in them starts it anew. One behind a loading screen is on its
-    /// way, and one out of touch is back or out of the lobby within
+    /// [`STORY_WAIT_LIVE`] in them starts it anew. One whose game is not in this world
+    /// ([`Game::coop_away`], on its character picker) does not count while the host is held:
+    /// it cannot come until it has picked, which has no limit [design, #10895]. One behind a
+    /// loading screen is on its way, and one out of touch is back or out of the lobby within
     /// `nvf_coop::net::GRACE`: both are waited for.
     fn waited_for(&mut self, far: Vec<FormId>) -> Vec<FormId> {
         let (now, held) = (self.time, self.story_script_holds());
@@ -1989,7 +1991,7 @@ impl Game<'_> {
         for &p in &down {
             self.coop_story_down.entry(p).or_insert((now, now)).1 = now;
         }
-        far.into_iter().filter(|p| self.coop_story_down.get(p).is_none_or(|(since, _)| now - since < DOWN_WAIT)).collect()
+        far.into_iter().filter(|p| !(held && self.coop_away.contains(p))).filter(|p| self.coop_story_down.get(p).is_none_or(|(since, _)| now - since < DOWN_WAIT)).collect()
     }
 
     fn story_hold(&mut self, actor: FormId, by_npc: bool) -> bool {
