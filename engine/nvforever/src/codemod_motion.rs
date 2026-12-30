@@ -476,6 +476,8 @@ fn pose_finalize(
     script: Option<Res<ScriptState>>,
     player: Option<Res<Player>>,
     phys: Option<ResMut<PhysState>>,
+    state: Res<State<nvf_play::PlayState>>,
+    hold: Option<Res<nvf_play::coop_hold::CoopHold>>,
     skeletons: Query<&LiveSkeleton>,
     mut actors: ResMut<MotionActors>,
     mut overrides: ResMut<BoneOverrides>,
@@ -494,7 +496,7 @@ fn pose_finalize(
         actors.last_writes.clear();
         return;
     };
-    if actors.has_motion_claims && frame.dt > 0.0 {
+    if actors.has_motion_claims && frame.dt > 0.0 && nvf_play::coop_hold::world_steps(state, hold) {
         bridge.set_draw_clock(phys.world.steps() as f64 - 1.0 + f64::from(phys.draw_alpha()));
     }
     if actors.roots.is_empty() {
@@ -926,10 +928,24 @@ mod tests {
                 mode: RootMotionMode::ModDisplacement,
             },
         }]);
+        // Living menus can have positive virtual time while movement is stopped.
+        app.insert_resource(State::new(nvf_play::PlayState::Menu));
+        app.update();
+        assert_eq!(bridge.draw_clock(), last);
+        app.insert_resource(nvf_play::coop_hold::CoopHold::of(&[false], true));
         app.update();
         let phys = app.world().resource::<PhysState>();
         let expected = phys.world.steps() as f64 - 1.0 + f64::from(phys.draw_alpha());
         assert_eq!(bridge.draw_clock(), Some(expected));
+
+        app.insert_resource(State::new(nvf_play::PlayState::Loading));
+        app.world_mut().resource_mut::<PhysState>().world.step();
+        app.update();
+        assert_eq!(bridge.draw_clock(), Some(expected));
+
+        app.insert_resource(State::new(nvf_play::PlayState::Playing));
+        app.update();
+        assert_eq!(bridge.draw_clock(), Some(expected + 1.0));
     }
 
     #[test]

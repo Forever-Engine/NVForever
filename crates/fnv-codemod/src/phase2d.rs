@@ -289,12 +289,20 @@ pub fn full_turn(lower: f32, upper: f32) -> bool {
 
 /// Apply the same angular stops when staging a pivot and when drawing it.
 pub fn pivot_angle_in_range(angle: f32, lower: f32, upper: f32) -> f32 {
-    let angle = if full_turn(lower, upper) {
-        lower + (angle - lower).rem_euclid(std::f32::consts::TAU)
+    use std::f32::consts::TAU;
+    let offset = angle - lower;
+    // Subtracting and adding a distant lower stop can erase a small, in-range angle.
+    if !full_turn(lower, upper) || (0.0..TAU).contains(&offset) {
+        return angle.clamp(lower, upper);
+    }
+    let wrapped = (lower + offset.rem_euclid(TAU)).clamp(lower, upper);
+    // A tiny negative remainder can round up to a whole turn. Projecting
+    // the staged angle again on the bridge must give the same answer.
+    if wrapped - lower >= TAU {
+        lower
     } else {
-        angle
-    };
-    angle.clamp(lower, upper)
+        wrapped
+    }
 }
 
 #[test]
@@ -304,6 +312,9 @@ fn pivot_stops_allow_rounding_on_either_side_of_one_turn() {
         assert!(full_turn(0.0, span));
         assert!((pivot_angle_in_range(-0.25, 0.0, span) - (TAU - 0.25)).abs() < 1e-6);
     }
+    assert_eq!(pivot_angle_in_range(0.0, -TAU, 0.0), -TAU);
+    assert_eq!(pivot_angle_in_range(1e-8, -3.0, TAU - 3.0), 1e-8);
+    assert_eq!(pivot_angle_in_range(-1e-8, 0.0, TAU), 0.0);
     assert_eq!(pivot_angle_in_range(-0.25, 0.0, TAU - 0.00002), 0.0);
     assert!(!full_turn(0.0, TAU + 0.00002));
 }

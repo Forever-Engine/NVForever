@@ -374,10 +374,10 @@ impl Phase4aHost for Phase4aBridge {
                     }
                     ScopeEvent::OwnerRetired { owner, .. } => {
                         inner.pose.retain(|(o, _), _| o != owner);
-                        if inner.pose.is_empty() {
+                        inner.movement.retain(|(o, _), _| o != owner);
+                        if inner.pose.is_empty() && inner.movement.is_empty() {
                             inner.draw_clock = None;
                         }
-                        inner.movement.retain(|(o, _), _| o != owner);
                         inner.rigs.retain(|(o, _), _| o != owner);
                     }
                     ScopeEvent::LayersCleared { .. } => {}
@@ -1905,6 +1905,38 @@ mod tests {
             released: Vec::new(),
         })]);
         assert!(!bridge.has_claims());
+    }
+
+    #[test]
+    fn retiring_another_owner_preserves_the_movement_clock() {
+        let bridge = Phase4aBridge::new();
+        let a = owner("mod-a");
+        let b = owner("mod-b");
+        bridge.apply_actions(&[
+            Phase4aAction::Command {
+                owner: a.clone(),
+                command: Phase4aCommand::ClaimMovement {
+                    token: HandleToken::new(1).unwrap(),
+                    actor: PLAYER,
+                    mode: RootMotionMode::ModDisplacement,
+                },
+            },
+            Phase4aAction::Command {
+                owner: b.clone(),
+                command: claim(2, PLAYER, 1),
+            },
+        ]);
+        bridge.set_draw_clock(42.25);
+        let retire = |owner| Phase4aAction::Scope(ScopeEvent::OwnerRetired {
+            owner,
+            reason: fnv_codemod::RetireReason::Unload,
+            targets: Vec::new(),
+            released: Vec::new(),
+        });
+        bridge.apply_actions(&[retire(b)]);
+        assert_eq!(bridge.draw_clock(), Some(42.25));
+        bridge.apply_actions(&[retire(a)]);
+        assert_eq!(bridge.draw_clock(), None);
     }
 
     #[test]
