@@ -1602,6 +1602,26 @@ quaternions [documented: nif.xml hkQuaternion vs Quaternion].
   - `nvdlc04lightcracks.nif` in NVDLC04DivideStartBldg (camera -60, 0, 480, heading 0, level,
     12:00): soft shafts that die away, not solid wedges (compared by eye).
   For the other shapes the fade stays a [hypothesis].
+  The **blended light beams** take it too: the additive beams' shape with the blend SRC_ALPHA /
+  INV_SRC_ALPHA in place of SRC_ALPHA / ONE, and a texture (nvf-assets nif_spawn.rs
+  `blended_beam_fade`). The case is the thin beams of the same light cracks:
+  - `nvdlc04lightcracks.nif` holds two beam shapes with the same shader flags (0xA2000140), texture
+    (`fxsoftglowbeammulti.dds`), falloff and vertex alphas (0 to 0.25): `NVDLC04LightCracks:1` has
+    NiAlphaProperty 4109 (additive) and emissive multiplier 3, `NVDLC04LightCracks:2` has 4333
+    (blended) and multiplier 1; `…02.nif` is built the same way [observed 2026-12-30, `fnvtool nif
+    decode`].
+  - With the alpha taken as 1 those four were bright rods of one strength from end to end. The
+    original draws them barely visible and fading downwards [observed 2026-12-30: `nvdlc04lightcracks.nif`
+    in NVDLC04DivideStartBldg, the camera above, 12:00; Steam's unedited game 1.4.0.525 without
+    mods, xNVSE 6.4.8 with a console helper plugin that places the camera, its own screenshot;
+    compared by eye]. For `…02.nif` it is a [hypothesis].
+  - Census of the base game's and the add-ons' mesh archives [observed 2026-12-30, visible
+    shapes, `baked_shadow_survey.rs`]: 3 shapes meet the rule, `:2` of the two light cracks and
+    `sStorm02:0` of `meshes\effects\nv\sanddust\sanddust01.nif`, which has material alpha 0 and no
+    controller on it, so it is not seen either way. 4 more have no texture and are left as they
+    were [design: no frame of the original was compared]: three window panes of Lonesome Road's
+    silos and the roof of `hotelroofelevator01.nif`, a baked shadow that takes its vertex alpha
+    already.
   Left alone: the untextured beam-shaped shapes without a NiAlphaProperty in the same files
   ("Unlit shapes faded by vertex alpha alone" below), which the replacer leaves without the flag
   and which that rule therefore draws opaque.
