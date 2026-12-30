@@ -89,8 +89,8 @@ observed: the five casinos]:
     pictures of the reels, 2,998 spins of one batch and the 1,489 wins of two others]: 33 pictures with a prize of 60 show
     three grapes and 13 with 100 three oranges, and the other threes fit the table likewise. One cherry
     paid 2 on the left reel 606 times, in the middle 628 and on the right 657; two paid 5 left and
-    middle 53 times, left and right 56, middle and right 54. On 32 of the 4,487 pictures (0.7%), all
-    at Luck 10, the reels show another line than was paid; why is not known (casino-luck.md §5).
+    middle 53 times, left and right 56, middle and right 54. On 32 of the 4,487 pictures (0.7%) the
+    reels show another line than was paid; why is not known (casino-luck.md §5).
   - Counts, and how the pictures were taken and read: `slots_payouts.py`, `reel_pictures.py` and
     `counts/slots-payouts.txt` in [tools/capture/casino_luck](../../tools/capture/casino_luck/README.md).
   - **The payout list** is the machine model's payout screen [observed: `Payout_Screen` with the
