@@ -1828,7 +1828,7 @@ pub(crate) mod tests {
         // counted with the others.
         assert!(fullest_view_key().contains(MeshPipelineViewLayoutKey::ENVIRONMENT_MAP) && !fullest_view_key().contains(MeshPipelineViewLayoutKey::TONEMAP_IN_SHADER));
         assert!(include_str!("graphics.rs").contains("if temporal || g.volumetric_clouds"), "the row keeps the main view HDR");
-        for (camera, source) in [("the mirror's", include_str!("reflection.rs")), ("the lens's", include_str!("scope_view.rs"))] {
+        for (camera, source) in [("the mirror's", include_str!("reflection.rs")), ("the code mods'", include_str!("codemod_render_fx.rs"))] {
             assert!(source.contains("Hdr,"), "{camera} camera is HDR");
         }
         assert!(!CloudVolumeRoom::new(u32::MAX - 1, u32::MAX, 1, true).fits, "saturating, no overflow");
