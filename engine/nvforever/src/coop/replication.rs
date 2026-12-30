@@ -169,14 +169,25 @@ impl Repl {
         if let Some(&local) = self.drop_copies.get(&host) {
             return Some(local);
         }
-        (host < GUEST_CREATED || !self.drop_copies.values().any(|&id| id == host)).then_some(host)
+        (!self.drop_hosts.contains_key(&host)).then_some(host)
     }
 
     fn host_drop(&self, local: u32) -> u32 {
-        if local < GUEST_CREATED {
-            return local;
+        self.drop_hosts.get(&local).copied().unwrap_or(local)
+    }
+
+    fn map_drop(&mut self, host: u32, local: u32) {
+        self.unmap_drop(host);
+        self.drop_copies.insert(host, local);
+        if let Some(previous) = self.drop_hosts.insert(local, host) {
+            self.drop_copies.remove(&previous);
         }
-        self.drop_copies.iter().find_map(|(&host, &id)| (id == local).then_some(host)).unwrap_or(local)
+    }
+
+    fn unmap_drop(&mut self, host: u32) {
+        if let Some(local) = self.drop_copies.remove(&host) {
+            self.drop_hosts.remove(&local);
+        }
     }
 
     pub(super) fn leave_rests(&mut self) {
@@ -540,6 +551,8 @@ pub(super) struct Repl {
     pub(super) item_conflicts: BTreeSet<u32>,
     /// Host number to guest number for drops whose slots were occupied.
     drop_copies: HashMap<u32, u32>,
+    /// Guest number to host number for sweeps and digests.
+    drop_hosts: HashMap<u32, u32>,
     /// Host drops not named yet since the last stream restart (#6000).
     old_drops: BTreeSet<u32>,
     /// Refusals can arrive after the held units have timed out.
@@ -1195,8 +1208,7 @@ pub(super) fn replicate(
         if let Some(rt) = script.as_deref_mut().and_then(|s| s.rt.as_mut()) {
             rt.game.coop_effects = None;
         }
-        // The link is gone with pickups still waiting for the host: nothing will answer
-        // them, the units go back in the inventory before the state is dropped.
+        // Discard unsent claims and return only holds that entered the link.
         if let Some(s) = sim.as_deref_mut().filter(|_| !coop.repl.held.is_empty() || !coop.repl.host_items.is_empty()) {
             leave_drops(s, &mut coop.repl);
             for id in coop.repl.freed.drain(..) {
@@ -1340,8 +1352,9 @@ fn send_carry(coop: &mut Coop, grab: Option<&nvf_play::grab::GrabState>, phys: O
     let Some((id, let_go)) = r.carrying else { return };
     // send_carry runs before guest_side marks the old copies. The link
     // can already be sending to a new world that reused this number.
-    if r.item_conflicts.contains(&id) || r.old_drops.contains(&id)
-        || (r.host_items.contains(&id) && r.inbox.iter().any(|e| matches!(e, Event::RelReset { .. })))
+    let scene = game.filter(|_| local_clone_ref(world, id)).and_then(|g| g.host_scene_ref(FormId(id)));
+    if (scene.is_none() && r.item_conflicts.contains(&id)) || r.old_drops.contains(&id)
+        || ((scene.is_some() || r.host_items.contains(&id)) && r.inbox.iter().any(|e| matches!(e, Event::RelReset { .. })))
     {
         r.carrying = None;
         return;
@@ -1356,7 +1369,7 @@ fn send_carry(coop: &mut Coop, grab: Option<&nvf_play::grab::GrabState>, phys: O
     };
     let done = let_go.is_some_and(|t| sleeping || now - t >= CARRY_FALL_MAX);
     // A full stream refuses it; the stream starts again and resends the whole state.
-    let reference = game.and_then(|g| g.host_scene_ref(FormId(id))).map_or_else(|| r.host_drop(id), |host| host.0);
+    let reference = scene.map_or_else(|| r.host_drop(id), |host| host.0);
     let item = repl::pack_carry(&repl::Carry { reference, pos, rot, done });
     if world.peek(FormId(id)).is_some_and(|s| is_clone_alias(s.base)) {
         if link.is_host() {
@@ -1365,7 +1378,7 @@ fn send_carry(coop: &mut Coop, grab: Option<&nvf_play::grab::GrabState>, phys: O
                     let _ = link.send_reliable(Some(peer), item.clone());
                 }
             }
-        } else if game.is_some_and(|g| g.host_scene_ref(FormId(id)).is_some()) && link.supports_peer(0, nvf_coop::net::SCENE_CLONES_FEATURE) {
+        } else if scene.is_some() && link.supports_peer(0, nvf_coop::net::SCENE_CLONES_FEATURE) {
             let _ = link.send_reliable(None, item);
         }
     } else {
@@ -2149,24 +2162,17 @@ fn guest_side(commands: &mut Commands, coop: &mut Coop, sim: &mut nvf_play::sim:
     let Some(link) = coop.link.as_ref() else { return moved };
     let r = &mut coop.repl;
     let shared_items = r.shared_items;
-    // A full stream never accepted these requests. A new host world may
-    // already have given their numbers to different drops. Cancel the
-    // unsent takes before flushing, leaving other messages in order.
-    if !r.loose_out.waiting.is_empty() && r.inbox.iter().any(|e| matches!(e, Event::RelReset { .. })) {
-        let mut out = std::mem::take(&mut r.loose_out);
-        out.waiting.retain(|(_, item)| {
-            let Some(Loose::Took { reference }) = repl::unpack_loose(item) else { return true };
-            if let Some(id) = r.local_drop(reference) {
-                r.held.remove(&id);
-                r.awaiting_take.remove(&id);
-            }
-            false
-        });
-        r.loose_out = out;
+    let inbox = std::mem::take(&mut r.inbox);
+    let start = inbox.iter().rposition(|e| matches!(e, Event::RelReset { .. })).map_or(0, |i| i + 1);
+    // Cancel old or expired requests before a retry can enter the link.
+    if start != 0 {
+        r.cancel_unsent_takes(None);
+    } else if !r.loose_out.waiting.is_empty() && r.held.values().any(|h| now - h.at > HELD_SECONDS) {
+        r.cancel_unsent_takes(Some(now));
     }
     r.loose_out.flush(|to, item| link.send_reliable(to, item));
     start_destruction(sim, script.as_deref_mut());
-    for e in std::mem::take(&mut r.inbox) {
+    for (index, e) in inbox.into_iter().enumerate() {
         match e {
             // What its NPCs did, in its place among their poses.
             Event::Acts { acts, .. } => {
@@ -2193,12 +2199,13 @@ fn guest_side(commands: &mut Commands, coop: &mut Coop, sim: &mut nvf_play::sim:
                 // A load can leave no reference to send at all. Hide old copies
                 // until the fresh stream names them, without reporting a take.
                 for &id in &r.old_drops {
+                    let shared = r.shared.remove(&id);
                     let rf = FormId(id);
                     let Some(s) = sim.world.peek(rf).filter(|s| s.player_drop) else { continue };
                     if s.deleted() {
                         // Activation can beat guest_drops to this reset. No request
                         // has left for a pickup still tracked in shared.
-                        if r.shared.remove(&id).is_some_and(|(base, _)| base == s.base.0) && !r.host_took.remove(&id) {
+                        if shared.is_some_and(|(base, _)| base == s.base.0) && !r.host_took.remove(&id) {
                             let (base, extra, count) = (s.base, s.extra, s.count);
                             let _ = hold_pickup(sim, base, &extra, count, now);
                         }
@@ -2393,14 +2400,13 @@ fn guest_side(commands: &mut Commands, coop: &mut Coop, sim: &mut nvf_play::sim:
                     }
                 } else if let Some(mut c) = repl::unpack_carry(&item) {
                     let scene = script.as_deref().and_then(|s| s.rt.as_ref()).and_then(|rt| rt.game.guest_scene_ref(FormId(c.reference)));
-                    if let Some(local) = scene {
-                        c.reference = local.0;
-                    }
                     // The host carries this object: this game's copy goes where the
                     // host has it (not one this game holds itself).
                     let Some(local) = scene.map(|s| s.0).or_else(|| r.local_drop(c.reference)) else { continue };
                     c.reference = local;
-                    if r.item_conflicts.contains(&c.reference) || r.carrying.is_some_and(|(id, _)| id == c.reference) || (scene.is_none() && local_clone_ref(&sim.world, c.reference)) {
+                    if r.carrying.is_some_and(|(id, _)| id == c.reference)
+                        || (scene.is_none() && (r.item_conflicts.contains(&c.reference) || local_clone_ref(&sim.world, c.reference)))
+                    {
                         continue;
                     }
                     let rf = FormId(c.reference);
@@ -2422,7 +2428,8 @@ fn guest_side(commands: &mut Commands, coop: &mut Coop, sim: &mut nvf_play::sim:
                             coop.presence_was.remove(&FormId(*host));
                         }
                     }
-                    guest_loose(link, r, sim, l, &mut moved, now);
+                    // A Made before the last reset cannot send a take on the new stream.
+                    guest_loose((index >= start).then_some(link), r, sim, l, &mut moved, now);
                 } else if let Some(l) = nvf_coop::loot::unpack_loot(&item) {
                     r.loot_in.push((0, l));
                 } else if let Some(b) = repl::unpack_blast(&item) {
@@ -2756,7 +2763,7 @@ fn apply_heard(sim: &mut nvf_play::sim::SimState, r: &mut Repl, c: &Change, resi
     // its deletion until the pickup has been submitted for arbitration.
     let pending = r.shared.contains_key(&c.reference) && !r.host_took.contains(&c.reference)
         && sim.world.peek(FormId(c.reference)).is_some_and(|s| s.deleted());
-    let waiting = r.awaiting_take.contains(&c.reference) && (r.host_items.contains(&c.reference) || matches!(c.value, Value::Item { .. }));
+    let waiting = r.awaiting_take.contains(&c.reference);
     if (pending || r.held.contains_key(&c.reference) || waiting)
         && matches!(c.value, Value::Enabled { deleted: false, .. } | Value::Item { .. })
     {
@@ -3037,7 +3044,8 @@ fn receive_hit_companion(roster: &mut Option<BTreeSet<FormId>>, actor: u32, last
     if last { roster.take() } else { None }
 }
 
-/// How many refused loose messages wait at most; past it the oldest goes, with a warning.
+/// At capacity the host evicts its oldest reply. The guest defers drops
+/// and cancels new pickups to keep older requests with their holds.
 const LOOSE_WAITING_MAX: usize = 1024;
 
 /// The players' drop, pickup and answer messages (`Loose`) are events, not state: a full
@@ -3155,7 +3163,7 @@ pub(super) struct Held {
 
 /// How long a pickup waits for the host's answer before its units go back [design: the
 /// host answers every request on the reliable stream, so this is a host that is gone].
-const HELD_SECONDS: f32 = 30.0;
+pub(super) const HELD_SECONDS: f32 = 30.0;
 
 /// A guest's pickup of `count` of `base` as `extra` (the dropped item's own state, which
 /// the game's pickup put in the inventory as it was): exactly those units come out of the
@@ -3207,23 +3215,63 @@ fn took_here_first(sim: &nvf_play::sim::SimState, c: &repl::Change) -> bool {
     matches!(c.value, Value::Enabled { deleted: true, .. }) && sim.world.peek(FormId(c.reference)).is_some_and(|s| s.deleted())
 }
 
+impl Repl {
+    pub(super) fn send_take(&mut self, link: &Link, reference: u32) {
+        if self.loose_out.waiting.len() >= LOOSE_WAITING_MAX {
+            // The host still owns this item. Its digest can restore it.
+            if let Some(id) = self.local_drop(reference) {
+                self.held.remove(&id);
+                self.awaiting_take.remove(&id);
+            }
+            return;
+        }
+        send_loose(link, &mut self.loose_out, None, &Loose::Took { reference });
+    }
+
+    // With a deadline, cancel only holds about to time out.
+    fn cancel_unsent_takes(&mut self, now: Option<f32>) {
+        if self.loose_out.waiting.is_empty() {
+            return;
+        }
+        let mut out = std::mem::take(&mut self.loose_out);
+        out.waiting.retain(|(_, item)| {
+            let Some(Loose::Took { reference }) = repl::unpack_loose(item) else { return true };
+            if let Some(id) = self.local_drop(reference) {
+                if now.is_some_and(|t| self.held.get(&id).is_none_or(|h| t - h.at <= HELD_SECONDS)) {
+                    return true;
+                }
+                self.held.remove(&id);
+                self.awaiting_take.remove(&id);
+            }
+            false
+        });
+        self.loose_out = out;
+    }
+
+    pub(super) fn finish_pickups(&mut self, sim: &mut nvf_play::sim::SimState) -> i32 {
+        self.cancel_unsent_takes(None);
+        self.held.drain().map(|(_, held)| settle_pickup(sim, held, true)).sum()
+    }
+}
+
 /// Return unanswered pickups and remove every copy of a host drop, even if
 /// this world stays open (a lost connection, a failed autosave). A copy left
 /// behind would look like this player's own item on the next join, and the
 /// host's drop would come a second time.
 fn leave_drops(sim: &mut nvf_play::sim::SimState, r: &mut Repl) -> i32 {
-    let returned = r.held.drain().map(|(_, held)| settle_pickup(sim, held, true)).sum();
+    let returned = r.finish_pickups(sim);
     for id in r.host_items.clone() {
         retire_host_drop(sim, r, id);
     }
     r.host_items.clear();
     r.drop_copies.clear();
+    r.drop_hosts.clear();
     returned
 }
 
 /// Hold what the pickup put in the inventory, even when it happened before
 /// Made. A used unit leaves nothing to hold, but the request still counts.
-fn ask_for_drop(link: &Link, r: &mut Repl, sim: &mut nvf_play::sim::SimState, picked: u32, copy: u32, now: f32) {
+fn ask_for_drop(link: Option<&Link>, r: &mut Repl, sim: &mut nvf_play::sim::SimState, picked: u32, copy: u32, now: f32) {
     if !r.awaiting_take.insert(copy) {
         return;
     }
@@ -3231,12 +3279,17 @@ fn ask_for_drop(link: &Link, r: &mut Repl, sim: &mut nvf_play::sim::SimState, pi
         r.held.insert(copy, held);
     }
     let reference = r.host_drop(copy);
-    info!("replication: this player took the dropped {} {reference:#010X}: asked of the host", sim.ref_name(None, picked).as_deref().unwrap_or("?"));
-    send_loose(link, &mut r.loose_out, None, &Loose::Took { reference });
+    if let Some(link) = link {
+        info!("replication: this player took the dropped {} {reference:#010X}: asked of the host", sim.ref_name(None, picked).as_deref().unwrap_or("?"));
+        r.send_take(link, reference);
+    } else {
+        r.awaiting_take.remove(&copy);
+        r.held.remove(&copy);
+    }
 }
 
 /// A guest: the host's answer about its drop or pickup.
-fn guest_loose(link: &Link, r: &mut Repl, sim: &mut nvf_play::sim::SimState, l: Loose, moved: &mut Vec<u32>, now: f32) {
+fn guest_loose(link: Option<&Link>, r: &mut Repl, sim: &mut nvf_play::sim::SimState, l: Loose, moved: &mut Vec<u32>, now: f32) {
     match l {
         Loose::Made { local, host } => {
             // A repeated answer must not turn the retired local copy into a pickup.
@@ -3245,7 +3298,7 @@ fn guest_loose(link: &Link, r: &mut Repl, sim: &mut nvf_play::sim::SimState, l: 
             }
             if let Some(old) = r.local_drop(host).filter(|&id| id != local && r.old_drops.contains(&id)) {
                 retire_host_drop(sim, r, old);
-                r.drop_copies.remove(&host);
+                r.unmap_drop(host);
             }
             r.loose += 1;
             if !guest_made(r, sim, FormId(local), FormId(host), moved) {
@@ -3347,7 +3400,7 @@ fn accept_drop_change(sim: &mut nvf_play::sim::SimState, r: &mut Repl, c: &mut C
                 warn!("replication: cannot make a local copy of host item {host:#010X}");
                 return false;
             };
-            r.drop_copies.insert(host, copy.0);
+            r.map_drop(host, copy.0);
             c.reference = copy.0;
             return true;
         }
@@ -3355,7 +3408,7 @@ fn accept_drop_change(sim: &mut nvf_play::sim::SimState, r: &mut Repl, c: &mut C
         Value::Exists { .. } | Value::Enabled { .. } if r.old_drops.contains(&id) => {
             retire_host_drop(sim, r, id);
             if host != id {
-                r.drop_copies.remove(&host);
+                r.unmap_drop(host);
                 return false;
             }
         }
@@ -3401,7 +3454,7 @@ fn guest_made(r: &mut Repl, sim: &mut nvf_play::sim::SimState, lf: FormId, hf: F
         if r.host_drop(hf.0) == hf.0 {
             r.item_conflicts.insert(hf.0);
         }
-        r.drop_copies.insert(hf.0, lf.0);
+        r.map_drop(hf.0, lf.0);
         // Another host drop may already use this sent number on the wire.
         // Its mapping protects it. This local copy now follows hf.
         r.item_conflicts.remove(&lf.0);
@@ -3507,6 +3560,9 @@ fn guest_drops(link: &Link, r: &mut Repl, sim: &mut nvf_play::sim::SimState, phy
         if !sleeping && now - still < DROP_REST && now - since < CARRY_FALL_MAX {
             continue;
         }
+        if r.loose_out.waiting.len() >= LOOSE_WAITING_MAX {
+            break;
+        }
         send_loose(link, &mut r.loose_out, None, &Loose::Dropped { local: k.0, base, count, cell, pos, rot, data });
         r.drops_sent.insert(k.0);
         r.drops_waiting.remove(&k.0);
@@ -3531,7 +3587,7 @@ fn guest_drops(link: &Link, r: &mut Repl, sim: &mut nvf_play::sim::SimState, phy
             continue;
         }
         r.loose += 1;
-        ask_for_drop(link, r, sim, k, k, now);
+        ask_for_drop(Some(link), r, sim, k, k, now);
     }
 }
 
@@ -6387,6 +6443,174 @@ mod tests {
         guest_side(&mut Commands::new(&mut queue, &world), coop, guest, None, None, (None, None, None), 1.0);
     }
 
+    fn pickup_link() -> Link {
+        let transport = Box::new(crate::coop::tests::NoTransport);
+        let admission = Box::new(nvf_coop::seam::SharedSecret::new(7).unwrap());
+        Link::new(net::Session::join_on(transport, admission, &[], 0, "", 1)).unwrap()
+    }
+
+    #[test]
+    fn made_before_a_reset_in_one_batch_cannot_take_the_new_hosts_item() {
+        let mut guest = carrying(&[(Extra::default(), 1)]);
+        guest.world.number_created_from(GUEST_CREATED);
+        let local = drop_by_hand(&mut guest, 1, &Extra::default());
+        let host = FormId::FIRST_DYNAMIC;
+        let mut coop = Coop::new(String::new());
+        coop.link = Some(pickup_link());
+        coop.repl.drops_sent.insert(local.0);
+        pick_up(&mut guest, local);
+        let made = Loose::Made { local: local.0, host: host.0 };
+        coop.repl.inbox.push(Event::Reliable { id: 0, item: repl::pack_loose(&made) });
+        coop.repl.inbox.push(Event::RelReset { id: 0 });
+        let item = Value::Item { base: GUN_MOD, count: 1, cell: 0, pos: [3.0; 3], rot: [0.0; 3], data: ItemData::default() };
+        hear_drop(&mut coop, &mut guest, host, &[item, Value::Enabled { enabled: true, deleted: false }]);
+        assert_eq!(coop.link.as_ref().unwrap().traffic()[0].pending, 0);
+        assert!(gun_groups(&guest).is_empty() && coop.repl.held.is_empty());
+        assert!(guest.world.present(host));
+        assert_eq!(guest.world.peek(host).unwrap().base, FormId(GUN_MOD));
+    }
+
+    #[test]
+    fn unsent_pickups_never_pay_out_on_timeout_or_disconnect() {
+        for disconnect in [false, true] {
+            let mut guest = gun_world();
+            let mut coop = Coop::new(String::new());
+            coop.link = Some(pickup_link());
+            let saved = guest.world.place(FormId(GUN), None, [8.0; 3], [0.0; 3], 1).unwrap();
+            let item = Value::Item { base: GUN, count: 2, cell: 0, pos: [3.0; 3], rot: [0.0; 3], data: ItemData::default() };
+            hear_drop(&mut coop, &mut guest, saved, std::slice::from_ref(&item));
+            let copy = FormId(coop.repl.drop_copies[&saved.0]);
+            pick_up(&mut guest, copy);
+            let link = coop.link.as_ref().unwrap();
+            let r = &mut coop.repl;
+            r.loose_out.send(None, vec![0], |_, _| false);
+            guest_drops(link, r, &mut guest, None, 1.0);
+            assert!(r.held.contains_key(&copy.0));
+            assert_eq!(r.loose_out.waiting.len(), 2);
+            if disconnect {
+                assert_eq!(leave_drops(&mut guest, r), 0);
+                assert_eq!(r.loose_out.waiting.len(), 1);
+            } else {
+                r.held.get_mut(&copy.0).unwrap().at = -HELD_SECONDS;
+                hear_drop(&mut coop, &mut guest, saved, &[]);
+                assert_eq!(coop.link.as_ref().unwrap().traffic()[0].pending, 1, "only the earlier message");
+                assert!(coop.repl.loose_out.waiting.is_empty());
+            }
+            assert!(coop.repl.held.is_empty() && coop.repl.awaiting_take.is_empty());
+            assert!(gun_groups(&guest).is_empty());
+            assert!(guest.world.present(saved));
+        }
+    }
+
+    #[test]
+    fn a_full_guest_queue_keeps_old_takes_and_defers_drops() {
+        let mut guest = carrying(&[(Extra::default(), 1)]);
+        guest.world.number_created_from(GUEST_CREATED);
+        let mine = drop_by_hand(&mut guest, 1, &Extra::default());
+        let mut coop = Coop::new(String::new());
+        coop.link = Some(pickup_link());
+        let host = FormId::FIRST_DYNAMIC;
+        let item = Value::Item { base: GUN, count: 1, cell: 0, pos: [3.0; 3], rot: [0.0; 3], data: ItemData::default() };
+        hear_drop(&mut coop, &mut guest, host, &[item]);
+        pick_up(&mut guest, host);
+        let r = &mut coop.repl;
+        let earlier = repl::pack_loose(&Loose::Took { reference: 7 });
+        r.loose_out.waiting.push_back((None, earlier.clone()));
+        r.loose_out.waiting.resize(LOOSE_WAITING_MAX, (None, vec![0]));
+        let link = coop.link.as_ref().unwrap();
+        guest_drops(link, r, &mut guest, None, 2.0);
+        assert_eq!(r.loose_out.waiting.front(), Some(&(None, earlier)));
+        assert!(r.held.is_empty() && r.awaiting_take.is_empty() && gun_groups(&guest).is_empty());
+        assert!(!r.drops_sent.contains(&mine.0) && r.drops_waiting.contains_key(&mine.0));
+        r.loose_out.waiting.clear();
+        guest_drops(link, r, &mut guest, None, 3.0);
+        assert!(r.drops_sent.contains(&mine.0));
+    }
+
+    #[test]
+    fn a_timed_out_placed_pickup_waits_for_its_answer_before_restoring() {
+        let mut guest = shared_world();
+        let mut coop = Coop::new(String::new());
+        coop.link = Some(pickup_link());
+        coop.repl.shared_items = true;
+        guest.world.get(FormId::PLAYER_REF).unwrap().inventory = Some(Default::default());
+        let rf = FormId(PLATE);
+        pick_up(&mut guest, rf);
+        let held = hold_pickup(&mut guest, FormId(0x30), &Extra::default(), 1, -HELD_SECONDS).unwrap();
+        coop.repl.held.insert(PLATE, held);
+        coop.repl.awaiting_take.insert(PLATE);
+        hear_drop(&mut coop, &mut guest, rf, &[]);
+        assert!(coop.repl.held.is_empty());
+        let live = Value::Enabled { enabled: true, deleted: false };
+        hear_drop(&mut coop, &mut guest, rf, std::slice::from_ref(&live));
+        assert!(guest.world.peek(rf).unwrap().deleted());
+        let refused = Loose::Refused { reference: PLATE, base: 0x30, count: 1, data: ItemData::default() };
+        coop.repl.inbox.push(Event::Reliable { id: 0, item: repl::pack_loose(&refused) });
+        hear_drop(&mut coop, &mut guest, rf, &[live]);
+        assert!(guest.world.present(rf));
+        assert_eq!(guest.world.item_count(FormId::PLAYER_REF, FormId(0x30)).unwrap(), 0);
+    }
+
+    #[test]
+    fn leave_autosave_waits_for_a_pickup_or_returns_it_when_the_host_ends() {
+        use nvf_play::save::{LoadRequest, SaveDone, SaveRequest};
+        for (ended, since) in [(false, 0.0), (true, 0.0), (false, -f64::from(HELD_SECONDS))] {
+            let mut guest = carrying(&[(damaged(0.4), 1)]);
+            let mut coop = Coop::new(String::new());
+            let rf = FormId::FIRST_DYNAMIC;
+            let held = hold_pickup(&mut guest, FormId(GUN), &damaged(0.4), 1, 0.0).unwrap();
+            coop.repl.held.insert(rf.0, held);
+            coop.repl.awaiting_take.insert(rf.0);
+            coop.link = Some(pickup_link());
+            coop.leaving = leave::Leaving::Left { since, asked: false };
+            coop.ended = ended;
+            let mut app = App::new();
+            app.init_resource::<Time<Real>>().init_resource::<HoldLeave>()
+                .add_message::<nvf_play::pause::MainMenuRequest>().add_message::<SaveDone>()
+                .add_message::<SaveRequest>().add_message::<LoadRequest>().add_message::<AppExit>();
+            app.insert_resource(guest).insert_resource(coop).add_systems(Update, leave::guest_leaves);
+            app.update();
+            if !ended && since == 0.0 {
+                assert!(app.world().resource::<Messages<SaveRequest>>().is_empty());
+                let mut coop = app.world_mut().remove_resource::<Coop>().unwrap();
+                let grant = Loose::Granted { reference: rf.0 };
+                coop.repl.inbox.push(Event::Reliable { id: 0, item: repl::pack_loose(&grant) });
+                hear_drop(&mut coop, &mut app.world_mut().resource_mut::<nvf_play::sim::SimState>(), rf, &[]);
+                app.insert_resource(coop);
+                app.update();
+            }
+            assert_eq!(app.world().resource::<Messages<SaveRequest>>().len(), 1);
+            assert_eq!(gun_groups(app.world().resource::<nvf_play::sim::SimState>()), [(damaged(0.4), 1)]);
+        }
+    }
+
+    #[test]
+    fn a_drop_using_a_scene_local_number_does_not_block_the_scenes_carry() {
+        let (_, host, _, mut game, local) = shared_scene();
+        let mut sim = two_worlds().1;
+        std::mem::swap(&mut sim.world, &mut game.world);
+        let mut coop = Coop::new(String::new());
+        coop.link = Some(pickup_link());
+        let item = Value::Item { base: 0x433C, count: 1, cell: 0, pos: [3.0; 3], rot: [0.0; 3], data: ItemData::default() };
+        hear_drop(&mut coop, &mut sim, local, &[item]);
+        let copy = FormId(coop.repl.drop_copies[&local.0]);
+        let carry = repl::Carry { reference: host.0, pos: [9.0; 3], rot: [0.0; 3], done: true };
+        coop.repl.inbox.push(Event::Reliable { id: 0, item: repl::pack_carry(&carry) });
+        let mut script = nvf_play::script::ScriptState::over_plugins(&[]);
+        script.rt.as_mut().unwrap().game = game;
+        let (mut queue, world) = (bevy::ecs::world::CommandQueue::default(), bevy::ecs::world::World::default());
+        guest_side(&mut Commands::new(&mut queue, &world), &mut coop, &mut sim, Some(&mut script), None, (None, None, None), 1.0);
+        assert_eq!(sim.world.peek(local).unwrap().pos, carry.pos);
+        assert_eq!(sim.world.peek(copy).unwrap().pos, [3.0; 3]);
+        coop.repl.carrying = Some((local.0, Some(1.0)));
+        coop.repl.last_carry = 1.0;
+        send_carry(&mut coop, None, Some(&nvf_play::phys::PhysState::default()), 1.0, &sim.world, Some(&script.rt.as_ref().unwrap().game));
+        assert!(coop.repl.carrying.is_some());
+        coop.repl.inbox.push(Event::RelReset { id: 0 });
+        send_carry(&mut coop, None, Some(&nvf_play::phys::PhysState::default()), 1.0, &sim.world, Some(&script.rt.as_ref().unwrap().game));
+        assert!(coop.repl.carrying.is_none());
+    }
+
     #[test]
     fn old_solo_drops_are_unavailable_only_during_the_visit() {
         use nvf_play::save::{Solo, SoloBase};
@@ -6600,6 +6824,7 @@ mod tests {
         assert_eq!(coop.repl.held[&copy.0].extra, damaged(0.5));
         assert_eq!(leave_drops(&mut guest, &mut coop.repl), 1);
         assert!(coop.repl.drop_copies.is_empty() && guest.world.peek(copy).is_none());
+        assert!(coop.repl.drop_hosts.is_empty());
         assert_eq!(guest.world.peek(saved).unwrap().count, 2);
         assert_eq!(gun_groups(&guest), [(damaged(0.5), 1)]);
     }
@@ -6685,6 +6910,7 @@ mod tests {
             assert!(!guest.world.present(id) && !guest.world.peek(id).unwrap().deleted());
             assert!(coop.repl.refreshed.contains(&id.0));
         }
+        assert!(coop.repl.shared.is_empty(), "absent drops no longer need per-frame pickup checks");
         assert!(guest.world.present(saved) && coop.repl.awaiting_take.is_empty());
         // A later sweep when the guest reaches the cell can still name the same copy.
         hear_drop(&mut coop, &mut guest, saved, &live);
@@ -6693,6 +6919,12 @@ mod tests {
         pick_up(&mut guest, copy);
         hear_drop(&mut coop, &mut guest, saved, &[]);
         assert_eq!(coop.repl.held[&copy.0].count, 2);
+        coop.repl.inbox.push(Event::RelReset { id: 0 });
+        hear_drop(&mut coop, &mut guest, saved, &[Value::Enabled { enabled: false, deleted: true }]);
+        assert!(!coop.repl.drop_copies.contains_key(&saved.0));
+        assert_eq!(coop.repl.local_drop(copy.0), Some(copy.0));
+        assert_eq!(coop.repl.host_drop(copy.0), copy.0);
+        assert!(guest.world.present(saved));
     }
 
     #[test]
@@ -6856,7 +7088,7 @@ mod tests {
         let mut r = Repl::default();
         r.drops_sent.insert(local.0);
         for _ in 0..2 {
-            guest_loose(&link, &mut r, &mut guest, Loose::Made { local: local.0, host: host.0 }, &mut Vec::new(), 1.0);
+            guest_loose(Some(&link), &mut r, &mut guest, Loose::Made { local: local.0, host: host.0 }, &mut Vec::new(), 1.0);
         }
         assert!(guest.world.present(host) && guest.world.peek(local).unwrap().deleted());
         assert!(r.awaiting_take.is_empty());
@@ -7513,7 +7745,7 @@ mod tests {
         assert_eq!(gun_groups(&guest), [(Extra::default(), 1)]);
         let refused = Loose::Refused { reference: id.0, base: GUN, count: 1, data: ItemData::default() };
         for _ in 0..2 {
-            guest_loose(&link, &mut r, &mut guest, refused, &mut Vec::new(), 3.0);
+            guest_loose(Some(&link), &mut r, &mut guest, refused, &mut Vec::new(), 3.0);
         }
         assert!(r.held.is_empty());
         assert_eq!(gun_groups(&guest), [(Extra::default(), 1)], "a repeated refusal takes nothing");

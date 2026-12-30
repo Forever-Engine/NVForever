@@ -94,19 +94,25 @@ A refused action is dropped and counted (`Session::guard_stats`). A guest's stat
     pickup puts it in the guest's inventory, the guest takes it out again and holds it, and
     the host's answer (`Loose::Granted` to the one that was first, `Loose::Refused` to any
     other) puts it back or drops it, so two players grabbing one item leave it with exactly
-    one. The units held go back in when the host does not answer in 30 s or the link goes;
-    a refusal for nothing held takes exactly the units it names, none if there are none; a
-    pickup in the frame the host's word that it took the item arrives is asked of the host
-    like any other. Negotiated games require feature 7761 revision 1 (see coop-net-core.md).
-  - [design] On a stream restart, cancel pickups still waiting to enter
-    the link. The host never received them and may have reused the numbers.
-    Discard any units still held for those requests.
+    one. If the link accepted the request, return the held units after 30 seconds without
+    an answer or on disconnect. If a refusal arrives with no hold, remove only the matching
+    units still available. A pickup in the same frame as the host's deletion goes to the
+    host like any other. Negotiated games require feature 7761 revision 1 (see coop-net-core.md).
+  - [design] Shared placed items and drops use the same pickup queue. On a stream restart
+    or disconnect, discard unsent pickup requests and their held units. Cancel an expired
+    hold before retrying its request. If the queue fills, defer new drops and cancel new
+    pickups. The host still controls whether the item is available. A stream change blocks
+    pickups and carries until the guest receives the reset.
   - [design] Disabling a drop transfers nothing. A guest asks for a pickup
     on deletion, even if it took its own drop back before the host named it.
     Older item and enable messages cannot restore the drop while the guest
-    waits. A timeout returns the held units. The guest still waits for an
-    answer or a stream restart before showing the drop again. A repeated
+    waits. Even after a timeout returns the held units for a request the link accepted,
+    the guest waits for an answer or a stream restart before showing the item again.
+    This includes a placed item with shared loot on. A repeated
     answer has no effect until another request uses that number.
+  - [design] Before a guest's departure autosave, wait up to 30 seconds for outstanding
+    holds to settle. When the host has gone or the wait ends, settle them as on disconnect
+    before saving the inventory.
   - [design] A guest's old drops stay in its solo save. Hide them while
     visiting so the player cannot take them into the inventory that goes
     back into that same save. Restore them if the link goes away.
