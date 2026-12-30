@@ -236,7 +236,7 @@ impl Game<'_> {
         if let Err(error) = validate_extender_numbers(&self.data.table, &name, args) {
             return Some(Err(error));
         }
-        // File the ordinary engine request. IsPC1stPerson still reports the last drawn view.
+        // File the ordinary engine request. IsPC1stPerson keeps the last script-visible view.
         if name == "togglefirstperson" {
             let first = match args {
                 [] => true,

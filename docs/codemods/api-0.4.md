@@ -493,5 +493,6 @@ scope handles the switch.
 Only the first successful tick taking a fired toggle claims it. Otherwise the
 engine handles the switch. A Menu Mode tap still opens the inventory.
 An uncaught event error logs a warning and discards that callback's light
-claim, new control holds and view request. Explicit releases of existing
-control blocks and consumed bindings still take effect. Later events still run.
+claim, gunfire and crosshair holds, and view request. The callback can still
+consume other controls, set or release control blocks, and mark actions as
+consumed or unconsumed. Later events still run.

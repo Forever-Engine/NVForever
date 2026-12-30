@@ -2283,9 +2283,9 @@ pub fn install(lua: &Lua) -> Result<()> {
     )?;
 
     // camera.set_pov("first" | "third") and camera.get_pov(): the player's view, through the
-    // engine's scripted-view request. Only the helpers require script.functions in
-    // addition to the game.write check on script.call. If the helper is refused,
-    // set_pov returns false and get_pov returns nil.
+    // engine's scripted-view request. Both helpers and the raw setter require
+    // script.functions and game.write. The raw getter needs only game.write.
+    // If refused, set_pov returns false and get_pov returns nil.
     let camera: Table = lua.globals().get("camera")?;
     camera.set(
         "set_pov",

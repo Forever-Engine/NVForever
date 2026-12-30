@@ -98,7 +98,7 @@ end
 }
 
 #[test]
-fn the_existing_view_getter_only_needs_game_write() {
+fn game_write_alone_allows_the_raw_view_getter_but_not_the_setter() {
     let dir = tempdir().unwrap();
     let pkg = package(
         dir.path(),
@@ -110,6 +110,10 @@ function on_init()
     assert(script.call("IsPC1stPerson") == 1)
     assert(camera.get_pov() == nil)
     assert(camera.set_pov("third") == false)
+    for _, name in ipairs({"ToggleFirstPerson", "togglefirstperson"}) do
+        local ok, err = pcall(script.call, name, nil, {0})
+        assert(not ok and string.find(tostring(err), "script.functions", 1, true), tostring(err))
+    end
 end
 "#,
     );

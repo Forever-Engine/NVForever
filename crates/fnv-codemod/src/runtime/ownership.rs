@@ -1502,11 +1502,12 @@ impl ScopeState {
                             phase2a.apply_action(Phase2aAction::Command(command));
                         }
                     }
-                    // A warning must not strand a previous hold by swallowing its release.
-                    ScopeAction::Phase2b(Phase2bCommand::ConsumeControl { .. })
-                    | ScopeAction::Phase2b(Phase2bCommand::ConsumeAction { consumed: true, .. })
-                    | ScopeAction::Phase2b1(Phase2b1Command::SetControlBlocked { blocked: true, .. })
-                        if transaction.callback_failed => {}
+                    // Warned callbacks still publish legacy input commands. Only the two
+                    // new holds are discarded, using the same names as the play adapter.
+                    ScopeAction::Phase2b(Phase2bCommand::ConsumeControl { ref control_name, .. })
+                        if transaction.callback_failed
+                            && (control_name.trim().eq_ignore_ascii_case("gunfire")
+                                || control_name.trim().eq_ignore_ascii_case("crosshair")) => {}
                     ScopeAction::Phase2b(command) => {
                         if let Some(phase2b) = &self.phase2b {
                             phase2b.apply_action(Phase2bAction::Command(command));

@@ -464,11 +464,11 @@ fn crosshair_visibility_comes_from_the_adapter_only_with_ui_permission() {
 }
 
 #[test]
-fn a_warned_event_cannot_leave_persistent_input_blocks() {
+fn warned_events_still_publish_legacy_input_blocks_and_releases() {
     use crate::phase2b::{Phase2bCommand, RecordingPhase2bHost};
     let tmp = tempfile::tempdir().unwrap();
     let pkg = script_pkg(
-        tmp.path(), "block-retry", "0.4", "luau", "luau", r#""events", "input.bind""#,
+        tmp.path(), "block-retry", "0.3.1", "luau", "luau", r#""events", "input.bind""#,
         r#"
 local tick = 0
 function on_init()
@@ -479,7 +479,7 @@ function on_event()
     tick += 1
     assert(input.set_control_blocked("Activate", tick < 3))
     assert(input.set_input_consumed("jump_key", tick < 3))
-    if tick ~= 2 then error("cancel blocks") end
+    if tick ~= 2 then error("warn after changing input") end
 end
 "#,
     );
@@ -494,16 +494,20 @@ end
     h.load_package_in_game(&pkg, tmp.path(), None, &mut game).unwrap();
     assert!(matches!(input.commands().as_slice(), [Phase2bCommand::RegisterAction { .. }]));
     let _ = input.take_actions();
-    h.gameplay_stage(&mut game, Some(0.016));
-    assert!(blocks.commands().is_empty() && input.commands().is_empty());
-    h.gameplay_stage(&mut game, Some(0.016));
-    assert!(matches!(blocks.commands().as_slice(), [Phase2b1Command::SetControlBlocked { blocked: true, .. }]));
-    assert!(matches!(input.commands().as_slice(), [Phase2bCommand::ConsumeAction { consumed: true, .. }]));
-    let _ = blocks.take_actions();
-    let _ = input.take_actions();
-    h.gameplay_stage(&mut game, Some(0.016));
-    assert!(matches!(blocks.commands().as_slice(), [Phase2b1Command::SetControlBlocked { blocked: false, .. }]));
-    assert!(matches!(input.commands().as_slice(), [Phase2bCommand::ConsumeAction { consumed: false, .. }]));
+    // A warned block, a successful repeat, then a warned release.
+    for expected in [true, true, false] {
+        h.gameplay_stage(&mut game, Some(0.016));
+        assert!(matches!(
+            blocks.commands().as_slice(),
+            [Phase2b1Command::SetControlBlocked { blocked, .. }] if *blocked == expected
+        ));
+        assert!(matches!(
+            input.commands().as_slice(),
+            [Phase2bCommand::ConsumeAction { consumed, .. }] if *consumed == expected
+        ));
+        let _ = blocks.take_actions();
+        let _ = input.take_actions();
+    }
 }
 
 #[test]

@@ -354,6 +354,9 @@ is inactive the engine reports false and zero. Mouse movement is separate.
 With `script.functions` and `game.write`, save `local old = camera.get_pov()`
 before calling `camera.set_pov("third")`. Restore with
 `if old then camera.set_pov(old) end` when the scene ends. Only `"first"` and
-`"third"` are valid. The getter reports the last view the engine showed.
+`"third"` are valid. The getter returns the last player view the engine sent
+to scripts. It ignores conversation zoom and orbit, so a close-up can hide
+the player while `camera.get_pov()` still returns `"third"`.
 A refused request returns false and an unavailable read gives nil.
+Calling `ToggleFirstPerson` through `script.call` also requires both permissions.
 The existing `script.call("IsPC1stPerson")` still needs only `game.write`.

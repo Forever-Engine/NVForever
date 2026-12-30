@@ -339,7 +339,7 @@ fn phase2b_finished_handle_reclamation_frees_quota() {
 }
 
 #[test]
-fn a_warned_control_callback_drops_its_holds_and_can_run_again() {
+fn a_warned_control_callback_keeps_jump_but_drops_the_new_holds() {
     let dir = tempfile::tempdir().unwrap();
     let _ = p2b_package(dir.path(), Guest::Luau, full_permissions());
     fs::write(
@@ -355,10 +355,11 @@ function on_call()
     error("cancel from a registered function")
 end
 function on_event()
-    input.consume_control("gunfire")
-    input.consume_control("crosshair")
+    assert(input.consume_control(" GunFire "))
+    assert(input.consume_control("Crosshair"))
     if first then
         first = false
+        assert(input.consume_control("jump"))
         error("cancel holds")
     end
 end
@@ -374,7 +375,11 @@ end
     h.load_package_in_game(&pkg, dir.path(), None, &mut game)
         .unwrap();
     h.gameplay_stage(&mut game, Some(0.016));
-    assert!(input.commands().is_empty());
+    assert!(matches!(
+        input.commands().as_slice(),
+        [Phase2bCommand::ConsumeControl { control_name, .. }] if control_name == "jump"
+    ));
+    let _ = input.take_actions();
     assert!(h.gameplay_active(ID));
     assert!(h
         .call_function(&mut game, "P2b_Cancel", &ctx(), Vec::new())
