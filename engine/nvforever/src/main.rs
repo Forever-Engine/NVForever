@@ -24,21 +24,26 @@ macro_rules! eprintln {
     };
 }
 
+mod platform_bridge;
+#[cfg(test)]
+mod platform_host_tests;
+#[cfg(test)]
+mod handoff_death_smoke_tests;
 mod activators;
 #[cfg(target_os = "android")]
-mod android;
+use nvf_platform::android;
 #[cfg(any(target_os = "android", test))]
 use nvf_touch as touch;
-#[cfg(any(target_os = "android", test))]
-mod android_controller;
-#[cfg(any(target_os = "android", test))]
-mod android_loading;
-#[cfg(any(target_os = "android", test))]
-mod android_render_diagnostics;
-#[cfg(any(target_os = "android", test))]
-mod android_render_admission;
+#[cfg(target_os = "android")]
+use nvf_platform::android_controller;
+#[cfg(target_os = "android")]
+use nvf_platform::android_loading;
+#[cfg(target_os = "android")]
+use nvf_platform::android_render_diagnostics;
+#[cfg(target_os = "android")]
+use nvf_platform::android_render_admission;
 mod mobile_performance;
-mod quality_governor;
+use nvf_platform::quality_governor;
 mod gpu_choice;
 mod gpu_occlusion;
 mod texture_size;
@@ -47,17 +52,13 @@ mod texture_size;
 mod apple;
 mod fos_start;
 mod reports;
-mod native_crash;
 mod exit_watch;
-mod log_queue;
 // Android ends a lost device through its own GPU stop (crash.rs `stop_android_gpu`).
 #[cfg_attr(target_os = "android", allow(dead_code))]
 mod lost_exit;
 mod run_end;
 mod stall_watch;
 mod system_marks;
-#[cfg(target_os = "linux")]
-mod native_crash_unix;
 mod camera_overlay;
 mod nif_mirror;
 mod codemod_anim;
@@ -135,7 +136,7 @@ mod alert;
 mod anim_sounds;
 mod dev_aids;
 mod cpu_placement;
-mod crash;
+use nvf_platform::crash;
 /// The process end the `nvforever` bin uses: `_exit(2)` on Linux, past the driver's teardown
 /// that faults on NVIDIA (#3065, #1825).
 use fnv_extender::traits::*;
@@ -185,7 +186,7 @@ mod upright;
 mod foreign_modules;
 mod anti_lag;
 mod dlss;
-mod dlss_download;
+use nvf_platform::dlss_download;
 mod nv_low_latency;
 mod frame_pace;
 mod frame_parts;
@@ -193,7 +194,7 @@ mod menu_pace;
 mod frame_telemetry;
 mod blit_warm;
 mod benchmark;
-mod handoff;
+use nvf_platform::handoff;
 mod distant_objects;
 mod full_detail;
 mod furniture;
@@ -222,10 +223,11 @@ mod physical_ibl;
 mod lut;
 mod tone_presets;
 mod tool_panel;
+#[path = "editor_bridge/mod.rs"]
 mod preset_editor;
 mod limbs;
 mod lips;
-mod memory_budget;
+use nvf_platform::memory_budget;
 mod wine;
 mod arm_pc;
 mod gpu_poll;
@@ -297,8 +299,8 @@ mod player_body;
 mod stealth_field;
 mod stray_commands;
 mod post;
-mod quality;
-mod quality_probe;
+use nvf_platform::quality;
+use nvf_platform::quality_probe;
 mod particles;
 mod shot_fx;
 mod ragdoll;
@@ -322,6 +324,7 @@ mod appearance;
 mod script_look;
 mod script_sequences;
 mod ripples;
+#[path = "platform_rows.rs"]
 mod settings;
 mod gun_hold;
 mod iron_sights;
@@ -620,13 +623,7 @@ fn with_default_mode(mut args: Vec<String>) -> Vec<String> {
 }
 
 #[cfg(any(target_os = "android", test))]
-fn android_startup_line(mut extra: Vec<String>) -> Vec<String> {
-    if extra.is_empty() {
-        extra.extend(["--play", "--menu", "--android-player-start"].map(String::from));
-    }
-    extra.insert(0, "nvforever".into());
-    extra
-}
+use nvf_platform::seams::android_startup_line;
 
 /// `--esm-schema` and `--nif-schema` from beside the program (the release archive:
 /// `schemas/fnv`, `schemas/nif` next to the executable) when the command line does not
@@ -718,6 +715,7 @@ fn report_mo2_folders(args: &Args) -> Vec<(std::path::PathBuf, &'static str)> {
 /// The process ends through [`exit_now`] (the `nvforever` bin), not with this value: on Linux
 /// the C runtime's exit path is the driver's teardown, which faults (#3065, #1825).
 pub fn run() -> AppExit {
+    platform_bridge::connect();
     // The opt-in mimalloc build's purge delay (crash.rs); nothing in a default build.
     crash::tune_allocator();
     // [design] iOS has no desktop folder picker. The user's own game files are copied
@@ -741,6 +739,7 @@ pub fn run() -> AppExit {
 #[cfg(target_os = "android")]
 /// Android entry point, called after Bevy has installed the NativeActivity handle.
 pub fn run_android() {
+    platform_bridge::connect();
     match android::prepare() {
         Ok(args) => {
             let exit = run_with_args(args);
@@ -1067,10 +1066,20 @@ fn run_with_args(line: Vec<String>) -> AppExit {
     // turned-off folder's plugin is not opened and the list order picks between two copies.
     let t0 = std::time::Instant::now();
     let mods_dir = mods.first().cloned().unwrap_or_default();
-    let launcher_layers = setup::resolve_launcher_layers(mo2.is_some(), &args.mod_layers, args.no_mod_layers, &mods_dir);
+    let mut launcher_layers = setup::resolve_launcher_layers(mo2.is_some(), &args.mod_layers, args.no_mod_layers, &mods_dir);
+    let overwrite_active = mo2.is_none() && !stock_benchmark && launcher_mods;
+    let overwrite_dir = overwrite_active
+        .then(|| fnv_install::EngineHome::user().map(|h| h.overwrite()))
+        .flatten();
+    let overwrite_layered = setup::append_overwrite_layer(&mut launcher_layers, overwrite_dir.as_deref(), overwrite_active);
     if mo2.is_none() && !stock_benchmark {
         let mod_layers_given = !args.mod_layers.is_empty() || args.no_mod_layers;
         eprintln!("{}", setup::launcher_mods_line(launcher_mods, mo2_start, mod_layers_given, launcher_layers.len()));
+        if overwrite_layered {
+            if let Some(dir) = &overwrite_dir {
+                eprintln!("setup: launcher overwrite folder layered on top: {}", dir.display());
+            }
+        }
     }
     let mut opened = if stock_benchmark {
         world::open_plugins(&args.plugins, |n| fnv_install::plugins::plugin_path_in(args.data(), &[], n))
@@ -1146,23 +1155,52 @@ fn run_with_args(line: Vec<String>) -> AppExit {
         }
         None => None,
     };
-    // NVForever.ini's `[Archive] SArchiveList`, in place of the shipped base list (#1142).
-    // Under `--mo2` the profile's list decides instead (below), so the INI's is not read at
-    // all: the VFS takes one list per run, and setting this one first would drop the
-    // profile's without a word (owner report 2026-11-18).
+    // Without `--mo2` or `stock_benchmark`, honor a launcher profile's `archives.txt` when
+    // `--profile <name>` is given (maintainer decision on #7235, 2026-12-29), before falling
+    // back to NVForever.ini's `[Archive] SArchiveList` (#1142).
+    // Precedence: `ARCHIVE_ORDER_ENV` > non-empty profile `archives.txt` > NVForever.ini >
+    // shipped default.
     if mo2.is_none() && !stock_benchmark {
-        if let Some((list, from)) = nvf_play::game_start::archive_list_for_run() {
-            if fnv_vfs::set_archive_list(list.clone()).is_ok() {
+        let mut profile_archives_handled = false;
+        if let Some(profile_name) = args.profile.as_deref() {
+            let Some(home) = fnv_install::EngineHome::user() else {
+                return fail(format!("no NVForever home folder found for --profile {profile_name}"));
+            };
+            let profile_dir = match home.launcher_profile_dir(profile_name) {
+                Ok(dir) => dir,
+                Err(e) => return fail(e.to_string()),
+            };
+            if !profile_dir.is_dir() {
+                eprintln!(
+                    "setup: launcher profile {} not found; falling back to NVForever.ini SArchiveList or shipped default archive list",
+                    profile_dir.display()
+                );
+            } else if let Some((list, from)) = fnv_install::read_launcher_profile_archives(&profile_dir) {
+                profile_archives_handled = true;
                 if std::env::var(fnv_vfs::ARCHIVE_ORDER_ENV).is_ok_and(|v| !v.trim().is_empty()) {
-                    eprintln!("vfs: SArchiveList from {from} not used: {} sets the whole order", fnv_vfs::ARCHIVE_ORDER_ENV);
-                } else {
-                    eprintln!("vfs: SArchiveList from {from}: {}", list.join(", "));
-                    // A name not in Data (a typo) is left out of the order: say so.
-                    let present: Vec<String> = std::fs::read_dir(args.data())
-                        .map(|rd| rd.filter_map(|e| e.ok()).map(|e| e.file_name().to_string_lossy().to_ascii_lowercase()).collect())
-                        .unwrap_or_default();
-                    for a in list.iter().filter(|a| !present.contains(&a.to_ascii_lowercase())) {
-                        eprintln!("vfs: warning: SArchiveList names {a}, which is not in {}: left out", args.data().display());
+                    eprintln!("vfs: launcher profile archive list from {} not used: {} sets the whole order", from.display(), fnv_vfs::ARCHIVE_ORDER_ENV);
+                } else if fnv_vfs::set_archive_list(list.clone()).is_ok() {
+                    eprintln!("vfs: archive list from launcher profile ({})", from.display());
+                    for a in fnv_vfs::DEFAULT_ARCHIVE_LIST.iter().filter(|a| !list.iter().any(|n| n.eq_ignore_ascii_case(a))) {
+                        eprintln!("vfs: warning: the profile's archive list leaves out {a}; its files will be missing");
+                    }
+                }
+            }
+        }
+        if !profile_archives_handled && !fnv_vfs::archive_list_overridden() {
+            if let Some((list, from)) = nvf_play::game_start::archive_list_for_run() {
+                if fnv_vfs::set_archive_list(list.clone()).is_ok() {
+                    if std::env::var(fnv_vfs::ARCHIVE_ORDER_ENV).is_ok_and(|v| !v.trim().is_empty()) {
+                        eprintln!("vfs: SArchiveList from {from} not used: {} sets the whole order", fnv_vfs::ARCHIVE_ORDER_ENV);
+                    } else {
+                        eprintln!("vfs: SArchiveList from {from}: {}", list.join(", "));
+                        // A name not in Data (a typo) is left out of the order: say so.
+                        let present: Vec<String> = std::fs::read_dir(args.data())
+                            .map(|rd| rd.filter_map(|e| e.ok()).map(|e| e.file_name().to_string_lossy().to_ascii_lowercase()).collect())
+                            .unwrap_or_default();
+                        for a in list.iter().filter(|a| !present.contains(&a.to_ascii_lowercase())) {
+                            eprintln!("vfs: warning: SArchiveList names {a}, which is not in {}: left out", args.data().display());
+                        }
                     }
                 }
             }
@@ -1667,6 +1705,9 @@ fn run_with_args(line: Vec<String>) -> AppExit {
     #[cfg(target_os = "android")]
     {
         app.insert_resource(bevy::winit::WinitSettings::mobile());
+        app.add_systems(PostUpdate, platform_bridge::sync_stream.in_set(nvf_platform::seams::SyncStream))
+            .add_systems(Last, platform_bridge::sync_stream.in_set(nvf_platform::seams::SyncStream));
+        app.configure_sets(PreUpdate, nvf_platform::seams::TouchInputSystems.before(touch::TouchInputSystems));
         app.insert_resource(nvf_touch::seams::Activity(android::activity_string));
         app.add_plugins((touch::TouchControlsPlugin, android_controller::AndroidControllersPlugin::native(), android_loading::AndroidLoadingPlugin, android_render_diagnostics::AndroidRenderDiagnosticsPlugin, android_render_admission::AndroidRenderAdmissionPlugin));
     }
@@ -2229,7 +2270,7 @@ fn run_with_args(line: Vec<String>) -> AppExit {
     if !cfg!(target_os = "android") {
         app.add_plugins(reports::ReportsPlugin { plugins: args.plugins.clone(), data: args.data().to_path_buf(), mo2: fnv_install::mo2::usvfs_loaded(), mo2_folders: report_mo2_folders(&args), handoff: args.handoff.is_some(), start_kind: if args.load.is_some() { "save_load" } else { "new_game" } });
     }
-    app.add_systems(Last, (crash::note_place, crash::test_device_lost, events_log::note_context, stray_commands::report, stall_watch::frame))
+    app.add_systems(Last, (platform_bridge::note_place, crash::test_device_lost, events_log::note_context, stray_commands::report, stall_watch::frame))
     // After Bevy's window-closed exit, which writes AppExit in Last too: before it, closing
     // the window left no clean-exit line and the run was reported as a native crash (#2203).
     .add_systems(Last, crash::report_exit.after(bevy::window::ExitSystems));
@@ -2826,9 +2867,12 @@ fn run_with_args(line: Vec<String>) -> AppExit {
             app.insert_resource(quality_governor::Governor::carried(step));
         }
         dlss_download::add(&mut app);
-        quality_probe::register(&mut app);
+        quality_probe::register(&mut app, quality_probe::Metrics {
+            stream: |w| w.get_resource::<world::Streamer>().map_or((0, 0), |s| (s.stats.cell_starts, s.stats.reference_attempts)),
+            pipelines: |w| w.get_resource::<pipeline_gate::PipelineGate>().map_or((0, 0, 0), |p| (p.asked(), p.frames(), p.busy())),
+        });
         if !reuse_pilot {
-            app.init_resource::<handoff::Handoff>().add_systems(Update, (handoff::leave, handoff::reveal.after(world::loading_gate), handoff::hold_restore.after(handoff::reveal)));
+            app.init_resource::<handoff::Handoff>().add_systems(Update, (handoff::leave::<crate::coop::HoldLeave>, handoff::reveal::<crate::world::Streamer>.after(world::loading_gate), handoff::hold_restore.after(handoff::reveal::<crate::world::Streamer>)));
             handoff::add_end_now(&mut app);
             // A load's new run lowers the old window's cover (handoff/cover.rs).
             app.add_systems(Last, handoff::lower_cover);
@@ -3269,38 +3313,7 @@ fn start_days(day: Option<f32>, sky_day: Option<f32>, plugins: Option<f32>) -> (
 
 /// The arguments handed to the next run (handoff.rs). Drop flags chosen by the save or
 /// the window, and one-time lobby requests (with the co-op follower). An active host carries its lobby separately.
-fn restart_args(args: &[String]) -> Vec<String> {
-    const VALUED: &[&str] = &[
-        "--load", "--load-refused", "--cell", "--pos", "--heading", "--pitch", "--hour", "--weather",
-        #[cfg(any(test, debug_assertions, feature = "dev-aids"))]
-        "--preview-weather",
-        "--world", "--eye-height", "--size", "--window-at", "--handoff", "--handoff-window", "--adaptive-quality-step", "--host", "--join",
-    ];
-    let follower = args.iter().any(|arg| arg == "--pilot-follow");
-    let mut out = Vec::new();
-    let mut i = 0;
-    while i < args.len() {
-        let a = &args[i];
-        let name = a.split('=').next().unwrap_or(a);
-        // `--pilot-follow` follows a lobby's host, so it goes with `--join` (which it needs).
-        if a == "--new-game" || a == "--menu" || a == "--window-maximized" || a == "--pilot-follow" {
-            i += 1;
-            continue;
-        }
-        // These options require a pilot mode, which the successor no longer has.
-        if follower && matches!(name, "--pilot-fast-voice" | "--pilot-low-render" | "--pilot-no-god" | "--pilot-save-load") {
-            i += 1;
-            continue;
-        }
-        if VALUED.contains(&name) || (follower && matches!(name, "--pilot-speed" | "--pilot-known")) {
-            i += if a.contains('=') { 1 } else { 2 };
-            continue;
-        }
-        out.push(a.clone());
-        i += 1;
-    }
-    out
-}
+use nvf_platform::seams::restart_args;
 
 /// `--graphics`, or its default: vanilla for the test runs, whose pictures, timings and
 /// expectations were made with it, the play default otherwise (graphics.rs).

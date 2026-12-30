@@ -939,6 +939,18 @@ impl script::Host for Data {
         if let Err(e) = self.permit("game.write") {
             return Ok(Err(e));
         }
+        let lower = name.trim().to_ascii_lowercase();
+        let falloff = matches!(lower.as_str(),
+            "nvfsetsoundfalloff" | "nvfsetsoundfalloffbands" | "nvfsetsoundfalloffalpha" |
+            "nvfsetsoundclassfalloff" | "nvfsetsoundclassfalloffbands" | "nvfsetsoundclassfalloffalpha" |
+            "nvfclearsoundfalloff" | "nvfclearsoundclassfalloff" | "nvfclearallsoundfalloffs"
+        );
+        if falloff {
+            if let Err(e) = self.permit("audio.control") {
+                return Ok(Err(e));
+            }
+        }
+        let instance = self.instance_id;
         let on = on.map(|r| self.live_ref(r));
         let args: Vec<types::Value> = args
             .into_iter()
@@ -961,7 +973,14 @@ impl script::Host for Data {
                         .map_or(ParamKind::Any, |sig| sig.returns),
                     _ => ParamKind::Any,
                 };
+                if falloff && game.traits.falloff_owner.is_some_and(|owner| owner != instance) {
+                    return Err(error(ErrorCode::Denied, "another mod owns the sound falloff model"));
+                }
                 let value = host.call_function(game, &name, &ctx, args)?;
+                if falloff {
+                    let active = !game.traits.falloffs.is_empty() || !game.traits.falloff_classes.is_empty();
+                    game.traits.falloff_owner = active.then_some(instance);
+                }
                 bridge::to_wit(value, kind).map_err(Into::into)
             })
             .await)

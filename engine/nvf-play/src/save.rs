@@ -1576,6 +1576,7 @@ fn engine_snapshot(world: &World) -> EngineSnapshot {
         Some(d) => d.active_quest(game),
         None => game.and_then(|g| g.ui.active_quest).map(|q| q.0),
     };
+    e.no_active_quest = e.active_quest.is_none() && game.is_some_and(|g| g.ui.no_active_quest);
     e.coop = world.get_resource::<CoopEngineState>().map(|c| c.0.clone()).unwrap_or_default();
     let hooks = world.resource::<SaveHooks>().0.clone();
     for h in hooks {
@@ -1765,9 +1766,14 @@ fn apply_engine(world: &mut World) {
     }
     if let Some(q) = e.active_quest {
         crate::pipboy::data::DataState::restore_active_quest(world, q);
+    } else if e.no_active_quest {
+        crate::pipboy::data::DataState::restore_no_active_quest(world);
     }
     if let Some(mut falls) = world.get_resource_mut::<crate::falls::Falls>() {
         falls.reset_landing_airtime();
+    }
+    if let Some(mut radio) = world.get_resource_mut::<crate::radio::Radio>() {
+        radio.clear_itr_injected();
     }
     // Before the trigger part, which a save from before #7353 does not have (#8724).
     crate::script_trigger::loading(world);
@@ -2590,6 +2596,7 @@ mod tests {
             magazine_ammo: Some(0x2345),
             chosen_ammo: [(0x1234, 0x2345), (0x1235, 0x2346)].into(),
             active_quest: Some(0x104C1C),
+            no_active_quest: true,
             extra: [("sky".to_string(), serde_json::json!({"weather": "NVWastelandClear"}))].into(),
             coop: vec![CoopEngine { slot: 3, third_person: true, distance: 90.0, sneak: true, always_run: false, flashlight: true, magazine: Some((0x1235, 2)) }],
         };
@@ -2599,6 +2606,24 @@ mod tests {
         let minimal = serde_json::to_string(&EngineSnapshot { format: ENGINE_FORMAT.into(), ..default() }).unwrap();
         assert!(!minimal.contains("coop"));
         assert!(!minimal.contains("chosen_ammo"));
+        assert!(!minimal.contains("no_active_quest"));
+    }
+
+    /// #10773: no quest active by choice is in the save; a page that has only not picked one
+    /// yet is not that.
+    #[test]
+    fn a_save_says_when_no_quest_is_active_by_choice() {
+        let mut world = World::new();
+        world.init_resource::<SaveHooks>();
+        world.init_resource::<crate::pipboy::data::DataState>();
+        world.insert_resource(ScriptState::over_no_plugins());
+        assert!(!engine_snapshot(&world).no_active_quest);
+        world.resource_mut::<ScriptState>().rt.as_mut().unwrap().game.ui.clear_active();
+        let e = engine_snapshot(&world);
+        assert_eq!((e.active_quest, e.no_active_quest), (None, true));
+        world.resource_mut::<ScriptState>().rt.as_mut().unwrap().game.ui.force_active(fnv_sim::FormId(0x104C1C));
+        let e = engine_snapshot(&world);
+        assert_eq!((e.active_quest, e.no_active_quest), (Some(0x104C1C), false));
     }
 
     #[test]
