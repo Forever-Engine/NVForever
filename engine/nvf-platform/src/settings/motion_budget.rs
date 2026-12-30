@@ -3,7 +3,7 @@
 //! cache folder. No guest setter; an absent mod host stays absent.
 use bevy::prelude::*;
 use nvf_play::settings::{add_choice_list, ChoiceList, Setting};
-use nvf_play::codemod_p4a::{Phase4aBridge, DEFAULT_MOTION_WORKERS};
+use nvf_codemods::codemod_p4a::{Phase4aBridge, DEFAULT_MOTION_WORKERS};
 
 /// Frame time choices, milliseconds (both motion stages and all motion mods together).
 const FRAME_MS: [u64; 5] = [2, 3, 4, 6, 8];
@@ -23,9 +23,9 @@ struct PlayerMotionBudget {
 impl Default for PlayerMotionBudget {
     fn default() -> Self {
         Self {
-            frame_ms: nvf_play::codemod_p2a::fnv_codemod::phase4a::DEFAULT_MOTION_BUDGET_MS,
+            frame_ms: nvf_codemods::codemod_p2a::fnv_codemod::phase4a::DEFAULT_MOTION_BUDGET_MS,
             workers: DEFAULT_MOTION_WORKERS,
-            cache_mib: nvf_play::codemod_p2a::fnv_codemod::mod_cache::MAX_CACHE_TOTAL_BYTES / MIB,
+            cache_mib: nvf_codemods::codemod_p2a::fnv_codemod::mod_cache::MAX_CACHE_TOTAL_BYTES / MIB,
         }
     }
 }

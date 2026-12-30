@@ -40,7 +40,9 @@
 //! own rule is not known; docs/spec-notes/nif.md §6 "Soft intersections"]. Where the
 //! shape lies along that surface (its facing within about 25° of the surface's, both
 //! taken from screen derivatives) it is not faded, so light pools and grime cards laid on
-//! a floor or wall stay. One rule for every such shape, not a setting per model. The same
+//! a floor or wall stay; not so for a volume of several panels (light rays, a lamp's beam:
+//! [`SOFT_VOLUME`]) on a round surface (a head, a limb: `roundness_behind` in the shader),
+//! whose triangles face every way and would each fade or stay by themselves (#8594). One rule for every such shape, not a setting per model. The same
 //! shapes fade out near the eye (gone within 8 units, whole from 32: `NEAR_FADE_GONE`,
 //! `NEAR_FADE_FULL` in the shader), so a beam the camera runs through is not cut along the
 //! near plane [design, #5500].
@@ -1009,7 +1011,9 @@ pub struct NifSurface {
     pub fire_period: f32,
     /// Unlit emissive rules: x 1 skips the image-space scale; y holds each light channel
     /// to that value on the soft path (0: no hold), below 0 a blended particle system whose
-    /// whole alpha counts twice (`crate::particles`, #10052); z 1: the vertex colours are display
+    /// whole alpha counts twice (`crate::particles`, #10052), and on a lit shape y above 0
+    /// takes a driven glow map to display values (nvforever `emittance.rs`
+    /// `glow_map_in_display`); z 1: the vertex colours are display
     /// values, made linear per fragment (`nif_spawn::unlit_vertex_colors`), z 2 the same of an
     /// additive shape, by the power [`add_display`] takes back (#9699), z below 0 a
     /// blended particle system, its colours linear already, with how
@@ -1087,7 +1091,8 @@ pub struct NifSurface {
     /// units over which the shape fades out towards the opaque surface behind it, 0 for
     /// none; y the shape's largest side in its own units ([`soft_distance`]'s extent),
     /// stored only for a billboard glow card whose scale no clip animates
-    /// (`nif_spawn::billboard_glow_card`), 0 for every other shape; z the scale its model
+    /// (`nif_spawn::billboard_glow_card`), [`SOFT_VOLUME`] for a volume of several panels,
+    /// which fades on a round surface too, 0 for every other shape; z the scale its model
     /// gives the shape, from the model's root, stored by the model loader where y is (0
     /// otherwise). With y and z the shader scales the fade by the reference's scale
     /// ([`placed_soft_distance`]); without them x is used as it is. w unused.
@@ -1125,6 +1130,10 @@ pub struct NifSurface {
     /// kept for shapes that may take one, so a change of diffuse can apply the new one's set
     /// or go back; `None` for every other material. CPU only.
     pub legacy: Option<crate::authored::LegacyLook>,
+    /// What a lit shape with External Emittance, a glow map and a black emissive colour of
+    /// its own glows with once a reference's emittance source drives it (`nif_spawn::shape_outside_glow`,
+    /// nvforever `emittance.rs`); `None` on every other shape and on a driven copy. CPU only.
+    pub outside_glow: Option<OutsideGlow>,
     /// Path only until an external emissive track drives this actor shape.
     pub actor_clip_glow_path: Option<std::sync::Arc<str>>,
     /// The active track owns the emissive binding and clears it when the track ends.
@@ -1186,6 +1195,16 @@ pub struct NifSurface {
     /// after the water ([`refracts_after_water`]); nor does it, alone before them, make
     /// them a copy of their own (`transmission_reader_draws_nothing`).
     pub transmission_anchor: bool,
+}
+
+/// The glow a shape has only under an emittance source ([`NifSurface::outside_glow`]).
+#[derive(Clone, Debug, PartialEq, Reflect)]
+pub struct OutsideGlow {
+    /// The emitted light the shape would have were its emissive colour white: its multiplier,
+    /// in the values its blending takes. The source's colour scales it.
+    pub level: f32,
+    /// Its glow map.
+    pub mask: Handle<Image>,
 }
 
 /// What a blended shape's solid core ([`NifSurface::solid_core`]) is made from: its base
@@ -1263,6 +1282,10 @@ pub fn soft_distance(extent: f32) -> f32 {
     }
     (extent * SOFT_SIZE_SHARE).clamp(1.0, SOFT_DISTANCE)
 }
+
+/// In the place of a soft shape's side ([`NifSurface::soft`]'s y): not a billboard glow card
+/// but a volume of several panels (`nif_spawn::soft_volume`, #8594).
+pub const SOFT_VOLUME: f32 = -1.0;
 
 /// How far the scale a shape is drawn at may be from the scale its model gives it and
 /// still count as the same: within it the stored distance is used as it is, so a world
@@ -1418,6 +1441,7 @@ impl Default for NifSurface {
             lod_terrain: false,
             metal_gain: 0.0,
             legacy: None,
+            outside_glow: None,
             actor_clip_glow_path: None,
             actor_clip_glow_image: None,
             height_overlay: false,

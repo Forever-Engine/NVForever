@@ -14,6 +14,7 @@ toml = { version = "1", default-features = false, features = ["parse", "serde", 
 clap.workspace = true
 nvf-assets.workspace = true
 nvf-play.workspace = true
+nvf-codemods.workspace = true
 nvf-build.workspace = true
 fnv-install.workspace = true
 fnv-save.workspace = true

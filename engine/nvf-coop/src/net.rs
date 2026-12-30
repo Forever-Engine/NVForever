@@ -1546,6 +1546,12 @@ impl Session {
         self.state = Some(state);
     }
 
+    /// This game's player is in no world (its main menu): its last state is not sent on, so
+    /// the others hear no place of it, only that it is there ([`Msg::Ping`]).
+    pub fn clear_state(&mut self) {
+        self.state = None;
+    }
+
     /// Sets this game's build version and active plugin load order for pre-join diagnostics.
     /// When the peer also supports [`features::JOIN_DIAG`], build and load-order mismatches are
     /// rejected before joining the world.
@@ -3630,6 +3636,11 @@ impl Link {
 
     pub fn set_state(&self, state: PlayerState) {
         self.with(|s| s.set_state(state));
+    }
+
+    /// [`Session::clear_state`].
+    pub fn clear_state(&self) {
+        self.with(|s| s.clear_state());
     }
 
     /// [`Session::set_join_profile`].
@@ -6721,6 +6732,29 @@ mod tests {
         assert_eq!(say(&[at(6_000)]), 0);
         assert_eq!(say(&[hello, encode(&Msg::Ping)]), 1, "a new run still choosing its save");
         assert_eq!(say(&[at(1)]), 0, "already told");
+    }
+
+    /// #10895: a guest back on its main menu is still there, but tells no place any more.
+    #[test]
+    fn a_cleared_state_is_not_sent_on() {
+        let (_hub, mut host, mut a, mut clock) = host_with_raw_guest();
+        let mut states = |a: &mut Session| {
+            let mut n = 0;
+            for _ in 0..20 {
+                clock += Duration::from_millis(100);
+                a.tick(clock);
+                host.tick(clock);
+                let seen = host.take_events();
+                assert!(!seen.iter().any(|e| matches!(e, Event::Lost(_))), "in touch");
+                n += seen.iter().filter(|e| matches!(e, Event::State { id: 1, .. })).count();
+            }
+            n
+        };
+        a.set_state(state(1.0));
+        assert!(states(&mut a) > 5, "the last one again and again");
+        a.clear_state();
+        states(&mut a);
+        assert_eq!(states(&mut a), 0);
     }
 
     /// A host link set quiet (its game restarting for a load, split screen's lobby) goes

@@ -2071,7 +2071,7 @@ pub struct ControlInput<'w, 's> {
     pub live_tool: Option<Res<'w, crate::live_tool::LiveTool>>,
     /// A screen in the world has its controls' keys and buttons ([`AskHold`]), paired with
     /// Code Mods 0.2 per-frame vanilla control intercepts ([`ControlConsumeState`]).
-    pub ask: (Option<Res<'w, AskHold>>, Option<Res<'w, crate::codemod_p2b::ControlConsumeState>>),
+    pub ask: (Option<Res<'w, AskHold>>, Option<Res<'w, crate::codemod_hooks::ControlConsumeState>>),
     /// The vanity camera's double tap on the keyboard ([`KeyTaps`]).
     pub taps: Option<Res<'w, KeyTaps>>,
     /// The controller's classic V.A.T.S. screen holds its own buttons

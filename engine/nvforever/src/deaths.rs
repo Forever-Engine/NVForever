@@ -166,7 +166,7 @@ fn show_hits_and_deaths(
     mut actors: Query<Living, Without<Dying>>,
     world: Option<Res<WorldData>>,
     actor_world: Option<Res<crate::actors::ActorWorld>>,
-    mut motion: Option<ResMut<nvf_play::codemod_p4a::MotionFrame>>,
+    mut motion: Option<ResMut<nvf_codemods::codemod_p4a::MotionFrame>>,
     (vats, kill_cam, mut dismembered): (Option<Res<nvf_play::vats_mode::VatsMode>>, Option<Res<nvf_play_photo::kill_cam::KillCam>>, MessageReader<nvf_play::dismember::Dismembered>),
     mut alive: Local<std::collections::HashMap<u32, (f32, f32)>>,
 ) {
