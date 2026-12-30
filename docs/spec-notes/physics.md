@@ -605,7 +605,7 @@ are fixed, but how many run per frame depends on frame times).
 NPCs and corpses at rest on the terrain in exteriors going through it, the same creatures at
 the same spots on many installs [observed: player reports, build 0.7.0, issue #2753]; the
 safety nets (`dropped 0x… fell through the world`, 10,000 units under the drop point, and
-the ragdoll's `fell through at`, 150 under the terrain under its first bone) put them back.
+the ragdoll's `fell through at`, 150 under the terrain) put them back.
 Synthetic fnv-phys experiments did not reproduce it (square reloads, waking, the contact
 shell, characters, slow motion, shots, blasts). Diagnostic lines (`engine/nvf-play`
 `phys/sinking.rs` [design, #2753]): `dropped 0x… woke after resting S s … touching …` when a
@@ -613,9 +613,10 @@ resting drop moves again, with what its colliders touch; `dropped 0x… sank: �
 actor … sank: bone …` once, the first frame a body's centre is more than 20 units under the
 terrain at its own x, y, with its speed, its rest or settle state, every collider a ray finds
 straight down there (whether the terrain collider is in place where the surface says) and,
-for a drop, what it touches. A ragdoll `fell through` line with no `sank` line before it is
-the guard's reading on a slope (it measures under the first bone), not a body under the
-ground. Smoke probes `sinking-drop-*-spot` and `sinking-corpse-*-spot` run at the reported
+for a drop, what it touches. In logs from before #9270 a ragdoll `fell through` line with no
+`sank` line before it is the guard's reading on a slope (it measured the lowest bone against
+the terrain under the first one), not a body under the ground; it now measures each bone at
+its own x, y (ragdoll.md §4, Guard). Smoke probes `sinking-drop-*-spot` and `sinking-corpse-*-spot` run at the reported
 spots.
 
 What the probes found [observed: smoke runs of 241f1581d, 2026-11-18, logs in the session's
@@ -724,8 +725,24 @@ display case, and a resting dropped item not woken by `SetPos` (§4.3, `pc_drop_
   added asleep before the next step and puts them back to sleep (`update_queries`). They
   wake when a body moves against them (the player, an actor, another item falling), when
   they are struck (shots, explosions: `push_ref`, `push_dynamic`) or when a body they
-  touch is removed (an item picked up from under them) [observed: fnv-phys tests
-  `clutter_added_asleep_*`]. Dropped items (§4.3) are added awake, as before.
+  touch is removed (an item picked up from under them; not one that is disabled, next)
+  [observed: fnv-phys tests `clutter_added_asleep_*`]. Dropped items (§4.3) are added
+  awake, as before.
+- **A support that is disabled leaves what rests on it in the air** (#9337). In the
+  original three tables of Doc Mitchell's house were disabled by a script with loose
+  things on them, one of them a hat the script had dropped there: the things' heights did
+  not change by 0.001 unit in 600 frames [observed: job p66a_support_disabled_9337,
+  2026-12-26]. So a loose reference's body that is asleep when the reference under it is
+  disabled (by itself or through its enable parent) stays asleep
+  (`PhysWorld::remove_ref_leaving_rest`; it is never woken, for even one step awake
+  dropped it 0.1 unit [observed: smoke `ttw-jury-street-pot-disabled`, 2026-12-29]); it wakes as above, by a hit, a push, a grab or
+  a body moving into it, and then falls. One still awake goes on falling. **Not
+  measured**, and left as it was: a support that is taken, deleted or destroyed by damage
+  (a destruction stage's Disable too, `Game::disabled_by_damage`), and a ragdoll lying on
+  what is disabled, wake what rests on them; so does a disabled support when another
+  one under the same thing is taken at the same moment [design]. A support disabled and then marked for deletion
+  counts as disabled [hypothesis]. TTW's Fort Constantine helmet, over the suit's stand,
+  is the player report behind it; the rule was not checked there in the original.
 - A placed **item** (WEAP, ARMO, AMMO, MISC, ALCH, BOOK, KEYM, NOTE, IMOD, CHIP, CMNY,
   CCRD) whose model is **two or more dynamic bodies** and nothing else (the teddy bear:
   six on five limited hinges) is joined into **one rigid dynamic body**, as a dropped one
@@ -1701,6 +1718,10 @@ input gets the same step from the controller, so the hold only differs when the 
 the world changed during the third of a second; the test shows the same steps held and
 not held in the groove, and none held walking up steps, along a wall, into a steep ramp
 and into a corner.
+The input did change under the stuck rule: its detours last 0.6 s and lost up to a third of
+a second each to the hold (issue #10285). So a held character asked to go more than 30
+degrees off the way it stuck on makes a full move at once [design]; asked to stand, or
+turning less, it stays held (test `a_held_character_moves_at_once_when_asked_another_way`).
 
 ### 6.2 Rest height after a teleport (arrival rule)
 
@@ -3399,6 +3420,15 @@ sideways where the original walks straight.
   its character stops (dead, restrained or out cold) at (..), walking at N units/s`); the
   body stays where it is drawn and the ragdoll (ragdoll.md) takes over there. Smoke
   `death-stops-character`.
+- **The same for whoever else nobody walks** (#10587) [observed in NVForever: geckos
+  disabled by a script while they ran at the player went on pushing the player, unseen,
+  about 850 units in five seconds]. **Cause** [observed in the code]: the AI stops stepping
+  a disabled or deleted actor too, and its activity also stayed Travelling. An actor that
+  walks out of the loaded area is moved on the navmesh by the low process, so its character
+  went on alone as well. **Now** all of them lose their character in the frame it happens
+  (`Core::drop_characters`; log line `… its character stops (disabled or deleted) at …`),
+  also in mid-fall; one a script moves lost it already, and a co-op guest keeps none for
+  anybody (`Core::follow`). Smoke `disabled-actor-pushes-nobody`.
 - **Item 35** [observed: owner; the nymphs `NVCrGiantMantisNymph` 0x000EF411 in
   `SLNHPStationINT`, Base Scale 0.3, OBND 132 × 102 × 99 unscaled, script
   `CrGiantMantisNymphScript` 0x000EF407: in an interior, `GetDistance player < 50` →
@@ -3980,8 +4010,9 @@ deck.rs`]:
   … under a deck over it: lifted N units onto …`. A saved pose is lifted only past 20 units
   (`SANK_NOTE`), as under the terrain.
 - **The fell-through guard's recovery** lifts a corpse onto what stands on the terrain where it
-  last lay (the first collision a ray finds coming down from 100 units over the terrain,
-  `PhysState::surface_over`: a rock, a road deck) and `LIFT_ABOVE` over it, rather than onto
+  last lay, at each body's own x, y (the first collision a ray finds coming down from 100
+  units over the terrain, `PhysState::surface_over`: a rock, a road deck) and `LIFT_ABOVE`
+  over it, also when the pose it last lay in was stuck in that deck, rather than onto
   the bare terrain, which at Grub n' Gulp lies inside the slab. The guard's trigger stays the
   terrain's: a corpse lying on the terrain under a bridge deck has fallen off it, not through.
 - Not changed: the static triangle meshes are still built without rapier's internal-edge fix

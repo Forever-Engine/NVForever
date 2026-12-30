@@ -219,8 +219,7 @@ pub fn enabled(lo: &LoadOrder, schema: &EsmSchema, p: &Placement, depth: usize) 
 }
 
 /// Marks the root that maps game space (Z up) to Bevy space (Y up).
-#[derive(Component)]
-pub struct WorldRoot;
+pub use nvf_platform::quality_probe::WorldRoot;
 
 /// [design, #5771] The second world root, seamless doors': the staged place (the far side
 /// of the door near the player, drawn ahead) hangs under it as the current place hangs
@@ -3587,7 +3586,8 @@ pub fn spawn_model(
     };
     let mut boards = nvf_assets::model::BakedBillboards::default();
     let mut skins_posed = 0;
-    for (index, s) in model.shapes.iter().enumerate() {
+    // Without the parts a weapon's holder shows (#10622).
+    for (index, s) in model.shapes_at_rest() {
         // A skinned shape of a posed reference: baked in its pose, a mesh of its own (#8961).
         let (mesh, shape) = nvf_play::clutter_pose::shape_mesh(posed.as_ref(), s, &mut models.meshes);
         skins_posed += usize::from(mesh != s.mesh);
@@ -4730,6 +4730,7 @@ pub(crate) mod tests {
             missing_diffuse: None,
             block: 0,
             skin: None,
+            hidden_at_rest: false,
         };
         let glow = shape(Some(1), Affine3A::from_translation(glow_at) * own);
         let stick = shape(Some(0), Affine3A::IDENTITY);

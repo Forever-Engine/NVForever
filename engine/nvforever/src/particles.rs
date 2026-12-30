@@ -89,7 +89,7 @@
 //!   puts them; gravity strength keys from the first sequence only.
 
 use bevy::asset::AssetEventSystems;
-use bevy::camera::primitives::{Aabb, Frustum};
+use bevy::camera::primitives::{Aabb, Frustum, Sphere};
 use bevy::camera::visibility::{NoFrustumCulling, RenderLayers, VisibilitySystems};
 use bevy::ecs::system::SystemParam;
 use bevy::light::NotShadowCaster;
@@ -773,14 +773,25 @@ impl Default for Particles {
     }
 }
 
+/// Populates `out` with the placed reference FormIDs that currently own at least one
+/// live particle system instance (`crate::nif_mirror`), reusing `out`'s allocation
+/// across frames [design, #10864].
+pub(crate) fn placed_ref_set_into(p: &Particles, out: &mut HashSet<u32>) {
+    out.clear();
+    if p.systems.is_empty() || p.instance_refs.is_empty() {
+        return;
+    }
+    out.extend(p.instance_refs.values().copied());
+}
+
 /// The set of placed reference FormIDs that currently own at least one live particle system
 /// instance (`crate::nif_mirror`), built once per frame so watched references without
 /// particles skip scanning `instance_refs` and `systems` [design].
+#[cfg(test)]
 pub(crate) fn placed_ref_set(p: &Particles) -> HashSet<u32> {
-    if p.systems.is_empty() || p.instance_refs.is_empty() {
-        return HashSet::new();
-    }
-    p.instance_refs.values().copied().collect()
+    let mut out = HashSet::new();
+    placed_ref_set_into(p, &mut out);
+    out
 }
 
 /// The live systems of placed reference `r`'s models (each model instance's own,
@@ -920,7 +931,7 @@ impl Plugin for ParticlesPlugin {
     fn build(&self, app: &mut App) {
         configure_draw_set(app);
         app.init_resource::<Particles>()
-            .add_systems(Update, (script_drawn, script_drawn_rig, dropped_addons, staged_addons, emit.after(crate::effect_shaders::sync_player_effects).after(nvf_play::PlaySet::Sync).run_if(nvf_play::photo_mode::view_live), simulate.run_if(nvf_play::photo_mode::view_live), take_basis).chain().after(crate::shot_fx::ShotFxSet))
+            .add_systems(Update, (script_drawn, script_drawn_rig, dropped_addons, staged_addons, emit.after(crate::effect_shaders::sync_player_effects).after(nvf_play::PlaySet::Sync).run_if(nvf_play_photo::photo_mode::view_live), simulate.run_if(nvf_play_photo::photo_mode::view_live), take_basis).chain().after(crate::shot_fx::ShotFxSet))
             .add_systems(PostUpdate, draw.in_set(ParticleDrawSet))
             .add_systems(Last, report);
     }
@@ -1748,6 +1759,24 @@ impl FrameViews {
         let Ok((g, layers)) = views.placed.get(e) else { return true };
         let layers = layers.unwrap_or(&self.layer0);
         layers.intersects(&self.unset_layers) || !outside_every_view(&b, &g.affine(), layers, &self.views)
+    }
+
+    /// Whether some camera may see any of `spheres` (centre in game space, radius) under `e`,
+    /// each on its own and against the near plane too. [`FrameViews::may_see`]'s one box round
+    /// them all, wide and close behind a camera, crosses all four of the sides it looks at and
+    /// counts as seen. True when in doubt, as there.
+    pub fn may_see_any(&self, spheres: impl IntoIterator<Item = (Vec3, f32)>, e: Entity, views: &ParticleViews) -> bool {
+        let Ok((g, layers)) = views.placed.get(e) else { return true };
+        let layers = layers.unwrap_or(&self.layer0);
+        if self.unsure || layers.intersects(&self.unset_layers) {
+            return true;
+        }
+        let to_world = g.affine();
+        let scale = frame_scale(&to_world);
+        spheres.into_iter().any(|(at, radius)| {
+            let sphere = Sphere { center: to_world.transform_point3(at).into(), radius: radius * scale };
+            !at.is_finite() || self.views.iter().any(|(f, l)| l.intersects(layers) && f.intersects_sphere(&sphere, false))
+        })
     }
 }
 

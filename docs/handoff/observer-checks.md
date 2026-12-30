@@ -398,13 +398,9 @@ engine if needed, and delete the item here.
     ground and a cleared area: the `nvfairport` save (campaign `creature_runs`).
     ([actors §8.9–§8.10](../spec-notes/actors.md), [physics §6.4.2](../spec-notes/physics.md))
 14. **Script rules that differ from the wiki.**
-    - A call on an empty ref is skipped — partly answered 2026-10-31 (o5_00): in a
-      function script run through xNVSE's CallFunction, `rE.GetDisabled` on an unset
-      `ref`, alone or as an `if` condition, let the script go on (the next line ran). Ours
-      stopped the script (scripts.md §4.2). An object script run by the game goes on too:
-      the Nellis artillery trigger's script makes such a call every frame and the
-      original's barrage fires (issue #1600). Ours goes on since 2026-11-05. Still open:
-      a quest script.
+    - A call on an empty ref: answered (o5_00, p169 to p172, p180, p196, p197; #10551, #10586). On a
+      line of its own it stops a quest script and not an object's; ours follows
+      ([scripts §4.2](../spec-notes/scripts.md)).
     - Return ends one block only.
     - Scripted items in other inventories don't run.
     - Message boxes don't freeze the player, and MenuMode 1002 is our guess.
@@ -1510,6 +1506,11 @@ north-north-west until they rest; wind.md §2). Open:
     §4.) Force HVDustStorm (127) and then load the save (or `coc` away and back) so the
     tumbleweeds wake under it; compare their speeds with o27_tumble's 150–210 units a
     second under 50. Then watch one at rest for an hour of game time at TimeScale 30.
+    Answered [observed, 2026-11-25, job o32_tumble]: a dust storm's 127 rolls them no
+    faster than the usual 50 (wind.md §2.1), so NVForever rolls them at 200 units a second
+    in any windy weather (#4924). They do start again without a load, rarely: one wake in
+    an hour, three at once, no actor near. What woke them is observer check
+    1401-what-wakes-a-tumbleweed.
 95. **Holotapes: subtitles and the radio.** (P2; holotapes.md §3, #986.) Tried
     2026-11-06 (o27_holotape, `nvfairport`): the job gives VMQ01BeagleJournalNote and
     waits; the Pip-Boy was to be driven by hand (computer use) with the game's sound
@@ -1993,17 +1994,24 @@ Fallout Behavior, Weapon Drawn, Continue During Combat).
 
 ## Added 2026-11-12 (the versions the built-in extender plugins report)
 
-119. **What do GetPluginVersion and IsDLLLoaded answer for the plugins NVForever builds
-    but never read a version of?** (P2; ext-version.md §5, §6.) NVForever now reports SUP,
-    JIP PP LN, AnhNVSE, NX, CacheUI and hNVSE as installed, the first four at a
-    placeholder version (9999) because no page names one and none was read [design]. With
-    each plugin installed, one runtime query per name: `GetPluginVersion "SUP NVSE Plugin"`,
-    `"JIP PP LN"`, `"AnhNVSE"`, `"Extensions for NVSE"`, `"CUI"`,
-    `"hNVSE"`; and for the plugins whose registered name no page gives (ITR, One111,
-    ppNVSE, vheyes-nvse), the name each prints in `nvse.log` and its version. In the same
-    run `IsDLLLoaded` with each plugin's file name without `.dll`, for
-    `fnv_extender::nvse_plugins::DLLS`, which still lists only the five plugins of the first
-    probe install.
+119. **[PARTIALLY RESOLVED 2026-12-28] What do GetPluginVersion and IsDLLLoaded answer
+    for the built-in extender plugins?** (P2; ext-version.md §5, §6.) Observed live in
+    isolated FNV 1.4.0.525 + xNVSE 6.4.9 staging runs (catalog
+    `tools/capture/nvse/catalogs/extender_plugin_versions_observed.json`, zero
+    DLL/PDB/source consulted): `SUP NVSE Plugin` (855), `AnhNVSE` (131),
+    `ClimateControl` (0), `MLF` (7), `ttw_nvse` (333), `Book Menu Restored` (1),
+    `pn_nvse` (2), `JIP PP LN` (observed `57.54`; reported at `57.55` `[design]` to
+    satisfy `>= 57.54` dependents while avoiding `> 57.30 && <= 57.54` incompatibility
+    gates such as MCM Extender 1.6.3 `Data\NVSE\Plugins\Scripts\gr_MCMExtender.txt`
+    line 34, overridable via `[PluginVersions]` in `NVForever.ini`), `Extensions for
+    NVSE` (20), `Plugins+` (17600), `CacheUI` (125; observed `"CUI"` `-1`, legacy wiki
+    alias `"CUI"` retained at `120` `[design]`), `One One One One` (120), and
+    `vheyes-nvse` (22), plus bare `IsDLLLoaded` stems (`1` bare, `0` with `.dll`) for
+    each of those plugins. Zero `9999` (`PresentUnversioned`) placeholders remain in
+    `PLUGINS`. **Still open to observe:** `GetPluginVersion "hNVSE"` (`120` remains
+    `[documented]` from GECK wiki `"added in 1.2"`) and `IsDLLLoaded` for `ui_organizer`,
+    `improved_console`, `hnvse`, `engineoptimizations`, `highreslocalmaps`,
+    `nvse_stewie_tweaks`, and `yui` (tagged `[hypothesis]` in `nvse_plugins.rs`).
 
 ## Added 2026-11-12 (created actors' editor location, issue #2278)
 
@@ -4461,4 +4469,3 @@ capture setup, so every part of a check that needs an interior is still open.
      10 % health (`SetEquippedCurrentHealth <points> 5`): the card's DAM and DPS. Ours
      moves the card to the heading's figure if (a) shows the card falling below half
      condition [hypothesis: the issue's "done when"].
-

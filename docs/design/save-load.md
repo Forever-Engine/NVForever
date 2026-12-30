@@ -391,7 +391,7 @@ restore dropped effects. See [timed aid settlement](../spec-notes/aid-endurance-
   main menus) starts NVForever again with the same arguments and `--load` (those the save decides left out),
   so a save always lands in a world built fresh from the plugins and nothing of the run
   before carries over.
-- **The change of run is hidden** (`engine/nvforever/src/handoff.rs`) [design, owner
+- **The change of run is hidden** (`engine/nvf-platform/src/handoff.rs`) [design, owner
   2026-10-16: the window closing and another opening was jarring; owner 2026-11-01,
   #1357: the two runs no longer overlap for the whole load]: the old run puts a loading
   screen up (its picture one for the save's place) and holds the game, then starts the

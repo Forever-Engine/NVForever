@@ -51,8 +51,13 @@ ask the original executable to look in a second folder.
   archive no active plugin owns is not mounted.
 - Folder on/off and the launcher's order are applied only through `--mod-layer`.
   A start that was not given those arguments layers every mod folder in name
-  order. On/off is not applied on that path, because the game does not read
-  `mod-order.txt` (code: `plugins::mod_folder_layers`).
+  order, leaving out hidden folders, `skip_plugin_dir`, and `not_a_mod_folder`
+  (maintainer decision on #7235, 2026-12-29). On/off is not applied on that
+  path, because the game does not read `mod-order.txt` (code:
+  `plugins::mod_folder_layers`).
+- [design] Files and directories whose name ends in `.mohidden` (case-insensitive)
+  are skipped during loose-file VFS indexing, nested archive/plugin scans, and
+  `fnv-game::mod_files` disk queries (maintainer decision on #7235, 2026-12-29).
 - (code: `Layout::mod_roots`, `Vfs::open_for_plugins_layered` and
   `plugins::plugin_path_in`) A start with `--mo2` is as on main: each enabled
   mod folder of that instance, then its overwrite folder. A plugin is taken from

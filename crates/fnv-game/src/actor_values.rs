@@ -306,6 +306,11 @@ impl<'a> Game<'a> {
         if &def.sig != b"CREA" {
             return None;
         }
+        self.turning_speed_of(id)
+    }
+
+    /// The Turning Speed of the creature definition `id` itself.
+    pub(crate) fn turning_speed_of(&self, id: FormId) -> Option<f32> {
         crate::live_reads::record_value(self, id, "TNAM", "").and_then(|v| v.num().ok()).map(|v| v as f32)
     }
 

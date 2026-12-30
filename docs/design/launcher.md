@@ -76,7 +76,7 @@ Graphics, the launcher on High performance [design].
   (`crates/nvf-settings-layout/default-menu.json`, #9903): the page as a player's start on a
   fresh install registers it. A test of the game builds that registry without game data and
   fails when the file is not it, saying how to write it again
-  (`engine/nvforever/src/settings/default_menu.rs`). A row in neither goes by the value in the INI: `1`/`0` a switch, `0.50` a
+  (`engine/nvforever/src/platform_rows/default_menu.rs`). A row in neither goes by the value in the INI: `1`/`0` a switch, `0.50` a
   slider (as a percentage, or the step's words for Difficulty; the words can be typed into it too), anything else text; Kill camera, V.A.T.S. style and the Display rows (Resolution as a Window and a Full screen
   list of the chosen display's sizes, Monitor from the displays Windows lists, Display sync,
   Frame rate limit; `src/display.rs`, words and values the game's)
@@ -376,17 +376,29 @@ Graphics, the launcher on High performance [design].
   the window only polls, never waits. A game that ended for a lost graphics device (the
   engine's own log lines for it, or a crash report it wrote since the start) is said as a
   graphics driver error, in our own words; one that crashed inside an overlay another program
-  put into it (ReShade, RivaTuner, GPU Tweak III) names it and says what to do (#9767); one that
+  put into it (ReShade, RivaTuner, GPU Tweak III) names it and says what to do (#9767), and so
+  does one that crashed inside Qualcomm's graphics driver on Windows on Arm (#10017); one that
   ended with `0xC0000006` says that a file could not be read back from the disk and to check
   the drive (#9936). A program the game started that keeps the pipe
   open delays the end by at most 2 s. While only the game runs the window is not woken
   every second; the watch asks for a repaint when the game ends (#6520 [hypothesis]: a
   window drawing through OpenGL while the driver is reset for the game may stop answering).
 
+## Spacing
+
+[design] Without a custom style, the launcher keeps little empty space, so that more of a page shows
+at once and all ten entries of the side bar fit in the smallest window (900x560).
+
+- Rows are 6 points apart; a card has 12 points at its sides and 10 above and below.
+- The top bar is one row, the side bar is 180 points wide and the page's margin is 12 by 8.
+- Controls that belong together share one row, which wraps when the window is too narrow
+  (`app::control_row`).
+- The Code Mods page has "Refresh" beside its search box and keeps room there for "Checking…", so that
+  nothing below moves while it shows.
+
 ## Style spacing
 
-[design] Without a style the launcher keeps its existing layout and spacing (two-line top bar,
-210-point side bar, 42-point nav buttons). A built-in style sets its own sizes (its `metrics`): a
+[design] A built-in style sets its own sizes (its `metrics`): a
 top bar of 64, a side bar of 190 and a page margin of 16 to 20, the least that its frames need. A
 label on a style's button stays 3 points off the frame, or 1 in a row that sets its buttons close
 together (`button_look::room`).
@@ -401,7 +413,7 @@ line-height setting for Markdown text, so the room comes from the font and its s
 
 ## Themes
 
-Three looks, picked from a small dropdown under the top bar's "NVForever" title and switched
+Three looks, picked from a small dropdown beside the top bar's "NVForever" title and switched
 live: **Classic** (the site's gold on dark blue, the default), **Mojave amber** and
 **Phosphor green** (square corners, capital headings, a soft glow and optional scanlines)
 [design: launcher-themes.md, #6749]. The same dropdown holds **Scanlines** (Off, Subtle,
@@ -529,7 +541,9 @@ on fixture folders and a fixture zip/tar.gz (no real release is downloaded by an
 - **Which file.** The archive for this build's target, by the exact name the release workflow
   packs (`.github/workflows/release.yml`): `NVForever-<tag>-x86_64-pc-windows-msvc.zip` on
   Windows, `NVForever-<tag>-x86_64-unknown-linux-gnu.tar.gz` on Linux. Another system, or a
-  release without that file, gets the release page only.
+  release without that file, gets the release page only. A launcher that runs from the AppImage
+  takes `NVForever-x86_64.AppImage`, which is not unpacked: the file itself is replaced, by the
+  steps in linux-appimage.md, "Self-update", in place of the swap below.
 - **Integrity.** Every release carries `SHA256SUMS.txt` (the publish job's `sha256sum *`). The
   launcher reads it first, hashes the archive as it arrives and compares; no list, no line for
   the archive, or a different hash: nothing is installed (the partial file is deleted). This
@@ -627,7 +641,7 @@ on fixture folders and a fixture zip/tar.gz (no real release is downloaded by an
   a launcher that is not the one the key asks for hands over to the other when it is
   installed (`hand_over_to_wanted_channel`; never after `--channel`, `--updated` or
   `--rolled-back`). On Nightly the version is the build id (`20261212.1`), shown as
-  "Nightly 12 Dec 2026" with a NIGHTLY mark; its updater compares build ids and keeps one
+  "Nightly 12 Dec 2026" in the theme's accent colour with a hover note; its updater compares build ids and keeps one
   previous nightly as `update/previous/v<build id>/`. The nightly's Version card also has
   **Choose a nightly…** (#8081): every nightly still published on NVForever-Nightly (the
   newest 7), newest first, the running one marked; the kept one rolls back at once, any other
