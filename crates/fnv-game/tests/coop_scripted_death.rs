@@ -19,6 +19,7 @@ const QUEST: FormId = FormId(0x900);
 const SCRIPT: FormId = FormId(0x901);
 const BEEPS: FormId = FormId(0x801);
 const NEAR: FormId = FormId(0x802);
+const TOKEN: FormId = FormId(0x903);
 /// The fuse's length, seconds.
 const FUSE: f64 = 2.0;
 
@@ -122,7 +123,8 @@ fn fixture_with_result(source: &str, result: &str) -> Fixture {
         q.push(sub(b"NNAM", z("Made up")));
     }
     let quest = record(b"QUST", 0, QUEST.0, &q);
-    let bytes = [tes4(), top(b"GLOB", &globals), top(b"NPC_", &player), top(b"SCPT", &script_record(&table, source)), top(b"QUST", &quest)].concat();
+    let token = record(b"MISC", 0, TOKEN.0, &[sub(b"EDID", z("SynthToken")), sub(b"DATA", vec![0; 8])]);
+    let bytes = [tes4(), top(b"GLOB", &globals), top(b"MISC", &token), top(b"NPC_", &player), top(b"SCPT", &script_record(&table, source)), top(b"QUST", &quest)].concat();
     let plugins = vec![Plugin::parse(&bytes, "SyntheticScriptedDeath.esm".into()).unwrap()];
     let lo = LoadOrder::new(&plugins).unwrap();
     let schema = Schema::load_dir(root.join("fnv")).unwrap();
@@ -1078,4 +1080,170 @@ fn a_later_quest_delay_wins_over_the_killing_runs_change() {
         g.resurrect_coop_player();
         assert_eq!(g.quest_state(QUEST).delay, later.or(Some(2.0)));
     }
+}
+
+#[test]
+fn a_rolled_back_stage_never_enters_a_guests_save_or_blocks_the_next_offer() {
+    let mut f = fixture_of(WAITING);
+    f.data.quests.get_mut(&QUEST).unwrap().flags |= fnv_game::quest::ALLOW_REPEATED_STAGES;
+    let mut g = game(&f, true);
+    let guest = fnv_game::coop_joint::JointGuest { character: 7, on: true, ..Default::default() };
+    g.coop_joint_guests.insert(FormId(0x904), guest);
+    play_until_dead(&mut g);
+    assert!(g.quest_state(QUEST).stages_done.contains(&20));
+    assert!(g.take_joint_offers().is_empty());
+    assert!(!g.coop_presence.was_there(QUEST, 20, 7));
+    assert!(g.set_stage(QUEST, 20), "an independent repeat runs but still has no lasting done bit");
+    assert!(g.take_joint_offers().is_empty());
+    assert!(g.set_stage(QUEST, 40));
+    let offers = g.take_joint_offers();
+    assert_eq!(offers.len(), 1);
+    assert_eq!(offers[0].stage, 40);
+    assert!(offers[0].prior.is_empty());
+    let mut client = game(&f, true);
+    let own = client.quests.clone();
+    client.take_joint_offer(&own, &offers[0]).unwrap();
+    assert!(client.player.claims.claimed(QUEST, 40));
+    assert!(!client.player.claims.claimed(QUEST, 20));
+    g.resurrect_coop_player();
+    assert!(!g.snapshot().coop_presence.was_there(QUEST, 20, 7));
+    assert_eq!(g.quest_state(QUEST).stages_done.into_iter().collect::<Vec<_>>(), [40]);
+    assert!(g.set_stage(QUEST, 20));
+    assert_eq!(g.take_joint_offers()[0].prior, [40]);
+}
+
+#[test]
+fn reversible_endings_do_not_latch_on_guests_or_count_twice() {
+    use fnv_game::misc_stats::QUESTS_COMPLETED;
+    for failed in [true, false] {
+        let mut f = fixture();
+        let flag = if failed { fnv_game::quest::STAGE_FAIL } else { fnv_game::quest::STAGE_COMPLETE };
+        let stages = &mut f.data.quests.get_mut(&QUEST).unwrap().stages;
+        stages.get_mut(&10).unwrap()[0].flags = flag;
+        stages.get_mut(&20).unwrap()[0].flags = flag;
+        let mut g = game(&f, true);
+        g.coop_rewards.on = true;
+        let count = g.misc_stat(QUESTS_COMPLETED);
+        assert!(g.set_stage(QUEST, 10));
+        assert!(g.story_view().quests[&QUEST].ended);
+        assert!(g.coop_rewards.ended.is_empty(), "an irreversible QuestEnded escaped");
+        g.resurrect_coop_player();
+        assert!(!g.story_view().quests[&QUEST].ended);
+        assert_eq!(g.misc_stat(QUESTS_COMPLETED), count);
+        assert!(g.set_stage(QUEST, 20));
+        assert_eq!(g.coop_rewards.ended, [(QUEST, failed)]);
+        assert_eq!(g.misc_stat(QUESTS_COMPLETED), if failed { count } else { count + 1.0 });
+    }
+}
+
+#[test]
+fn explicit_outcomes_while_down_survive_an_earlier_temporary_ending() {
+    let f = fixture();
+    for (command, failed) in [("CompleteQuest", false), ("FailQuest", true)] {
+        let mut g = game(&f, true);
+        g.coop_rewards.on = true;
+        assert!(g.set_stage(QUEST, 10));
+        assert!(g.quest_state(QUEST).failed);
+        assert!(g.coop_rewards.ended.is_empty());
+        let count = g.misc_stat(fnv_game::misc_stats::QUESTS_COMPLETED);
+        g.coop_rewards.gain(g.frame, 0.0, 7);
+        for _ in 0..2 {
+            g.run_source(&format!("{command} SynthFuseQuest"), Default::default()).unwrap();
+        }
+        g.resurrect_coop_player();
+        let q = g.quest_state(QUEST);
+        assert!(q.completed);
+        assert_eq!(q.failed, failed);
+        assert_eq!(g.coop_rewards.ended, [(QUEST, failed)]);
+        assert_eq!(g.misc_stat(fnv_game::misc_stats::QUESTS_COMPLETED), if failed { count } else { count + 1.0 });
+        if !failed {
+            let due = g.coop_rewards.due(g.frame + fnv_game::coop_rewards::AFTER);
+            assert_eq!(due.len(), 1);
+            assert_eq!((due[0].quest, due[0].caps), (QUEST, 7));
+        }
+    }
+}
+
+#[test]
+fn a_self_reset_cannot_leave_the_killing_wait_on_a_new_instance() {
+    let f = fixture_of("scn SynthFuseScript\nBegin GameMode\nif SynthNear == 1\nplayer.KillActor\nResetQuest SynthFuseQuest\nScriptWait 1\nset SynthBeeps to 9\nendif\nEnd\n");
+    let mut g = game(&f, true);
+    play_until_dead(&mut g);
+    let key = InstKey::Quest { quest: QUEST };
+    assert!(g.jip.waits.contains_key(&key));
+    assert!(!g.instances.contains_key(&key));
+    g.resurrect_coop_player();
+    assert!(!g.jip.waits.contains_key(&key));
+    g.world.set_global(NEAR, 0.0).unwrap();
+    play(&mut g, 2.0);
+    assert_eq!(glob(&g, BEEPS), 0.0);
+}
+
+#[test]
+fn the_next_copy_of_an_item_keeps_its_own_state_and_can_run() {
+    let holder = FormId::PLAYER_REF;
+    let key = InstKey::Item { holder, item: TOKEN };
+    for command in ["RemoveMe", "DropMe"] {
+        let mut f = fixture_of(&format!("scn SynthFuseScript\nint left\nBegin OnAdd\nset left to 3\nplayer.KillActor\nset left to 0\nEnd\nBegin OnEquip\n{command}\nEnd\nBegin GameMode\nset SynthBeeps to 1\nEnd\n"));
+        f.data.form_script.insert(TOKEN, SCRIPT);
+        for revived in [false, true] {
+            let mut g = game(&f, true);
+            g.world.add_item(holder, TOKEN, 1).unwrap();
+            assert!(g.item_event(holder, TOKEN, event::ON_ADD, Some(Value::Ref(holder.0))));
+            assert!(g.is_dead(holder));
+            if revived {
+                g.resurrect_coop_player();
+                assert!(g.scripted_holds.contains_key(&key));
+            }
+            assert!(g.item_event(holder, TOKEN, event::ON_EQUIP, Some(Value::Ref(holder.0))));
+            assert!(!g.instances.contains_key(&key));
+            g.world.add_item(holder, TOKEN, 1).unwrap();
+            g.mark_run(key, Some(SCRIPT));
+            if !revived {
+                g.resurrect_coop_player();
+            }
+            assert_eq!(g.var(key, 1), Value::ZERO);
+            assert!(g.run_event(key, SCRIPT, event::GAME_MODE, None, Default::default()));
+            assert_eq!(glob(&g, BEEPS), 1.0);
+        }
+    }
+}
+
+#[test]
+fn a_normal_raise_keeps_progress_for_the_original_character_and_shares_gains_once() {
+    use fnv_game::misc_stats::QUESTS_COMPLETED;
+    let mut f = fixture_with_result(SOURCE, "player.KillActor\nSetStage SynthFuseQuest 20\nRewardXP 13\n");
+    f.data.quests.get_mut(&QUEST).unwrap().stages.get_mut(&10).unwrap()[0].flags = fnv_game::quest::STAGE_COMPLETE;
+    let mut g = game(&f, true);
+    g.coop_rewards.on = true;
+    let guest = fnv_game::coop_joint::JointGuest { character: 7, on: true, ..Default::default() };
+    let actor = FormId(0x904);
+    g.coop_joint_guests.insert(actor, guest);
+    let count = g.misc_stat(QUESTS_COMPLETED);
+    assert!(g.set_stage(QUEST, 10));
+    assert!(g.is_dead(FormId::PLAYER_REF));
+    let offers = g.take_joint_offers();
+    assert_eq!(offers.len(), 1);
+    assert_eq!(offers[0].stage, 10, "the killing stage itself already stood before the kill");
+    assert!(g.coop_rewards.ended.is_empty());
+    let saved = g.snapshot();
+    assert_eq!(saved.player.misc_stats[&QUESTS_COMPLETED], count + 1.0);
+    assert!(saved.coop_presence.was_there(QUEST, 20, 7));
+    assert!(!g.coop_presence.was_there(QUEST, 20, 7));
+    let replacement = FormId(0x905);
+    g.coop_joint_guests.insert(actor, fnv_game::coop_joint::JointGuest { character: 8, ..guest });
+    g.coop_joint_guests.insert(replacement, guest);
+    g.resurrect_actor(FormId::PLAYER_REF, true);
+    assert_eq!(g.misc_stat(QUESTS_COMPLETED), count + 1.0);
+    assert_eq!(g.coop_rewards.ended, [(QUEST, false)]);
+    let offers = g.take_joint_offers();
+    assert_eq!(offers.len(), 1);
+    assert_eq!(offers[0].stage, 20);
+    assert_eq!(offers[0].to, [replacement]);
+    assert_eq!(offers[0].prior, [10]);
+    assert!(g.coop_presence.was_there(QUEST, 20, 7));
+    assert!(!g.coop_presence.was_there(QUEST, 20, 8));
+    let due = g.coop_rewards.due(g.frame + fnv_game::coop_rewards::AFTER);
+    assert_eq!(due.len(), 1);
+    assert_eq!((due[0].quest, due[0].xp), (QUEST, 13.0));
 }

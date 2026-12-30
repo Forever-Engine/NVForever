@@ -5368,7 +5368,7 @@ impl<'a> Game<'a> {
             EventKind::ItemRemoved { from: FormId::PLAYER_REF, .. } => self.coop_rewards.took_from_player(),
             EventKind::StageSet { quest, stage, .. } => self.coop_rewards.quest_moved(quest, Some(stage)),
             // A co-op host's failed quest, for its guests.
-            EventKind::QuestFailed { quest } if self.coop_rewards.on => self.coop_rewards.ended.push((quest, true)),
+            EventKind::QuestFailed { quest } if self.coop_rewards.on && !self.scripted_teardown(quest) => self.coop_rewards.ended.push((quest, true)),
             _ => {}
         }
         // Caps for the player: part of a completed quest's reward for co-op guests.
@@ -5614,6 +5614,10 @@ impl<'a> Game<'a> {
     ///   finished House quests at VMQHouse's 200; docs/spec-notes/scripts.md §5,
     ///   observer check 8576-fail-stage-after-complete].
     pub fn set_stage(&mut self, q: FormId, stage: i32) -> bool {
+        self.script_run_begins(|g| g.set_stage_in_scope(q, stage))
+    }
+
+    fn set_stage_in_scope(&mut self, q: FormId, stage: i32) -> bool {
         let data = self.data;
         let Some(def) = data.quests.get(&q) else { return false };
         let Some(entries) = def.stages.get(&stage) else {
@@ -5627,7 +5631,6 @@ impl<'a> Game<'a> {
         // Completed before this call, and not by a fail: a Fail Quest flag of this stage
         // leaves it so (above, #8576).
         let was_completed = self.quests.get(&q).is_some_and(|s| s.completed && !s.failed);
-        self.script_run_begins();
         if !self.quest(q).completed {
             self.start_quest(q);
         }
@@ -5682,7 +5685,7 @@ impl<'a> Game<'a> {
                 self.coop_rewards.stage = outer;
             }
             if e.flags & STAGE_COMPLETE != 0 {
-                self.scripted_stage_outcome(q, false);
+                self.scripted_quest_outcome(q, false);
                 let s = self.quest(q);
                 if !s.completed {
                     s.completed = true;
@@ -5700,7 +5703,7 @@ impl<'a> Game<'a> {
             if e.flags & STAGE_FAIL != 0 && was_completed {
                 tracing::info!("quest: {q} stage {stage} has the Fail Quest flag, but the quest was already completed: it stays completed");
             } else if e.flags & STAGE_FAIL != 0 {
-                self.scripted_stage_outcome(q, true);
+                self.scripted_quest_outcome(q, true);
                 // A Fail Quest stage also reads as completed (GetQuestCompleted 1)
                 // [observed: VMS16's fail stage 110, `L5.quest.stage_order`].
                 let s = self.quest(q);
@@ -5718,7 +5721,6 @@ impl<'a> Game<'a> {
         if let Ok(stage) = u16::try_from(stage) {
             self.queue_code_mod_event(crate::code_mod::Event::QuestStage { quest: q, stage });
         }
-        self.script_run_ends();
         true
     }
 
@@ -6058,10 +6060,7 @@ impl<'a> Game<'a> {
     /// Run statements; returns whether the run ended with `Return` (or a function that
     /// acts as one).
     fn exec(&mut self, unit: &'a Compiled, stmts: &'a [Stmt], locals: Locals, ctx: RunCtx) -> bool {
-        self.script_run_begins();
-        let returned = self.exec_at(unit, stmts, locals, ctx, None).0;
-        self.script_run_ends();
-        returned
+        self.script_run_begins(|g| g.exec_at(unit, stmts, locals, ctx, None).0)
     }
 
     /// [`Game::exec`], from the start or (`resume`) after the place a ScriptWait left;
@@ -6107,9 +6106,7 @@ impl<'a> Game<'a> {
     /// Run a result script (quest stage, dialogue, package, terminal): the top-level
     /// statements, with temporary locals.
     pub fn run_result(&mut self, unit: UnitId, ctx: RunCtx) {
-        self.script_run_begins();
-        self.run_result_in_scope(unit, ctx);
-        self.script_run_ends();
+        self.script_run_begins(|g| g.run_result_in_scope(unit, ctx));
     }
 
     /// A stage owns all its entries and flags through the end of SetStage.
@@ -7957,6 +7954,10 @@ impl<'a> Game<'a> {
     /// [`Game::run_event`]; with `coded_only`, only the blocks with a parameter run (the
     /// side menus' `Begin MenuMode 1007` and `1056`, [`Game::side_menu`]).
     fn run_blocks(&mut self, key: InstKey, script: FormId, event: u16, subject: Option<Value>, ctx: RunCtx, coded_only: bool) -> bool {
+        self.script_run_begins(|g| g.run_blocks_in_scope(key, script, event, subject, ctx, coded_only))
+    }
+
+    fn run_blocks_in_scope(&mut self, key: InstKey, script: FormId, event: u16, subject: Option<Value>, ctx: RunCtx, coded_only: bool) -> bool {
         let data = self.data;
         let Some(unit) = data.enabled_script(script) else { return false };
         // SetScriptDisabled and SetScriptEventDisabled (`crate::nvse_jip10`).
@@ -7967,7 +7968,6 @@ impl<'a> Game<'a> {
         if self.scripted_death_holds(key, script, event) {
             return false;
         }
-        self.script_run_begins();
         // The script that killed the player runs on while the player is down.
         if crate::resurrect::per_frame(event) {
             self.scripted_death_goes_on(key);
@@ -8032,7 +8032,6 @@ impl<'a> Game<'a> {
                 self.cast_on_self(FormId::PLAYER_REF, spell);
             }
         }
-        self.script_run_ends();
         self.guest_quest_pass = outer_quest_pass;
         ran
     }
@@ -12666,6 +12665,7 @@ impl<'a> Game<'a> {
             corpses_laid_out: self.corpses_laid_out.clone(),
             actor_picks,
         };
+        self.save_scripted_progress(&mut snap);
         snap.mark_extender_saved();
         snap
     }
@@ -14421,6 +14421,7 @@ mod menu_budget_guard_tests {
 
     fn assert_clean_exec_state(g: &Game<'_>, context: &str) {
         assert_eq!(g.runs_open, 0, "{context}: runs_open leaked");
+        assert_eq!(g.script_runs, 0, "{context}: scripted death owner depth leaked");
         assert_eq!(g.depth, 0, "{context}: depth leaked");
         assert!(g.udf.is_empty(), "{context}: udf stack leaked: len={}", g.udf.len());
         assert_eq!(g.menu_budget_depth, 0, "{context}: menu_budget_depth leaked");

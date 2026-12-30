@@ -247,6 +247,7 @@ pub fn reset_quest(g: &mut Game, ctx: &Ctx, a: &Args) -> Result<Value, String> {
 /// layer5-captures.md §5.3].
 pub fn complete_quest(g: &mut Game, _ctx: &Ctx, a: &Args) -> Result<Value, String> {
     let q = quest(g, a, 0)?;
+    g.scripted_quest_outcome(q, false);
     let s = g.quest(q);
     if !s.completed {
         s.completed = true;

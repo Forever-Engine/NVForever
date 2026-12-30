@@ -126,13 +126,14 @@
 //!   R-ZXBXX3C5, #6104]. [design: a body generated again starts with no death looks.]
 
 use crate::functions::base_of;
+use crate::coop_joint::{CharacterId, SessionPresence, StageOffer};
 use crate::game::{Game, InstKey, Instance};
 use crate::quest::QuestState;
 use fnv_script::vm::Value;
 use fnv_sim::leveled::roll_seed;
 use fnv_sim::FormId;
 use serde::Serialize;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// What the script that killed the player owned just before it did (module notes, "A script's
 /// own death"): kept by [`Game::scripted_death_snapshot`], given back by
@@ -154,11 +155,35 @@ pub struct ScriptedDeath {
     waits: bool,
     /// GetCurrentObjective before this run first touched one of its own objectives.
     previous_objective: Option<i32>,
+    /// One offer per reversible stage, in first-set order. Remember characters,
+    /// since a different guest can occupy the same actor slot before a raise.
+    offers: Vec<(StageOffer, BTreeSet<CharacterId>)>,
 }
 
 impl ScriptedDeath {
     fn owns(&self, key: InstKey) -> bool {
         self.instance.as_ref().is_some_and(|(k, _)| *k == key)
+    }
+
+    /// The live ending that a normal raise would keep and a co-op revive would undo.
+    fn pending_ending(&self, quests: &BTreeMap<FormId, QuestState>) -> Option<(FormId, bool)> {
+        let (q, before) = self.quest.as_ref()?;
+        let live = quests.get(q)?;
+        if live.failed && !before.failed {
+            Some((*q, true))
+        } else if live.completed && !before.completed {
+            Some((*q, false))
+        } else {
+            None
+        }
+    }
+
+    fn keep_presence(&self, presence: &mut SessionPresence) {
+        for (offer, who) in &self.offers {
+            if !who.is_empty() {
+                presence.stages.entry(offer.quest).or_default().entry(offer.stage).or_default().extend(who);
+            }
+        }
     }
 
     /// Take what changed since the run that killed was over, by others, into the copies from
@@ -197,6 +222,11 @@ fn settle_one<T: PartialEq + Copy>(before: &mut T, after: T, now: T) {
     }
 }
 
+fn settle_stages(stages_done: &mut BTreeSet<i32>, after: &QuestState, now: &QuestState) {
+    stages_done.extend(now.stages_done.difference(&after.stages_done));
+    stages_done.retain(|s| now.stages_done.contains(s) || !after.stages_done.contains(s));
+}
+
 /// [`ScriptedDeath::settle`] for a quest: field by field, stage by stage, objective by
 /// objective.
 fn settle_quest(before: &mut QuestState, after: &QuestState, now: &QuestState) {
@@ -210,8 +240,7 @@ fn settle_quest(before: &mut QuestState, after: &QuestState, now: &QuestState) {
     settle_one(delay, after.delay, now.delay);
     settle_one(stage_override, after.stage_override, now.stage_override);
     settle_one(current_stage, after.current_stage, now.current_stage);
-    stages_done.extend(now.stages_done.difference(&after.stages_done));
-    stages_done.retain(|s| now.stages_done.contains(s) || !after.stages_done.contains(s));
+    settle_stages(stages_done, after, now);
     for i in after.objectives.keys().chain(now.objectives.keys()) {
         let (a, n) = (after.objectives.get(i).copied().unwrap_or_default(), now.objectives.get(i).copied().unwrap_or_default());
         if a != n || (!after.objectives.contains_key(i) && now.objectives.contains_key(i)) {
@@ -288,7 +317,7 @@ impl Game<'_> {
 
     fn raise(&mut self, r: FormId, animate: bool, how: Raise) {
         if r == FormId::PLAYER_REF {
-            self.scripted_death = None;
+            self.keep_scripted_progress();
         }
         let was_dead = self.is_dead(r);
         // Generated again: its picks rolled anew (not with ResurrectActor 1
@@ -463,13 +492,22 @@ impl Game<'_> {
     }
 }
 
+/// Keep the owner depth balanced even when the host catches an unwind.
+struct ScriptRun<'g, 'a>(&'g mut Game<'a>);
+
+impl Drop for ScriptRun<'_, '_> {
+    fn drop(&mut self) {
+        self.0.script_run_ends();
+    }
+}
+
 impl Game<'_> {
     /// Synchronize the game with its co-op session. A later lobby starts with no
     /// scripted death or hold carried over.
     pub fn set_coop_game(&mut self, active: bool) {
         self.coop_game = active;
         if !active {
-            self.scripted_death = None;
+            self.keep_scripted_progress();
             self.scripted_holds.clear();
             self.scripted_stage_holds.clear();
         }
@@ -488,17 +526,21 @@ impl Game<'_> {
         }
         let result = ctx.quest.and_then(|_| self.data.unit_by_key.get(ctx.unit.as_ref()).copied())
             .filter(|&u| matches!(self.data.unit(u).unit.owner, fnv_script::UnitOwner::QuestStage { .. }));
-        Some(ScriptedDeath { quest, instance, after: None, owner: self.script_runs, result, waits: false, previous_objective: None })
+        Some(ScriptedDeath {
+            quest, instance, after: None, owner: self.script_runs, result, waits: false, previous_objective: None, offers: Vec::new(),
+        })
     }
 
     /// A run that can kill the player begins: a script's statements, all blocks of an event,
     /// a quest stage with its flags. A nested kill belongs to the innermost such run.
-    pub(crate) fn script_run_begins(&mut self) {
+    pub(crate) fn script_run_begins<T>(&mut self, run: impl FnOnce(&mut Self) -> T) -> T {
         self.script_runs += 1;
+        let guard = ScriptRun(self);
+        run(guard.0)
     }
 
     /// The run of [`Game::script_run_begins`] is over.
-    pub(crate) fn script_run_ends(&mut self) {
+    fn script_run_ends(&mut self) {
         if self.scripted_death.as_ref().is_some_and(|d| d.owner == self.script_runs && d.after.is_none()) {
             self.close_scripted_death();
         }
@@ -526,6 +568,9 @@ impl Game<'_> {
         let key = InstKey::Quest { quest: q };
         self.scripted_holds.remove(&key);
         self.scripted_stage_holds.retain(|&unit, _| self.data.unit(unit).unit.owner.form() != q.0);
+        if let Some(d) = self.scripted_death.as_mut().filter(|d| d.quest.as_ref().is_some_and(|(id, _)| *id == q)) {
+            d.offers.clear();
+        }
         if let Some(d) = self.scripted_death.as_ref().filter(|d| {
             let stage = d.result.is_some() && d.quest.as_ref().is_some_and(|(id, _)| *id == q);
             d.after.is_some() && (d.owns(key) || stage)
@@ -535,6 +580,15 @@ impl Game<'_> {
                 self.jip.waits.remove(&key);
             }
             self.scripted_death = None;
+        }
+    }
+
+    /// The last copy left the holder. A new copy may reuse both the key and the script.
+    pub(crate) fn scripted_item_removed(&mut self, key: InstKey) {
+        self.instances.remove(&key);
+        self.scripted_holds.remove(&key);
+        if self.scripted_death.take_if(|d| d.owns(key)).is_some_and(|d| d.waits) {
+            self.jip.waits.remove(&key);
         }
     }
 
@@ -599,13 +653,96 @@ impl Game<'_> {
         }
     }
 
-    /// [design] A later stage owns its outcome even if the killing run
-    /// already set the same bit. Its stage number survives the revive too.
-    pub(crate) fn scripted_stage_outcome(&mut self, q: FormId, failed: bool) {
-        if let Some(ScriptedDeath { quest: Some((id, before)), after: Some(_), .. }) = &mut self.scripted_death {
-            if *id == q {
-                before.completed = true;
-                before.failed |= failed;
+    /// Irreversible co-op notices and statistics must exclude the work we will undo.
+    pub(crate) fn scripted_teardown(&self, q: FormId) -> bool {
+        self.scripted_death.as_ref().is_some_and(|d| {
+            d.after.is_none() && d.quest.as_ref().is_some_and(|(id, _)| *id == q)
+        })
+    }
+
+    /// Use the same stages for continuity as a revive would keep. A repeat of
+    /// a pending stage still has no durable done bit. A stage hidden by a
+    /// self-reset can still be a prerequisite.
+    pub(crate) fn scripted_offer(&mut self, offer: &mut StageOffer, who: &[CharacterId]) -> bool {
+        let Some(d) = &mut self.scripted_death else { return true };
+        let Some((q, before)) = &d.quest else { return true };
+        if *q != offer.quest {
+            return true;
+        }
+        let mut stages = before.stages_done.clone();
+        if let (Some((after, _)), Some(now)) = (&d.after, self.quests.get(q)) {
+            settle_stages(&mut stages, after, now);
+        }
+        if stages.remove(&offer.stage) {
+            offer.prior = stages.into_iter().collect();
+            return true;
+        }
+        if let Some((_, guests)) = d.offers.iter_mut().find(|(o, _)| o.stage == offer.stage) {
+            guests.extend(who);
+        } else {
+            d.offers.push((offer.clone(), who.iter().copied().collect()));
+        }
+        false
+    }
+
+    /// A save keeps the live quest but never the pending rollback. Account
+    /// for the corresponding presence and statistic in the copy alone.
+    pub(crate) fn save_scripted_progress(&self, snap: &mut crate::game::GameSnapshot) {
+        let Some(d) = &self.scripted_death else { return };
+        d.keep_presence(&mut snap.coop_presence);
+        if let Some((_, false)) = d.pending_ending(&snap.quests) {
+            *snap.player.misc_stats.entry(crate::misc_stats::QUESTS_COMPLETED).or_default() += 1.0;
+        }
+    }
+
+    /// A non-co-op raise or lobby exit keeps the live quest. Only a raise
+    /// in the same lobby can still send the original guests their offers.
+    fn keep_scripted_progress(&mut self) {
+        let Some(d) = self.scripted_death.take() else { return };
+        d.keep_presence(&mut self.coop_presence);
+        if let Some((q, failed)) = d.pending_ending(&self.quests) {
+            if self.coop_game && self.coop_rewards.on {
+                self.coop_rewards.ended.push((q, failed));
+            }
+            if !failed {
+                self.count_stat(crate::misc_stats::QUESTS_COMPLETED, 1.0);
+            }
+        }
+        if self.coop_game {
+            for (mut offer, who) in d.offers {
+                offer.to = self.coop_joint_guests.iter()
+                    .filter(|(_, j)| j.on && who.contains(&j.character))
+                    .map(|(a, _)| *a).collect();
+                if !offer.to.is_empty() || self.coop_joint_away {
+                    self.coop_joint_out.push(offer);
+                }
+            }
+        }
+    }
+
+    /// A later outcome counts even when the killing run already set the live bit.
+    /// The normal command only reports a transition, so publish that case here.
+    pub fn scripted_quest_outcome(&mut self, q: FormId, failed: bool) {
+        let Some(ScriptedDeath { quest: Some((id, before)), after: Some(_), .. }) = &mut self.scripted_death else { return };
+        if *id != q {
+            return;
+        }
+        let first = if failed { !before.failed } else { !before.completed };
+        before.completed = true;
+        before.failed |= failed;
+        let Some(live) = self.quests.get(&q) else { return };
+        let was_failed = live.failed;
+        let already_set = if failed { was_failed } else { live.completed };
+        if first && already_set {
+            if !failed {
+                self.count_stat(crate::misc_stats::QUESTS_COMPLETED, 1.0);
+            }
+            // A failure had no completion window. Collect any payment
+            // made with the later success, without replaying script events.
+            if !failed && !self.coop_replaying && was_failed {
+                self.coop_rewards.completed(self.frame, q);
+            } else if self.coop_rewards.on {
+                self.coop_rewards.ended.push((q, failed));
             }
         }
     }
@@ -639,6 +776,10 @@ impl Game<'_> {
             }
         }
         if let Some((k, before)) = kept.instance {
+            // A self-reset can drop the instance before its block starts a wait.
+            if kept.waits {
+                self.jip.waits.remove(&k);
+            }
             // A finished effect has already dropped its instance. A replacement script
             // on the same key owns its own variables and clock.
             let Some(inst) = self.instances.get_mut(&k).filter(|i| i.script == before.script) else { return true };
@@ -655,10 +796,6 @@ impl Game<'_> {
             // Preserve the locals without charging the script for the time spent dead.
             inst.run_last = Some(now);
             (inst.run_prev, inst.page_last, inst.page_prev) = (None, None, None);
-            // The rest of its run after the kill never comes.
-            if kept.waits {
-                self.jip.waits.remove(&k);
-            }
             self.scripted_holds.retain(|_, (_, until)| now < *until);
             self.scripted_holds.insert(k, (before.script, now + SCRIPTED_DEATH_HOLD));
         }

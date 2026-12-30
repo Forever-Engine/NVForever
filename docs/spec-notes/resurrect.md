@@ -194,6 +194,17 @@ an objective of its own quest, restore the previous current objective too,
 unless another first touch has since taken its place. See
 [shared progress](../design/coop-shared-progress.md) for the limits.
 
+[design] Leaving a lobby releases its holds even if another link opens in the
+same frame. RemoveMe and DropMe retire the last copy's pending restore and
+hold. Revival cancels a wait owned by the killing run even if a self-reset
+already removed the instance.
+
+[design] A reversible stage cannot grant a permanent joint claim or block
+a later offer. A reversible quest ending still shares its rewards. Only a
+lasting outcome sends the permanent notice and counts toward completions.
+An ordinary raise keeps live progress. A raw game snapshot also keeps
+it, though the engine refuses player saves while dead.
+
 ## 4. Not done
 
 - GetPos of a corpse does not follow its ragdoll while it lies (only at the
