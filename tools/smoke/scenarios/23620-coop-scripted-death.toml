@@ -2,7 +2,7 @@
 name = "coop-scripted-death"
 source = "[design, #6601] A local host respawns after a scripted kill. DeadMoney.esm QUST xx006E93 and SCPT xx006E92. The counter selector comes from the dead-money-heist walkthrough."
 note = "Start the quest indoors, set the count to two and let the timer expire. Press Activate to respawn, read the restored count during the hold, then clear it before the script resumes. No second player is needed."
-areas = ["coop", "quests", "scripts"]
+areas = ["quests", "scripts"]
 paths = ["crates/fnv-game/tests/coop_scripted_death.rs", "crates/fnv-game/src/resurrect.rs", "crates/fnv-game/src/game.rs", "crates/fnv-game/src/functions/actor.rs", "crates/fnv-game/src/functions/quest.rs", "crates/fnv-game/src/combat.rs", "crates/fnv-game/src/coop.rs", "crates/fnv-script/src/vm.rs", "engine/nvforever/src/coop.rs"]
 data_files = ["DeadMoney.esm"]
 env = { NVFOREVER_HOME = "coop-scripted-death-home", NVF_PLAY_TEST_COOP = "on", NVF_COOP_HOST = "27995", NVF_COOP_SIGNAL = "local", NVF_PLAY_TEST_LOBBY = "6:setting=respawn-wait=0", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_SCRIPT = "10:start:0x01006E93,13:var:0x01006E93:inumradii:2,41:var:0x01006E93:inumradii:0", NVF_PLAY_TEST_KEYS = "35:e", NVF_PLAY_TEST_CONSOLE = "38:sqv 01006E93;38.5:close" }
