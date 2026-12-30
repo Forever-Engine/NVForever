@@ -19,16 +19,35 @@ pub struct ScriptInputPlugin;
 #[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) struct ScriptInputSet;
 
+#[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+struct ScriptPadBlockSet;
+
 impl Plugin for ScriptInputPlugin {
     fn build(&self, app: &mut App) {
         crate::ScriptStep::Handover.configure(app);
         crate::player::MoveStep::Scripts.configure(app);
         crate::os_key_layout::capture_main_thread();
         app.init_resource::<ScriptBlocked>()
+            .init_resource::<ScriptPadBlock>()
             .init_resource::<MenuPadButtons>()
             .add_message::<MouseWheel>()
             .configure_sets(PreUpdate, ScriptInputSet.after(bevy::input::InputSystems).after(crate::codemods::FrameBegin).before(crate::pipboy::TouchPointerSet))
             // [design, #2200] Scripts see consumed switching presses as absent too.
+            // Order `sync_script_pad_block` before every filtered ActionPads consumer in PreUpdate
+            // (menu translation, binding resolver, ask-hold settling, pointer follow, and ScriptInputSet)
+            // without membership in ScriptInputSet (which would create a transitive set cycle).
+            .add_systems(
+                PreUpdate,
+                sync_script_pad_block
+                    .in_set(ScriptPadBlockSet)
+                    .after(crate::codemods::FrameBegin)
+                    .after(crate::script_draw::collect_refreshes)
+                    .before(ScriptInputSet)
+                    .before(crate::pad::menu_keys)
+                    .before(crate::pad::resolver::resolve)
+                    .before(crate::bindings::settle_ask_hold)
+                    .before(crate::pad::pointer::follow),
+            )
             .add_systems(PreUpdate, script_input.in_set(ScriptInputSet).after(crate::pad::device::automatic).after(crate::pad::update_stick_buttons))
             .add_systems(PreUpdate, publish_virtual_controls.run_if(resource_exists::<Bindings>).after(script_input).before(crate::pipboy::TouchPointerSet).after(crate::pad::PlatformInputSystems::Remember).before(bevy::ui::UiSystems::Focus))
             // The player's state the scripts read (sights up, for the HUD bars' aiming
@@ -45,6 +64,10 @@ impl Plugin for ScriptInputPlugin {
             // the controls once they are read and before the player's body steps on them;
             // after the step, the next frame's controls would overwrite them (#7899).
             .add_systems(Update, script_moves.in_set(crate::player::MoveStep::Scripts).after(crate::PlaySet::Input).before(crate::PlaySet::Physics));
+        #[cfg(target_os = "windows")]
+        app.configure_sets(PreUpdate, ScriptPadBlockSet.after(crate::script_cursor::refresh));
+        #[cfg(not(target_os = "windows"))]
+        app.configure_sets(PreUpdate, ScriptPadBlockSet.after(crate::script_switches::refresh_cursor));
     }
 }
 
@@ -61,6 +84,10 @@ pub struct ScriptBlocked {
     pub controls: Vec<Control>,
     /// The controller buttons DisableButton disabled, as the extender's bits.
     pub pad_buttons: u32,
+    /// The controller triggers DisableTrigger disabled (`[left, right]`).
+    pub pad_triggers: [bool; 2],
+    /// The controller sticks SetStickDisabled disabled (`[left, right]`).
+    pub pad_sticks: [bool; 2],
     /// Controls whose controller press began, or went on, while scripts closed them: closed
     /// until the button is let go, the frame it comes up included [design, #8723]. As a
     /// disabled key's press never acts once the key is enabled again, a press acted on at
@@ -70,9 +97,32 @@ pub struct ScriptBlocked {
 }
 
 impl ScriptBlocked {
-    /// Whether controller button `b` is closed by DisableButton.
+    /// Whether controller button `b` is closed by DisableButton or DisableTrigger.
     pub fn pad_button(&self, b: GamepadButton) -> bool {
-        pad_bit(b) & self.pad_buttons != 0
+        (pad_bit(b) & self.pad_buttons != 0)
+            || (b == GamepadButton::LeftTrigger2 && self.pad_triggers[0])
+            || (b == GamepadButton::RightTrigger2 && self.pad_triggers[1])
+    }
+}
+
+/// Controller triggers (`DisableTrigger`/`EnableTrigger`) and sticks (`SetStickDisabled`)
+/// currently suppressed by scripts, read by [`crate::pad::ActionPads`] without conflicting
+/// with `ResMut<ScriptBlocked>`.
+#[derive(Resource, Default, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ScriptPadBlock {
+    pub triggers: [bool; 2],
+    pub sticks: [bool; 2],
+}
+
+fn sync_script_pad_block(
+    script: Option<Res<crate::script::ScriptState>>,
+    mut block: ResMut<ScriptPadBlock>,
+) {
+    if let Some(rt) = script.as_deref().and_then(|s| s.rt.as_ref()) {
+        block.triggers = rt.game.jip2.told.pad.disabled_triggers;
+        block.sticks = rt.game.jip2.told.pad.disabled_sticks;
+    } else {
+        *block = ScriptPadBlock::default();
     }
 }
 
@@ -370,12 +420,14 @@ fn script_input(
     // (`ControlInput`'s pad path reads them) [documented: ext-input.md §3, §3a; #8723].
     blocked.controls = input.disabled_controls.iter().filter_map(|&c| GAME_CONTROLS[..GAME_INI_CONTROLS].get(usize::from(c)).map(|(c, _, _)| *c)).collect();
     blocked.pad_buttons = rt.game.jip2.told.pad.disabled_buttons;
+    blocked.pad_triggers = rt.game.jip2.told.pad.disabled_triggers;
+    blocked.pad_sticks = rt.game.jip2.told.pad.disabled_sticks;
     input.pad_closed = bindings.as_deref().map_or(0, |b| {
         GAME_CONTROLS.iter().take(fnv_game::script_input::CONTROLS).enumerate()
             .fold(0, |mask, (c, (control, _, _))| mask | (u32::from(crate::bindings::script_closes_pad(b, &blocked, *control)) << c))
     });
     if let Some(b) = bindings.as_deref() {
-        let down = |x: GamepadButton| pads.iter().any(|g| g.pressed(x) || g.just_released(x));
+        let down = |x: GamepadButton| pads.iter_without_script_block().any(|g| g.pressed(x) || g.just_released(x));
         let latched = std::mem::take(&mut blocked.pad_latched);
         blocked.pad_latched = GAME_CONTROLS.iter().map(|(c, _, _)| *c).filter(|&c| {
             let (_, buttons) = crate::bindings::pad_buttons_of(b, c);
@@ -623,10 +675,14 @@ fn pad_trigger_value(pad: &crate::pad::device::ActionPad<'_>, button: GamepadBut
     }
 }
 
-/// Publish live gamepad state across all connected action-filtered pads so controller
-/// queries, `OnButtonDown`/`OnButtonUp`, and `SetOnTriggerDownEventHandler`/
+/// Publish live gamepad state across all connected pads so controller queries,
+/// `OnButtonDown`/`OnButtonUp`, and `SetOnTriggerDownEventHandler`/
 /// `SetOnTriggerUpEventHandler` (via `Game::jip_keys` in `Game::tick` / `Game::page_tick`)
 /// see current-frame input regardless of controller enumeration order [design].
+///
+/// Uses [`crate::pad::ActionPads::iter_without_script_block`] so platform and
+/// device-switching filters stay active while `DisableTrigger` [documented: DisableTrigger]
+/// and `SetStickDisabled` [design] only suppress gameplay input.
 ///
 /// The buttons an open menu has for its own (`menu_own`) read as up [hypothesis, #9216].
 fn sync_pad_state(game: &mut fnv_game::game::Game, pads: &crate::pad::ActionPads, menu_own: &[GamepadButton]) {
@@ -635,7 +691,7 @@ fn sync_pad_state(game: &mut fnv_game::game::Game, pads: &crate::pad::ActionPads
     let mut triggers = [0.0f32; 2];
     let mut left_stick = Vec2::ZERO;
     let mut right_stick = Vec2::ZERO;
-    for g in pads.iter() {
+    for g in pads.iter_without_script_block() {
         connected = true;
         for &(b, mask) in &PAD_BITS {
             if g.pressed(b) && !menu_own.contains(&b) {
@@ -1516,5 +1572,305 @@ mod pad_trigger_event_tests {
         *app.world_mut().resource_mut::<VatsMode>() = VatsMode::for_test_dead_eye(Phase::Firing);
         app.update();
         assert!(app.world().resource::<ScriptState>().rt.as_ref().unwrap().game.jip2.told.aiming);
+    }
+
+    #[test]
+    fn disable_trigger_and_stick_suppress_action_pad_input_and_restore() {
+        use crate::pad::{binding::PadBinding, resolver::PadResolver, PadInput};
+        #[derive(Resource, Default)]
+        struct Seen {
+            lt_pressed: bool,
+            rt_pressed: bool,
+            lt_val: f32,
+            rt_val: f32,
+            left_stick: Vec2,
+            right_stick: Vec2,
+            aim_control: bool,
+            attack_control: bool,
+        }
+        fn observe(pads: crate::pad::ActionPads, input: ControlInput, mut seen: ResMut<Seen>) {
+            *seen = Seen::default();
+            if let Some(g) = pads.iter().next() {
+                seen.lt_pressed = g.pressed(GamepadButton::LeftTrigger2);
+                seen.rt_pressed = g.pressed(GamepadButton::RightTrigger2);
+                seen.lt_val = g.get(GamepadButton::LeftTrigger2).unwrap_or(0.0);
+                seen.rt_val = g.get(GamepadButton::RightTrigger2).unwrap_or(0.0);
+                seen.left_stick = g.left_stick();
+                seen.right_stick = g.right_stick();
+            }
+            seen.aim_control = input.pressed(Control::Block);
+            seen.attack_control = input.pressed(Control::Use);
+        }
+        let mut app = App::new();
+        app.add_plugins(ScriptInputPlugin)
+            .init_resource::<ButtonInput<KeyCode>>()
+            .init_resource::<ButtonInput<MouseButton>>()
+            .init_resource::<Time<Real>>()
+            .init_resource::<Bindings>()
+            .init_resource::<crate::pad::StickButtons>()
+            .init_resource::<crate::pad::MenuKeys>()
+            .init_resource::<PadResolver>()
+            .insert_resource(State::new(crate::PlayState::Playing))
+            .insert_resource(ScriptState::over_no_plugins())
+            .init_resource::<Seen>()
+            .add_systems(
+                PreUpdate,
+                (
+                    crate::pad::update_stick_buttons,
+                    crate::pad::menu_keys.after(crate::pad::update_stick_buttons),
+                    crate::pad::resolver::resolve.after(crate::pad::update_stick_buttons),
+                ),
+            )
+            .add_systems(Update, observe);
+        {
+            let mut b = app.world_mut().resource_mut::<Bindings>();
+            b.device = InputDevice::Controller;
+            b.automatic_input_switching = false;
+            b.set_pad_binding(Control::Block, Some(PadBinding::Press(PadInput::Button(GamepadButton::LeftTrigger2))));
+            b.set_pad_binding(Control::Use, Some(PadBinding::Press(PadInput::Button(GamepadButton::RightTrigger2))));
+        }
+        let pad = app.world_mut().spawn(Gamepad::default()).id();
+        {
+            let mut g = app.world_mut().get_mut::<Gamepad>(pad).unwrap();
+            g.digital_mut().press(GamepadButton::LeftTrigger2);
+            g.digital_mut().press(GamepadButton::RightTrigger2);
+            g.analog_mut().set(GamepadButton::LeftTrigger2, 0.9);
+            g.analog_mut().set(GamepadButton::RightTrigger2, 0.8);
+            g.analog_mut().set(GamepadAxis::LeftStickX, 0.7);
+            g.analog_mut().set(GamepadAxis::RightStickY, -0.6);
+        }
+
+        // Baseline through real PreUpdate schedule: both triggers, bindings, and sticks pass through.
+        app.update();
+        let s = app.world().resource::<Seen>();
+        assert!(s.lt_pressed && s.rt_pressed && s.aim_control && s.attack_control);
+        assert!((s.lt_val - 0.9).abs() < 1e-4 && (s.rt_val - 0.8).abs() < 1e-4);
+        assert!((s.left_stick.x - 0.7).abs() < 1e-4 && (s.right_stick.y + 0.6).abs() < 1e-4);
+
+        // DisableTrigger 0 (left) + SetStickDisabled 0 1 (left) take effect in the SAME PreUpdate frame.
+        {
+            let mut st = app.world_mut().resource_mut::<ScriptState>();
+            let game = &mut st.rt.as_mut().unwrap().game;
+            game.run_query("Begin Function {}\nDisableTrigger 0\nSetStickDisabled 0 1\nEnd\n", fnv_game::game::RunCtx::default()).unwrap();
+        }
+        app.update();
+        let s = app.world().resource::<Seen>();
+        assert!(!s.lt_pressed && s.rt_pressed, "left trigger suppressed, right untouched");
+        assert!(!s.aim_control && s.attack_control, "left trigger binding suppressed, right untouched");
+        assert_eq!(s.lt_val, 0.0);
+        assert!((s.rt_val - 0.8).abs() < 1e-4);
+        assert_eq!(s.left_stick, Vec2::ZERO);
+        assert!((s.right_stick.y + 0.6).abs() < 1e-4);
+
+        // EnableTrigger 0 + SetStickDisabled 0 0 restore the raw trigger and left stick,
+        // while Aim stays latched closed until the held trigger is released and pressed again
+        // (ext-input.md §3, #8723).
+        {
+            let mut st = app.world_mut().resource_mut::<ScriptState>();
+            let game = &mut st.rt.as_mut().unwrap().game;
+            game.run_query("Begin Function {}\nEnableTrigger 0\nSetStickDisabled 0 0\nEnd\n", fnv_game::game::RunCtx::default()).unwrap();
+        }
+        app.update();
+        let s = app.world().resource::<Seen>();
+        assert!(s.lt_pressed && s.rt_pressed && !s.aim_control && s.attack_control, "held press stays closed after EnableTrigger until release");
+        assert!((s.lt_val - 0.9).abs() < 1e-4);
+        assert!((s.left_stick.x - 0.7).abs() < 1e-4);
+
+        // Release LT, let the release frame clear pad_latched, then press LT again -> Aim activates.
+        {
+            let mut g = app.world_mut().get_mut::<Gamepad>(pad).unwrap();
+            g.digital_mut().clear();
+            g.digital_mut().release(GamepadButton::LeftTrigger2);
+            g.analog_mut().set(GamepadButton::LeftTrigger2, 0.0);
+        }
+        app.update();
+        assert!(!app.world().resource::<Seen>().aim_control);
+        app.world_mut().get_mut::<Gamepad>(pad).unwrap().digital_mut().clear();
+        app.update();
+        assert!(!app.world().resource::<Seen>().aim_control);
+        {
+            let mut g = app.world_mut().get_mut::<Gamepad>(pad).unwrap();
+            g.digital_mut().press(GamepadButton::LeftTrigger2);
+            g.analog_mut().set(GamepadButton::LeftTrigger2, 0.9);
+        }
+        app.update();
+        let s = app.world().resource::<Seen>();
+        assert!(s.lt_pressed && s.rt_pressed && s.aim_control && s.attack_control, "fresh press after release restores Aim");
+        assert!((s.lt_val - 0.9).abs() < 1e-4);
+    }
+
+    #[test]
+    fn script_pad_disable_trigger_keeps_script_reads_and_avoids_false_reenable_edge() {
+        use crate::pad::{binding::PadBinding, resolver::PadResolver, PadInput, PlatformInputGate};
+        #[derive(Resource, Default)]
+        struct GameplaySeen {
+            lt_val: f32,
+            left_stick: Vec2,
+            aim_control: bool,
+        }
+        fn observe_and_tick(
+            pads: crate::pad::ActionPads,
+            input: ControlInput,
+            mut seen: ResMut<GameplaySeen>,
+            mut script: ResMut<ScriptState>,
+        ) {
+            *seen = GameplaySeen::default();
+            if let Some(g) = pads.iter().next() {
+                seen.lt_val = g.get(GamepadButton::LeftTrigger2).unwrap_or(0.0);
+                seen.left_stick = g.left_stick();
+            }
+            seen.aim_control = input.pressed(Control::Block);
+            script.rt.as_mut().unwrap().game.tick();
+        }
+        let mut app = App::new();
+        app.add_plugins(ScriptInputPlugin)
+            .init_resource::<ButtonInput<KeyCode>>()
+            .init_resource::<ButtonInput<MouseButton>>()
+            .init_resource::<Time<Real>>()
+            .init_resource::<Bindings>()
+            .init_resource::<crate::pad::StickButtons>()
+            .init_resource::<crate::pad::MenuKeys>()
+            .init_resource::<PadResolver>()
+            .init_resource::<PlatformInputGate>()
+            .insert_resource(State::new(crate::PlayState::Playing))
+            .insert_resource(ScriptState::over_no_plugins())
+            .init_resource::<GameplaySeen>()
+            .add_systems(
+                PreUpdate,
+                (
+                    crate::pad::update_stick_buttons,
+                    crate::pad::menu_keys.after(crate::pad::update_stick_buttons),
+                    crate::pad::resolver::resolve.after(crate::pad::update_stick_buttons),
+                ),
+            )
+            .add_systems(Update, observe_and_tick);
+        {
+            let mut b = app.world_mut().resource_mut::<Bindings>();
+            b.device = InputDevice::Controller;
+            b.automatic_input_switching = false;
+            b.set_pad_binding(Control::Block, Some(PadBinding::Press(PadInput::Button(GamepadButton::LeftTrigger2))));
+        }
+        let run = |app: &mut App, body: &str| {
+            let mut st = app.world_mut().resource_mut::<ScriptState>();
+            st.rt.as_mut().unwrap().game.run_query(&format!("Begin Function {{}}\n{body}\nEnd\n"), RunCtx::default()).unwrap()
+        };
+        let num = |app: &mut App, expr: &str| -> f64 {
+            match run(app, &format!("SetFunctionValue ({expr})")) {
+                XVal::Num(n) => n,
+                other => panic!("expected numeric result for {expr}, got {other:?}"),
+            }
+        };
+        run(
+            &mut app,
+            r#"
+            SetOnTriggerDownEventHandler (Begin Function {int iTrig}
+                PlayerREF.AuxVarSetFlt "*tr_dn" ((PlayerREF.AuxVarGetFlt "*tr_dn") + 1)
+            End) 1 0
+            SetOnTriggerUpEventHandler (Begin Function {int iTrig}
+                PlayerREF.AuxVarSetFlt "*tr_up" ((PlayerREF.AuxVarGetFlt "*tr_up") + 1)
+            End) 1 0
+            "#,
+        );
+        let pad = app.world_mut().spawn(Gamepad::default()).id();
+        {
+            let mut g = app.world_mut().get_mut::<Gamepad>(pad).unwrap();
+            g.digital_mut().press(GamepadButton::LeftTrigger2);
+            g.analog_mut().set(GamepadButton::LeftTrigger2, 0.9);
+            g.analog_mut().set(GamepadAxis::LeftStickX, 0.7);
+        }
+
+        // Frame 1: LT held -> gameplay sees 0.9 + Aim; script sees 0.9 + triggerdown once.
+        app.update();
+        assert!((app.world().resource::<GameplaySeen>().lt_val - 0.9).abs() < 1e-4);
+        assert!(app.world().resource::<GameplaySeen>().aim_control);
+        assert!((num(&mut app, "GetLeftTrigger") - 0.9).abs() < 1e-4);
+        assert!((num(&mut app, "GetLeftStickX") - 0.7).abs() < 1e-4);
+        assert_eq!(num(&mut app, r#"PlayerREF.AuxVarGetFlt "*tr_dn""#), 1.0);
+        assert_eq!(num(&mut app, r#"PlayerREF.AuxVarGetFlt "*tr_up""#), 0.0);
+
+        // Frame 2: DisableTrigger 0 + SetStickDisabled 0 1 while still holding LT/LS.
+        // Gameplay ActionPads reads 0 / Vec2::ZERO; script getters and IsControlPressed with
+        // ignoreStatus=2 still see live input; plain IsControlPressed reads 0; no false triggerup fires.
+        run(&mut app, "DisableTrigger 0\nSetStickDisabled 0 1");
+        app.update();
+        assert_eq!(app.world().resource::<GameplaySeen>().lt_val, 0.0);
+        assert_eq!(app.world().resource::<GameplaySeen>().left_stick, Vec2::ZERO);
+        assert!(!app.world().resource::<GameplaySeen>().aim_control);
+        assert_eq!(num(&mut app, "IsControlPressed 6"), 0.0);
+        assert_eq!(num(&mut app, "IsControlPressed 6 2"), 1.0, "ignoreStatus=2 still sees a trigger closed by DisableTrigger");
+        assert!((num(&mut app, "GetLeftTrigger") - 0.9).abs() < 1e-4);
+        assert!((num(&mut app, "GetLeftStickX") - 0.7).abs() < 1e-4);
+        assert_eq!(num(&mut app, r#"PlayerREF.AuxVarGetFlt "*tr_dn""#), 1.0);
+        assert_eq!(num(&mut app, r#"PlayerREF.AuxVarGetFlt "*tr_up""#), 0.0);
+
+        // Frame 3: EnableTrigger 0 + SetStickDisabled 0 0 while still holding LT/LS.
+        // Raw trigger/stick resume, Aim stays latched closed until release + new press,
+        // and NO duplicate triggerdown fires on re-enable.
+        run(&mut app, "EnableTrigger 0\nSetStickDisabled 0 0");
+        app.update();
+        assert!((app.world().resource::<GameplaySeen>().lt_val - 0.9).abs() < 1e-4);
+        assert!((app.world().resource::<GameplaySeen>().left_stick.x - 0.7).abs() < 1e-4);
+        assert!(!app.world().resource::<GameplaySeen>().aim_control, "held press stays closed after EnableTrigger until release");
+        assert!((num(&mut app, "GetLeftTrigger") - 0.9).abs() < 1e-4);
+        assert_eq!(num(&mut app, r#"PlayerREF.AuxVarGetFlt "*tr_dn""#), 1.0);
+        assert_eq!(num(&mut app, r#"PlayerREF.AuxVarGetFlt "*tr_up""#), 0.0);
+
+        // Frame 3b: Release LT, let pad_latched clear, then press LT again -> Aim activates.
+        {
+            let mut g = app.world_mut().get_mut::<Gamepad>(pad).unwrap();
+            g.digital_mut().clear();
+            g.digital_mut().release(GamepadButton::LeftTrigger2);
+            g.analog_mut().set(GamepadButton::LeftTrigger2, 0.0);
+        }
+        app.update();
+        assert!(!app.world().resource::<GameplaySeen>().aim_control);
+        assert_eq!(num(&mut app, r#"PlayerREF.AuxVarGetFlt "*tr_up""#), 1.0);
+        app.world_mut().get_mut::<Gamepad>(pad).unwrap().digital_mut().clear();
+        app.update();
+        assert!(!app.world().resource::<GameplaySeen>().aim_control);
+        {
+            let mut g = app.world_mut().get_mut::<Gamepad>(pad).unwrap();
+            g.digital_mut().press(GamepadButton::LeftTrigger2);
+            g.analog_mut().set(GamepadButton::LeftTrigger2, 0.9);
+        }
+        app.update();
+        assert!(app.world().resource::<GameplaySeen>().aim_control, "fresh press after release activates Aim");
+        assert_eq!(num(&mut app, r#"PlayerREF.AuxVarGetFlt "*tr_dn""#), 2.0);
+        assert_eq!(num(&mut app, r#"PlayerREF.AuxVarGetFlt "*tr_up""#), 1.0);
+
+        // Frame 4-5: While disabled, releasing and re-pressing LT still fires script
+        // triggerup/triggerdown while gameplay ActionPads stays at 0.0.
+        run(&mut app, "DisableTrigger 0");
+        {
+            let mut g = app.world_mut().get_mut::<Gamepad>(pad).unwrap();
+            g.digital_mut().clear();
+            g.digital_mut().release(GamepadButton::LeftTrigger2);
+            g.analog_mut().set(GamepadButton::LeftTrigger2, 0.0);
+        }
+        app.update();
+        assert_eq!(app.world().resource::<GameplaySeen>().lt_val, 0.0);
+        assert_eq!(num(&mut app, "GetLeftTrigger"), 0.0);
+        assert_eq!(num(&mut app, r#"PlayerREF.AuxVarGetFlt "*tr_dn""#), 2.0);
+        assert_eq!(num(&mut app, r#"PlayerREF.AuxVarGetFlt "*tr_up""#), 2.0);
+
+        {
+            let mut g = app.world_mut().get_mut::<Gamepad>(pad).unwrap();
+            g.digital_mut().clear();
+            g.digital_mut().press(GamepadButton::LeftTrigger2);
+            g.analog_mut().set(GamepadButton::LeftTrigger2, 0.9);
+        }
+        app.update();
+        assert_eq!(app.world().resource::<GameplaySeen>().lt_val, 0.0);
+        assert!((num(&mut app, "GetLeftTrigger") - 0.9).abs() < 1e-4);
+        assert_eq!(num(&mut app, "IsControlPressed 6"), 0.0);
+        assert_eq!(num(&mut app, "IsControlPressed 6 2"), 1.0);
+        assert_eq!(num(&mut app, r#"PlayerREF.AuxVarGetFlt "*tr_dn""#), 3.0);
+        assert_eq!(num(&mut app, r#"PlayerREF.AuxVarGetFlt "*tr_up""#), 2.0);
+
+        // Frame 6: PlatformInputGate still blocks script pad reads too.
+        app.world_mut().resource_mut::<PlatformInputGate>().set_blocked(true);
+        app.update();
+        assert_eq!(num(&mut app, "GetLeftTrigger"), 0.0);
+        assert_eq!(num(&mut app, "GetLeftStickX"), 0.0);
     }
 }

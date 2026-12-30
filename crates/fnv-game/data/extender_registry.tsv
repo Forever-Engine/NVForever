@@ -474,7 +474,7 @@ disablenavmeshalt	nvse_gaps	implemented	Marks the specified navigation mesh disa
 disableplayercontrolsalt	nvse_other	review	Locks player-control groups per calling plugin (runtime callers share runtime:ff) for the session; cleared on load and consumed by controls_locked/story_locks/scene_locks/reports. Omitted Pip-Boy locking on DisablePlayerControlsAlt 1 is [observed: nvse-fifth]; other omitted trailing flags taking no-arg defaults [true,true,true,true,false,false,false] is [hypothesis]. Direct non-Ex unit test absent (synthetic.rs tests AltEx).
 disableplayercontrolsaltex	nvse_other	implemented	Applies extended control locks for the calling plugin.
 disablescriptedactivate	nvse_unlisted	partial	Records a per-reference switch. No simulation code reads it.
-disabletrigger	nvse_jip2	partial	Sets the script-visible trigger disable flag. Physical input and trigger events still pass through.
+disabletrigger	nvse_jip2	partial	Sets the trigger disable flag and suppresses gameplay controller trigger input and bindings while script trigger queries and trigger event handlers still register the input ([documented: DisableTrigger]); live FNV controller behavior remains unprobed.
 dismemberlimb	nvse_jip14	implemented	Queues dismemberment of the selected body part with an optional explosion.
 dispatchevent	script	implemented	Dispatches a named event with an optional data map and sender string.
 dispatcheventalt	script	implemented	Dispatches a named event with positional arguments and the optional calling reference.
@@ -571,7 +571,7 @@ enablemenuarrowkeys	nvse_jg7	partial	Clears the menu arrow keys off switch. Menu
 enablenavmeshalt	nvse_gaps	implemented	Marks the specified navigation mesh enabled in the simulation's navigation switches.
 enableplayercontrolsalt	nvse_other	review	Releases the calling plugin's Alt locks (removes empty entry). Zero-arg form tested in synthetic.rs and called in nvse-fifth; omitted trailing flags (1-6 args) taking the all-groups default is [hypothesis].
 enableplayercontrolsaltex	nvse_other	implemented	Releases the calling plugin's extended control locks for the selected controls.
-enabletrigger	nvse_jip2	partial	Clears the script-visible trigger disable flag. Controller input does not use the flag.
+enabletrigger	nvse_jip2	partial	Clears the trigger disable flag and restores gameplay controller trigger input and bindings; live FNV controller behavior remains unprobed.
 endvatscam	nvse_other	partial	Clears VATS mode/targeting state and queues a one-shot engine camera-exit request. No engine caller drains take_end_vats_cam_request, so the engine VATS phase is not ended by it.
 equipitem2	nvse_items	partial	Forwards the item and flag arguments to EquipItem so OnEquip and OnActorEquip fire through equip_events, but the item is resolved to its base form so a specific inventory stack cannot be targeted and no unit test isolates the OnEquip block.
 equipitemalt	nvse_jip	implemented	Equips an item through the scripted equip path, forwarding the lock and message flags.
@@ -3251,7 +3251,7 @@ setspeedmult	nvse_jip2	implemented	Sets the calling actor's SpeedMult through th
 setspread	script	partial	Alias of SetWeaponSpread. Stores the DNAM spread read by the getter only. That field is unused for live spread, which uses minimum spread from the authored weapon stats.
 setstagealt	nvse_jip10	implemented	Sets the stage like SetStage and makes GetStage return it even below the highest completed stage without clearing higher done stages.
 setstencilpropertyvalue	nvse_jg_nif	partial	Writes items 0-7 to the mirror, but only item 1 draw mode changes the drawn material (culling). Items 0 and 2-7 are mirrored only and pc is ignored.
-setstickdisabled	nvse_jip2	partial	Stores the disabled stick state for scripts without suppressing controller movement.
+setstickdisabled	nvse_jip2	partial	Sets or clears the disabled stick state and suppresses gameplay controller left/right stick input while script stick getters still read the stick ([design]); live FNV controller behavior remains unprobed.
 setstringgamesettingex	nvse_rest	partial	Applies a Name|Value string to a string game setting through the console setter, but discards the setter's error so unknown names and non-string settings fail silently with no change reported.
 setstringinisetting	nvse_settings	review	Updates an existing name:category INI key for the session only and returns 0, leaving missing keys untouched. Whether the original creates a missing key is [hypothesis] and unproven.
 setstringsetting	nvse_rest	implemented	Sets a string game setting for the session after a typed name and value check, failing the call for missing, mistyped or non-string settings. Readers see the new text immediately.
