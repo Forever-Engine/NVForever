@@ -280,7 +280,8 @@ Single player is unchanged.
     hold the greeting, and the host cannot go for it. While the script holds the host and
     a greeting waits, each such guest is summoned to the host once, and again only when it
     has not arrived after 30 s (`SUMMON_AGAIN`). Its game keeps the summon until it is up,
-    loaded and in its own game. A guest whose game started again is asked anew at once, and a
+    loaded and in its own game; one that was down and respawns, beside a player, drops it
+    (`Coop::respawned`): the scene went on without it. A guest whose game started again is asked anew at once, and a
     summon while a guest joins is its joining trip: it does not go to its saved place (§5.1).
   - **A guest that is down counts for 15 s (`DOWN_WAIT`)**, then the greeting goes on
     without it: it can neither come nor be reached. One that is loading is waited for, one

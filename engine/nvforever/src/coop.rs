@@ -1600,6 +1600,16 @@ impl Coop {
         self.untold_failure.take().filter(|_| !screen_open)
     }
 
+    /// This downed player respawned beside another player. A summon that came while it lay
+    /// there ([`leash`] keeps it until the guest is up) is over: a scene goes on without a
+    /// guest that is down, and by now the host may be far from where the summon points
+    /// (#9673) [design].
+    fn respawned(&mut self) {
+        self.downed_at = None;
+        self.told_respawn = false;
+        self.repl.summon = None;
+    }
+
     fn stop_joining(&mut self) {
         self.scene.clear_story();
         self.repl.summon = None;
@@ -6486,8 +6496,7 @@ fn downed_body(
             } else {
                 say(tr("You respawned").into());
             }
-            coop.downed_at = None;
-            coop.told_respawn = false;
+            coop.respawned();
             *shown = None;
         }
         return;
@@ -7095,6 +7104,19 @@ mod tests {
         app.update();
         assert!(app.world().resource::<Social>().story.is_none());
         assert!(!app.world().resource::<Social>().story_accepted);
+    }
+
+    /// #9673: a guest that was down in a scene and respawned beside the host was pulled
+    /// back to the scene's old spot by the summon it had kept.
+    #[test]
+    fn a_respawn_drops_the_summon_kept_while_down() {
+        let mut guest = Coop::new(String::new());
+        guest.downed_at = Some(10.0);
+        guest.told_respawn = true;
+        guest.repl.summon = Some((7, 0, [0.0; 3], 0.0));
+        guest.respawned();
+        assert!(guest.downed_at.is_none() && !guest.told_respawn);
+        assert!(guest.repl.summon.is_none());
     }
 
     #[test]
