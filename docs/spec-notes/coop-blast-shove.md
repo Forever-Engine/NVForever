@@ -18,10 +18,12 @@ for the tighter hit point limit too. Without a ragdoll, check against
 the actor's reference as before.
 
 [design] For a kill or a corpse, push only that body once per accepted hit.
-Use the nearest ragdoll part, else the actor volume centre or reference
-position. Push away from the accepted blast centre, straight up at zero
-distance. Use the host's explosion force with linear falloff to zero at
-its radius, following `fnv-phys` `World::push_dynamic_but`. No centre means
+Check reach to the nearest ragdoll part, else the actor volume centre or
+reference position. The ragdoll then takes the blast on every part within
+the radius, by that part's own distance (`fnv-phys`
+`PhysWorld::blast_ragdoll`), as `World::push_dynamic_but` pushes it for a
+blast of the host's own. It also gets a blast's time to come to rest, not
+the short one of a corpse a single hit roused. No centre means
 no corpse shove. The blast centre stays out of the script hit coordinates.
 
 [design] Ordinary blasts still wake bodies and interrupt settling at

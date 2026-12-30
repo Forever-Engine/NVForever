@@ -579,7 +579,7 @@ pub(super) fn kill_shoves(time: Res<Time>, mut coop: ResMut<Coop>, script: Optio
         }
         // Not a second time by the shot that shoved it here.
         if k.dv != [0.0; 3] && !shoved.contains_key(&form_id) {
-            out.write(nvf_play::combat::ActorPush { form_id, point: k.point, dv: k.dv });
+            out.write(nvf_play::combat::ActorPush { form_id, point: k.point, dv: k.dv, blast: None });
         }
         false
     });
@@ -1087,11 +1087,11 @@ mod tests {
             app.world_mut().write_message(h);
         }
         for dv in [[100.4, 0.0, 50.0], [99.8, 0.0, 1.0e9]] {
-            app.world_mut().write_message(ActorPush { form_id: 7, point: [1.2, -2.0, 3.0], dv });
+            app.world_mut().write_message(ActorPush { form_id: 7, point: [1.2, -2.0, 3.0], dv, blast: None });
         }
         // Two pellets, one three times as hard: a quarter of the way to the weaker one's place.
-        app.world_mut().write_message(ActorPush { form_id: 10, point: [0.0; 3], dv: [30.0, 0.0, 0.0] });
-        app.world_mut().write_message(ActorPush { form_id: 10, point: [40.0, 0.0, 0.0], dv: [10.0, 0.0, 0.0] });
+        app.world_mut().write_message(ActorPush { form_id: 10, point: [0.0; 3], dv: [30.0, 0.0, 0.0], blast: None });
+        app.world_mut().write_message(ActorPush { form_id: 10, point: [40.0, 0.0, 0.0], dv: [10.0, 0.0, 0.0], blast: None });
         app.update();
         let told: Vec<_> = app.world().resource::<Coop>().repl.npc_acts.iter().map(|a| (a.who, a.count, a.what)).collect();
         assert_eq!(
@@ -1118,7 +1118,7 @@ mod tests {
                 form_id, died: true, knocked_out: false, location: -1, crippled: false, part_crippled: false,
                 torso_crippled: false, by: None, share: 1.0, guard_broken: false, weapon: None,
             });
-            app.world_mut().write_message(ActorPush { form_id, point: [0.0; 3], dv: [0.0, 0.0, 50.0] });
+            app.world_mut().write_message(ActorPush { form_id, point: [0.0; 3], dv: [0.0, 0.0, 50.0], blast: None });
         }
         app.update();
         let coop = app.world().resource::<Coop>();

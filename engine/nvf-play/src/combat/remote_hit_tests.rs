@@ -711,6 +711,7 @@ fn a_blast_pushes_a_kill_and_a_corpse_once_each_by_the_hosts_force() {
         let pushes: Vec<_> = a.world_mut().resource_mut::<Messages<ActorPush>>().drain().collect();
         assert_eq!(pushes.len(), 1);
         assert_eq!((pushes[0].form_id, pushes[0].dv), (TARGET.0, [0.0, 50.0, 0.0]));
+        assert_eq!(pushes[0].blast, Some(BlastPush { center: [0.0; 3], radius: 160.0, force: 100.0 }), "the whole body takes it");
         assert!(a.world_mut().resource_mut::<CombatStats>().local_blast_shoves.remove(&TARGET.0));
     }
     assert_eq!(a.world().resource::<CombatStats>().knockdowns, 0);

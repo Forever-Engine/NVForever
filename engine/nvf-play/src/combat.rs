@@ -925,6 +925,17 @@ pub struct ActorPush {
     pub form_id: u32,
     pub point: [f32; 3],
     pub dv: [f32; 3],
+    /// A blast's: every part of the ragdoll is pushed by it, as an ordinary blast pushes
+    /// one. `point` and `dv` are then its push on the nearest part.
+    pub blast: Option<BlastPush>,
+}
+
+/// The explosion of an [`ActorPush`]: its centre (game space) and its EXPL radius and force.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BlastPush {
+    pub center: [f32; 3],
+    pub radius: f32,
+    pub force: f32,
 }
 
 /// A melee blow's knockback on the living actor it struck (docs/spec-notes/
@@ -6745,7 +6756,7 @@ fn remote_hits(
             // The shove on the body part struck, as a shot's or a blow's of this game's own:
             // a dead actor's ragdoll falls the way the hit went.
             let swung = combat.as_deref().is_some_and(|c| is_blow(&c.forms, hit.weapon));
-            pushes.write(ActorPush { form_id: hit.target.0, point, dv: vec::scale(dir, if swung { MELEE_PUSH } else { SHOT_PUSH }) });
+            pushes.write(ActorPush { form_id: hit.target.0, point, dv: vec::scale(dir, if swung { MELEE_PUSH } else { SHOT_PUSH }), blast: None });
             note_hit_point(script.as_deref_mut(), hit.target, point);
         }
         let mut dealt = hit.dealt;
@@ -6938,9 +6949,10 @@ fn remote_blast_push(sim: &SimState, by: FormId, hit: &RelayedHit) -> V3 {
     hit.more.hit_dir.and_then(fnv_game::combat::unit_hit_dir).or_else(away).unwrap_or([0.0, 0.0, 1.0])
 }
 
-/// One hit per victim, so never push the whole scene here. Use the nearest
-/// ragdoll part or the actor's centre until the ragdoll exists. As in
-/// PhysWorld::push_dynamic the impulse falls to zero at the EXPL radius.
+/// One hit per victim, so never push the whole scene here. Whether it reaches
+/// is measured to the nearest ragdoll part, or the actor's centre until the
+/// ragdoll exists. The ragdoll itself takes the blast on every part
+/// (PhysWorld::blast_ragdoll), falling to zero at the EXPL radius.
 fn blast_body_push(phys: Option<&PhysState>, sim: &SimState, target: FormId, center: Option<V3>, x: &ExplosionStats) -> Option<ActorPush> {
     let at = center?;
     let point = phys.and_then(|p| {
@@ -6954,7 +6966,7 @@ fn blast_body_push(phys: Option<&PhysState>, sim: &SimState, target: FormId, cen
         return None;
     }
     let dir = fnv_game::combat::unit_hit_dir(delta).unwrap_or([0.0, 0.0, 1.0]);
-    Some(ActorPush { form_id: target.0, point, dv: vec::scale(dir, x.force * (1.0 - distance / x.radius)) })
+    Some(ActorPush { form_id: target.0, point, dv: vec::scale(dir, x.force * (1.0 - distance / x.radius)), blast: Some(BlastPush { center: at, radius: x.radius, force: x.force }) })
 }
 
 /// What an explosion's knockdown came to ([`blast_knockdown`]).
@@ -8168,7 +8180,7 @@ fn melee(
                 limb,
                 ..HitInfo::default()
             };
-            pushes.write(ActorPush { form_id: target.0, point: hit.point, dv: melee_push(player.look_dir(), power.is_some()) });
+            pushes.write(ActorPush { form_id: target.0, point: hit.point, dv: melee_push(player.look_dir(), power.is_some()), blast: None });
             let mut items = hit_items(c, script.as_deref_mut(), &mut sim, &mut stats, FormId::PLAYER_REF, Some(id), None);
             // A special move's effect goes on with the blow (Ranger Takedown's knockdown
             // spell, Khan Trick's head crippling: the DOBJ's).
@@ -8799,7 +8811,7 @@ fn actor_attacks(
             ..HitInfo::default()
         };
         if b.target != FormId::PLAYER_REF {
-            pushes.write(ActorPush { form_id: b.target.0, point: b.point, dv: melee_push(b.dir, false) });
+            pushes.write(ActorPush { form_id: b.target.0, point: b.point, dv: melee_push(b.dir, false), blast: None });
         }
         if let Some(sound) = sfx.as_deref().and_then(|x| b.weapon.and_then(|w| x.forms.weapons.get(&w))).and_then(|f| f.shoot_3d.or(f.shoot_2d)) {
             sounds.write(PlaySound { sound, at: Some(b.point) });
@@ -10255,7 +10267,7 @@ fn fly(
         };
         if target != FormId::PLAYER_REF {
             if let Some(dv) = projectile_push(&sim.world, p.dir) {
-                pushes.write(ActorPush { form_id: target.0, point: p.point, dv });
+                pushes.write(ActorPush { form_id: target.0, point: p.point, dv, blast: None });
             }
         }
         let items = hit_items(c, script.as_deref_mut(), &mut sim, &mut stats, shooter, Some(id), None);

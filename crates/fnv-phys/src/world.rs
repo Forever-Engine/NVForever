@@ -1181,16 +1181,26 @@ impl PhysWorld {
     /// nothing: every distance to it is no number, so it read as inside the radius and every
     /// loose body of the area took an impulse that was none either (#10431).
     pub fn push_dynamic_but(&mut self, center: [f32; 3], radius: f32, speed: f32, spared: &dyn Fn(u32) -> bool) -> usize {
-        self.push_dynamic_inner(center, radius, speed, spared, None)
+        self.push_dynamic_inner(center, radius, speed, spared, None, None)
     }
 
     /// A firing guest skips zero force and the radius boundary, and reports
     /// each ragdoll part given a nonzero impulse.
     pub fn push_dynamic_reporting(&mut self, center: [f32; 3], radius: f32, speed: f32, spared: &dyn Fn(u32) -> bool, moved: &mut dyn FnMut(u32)) -> usize {
-        self.push_dynamic_inner(center, radius, speed, spared, Some(moved))
+        self.push_dynamic_inner(center, radius, speed, spared, None, Some(moved))
     }
 
-    fn push_dynamic_inner(&mut self, center: [f32; 3], radius: f32, speed: f32, spared: &dyn Fn(u32) -> bool, mut moved: Option<&mut dyn FnMut(u32)>) -> usize {
+    /// Push actor `form_id`'s ragdoll alone as [`PhysWorld::push_dynamic`] does: every part
+    /// within `radius` by its own distance, not only the nearest as
+    /// [`PhysWorld::push_ragdoll`]. Returns whether a part got an impulse.
+    pub fn blast_ragdoll(&mut self, form_id: u32, center: [f32; 3], radius: f32, speed: f32) -> bool {
+        let mut hit = false;
+        self.push_dynamic_inner(center, radius, speed, &|id| id != form_id, Some(form_id), Some(&mut |_| hit = true));
+        hit
+    }
+
+    /// With `only`, no body but that actor's ragdoll's (a loose piece may have no owner to spare).
+    fn push_dynamic_inner(&mut self, center: [f32; 3], radius: f32, speed: f32, spared: &dyn Fn(u32) -> bool, only: Option<u32>, mut moved: Option<&mut dyn FnMut(u32)>) -> usize {
         if !center.iter().chain([&radius, &speed]).all(|v| v.is_finite()) {
             return 0;
         }
@@ -1217,6 +1227,9 @@ impl PhysWorld {
                 continue;
             }
             if matches!(Owner::decode(b.user_data), Some(Owner::Ref { form_id, .. } | Owner::Actor { form_id, .. }) if spared(form_id)) {
+                continue;
+            }
+            if only.is_some_and(|id| self.ragdoll_of.get(&h).is_none_or(|o| o.0 != id)) {
                 continue;
             }
             let d = b.position().translation - c;
