@@ -18,7 +18,7 @@ Design and measurements: [fsr-upscaling](../design/fsr-upscaling.md).
   perspective cameras, and its own depth encoding for first-person meshes. Its TAA
   reprojects with the camera alone, which is not enough for FSR's moving objects.
 - [documented: `engine/vendor/bevy_pbr/src/prepass/prepass.wesl`,
-  `nvf-assets/src/nif_prepass.wesl`, `nvforever/src/grass.wesl`, `nvforever/src/tree.wesl`]
+  `nvf-assets/src/nif_prepass.wesl`, `nvf-terrain/src/grass.wesl`, `nvf-terrain/src/tree.wesl`]
   Bevy's prepass motion is current minus previous UV, without the
   jitter, so FSR gets minus the render size as its vector scale. The NIF prepass keeps the
   previous transforms and skinning; grass and tree vertices also need the previous frame's

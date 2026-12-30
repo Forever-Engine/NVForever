@@ -242,7 +242,7 @@ What it does now:
   4000 units/s streams 200-260 cells). Meshes on the GPU are render-world only and cannot
   be read back; code that derives meshes later (LOD trimming) asks the model cache for
   CPU copies (`ModelCtx::model_with_cpu`).
-- Water (`engine/nvforever/src/water.rs`, `water.wesl`): one plane per "has water"
+- Water (`engine/nvf-terrain/src/water.rs`, `water.wesl`): one plane per "has water"
   cell at its water height, in loaded cells and, out to the LOD range, in every cell
   whose water lies above its lowest landscape point (distant water). A custom material
   fogs what lies behind the surface by the view ray's length in the water (depth prepass),
@@ -338,7 +338,7 @@ game units unchanged.
 11. **Grass** (done: generation from the landscape textures, soft strand edges, wind,
    distance fade; the placement rule is a hypothesis and the light weights are fitted,
    both checked against the owner's screenshots at the Goodsprings sign): LTEX `GNAM` →
-   GRAS, `fnv_world::grass`, `engine/nvforever/src/grass.rs`, `--no-grass`,
+   GRAS, `fnv_world::grass`, `engine/nvf-terrain/src/grass.rs`, `--no-grass`,
    `--grass-distance`, `--grass-density`, `--grass-min-size`, `--grass-light`; facts and
    open questions in docs/spec-notes/grass.md.
 

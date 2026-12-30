@@ -4,10 +4,10 @@ source = "CLAUDE.md: after renderer changes, the moving-camera smoke test (cell 
 areas = ["renderer"]
 paths = [
   "engine/nvf-shader-types/src/lib.rs",
-  "engine/nvf-assets/", "engine/nvforever/src/lod*.rs", "engine/nvforever/src/terrain.rs",
-  "engine/nvforever/src/world*.rs", "engine/nvforever/src/grass*", "engine/nvforever/src/tree*",
-  "engine/nvforever/src/water*", "engine/nvforever/src/imposters.rs", "engine/nvforever/src/reflection.rs",
-  "engine/nvforever/src/emittance.rs", "engine/nvforever/src/underwater.rs", "engine/nvforever/src/ripples.rs",
+  "engine/nvf-assets/", "engine/nvf-terrain/src/lod*.rs", "engine/nvforever/src/terrain_bridge/lod*.rs", "engine/nvf-terrain/src/terrain.rs", "engine/nvforever/src/terrain_bridge/terrain.rs",
+  "engine/nvforever/src/world*.rs", "engine/nvf-terrain/src/grass*", "engine/nvforever/src/terrain_bridge/grass*", "engine/nvforever/src/grass*", "engine/nvf-terrain/src/tree*", "engine/nvforever/src/terrain_bridge/tree*",
+  "engine/nvf-terrain/src/water*", "engine/nvforever/src/terrain_bridge/water*", "engine/nvforever/src/imposters.rs", "engine/nvforever/src/reflection.rs",
+  "engine/nvforever/src/emittance.rs", "engine/nvf-terrain/src/underwater.rs", "engine/nvforever/src/terrain_bridge/underwater.rs", "engine/nvf-terrain/src/ripples.rs", "engine/nvforever/src/terrain_bridge/ripples.rs",
   "engine/nvforever/src/particles.rs", "engine/nvforever/src/fly.rs", "engine/nvforever/src/main.rs", "engine/nvf-cli/src/**", "engine/nvforever/src/cli.rs",
   "crates/fnv-nif/", "crates/fnv-dds/", "crates/fnv-spt/", "crates/fnv-bsa/", "crates/fnv-vfs/",
   "crates/fnv-world/src/land.rs", "crates/fnv-world/src/grass.rs", "crates/fnv-world/src/imposter.rs",

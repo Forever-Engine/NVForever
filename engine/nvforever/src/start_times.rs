@@ -42,7 +42,7 @@ pub struct PreWindowTimes {
     pub save: Option<f64>,
     /// Mounting archives and loading the NIF schema (`GameData::open_for_plugins_*`).
     pub archives: f64,
-    /// Building the ESM load order, world index, BOS and regions (`WorldData::open`).
+    /// Building the ESM load order, world index, BOS and regions (`world::open_world`).
     pub index: f64,
     /// Preparing the generated LOD job and LOD grids (`lodgen_job`, `lod::lod_grids`).
     pub lod: f64,

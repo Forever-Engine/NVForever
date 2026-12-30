@@ -1,9 +1,9 @@
 //! World-space macro terrain variation, distance-faded meso rock relief, and slope-driven
 //! biplanar cliff strata breakup (terrain_macro.wesl; #6176) [design].
 //!
-//! Shared identically by multi-layer loaded terrain (`nvforever/src/terrain.wesl`),
+//! Shared identically by multi-layer loaded terrain (`nvf-terrain/src/terrain.wesl`),
 //! single-layer loaded terrain (`NifSurfaceKey::terrain_layer`), and generated or game-shipped
-//! distant LOD terrain chunks (`NifSurface::lod_terrain` set in `nvforever/src/lod.rs`), gated
+//! distant LOD terrain chunks (`NifSurface::lod_terrain` set in `nvf-terrain/src/lod.rs`), gated
 //! strictly to Physical lighting (`NVF_PHYSICAL_PBR`) so display-value lighting and non-terrain
 //! meshes remain untouched.
 

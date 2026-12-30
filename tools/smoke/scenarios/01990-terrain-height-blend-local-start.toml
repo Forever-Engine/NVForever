@@ -1,9 +1,9 @@
 [[scenario]]
 name = "terrain-height-blend-local-start"
-source = "[design, #2550] engine/nvforever/src/terrain.rs \"Height blending\": started with local height reference (0.10:4:local) and --graphics-only terrain-height-blend, the folded materials are made with it and their TERRAIN_HEIGHT_BLEND pipeline compiles and is ready, without a rendering or pipeline error"
+source = "[design, #2550] engine/nvf-terrain/src/terrain.rs \"Height blending\": started with local height reference (0.10:4:local) and --graphics-only terrain-height-blend, the folded materials are made with it and their TERRAIN_HEIGHT_BLEND pipeline compiles and is ready, without a rendering or pipeline error"
 areas = ["renderer", "graphics", "terrain"]
 paths = [
-  "engine/nvforever/src/terrain.rs", "engine/nvforever/src/terrain.wesl", "engine/nvforever/src/terrain_weights.wesl",
+  "engine/nvf-terrain/src/terrain.rs", "engine/nvforever/src/terrain_bridge/terrain.rs", "engine/nvf-terrain/src/terrain.wesl", "engine/nvf-terrain/src/terrain_weights.wesl",
   "engine/nvforever/src/graphics.rs", "engine/nvforever/src/pipeline_gate.rs",
 ]
 env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_PIPELINE_LOG = "1", NVF_PLAY_TEST_HEIGHT_BLEND = "0.10:4:local" }

@@ -3,7 +3,7 @@ name = "terrain-layer-alpha-separate-anti-tiling"
 source = "[observed by jojokengly, #3486; #3789] docs/spec-notes/world.md \"Landscape layers: the diffuse's alpha\", engine/nvf-assets/src/terrain_pbr.wesl terrain_pbr_standard: as terrain-layer-alpha-separate with Terrain anti-tiling on. Measured: 12.6, and 29.8 with the shaders before #3789 on the same pack"
 areas = ["renderer", "graphics", "terrain", "textures"]
 paths = [
-  "engine/nvforever/src/terrain.rs", "engine/nvf-assets/src/nif_material.rs", "engine/nvf-assets/src/terrain_pbr.wesl",
+  "engine/nvf-terrain/src/terrain.rs", "engine/nvforever/src/terrain_bridge/terrain.rs", "engine/nvf-assets/src/nif_material.rs", "engine/nvf-assets/src/terrain_pbr.wesl",
   "engine/nvf-assets/src/terrain_sampling.wesl", "engine/nvf-assets/src/pbr_field/ground.rs", "engine/nvf-assets/src/pbr_field/ground/",
 ]
 env = { NVF_PLAY_TEST_PBR_GROUND_PACK = "alpha", NVF_PLAY_TEST_TERRAIN_LAYERS = "blended", NVFOREVER_HOME = "terrain-layer-alpha-separate-anti-tiling-home", NVF_PLAY_TEST_SHOT_DIR = "terrain-layer-alpha-separate-anti-tiling-shots", NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_LOOK = "6:0:-20.7", NVF_PLAY_TEST_TERRAIN_PARALLAX_AB = "12:hold:view" }

@@ -4,7 +4,7 @@ source = "[design, #2670] docs/design/sun-visibility.md, engine/nvforever/src/cl
 areas = ["renderer", "graphics", "settings"]
 paths = [
   "engine/nvforever/src/cloud_shadows.rs", "engine/nvforever/src/sun_visibility.rs", "engine/nvforever/src/sun_visibility.wesl",
-  "engine/nvforever/src/water.wesl", "engine/vendor/bevy_pbr/src/render/mesh_view_bindings.rs", "engine/vendor/bevy_pbr/src/render/mesh_view_types.wesl",
+  "engine/nvf-terrain/src/water.wesl", "engine/vendor/bevy_pbr/src/render/mesh_view_bindings.rs", "engine/vendor/bevy_pbr/src/render/mesh_view_types.wesl",
 ]
 env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_PIPELINE_LOG = "1", NVF_PLAY_TEST_PAUSE = "10:14", NVF_PLAY_TEST_SETTINGS = "11:cloud-shadows" }
 args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--hour", "12", "--weather", "NVBlackMountainWeather", "--sun-shadows"]

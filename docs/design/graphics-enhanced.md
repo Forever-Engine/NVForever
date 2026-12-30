@@ -3782,7 +3782,7 @@ flagged "Visible When Distant" and a `<model>_lod.nif` lies beside the full mode
 blocks"], for one load order: `_lod` models a LOD pack or a later plugin adds do nothing
 until the blocks are made again. This row draws the rest of the static scenery directly,
 following the load order as it is. Every rule below is NVForever's own choice [design],
-not the original's behaviour; the code is `engine/nvforever/src/distant_objects.rs`.
+not the original's behaviour; the code is `engine/nvf-terrain/src/distant_objects.rs`.
 
 - **Reach**: Off, 8 cells and 12 cells (`REACH_NEAR`, `REACH_FAR`): the cells from one
   step beyond the larger of the loaded radius and the ring's out to that many grid steps

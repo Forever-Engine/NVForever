@@ -672,6 +672,7 @@ mod tests {
         sources(&root.join("../nvf-minigames/src"), &mut texts);
         sources(&root.join("../nvf-platform/src"), &mut texts);
         sources(&root.join("../nvf-play-photo/src"), &mut texts);
+        sources(&root.join("../nvf-terrain/src"), &mut texts);
         sources(&root.join("../nvf-touch/src"), &mut texts);
         sources(&root.join("../nvforever/src"), &mut texts);
         sources(&root.join("../nvf-codemods/src"), &mut texts);

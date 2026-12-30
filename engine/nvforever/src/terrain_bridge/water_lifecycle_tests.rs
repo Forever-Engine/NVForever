@@ -8,6 +8,7 @@ use bevy::mesh::skinning::SkinnedMeshInverseBindposes;
 use bevy::pbr::DistanceFog;
 use fnv_esm::{LoadOrder, Plugin as EsmPlugin, Schema};
 use fnv_world::index::{Cell, Worldspace};
+use fnv_world::sky::srgb_to_linear;
 use nvf_assets::{GameData, ModelCache, NifMaterial, TextureCache};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};

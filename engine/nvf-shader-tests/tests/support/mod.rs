@@ -188,6 +188,7 @@ impl Compiler {
             ("bevy_pbr", "vendor/bevy_pbr/src"),
             ("bevy_render", "vendor/bevy_render/src"),
             ("nvforever", "nvforever/src"),
+            ("nvforever", "nvf-terrain/src"),
         ];
         if all_assets || physical_pbr {
             packages.push(("nvf_assets", "nvf-assets/src"));

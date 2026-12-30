@@ -393,6 +393,7 @@ engine/         Bevy workspace (its own):
   nvf-play-photo  photo mode, camera paths and kill cameras, above nvf-play
   nvf-codemods  Code Mods Wasm/Luau bridges sitting above nvf-play (#9334)
   nvf-shader-types  shared GPU uniform types
+  nvf-terrain       terrain, LOD, water, grass, trees and distant scenery rendering
   nvf-tool-kit      shared egui widgets for live tools
   nvf-touch         Android touch controls, gesture overlays and Pip-Boy model projection
 schemas/fnv/    record layouts as data (fnv.schema/1)

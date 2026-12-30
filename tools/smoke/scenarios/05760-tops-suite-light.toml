@@ -2,7 +2,7 @@
 name = "tops-suite-light"
 source = "docs/spec-notes/world.md §8 \"Interior XCLW is not water\" (issue #1078): 2ETopsPresidentialSuite, XCLW 14,095.9 above all its references; from the lift door (1990, 1216, 8040) looking east at 21:00, as the original's frame tops_suite_door_east (2026-11-06, private)"
 areas = ["rendering", "water"]
-paths = ["engine/nvforever/src/underwater.rs"]
+paths = ["engine/nvf-terrain/src/underwater.rs", "engine/nvforever/src/terrain_bridge/underwater.rs"]
 env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_SHOTS = "8:tops_suite_east.png" }
 args = ["--play", "--cell", "2ETopsPresidentialSuite", "--pos=1990,1216,8040", "--heading", "90", "--hour", "21", "--no-voice", "--no-messages"]
 run_seconds = 10

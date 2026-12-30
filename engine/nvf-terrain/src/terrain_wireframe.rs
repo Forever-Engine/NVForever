@@ -71,11 +71,11 @@ pub const LINE_WIDTH: f32 = 1.0;
 
 /// A cell's surface (worldspace, grid square, the run's surface spec) for the outline
 /// jobs: the LAND records in the game, a made-up surface in tests.
-type SurfaceOf = dyn Fn(u32, (i32, i32), SurfaceSpec) -> Option<Surface> + Send + Sync;
+pub type SurfaceOf = dyn Fn(u32, (i32, i32), SurfaceSpec) -> Option<Surface> + Send + Sync;
 
 /// Where the outline jobs get a cell's surface.
 #[derive(Resource, Clone)]
-pub struct WireSource(Arc<SurfaceOf>);
+pub struct WireSource(pub Arc<SurfaceOf>);
 
 impl WireSource {
     pub fn new(f: impl Fn(u32, (i32, i32), SurfaceSpec) -> Option<Surface> + Send + Sync + 'static) -> WireSource {
@@ -97,7 +97,7 @@ impl WireSource {
 /// A cell's outline: its job, its drawn lines, or nothing to draw; each with how its
 /// quadrants were drawn when the job was made (`None`: in full, no 4 × 4 near).
 /// A job outlining a cell again after a redraw keeps the old lines (`old`) until it is done.
-enum WireCell {
+pub enum WireCell {
     Pending { task: Task<Option<(GizmoAsset, usize)>>, draws: Option<[QuadrantDraw; 4]>, old: Option<(Entity, Handle<GizmoAsset>)> },
     Drawn { entity: Entity, asset: Handle<GizmoAsset>, edges: usize, draws: Option<[QuadrantDraw; 4]> },
     Empty(Option<[QuadrantDraw; 4]>),
@@ -116,9 +116,9 @@ impl WireCell {
 pub struct TerrainWireframe {
     pub on: bool,
     /// By the cell's entity (`RenderCell`).
-    cells: HashMap<Entity, WireCell>,
+    pub cells: HashMap<Entity, WireCell>,
     /// Whether it was on at the last run of [`sync`] (to log the switch once).
-    was_on: bool,
+    pub was_on: bool,
     /// The counts last logged.
     logged: Option<Counts>,
     /// The settled terrain revision last said to be outlined (4 x 4 near).

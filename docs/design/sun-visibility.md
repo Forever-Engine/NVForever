@@ -157,7 +157,7 @@ views is built again, as any view key change does; it is the only thing that doe
 
 ## 5. Outside apply_pbr_lighting
 
-- Water's own sun highlight (`engine/nvforever/src/water.wesl`, in the
+- Water's own sun highlight (`engine/nvf-terrain/src/water.wesl`, in the
   `lights.n_directional_lights > 0u` block) is drawn outside `apply_pbr_lighting`. Under
   `NVF_SUN_VISIBILITY` it takes the light flagged as the outdoor sun (none flagged indoors:
   light 0, as without the def) and, when flagged, multiplies the highlight once by

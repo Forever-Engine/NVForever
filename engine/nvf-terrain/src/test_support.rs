@@ -21,7 +21,7 @@ fn validating_cache() -> ShaderCache<String, ()> {
     })
 }
 
-pub(crate) fn sources(directory: &std::path::Path, package: &str, root: &std::path::Path, out: &mut Vec<(String, String)>) {
+pub fn sources(directory: &std::path::Path, package: &str, root: &std::path::Path, out: &mut Vec<(String, String)>) {
     for entry in std::fs::read_dir(directory).unwrap() {
         let path = entry.unwrap().path();
         if path.is_dir() { sources(&path, package, root, out); }
@@ -34,7 +34,7 @@ pub(crate) fn sources(directory: &std::path::Path, package: &str, root: &std::pa
 
 /// The vendored Bevy PBR/render modules, plus the fullscreen vertex IO type imported by
 /// Bevy's SSR library (bevy_core_pipeline is not vendored; no tested entry point uses it).
-pub(crate) fn vendored_modules() -> Vec<(String, String)> {
+pub fn vendored_modules() -> Vec<(String, String)> {
     let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     let mut modules = Vec::new();
     for package in ["bevy_pbr", "bevy_render"] {
@@ -47,7 +47,7 @@ pub(crate) fn vendored_modules() -> Vec<(String, String)> {
 }
 
 /// Composes `entry` from `modules` with `defs` (naga-validated), and returns its source.
-pub(crate) fn compose(modules: &[(String, String)], entry: &str, defs: &[ShaderDefVal]) -> String {
+pub fn compose(modules: &[(String, String)], entry: &str, defs: &[ShaderDefVal]) -> String {
     let mut cache = validating_cache();
     let mut assets = Assets::<Shader>::default();
     let mut root = None;
@@ -64,7 +64,7 @@ pub(crate) fn compose(modules: &[(String, String)], entry: &str, defs: &[ShaderD
 /// The (group, binding) of every sampled texture (plain or binding array) the composed
 /// module declares. Composition keeps only what the entry point reaches, so this is what
 /// the shader uses, a subset of its pipeline layout (which Rust's AsBindGroup makes).
-pub(crate) fn texture_bindings(source: &str) -> std::collections::BTreeSet<(u32, u32)> {
+pub fn texture_bindings(source: &str) -> std::collections::BTreeSet<(u32, u32)> {
     let module = naga::front::wgsl::parse_str(source).unwrap();
     let mut bindings = std::collections::BTreeSet::new();
     for (_, variable) in module.global_variables.iter() {
@@ -481,7 +481,7 @@ fn shader_ground_lookup_reads_the_surface_squares() {
     }
 }
 
-pub(crate) fn nif_defs(bindless: bool, blend: bool, prepass: bool, soft_edges: bool, layout: nvf_assets::nif_surface_blend::HeightLayout) -> Vec<ShaderDefVal> {
+pub fn nif_defs(bindless: bool, blend: bool, prepass: bool, soft_edges: bool, layout: nvf_assets::nif_surface_blend::HeightLayout) -> Vec<ShaderDefVal> {
     let mut defs = vec![
         ShaderDefVal::Bool("BINDLESS".into(), bindless),
         ShaderDefVal::Bool("NIF_SURFACE_BLEND".into(), blend),
@@ -544,6 +544,7 @@ fn complete_nif_forward_and_prepass_compose_with_both_interfaces() {
 /// authored.rs `PbrView`, `metallic_debug`): every line (or block) under a positive
 /// `@if(NVF_PBR_...)` condition removed, and the `@if(!NVF_PBR_METALLIC)` guard taken off
 /// the line it guards. That is the shader as it was before those switches.
+#[cfg(test)]
 fn without_pbr_debug(source: &str) -> String {
     let mut out = String::new();
     let mut depth = 0i32;
@@ -573,7 +574,7 @@ fn without_pbr_debug(source: &str) -> String {
 /// at brace depth 0 (attribute lines included) to the line that brings the depth back to 0
 /// ending in `}` or `;`; blank lines at depth 0 separate nothing and are dropped, blank lines
 /// inside a body stay in it. The composed WGSL has no comments or strings.
-pub(crate) fn declarations(source: &str) -> Vec<String> {
+pub fn declarations(source: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut current: Vec<&str> = Vec::new();
     let mut depth = 0i32;
@@ -596,7 +597,7 @@ pub(crate) fn declarations(source: &str) -> Vec<String> {
 }
 
 /// The first of two sorted declaration lists' differences, as a message (`None`: equal).
-pub(crate) fn declaration_difference(ours: &[String], theirs: &[String]) -> Option<String> {
+pub fn declaration_difference(ours: &[String], theirs: &[String]) -> Option<String> {
     let i = (0..ours.len().max(theirs.len())).find(|&i| ours.get(i) != theirs.get(i))?;
     let (a, b) = (ours.get(i).map_or("", String::as_str), theirs.get(i).map_or("", String::as_str));
     let at = first_difference(a, b).unwrap_or(0);
@@ -739,7 +740,7 @@ fn terrain_surface_bake_composes_for_the_folded_base() {
 
 /// The folded TerrainMaterial's main-pass defs (terrain.rs `TerrainLayersKey`) on the
 /// landscape's mesh layout.
-pub(crate) fn terrain_defs(bindless: bool, bake: bool, height: bool, anti: bool, parallax: bool) -> Vec<ShaderDefVal> {
+pub fn terrain_defs(bindless: bool, bake: bool, height: bool, anti: bool, parallax: bool) -> Vec<ShaderDefVal> {
     vec![
         ShaderDefVal::Bool("BINDLESS".into(), bindless),
         ShaderDefVal::Bool("SURFACE_BAKE".into(), bake),
@@ -756,6 +757,7 @@ pub(crate) fn terrain_defs(bindless: bool, bake: bool, height: bool, anti: bool,
     ]
 }
 
+#[cfg(test)]
 fn terrain_modules() -> Vec<(String, String)> {
     let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     let mut modules = vendored_modules();
@@ -878,10 +880,12 @@ fn terrain_without_both_parallax_and_anti_tiling_composes_as_before_the_tap_marc
     }}}
 }
 
+#[cfg(test)]
 fn capture_source(colours: bool, uvs: bool) -> String {
     capture_source_with(colours, uvs, false)
 }
 
+#[cfg(test)]
 fn capture_source_with(colours: bool, uvs: bool, anti_tiling: bool) -> String {
     let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     let mut modules = vendored_modules();

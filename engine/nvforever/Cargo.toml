@@ -44,6 +44,7 @@ texpresso.workspace = true
 fnv-spt.workspace = true
 fnv-font.workspace = true
 nvf-play.workspace = true
+nvf-terrain.workspace = true
 nvf-minigames.workspace = true
 nvf-play-photo.workspace = true
 nvf-codemods.workspace = true
@@ -184,6 +185,7 @@ libc = "0.2"
 winresource = "0.1"
 
 [dev-dependencies]
+nvf-terrain = { workspace = true, features = ["test-support"] }
 nvf-platform = { workspace = true, features = ["test-support", "dev-aids"] }
 nvf-cli = { workspace = true, features = ["test-support"] }
 nvf-touch = { workspace = true, features = ["test-support"] }
@@ -222,7 +224,7 @@ default = ["intro-video"]
 intro-video = ["nvf-platform/intro-video", "nvf-play/intro-video"]
 # The developer aids of src/dev_aids.rs (the debug variables and tune files of the volumetric clouds
 # and the light in the air, `--preview-weather`, nvf-play's `NVF_PLAY_TEST_SHOT_DIFF`), which tests and debug builds have anyway; not for release builds.
-dev-aids = ["nvf-platform/dev-aids", "nvf-cli/dev-aids", "nvf-play/dev-aids", "nvf-minigames/dev-aids"]
+dev-aids = ["nvf-platform/dev-aids", "nvf-cli/dev-aids", "nvf-play/dev-aids", "nvf-terrain/dev-aids", "nvf-minigames/dev-aids"]
 # Bevy's spans for the in-engine span profile (profile.rs, NVF_PLAY_TEST_PROFILE); not for
 # release builds.
 profile = ["bevy/trace", "fnv-phys/solver-timers"]

@@ -7,7 +7,7 @@ Spec: #9322, [world.md](../../spec-notes/world.md) §7 "Settings"
 
 Ours: the object LOD blocks are looked for on the grid `lodsettings\<world>.dlodsettings`
 names, and only when none of the world's block files stands on it, on the grid the files
-themselves are on (`engine/nvforever/src/lod.rs` `blocks_origin`). For `WashMonTop` the
+themselves are on (`engine/nvf-terrain/src/lod.rs` `blocks_origin`). For `WashMonTop` the
 settings file names (4, -25) and the blocks are at x 11, 15, 19 … [observed: #9322], so ours
 draws them from the second grid. That the original draws them at all is a [hypothesis].
 

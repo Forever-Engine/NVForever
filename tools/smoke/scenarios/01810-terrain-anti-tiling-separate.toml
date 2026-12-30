@@ -1,9 +1,9 @@
 [[scenario]]
 name = "terrain-anti-tiling-separate"
-source = "[design, #2551] engine/nvforever/src/terrain.rs \"Anti-tiling\", nvf-assets nif_material.rs \"Landscape anti-tiling\", nif_material.wesl and terrain_pbr.wesl: with every landscape layer drawn on its own (test aid NVF_PLAY_TEST_TERRAIN_LAYERS=blended, as on a GPU without bindless textures), the Terrain anti-tiling switch flips the landscape's own NIF materials in place and their TERRAIN_ANTI_TILING TERRAIN_SEPARATE pipeline compiles and is ready; off flips them back, without a rendering or pipeline error. The look is checked in pictures by hand"
+source = "[design, #2551] engine/nvf-terrain/src/terrain.rs \"Anti-tiling\", nvf-assets nif_material.rs \"Landscape anti-tiling\", nif_material.wesl and terrain_pbr.wesl: with every landscape layer drawn on its own (test aid NVF_PLAY_TEST_TERRAIN_LAYERS=blended, as on a GPU without bindless textures), the Terrain anti-tiling switch flips the landscape's own NIF materials in place and their TERRAIN_ANTI_TILING TERRAIN_SEPARATE pipeline compiles and is ready; off flips them back, without a rendering or pipeline error. The look is checked in pictures by hand"
 areas = ["renderer", "graphics", "terrain"]
 paths = [
-  "engine/nvforever/src/terrain.rs", "engine/nvf-assets/src/nif_material.rs", "engine/nvf-assets/src/nif_material.wesl",
+  "engine/nvf-terrain/src/terrain.rs", "engine/nvforever/src/terrain_bridge/terrain.rs", "engine/nvf-assets/src/nif_material.rs", "engine/nvf-assets/src/nif_material.wesl",
   "engine/nvf-assets/src/nif_surface_bindings.wesl", "engine/nvf-assets/src/terrain_pbr.wesl", "engine/nvf-assets/src/terrain_sampling.wesl",
   "engine/nvforever/src/pipeline_gate.rs",
 ]

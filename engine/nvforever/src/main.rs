@@ -151,6 +151,7 @@ mod decals;
 #[cfg(not(target_os = "android"))]
 mod deferred_present;
 mod dismember;
+#[path = "terrain_bridge/distant_lights.rs"]
 mod distant_lights;
 mod get_ups;
 mod knockouts;
@@ -195,11 +196,13 @@ mod frame_telemetry;
 mod blit_warm;
 mod benchmark;
 use nvf_platform::handoff;
+#[path = "terrain_bridge/distant_objects.rs"]
 mod distant_objects;
 mod full_detail;
 mod furniture;
 mod game_digest;
 mod graphics;
+#[path = "terrain_bridge/grass.rs"]
 mod grass;
 mod grass_fire_fx;
 mod ground_dust;
@@ -268,6 +271,7 @@ mod armwrestle_free_arm;
 mod armwrestle_view;
 // The drinking contest's win shot: one camera on the dancing winner, lit (drink_stage.rs).
 mod drink_stage;
+#[path = "terrain_bridge/lod.rs"]
 mod lod;
 mod locomotion;
 mod combat_face;
@@ -285,7 +289,7 @@ mod use_weapon;
 mod ui_attach;
 mod provoked;
 mod weapons;
-mod lodgen;
+use nvf_terrain::lodgen;
 mod nav;
 mod object_anims;
 mod outfits;
@@ -323,6 +327,7 @@ mod resurrect;
 mod appearance;
 mod script_look;
 mod script_sequences;
+#[path = "terrain_bridge/ripples.rs"]
 mod ripples;
 #[path = "platform_rows.rs"]
 mod settings;
@@ -386,29 +391,40 @@ mod room_beam_census;
 #[cfg(any(test, debug_assertions, feature = "dev-aids"))]
 mod env_light_log;
 mod rooms;
+#[path = "terrain_bridge/terrain.rs"]
 mod terrain;
+#[path = "terrain_bridge/terrain_surface.rs"]
 mod terrain_surface;
 mod mesh_blend_rule;
+#[path = "terrain_bridge/mesh_terrain_blend.rs"]
 mod mesh_terrain_blend;
+#[path = "terrain_bridge/terrain_lod.rs"]
 mod terrain_lod;
+#[path = "terrain_bridge/terrain_parallax_ab.rs"]
 mod terrain_parallax_ab;
 mod terrain_shadows;
-mod terrain_wireframe;
+use nvf_terrain::terrain_wireframe;
 mod texture_swap;
 mod effect_particles;
 mod effect_shaders;
 mod vats_highlight;
+#[path = "terrain_bridge/tree.rs"]
 mod tree;
+#[path = "terrain_bridge/treelod.rs"]
 mod treelod;
 mod ui_project;
-mod river_flow;
+use nvf_terrain::river_flow;
+#[path = "terrain_bridge/underwater.rs"]
 mod underwater;
+#[path = "terrain_bridge/underwater_caustics.rs"]
 mod underwater_caustics;
 mod vigor_view;
 mod walk_probe;
+#[path = "terrain_bridge/water.rs"]
 mod water;
 mod weapon_anims;
 mod weapon_models;
+#[path = "terrain_bridge/wind_dust.rs"]
 mod wind_dust;
 mod window_icon;
 mod window_mode;
@@ -1331,7 +1347,7 @@ fn run_with_args(line: Vec<String>) -> AppExit {
         .is_some_and(|bytes| fnv_world::audio::parse_hnvse_merge_region_lists(&String::from_utf8_lossy(&bytes)));
     let t0 = std::time::Instant::now();
     let seed = args.weather_seed.unwrap_or(sky::DEFAULT_WEATHER_SEED);
-    let mut world = match WorldData::open(&args.esm_schema, opened, &args.world, bos_sources, hnvse_merge_region_lists, benchmarking.then_some(seed)) {
+    let mut world = match world::open_world(&args.esm_schema, opened, &args.world, bos_sources, hnvse_merge_region_lists, benchmarking.then_some(seed)) {
         Ok(w) => w,
         // A scene-folder scene whose worldspace the load order lacks is skipped, not a failed
         // run (benchmark `Job::skip`, #5088).
@@ -3825,6 +3841,30 @@ fn screenshot_and_exit(
     }
 }
 
+/// Android MeshAllocator slab caps (#7981): prevents `1.5^11` (86.5 MiB) and `1.5^12`
+/// (129.8 MiB) dedicated vertex-slab reallocations and synchronous `vkCmdCopyBuffer` stalls.
+const ANDROID_MAX_MESH_SLAB_BYTES: u64 = 64 * 1024 * 1024;
+const ANDROID_LARGE_MESH_THRESHOLD_BYTES: u64 = 32 * 1024 * 1024;
+
+fn android_mesh_allocator_settings() -> bevy::render::mesh::allocator::MeshAllocatorSettings {
+    let mut settings = bevy::render::mesh::allocator::MeshAllocatorSettings::default();
+    settings.slab_allocator_settings.max_slab_size = ANDROID_MAX_MESH_SLAB_BYTES;
+    settings.slab_allocator_settings.large_threshold = ANDROID_LARGE_MESH_THRESHOLD_BYTES;
+    settings
+}
+
+#[cfg(test)]
+use nvf_terrain::test_support as mesh_blend_shader_tests;
+
+// A dev-dependency only for its feature (Cargo.toml, #6725): it keeps `-p nvforever --lib`
+// on the whole workspace's feature set.
+#[cfg(test)]
+use bevy_winit as _;
+
+/// Serialize test fixtures that save and restore process-wide mod file roots.
+#[cfg(test)]
+static MOD_FILE_ROOTS_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 #[cfg(test)]
 mod codemod_args_tests;
 
@@ -4296,27 +4336,3 @@ End)"#, Default::default()).unwrap();
         assert!(s.slab_allocator_settings.large_threshold <= s.slab_allocator_settings.max_slab_size);
     }
 }
-
-/// Android MeshAllocator slab caps (#7981): prevents `1.5^11` (86.5 MiB) and `1.5^12`
-/// (129.8 MiB) dedicated vertex-slab reallocations and synchronous `vkCmdCopyBuffer` stalls.
-const ANDROID_MAX_MESH_SLAB_BYTES: u64 = 64 * 1024 * 1024;
-const ANDROID_LARGE_MESH_THRESHOLD_BYTES: u64 = 32 * 1024 * 1024;
-
-fn android_mesh_allocator_settings() -> bevy::render::mesh::allocator::MeshAllocatorSettings {
-    let mut settings = bevy::render::mesh::allocator::MeshAllocatorSettings::default();
-    settings.slab_allocator_settings.max_slab_size = ANDROID_MAX_MESH_SLAB_BYTES;
-    settings.slab_allocator_settings.large_threshold = ANDROID_LARGE_MESH_THRESHOLD_BYTES;
-    settings
-}
-
-#[cfg(test)]
-mod mesh_blend_shader_tests;
-
-// A dev-dependency only for its feature (Cargo.toml, #6725): it keeps `-p nvforever --lib`
-// on the whole workspace's feature set.
-#[cfg(test)]
-use bevy_winit as _;
-
-/// Serialize test fixtures that save and restore process-wide mod file roots.
-#[cfg(test)]
-static MOD_FILE_ROOTS_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());

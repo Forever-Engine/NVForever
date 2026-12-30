@@ -1263,8 +1263,8 @@ reflection); computed on the CPU from what the renderer already lights the room 
 
 What the source does with ground height maps, as written; seen running only with the
 generated ground pack (below, "Checking it without a pack"), not with a real pack
-[documented: `engine/nvforever/src/terrain.rs` "Parallax", `TerrainCtx::folded_material`,
-`sync_parallax`, `parallax_def`; `engine/nvforever/src/terrain.wesl` `parallax_shift`;
+[documented: `engine/nvf-terrain/src/terrain.rs` "Parallax", `TerrainCtx::folded_material`,
+`sync_parallax`, `parallax_def`; `engine/nvf-terrain/src/terrain.wesl` `parallax_shift`;
 `engine/nvf-assets/src/texture.rs` `TextureCache::authored_height`, `authored.rs`
 `find_height`]. The original draws no relief on its landscape: on the ground outside
 Goodsprings at noon, gravel painted over dirt beside cracked dirt, seen at pitch 30 and 70

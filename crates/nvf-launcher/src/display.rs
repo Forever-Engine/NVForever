@@ -382,7 +382,11 @@ mod tests {
     }
 
     fn engine(file: &str) -> String {
-        std::fs::read_to_string(format!("{}/../../engine/nvforever/src/{file}", env!("CARGO_MANIFEST_DIR"))).unwrap()
+        let package = match file {
+            "terrain.rs" | "distant_objects.rs" => "nvf-terrain",
+            _ => "nvforever",
+        };
+        std::fs::read_to_string(format!("{}/../../engine/{package}/src/{file}", env!("CARGO_MANIFEST_DIR"))).unwrap()
     }
 
     fn settings_source() -> String {

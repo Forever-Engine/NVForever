@@ -625,7 +625,7 @@ pub(super) fn modules(hook: bool) -> Vec<(String, String)> {
     let mut modules = vendored_modules();
     modules.iter_mut().find(|(p, _)| p == PBR_FUNCTIONS).expect("pbr_functions").1 = functions;
     let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-    for (package, root) in [("nvf_assets", src.join("../nvf-assets/src")), ("nvforever", src.join("src"))] {
+    for (package, root) in [("nvf_assets", src.join("../nvf-assets/src")), ("nvforever", src.join("src")), ("nvforever", src.join("../nvf-terrain/src"))] {
         sources(&root, package, &root, &mut modules);
     }
     if !hook {

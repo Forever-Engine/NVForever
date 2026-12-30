@@ -85,9 +85,9 @@ fn without_the_buffer(source: &str) -> String {
 /// engine folder and the kind it stores.
 const GENERAL_WRITERS: &[(&str, &str, &str)] = &[
     (NIF, "nvf-assets/src/nif_material.wesl", "KIND_SOLID"),
-    ("nvforever/terrain.wesl", "nvforever/src/terrain.wesl", "KIND_SOLID"),
-    ("nvforever/grass.wesl", "nvforever/src/grass.wesl", "KIND_FOLIAGE"),
-    ("nvforever/tree.wesl", "nvforever/src/tree.wesl", "KIND_FOLIAGE"),
+    ("nvforever/terrain.wesl", "nvf-terrain/src/terrain.wesl", "KIND_SOLID"),
+    ("nvforever/grass.wesl", "nvf-terrain/src/grass.wesl", "KIND_FOLIAGE"),
+    ("nvforever/tree.wesl", "nvf-terrain/src/tree.wesl", "KIND_FOLIAGE"),
     ("nvforever/codemod_pbr.wesl", "nvforever/src/codemod_pbr.wesl", "KIND_SOLID"),
     (FORWARD_PBR, "vendor/bevy_pbr/src/render/pbr.wesl", "KIND_SOLID"),
 ];

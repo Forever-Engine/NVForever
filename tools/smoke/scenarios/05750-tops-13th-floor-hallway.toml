@@ -2,7 +2,7 @@
 name = "tops-13th-floor-hallway"
 source = "docs/spec-notes/world.md §8 \"Interior XCLW is not water\" (issues #1546, #1078; owner 2026-11-04/06: a circle of darkness round the player on the Tops' 13th floor and in the presidential suite): 2ETopsBennysFloor stores XCLW 14,095.9 above all its references, which the under-water fog read as a surface over the camera; the long hallway from its east end looking west, one frame in target/smoke (tops_13th_hall.png)"
 areas = ["rendering", "water"]
-paths = ["engine/nvforever/src/underwater.rs"]
+paths = ["engine/nvf-terrain/src/underwater.rs", "engine/nvforever/src/terrain_bridge/underwater.rs"]
 env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_SHOTS = "8:tops_13th_hall.png" }
 args = ["--play", "--cell", "2ETopsBennysFloor", "--pos=3300,2375,7240", "--heading", "270", "--hour", "12", "--no-voice", "--no-messages"]
 run_seconds = 10

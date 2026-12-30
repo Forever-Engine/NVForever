@@ -118,6 +118,12 @@ why = "Co-op modules no scenario names; the co-op scenarios are the ones that ru
 paths = ["engine/nvforever/src/coop/", "engine/nvforever/src/coop.rs", "engine/nvf-play/src/coop_*/", "engine/nvf-play/src/coop_*.rs", "engine/nvf-minigames/src/coop_tables/", "engine/nvf-minigames/src/coop_tables.rs"]
 areas = ["coop"]
 
+[[rule]]
+name = "terrain"
+why = "Terrain, water, and grass scenarios for any file in engine/nvf-terrain without pulling them into unrelated engine/nvf-play/src/coop_*.rs fallbacks (MOST_PER_FILE = 50)."
+paths = ["engine/nvf-terrain/src/", "engine/nvf-terrain/Cargo.toml"]
+scenarios = ["terrain-height-blend", "water-effects-colorado", "grass-instanced"]
+
 # ------------------------------------------------------------------ crates
 
 [[crate]]
@@ -331,6 +337,12 @@ baseline = ["water-volumetric-cloud-reflection"]
 [[crate]]
 dir = "engine/nvf-shader-tests"
 none = "Shader unit tests only (its tests/ folder); cargo test runs them."
+
+# Terrain-specific scenarios run via the `terrain` rule above; keeping the crate
+# baseline within nvforever's set keeps engine/nvf-play/src/coop_*.rs <= MOST_PER_FILE (50).
+[[crate]]
+dir = "engine/nvf-terrain"
+baseline = ["load-phases-goodsprings", "new-game-pipeline-gate", "frame-generation"]
 
 [[crate]]
 dir = "engine/nvf-ui"
