@@ -128,7 +128,8 @@ impl What {
             What::Limps { .. } => 5,
             What::Dies { blast: false, .. } => 6,
             What::Thrown { .. } => 7,
-            What::Dies { blast: true, .. } => 8,
+            // 8 is used by another open pull request (#10105), so it is skipped here.
+            What::Dies { blast: true, .. } => 9,
         }
     }
 }
@@ -208,7 +209,7 @@ pub fn decode(b: &[u8]) -> Option<Vec<Act>> {
         let (&[tag, len], rest) = b.split_first_chunk::<2>()?;
         let (body, rest) = rest.split_at_checked(usize::from(len))?;
         b = rest;
-        if !matches!(tag, 1..=8) {
+        if !matches!(tag, 1..=7 | 9) {
             continue;
         }
         let (&[class, i0, i1, i2, i3, c0, c1], what) = body.split_first_chunk::<7>()?;
@@ -224,11 +225,11 @@ pub fn decode(b: &[u8]) -> Option<Vec<Act>> {
             (3, &[m @ 0..=2]) => What::Moves { swimming: m == 1, in_air: m == 2 },
             (4, &[location @ 0..=LOCATION_LAST]) => What::Reacts { location },
             (5, &[on @ (0 | 1)]) => What::Limps { on: on == 1 },
-            (6 | 8, &[location @ (0..=LOCATION_LAST | NO_LOCATION), ref shove @ ..]) => {
+            (6 | 9, &[location @ (0..=LOCATION_LAST | NO_LOCATION), ref shove @ ..]) => {
                 let (point, dv) = shove.split_first_chunk::<12>()?;
                 let dv: &[u8; 6] = dv.try_into().ok()?;
                 What::Dies {
-                    blast: tag == 8,
+                    blast: tag == 9,
                     location: (location != NO_LOCATION).then_some(location),
                     point: std::array::from_fn(|i| i32::from_le_bytes([point[4 * i], point[4 * i + 1], point[4 * i + 2], point[4 * i + 3]])),
                     dv: std::array::from_fn(|i| i16::from_le_bytes([dv[2 * i], dv[2 * i + 1]])),
@@ -403,7 +404,7 @@ mod tests {
         let (direct, blast) = (death(1, false), death(2, true));
         let next = swing(Who::Npc(5), 1);
         let mut bytes = encode(&[blast, next]).unwrap();
-        assert_eq!(&bytes[1..3], &[8, 26]);
+        assert_eq!(&bytes[1..3], &[9, 26]);
         assert_eq!(decode(&bytes), Some(vec![blast, next]));
         assert_eq!(encode(&[direct]).unwrap()[1], 6);
         // Model a reader that does not know the new tag.

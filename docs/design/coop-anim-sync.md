@@ -94,7 +94,7 @@ them, as short records on an optional kind 32 lane ([coop-net-core](coop-net-cor
 | Tag | Act | What it says |
 |---|---|---|
 | 6 | dies | A blow killed it: its hit location, and the shove its body took (point and change of velocity, whole game units) |
-| 8 | dies with a blast shove | The same fields as tag 6 when the shove includes a guest's blast |
+| 9 | dies with a blast shove | The same fields as tag 6 when the shove includes a guest's blast |
 
 - That it is dead goes on the reliable stream as before. This says of what: the copy's death is
   given the blow's hit location, and its body the shove once it falls as a ragdoll, waiting up
@@ -104,10 +104,10 @@ them, as short records on an optional kind 32 lane ([coop-net-core](coop-net-cor
 - The two games' ragdolls still fall by their own physics from slightly different poses, so
   the body lands about the same way and not in the same spot; where it comes to rest is told
   as before (`corpses_out`).
-- A guest's blast can push a dying NPC on the host. Its death report uses tag 8
+- A guest's blast can push a dying NPC on the host. Its death report uses tag 9
   so older guests skip a shove their own blast may already have applied. Both
   tags use the same death count. If several pushes combine in that frame,
-  the whole report uses tag 8. The reliable death and resting pose still reach
+  the whole report uses tag 9. The reliable death and resting pose still reach
   older guests. A death with neither a shove nor a hit location needs no act.
 - A guest moves a body that died in sight to the host's place only while nobody there sees it
   (`replication::corpses_in`): where it lies and where it goes both out of every camera's view

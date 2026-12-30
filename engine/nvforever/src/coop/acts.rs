@@ -1122,7 +1122,7 @@ mod tests {
         }
         app.update();
         let coop = app.world().resource::<Coop>();
-        assert_eq!(coop.repl.npc_acts.iter().map(|a| a.what.tag()).collect::<Vec<_>>(), [8, 6]);
+        assert_eq!(coop.repl.npc_acts.iter().map(|a| a.what.tag()).collect::<Vec<_>>(), [9, 6]);
         assert_eq!(coop.kills_again[0].0, coop.repl.npc_acts[0]);
         assert!(app.world().resource::<CombatStats>().local_blast_shoves.is_empty());
     }
