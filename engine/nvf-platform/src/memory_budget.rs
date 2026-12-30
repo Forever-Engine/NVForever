@@ -39,7 +39,12 @@
 //! programs' use counts): when the process uses over 85 % of the GPU budget, or the machine
 //! has under 10 % of its RAM free, the sweep keeps [`PRESSED`] (unused entries go after
 //! 30 s, at most 128 per cache, the longest unused first) until the GPU use is under 75 % and
-//! over 20 % of the RAM is free. Each change is logged. Each check's figures stay on
+//! over 20 % of the RAM is free. **Eased** ([`limits_in_use`], #10916): before that, from
+//! [`EASE_FROM`] of the GPU budget up, the limits go in a straight line from the machine's
+//! own to [`PRESSED`], so what is no longer drawn is let go while its memory can still be
+//! used again, not once the allocator has taken more blocks (which it keeps, #898). While
+//! pressed, no cell beyond the loaded ones is read ahead either (`world::ahead_ring`).
+//! Each change is logged (the easing once a run). Each check's figures stay on
 //! [`MemoryBudget`] (`vram_use_mb`, `ram_share`) for the performance overlay's VRAM and
 //! RAM rows (`perf_overlay`, issue #1868), which do not read them again.
 //!
@@ -132,6 +137,10 @@ pub const FULL_RAM_MB: u64 = 16 * 1024;
 pub const FULL_VRAM_MB: u64 = 8 * 1024;
 /// A share of the GPU budget used: over `.0` presses the caches, under `.1` lets go [design].
 pub const GPU_PRESSURE: (f64, f64) = (0.85, 0.75);
+/// The share of the GPU budget used from which the keep limits ease towards [`PRESSED`],
+/// reached at the press share [design, #10916: with room nothing changes; the climb gets the
+/// quarter of the budget before the press].
+pub const EASE_FROM: f64 = 0.60;
 /// Android's unified heap figures are for sizing and diagnostics. System RAM drives pressure.
 pub const USE_GPU_PRESSURE: bool = !cfg!(target_os = "android");
 /// A share of the RAM in use by the whole machine: over `.0` (under 10 % free) presses the
@@ -344,6 +353,8 @@ pub struct MemoryBudget {
     /// The limits the budgets give, when not pressed.
     pub base: KeepLimits,
     pub pressed: bool,
+    /// The easing of the keep limits ([`limits_in_use`]) was logged (once a run).
+    eased_said: bool,
     /// The player was told the GPU memory is almost full (once a run).
     told: bool,
     /// The most of the GPU budget this process held at a check, MB.
@@ -376,6 +387,16 @@ pub fn limits_for(ram_mb: Option<u64>, vram_mb: Option<u64>) -> KeepLimits {
     let s = share(ram_mb, FULL_RAM_MB).min(share(vram_mb, FULL_VRAM_MB));
     let full = KeepLimits::default();
     KeepLimits { secs: (full.secs * s).round().max(MIN_LIMITS.secs), max: ((full.max as f64 * s).round() as usize).max(MIN_LIMITS.max) }
+}
+
+/// The keep limits when not pressed, for a `share` of the GPU budget in use: `base` up to
+/// [`EASE_FROM`], then in a straight line down to [`PRESSED`] at the press share
+/// ([`GPU_PRESSURE`]), never under it and never over `base` (#10916). A use not read:
+/// `base`.
+pub fn limits_in_use(base: KeepLimits, share: Option<f64>) -> KeepLimits {
+    let t = share.map_or(0.0, |s| ((s - EASE_FROM) / (GPU_PRESSURE.0 - EASE_FROM)).clamp(0.0, 1.0));
+    let ease = |from: f64, to: f64| from + (to.min(from) - from) * t;
+    KeepLimits { secs: ease(base.secs, PRESSED.secs).round(), max: ease(base.max as f64, PRESSED.max as f64).round() as usize }
 }
 
 /// The memory an integrated GPU is taken to have for the texture byte bound: half the
@@ -1051,18 +1072,32 @@ fn watch_use(
     }
     // A tight travel's load keeps the caches pressed until its watch ends (`at_travel`).
     let now_pressed = budget.travel.tight() || pressed(budget.pressed, &shares);
+    let share = gpu_for_pressure(gpu, USE_GPU_PRESSURE).map(|(b, used)| used as f64 / b.max(1) as f64);
+    let want = if now_pressed { PRESSED } else { limits_in_use(budget.base, share) };
+    if *limits != want {
+        *limits = want;
+    }
     if now_pressed == budget.pressed {
+        if !now_pressed && want != budget.base && !budget.eased_said {
+            budget.eased_said = true;
+            info!(
+                "memory budget: {:.0} % of the GPU budget in use: caches keep unused less as it fills, now {:.0} s, at most {} per cache (said once)",
+                share.unwrap_or(0.0) * 100.0,
+                want.secs,
+                want.max
+            );
+        }
         return;
     }
     budget.pressed = now_pressed;
-    *limits = if now_pressed { PRESSED } else { budget.base };
     let gpu_text = gpu.map_or("?".to_string(), |(b, used)| format!("{used} of {b} MB"));
     let ram_text = ram.map_or("?".to_string(), |r| format!("{:.0} % in use", ram_share(r, budget.aid_ram) * 100.0));
     info!(
-        "memory budget: {} (GPU: this process uses {gpu_text}; RAM: {ram_text}); caches keep unused {:.0} s, at most {} per cache",
+        "memory budget: {} (GPU: this process uses {gpu_text}; RAM: {ram_text}); caches keep unused {:.0} s, at most {} per cache; cells beyond the loaded ones {}",
         if now_pressed { "near a budget, caches pressed" } else { "back under the budgets" },
         limits.secs,
-        limits.max
+        limits.max,
+        if now_pressed { "not read ahead" } else { "read ahead" }
     );
     if now_pressed {
         commands.queue(|world: &mut World| say_held(world, "caches pressed"));
@@ -1183,6 +1218,29 @@ mod tests {
         assert_eq!(Shed::LampsQuality.what(), "ALCS lowered to Performance");
         // Shed::Msaa4 describes dropping 4x to off (what() reads "lowered to off").
         assert_eq!(Shed::Msaa4.what(), "anti-aliasing lowered to off");
+    }
+
+    /// #10916: nothing changes with room; the limits fall as the budget fills, to the
+    /// pressed ones at the press share and never under them.
+    #[test]
+    fn keep_limits_ease_as_the_gpu_budget_fills() {
+        let full = KeepLimits::default();
+        for room in [None, Some(0.0), Some(EASE_FROM)] {
+            assert_eq!(limits_in_use(full, room), full, "room: {room:?}");
+        }
+        assert_eq!(limits_in_use(full, Some(0.725)), KeepLimits { secs: 165.0, max: 1088 }, "half way");
+        for over in [GPU_PRESSURE.0, 1.0, 1.3] {
+            assert_eq!(limits_in_use(full, Some(over)), PRESSED, "{over}");
+        }
+        let mut last = full;
+        for i in 0..=100 {
+            let l = limits_in_use(full, Some(f64::from(i) / 100.0));
+            assert!(l.secs <= last.secs && l.max <= last.max, "never keeps more as it fills: {i} %");
+            last = l;
+        }
+        let small = limits_for(Some(8 * 1024), Some(1200));
+        assert!(limits_in_use(small, Some(0.7)).secs < small.secs);
+        assert_eq!(limits_in_use(PRESSED, Some(0.7)), PRESSED, "the least stays the least");
     }
 
     #[test]

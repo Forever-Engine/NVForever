@@ -505,7 +505,7 @@ pub fn setup_root(mut commands: Commands) {
 
 /// [`stream`]'s actor resources and the frame's pace, as one parameter (a system takes at
 /// most 16).
-type StreamActors<'w> = (Option<Res<'w, crate::actors::ActorWorld>>, Option<Res<'w, nvf_play::sim::SimState>>, ResMut<'w, crate::readahead::ReadAhead>, Res<'w, crate::stream_pace::StreamPace>, Option<Res<'w, nvf_play::seamless::SeamlessSettings>>);
+type StreamActors<'w> = (Option<Res<'w, crate::actors::ActorWorld>>, Option<Res<'w, nvf_play::sim::SimState>>, ResMut<'w, crate::readahead::ReadAhead>, Res<'w, crate::stream_pace::StreamPace>, Option<Res<'w, nvf_play::seamless::SeamlessSettings>>, Option<Res<'w, crate::memory_budget::MemoryBudget>>);
 
 #[allow(clippy::too_many_arguments)]
 pub fn stream(
@@ -521,7 +521,7 @@ pub fn stream(
     mut grass: crate::grass::GrassCtx,
     mut emittance: ResMut<crate::emittance::EmittanceState>,
     time: Res<Time>,
-    (actor_world, sim, mut ahead, pace, seamless): StreamActors,
+    (actor_world, sim, mut ahead, pace, seamless, memory): StreamActors,
     mut actor_parts: ResMut<ActorParts>,
     loading: Option<Res<nvf_play::loading::Loading>>,
     children: Query<&Children>,
@@ -589,7 +589,7 @@ pub fn stream(
     // the frame they load, as before; after it, over frames within a time budget, hidden
     // until all their references are in, then faded in (module docs of `CellSpawn`).
     let deadline = frame_start + if paced { pace.time(SPAWN_BUDGET) } else { LOADING_SCREEN_FRAME };
-    let frame = CellFrame { start: frame_start, deadline, budgeted: paced, behind_screen, pool_start, pool_travel };
+    let frame = CellFrame { start: frame_start, deadline, budgeted: paced, behind_screen, pool_start, pool_travel, pressed: memory.is_some_and(|m| m.pressed) };
     let radius = streamer.radius;
     stream_cells(&mut commands, &world, &mut streamer, root, (centre, radius), frame, &time, &mut models, &mut terrain, &mut water, &mut trees, &mut grass, &mut emittance, &mut actors, ajar_doors);
     if paced {
@@ -611,6 +611,17 @@ struct CellFrame {
     behind_screen: bool,
     pool_start: bool,
     pool_travel: bool,
+    /// Memory is tight (`MemoryBudget::pressed`): no ring read ahead ([`ahead_ring`]).
+    pressed: bool,
+}
+
+/// How many steps around the centre cells are read ahead: one beyond the `r` loaded ones
+/// once those are in (`settled`); only the loaded ones while memory is tight (`pressed`,
+/// #10916) [design: a prepared model's meshes and textures are on the GPU before its cell
+/// is drawn, and one released before then is prepared twice]. A cell then waits for its
+/// models when it is wanted, two cells from the player, the distant land standing in.
+fn ahead_ring(r: i32, settled: bool, pressed: bool) -> i32 {
+    if settled && !pressed { r + 1 } else { r }
 }
 
 /// The exterior cells within `r` steps of `centre` drawn by `streamer` under `root`: those
@@ -638,7 +649,7 @@ fn stream_cells(
     actors: &mut Option<ActorDraw<'_, '_>>,
     ajar_doors: bool,
 ) {
-    let CellFrame { start: frame_start, deadline, budgeted, behind_screen, pool_start, pool_travel } = frame;
+    let CellFrame { start: frame_start, deadline, budgeted, behind_screen, pool_start, pool_travel, pressed } = frame;
     streamer.centre = Some(centre);
     let want: HashSet<(i32, i32)> =
         (-r..=r).flat_map(|dx| (-r..=r).map(move |dy| (centre.0 + dx, centre.1 + dy))).collect();
@@ -684,10 +695,11 @@ fn stream_cells(
 
     // Read ahead the cells up to one step beyond the loaded ones (worker threads); while
     // settling behind a loading screen, dedicate the pool to the wanted square first so
-    // arrival cells are not queued behind the outer ring [design].
+    // arrival cells are not queued behind the outer ring [design], nor while memory is
+    // tight ([`ahead_ring`]).
     let now = time.elapsed_secs_f64();
     let tile = terrain.settings.tile;
-    let ahead_ring = if streamer.settled { r + 1 } else { r };
+    let ahead_ring = ahead_ring(r, streamer.settled, pressed);
     {
         let _span = info_span!("world::cell_read_ahead").entered();
         read_ahead(world, streamer, centre, (r, ahead_ring), tile, models);
@@ -835,7 +847,7 @@ pub fn stream_staged(
     mut grass: crate::grass::GrassCtx,
     mut emittance: ResMut<crate::emittance::EmittanceState>,
     time: Res<Time<Real>>,
-    (actor_world, sim, mut ahead, pace, seamless): StreamActors,
+    (actor_world, sim, mut ahead, pace, seamless, memory): StreamActors,
     mut actor_parts: ResMut<ActorParts>,
     loading: Option<Res<nvf_play::loading::Loading>>,
     children: Query<&Children>,
@@ -856,7 +868,7 @@ pub fn stream_staged(
         Some(id) => stream_staged_interior(&mut commands, &world, s, root, id, (deadline, time.elapsed_secs_f64()), &mut models, &mut terrain, &mut water, &mut trees, &mut emittance, &mut actors, ajar_doors),
         None => {
             let [x, y, _] = p.link.arrival.0;
-            let frame = CellFrame { start: frame_start, deadline, budgeted: true, behind_screen: false, pool_start: false, pool_travel: false };
+            let frame = CellFrame { start: frame_start, deadline, budgeted: true, behind_screen: false, pool_start: false, pool_travel: false, pressed: memory.is_some_and(|m| m.pressed) };
             stream_cells(&mut commands, &world, s, root, (cell_of(x, y), STAGED_RADIUS), frame, &time.as_generic(), &mut models, &mut terrain, &mut water, &mut trees, &mut grass, &mut emittance, &mut actors, ajar_doors);
         }
     }
@@ -4218,6 +4230,14 @@ pub(crate) mod tests {
         assert!(!interior_settled(None, std::iter::empty()));
         assert!(!interior_settled(Some(current), [previous, current].into_iter()));
         assert!(interior_settled(Some(current), std::iter::once(previous)));
+    }
+
+    #[test]
+    fn the_ring_is_read_ahead_only_once_settled_and_with_memory_to_spare() {
+        assert_eq!(ahead_ring(2, true, false), 3);
+        assert_eq!(ahead_ring(2, true, true), 2, "#10916: memory is tight");
+        assert_eq!(ahead_ring(2, false, false), 2, "the loaded square first");
+        assert_eq!(ahead_ring(2, false, true), 2);
     }
 
     #[test]

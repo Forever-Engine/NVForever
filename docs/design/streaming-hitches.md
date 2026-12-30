@@ -919,6 +919,13 @@ largest textures one level cost about 6-17 ms on each of about five frames, 150-
 reading on the read pool, and gave the memory back (ledger -512 MB for 8 textures, the
 driver -484 MB). Not measured with streaming on yet.
 
+**Eased before the press, and no ring while pressed** (#10916) [design]. From 60 % of the
+GPU budget (`EASE_FROM`) the keep limits go in a straight line from the machine's own to the
+pressed ones, reached at 85 %; never lower than those (harsher ones cost the 1 % low, above).
+While the caches are pressed the cells beyond the loaded square are not read ahead
+(`world::ahead_ring`): they wait for their models when they are wanted, two cells away. What
+is let go late gives little back, since the allocator keeps its blocks (#898).
+
 ## 6. A new game through character creation in Doc Mitchell's house (#2406, 2026-11-15)
 
 The reports (build 0.7.0, read 2026-11-13) put the most hitches (frames over 250 ms
