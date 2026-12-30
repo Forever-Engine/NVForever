@@ -3841,6 +3841,30 @@ fn screenshot_and_exit(
     }
 }
 
+/// Android MeshAllocator slab caps (#7981): prevents `1.5^11` (86.5 MiB) and `1.5^12`
+/// (129.8 MiB) dedicated vertex-slab reallocations and synchronous `vkCmdCopyBuffer` stalls.
+const ANDROID_MAX_MESH_SLAB_BYTES: u64 = 64 * 1024 * 1024;
+const ANDROID_LARGE_MESH_THRESHOLD_BYTES: u64 = 32 * 1024 * 1024;
+
+fn android_mesh_allocator_settings() -> bevy::render::mesh::allocator::MeshAllocatorSettings {
+    let mut settings = bevy::render::mesh::allocator::MeshAllocatorSettings::default();
+    settings.slab_allocator_settings.max_slab_size = ANDROID_MAX_MESH_SLAB_BYTES;
+    settings.slab_allocator_settings.large_threshold = ANDROID_LARGE_MESH_THRESHOLD_BYTES;
+    settings
+}
+
+#[cfg(test)]
+use nvf_terrain::test_support as mesh_blend_shader_tests;
+
+// A dev-dependency only for its feature (Cargo.toml, #6725): it keeps `-p nvforever --lib`
+// on the whole workspace's feature set.
+#[cfg(test)]
+use bevy_winit as _;
+
+/// Serialize test fixtures that save and restore process-wide mod file roots.
+#[cfg(test)]
+static MOD_FILE_ROOTS_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 #[cfg(test)]
 mod codemod_args_tests;
 
@@ -4312,27 +4336,3 @@ End)"#, Default::default()).unwrap();
         assert!(s.slab_allocator_settings.large_threshold <= s.slab_allocator_settings.max_slab_size);
     }
 }
-
-/// Android MeshAllocator slab caps (#7981): prevents `1.5^11` (86.5 MiB) and `1.5^12`
-/// (129.8 MiB) dedicated vertex-slab reallocations and synchronous `vkCmdCopyBuffer` stalls.
-const ANDROID_MAX_MESH_SLAB_BYTES: u64 = 64 * 1024 * 1024;
-const ANDROID_LARGE_MESH_THRESHOLD_BYTES: u64 = 32 * 1024 * 1024;
-
-fn android_mesh_allocator_settings() -> bevy::render::mesh::allocator::MeshAllocatorSettings {
-    let mut settings = bevy::render::mesh::allocator::MeshAllocatorSettings::default();
-    settings.slab_allocator_settings.max_slab_size = ANDROID_MAX_MESH_SLAB_BYTES;
-    settings.slab_allocator_settings.large_threshold = ANDROID_LARGE_MESH_THRESHOLD_BYTES;
-    settings
-}
-
-#[cfg(test)]
-use nvf_terrain::test_support as mesh_blend_shader_tests;
-
-// A dev-dependency only for its feature (Cargo.toml, #6725): it keeps `-p nvforever --lib`
-// on the whole workspace's feature set.
-#[cfg(test)]
-use bevy_winit as _;
-
-/// Serialize test fixtures that save and restore process-wide mod file roots.
-#[cfg(test)]
-static MOD_FILE_ROOTS_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());

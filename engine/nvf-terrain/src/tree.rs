@@ -243,6 +243,10 @@ impl TreeCache {
     pub fn len(&self) -> usize {
         self.0.values().flatten().count()
     }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
 }
 
 /// The sphere (centre, radius; the mesh's own units) holding every leaf card as the shadow

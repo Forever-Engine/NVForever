@@ -68,6 +68,12 @@ pub struct Sim {
     pub at_rest: bool,
 }
 
+impl Default for Sim {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl Sim {
     pub fn new() -> Sim {
         Sim { cur: vec![0.0; N * N], prev: vec![0.0; N * N], c2: 0.5, falloff: 0.985, at_rest: true }
