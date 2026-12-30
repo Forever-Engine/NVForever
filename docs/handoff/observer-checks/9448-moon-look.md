@@ -24,8 +24,3 @@ m9448a to m9448r). What it takes over from there without a look:
    [observed: job m9448w, world.md §6], and at 20 only behind a cloud. Photograph it at 00:00
    under NVWastelandClearNight, field of view 20, with nothing else bright in the picture.
    Report the disc's mean and its brightest part beside NVForever's.
-5. **The night light's exact direction.** It does not come from the moon: it crosses from
-   east to west while the moon stays in the east [observed: job b9448a, world.md §6]. NVForever
-   lights the night from opposite the sun [hypothesis]. Photograph a post and its shadow at
-   21:00, 01:00 and 04:00 on a clear night. Report the shadow's direction and length, or that
-   there is none.

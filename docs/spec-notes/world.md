@@ -848,18 +848,19 @@ byte, not needed yet) and 8 WATR records whose DATA holds an older 186-byte layo
   frames cannot settle. Sunrise was not seen directly (hills to the east).
   Below the horizon theta runs on from 180° to 360° at the night's own constant rate
   (the Mojave: 10 hours), so the path closes at sunrise begin and the night light,
-  which comes from opposite the sun, rises at sunset end and peaks at 01:00 [hypothesis;
-  that it crosses from east to west is observed, next]. The moon's own path is another one
-  ("The moon" below).
+  which NVForever sends from opposite the sun, rises at sunset end and peaks at 01:00. The
+  original's crosses the other way, from west to east [observed, next]. The moon's own path
+  is another one ("The moon" below).
   Running the day's rate on through the night instead made
   theta jump 51° at midnight, which flipped the moonlight's shadows east to west in
   the time-lapse [observed in nvforever].
   **The night light does not come from the moon** [observed in the original, 2026-12-30:
   capture job b9448a, 1,500 units over Goodsprings, NVWastelandClear, the same four views at
-  each hour]. The moon stands in the east all night, but the light goes over to the west: the
-  white cross on the hill, seen from its east side, has a brightness (90th percentile, of 255)
-  of 77 at 21:00, 73 at 00:00 and 49 at 03:00, and the rock dome seen from its west side 23,
-  26 and 40. That fits a light opposite the sun; its exact direction was not measured.
+  each hour]. The moon stands in the east all night, but the light goes over from the west to the
+  east: the white cross on the hill, whose west side the camera sees, has a brightness (90th
+  percentile, of 255) of 77 at 21:00, 73 at 00:00 and 49 at 03:00, and the rock dome, whose
+  east side it sees, 23, 26 and 40. The light opposite the sun that NVForever draws goes the
+  other way (#10920 has the directions measured at eleven hours, job h10920e).
   **No sun shadows from the world** [observed]: the reference frame goodsprings_dusk
   (19:06, looking north-east) shows the crate's front, the boulder's west flank and the
   ground around them lit warm by the sun, and no long shadows east of the boulder or
