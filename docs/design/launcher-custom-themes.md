@@ -446,10 +446,10 @@ glyph it lacks, falls back to the system font, glyph by glyph, and is logged, ne
 new dependency (egui already loads fonts). The font must be open-licensed (OFL or
 similar) and sit beside its licence text, and the credit names its author.
 
-### Phase 6: animation (decided)
+### Phase 6: animation (proposed)
 
-All items are `[design]` (#6949, #9517; agreed as design-first before any code). Styles up to
-Phase 5 remain static. Implementation splits into two follow-up code phases:
+All items are `[design]` (#6949, #9517; proposed design, pending maintainer agreement before any
+code). Styles up to Phase 5 remain static. Implementation splits into two follow-up code phases:
 
 - **Phase 6a — built-in style animations and governor (zero new dependencies):** `skin.json`
   emissive/glow overlays and optional discrete frame swaps, the master off-switch, OS
@@ -477,7 +477,9 @@ Phase 5 remain static. Implementation splits into two follow-up code phases:
   **Buttons** (`play`, `regular`, `tab` × `normal`, `hover`, `pressed`). **The window icon stays
   static frame 0.**
 - **Hard per-slot caps and refusal:**
-  - **Background:** `<= 1920 px` long side, `<= 32` frames, `<= 64 MiB` total RGBA.
+  - **Background:** `<= 1920 px` long side, `<= 32` frames, `<= 64 MiB` total RGBA. Because the
+    `64 MiB` RGBA cap binds simultaneously, a full `1920×1080` frame (~8 MiB) fits at most
+    8 frames, while a full 32-frame animation fits at about `960×540`.
   - **Buttons:** `<= 512 px` long side, `<= 32` frames, `<= 16 MiB` total RGBA per button kind
     (`play`, `regular`, `tab`), for a `112 MiB` hard ceiling across a whole theme.
   - Existing `20 MB` file cap, `200 MiB` theme folder cap, `512 MiB` decode-memory estimate cap,
@@ -497,11 +499,14 @@ Phase 5 remain static. Implementation splits into two follow-up code phases:
   unfocused or minimized, `NVF_LAUNCHER_SHOT` is active (frozen deterministically at `t = 0`),
   Theme Editor **Show** is on (for worn built-in styles), or no active animated part is present.
 - **Two-stage governor (session-only; never silently rewrites `NVForever.ini`):** samples process
-  CPU (`GetProcessTimes` on Windows via the existing `Win32_System_Threading` feature; `getrusage`
-  on Linux — zero new dependencies) and P95 frame time over a `3 s` sliding window while animating:
-  1. **Stage 1 (step down):** sustained CPU `> 5%` or P95 frame time `> 16 ms` drops cadence to
-     **2 Hz** (`500 ms`, advancing by wall-clock elapsed time so playback speed stays consistent)
-     and shows a tooltip note in the theme dropdown.
+  CPU as a share of **one logical core** (process CPU time divided by wall-clock elapsed time via
+  `GetProcessTimes` on Windows using the existing `Win32_System_Threading` feature, or
+  `/proc/self/schedstat` / `getrusage` on Linux — zero new dependencies) and P95 **per-frame
+  work time** (time spent updating and painting a single frame, not the interval between frames)
+  over a `3 s` sliding window while animating:
+  1. **Stage 1 (step down):** sustained CPU `> 5%` of one core or P95 per-frame work time
+     `> 16 ms` drops cadence to **2 Hz** (`500 ms`, advancing by wall-clock elapsed time so
+     playback speed stays consistent) and shows a tooltip note in the theme dropdown.
   2. **Stage 2 (pause):** still over threshold for another `3 s` at `2 Hz` pauses animations for
      the session, with a dropdown note and a **Re-enable** action.
 - **Acceptance gate before enabling by default (#9517):** Phase 6a must measure idle CPU/GPU and
