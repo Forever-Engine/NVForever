@@ -104,6 +104,11 @@ class CheckLists(unittest.TestCase):
 
     def test_the_windows_jobs_run_the_lists_commands(self):
         windows = from_ci((ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8"), windows=True)
+        # Linux runs this library in the workspace suite. Verify the Windows
+        # subset before stripping filters, including its owning crate.
+        xml = "codemods::m3b_tests::codemod_ui_xml"
+        self.assertEqual(windows.pop(), f"(cd engine && cargo test --release --locked -p nvf-codemods --lib -- {xml})")
+        self.assertNotIn(xml, windows[-1])
         self.assertEqual([unfiltered(c) for c in windows], [
             "cargo clippy --workspace --all-targets --release --locked -- -D warnings",
             "(cd engine && cargo clippy --release --locked --all-targets -- -D warnings)",
@@ -150,12 +155,17 @@ class CheckLists(unittest.TestCase):
         for name in left_out:
             with self.subTest(library=name):
                 own = {name} | {d for d, _ in deps(members[name], "dependencies") if d in members}
-                wanted = sorted(
-                    f"{dep}/{feature}"
-                    for other, manifest in members.items() if other != name
-                    for dep, features in deps(manifest, "dependencies", "dev-dependencies") if dep in own
-                    for feature in features
-                )
+                # Cargo unifies repeated requests for a feature. A package's own
+                # dependencies and dev-dependencies are active in its isolated test too.
+                def requested(manifest):
+                    return {
+                        f"{dep}/{feature}"
+                        for dep, features in deps(manifest, "dependencies", "dev-dependencies") if dep in own
+                        for feature in features
+                    }
+
+                workspace = set().union(*(requested(m) for m in members.values()))
+                wanted = sorted(workspace - requested(members[name]))
                 cmd = f"(cd engine && cargo test --release --locked -p {name} --lib"
                 cmd += f" --features {','.join(wanted)})" if wanted else ")"
                 found = [c for c in self.ci if c.startswith(f"(cd engine && cargo test --release --locked -p {name} --lib")]

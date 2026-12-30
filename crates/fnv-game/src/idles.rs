@@ -193,6 +193,9 @@ pub struct IdleRequest {
     /// Optional explicit player rig target (`ForcePlayIdle` arg 2); `None` preserves
     /// vanilla auto-routing by `Camera1st` track presence.
     pub pov: Option<IdlePov>,
+    /// The package whose begin, end or change asked for it: by the time the idle starts
+    /// its actor may be in the next one (#9506). `None` for the other sources.
+    pub package: Option<FormId>,
 }
 
 /// How often an idle's loop plays.
@@ -312,7 +315,7 @@ impl<'a> Game<'a> {
             return false;
         }
         self.emit(EventKind::IdleAsked { actor, idle, source });
-        self.idle_requests.push(IdleRequest { actor, idle, source, pov });
+        self.idle_requests.push(IdleRequest { actor, idle, source, pov, package: None });
         true
     }
 
@@ -336,6 +339,20 @@ impl<'a> Game<'a> {
             }
             _ => false,
         }
+    }
+
+    /// Whether the idle's conditions hold for `actor` when those on the functions `granted`
+    /// (condition indices) are taken to hold: asked of an idle for a state the actor is not
+    /// in yet. An idle whose conditions could not be read is let through: here the answer
+    /// keeps the actor from something (`fnv_ai::furniture`, a work spot's clip) [design].
+    pub fn idle_allowed_but_for(&mut self, actor: FormId, idle: FormId, granted: &[u16]) -> bool {
+        let Some(Some(c)) = self.idle_def(idle).map(|d| d.conditions.as_deref()) else { return true };
+        let c = self.condition_list(crate::ext_state::nvse_one111::ListKey::One(idle), c);
+        let mut results = self.eval_conditions(&c, Some(actor), None, &format!("IDLE {idle}"));
+        for (r, c) in results.iter_mut().zip(c.iter()) {
+            r.passed |= granted.contains(&c.function);
+        }
+        results.is_empty() || crate::cond::combine_results(&results)
     }
 
     /// The animating layer says what special idle `actor` plays now (`None`: none).
@@ -679,7 +696,7 @@ impl<'a> Game<'a> {
     /// wiki SetUnconscious, unconscious actors "will not use AI behavior"]. Played as the
     /// standing look ([`Game::standing_idle`]), looping until SetUnconscious 0 ends it.
     pub fn unconscious_idle(&mut self, actor: FormId, folder: &str) -> Option<FormId> {
-        if !self.extra.get(&actor).is_some_and(|e| e.unconscious && e.knocked_out.is_none() && !e.dead) {
+        if !self.extra.get(&actor).is_some_and(|e| e.set_unconscious() && e.knocked_out.is_none() && !e.dead) {
             return None;
         }
         let data = self.data;
@@ -916,7 +933,11 @@ impl<'a> Game<'a> {
         let Some(def) = self.package_def(&package) else { return };
         let source = [IdleSource::PackageBegin, IdleSource::PackageEnd, IdleSource::PackageChange][which.min(2)];
         if let Some(idle) = def.events[which.min(2)].idle {
-            self.ask_idle(actor, idle, source);
+            if self.ask_idle(actor, idle, source) {
+                if let Some(r) = self.idle_requests.last_mut() {
+                    r.package = Some(package);
+                }
+            }
         }
     }
 

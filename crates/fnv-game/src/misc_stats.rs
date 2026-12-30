@@ -201,8 +201,33 @@ impl Game<'_> {
     /// The player's statistic `code` goes up by `n`.
     pub fn count_stat(&mut self, code: u16, n: f64) {
         if n != 0.0 {
-            *self.player.misc_stats.entry(code).or_default() += n;
+            self.add_misc_stat(code, n);
             self.challenge_stat(code, n);
+        }
+    }
+
+    // Script changes share the counter but do not advance gameplay challenges.
+    pub(crate) fn add_misc_stat(&mut self, code: u16, n: f64) {
+        if n != 0.0 {
+            let before = self.misc_stat(code);
+            *self.player.misc_stats.entry(code).or_default() += n;
+            self.notify_misc_stat(code, before);
+        }
+    }
+
+    pub(crate) fn notify_misc_stat(&mut self, code: u16, before: f64) {
+        use fnv_script::vm::XVal;
+        if usize::from(code) >= NAMES.len() || !self.handled("showoff:onpcmiscstatchange") {
+            return;
+        }
+        let total = self.misc_stat(code).trunc();
+        let delta = total - before.trunc();
+        if delta != 0.0 {
+            self.dispatch_event(
+                "ShowOff:OnPCMiscStatChange",
+                vec![XVal::Num(f64::from(code)), XVal::Num(delta), XVal::Num(total)],
+                Some(FormId::PLAYER_REF),
+            );
         }
     }
 
@@ -239,7 +264,15 @@ impl Game<'_> {
         self.count_stat(QUESTS_COMPLETED, 1.0);
         self.cover_completed(quest);
         self.emit(crate::trace::EventKind::QuestCompleted { quest });
-        self.coop_rewards.completed(self.frame, quest);
+        // Keep the host's quest log in sync, but a replay must not collect nearby
+        // live gains into a new reward for an already paid quest (#8804).
+        if self.coop_replaying {
+            if self.coop_rewards.on {
+                self.coop_rewards.ended.push((quest, false));
+            }
+        } else {
+            self.coop_rewards.completed(self.frame, quest);
+        }
         (crate::ext_calls::EXTENDER.jg_event)(self, crate::ext_state::nvse_jip3::JgEvent::CompleteQuest, Some(quest));
     }
 

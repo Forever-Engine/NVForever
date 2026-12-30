@@ -342,6 +342,15 @@ uGridsToLoad=5).
   run (Goodsprings, 4000 units/s, 40 s) a square was then put off at most 12 frames in a
   row and none was still waiting at the end [observed, 2026-10-31; not measured before
   the change].
+- Done (#10534): on a slower PC one block a frame was not enough. On the same flight on a
+  GTX 1050 a square was put off 39-46 frames in a row, and 35-40 with 0.9.2 and 0.10.2
+  too. Blocks now have a quarter of the budget for themselves when terrain has spent it
+  (`BLOCK_SHARE`, 1 ms at 60 fps) [design]: 4-5 frames in a row, with the same frame times
+  within their spread, fourteen flights each in turns [observed, 2026-12-29].
+
+Where a player's long frame went is in the `hitch` event of their report (#3043,
+[player-reports.md](player-reports.md) §4.4: the threads' stages, streaming, path searches,
+cells and pipelines of that frame).
 
 ## 3.1 Slower at night, and the longer the session (2026-10-28, 7c96203d)
 
@@ -871,7 +880,7 @@ to its last three levels), a sixteenth of the memory; every round of the drawn N
 gives each of its textures the level its object's size on screen calls for (two texels of
 the file's largest side per pixel of the bounding sphere, a deliberately crude rule; the
 largest size over the 3D views that draw the shape, the player's camera and any other
-active one, such as a game table's or the 3D scope lens's, but not the water mirror's or
+active one, such as a game table's or a code mod's, but not the water mirror's or
 the scene cube's, which draw the main view's world for it; without the player's view,
 a minimised window for one, nothing is sized, #9019), and
 `TextureCache::reload_at` reloads it straight to that level once it has been wanted for

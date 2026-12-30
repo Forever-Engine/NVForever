@@ -17,6 +17,8 @@ import bevy_pbr::{
 // sun's highlight, only while the view has the plumbing.
 @if(NVF_SUN_VISIBILITY) import bevy_pbr::render::mesh_view_types::DIRECTIONAL_LIGHT_FLAGS_NVF_OUTDOOR_SUN_BIT;
 @if(NVF_SUN_VISIBILITY) import nvforever::sun_visibility::nvf_sun_visibility;
+@if(DISTANCE_FOG) import bevy_pbr::render::mesh_view_bindings::fog as view_fog;
+@if(DISTANCE_FOG) import bevy_pbr::render::mesh_view_types::FOG_MODE_LINEAR;
 import nvforever::caustics::nvf_caustics_filtered;
 import nvf_assets::first_person_depth::FIRST_PERSON_DEPTH_SHARE;
 // The lamps above the surface on the bed seen through it (#4829, `lamps_through_water`).
@@ -69,7 +71,7 @@ struct WaterParams {
     // x = Bevy y of the plane the reflection texture shows, y = 1 when it is in use,
     // z = 1 when screen-space reflections stand in where it is not (enhanced graphics),
     // w = 1 when the texture is looked up by reflection_clip_from_world (another camera
-    // than the one the mirror follows draws water: a scope's lens, a picture-in-picture)
+    // than the one the mirror follows draws water: a code mod's, a picture-in-picture)
     reflection_plane: vec4<f32>,
     // ripple grid: game x, y of its corner, units per cell, height scale (0: none)
     ripple: vec4<f32>,
@@ -454,57 +456,66 @@ fn ssr(pos: vec3<f32>, R: vec3<f32>) -> SsrHit {
     @if(DEPTH_PREPASS) var t0 = 0.0;
     @if(DEPTH_PREPASS) var t = SSR_FIRST;
     @if(DEPTH_PREPASS) var stride = SSR_FIRST;
-    @if(DEPTH_PREPASS) for (var i = 0; i < SSR_STEPS; i++) {
+    @if(DEPTH_PREPASS) let near = view.clip_from_view[3][2];
+    // The march only finds the step that passes behind something; the rest of the work is
+    // after it. FXC (DX12 without dxcompiler.dll) unrolls a march that returns from inside
+    // the hit's block, for minutes, and then gives up with error X3511 (#10203).
+    @if(DEPTH_PREPASS) var i = 0;
+    @if(DEPTH_PREPASS) var found = false;
+    @if(DEPTH_PREPASS) for (; i < SSR_STEPS; i++) {
         let p = o + d * t;
         if p.z >= -1.0 {
-            return SsrHit(vec3(0.0), 0.0, 0.0);
+            break;
         }
         let clip = view.clip_from_view * vec4(p, 1.0);
         let uv = ndc_to_uv(clip.xy / clip.w);
         if any(uv < vec2(0.0)) || any(uv > vec2(1.0)) {
-            return SsrHit(vec3(0.0), 0.0, 0.0);
+            break;
         }
         let scene = prepass_utils::prepass_depth(vec4(view.main_pass_viewport.xy + uv * size, 0.0, 1.0), 0u);
         // Distance along the view axis of the ray's point and of the scene there
         // (reverse infinite z: distance = near / depth; the sky, depth 0, and the
         // first-person shapes are never hit: the ray passes on).
         let ray_z = -p.z;
-        let near = view.clip_from_view[3][2];
         let scene_z = select(1.0e9, near / scene, is_world_depth(scene));
         // Behind the scene, by less than a step's length (else it passed behind an object
         // it does not touch).
         if ray_z > scene_z && ray_z - scene_z < stride * 2.0 + 20.0 {
-            // Halve the last step four times.
-            var lo = t0;
-            var hi = t;
-            for (var k = 0; k < 4; k++) {
-                let m = 0.5 * (lo + hi);
-                let pm = o + d * m;
-                let cm = view.clip_from_view * vec4(pm, 1.0);
-                let um = ndc_to_uv(cm.xy / cm.w);
-                let sm = prepass_utils::prepass_depth(vec4(view.main_pass_viewport.xy + um * size, 0.0, 1.0), 0u);
-                if is_world_depth(sm) && -pm.z > near / sm {
-                    hi = m;
-                } else {
-                    lo = m;
-                }
-            }
-            let ph = o + d * hi;
-            let ch = view.clip_from_view * vec4(ph, 1.0);
-            if ch.w <= 0.0 {
-                return SsrHit(vec3(0.0), 0.0, 0.0);
-            }
-            let uh = ndc_to_uv(ch.xy / ch.w);
-            let c = textureSampleLevel(view_transmission_texture, view_transmission_sampler, transmission_uv(uh), 0.0).rgb;
-            // Smoothly feather near the picture's edges, toward the end of the march, and for
-            // rays turning back toward the camera.
-            let edge = min(min(uh.x, 1.0 - uh.x), min(uh.y, 1.0 - uh.y));
-            let trust = smoothstep(0.0, SSR_EDGE_FADE, edge) * (1.0 - smoothstep(0.6, 1.0, f32(i) / f32(SSR_STEPS))) * back_fade;
-            return SsrHit(c, trust, length(ph));
+            found = true;
+            break;
         }
         t0 = t;
         stride *= SSR_GROWTH;
         t += stride;
+    }
+    @if(DEPTH_PREPASS) if found {
+        // Halve the last step four times.
+        var lo = t0;
+        var hi = t;
+        for (var k = 0; k < 4; k++) {
+            let m = 0.5 * (lo + hi);
+            let pm = o + d * m;
+            let cm = view.clip_from_view * vec4(pm, 1.0);
+            let um = ndc_to_uv(cm.xy / cm.w);
+            let sm = prepass_utils::prepass_depth(vec4(view.main_pass_viewport.xy + um * size, 0.0, 1.0), 0u);
+            if is_world_depth(sm) && -pm.z > near / sm {
+                hi = m;
+            } else {
+                lo = m;
+            }
+        }
+        let ph = o + d * hi;
+        let ch = view.clip_from_view * vec4(ph, 1.0);
+        if ch.w <= 0.0 {
+            return SsrHit(vec3(0.0), 0.0, 0.0);
+        }
+        let uh = ndc_to_uv(ch.xy / ch.w);
+        let c = textureSampleLevel(view_transmission_texture, view_transmission_sampler, transmission_uv(uh), 0.0).rgb;
+        // Smoothly feather near the picture's edges, toward the end of the march, and for
+        // rays turning back toward the camera.
+        let edge = min(min(uh.x, 1.0 - uh.x), min(uh.y, 1.0 - uh.y));
+        let trust = smoothstep(0.0, SSR_EDGE_FADE, edge) * (1.0 - smoothstep(0.6, 1.0, f32(i) / f32(SSR_STEPS))) * back_fade;
+        return SsrHit(c, trust, length(ph));
     }
     return SsrHit(vec3(0.0), 0.0, 0.0);
 }
@@ -629,6 +640,24 @@ fn sample_world_reflection(uv: vec2<f32>, uv_anchor: vec2<f32>, variance: f32, u
     let w3 = reflection_karis_weight(c3, karis);
     let w4 = reflection_karis_weight(c4, karis);
     return (c0 * w0 + c1 * w1 + c2 * w2 + c3 * w3 + c4 * w4) / (w0 + w1 + w2 + w3 + w4);
+}
+
+// The surface seen from under water (#2916) [hypothesis, nothing fitted: world.md §6 "Under-water
+// colour"]: with f the share of the camera's under-water fog over the `dist` units up to the
+// surface, the surface is the water's deep colour over what lies behind it by f, and that
+// picture takes the same fog again, so (1 - f)^2 of the sky's clouds comes through. Mixed as
+// display values, as the game's fog is (fog.rs), with what is behind held to white. The
+// colours are not lit, as the under-water fog's is not (underwater.rs). rgb the picture, a 1;
+// a 0 when the view has no under-water fog (the only linear one).
+fn seen_from_below(behind: vec3<f32>, dist: f32) -> vec4<f32> {
+    @if(DISTANCE_FOG && !TONEMAP_IN_SHADER) if view_fog.mode == FOG_MODE_LINEAR {
+        let f = clamp((dist - view_fog.be.x) / max(view_fog.be.y - view_fog.be.x, 1.0), 0.0, 1.0) * view_fog.base_color.a;
+        let shown = min(pow(max(behind, vec3(0.0)), vec3(1.0 / 2.2)), vec3(1.0));
+        let surface = mix(shown, pow(water.deep.rgb, vec3(1.0 / 2.2)), f);
+        let veiled = mix(surface, pow(max(view_fog.base_color.rgb, vec3(0.0)), vec3(1.0 / 2.2)), f);
+        return vec4(pow(veiled, vec3(2.2)), 1.0);
+    }
+    return vec4(0.0);
 }
 
 @fragment
@@ -861,7 +890,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let R_level = normalize(vec3(R.x, max(R.y, 1.0e-3), R.z));
     let mirrored = pos + vec3(R_level.x, -R_level.y, R_level.z) * REFLECTION_SAMPLE_DISTANCE;
     // The texture holds the view of the camera the mirror follows (the main view). A
-    // camera with another projection or place (the 3D scope's lens, a picture in
+    // camera with another projection or place (a code mod's, a picture in
     // picture) looks it up by that view's matrix, passed in the material while one is
     // on (#5071); a point outside that view is not in the texture, and the sky or
     // the screen-space trace stands in.
@@ -971,6 +1000,10 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         let shore_tint = mix(body_colour, vec3(0.52, 0.56, 0.49), 0.58);
         let foam = pbr_functions::main_pass_post_lighting_processing(pbr, vec4(diffuse * shore_tint, 1.0));
         result = mix(result, foam.rgb, shore_foam);
+    }
+    if !above {
+        let below = seen_from_below(refracted, dist);
+        result = mix(result, below.rgb, below.a);
     }
     return vec4(result, 1.0);
 }

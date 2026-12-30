@@ -568,7 +568,7 @@ and its tests named here]
 `PoseOut::masked`. Test guest: `crates/fnv-codemod/tests/fixtures/rust-sdk-v04-m1`.
 
 **Engine.**
-- `engine/nvf-play/src/codemod_p4a.rs`: the bridge (claims, package reads anchored in the
+- `engine/nvf-codemods/src/codemod_p4a.rs`: the bridge (claims, package reads anchored in the
   mod's folder, batch rays and sweeps through the live queries lent for code-mod calls),
   `motion_prepare` before `PlaySet::Physics` (one call per mod with all its claimed
   actors: the player and the actors another system walks, within 4096 units of the
@@ -931,8 +931,8 @@ what the game built. `read-game-clip`: §25. [design]
 - **Seen.** At the gecko spot a gecko's bite reached the motion tier as `melee-start`
   [observed 2026-12-09, smoke `codemod-motion-creatures`]; the mapping has a unit test
   (`npc_attacks_and_reloads_become_motion_events`). [design]
-- **Limits.** An NPC's reload time is its clip's length, not scaled by its reload speed
-  (the player's divides by its weapon's reload rate). An NPC reload was not seen in game
+- **Limits.** An NPC's reload time is its clip's length at its Agility's rate since #10123
+  (the player's divides by its weapon's reload rate, perks included). An NPC reload was not seen in game
   in this run. [hypothesis]
 
 ## 23. Weapon types in the intent (2026-12-09)

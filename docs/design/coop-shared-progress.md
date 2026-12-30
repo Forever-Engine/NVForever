@@ -8,7 +8,7 @@ player is unchanged: nothing here runs without a co-op lobby (`Game::coop_game`,
 
 Code: `fnv_game::coop` (the host's story as a guest reads it, story gate, checkpoints),
 `coop_joint` (stage claims), `coop_prereqs`, `coop_rewards`, `coop_uniques`, `coop_kills`,
-`coop_perks`, `coop_story`, `coop_services`, `story_guards`; the engine side is
+`coop_perks`, `coop_story`, `coop_services`; the engine side is
 `nvf_play::coop_progress`, `nvf_coop::story` and nvforever `coop/story.rs`.
 
 ## 1. Terms
@@ -53,7 +53,8 @@ Joining late fills in nothing already set.
 ### 3.2 Identity and presence
 
 - A character has a stable random ID (`coop_joint::CharacterId`), made the first time it
-  joins another player's game and sent with its join choice (`Progress::JointChoice`); a
+  joins another player's game and sent with its join choice (`Progress::JointChoice`), or
+  with sharing off while the join question is unanswered (`coop-quest-sync.md` §1); a
   solo save never carries one. A slot number never names a character across sessions.
 - The host's save keeps which characters were connected for each stage it set
   (`coop_joint::SessionPresence`, an optional field of the save, absent in a solo save). A
@@ -91,7 +92,11 @@ Each claimed stage goes at once into the character's claim ledger
 loads (solo or hosting), `Game::replay_claims` applies the ledger before the first frame: each
 stage in order, through the dialogue line that set it on the host when one did (its result
 script carries choices no stage records), else `SetStage`, so the stages' own scripts make the
-world match (the engine runs it on the played world, `script::with_world`). Rewards given live are muted while it runs (`Game::coop_replaying`): RewardXP,
+world match (the engine runs it on the played world, `script::with_world`). A challenge the replay completes (a replayed quest counts as completed) runs
+its reward script muted too, so it pays no XP [design, #8804]. A replayed quest with a GameMode
+script is held until that script's first run after the replay, and this run is muted too, because
+it is the one that would react to the replayed stages; the hold is saved with the game and ends
+when the quest stops or is reset (`Game::coop_replay_hold`) [design, #8804]. Rewards given live are muted while it runs (`Game::coop_replaying`): RewardXP,
 items and caps to the player (AddItem, AddItemHealthPercent), AddAchievement, ShowMessage, StartConversation. A SayTo says
 nothing, but the line the speaker would say (chosen as a SayTo chooses it, its conditions read
 in the guest's world) has its result scripts run at once, and so on through the SayTos they make,
@@ -126,6 +131,60 @@ its own save keeps it only if the character claimed that stage (waiting in the l
 otherwise it is taken back with the rest of the host's story, so the own save never holds the item of a
 stage its own story has not reached. XP and caps are not hand-outs: they stay (experience is never
 lost on leaving) [design].
+
+The guest is told (#9521) [design]: when one of its saves leaves such items, notes or cards out, a
+corner message names them and says that the host's story gave them, each item once per visit and
+not at every autosave. The save made on leaving tells it in the run that follows, once the player
+is in a world (`nvf_play::save` `story_back`). Perks and spells taken back are only logged. Of an
+item the guest also has its own of, the units most like the given ones go
+(`Inventory::take_like`), so its own modded or worn copy stays as it is.
+
+**What the own save leaves out stands as it is** (owner decision 2026-12-22, #9563): a reward from a stage the
+character did not claim, such as Boone's beret, is not kept, worn or not; keeping the items that
+are no quest items was the alternative and was not taken. A known effect of the same rule: the
+count given is taken from what is left, so a guest that used up 5 handed stimpaks and then looted
+5 loses those 5 (`Game::coop_story_to_undo`, `CoopStory::undo_on`).
+
+**Early reward timing (#8652)** [design]: the host's `RewardLedger` holds a completion's
+reliable `Progress::Reward` for `AFTER` (60) frames so late-paying quest scripts are included.
+To avoid a 1.2–1.4 s delay on guests, the host also sends the XP and caps already known at
+completion immediately on the optional kind-32 extension lane (`features/reward-early.wire`,
+feature `8652` revision `2`, optional; host-only `RewardEarly { quest, award, xp, caps }`,
+20-byte little-endian body (`award` is 64-bit), sent in three copies only to guests that negotiated `8652`).
+
+Each completion has an `award` number, the same in the early part, the full reliable
+`Progress::Reward` and a returning player's catch-up; a quest completed again has a new one, and
+so has each script XP award. Each run of a host starts its numbers at a random 64-bit one, so two
+hosts, or two runs of one, do not give the same number. The guest keeps what it was paid per
+award (`CoopAwards`): the early part pays once, the full amount pays the rest once, and nothing
+of the award is paid after that, in whatever order they come. The guest's copy of the host's
+quest stages takes no part in it: story pages travel apart from rewards, so the stage held when
+a reward comes may be an earlier or a later completion's. The fraction of an XP point the early
+part drops after the guest's perks is added to the rest.
+
+`CoopAwards` is saved with the character, as its XP and caps are, so a guest that loads a save
+is paid what that save lacks and no more. It keeps every award whose full amount has not come,
+and the last 4096 that were paid in full.
+
+The award number goes on the reliable stream (`Progress::Reward` tag 13) only to guests with
+`8652` revision `2`. Any other guest joins as before and gets the plain reward (tag 0) once the
+window closes, deduplicated by quest, stage and amount (script XP is not).
+
+**Immediate script XP (#8656)** [design]: XP that the host's scripts give outside an open
+quest completion (loose gains outside any result script, and gains held for a paying quest's
+result script) is paid to guests at once via today's reliable quest-0 `Progress::Reward`
+(`SCRIPT_XP`, `caps: 0`), each with its own award number, so script XP heard live and again in
+a catch-up pays once and two awards of the same amount both pay. The host's `RewardLedger`
+records how much XP was already sent per `recent` / `held` gain so that when a later completion
+claims those gains its `early()` and `due()` amounts exclude the already-sent XP (totals stay
+equal: sent early + completion remainder = host gain) and expired unclaimed loose gains are
+never sent twice. Caps still wait for a completion (a script's caps may be a sale). With Quest
+Sync off a guest still takes quest completion rewards and quest-0 `SCRIPT_XP`
+(`coop-quest-sync.md` §3, with #8636), so sending at once does not mis-route for it. A sharing
+guest that sits out a questline refuses that line's quests but takes quest-0 `SCRIPT_XP`: while
+one is present, or away with a catch-up to come, the host turns `RewardLedger::send_loose_now`
+off in `coop_progress::rewards` to keep the `BEFORE` / `WAIT` hold windows, so a sat-out quest's
+XP is not mis-routed as `SCRIPT_XP`.
 
 ### 4.2 Kill credit
 
@@ -186,7 +245,7 @@ cell, the feet and the heading, by the character's ID (§3.2).
 
 Single player is unchanged.
 
-## 6. Story guards and the story gate
+## 6. The story gate and scripted moves
 
 - **Story gate.** A host's talk with a story NPC waits until every other player is near it
   (`Game::story_gate`, `STORY_NEAR`); a script's own StartConversation is not held.
@@ -201,8 +260,42 @@ Single player is unchanged.
   move the host to the penthouse behind locked doors). A guest in the host's cell far from
   the host is still pulled. A guest summoned within the last 15 s counts as at the summon's
   place while it loads. Single player has no guests and is unchanged.
-- **Story guards.** NVForever's fallbacks for scenes seen to stall with several players
-  (`crate::story_guards`); they run only in a co-op game.
+- **A move within a story scene takes everyone (`[design]`, #9673, #7008).** When a story
+  script holds the host's movement at the move (`Game::story_script_holds`), every guest is
+  summoned, one in another worldspace too (`replication::goes_along`): what ends such a
+  hold is often an NPC's own greeting, and the story gate keeps that waiting for every
+  player, with no limit, while the host cannot move. Three scenes of Honest Hearts are
+  built so [observed: fnvtool script decompile, ai show]: the arrival (NVDLC02MQ00 stage
+  100 moves the player into Zion and takes the controls; Jed's greeting leads to
+  NVDLC02MQ01 stage 5, which gives them back) and Daniel's two choices (a timer of a few seconds moves
+  the player to NVDLC02MQ05PlayerMarkerREF; Joshua's greeting gives the controls back). A
+  move with the controls free (the Lucky 38 elevators) keeps the rule above.
+  - What counts as holding: DisablePlayerControls from a story script, which is a quest's
+    script or stage, a dialogue result or a trigger volume's script. A plugin's own Alt
+    lock (a mod's menu or its travel home) does not, though it holds the guests beside the
+    host like any story lock. Only a script's or the console's MoveTo is such a move; JIP's
+    own move functions (`put_ref`), doors and fast travel bring nobody.
+  - **A guest the move missed is summoned too (`replication::scene_summons`).** One that
+    joins during the scene, was out of touch at the move or was brought away since would
+    hold the greeting, and the host cannot go for it. While the script holds the host and
+    a greeting waits, each such guest is summoned to the host once, and again only when it
+    has not arrived after 30 s (`SUMMON_AGAIN`). Its game keeps the summon until it is up,
+    loaded and in its own game; one that was down and respawns, beside a player, drops it
+    (`Coop::respawned`): the scene went on without it. A guest whose game started again is asked anew at once, and a
+    summon while a guest joins is its joining trip: it does not go to its saved place (§5.1).
+  - **A guest that is down counts for 15 s (`DOWN_WAIT`)**, then the greeting goes on
+    without it: it can neither come nor be reached. One that is loading is waited for, one
+    out of touch until it is back or dropped from the lobby (`net::GRACE`, 120 s).
+  - **A guest on its character picker does not count (#10895).** Its game is in touch but
+    tells no place, and it cannot come until it has picked. It counts as such once it has
+    told none for 30 s (`coop::AWAY_AFTER`, `Game::coop_away`): a guest that loads a save
+    starts its game again too, and is waited for that long. While the host is free to move
+    the talk waits for it as for any far player. Once it is in the world it is waited for
+    again, and summoned if a greeting still waits. A game on its main menu no longer sends
+    its last place on (`Session::clear_state`).
+  - Otherwise the wait has no limit.
+- A soft-lock finding on a held host names the NPC whose talk waits for other players
+  (`fnv_game::softlock`).
 
 ## The world's pause (`[design]`)
 - The shared world pauses only when every player in play is in a menu at once; one player in a menu never stops it for the others. Single player is unchanged.

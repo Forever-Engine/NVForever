@@ -148,6 +148,9 @@ impl WorldData {
                     rep.reference_rules,
                     rep.total_skipped(),
                 );
+                for note in &rep.notes {
+                    info!("base object swapper: {note}");
+                }
             }
             built.apply_bos(bos);
         }
@@ -166,7 +169,7 @@ impl WorldData {
         self.persistent_by_grid.clear();
         let pc = self.index.worldspaces.get(&world).and_then(|w| w.persistent_cell).and_then(|c| self.index.cells.get(&c));
         for &r in pc.map_or(&[][..], |c| &c.refs) {
-            if let Some(p) = placement(self.lo, self.schema, r) {
+            if let Some(p) = self.index.placement(self.lo, self.schema, r) {
                 self.persistent_by_grid.entry(cell_of(p.position[0], p.position[1])).or_default().push(r);
             }
         }
@@ -216,8 +219,7 @@ pub fn enabled(lo: &LoadOrder, schema: &EsmSchema, p: &Placement, depth: usize) 
 }
 
 /// Marks the root that maps game space (Z up) to Bevy space (Y up).
-#[derive(Component)]
-pub struct WorldRoot;
+pub use nvf_platform::quality_probe::WorldRoot;
 
 /// [design, #5771] The second world root, seamless doors': the staged place (the far side
 /// of the door near the player, drawn ahead) hangs under it as the current place hangs
@@ -2484,7 +2486,7 @@ pub fn travel(
     script: Option<Res<nvf_play::script::ScriptState>>,
     (seamless, slots, current, children, layered): TravelSlots,
     (mut budget, mut trim, mut limits): TravelMemory,
-    p3b: Option<Res<nvf_play::codemod_p3b::Phase3bBridge>>,
+    p3b: Option<Res<nvf_codemods::codemod_p3b::Phase3bBridge>>,
     mut saved_climate_res: Option<ResMut<ZeroEspClimateBackup>>,
     mut saved_climate_local: Local<Option<SavedZeroEspClimate>>,
 ) {
@@ -2546,7 +2548,7 @@ pub(crate) struct ZeroEspClimateBackup(pub(crate) Option<SavedZeroEspClimate>);
 fn sync_zero_esp_cell_climate(
     world: &WorldData,
     sky: &mut crate::sky::SkyState,
-    p3b: Option<&nvf_play::codemod_p3b::Phase3bBridge>,
+    p3b: Option<&nvf_codemods::codemod_p3b::Phase3bBridge>,
     interior: Option<u32>,
     saved_climate: &mut Option<SavedZeroEspClimate>,
 ) {
@@ -2600,7 +2602,7 @@ pub fn cell_lighting(
     streamer: Res<Streamer>,
     world: Res<WorldData>,
     script: Option<Res<nvf_play::script::ScriptState>>,
-    p3b: Option<Res<nvf_play::codemod_p3b::Phase3bBridge>>,
+    p3b: Option<Res<nvf_codemods::codemod_p3b::Phase3bBridge>>,
     mut sky: ResMut<crate::sky::SkyState>,
     mut saved_climate_res: Option<ResMut<ZeroEspClimateBackup>>,
     mut saved_climate_local: Local<Option<SavedZeroEspClimate>>,
@@ -3316,14 +3318,9 @@ fn spawn_placed_water(
     water: &mut WaterCtx,
     stats: &mut StreamStats,
 ) -> bool {
-    let Some(wid) = fnv_world::sky::placeable_water_type(world.lo, world.schema, base.form_id) else { return false };
     let Some(path) = base.world_model_path() else { return false };
     let Some(model) = models.model(&path) else { return false };
-    let reflects = fnv_world::sky::placeable_water_reflects(world.lo, world.schema, base.form_id);
-    let Some(mat) = water_material(world, wid, reflects, true, exterior_position, models, water) else { return false };
-    if !reflects {
-        info!("placed water {r:08X}: its PWAT {:08X} does not set Reflects, drawn without reflection", base.form_id);
-    }
+    let Some(mat) = crate::water::placed_water_material(world, r, base.form_id, exterior_position, models, water) else { return false };
     for s in &model.shapes {
         commands.entity(cell_e).with_child((
             Mesh3d(s.mesh.clone()),
@@ -3344,6 +3341,8 @@ pub enum SpawnMode {
     /// As the loaded cells draw it: rigs for what moves, stored poses, emitters, the mesh
     /// terrain blend's census, the error marker for a model that did not load.
     Full,
+    /// A live replacement keeps the old model instead of adding an error marker.
+    Refresh,
     /// Drawn only, for the full-detail ring (full_detail.rs, #2701): the static model's
     /// shapes baked as the file stores them (billboard nodes still turn, damage stages
     /// still follow the game), a moveable static's idle sequence playing, every entity
@@ -3352,11 +3351,18 @@ pub enum SpawnMode {
     Scenery,
 }
 
+fn refresh_drawable(model: &PreparedModel, rig: Option<&nvf_assets::model::Rig>) -> bool {
+    rig.map_or(!model.shapes.is_empty(), |r| !r.shapes.is_empty())
+        || model.particles
+        || model.nodes.iter().any(|n| n.addon.is_some())
+}
+
 /// Draw a reference's model as children of `parent`, `rt` being the reference's
 /// transform in the parent's space: an exterior or interior cell, or the world root for
 /// imposters (`imposters.rs`); `mode`: [`SpawnMode`]. Whether a shape of the model was
 /// spawned (false: no model, hidden, a marker, a model that did not load or has no shape;
-/// the full-detail ring's Scenery mode then spawns nothing at all). `ajar_doors`: whether
+/// the full-detail ring's Scenery mode then spawns nothing at all). Refresh also counts
+/// particle systems and add-on nodes. `ajar_doors`: whether
 /// every load door with bounds swings as one piece under a holder for the seamless ajar pose (doors.rs).
 #[allow(clippy::too_many_arguments)]
 pub fn spawn_model(
@@ -3400,7 +3406,7 @@ pub fn spawn_model(
     // With the base's alternate textures on the shapes they name (texture-swaps.md §4).
     let Some(model) = models.model_swapped(&path, false, &base.world_alt_textures) else {
         stats.refs_no_model += 1;
-        if !scenery && spawn_error_marker(commands, parent, r, rt, models) {
+        if mode == SpawnMode::Full && spawn_error_marker(commands, parent, r, rt, models) {
             stats.refs_error_marker += 1;
             // Once per model: a broken mod can place hundreds of one missing model.
             static TOLD: std::sync::Mutex<Option<HashSet<String>>> = std::sync::Mutex::new(None);
@@ -3410,18 +3416,10 @@ pub fn spawn_model(
         }
         return false;
     };
-    // A door that opens in place (no XTEL) and has Open/Close sequences: posed from
-    // its state in `nvf_play::doors` (doors.rs). Teleport doors stay static, except
-    // under the seamless doors' FadeAjar transition (`ajar_doors`, doors.rs
-    // `AjarLeaf`): then every load door with bounds is drawn as one piece under a
-    // holder (in the static path below) or at its rig root (when rigged for another
-    // reason), and swung outward as one piece while a crossing takes it, whatever
-    // sequences or rig its model holds [design, #8227; the owner, 2026-12-15]. No rig
-    // is spawned for the ajar swing. A container whose model has
-    // them (a locker, a safe) is drawn and timed the same way
-    // (`nvf_play::container_anim`), and so is a terminal whose keyboard and screen come
-    // out (`nvf_play::terminal`, #1532).
-    let door = model.rig.as_ref().filter(|rig| rig.door.is_some() && ((&base.sig == b"DOOR" && !p.teleport) || &base.sig == b"CONT" || &base.sig == b"TERM"));
+    // A door that opens in place, a container or terminal timed as one, or an activator
+    // with Open/Close or an idle (a radio, a jukebox): the rule script-drawn references
+    // are rigged by too (`nvf_play::script_draw::rig_role`, placed_rigs.rs).
+    let role = model.rig.as_ref().and_then(|rig| nvf_play::script_draw::rig_role(&base.sig, rig, p.teleport));
     // Every load door with bounds swings as one piece outward while a crossing
     // takes it (`AjarLeaf`, doors.rs) [design, #8227; the owner, 2026-12-15].
     // Bounds are the base record's OBND (`base.bounds`, the same source
@@ -3430,9 +3428,6 @@ pub fn spawn_model(
     // required: a model without one (the Goodsprings house doors) still gets the
     // crack.
     let ajar_leaf = ajar_doors && &base.sig == b"DOOR" && p.teleport && (base.bounds.is_some() || model.bounds.is_some());
-    // An activator with Open/Close or an idle (a radio, a jukebox): its on and off
-    // looks follow its state (activators.rs).
-    let activator = model.rig.as_ref().filter(|rig| (rig.door.is_some() || rig.idle.is_some()) && &base.sig == b"ACTI");
     // A sequence only scripts play (PlayGroup Forward, Left, …): its own node hierarchy
     // too, so a script can play it (object_anims.rs).
     let scripted = model.rig.as_ref().is_some_and(|rig| rig.has_script_groups());
@@ -3456,9 +3451,13 @@ pub fn spawn_model(
     // Drawn only (the full-detail ring): a moveable static's idle alone, nothing else rigged.
     let rigged = |rig: &&nvf_assets::model::Rig| match scenery {
         true => &base.sig == b"MSTT" && rig.idle.is_some() && idle.is_some() && !rig.shapes.is_empty(),
-        false => (rig.idle.is_some() && idle.is_some()) || door.is_some() || activator.is_some() || scripted || jointed || wreck,
+        false => (rig.idle.is_some() && idle.is_some()) || role.is_some() || scripted || jointed || wreck,
     };
-    if let Some(rig) = model.rig.as_ref().filter(rigged) {
+    let rig = model.rig.as_ref().filter(rigged);
+    if mode == SpawnMode::Refresh && !refresh_drawable(&model, rig) {
+        return false;
+    }
+    if let Some(rig) = rig {
         // Animated (Idle sequence): its own node hierarchy per reference.
         // "Random Anim Start" bases start their idle at a phase spread by reference
         // (fnv_actor::anims::random_anim_start; animation.md §8).
@@ -3470,6 +3469,11 @@ pub fn spawn_model(
             commands.entity(*e).insert(RefVisual(r));
             if fixture {
                 commands.entity(*e).insert(crate::light_shadows::LightFixture);
+            }
+        }
+        if let Some(x) = p.emittance {
+            for (e, material) in emittance.rig_materials(world, &mut models.materials, rig, &drawn, x) {
+                commands.entity(e).insert(MeshMaterial3d(material));
             }
         }
         // Drawn only: its idle plays, and that is all (no door, group, emitter, light or
@@ -3493,11 +3497,10 @@ pub fn spawn_model(
                 commands.entity(*e).insert(crate::mesh_terrain_blend::BlendCensus { shape: index, ..census.clone() });
             }
         }
-        if door.is_some() {
-            commands.entity(root).insert(crate::doors::DoorRig::new(r, model.clone(), &path, nodes.clone(), p.open_by_default));
-            stats.refs_doors += 1;
-        } else if activator.is_some() {
-            commands.entity(root).insert(crate::activators::ActivatorRig::new(r, base.form_id, model.clone(), &path, nodes.clone()));
+        if let Some(role) = role {
+            let rigged = crate::placed_rigs::Rigged { role, reference: r, base: base.form_id, model: model.clone(), path: &path, nodes: nodes.clone(), open_by_default: p.open_by_default };
+            crate::placed_rigs::attach(commands, root, rigged);
+            stats.refs_doors += usize::from(role == nvf_play::script_draw::RigRole::Door);
         }
         if ajar_leaf {
             // A load door rigged for another reason (an idle, script groups): its
@@ -3561,6 +3564,18 @@ pub fn spawn_model(
     // Shapes below a billboard node go under an entity for it that turns to the camera
     // (#2549: a torch's glow card, else a flat sheet); a posed model stays as posed. Its
     // holder carries the reference's RefVisual, so moving and redrawing it take them along.
+    // [design, #4698] Keep the identity of room cards for a live Off / High switch.
+    #[cfg(any(test, debug_assertions, feature = "dev-aids"))]
+    let survey_rays = crate::room_beam_census::enabled();
+    #[cfg(not(any(test, debug_assertions, feature = "dev-aids")))]
+    let survey_rays = false;
+    let ray_cell = if !scenery && posed.is_none() && (p.emittance.is_some() || survey_rays) {
+        world.index.refs.get(&r).and_then(|reference| {
+            world.index.cells.get(&reference.cell).filter(|cell| cell.is_interior()).map(|cell| cell.form_id)
+        })
+    } else {
+        None
+    };
     // A load door under FadeAjar (`ajar_leaf`): every shape (billboard boards and
     // damage-stage holders included) hangs under a holder of its own at `rt`,
     // carrying `AjarLeaf`, with its transform relative to the holder (`shape`, or
@@ -3575,8 +3590,12 @@ pub fn spawn_model(
         None
     };
     let mut boards = nvf_assets::model::BakedBillboards::default();
-    for (index, s) in model.shapes.iter().enumerate() {
-        let shape = nvf_play::clutter_pose::shape_transform(posed.as_ref(), s);
+    let mut skins_posed = 0;
+    // Without the parts a weapon's holder shows (#10622).
+    for (index, s) in model.shapes_at_rest() {
+        // A skinned shape of a posed reference: baked in its pose, a mesh of its own (#8961).
+        let (mesh, shape) = nvf_play::clutter_pose::shape_mesh(posed.as_ref(), s, &mut models.meshes);
+        skins_posed += usize::from(mesh != s.mesh);
         // Under the ajar holder the billboard's above-holder is relative to it:
         // `rt` becomes the identity, the holder carrying `rt` itself.
         let (board_parent, board_rt) = ajar_holder.map_or((parent, rt), |h| (h, Affine3A::IDENTITY));
@@ -3617,9 +3636,9 @@ pub fn spawn_model(
                 if scenery {
                     commands.entity(holder).insert(nvf_play::DrawOnly);
                 }
-                commands.spawn((Mesh3d(s.mesh.clone()), MeshMaterial3d(material), Transform::from_matrix(m), Visibility::Hidden, crate::destroyed::StagedShape::new(r, st), ChildOf(holder))).id()
+                commands.spawn((Mesh3d(mesh), MeshMaterial3d(material), Transform::from_matrix(m), Visibility::Hidden, crate::destroyed::StagedShape::new(r, st), ChildOf(holder))).id()
             }
-            None => commands.spawn((Mesh3d(s.mesh.clone()), MeshMaterial3d(material), Transform::from_matrix(m), RefVisual(r), ChildOf(parent))).id(),
+            None => commands.spawn((Mesh3d(mesh), MeshMaterial3d(material), Transform::from_matrix(m), RefVisual(r), ChildOf(parent))).id(),
         };
         // In the same command as the spawn: no system sees the entity without its mark.
         if scenery {
@@ -3628,12 +3647,16 @@ pub fn spawn_model(
         if !scenery {
             commands.entity(e).insert(crate::codemod_visual::ModelExtras::placed(r, &model.extra_data));
         }
-        #[cfg(any(test, debug_assertions, feature = "dev-aids"))]
-        if s.external_emittance && !scenery && !billboard && posed.is_none()
-            && crate::room_beam_census::enabled()
-            && !models.cache.morphs.ids().any(|id| id == s.mesh.id())
-        {
-            commands.entity(e).insert(crate::room_beam_census::RaySource::new(r, p.emittance, &path, s.block, rt * shape));
+        if let Some(cell) = ray_cell.filter(|_| {
+            s.external_emittance && !billboard && stages.is_none()
+                && models.materials.get(&s.material).is_some_and(|m| m.base.unlit && m.base.alpha_mode == AlphaMode::Add)
+                && !models.cache.morphs.ids().any(|id| id == s.mesh.id())
+        }) {
+            commands.entity(e).insert(crate::room_beam::RaySource {
+                #[cfg(any(test, debug_assertions, feature = "dev-aids"))]
+                reference: r,
+                cell, xemi: p.emittance, path: path.as_str().into(), block: s.block,
+            });
         }
         if let Some((tracked, original)) = blend {
             if tracked.reasons == 0 {
@@ -3650,6 +3673,9 @@ pub fn spawn_model(
         }
         stats.shapes += 1;
     }
+    if skins_posed > 0 {
+        info!("clutter pose: 0x{r:08X} {path}: {skins_posed} skinned shape(s) drawn from the posed bones");
+    }
     stats.billboards += boards.len();
     stats.refs_billboards += usize::from(!boards.is_empty());
     if !scenery {
@@ -3659,10 +3685,9 @@ pub fn spawn_model(
             None => spawn_emitters(commands, parent, r, &model, &path, rt),
         }
     }
-    // A model without shapes draws nothing (counted as drawn by the loaded cells, as
-    // before; not by the full-detail ring).
+    // Refresh already rejected empty models. Scenery never spawns emitters.
     stats.refs_drawn += usize::from(!scenery || !model.shapes.is_empty());
-    !model.shapes.is_empty()
+    mode == SpawnMode::Refresh || !model.shapes.is_empty()
 }
 
 /// [design] The mesh terrain blend's census of a STAT or SCOL reference (#2661;
@@ -4224,6 +4249,21 @@ pub(crate) mod tests {
 
     use super::*;
 
+    #[test]
+    fn refresh_draws_particle_or_addon_only_models() {
+        let mut model = PreparedModel::default();
+        assert!(!refresh_drawable(&model, None));
+        model.particles = true;
+        assert!(refresh_drawable(&model, None));
+        model.particles = false;
+        model.nodes.push(nvf_assets::model::ModelNode {
+            name: None, parent: None, local: Affine3A::IDENTITY, billboard: None, addon: Some(7), damage_stages: None,
+        });
+        assert!(refresh_drawable(&model, None));
+        model.nodes[0].addon = None;
+        assert!(!refresh_drawable(&model, None));
+    }
+
     /// #7331: a screen still compiling restarts its pipeline cap whenever a pipeline is made
     /// (fewer busy than the frame before), on every platform; more asked, or none made, does not.
     #[test]
@@ -4694,6 +4734,8 @@ pub(crate) mod tests {
             look: nvf_assets::material_anim::Look::stored([0.0; 3], 1.0, 1.0),
             missing_diffuse: None,
             block: 0,
+            skin: None,
+            hidden_at_rest: false,
         };
         let glow = shape(Some(1), Affine3A::from_translation(glow_at) * own);
         let stick = shape(Some(0), Affine3A::IDENTITY);
@@ -5690,13 +5732,13 @@ mod late_mesh_tests {
 mod zero_esp_climate_tests {
     use super::*;
     use crate::authored_test_records::{record, sub, tes4, top, z};
-    use nvf_play::codemod_p3b::{EnvironmentKind, EnvironmentSpec, Phase3bBridge};
-    use nvf_play::codemods::host_api::owned_handles::HandleToken;
-    use nvf_play::codemods::host_api::phase2b1::Rgba;
-    use nvf_play::codemods::host_api::phase3b::{
+    use nvf_codemods::codemod_p3b::{EnvironmentKind, EnvironmentSpec, Phase3bBridge};
+    use nvf_codemods::codemods::host_api::owned_handles::HandleToken;
+    use nvf_codemods::codemods::host_api::phase2b1::Rgba;
+    use nvf_codemods::codemods::host_api::phase3b::{
         InteriorCellSpec, Phase3bAction, Phase3bCommand, Phase3bHost, SpawnPoint,
     };
-    use nvf_play::codemods::host_api::modifiers::{
+    use nvf_codemods::codemods::host_api::modifiers::{
         InstanceGeneration, OwnerScope, SessionEpoch, TierKind,
     };
 

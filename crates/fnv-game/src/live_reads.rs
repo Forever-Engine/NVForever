@@ -20,7 +20,7 @@ thread_local! {
 /// format!("{sub}/{path}")))`, which cost one `String` a lookup and up to two a [`record_value`]
 /// [observed: 2026-12-12, the script profiler, 244-plugin load order: GetEquippedObject
 /// (a lookup per worn item) 3.7–4.5 µs × 34–66 calls a frame, GetModelPath 3 µs × 49].
-fn field_override(g: &Game, form: FormId, sub: &str, path: &str) -> Option<XVal> {
+pub(crate) fn field_override(g: &Game, form: FormId, sub: &str, path: &str) -> Option<XVal> {
     if g.field_overrides.is_empty() {
         return None;
     }
@@ -50,7 +50,7 @@ pub fn record_value(g: &Game, form: FormId, sub: &str, path: &str) -> Option<XVa
     // untouched fields fall back directly to the authored record rather than inheriting
     // post-clone source edits.
     let orig = g.unclone(form);
-    if orig != form && g.data.sig(orig) != Some(*b"PROJ") && sub != "MODL" {
+    if orig != form && !g.is_guest_scene_alias(form) && g.data.sig(orig) != Some(*b"PROJ") && sub != "MODL" {
         if let Some(v) = field_override(g, orig, sub, path) {
             return Some(v);
         }

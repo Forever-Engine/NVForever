@@ -36,7 +36,12 @@
 //!   stray hit is not documented, observer-checks/6310]. Past the allowance the victim
 //!   holds a grudge against the teammate (not the player). The teammate's line of fire
 //!   is kept clear of everyone who would not attack the player too
-//!   (`Game::holds_fire_for`).
+//!   (`Game::holds_fire_for`). The other way round it is the same (#10679): the teammate
+//!   lets as many stray hits pass by someone who is not after the player, by how that one
+//!   stands to the player [design]. Before, one stray shot turned the companion on the
+//!   shooter, whose friends then fought the companion (Dogmeat and the Brotherhood's squad
+//!   on Liberty Prime's march) [hypothesis: that this began the reported fight, whose
+//!   beginning the log lacks].
 //! - **Yielding** [documented: GECK wiki Yielding]: the player yields by putting the weapon
 //!   away within fCombatYieldTime (10 s) of the fight's start. Only actors fighting
 //!   because the player attacked them (an assault grudge or a helper's; not an aggro
@@ -58,13 +63,17 @@
 //!   lets them fight each other], except kin only by factions that are no side of a
 //!   fight, where just one of the two has a faction that names reactions
 //!   (`Game::help_reaction`, `GameData::divided_faction`, #8576:
-//!   they take no side for each other). Only a fight the ally did not start alone is taken
-//!   up: not one a script gave it (StartCombat) against a player who has not hit it and
-//!   whom it would leave alone otherwise (`Game::unprovoked_scripted_fight`; no alarm
-//!   either, `crate::combat_group`) [hypothesis: Assistance answers an ally being
-//!   attacked; the Silver Rush intro's customer is made to run out by his StartCombat and
-//!   only his OnHit player sets the Van Graffs against the player, #2520; observer-checks
-//!   question 180]. The player is helped too (#2794) [hypothesis: whether Assistance
+//!   they take no side for each other). A fight a script gave the ally (StartCombat)
+//!   against a player who has not hit it and whom it would leave alone otherwise is taken
+//!   up only once the ally has itself detected the player
+//!   (`Game::unprovoked_scripted_fight`; its alarm waits for that too,
+//!   `crate::combat_group`) [observed: #9901, four cases in the Silver Rush, captures
+//!   obs_silver_rush_intro_01_alone, p55k, p55l, p55o, p55p, p55q, p55r, observer-checks
+//!   question 180; the rule drawn from them: hypothesis]. One whose script gives
+//!   it a package that goes on during combat leaves such a fight about 0.1 s in, before it detects
+//!   anybody: the Silver Rush intro's customer (`Game::combat_blocks`, #2520). In co-op a
+//!   guest's stand-in counts as the player here, and is detected or not by itself [design,
+//!   #8571]. The player is helped too (#2794) [hypothesis: whether Assistance
 //!   counts the player as an ally to help is not documented; the maintainer expects it]:
 //!   whoever is in a combat state with the player on its target list is fought by a
 //!   watcher that detects the player and whose Assistance covers its reaction to the
@@ -114,7 +123,7 @@
 //!   player at once, whether or not it saw the attack: it holds a grudge against the
 //!   player and is alarmed at the player's position. The area is the loaded cells: the
 //!   victim's own cell when that is an interior, else the exterior within
-//!   [`crate::combat_group::ALARM_RADIUS`] of the victim. A faction that tracks crime
+//!   [`crate::combat_group::FAR_ALARM_RADIUS`] of the victim. A faction that tracks crime
 //!   also makes the player its enemy from then on (`Game::crime_enemy`), so its members
 //!   elsewhere are hostile too. Before this an ally's first hits were tolerated,
 //!   assistance never fought the helper's own ally, and an Evil victim's kill was no
@@ -254,6 +263,11 @@ pub enum Note {
     /// and `foe` (the player) did not provoke it (module notes, "Assistance"); noted once
     /// per pair.
     Unprovoked { victim: FormId, foe: FormId },
+    /// `actor`, whom only a script set on the player, left the fight for its script package
+    /// (`Game::combat_blocks`, #9901), `after` seconds.
+    RunsOut { actor: FormId, after: f64 },
+    /// ... and detects the player, for the first time since, `after` seconds later.
+    RunawaySees { actor: FormId, after: f64 },
 }
 
 /// The grudges, friendly hits and forgiveness of every actor. The grudges and the
@@ -284,6 +298,9 @@ pub struct Provocations {
     /// (victim, foe) pairs whose unprovoked scripted fight was noted ([`Note::Unprovoked`],
     /// once).
     pub unprovoked: std::collections::BTreeSet<(FormId, FormId)>,
+    /// (actor, foe) pairs whose combat alarm was held back while the actor's allies stayed
+    /// out of its scripted fight: it goes out once they no longer do (`Game::raise_alarms`).
+    pub held_alarms: std::collections::BTreeSet<(FormId, FormId)>,
 }
 
 impl Provocations {
@@ -297,6 +314,7 @@ impl Provocations {
         self.grudges.retain(|(a, _), _| *a != actor);
         self.friend_hits.retain(|(a, _), _| *a != actor);
         self.attacked.remove(&actor);
+        self.held_alarms.retain(|(a, _)| *a != actor);
     }
 
     pub fn take_notes(&mut self) -> Vec<Note> {
@@ -349,7 +367,44 @@ impl Game<'_> {
     /// actors sharing a faction or a base form allies [engineering choice]. A Frenzied
     /// actor (`Aggression >= 3`) has no Friend or Ally relations [documented: GECK wiki
     /// AI Data Tab; observed: npc-behaviour-compare.md §16.7].
+    ///
+    /// An ally or friend of the player's stands so to the player's teammates too, and they
+    /// to them, where their own factions say nothing: "Other actors will treat the actor as
+    /// if he were in the player faction" [documented: GECK wiki SetPlayerTeammate;
+    /// hypothesis: that an ally's peace counts among it, #10679].
     pub fn reaction_to(&self, actor: FormId, other: FormId) -> i64 {
+        let own = self.own_reaction(actor, other);
+        if own != NEUTRAL {
+            return own;
+        }
+        match self.reaction_through_player(actor, other) {
+            Some(r @ (ALLY | FRIEND)) => r,
+            _ => NEUTRAL,
+        }
+    }
+
+    /// How the one of `actor` and `other` that is no teammate stands to the player, when
+    /// the other one is a teammate; `None` for any other pair, for a Frenzied one, and for
+    /// one that turned on the player (a grudge, a crime, StartCombat).
+    fn reaction_through_player(&self, actor: FormId, other: FormId) -> Option<i64> {
+        let outsider = match (self.is_teammate(actor), self.is_teammate(other)) {
+            (true, false) => other,
+            (false, true) => actor,
+            _ => return None,
+        };
+        if self.as_player(outsider) == FormId::PLAYER_REF || self.is_frenzied(actor) || self.is_frenzied(other) {
+            return None;
+        }
+        // One that turned on the player is no friend of the player's side while that lasts.
+        let player = FormId::PLAYER_REF;
+        if self.provocations.holds(outsider, player) || self.awareness.forced.contains(&(outsider, player)) || self.crime_enemy(outsider) {
+            return None;
+        }
+        Some(self.own_reaction(outsider, player))
+    }
+
+    /// [`Game::reaction_to`] without the player's standing passed on to the teammates.
+    pub(crate) fn own_reaction(&self, actor: FormId, other: FormId) -> i64 {
         // Another co-op player's actor stands where the player does (`Game::as_player`).
         let (actor, other) = (self.as_player(actor), self.as_player(other));
         let frenzied = self.is_frenzied(actor) || self.is_frenzied(other);
@@ -379,9 +434,11 @@ impl Game<'_> {
     /// alarms of `crate::combat_group`): [`Game::reaction_to`], except that kin only by
     /// factions that are no side of a fight, where just one of the two has a faction
     /// that names reactions, are Neutral here (`Game::kin_takes_no_side`)
-    /// [engineering choice, #8576].
+    /// [engineering choice, #8576]. Nor does the player's standing with either make a
+    /// teammate and an outsider take up each other's fights [design, #10679: it keeps the
+    /// peace between them, it recruits nobody].
     pub fn help_reaction(&self, helper: FormId, victim: FormId) -> i64 {
-        let relation = self.reaction_to(helper, victim);
+        let relation = self.own_reaction(helper, victim);
         if relation == ALLY && self.kin_takes_no_side(self.as_player(helper), self.as_player(victim)) && faction_relation(self, helper, victim) == NEUTRAL && !(self.is_teammate(helper) && self.is_teammate(victim)) {
             return NEUTRAL;
         }
@@ -409,7 +466,8 @@ impl Game<'_> {
     }
 
     /// Whether `victim`'s allies leave its fight against `foe` alone (module notes,
-    /// "Assistance": a scripted fight against a player who did not provoke it); the first
+    /// "Assistance": a scripted fight against a player who did not provoke it and whom it
+    /// has not detected yet); the first
     /// time for the pair it is noted ([`Note::Unprovoked`]).
     pub fn allies_stay_out(&mut self, victim: FormId, foe: FormId) -> bool {
         let out = self.unprovoked_scripted_fight(victim, foe);
@@ -432,6 +490,12 @@ impl Game<'_> {
             return self.attacked_by_actor(actor, by);
         }
         if self.provocations.holds(actor, by) || self.would_attack(actor, by) {
+            return false;
+        }
+        // One that attacks the player on sight by its records, hit while it can attack
+        // nobody (knocked down, out cold: `would_attack` is false then): no assault and
+        // no grudge, it fights the player anyway once it is up [design, #9702].
+        if self.attacks_player_on_sight(actor) {
             return false;
         }
         let s = self.provocation_settings();
@@ -498,20 +562,19 @@ impl Game<'_> {
         Some(hits)
     }
 
-    /// The allowance for a stray hit by the player's teammate `by` on `actor` (module
-    /// notes, "The player's teammates' stray hits"): `None` when the rule does not apply
-    /// (the hit was meant for `actor`, or `actor` is the player's enemy), else `actor`'s
-    /// reaction to the player and the hits it lets pass.
+    /// The allowance for a stray hit by `by` on `actor`, one of them the player's teammate
+    /// (module notes, "The player's teammates' stray hits"): `None` when the rule does not
+    /// apply (neither or both are teammates, the hit was meant for `actor`, or the one that
+    /// is no teammate is the player's enemy), else that one's reaction to the player and
+    /// the hits let pass.
     pub(crate) fn teammate_stray_allowance(&mut self, actor: FormId, by: FormId) -> Option<(i64, f64)> {
-        if !self.is_teammate(by) || self.is_frenzied(by) || actor == FormId::PLAYER_REF {
-            return None;
-        }
+        let outsider = if self.is_teammate(by) { actor } else { by };
+        let relation = self.reaction_through_player(actor, by)?;
         // Meant for `actor`: its foe, or on its target list (taken up from the player).
         let aimed = self.would_attack(by, actor) || self.awareness.get(by).is_some_and(|a| a.targets.contains_key(&actor));
-        if aimed || self.provocations.holds(actor, FormId::PLAYER_REF) || self.would_attack(actor, FormId::PLAYER_REF) {
+        if aimed || self.provocations.holds(outsider, FormId::PLAYER_REF) || self.would_attack(outsider, FormId::PLAYER_REF) {
             return None;
         }
-        let relation = self.reaction_to(actor, FormId::PLAYER_REF);
         let s = self.provocation_settings();
         match relation {
             ALLY => Some((ALLY, s.ally_combat)),
@@ -551,7 +614,7 @@ impl Game<'_> {
                 let near = if indoors {
                     self.cell_of(m) == cell
                 } else {
-                    self.cell_of(m).is_some_and(|c| crate::functions::fo3::exterior(self, c)) && (at[0] - victim_at[0]).hypot(at[1] - victim_at[1]) <= crate::combat_group::ALARM_RADIUS
+                    self.cell_of(m).is_some_and(|c| crate::functions::fo3::exterior(self, c)) && (at[0] - victim_at[0]).hypot(at[1] - victim_at[1]) <= crate::combat_group::FAR_ALARM_RADIUS
                 };
                 if !near || !factions_of(self, m).contains(&faction) || self.provocations.holds(m, FormId::PLAYER_REF) {
                     continue;
@@ -682,7 +745,8 @@ impl Game<'_> {
         // 2026-11-07, #1799].
         let mut attacks: HashMap<(FormId, FormId), bool> = HashMap::new();
         for (victim, mut foes) in fights {
-            foes.retain(|&(foe, _)| !self.allies_stay_out(victim, foe));
+            // Nor before it has the target a script's StartCombat gave it (#10064).
+            foes.retain(|&(foe, _)| !self.allies_stay_out(victim, foe) && !self.awaits_target(victim));
             if foes.is_empty() {
                 continue;
             }
@@ -859,7 +923,7 @@ impl Game<'_> {
     /// unaffected.
     pub(crate) fn cross_faction_creature_assist_relay(&self, sender: FormId, foe: FormId, receiver: FormId) -> bool {
         let key = if self.is_teammate(foe) && !self.provocations.holds(sender, foe) { FormId::PLAYER_REF } else { foe };
-        if self.awareness.forced.contains(&(sender, key)) {
+        if self.awareness.forced.contains(&(sender, key)) || (self.is_coop_actor(key) && self.awareness.forced.contains(&(sender, FormId::PLAYER_REF))) {
             return false;
         }
         let Some(Why::Assist { victim: orig }) = self.provocations.grudges.get(&(sender, key)).map(|g| g.why) else {

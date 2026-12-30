@@ -19,6 +19,14 @@ fn sim() -> SimState {
     SimState { forms, refs, world: World::new(forms, refs, SimConfig::default()) }
 }
 
+/// [`sim`] knowing one item, `0x05000000`, to make references of.
+fn sim_with_item() -> SimState {
+    let mut forms = FormStore::default();
+    forms.sigs.insert(FormId(0x0500_0000), *b"MISC");
+    let (forms, refs): (&'static FormStore, &'static RefTable) = (Box::leak(Box::new(forms)), Box::leak(Box::default()));
+    SimState { forms, refs, world: World::new(forms, refs, SimConfig::default()) }
+}
+
 fn play_data() -> PlayData {
     let lo: &'static fnv_esm::LoadOrder<'static> = Box::leak(Box::new(fnv_esm::LoadOrder::new(&[]).expect("empty load order")));
     let schema: &'static fnv_esm::Schema = Box::leak(Box::default());
@@ -169,6 +177,48 @@ fn parented_sim() -> SimState {
         PlacedRef { flags, enable_parent, ..crate::sim::placed_ref(fake_ref(0, 0, i)) }
     };
     SimState::over_placed([crate::sim::placed_ref(ENABLE_PARENT), child(0), child(1), child(2), child(3), child(5)])
+}
+
+/// [`fake_cell`] with the crate (reference 5) asleep on the box of reference 0.
+fn shelf_cell(job: &Job) -> Prepared {
+    let mut c = fake_cell(job);
+    let box_at = c.refs[0].placement.as_ref().expect("placed").position;
+    let crate_ = &mut c.refs[5];
+    let pl = crate_.placement.as_mut().expect("placed");
+    pl.position = [box_at[0], box_at[1], box_at[2] + 65.0];
+    let prepared = PreparedRef::new(&PhysParams::default(), &RefPose::from_placement(pl), &[object(15.0, Motion::Dynamic)]).asleep();
+    crate_.shapes.as_mut().expect("shapes").prepared = Some(prepared);
+    c
+}
+
+/// Issue #9337: a thing at rest stays in the air when a script disables what it rests on
+/// [observed: job p66a_support_disabled_9337]; when that is taken, or destroyed by damage
+/// (its last stage disables it too), it falls as before (not measured).
+#[test]
+fn a_thing_at_rest_stays_when_its_support_is_disabled_and_falls_when_it_is_taken_or_destroyed() {
+    let d = play_data();
+    let (shelf, thing) = (fake_ref(0, 0, 0), fake_ref(0, 0, 5));
+    let drop_after = |change: &dyn Fn(&mut SimState), broken: bool| {
+        let mut sim = SimState::over_placed((0..6).map(|i| crate::sim::placed_ref(fake_ref(0, 0, i))));
+        let mut p = PhysState { fake: Some(shelf_cell), loader: loader::Loader::manual(), ..Default::default() };
+        p.load(&LoadCtx { d: &d, sim: &sim, data: None }, PhysCell::Exterior(0, 0));
+        for _ in 0..30 {
+            p.world.step();
+        }
+        let z = |p: &PhysState| p.world.ref_bodies(thing)[0].translation[2];
+        let before = z(&p);
+        change(&mut sim);
+        p.sync_ref_broken(&LoadCtx { d: &d, sim: &sim, data: None }, shelf, broken);
+        assert!(!p.has_collision(shelf));
+        for _ in 0..600 {
+            p.world.step();
+        }
+        before - z(&p)
+    };
+    let disable = |sim: &mut SimState| sim.world.set_enabled(FormId(shelf), false).unwrap();
+    assert!(drop_after(&disable, false).abs() < 1e-3, "disabled by a script");
+    assert!(drop_after(&disable, true) > 20.0, "disabled by its last destruction stage");
+    assert!(drop_after(&|sim| sim.world.set_deleted(FormId(shelf), true).unwrap(), false) > 20.0, "taken");
 }
 
 /// Issue #1620: a reference with an enable parent follows the parent, whatever its own
@@ -893,6 +943,26 @@ fn a_script_moved_fixed_reference_collides_at_its_new_pose() {
     assert_eq!(p.refs_built, built + 1);
 }
 
+/// #10031: a co-op guest's drop made where the host has no collision gets its body only when
+/// the host comes there: it was lying there then, and has not just fallen on a trap.
+#[test]
+fn a_guests_drop_far_from_the_host_is_an_arrival_when_its_body_comes_later() {
+    let (d, mut sim) = (play_data(), sim_with_item());
+    let item = sim.world.place(FormId(0x0500_0000), None, [0.0; 3], [0.0; 3], 1).expect("made");
+    let flat = fnv_collide::Iso { translation: [0.0; 3], rotation: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0] };
+    for (synced, arrives) in [(false, false), (true, true)] {
+        let mut p = state(true);
+        p.world.set_zones(vec![(0x10, Shape::Box { half_extents: [20.0; 3] }, flat)]);
+        p.world.will_have_fallen(item.0);
+        if synced {
+            p.sync_ref(&LoadCtx { d: &d, sim: &sim, data: None }, item.0);
+            assert!(!p.has_collision(item.0), "its cell is not loaded");
+        }
+        p.world.add_ref(&RefPose { form_id: item.0, position: [0.0; 3], rotation: flat.rotation, scale: 1.0 }, &[object(5.0, Motion::Dynamic)]);
+        assert_eq!(p.world.take_zone_events().arrived.contains(&item.0), arrives, "told of the drop before its body: {synced}");
+    }
+}
+
 /// JIP's ClampToGround (#9198): a fixed box raised 200 units by a script is put back on
 /// the terrain below it, past its own collision; the queue is empty afterwards and the
 /// box's collision follows it down. A request for a reference outside the loaded cells
@@ -1031,6 +1101,18 @@ fn statics_never_move_whatever_their_model_says() {
     prepare::fix_static_base(Some(*b"MSTT"), &mut mstt, &mut tallies);
     assert_eq!(mstt[0].motion, Motion::Dynamic);
     assert_eq!(tallies.len(), 1);
+}
+
+/// A static made at run time is fixed as a placed one is (#8470); a moveable static or an
+/// item made at run time stays loose, and a static with nothing dynamic is left alone.
+#[test]
+fn created_statics_never_move_either() {
+    let model = || vec![object(10.0, Motion::Dynamic), object(5.0, Motion::Keyframed)];
+    let fixed = super::created_static_fixed(Some(*b"STAT"), &model()).expect("a STAT's dynamic body is fixed");
+    assert_eq!(fixed.iter().map(|o| o.motion).collect::<Vec<_>>(), [Motion::Static, Motion::Keyframed]);
+    assert!(super::created_static_fixed(Some(*b"MSTT"), &model()).is_none());
+    assert!(super::created_static_fixed(Some(*b"WEAP"), &model()).is_none());
+    assert!(super::created_static_fixed(Some(*b"STAT"), &[object(5.0, Motion::Static)]).is_none());
 }
 
 /// A clutter skeleton's collision lies in the pose its `XRGD` stores, as its drawing does
@@ -1272,6 +1354,64 @@ fn a_place_near_loaded_collision_only_is_refused_and_a_character_goes_exactly_wh
     // The player takes up room.
     p.place_player(feet, 48.0, 400.0);
     assert_eq!(p.npc_spot(7, [at[0] + 5.0, at[1], at[2]]), Err(NpcSpotRefused::NoRoom));
+}
+
+/// #9290: a creature drawn larger than its character is not to stand where only the
+/// character fits; an actor of a person's size is not looked at.
+#[test]
+fn a_body_drawn_larger_than_its_character_needs_room_of_its_own() {
+    let (d, sim) = (play_data(), sim());
+    let ctx = LoadCtx { d: &d, sim: &sim, data: None };
+    let mut p = PhysState { fake: Some(fake_cell), loader: loader::Loader::manual(), ..Default::default() };
+    let start = centre(0, 0);
+    p.stream(&ctx, start, CELLS_PER_FRAME);
+    let ground = p.terrain_z(start[0], start[1]).expect("terrain");
+    assert!(p.add_npc(7, [start[0], start[1], ground + 1.0]));
+    // A person-sized character standing 10 units off: in the way of any body put here, so
+    // an actor that is looked at gets a no.
+    let at = [start[0], start[1], ground];
+    p.place_player([at[0] + 10.0, at[1], at[2] + 1.0], 48.0, 400.0);
+    assert_eq!(p.npc_spot(7, at), Err(NpcSpotRefused::NoRoom));
+    assert!(p.drawn_body_fits(7, at), "not measured: not refused");
+    p.actor_heights.insert(7, 120.0);
+    p.actor_block_radii.insert(7, 15.0);
+    assert!(p.drawn_body_fits(7, at), "no larger than its character: not refused");
+    p.actor_heights.insert(7, 150.0);
+    assert!(!p.drawn_body_fits(7, at), "taller");
+    p.actor_heights.insert(7, 100.0);
+    p.actor_block_radii.insert(7, 35.0);
+    assert!(!p.drawn_body_fits(7, at), "wider");
+    p.actor_heights.insert(7, 150.0);
+    let open = [start[0] + 300.0, start[1], p.terrain_z(start[0] + 300.0, start[1]).expect("terrain")];
+    assert!(p.drawn_body_fits(7, open), "in the open");
+    // Its own size counts: a roof 140 over the ground at the spot lets the character under.
+    let low = [start[0] - 300.0, start[1], p.terrain_z(start[0] - 300.0, start[1]).expect("terrain")];
+    assert!(p.world.add_static_box(0x900, [low[0], low[1], low[2] + 160.0], [100.0, 100.0, 20.0]));
+    assert!(p.npc_spot(7, low).is_ok(), "the character fits under the roof");
+    assert!(!p.drawn_body_fits(7, low), "its body does not");
+    assert!(p.drawn_body_fits(7, [open[0], open[1], open[2] + 1000.0]), "no ground there: not told");
+    assert!(p.drawn_body_fits(7, [CELL_SIZE - 10.0, start[1], 50.0]), "not loaded: not told");
+    assert!(p.drawn_body_fits(8, at), "no character: not told");
+}
+
+/// The ground a body gets up on is the terrain it lies on, not a character that stands
+/// there (its own, left where it fell, among them); its feet stand the contact shell above.
+#[test]
+fn the_ground_to_get_up_on_leaves_characters_out() {
+    let (d, sim) = (play_data(), sim());
+    let ctx = LoadCtx { d: &d, sim: &sim, data: None };
+    let mut p = PhysState { fake: Some(fake_cell), loader: loader::Loader::manual(), ..Default::default() };
+    let start = centre(0, 0);
+    p.stream(&ctx, start, CELLS_PER_FRAME);
+    let at = [start[0] + 200.0, start[1] + 200.0];
+    let ground = p.terrain_z(at[0], at[1]).expect("terrain");
+    let lying = [at[0], at[1], ground + 17.0];
+    let bare = p.standing_ground(lying, 100.0).expect("the terrain");
+    assert!((bare.bare - ground).abs() < 0.5 && (bare.drawn - bare.bare).abs() < 0.01, "{bare:?} on {ground}");
+    assert!((bare.feet - bare.bare - fnv_phys::TERRAIN_SHELL).abs() < 0.01, "{bare:?}");
+    assert!(p.add_npc(7, [at[0], at[1], ground + 1.0]));
+    let with_character = p.standing_ground(lying, 100.0).expect("the terrain under the character");
+    assert!((with_character.bare - bare.bare).abs() < 0.01, "{with_character:?} against {bare:?}");
 }
 
 /// #5397: adding an actor read the drawn ground under it with a ray after the character had
@@ -1671,6 +1811,30 @@ fn a_ragdoll_started_under_the_terrain_rises_onto_what_stands_there() {
 }
 
 #[test]
+fn a_fallen_ragdoll_is_lifted_over_the_ground_under_each_of_its_bodies() {
+    use super::sinking::{fallen_parts, rise_over, under_terrain};
+    let (mut p, t) = steep();
+    // #9270: a head cut off lies 500 units down the slope, 200 lower than the ground under
+    // the trunk: nothing has fallen.
+    let pose = [[2000.0, 2000.0, t + 5.0], [2030.0, 2000.0, t + 17.0], [1500.0, 2000.0, t - 195.0]];
+    assert!(under_terrain(pose.iter().copied().enumerate(), |x, y| p.terrain_z(x, y), 150.0).is_empty());
+    // The trunk level, 160 under the terrain at its first body and 200 under it at the one
+    // uphill, which needs the most; then with a rock over the first, its top 80 over the
+    // terrain, that one does: onto the rock, not into it.
+    let fell = [[2000.0, 2000.0, t - 160.0], [2100.0, 2000.0, t - 160.0], pose[2]];
+    let under = under_terrain(fell.iter().copied().enumerate(), |x, y| p.terrain_z(x, y), 150.0);
+    let fallen = fallen_parts(&under, &[0, 0, 1]);
+    assert_eq!(fallen.iter().map(|f| (f.part, f.at)).collect::<Vec<_>>(), vec![(0, fell[1])]);
+    assert!((rise_over(&p.grounds(&fell[..2]), 20.0) - 220.0).abs() < 0.1, "the uphill body's 200 and the clearance");
+    box_at(&mut p, 0x0900_0013, [2000.0, 2000.0, t + 30.0], LEVEL, object(50.0, Motion::Static));
+    let grounds = p.grounds(&fell[..2]);
+    assert!(grounds[0].onto.starts_with("ref 09000013") && grounds[1].onto.starts_with("terrain"), "{grounds:?}");
+    assert!((rise_over(&grounds, 20.0) - 260.0).abs() < 0.5, "{grounds:?}");
+    // Where no terrain is loaded there is no ground to measure.
+    assert!(p.grounds(&[[-50_000.0, 0.0, 0.0]]).is_empty());
+}
+
+#[test]
 fn a_ragdoll_standing_on_a_floor_below_the_terrain_is_not_lifted() {
     let (mut p, t) = steep();
     // A floor whose top is 350 under the terrain; the feet 5 over it. The head lies uphill,
@@ -1784,6 +1948,104 @@ fn a_character_at_the_origin_waits_for_the_placement() {
     let start = centre(0, 0);
     p.placed_at = Some(start);
     assert_eq!(fall_rule(feet, p.terrain_z(feet[0], feet[1]), p.placed_at), FallRule::BackToPlaced(start, t));
+}
+
+/// #9615: a player the game puts far under the land is left there, pulled up only after
+/// [`PUT_THERE_AIR`] with nothing to stand on; a player who fell there is pulled up at once.
+#[test]
+fn a_place_under_the_land_the_game_chose_is_no_fall() {
+    use crate::player::{fall_check, FallRule, PUT_THERE_AIR};
+    let (d, sim) = (play_data(), sim());
+    let ctx = LoadCtx { d: &d, sim: &sim, data: None };
+    let mut p = state(false);
+    p.load(&ctx, PhysCell::Exterior(0, 0));
+    let [x, y, _] = centre(0, 0);
+    let t = p.terrain_z(x, y).expect("terrain");
+    let deep = [x, y, t - 30_000.0];
+    let put = |p: &mut PhysState, at: [f32; 3]| {
+        p.arrive_player(at);
+        p.player.as_ref().expect("a character").feet
+    };
+
+    // Fallen there: the last placement was on the land, and they have stood on it since.
+    let at = put(&mut p, [x, y, t + 1.0]);
+    p.put_by_game(at);
+    assert_eq!(fall_check(&mut p, 0.1), FallRule::Stay);
+    put(&mut p, deep);
+    assert_eq!(fall_check(&mut p, 0.1), FallRule::Ground(t), "a real fall");
+
+    // Put there, with nothing under them: left until the time is up, then a fall.
+    let at = put(&mut p, deep);
+    p.put_by_game(at);
+    let mut left = 0.0;
+    while fall_check(&mut p, 0.5) == FallRule::Stay {
+        left += 0.5;
+        assert!(left <= PUT_THERE_AIR, "a fall does not go on for ever");
+    }
+    assert_eq!(left, PUT_THERE_AIR);
+    assert_eq!(fall_check(&mut p, 0.5), FallRule::Ground(t), "and stays one");
+
+    // Moved again by the script meanwhile: the time starts again.
+    p.put_by_game(at);
+    assert_eq!(fall_check(&mut p, PUT_THERE_AIR), FallRule::Stay);
+    p.put_by_game(at);
+    assert_eq!(fall_check(&mut p, PUT_THERE_AIR), FallRule::Stay);
+
+    // On a floor there (a room under the map): left for good; off its edge, a fall.
+    p.player.as_mut().unwrap().grounded = true;
+    for _ in 0..10 {
+        assert_eq!(fall_check(&mut p, PUT_THERE_AIR), FallRule::Stay);
+    }
+    p.player.as_mut().unwrap().grounded = false;
+    assert_eq!(fall_check(&mut p, PUT_THERE_AIR), FallRule::Stay);
+    assert_eq!(fall_check(&mut p, 0.1), FallRule::Ground(t));
+}
+
+/// #9615: a save made while a script has the player under the land leaves them there when
+/// it is loaded, with the seconds in the air they had; one made on the land says nothing.
+#[test]
+fn a_save_made_under_the_land_loads_there() {
+    use crate::player::{fall_check, place_as_saved, FallRule, PUT_THERE_AIR, PUT_THERE_HOOK};
+    let (d, sim) = (play_data(), sim());
+    let ctx = LoadCtx { d: &d, sim: &sim, data: None };
+    let world_with = |feet: [f32; 3]| {
+        let mut p = state(false);
+        p.load(&ctx, PhysCell::Exterior(0, 0));
+        p.arrive_player(feet);
+        let at = p.player.as_ref().unwrap().feet;
+        p.put_by_game(at);
+        fall_check(&mut p, 20.0);
+        let mut w = bevy::prelude::World::new();
+        w.insert_resource(p);
+        w
+    };
+    let [x, y, _] = centre(0, 0);
+    assert_eq!((PUT_THERE_HOOK.save)(&world_with([x, y, 5000.0])), None, "over the land");
+    let deep = [x, y, -30_000.0];
+    let saved = (PUT_THERE_HOOK.save)(&world_with(deep)).expect("under it");
+
+    // The new run: its physics is fresh, and the save's part comes back.
+    let mut w = bevy::prelude::World::new();
+    let mut p = state(false);
+    p.load(&ctx, PhysCell::Exterior(0, 0));
+    w.insert_resource(p);
+    (PUT_THERE_HOOK.load)(&mut w, &saved);
+    let mut p = w.resource_mut::<PhysState>();
+    let kept = p.put_there;
+    assert!(place_as_saved(&mut p, deep, 120.0).is_none());
+    assert_eq!(p.player.as_ref().unwrap().feet, deep, "not on the land over it");
+    p.put_by_game(deep);
+    p.put_there = kept;
+    assert_eq!(fall_check(&mut p, PUT_THERE_AIR - 20.0), FallRule::Stay);
+    assert!(matches!(fall_check(&mut p, 0.5), FallRule::Ground(_)), "the time goes on from the save's");
+
+    // A value no save of ours has is left alone.
+    let mut w = bevy::prelude::World::new();
+    w.insert_resource(state(false));
+    for bad in [serde_json::json!("x"), serde_json::json!(-1.0), serde_json::json!(1e9)] {
+        (PUT_THERE_HOOK.load)(&mut w, &bad);
+        assert!(w.resource::<PhysState>().put_there.is_none());
+    }
 }
 
 /// The panic of #6655, as it happened: an index past the end of a node array of 32767
@@ -2070,4 +2332,24 @@ fn phys_state_apply_script_velocity_overlay_and_reset() {
     p.apply_script_velocity(FormId::PLAYER_REF.0, [Some(180.0), None, None]);
     p.reset(Space::Exterior);
     assert!(p.player_script_vel.is_empty());
+}
+
+/// #9267 (additional finding 1): a script's move of the player is not a landing on another
+/// actor: `arrive_player`'s ray leaves other actors' capsules and hit volumes out, so a
+/// `SetPos` into a creature's body leaves the player at the asked place instead of on top
+/// of it (and a ghosted or `tcl` actor never holds the player up).
+#[test]
+fn arrive_player_ignores_other_actors() {
+    let mut p = PhysState::default();
+    let npc = 0x7701;
+    let ch = p.world.add_character(npc, fnv_phys::CharacterParams::default(), [100.0, 0.0, 10.0]);
+    let top = ch.feet[2] + ch.params.height;
+    let asked = [100.0, 0.0, top - 20.0];
+    // The bare arrival rule over the same world does find the capsule: the fixture holds
+    // what the player's arrival leaves out.
+    let plain = p.world.arrival(asked, &fnv_phys::CharacterParams::default(), &fnv_phys::Filter { exclude_layers: fnv_phys::layers::character_ignores(), ..Default::default() });
+    assert!(plain.support.is_some_and(|h| matches!(h.owner, fnv_phys::Owner::Character { id } if id == npc)), "the fixture: the ray finds the NPC's capsule: {plain:?}");
+    let a = p.arrive_player(asked);
+    assert!(a.support.is_none(), "actors are no floor for a script's move: {a:?}");
+    assert_eq!(a.feet, asked, "the player stays where the script put them");
 }

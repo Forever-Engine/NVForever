@@ -64,17 +64,69 @@ pub struct ScriptDrawnRoot(pub u32);
 #[derive(Component, Clone, Copy, Debug)]
 pub struct WantsEmittance(pub u32);
 
+/// A shape drawn here of a placeable water (PWAT): the renderer draws it with the base's
+/// water type (nvforever `water::script_drawn_water`), as render streaming does for one
+/// enabled from the start (#9483: the X-17 station's water, enabled by its script, was its
+/// model's untextured white disc).
+#[derive(Component, Clone, Copy, Debug, PartialEq)]
+pub struct WantsWater {
+    pub reference: u32,
+    /// The PWAT.
+    pub base: u32,
+    /// The reference's position in game space; `None` in an interior.
+    pub exterior: Option<Vec3>,
+}
+
+/// [`WantsWater`] for a reference drawn in `cell`; `None` for any other base.
+fn wants_water(d: &Dormant, cell: RenderCell) -> Option<WantsWater> {
+    let base = d.placement.base.filter(|_| &d.sig == b"PWAT")?;
+    let exterior = matches!(cell, RenderCell::Exterior { .. }).then(|| Vec3::from_array(d.placement.position));
+    Some(WantsWater { reference: d.placement.form_id, base, exterior })
+}
+
 /// The model a [`ScriptDrawnRoot`] draws (archive path): the engine puts the model's
 /// particle emitters under the root (`nvforever::particles`, particles.md §7.4).
 #[derive(Component, Clone, Debug)]
 pub struct ScriptDrawnModel(pub String);
 
-/// On the rig root of a door that opens in place drawn here: what nvforever's door
-/// drawing (`nvforever::doors::DoorRig`) needs to pose it from `crate::doors::Doors`,
-/// as for one render streaming drew (#2420).
+/// What a placed reference's own node hierarchy is posed by, beyond its idle: the one
+/// rule render streaming (nvforever world.rs) and this module both draw by, so a
+/// reference a script enables is rigged as one enabled from the start (#2420, #9139).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RigRole {
+    /// A door that opens in place (no XTEL) and has Open/Close sequences, posed from its
+    /// state in `crate::doors` (nvforever `doors::DoorRig`). A container whose model has
+    /// them (a locker, a safe) is drawn and timed the same way (`crate::container_anim`),
+    /// and so is a terminal whose keyboard and screen come out (`crate::terminal`, #1532).
+    /// Teleport doors stay static.
+    Door,
+    /// An activator with Open/Close or an idle (a radio, a jukebox): its on and off looks
+    /// follow its state (nvforever `activators::ActivatorRig`).
+    Activator,
+}
+
+/// The [`RigRole`] of a reference of a base of record type `sig` whose model has `rig`;
+/// `teleport` is whether the placement has XTEL.
+pub fn rig_role(sig: &[u8; 4], rig: &nvf_assets::model::Rig, teleport: bool) -> Option<RigRole> {
+    match sig {
+        b"DOOR" if !teleport && rig.door.is_some() => Some(RigRole::Door),
+        b"CONT" | b"TERM" if rig.door.is_some() => Some(RigRole::Door),
+        b"ACTI" if rig.door.is_some() || rig.idle.is_some() => Some(RigRole::Activator),
+        _ => None,
+    }
+}
+
+/// On the rig root of a reference drawn here that has a [`RigRole`]: what nvforever
+/// needs to attach the door or activator rig it attaches to one render streaming drew
+/// (#2420: Ranger Station Charlie's door, enabled with its enable parent, stayed drawn
+/// shut while it opened; #9139: the Arlington house radio, enabled by a script, never
+/// lit its dial when switched on).
 #[derive(Component, Clone, Debug)]
-pub struct ScriptDrawnDoor {
+pub struct ScriptDrawnRole {
+    pub role: RigRole,
     pub reference: u32,
+    /// The base form (an activator's receiver is looked up by it).
+    pub base: u32,
     pub path: String,
     /// The rig's node entities by name.
     pub nodes: HashMap<String, Entity>,
@@ -131,10 +183,73 @@ pub struct ScriptDrawn {
     posed_told: HashSet<u32>,
 }
 
+/// One frame of explicit rebuilds. Each renderer considers only roots it already owns.
+/// A successful swap retires the old subtree and tells the PostUpdate NIF mirror.
+#[derive(Resource, Default)]
+pub struct ModelRefresh {
+    requests: BTreeMap<u32, Option<String>>,
+    pub replaced: HashSet<u32>,
+}
+
+impl ModelRefresh {
+    pub fn ids(&self) -> impl Iterator<Item = u32> + '_ {
+        self.requests.keys().copied()
+    }
+
+    pub fn requested(&self, id: u32) -> bool {
+        self.requests.contains_key(&id)
+    }
+
+    pub fn path(&self, id: u32) -> Option<&str> {
+        self.requests.get(&id)?.as_deref()
+    }
+
+    pub(crate) fn replace(&mut self, commands: &mut Commands, id: u32, old: Entity) {
+        commands.entity(old).try_despawn();
+        self.replaced.insert(id);
+    }
+}
+
+/// A script edit of the base model, without substituting the authored MODL
+/// for a specialised ground or modded model when nothing was edited.
+pub fn edited_model<'a>(game: &'a fnv_game::Game<'_>, r: FormId) -> Option<&'a str> {
+    let base = fnv_game::functions::base_of(game, r)?;
+    match game.field_overrides.get(&(base, "MODL/".into())) {
+        Some(fnv_script::vm::XVal::Str(path)) => Some(path.as_str()),
+        _ => None,
+    }
+}
+
+pub fn collect_refreshes(mut batch: ResMut<ModelRefresh>, mut script: Option<ResMut<ScriptState>>, sim: Option<ResMut<SimState>>) {
+    use fnv_extender::traits::*;
+    batch.requests.clear();
+    batch.replaced.clear();
+    let Some(rt) = script.as_deref_mut().and_then(|s| s.rt.as_mut()) else { return };
+    let Some(mut sim) = sim else { return };
+    let queued = rt.game.take_rebuild_3d();
+    if queued.is_empty() {
+        return;
+    }
+    // Between script turns the game's stand-in world lacks created references and live enable states.
+    crate::script::with_world(rt, &mut sim, |rt| {
+        let game = &rt.game;
+        for r in queued {
+            if r == FormId::PLAYER_REF || !game.present(r) || game.culled(r) {
+                continue;
+            }
+            // Leave ordinary model selection (ground models, weapon mods) to its owner.
+            let path = game.ref_model(r).flatten().or_else(|| game.destruction_model(r)).or_else(|| edited_model(game, r));
+            batch.requests.insert(r.0, path.and_then(fnv_world::placed::archive_path));
+        }
+    });
+}
+
 pub struct ScriptDrawPlugin;
 
 impl Plugin for ScriptDrawPlugin {
     fn build(&self, app: &mut App) {
+        app.init_resource::<ModelRefresh>()
+            .add_systems(PreUpdate, collect_refreshes.before(crate::script_input::ScriptInputSet));
         app.init_resource::<ScriptDrawn>().add_systems(Update, (sync, follow).chain().in_set(PlaySet::Sync));
     }
 }
@@ -241,6 +356,7 @@ pub(crate) fn sync(
     cells: Cells,
     roots: Query<(), With<ScriptDrawnRoot>>,
     mut state: ResMut<ScriptDrawn>,
+    mut refresh: Option<ResMut<ModelRefresh>>,
     mut models: ModelCtx,
     fades: Option<Res<crate::fade::Fades>>,
 ) {
@@ -264,8 +380,16 @@ pub(crate) fn sync(
                     st.drawn.remove(&id);
                     info!("reference 0x{id:08X} no longer drawn by scripts (disabled or moved cell)");
                 }
-                Some(_) => {}
-                None if want => {
+                Some(_) if !refresh.as_ref().is_some_and(|b| b.requested(id)) => {}
+                _ if want => {
+                    let mut replacement;
+                    let d = if let Some(path) = refresh.as_ref().and_then(|b| b.path(id)) {
+                        replacement = d.clone();
+                        replacement.path = path.to_owned();
+                        &replacement
+                    } else {
+                        d
+                    };
                     let Some(model) = models.model(&d.path) else {
                         warn_once!("reference 0x{id:08X}: model {} could not be loaded", d.path);
                         continue;
@@ -279,7 +403,9 @@ pub(crate) fn sync(
                     // A moveable static of loose parts too: its bodies move its nodes once
                     // they fall ([`ScriptDrawnLoose`]).
                     let loose = falls_loose(&d.sig, &model);
-                    let shapes = match model.rig.as_ref().filter(|rig| rig.idle.is_some() || rig.door.is_some() || !rig.groups.is_empty() || loose) {
+                    // Placeable water: its flat shapes, for the renderer to draw as water.
+                    let wants_water = wants_water(d, cell);
+                    let shapes = match model.rig.as_ref().filter(|_| wants_water.is_none()).filter(|rig| rig.idle.is_some() || rig.door.is_some() || !rig.groups.is_empty() || loose) {
                         Some(rig) => {
                             let (r, drawn, nodes) = rig.spawn_nodes(&mut commands, root, Transform::IDENTITY, &d.path, 0.0);
                             commands.entity(r).insert(RefVisual(id));
@@ -288,19 +414,21 @@ pub(crate) fn sync(
                             }
                             // Its nodes by name, for what follows one (`crate::RefNodes`): the
                             // map spawn_nodes made, kept rather than dropped.
-                            // A door that opens in place: nvforever's door drawing poses it
-                            // as it does render streaming's (#2420: Ranger Station
-                            // Charlie's door, enabled with its enable parent, stayed drawn
-                            // shut while it opened and its collision swung away).
-                            if rig.door.is_some() {
-                                commands.entity(r).insert(ScriptDrawnDoor { reference: id, path: d.path.clone(), nodes: nodes.clone(), open_by_default: d.placement.open_by_default });
+                            // A door that opens in place or an activator with sequences:
+                            // nvforever rigs it as it does render streaming's (#2420, #9139).
+                            if let Some(role) = rig_role(&d.sig, rig, d.placement.teleport) {
+                                let base = d.placement.base.unwrap_or_default();
+                                commands.entity(r).insert(ScriptDrawnRole { role, reference: id, base, path: d.path.clone(), nodes: nodes.clone(), open_by_default: d.placement.open_by_default });
                             }
                             if loose {
                                 commands.entity(r).insert(ScriptDrawnLoose { reference: id, path: d.path.clone(), nodes: nodes.clone() });
                             }
                             commands.entity(r).insert(crate::RefNodes { reference: id, nodes });
-                            for e in &drawn {
+                            for (e, s) in drawn.iter().zip(&rig.shapes) {
                                 commands.entity(*e).insert(RefVisual(id));
+                                if let Some(x) = d.placement.emittance.filter(|_| s.external_emittance && !s.animated) {
+                                    commands.entity(*e).insert(WantsEmittance(x));
+                                }
                             }
                             drawn.len()
                         }
@@ -314,41 +442,60 @@ pub(crate) fn sync(
                             // Shapes below a billboard node under an entity for it that
                             // turns to the camera, as render streaming draws them (#2549).
                             let mut boards = nvf_assets::model::BakedBillboards::default();
-                            for s in &model.shapes {
-                                let shape = clutter_pose::shape_transform(posed.as_ref(), s);
+                            let mut skins_posed = 0;
+                            let mut shapes = 0;
+                            for (_, s) in model.shapes_at_rest() {
+                                shapes += 1;
+                                let (mesh, shape) = clutter_pose::shape_mesh(posed.as_ref(), s, &mut models.meshes);
+                                skins_posed += usize::from(mesh != s.mesh);
                                 let (parent, shape) = posed.is_none().then(|| boards.place(&mut commands, root, &model, Affine3A::IDENTITY, s, ())).flatten().unwrap_or((root, shape));
-                                let e = commands.spawn((Mesh3d(s.mesh.clone()), MeshMaterial3d(s.material.clone()), Transform::from_matrix(Mat4::from(shape)), RefVisual(id), ChildOf(parent))).id();
+                                let e = commands.spawn((Mesh3d(mesh), MeshMaterial3d(s.material.clone()), Transform::from_matrix(Mat4::from(shape)), RefVisual(id), ChildOf(parent))).id();
                                 if let Some(x) = d.placement.emittance.filter(|_| s.external_emittance) {
                                     commands.entity(e).insert(WantsEmittance(x));
+                                }
+                                if let Some(w) = wants_water {
+                                    commands.entity(e).insert(w);
                                 }
                                 if let Some(l) = crate::mines::MineLight::of(s.name.as_deref(), &s.ancestors) {
                                     commands.entity(e).insert(l);
                                 }
                             }
-                            model.shapes.len()
+                            if skins_posed > 0 {
+                                info!("clutter pose: 0x{id:08X} {}: {skins_posed} skinned shape(s) drawn from the posed bones", d.path);
+                            }
+                            shapes
                         }
                     };
                     info!("reference 0x{id:08X} drawn (enabled at run time): {}, {shapes} shapes, in {cell:?}", d.path);
+                    if let Some(&(old, _)) = st.drawn.get(&id) {
+                        if shapes == 0 {
+                            commands.entity(root).try_despawn();
+                            continue;
+                        }
+                        if let Some(batch) = refresh.as_deref_mut() {
+                            batch.replace(&mut commands, id, old);
+                        }
+                    }
                     st.drawn.insert(id, (root, cell_e));
                 }
-                None => {}
+                _ => {}
             }
         }
     }
 }
 
-#[cfg(test)]
-pub(crate) mod tests {
+#[cfg(any(test, feature = "test-support"))]
+pub mod tests {
     use super::*;
     use fnv_esm::raw::{write_subrecords, Subrecord};
     use fnv_esm::{LoadOrder, Plugin, Schema};
     use fnv_world::WorldIndex;
 
-    pub(crate) fn sub(sig: &[u8; 4], data: Vec<u8>) -> Subrecord {
+    pub fn sub(sig: &[u8; 4], data: Vec<u8>) -> Subrecord {
         Subrecord { sig: *sig, data, extended: false }
     }
 
-    pub(crate) fn record(sig: &[u8; 4], flags: u32, fid: u32, subs: &[Subrecord]) -> Vec<u8> {
+    pub fn record(sig: &[u8; 4], flags: u32, fid: u32, subs: &[Subrecord]) -> Vec<u8> {
         let payload = write_subrecords(subs);
         [&sig[..], &(payload.len() as u32).to_le_bytes(), &flags.to_le_bytes(), &fid.to_le_bytes(), &[0; 4], &15u16.to_le_bytes(), &[0; 2], &payload].concat()
     }
@@ -357,13 +504,13 @@ pub(crate) mod tests {
         [&b"GRUP"[..], &((24 + body.len()) as u32).to_le_bytes(), &label, &kind.to_le_bytes(), &[0; 8], body].concat()
     }
 
-    pub(crate) fn top(sig: &[u8; 4], body: &[u8]) -> Vec<u8> {
+    pub fn top(sig: &[u8; 4], body: &[u8]) -> Vec<u8> {
         group(*sig, 0, body)
     }
 
     /// The plugins' side of a game over one synthetic plugin, decoded through the
     /// repository schemas (no game data; the builders follow menu/model/tests.rs).
-    pub(crate) fn play_over(groups: &[Vec<u8>]) -> PlayWorld {
+    pub fn play_over(groups: &[Vec<u8>]) -> PlayWorld {
         let hedr = [&1.34f32.to_le_bytes()[..], &0i32.to_le_bytes(), &0x800u32.to_le_bytes()].concat();
         let mut bytes = record(b"TES4", 1, 0, &[sub(b"HEDR", hedr)]);
         bytes.extend(groups.concat());
@@ -372,6 +519,72 @@ pub(crate) mod tests {
         let schema: &'static Schema = Box::leak(Box::new(Schema::load_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../../schemas/fnv")).unwrap()));
         let index: &'static WorldIndex = Box::leak(Box::default());
         PlayWorld(crate::PlayData { lo, schema, index, world: 0x3C, interior: None, eye: [0.0; 3], heading_deg: 0.0, pitch_deg: 0.0, auto_walk: 0.0, start_at_cell_spot: false, packages: false })
+    }
+
+    #[test]
+    fn update3d_drains_once_revalidates_and_prefers_the_reference_override() {
+        let mut sim = SimState::over_placed([crate::sim::placed_ref(701), crate::sim::placed_ref(702), crate::sim::placed_ref(703)]);
+        let mut script = ScriptState::over_plugins(&[]);
+        let game = &mut script.rt.as_mut().unwrap().game;
+        game.field_overrides.insert((FormId(0x100), "MODL/".into()), fnv_script::vm::XVal::Str("new.nif".into()));
+        game.other.jip14.ref_models.insert(FormId(701), Some("own.nif".into()));
+        game.vheyes.rebuild.extend([FormId(701), FormId(702), FormId(703), FormId(998), FormId::PLAYER_REF]);
+        sim.world.set_enabled(FormId(703), false).unwrap();
+        let mut app = App::new();
+        app.insert_resource(sim).insert_resource(script).init_resource::<ModelRefresh>().add_systems(PreUpdate, collect_refreshes);
+        app.update();
+        let batch = app.world().resource::<ModelRefresh>();
+        assert_eq!(batch.ids().collect::<Vec<_>>(), [701, 702]);
+        assert_eq!(batch.path(701), Some(r"meshes\own.nif"));
+        assert_eq!(batch.path(702), Some(r"meshes\new.nif"));
+        app.update();
+        assert!(app.world().resource::<ModelRefresh>().ids().next().is_none());
+    }
+
+    #[test]
+    fn update3d_revalidates_created_references_in_the_played_world() {
+        let base = FormId(0x812);
+        let play = play_over(&[top(b"MISC", &record(b"MISC", 0, base.0, &[sub(b"EDID", b"TestPart\0".to_vec())]))]);
+        let mut script = ScriptState::over_plugins(play.lo.plugins);
+        let rt = script.rt.as_mut().unwrap();
+        let (forms, refs) = (rt.game.world.forms, rt.game.world.placed);
+        let mut sim = SimState { forms, refs, world: fnv_sim::World::new(forms, refs, Default::default()) };
+        let id = sim.world.place(base, None, [0.0; 3], [0.0; 3], 1).unwrap();
+        crate::script::with_world(rt, &mut sim, |rt| {
+            rt.game.run_query("Begin Function {}\nUpdate3D\nEnd", fnv_game::game::RunCtx { self_ref: Some(id), ..Default::default() }).unwrap();
+        });
+        assert_eq!(rt.game.vheyes.rebuild, [id]);
+        assert!(!rt.game.present(id));
+        rt.game.field_overrides.insert((base, "MODL/".into()), fnv_script::vm::XVal::Str("part.nif".into()));
+
+        let mut app = App::new();
+        app.insert_resource(sim).insert_resource(script).init_resource::<ModelRefresh>().add_systems(PreUpdate, collect_refreshes);
+        app.update();
+        assert_eq!(app.world().resource::<ModelRefresh>().path(id.0), Some(r"meshes\part.nif"));
+        app.update();
+        assert!(!app.world().resource::<ModelRefresh>().requested(id.0));
+    }
+
+    #[test]
+    fn update3d_retires_only_the_replaced_tree_even_on_repeat() {
+        let mut world = World::new();
+        let other = world.spawn(RefVisual(72)).id();
+        let mut root = world.spawn(RefVisual(71)).id();
+        let mut batch = ModelRefresh::default();
+        for _ in 0..3 {
+            let child = world.spawn(ChildOf(root)).id();
+            let leaf = world.spawn(ChildOf(child)).id();
+            let next = world.spawn(RefVisual(71)).id();
+            batch.replace(&mut world.commands(), 71, root);
+            world.flush();
+            for old in [root, child, leaf] {
+                assert!(world.get_entity(old).is_err());
+            }
+            assert!(world.get_entity(other).is_ok());
+            assert_eq!(world.query::<&RefVisual>().iter(&world).count(), 2);
+            root = next;
+        }
+        assert_eq!(batch.replaced, HashSet::from([71]));
     }
 
     /// Issue #1618: what the console moved reaches a root drawn here through `RefRepose`
@@ -536,6 +749,8 @@ pub(crate) mod tests {
             look: nvf_assets::material_anim::Look::stored([0.0; 3], 1.0, 1.0),
             missing_diffuse: None,
             block: 0,
+            skin: None,
+            hidden_at_rest: false,
         };
         let model = PreparedModel {
             nodes: vec![node("Torso", None, Vec3::new(0.0, 0.0, 69.0)), node("Head", Some(0), Vec3::new(45.0, 0.0, 0.0))],
@@ -567,6 +782,33 @@ pub(crate) mod tests {
         assert!(stored_pose(&play, d(POSED), &model, root).is_none());
     }
 
+    /// #9483: a placeable water a script enables is marked for the renderer to draw as water,
+    /// with its position outdoors (the current it flows by); nothing else is.
+    #[test]
+    fn only_a_placeable_water_asks_to_be_drawn_as_water() {
+        let placement = Placement {
+            form_id: 0x902,
+            sig: *b"REFR",
+            flags: 0,
+            base: Some(0x901),
+            position: [1.0, 2.0, 3.0],
+            rotation: [0.0; 3],
+            scale: 1.0,
+            enable_parent: None,
+            open_by_default: false,
+            teleport: false,
+            emittance: None,
+            imposter: false,
+            primitive: false,
+        };
+        let mut d = Dormant { placement, path: "water.nif".into(), sig: *b"PWAT" };
+        let water = WantsWater { reference: 0x902, base: 0x901, exterior: None };
+        assert_eq!(wants_water(&d, RenderCell::Interior(0x200)), Some(water));
+        assert_eq!(wants_water(&d, RenderCell::Exterior { world: 0x3C, x: 0, y: 0 }), Some(WantsWater { exterior: Some(Vec3::new(1.0, 2.0, 3.0)), ..water }));
+        d.sig = *b"ACTI";
+        assert_eq!(wants_water(&d, RenderCell::Interior(0x200)), None);
+    }
+
     /// Issue #7224: a moveable static whose model is loose parts (Calvert Mansion's
     /// ceiling planks: several dynamic bodies, no constraints) is drawn with its own nodes
     /// once a script enables it, for its bodies to move them; a jointed model (a hanging
@@ -585,5 +827,43 @@ pub(crate) mod tests {
         assert!(!falls_loose(b"MSTT", &lamp), "joined by constraints: held");
         assert!(!falls_loose(b"MSTT", &PreparedModel::default()), "one body (or none): as before");
         assert!(!falls_loose(b"MSTT", &PreparedModel { loose: true, ..Default::default() }), "no rig: nothing to move");
+    }
+
+    /// Issue #9139: one rule rigs a reference whether render streaming drew it or a script
+    /// enabled it. A radio (an activator with Open/Close) and a jukebox (an activator with
+    /// an idle) get the activator rig, not a door's; a door that opens in place, a
+    /// container and a terminal with Open/Close get the door rig; a teleport door and
+    /// other record types get neither.
+    #[test]
+    fn a_script_drawn_activator_with_sequences_is_rigged_as_an_activator() {
+        use nvf_assets::anim_play::Clip;
+        use nvf_assets::model::{DoorClips, Rig};
+        let clip = |name: &str| {
+            let mut c = Clip::from_controllers(Vec::new(), Vec::new(), Vec::new());
+            c.name = name.into();
+            c
+        };
+        let rig = |door: bool, idle: bool| Rig {
+            nodes: Vec::new(),
+            shapes: Vec::new(),
+            idle: idle.then(|| clip("Idle")),
+            door: door.then(|| DoorClips { open: clip("Open"), close: clip("Close") }),
+            groups: Vec::new(),
+            effect: None,
+        };
+        let (open_close, idle, none) = (rig(true, false), rig(false, true), rig(false, false));
+        assert_eq!(rig_role(b"ACTI", &open_close, false), Some(RigRole::Activator), "a radio: not posed as a door");
+        assert_eq!(rig_role(b"ACTI", &idle, false), Some(RigRole::Activator), "a jukebox");
+        assert_eq!(rig_role(b"ACTI", &none, false), None);
+        assert_eq!(rig_role(b"DOOR", &open_close, false), Some(RigRole::Door));
+        assert_eq!(rig_role(b"DOOR", &open_close, true), None, "a teleport door stays static");
+        assert_eq!(rig_role(b"DOOR", &idle, false), None);
+        for sig in [b"CONT", b"TERM"] {
+            assert_eq!(rig_role(sig, &open_close, false), Some(RigRole::Door));
+            assert_eq!(rig_role(sig, &open_close, true), Some(RigRole::Door));
+        }
+        for sig in [b"STAT", b"MSTT", b"MISC"] {
+            assert_eq!(rig_role(sig, &open_close, false), None);
+        }
     }
 }

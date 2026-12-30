@@ -5,6 +5,9 @@
 
 use crate::common;
 
+#[path = "combat_transitions/under_fire.rs"]
+mod under_fire;
+
 #[path = "combat_transitions/start_combat.rs"]
 mod start_combat;
 
@@ -657,7 +660,7 @@ fn an_alarmer_that_heard_an_event_stays_in_its_partys_search_past_the_event_sett
     let factions = &mut g.extra.entry(mate).or_default().factions;
     factions.insert(FormId(PLAYER_FACTION), -1);
     factions.insert(FormId(RAIDERS), 0);
-    let shot = DetectionEvent { owner: player, at: [2000.0, 0.0, 0.0], level: 50.0, kind: EventType::Bullet };
+    let shot = DetectionEvent { owner: player, at: [2000.0, 0.0, 0.0], level: 50.0, kind: EventType::Bullet, scripted: false };
     let heard = Detection { value: -10.0, band: Band::Noticed, ..Detection::default() };
     assert!(g.hear_event(alarmer, &shot, &heard));
     // The mate is called about the player (a noticed alarm of its own).
@@ -685,7 +688,7 @@ fn an_actor_with_its_ai_off_hears_no_event() {
     let f = fixture_with_gmsts(&[]);
     let mut g = game(&f);
     let (actor, player) = (FormId(RAIDER_REF), FormId::PLAYER_REF);
-    let shot = DetectionEvent { owner: player, at: [2000.0, 0.0, 0.0], level: 50.0, kind: EventType::Bullet };
+    let shot = DetectionEvent { owner: player, at: [2000.0, 0.0, 0.0], level: 50.0, kind: EventType::Bullet, scripted: false };
     let heard = Detection { value: -10.0, band: Band::Noticed, ..Detection::default() };
     g.extra.entry(actor).or_default().ai_off = true;
     assert!(!g.hear_event(actor, &shot, &heard));
@@ -893,9 +896,11 @@ fn a_kept_combat_target_gives_way_to_a_new_one_death_and_stop_combat_and_itr_com
 }
 
 #[test]
-fn an_alert_actor_that_never_fought_reads_combat_and_no_target() {
+fn an_alert_actor_that_never_fought_reads_combat_and_the_player_it_notices() {
     // A never-detected Alert reads COMBAT 5 / 13, as Combat and Lost do, never SEARCH 36 /
-    // SEARCH_FOR_ATTACKER 29 [observed: #7391's capture, a LvlFiendGun in Caution].
+    // SEARCH_FOR_ATTACKER 29 [observed: #7391's capture, a LvlFiendGun in Caution]. The player
+    // it notices is its combat target [observed: #10426, p116a and p116b, all of 21 trials with
+    // GetDetected 0; until then ours read none], and no longer once they hide [design].
     let f = fixture();
     let mut g = game(&f);
     let raider = FormId(RAIDER_REF);
@@ -904,9 +909,11 @@ fn an_alert_actor_that_never_fought_reads_combat_and_no_target() {
     assert_eq!(g.awareness.state(raider), State::Alert);
     assert_eq!(call(&mut g, GET_CURRENT_AI_PROCEDURE, raider, &[]), 13.0);
     assert_eq!(call(&mut g, GET_CURRENT_AI_PACKAGE, raider, &[]), 5.0);
-    assert_eq!(target(&mut g, raider), 0.0);
+    assert_eq!(target(&mut g, raider), FormId::PLAYER_REF.0 as f64);
     assert_eq!(call(&mut g, IS_IN_COMBAT, raider, &[]), 1.0);
     assert!(g.draws_weapon(raider) && g.alert_stance(raider), "it still draws its weapon");
+    hidden_round(&mut g, raider, FormId::PLAYER_REF);
+    assert_eq!((g.awareness.state(raider), target(&mut g, raider)), (State::Alert, 0.0));
 }
 
 /// GetPCDetectionState, as a script reads it.

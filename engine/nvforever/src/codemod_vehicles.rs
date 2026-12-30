@@ -9,9 +9,9 @@
 //! and aiming turrets.
 
 use bevy::prelude::*;
-use nvf_play::codemod_p2a::fnv_codemod::owned_handles::HandleToken;
-use nvf_play::codemod_p2a::Phase2aBridge;
-use nvf_play::codemod_p2d::{PartTransform, Phase2dBridge};
+use nvf_codemods::codemod_p2a::fnv_codemod::owned_handles::HandleToken;
+use nvf_codemods::codemod_p2a::Phase2aBridge;
+use nvf_codemods::codemod_p2d::{PartTransform, Phase2dBridge};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Synthetic world-reference FormID base for spawned Code Mods vehicles so VATS
@@ -92,7 +92,7 @@ pub fn drive_vehicles(
     (bridge2d, bridge2a, p4b): (
         Option<Res<Phase2dBridge>>,
         Option<Res<Phase2aBridge>>,
-        Option<Res<nvf_play::codemod_p4b::Phase4bBridge>>,
+        Option<Res<nvf_codemods::codemod_p4b::Phase4bBridge>>,
     ),
     mut phys: Option<ResMut<nvf_play::phys::PhysState>>,
     mut state: ResMut<CodemodVehiclesRenderState>,
@@ -184,7 +184,13 @@ pub fn drive_vehicles(
                     ..default()
                 });
                 let e = commands
-                    .spawn((Mesh3d(mesh_h), MeshMaterial3d(mat_h), tf, Visibility::Visible))
+                    .spawn((
+                        Mesh3d(mesh_h),
+                        MeshMaterial3d(mat_h),
+                        tf,
+                        Visibility::Visible,
+                        crate::place_layers::InCurrentPlace,
+                    ))
                     .id();
                 (e, BTreeMap::new())
             };
@@ -192,7 +198,10 @@ pub fn drive_vehicles(
             state.next_ref_seq = state.next_ref_seq.wrapping_add(1);
             if let Some(phys) = phys.as_deref_mut() {
                 let (verts, indices) = vehicle_collider_box(item.pos);
-                phys.world.add_static_trimesh(ref_id, &verts, &indices);
+                // For queries only, and not ground to the vehicle's own wheels: it would stand
+                // on the box and rise with it as the box follows.
+                phys.world.add_query_trimesh(ref_id, &verts, &indices);
+                phys.world.set_vehicle_own_refs(item.phys_id, [ref_id]);
                 phys.world.update_queries();
             }
             if let Some(p4b) = p4b.as_deref() {
@@ -222,7 +231,8 @@ pub fn drive_vehicles(
                 if let Some(phys) = phys.as_deref_mut() {
                     phys.world.remove_ref(rv.ref_id);
                     let (verts, indices) = vehicle_collider_box(item.pos);
-                    phys.world.add_static_trimesh(rv.ref_id, &verts, &indices);
+                    phys.world.add_query_trimesh(rv.ref_id, &verts, &indices);
+                    phys.world.set_vehicle_own_refs(item.phys_id, [rv.ref_id]);
                     phys.world.update_queries();
                 }
                 rv.last_collider_pos = item.pos;
@@ -244,17 +254,17 @@ pub fn drive_vehicles(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use nvf_play::codemod_p2a::fnv_codemod::modifiers::{
+    use nvf_codemods::codemod_p2a::fnv_codemod::modifiers::{
         InstanceGeneration, OwnerScope, SessionEpoch, TierKind,
     };
-    use nvf_play::codemod_p2a::fnv_codemod::owned_handles::{HandleKind, OwnedResource};
-    use nvf_play::codemod_p2a::fnv_codemod::phase2d::{
+    use nvf_codemods::codemod_p2a::fnv_codemod::owned_handles::{HandleKind, OwnedResource};
+    use nvf_codemods::codemod_p2a::fnv_codemod::phase2d::{
         DriveKind, Phase2dAction, Phase2dCommand, Phase2dHost, VehicleSpec,
     };
-    use nvf_play::codemod_p2a::fnv_codemod::phase4b::{
+    use nvf_codemods::codemod_p2a::fnv_codemod::phase4b::{
         Phase4bCommand, Phase4bHost, VatsPartSpec, VatsTarget,
     };
-    use nvf_play::codemod_p2a::fnv_codemod::ScopeEvent;
+    use nvf_codemods::codemod_p2a::fnv_codemod::ScopeEvent;
 
     #[test]
     fn spawned_vehicle_is_discovered_by_vats_and_cleaned_up_on_despawn() {
@@ -298,7 +308,7 @@ mod tests {
             },
         ]);
 
-        let p4b = nvf_play::codemod_p4b::Phase4bBridge::new();
+        let p4b = nvf_codemods::codemod_p4b::Phase4bBridge::new();
         p4b.execute(Phase4bCommand::RegisterVatsPart {
             owner: owner.clone(),
             token: wp_tok,
@@ -336,7 +346,7 @@ mod tests {
             nvf_play::vats_mode::classic_vats_discover_objects(
                 1000.0,
                 [0.0, 1.0, 0.0],
-                Some(&p4b),
+                Some(&nvf_codemods::hooks_impl::combat_hooks_from_p4b(p4b.clone())),
                 &mut phys,
                 [0.0, 0.0, 112.0],
             )

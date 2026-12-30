@@ -44,7 +44,7 @@
 //!   killed: at zero health they are knocked out and keep 1 health, and get up later
 //!   (`crate::unconscious`, docs/spec-notes/unconscious.md) [documented: the flag and
 //!   KillActor's notes; design: what stays undone].
-//! - **Death** at zero health: as `KillActor` (dead flag, killer, GetDeadCount, OnDeath).
+//! - **Death** with less than 1 health left ([`out_of_health`]): as `KillActor` (dead flag, killer, GetDeadCount, OnDeath).
 //! - **Kill XP** for the player [documented: GECK wiki Experience Settings]: the target's
 //!   level picks its difficulty (the first `iXPLevelKill<NPC|Creature><Class>` at or above
 //!   it, very hard beyond); the reward is that class's `iXPRewardKill<NPC|Opponent>
@@ -67,19 +67,24 @@ pub enum CombatRequest {
     /// Set off the placed explosives of this actor that detonate
     /// (`DetonatePlacedExplosives`).
     Detonate(FormId),
-    /// `from` fires one shot of `weapon` from its centre, straight ahead (`FireWeapon`).
-    Fire { from: FormId, weapon: FormId, muzzle: Option<[f32; 3]> },
+    /// `from` fires one shot of `weapon` from its centre, straight ahead (`FireWeapon`);
+    /// from `muzzle` when given, and along `aim` (a unit vector) when given.
+    Fire { from: FormId, weapon: FormId, muzzle: Option<[f32; 3]>, aim: Option<[f32; 3]> },
     /// Dismember the part at `location` (GetHitLocation's numbering) of a dead actor:
     /// KillActor's limb argument. The engine knows the actor's body parts
-    /// (docs/spec-notes/dismemberment.md §5).
-    Dismember { actor: FormId, location: i32, by: Option<FormId>, explode: Option<bool> },
+    /// (docs/spec-notes/dismemberment.md §5). `dressing`: asked by a reference's own OnLoad
+    /// block as its place loads (`Game::dressing_place`), to dress it: the part goes with no blast and nothing
+    /// thrown (§5, "Dressing a room", #9164).
+    Dismember { actor: FormId, location: i32, by: Option<FormId>, explode: Option<bool>, dressing: bool },
     /// Set off an explosion placed by a script (PlaceAtMe of an EXPL) where it was placed,
     /// carrying the script caller as `source` for explosion-ref queries and
     /// `ShowOff:OnExplosionHit` without fabricating a weapon `Cause`. `placed` is the
     /// reference PlaceAtMe returned: the engine makes it the blast's own
     /// ([`Game::placed_explosion_goes_off`]), or removes it when the blast is dropped
     /// ([`Game::remove_placed_explosion`]).
-    Explode { explosion: FormId, at: [f32; 3], source: Option<FormId>, placed: FormId },
+    /// `turn`: the angles of the reference it was placed at, which its model takes; `None`
+    /// where there are none to take (no such reference, or one that is not turned).
+    Explode { explosion: FormId, at: [f32; 3], source: Option<FormId>, placed: FormId, turn: Option<[f32; 3]> },
     /// A creature with a destruction stage (a turret) was killed by a hit (`by` its
     /// killer): its stage goes off (docs/spec-notes/turret-death.md, `crate::turret_death`).
     /// The engine calls [`Game::blow_up`], sets off the explosions and throws the debris.
@@ -94,6 +99,17 @@ pub struct PendingScriptedKill {
     pub location: i32,
     pub by: Option<FormId>,
     pub cause: Option<i32>,
+}
+
+/// What damages a destructible object: it decides whether a destroyed one still takes it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ObjectDamage {
+    /// A weapon's hit or an explosion.
+    Hit,
+    /// A script's `DamageObject`.
+    Script,
+    /// Its destruction stage's own damage per second.
+    Fire,
 }
 
 /// What damage did to a destructible reference (step C7).
@@ -172,6 +188,40 @@ pub struct HitResult {
     pub corpse: bool,
 }
 
+/// The least Health an actor lives with [observed: p73b_sliver_of_health_10011,
+/// p73c_sliver_of_health_10011: of the actors a script's damage left with 0 to 0.99 all 36
+/// were dead at the first reading, of those left with 1 or more all 24 lived].
+pub const LEAST_LIVING_HEALTH: f64 = 1.0;
+
+/// Whether an actor whose Health is `health` has run out of it: the one rule for a
+/// weapon's hit, a blast, a fall, drowning, an effect over time and a script's
+/// DamageActorValue (#10011; docs/spec-notes/unconscious.md §2.2). Measured for a
+/// script's damage to NPCs ([`LEAST_LIVING_HEALTH`]); that the others and the player go
+/// by the same limit is [hypothesis]. The Health itself keeps its fraction.
+///
+/// Health is a sum of damages, so 1 point can come out a hair under 1: a ten-thousandth
+/// of a point is let pass [design].
+pub fn out_of_health(health: f64) -> bool {
+    health < LEAST_LIVING_HEALTH - 1e-4
+}
+
+/// Whether damage that left `health` brings its actor down: out of Health, or at the
+/// [`LEAST_LIVING_HEALTH`] damage stops at for one that may not die of it (`kept`: an
+/// essential actor, who is knocked out, and the player in immortal mode 1).
+fn brought_down(health: f64, kept: bool) -> bool {
+    out_of_health(health) || (kept && health <= LEAST_LIVING_HEALTH)
+}
+
+/// Health left as the log shows it: whole points, but two decimals for what is above 0
+/// and under 1, which a dead actor can keep ([`out_of_health`]).
+pub fn health_text(health: f64) -> String {
+    if health > 0.0 && health < 1.0 {
+        format!("{:.2}", health.max(0.01))
+    } else {
+        format!("{health:.0}")
+    }
+}
+
 /// A hit on a body part (step C8).
 #[derive(Debug, Clone, Copy, Default)]
 pub struct LimbHit {
@@ -185,6 +235,25 @@ pub struct LimbHit {
     /// of its pool, and no limb damage multiplier applies (a fall's leg,
     /// docs/spec-notes/physics.md §6.12).
     pub points: bool,
+}
+
+/// Who took a hit on an object ([`Game::object_hit`]).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ObjectHit {
+    /// A hit block of its script ran.
+    pub blocks: bool,
+    /// How many extender handlers took it.
+    pub handlers: usize,
+    /// How many of them are set on the object itself, not on every hit of the game (a hit
+    /// marker, a combat log).
+    pub own_handlers: usize,
+}
+
+impl ObjectHit {
+    /// Whether something of the object's own took the hit.
+    pub fn taken(&self) -> bool {
+        self.blocks || self.own_handlers > 0
+    }
 }
 
 /// A hit's circumstances.
@@ -328,6 +397,23 @@ pub fn leg_speed(g: &Game, crippled: usize) -> f64 {
     .clamp(0.0, 1.0)
 }
 
+/// `fMoveBaseSpeed`, `fMoveRunMult` and `fMove2HBigPenalty` when the load order lacks them
+/// [observed: 77, 4 and 0.1 in FalloutNV.esm].
+pub const MOVE_BASE_SPEED: f64 = 77.0;
+pub const MOVE_RUN_MULT: f64 = 4.0;
+pub const MOVE_2H_PENALTY: f64 = 0.1;
+/// `fMoveNoWeaponMult`, which FalloutNV.esm does not set [documented: GECK wiki Movement
+/// Settings, 1.1; observed: fast-travel.md §4].
+pub const NO_WEAPON_MOVE_MULT: f64 = 1.1;
+/// [`Game::travel_speed`] of a healthy player in light armour with no weapon out.
+pub const TRAVEL_SPEED: f64 = MOVE_BASE_SPEED * MOVE_RUN_MULT * NO_WEAPON_MOVE_MULT;
+
+/// The two-handed weapon stances, by WEAP DNAM animation type: Melee (2 Hand) 2, the
+/// rifles 5-7, Handle (2 Hand) 8 and Launcher (2 Hand) 9 [documented: xEdit
+/// wbWeaponAnimTypeEnum, schemas/fnv/objects.json], the "(2 Hand)" types
+/// `fnv_combat::WeaponStats::two_handed` reads.
+pub const TWO_HANDED_ANIM_TYPES: [i64; 6] = [2, 5, 6, 7, 8, 9];
+
 /// `fMoveMediumArmorPenalty` and `fMoveHeavyArmorPenalty` when the load order lacks
 /// them [observed: 0.075 and 0.15 in FalloutNV.esm].
 pub const MEDIUM_ARMOR_MOVE_PENALTY: f64 = 0.075;
@@ -385,6 +471,9 @@ impl Game<'_> {
         if let Some(l) = self.extra.get(&r).and_then(|e| e.level) {
             return l as f64;
         }
+        if let Some(stats) = self.duplicated_npc_stats(r) {
+            return stats.level;
+        }
         let Some((id, d)) = self.stats_source(r) else { return 1.0 };
         if self.acbs_flag(id, d, crate::actor_values::acbs::PC_LEVEL_MULT, |d| d.pc_level_mult) {
             // The fraction is cut off, then the calculated bounds apply [observed: capture
@@ -432,7 +521,8 @@ impl Game<'_> {
         }
         let autocalc = self.acbs_flag(id, d, acbs::AUTOCALC, |d| d.autocalc);
         // The ordinary base AV can include SetAV. Read the resolved Stats data instead.
-        let end = d.attributes.filter(|_| autocalc).map(|a| f64::from(a[(ENDURANCE - STRENGTH) as usize])).unwrap_or_else(permanent_end);
+        let attributes = self.duplicated_npc_stats(r).map(|stats| stats.attributes).or(d.attributes);
+        let end = attributes.filter(|_| autocalc).map(|a| f64::from(a[(ENDURANCE - STRENGTH) as usize])).unwrap_or_else(permanent_end);
         let by_level = if autocalc { (level - 1.0).max(0.0) * setting(self, "fAVDNPCHealthLevelMult", 5.0) } else { 0.0 };
         (d.base_health as f64 + (end - 1.0).max(0.0) * setting(self, "fAVDNPCHealthEnduranceMult", 5.0) + by_level).max(1.0)
     }
@@ -877,13 +967,17 @@ impl Game<'_> {
     }
 
     /// [`Game::apply_hit_effect`] with no hit to come: a Script effect's damage kills at once.
+    /// An effect whose conditions fail (CazadorPoison's line for everybody but the player)
+    /// is listed inactive and changed nothing, so it is no part of what the hit did and is
+    /// left out, as [`Game::ingest_on`] leaves it out of a use (#10601).
     pub(crate) fn start_hit_effect(&mut self, target: FormId, item: FormId, caster: Option<FormId>) -> Vec<crate::aid::Applied> {
         if self.coop_blocks_hit(caster, target) || self.is_dead(target) || self.is_immune(target) {
             return Vec::new();
         }
         let mods = crate::aid::Mods { hit: true, ..crate::aid::Mods::default() };
-        let applied = self.apply_magic_item_with(target, item, caster, false, &mods);
-        // OnFire, Poisoned (`crate::combat_lines`).
+        let mut applied = self.apply_magic_item_with(target, item, caster, false, &mods);
+        applied.retain(|a| !a.inactive);
+        // Poisoned (`crate::combat_lines`).
         self.effect_started_lines(target, caster, &applied);
         applied
     }
@@ -914,8 +1008,8 @@ impl Game<'_> {
     }
 
     /// Health damage an effect does (a burn, a poison): as a hit's, kept at 1 for an
-    /// essential actor (who falls unconscious) and killing the others at 0, the effect's
-    /// caster the killer (docs/spec-notes/hit-effects.md §4).
+    /// essential actor (who falls unconscious) and killing the others when it leaves them
+    /// [`out_of_health`], the effect's caster the killer (docs/spec-notes/hit-effects.md §4).
     pub fn effect_health_damage(&mut self, target: FormId, amount: f64, caster: Option<FormId>) {
         if self.is_dead(target) || self.is_immune(target) {
             return;
@@ -927,7 +1021,7 @@ impl Game<'_> {
         }
         let before = actor::actor_value(self, target, HEALTH).unwrap_or(0.0);
         let essential = self.is_essential(target);
-        let floor = if essential { 1.0 } else { 0.0 };
+        let floor = if essential { LEAST_LIVING_HEALTH } else { 0.0 };
         let dealt = amount.max(0.0).min((before - floor).max(0.0));
         actor::add_damage(self, target, HEALTH, dealt);
         let players_side = caster.is_some_and(|c| self.kill_earns_xp(c) || self.is_coop_actor(c));
@@ -941,7 +1035,9 @@ impl Game<'_> {
             }
             e.total_damage += dealt;
         }
-        if before - dealt <= floor {
+        // An effect that does nothing kills nobody, a save's actor alive under 1 Health
+        // included (#10011).
+        if amount > 0.0 && brought_down(before - dealt, essential) {
             if essential {
                 self.knock_out(target, crate::unconscious::Cause::Essential, caster);
             } else if self.kill(target, caster) {
@@ -962,8 +1058,8 @@ impl Game<'_> {
         invulnerable || self.actor_race(r).is_some_and(|race| self.data.child_races.contains(&race))
     }
 
-    /// A script lowered `r`'s Health (DamageActorValue): at 0 or less it dies, an essential
-    /// actor is knocked out [hypothesis: unconscious.md §2.2, observer-checks.md check 89].
+    /// A script lowered `r`'s Health (DamageActorValue): [`out_of_health`], it dies, an
+    /// essential actor is knocked out [hypothesis: unconscious.md §2.2, observer-checks.md check 89].
     /// Nobody is credited, so no XP, karma or challenge. A god-mode player stands [design], and so does an actor whose record gives
     /// no Health, as its Health is only `max_health`'s stand-in of 1. During a hit on `r`
     /// the hit decides, so that a kill finished by an OnHit script or by a Script effect the
@@ -980,7 +1076,7 @@ impl Game<'_> {
         if (player && (self.toggles.god_mode || self.immortal_mode() > 0)) || (!player && !has_health) {
             return;
         }
-        if !actor::actor_value(self, r, HEALTH).is_ok_and(|v| v <= 0.0) {
+        if !actor::actor_value(self, r, HEALTH).is_ok_and(out_of_health) {
             return;
         }
         if self.is_essential(r) && !player {
@@ -1132,12 +1228,13 @@ impl Game<'_> {
             return HitResult { health: before, max_health, ..HitResult::default() };
         }
         let essential = self.is_essential(target);
-        let floor = if essential || immortal == 1 { 1.0 } else { 0.0 };
+        let kept = essential || immortal == 1;
+        let floor = if kept { LEAST_LIVING_HEALTH } else { 0.0 };
         let dealt = damage.max(0.0).min((before - floor).max(0.0));
         // JIP's hit record, then its hit handlers, before the damage [documented:
         // SetOnHitEventHandler; observed: jip-hits, Health in the handler is the value
         // before the hit] (jip-hit-info.md).
-        let fatal = before - dealt <= floor;
+        let fatal = brought_down(before - dealt, kept);
         self.hits_running.push(target);
         let flags = u16::from(info.blocking)
             | (u16::from(info.critical) << 1)
@@ -1251,7 +1348,7 @@ impl Game<'_> {
             self.coop_kills.hits_out.push(crate::coop_kills::HitCredit { player: guest, target, weapon: info.weapon, part, dealt, critical: info.critical, crippled: out.crippled });
         }
         // Immortal mode 1 holds the player at 1 HP: no death, no knockout.
-        if health <= floor && !self.is_dead(target) && immortal == 0 {
+        if brought_down(health, kept) && !self.is_dead(target) && immortal == 0 {
             if essential {
                 // Said its KOed line when knocked out now (`Game::knock_out`).
                 out.knocked_out = self.knock_out(target, crate::unconscious::Cause::Essential, info.attacker);
@@ -1307,18 +1404,30 @@ impl Game<'_> {
     /// questions answer for the guest's shot ([`Game::shot_for_player`]), so a placed
     /// object a script counts the player's hits on counts a guest's too [design].
     pub fn hit_object(&mut self, target: FormId, info: HitInfo) -> bool {
+        self.object_hit(target, info).blocks
+    }
+
+    /// [`Game::hit_object`], and how many extender handlers of `OnHit` and `OnHitWith` took
+    /// the hit: a mod can move an object's hit block into one (#10828).
+    pub fn object_hit(&mut self, target: FormId, info: HitInfo) -> ObjectHit {
         let guest = info.attacker.filter(|&a| self.is_coop_actor(a));
         let attacker = info.attacker.map(|a| self.as_player(a));
         let was = self.shot_for_player;
         if guest.is_some() {
             self.shot_for_player = info.weapon.or(Some(FormId(0)));
         }
-        let mut ran = self.ref_event(target, event::ON_HIT, attacker.map(|a| Value::Ref(a.0)), attacker);
-        if let Some(w) = info.weapon {
-            ran |= self.ref_event(target, event::ON_HIT_WITH, Some(Value::Ref(w.0)), attacker);
+        let mut hit = ObjectHit::default();
+        let subjects = [(event::ON_HIT, attacker, true), (event::ON_HIT_WITH, info.weapon, info.weapon.is_some())];
+        for (event, subject, sent) in subjects {
+            if sent {
+                hit.own_handlers += self.hit_handlers_on(event, target, subject);
+                let subject = subject.map(|s| Value::Ref(s.0));
+                hit.handlers += self.ext_event(event, target, subject);
+                hit.blocks |= self.ref_blocks(target, event, subject, attacker);
+            }
         }
         self.shot_for_player = was;
-        ran
+        hit
     }
 
     /// A hit that deals no damage: a Use Weapon package's or UseWeapon's Do No Damage
@@ -1351,13 +1460,22 @@ impl Game<'_> {
     /// ShowOffNVSE Plugin 184, 2026-11-23, GSDocMitchellHouse (0x00103DF9), 10 official
     /// base masters, probe `w1_3656_objectives_unholster_imod` (`Player.SetWeaponOut 0` /
     /// `Player.SetWeaponOut 1` with `Weap10mmPistol` `0x0000434F` and unarmed) in #3679].
+    ///
+    /// After a script's change ([`Game::script_weapon_out`]) the old state counts for
+    /// nothing until the body has followed.
     pub fn set_weapon_out(&mut self, actor: FormId, out: bool) {
         self.senses.weapon_told.insert(actor, self.time);
+        if self.weapon_expected(actor).is_some_and(|x| x != out) {
+            return;
+        }
+        self.hud.weapon_expect.remove(&actor);
         let was = self.extra.get(&actor).is_some_and(|e| e.weapon_out);
         if was != out {
             let already_fired = self.showoff.unholster_pending.remove(&actor).is_some();
             if out && !already_fired {
                 (crate::ext_calls::EXTENDER.showoff_on_weapon_unholster)(self, actor);
+            } else if !out {
+                (crate::ext_calls::EXTENDER.showoff_on_weapon_holster)(self, actor);
             }
             self.extra.entry(actor).or_default().weapon_out = out;
         } else if !out {
@@ -1377,6 +1495,23 @@ impl Game<'_> {
                 self.showoff.unholster_pending.remove(&actor);
             }
         }
+    }
+
+    /// A script's draw or holster takes effect: IsWeaponOut changes now, ahead of the body.
+    pub fn script_weapon_out(&mut self, actor: FormId, out: bool) {
+        let was = std::mem::replace(&mut self.extra.entry(actor).or_default().weapon_out, out);
+        if was != out {
+            self.hud.weapon_expect.insert(actor, (out, self.time));
+        }
+    }
+
+    /// What a script made of IsWeaponOut while the actor's body has yet to follow; `None`
+    /// once it has, or [`WEAPON_EXPECT_SECONDS`] later (it cannot: a load, no weapon left).
+    ///
+    /// [`WEAPON_EXPECT_SECONDS`]: crate::ext_state::nvse_hud::WEAPON_EXPECT_SECONDS
+    pub fn weapon_expected(&self, actor: FormId) -> Option<bool> {
+        let &(out, since) = self.hud.weapon_expect.get(&actor)?;
+        ((self.time - since).abs() < crate::ext_state::nvse_hud::WEAPON_EXPECT_SECONDS).then_some(out)
     }
 
     /// Whether a living actor has its weapon out now, as IsWeaponOut reads it
@@ -1469,7 +1604,7 @@ impl Game<'_> {
             return Vec::new();
         };
         let mods = crate::aid::Mods { hit: true, ..crate::aid::Mods::default() };
-        self.apply_magic_item_with(target, ench, caster, false, &mods).into_iter().filter(|a| !a.extended).map(|a| a.id).collect()
+        self.apply_magic_item_with(target, ench, caster, false, &mods).into_iter().filter(|a| !a.extended && !a.inactive).map(|a| a.id).collect()
     }
 
     /// Lower a limb's condition by a hit (see the module notes): its condition after, and
@@ -1543,6 +1678,32 @@ impl Game<'_> {
         let per = self.tweaks.agility_speed_per_point;
         let agility = if per != 0.0 { (1.0 + per * (actor::actor_value(self, r, crate::actor_values::AGILITY).unwrap_or(5.0) - 5.0)).max(0.1) } else { 1.0 };
         (mult / 100.0).clamp(0.0, 10.0) * self.armor_speed_mult(r) * agility
+    }
+
+    /// The speed (units a second) the clock counts a fast travel at: the actor's run now
+    /// [observed: the original's trips, fast-travel.md §4]. `fMoveBaseSpeed` × `fMoveRunMult`,
+    /// × `fMoveNoWeaponMult` with no weapon out, × its Speed Mult, × what its legs allow, × 1
+    /// less the body armour's penalty and, with a two-handed weapon out (`weapon_slows`),
+    /// `fMove2HBigPenalty`: the two penalties add up. The original takes a changed Speed Mult
+    /// or setting only after a change of equipment; here it counts at once, as it does for
+    /// the player's own run ([`Game::move_speed_mult`]) [design].
+    pub fn travel_speed(&mut self, r: FormId, weapon_slows: bool) -> f64 {
+        let run = setting(self, "fMoveBaseSpeed", MOVE_BASE_SPEED) * setting(self, "fMoveRunMult", MOVE_RUN_MULT);
+        let armor = self.armor_speed_mult(r);
+        let (hand, two_handed) = if self.weapon_is_out(r) {
+            (1.0, if weapon_slows && self.holds_two_handed(r) { setting(self, "fMove2HBigPenalty", MOVE_2H_PENALTY) } else { 0.0 })
+        } else {
+            (setting(self, "fMoveNoWeaponMult", NO_WEAPON_MOVE_MULT), 0.0)
+        };
+        let speed = run * hand * (self.move_speed_mult(r) / armor) * (armor - two_handed).clamp(0.1, 1.0) * self.leg_speed_mult(r);
+        if speed.is_finite() { speed.max(0.0) } else { 0.0 }
+    }
+
+    /// Whether the weapon the actor has equipped is one of the two-handed ones.
+    fn holds_two_handed(&self, r: FormId) -> bool {
+        let items = self.world.equipment(r).unwrap_or_default();
+        let weapon = items.into_iter().find(|&i| self.world.forms.item(i).is_some_and(|it| it.kind == fnv_sim::forms::ItemKind::Weapon));
+        weapon.and_then(|w| self.data.weapon_anim_types.get(&w)).is_some_and(|t| TWO_HANDED_ANIM_TYPES.contains(t))
     }
 
     /// An actor's limb conditions, codes 25–31 in order.
@@ -1637,6 +1798,14 @@ impl Game<'_> {
         def.stages.iter().filter(|s| i32::from(s.index) <= stage && s.model.is_some()).max_by_key(|s| s.index).and_then(|s| s.model.as_deref())
     }
 
+    /// Whether object damage took `r` to a stage that disables it: it is gone because it was
+    /// destroyed, not because a script disabled it.
+    pub fn disabled_by_damage(&self, r: FormId) -> bool {
+        let stage = crate::functions::objects_destruction_stage(self, r);
+        stage >= 0
+            && self.ref_destruction(r).is_some_and(|d| d.stages.iter().any(|s| i32::from(s.index) <= stage && s.flags & crate::data::DestructionStage::DISABLE != 0))
+    }
+
     /// The references that have taken object damage (destruction stages).
     pub fn damaged_refs(&self) -> impl Iterator<Item = FormId> + '_ {
         self.extra.iter().filter(|(_, e)| e.damage.is_some()).map(|(r, _)| *r)
@@ -1653,24 +1822,50 @@ impl Game<'_> {
     /// - damage adds up to the object's health; each stage applies once its health
     ///   percentage is reached;
     /// - a stage with Cap Damage stops one hit from going past it;
-    /// - Destroy marks the object destroyed (it takes no more damage but its own
-    ///   self-damage), Disable disables it;
+    /// - Destroy marks the object destroyed (a hit or a blast does nothing to it any more;
+    ///   its own self-damage and a script's DamageObject still count,
+    ///   [`Game::script_damage_object`]), Disable disables it;
     /// - the stage's self-damage per second keeps damaging it ([`Game::destruction_tick`]);
     /// - each stage reached runs OnDestructionStageChange [hypothesis: once per change]
     ///   and its explosion is returned for the engine to set off.
     ///
-    /// `None` when the reference has no destruction data or nothing changed hands.
+    /// `None` when the reference has no destruction data or nothing changed hands, and for a
+    /// co-op guest whose host decides it ([`Game::coop_host_destruction`]).
     pub fn damage_object(&mut self, r: FormId, amount: f64) -> Option<DestructionChange> {
-        self.damage_object_inner(r, amount, false)
+        if self.coop_host_destruction {
+            return None;
+        }
+        self.damage_object_inner(r, amount, ObjectDamage::Hit)
     }
 
-    fn damage_object_inner(&mut self, r: FormId, amount: f64, self_damage: bool) -> Option<DestructionChange> {
+    /// What a script's `DamageObject` does: as [`Game::damage_object`], but it counts in
+    /// full on a destroyed object too [observed: original game, 2026-12-24, #9850: four
+    /// calls on a wrecked `Car01` brought its last stage 9 s after the big blast instead of
+    /// 211 s, and the vertibird 0x000AC3AE did the same]. The wiki's "not already
+    /// destroyed" [documented: GECK wiki DamageObject] is not what the game does. An object
+    /// a script's SetDestroyed marked is taken the same way [hypothesis: not tried].
+    /// `None` for a co-op guest whose host decides it, as there.
+    pub fn script_damage_object(&mut self, r: FormId, amount: f64) -> Option<DestructionChange> {
+        if self.coop_host_destruction {
+            return None;
+        }
+        self.damage_object_inner(r, amount, ObjectDamage::Script)
+    }
+
+    fn damage_object_inner(&mut self, r: FormId, amount: f64, by: ObjectDamage) -> Option<DestructionChange> {
         let def = self.ref_destruction(r).cloned()?;
         let e = self.extra.get(&r);
-        // [hypothesis, #4798] Once destroyed, a burning object advances only
-        // through its stage's timed self-damage.
-        if e.is_some_and(|e| e.destroyed) && (!self_damage || e.and_then(|e| e.burning).is_none()) {
-            return None;
+        // Once destroyed, weapon hits and explosions take nothing; its fire and a script's
+        // DamageObject still do [observed: original game, 2026-12-24, #9850].
+        if e.is_some_and(|e| e.destroyed) {
+            let counts = match by {
+                ObjectDamage::Hit => false,
+                ObjectDamage::Script => true,
+                ObjectDamage::Fire => e.is_some_and(|e| e.burning.is_some()),
+            };
+            if !counts {
+                return None;
+            }
         }
         let before = crate::functions::objects_destruction_stage(self, r);
         let health = def.health.max(0) as f64;
@@ -1763,8 +1958,12 @@ impl Game<'_> {
     }
 
     /// Advance burning objects (a stage's self-damage per second) by `dt` seconds; the
-    /// changes that reached new stages, with their references.
+    /// changes that reached new stages, with their references. None for a co-op guest whose
+    /// host burns them down ([`Game::coop_host_destruction`]).
     pub fn destruction_tick(&mut self, dt: f64) -> Vec<(FormId, DestructionChange)> {
+        if self.coop_host_destruction {
+            return Vec::new();
+        }
         self.extra.refresh_index();
         if self.extra.index.burning.is_empty() {
             return Vec::new();
@@ -1777,7 +1976,7 @@ impl Game<'_> {
             .collect();
         let mut out = Vec::new();
         for (r, dps) in burning {
-            if let Some(c) = self.damage_object_inner(r, dps * dt, true) {
+            if let Some(c) = self.damage_object_inner(r, dps * dt, ObjectDamage::Fire) {
                 if c.after != c.before {
                     out.push((r, c));
                 }
@@ -1792,6 +1991,7 @@ impl Game<'_> {
     /// [documented: SetOnFireWeaponEventHandler], and fire ShowOff's
     /// `ShowOff:OnFireWeapon` event (`nvse_showoff.rs`). Returns whether an OnFire block ran.
     pub fn weapon_fired(&mut self, actor: FormId, weapon: FormId) -> bool {
+        self.note_shot(actor);
         let ran = self.item_event(actor, weapon, event::ON_FIRE, None);
         self.fire_weapon_jip_event(actor, weapon, false);
         (crate::ext_calls::EXTENDER.showoff_on_fire_weapon)(self, actor, weapon, false);

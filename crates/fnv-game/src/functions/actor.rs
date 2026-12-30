@@ -27,7 +27,7 @@
 
 use super::{base_of, none, yes, Args, Ctx};
 use crate::game::Game;
-use fnv_script::vm::Value;
+use fnv_script::vm::{ArgValue, Value, XVal};
 use fnv_sim::forms::SPECIAL;
 use fnv_sim::FormId;
 
@@ -257,7 +257,7 @@ fn set_damage_untold(g: &mut Game, actor: FormId, code: u16, d: f64) {
 /// Strength or Carry Weight changes, and every frame for the player (its Get Max Carry
 /// Weight perks: Hoarder + 25 [documented: GECK wiki Entry Point, "run when the actor's max
 /// carry weight is calculated"], `Game::sync_perk_weights`).
-pub(crate) fn sync_carry(g: &mut Game, actor: FormId, code: u16) {
+pub fn sync_carry(g: &mut Game, actor: FormId, code: u16) {
     use crate::actor_values::{CARRY_WEIGHT, STRENGTH};
     if code != STRENGTH && code != CARRY_WEIGHT {
         return;
@@ -515,6 +515,10 @@ pub fn set_current(g: &mut Game, actor: FormId, code: u16, v: f64) -> Result<(),
 
 pub fn get_actor_value(g: &mut Game, ctx: &Ctx, a: &Args) -> Result<Value, String> {
     let r = ctx.subject()?;
+    let code = a.code(0)?;
+    if let Some(v) = g.party_guest_body(ctx, r, code) {
+        return Ok(Value::Num(v));
+    }
     // Authored abilities and worn enchantments are in the modifiers (`crate::abilities`).
     g.sync_actor_effects(r);
     Ok(Value::Num(actor_value(g, r, a.code(0)?)?))
@@ -567,6 +571,9 @@ pub fn set_actor_value(g: &mut Game, ctx: &Ctx, a: &Args) -> Result<Value, Strin
 /// where the value is written ([`told`]) [observed: data3, ModAV Luck +1 gave (11, 10,
 /// 11), -1 (11, 11, 10)].
 fn watched(g: &mut Game, ctx: &Ctx, a: &Args, f: fn(&mut Game, &Ctx, &Args) -> Result<Value, String>) -> Result<Value, String> {
+    if keeps_karma(ctx, a) {
+        return none();
+    }
     let target = ctx.subject().ok().zip(a.code(0).ok()).filter(|_| g.jg8_listening(crate::ext_state::nvse_jg8::Ev::NpcActorValue));
     let before = target.and_then(|(r, c)| underlying_current(g, r, c).ok());
     let out = f(g, ctx, a)?;
@@ -580,7 +587,19 @@ fn watched(g: &mut Game, ctx: &Ctx, a: &Args, f: fn(&mut Game, &Ctx, &Args) -> R
     Ok(out)
 }
 
+/// Whether SetActorValue, ForceActorValue, ModActorValue, DamageActorValue and
+/// RestoreActorValue leave this value alone: the player's karma, which only RewardKarma and
+/// the player's own deeds change ([`Game::change_karma`]) [observed: crime-karma.md §4,
+/// Limits, jobs p61d_reads_resist_karma_addiction and p61f_karma_addiction, from the console
+/// and from a script].
+fn keeps_karma(ctx: &Ctx, a: &Args) -> bool {
+    ctx.subject().is_ok_and(|r| r == FormId::PLAYER_REF) && a.code(0).is_ok_and(|c| c == crate::actor_values::KARMA)
+}
+
 pub fn set_actor_value_watched(g: &mut Game, ctx: &Ctx, a: &Args) -> Result<Value, String> {
+    if keeps_karma(ctx, a) {
+        return none();
+    }
     // UnsetAV's base to go back to (`crate::nvse_jg6`).
     (crate::ext_calls::EXTENDER.note_set_av)(g, ctx, a);
     watched(g, ctx, a, set_actor_value)
@@ -787,7 +806,7 @@ pub fn kill_actor(g: &mut Game, ctx: &Ctx, a: &Args) -> Result<Value, String> {
         }
     }
     if let Some(location) = limb.filter(|_| g.is_dead(r)) {
-        g.combat_requests.push(crate::combat::CombatRequest::Dismember { actor: r, location, by: killer, explode: None });
+        g.combat_requests.push(crate::combat::CombatRequest::Dismember { actor: r, location, by: killer, explode: None, dressing: g.dressing_place() });
     }
     none()
 }
@@ -960,6 +979,62 @@ pub fn add_to_faction(g: &mut Game, ctx: &Ctx, a: &Args) -> Result<Value, String
     none()
 }
 
+pub(crate) fn handles_source(name: &str) -> bool {
+    name.eq_ignore_ascii_case("ModFactionRank")
+}
+
+/// Vanilla source calls without a function catalogue opcode reach Exec::ext_call.
+pub(crate) fn call_source(
+    g: &mut Game,
+    ctx: &Ctx,
+    receiver: Option<Value>,
+    name: &str,
+    values: &[XVal],
+) -> Option<Result<XVal, String>> {
+    if !handles_source(name) {
+        return None;
+    }
+    Some((|| {
+        let r = match receiver {
+            Some(value) => value.as_form().map(FormId).ok_or("invalid calling reference")?,
+            None => ctx.self_ref.ok_or("ModFactionRank requires a calling reference")?,
+        };
+        let [XVal::Ref(faction), XVal::Num(delta)] = values else {
+            return Err("ModFactionRank expects a faction and a numeric delta".into());
+        };
+        if g.data.sig(g.unclone(FormId(*faction))) != Some(*b"FACT") || !delta.is_finite() {
+            return Err("ModFactionRank expects a faction and a finite delta".into());
+        }
+        let call_ctx = Ctx { on: Some(r), ..ctx.clone() };
+        let args = [ArgValue::Value(Value::Ref(*faction)), ArgValue::Value(Value::Num(*delta))];
+        mod_faction_rank(g, &call_ctx, &Args(&args))?;
+        Ok(XVal::Num(0.0))
+    })())
+}
+
+/// Apply the signed delta to the effective rank, including -1 for a nonmember.
+/// See docs/spec-notes/factions.md for the FNV observation and storage bounds.
+fn mod_faction_rank(g: &mut Game, ctx: &Ctx, a: &Args) -> Result<Value, String> {
+    let r = ctx.subject()?;
+    let f = a.form(0)?;
+    let delta = a.int(1)?;
+    let base = base_of(g, r).ok_or("unknown calling reference")?;
+    if !is_actor_base(g, base) {
+        return none();
+    }
+    let old = faction_rank(g, r, f);
+    let updated = old.saturating_add(delta);
+    if old < 0 && updated < 0 {
+        return none();
+    }
+    let rank = updated.clamp(0, i32::from(i8::MAX));
+    if rank != old {
+        g.extra.entry(r).or_default().factions.insert(f, rank as i8);
+        forget_factions(g, r);
+    }
+    none()
+}
+
 /// `SetFactionRank`: sets the calling actor's rank in the faction on both the reference
 /// (when called on a reference) and its base factions source (`FormChanges::base_faction_ranks`),
 /// so later actors spawned from that base inherit the rank across saves [documented:
@@ -1120,6 +1195,23 @@ pub fn get_pc_is_class(g: &mut Game, _ctx: &Ctx, a: &Args) -> Result<Value, Stri
     yes(g.traits_class(FormId::PLAYER_REF) == Some(a.form(0)?))
 }
 
+/// Like SetClass, write the calling base, leaving its templates alone (§7).
+pub(crate) fn duplicate_npc_stats(g: &mut Game, receiver: FormId, source: FormId) {
+    let npc = |r| g.source_following(r, |_| false).is_some_and(|(_, d)| &d.sig == b"NPC_");
+    if !npc(receiver) || !npc(source) {
+        return;
+    }
+    let Some(base) = base_of(g, receiver) else { return };
+    let Some(class) = g.traits_class(source).filter(|&c| g.data.sig(c) == Some(*b"CLAS")) else { return };
+    let Some((id, def)) = g.stats_source(receiver) else { return };
+    // A copied NPC snapshot would mask player SPECIAL, tags and spent points (actor-flags.md section 7).
+    if base != FormId::PLAYER_BASE && g.acbs_flag(id, def, crate::actor_values::acbs::AUTOCALC, |d| d.autocalc) {
+        let Some(stats) = g.npc_stats_for_duplication(source) else { return };
+        g.forms.duplicated_npc_stats.insert(base, stats);
+    }
+    g.forms.classes.insert(base, class);
+}
+
 macro_rules! flag {
     ($set:ident, $get:ident, $field:ident) => {
         pub fn $set(g: &mut Game, ctx: &Ctx, a: &Args) -> Result<Value, String> {
@@ -1161,18 +1253,29 @@ pub fn get_ghost(g: &mut Game, ctx: &Ctx, _a: &Args) -> Result<Value, String> {
 }
 
 flag!(set_restrained, get_restrained, restrained);
-flag!(set_unconscious_flag, get_unconscious, unconscious);
+flag!(set_unconscious_flag, get_unconscious_flag, unconscious);
+
+/// `GetUnconscious`: SetUnconscious's flag, or a code mod's hold
+/// (`RefExtra::set_unconscious`).
+pub fn get_unconscious(g: &mut Game, ctx: &Ctx, _a: &Args) -> Result<Value, String> {
+    let r = ctx.subject()?;
+    yes(g.extra.get(&r).is_some_and(|e| e.set_unconscious()))
+}
 
 /// `SetUnconscious flag`. On a dead actor it brings it back first, with no get-up
 /// animation [documented: GECK wiki SetUnconscious notes, "Using this on dead actors will
 /// cause them to be resurrected, but will not cause them to play a "get up" animation"];
-/// that it then lies unconscious under a flag of 1 is [hypothesis]. Unconscious, it
-/// detects no one from this call on (`Game::forget_detected_by`). Set by the actor's own
-/// OnLoad block it is noted as such (`RefExtra::unconscious_on_load`, #9541); a later 1
-/// from elsewhere keeps the note, a 0 from anywhere ends it.
+/// a flag of 1 leaves it back and unconscious [observed: capture
+/// w6d7_40_set_unconscious_dead_and_get_life_state_all]. A flag of 0 leaves the dead dead:
+/// it changes nothing on them [observed: capture p123a_set_unconscious_0_on_the_dead_10223;
+/// #10223: Tale of Two Wastelands' lab Protectrons run it in every frame of a fight,
+/// observed: SCPT 0A00B855]. Unconscious, an actor detects no one from this call on
+/// (`Game::forget_detected_by`). Set by the actor's own OnLoad block it is noted as such
+/// (`RefExtra::unconscious_on_load`, #9541); a later 1 from elsewhere keeps the note, a 0
+/// from anywhere ends it.
 pub fn set_unconscious(g: &mut Game, ctx: &Ctx, a: &Args) -> Result<Value, String> {
     let r = ctx.subject()?;
-    if g.is_dead(r) {
+    if a.num_or(0, 1.0) != 0.0 && g.is_dead(r) {
         g.resurrect(r, false);
     }
     let done = set_unconscious_flag(g, ctx, a)?;
@@ -1815,6 +1918,9 @@ pub fn add_script_package(g: &mut Game, ctx: &Ctx, a: &Args) -> Result<Value, St
         e.package_invalidated = false;
     }
     e.script_package = Some(p);
+    e.script_package_before_fight = None;
+    // Judged before its begin script runs.
+    g.weigh_script_package(r);
     if g.hold_for_talk(r, Some(p)) {
         // The speaker of a co-op conversation takes it up once the conversation closes,
         // begun afresh then (#7046).
@@ -1881,6 +1987,7 @@ pub fn evaluate_package(g: &mut Game, ctx: &Ctx, _a: &Args) -> Result<Value, Str
     if g.walk_up_greets.remove(&r).is_some() {
         tracing::info!("dialogue: {r} EvaluatePackage drops its pending StartConversation walk-up (#4919)");
     }
+    g.no_hold_for_asked_choice(r);
     g.evaluate_package(r);
     none()
 }
@@ -1898,12 +2005,20 @@ pub fn get_is_current_package(g: &mut Game, ctx: &Ctx, a: &Args) -> Result<Value
 /// 0 [hypothesis: KillActor leaves its health as it was here].
 pub fn get_health_percentage(g: &mut Game, ctx: &Ctx, _a: &Args) -> Result<Value, String> {
     let r = ctx.subject()?;
+    if let Some(v) = g.party_guest_body(ctx, r, crate::coop_party::HEALTH_SHARE) {
+        return Ok(Value::Num(v));
+    }
+    health_share(g, r).map(Value::Num)
+}
+
+/// The number of [`get_health_percentage`].
+pub(crate) fn health_share(g: &mut Game, r: FormId) -> Result<f64, String> {
     if g.extra.get(&r).is_some_and(|e| e.dead) {
-        return Ok(Value::Num(0.0));
+        return Ok(0.0);
     }
     let base = base(g, r, crate::combat::HEALTH)?;
     let now = actor_value(g, r, crate::combat::HEALTH)?;
-    Ok(Value::Num(if base != 0.0 { (now / base).max(0.0) } else { 1.0 }))
+    Ok(if base != 0.0 { (now / base).max(0.0) } else { 1.0 })
 }
 
 /// `actor.GetFatiguePercentage`: the actor's current Fatigue divided by its base

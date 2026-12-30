@@ -109,12 +109,15 @@ pub const CAPABILITIES: &[CapabilityDescriptor] = &[
             "globals",
             "spatial-query",
             "spatial-query-ext",
+            "forms-v04",
+            "coop-revive-v04",
+            "world-read-v04",
         ],
     ),
     v01(
         "game.write",
         "Change the game world",
-        &["refs", "actors", "inventory", "quests", "globals", "script"],
+        &["refs", "actors", "inventory", "quests", "globals", "script", "coop-revive-v04", "actor-control-v04", "player-weapons"],
     ),
     v01(
         "events",
@@ -144,21 +147,21 @@ pub const CAPABILITIES: &[CapabilityDescriptor] = &[
     v02(
         "input.bind",
         "Add controls and camera changes",
-        &["input-camera", "pad-input", "input-camera-ext", "render-ext"],
+        &["input-camera", "pad-input", "input-camera-ext", "render-ext", "second-action-v04", "game-controls"],
     ),
-    v02("anim.play", "Play animations", &["animations", "render-ext"]),
-    v02("ui.overlay", "Draw 2D HUD overlays", &["hud-overlay", "render-ext"]),
+    v02("anim.play", "Play animations", &["animations", "render-ext", "viewmodel"]),
+    v02("ui.overlay", "Draw 2D HUD overlays", &["hud-overlay", "render-ext", "screen-v04"]),
     v02(
         "combat.write",
         "Modify combat damage and spawn projectiles",
-        &["combat-pipeline"],
+        &["combat-pipeline", "player-melee"],
     ),
     v02(
         "content.define",
         "Add items, actors and world objects",
-        &["content", "quests-world", "rpg-economy", "status-effects"],
+        &["content", "content-v04", "split-premades-v04", "quests-world", "rpg-economy", "status-effects"],
     ),
-    v02("ai.control", "Direct actors and companions", &["ai-patrols"]),
+    v02("ai.control", "Direct actors and companions", &["ai-patrols", "ai-pursuit"]),
     v02("dialogue.write", "Add dialogue", &["dialogue-audio"]),
     v02("vehicles.control", "Spawn and drive vehicles", &["vehicles"]),
     v03(
@@ -169,7 +172,7 @@ pub const CAPABILITIES: &[CapabilityDescriptor] = &[
     v03(
         "world.build",
         "Build interior cells, door portals, navmesh regions, and terrain sculpts",
-        &["world-builder", "world-builder-ext", "world-builder-v04"],
+        &["world-builder", "world-builder-ext", "world-builder-v04", "player-barrier"],
     ),
     v03(
         "render.rtt",
@@ -401,11 +404,17 @@ const V031_GATED: &[&str] = &[
     "actor-query",
     "render-ext",
     "audio-live",
+    "game-controls",
+    "player-melee",
+    "viewmodel",
+    "ai-pursuit",
+    "player-barrier",
+    "player-weapons",
 ];
 
 /// Interfaces in `nvforever:api@0.4.0` that need no manifest token
 /// (`motion-types` holds only types).
-const V04_UNGATED: &[&str] = &["motion-types"];
+const V04_UNGATED: &[&str] = &["motion-types", "lang-v04"];
 
 /// Gated interfaces in `nvforever:api@0.4.0`.
 const V04_GATED: &[&str] = &[
@@ -426,6 +435,14 @@ const V04_GATED: &[&str] = &[
     "vfx-render-v04",
     "anim-ik-v04",
     "dialogue-v04",
+    "forms-v04",
+    "content-v04",
+    "coop-revive-v04",
+    "second-action-v04",
+    "world-read-v04",
+    "split-premades-v04",
+    "actor-control-v04",
+    "screen-v04",
     "events-v04",
 ];
 
@@ -593,6 +610,12 @@ pub(crate) fn import_any_permissions(
         "spatial-query-ext" => &["game.read"],
         "world-sim-ext" => &["world.sim"],
         "audio-live" => &["audio.control"],
+        "game-controls" => &["input.bind"],
+        "player-melee" => &["combat.write"],
+        "viewmodel" => &["anim.play"],
+        "ai-pursuit" => &["ai.control"],
+        "player-barrier" => &["world.build"],
+        "player-weapons" => &["game.write"],
         "pose-control" => &["anim.pose"],
         "movement-control" => &["anim.movement"],
         "anim-assets" => &["anim.assets"],
@@ -620,6 +643,17 @@ pub(crate) fn import_any_permissions(
             _ => &["anim.rig"],
         },
         "dialogue-v04" => &["dialogue.scene"],
+        "forms-v04" => &["game.read"],
+        "content-v04" | "split-premades-v04" => &["content.define"],
+        "second-action-v04" => &["input.bind"],
+        "actor-control-v04" => &["game.write"],
+        "screen-v04" => &["ui.overlay"],
+        "world-read-v04" => &["game.read"],
+        "coop-revive-v04" => match function {
+            Some("set-revive-item") => &["game.write"],
+            Some("subscribe" | "unsubscribe") => &["events"],
+            _ => &["game.read"],
+        },
         "events-v04" => &["events"],
         _ => &[],
     }

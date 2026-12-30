@@ -105,6 +105,9 @@ pub(crate) fn call(g: &mut Game, name: &str, subject: Option<FormId>, args: &[XV
             // explicit null (`0`) form falls back to the calling reference's base.
             let original = form(args, 0).or_else(|| subject.and_then(|r| fnv_game::functions::base_of(g, r)));
             let Some(f) = original else { return Some(Ok(XVal::Ref(0))) };
+            if g.is_guest_scene_alias(f) {
+                return Some(Ok(XVal::Ref(0)));
+            }
             let local = args.get(1).is_some_and(XVal::truthy);
             let id = match g.next_clone_identity(local) {
                 Ok(id) => id,
@@ -113,6 +116,7 @@ pub(crate) fn call(g: &mut Game, name: &str, subject: Option<FormId>, args: &[XV
             g.snapshot_combat_style(f, id);
             g.snapshot_sound_traits(f, id);
             g.snapshot_explosion_traits(f, id);
+            g.snapshot_impact_decal(f, id);
             g.snapshot_sound_flags(f, id);
             g.snapshot_magic_traits(f, id);
             g.snapshot_magic_effects(f, id);
@@ -122,6 +126,7 @@ pub(crate) fn call(g: &mut Game, name: &str, subject: Option<FormId>, args: &[XV
             g.snapshot_object_effect(f, id);
             g.snapshot_weapon_crit_damage(f, id);
             g.snapshot_model_path(f, id);
+            g.snapshot_form_list(f, id);
             g.clones.insert(id, f);
             g.clones_revision = next_revision();
             // A clone of an item goes into containers (MCM's list of mods, `World`).

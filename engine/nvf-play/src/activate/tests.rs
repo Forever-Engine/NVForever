@@ -15,13 +15,18 @@ use fnv_sim::refs::{Lock, PlacedRef, Teleport};
 use fnv_sim::{FormStore, RefTable, SimConfig, World};
 use fnv_world::{Cell, WorldIndex};
 
+mod codemod_companion_tests;
 mod creature_onactivate_tests;
 mod crosshair_bars_tests;
 mod crosshair_barricade_tests;
 mod crosshair_bed_item_tests;
+mod crosshair_hologram_tests;
 mod crosshair_prompt_tests;
 mod crosshair_sleeper_tests;
+mod crosshair_static_name_tests;
 mod crosshair_water_tests;
+mod handler_activation_tests;
+mod nothing_happens_tests;
 mod open_water_tests;
 mod perk_choice_tests;
 mod recipe_activation_tests;
@@ -41,6 +46,7 @@ const BED: u32 = 0x152;
 const SETTLER: u32 = 0x170; // an NPC
 const NPC: u32 = 0x171; // a living NPC behind bars (#3233)
 const ROBOT: u32 = 0x172; // a creature with nothing to say (#3479)
+const SKELETON: u32 = 0x180; // a named moveable static, as WWSkeletonOwen (#7011)
 const CELL_EXT: u32 = 0x200;
 const CELL_INT: u32 = 0x201;
 const WORLD: u32 = 0x3C;
@@ -54,9 +60,12 @@ const CHAIR_REF: u32 = 0x307;
 const LEVER_REF: u32 = 0x308;
 const LEVER_TRIGGER_REF: u32 = 0x309; // LEVER placed as a box primitive (a trigger)
 const BED_REF: u32 = 0x30A;
+const HOLOGRAM: u32 = 0x1F0; // a talking activator (TACT)
+const HOLOGRAM_REF: u32 = 0x3F0;
 const SETTLER_REF: u32 = 0x30B; // ACHR of SETTLER
 const NPC_REF: u32 = 0x30C; // a living NPC (ACHR of NPC)
 const ROBOT_REF: u32 = 0x30D; // ACRE of ROBOT
+const SKELETON_REF: u32 = 0x30E; // REFR of SKELETON
 
 pub(crate) fn base(id: u32, name: Option<&str>, data: BaseData) -> BaseForm {
     BaseForm { id: FormId(id), sig: *b"MISC", edid: Some(format!("Edid{id:X}")), name: name.map(Into::into), script: None, prompt: None, voice_filter: false, data }
@@ -113,7 +122,7 @@ fn sim() -> SimState {
     forms.bases.insert(magazine.id, magazine);
     let chest = || BaseData::Container(Container { respawns: false, entries: Vec::new() });
     for mut b in [
-        base(STIMPAK, Some("Stimpak"), item(ItemKind::Aid)),
+        base(STIMPAK, Some("Stimlet"), item(ItemKind::Aid)),
         base(KEY, Some("Safe Key"), item(ItemKind::Key)),
         base(CHEST, Some("Chest"), chest()),
         base(DOOR, Some("Door"), BaseData::Door(Door { automatic: false, minimal_use: false })),
@@ -122,6 +131,8 @@ fn sim() -> SimState {
         base(CHAIR, Some("Chair"), BaseData::Furniture),
         base(LEVER, Some("Lever"), BaseData::Activator),
         base(BED, Some("Bed"), BaseData::Furniture),
+        BaseForm { sig: *b"TACT", ..base(HOLOGRAM, Some("Hologram"), BaseData::Activator) },
+        BaseForm { sig: *b"MSTT", ..base(SKELETON, Some("Test Bones"), BaseData::Static) },
         BaseForm { sig: *b"NPC_", ..base(SETTLER, Some("Settler"), BaseData::Actor(ActorBase { entries: Vec::new(), attributes: None })) },
         BaseForm { sig: *b"NPC_", ..base(NPC, Some("Rick Lancer"), BaseData::Actor(ActorBase { entries: Vec::new(), attributes: None })) },
         BaseForm { sig: *b"CREA", ..base(ROBOT, Some("Robot"), BaseData::Actor(ActorBase { entries: Vec::new(), attributes: None })) },
@@ -154,7 +165,7 @@ fn sim() -> SimState {
     let box_trigger = PlacedRef { primitive: Some(fnv_sim::refs::Primitive { sphere: false, bounds: [30.0, 25.0, 31.0] }), ..placed(LEVER_TRIGGER_REF, LEVER, CELL_EXT) };
     refs.refs.insert(FormId(ROBOT_REF), PlacedRef { sig: *b"ACRE", ..placed(ROBOT_REF, ROBOT, CELL_EXT) });
     refs.refs.insert(FormId(NPC_REF), PlacedRef { sig: *b"ACHR", ..placed(NPC_REF, NPC, CELL_EXT) });
-    for r in [stim, safe, door, sealed, prompted, hidden, hidden_travel, hidden_prompted, box_trigger, placed(LEVER_REF, LEVER, CELL_EXT), placed(CHEST_REF, CHEST, CELL_EXT), placed(DOOR_DEST, DOOR, CELL_INT), placed(TRIGGER_REF, TRIGGER, CELL_EXT), placed(CHAIR_REF, CHAIR, CELL_EXT), placed(BED_REF, BED, CELL_EXT)] {
+    for r in [stim, safe, door, sealed, prompted, hidden, hidden_travel, hidden_prompted, box_trigger, placed(LEVER_REF, LEVER, CELL_EXT), placed(CHEST_REF, CHEST, CELL_EXT), placed(DOOR_DEST, DOOR, CELL_INT), placed(TRIGGER_REF, TRIGGER, CELL_EXT), placed(CHAIR_REF, CHAIR, CELL_EXT), placed(BED_REF, BED, CELL_EXT), placed(HOLOGRAM_REF, HOLOGRAM, CELL_EXT), placed(SKELETON_REF, SKELETON, CELL_EXT)] {
         refs.refs.insert(r.id, r);
     }
     let forms: &'static FormStore = Box::leak(Box::new(forms));
@@ -165,7 +176,7 @@ fn sim() -> SimState {
 fn index() -> &'static WorldIndex {
     let mut ix = WorldIndex::default();
     ix.cells.insert(CELL_EXT, Cell { form_id: CELL_EXT, world: Some(WORLD), grid: Some((0, 0)), ..Default::default() });
-    let int = Cell { form_id: CELL_INT, name: Some("Doc Mitchell's House".into()), ..Default::default() };
+    let int = Cell { form_id: CELL_INT, name: Some("Ned Merrill's House".into()), ..Default::default() };
     ix.cells.insert(CELL_INT, int);
     Box::leak(Box::new(ix))
 }
@@ -222,9 +233,10 @@ pub(crate) fn scene(colliding: &[(u32, f32)]) -> App {
         .add_message::<crate::world_sounds::Activated>()
         .add_message::<crate::terminal::OpenTerminal>()
         .add_message::<crate::lockpick::OpenLockpick>()
+        .add_message::<crate::lockpick::KeyUsed>()
         .add_message::<crate::pickpocket::OpenPickpocket>()
         .add_message::<crate::pickpocket::Pickpocketed>()
-        .add_message::<crate::drink_world::BottleUsed>()
+        .add_message::<crate::minigame_hooks::BottleUsed>()
         .add_message::<crate::ui_sounds::UiSound>()
         .add_systems(Update, (find_target, activate, sync_visuals).chain());
     crate::visual_root_cache::install(&mut app);
@@ -270,10 +282,10 @@ fn a_restored_change_still_reaches_the_drawn_world() {
 fn describe_by_type_lock_and_destination() {
     let sim = sim();
     let ix = index();
-    assert_eq!(describe(&sim, ix, STIM_REF), Some(("Stimpak".into(), Action::Take { count: 3 })));
+    assert_eq!(describe(&sim, ix, STIM_REF), Some(("Stimlet".into(), Action::Take { count: 3 })));
     assert_eq!(describe(&sim, ix, CHEST_REF), Some(("Chest".into(), Action::Open)));
     assert_eq!(describe(&sim, ix, SAFE_REF), Some(("Chest".into(), Action::Locked { level: 50 })));
-    assert_eq!(describe(&sim, ix, DOOR_REF), Some(("Door".into(), Action::Travel { to: Some("Doc Mitchell's House".into()) })));
+    assert_eq!(describe(&sim, ix, DOOR_REF), Some(("Door".into(), Action::Travel { to: Some("Ned Merrill's House".into()) })));
     assert_eq!(describe(&sim, ix, TRIGGER_REF), None, "unnamed activators are not offered");
     // With an Activation Prompt it is offered, by the prompt alone (#2160).
     assert_eq!(describe(&sim, ix, 0x777C), Some((String::new(), Action::Activate)));
@@ -371,6 +383,23 @@ fn the_key_plays_the_unlock_sound() {
     // Opened again, it is no longer locked: no sound.
     press_e(&mut app);
     assert!(drain::<crate::ui_sounds::UiSound>(&mut app).is_empty());
+}
+
+/// Co-op hears of a lock its key opened, with the key (#10433), and only then: not of one
+/// that is open already, nor of one that stays locked.
+#[test]
+fn co_op_hears_which_key_opened_a_lock() {
+    use crate::lockpick::KeyUsed;
+    let mut app = scene(&[(SAFE_REF, 50.0)]);
+    app.update();
+    press_e(&mut app);
+    assert!(drain::<KeyUsed>(&mut app).is_empty(), "no key carried: still locked");
+    drain::<crate::lockpick::OpenLockpick>(&mut app);
+    app.world_mut().resource_mut::<SimState>().world.add_item(FormId::PLAYER_REF, FormId(KEY), 1).unwrap();
+    press_e(&mut app);
+    assert_eq!(drain::<KeyUsed>(&mut app), vec![KeyUsed { reference: SAFE_REF, key: KEY }]);
+    press_e(&mut app);
+    assert!(drain::<KeyUsed>(&mut app).is_empty(), "open already");
 }
 
 #[test]

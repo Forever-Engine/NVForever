@@ -25,7 +25,7 @@
 //! is the largest over the 3D views that draw it ([`Views::size`], #9019) [design]: the
 //! primary view, the play camera ([`primary_camera`]: the player's, else the active 3D
 //! camera drawn last), counts every such shape, as before; any other active 3D camera (a
-//! game table's, Caravan's, a terminal's or lock's, the 3D scope lens's world view) counts
+//! game table's, Caravan's, a terminal's or lock's, a code mod's world view) counts
 //! a shape only when their render layers meet and the shape's sphere is in its frustum. The
 //! water mirror's and the scene cube's cameras are left out: they draw the main view's world
 //! for it (as world.rs `note_other_cameras`). A perspective view's size is [`projected_px`],
@@ -129,7 +129,7 @@ use std::hash::Hash;
 use std::sync::OnceLock;
 
 /// The settings key of the Texture streaming row.
-pub const KEY: &str = "texture-streaming";
+pub use nvf_platform::settings::TEXTURE_STREAMING_KEY as KEY;
 
 /// The row's label.
 pub const LABEL: &str = "Texture streaming";
@@ -390,8 +390,8 @@ impl Views {
     /// largest over the primary view (always counted) and the other views that draw it, an
     /// eye inside the sphere in any of them winning. `None` without a primary view, whatever
     /// the others: then nothing is sized and the sweep stands still, as before #9019 [design:
-    /// with the window minimised, a camera drawing into an image (a game table's, the scope
-    /// lens's, a mod's) would otherwise leave the main view's shapes unsized, their targets
+    /// with the window minimised, a camera drawing into an image (a game table's, a
+    /// mod's) would otherwise leave the main view's shapes unsized, their targets
     /// at the blurriest level and, memory being tight, demoted].
     pub fn size(&self, centre: Vec3, radius: f32, layers: &RenderLayers) -> Option<ShapeSize> {
         let primary = self.primary.as_ref()?.px(centre, radius);
@@ -1481,8 +1481,10 @@ mod tests {
     /// its layers or where it is (no frustum test).
     #[test]
     fn the_primary_view_alone_sizes_as_before() {
-        let primary = perspective_view(Vec3::ZERO, RenderLayers::default());
-        let fov = 60f32.to_radians();
+        // Hidden from the compiler: it may work out one side's tangent itself and leave the
+        // other to run time, and the two differ in the last bit.
+        let fov = std::hint::black_box(60f32.to_radians());
+        let primary = View { lens: Lens::Perspective(fov), ..perspective_view(Vec3::ZERO, RenderLayers::default()) };
         let views = Views { primary: Some(primary), others: Vec::new() };
         for (centre, layers) in [(Vec3::new(0.0, 0.0, -2000.0), RenderLayers::default()), (Vec3::new(0.0, 0.0, 2000.0), RenderLayers::layer(9))] {
             let today = projected_px(50.0, centre.length(), fov, 1000.0);

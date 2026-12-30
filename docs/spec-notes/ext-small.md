@@ -39,12 +39,12 @@ game except AnhNVSE (`GetCameraFOV` below), so nothing else here is `[observed]`
 | GetLockedAlt | a terminal: 0 open (no lock data, a script unlocked it, hacked), 2 locked out (a failed hack, a Requires Key level), else 1; anything else as GetLocked [documented: the table; hypothesis: the password note is not checked] |
 | GetQuestFailedAlt `quest` | GetQuestFailed [documented] |
 | IsKeyPressedAlt `code` | IsKeyPressed counting disabled keys [documented] |
-| GetOutgoingWeather | the weather the sky showed before the one it shows (`WeatherState::outgoing`, set when the engine tells a change) [documented: "Returns the outgoing weather"; hypothesis: kept after the change ends] |
+| GetOutgoingWeather | the weather the sky showed before the one it shows while transitioning (`settled == false`), and the current shown weather once settled (`WeatherState::outgoing_weather`) [documented: "Returns the outgoing weather"; superseded earlier settled-retention hypothesis — see `t15_12_getoutgoingweather` and `fix_ow_01_getoutgoingweather` below] |
 | FakeQuantityMenu | nothing [documented: "for Fallout 3 only"] |
 | GetCommandExtenderVersion, GetRockItAmmoCount | 0 [decision: a Fallout 3 plugin; New Vegas has no Rock-It Launcher] |
 | GetSelectedItemBaseRef | GetSelectedItemRef's base form [documented] |
 | PrintActiveUIComponentFullName | GetActiveUIComponentFullName to the console [documented] |
-| ToggleContainerMenuItemTransfer, ToggleItemQuantitySuffix `state`; ToggleMuzzleFlashLights `[state]` | kept (1 off); the last switches without a state [documented; hypothesis: 1 means off; follow-up: the engine's menus and lights do not read them] |
+| ToggleContainerMenuItemTransfer, ToggleItemQuantitySuffix `state`; ToggleMuzzleFlashLights `[state]` | kept (1 off); the last switches without a state [documented; hypothesis: 1 means off; the engine's menus read the first two (`menu::sync_ext_switches`, #9207); the last turns the muzzle flashes' lights off (`Game::muzzle_light_on`) before DisableMuzzleFlashLights' modes apply] |
 | GetGameHotReloaded, ToGECK | 0 [decision: NVForever does not hot-reload scripts and has no GECK beside it] |
 | GetOCSettings / SetOCSettings `trait [value]` | what SetOCSettings put (traits 1-12), else 0 [decision: Overcharge's files are not read] |
 | GetSmoothIronsightsValue / SetSmoothIronsightsValue `index [value]` (`GSIV` / `SSIV`) | session-only in-memory map keyed by non-negative integer index, defaulting to `0.0` when unset; setter returns `1`, or `0` on invalid indices or non-finite values without mutating state [observed: `SetSmoothIronsightsValue` (`index value`) and alias `GSIV` (`index`) from plain-text NVSE UDFs read directly as UTF-8 text — Animated Location Discovery v1.7 (Nexus Mods `#94822`, `<https://www.nexusmods.com/newvegas/mods/94822>`, `NVSE\user_defined_functions\ALD\PlayAnim.gek`) and Animated Moments v1.3.3 (Nexus Mods `#92752`, `<https://www.nexusmods.com/newvegas/mods/92752>`, `NVSE\user_defined_functions\AnimatedMoments\PlayAnim.gek`); plain-text `.gek` UDFs only (no compiled `SCDA` opcode matching used, `command_opcodes.json` unchanged, no script lines copied, and no plugin DLL or source was consulted); hypothesis: symmetric full getter name `GetSmoothIronsightsValue` and short setter alias `SSIV` (neither is invoked in those two UDFs); design: session-only in-memory map, `0.0` default when unset, and setter returning `1` (NVForever's own session-only shim; #6753)] |
@@ -72,10 +72,15 @@ weather can make the seeded `NVDefaultWeather` outgoing (`weather.rs` cold start
 and its regression test). `w4g_04_weather_cold_start` [observed] establishes
 the initial cold-start weather. The outgoing value follows NVForever's
 reported-form tracking [design]. A request or another report of the same
-form leaves the previous form alone. [hypothesis] The previous form remains available after the fade settles.
-The named and runtime-compiled calls share this behavior. The original command
-opcode, the settled return, and weather progression during interior visits are
-open in observer check `5483-climate-control-weather`.
+form leaves the previous form alone. Earlier `[hypothesis]` that the previous
+form remained after the fade settled is superseded by `t15_12_getoutgoingweather`
+and `fix_ow_01_getoutgoingweather` below (settled returns the current shown
+weather; active blend returns the prior outgoing weather). The named and
+runtime-compiled calls share this behavior. Weather progression during interior
+visits remains open in observer check `5483-climate-control-weather`.
+
+- **Top-15 Real-Mod Review Live Observation (`GetOutgoingWeather`, 2026-12-28)** [observed 2026-12-28, Fallout: New Vegas 1.4.0.525 (`040020D0`) + `xNVSE 6.4.9` + `JIP LN NVSE 57.30 (5730)` + `JohnnyGuitarNVSE 5.28 (528)` + `ShowOffNVSE 1.84 (184)` + `SUP NVSE 8.55 (855)` + `ClimateControl 1.0`, 10 official base masters, `GSDocMitchellHouse` (`0x00103DF9`), isolated clean-room staging (`harness.py emit`), catalog `tools/capture/nvse/catalogs/review_grad_top15_real_mods_20261228.json`; no DLL, PDB, or third-party source consulted, probe `t15_12_getoutgoingweather`: `PROBE|t15_12_getoutgoingweather|op=15855|o0nul=0,o1nul=0,o2nul=0,o3nul=0|o1eq0=0,o2eq1=0,o3eq2=1,pct3=1.00`]: `ClimateControl 1.0` registers `GetOutgoingWeather` at opcode `15855`; on cold start indoors it returned a non-null outgoing weather (`o0nul=0`; exact form identity not printed by this probe), and after immediate `ForceWeather ... 1` transitions it did not retain the prior weather (`o1eq0=0,o2eq1=0`), whereas after `SetWeather rDust 0` (while `pct3=1.00` indoors) `o3eq2=1`.
+- **Top-15 Real-Mod Review Live Observations (`GetOutgoingWeather`, 2026-12-28)** [observed 2026-12-28, Fallout: New Vegas 1.4.0.525 (`040020D0`) + `xNVSE 6.4.9` + `JIP LN NVSE 57.30 (5730)` + `ClimateControl 1.0`, 10 official base masters, exterior worldspace start cell, isolated clean-room staging (`harness.py emit`), catalog `tools/capture/nvse/catalogs/fix_outgoing_weather_20261228.json`; no DLL, PDB, or third-party source consulted, probe `fix_ow_01_getoutgoingweather`: `PROBE|fix_ow_01_getoutgoingweather|op=15855|s0(001237D7/001237D7,1.00)|fw0(000154E5/000154E5,1.00)|fw1(000FFC88/000FFC88,1.00)|swi(000FFC88/000FFC88,1.00)|sw1(000E3792/000FFC88,0.31)`]: `ClimateControl 1.0` registers `GetOutgoingWeather` at opcode `15855` (`0x3DEF`); on cold start (`s0`) and after settled `ForceWeather 0` (`fw0`), instant `ForceWeather 1` (`fw1`), and same-frame `SetWeather 0` (`swi`, all `pct=1.00`), `GetOutgoingWeather` returns the current shown weather, and during an active `SetWeather` blend (`sw1`, `pct=0.31`) it returns the prior outgoing weather while `GetCurrentWeather` reports the newly requested incoming weather (matching the settled prior form and new target form recorded in the verbatim `PROBE|` line). NVForever (`crates/fnv-game/src/weather.rs` and `crates/fnv-extender/src/nvse_small.rs`) matches both settled and mid-transition behaviors.
 
 [design, #9207] The engine's menus read two of the Command Extender's switches from
 the table's row above (`MenuModel::quantity_suffix`, `MenuModel::transfer_off`, copied
@@ -331,11 +336,12 @@ not the Cloud Upgrade NVSE plugin's implementation**.
   - `[design: NVForever's own cloud speed modulation formula and mapping, not the Cloud
     Upgrade NVSE plugin's]` Parsed values are clamped (`Speed` `0..=10000`, `MaxSpeed`
     `0..=50`, `SubSpeed` `0..=50`, `Volatility`/`SubVolatility` `0..=100`). Effective
-    layer scroll scale is `(Speed / 100.0) * SubSpeed` capped at `MaxSpeed`. Because
-    vanilla WTHR horizon layers commonly store `ONAM` speed `0`, active
-    `CloudUpgrade.ini` uses a fallback base rate of `32 * CLOUD_SCROLL_PER_UNIT` for
-    `ONAM == 0` layers (while `Speed == 0`, `MaxSpeed == 0`, or `SubSpeed == 0` stops the
-    layer). Non-zero `Volatility * SubVolatility` applies NVForever's own smooth, bounded
+    layer scroll scale is `(Speed / 100.0) * SubSpeed` capped at `MaxSpeed`. An
+    `ONAM == 0` layer stays still, as without the INI (`Speed == 0`, `MaxSpeed == 0`, or
+    `SubSpeed == 0` stops the others) [observed: 2026-12-03, Nuclear Sunset, Desert
+    Natural Weathers' whole-sky panoramas on ONAM-0 layer 0 of FalloutWeather8 and
+    NVColoradoRiverWeather; an earlier fallback rate of `32 * CLOUD_SCROLL_PER_UNIT`
+    scrolled them, and after about 15 minutes their rim showed as a seam overhead]. Non-zero `Volatility * SubVolatility` applies NVForever's own smooth, bounded
     cosine speed modulation (`amplitude = 0.5 * vol / (vol + 5.0)`, distinct per-layer
     periods `[180, 145, 115, 90]` s, peak rate capped at `base * MaxSpeed`) integrated
     analytically in `f64` so UV scroll offsets remain monotonic, stateless, deterministic,
@@ -405,7 +411,7 @@ never consulted.
 - **Ignition:** when exposure reaches `fIgnitionThreshold`, the closest burning source's
   active fire magic item (all effects when all are fire-resisted, else only its
   fire-resisted effect indices) is applied to the victim with the source's caster
-  (falling back to the burning actor) and triggers `OnFire` combat lines [hypothesis;
-  design].
+  (falling back to the burning actor) [hypothesis; design]. No `OnFire` line is said
+  (combat-dialogue.md §5, #10477).
 - **Scope note:** verified with synthetic unit and integration controls in `fnv-game`;
   original-game comparison with the installed plugin remains separate acceptance work.

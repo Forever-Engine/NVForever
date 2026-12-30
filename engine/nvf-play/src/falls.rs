@@ -87,7 +87,7 @@ impl Default for FallRules {
 }
 
 impl FallRules {
-    /// From the load order's settings, with the defaults above.
+    /// From the settings as they are now, with the defaults above.
     pub fn from_world(w: &fnv_sim::World) -> FallRules {
         let d = FallRules::default();
         FallRules {
@@ -118,6 +118,8 @@ struct Airborne {
 pub struct Falls {
     open: HashMap<u32, Airborne>,
     rules: Option<FallRules>,
+    /// The `World::settings_generation` `rules` were read at.
+    rules_generation: u64,
     /// By worldspace: whether it is flagged "Don't Allow NPC Fall Damage".
     no_npc_damage: HashMap<u32, bool>,
     /// The player's character id ([`Falls::note_player`]).
@@ -161,6 +163,15 @@ pub fn leg_hit(leg: u16, damage: f32) -> fnv_game::combat::LimbHit {
 }
 
 impl Falls {
+    /// The fall damage settings, read again after a game setting changed.
+    fn rules_now(&mut self, w: &fnv_sim::World) -> FallRules {
+        let generation = w.settings_generation();
+        if std::mem::replace(&mut self.rules_generation, generation) != generation {
+            self.rules = None;
+        }
+        *self.rules.get_or_insert_with(|| FallRules::from_world(w))
+    }
+
     /// One physics step of character `id`. A ground contact ends the tracked fall
     /// and returns its height and airborne seconds.
     pub fn step(&mut self, id: u32, start_z: f32, s: &CharacterStep, dt: f32) -> Option<(f32, f32)> {
@@ -266,12 +277,12 @@ fn report_landings(mut fell: MessageReader<Fell>, mut sim: Option<ResMut<SimStat
 const FALL_DISMEMBER_LOCATIONS: [i32; 2] = [7, 10];
 
 fn landing_damage(script: Option<&mut ScriptState>, sim: &mut SimState, actor: FormId, rules: FallRules, height: f32, mult: f64) -> f32 {
-    crate::codemods::hook(script, sim, fnv_game::code_mod::Hook::FallDamage { actor }, rules.damage(height) * mult as f32)
+    crate::codemod_hooks::run_hook(script, sim, fnv_game::code_mod::Hook::FallDamage { actor }, rules.damage(height) * mult as f32)
 }
 
 /// Apply the falls' damage.
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
-pub(crate) fn hurt(
+pub fn hurt(
     mut falls: ResMut<Falls>,
     mut fell: MessageReader<Fell>,
     mut sim: ResMut<SimState>,
@@ -293,7 +304,7 @@ pub(crate) fn hurt(
         }
     }
     for f in fell.read() {
-        let rules = *falls.rules.get_or_insert_with(|| FallRules::from_world(&sim.world));
+        let rules = falls.rules_now(&sim.world);
         // The player's tweak: Endurance raises the safe height [design: docs/design/tweaks.md].
         let per = script.as_deref().and_then(|s| s.rt.as_ref()).map_or(0.0, |rt| rt.game.tweaks.fall_height_per_endurance);
         let rules = if per != 0.0 && f.actor == FormId::PLAYER_REF {
@@ -353,11 +364,11 @@ pub(crate) fn hurt(
         let r = apply_hit(script.as_deref_mut(), &mut sim, f.actor, dmg, info, &mut stats, &mut feedback, hud.as_deref_mut(), &mut messages, &[], false, None);
         match &r {
             Some(r) => info!(
-                "falls: {} lands from {:.0} units: {dmg:.1} fall damage, {:.1} dealt, health {:.0}/{:.0}{}",
+                "falls: {} lands from {:.0} units: {dmg:.1} fall damage, {:.1} dealt, health {}/{:.0}{}",
                 f.actor,
                 f.height,
                 r.dealt,
-                r.health,
+                fnv_game::combat::health_text(r.health),
                 r.max_health,
                 if r.immune { " (immune: god mode)" } else if r.died { ", dead" } else { "" }
             ),
@@ -396,18 +407,14 @@ mod tests {
 
     const DT: f32 = 1.0 / 60.0;
 
+    /// The settings kept between falls follow a script's change (#9723).
     #[test]
-    fn fall_damage_uses_the_code_mod_hook_after_landing_rules() {
-        let mut script = ScriptState::over_no_plugins();
-        let mut sim = crate::codemods::m3b_tests::sim();
-        let rules = FallRules::default();
-        let actor = FormId(20);
-        let height = 700.0;
-        let multiplier = 1.23456789;
-        let base = rules.damage(height) * multiplier as f32;
-        assert_eq!(landing_damage(Some(&mut script), &mut sim, actor, rules, height, multiplier).to_bits(), base.to_bits());
-        crate::codemods::m3b_tests::load_hooks(&mut script);
-        assert_eq!(landing_damage(Some(&mut script), &mut sim, actor, rules, height, multiplier), 12.25);
+    fn a_changed_setting_reaches_the_next_fall() {
+        let mut sim = crate::sim::test_world::sim(Vec::new(), Vec::new());
+        let mut falls = Falls::default();
+        assert_eq!(falls.rules_now(&sim.world), FallRules::default());
+        sim.world.change_setting("fJumpFallHeightMult", fnv_sim::settings::Setting::Float(0.5)).unwrap();
+        assert_eq!(falls.rules_now(&sim.world), FallRules { mult: 0.5, ..FallRules::default() });
     }
 
     fn step(z: f32, grounded: bool, landed: Option<f32>, swimming: bool) -> CharacterStep {
@@ -486,5 +493,28 @@ mod tests {
         f.step(3, 700.0, &step(690.0, false, None, false), DT);
         let (h, _) = f.step(3, 690.0, &step(0.0, true, Some(900.0), false), DT).expect("landed");
         assert!((h - 700.0).abs() < 1e-3);
+    }
+}
+
+#[cfg(feature = "test-support")]
+pub mod codemod_test_support {
+    use super::*;
+
+    pub fn check_falls(mut sim: SimState, load_hooks: fn(&mut ScriptState)) {
+        let mut script = ScriptState::over_no_plugins();
+        let rules = FallRules::default();
+        let actor = FormId(20);
+        let height = 700.0;
+        let multiplier = 1.23456789;
+        let base = rules.damage(height) * multiplier as f32;
+        assert_eq!(
+            landing_damage(Some(&mut script), &mut sim, actor, rules, height, multiplier).to_bits(),
+            base.to_bits()
+        );
+        load_hooks(&mut script);
+        assert_eq!(
+            landing_damage(Some(&mut script), &mut sim, actor, rules, height, multiplier),
+            12.25
+        );
     }
 }

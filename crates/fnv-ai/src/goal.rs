@@ -196,13 +196,21 @@ pub struct Find {
 /// What a Use Item At package has its actor do [documented: Category:Packages "Use
 /// Item: Idles play at idle location"; Combat Package Flags, "travel behavior on the way
 /// to the fire location"]: go to the object the package names (or the nearest of its
-/// kind in the area) and use it: sit on furniture, stand at a marker facing its way, or
-/// use an item it carries [hypothesis for the kinds; packages.md §3.1].
+/// kind in the area) and use it: sit on furniture, activate an activator, stand at a
+/// marker facing its way, or eat, drink or otherwise use up an item at the location, one it
+/// carries or one it finds [hypothesis for the kinds; packages.md §3.1].
 #[derive(Debug, Clone, PartialEq)]
 pub struct UseAt {
+    /// Where it uses an item, and goes with nothing to use (the package's location 1).
     pub at: Box<Goal>,
+    /// Where it looks: round location 2 when the package has one, else round location 1
+    /// [hypothesis for location 2; #7376].
     pub area: Area,
     pub wanted: Wanted,
+    /// Allow Killing, Allow Stealing and Allow Buying, as a [`Find`]'s (#7376).
+    pub kill: bool,
+    pub steal: bool,
+    pub buy: bool,
     /// "Sit Down": only furniture to sit on is chosen [hypothesis].
     pub sit_down: bool,
 }
@@ -906,8 +914,24 @@ fn use_at(game: &Game, nav: &NavGraph, actor: FormId, def: &PackageDef) -> Goal 
         Ok(x) => x,
         Err(g) => return g,
     };
+    // The area of location 2 instead, unless that is "at package location" or a place that
+    // is not there [design].
+    let area = def
+        .location2
+        .filter(|l| l.kind != LocationKind::AtPackageLocation)
+        .and_then(|l| place_and_area(game, nav, actor, Some(&l)).ok())
+        .map_or(area, |(_, area)| area);
+    use fnv_game::package::type_flags as t;
     match wanted(game, actor, def) {
-        Ok(wanted) => Goal::UseAt(UseAt { at: Box::new(at), area, wanted, sit_down: def.sit_down() }),
+        Ok(wanted) => Goal::UseAt(UseAt {
+            at: Box::new(at),
+            area,
+            wanted,
+            kill: def.search_flag(t::ALLOW_KILLING),
+            steal: def.search_flag(t::ALLOW_STEALING),
+            buy: def.search_flag(t::ALLOW_BUYING),
+            sit_down: def.sit_down(),
+        }),
         Err(g) => g,
     }
 }
@@ -971,6 +995,20 @@ pub fn on_reachable_floor(reach: f32, dz: f32) -> bool {
     reach.is_infinite() || dz.abs() < SAME_FLOOR
 }
 
+/// A package's place as one reference: a specific one, or the actor's linked
+/// reference [observed: the crucified Powder Gangers of Nipton (vNiptonSurvivorCrucifix
+/// and its kin) have a Travel package to "Near linked reference", linked to their
+/// crosses (NVCrucifixFurniture), and their script restrains them once GetSitting is
+/// 3 (NiptonCrucifiedVictimScript); owner's playtest list 7 item 34: they got off the
+/// crosses].
+pub(crate) fn named_reference(game: &Game, actor: FormId, kind: LocationKind) -> Option<FormId> {
+    match kind {
+        LocationKind::NearReference(Some(r)) => Some(r),
+        LocationKind::NearLinked => game.linked_ref(actor),
+        _ => None,
+    }
+}
+
 /// The furniture a package gives an actor that has arrived at `at`, if any:
 /// - the package's location, when that reference (or the linked reference it names) is
 ///   furniture [observed: under Travel
@@ -997,18 +1035,7 @@ pub(crate) fn package_furniture_at_goal(game: &Game, held: &crate::furniture::He
     let flags = |r: FormId| refs.get(r).and_then(|p| game.data.furniture.get(&p.base)).copied();
     let free = |r: &FormId| held.open(game, eligibility, *r);
     let loc = def.location?;
-    // The package's place as one reference: a specific one, or the actor's linked
-    // reference [observed: the crucified Powder Gangers of Nipton (vNiptonSurvivorCrucifix
-    // and its kin) have a Travel package to "Near linked reference", linked to their
-    // crosses (NVCrucifixFurniture), and their script restrains them once GetSitting is
-    // 3 (NiptonCrucifiedVictimScript); owner's playtest list 7 item 34: they got off the
-    // crosses].
-    let place_ref = match loc.kind {
-        LocationKind::NearReference(Some(r)) => Some(r),
-        LocationKind::NearLinked => game.linked_ref(actor),
-        _ => None,
-    };
-    if let Some(r) = place_ref {
+    if let Some(r) = named_reference(game, actor, loc.kind) {
         if flags(r).is_some() {
             return (free(&r) && eligibility.fits_assigned(game, actor, r)).then_some(r);
         }

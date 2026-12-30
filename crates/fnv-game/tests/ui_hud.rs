@@ -641,7 +641,7 @@ fn bar_copies_follow_captured_tick_and_condition_widths() {
 
 fn prompt(height: f64) -> ui_hud::Prompt {
     ui_hud::Prompt {
-        name: "Goodsprings Settler".into(),
+        name: "Dustyhollow Settler".into(),
         weight: "--".into(),
         value: "--".into(),
         empty: false,
@@ -663,7 +663,7 @@ fn prompt_and_reticle_copies_change_and_keep_absent_strings() {
     input.frame.prompt = Some(prompt(42.0));
     ui_hud::write(&mut ui, all_shown(), &input);
     ui.update();
-    for (i, value) in ["VAL", "--", "WG", "--", "[EMPTY]", "Locked", "Goodsprings Settler", "Talk"].iter().enumerate() {
+    for (i, value) in ["VAL", "--", "WG", "--", "[EMPTY]", "Locked", "Dustyhollow Settler", "Talk"].iter().enumerate() {
         assert_eq!(ui.get_string(&format!("HUDMainMenu/Info/*:{}/string", i + 1)).as_deref(), Some(*value));
     }
     for i in [5, 6] {
@@ -678,7 +678,7 @@ fn prompt_and_reticle_copies_change_and_keep_absent_strings() {
     assert_eq!(ui.get_float("HUDMainMenu/ReticleCenter/*:0/depth"), Some(1.0));
     ui_hud::write(&mut ui, Shown { info: false, ..all_shown() }, &texts());
     ui.update();
-    assert_eq!(ui.get_string("HUDMainMenu/Info/*:7/string").as_deref(), Some("Goodsprings Settler"));
+    assert_eq!(ui.get_string("HUDMainMenu/Info/*:7/string").as_deref(), Some("Dustyhollow Settler"));
     assert_eq!(ui.get_string("HUDMainMenu/Info/*:8/string").as_deref(), Some("Talk"));
     assert_eq!(ui.get_float("HUDMainMenu/Info/*:7/visible"), Some(0.0));
     assert_eq!(ui.get_string("HUDMainMenu/ReticleCenter/reticle_center/filename").as_deref(), Some("plain.dds"));
@@ -717,6 +717,29 @@ fn radiation_pointer_follows_the_paired_capture_range_only_while_shown() {
         ui.update();
         assert_eq!(ui.get_float("HUDMainMenu/RadiationMeter/radiation_pointer/x"), Some(x));
     }
+}
+
+/// #9765: a place the player has been to shows the filled triangle, one not found yet the
+/// template's own picture, also when a slot changes from one to the other.
+#[test]
+fn a_found_place_is_drawn_filled_on_the_compass() {
+    use ui_hud::{CompassMark, MarkKind};
+    let mut ui = copy_tree(&[]);
+    let mut input = texts();
+    let mark = |kind, heading| CompassMark { kind, heading, distance: 1.0 };
+    let shown = |ui: &Ui, i: usize| {
+        let tile = ui.find_tile(&format!("HUDMainMenu/HitPoints/compass_window/compass_icon_group:1/*:{i}")).unwrap();
+        ui.tile(tile).get("filename").map(|v| v.text().to_string()).unwrap_or_default()
+    };
+    input.frame.marks = vec![mark(MarkKind::Place, 100.0), mark(MarkKind::Found, 120.0)];
+    ui_hud::write(&mut ui, all_shown(), &input);
+    let hollow = shown(&ui, 0);
+    let filled = "Interface\\HUD\\glow_hud_compass_landmark_discovered.dds";
+    assert_ne!(hollow, filled);
+    assert_eq!(shown(&ui, 1), filled);
+    input.frame.marks = vec![mark(MarkKind::Found, 100.0), mark(MarkKind::Place, 120.0)];
+    ui_hud::write(&mut ui, all_shown(), &input);
+    assert_eq!((shown(&ui, 0), shown(&ui, 1)), (filled.to_string(), hollow));
 }
 
 #[test]
@@ -912,7 +935,7 @@ fn prompt_item_empty_and_lock_copies_match_the_captured_paths() {
     let mut input = texts();
     let mut p = prompt(42.0);
     p.item = true;
-    p.name = "9mm Pistol".into();
+    p.name = "7mm Pistol".into();
     p.weight = "1.5".into();
     p.value = "100".into();
     input.frame.prompt = Some(p.clone());
@@ -1128,12 +1151,16 @@ fn script_moved_info_and_reticle_positions_persist_until_screen_or_scale_changes
     // One-shot script relocation (e.g. moving HUDMainMenu/Info offscreen to replace the prompt).
     assert!(ui.set_float("HUDMainMenu/Info/x", -5000.0));
     assert!(ui.set_float("HUDMainMenu/ReticleCenter/x", -5000.0));
+    // A mod that shows the corner messages itself moves the original's off the screen once.
+    assert!(ui.set_float("HUDMainMenu/Messages/y", -2000.0));
     for _ in 0..3 {
         ui_hud::write(&mut ui, all_shown(), &texts());
         ui.update();
     }
     assert_eq!(ui.get_float("HUDMainMenu/Info/x"), Some(-5000.0));
     assert_eq!(ui.get_float("HUDMainMenu/ReticleCenter/x"), Some(-5000.0));
+    assert_eq!(ui.get_float("HUDMainMenu/Messages/y"), Some(-2000.0));
+    assert_eq!(ui.get_float("HUDMainMenu/Messages/x"), Some(25.0));
     // A screen-size change recomputes the layout and updates the coordinates.
     screen(&mut ui, 1920.0, 1080.0);
     ui_hud::write(&mut ui, all_shown(), &texts());

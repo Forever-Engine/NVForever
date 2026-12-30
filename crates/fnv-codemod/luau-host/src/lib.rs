@@ -89,6 +89,12 @@ mod bindings {
             "nvforever:api/events-v031@0.3.1": nvforever_codemod::v031::events_v031,
             "nvforever:api/audio-3d-ext@0.3.1": nvforever_codemod::v031::audio_3d_ext,
             "nvforever:api/spatial-query-ext@0.3.1": nvforever_codemod::v031::spatial_query_ext,
+            "nvforever:api/game-controls@0.3.1": nvforever_codemod::v031::game_controls,
+            "nvforever:api/player-melee@0.3.1": nvforever_codemod::v031::player_melee,
+            "nvforever:api/viewmodel@0.3.1": nvforever_codemod::v031::viewmodel,
+            "nvforever:api/ai-pursuit@0.3.1": nvforever_codemod::v031::ai_pursuit,
+            "nvforever:api/player-barrier@0.3.1": nvforever_codemod::v031::player_barrier,
+            "nvforever:api/player-weapons@0.3.1": nvforever_codemod::v031::player_weapons,
             "nvforever:api/world-sim-ext@0.3.1": nvforever_codemod::v031::world_sim_ext,
             "nvforever:api/actor-query@0.3.1": nvforever_codemod::v031::actor_query,
             "nvforever:api/render-ext@0.3.1": nvforever_codemod::v031::render_ext,
@@ -111,6 +117,15 @@ mod bindings {
             "nvforever:api/vfx-render-v04@0.4.0": nvforever_codemod::v04::vfx_render_v04,
             "nvforever:api/anim-ik-v04@0.4.0": nvforever_codemod::v04::anim_ik_v04,
             "nvforever:api/dialogue-v04@0.4.0": nvforever_codemod::v04::dialogue_v04,
+            "nvforever:api/forms-v04@0.4.0": nvforever_codemod::v04::forms_v04,
+            "nvforever:api/content-v04@0.4.0": nvforever_codemod::v04::content_v04,
+            "nvforever:api/coop-revive-v04@0.4.0": nvforever_codemod::v04::coop_revive_v04,
+            "nvforever:api/second-action-v04@0.4.0": nvforever_codemod::v04::second_action_v04,
+            "nvforever:api/world-read-v04@0.4.0": nvforever_codemod::v04::world_read_v04,
+            "nvforever:api/lang-v04@0.4.0": nvforever_codemod::v04::lang_v04,
+            "nvforever:api/split-premades-v04@0.4.0": nvforever_codemod::v04::split_premades_v04,
+            "nvforever:api/actor-control-v04@0.4.0": nvforever_codemod::v04::actor_control_v04,
+            "nvforever:api/screen-v04@0.4.0": nvforever_codemod::v04::screen_v04,
             "nvforever:api/events-v04@0.4.0": nvforever_codemod::v04::events_v04,
         },
     });
@@ -144,7 +159,7 @@ thread_local! {
 
 /// The manifest's API version as a comparable `(major, minor, patch)` tuple, so a
 /// check is "this version or newer" rather than a list a newer version falls
-/// through (#8471). Spellings are `0.1`, `0.2`, `0.3`, `0.3.1`, `0.4`.
+/// through (#8471). Spellings include `0.3.1`, `0.4` and `0.4.1`.
 fn api_version_tuple() -> (u32, u32, u32) {
     let v = nvforever_codemod::codemod::api_version();
     let mut parts = v.split('.');
@@ -169,7 +184,7 @@ fn is_v031_or_newer() -> bool {
 }
 
 fn is_v04() -> bool {
-    nvforever_codemod::codemod::api_version() == "0.4"
+    api_version_tuple() >= (0, 4, 0)
 }
 
 impl ScriptHost {
@@ -510,6 +525,33 @@ impl Guest for GuestHost {
                     "on_event_v04",
                     move |lua| {
                         let t = api_v04::event_v04_to_lua(lua, e)?;
+                        Ok(MultiValue::from_iter([LuaValue::Table(t)]))
+                    },
+                    |_, _| Ok(()),
+                )
+            }));
+        }
+    }
+
+    fn on_second_action(target: u32) {
+        if is_v04() {
+            log_error(with_host(|host| {
+                host.callback(
+                    "on_second_action",
+                    move |_| Ok(MultiValue::from_iter([LuaValue::Number(f64::from(target))])),
+                    |_, _| Ok(()),
+                )
+            }));
+        }
+    }
+
+    fn on_coop_revive_event(e: nvforever_codemod::v04::CoopReviveEvent) {
+        if is_v04() {
+            log_error(with_host(|host| {
+                host.callback(
+                    "on_coop_revive_event",
+                    move |lua| {
+                        let t = api_v04::coop_revive_event_to_lua(lua, e)?;
                         Ok(MultiValue::from_iter([LuaValue::Table(t)]))
                     },
                     |_, _| Ok(()),

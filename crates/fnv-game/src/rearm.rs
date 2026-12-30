@@ -195,6 +195,9 @@ pub struct Fetch {
     pub since: f64,
     /// Standing for the pick-up idle until then (game time).
     pub busy_until: Option<f64>,
+    /// The least of its way that was left so far on this leg (game units), and since when
+    /// it has got no nearer (game time).
+    pub nearest: Option<(f32, f64)>,
 }
 
 /// What re-arming keeps. Not saved.
@@ -289,7 +292,8 @@ impl Game<'_> {
     /// `ammo_found`: ammunition for it is carried or within reach (ignored for a weapon
     /// that needs none).
     pub fn weapon_rank(&mut self, actor: FormId, weapon: FormId, condition: f32, ammo_found: bool) -> Option<Rank> {
-        let it = self.world.forms.item(weapon).filter(|i| i.kind == ItemKind::Weapon)?.clone();
+        let mut it: Item = (*self.world.resolve_item(weapon).filter(|i| i.kind == ItemKind::Weapon)?).clone();
+        it.weapon_damage = self.world.effective_weapon_damage(weapon);
         let restriction = self.combat_style(actor).map_or(0, |s| s.weapon_restrictions);
         let reach = crate::style_weapon::reach_of(self.data.weapon_anim_types.get(&weapon).copied());
         if !it.drawable || it.not_for_npcs || !it.can_hurt() || condition <= 0.0 || !crate::style_weapon::allowed(restriction, reach) {

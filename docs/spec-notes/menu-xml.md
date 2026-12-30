@@ -330,6 +330,16 @@ to `"RAD/SEC"` in `fnv_ui::strings::BUILT_IN` is [hypothesis] because no `GMST` 
 that Editor ID appears in the vanilla masters or MAPMO plugins. Load-order `GMST` overrides
 still take precedence.
 
+**Mod-derived `BUILT_IN` addition (`sKBColon`)** [hypothesis]: also outside the vanilla menu
+census. The mod Sleep Wait Hardcore Needs (Nexus `#85148`, version 3.0.1.0,
+`menus/prefabs/stentorious/sleepwaithardcoreneeds/sleepwaitmenu/swm_hardcoreneeds.xml`)
+writes each label of its Wait menu row as two unprefixed names side by side,
+`&sStatsFODAbbrev;&sKBColon;`, and places the number after it from the label's width. With
+no text for `sKBColon` the name itself was drawn, and the longer labels pushed the numbers
+into the next label and the Wait button. NVForever's text is `":"`, read from the setting's
+name and from its place between a word and its value; the original's own text for it has not
+been looked at.
+
 ## 3. Traits
 
 - A trait holds a number or a string; in the original it is both at once [documented:
@@ -362,7 +372,7 @@ docs/handoff/ui-tile-tree-tasks.md]: `x` `y` `width` `height` `depth` `alpha` `v
 
 ### 3.1.1 Layout interpretation (T5 part A)
 
-- [design] `nvf-play/src/tiles/layout.rs` produces screen-unit rectangles without
+- [design] `nvf-ui/src/tiles/layout.rs` produces screen-unit rectangles without
   loading assets or drawing. A subtree root retains the contributions of all its
   ancestors. Hidden items remain in the result with `visible = false`.
 - [hypothesis] `x` and `y` add to the parent's top-left; missing values are zero.
@@ -379,7 +389,9 @@ docs/handoff/ui-tile-tree-tasks.md]: `x` `y` `width` `height` `depth` `alpha` `v
   message-menu.md §3, barter-menu.md §7), and the list's highlight box, alpha 40, draws
   its lines at full strength. Until T15a it multiplied through as the other tiles' does,
   which hid those texts. [design] The exception now applies only while a T15 menu is
-  switched on (`tiles::interface_screen`, the same gate as interface `screen()` units).
+  switched on (`tiles::interface_screen`). The switches decide it, not whether such a menu is
+  up as for `screen()`'s units (§4.2, #9909): it is how a file is read, and HUD mods' texts
+  would otherwise go whenever a menu closed.
   With both T15 menus off, including the tile HUD alone, hotrect alpha still multiplies
   through mod HUD tiles and other layouts as before T15a. Applying the exception
   unconditionally is a candidate for its own PR.
@@ -396,7 +408,7 @@ docs/handoff/ui-tile-tree-tasks.md]: `x` `y` `width` `height` `depth` `alpha` `v
   yellow px, `mean_rgb [157.29, 157.29, 0.0]`) identically (`GetUIFloat` confirmed
   `alpha=0` on the three `alpha=0` parents). A parent `<rect>`'s `alpha` is not passed to
   its children regardless of `locus` or color traits. [design] In
-  `nvf-play/src/tiles/layout.rs`, apply this `<rect>` non-propagation in
+  `nvf-ui/src/tiles/layout.rs`, apply this `<rect>` non-propagation in
   `layout_hud_overlay` (`Locus::ExplicitFalse`, fixing HUD overlays such as Loot Menu for
   FNV, Nexus `#61723`, `menus\prefabs\lootmenu\text_box.xml`, no DLL or source consulted)
   while leaving standard `layout()` (`Locus::Additive`) and `layout_by_locus()`
@@ -519,10 +531,12 @@ NVForever's own HUD, from the layout of §3.1.1. What it takes the traits to mea
   comparison over the test install (2026-10-29, overlays [observed]): vanilla 0 tiles,
   Clean Vanilla Hud's loose HUD 0, Vanilla UI Plus 5, its `VUI+` outline tiles in the
   prompt box.
-- [design] A `rect` draws a filled box only when it sets `red`, `green` or `blue`
-  itself; otherwise it only places its children. `nif`, `radial` and `window` tiles,
-  and empty pictures and strings, draw nothing in v1 (the whole HUD's drawing draws
-  `nif` tiles, §3.1.3).
+- [observed: `tools/capture/hotrect_fill_probe.py`, §3.1.1: `P6791_RectCtrl:
+  non_black=0/4294 magenta=0/4294`] A `rect` never draws a filled box even when it sets
+  `red`, `green` or `blue` itself (those traits are only inherited by children); it only
+  places its children. Leaf non-target `hotrect` tiles with explicit alpha and colour
+  draw filled boxes (§3.1.1). `nif`, `radial` and `window` tiles, and empty pictures and
+  strings, draw nothing in v1 (the whole HUD's drawing draws `nif` tiles, §3.1.3).
 - [design] An `image` is its `filename` stretched over its box: the piece of
   `interfaceshared.tai` of that file name when the atlas has it, else the file under
   `textures\` (`interface::Pictures`). Another `.tai` named by `texatlas`, and `zoom`,
@@ -568,11 +582,12 @@ NVForever's own HUD, from the layout of §3.1.1. What it takes the traits to mea
   `draw::measure` gives that height (`tallest_glyph` + (lines - 1) × `line_pitch`; until
   this change lines × the font's size); the layout uses it for a text tile without its
   own `height` (§3.1.1). In the HUD's mod text sizing pass, the code publishes
-  height for clipped runtime template rows and for injected text with no clipping
-  ancestor [design: #5471 and #5803, hud.md]. When an ancestor enables clipping,
-  remove the injected text's engine-owned height, preserving authored and script-owned
-  heights. Measure an absent height again once no ancestor clips. The HUD checks
-  injected sizing after scripts settle and evaluates dependent expressions before
+  height for clipped runtime template rows and unclipped injected text [design:
+  #5471 and #5803, hud.md]. [design] Text from loose HUD files, including a replacement
+  `hud_main_menu.xml`, also gets a measured height when unclipped or directly under a
+  clipping parent. When clipping makes injected or loose text ineligible, remove only
+  the engine-owned height. Keep authored and script-owned heights. Measure again when
+  eligible. The HUD checks sizing after scripts settle and evaluates dependencies before
   drawing if sizing changed.
 - [hypothesis] Colour: a tile's own `systemcolor`; else its own non-black
   `red`/`green`/`blue` when it sets any; else the nearest tile above's `systemcolor` (so
@@ -634,6 +649,10 @@ stands unchanged: every picture stretched, the shared atlas only.
   at 100, from the box's top left, cut to the box: the compass window (345 x 64, zoom 100)
   then shows 345 of the 1024-texel strip, which turns 1024 units [observed: hud.md §14.4
   `filewidth` 1024, §14.5 the scale]. The anchor is not observed.
+- [design] With neither zoom nor tiling, stretch standalone `solid.dds` and
+  `solid_black.dds` over the box by file name. [hypothesis] The original fills the
+  box too. The layout in `generic_background.xml` uses the 8 × 8 texture over larger
+  boxes without zoom. Atlas pieces already stretch.
 - [hypothesis, T12c] No `zoom` (`draw::Fit::Natural`, `draw::placed`): an atlas piece
   is stretched over its box, a picture read from its own file stands at its texels' size
   (zoom's default 100) from the box's top left, cut to the box. The corner brackets'
@@ -776,7 +795,7 @@ What the traits mean, as read:
   turns counter-clockwise on the screen (the view's y runs down). Without the axis traits
   the point is the tile's top left (0, 0) [hypothesis: no file turns a tile without them].
 
-What the code does (`nvf-play/src/tiles/layout.rs` `Turn`, `tiles/draw.rs` `turned`):
+What the code does (`nvf-ui/src/tiles/layout.rs` `Turn`, `tiles/draw.rs` `turned`):
 
 - [design] Layout keeps the tile's unturned box and adds its turn (angle, and the point
   from the box's top left in interface units) to its item; none at angle 0 or an angle that
@@ -886,7 +905,58 @@ Shiftclicked, Ref, Input, Hotrect, Wheelmoved pages and "Tutorial: Understanding
   a ref to another trait is reported, not followed [design].
 - [documented: ClickMenuButton, SetOnMenuClickEventHandler] `Menu#<id>` names the tile
   of that `<id>` in the menu. [hypothesis] The first in file order when two share one.
-- [documented] Wheelmoved, Draggable (`dragx` …), Repeathorizontal: not built (T8 left
+- Observer check 90(f). [observed] 2026-12-27, original Fallout: New Vegas 1.4.0.525 (040020D0),
+  xNVSE 6.4.9, JIP LN NVSE 57.30 (5730), 1280×720 windowed,
+  GSProspectorSaloonInterior, isolated copy with 10 official masters (in order):
+  FalloutNV, DeadMoney, HonestHearts, OldWorldBlues, LonesomeRoad,
+  GunRunnersArsenal, CaravanPack, ClassicPack, MercenaryPack, TribalPack.
+  No DLL, PDB or third-party source consulted.
+
+  Probes in `tools/capture/nvse/catalogs/issue10351_ui_drag_traits.json`.
+  The original runners used SetCursorPos x y 1 (XML units), Win32 left-button
+  input and WriteStringToFile. For console-only replay, run each ID's GetUIFloat
+  and PrintToConsole lines separately at the indicated phase in the open menu.
+  Supply the input yourself. The catalog neither drives the pointer nor writes files.
+
+  - v7 TraitMenu (1084), scrollbar_vert_marker, parent Y 156: `vert_before`,
+    `vert_down0` at Y 179, `vert_drag90` at 269, `vert_after` on release.
+  - v8 TraitMenu LUM_ResetButton: `btn_hover`, `btn_down`, `btn_up`.
+  - v8 SleepWaitMenu (1012), scrollbar_horiz_marker, parent X 535.8:
+    `horiz_before`, `horiz_down0` at requested X 552.8, `horiz_drag140`
+    after moving right 140, `horiz_after` on release. The v7 Wait attempt
+    had no open menu. Only v8 supplies the horizontal evidence.
+
+  ```text
+  PROBE|vert_before|dsy=-1.0 dy=0.0 doy=0.0 y=0.0
+  PROBE|vert_down0|dsy=179.0 dy=23.0 doy=23.0 y=0.0
+  PROBE|vert_drag90|dsy=179.0 dy=113.0 doy=23.0 y=90.0
+  PROBE|vert_after|dsy=-1.0 dy=113.0 doy=23.0 y=90.0
+  PROBE|btn_hover|md=-999.0 mo=1.0 cl=0.0
+  PROBE|btn_down|md=-999.0 mo=1.0 cl=0.0
+  PROBE|btn_up|md=-999.0 mo=1.0 cl=0.0
+  PROBE|horiz_before|dsx=-1.0 dx=0.0 dox=0.0 md=-999.0 x=0.0
+  PROBE|horiz_down0|dsx=552.0 dx=17.0 dox=17.0 md=-999.0 x=0.0
+  PROBE|horiz_drag140|dsx=552.0 dx=157.0 dox=17.0 md=-999.0 x=140.0
+  PROBE|horiz_after|dsx=-1.0 dx=157.0 dox=17.0 md=-999.0 x=140.0
+  ```
+
+  Release reset only the start. Position stayed parent-relative and the
+  grab offset stayed fixed. Both v8 targets returned -999 for mousedown.
+- [design] Pointer::step publishes drag inputs before menu commands. Lists
+  use the grab point and step height. Wait selects the nearest marker centre
+  and writes hours minus one. Dialogue and MessageBox ignore marker drags.
+  Code sets the bar's `_current_value` and `_SetInCode` (1) for the next
+  value update. An intermediate XML drag calculation can change during that
+  update without replacing either write. Later explicit writes take precedence.
+  On a subsequent source change without a menu write, XML owns the value again.
+- [design] Capture the draggable event target on press. For each declared or locally
+  referenced axis, dragstartx/y holds the screen coordinate and dragoffsetx/y the
+  distance from the tile origin at press. Only dragx/y follows the cursor relative
+  to the parent. XML computes movement, e.g. dragy minus dragoffsety. Use the supplied
+  XML coordinates directly. Release, loss of eligibility or menu closure resets only
+  the starts to -1. Leave mousedown alone. [hypothesis] A drag operand with a trait
+  and no src reads the tile itself. Referenced positions and offsets start at zero.
+- [documented] Wheelmoved, Repeathorizontal: not built (T8 left
   them; `wheelable` is the next step for lists).
 - [design] NVForever: `fnv_ui::input::hit` (the tile under a pointer in interface units,
   960 to the view's height as the tile renderer draws), `Pointer::step` (one frame:
@@ -943,7 +1013,7 @@ marked]:
 | `me()` | 1798 | the tile itself |
 | `sibling(name)` | 1660 | the tile of that name under the same parent |
 | `sibling()` | 2 | the tile just before it under the same parent |
-| `screen()` | 451 | the view: traits `width`, `height`, `cropx`, `cropy`, `resolutionconverter`, set by the engine. Width is 960 × window width/height, height 960 and `resolutionconverter` 960 / window height [observed: hud_menus capture 2026-10-31, three window sizes] (1280 x 720, 1920 x 1080 and 1280 x 1024). NVForever writes those interface units while `[UI] TileMenus` names a menu drawn from its file (`tiles::interface_screen`); otherwise the HUD's view in its own units, 960 / HUD scale high and as wide by the window's shape, with the converter divided by the scale (`tiles::write_hud_screen`): the units the HUD's mod tiles are drawn in, so a mod window placed by `screen()` keeps its corner and size on any window [design: #5767; before it, window pixels put such a window past the right edge and half as large again at 3440 x 1440]. It writes `cropx` and `cropy` only while `DialogMenu` draws a conversation (dialogue-menu.md §6.2) [design]. `fnvtool ui tree --screen` writes the size it is given [design] |
+| `screen()` | 451 | the view: traits `width`, `height`, `cropx`, `cropy`, `resolutionconverter`, set by the engine. Width is 960 × window width/height, height 960 and `resolutionconverter` 960 / window height [observed: hud_menus capture 2026-10-31, three window sizes] (1280 x 720, 1920 x 1080 and 1280 x 1024). NVForever writes those interface units only while a menu drawn from its file is up (`tiles::interface_menu_up`: the open menu, the one under it, a conversation or the engine's prompt, each by its own `[UI] TileMenus` switch, the Pip-Boy's menus as one, the "How many?" prompt by `InventoryMenu`'s too, and a conversation also with `DialogMenu` off once a script has asked for that menu, whose tree is then written, #6541) or the pause or main menu is [design: #9909; before it the switches alone decided, on all through play by default, so a mod's crosshair centred by `screen()` stood at the HUD scale times the middle]. A menu that opens in the middle of a frame gets them at once, before its open callbacks (`ui_loading::raise_menu_screen`), the HUD keeping its last pieces for that frame (`tiles::hud_held`), and one that closes in the frame it opened in gives the HUD's view back at once. Under the live Pip-Boy and one going down the HUD is on screen and its view stays, so at a HUD scale other than 100 % the pages' `_line_thickness` lines are thicker or thinner then; but while the "How many?" prompt is up over the live Pip-Boy the units are the menus', and the HUD, still on screen, keeps its last pieces until the prompt goes. The classic VATS screen writes its own view, at the menu scale, with the HUD on screen: where the HUD scale is another, a mod's HUD tile placed by `screen()` stands off its place meanwhile, as before #9909. Otherwise it is the HUD's view in its own units, 960 / HUD scale high and as wide by the window's shape, with the converter divided by the scale (`tiles::write_hud_screen`): the units the HUD's mod tiles are drawn in, so a mod window placed by `screen()` keeps its corner and size on any window [design: #5767; before it, window pixels put such a window past the right edge and half as large again at 3440 x 1440]. It writes `cropx` and `cropy` only while `DialogMenu` draws a conversation (dialogue-menu.md §6.2) [design]. `fnvtool ui tree --screen` writes the size it is given [design] |
 | `globals()` | 244 | `globals.xml`'s tile (`gloabls()`, once, read the same) |
 | `io()` | 242 | the menu the tile is in, whose traits the game's code reads and writes (barter reads `io()`'s `_IsContainerListSelected`, which its `<menu>` declares) |
 | `child(name)` | 148 | the child of that name; `child()` the first child |
@@ -1469,7 +1539,21 @@ What the original can settle (copied to docs/handoff/observer-checks.md):
 10. **The pointer functions with no menu, and on a tile without an id.**
     GetActiveUIComponentName, GetActiveUIComponentFullName and GetActiveUIComponentID in
     game mode with no menu open (ours: "", "" and -1), and over a target with no `<id>`
-    (ours: its name and -1); ClickMenuTile's return value.
+    (ours: its name and -1); `ClickMenuTile` return value and target-tile restriction
+    [observed 2026-12-28, Fallout: New Vegas 1.4.0.525 (`040020D0`) + `xNVSE 6.4.9` +
+    `JIP LN NVSE 57.30 (5730)` + `JohnnyGuitarNVSE 5.28 (528)` + `ShowOffNVSE 1.84 (184)` +
+    `SUP NVSE 8.55 (855)` + `ClimateControl 1.0`, 10 official base masters,
+    `GSDocMitchellHouse` (`0x00103DF9`), isolated clean-room staging (`harness.py emit`),
+    catalog `tools/capture/nvse/catalogs/review_grad_top15_real_mods_20261228.json`; no DLL,
+    PDB, or third-party source consulted, probe `t15_11_showskillmenu_and_clickmenutile`:
+    `PROBE|t15_11_showskillmenu_and_clickmenutile|sm(z0=0/m=0,z1=1/m=1027,busy=1,aft=0)|clk(miss=0,hud=0,non=0,tgt=1)`]:
+    returns `0` on missing paths, non-target HUD rects (`HUDMainMenu/HUDMainRect`), and
+    non-target menu text tiles (`LUM_Headline_Title`), and `1` on a direct target `<hotrect>`
+    (`LUM_ResetButton`), matching NVForever (`crates/fnv-game/src/ui_functions.rs`). However,
+    `t15_11` only verified return values `0`/`1`, not that the click caused a menu effect,
+    and hidden-target activation and child-of-target-`<hotrect>` resolution supported by
+    `ui_functions.rs` remain [hypothesis] (not exercised by `t15_11`), so `ClickMenuTile`
+    stays `review`.
 11. **Where MCM's shorthands point** (#976). With MCM installed and a mod's page open,
     GetUIFloat on `StartMenu/MCM/*:1/*:1/_optionID` and on
     `StartMenu/MCM/MCM_Options/Option1/_optionID`, and `GetMCMFloat 1 1 "_optionID"`,
@@ -1871,8 +1955,15 @@ power of two (`256`, `512`, `1024`, `2048`) [design], driving both the render-ta
 `textureSize`, or specifies a non-finite / `< 1` / invalid value, NVForever defaults to
 `1024` so unmodded vanilla behavior is unchanged [design].
 
+Interiors with rooms [design, #8923]: NVForever hides the rooms the player's eye does not
+see (level-design.md §3) by moving their meshes to a render layer of their own. The
+minimap's camera draws that layer too, as it looks from above: the picture had lost the
+walls and floors of every room but those in the player's view. [observed: Fallout3.esm,
+SpringvaleSchool02, the cell of the report] the cell has 7 room markers and 5 portals.
+[hypothesis] That the original's plugin draws those rooms too was not checked.
+
 Placement on wide windows [design, #5767]: the window is laid out as the HUD's other mod
-tiles, in the HUD's interface units, with `screen()` written in those units
+tiles, in the HUD's interface units, with `screen()` written in those units while no menu is up
 (`tiles::write_hud_screen`, §4.2's `screen()` row), so a window anchored to a corner by
 `screen()` stays in that corner at its size at 21:9 and 32:9 as at 16:9 (tested with a
 synthetic layout, not the mod's file). `nvforever::minimap_render` logs the window's box
@@ -1884,19 +1975,69 @@ minimap: window at …"). Open: that this is the fault in report R-JF4JSXE5 is a
 tile's visibility and move it off-screen for a rendering path that depends on
 `Depth Resolve`. The third-party XML interaction is unverified in the original game.
 
-[design] While `Depth Resolve` is absent from NVForever's `PLUGINS` registry, startup
-temporarily disables only an enabled UIO entry that matches all three identifiers:
-`stentorious\realtimepipboymap\modernminimap.xml` as the include,
-`menus\prefabs\stentorious\modernminimap\main.xml` as a prefab target, and
-`modernminimap` as the tile. The HUD prefab retains its layout and other injections
-still apply. This temporary compatibility exception is NVForever behavior, separate
-from original-game behavior. No mod DLL or source code was consulted. The loader
-tests use synthetic XML and trait values.
+[observed: Realtime Pip-Boy Map v1.4.2 (<https://www.nexusmods.com/newvegas/mods/92277>),
+Script Runner input `ln_RealtimePipBoyMap.txt` lines 30–37, inspected as text on
+2026-12-27] The startup check treats a missing Modern Minimap dependency separately.
+Its Depth Resolve warning covers installed versions below 131 and excludes the absent
+result (-1). This is a file observation; original-game rendering remains unverified.
+
+[design] Apply enabled UIO injections in normal order and run matching Script
+Runner files on each applicable load. The former workaround disabled one
+prefab override by name and skipped its initialization file. Neither loader
+should infer dependency requirements from filenames, tile names or placement.
+Leave unknown plugin versions absent (see ext-version.md §4). Synthetic tests
+cover an off-screen override, an independent injection, repeated loads and
+the cases without an override or UIO.
 
 [hypothesis] The plugin's camera is orthographic with north up. This has not been observed
-in the original game. Open: the plugin's exact look (classic mode's shading, interiors
-under a ceiling 10,000 over the player) and any other INI settings future versions may add
-are not read; the picture is the lit scene from above.
+in the original game.
+
+[design] Orthographic scale check for the contract above. For a half-extent
+H, a square texture of N texels maps a world displacement d along a camera axis
+to d × N / (2H) texels. Drawing the texture at twice the window width W
+therefore gives d × W / H interface units, the same scale as the marker
+displacement. The clip exposes H world units across the window. Camera
+clearance changes the depth slice only. A second zoom, a perspective field of
+view or a room-dependent fit would break this correspondence. The projection
+onto a model uses the already laid out crop (see `held-ui-projection-state.md`).
+
+[design] A local picture must use the same coordinate basis as its
+origin displacement. In the existing tile adapter, the optional cell angle
+is in degrees. Rotate the capture axes so a displacement (x, y) projects to
+(x cos a − y sin a, x sin a + y cos a) before the screen Y inversion. Leave
+the subsequent picture turn and icon layout to the menu. An absent or
+non-finite angle gives north-up. This choice concerns presentation only.
+It makes no change to the reported cell rotation or the separate probe
+evidence in `jip-world-12.md`.
+
+[design] Interior ceiling clearance and scene-settle gating (`nvforever::minimap_render`):
+in interior cells (`Streamer::interior.is_some()`, falling back to `Location::interior`),
+`camera_for` caps `_CameraOffset` at `INTERIOR_MAX_OFFSET = 120.0` game units above the
+player's feet (just above standing eye height and strictly below low interior shack and
+standard 256-unit ceilings) so high offsets (`10000`, `200`) do not render unlit exterior
+roof/ceiling slabs above the room, while preserving smaller explicit offsets and full
+exterior offsets.
+`minimap_render::update` also defers rendering while a loading screen is active/held
+(`Loading::active() || Loading::world_held()`) or `Streamer::settled` is false, captures
+the `(Request, interior)` pose at staging activation so the camera stays fixed through
+settlement, renders into a separate staging `back` texture while `RuntimeImages` continues
+serving the last completed `front` texture, and uses a bounded `RenderSettle` heuristic
+(requiring at least 3 active frames and 2 consecutive fresh `PipelineGate::frames()` quiet
+samples with `busy == 0 && pending_uploads == 0`, or 3 main-world ticks when `PipelineGate`
+is absent) before swapping `back` into `front` and writing the captured
+`_MapOriginX`/`_MapOriginY`. [design] At the 90-frame limit, if no picture has
+been published yet, swap in the latest staging image with its captured origin even
+if some draws may still be missing. Later timeouts keep the previous front and its
+origin together. Both timeouts deactivate the camera for a 30-frame retry cooldown.
+
+[observed: #2418, Windows Vulkan, FalloutNV.esm, cold pipeline cache, smoke-dev]
+In minimap-rooms the first minimap view requested 34 additional pipelines. The last
+mesh pipeline took 4.930 s to compile, longer than the original four seconds from
+scheduled request to screenshot. The HUD still showed the placeholder at capture.
+The scenario checks publication before the later screenshot. Inspect the floor
+plan separately since publication alone cannot establish that every room drew.
+Open: the plugin's exact look (classic mode's shading) and any other INI settings future
+versions may add are not read; the picture is the lit scene from above.
 
 ## 12. BookMenu layout variants and JIP TextInput layout (`BookMenu`, `TextEditMenu`)
 
@@ -1977,3 +2118,26 @@ menu layouts.
   genericmenu` warning. Each menu's `<menu name="...">` entry (`path(name)`) and all 40
   `MENU_CLASSES` lookups (`code_path(code)`) are unchanged, and duplicate `<menu name="...">`
   collisions still emit `duplicate menu ...` warnings as before.
+
+### Pagination and pointer trait ownership
+
+- [documented] The GECK wiki [UI index](https://geckwiki.com/index.php/Category:User_Interface)
+  lists `pagecount`, `dragoffsetx` and `dragoffsety`. An XML read alone does not
+  establish a producer. [observed: Python BSA archive reader, FNV,
+  `Fallout - Misc.bsa`, XML structure only, installed TTW profile, archive
+  revision unknown] Book navigation compares against a paginated body text tile's
+  count. Both scrollbar axes subtract an offset from a drag coordinate. The button
+  prefab reads parent `mousedown` into a separate custom `_mousedown`. This is not
+  evidence that the two names are aliases.
+- [design] The viewer already paginates the loaded body. Its script-phase sync
+  lacked that result. Publish the measured number of individual pages on text
+  with `pagenum` copying the root body directly into `string`, regardless of
+  tile names. Use the next input pass after layout. Do not infer a total from a
+  list, an unrelated text block or an unmeasured book. Leave authored counts
+  alone and withdraw only our own writes when the source goes away.
+- [hypothesis] The offsets could be local grab distances, but the difference
+  alone does not establish either origin or release behavior (observer check 90f).
+  A parent read likewise leaves the ownership, encoding and duration of
+  `mousedown` unresolved. Retain ordinary XML evaluation for those names.
+  Probe both axes on a displaced parent and sample parent and target through
+  press, movement outside and release before adding pointer writes.

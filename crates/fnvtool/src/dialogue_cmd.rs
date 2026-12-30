@@ -271,6 +271,57 @@ fn quest_mix(l: &Loaded) -> Value {
     })
 }
 
+/// What the topic's quest list changes against the lines' stored order between quests of
+/// equal priority (dialogue.md §4 rule 2). For one topic: whether its lines are tried in
+/// another order, and the speakers its lines name (fixed speaker or `GetIsID`) for whom the
+/// first line that names them, other conditions aside, belongs to another quest: (speaker, line by the stored order,
+/// line now). `None`: the order is the stored one.
+type FirstLines = Vec<(FormId, FormId, FormId)>;
+
+fn quest_order(d: &GameData, t: FormId) -> Option<FirstLines> {
+    let mut stored = d.shared_lines.get(&t).or_else(|| d.topics.get(&t))?.clone();
+    stored.sort_by_key(|i| std::cmp::Reverse(d.line_priority(*i)));
+    let now = d.lines_tried(t);
+    if stored == now {
+        return None;
+    }
+    let mut speakers: BTreeSet<FormId> = BTreeSet::new();
+    for def in now.iter().filter_map(|i| d.infos.get(i)) {
+        speakers.extend(def.speaker);
+        speakers.extend(def.conditions.iter().filter_map(fnv_game::holotapes::is_id));
+    }
+    let first = |lines: &[FormId], s: FormId| {
+        lines.iter().copied().find(|i| d.infos.get(i).is_some_and(|x| fnv_game::holotapes::names(x, s)))
+    };
+    let quest = |i: FormId| d.infos.get(&i).and_then(|x| x.quest);
+    Some(
+        speakers
+            .into_iter()
+            .filter_map(|s| Some((s, first(&stored, s)?, first(&now, s)?)))
+            .filter(|&(_, was, now)| quest(was) != quest(now))
+            .collect(),
+    )
+}
+
+/// [`quest_order`] over every topic, the ones with the most speakers first.
+fn quest_order_summary(l: &Loaded) -> Value {
+    let d = &l.data;
+    let mut moved: Vec<(FormId, FirstLines)> = d.topic_defs.keys().filter_map(|&t| Some((t, quest_order(d, t)?))).collect();
+    moved.sort_by_key(|(t, s)| (std::cmp::Reverse(s.len()), *t));
+    let first_line = |t: FormId| {
+        let mut stored = d.shared_lines.get(&t).or_else(|| d.topics.get(&t)).cloned().unwrap_or_default();
+        stored.sort_by_key(|i| std::cmp::Reverse(d.line_priority(*i)));
+        stored.first() != d.lines_tried(t).first()
+    };
+    json!({
+        "topics_with_lines_of_several_quests": d.topic_quest_order.len(),
+        "tried_in_another_order_than_stored": moved.len(),
+        "with_another_first_line": moved.iter().filter(|(t, _)| first_line(*t)).count(),
+        "speakers_whose_first_line_is_another_quests": moved.iter().map(|(_, s)| s.len()).sum::<usize>(),
+        "topics": moved.iter().map(|(t, s)| json!({"topic": named(l, *t), "lines": d.lines_tried(*t).len(), "another_first_line": first_line(*t), "speakers": s.len()})).collect::<Vec<_>>(),
+    })
+}
+
 fn topic_row(l: &Loaded, t: &TopicDef, text: bool, detail: bool) -> Value {
     let d = &l.data;
     let lines = d.topics.get(&t.form).map(Vec::as_slice).unwrap_or_default();
@@ -309,6 +360,11 @@ fn topic_row(l: &Loaded, t: &TopicDef, text: bool, detail: bool) -> Value {
     if detail {
         row["removed_quests"] = names(l, &t.removed_quests);
         row["line_forms"] = json!(d.lines_tried(t.form).iter().map(|i| i.to_string()).collect::<Vec<_>>());
+        let line = |i: FormId| json!({"info": id(i), "quest": d.infos.get(&i).and_then(|x| x.quest).map(|q| named(l, q)), "priority": d.line_priority(i)});
+        row["quest_order"] = json!(quest_order(d, t.form).map(|s| s
+            .into_iter()
+            .map(|(who, was, now)| json!({"speaker": named(l, who), "stored_first": line(was), "listed_first": line(now)}))
+            .collect::<Vec<_>>()));
         row["shared_info_list"] = json!(t
             .shared_infos
             .iter()
@@ -335,6 +391,7 @@ fn topics(l: &Loaded, f: &Filter, top_level: bool, ty: Option<&str>) -> anyhow::
     let mut top_by_type: BTreeMap<String, u64> = BTreeMap::new();
     let mut priorities: BTreeMap<String, u64> = BTreeMap::new();
     let mut lines_hist: BTreeMap<String, u64> = BTreeMap::new();
+    let (mut named_only_shared, mut named_no_line_at_all) = (0u64, 0u64);
     let (mut named_n, mut no_lines, mut with_quests, mut qsti, mut rumors, mut dumb, mut shared_topics, mut shared, mut shared_known, mut shared_no_quest, mut several) =
         (0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64);
     let mut shared_elsewhere = 0u64;
@@ -358,6 +415,15 @@ fn topics(l: &Loaded, f: &Filter, top_level: bool, ty: Option<&str>) -> anyhow::
         }
         named_n += t.name.is_some() as u64;
         no_lines += (n == 0) as u64;
+        // A named player topic with no line of its own (#10550): offered through the lines it
+        // shares (INFC/INFX), or never when it shares none.
+        if n == 0 && t.name.is_some() && t.topic_type == topic_type::TOPIC {
+            if d.lines_tried(t.form).is_empty() {
+                named_no_line_at_all += 1;
+            } else {
+                named_only_shared += 1;
+            }
+        }
         with_quests += !t.quests.is_empty() as u64;
         qsti += t.quests.len() as u64;
         rumors += (t.flags & TopicDef::RUMORS != 0) as u64;
@@ -403,6 +469,8 @@ fn topics(l: &Loaded, f: &Filter, top_level: bool, ty: Option<&str>) -> anyhow::
             "with_quests": with_quests,
             "quest_entries": qsti,
             "without_lines": no_lines,
+            "player_topics_with_a_name_and_only_shared_lines": named_only_shared,
+            "player_topics_with_a_name_and_no_line_at_all": named_no_line_at_all,
             "lines_per_topic": count(&lines_hist),
             "most_lines": {"topic": named(l, max_lines.1), "lines": max_lines.0},
             "defined_in_several_plugins": several,
@@ -411,6 +479,7 @@ fn topics(l: &Loaded, f: &Filter, top_level: bool, ty: Option<&str>) -> anyhow::
             "greeting": d.greeting.map(|t| named(l, t)),
             "goodbye": d.goodbye.map(|t| named(l, t)),
             "quest_mix": quest_mix(l),
+            "quest_order": quest_order_summary(l),
             "subrecords": subrecord_census(l),
         },
         "listed": rows.len(),

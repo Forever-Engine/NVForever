@@ -219,6 +219,11 @@ fn perk_ranks_and_entries() {
     let mut g = game(&f);
     q(&mut g, "PlayerREF.SetPerkRank TestPerk 2");
     assert_eq!(n(&mut g, "PlayerREF.GetPerkRank TestPerk"), 2.0);
+    assert_eq!(n(&mut g, "PlayerREF.HasPerkRank TestPerk"), 2.0);
+    assert_eq!(n(&mut g, "GetPerkEntryCount TestPerk"), 2.0);
+    assert_eq!(n(&mut g, "GetNthPerkEntryType TestPerk 0"), 5.0);
+    assert_eq!(n(&mut g, "GetNthPerkEntryType TestPerk 1"), 1.0);
+    assert_eq!(n(&mut g, "GetNthPerkEntryType TestPerk 2"), 0.0);
     // Cut to the perk's 3 ranks; 0 and negative leave the rank unchanged
     // [observed: lu3 perkrank, b3_lut_13_set_perk_rank_clamp].
     q(&mut g, "PlayerREF.SetPerkRank TestPerk 9");
@@ -286,6 +291,10 @@ fn world_and_deprecated() {
     q(&mut g, "BaseAddItemHealth TestJunk 2 0.5 TestChest");
     let entries = g.world.base_entries(FormId(CONT)).unwrap();
     assert_eq!(entries.iter().map(|e| (e.item, e.count, e.extra.condition)).collect::<Vec<_>>(), vec![(FormId(MISC), 2, Some(0.5))]);
+    q(&mut g, "BaseRemoveItem TestJunk 1 TestChest");
+    assert_eq!(g.world.base_entries(FormId(CONT)).unwrap()[0].count, 1);
+    q(&mut g, "BaseRemoveItem TestJunk 3 TestChest");
+    assert!(g.world.base_entries(FormId(CONT)).unwrap().is_empty());
     // The event names called as functions give 2 and 3 [observed: lu3 events].
     assert_eq!(n(&mut g, "OnCellEnter") * 10.0 + n(&mut g, "OnCellExit"), 23.0);
 }
@@ -323,6 +332,73 @@ fn the_co_op_perks_are_offered_only_in_a_co_op_game() {
     g.coop_session = true;
     let sheet = fnv_game::levelup::PerkSheet::of_player(&mut g, 10);
     assert!(coop.iter().all(|p| sheet.perks.contains(p)), "both in a session");
+}
+
+/// A perk a code mod registered as "only in co-op" (`GameData::set_runtime_perk_coop_only`,
+/// Code Mods 0.4 `define-perk-v04`) is offered at a level-up only in a co-op game: a
+/// single player game lists what the original does.
+#[test]
+fn a_co_op_only_perk_is_offered_only_in_a_co_op_game() {
+    let f = fixture();
+    let mut g = game(&f);
+    let coop = FormId(0xFE7F_8001);
+    f.data.upsert_runtime_form_meta(coop, *b"PERK", Some("ModCoopPerk".into()), Some("Co-op Perk".into()), None);
+    f.data.upsert_runtime_perk(coop, fnv_game::data::PerkDef { name: "Co-op Perk".into(), min_level: 2, ranks: 1, playable: true, conditions: Some(Vec::new()), ..Default::default() });
+    f.data.set_runtime_perk_coop_only(coop, true);
+    let sheet = fnv_game::levelup::PerkSheet::of_player(&mut g, 10);
+    assert!(sheet.perks.contains(&FormId(PERK)), "the plugin's perk is offered");
+    assert!(!sheet.perks.contains(&coop), "no co-op perk out of a session");
+    g.coop_session = true;
+    assert!(fnv_game::levelup::PerkSheet::of_player(&mut g, 10).perks.contains(&coop), "offered in a session");
+    f.data.remove_runtime_form_meta(coop);
+    assert!(!f.data.perk_coop_only(coop), "the mark goes with the perk");
+}
+
+/// A perk a code mod registers (`GameData::upsert_runtime_perk`, the content registry's
+/// `define-perk`, #6540) is a PERK as a plugin's is: found by FormID and Editor ID,
+/// offered at a level-up from its least level, taken with ranks, read by the perk
+/// functions. When its mod takes it away it is no perk any more, and registering it
+/// again with the same values keeps no second copy.
+#[test]
+fn a_registered_perk_is_a_perk_until_its_mod_takes_it_away() {
+    use fnv_game::levelup::PerkSheet;
+    let f = fixture();
+    let mut g = game(&f);
+    let id = FormId(0xFE7F_8000);
+    let def = fnv_game::data::PerkDef { name: "Night Shift".into(), description: "Ours.".into(), min_level: 4, ranks: 2, playable: true, conditions: Some(Vec::new()), ..Default::default() };
+    let register = || {
+        f.data.upsert_runtime_form_meta(id, *b"PERK", Some("ModNightShift".into()), Some("Night Shift".into()), None);
+        f.data.upsert_runtime_perk(id, def.clone());
+    };
+    assert!(!f.data.is_perk(id) && !f.data.perk_ids().contains(&id));
+    register();
+    assert_eq!(f.data.perk(id), Some(&def));
+    assert_eq!(f.data.by_edid("ModNightShift"), Some(id));
+    let ids = f.data.perk_ids();
+    assert_eq!(ids.iter().filter(|p| **p == id).count(), 1);
+    assert!(ids.contains(&FormId(PERK)), "the plugins' perks are still listed");
+    // The level-up list: there from the start, to take from level 4.
+    assert!(PerkSheet::of_player(&mut g, 3).perks.contains(&id));
+    assert!(!PerkSheet::of_player(&mut g, 3).can_take(id));
+    assert!(PerkSheet::of_player(&mut g, 4).can_take(id));
+    // The perk functions.
+    assert_eq!(n(&mut g, "GetPerkLevel ModNightShift"), 4.0);
+    assert_eq!(n(&mut g, "PlayerREF.HasPerk ModNightShift"), 0.0);
+    q(&mut g, "PlayerREF.AddPerk ModNightShift");
+    assert_eq!(n(&mut g, "PlayerREF.HasPerk ModNightShift"), 1.0);
+    assert_eq!(g.player.perks.get(&id), Some(&1));
+    q(&mut g, "PlayerREF.AddPerk ModNightShift");
+    assert!(!PerkSheet::of_player(&mut g, 10).perks.contains(&id), "every rank taken");
+    // The mod unloads.
+    let kept = f.data.perk(id).map(|p| p as *const _);
+    f.data.remove_runtime_form_meta(id);
+    assert!(!f.data.is_perk(id) && !f.data.perk_ids().contains(&id));
+    g.player.perks.remove(&id);
+    assert!(!PerkSheet::of_player(&mut g, 10).perks.contains(&id));
+    // The next session registers it again: the same definition, not a new one.
+    register();
+    assert_eq!(f.data.perk(id).map(|p| p as *const _), kept);
+    f.data.remove_runtime_form_meta(id);
 }
 
 /// Session `SetPerkLevel`, `SetPerkFlag` (0 trait, 1 playable, 2 hidden), and

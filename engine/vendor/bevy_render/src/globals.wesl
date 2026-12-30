@@ -11,5 +11,12 @@ struct Globals {
     _webgl2_padding: f32,
     @if(NVF_SURFACE_WEATHER)
     // NVForever surface wetness and rain, packed as two UNORM16 values.
-    surface_weather: u32
+    surface_weather: u32,
+    // Byte 16 even without surface_weather (vec4 alignment). Weather starts at 32.
+    @if(NVF_CLOAK_VECTOR || NVF_SURFACE_WEATHER) cloak_lamp: vec4<f32>,
+    @if(NVF_SURFACE_WEATHER) weather_params: vec4<f32>,
+    @if(NVF_SURFACE_WEATHER) weather_grid: vec4<f32>,
+    @if(NVF_SURFACE_WEATHER) weather_cells: array<vec4<u32>, 256>,
+    @if(NVF_SURFACE_WEATHER) weather_impulses: array<vec4<f32>, 8>,
+    @if(NVF_SURFACE_WEATHER) weather_radii: array<vec4<f32>, 2>
 };
