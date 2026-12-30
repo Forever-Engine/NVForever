@@ -201,11 +201,26 @@ pub const MAX_PENDING_VOICES: usize = 32;
 /// Maximum simultaneous active codemod voice overlays [design].
 pub const MAX_ACTIVE_VOICES: usize = 64;
 
-fn push_pending_voice_bounded(queue: &mut Vec<CodemodVoiceRequest>, req: CodemodVoiceRequest) {
+struct QueuedVoice {
+    request: CodemodVoiceRequest,
+    goodbye: bool,
+}
+
+fn push_pending_voice_bounded(queue: &mut Vec<QueuedVoice>, request: CodemodVoiceRequest, goodbye: bool) {
     if queue.len() >= MAX_PENDING_VOICES {
         queue.remove(0);
     }
-    queue.push(req);
+    queue.push(QueuedVoice { request, goodbye });
+}
+
+/// Which screen owns this frame's shortcuts, as published in the previous UI pass.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum DialogueInput {
+    #[default]
+    Hidden,
+    Offered,
+    // Still consume the previous screen's exit, but never dispatch it to the new rows.
+    Replaced,
 }
 
 #[derive(Default)]
@@ -275,12 +290,15 @@ struct Phase2cState {
     dialogue_roots: BTreeMap<u64, DialogueRootEntry>,
     pending_open_dialogue: Option<(String, u32, String)>,
     active_dialogue: Option<ActiveCodemodDialogue>,
+    dialogue_input: DialogueInput,
     /// Custom `[E]` activator prompts & custom-activate event queue.
     activator_prompts: BTreeMap<u64, ActivatorPromptEntry>,
     custom_activate_events: Vec<(String, u32, u32)>,
     /// Pending & active `say-line` voice playback + jaw lip-sync state.
-    pending_voice: Vec<CodemodVoiceRequest>,
+    pending_voice: Vec<QueuedVoice>,
     active_voices: BTreeMap<u32, ActiveCodemodVoice>,
+    goodbye_sound: Option<Entity>,
+    goodbye_jaw: Option<u32>,
     /// Visual generation counter so `codemod_content.rs` knows when visuals/swaps changed.
     visual_epoch: u64,
 }
@@ -288,6 +306,15 @@ struct Phase2cState {
 const WORLD_REF_ALIAS_BASE: u32 = 0xFF80_0000;
 
 impl Phase2cState {
+    fn stop_goodbye(&mut self, commands: &mut Commands) {
+        if let Some(entity) = self.goodbye_sound.take() {
+            crate::audio_out::stop_sound(commands, entity, crate::audio_out::StopReason::Voice);
+        }
+        if let Some(actor) = self.goodbye_jaw.take() {
+            self.active_voices.remove(&actor);
+        }
+    }
+
     fn ensure_allocators(&mut self) {
         if self.next_form_id < CODEMOD_RUNTIME_FORM_BASE {
             self.next_form_id = CODEMOD_RUNTIME_FORM_BASE;
@@ -504,10 +531,11 @@ impl Phase2cState {
             .is_some_and(|d| d.owner_mod_id == *owner.mod_id)
         {
             self.active_dialogue = None;
+            self.dialogue_input = DialogueInput::Hidden;
         }
         // Retire activator prompts & purge pending/active voices for this mod.
         self.activator_prompts.retain(|_, p| &p.owner != owner);
-        self.pending_voice.retain(|v| v.owner_mod_id != *owner.mod_id);
+        self.pending_voice.retain(|v| v.request.owner_mod_id != *owner.mod_id);
         self.active_voices.retain(|_, v| v.owner_mod_id != *owner.mod_id);
     }
 
@@ -563,6 +591,7 @@ impl Phase2cState {
                 .is_some_and(|d| d.root_token == Some(raw))
             {
                 self.active_dialogue = None;
+                self.dialogue_input = DialogueInput::Hidden;
             }
         }
         if self.activator_prompts.get(&raw).is_some_and(|p| &p.owner == owner) {
@@ -664,6 +693,7 @@ impl Phase2cBridge {
         st.dialogue_roots.clear();
         st.pending_open_dialogue = None;
         st.active_dialogue = None;
+        st.dialogue_input = DialogueInput::Hidden;
         st.activator_prompts.clear();
         st.custom_activate_events.clear();
         st.pending_voice.clear();
@@ -866,6 +896,11 @@ impl Phase2cBridge {
         None
     }
 
+    pub(crate) fn takes_dialogue_exit(&self) -> bool {
+        let st = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        st.dialogue_input != DialogueInput::Hidden
+    }
+
     /// Return a clone of the active programmatic dialogue conversation, if any.
     pub fn active_dialogue(&self) -> Option<ActiveCodemodDialogue> {
         self.state
@@ -877,10 +912,13 @@ impl Phase2cBridge {
 
     /// Set or clear the active programmatic dialogue conversation.
     pub fn set_active_dialogue(&self, dlg: Option<ActiveCodemodDialogue>) {
-        self.state
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .active_dialogue = dlg;
+        let mut st = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        st.dialogue_input = if dlg.is_some() && st.dialogue_input != DialogueInput::Hidden {
+            DialogueInput::Replaced
+        } else {
+            DialogueInput::Hidden
+        };
+        st.active_dialogue = dlg;
     }
 
     /// Take any pending `open-dialogue(npc, node_id)` request.
@@ -934,6 +972,10 @@ impl Phase2cBridge {
     ) {
         let mut st = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         let live_actor = st.bridge_to_world.get(&actor).copied().unwrap_or(actor);
+        // A later line on this actor owns its own subtitle and jaw motion.
+        if st.goodbye_jaw == Some(live_actor) {
+            st.goodbye_jaw = None;
+        }
         if !st.active_voices.contains_key(&live_actor) && st.active_voices.len() >= MAX_ACTIVE_VOICES {
             if let Some(evict) = st
                 .active_voices
@@ -968,13 +1010,8 @@ impl Phase2cBridge {
 
     /// Drain pending `say-line` voice requests.
     pub fn drain_pending_voice(&self) -> Vec<CodemodVoiceRequest> {
-        std::mem::take(
-            &mut self
-                .state
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .pending_voice,
-        )
+        let mut st = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        st.pending_voice.drain(..).map(|v| v.request).collect()
     }
 
     /// Ingest optional `dialogue-v04` voice lip-sync cues into the live voice/jaw queue.
@@ -996,6 +1033,7 @@ impl Phase2cBridge {
                     audio_asset: Some(cue.voice_asset),
                     duration_secs: cue.duration_secs,
                 },
+                false,
             );
         }
     }
@@ -1515,6 +1553,7 @@ impl Phase2cHost for Phase2cBridge {
                                 audio_asset: audio_asset.clone(),
                                 duration_secs: *duration_secs,
                             },
+                            false,
                         );
                     }
                 },
@@ -1723,6 +1762,11 @@ pub(crate) fn sync_phase2c_world(
             Some(previous) if previous != world_instance => Phase2cBridge::reset_world_state(&mut st, world_instance),
             None => st.world_instance = Some(world_instance),
             _ => {}
+        }
+        // A release, world reset or activation can retire the reply between updates.
+        if st.active_dialogue.as_ref().is_none_or(|d| !d.goodbye_reply) {
+            st.stop_goodbye(&mut commands);
+            st.pending_voice.retain(|v| !v.goodbye);
         }
         if let Some(rt) = script.rt.as_mut() {
             // Who mods hold down (#7405): those let go first, then those held, each time,
@@ -2094,7 +2138,8 @@ pub(crate) fn sync_phase2c_world(
     }
 
     // 4. Play any queued `say-line` voice clips + compute PCM amplitude envelope for `lips.rs`.
-    for req in voices {
+    for QueuedVoice { request: req, goodbye } in voices {
+        let mut sound = None;
         let mut envelope = Vec::new();
         if let (Some(ref asset_path), Some(ref b2a)) = (&req.audio_asset, &bridge2a) {
             if let Ok(bytes) = b2a.read_mod_asset(
@@ -2112,19 +2157,26 @@ pub(crate) fn sync_phase2c_world(
                     envelope = pcm.pcm_envelope_30hz();
                     if let Some(ref mut assets) = pcm_assets {
                         let handle = assets.add(pcm);
-                        commands.spawn((
+                        let entity = commands.spawn((
                             bevy::audio::AudioPlayer(handle),
                             bevy::audio::PlaybackSettings {
                                 mode: bevy::audio::PlaybackMode::Despawn,
                                 ..default()
                             },
                             crate::audio_out::SoundCategory::Voice,
-                        ));
+                        )).id();
+                        sound = Some(entity);
                     }
                 }
             }
         }
         bridge.push_active_voice(req.owner_mod_id, req.actor, req.text, req.duration_secs, envelope);
+        if goodbye {
+            let actor = bridge.resolve_world_ref(req.actor);
+            let mut st = bridge.state.lock().unwrap_or_else(PoisonError::into_inner);
+            st.goodbye_sound = sound;
+            st.goodbye_jaw = Some(actor);
+        }
     }
 }
 
@@ -2401,7 +2453,8 @@ fn apply_spec_to_base_form(base: &mut BaseForm, spec: &RuntimeFormSpec) {
 #[allow(clippy::too_many_arguments)]
 fn codemod_dialogue_input(
     time: Res<Time>,
-    mut keys: ResMut<ButtonInput<KeyCode>>,
+    mut input: ParamSet<(crate::pad::ActionButtons<KeyCode>, ResMut<ButtonInput<KeyCode>>)>,
+    mut commands: Commands,
     menu_key: Option<ResMut<crate::flashlight::MenuKeyHold>>,
     bridge: Res<Phase2cBridge>,
     mut sim: ResMut<crate::sim::SimState>,
@@ -2428,6 +2481,8 @@ fn codemod_dialogue_input(
                         .map(|c| evaluate_dialogue_choice(c, &mut rt.game))
                         .collect::<Vec<_>>()
                 });
+                // World sync may already have started the previous reply this frame.
+                bridge.state.lock().unwrap_or_else(PoisonError::into_inner).stop_goodbye(&mut commands);
                 bridge.set_active_dialogue(Some(ActiveCodemodDialogue {
                     owner_mod_id,
                     root_token: Some(root.token.get()),
@@ -2445,27 +2500,41 @@ fn codemod_dialogue_input(
         }
     }
 
-    let Some(mut active) = bridge.active_dialogue() else {
+    let (active, screen) = {
+        let st = bridge.state.lock().unwrap_or_else(PoisonError::into_inner);
+        (st.active_dialogue.clone(), st.dialogue_input)
+    };
+    let Some(mut active) = active else {
         return;
     };
 
-    let exiting = (active.line_remaining <= 0.0 || active.goodbye_reply)
-        && (keys.just_pressed(KeyCode::Escape) || keys.just_pressed(KeyCode::Tab));
+    let keys = input.p0();
+    let escape = keys.just_pressed(KeyCode::Escape);
+    let tab = keys.just_pressed(KeyCode::Tab);
+    let exiting = screen != DialogueInput::Hidden && (escape || tab);
     if exiting {
-        keys.clear_just_pressed(KeyCode::Escape);
-        let tab = keys.clear_just_pressed(KeyCode::Tab);
-        if let Some(mut hold) = menu_key.filter(|_| tab) {
-            hold.consume();
+        let mut raw = input.p1();
+        if escape {
+            raw.clear_just_pressed(KeyCode::Escape);
+        }
+        if tab {
+            raw.clear_just_pressed(KeyCode::Tab);
+            if let Some(mut hold) = menu_key {
+                hold.consume();
+            }
         }
     }
     // 2. Advance spoken line timer if a voiced response line is playing.
     if active.line_remaining > 0.0 {
         active.line_remaining = (active.line_remaining - dt).max(0.0);
-        if exiting {
+        if exiting && screen == DialogueInput::Offered {
             active.line_remaining = 0.0;
         }
         if active.line_remaining <= 0.0 {
             if active.close_after_line {
+                if active.goodbye_reply {
+                    bridge.state.lock().unwrap_or_else(PoisonError::into_inner).stop_goodbye(&mut commands);
+                }
                 bridge.set_active_dialogue(None);
                 menu.view = None;
                 return;
@@ -2476,6 +2545,11 @@ fn codemod_dialogue_input(
         return;
     }
 
+    // Activation, Talk or open-dialogue can replace the rows after input arrived.
+    if screen != DialogueInput::Offered {
+        return;
+    }
+    let keys = input.p0();
     // A shortcut picks the first offered goodbye, even if another row is highlighted.
     let count = active.choices.len();
     let mut picked = None;
@@ -2519,6 +2593,11 @@ fn codemod_dialogue_input(
             crate::codemods::run_dialogue_choice(rt, &mut sim, &active.owner_mod_id, &event)
         });
         if let Some(resp) = resp {
+            // A handler can release its own root when the host commits the callback.
+            if bridge.state.lock().unwrap_or_else(PoisonError::into_inner).active_dialogue.is_none() {
+                menu.view = None;
+                return;
+            }
             let has_line = !resp.text.is_empty() && resp.duration_secs > 0.0;
             if has_line {
                 let mut st = bridge.state.lock().unwrap_or_else(PoisonError::into_inner);
@@ -2531,6 +2610,7 @@ fn codemod_dialogue_input(
                         audio_asset: resp.audio_asset,
                         duration_secs: resp.duration_secs,
                     },
+                    choice.goodbye,
                 );
             }
             if choice.goodbye {
@@ -2586,13 +2666,28 @@ fn codemod_dialogue_input(
 fn codemod_dialogue_draw(
     bridge: Res<Phase2cBridge>,
     mut menu: ResMut<crate::dialogue_menu::DialogueMenu>,
+    listen: Option<Res<crate::coop_listen::Listen>>,
+    creator: Option<Res<crate::creator::CreatorMenu>>,
+    touch: Option<Res<crate::dialogue_touch::TouchDialogue>>,
 ) {
-    // Never clobber an active vanilla conversation (`crate::dialogue::draw` runs immediately before us).
-    if menu.view.is_some() {
-        return;
-    }
-    let Some(active) = bridge.active_dialogue() else {
-        return;
+    let active = {
+        let mut st = bridge.state.lock().unwrap_or_else(PoisonError::into_inner);
+        st.dialogue_input = DialogueInput::Hidden;
+        // Vanilla and listening share this menu, including the wait for a remote list.
+        if menu.view.is_some() || listen.is_some_and(|l| l.listening()) {
+            return;
+        }
+        let Some(active) = st.active_dialogue.clone() else {
+            return;
+        };
+        // The creator hides the native menu. Touch presenters require PlayState::Dialogue.
+        if (active.line_remaining <= 0.0 || active.goodbye_reply)
+            && !creator.is_some_and(|c| c.is_open())
+            && !touch.is_some_and(|t| t.enabled)
+        {
+            st.dialogue_input = DialogueInput::Offered;
+        }
+        active
     };
     let speaking = active.line_remaining > 0.0;
     let choices = if speaking {
@@ -2638,6 +2733,7 @@ impl Plugin for Phase2cPlugin {
                 codemod_dialogue_draw
                     .in_set(crate::PlaySet::Ui)
                     .after(crate::dialogue::draw)
+                    .after(crate::coop_listen::show)
                     .before(crate::dialogue_menu::DrawMenu)
                     .run_if(crate::codemods::host_active_or_standalone),
             );
@@ -3175,7 +3271,20 @@ function-prefix = "ExitTest_"
             package.join("main.luau"),
             r#"
 local calls = 0
+local root = assert(dialogue_audio.register_dialogue_root({ actor_ref = 0x400 }, "once", "Hello", {
+    { id = "ask", text = "Ask" },
+    { id = "release", text = "Leave", goodbye = true },
+    { id = "other", text = "Later", goodbye = true },
+}))
+assert(dialogue_audio.open_dialogue(0x400, "once"))
 function on_dialogue_choice(ev)
+    if ev.choice_id == "release" then
+        assert(mod_scope.release_handle(root))
+        return { text = "Released", duration_secs = 2 }
+    end
+    if ev.choice_id == "voiced" then
+        return { text = "Done", duration_secs = 2, audio_asset = "assets/exit.wav" }
+    end
     calls += 1
     if ev.choice_id == "silent" then return nil end
     return { text = ev.choice_id .. calls, duration_secs = 0.4,
@@ -3222,10 +3331,16 @@ end
                 goodbye_reply: false,
             }));
         };
+        use crate::bindings::{Binding, Bindings, Control, InputDevice};
         use crate::flashlight::{KeyOutcome, MenuKeyHold};
 
         world.init_resource::<MenuKeyHold>();
+        let draw = |world: &mut World| {
+            world.resource_mut::<crate::dialogue_menu::DialogueMenu>().view = None;
+            world.run_system_once(codemod_dialogue_draw).unwrap();
+        };
         let mut step = |key| {
+            draw(&mut world);
             let mut keys = ButtonInput::<KeyCode>::default();
             if key == Some(KeyCode::Tab) {
                 let mut hold = world.resource_mut::<MenuKeyHold>();
@@ -3245,6 +3360,18 @@ end
             let mut hold = world.resource_mut::<MenuKeyHold>();
             assert_eq!(hold.step(false, false, 0.01, true), KeyOutcome::Nothing);
         };
+        // The queued root replaces this screen. Its first goodbye only runs once shown.
+        open("ask", false);
+        step(Some(KeyCode::Tab));
+        let once = bridge.active_dialogue().unwrap();
+        assert_eq!(once.node_id, "once");
+        assert_eq!(once.choices.len(), 3);
+        assert!(bridge.drain_pending_voice().is_empty());
+        step(Some(KeyCode::Escape));
+        assert!(bridge.find_dialogue_root(SYNC_NPC_REF, None, Some("once")).is_none());
+        assert!(bridge.active_dialogue().is_none());
+        assert!(bridge.drain_pending_voice().is_empty());
+
         open("ask", false);
         step(Some(KeyCode::Tab));
         assert!(bridge.active_dialogue().is_none());
@@ -3283,6 +3410,106 @@ end
         open("ask", false);
         step(Some(KeyCode::Escape));
         assert!(bridge.active_dialogue().is_none());
+
+        world.init_resource::<Bindings>();
+        world.init_resource::<ButtonInput<MouseButton>>();
+        world.init_resource::<Time<Real>>();
+        world.insert_resource(State::new(crate::PlayState::Playing));
+        world.init_resource::<crate::flashlight::Flashlight>();
+        world.init_resource::<Messages<crate::menu::OpenInventory>>();
+        open("voiced", true);
+        draw(&mut world);
+        let press = |world: &mut World, key| {
+            let mut keys = ButtonInput::<KeyCode>::default();
+            keys.press(key);
+            world.insert_resource(keys);
+        };
+        // Another conversation owns the shared menu, even after a successful draw.
+        world.resource_mut::<crate::dialogue_menu::DialogueMenu>().view = Some(default());
+        world.run_system_once(codemod_dialogue_draw).unwrap();
+        press(&mut world, KeyCode::Escape);
+        world.run_system_once(codemod_dialogue_input).unwrap();
+        assert!(world.resource::<ButtonInput<KeyCode>>().just_pressed(KeyCode::Escape));
+        assert!(!bridge.active_dialogue().unwrap().goodbye_reply);
+
+        // Neither a device-switch press nor a key under a platform cover can pick a row.
+        draw(&mut world);
+        world.resource_mut::<Bindings>().device = InputDevice::Controller;
+        let mut switching = crate::pad::SwitchingInput::default();
+        switching.keyboard_input(KeyCode::Escape, true);
+        world.insert_resource(switching);
+        press(&mut world, KeyCode::Escape);
+        crate::pad::device::automatic(&mut world);
+        assert_eq!(world.resource::<Bindings>().device, InputDevice::KeyboardMouse);
+        world.run_system_once(codemod_dialogue_input).unwrap();
+        assert!(!bridge.active_dialogue().unwrap().goodbye_reply);
+        assert!(world.resource::<ButtonInput<KeyCode>>().just_pressed(KeyCode::Escape));
+        world.remove_resource::<crate::pad::SwitchingInput>();
+        world.init_resource::<crate::pad::PlatformInputGate>();
+        world.resource_mut::<crate::pad::PlatformInputGate>().set_blocked(true);
+        draw(&mut world);
+        press(&mut world, KeyCode::Enter);
+        world.run_system_once(codemod_dialogue_input).unwrap();
+        assert!(!bridge.active_dialogue().unwrap().goodbye_reply);
+        assert!(bridge.drain_pending_voice().is_empty());
+        world.remove_resource::<crate::pad::PlatformInputGate>();
+
+        // A tap can start and finish in Input, before the Scripts step consumes Tab.
+        world.resource_mut::<Bindings>().set(Control::ToggleLight, Binding {
+            key: Some(KeyCode::KeyL),
+            mouse: None,
+        });
+        draw(&mut world);
+        press(&mut world, KeyCode::Tab);
+        world.resource_mut::<ButtonInput<KeyCode>>().release(KeyCode::Tab);
+        world.resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::KeyL);
+        world.run_system_once(crate::flashlight::menu_key).unwrap();
+        assert!(world.resource::<crate::flashlight::Flashlight>().on);
+        world.run_system_once(codemod_dialogue_input).unwrap();
+        assert!(bridge.active_dialogue().unwrap().goodbye_reply);
+        assert!(world.resource::<Messages<crate::menu::OpenInventory>>().is_empty());
+
+        // Run the real voice drain before skipping, with a synthetic mono PCM clip.
+        std::fs::create_dir_all(package.join("assets")).unwrap();
+        let wav = b"RIFF\x28\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x22\x56\0\0\x44\xac\0\0\x02\0\x10\0data\x04\0\0\0\0\0\x40\0";
+        std::fs::write(package.join("assets/exit.wav"), wav).unwrap();
+        let assets = crate::codemod_p2a::Phase2aBridge::default();
+        assets.register_package_root("exit-test", package);
+        world.insert_resource(assets);
+        world.init_resource::<Assets<crate::sfx::PcmSound>>();
+        draw(&mut world);
+        press(&mut world, KeyCode::Escape);
+        world.run_system_once(sync_phase2c_world).unwrap();
+        let mut players = world.query_filtered::<Entity, With<bevy::audio::AudioPlayer<crate::sfx::PcmSound>>>();
+        let player = players.single(&world).unwrap();
+        assert!(bridge.jaw_open(SYNC_NPC_REF).is_some());
+        world.run_system_once(codemod_dialogue_input).unwrap();
+        assert!(bridge.active_dialogue().is_none());
+        assert!(bridge.jaw_open(SYNC_NPC_REF).is_none());
+        assert!(world.get_entity(player).is_err());
+
+        // Timeout also stops the clip, without removing later speech on the same actor.
+        open("voiced", true);
+        draw(&mut world);
+        press(&mut world, KeyCode::Enter);
+        world.run_system_once(codemod_dialogue_input).unwrap();
+        world.run_system_once(sync_phase2c_world).unwrap();
+        let player = players.single(&world).unwrap();
+        bridge.push_active_voice("other".into(), SYNC_NPC_REF, "Next".into(), 4.0, vec![0.5]);
+        world.insert_resource(ButtonInput::<KeyCode>::default());
+        for _ in 0..8 {
+            draw(&mut world);
+            world.run_system_once(codemod_dialogue_input).unwrap();
+        }
+        assert!(bridge.active_dialogue().is_none());
+        assert_eq!(bridge.active_subtitle().as_deref(), Some("Next"));
+        assert!(world.get_entity(player).is_err());
+
+        // With the dialogue closed the same tap still opens the inventory.
+        press(&mut world, KeyCode::Tab);
+        world.resource_mut::<ButtonInput<KeyCode>>().release(KeyCode::Tab);
+        world.run_system_once(crate::flashlight::menu_key).unwrap();
+        assert_eq!(world.resource::<Messages<crate::menu::OpenInventory>>().len(), 1);
     }
 
     fn save_and_read_body(world: &mut World, name: &str) -> crate::save::SaveBody {
