@@ -6,7 +6,7 @@ edition.workspace = true
 license.workspace = true
 publish = false
 
-# Nothing here may depend on nvforever (tests/no_host.rs enforces that against engine/Cargo.lock).
+# Nothing here may depend on nvforever (tests/no_host.rs enforces that via cargo tree).
 [dependencies]
 bevy.workspace = true
 nvf-shader-types.workspace = true
