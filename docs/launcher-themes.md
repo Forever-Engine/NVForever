@@ -156,6 +156,14 @@ and press **Use**).
   launcher; **Save & Apply** copies it into the theme's folder (`heading-font.ttf` or `.otf`).
   **Remove** clears it and moves the launcher's copy to the bin when you save.
 
+![Launcher Home page with a custom heading font applied](images/launcher-heading-font-home.png)
+
+![Theme Editor in Advanced mode keeping the system font](images/launcher-heading-font-editor.png)
+
+*Example screenshots using the open-licensed `Noto Serif ExtraBold` test font (SIL OFL 1.1; not
+bundled): the top-bar title, page heading and sidebar labels switch to the custom font while body
+text, cards, buttons and the Theme Editor stay on the system font.*
+
 ## Change, rename or delete a theme
 
 While your theme is in use, the dropdown has **Edit <name>…**. Close the editor before switching
