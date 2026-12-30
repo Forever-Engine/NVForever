@@ -89,7 +89,9 @@ times its size and walled off Megaton's deck beside it.
     along both fences].
   - **The turn is not the stored one.** This matrix holds 190° about z times 1/7. The
     player is held as by a box at 183.99°: over 80 stops the mean miss is 0.09 units and
-    the worst 0.41, against 18.9 and 92.6 at 190° [observed: the same captures]. 183.99°
+    the worst 0.41, against 18.9 and 92.6 at 190° [observed: the same captures]. About 45
+    of the 80 are at a thin unseen wall behind the fence and show only that no box is
+    there; the box's height was not measured. 183.99°
     is what comes out when the 3×3, the scale still in it, is turned into a quaternion as
     if it were a plain rotation and that is normalised: with the trace not above 0 and m22
     the largest diagonal element, S = √(1 + m22 − m00 − m11), z = S/2,
@@ -107,7 +109,7 @@ times its size and walled off Megaton's deck beside it.
     their mesh with either reading; for `dlc05mzrmlowwallcustom01` and
     `mq04tranquilitypod01` the bounds do not decide;
   - six have a turn that changes: `tlfencebackyard` (190° to 184°);
-    `nv_blackjacktablegambler` (four nearly round stools, 25° to 74°: their bounds move by
+    `nv_blackjacktablegambler` (four nearly round stools, by 25° to 74°: their bounds move by
     2 units at most); `mettundoorway01` (off its mesh by over 5,000 units either way);
     and in Dead Money `…smrestaurant_galwall03`, one shape of `…smstairssingle01` and one
     of `…stairshalfturn01` (90° to 28°).

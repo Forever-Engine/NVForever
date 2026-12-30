@@ -13,7 +13,9 @@ at the middle, 92.5 at 300 north. That is a box at 183.99°, not at the 190° th
 holds (89.4, 97.8, 114.1, 138.7).
 
 NVForever now: the scale is dropped, and the 3×3 is turned into a quaternion with the scale
-still in it, then normalised. This fits all 80 stops to 0.41 units; that the original does
+still in it, then normalised. This fits all 80 stops to 0.41 units (about 45 of them,
+at a thin unseen wall behind the fence, show only that no box is there; the box's height was
+not measured); that the original does
 it for other matrices is [hypothesis].
 
 Open:
