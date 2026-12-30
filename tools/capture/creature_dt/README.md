@@ -129,7 +129,9 @@ None of these is used.
   (access violation in `FalloutNV.exe`) after 49 seconds, just after the trooper of the fourth and last
   case was placed. Why is not known: the scripts were the same as in `original-guns`. The three cases it finished
   gave the same amounts as there. The copy differed from that run's in window size, autosaves (on here,
-  off there), graphics settings and our frame rate plugin; none was tested as the cause. The script now
-  turns autosaves off too.
+  off there), graphics settings and our frame rate plugin; none was tested as the cause. A later run of ours
+  that isn't used here crashed in the same place by Windows' log, also as a trooper with a gun was placed or had just
+  started, in the first copy with autosaves off. So the second copy's settings can't be the only cause;
+  most such cases ran through. The script now turns autosaves off too.
 - NVForever, first try from the start house: `MoveToCell` doesn't move the player there. Started
   outdoors instead.
