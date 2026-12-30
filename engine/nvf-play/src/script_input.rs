@@ -764,20 +764,28 @@ fn tell_player_state(
 pub(crate) struct ModFileRootsReady;
 
 /// Populate `fnv_game::mod_files` read roots, archive list, and VFS hooks from `data`:
-/// NVForever's mods layer first, then any mounted loose layers highest-precedence first,
-/// with the game's `Data` folder last (so `mod_files::data_dir` remains `Data`).
+/// NVForever's overwrite folder first (matches `r.write`), then the legacy mods layer
+/// fallback (for existing player files under `<home>/mods/Config/` and `GameRoot/`), then
+/// any mounted loose layers highest-precedence first, with the game's `Data` folder last
+/// (so `mod_files::data_dir` remains `Data`).
 pub(crate) fn init_mod_file_roots(d: &nvf_assets::GameData) {
+    let home = fnv_install::EngineHome::default_root().map(fnv_install::EngineHome::new);
+    init_mod_file_roots_with_home(d, home.as_ref());
+}
+
+fn init_mod_file_roots_with_home(d: &nvf_assets::GameData, home: Option<&fnv_install::EngineHome>) {
     let vfs = d.vfs.clone();
     let reader_vfs = d.vfs.clone();
-    let mods = fnv_install::EngineHome::default_root().map(|r| fnv_install::EngineHome::new(r).mods());
     let data_dir = vfs.data_dir().to_path_buf();
     let mut read_roots: Vec<std::path::PathBuf> = Vec::new();
-    // The VFS's loose roots (a Mod Organizer 2 merge's mod folders) come after NVForever's
-    // layer; the file questions ask the VFS's index for them (`Roots::hosted_from`).
-    let hosted_from = usize::from(mods.is_some());
-    if let Some(m) = mods {
-        read_roots.push(m);
+    // Overwrite comes first (highest priority, where runtime writes go), then the legacy
+    // `<home>/mods/` layer so existing player files stay readable. Everything after them
+    // (the VFS's loose roots) is answered via the VFS index (`Roots::hosted_from`).
+    if let Some(h) = home {
+        read_roots.push(h.overwrite());
+        read_roots.push(h.mods());
     }
+    let hosted_from = read_roots.len();
     for root in vfs.loose_roots().iter().rev() {
         if !read_roots.iter().any(|existing| existing == root) {
             read_roots.push(root.clone());
@@ -796,7 +804,9 @@ pub(crate) fn init_mod_file_roots(d: &nvf_assets::GameData) {
     // the HUD and Pip-Boy were coloured 0 0 0, black]. (Walking the 1,665 mod folders on disk
     // instead was tried: every lookup then walked them, and the start never finished.)
     let list_vfs = d.vfs.clone();
+    let legacy = home.map(fnv_install::EngineHome::mods);
     fnv_game::mod_files::update_roots(move |r| {
+        r.legacy = legacy;
         r.list = Some(std::sync::Arc::new(move |prefix: &str| {
             let pre = prefix.to_ascii_lowercase();
             list_vfs.loose_paths_under(&pre)
@@ -817,8 +827,9 @@ pub(crate) fn init_mod_file_roots(d: &nvf_assets::GameData) {
     });
 }
 
-/// Once the game's Data is open: mods' files are read from NVForever's mods layer, then
-/// the game's Data, and the archives answer FileExists (fnv_game::mod_files). Also reloads
+/// Once the game's Data is open: mods' files are read from NVForever's overwrite folder
+/// (with legacy `<home>/mods/` fallback), then mounted loose layers, then the game's Data,
+/// and the archives answer FileExists (fnv_game::mod_files). Also reloads
 /// `kNVSE.ini` (`[Anim Fixes] sLegacyAnimTimePaths`) because `Game::new` can run before
 /// VFS roots are populated here.
 fn mod_file_roots(
@@ -1050,6 +1061,76 @@ mod kill_cam_state_tests {
 
         let game = &app.world().resource::<ScriptState>().rt.as_ref().unwrap().game;
         assert_eq!(game.knvse_ini.legacy_anim_time_paths, vec!["b42inject", "b42interact", "b42loot"]);
+    }
+
+    #[test]
+    fn init_mod_file_roots_prefers_overwrite_and_keeps_legacy_mods_fallback() {
+        let _roots = crate::mod_roots_test_lock();
+        let mut previous = None;
+        fnv_game::mod_files::update_roots(|r| previous = Some(std::mem::take(r)));
+        struct Guard {
+            root: std::path::PathBuf,
+            previous: Option<fnv_game::mod_files::Roots>,
+        }
+        impl Drop for Guard {
+            fn drop(&mut self) {
+                if let Some(prev) = self.previous.take() {
+                    fnv_game::mod_files::set_roots(prev);
+                }
+                let _ = std::fs::remove_dir_all(&self.root);
+            }
+        }
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!("nvf-mod-file-roots-overwrite-{}-{stamp}", std::process::id()));
+        let home_dir = root.join("home");
+        let data_dir = root.join("Data");
+        let home = fnv_install::EngineHome::new(&home_dir);
+        std::fs::create_dir_all(home.overwrite().join("Config")).unwrap();
+        std::fs::create_dir_all(home.mods().join("Config")).unwrap();
+        std::fs::create_dir_all(home.mods().join("GameRoot/Data/NVSE")).unwrap();
+        std::fs::create_dir_all(&data_dir).unwrap();
+        let _guard = Guard { root: root.clone(), previous };
+
+        std::fs::write(home.overwrite().join("Config/shared.ini"), b"overwrite").unwrap();
+        std::fs::write(home.mods().join("Config/shared.ini"), b"mods").unwrap();
+        std::fs::write(home.mods().join("Config/legacy.ini"), b"legacy").unwrap();
+        std::fs::write(home.mods().join("GameRoot/legacy_root.txt"), b"legacy-root").unwrap();
+        std::fs::write(home.mods().join("GameRoot/Data/NVSE/legacy_data.txt"), b"legacy-data").unwrap();
+
+        let data = nvf_assets::GameData::new(
+            std::sync::Arc::new(fnv_vfs::Vfs::open(&data_dir, &[]).unwrap()),
+            std::sync::Arc::new(fnv_nif::Schema::default()),
+        );
+        init_mod_file_roots_with_home(&data, Some(&home));
+
+        let mut r = None;
+        fnv_game::mod_files::update_roots(|roots| r = Some(roots.clone()));
+        let r = r.expect("roots initialized");
+        assert_eq!(r.hosted_from, Some(2));
+        assert_eq!(r.read.first(), Some(&home.overwrite()));
+        assert_eq!(r.read.get(1), Some(&home.mods()));
+        assert_eq!(r.legacy, Some(home.mods()));
+        assert_eq!(r.read.last(), Some(&data_dir));
+        assert_eq!(fnv_game::mod_files::read_loose_data_file("Config\\shared.ini").as_deref(), Some(&b"overwrite"[..]));
+        assert_eq!(fnv_game::mod_files::read_loose_data_file("Config\\legacy.ini").as_deref(), Some(&b"legacy"[..]));
+        let files = fnv_game::mod_files::ModFiles::default();
+        assert_eq!(files.read_root_text("legacy_root.txt").as_deref(), Some("legacy-root"));
+        assert_eq!(files.read_root_text("Data\\NVSE\\legacy_data.txt").as_deref(), Some("legacy-data"));
+        let (len, disk) = files.root_file("legacy_root.txt").expect("legacy_root size");
+        assert_eq!(len, b"legacy-root".len() as u64);
+        assert_eq!(disk, Some(home.mods().join("GameRoot/legacy_root.txt")));
+        let mut state = crate::script::ScriptState::over_no_plugins();
+        let game = &mut state.rt.as_mut().unwrap().game;
+        assert_eq!(
+            game.run_query(
+                "Begin Function {}\nSetFunctionValue (FileExists \"NVSE\\legacy_data.txt\")\nEnd",
+                fnv_game::game::RunCtx::default(),
+            ),
+            Ok(fnv_script::vm::XVal::Num(1.0)),
+        );
     }
 }
 
