@@ -144,8 +144,14 @@ or a path and **Use**).
 [design: `docs/design/launcher-custom-themes.md` "Phase 5", #9516]
 
 In the theme editor's **Advanced** mode, under **Button pictures and window icon**, **Heading font**
-lets you set a custom TTF or OTF font for the launcher's headings (**Choose…**, or type its full path
-and press **Use**).
+lets you set a custom TTF or OTF font for the launcher's headings, the same ways as the background
+picture:
+
+- **Choose…** opens the system's file dialog (or a box for the path, where Linux has none).
+- Type or paste the font's full path in the box and press **Use**.
+- Drop a `.ttf` or `.otf` font file on the editor.
+- Put the file in the theme's folder (**Open this theme's folder**) and pick it under **In this
+  theme's folder**; **Refresh** reads the folder again and reloads the font.
 
 - It replaces the launcher title in the top bar, page headings, and sidebar labels. Body text,
   dialogs, menus, the editor itself, news titles, and the Mods page heading keep the system font.

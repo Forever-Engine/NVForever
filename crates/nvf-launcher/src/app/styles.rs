@@ -167,14 +167,11 @@ impl App {
         match act {
             FontAct::Choose => self.choose_font(),
             FontAct::Typed => {
-                let raw = self.themes.editor.as_ref().map_or("", |e| e.font_text.as_str()).trim().trim_matches('"').to_string();
-                let path = PathBuf::from(&raw);
-                if raw.is_empty() || !path.is_absolute() {
-                    self.editor_said(FontReason::Relative.text(), true);
-                } else {
+                if let Some(path) = self.typed(|e| &e.font_text) {
                     self.use_font(path);
                 }
             }
+            FontAct::List(name) => self.pick_listed_font(name),
             FontAct::Remove => {
                 if let Some(ed) = self.themes.editor.as_mut() {
                     ed.font_pick = None;
@@ -182,6 +179,31 @@ impl App {
                     ed.draft.remove_font();
                 }
             }
+            FontAct::Refresh => {
+                self.refresh_font_list();
+                self.theme_fonts.reload_draft();
+            }
+        }
+    }
+
+    /// Picks a font already inside the edited theme's folder.
+    fn pick_listed_font(&mut self, name: String) {
+        let Some(dir) = self.saved_folder() else { return };
+        if fonts::check_file(&name).is_err() {
+            return;
+        }
+        let Some(ed) = self.themes.editor.as_mut() else { return };
+        let copied = ed.draft.font_file() == Some(name.as_str()) && ed.draft.font_copied();
+        ed.draft.set_font(&name, copied);
+        ed.font_pick = Some(Want::InFolder(dir.join(name)));
+        self.theme_fonts.reload_draft();
+    }
+
+    /// Reads the edited theme's folder for heading fonts again.
+    pub(super) fn refresh_font_list(&mut self) {
+        let files = self.saved_folder().map(|d| folder_fonts(&d)).unwrap_or_default();
+        if let Some(ed) = self.themes.editor.as_mut() {
+            ed.font_files = files;
         }
     }
 
@@ -201,7 +223,22 @@ impl App {
 pub(super) enum FontAct {
     Choose,
     Typed,
+    List(String),
     Remove,
+    Refresh,
+}
+
+/// Regular TTF/OTF font files in a theme's folder, sorted ignoring case.
+pub(super) fn folder_fonts(folder: &Path) -> Vec<String> {
+    let Ok(rd) = std::fs::read_dir(folder) else { return Vec::new() };
+    let mut v: Vec<String> = rd
+        .flatten()
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
+        .filter_map(|e| e.file_name().into_string().ok())
+        .filter(|n| fonts::check_file(n).is_ok())
+        .collect();
+    v.sort_by_key(|n| n.to_lowercase());
+    v
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -267,6 +304,11 @@ impl ThemeFonts {
 
     fn slot_mut(&mut self, draft: bool) -> &mut FontSlot {
         if draft { &mut self.draft } else { &mut self.in_use }
+    }
+
+    /// Forces the editor draft font slot to re-read its file on the next frame.
+    pub(super) fn reload_draft(&mut self) {
+        self.draft.want = None;
     }
 
     pub(super) fn want(&mut self, draft: bool, want: Option<Result<Want, FontReason>>, ctx: &egui::Context) {
@@ -581,6 +623,20 @@ mod tests {
             assert!(sidebar_w <= 190.0 + 0.5, "{w}x{h}: sidebar width {sidebar_w} > 190");
         }
         assert!(tracker.sync(&ctx, None, None));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn folder_fonts_lists_only_valid_font_files_sorted() {
+        let dir = std::env::temp_dir().join(format!("nvf-folder-fonts-{}", uuid::Uuid::new_v4().simple()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("sub.ttf")).unwrap();
+        std::fs::write(dir.join("zeta.OTF"), b"").unwrap();
+        std::fs::write(dir.join("Alpha.ttf"), b"").unwrap();
+        std::fs::write(dir.join("background.png"), b"").unwrap();
+        std::fs::write(dir.join("theme.json"), b"{}").unwrap();
+        std::fs::write(dir.join("notes.txt"), b"").unwrap();
+        assert_eq!(folder_fonts(&dir), vec!["Alpha.ttf", "zeta.OTF"]);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

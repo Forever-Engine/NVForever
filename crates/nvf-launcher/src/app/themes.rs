@@ -72,8 +72,12 @@ pub(super) struct Editor {
     pub(super) font_pick: Option<Want>,
     /// The heading font path box.
     pub(super) font_text: String,
+    /// The heading fonts in the saved theme's folder.
+    pub(super) font_files: Vec<String>,
     /// Test aid: the editor opens scrolled to the Background picture section.
     scroll_to_picture: bool,
+    /// Test aid: the editor opens scrolled to the Heading font section.
+    scroll_to_font: bool,
 }
 
 #[derive(Clone, PartialEq)]
@@ -91,7 +95,7 @@ impl Editor {
         let name = draft.name.clone();
         static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let id = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        Editor { id, draft, saved, name, show: false, hex: HashMap::new(), said: None, ask: None, pick: None, path_text: String::new(), files: Vec::new(), picks: Default::default(), part_text: Default::default(), font_pick: None, font_text: String::new(), scroll_to_picture: false }
+        Editor { id, draft, saved, name, show: false, hex: HashMap::new(), said: None, ask: None, pick: None, path_text: String::new(), files: Vec::new(), picks: Default::default(), part_text: Default::default(), font_pick: None, font_text: String::new(), font_files: Vec::new(), scroll_to_picture: false, scroll_to_font: false }
     }
 
     /// Whether this is the editor `id`.
@@ -327,6 +331,7 @@ impl App {
         }
         self.themes.editor = Some(ed);
         self.refresh_picture_list();
+        self.refresh_font_list();
     }
 
     fn close_editor(&mut self) {
@@ -358,8 +363,24 @@ impl App {
                 said.push("Switched to Advanced to use the picture.");
             }
             self.use_picture(paths[i].clone());
+            said.extend(line);
+        } else if let Some(fi) = refs.iter().position(|p| {
+            p.extension()
+                .and_then(|e| e.to_str())
+                .is_some_and(|e| e.eq_ignore_ascii_case("ttf") || e.eq_ignore_ascii_case("otf"))
+                && p.is_file()
+        }) {
+            if let Some(ed) = self.themes.editor.as_mut().filter(|e| e.draft.simple) {
+                ed.draft.simple = false;
+                said.push("Switched to Advanced to use the heading font.");
+            }
+            self.use_font(paths[fi].clone());
+            if paths.len() > 1 {
+                said.push("One heading font per theme; used the first.");
+            }
+        } else {
+            said.extend(line);
         }
-        said.extend(line);
         if let Some(ed) = self.themes.editor.as_mut() {
             ed.said = (!said.is_empty()).then(|| (said.join(" "), false));
         }
@@ -514,6 +535,7 @@ impl App {
             ed.said = Some(("Saved and in use.".into(), false));
         }
         self.refresh_picture_list();
+        self.refresh_font_list();
         theme::set_preview(None);
         self.rescan_themes(false);
         // A save is the player's word on how it looks: no update popup for it.
@@ -607,21 +629,23 @@ impl App {
             draft.filled = false;
             self.themes.editor = Some(Editor::new(draft, Some(folder)));
             self.refresh_picture_list();
+            self.refresh_font_list();
         }
     }
 
     /// Test aid: `NVF_LAUNCHER_OPEN=theme-editor` opens the editor (on the custom theme in use,
-    /// else a new one), `theme-editor-picture` the same scrolled to the Background picture
-    /// section, and `theme-popup` the update popup for the custom theme in use, for screenshots
-    /// (`NVF_LAUNCHER_SHOT`).
+    /// else a new one), `theme-editor-picture` scrolled to the Background picture section,
+    /// `theme-editor-font` scrolled to the Heading font section, and `theme-popup` the update
+    /// popup for the custom theme in use, for screenshots (`NVF_LAUNCHER_SHOT`).
     pub(super) fn theme_test_open(&mut self) {
         match std::env::var("NVF_LAUNCHER_OPEN").as_deref() {
-            Ok(which @ ("theme-editor" | "theme-editor-picture")) => {
+            Ok(which @ ("theme-editor" | "theme-editor-picture" | "theme-editor-font")) => {
                 let edit = self.custom_in_use().is_some();
                 self.open_editor(edit);
                 if let Some(ed) = self.themes.editor.as_mut() {
                     ed.show = true;
                     ed.scroll_to_picture = which == "theme-editor-picture";
+                    ed.scroll_to_font = which == "theme-editor-font";
                 }
             }
             Ok("theme-popup") => self.themes.popup = self.custom_in_use().map(|c| c.folder.clone()),
@@ -890,7 +914,10 @@ fn editor_ui(ui: &mut egui::Ui, ed: &mut Editor, palette: &Palette, used_bg: Col
             }
             ui.add_space(6.0);
             ui.separator();
-            ui.label(RichText::new("Heading font").strong());
+            let font_title = ui.label(RichText::new("Heading font").strong());
+            if std::mem::take(&mut ed.scroll_to_font) {
+                font_title.scroll_to_me(Some(egui::Align::TOP));
+            }
             if let Some(f) = font_section(ui, ed, font_view) {
                 act = Some(Act::Font(f));
             }
@@ -1117,7 +1144,7 @@ fn font_section(ui: &mut egui::Ui, ed: &mut Editor, view: &FontView) -> Option<F
     } else if has {
         ui.label(RichText::new("Not shown yet").small().color(weak));
     }
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         if ui.add(theme::button(theme::Kind::Regular, "Choose…").small()).clicked() {
             out = Some(FontAct::Choose);
         }
@@ -1129,6 +1156,20 @@ fn font_section(ui: &mut egui::Ui, ed: &mut Editor, view: &FontView) -> Option<F
             out = Some(FontAct::Remove);
         }
     });
+    if ed.saved.is_some() {
+        ui.horizontal_wrapped(|ui| {
+            ui.label(RichText::new("In this theme's folder:").small().color(weak));
+            let current = ed.draft.font_file().map(str::to_string);
+            for f in &ed.font_files {
+                if ui.add(theme::selectable(theme::Kind::Regular, current.as_deref() == Some(f.as_str()) && matches!(ed.font_pick, None | Some(Want::InFolder(_))), RichText::new(f).small())).clicked() {
+                    out = Some(FontAct::List(f.clone()));
+                }
+            }
+            if ui.add(theme::button(theme::Kind::Regular, RichText::new("Refresh").small())).on_hover_text("Read the folder again and load the font again").clicked() {
+                out = Some(FontAct::Refresh);
+            }
+        });
+    }
     ui.label(RichText::new("TTF or OTF, up to 2 MB (within the 200 MB theme folder limit). Replaces the launcher title, page headings, and sidebar labels; body text, dialogs, the editor, and the Mods page keep the system font. Show previews it across the launcher.").small().color(weak));
     out
 }
@@ -1247,5 +1288,27 @@ mod tests {
     fn a_dialogs_answer_is_for_the_editor_that_asked() {
         let (first, second) = (draft(Fit::Cover, 40), draft(Fit::Cover, 40));
         assert!(first.is(first.id) && !second.is(first.id));
+    }
+
+    #[test]
+    fn heading_font_matches_picture_picker_controls() {
+        let mut t = Custom::new("Font", "classic", builtin("classic").palette);
+        t.set_font("heading-font.ttf", true);
+        let mut ed = Editor::new(t, Some("Font".into()));
+        ed.font_files = vec!["heading-font.ttf".into()];
+        let view = FontView { load: FontLoad::None, reason: None, ready: false };
+        let mut asked = false;
+        click("Choose…", |ui| asked |= matches!(font_section(ui, &mut ed, &view), Some(FontAct::Choose)));
+        assert!(asked);
+        let words: Vec<String> = frame(&egui::Context::default(), Vec::new(), |ui| drop(font_section(ui, &mut ed, &view))).into_iter().map(|t| t.0).collect();
+        assert!(words.iter().any(|w| w == "In this theme's folder:"), "{words:?}");
+        assert!(words.iter().any(|w| w == "Refresh"), "{words:?}");
+        let mut listed = None;
+        click("heading-font.ttf", |ui| {
+            if let Some(FontAct::List(f)) = font_section(ui, &mut ed, &view) {
+                listed = Some(f);
+            }
+        });
+        assert_eq!(listed.as_deref(), Some("heading-font.ttf"));
     }
 }

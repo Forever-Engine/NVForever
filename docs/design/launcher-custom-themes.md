@@ -458,10 +458,13 @@ may supply a heading font (TTF or OTF).
   inside `catch_unwind` (no new Rust dependencies). Any missing, oversized, unreadable, or corrupt font is
   logged and falls back to `None` (system heading font), never crashing the launcher. Missing glyphs fall
   back to the system font glyph by glyph.
-- **Theme Editor (`src/app/themes.rs`):** Advanced mode adds a **Heading font** section to choose (or enter
-  a full path), preview live, preview across the launcher with **Show**, save (copies as `heading-font.ttf`
-  or `.otf` with `copied: true`; replaced/removed launcher copies move to the bin via `files_to_bin`), and
-  remove. Simple mode shows a hint when a custom theme already carries a heading font.
+- **Theme Editor (`src/app/themes.rs`):** Advanced mode adds a **Heading font** section matching the
+  background picture picker: **Choose…**, a typed full path (with `~`, quote and `file://` handling) +
+  **Use**, drag-and-drop for `.ttf`/`.otf` files, an **In this theme's folder** list with **Refresh**, a
+  live preview line, **Show** to preview across the launcher, **Save & Apply** (copies as
+  `heading-font.ttf` or `.otf` with `copied: true`; replaced/removed launcher copies move to the bin via
+  `files_to_bin`), and **Remove**. Simple mode shows a hint when a custom theme already carries a heading
+  font.
 - **Bundled fonts (follow-up):** none are bundled with the three built-in styles yet. Any font later bundled
   with a built-in style must be open-licensed (OFL or similar), sit beside its licence text, be registered in
   `tools/release/third_party_licenses.py` `NOTICES`, and credit its author in `CREDITS` and `LEGAL.md`.
@@ -481,7 +484,8 @@ The cost to weigh then is repaint load on weak hardware.
   (`NVF_LAUNCHER_SHOT`) on a test home. The ignored test `write_sample_themes` writes four sample themes
   (`NVF_THEME_SAMPLES=<home>/themes`), and `NVF_LAUNCHER_OPEN=theme-editor` or `theme-popup` opens the
   editor (with Show on) or the update popup for the shot. Phase 2's aid waits for the pictures to load (the shot fails with exit code 3 after 1200
-  frames), and `NVF_LAUNCHER_OPEN=theme-editor-picture` opens the editor scrolled to its picture section.
+  frames), and `NVF_LAUNCHER_OPEN=theme-editor-picture` opens the editor scrolled to its picture section,
+  and `NVF_LAUNCHER_OPEN=theme-editor-font` scrolls to its **Heading font** section.
   `NVF_PICTURE_SAMPLES=<folder>` with the ignored test `floors_over_sample_pictures` prints each
   built-in's floor over each picture there. Test pictures are made by the tests; none are committed.
 - Phase 3: the picture schema round-trips with unknown keys; the plate keeps 4.5:1 over the darkest and

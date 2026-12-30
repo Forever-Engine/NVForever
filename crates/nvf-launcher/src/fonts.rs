@@ -50,7 +50,6 @@ pub enum FontReason {
     Gone,
     Name,
     Extension,
-    Relative,
     FolderFull,
 }
 
@@ -64,7 +63,6 @@ impl FontReason {
             FontReason::Gone => "The font file is gone.",
             FontReason::Name => "The font file name is not allowed.",
             FontReason::Extension => "Heading fonts must be TTF or OTF.",
-            FontReason::Relative => "Type the full path to the font file.",
             FontReason::FolderFull => "The theme folder would exceed the 200 MB limit.",
         }
     }
