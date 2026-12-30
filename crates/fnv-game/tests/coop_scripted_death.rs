@@ -41,6 +41,7 @@ impl fnv_script::compile::Env for Env {
             "synthfusequest" => (QUEST.0, *b"QUST"),
             "synthbeeps" => (BEEPS.0, *b"GLOB"),
             "synthnear" => (NEAR.0, *b"GLOB"),
+            "synthpay" => (fnv_game::coop_rewards::CAPS.0, *b"MISC"),
             _ => return None,
         };
         Some(fnv_script::compile::FormInfo { form, sig })
@@ -97,6 +98,10 @@ fn fixture_of(source: &str) -> Fixture {
 }
 
 fn fixture_with_result(source: &str, result: &str) -> Fixture {
+    fixture_with_extra(source, result, |_, _| Vec::new())
+}
+
+fn fixture_with_extra(source: &str, result: &str, extra: impl FnOnce(&FunctionTable, &mut Vec<fnv_esm::raw::Subrecord>) -> Vec<u8>) -> Fixture {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../schemas");
     let path = root.join("script/functions.json");
     let table = FunctionTable::load(&path).unwrap();
@@ -118,13 +123,14 @@ fn fixture_with_result(source: &str, result: &str) -> Fixture {
         q.push(sub(b"INDX", stage.to_le_bytes().to_vec()));
         q.push(sub(b"QSDT", vec![0]));
     }
+    let extra = extra(&table, &mut q);
     for objective in [1i32, 2] {
         q.push(sub(b"QOBJ", objective.to_le_bytes().to_vec()));
         q.push(sub(b"NNAM", z("Made up")));
     }
     let quest = record(b"QUST", 0, QUEST.0, &q);
     let token = record(b"MISC", 0, TOKEN.0, &[sub(b"EDID", z("SynthToken")), sub(b"DATA", vec![0; 8])]);
-    let bytes = [tes4(), top(b"GLOB", &globals), top(b"MISC", &token), top(b"NPC_", &player), top(b"SCPT", &script_record(&table, source)), top(b"QUST", &quest)].concat();
+    let bytes = [tes4(), top(b"GLOB", &globals), top(b"MISC", &token), top(b"NPC_", &player), top(b"SCPT", &script_record(&table, source)), top(b"QUST", &quest), extra].concat();
     let plugins = vec![Plugin::parse(&bytes, "SyntheticScriptedDeath.esm".into()).unwrap()];
     let lo = LoadOrder::new(&plugins).unwrap();
     let schema = Schema::load_dir(root.join("fnv")).unwrap();
@@ -330,6 +336,40 @@ fn a_later_terminal_stage_keeps_its_outcome_after_a_killing_failure() {
 }
 
 #[test]
+fn only_a_lasting_success_protects_against_a_later_failure_stage() {
+    use fnv_game::quest::{STAGE_COMPLETE, STAGE_FAIL};
+    use fnv_game::trace::EventKind;
+    let mut f = fixture();
+    let stages = &mut f.data.quests.get_mut(&QUEST).unwrap().stages;
+    stages.get_mut(&10).unwrap()[0].flags = STAGE_COMPLETE;
+    stages.get_mut(&20).unwrap()[0].flags = STAGE_FAIL;
+    for already_complete in [false, true] {
+        let mut g = game(&f, true);
+        if already_complete {
+            g.run_source("CompleteQuest SynthFuseQuest", Default::default()).unwrap();
+        }
+        g.coop_rewards.on = true;
+        assert!(g.set_stage(QUEST, 10));
+        assert!(g.is_dead(FormId::PLAYER_REF) && g.quest_state(QUEST).completed);
+        assert!(g.coop_rewards.ended.is_empty());
+        assert!(g.set_stage(QUEST, 20));
+        g.resurrect_coop_player();
+        let q = g.quest_state(QUEST);
+        assert!(q.completed && q.stages_done.contains(&20));
+        assert_eq!(q.stage(), 20);
+        assert_eq!(q.failed, !already_complete);
+        assert!(!g.set_stage(QUEST, 20));
+        let failures = g.events.iter().filter(|e| matches!(e.kind, EventKind::QuestFailed { quest: QUEST })).count();
+        assert_eq!(failures, usize::from(!already_complete));
+        if already_complete {
+            assert!(g.coop_rewards.ended.is_empty());
+        } else {
+            assert_eq!(g.coop_rewards.ended, [(QUEST, true)]);
+        }
+    }
+}
+
+#[test]
 fn only_the_killing_entry_of_a_repeatable_stage_is_held() {
     for repeat in [false, true] {
         let mut f = fixture();
@@ -483,6 +523,52 @@ fn a_replacement_script_keeps_its_locals_but_the_quest_is_restored() {
     assert_eq!(left(&g), 8.0);
     assert_eq!(var(&g, 3), 1.0);
     assert!(!g.scripted_holds.contains_key(&key));
+}
+
+#[test]
+fn set_script_on_a_placed_reference_retires_the_killers_locals_clock_and_wait() {
+    const CELL: FormId = FormId(0x910);
+    const BASE: FormId = FormId(0x911);
+    const PLACED: FormId = FormId(0x912);
+    const KILLER: FormId = FormId(0x913);
+    const REPLACEMENT: FormId = FormId(0x914);
+    let f = fixture_with_extra(SOURCE, "player.KillActor\n", |table, _| {
+        let object_script = |id: FormId, name: &str, body: &str| {
+            let mut sr = vec![sub(b"EDID", z(name))];
+            sr.extend(script_unit(table, 0, &format!("scn {name}\nint left\nBegin GameMode\n{body}\nEnd\n")));
+            record(b"SCPT", 0, id.0, &sr)
+        };
+        let a = object_script(KILLER, "SynthKiller", "set left to 3\nplayer.KillActor\nset left to 0\nScriptWait 5\nset left to 4");
+        let b = object_script(REPLACEMENT, "SynthReplacement", "set left to 8");
+        let base = record(b"ACTI", 0, BASE.0, &[sub(b"EDID", z("SynthSwitch")), sub(b"SCRI", KILLER.0.to_le_bytes().to_vec())]);
+        let placed = record(b"REFR", 0, PLACED.0, &[sub(b"NAME", BASE.0.to_le_bytes().to_vec()), sub(b"DATA", vec![0; 24])]);
+        let cell = record(b"CELL", 0, CELL.0, &[sub(b"EDID", z("SynthRoom")), sub(b"DATA", vec![1])]);
+        let children = group(CELL.0.to_le_bytes(), 6, &group(CELL.0.to_le_bytes(), 9, &placed));
+        [top(b"SCPT", &[a, b].concat()), top(b"ACTI", &base), top(b"CELL", &[cell, children].concat())].concat()
+    });
+    let key = InstKey::Ref { reference: PLACED };
+    for run_replacement in [true, false] {
+        let mut g = game(&f, true);
+        g.set_loaded([CELL].into_iter().collect());
+        g.tick();
+        assert!(g.is_dead(FormId::PLAYER_REF));
+        assert_eq!(g.jip.waits[&key].script, KILLER);
+        assert_eq!(g.var(key, 1), Value::ZERO);
+        g.run_source("SetScript SynthReplacement SynthSwitch", Default::default()).unwrap();
+        assert_eq!(g.ref_script(PLACED), Some(REPLACEMENT));
+        if run_replacement {
+            g.tick();
+            assert_eq!(g.var(key, 1), Value::Num(8.0));
+            assert!(g.instances[&key].run_prev.is_some());
+            assert!(!g.jip.waits.contains_key(&key));
+        }
+        let instance = g.instances[&key].clone();
+        g.time += 1.0;
+        g.resurrect_coop_player();
+        assert_eq!(g.instances[&key], instance, "revive must preserve the locals and clock");
+        assert!(!g.jip.waits.contains_key(&key));
+        assert!(!g.scripted_holds.contains_key(&key));
+    }
 }
 
 /// Only the killing script is held. An ordinary death and revive during that hold
@@ -757,6 +843,35 @@ fn revive_publishes_zero_for_a_quest_local_first_written_after_the_kill() {
     let loaded = fnv_extender::restore(&f.data, world, GameConfig::default(), &g.snapshot()).unwrap();
     assert_eq!(loaded.story_view().vars.get(&(QUEST, 3)), Some(&Value::ZERO));
     assert!(loaded.scripted_holds.is_empty());
+}
+
+#[test]
+fn a_guest_gets_zero_even_if_the_killing_script_cleared_the_slot_after_a_wait() {
+    let f = fixture_of("scn SynthFuseScript\nint left\nBegin GameMode\nif SynthNear == 1\n\
+player.KillActor\nset left to 9\nScriptWait 3\nSynthFuseQuest.ResetAllVariables\nset SynthBeeps to 1\nendif\nEnd\n");
+    let mut host = game(&f, true);
+    let key = InstKey::Quest { quest: QUEST };
+    play_until_dead(&mut host);
+    assert!(host.jip.waits.contains_key(&key));
+    let hear = |guest: &mut Game<'_>, host: &Game<'_>| {
+        guest.coop_apply_story_pages([host.story_view().vars], |g, page| g.coop_host_story.vars.extend(page));
+    };
+    let mut guest = game(&f, true);
+    guest.coop_guest = true;
+    hear(&mut guest, &host);
+    assert_eq!(guest.coop_host_story.vars[&(QUEST, 1)], Value::Num(9.0));
+
+    host.world.set_global(NEAR, 0.0).unwrap();
+    play(&mut host, 3.0);
+    assert_eq!(glob(&host, BEEPS), 1.0, "the killing block resumed");
+    assert!(!host.instances[&key].vars.contains_key(&1));
+    host.resurrect_coop_player();
+    hear(&mut guest, &host);
+    let mut fresh = game(&f, true);
+    fresh.coop_guest = true;
+    hear(&mut fresh, &host);
+    assert_eq!(guest.coop_host_story.vars[&(QUEST, 1)], Value::ZERO);
+    assert_eq!(guest.coop_host_story.vars, fresh.coop_host_story.vars);
 }
 
 #[test]
@@ -1192,6 +1307,39 @@ fn explicit_outcomes_while_down_survive_an_earlier_temporary_ending() {
             assert_eq!((due[0].quest, due[0].caps), (QUEST, 7));
         }
     }
+}
+
+#[test]
+fn a_lasting_success_pays_once_after_the_killing_success_window_closed() {
+    use fnv_game::coop_rewards::{AFTER, CAPS};
+    use fnv_game::misc_stats::QUESTS_COMPLETED;
+    use fnv_game::quest::STAGE_COMPLETE;
+    let mut f = fixture_with_extra(SOURCE, "player.KillActor\n", |table, q| {
+        q.push(sub(b"INDX", 50i16.to_le_bytes().to_vec()));
+        q.push(sub(b"QSDT", vec![STAGE_COMPLETE]));
+        q.extend(script_unit(table, 0, "player.AddItem SynthPay 7\n"));
+        top(b"MISC", &record(b"MISC", 0, CAPS.0, &[sub(b"EDID", z("SynthPay")), sub(b"DATA", vec![0; 8])]))
+    });
+    f.data.quests.get_mut(&QUEST).unwrap().stages.get_mut(&10).unwrap()[0].flags = STAGE_COMPLETE;
+    let mut g = game(&f, true);
+    g.coop_rewards.on = true;
+    let count = g.misc_stat(QUESTS_COMPLETED);
+    assert!(g.set_stage(QUEST, 10));
+    g.frames(AFTER);
+    assert!(g.is_dead(FormId::PLAYER_REF) && g.quest_state(QUEST).completed);
+    assert!(g.coop_rewards.due(g.frame).is_empty());
+    assert!(g.coop_rewards.ended.is_empty());
+
+    assert!(g.set_stage(QUEST, 50));
+    assert_eq!(g.world.item_count(FormId::PLAYER_REF, CAPS).unwrap(), 7);
+    g.resurrect_coop_player();
+    assert!(g.quest_state(QUEST).completed && !g.quest_state(QUEST).failed);
+    assert_eq!(g.misc_stat(QUESTS_COMPLETED), count + 1.0);
+    assert_eq!(g.coop_rewards.ended, [(QUEST, false)]);
+    let due = g.coop_rewards.due(g.frame + AFTER);
+    assert_eq!(due.len(), 1);
+    assert_eq!((due[0].quest, due[0].caps), (QUEST, 7));
+    assert!(g.coop_rewards.due(g.frame + 2 * AFTER).is_empty());
 }
 
 #[test]

@@ -5907,7 +5907,7 @@ impl<'a> Game<'a> {
         }
         // Completed before this call, and not by a fail: a Fail Quest flag of this stage
         // leaves it so (above, #8576).
-        let was_completed = self.quests.get(&q).is_some_and(|s| s.completed && !s.failed);
+        let was_completed = self.completed_before_stage(q);
         if !self.quest(q).completed {
             self.start_quest(q);
         }
@@ -8413,9 +8413,8 @@ impl<'a> Game<'a> {
         if self.scripted_death_holds(key, script, event) {
             return false;
         }
-        // The script that killed the player runs on while the player is down.
-        if crate::resurrect::per_frame(event) {
-            self.scripted_death_goes_on(key);
+        if self.scripted_death.is_some() {
+            self.scripted_death_dispatch(key, script, event);
         }
         let outer_quest_pass = self.guest_quest_pass;
         let quest = matches!(key, InstKey::Quest { .. });

@@ -147,6 +147,8 @@ pub struct ScriptedDeath {
     /// The quest's state and the instance's variables when the run that killed was over;
     /// `None` while it runs.
     after: Option<(QuestState, BTreeMap<u16, Value>)>,
+    /// Quest slots a guest could have seen, even if a later block cleared them.
+    quest_slots: BTreeSet<u16>,
     /// Depth of the event, stage or standalone script that owns the open run.
     owner: u32,
     /// The killing stage entry, whether or not the quest allows repeats.
@@ -193,7 +195,10 @@ impl ScriptedDeath {
         if let Some((_, before)) = &mut self.quest {
             settle_quest(before, quest_after, quest);
         }
-        if let Some((_, before)) = &mut self.instance {
+        if let Some((key, before)) = &mut self.instance {
+            if matches!(key, InstKey::Quest { .. }) {
+                self.quest_slots.extend(before.vars.keys().chain(vars_after.keys()).chain(vars.keys()).copied());
+            }
             for i in vars_after.keys().chain(vars.keys()) {
                 match vars.get(i) {
                     now if now == vars_after.get(i) => {}
@@ -528,7 +533,7 @@ impl Game<'_> {
         let result = ctx.quest.and_then(|_| self.data.unit_by_key.get(ctx.unit.as_ref()).copied())
             .filter(|&u| matches!(self.data.unit(u).unit.owner, fnv_script::UnitOwner::QuestStage { .. }));
         Some(ScriptedDeath {
-            quest, instance, after: None, owner: self.script_runs, result, waits: false, previous_objective: None, offers: Vec::new(),
+            quest, instance, after: None, quest_slots: BTreeSet::new(), owner: self.script_runs, result, waits: false, previous_objective: None, offers: Vec::new(),
         })
     }
 
@@ -593,6 +598,24 @@ impl Game<'_> {
         }
     }
 
+    /// SetScript changes the base binding without replacing the instance on this key.
+    /// Retire the old restore before the new script can write locals or start its own wait.
+    pub(crate) fn scripted_death_dispatch(&mut self, key: InstKey, script: FormId, event: u16) {
+        let Some(d) = self.scripted_death.as_mut() else { return };
+        let Some((k, before)) = &d.instance else { return };
+        if *k != key {
+            return;
+        }
+        if matches!(key, InstKey::Ref { .. }) && before.script != Some(script) {
+            d.instance = None;
+            if std::mem::take(&mut d.waits) {
+                self.jip.waits.remove(&key);
+            }
+        } else if per_frame(event) {
+            self.scripted_death_goes_on(key);
+        }
+    }
+
     /// One wait per instance. Replacing it also replaces its ownership.
     pub(crate) fn scripted_death_waits(&mut self, key: InstKey) {
         if let Some(d) = self.scripted_death.as_mut().filter(|d| d.owns(key)) {
@@ -611,7 +634,7 @@ impl Game<'_> {
     /// `key`'s script runs on, in a per-frame block or after its ScriptWait:
     /// when it is the script that killed the player, what it does in this run is its own work
     /// too. What others changed since its last run is taken in first, so it stays.
-    pub(crate) fn scripted_death_goes_on(&mut self, key: InstKey) {
+    fn scripted_death_goes_on(&mut self, key: InstKey) {
         let Some(mut kept) = self.scripted_death.take_if(|d| d.after.is_some() && d.owns(key)) else { return };
         let (quest, vars) = self.scripted_death_now(&kept);
         kept.settle(&quest, &vars);
@@ -731,6 +754,17 @@ impl Game<'_> {
         }
     }
 
+    /// Only a lasting success protects a quest from an independent Fail Quest stage.
+    /// Inside the killing run, stage entries still see the live flags.
+    pub(crate) fn completed_before_stage(&self, q: FormId) -> bool {
+        if let Some(ScriptedDeath { quest: Some((id, before)), after: Some(_), .. }) = &self.scripted_death {
+            if *id == q {
+                return before.completed && !before.failed;
+            }
+        }
+        self.quests.get(&q).is_some_and(|s| s.completed && !s.failed)
+    }
+
     /// A later outcome counts even when the killing run already set the live bit.
     /// The normal command only reports a transition, so publish that case here.
     pub fn scripted_quest_outcome(&mut self, q: FormId, failed: bool) {
@@ -742,15 +776,14 @@ impl Game<'_> {
         before.completed = true;
         before.failed |= failed;
         let Some(live) = self.quests.get(&q) else { return };
-        let was_failed = live.failed;
-        let already_set = if failed { was_failed } else { live.completed };
+        let already_set = if failed { live.failed } else { live.completed };
         if first && already_set {
             if !failed {
                 self.count_stat(crate::misc_stats::QUESTS_COMPLETED, 1.0);
             }
-            // A failure had no completion window. Collect any payment
-            // made with the later success, without replaying script events.
-            if !failed && !self.coop_replaying && was_failed {
+            // Even a temporary success may have drained its reward window already.
+            // Collect the lasting success's payment and publish its ending together.
+            if !failed && !self.coop_replaying {
                 self.coop_rewards.completed(self.frame, q);
             } else if self.coop_rewards.on {
                 self.coop_rewards.ended.push((q, failed));
@@ -791,6 +824,12 @@ impl Game<'_> {
             if kept.waits {
                 self.jip.waits.remove(&k);
             }
+            // The new binding may not have run yet, or RemoveScript left none.
+            if let InstKey::Ref { reference } = k {
+                if self.ref_script(reference) != before.script {
+                    return true;
+                }
+            }
             // A finished effect has already dropped its instance. A replacement script
             // on the same key owns its own variables and clock.
             let Some(inst) = self.instances.get_mut(&k).filter(|i| i.script == before.script) else { return true };
@@ -799,7 +838,7 @@ impl Game<'_> {
             if matches!(k, InstKey::Quest { .. }) {
                 // Guests merge story pages. Omission would leave a post-kill write in
                 // their copy even after every page had been sent again.
-                for &index in inst.vars.keys() {
+                for index in kept.quest_slots {
                     restored.entry(index).or_default();
                 }
             }
