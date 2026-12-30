@@ -32,7 +32,7 @@ fn fixture_10550() -> Fixture {
 
 /// After the refusal the topic that has no line of its own is offered with the topic list,
 /// in that talk and in the next one, and choosing it says the line it shares
-/// [hypothesis, `GameData::lines_tried`: probe p212 asks what the original says].
+/// [observed: capture `p212_veronica_asked_later_10550`, 2026-12-29; `GameData::lines_tried`].
 #[test]
 fn a_topic_with_no_line_of_its_own_is_offered_by_the_line_it_shares() {
     let f = fixture_10550();

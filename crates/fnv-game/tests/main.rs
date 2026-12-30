@@ -13,6 +13,7 @@ mod coop_companion_downed_leader;
 #[path = "common/model_has_block.rs"]
 mod model_queries;
 mod coop_guest_hostile;
+mod event_handler_gas;
 mod far_fight_sneak;
 mod string_settings;
 #[path = "common/digest.rs"]
@@ -75,6 +76,7 @@ mod itr_effect_events;
 mod experience;
 mod explosion_overrides;
 mod drivables_rides;
+mod drop_alt_list_ownership;
 mod extra_camera;
 mod player_source_commands;
 mod players_fight;
@@ -84,9 +86,11 @@ mod extender_conditions;
 mod factions;
 mod fail_after_complete;
 mod fixtures_data;
+mod flst_temp_clone;
 mod first_person_menu_clock;
 mod friend_hit_condition;
 mod functions;
+mod get_all_items_filters;
 mod game_clock;
 mod title_menu_group;
 mod guest_quest_enables;

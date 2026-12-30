@@ -19,6 +19,10 @@ const CAR_B: FormId = FormId(0x0000_0E22);
 const CLOUD_BASE: FormId = FormId(0x0000_0E23);
 const CLOUD: FormId = FormId(0x0000_0E24);
 const CLOUD_SCRIPT: FormId = FormId(0x0000_0E25);
+/// A gas cloud whose only hit block takes the engine's own hit (`GAS_TRAP_DUMMY`).
+const DUMMY_CLOUD_BASE: FormId = FormId(0x0000_0E26);
+const DUMMY_CLOUD: FormId = FormId(0x0000_0E27);
+const DUMMY_CLOUD_SCRIPT: FormId = FormId(0x0000_0E28);
 const EXPL_MED: FormId = FormId(0x0000_0E30);
 const EXPL_NUKE: FormId = FormId(0x0000_0E31);
 
@@ -110,29 +114,36 @@ fn build_plugin() -> fnv_esm::Plugin {
     // An enabled object script, compiled from its source (the string_var asks for that,
     // `fnv_game::source_compile`).
     let header = [vec![0u8; 16], vec![0, 0, 1, 0]].concat();
-    let source = "scn TestCloudScript\nstring_var sNote\nBegin OnHit\nDamageObject 5\nEnd\n";
-    let scpt = rec(b"SCPT", CLOUD_SCRIPT.0, &[sub(b"EDID", &z("TestCloudScript")), sub(b"SCHR", &header), sub(b"SCDA", &[]), sub(b"SCTX", source.as_bytes())]);
-    let cloud = rec(
-        b"ACTI",
-        CLOUD_BASE.0,
-        &[
-            sub(b"EDID", &z("TestCloud")),
-            sub(b"SCRI", &CLOUD_SCRIPT.0.to_le_bytes()),
-            sub(b"DEST", &[10i32.to_le_bytes(), [2, 0, 0, 0]].concat()),
-            sub(b"DSTD", &dstd(99, 0, 1, 5, 40, 0)),
-            sub(b"DSTF", &[]),
-            sub(b"DSTD", &dstd(0, 1, 2, 2, 0, EXPL_MED.0)),
-            sub(b"DSTF", &[]),
-        ],
-    );
-    let acti = [acti, cloud].concat();
+    let script = |id: FormId, name: &str, block: &str| {
+        let source = format!("scn {name}\nstring_var sNote\nBegin {block}\nDamageObject 5\nEnd\n");
+        rec(b"SCPT", id.0, &[sub(b"EDID", &z(name)), sub(b"SCHR", &header), sub(b"SCDA", &[]), sub(b"SCTX", source.as_bytes())])
+    };
+    let scpt = [script(CLOUD_SCRIPT, "TestCloudScript", "OnHit"), script(DUMMY_CLOUD_SCRIPT, "TestDummyCloudScript", "OnHitWith TestGasDummy")].concat();
+    let cloud = |id: FormId, name: &str, script: FormId| {
+        rec(
+            b"ACTI",
+            id.0,
+            &[
+                sub(b"EDID", &z(name)),
+                sub(b"SCRI", &script.0.to_le_bytes()),
+                sub(b"DEST", &[10i32.to_le_bytes(), [2, 0, 0, 0]].concat()),
+                sub(b"DSTD", &dstd(99, 0, 1, 5, 40, 0)),
+                sub(b"DSTF", &[]),
+                sub(b"DSTD", &dstd(0, 1, 2, 2, 0, EXPL_MED.0)),
+                sub(b"DSTF", &[]),
+            ],
+        )
+    };
+    let acti = [acti, cloud(CLOUD_BASE, "TestCloud", CLOUD_SCRIPT), cloud(DUMMY_CLOUD_BASE, "TestDummyCloud", DUMMY_CLOUD_SCRIPT)].concat();
+    let weap = rec(b"WEAP", crate::gas_traps::GAS_TRAP_DUMMY.0, &[sub(b"EDID", &z("TestGasDummy"))]);
     let cell = rec(b"CELL", CELL.0, &[sub(b"EDID", &z("TestCarCell"))]);
-    // The cloud stands far from the cars.
-    let cars = [refr(CAR_A, CAR_BASE, [0.0, 0.0, 0.0]), refr(CAR_B, CAR_BASE, [150.0, 0.0, 0.0]), refr(CLOUD, CLOUD_BASE, [0.0, 9000.0, 0.0])].concat();
+    // The clouds stand far from the cars.
+    let cars = [refr(CAR_A, CAR_BASE, [0.0, 0.0, 0.0]), refr(CAR_B, CAR_BASE, [150.0, 0.0, 0.0]), refr(CLOUD, CLOUD_BASE, [0.0, 9000.0, 0.0]), refr(DUMMY_CLOUD, DUMMY_CLOUD_BASE, [0.0, -9000.0, 0.0])].concat();
     let children = group(CELL.0.to_le_bytes(), 6, &group(CELL.0.to_le_bytes(), 9, &cars));
     let bytes = [
         tes4,
         top(b"SCPT", &scpt),
+        top(b"WEAP", &weap),
         top(b"ACTI", &acti),
         top(b"CELL", &group(0i32.to_le_bytes(), 2, &group(0i32.to_le_bytes(), 3, &[cell, children].concat()))),
     ]
@@ -435,4 +446,33 @@ fn a_gas_cloud_reached_by_a_guest_is_the_hosts_to_set_off() {
     assert_eq!(out[0].more.hit_pos, Some([0.0, 0.0, 50.0]));
     assert_eq!(reach(&mut a, FormId::PLAYER_REF, None, false)[0].more.gas, Some(GasHit { spark: false }), "a shot through it");
     assert!(reach(&mut a, GUEST, None, true).is_empty(), "not this player's doing");
+}
+
+/// #10828: a spark in a gas cloud whose blocks take only the engine's own hit lights it
+/// whatever handlers a mod sets on every hit (a hit marker) or on other objects. One set on
+/// the cloud itself took the hit, and the engine's own is not sent.
+#[test]
+fn only_an_event_handler_set_on_the_cloud_takes_the_spark_from_it() {
+    let lit = |handlers: &str| {
+        let mut a = make_app();
+        a.world_mut().resource_scope(|world, mut combat: Mut<Combat>| {
+            world.resource_scope(|world, mut sim: Mut<SimState>| {
+                let mut script = world.resource_mut::<ScriptState>();
+                with_world(script.rt.as_mut().unwrap(), &mut sim, |rt| {
+                    let set = format!("Begin Function {{}}\n{handlers}\nEnd\n");
+                    rt.game.run_query(&set, fnv_game::game::RunCtx::default()).unwrap();
+                    assert_eq!(rt.game.handlers.len(), handlers.lines().count() / 2, "{handlers}");
+                });
+                let cause = Some(Cause { actor: FormId::PLAYER_REF, weapon: LAUNCHER, vats: false });
+                gas_hit(&mut combat, &mut sim, Some(&mut script), DUMMY_CLOUD, cause, true, "a test");
+            });
+        });
+        stage_of(&mut a, DUMMY_CLOUD) == (1, true, Some(40.0))
+    };
+    let on = |event: &str, filter: &str| format!("SetEventHandler \"{event}\" (begin function {{ref rTarget, ref rOther}}\nend) {filter}");
+    assert!(lit(""), "no mod");
+    assert!(lit(&format!("{}\n{}", on("OnHit", ""), on("OnHitWith", ""))), "a mod that hears every hit");
+    assert!(lit(&on("OnHit", "\"first\"::TestCar01")), "one set on another object");
+    assert!(lit(&on("OnHit", "\"second\"::PlayerRef")), "one set on every hit of the player's");
+    assert!(!lit(&on("OnHit", "\"first\"::TestDummyCloud")), "one set on the cloud");
 }

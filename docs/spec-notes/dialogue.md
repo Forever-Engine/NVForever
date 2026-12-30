@@ -81,9 +81,9 @@ documented** in our sources. What the data shows:
   pair names 0x001467B2, the line of `…Topic006` [observed:
   FalloutNV.esm, #10550]. The original offers it beside Goodbye after those answers, in that
   talk and in later ones [observed: p168na-p168nd]. Here it is offered the same way, through
-  the line it shares (`GameData::lines_tried`; test `topic_without_lines`). That choosing it
-  says that line is [hypothesis: probe p212]. If p212 shows another line, the place to
-  change is `GameData::lines_tried`, the one list of lines a topic is said with.
+  the line it shares (`GameData::lines_tried`; test `topic_without_lines`). Choosing it
+  says that line, and the answers that belong to her question follow [observed: capture
+  `p212_veronica_asked_later_10550`, one run, 2026-12-29].
 - Its Add Topics are learned only once the answer's line is heard out (`Game::finish_line`).
   A talk that ends while that line is said cut it, so `…Topic009` was never learned and
   later talks offered only Goodbye [observed: in our game, the coordinator's run of
@@ -193,7 +193,10 @@ open for the in-game check.
 [documented: xEdit wbDefinitionsFNV.pas INFO record, for names, layouts and order;
 observed: the masters' records follow that order, scratch parse.] A line defined by
 several plugins (37 lines) is read from its winning record and keeps the place of its
-first definition.
+first definition. A line whose winning record is deleted (header flag 0x20, esm.md) is in no
+topic; a deleted topic goes with its lines [hypothesis: the original drops deleted records,
+issue #10470; the ten masters delete neither, observed: count of the flag by record type]. An
+added line whose PNAM names a deleted line keeps the place behind it [design].
 
 Flags (`InfoDef::flags`: flags 1 in bits 0–7, flags 2 in bits 8–15, the combined value
 the wiki's GetDialogueInfoFlags page lists) [documented: xEdit for the names;

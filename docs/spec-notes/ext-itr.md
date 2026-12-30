@@ -555,9 +555,12 @@ No plugin DLL or C++ source code was consulted.
   Pick the containing triangle with the nearest surface
   within 64 game units vertically and use its zero-based record index.
   With no matching triangle, return a null navmesh and triangle -1.
-- [design] NVForever does not keep an ITR-compatible cover procedure state.
-  Report no cover and no procedure with state -1. A missing or non-actor
-  caller returns state -1 and an empty StringMap.
+- [design] `fnv_game::itr_cover::actor_cover_state` stays lazy and returns `-1`
+  (with `GetActorCoverInfo` reporting `hasCover = 0`, `hasProcedure = 0`,
+  `state = -1`) until a live combat-cover probe establishes positive state
+  numbers and when `hasCover` differs from `hasProcedure`; combat AI removes
+  tactical posts when an actor stops fighting, flees, or dies.
+- [observed] Live probe (`tools/capture/nvse/catalogs/itr_actor_cover_state.json`, 2026-12-29, fresh start in `GSDocMitchellHouse`, FNV 1.4.0.525, xNVSE 6.4.9, JIP LN 57.30, ITR NVSE 2.3.0): `PROBE|itr_actor_cover_state|cover=-1`
 
 ## 9. Paths, navmeshes, ground, doors, references (batch 2)
 
@@ -693,7 +696,7 @@ Neither `itr-nvse.dll` nor any C++ source code was consulted for this change.
 | SetRaceAlt `race` | that NPC reference alone takes the race (`Game::actor_race` reads it first), its look rebuilt; not saved [documented]. NVForever keeps the race per reference instead of cloning the base [design: the same result for every reader] |
 | ShowBarterMenuBlacklist, ShowBarterMenuWhitelist `list [flag]` | the barter menu with the merchant, the list's items barred from (or alone allowed for) sale in `Itr2State::barter_filter` for the engine's menu (follow-up); the flag as ShowBarterMenu's discount [hypothesis] |
 | StartNewGame | `Itr2State::start_new_game` for the engine (follow-up) [documented] |
-| CenterOnCellAlt `cell` (COCA) | CenterOnCell; 0 when the cell is not found [hypothesis]; the main menu's new session is the engine's |
+| CenterOnCellAlt `cell` (COCA) | resolves cell by EditorID/FormID and emits `ConsoleRequest::CenterOnCell` into `nvf-play` `console` cell travel (`console_cell_move` is set only by the engine when travel succeeds, not by the script handler) [design]; returns 1 for an unknown cell name without queuing travel [observed: `bad1=1 bad2=1`] and 0 for an empty or missing cell argument [design]; starting a new session when called from the main menu [documented: CenterOnCellAlt] is [not built]. Live probe (`tools/capture/nvse/catalogs/itr_coca.json`, 2026-12-28, fresh start in `GSDocMitchellHouse`, FNV 1.4.0.525, xNVSE 6.4.9, JIP LN 57.30, ITR NVSE 2.3.0): `PROBE|itr_coca_pre|bad1=1 bad2=1 ok1=1` [observed]; live arrival is untested. |
 | ToggleAllPrimitives (TAP) | the switch for the engine's markers (follow-up); returns 0 as the console toggles [hypothesis] |
 
 ### Pre-travel confirmation
