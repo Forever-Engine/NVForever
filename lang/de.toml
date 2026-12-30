@@ -664,6 +664,8 @@ name = "Deutsch"
 "You win {n} chips." = "Sie gewinnen {n} Chips."
 "You lose {n} chips." = "Sie verlieren {n} Chips."
 "You break even." = "Weder Gewinn noch Verlust."
+"You feel lucky." = "Sie haben Glück."
+"You feel unlucky." = "Sie haben Pech."
 "{win}: you win {back} chips." = "{win}: Sie gewinnen {back} Chips."
 # [design, #3146; crates/fnv-game/src/roulette.rs, slots.rs] The roulette bets and colours (the green of the zeros is the "Green" line above) and the slot wins. "1-18" and "19-36" read the same in every language.
 "Straight-Up" = "Plein"

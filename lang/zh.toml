@@ -1897,6 +1897,8 @@ name = "简体中文"
 "You win {n} chips." = "你赢得了 {n} 枚筹码。"
 "You lose {n} chips." = "你输掉了 {n} 枚筹码。"
 "You break even." = "不输不赢。"
+"You feel lucky." = "你觉得运气不错。"
+"You feel unlucky." = "你觉得运气不佳。"
 "{win}: you win {back} chips." = "{win}：你赢得了 {back} 枚筹码。"
 
 # [design, #3146; crates/fnv-game/src/roulette.rs, slots.rs] The roulette bets and colours (the green of the zeros is the "Green" line above) and the slot wins. "1-18" and "19-36" read the same in every language.

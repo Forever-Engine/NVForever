@@ -663,6 +663,8 @@ name = "Italiano"
 "You win {n} chips." = "Vincete {n} fiche."
 "You lose {n} chips." = "Perdete {n} fiche."
 "You break even." = "Né vincete né perdete."
+"You feel lucky." = "Vi sentite fortunati."
+"You feel unlucky." = "Vi sentite sfortunati."
 "{win}: you win {back} chips." = "{win}: vincete {back} fiche."
 # [design, #3146; crates/fnv-game/src/roulette.rs, slots.rs] The roulette bets and colours (the green of the zeros is the "Green" line above) and the slot wins. "1-18" and "19-36" read the same in every language.
 "Straight-Up" = "Pieno"

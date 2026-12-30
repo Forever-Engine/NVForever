@@ -263,6 +263,34 @@ pub fn player_luck_level(g: &mut Game) -> u8 {
     luck_level(crate::functions::actor::actor_value(g, FormId::PLAYER_REF, crate::actor_values::LUCK).unwrap_or(LUCK_DEFAULT))
 }
 
+/// How the status line of a round can open (casino-luck.md §2, #10500).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Feel {
+    /// Before a win.
+    Lucky,
+    /// Before a loss.
+    Unlucky,
+}
+
+impl Feel {
+    /// The words, a key of the language files [observed: the status line of the original's
+    /// slots, blackjack and roulette menus in the running game, 2026-12-28].
+    pub fn words(self) -> &'static str {
+        match self {
+            Feel::Lucky => "You feel lucky.",
+            Feel::Unlucky => "You feel unlucky.",
+        }
+    }
+}
+
+/// A round's line on the screen, opened with how the player feels, if anything is said.
+pub fn with_feel(feel: Option<Feel>, line: String) -> String {
+    match feel {
+        Some(f) => format!("{} {line}", fnv_util::words::tr(f.words())),
+        None => line,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

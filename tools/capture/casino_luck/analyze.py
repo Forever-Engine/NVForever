@@ -15,7 +15,7 @@ from collections import Counter, defaultdict
 from pathlib import Path
 
 GAME = {1: "slots", 2: "blackjack", 3: "roulette"}
-PLAY = {1: "spin", 2: "double", 3: "stay", 4: "hit", 5: "none"}
+PLAY = {1: "spin", 2: "double", 3: "stay", 4: "hit", 5: "none", 6: "hit1"}
 # Wins and rounds counted in the original on 2026-12-28 (casino-luck.md §2), for --repeat.
 FIRST = {("slots", 1): (255, 2000), ("slots", 5): (459, 2000), ("slots", 10): (708, 2000),
          ("blackjack", 1): (302, 2000), ("blackjack", 5): (618, 2000), ("blackjack", 10): (1185, 2000)}

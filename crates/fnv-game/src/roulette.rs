@@ -344,6 +344,13 @@ pub fn spin(rng: &mut ChaCha8Rng) -> u8 {
     (rng.next_u32() % POCKETS as u32) as u8
 }
 
+/// What opens the line of a win at this Luck level: "You feel lucky." from Luck 6 up, on
+/// every win [observed: 668 of 668 wins at Luck 6 to 10, none of 975 at 1 to 5;
+/// casino-luck.md §4]. Luck still changes nothing about the wheel.
+pub fn feel(luck: u8) -> Option<crate::casino::Feel> {
+    (luck >= 6).then_some(crate::casino::Feel::Lucky)
+}
+
 /// Why a bet was refused.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Refusal {
