@@ -630,6 +630,15 @@ pub(super) fn agreement(coop: Res<Coop>) -> (bool, Option<bool>) {
     (coop.is_guest(), coop.link.as_ref().and_then(|link| link.guest_weapon_checks()))
 }
 
+/// What [`guest_checkout`] reads of saves, time and messages: whether a world of its own is kept
+/// apart, whether a load is still being put back, the clock and the corner messages.
+type CheckoutState<'w> = (
+    Option<Res<'w, nvf_play::save::SoloBase>>,
+    Option<Res<'w, nvf_play::save::PendingEngine>>,
+    Res<'w, Time>,
+    Option<ResMut<'w, nvf_play::corner_messages::CornerMessages>>,
+);
+
 /// A guest: the weapons its game handed over at a casino's container come back at the door
 /// out, when its game is outdoors again after being in (a member who leaves before the host
 /// does); all of them when this player left a host's game ([`not_guest_back`]).
@@ -642,7 +651,7 @@ pub(super) fn guest_checkout(
     loc: Option<Res<Location>>,
     mut script: Option<ResMut<ScriptState>>,
     sim: Option<ResMut<nvf_play::sim::SimState>>,
-    (solo, loading, time, corner): (Option<Res<nvf_play::save::SoloBase>>, Option<Res<nvf_play::save::PendingEngine>>, Res<Time>, Option<ResMut<nvf_play::corner_messages::CornerMessages>>),
+    (solo, loading, time, corner): CheckoutState,
     (mut over_since, mut strip_kept): (Local<Option<f32>>, Local<bool>),
 ) {
     let (Some(loc), Some(rt), Some(mut sim)) = (loc, script.as_deref_mut().and_then(|s| s.rt.as_mut()), sim) else { return };
