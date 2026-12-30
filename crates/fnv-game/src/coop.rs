@@ -1948,15 +1948,19 @@ impl Game<'_> {
     /// `host` is the host's [`Game::story_gear`], heard
     /// again and again. Only a hand-out this guest took counts: what it refused or had already
     /// is left alone. A locked one comes off here once the host's script has taken it off
-    /// there, and never stays locked in the guest's own save
-    /// (`crate::coop_story::CoopStory::locked`) [design]. A loaded game knows none of its
-    /// hand-outs: its checkpoint's gear that is locked on the host counts as just taken, once.
+    /// there. A strip the guest keeps for its own way out keeps its lock too, until the
+    /// current host's story also reaches the strip [design].
     pub fn coop_wear_hand_outs(&mut self, host: &[(FormId, bool)]) {
         self.coop_wear_hand_outs_in_scene(host, true);
     }
 
     /// A full wire list may omit a worn item. Only a complete list proves absence.
     pub fn coop_wear_hand_outs_in_scene(&mut self, host: &[(FormId, bool)], complete: bool) {
+        self.coop_wear_hand_outs_in_run(host, complete, |_| true);
+    }
+
+    /// Only quests heard since the host's last load can put a kept strip under its control.
+    pub fn coop_wear_hand_outs_in_run(&mut self, host: &[(FormId, bool)], complete: bool, heard: impl Fn(FormId) -> bool) {
         use crate::functions::{items, Args, Ctx};
         use fnv_script::vm::{ArgValue, Value};
         use fnv_sim::world::EquipLock;
@@ -2013,6 +2017,16 @@ impl Game<'_> {
         }
         let gone: Vec<FormId> = self.coop_hand_outs_locked.iter().filter(|(_, at)| (now - **at).abs() > HAND_OUT_GONE).map(|(item, _)| *item).collect();
         for item in gone {
+            // An empty scene can arrive before the story, or from a host that never
+            // reached the bunker. Neither can release this guest's own checkpoint gear.
+            let bunker_gear = self.coop_dead_money_hold().and_then(|c| self.coop_checkpoint_gear.get(&c));
+            if bunker_gear.is_some_and(|items| items.iter().any(|&(id, _)| id == item))
+                && self.coop_strip_kept_on_leave()
+                && self.coop_host_strip_stages(&heard) == (false, false)
+            {
+                self.coop_hand_outs_locked.insert(item, now);
+                continue;
+            }
             self.coop_hand_outs_locked.remove(&item);
             self.coop_story.locked.remove(&item);
             // Let go already (the checkpoint gave this player's things back).
@@ -2618,10 +2632,16 @@ impl Game<'_> {
         if host_at.0 >> 24 == hold.0 >> 24 {
             return None;
         }
-        let done = |edid: &str, stage: i32| self.data.by_edid(edid).is_some_and(&heard) && self.coop_host_stage_done(edid, stage);
-        let never_stripped = all_heard && !done("NVDLC01MQ00", TRAP_STAGE) && !done("NVDLC01MQ01", BUNKER_STAGE);
-        let over = done("NVDLC01MQ03", WAY_OUT_STAGE) || (never_stripped && !self.coop_strip_kept_on_leave());
+        let (started, exited) = self.coop_host_strip_stages(heard);
+        let over = exited || (all_heard && !started && !self.coop_strip_kept_on_leave());
         over.then_some(hold)
+    }
+
+    /// Whether this run of the host's story has shown the strip and the way out, respectively.
+    fn coop_host_strip_stages(&self, heard: impl Fn(FormId) -> bool) -> (bool, bool) {
+        let done = |edid: &str, stage: i32| self.data.by_edid(edid).is_some_and(&heard) && self.coop_host_stage_done(edid, stage);
+        let started = done("NVDLC01MQ00", TRAP_STAGE) || done("NVDLC01MQ01", BUNKER_STAGE);
+        (started, done("NVDLC01MQ03", WAY_OUT_STAGE))
     }
 
     /// Whether the host's story ([`Game::coop_host_story`]) has `stage` of the quest `edid` done.

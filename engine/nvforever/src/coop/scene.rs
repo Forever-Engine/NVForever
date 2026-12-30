@@ -468,7 +468,7 @@ pub(super) fn share_scene(
             if due {
                 rt.game.coop_lend_missing_gear_in_run(|q| run.heard(q));
             }
-            rt.game.coop_wear_hand_outs_in_scene(&gear, view.worn.len() < net::SCENE_MODS_MAX);
+            rt.game.coop_wear_hand_outs_in_run(&gear, view.worn.len() < net::SCENE_MODS_MAX, |q| run.heard(q));
         });
     }
     let view = heard.unwrap_or_default();

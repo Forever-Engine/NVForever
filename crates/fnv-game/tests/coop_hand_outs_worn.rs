@@ -37,13 +37,14 @@ fn quest(id: FormId, edid: &str) -> Vec<u8> {
     quest_giving(id, edid, SUIT, COLLAR, None)
 }
 
-/// A quest whose stage gives and equips the suit, and the collar with NoUnequipFlag 1; and
-/// gives 25 `cells`.
+const TEST_STACK: i32 = 17;
+
+/// The stage equips the suit and locks the collar. Some fixtures also give a stack.
 fn quest_giving(id: FormId, edid: &str, suit: FormId, collar: FormId, cells: Option<FormId>) -> Vec<u8> {
     let mut body = [call(ADD_ITEM, 2, 1), call(ADD_ITEM, 3, 1), call(EQUIP_ITEM, 2, 0), call(EQUIP_ITEM, 3, 1)].concat();
     let mut refs = vec![ME.0, suit.0, collar.0];
     if let Some(cells) = cells {
-        body.extend(call(ADD_ITEM, 4, 25));
+        body.extend(call(ADD_ITEM, 4, TEST_STACK));
         refs.push(cells.0);
     }
     let mut subs = vec![sub(b"EDID", z(edid)), sub(b"DATA", vec![0; 8]), sub(b"INDX", (STAGE as i16).to_le_bytes().to_vec()), sub(b"QSDT", vec![0])];
@@ -194,8 +195,8 @@ fn spent_caps_are_not_owed_after_a_live_quest_award() {
     use fnv_game::coop_rewards::CAPS;
     let f = reward_fixture();
     let mut g = game(&f);
-    assert_eq!(g.take_coop_award(Q, 1, 0.0, 25).unwrap(), Some((0.0, 25)));
-    g.world.remove_item(ME, CAPS, 25).unwrap();
+    assert_eq!(g.take_coop_award(Q, 1, 0.0, TEST_STACK).unwrap(), Some((0.0, TEST_STACK)));
+    g.world.remove_item(ME, CAPS, TEST_STACK).unwrap();
     g.player.claims.stages.entry(Q).or_default().push(ClaimedStage { stage: STAGE, line: None });
     g.replay_claims();
     assert!(g.player.claims.owed[&Q][&STAGE].iter().all(|line| line.item() != CAPS));
@@ -214,7 +215,7 @@ fn an_older_owed_list_uses_its_current_members_but_never_pays_caps() {
     let mut g = game(&f);
     g.quest(Q).stages_done.insert(STAGE);
     g.player.claims.owed.entry(Q).or_default().insert(STAGE, vec![
-        OwedLine::Add { item: CAPS, count: 25, silent: true },
+        OwedLine::Add { item: CAPS, count: TEST_STACK, silent: true },
         OwedLine::Add { item: list, count: 1, silent: true },
     ]);
     g.form_lists.insert(list, vec![CAPS, SUIT]);
@@ -233,12 +234,12 @@ fn a_stripped_solo_arrival_pays_a_claim_that_preceded_the_first_gift() {
     let mut g = reloaded(&f, &g);
     g.coop_guest = false;
     g.replay_claims();
-    assert_eq!(gear_counts(&mut g), (1, 1, 25));
+    assert_eq!(gear_counts(&mut g), (1, 1, TEST_STACK));
     assert_eq!(g.world.equip_lock(ME, LENT_COLLAR), Some(EquipLock::NoUnequip));
     assert!(g.coop_dead_money_hold().is_some());
     assert!(!g.set_stage(ADD_ON_QUEST, STAGE));
-    assert_eq!(gear_counts(&mut g), (1, 1, 25));
-    g.world.remove_item(ME, LENT_CELLS, 25).unwrap();
+    assert_eq!(gear_counts(&mut g), (1, 1, TEST_STACK));
+    g.world.remove_item(ME, LENT_CELLS, TEST_STACK).unwrap();
     let mut back = reloaded(&f, &g);
     hears_done(&mut back, &[(ADD_ON_QUEST, STAGE)]);
     back.coop_lend_missing_gear();
@@ -271,8 +272,8 @@ fn a_partial_bunker_delivery_owes_the_missing_gear_but_no_spent_ammo() {
     g.player.quest_sync.on = Some(true);
     g.player.claims.stages.entry(ADD_ON_QUEST).or_default().push(ClaimedStage { stage: STAGE, line: None });
     let (gifts, _) = add_on_stage(&f);
-    assert_eq!(take(&mut g, &gifts[2..]), [25]);
-    g.world.remove_item(ME, LENT_CELLS, 25).unwrap();
+    assert_eq!(take(&mut g, &gifts[2..]), [TEST_STACK]);
+    g.world.remove_item(ME, LENT_CELLS, TEST_STACK).unwrap();
     let mut g = reloaded(&f, &g);
     g.coop_guest = false;
     g.replay_claims();
@@ -285,7 +286,7 @@ fn an_older_strip_with_gear_but_no_receipts_keeps_spent_cells_spent() {
     let f = add_on();
     let mut g = stripped_unsynced(&f);
     lend(&mut g, &f);
-    g.world.remove_item(ME, LENT_CELLS, 25).unwrap();
+    g.world.remove_item(ME, LENT_CELLS, TEST_STACK).unwrap();
     g.coop_checkpoint_handed.clear();
     g.player.claims.stages.entry(ADD_ON_QUEST).or_default().push(ClaimedStage { stage: STAGE, line: None });
     let mut back = reloaded(&f, &g);
@@ -307,7 +308,7 @@ fn gear_in_another_locker_cannot_spend_the_fountains_hand_outs() {
     assert!(g.player.claims.owed[&ADD_ON_QUEST].contains_key(&STAGE));
     assert_eq!(gear_counts(&mut g), (0, 0, 0));
     assert!(!g.set_stage(ADD_ON_QUEST, STAGE));
-    assert_eq!(gear_counts(&mut g), (1, 1, 25));
+    assert_eq!(gear_counts(&mut g), (1, 1, TEST_STACK));
 }
 
 #[test]
@@ -415,7 +416,7 @@ fn an_equip_long_after_the_hand_out_is_another_scripts() {
 fn lend(g: &mut Game, f: &Fixture) {
     let (gifts, gear) = add_on_stage(f);
     assert!(gifts.iter().all(|gift| !g.coop_takes_quest(gift.quest) && g.coop_checkpoint_lends(gift)));
-    assert_eq!(take(g, &gifts), [1, 1, 25]);
+    assert_eq!(take(g, &gifts), [1, 1, TEST_STACK]);
     g.coop_wear_hand_outs(&gear);
 }
 
@@ -529,7 +530,8 @@ fn a_stored_loan_and_a_later_granted_collar_both_leave_on_exit_or_full_recovery(
 #[test]
 fn a_loan_does_not_cancel_an_equal_unclaimed_hand_out() {
     let f = add_on();
-    for (load, spend, own) in [(false, 0, 0), (true, 0, 0), (false, 30, 10), (true, 30, 10), (false, 50, 10), (true, 50, 10)] {
+    let both = 2 * TEST_STACK;
+    for (load, spend, own) in [(false, 0, 0), (true, 0, 0), (false, TEST_STACK + 5, 10), (true, TEST_STACK + 5, 10), (false, both, 10), (true, both, 10)] {
         let mut g = stripped_unsynced(&f);
         if own > 0 {
             g.world.add_item(ME, LENT_CELLS, own).unwrap();
@@ -539,13 +541,13 @@ fn a_loan_does_not_cancel_an_equal_unclaimed_hand_out() {
         g.player.quest_sync.on = Some(true);
         // This quest's unique items are allowed, but this stage was missed.
         g.player.claims.stages.entry(ADD_ON_QUEST).or_default().push(ClaimedStage { stage: STAGE + 2, line: None });
-        let gift = Gift { batch: 2, item: LENT_CELLS, count: 25, quest: Some(ADD_ON_QUEST), stage: Some(STAGE + 1) };
-        assert_eq!(take(&mut g, &[gift]), [25]);
+        let gift = Gift { batch: 2, item: LENT_CELLS, count: TEST_STACK, quest: Some(ADD_ON_QUEST), stage: Some(STAGE + 1) };
+        assert_eq!(take(&mut g, &[gift]), [TEST_STACK]);
         if spend > 0 {
             g.world.remove_item(ME, LENT_CELLS, spend).unwrap();
         }
         let mut g = if load { reloaded(&f, &g) } else { g };
-        assert_eq!(count(&mut g, LENT_CELLS), 50 - spend);
+        assert_eq!(count(&mut g, LENT_CELLS), both - spend);
         assert_eq!(g.coop_check_out(STRIP), 1 + own);
         assert_eq!(saved(&g).sim.refs[&ME].inventory.as_ref().unwrap().count(LENT_CELLS), own);
     }
@@ -554,14 +556,14 @@ fn a_loan_does_not_cancel_an_equal_unclaimed_hand_out() {
 #[test]
 fn spending_an_unclaimed_grant_without_a_loan_never_costs_personal_cells() {
     let f = add_on();
-    for spend in [5, 25] {
+    for spend in [5, TEST_STACK] {
         let mut g = stripped_unsynced(&f);
         g.world.add_item(ME, LENT_CELLS, 10).unwrap();
         assert_eq!(g.coop_check_in(STRIP, -1, None), 10);
         g.player.quest_sync.on = Some(true);
         g.player.claims.stages.entry(ADD_ON_QUEST).or_default().push(ClaimedStage { stage: STAGE + 2, line: None });
-        let gift = Gift { batch: 2, item: LENT_CELLS, count: 25, quest: Some(ADD_ON_QUEST), stage: Some(STAGE + 1) };
-        assert_eq!(take(&mut g, &[gift]), [25]);
+        let gift = Gift { batch: 2, item: LENT_CELLS, count: TEST_STACK, quest: Some(ADD_ON_QUEST), stage: Some(STAGE + 1) };
+        assert_eq!(take(&mut g, &[gift]), [TEST_STACK]);
         g.world.remove_item(ME, LENT_CELLS, spend).unwrap();
         assert_eq!(g.coop_check_out(STRIP), 11);
         assert_eq!(saved(&g).sim.refs[&ME].inventory.as_ref().unwrap().count(LENT_CELLS), 10);
@@ -583,7 +585,7 @@ fn a_second_stages_earned_cells_survive_the_return_of_the_loan() {
         let gift = Gift { batch: 2, item: LENT_CELLS, count: 7, quest: Some(ADD_ON_QUEST), stage: Some(stage) };
         assert_eq!(take(&mut g, &[gift]), [7]);
         let mut g = if load { reloaded(&f, &g) } else { g };
-        assert_eq!(count(&mut g, LENT_CELLS), 32 - spend);
+        assert_eq!(count(&mut g, LENT_CELLS), TEST_STACK + 7 - spend);
         match exit {
             0 => assert_eq!(g.coop_check_out(STRIP), 1),
             1 => assert_eq!(g.coop_check_out_on_leave(), (1, false)),
@@ -607,7 +609,7 @@ fn an_unsynced_guest_is_lent_the_checkpoints_gear_and_claims_nothing() {
     lend(&mut g, &f);
     assert!(worn(&g, LENT_SUIT) && worn(&g, LENT_COLLAR));
     assert_eq!(g.world.equip_lock(ME, LENT_COLLAR), Some(EquipLock::NoUnequip));
-    assert_eq!(g.coop_checkpoint_gear[&STRIP], [(LENT_SUIT, 1), (LENT_COLLAR, 1), (LENT_CELLS, 25)]);
+    assert_eq!(g.coop_checkpoint_gear[&STRIP], [(LENT_SUIT, 1), (LENT_COLLAR, 1), (LENT_CELLS, TEST_STACK)]);
     assert!(g.player.claims.is_empty(), "no stage claimed or marked as given: {:?}", g.player.claims);
 }
 
@@ -660,7 +662,7 @@ fn a_guest_that_loads_inside_the_add_on_has_its_gear_once() {
         if shares {
             g.player.quest_sync.on = Some(true);
             g.player.claims.stages.entry(ADD_ON_QUEST).or_default().push(ClaimedStage { stage: STAGE, line: None });
-            assert_eq!(take(&mut g, &gifts), [1, 1, 25]);
+            assert_eq!(take(&mut g, &gifts), [1, 1, TEST_STACK]);
             g.coop_wear_hand_outs(&gear);
         } else {
             lend(&mut g, &f);
@@ -669,7 +671,7 @@ fn a_guest_that_loads_inside_the_add_on_has_its_gear_once() {
         g.world.remove_item(ME, LENT_CELLS, 5).unwrap();
         // Twice: the second save has no record of the hand-outs of its own.
         let mut back = reloaded(&f, &reloaded(&f, &g));
-        assert_eq!(gear_counts(&mut back), (1, 1, 20), "shares: {shares}");
+        assert_eq!(gear_counts(&mut back), (1, 1, TEST_STACK - 5), "shares: {shares}");
         assert!(worn(&back, LENT_SUIT) && worn(&back, LENT_COLLAR));
         assert_eq!(back.world.equip_lock(ME, LENT_COLLAR), Some(EquipLock::NoUnequip));
         assert_eq!(back.coop_checkpoint_lent.is_empty(), shares);
@@ -685,16 +687,90 @@ fn a_guest_that_loads_inside_the_add_on_has_its_gear_once() {
             back.coop_wear_hand_outs(&gear);
             assert_eq!(take(&mut back, &gifts), [0, 0, 0]);
         }
-        assert_eq!(gear_counts(&mut back), (1, 1, 20), "shares: {shares}");
+        assert_eq!(gear_counts(&mut back), (1, 1, TEST_STACK - 5), "shares: {shares}");
         // The lock is followed after a load too.
         back.time += 6.0;
         back.coop_wear_hand_outs(&[]);
         assert!(!worn(&back, LENT_COLLAR) && back.world.equip_lock(ME, LENT_COLLAR).is_none());
         // Its own suit comes back once. What was only lent goes, now as before the load.
         assert_eq!(back.coop_check_out(STRIP), 1);
-        assert_eq!(gear_counts(&mut back), if shares { (2, 1, 20) } else { (1, 0, 0) }, "shares: {shares}");
+        assert_eq!(gear_counts(&mut back), if shares { (2, 1, TEST_STACK - 5) } else { (1, 0, 0) }, "shares: {shares}");
         assert!(back.coop_checkpoint_handed.is_empty() && back.coop_checkpoint_lent.is_empty());
     }
+}
+
+/// Leave after sharing the bunker, then join with the strip still in the guest's save.
+fn join_with_own_strip(f: &Fixture) -> Game<'_> {
+    let mut g = stripped_unsynced(f);
+    g.player.quest_sync.on = Some(true);
+    g.player.claims.stages.entry(ADD_ON_QUEST).or_default().push(ClaimedStage { stage: STAGE, line: None });
+    let (gifts, gear) = add_on_stage(f);
+    assert_eq!(take(&mut g, &gifts), [1, 1, TEST_STACK]);
+    g.coop_wear_hand_outs(&gear);
+    assert_eq!(g.coop_check_out_on_leave(), (0, true));
+    reloaded(f, &g)
+}
+
+#[test]
+fn a_host_never_stripped_cannot_unlock_the_guests_own_collar() {
+    let f = add_on();
+    let mut g = join_with_own_strip(&f);
+    for _ in 0..3 {
+        assert_eq!(g.coop_strip_over(OUTSIDE, true, |_| true), None);
+        g.coop_wear_hand_outs(&[]);
+        assert!(worn(&g, LENT_COLLAR));
+        assert_eq!(g.world.equip_lock(ME, LENT_COLLAR), Some(EquipLock::NoUnequip));
+        g.time += 4.0;
+    }
+    assert_eq!(g.coop_check_out_on_leave(), (0, true));
+    let mut back = reloaded(&f, &g);
+    assert_eq!(back.coop_dead_money_hold(), Some(STRIP));
+    assert_eq!(gear_counts(&mut back), (1, 1, TEST_STACK));
+    assert!(worn(&back, LENT_COLLAR));
+    assert_eq!(back.world.equip_lock(ME, LENT_COLLAR), Some(EquipLock::NoUnequip));
+}
+
+#[test]
+fn a_kept_collar_comes_off_with_the_hosts_after_rejoining_in_the_villa() {
+    let mut f = add_on();
+    f.data.edids.insert("nvdlc01explosivecollar".into(), LENT_COLLAR);
+    let mut g = join_with_own_strip(&f);
+    let (_, gear) = add_on_stage(&f);
+    hears_done(&mut g, &[(ADD_ON_QUEST, STAGE)]);
+    g.coop_wear_hand_outs(&gear);
+    g.time += 4.0;
+    g.coop_wear_hand_outs(&gear);
+    assert!(worn(&g, LENT_COLLAR));
+    assert_eq!(g.world.equip_lock(ME, LENT_COLLAR), Some(EquipLock::NoUnequip));
+
+    g.time += 4.0;
+    g.coop_wear_hand_outs(&[(LENT_SUIT, false)]);
+    assert!(!worn(&g, LENT_COLLAR));
+    assert_eq!(g.world.equip_lock(ME, LENT_COLLAR), None);
+    assert_eq!(g.coop_check_out_at_way_out(STRIP), 1);
+    assert_eq!(gear_counts(&mut g), (2, 0, TEST_STACK));
+}
+
+#[test]
+fn a_kept_collar_follows_a_stripped_host_once_its_story_arrives() {
+    let f = add_on();
+    let mut g = join_with_own_strip(&f);
+    // The previous run's story may still be displayed while the new one loads.
+    hears_done(&mut g, &[(ADD_ON_QUEST, STAGE)]);
+    g.coop_wear_hand_outs_in_run(&[], true, |_| false);
+    g.time += 4.0;
+    g.coop_wear_hand_outs_in_run(&[], true, |_| false);
+    assert!(worn(&g, LENT_COLLAR));
+    assert_eq!(g.world.equip_lock(ME, LENT_COLLAR), Some(EquipLock::NoUnequip));
+
+    // This run confirms the strip. The host already lost the collar while we were away.
+    g.coop_wear_hand_outs_in_run(&[], true, |q| q == ADD_ON_QUEST);
+    g.time += 4.0;
+    g.coop_wear_hand_outs_in_run(&[], true, |q| q == ADD_ON_QUEST);
+    assert!(!worn(&g, LENT_COLLAR));
+    assert_eq!(g.world.equip_lock(ME, LENT_COLLAR), None);
+    assert_eq!(count(&mut g, LENT_COLLAR), 1);
+    assert_eq!(g.coop_dead_money_hold(), Some(STRIP));
 }
 
 #[test]
@@ -758,7 +834,7 @@ fn a_stripped_guest_past_the_stage_is_lent_what_it_missed_once() {
         assert!(g.coop_gear_missing());
         g.coop_lend_missing_gear();
         g.coop_wear_hand_outs(&gear);
-        assert_eq!(gear_counts(&mut g), (1, 1, 25), "shares: {shares}");
+        assert_eq!(gear_counts(&mut g), (1, 1, TEST_STACK), "shares: {shares}");
         assert!(worn(&g, LENT_SUIT) && worn(&g, LENT_COLLAR));
         assert_eq!(g.world.equip_lock(ME, LENT_COLLAR), Some(EquipLock::NoUnequip));
         // Once: not again later, after a load, or by hand-outs that come late.
@@ -770,7 +846,7 @@ fn a_stripped_guest_past_the_stage_is_lent_what_it_missed_once() {
         g.time += 60.0;
         g.coop_lend_missing_gear();
         assert_eq!(take(&mut g, &gifts), [0, 0, 0]);
-        assert_eq!(gear_counts(&mut g), (1, 1, 25), "shares: {shares}");
+        assert_eq!(gear_counts(&mut g), (1, 1, TEST_STACK), "shares: {shares}");
         // A leave takes it back and returns the guest's own suit.
         assert_eq!(g.coop_check_out_on_leave(), (1, false));
         assert_eq!(gear_counts(&mut g), (1, 0, 0), "shares: {shares}");
@@ -797,7 +873,7 @@ fn a_new_run_or_a_refused_link_cannot_lend_from_the_old_story() {
     g.coop_lend_missing_gear_in_run(|q| q == ADD_ON_QUEST);
     g.time += 6.0;
     g.coop_lend_missing_gear_in_run(|q| q == ADD_ON_QUEST);
-    assert_eq!(gear_counts(&mut g), (1, 1, 25), "the old exit cannot veto the new run");
+    assert_eq!(gear_counts(&mut g), (1, 1, TEST_STACK), "the old exit cannot veto the new run");
 }
 
 #[test]
@@ -851,7 +927,7 @@ fn a_guest_still_stripped_beside_a_host_with_no_strip_gets_its_own_back() {
             assert_eq!(g.coop_strip_over(OUTSIDE, true, |_| true), Some(STRIP));
             assert_eq!(g.coop_check_out_at_way_out(STRIP), 1);
             // Shared, it keeps what the way out leaves it; lent, only its own suit is left.
-            assert_eq!(gear_counts(&mut g), if shares { (2, 1, 25) } else { (1, 0, 0) }, "shares: {shares}");
+            assert_eq!(gear_counts(&mut g), if shares { (2, 1, TEST_STACK) } else { (1, 0, 0) }, "shares: {shares}");
             assert!(g.world.equip_lock(ME, LENT_COLLAR).is_none());
             assert_eq!(g.coop_strip_over(OUTSIDE, true, |_| true), None, "once");
         }

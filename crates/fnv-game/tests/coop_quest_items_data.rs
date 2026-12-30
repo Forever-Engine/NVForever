@@ -925,27 +925,44 @@ fn dead_moneys_gear_stays_in_the_sierra_madre() {
     // A sharer that was elsewhere while its host set the bunker stage: its own world gets
     // the stage replayed with the item lines muted, and they are owed. Its own trip to the
     // fountain (SCPT 0x010118E3, which sets that stage) hands them out there, once.
-    let holorifle = l.data.by_edid("NVDLC01WeapHolorifle").expect("the holorifle");
-    let cells = l.data.by_edid("AmmoMicroFusionCellBulk").expect("its cells");
-    let drained = l.data.by_edid("DrainedMicrofusionCell").expect("the drained cells");
+    use fnv_game::coop_joint::OwedLine;
+    // The host ran the stage before leaving. Notes are filed separately from inventory.
+    let listed: Vec<_> = gifts.iter().filter(|gift| kind(&host, gift.item) != Some(ItemKind::Note)).map(|gift| (gift.item, gift.count)).collect();
+    let mut expected = BTreeMap::new();
+    for &(item, count) in &listed {
+        *expected.entry(item).or_insert(0) += count;
+    }
+    assert!(expected.contains_key(&collar) && expected.contains_key(&jumpsuit));
+    for edid in ["NVDLC01WeapHolorifle", "AmmoMicroFusionCellBulk", "DrainedMicrofusionCell"] {
+        assert!(expected.contains_key(&l.data.by_edid(edid).unwrap()), "missing hand-out: {edid}");
+    }
     let mut away = game(&l);
     away.player.claims.stages.entry(mq01).or_default().push(fnv_game::coop_joint::ClaimedStage { stage: 5, line: None });
     away.player.claims.order.push(mq01);
     let before = away.world.get(FormId::PLAYER_REF).map(|p| (p.cell, p.pos)).ok();
     away.replay_claims();
     assert_eq!(away.world.get(FormId::PLAYER_REF).map(|p| (p.cell, p.pos)).ok(), before, "away: no strip held, so nobody is moved");
-    assert_eq!(held(&mut away, collar), 0, "away: the replay gives no collar");
-    let owed = away.player.claims.owed.get(&mq01).and_then(|o| o.get(&5)).cloned().unwrap_or_default();
-    assert_eq!(owed.iter().filter(|o| !matches!(o, fnv_game::coop_joint::OwedLine::Equip { .. })).count(), 5, "away: five item lines owed: {owed:?}");
-    assert_eq!(owed.iter().filter(|o| matches!(o, fnv_game::coop_joint::OwedLine::Equip { .. })).count(), 3, "away: three equips owed: {owed:?}");
-    assert!(!away.set_stage(mq01, 5), "away: the stage is already done");
-    for (item, n, what) in [(collar, 1, "collar"), (jumpsuit, 1, "jumpsuit"), (holorifle, 1, "holorifle"), (cells, 25, "cells"), (drained, 50, "drained cells")] {
-        assert_eq!(held(&mut away, item), n, "away: the fountain's SetStage hands out the {what}");
+    let mut adds = Vec::new();
+    let mut equips = Vec::new();
+    for line in &away.player.claims.owed[&mq01][&5] {
+        match *line {
+            OwedLine::Add { item, count, .. } | OwedLine::AddHealth { item, count, .. } => adds.push((item, count)),
+            OwedLine::Equip { item, no_unequip, .. } => equips.push((item, no_unequip)),
+        }
     }
-    assert!(away.player.claims.owed.is_empty(), "away: paid and cleared");
-    assert!(!away.set_stage(mq01, 5), "away: set again");
-    assert_eq!(held(&mut away, collar), 1, "away: never given twice");
-    assert_eq!(held(&mut away, cells), 25, "away: never given twice (cells)");
+    assert_eq!(adds, listed, "away: every hand-out is owed in script order");
+    equips.sort_unstable();
+    assert_eq!(equips, gear, "away: the replay owes what the stage equipped on the host");
+    for &item in expected.keys() {
+        assert_eq!(held(&mut away, item), 0, "away: replay gave {} early", l.data.name(item));
+    }
+    for attempt in 1..=2 {
+        assert!(!away.set_stage(mq01, 5), "away: the stage is already done");
+        for (&item, &count) in &expected {
+            assert_eq!(held(&mut away, item), count, "away: {} after SetStage attempt {attempt}", l.data.name(item));
+        }
+        assert!(away.player.claims.owed.is_empty(), "away: paid and cleared");
+    }
     // Given live in the host's game: the replay owes nothing.
     let mut live = game(&l);
     live.player.claims.stages.entry(mq01).or_default().push(fnv_game::coop_joint::ClaimedStage { stage: 5, line: None });

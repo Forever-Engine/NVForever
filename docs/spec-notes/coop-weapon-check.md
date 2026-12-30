@@ -59,7 +59,22 @@ player's items of a form type into a container (`RemoveAllTypedItems`).
 - [design] Only a successful live item reward marks a stage as received. Caps
   use the award ledger. A kept bunker strip has individual receipts, so Villa
   arrival pays the missing items even after a partial delivery. Spent ammunition
-  with a receipt stays spent. Other stages still use a single marker.
+  with a receipt stays spent.
+- **Older saves can repeat a reward.** [observed: `ClaimLedger`, `coop_owe`,
+  `coop_pay_owed` and `coop_arrive_in_the_villa` in
+  `crates/fnv-game/src/coop_joint.rs`] When a pending claim replays, an old
+  save may have no record that the guest received an item and later sold it
+  or used it up. If the guest has none left, the replay can mark it as owed.
+  The guest gets it again once, when its own world sets the stage or on
+  arrival in the Villa with the strip kept. A saved stage receipt or a
+  matching entry in the kept bunker's gear can still prevent this. Caps
+  are excluded even from an old list of outstanding rewards.
+- **A partial delivery can leave items missing.** [observed:
+  `take_coop_gift_or_loan` in `crates/fnv-game/src/coop_rewards.rs` and
+  `coop_owe` in `crates/fnv-game/src/coop_joint.rs`] Except for the kept
+  bunker stage with individual receipts, replay treats the first non-loan
+  hand-out received as payment for the entire stage. If the connection
+  breaks before the next item arrives, replay skips that item too.
 
 - [observed: DeadMoney.esm SCPT 0x0100C59E, FalloutNV.esm SCPT 0x0015E57A and INFO 0x000E2849,
   fnvtool script decompile, 2026-12-24] Dead Money's bunker and Hidden Valley use
@@ -100,7 +115,11 @@ player's items of a form type into a container (`RemoveAllTypedItems`).
   gear out, so a load inside the add-on (everyone down, or a quickload in the lobby) left it
   stripped and with nothing. [design] While the checkpoint holds its items, its save keeps
   the gear, how it is worn, the lock and the ammo that is left, and marks as lent what it did
-  not earn. Used-up ammo stays used. After a load the lock follows the host's again.
+  not earn. Used-up ammo stays used. A guest who kept the strip for its own
+  way out keeps the collar locked beside a host who never reached the strip.
+  Only the current host's trap, bunker or exit progress lets its worn list
+  release that lock. A complete list must omit the collar for more than
+  three game seconds [design].
 - [design] The save also keeps which stage handed out each piece. A host that loads a save and
   plays the stage again gives such a guest nothing twice, its ammo included.
 - [design] A guest that is stripped 5 game seconds after the host's story has NVDLC01MQ01 stage
