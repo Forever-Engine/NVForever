@@ -1547,9 +1547,12 @@ pub(crate) fn call(g: &mut Game, _ctx: &RunCtx, name: &str, subject: Option<Form
             g.other.itr2.start_new_game = true;
             one
         }
-        // `cell`: CenterOnCellAlt / coca [documented: CenterOnCellAlt]: resolve the cell by
-        // Editor ID or hex FormID and queue real cell travel for the engine's `coc` consumer
-        // [design]; 0 when the cell is not found (see docs/spec-notes/ext-itr.md §11).
+        // `cell`: CenterOnCellAlt / coca [documented: CenterOnCellAlt; main-menu new-session
+        // start is not built yet]: resolve the cell by Editor ID or hex FormID and queue real
+        // cell travel for the engine's `coc` consumer [design] (the engine sets
+        // `console_cell_move` only when travel succeeds). Returns 1 for an unknown cell name
+        // without queuing travel [observed: ITR 2.3.0 probe `bad1=1 bad2=1`] and 0 for an
+        // empty/missing arg [design] (see docs/spec-notes/ext-itr.md §11).
         "centeroncellalt" | "coca" => {
             let raw = text(args, 0);
             let name = raw.trim();
@@ -1566,9 +1569,8 @@ pub(crate) fn call(g: &mut Game, _ctx: &RunCtx, name: &str, subject: Option<Form
                 (g.world.placed.by_cell.contains_key(&id) || g.data.sig(id) == Some(*b"CELL")).then_some(id)
             };
             let Some(cell) = by_edid.or_else(by_id) else {
-                return Some(Ok(zero));
+                return Some(Ok(one));
             };
-            g.other.console_cell_move = true;
             g.console_requests.push(fnv_game::functions::console::ConsoleRequest::CenterOnCell {
                 cell,
                 name: name.to_string(),

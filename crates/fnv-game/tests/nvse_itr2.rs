@@ -510,20 +510,29 @@ fn recipes_containers_duplicates_races_and_menus() {
     assert!(g.other.itr2.start_new_game);
     query(&mut g, "TAP");
     assert!(g.other.itr2.primitives_shown);
+    assert!(!g.other.console_cell_move);
     assert_eq!(num(&mut g, "CenterOnCellAlt \"CellB\""), 1.0);
-    assert!(g.other.console_cell_move);
+    assert!(!g.other.console_cell_move);
     assert_eq!(
         g.console_requests.last(),
         Some(&fnv_game::functions::console::ConsoleRequest::CenterOnCell { cell: FormId(CELL_B), name: "CellB".into() })
     );
     assert_eq!(num(&mut g, "coca \"CellA\""), 1.0);
+    assert!(!g.other.console_cell_move);
     assert_eq!(
         g.console_requests.last(),
         Some(&fnv_game::functions::console::ConsoleRequest::CenterOnCell { cell: FormId(CELL_A), name: "CellA".into() })
     );
     let before = g.console_requests.len();
-    assert_eq!(num(&mut g, "CenterOnCellAlt \"NoSuchCell\""), 0.0);
+    assert_eq!(num(&mut g, "CenterOnCellAlt \"NoSuchCell\""), 1.0);
     assert_eq!(g.console_requests.len(), before);
+    assert!(!g.other.console_cell_move);
+    assert_eq!(num(&mut g, "coca \"NoSuchCell\""), 1.0);
+    assert_eq!(g.console_requests.len(), before);
+    assert!(!g.other.console_cell_move);
+    assert_eq!(num(&mut g, "CenterOnCellAlt \"\""), 0.0);
+    assert_eq!(g.console_requests.len(), before);
+    assert!(!g.other.console_cell_move);
 }
 
 /// ObjectUnderReticle casts the crosshair's ray between its two ranges, out to 50000

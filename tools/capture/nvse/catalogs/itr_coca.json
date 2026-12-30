@@ -31,7 +31,7 @@
       ],
       "probes": [
         {
-          "id": "itr_coca",
+          "id": "itr_coca_pre",
           "bucket": "A",
           "extender": "ITR NVSE 2.3.0",
           "required_plugins": [
@@ -49,26 +49,15 @@
             "CenterOnCellAlt",
             "coca"
           ],
-          "claim": "Live ITR 2.3.0 returns 1 for CenterOnCellAlt and coca even on unknown cell names (bad1=1 bad2=1 ok1=1); arrival at FormID 0010D8DF was not confirmed (inSaloon=0).",
-          "expected": "bad1=1 bad2=1 ok1=1; inSaloon=0",
+          "claim": "Live ITR 2.3.0 returns 1 for CenterOnCellAlt and coca on unknown cell names and on a valid cell name (bad1=1 bad2=1 ok1=1); live arrival is untested.",
+          "expected": "bad1=1 bad2=1 ok1=1",
           "script_lines": [
             "int rBad1 = CenterOnCellAlt \"NoSuchCellProbe\"",
             "int rBad2 = coca \"NoSuchCellProbe\"",
             "int rOk1 = CenterOnCellAlt \"GSProspectorSaloonInterior\"",
             "PrintToConsole \"PROBE|itr_coca_pre|bad1=%g bad2=%g ok1=%g\" rBad1 rBad2 rOk1"
           ],
-          "wait_ticks_after": 20,
-          "extra_steps": [
-            {
-              "suffix": "arrived",
-              "wait_ticks": 5,
-              "script_lines": [
-                "ref rSaloon = GetFormFromMod \"FalloutNV.esm\" \"10D8DF\"",
-                "int rIn = Player.GetInCell rSaloon",
-                "PrintToConsole \"PROBE|itr_coca|inSaloon=%g\" rIn"
-              ]
-            }
-          ]
+          "wait_ticks_after": 20
         }
       ]
     }
