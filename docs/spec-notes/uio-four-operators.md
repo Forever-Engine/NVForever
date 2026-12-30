@@ -12,7 +12,7 @@
 ## Historical implementation validation
 
 [documented: public CI
-[job 132665578445](https://github.com/LootJunkieAzza/NVForever/actions/runs/43666047189/job/132665578445)]
+[job 132665578445](https://github.com/Forever-Engine/NVForever/actions/runs/43666047189/job/132665578445)]
 The historical core job checked out merge
 `94643ab27f93efd51c23d9853cd0f34e1adedda6`, combining source head
 `ac3bcf506c3890473cf97be0b5f255cfb031f5b2` with main

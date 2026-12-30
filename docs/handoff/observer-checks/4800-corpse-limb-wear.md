@@ -4,7 +4,7 @@ Priority: P2
 
 Needs: Original Fallout: New Vegas with no gameplay mods, xNVSE and JIP LN NVSE for readbacks, a staged test character, and an isolated playable cell. Use a weapon with ordinary dismemberment behavior and a fresh target with an intact head or limb. Remove Bloody Mess for the baseline.
 
-Spec: [#4800](https://github.com/LootJunkieAzza/NVForever/issues/4800), dismemberment §4.2.
+Spec: [#4800](https://github.com/Forever-Engine/NVForever/issues/4800), dismemberment §4.2.
 
 PR #4862 tracks condition wear only. Its earlier proposal to require zero condition before selection remains unconfirmed `[hypothesis]`. Compare matched intact and already-zero controls and count verified impacts to first loss. Record trials without loss separately.
 

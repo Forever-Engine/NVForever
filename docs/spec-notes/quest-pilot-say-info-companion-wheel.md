@@ -1,6 +1,6 @@
 # Quest Pilot prompts through the Companion Wheel
 
-- [observed in NVForever] The [#5186 Companion Cass trace](https://github.com/LootJunkieAzza/NVForever/issues/5186)
+- [observed in NVForever] The [#5186 Companion Cass trace](https://github.com/Forever-Engine/NVForever/issues/5186)
   shows SayInfo activating Cass and opening menu 1075. The wheel timed out
   before a conversation started, and the requested line timed out afterward.
 - [design] Pilot's ordinary Talk activation and SayInfo's prompt use the same

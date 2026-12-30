@@ -10,7 +10,7 @@ NewVegasDrivables.dll and plugin implementation source code were not consulted.
 - [observed, operator report] On 2026-12-04 after `coc GSProspectorSaloonInterior`,
   Fallout: New Vegas 1.4.0.525, xNVSE 6.4.9, and NewVegasDrivables 102
   reported the five opcodes below and `1.0` for each encounter event
-  registration. [#5742 probe catalog](https://github.com/LootJunkieAzza/NVForever/blob/a175c24566b189282e531a529a66dbf6b35e7e07/tools/capture/jip-probes/drivables102.steps.json)
+  registration. [#5742 probe catalog](https://github.com/Forever-Engine/NVForever/blob/a175c24566b189282e531a529a66dbf6b35e7e07/tools/capture/jip-probes/drivables102.steps.json)
 - [documented] `DrvAddDriver` can “Spawn a driver at the calling vehicle and start a wandering ride.”
   “Call on the vehicle. The optional argument is an actor base, not an existing actor. If omitted, the traffic driver pool is used.”
   The result is a typed spawned reference, or zero on refusal.

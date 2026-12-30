@@ -21,4 +21,4 @@ to the repository root and enable GitHub Actions.
 The SDK and tool checkout track the NVForever's `main` branch. Pin them to
 the same tested NVForever revision for a repeatable release.
 
-See the [Rust SDK guide](https://github.com/LootJunkieAzza/NVForever/blob/main/docs/codemods/rust-sdk.md).
+See the [Rust SDK guide](https://github.com/Forever-Engine/NVForever/blob/main/docs/codemods/rust-sdk.md).

@@ -375,7 +375,7 @@ fn production_allowed() -> bool {
 }
 
 const ASK_TITLE: &str = "Help fix NVForever?";
-const ASK_URL: &str = "https://github.com/LootJunkieAzza/NVForever/blob/main/docs/design/player-reports.md";
+const ASK_URL: &str = "https://github.com/Forever-Engine/NVForever/blob/main/docs/design/player-reports.md";
 
 /// The popup's words (player-reports.md §2.1; our own words), in the chosen language (#9028).
 fn ask_text() -> String {

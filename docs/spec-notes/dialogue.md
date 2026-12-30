@@ -126,7 +126,7 @@ documented** in our sources. What the data shows:
 [hypothesis] Info Index is a position among the **listing quest's** lines for this
 topic, rather than among all the topic's lines. xEdit's per-added-quest grouping is
 documented above; the behavioral interpretation is not established vanilla behavior.
-The supplied data survey in [issue #1895](https://github.com/LootJunkieAzza/NVForever/issues/1895)
+The supplied data survey in [issue #1895](https://github.com/Forever-Engine/NVForever/issues/1895)
 reports HELLO sharing 223 pairs from 14 quests, with indices restarting per quest;
 38 indices are used by multiple quests. Its Powder Ganger indices 5–24 follow their
 GREETING order: the eligible Random lines `00151A7B`, `00151A7A`, `0015694C`,

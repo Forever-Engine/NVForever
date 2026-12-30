@@ -25,7 +25,7 @@ import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
-OWNER, REPO_NAME = "LootJunkieAzza", "NVForever"
+OWNER, REPO_NAME = "Forever-Engine", "NVForever"
 # `#1234` as GitHub links it, not the end of a word or a path (as test_known_failing.py).
 ISSUE = re.compile(r"(?<![\w/&])#([1-9]\d*)\b")
 EXIT = "exit code"

@@ -3,7 +3,7 @@
 ## Reporting a problem
 
 If you find a security problem in NVForever, please report it privately: use
-**[Report a vulnerability](https://github.com/LootJunkieAzza/NVForever/security/advisories/new)**
+**[Report a vulnerability](https://github.com/Forever-Engine/NVForever/security/advisories/new)**
 on the repository's Security tab. Don't open a public issue for it.
 
 Examples of what to report:
@@ -15,7 +15,7 @@ Examples of what to report:
 - a release download that doesn't match what the release workflow built.
 
 Ordinary crashes on files that aren't crafted to attack it are bugs. Report those with
-the [issue forms](https://github.com/LootJunkieAzza/NVForever/issues/new/choose).
+the [issue forms](https://github.com/Forever-Engine/NVForever/issues/new/choose).
 
 ## What to expect
 

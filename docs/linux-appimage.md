@@ -7,7 +7,7 @@ the same programs, and the launcher updates either one. The AppImage is one file
 ## Starting it
 
 1. Download `NVForever-x86_64.AppImage` from the
-   [releases page](https://github.com/LootJunkieAzza/NVForever/releases). Keep it in a folder
+   [releases page](https://github.com/Forever-Engine/NVForever/releases). Keep it in a folder
    of its own, **outside** the game folder: NVForever refuses to start from inside it.
 2. Make it executable: `chmod +x NVForever-x86_64.AppImage` (or the file manager's
    Properties, "Allow executing file as program").

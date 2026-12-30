@@ -155,8 +155,8 @@ preparation correction.
 ## Historical public CI and unresolved launcher review
 
 Historical public CI for PR #2585 head `951187d78bd2840a658b21258d5fa0cbb7b12525`
-passed all seven checks ([canonical CI](https://github.com/LootJunkieAzza/NVForever/actions/runs/43646954563),
-[game-data guard](https://github.com/LootJunkieAzza/NVForever/actions/runs/43646954614)).
+passed all seven checks ([canonical CI](https://github.com/Forever-Engine/NVForever/actions/runs/43646954563),
+[game-data guard](https://github.com/Forever-Engine/NVForever/actions/runs/43646954614)).
 The actual checkout was a merge with main7201, not the standalone branch tree.
 Core reported 3019 passed, no failures and four existing ignored tests; engine
 reported 2893 passed with no failures or ignored tests. Neither suite filtered
@@ -164,7 +164,7 @@ tests, and all 16 owned controls passed once. Both strict lint jobs, dependency
 audits, six Python suites and the guard/aggregator passed. These are historical
 combined-source results; later integrated heads require their own exact-head checks.
 
-The [maintainer's unresolved launcher blocker](https://github.com/LootJunkieAzza/NVForever/pull/2585#issuecomment-6886691502)
+The [maintainer's unresolved launcher blocker](https://github.com/Forever-Engine/NVForever/pull/2585#issuecomment-6886691502)
 remains: the public game launcher at that head passes the scenario's `{env:...}`
 HOME placeholder literally, so it does not select the seeded authored UDF home.
 Moving the unchanged scenario into the scripts section does not fix that path.

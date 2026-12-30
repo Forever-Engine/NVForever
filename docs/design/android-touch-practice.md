@@ -47,7 +47,7 @@ feedback; the look area is separate from action targets. The drawer exercise is 
 only when the real optional drawer setting is enabled, but never uses its OpenInventory
 bridge. No dependencies or game-derived artwork are added.
 
-[qualification] The [R9 hosted CPU run](https://github.com/LootJunkieAzza/NVForever/actions/runs/43669164991/job/132675180379)
+[qualification] The [R9 hosted CPU run](https://github.com/Forever-Engine/NVForever/actions/runs/43669164991/job/132675180379)
 passed all fifteen `touch::practice` routing, lifecycle, settings and gesture cases
 at source `28d5469`. This includes hardware-preserving entry/close and isolated
 synthetic actions. Phone layout, accessibility and font fit remain unqualified.

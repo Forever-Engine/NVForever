@@ -1335,8 +1335,8 @@ ipper.nif`), each link's
   compiler exit zero retained a descendant-shutdown warning, and all owned Jobs
   ended with unchanged source seals. No Game/GPU or native playback was run, and no
   game files are included in the source.
-- [implementation validation] The [hosted CI run](https://github.com/LootJunkieAzza/NVForever/actions/runs/44024337735)
-  and [game-data guard](https://github.com/LootJunkieAzza/NVForever/actions/runs/44024337705)
+- [implementation validation] The [hosted CI run](https://github.com/Forever-Engine/NVForever/actions/runs/44024337735)
+  and [game-data guard](https://github.com/Forever-Engine/NVForever/actions/runs/44024337705)
   passed all seven checks for `8548f552`, using Rust 1.100.0. Actual checkout
   `d2226113` has parents main `a0ebe1c5` and that head, with the same complete tree:
   core 3,444 passed/0 failed/5 ignored; engine 3,413 passed/0 failed/4 ignored.

@@ -8,7 +8,7 @@ breaks them can't be merged, however good it is.
 ## Ways to help
 
 - **Report bugs and differences from the original** with the
-  [issue forms](https://github.com/LootJunkieAzza/NVForever/issues/new/choose). Never
+  [issue forms](https://github.com/Forever-Engine/NVForever/issues/new/choose). Never
   attach game files. Crash logs from `Documents\My Games\NVForever\logs` are fine. Say which build you ran (Stable or Nightly, and the version line from the pause
   menu or launcher).
   Report security problems privately instead: see [SECURITY.md](SECURITY.md).
@@ -99,8 +99,8 @@ rules ([parity-lab/AGENT.md](parity-lab/AGENT.md)) apply to people too:
 Several people and the project's own AI sessions work on NVForever at once. To avoid two
 people building the same thing:
 
-- **Search the open [pull requests](https://github.com/LootJunkieAzza/NVForever/pulls)
-  (drafts included) and [issues](https://github.com/LootJunkieAzza/NVForever/issues)**
+- **Search the open [pull requests](https://github.com/Forever-Engine/NVForever/pulls)
+  (drafts included) and [issues](https://github.com/Forever-Engine/NVForever/issues)**
   for your topic. A draft pull request means the work is under way. An issue labelled
   `in progress` has been claimed.
 - **Claim it.** Comment on the issue that you are taking it (or open one first, if there

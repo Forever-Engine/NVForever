@@ -13,9 +13,9 @@ intervals, nested-call inheritance, or session-transfer timing. These citations
 were read by the source author on 2026-11-14; no native implementation was used.
 
 [documented: pinned public source at
-[576d3963 Game](https://github.com/LootJunkieAzza/NVForever/blob/576d39630287845c598914d17ddffd71eebbef28/crates/fnv-game/src/game.rs),
-[JIP dispatch](https://github.com/LootJunkieAzza/NVForever/blob/576d39630287845c598914d17ddffd71eebbef28/crates/fnv-game/src/jip_events.rs),
-and [clock functions](https://github.com/LootJunkieAzza/NVForever/blob/576d39630287845c598914d17ddffd71eebbef28/crates/fnv-game/src/functions/misc.rs)]
+[576d3963 Game](https://github.com/Forever-Engine/NVForever/blob/576d39630287845c598914d17ddffd71eebbef28/crates/fnv-game/src/game.rs),
+[JIP dispatch](https://github.com/Forever-Engine/NVForever/blob/576d39630287845c598914d17ddffd71eebbef28/crates/fnv-game/src/jip_events.rs),
+and [clock functions](https://github.com/Forever-Engine/NVForever/blob/576d39630287845c598914d17ddffd71eebbef28/crates/fnv-game/src/functions/misc.rs)]
 Compiled function invocations use temporary locals and have no persistent script
 instance. GetSecondsPassed returns zero without such an instance, and main-loop
 dispatch supplies no callback-specific clock. The existing game clock is

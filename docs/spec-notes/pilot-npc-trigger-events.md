@@ -2,7 +2,7 @@
 
 - [observed in NVForever] NVForever validation recorded the balcony trigger firing when
   an NPC left through a load door. See the trace in
-  [issue #5277](https://github.com/LootJunkieAzza/NVForever/issues/5277).
+  [issue #5277](https://github.com/Forever-Engine/NVForever/issues/5277).
 - [design] For NPC enter and leave steps, the pilot waits on the runtime's
   trigger occupancy. Leave requires observed occupancy followed by absence
   while the trigger remains enabled and its cell is loaded. The pilot can

@@ -179,7 +179,7 @@ Once a night on Windows (Task Scheduler; the task runs as the signed-in user, si
 games need a desktop):
 
 ```
-schtasks /Create /TN "NVForever main smoke" /SC DAILY /ST 02:00 /TR "python C:\path\to\NVForever\tools\smoke\main_run.py --worktree C:\path\to\nvf-main-run --state C:\path\to\nvf-main-run-state --data \"C:\path\to\Data\" --report --issue-repo LootJunkieAzza/NVForever"
+schtasks /Create /TN "NVForever main smoke" /SC DAILY /ST 02:00 /TR "python C:\path\to\NVForever\tools\smoke\main_run.py --worktree C:\path\to\nvf-main-run --state C:\path\to\nvf-main-run-state --data \"C:\path\to\Data\" --report --issue-repo Forever-Engine/NVForever"
 ```
 
 A stable release is cut only from a commit this run passed on (releasing.md).

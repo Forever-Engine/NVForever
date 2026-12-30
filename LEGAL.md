@@ -260,7 +260,7 @@ the files come from NVIDIA's release on the player's request, and nothing of the
 mirrored or bundled by the project.
 
 The Windows launcher offers two AMD FidelityFX SDK 2.4.0 Vulkan upscaling DLLs on the
-player's explicit acceptance ([owner decision 2026-12-01, #5046](https://github.com/LootJunkieAzza/NVForever/pull/5046)). AMD lists both signed files under the MIT
+player's explicit acceptance ([owner decision 2026-12-01, #5046](https://github.com/Forever-Engine/NVForever/pull/5046)). AMD lists both signed files under the MIT
 exception in its [v2.4.0 licence](https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/blob/v2.4.0/docs/license.md).
 The launcher shows AMD's applicable text verbatim from
 `crates/nvf-dlss-files/src/ffx/amd-fidelityfx.license.txt`. The files come from AMD's
@@ -268,7 +268,7 @@ own release repository on the player's request. NVForever ships no AMD DLLs.
 
 The Windows packages can carry `dxcompiler.dll`, the DirectX Shader Compiler, which the
 game uses for DX12 shaders when it is beside the exe (owner decision 2026-12-27,
-[#10259](https://github.com/LootJunkieAzza/NVForever/issues/10259)). It is built by the
+[#10259](https://github.com/Forever-Engine/NVForever/issues/10259)). It is built by the
 project's own workflow (`.github/workflows/dxc.yml`) from the open source of
 [microsoft/DirectXShaderCompiler](https://github.com/microsoft/DirectXShaderCompiler) at the
 tag and commit pinned in `tools/release/dxc/dxc.json`, under the University of

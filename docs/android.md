@@ -1,6 +1,6 @@
 # Building the experimental Android app
 
-The Android work is tracked by [issue #2436](https://github.com/LootJunkieAzza/NVForever/issues/2436).
+The Android work is tracked by [issue #2436](https://github.com/Forever-Engine/NVForever/issues/2436).
 It is not a qualified release yet. See [the design and acceptance gaps](design/android.md).
 
 Install Rust through rustup (the repository pins `1.101.0` in `rust-toolchain.toml`),
@@ -110,7 +110,7 @@ toolchains locally by running the existing `android-test-apk` workflow
 uses `permissions: contents: read`, and requires no repository secrets.
 
 1. **Fork the repository.** On GitHub, open
-   [LootJunkieAzza/NVForever](https://github.com/LootJunkieAzza/NVForever) and click
+   [Forever-Engine/NVForever](https://github.com/Forever-Engine/NVForever) and click
    **Fork** to create a copy under your account.
 2. **Enable GitHub Actions on your fork.** Open the **Actions** tab in your fork and
    enable workflows when prompted (GitHub disables them by default on new forks).
@@ -219,7 +219,7 @@ Aim can hold or toggle. Sneak can toggle or act only while held, preserving inde
 keyboard/controller toggle state when the touch hold ends. Reset aiming leaves button
 positions alone; Save/Cancel includes both the layout and aiming settings.
 
-The [R9 hosted CPU run](https://github.com/LootJunkieAzza/NVForever/actions/runs/43669164991/job/132675180379) passed the aiming persistence, actual-ADS scaling, dead-zone and aim/sneak ownership regressions.
+The [R9 hosted CPU run](https://github.com/Forever-Engine/NVForever/actions/runs/43669164991/job/132675180379) passed the aiming persistence, actual-ADS scaling, dead-zone and aim/sneak ownership regressions.
 These results apply to R9 source `28d5469`; later integration changes need their own
 execution evidence. Rendered device validation remains separate.
 An additional source increment adds **Adaptive touch actions** in the Touch settings

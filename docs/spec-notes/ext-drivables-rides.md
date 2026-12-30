@@ -12,7 +12,7 @@ NewVegasDrivables.dll and plugin implementation source code were not consulted.
 - [observed, operator report] On 2026-12-04 after `coc GSProspectorSaloonInterior`,
   Fallout: New Vegas 1.4.0.525, xNVSE 6.4.9, and NewVegasDrivables 102
   reported the opcodes below. Each of the five events registered with
-  result `1.0`. [#5742 probe catalog](https://github.com/LootJunkieAzza/NVForever/blob/a175c24566b189282e531a529a66dbf6b35e7e07/tools/capture/jip-probes/drivables102.steps.json)
+  result `1.0`. [#5742 probe catalog](https://github.com/Forever-Engine/NVForever/blob/a175c24566b189282e531a529a66dbf6b35e7e07/tools/capture/jip-probes/drivables102.steps.json)
 - [documented] The guide describes `DrvStartRide` as “Start an NPC following a route, or wandering if the route is omitted.”
   “The route is a name, read from Data\config\drivables\routes\<name>.txt, the file DrvRecordRoute writes. Starting a ride that is already running reroutes it. Acceptance may queue a ride while its model loads.”
   `DrvStartRideTo` uses a placed reference and queues a request. A chase

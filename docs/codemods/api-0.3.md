@@ -133,7 +133,7 @@ consent for `render.shader`. Older manifests reject that permission. The WIT ABI
 remains 0.3.0. The engine audits both depth variants and compiles WGSL
 emitted from validated Naga IR. See [Depth Visor](../../examples/codemods/depth-visor/)
 and the [Render FX design](../design/code-mods-0.3.md) for the budgets and
-[owner decision](https://github.com/LootJunkieAzza/NVForever/pull/7284#issuecomment-7629697594).
+[owner decision](https://github.com/Forever-Engine/NVForever/pull/7284#issuecomment-7629697594).
 
 - **Secondary RTT cameras (`render.rtt`):** `create-render-camera` (`64..=512` px, `1..=60` Hz,
   `<= 4`/mod, `<= 6` global), `update-render-camera`,

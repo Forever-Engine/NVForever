@@ -227,7 +227,7 @@ SameSex, HasFriendDisposition, GetFatiguePercentage, GetTimeDead, GetLastHitCrit
 GetIsObjectType, GetVampire); 33/76 since #3787 registered SameSexAsPC; 33/75 since
 `ModScale` was wired through `functions::objects::handles_source` and `console::registry`, and 33/73 before #5258 since `DuplicateAllItems` was wired through `functions::items::handles_source` and `console::registry`. All four console controls,
 including that census, passed in hosted checkout `098f6d07` (parents `72b385a5`,
-`c7aa2c76`; [run](https://github.com/LootJunkieAzza/NVForever/actions/runs/44168232041)).
+`c7aa2c76`; [run](https://github.com/Forever-Engine/NVForever/actions/runs/44168232041)).
 The two independent #5258 registrations, GetWindSpeed and GetIsPlayableRace, each
 lower the other-functions count by one, as do GetArmorRatingUpperBody (#5444),
 GetWalkSpeed (#6306), ChallengeLocked (#5605), and IsContinuingPackagePCNear (#7376).

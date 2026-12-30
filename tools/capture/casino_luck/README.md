@@ -70,7 +70,7 @@ JIP LN 57.30.
    - JIP LN: its `nvse` folder goes into `Data`, so that
      `C:\CasinoLuck\Data\nvse\plugins\jip_nvse.dll` is there.
 4. Get this repository: clone it, or unpack
-   [the ZIP of main](https://github.com/LootJunkieAzza/NVForever/archive/refs/heads/main.zip). Open
+   [the ZIP of main](https://github.com/Forever-Engine/NVForever/archive/refs/heads/main.zip). Open
    a command prompt in the folder that holds `tools`.
 5. With Steam running, in that folder:
 

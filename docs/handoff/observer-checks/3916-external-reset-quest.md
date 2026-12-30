@@ -2,7 +2,7 @@
 
 Priority: P2
 
-Spec: [#3916](https://github.com/LootJunkieAzza/NVForever/issues/3916), scripts.md §5.
+Spec: [#3916](https://github.com/Forever-Engine/NVForever/issues/3916), scripts.md §5.
 
 [observed] On 2026-11-30 the [external reset job](../../../tools/capture/jobs/w6d_reset_quest_sge_external.steps.json)
 ran from a fresh `coc GSProspectorSaloonInterior` in a separate copy of Fallout: New Vegas

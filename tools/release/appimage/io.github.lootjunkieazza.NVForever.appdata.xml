@@ -23,8 +23,8 @@
     </p>
   </description>
   <launchable type="desktop-id">io.github.lootjunkieazza.NVForever.desktop</launchable>
-  <url type="homepage">https://github.com/LootJunkieAzza/NVForever</url>
-  <url type="bugtracker">https://github.com/LootJunkieAzza/NVForever/issues</url>
+  <url type="homepage">https://github.com/Forever-Engine/NVForever</url>
+  <url type="bugtracker">https://github.com/Forever-Engine/NVForever/issues</url>
   <categories>
     <category>Game</category>
   </categories>

@@ -7,8 +7,8 @@
   Its dispatch attempts the selected handlers newest first and reports failures
   through `Game::handler_failed`.
 - [documented: `crates/fnv-game/src/game.rs`, `handler_failed`; issue
-  [2280](https://github.com/LootJunkieAzza/NVForever/issues/2280), merged PR
-  [2285](https://github.com/LootJunkieAzza/NVForever/pull/2285)] Failures saying that
+  [2280](https://github.com/Forever-Engine/NVForever/issues/2280), merged PR
+  [2285](https://github.com/Forever-Engine/NVForever/pull/2285)] Failures saying that
   a callable is not a function script or lacks a Function block are reported once
   per original handler kind and error. Other errors retain their existing reporting
   frequency. This change preserves that policy rather than extending it.
@@ -17,7 +17,7 @@
   therefore cannot identify which registration failed.
 - [hypothesis] A missing lambda could have several causes. Neither this diagnostic
   nor the closed historical identity issue
-  [1088](https://github.com/LootJunkieAzza/NVForever/issues/1088) establishes one.
+  [1088](https://github.com/Forever-Engine/NVForever/issues/1088) establishes one.
   No native extender implementation or game executable was inspected.
 
 ## NVForever diagnostic policy

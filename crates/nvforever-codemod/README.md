@@ -20,5 +20,5 @@ Rust guest API for NVForever code mods targeting `wasm32-wasip2`.
 Compile with stable Rust for `wasm32-wasip2`. The data types, layer validators,
 and hook codecs also work in native tests.
 
-See the [Rust authoring guide](https://github.com/LootJunkieAzza/NVForever/blob/main/docs/codemods/rust-sdk.md)
-and [Code Mods 0.2 design](https://github.com/LootJunkieAzza/NVForever/blob/main/docs/design/code-mods-0.2.md).
+See the [Rust authoring guide](https://github.com/Forever-Engine/NVForever/blob/main/docs/codemods/rust-sdk.md)
+and [Code Mods 0.2 design](https://github.com/Forever-Engine/NVForever/blob/main/docs/design/code-mods-0.2.md).

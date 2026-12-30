@@ -149,7 +149,7 @@ with "full screen only" too); on AMD, FreeSync is reported to support borderless
 
 ## 4. Borderless full screen after a Wayland handoff (#7097)
 
-- [documented] In [#7097](https://github.com/LootJunkieAzza/NVForever/issues/7097)
+- [documented] In [#7097](https://github.com/Forever-Engine/NVForever/issues/7097)
   the new window reaches full size before it is shown. On GNOME Wayland the monitor
   then alternates between 48 and 96 Hz until the player changes Display sync. The
   report covers all three starting choices.

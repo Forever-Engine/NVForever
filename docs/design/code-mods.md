@@ -208,7 +208,7 @@ motion-workers = 1                     # API 0.4 motion instances (code-mods-0.4
 1. **Second instance per visual mod (`init` runs twice):** A visual-enabled mod runs separate
    gameplay and visual `Store`/instances, invoking `init` on both. This is now the design
    (the bullets above and §6.2: separate memory and random streams, one shared memory
-   allowance, `init` fuel per store); [#6194](https://github.com/LootJunkieAzza/NVForever/issues/6194)
+   allowance, `init` fuel per store); [#6194](https://github.com/Forever-Engine/NVForever/issues/6194)
    left it as it is. A single store per mod would need an issue of its own.
 2. **Load-order tie-break:** Saved positions in `codemods.txt` override the ID tie-break
    among dependency-ready mods (unranked mods still fall back to ID order).

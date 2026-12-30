@@ -15,7 +15,7 @@
 - [observed] The operator ran the 1.0.2 probes on 2026-12-04 after a fresh
   `coc GSProspectorSaloonInterior`, in Fallout: New Vegas 1.4.0.525
   (`0x040020D0`), xNVSE 6.4.9 (`0x06040090`), and
-  `NewVegasDrivables` 102. The [#5742 probe catalog](https://github.com/LootJunkieAzza/NVForever/blob/a175c2456/tools/capture/jip-probes/drivables102.steps.json)
+  `NewVegasDrivables` 102. The [#5742 probe catalog](https://github.com/Forever-Engine/NVForever/blob/a175c2456/tools/capture/jip-probes/drivables102.steps.json)
   records all 20 opcodes. Directly probed non-vehicle results included typed
   zero forms (`00000000`) for `DrvGetPlayerVehicle` and `DrvGetActorVehicle`,
   zero for the probed predicates, vehicle type and passenger count, and

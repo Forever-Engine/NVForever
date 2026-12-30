@@ -18,7 +18,7 @@
 - [documented: public review] The maintainer identified that `b24124e2` dropped
   `SceneTarget::Legacy` and `Missing` in the entity-backed producer, breaking the
   preceding startup-write behavior. Its unpublished-actor test also expected the
-  wrong drop. Source: [PR #2419 review](https://github.com/LootJunkieAzza/NVForever/pull/2419#issuecomment-6874990859).
+  wrong drop. Source: [PR #2419 review](https://github.com/Forever-Engine/NVForever/pull/2419#issuecomment-6874990859).
 - [documented: repository source] At `54830c0d`, main-menu/save handoff starts a
   process, vanilla Update3D is a no-op in `nvse_amata`, and player Update3DAlt may
   enqueue an appearance request without rebuilding an unchanged look. See
@@ -102,7 +102,7 @@ and its actual counts remain historical; corrected fixture execution is pending.
 
 [documented: authored test record] Hosted CI for prior `b24124e2` passed eight
 core controls and 13 producer controls once each, alongside the canonical root
-and engine suites and strict checks ([run 43557253676](https://github.com/LootJunkieAzza/NVForever/actions/runs/43557253676)).
+and engine suites and strict checks ([run 43557253676](https://github.com/Forever-Engine/NVForever/actions/runs/43557253676)).
 Those passes did not establish startup-write compatibility: one producer control
 asserted the erroneous unpublished-actor drop. This repair changes that assertion
 to require the cold write, preserving its later replacement-actor negative.

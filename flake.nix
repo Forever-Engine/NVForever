@@ -1,5 +1,5 @@
 {
-  # NVForever for Nix and NixOS (#6629): `nix run github:LootJunkieAzza/NVForever` starts the
+  # NVForever for Nix and NixOS (#6629): `nix run github:Forever-Engine/NVForever` starts the
   # launcher, `nix run .#nvforever -- --data ~/FalloutNV` the game, and `nix develop` opens a
   # shell with the pinned Rust (rust-toolchain.toml, #7907) and the Linux libraries the
   # engine links and loads. The package is laid out as the Linux release archive is
@@ -109,7 +109,7 @@
           '';
           meta = {
             description = "Open-source reimplementation of the Fallout: New Vegas engine (needs the game's own data)";
-            homepage = "https://github.com/LootJunkieAzza/NVForever";
+            homepage = "https://github.com/Forever-Engine/NVForever";
             license = pkgs.lib.licenses.gpl3Plus;
             mainProgram = "nvforever-launcher";
             platforms = systems;

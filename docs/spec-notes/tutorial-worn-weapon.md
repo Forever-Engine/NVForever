@@ -1,6 +1,6 @@
 # Tutorial worn-weapon hint
 
-[documented] [Issue #5291](https://github.com/LootJunkieAzza/NVForever/issues/5291)
+[documented] [Issue #5291](https://github.com/Forever-Engine/NVForever/issues/5291)
 records that the quest script checks the equipped weapon's condition below 25
 percent before setting CGTutorial stage 218. The checked-in function catalogue
 links [SetWeaponHealthPerc](https://geckwiki.com/index.php?title=SetWeaponHealthPerc)

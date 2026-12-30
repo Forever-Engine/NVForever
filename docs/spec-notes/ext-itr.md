@@ -726,7 +726,7 @@ No itr-nvse.dll or C++ source code was consulted for these events.
 - [observed, operator report] `tools/capture/jip-probes/itr230.steps.json`, 2026-12-04, Fallout: New Vegas 1.4.0.525 (`0x040020D0`), xNVSE 6.4.9 (`0x06040090`), ITR NVSE 2.3.0 (`20300`), in GSProspectorSaloonInterior:
   registration returned 1.0 for Open, Close, and Command. Programmatic
   RunScriptLine/ConsoleStep executions produced zero Command callbacks.
-  [PR #5742](https://github.com/LootJunkieAzza/NVForever/pull/5742/files) includes the [registration steps](https://github.com/LootJunkieAzza/NVForever/blob/a175c2456/tools/capture/jip-probes/itr230.steps.json#L711-L726) and [programmatic counter steps](https://github.com/LootJunkieAzza/NVForever/blob/a175c2456/tools/capture/jip-probes/itr230.steps.json#L649-L670).
+  [PR #5742](https://github.com/Forever-Engine/NVForever/pull/5742/files) includes the [registration steps](https://github.com/Forever-Engine/NVForever/blob/a175c2456/tools/capture/jip-probes/itr230.steps.json#L711-L726) and [programmatic counter steps](https://github.com/Forever-Engine/NVForever/blob/a175c2456/tools/capture/jip-probes/itr230.steps.json#L649-L670).
 - [hypothesis] Open and Close have no arguments and follow the overlay's
   actual visibility edges, including closure caused by a state change.
 - [hypothesis] Deliver Command before each submitted console statement runs,

@@ -49,7 +49,7 @@ and its session overrides; it adds no native bytecode adapter or mod overlays.
 both getters have an optional form argument and form result; their reflected opcodes
 are 0x2305 and 0x2307. These values are provenance, not installed engine bytecode opcodes.
 
-[observed] In the [maintainer's PR2300 review](https://github.com/LootJunkieAzza/NVForever/pull/2300#issuecomment-6848311718), LootJunkieAzza reports
+[observed] In the [maintainer's PR2300 review](https://github.com/Forever-Engine/NVForever/pull/2300#issuecomment-6848311718), LootJunkieAzza reports
 independent `nvse.log` confirmation of GetContainerOpenSound 0x2305 and
 GetContainerCloseSound 0x2307 from two mod-list installs. He identifies them in JIP LN's
 block beginning at GetLNVersion 0x2200 and reports one calling unit for each getter in

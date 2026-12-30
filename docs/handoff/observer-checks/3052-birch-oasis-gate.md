@@ -4,7 +4,7 @@ Priority: P2
 
 Needs: Fallout: New Vegas 1.4.0.525 and a separate Tale of Two Wastelands 3.4 profile, xNVSE, JIP LN NVSE and the capture runner. Use a fresh character. Record the actor's cell, worldspace, position, stable package, and processing level.
 
-Spec: [#3052](https://github.com/LootJunkieAzza/NVForever/issues/3052), actor-behaviour §5.9.
+Spec: [#3052](https://github.com/Forever-Engine/NVForever/issues/3052), actor-behaviour §5.9.
 
 PR #4286 proposes handing persistent actors behind child-worldspace doors to AI
 [design]. The matching original-game rule remains [hypothesis]. The separate

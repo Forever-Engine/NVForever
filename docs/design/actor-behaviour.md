@@ -1113,7 +1113,7 @@ in `crates/fnv-ai/tests/carry.rs` ("process levels") and `cell_buffer.rs`.
     update. The first interval is spread over 18 seconds by reference ID [design].
     Far actors subsequently use the ordinary 120-second interval. The flag belongs
     to the agent and clears on update or promotion to High. Arrival placement still
-    precedes the frame's script navmesh switches. The [TTW Strip gate retest](https://github.com/LootJunkieAzza/NVForever/pull/4286#issuecomment-7654763786)
+    precedes the frame's script navmesh switches. The [TTW Strip gate retest](https://github.com/Forever-Engine/NVForever/pull/4286#issuecomment-7654763786)
     on 2026-12-12 compared `06957e2724ce` with `c16df47c0bf` in two release pairs
     per workload with 255 plugins. With 230 more offscreen residents, stationary
     p95 of one-second mean frame times rose from 17.98 to 18.28 ms (+1.68%).

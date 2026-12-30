@@ -108,7 +108,7 @@ original-game parity remain unverified.
   original-game observations. All seven passed for c4 in hosted composite
   `23388a32d` with Main `be6db0948`. The identical fixture on official Main
   `cfa60c0fa` failed all seven at missing named handlers. Revision-specific results
-  are recorded in [PR #2772](https://github.com/LootJunkieAzza/NVForever/pull/2772).
+  are recorded in [PR #2772](https://github.com/Forever-Engine/NVForever/pull/2772).
 - [hypothesis] Original-game captures should compare XP before/after repeated
   advancement, attribute base/permanent/current pools with effects and damage,
   fractional reputation loss across each limit, invalid axes and receivers, and

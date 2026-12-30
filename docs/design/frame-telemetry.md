@@ -1,6 +1,6 @@
 # Frame telemetry: JSONL schema 1
 
-[hypothesis] This proposed contract for [#1276](https://github.com/LootJunkieAzza/NVForever/issues/1276) describes the design, not runtime results.
+[hypothesis] This proposed contract for [#1276](https://github.com/Forever-Engine/NVForever/issues/1276) describes the design, not runtime results.
 
 ## 1. Enablement and output
 

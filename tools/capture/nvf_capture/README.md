@@ -6,7 +6,7 @@ written as JSON. Whatever the game answers is written to a text file, one JSON o
 per line. A job can run with nobody at the keyboard: the plugin can load a save from the
 main menu, run every pending job and quit the game.
 
-It was written for [NVForever](https://github.com/LootJunkieAzza/NVForever), an
+It was written for [NVForever](https://github.com/Forever-Engine/NVForever), an
 open-source reimplementation of the game's engine, to record how the original game
 behaves (item counts after an action, quest stages, positions over time, what NPCs are
 doing, reference screenshots). Nothing in it is specific to that project: use it for any
@@ -308,7 +308,7 @@ conveyed with them; see `LICENSE-EXCEPTION.txt`. There is no warranty. The licen
 the Rust libraries built into the DLL are in `THIRD-PARTY-LICENSES.txt`.
 
 The source is in the NVForever repository under `tools/capture/nvf_capture`
-(<https://github.com/LootJunkieAzza/NVForever>); `BUILD-INFO.txt` names the exact commit
+(<https://github.com/Forever-Engine/NVForever>); `BUILD-INFO.txt` names the exact commit
 a release was built from, and each release has a source archive next to it. To build:
 
 ```

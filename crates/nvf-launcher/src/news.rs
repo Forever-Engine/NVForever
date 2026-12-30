@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 pub const SITE_NEWS: &str = "https://nv-forever.com/news.json";
-pub const RELEASES: &str = "https://api.github.com/repos/LootJunkieAzza/NVForever/releases?per_page=10";
+pub const RELEASES: &str = "https://api.github.com/repos/Forever-Engine/NVForever/releases?per_page=10";
 pub const SITE: &str = "https://nv-forever.com";
 /// Where the main repository's releases keep their files on GitHub: under its owner, and under
 /// the organisation it is to move to (#9647). GitHub redirects [`RELEASES`] after a move, but

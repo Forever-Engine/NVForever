@@ -35,7 +35,7 @@ def stage(output: Path, ndk: Path) -> int:
     revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
     (output / "SOURCE.txt").write_text(
         "NVForever is GPL-3.0-or-later. Corresponding source and build instructions:\n"
-        f"https://github.com/LootJunkieAzza/NVForever/tree/{revision}\n"
+        f"https://github.com/Forever-Engine/NVForever/tree/{revision}\n"
         "Android build instructions are in docs/android.md. No game content is included.\n",
         encoding="utf-8")
     return len(packages)

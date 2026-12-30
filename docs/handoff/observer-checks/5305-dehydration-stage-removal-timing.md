@@ -7,7 +7,7 @@ Water1, 200; the stage's actor effect `0015FA1C` on the player), raised with `Mo
 `DamageAV` or `ForceAV` (not `SetAV`, after which a drink lowers nothing), a Purified
 Water, a talking NPC, and the capture runner with the console. No add-on.
 
-Spec: [#5305](https://github.com/LootJunkieAzza/NVForever/issues/5305),
+Spec: [#5305](https://github.com/Forever-Engine/NVForever/issues/5305),
 [aid-items.md](../../spec-notes/aid-items.md) (the need stages' bullets).
 
 Answered already (batch o43, 2026-12-13, #7739; aid-items.md): in play and with the

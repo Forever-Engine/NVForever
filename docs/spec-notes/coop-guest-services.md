@@ -168,7 +168,7 @@ nothing of §2, so without Party mode their talk opens nothing. Data test: `coop
   from the barter this note builds on]. Barter and repair run on the guest's own copy of
   the vendor, so the host and a guest who buy the same unique item at the same moment
   both get it, and the vendor's caps differ between the games. Tracked in
-  https://github.com/LootJunkieAzza/NVForever/issues/6396 (#6396).
+  https://github.com/Forever-Engine/NVForever/issues/6396 (#6396).
 - **Party mode** (#5994) lifts the quest restriction; it must not take a service away. Once
   both are merged its `party_host_only` set (which hides the services that would run on the
   host's screen) has to leave out every line of `Game::guest_lines`, which a guest runs on

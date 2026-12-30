@@ -502,7 +502,7 @@ GetDetected/GetDetectionLevel/GetLineOfSight neighbors. They use the real compil
 decoder and VM; diagnostic-free zeros are required so a missing handler cannot
 masquerade as a negative result. Coverage does not imply execution; results must
 name their exact source and host. Historical skipped calls in CASM with MCM are
-reported in [#2271](https://github.com/LootJunkieAzza/NVForever/issues/2271), not a
+reported in [#2271](https://github.com/Forever-Engine/NVForever/issues/2271), not a
 current CASM save-scheduling or full-mod compatibility result. Installed versions,
 caller branches and native/physical execution remain separately unqualified.
 

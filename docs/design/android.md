@@ -46,7 +46,7 @@ offers an optional, user-confirmed in-app APK updater modeled on the desktop lau
 updater (`crates/nvf-launcher/src/update.rs`):
 
 - **Where it checks and downloads from:**
-  - Release metadata is queried from `https://api.github.com/repos/LootJunkieAzza/NVForever/releases?per_page=10`
+  - Release metadata is queried from `https://api.github.com/repos/Forever-Engine/NVForever/releases?per_page=10`
     (the same `news::RELEASES` endpoint used by the desktop launcher). Draft releases are ignored.
   - Both the selected ARM64 APK and `SHA256SUMS.txt` must have exact URLs under
     `https://github.com/LootJunkieAzza/NVForever/releases/download/<tag>/<name>`
