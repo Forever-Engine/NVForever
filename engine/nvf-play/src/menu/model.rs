@@ -2949,13 +2949,18 @@ impl MenuModel {
                 let mut recheck = false;
                 // A live explosive's row stays (`Row::live`).
                 for r in self.lists[Side::Container as usize].rows.iter().filter(|r| !r.live) {
-                    if self.companion_pack && (world.is_quest_item(r.item) || world.effective_non_playable(r.item)) {
+                    if self.companion_pack && (!fnv_game::coop_companions::pack_item(world.forms, r.item)
+                        || world.is_quest_item(r.item) || world.effective_non_playable(r.item)) {
                         vetoed = true;
                         continue;
                     }
                     let decision = allow_take(world, r.item, r.reference);
                     recheck |= decision.is_some();
                     if decision == Some(false) {
+                        vetoed = true;
+                        continue;
+                    }
+                    if self.companion_pack && world.item_count(PLAYER, r.item)?.checked_add(r.count).is_none() {
                         vetoed = true;
                         continue;
                     }
@@ -2990,7 +2995,8 @@ impl MenuModel {
                 let mut left = false;
                 let mut skipped = false;
                 for r in &rows {
-                    if self.companion_pack && (world.is_quest_item(r.item) || world.effective_non_playable(r.item)
+                    if self.companion_pack && (!fnv_game::coop_companions::pack_item(world.forms, r.item)
+                        || world.is_quest_item(r.item) || world.effective_non_playable(r.item)
                         || !fnv_game::coop_companions::count_only_item(world.inventory_mut(PLAYER)?, r.item)) {
                         skipped = true;
                         continue;
@@ -2998,6 +3004,10 @@ impl MenuModel {
                     let fits = self.teammate_fits(world, c, r, r.count);
                     left |= fits < r.count;
                     if fits > 0 {
+                        if self.companion_pack && world.item_count(c, r.item)?.checked_add(fits).is_none() {
+                            skipped = true;
+                            continue;
+                        }
                         let moved = world.transfer_at(PLAYER, c, r.item, fits, r.pick())?;
                         if self.companion_pack && moved > 0 {
                             out.given.push((r.item, moved));
@@ -3022,7 +3032,8 @@ impl MenuModel {
                     Side::Container => (c, PLAYER),
                     Side::Player => (PLAYER, c),
                 };
-                if self.companion_pack && (world.is_quest_item(r.item) || world.effective_non_playable(r.item)) {
+                if self.companion_pack && (!fnv_game::coop_companions::pack_item(world.forms, r.item)
+                    || world.is_quest_item(r.item) || world.effective_non_playable(r.item)) {
                     return Ok("This item cannot be traded with a companion".into());
                 }
                 if self.companion_pack && from == PLAYER && !fnv_game::coop_companions::count_only_item(world.inventory_mut(PLAYER)?, r.item) {
@@ -3073,6 +3084,9 @@ impl MenuModel {
                         out.close = true;
                         return Ok(format!("Caught! ({} x{want}, {chance}%)", name(&r)));
                     }
+                }
+                if self.companion_pack && world.item_count(to, r.item)?.checked_add(want).is_none() {
+                    return Ok("This stack cannot hold that many items".into());
                 }
                 let n = match (r.reference, self.focus) {
                     (Some(at), Side::Container) => take_reference(world, at, &mut out.picked, decision == Some(true))?,

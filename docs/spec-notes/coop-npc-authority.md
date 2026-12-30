@@ -18,12 +18,24 @@ gains and losses, splitting large counts across messages. The exchange carries
 only an item and a count. Leave stacks with damage, modifications or other
 unit details with their owner. Wearing an item ends when it moves.
 
+[design] Exclude temporary clone ids and items outside the host's
+inventory guard from pack trades. Skip a transfer that would overflow
+its destination. A refused take can reclaim only a count-only unit,
+even after the menu closes.
+
 [design] Keep the menu's player-side changes until the exchange reads them.
 Using an item or picking up another copy between pages cannot cancel a move.
 
 [design] Keep a page the guest's reliable queue could not take. Retry it
 before sending another page or opening a pack. Never retry an accepted page
 on a timer. A dead actor no longer accepts pack requests.
+
+[design] Keep at most six unanswered pages for the current pack.
+Defer one opening per companion and use the first still eligible.
+If the host rate-limits a page, acknowledge only the preceding items.
+The reliable stream then delivers the rest in order under the same checks.
+Keep directed pack replies in order on each guest's stream. Up to
+MAX_UNACKED replies can wait for space. Discard them with that stream.
 
 [design] Copying counts must keep the guest's worn marks for equipment
 still on the list. Never add a missing item to recover its worn mark.
@@ -39,12 +51,16 @@ error on a wheel command.
 its inventory. Only the host runs equipment events for this exchange.
 
 [design] Hold a reverse move until the earlier answer, letting other items
-through. If only reversals remain after close and no pack answer comes for
-ten seconds, undo the unsent changes and allow another open. A late refusal
-still applies until a new opening list replaces the session.
+through. If reversals or a full page window block the remaining moves
+after close and no pack answer comes for ten seconds, undo the unsent
+changes and allow another open. A late refusal still applies until a new
+opening list replaces the session.
 
 [design] Quest items and non-playable gear stay with their holder. Check
 both the guest's menu and the host's current flags before trading.
+
+[design] Keep the host's quest items and newly unplayable items out of
+the opening list so the guest cannot use them while a refusal is pending.
 
 [design] A new host stream or a departure cancels unsent moves. Before the
 guest's leave save, give rollback a frame and allow up to half a second for

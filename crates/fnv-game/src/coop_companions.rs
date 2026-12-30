@@ -217,6 +217,16 @@ pub const PERKS_MAX: usize = 64;
 pub const INVENTORY_MAX: usize = 120;
 pub const MOVES_MAX: usize = 16;
 
+/// Inventory record types accepted by the host's item guard.
+pub const ITEM_SIGS: [[u8; 4]; 11] = [*b"ALCH", *b"AMMO", *b"ARMO", *b"BOOK", *b"KEYM", *b"MISC", *b"WEAP", *b"NOTE", *b"CHIP", *b"CMNY", *b"IMOD"];
+
+/// Pack pages name items by id. Temporary clones belong to one game.
+pub fn pack_item(forms: &fnv_sim::forms::FormStore, item: FormId) -> bool {
+    item.0 != 0 && !crate::ext_state::nvse_data::is_clone_alias(item)
+        && forms.sig(item).is_some_and(|sig| ITEM_SIGS.contains(&sig))
+        && forms.item(item).is_some()
+}
+
 impl Traits {
     /// What a guest said, kept within the game's ranges (S.P.E.C.I.A.L. 1-10, skills 0-100,
     /// karma -1000 to 1000) for the codes of [`trait_codes`], and its perks the game's data
@@ -1258,7 +1268,15 @@ impl Game<'_> {
         // A count-only take would be refused for the entire mixed stack.
         // Do not lend the guest a plain copy while it waits for that refusal.
         let hidden: BTreeSet<_> = inv.groups().filter(|g| !count_only_unit(g.1)).map(|g| g.0).collect();
-        Ok(inv.iter().filter(|(item, n)| *n > 0 && !hidden.contains(item)).take(INVENTORY_MAX).collect())
+        // The guest cannot see host overrides. Keep authored non-playable
+        // gear for worn marks. The menu already hides it.
+        let Ok(inv) = self.world.inspect_inventory(actor) else { return Ok(Vec::new()) };
+        Ok(inv.iter().filter(|&(item, n)| {
+            n > 0 && !hidden.contains(&item) && pack_item(self.world.forms, item)
+                && !self.world.is_quest_item(item)
+                && (!self.world.effective_non_playable(item)
+                    || self.world.forms.item(item).is_some_and(|i| i.non_playable))
+        }).take(INVENTORY_MAX).collect())
     }
 
     fn coop_gift_fits(&mut self, actor: FormId, item: FormId, n: i32) -> bool {
@@ -1289,7 +1307,7 @@ impl Game<'_> {
             .collect();
         let mut refused = Vec::new();
         for (&(item, count, take), ok) in moves.iter().zip(judge_moves(held, moves)) {
-            if self.world.is_quest_item(item) || self.world.effective_non_playable(item) {
+            if !pack_item(self.world.forms, item) || self.world.is_quest_item(item) || self.world.effective_non_playable(item) {
                 refused.push((item, count, take));
                 continue;
             }

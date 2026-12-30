@@ -757,7 +757,11 @@ pub(super) fn pump(mut coop: ResMut<Coop>, mut tables: ResMut<Tables>, mut heard
         if host && g == game::CHAT && !to.is_some_and(|target| link.supports_peer(target, nvf_coop::net::CHAT_FEATURE)) {
             continue;
         }
-        send_action(&mut tables, Action { game: g, from, table, blob }, |item| link.send_reliable(to, item));
+        let reply_to = to.filter(|_| pack_reply(g, &blob));
+        send_action(&mut tables, Action { game: g, from, table, blob }, |item| match reply_to {
+            Some(id) => link.send_pack_reply(id, item),
+            None => link.send_reliable(to, item),
+        });
     }
     for (id, item) in inbox {
         let Some(a) = Action::decode(&item) else { continue };
@@ -787,6 +791,14 @@ pub(super) fn pump(mut coop: ResMut<Coop>, mut tables: ResMut<Tables>, mut heard
         }
         tables.actions_in.push((a.from, a.table, a.game, a.blob));
     }
+}
+
+/// A failed wheel command with zero info looks like a pack error.
+pub(super) fn pack_reply(kind: u8, blob: &[u8]) -> bool {
+    use nvf_play::coop_companions::{Answer, Msg as C};
+    kind == game::COMPANION && matches!(C::decode(blob), Some(
+        C::InvRefused { .. } | C::InvList { .. } | C::Answer { info: 0, answer: Answer::Refused(_), .. }
+    ))
 }
 
 fn send_action(tables: &mut Tables, action: Action, send: impl FnOnce(Vec<u8>) -> bool) {
@@ -930,6 +942,20 @@ mod tests {
         disconnected(&mut tables);
         assert!(tables.reset_companion_pack);
         assert_eq!(tables.actions_out, [(0, game::COMPANION, moves)]);
+    }
+
+    #[test]
+    fn only_pack_answers_and_indistinguishable_errors_need_reply_space() {
+        use nvf_play::coop_companions::{Answer, Msg as C, Why};
+        let reply = |msg: C| pack_reply(game::COMPANION, &msg.encode());
+        assert!(reply(C::InvRefused { actor: 7, moves: vec![(8, 1, false)] }));
+        assert!(reply(C::InvList { actor: 7, open: false, items: vec![] }));
+        assert!(reply(C::Answer { actor: 7, info: 0, answer: Answer::Refused(Why::NotYours) }));
+        assert!(!reply(C::Answer { actor: 7, info: 0, answer: Answer::Done }));
+        assert!(!reply(C::Party { led: vec![], perks: vec![] }));
+        let page = C::InvMoves { actor: 7, moves: vec![(8, 1, false)] }.encode();
+        let item = Action { game: game::COMPANION, from: ANYONE, table: 0, blob: page }.encode().unwrap();
+        assert!(nvf_coop::action::is_pack_page(&item));
     }
 
     #[test]

@@ -454,6 +454,66 @@ mod merchant_clear_tests {
     }
 
     #[test]
+    fn a_pack_page_leaves_local_and_unsupported_forms_with_their_owner() {
+        use crate::sim::test_world::{item_base, placed, sim};
+        use fnv_sim::forms::{BaseData, ItemKind};
+        let actor = FormId(0x301);
+        let player = FormId::PLAYER_REF;
+        let mut bases = Vec::new();
+        for (id, sig, kind) in [
+            (0x302, *b"CCRD", ItemKind::CaravanCard),
+            (0x303, *b"LIGH", ItemKind::Light),
+            (0x00FE_0018, *b"MISC", ItemKind::Misc),
+            (0x304, *b"MISC", ItemKind::Misc),
+        ] {
+            let mut base = item_base(id);
+            base.sig = sig;
+            base.name = Some(format!("Item {id:08X}"));
+            let BaseData::Item(item) = &mut base.data else { unreachable!() };
+            item.kind = kind;
+            bases.push(base);
+        }
+        let mut sim = sim(bases, vec![placed(actor.0, FormId::PLAYER_BASE.0)]);
+        for id in [0x302, 0x303, 0x00FE_0018, 0x304] {
+            sim.world.add_item(player, FormId(id), 1).unwrap();
+        }
+        let mut m = MenuModel::open_container(&mut sim.world, actor).unwrap();
+        m.companion_pack = true;
+        m.focus = Side::Player;
+        assert_eq!(m.selected_row(Side::Player).unwrap().item, FormId(0x302));
+        assert!(!m.apply(&mut sim.world, Command::Stack).changed);
+        assert_eq!(m.apply(&mut sim.world, Command::StoreAll).given, [(FormId(0x304), 1)]);
+        for id in [0x302, 0x303, 0x00FE_0018] {
+            assert_eq!(sim.world.item_count(player, FormId(id)).unwrap(), 1);
+        }
+    }
+
+    #[test]
+    fn a_full_destination_cannot_destroy_a_pack_transfer() {
+        use crate::sim::test_world::{item_base, placed, sim};
+        let actor = FormId(0x301);
+        let player = FormId::PLAYER_REF;
+        let item = FormId(0x302);
+        for (from, to, side, all) in [
+            (actor, player, Side::Container, Command::TakeAll),
+            (player, actor, Side::Player, Command::StoreAll),
+        ] {
+            let mut base = item_base(item.0);
+            base.name = Some("Token".into());
+            let mut state = sim(vec![base], vec![placed(actor.0, FormId::PLAYER_BASE.0)]);
+            state.world.add_item(from, item, 1).unwrap();
+            state.world.add_item(to, item, i32::MAX).unwrap();
+            let mut m = MenuModel::open_container(&mut state.world, actor).unwrap();
+            m.companion_pack = true;
+            m.focus = side;
+            assert!(!m.apply(&mut state.world, Command::One).changed);
+            assert!(!m.apply(&mut state.world, all).changed);
+            assert_eq!(state.world.item_count(from, item).unwrap(), 1);
+            assert_eq!(state.world.item_count(to, item).unwrap(), i32::MAX);
+        }
+    }
+
+    #[test]
     fn a_guest_keeps_a_damaged_gift_even_on_store_all() {
         use crate::sim::test_world::{item_base, placed, sim};
         let actor = FormId(0x301);
