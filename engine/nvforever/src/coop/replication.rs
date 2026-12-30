@@ -130,6 +130,9 @@ const PERF_EVERY: f32 = 5.0;
 pub(super) const REACH: f32 = 9000.0;
 /// A standing actor's pose goes again this often, so the guest keeps it.
 const KEEP_ALIVE: f32 = 1.0;
+/// Keep the host's existing pose history even across area changes. Guests
+/// time out from receipt, which can be later than the host's send time.
+const POSE_HISTORY: f32 = 10.0;
 
 /// How often (seconds) a pose goes again unchanged, for an actor `distance` from the guest.
 /// One in a fight goes at its full rate: a guest draws an actor as far behind as its poses
@@ -162,12 +165,42 @@ impl Repl {
         self.last_digest = f32::MIN;
     }
 
-    // Travel and reliable restarts drop the poses before the area scan. A walker
-    // that vanished this tick may be the only way to find its distant enabler.
-    fn reset_actor_poses(&mut self, id: u8, world: &fnv_sim::World) {
-        if let Some(sent) = self.poses.remove(&id) {
-            let forced = self.forced.entry(id).or_default();
-            forced.extend(sent.keys().filter_map(|&actor| actor_enabler(world, actor)).map(|r| r.0));
+    // A Welcome can be followed by compact poses before the first reliable
+    // frame announces the new epoch. Discard the old world at the load notice.
+    pub(super) fn host_loading(&mut self) {
+        self.forget_host_actors();
+        self.enabled_heard.clear();
+        self.inbox.retain(|e| match e {
+            Event::Actors { .. } | Event::Acts { .. } => false,
+            Event::Reliable { item, .. } => repl::unpack_changes(item).is_none(),
+            _ => true,
+        });
+    }
+
+    fn forget_host_actors(&mut self) {
+        self.slow.clear();
+        self.poses_in.clear();
+        self.early_acts.clear();
+    }
+
+    // A reused slot belongs to a different game. A same-session Hello
+    // instead resets cadence and keeps the recent walker's flags below.
+    pub(super) fn forget_guest_actors(&mut self, id: u8) {
+        self.poses.remove(&id);
+        self.recent_actors.remove(&id);
+        self.actor_flags.remove(&id);
+        self.forced.remove(&id);
+    }
+
+    fn reset_actor_poses(&mut self, id: u8, world: &fnv_sim::World, now: f32) {
+        self.poses.remove(&id);
+        if let Some(recent) = self.recent_actors.get(&id) {
+            let flags = self.actor_flags.entry(id).or_default();
+            for (&actor, &at) in recent {
+                if now - at < POSE_HISTORY {
+                    flags.extend(tracked_flags(world, actor));
+                }
+            }
         }
     }
 
@@ -341,6 +374,13 @@ pub(super) struct Repl {
     removed_scenes: Vec<u32>,
     /// References to send whole to a guest (a digest differed, or the stream started again).
     forced: HashMap<u8, BTreeSet<u32>>,
+    /// Placed flags due even outside the area, after travel or a refused batch.
+    actor_flags: HashMap<u8, BTreeSet<FormId>>,
+    /// Last pose time independently of the per-area cadence. A guest can
+    /// still be drawing these actors after a border crossing.
+    recent_actors: HashMap<u8, HashMap<u32, f32>>,
+    /// Re-evaluate distant sources after edits that need not touch the new parent.
+    actor_presence: u64,
     /// The host's: when each reference's last change went to each guest. A digest is
     /// late by up to [`DIGEST_EVERY`] and the trip, so a reference that moves all the
     /// time (a tumbleweed in the wind) always differs from the host's copy by then; one
@@ -851,9 +891,28 @@ fn actor_enabler(world: &fnv_sim::World, actor: u32) -> Option<FormId> {
     world.enable_source(FormId(actor)).filter(|r| *r != FormId::PLAYER_REF && world.placed.get(*r).is_some())
 }
 
-fn force_actor(world: &fnv_sim::World, forced: &mut BTreeSet<u32>, actor: u32) {
+fn force_actor(world: &fnv_sim::World, forced: &mut BTreeSet<u32>, flags: &mut BTreeSet<FormId>, actor: u32) {
     forced.insert(actor);
-    forced.extend(actor_enabler(world, actor).map(|r| r.0));
+    flags.extend(actor_enabler(world, actor));
+}
+
+fn tracked_flags(world: &fnv_sim::World, actor: u32) -> impl Iterator<Item = FormId> {
+    let id = FormId(actor);
+    let own = (id != FormId::PLAYER_REF && world.placed.get(id).is_some()).then_some(id);
+    own.into_iter().chain(actor_enabler(world, actor))
+}
+
+/// The regular area and digest can already have sent the flag. A distant
+/// walker alone never authorizes a Place, Open or Lock on its enabler.
+fn add_actor_flags(changes: &mut Vec<Change>, shadow: &mut Shadow, world: &fnv_sim::World, flags: &BTreeSet<FormId>, shared_items: bool) {
+    for &rf in flags {
+        let Some(values) = world_values(world, rf, shared_items) else { continue };
+        if let Some(value) = values.into_iter().find(|v| v.comp() == comp::ENABLED) {
+            if shadow.take(rf.0, &value) {
+                changes.push(Change { reference: rf.0, value });
+            }
+        }
+    }
 }
 
 /// One guest's changes this tick: each reference of `area` (on a sweep, the host's
@@ -1395,7 +1454,7 @@ fn host_side(coop: &mut Coop, sim: &mut nvf_play::sim::SimState, mut script: Opt
                 r.scenes.remove(&id);
                 r.last_sweep = f32::MIN;
                 r.sent_at.remove(&id);
-                r.reset_actor_poses(id, &sim.world);
+                r.reset_actor_poses(id, &sim.world, now);
                 r.states_sent.remove(&id);
                 r.starting.insert(id);
                 r.start_round.remove(&id);
@@ -1484,7 +1543,7 @@ fn host_side(coop: &mut Coop, sim: &mut nvf_play::sim::SimState, mut script: Opt
                     // at a sweep now, and then the answer.
                     for e in effects {
                         if let Effect::Sync { serial, done: false } = e {
-                            r.reset_actor_poses(id, &sim.world);
+                            r.reset_actor_poses(id, &sim.world, now);
                             if serial == 0 {
                                 // A guest has finished travel without a syncing screen.
                                 continue;
@@ -1565,15 +1624,21 @@ fn host_side(coop: &mut Coop, sim: &mut nvf_play::sim::SimState, mut script: Opt
     let npc_acts = std::mem::take(&mut r.npc_acts);
     let rolls = aw.and_then(|w| w.rolls.lock().ok().map(|m| m.clone())).unwrap_or_default();
     let children = super::enable_children(sim.world.placed);
+    let presence = sim.world.presence_serial();
+    let flags_changed = presence != r.actor_presence;
+    r.actor_presence = presence;
     for &(id, place, feet, yaw) in &guests {
-        // A disable can remove the walker just as a border crossing clears
-        // its last pose. New arrivals force their own enablers below.
-        let enablers: BTreeSet<FormId> = if sweep || !r.dirty.is_empty() {
-            r.poses.get(&id).into_iter().flat_map(|sent| sent.keys()).filter_map(|&actor| actor_enabler(&sim.world, actor)).collect()
-        } else {
-            BTreeSet::new()
-        };
+        // Area changes reset cadence before the guest forgets the old
+        // walker. Its own deletion and its enabler's disable still matter.
         r.refresh_actor_area(id, place, feet);
+        let recent = r.recent_actors.entry(id).or_default();
+        recent.retain(|_, at| now - *at < POSE_HISTORY);
+        let mut watched = BTreeSet::new();
+        if sweep || flags_changed || !r.dirty.is_empty() {
+            let refs = recent.keys().flat_map(|&actor| tracked_flags(&sim.world, actor));
+            watched.extend(refs.filter(|rf| sweep || flags_changed || r.dirty.contains(rf)));
+        }
+        let mut flags = r.actor_flags.remove(&id).unwrap_or_default();
         let shadow = r.shadows.entry(id).or_default();
         let mut forced = r.forced.remove(&id).unwrap_or_default();
         let held = r.health_held.entry(id).or_default();
@@ -1584,9 +1649,9 @@ fn host_side(coop: &mut Coop, sim: &mut nvf_play::sim::SimState, mut script: Opt
                 continue;
             }
             if actor_in_area(n.space, n.feet, place, feet) {
-                if sent.get(&n.reference).is_none_or(|s| s.left.is_some()) {
+                if sent.get(&n.reference).is_none_or(|s| s.left.is_some() || now - s.at >= NPC_FORGET) {
                     sent.remove(&n.reference);
-                    force_actor(&sim.world, &mut forced, n.reference);
+                    force_actor(&sim.world, &mut forced, &mut flags, n.reference);
                 }
                 scoped.push((n, None));
             } else if let Some(s) = sent.get(&n.reference) {
@@ -1594,7 +1659,7 @@ fn host_side(coop: &mut Coop, sim: &mut nvf_play::sim::SimState, mut script: Opt
                 scoped.push((n, Some(s.left.unwrap_or(now))));
             }
         }
-        let relevant = |&k: &FormId| k != FormId::PLAYER_REF && (enablers.contains(&k) || in_area_or_enabling(&sim.world, &children, k, place, feet));
+        let relevant = |&k: &FormId| k != FormId::PLAYER_REF && in_area_or_enabling(&sim.world, &children, k, place, feet);
         let area: Vec<FormId> = if sweep {
             let refs: Vec<FormId> = sim.world.changed().map(|(k, _)| k).filter(relevant).collect();
             r.interest.insert(id, refs.len());
@@ -1604,7 +1669,22 @@ fn host_side(coop: &mut Coop, sim: &mut nvf_play::sim::SimState, mut script: Opt
         };
         let scenes = script.as_deref().and_then(|s| s.rt.as_ref()).map(|rt| &rt.game)
             .filter(|_| link.supports_peer(id, nvf_coop::net::SCENE_CLONES_FEATURE));
-        let mut changes = guest_changes(shadow, &area, &forced, |rf| world_values(&sim.world, rf, shared_items), |rf, v| is_authored(&sim.world, rf, v));
+        for &rf in &flags {
+            shadow.forget_component(rf.0, comp::ENABLED);
+        }
+        let mut changes = guest_changes(shadow, &area, &forced, |rf| world_values(&sim.world, rf, shared_items), |rf, v| {
+            // Keep Enabled ahead of Place for a reference also in the area.
+            !(v.comp() == comp::ENABLED && flags.contains(&rf)) && is_authored(&sim.world, rf, v)
+        });
+        watched.extend(flags);
+        // An ordinary change retains its whole-reference retry. Only the
+        // additional flags below get a flag-only retry on a full stream.
+        for c in &changes {
+            if c.value.comp() == comp::ENABLED {
+                watched.remove(&FormId(c.reference));
+            }
+        }
+        add_actor_flags(&mut changes, shadow, &sim.world, &watched, shared_items);
         if let Some(game) = scenes {
             changes.extend(r.scenes.entry(id).or_default().changes(&area, sweep, |rf| describe_scene(&sim.world, rf, game)));
         }
@@ -1658,9 +1738,23 @@ fn host_side(coop: &mut Coop, sim: &mut nvf_play::sim::SimState, mut script: Opt
                     // and a guest without the actor's space cannot use its poses.
                     // Acknowledgements can free room without a stream restart.
                     if let Some(batch) = repl::unpack_changes(&item) {
-                        r.forced.entry(id).or_default().extend(batch.into_iter().filter_map(|c| {
-                            matches!(c.value, Value::Enabled { .. } | Value::Anim { .. } | Value::Look { .. }).then_some(c.reference)
-                        }));
+                        for c in batch {
+                            match c.value.comp() {
+                                comp::LIFE | comp::ANIM | comp::LOOK => {
+                                    // The actor may be missing on the next tick. Retry
+                                    // when it is sampled, however long that takes.
+                                    shadow.forget_component(c.reference, c.value.comp());
+                                }
+                                comp::ENABLED if watched.contains(&FormId(c.reference)) => {
+                                    r.actor_flags.entry(id).or_default().insert(FormId(c.reference));
+                                }
+                                comp::PLACE if FormId(c.reference).is_dynamic() || !sim.is_actor(c.reference) => {}
+                                comp::ENABLED | comp::PLACE => {
+                                    r.forced.entry(id).or_default().insert(c.reference);
+                                }
+                                _ => {}
+                            }
+                        }
                     }
                 }
             }
@@ -1716,6 +1810,7 @@ fn host_side(coop: &mut Coop, sim: &mut nvf_play::sim::SimState, mut script: Opt
             };
             if go {
                 sent.insert(n.reference, SentActor { at: now, pose, left });
+                recent.insert(n.reference, now);
                 poses.push(pose);
                 if super::traced(n.reference) && r.pose_traced_at.get(&n.reference).is_none_or(|at| now - at >= 1.0) {
                     r.pose_traced_at.insert(n.reference, now);
@@ -1723,7 +1818,7 @@ fn host_side(coop: &mut Coop, sim: &mut nvf_play::sim::SimState, mut script: Opt
                 }
             }
         }
-        sent.retain(|_, s| now - s.at < 10.0 && s.left.is_none_or(|at| now - at < NPC_LINGER));
+        sent.retain(|_, s| now - s.at < POSE_HISTORY && s.left.is_none_or(|at| now - at < NPC_LINGER));
         if !poses.is_empty() {
             link.send_actors(id, &poses);
         }
@@ -1803,6 +1898,7 @@ fn guest_side(commands: &mut Commands, coop: &mut Coop, sim: &mut nvf_play::sim:
     let shared_items = r.shared_items;
     // Drops and pickups a full stream refused go first, in order.
     r.loose_out.flush(|to, item| link.send_reliable(to, item));
+    coop.host_disabled.recheck(&mut coop.npcs, &sim.world);
     for e in std::mem::take(&mut r.inbox) {
         match e {
             // What its NPCs did, in its place among their poses.
@@ -1820,11 +1916,10 @@ fn guest_side(commands: &mut Commands, coop: &mut Coop, sim: &mut nvf_play::sim:
             Event::RelReset { .. } => {
                 info!("replication: the host's stream starts again");
                 r.hit_companions_in = None;
-                r.early_acts.clear();
+                r.forget_host_actors();
                 // No old position or space (or attack count) belongs to the new
                 // world. Wait for its reliable Anim before accepting poses again.
                 coop.npcs.clear();
-                r.slow.clear();
                 // What it said of its hurt actors is said again.
                 if let Some(g) = script.as_deref_mut().and_then(|s| s.rt.as_mut()).map(|rt| &mut rt.game) {
                     g.coop_vitals.clear();
@@ -1877,12 +1972,7 @@ fn guest_side(commands: &mut Commands, coop: &mut Coop, sim: &mut nvf_play::sim:
                         // [observed: buckallobill, in game, FNV 1.4.0.525]).
                         if let Value::Enabled { enabled, deleted } = c.value {
                             r.enabled_heard.insert(c.reference, now);
-                            // A child can be drawn with its own flag off. Its parent's
-                            // update may come later, so keep the pose that brings it here.
-                            let id = FormId(c.reference);
-                            if !deleted && (enabled || sim.world.enable_source(id).is_some()) {
-                                coop.host_disabled.remove(&c.reference);
-                            } else if coop.host_disabled.insert(c.reference) && coop.npcs.remove(&c.reference).is_some() {
+                            if coop.host_disabled.hear(&mut coop.npcs, Some(sim), c.reference, enabled, deleted) {
                                 info!("replication: the host disabled {:#010X}: not followed here any more", c.reference);
                             }
                         }
@@ -2086,7 +2176,7 @@ fn guest_side(commands: &mut Commands, coop: &mut Coop, sim: &mut nvf_play::sim:
                 r.lag.push(snapshot_lag(&mut r.lag_floor, here_ms, ms));
                 r.poses_heard += poses.len() as u64;
                 for p in poses {
-                    if coop.host_disabled.contains(&p.reference) || local_clone_ref(&sim.world, p.reference) {
+                    if coop.host_disabled.current.contains(&p.reference) || local_clone_ref(&sim.world, p.reference) {
                         continue;
                     }
                     let Some(s) = r.slow.get(&p.reference).filter(|s| s.space != 0) else { continue };
@@ -3577,7 +3667,7 @@ mod tests {
         receive(&mut coop, &mut sim, None, &changes, poses, 1.0);
         assert!(!coop.npcs.contains_key(&OFF), "an ordinary disable still wins");
         let child = FormId(CHILD);
-        place_like_host(&mut sim.world, &mut game, &coop.npcs, &coop.host_disabled, 0.0, 1.1, |_| false);
+        place_like_host(&mut sim.world, &mut game, &coop.npcs, &coop.host_disabled.current, 0.0, 1.1, |_| false);
         assert_eq!(sim.world.peek(child).map(|s| (s.cell, s.pos)), Some((Some(FormId(HERE)), feet)));
         assert!(game.take_teleported().contains(&child));
         assert!(!sim.world.present(child), "still waiting for its parent");
@@ -3593,39 +3683,63 @@ mod tests {
         receive(&mut coop, &mut sim, None, &[flag(CHILD, false, true)], vec![late], 1.3);
         assert!(!coop.npcs.contains_key(&CHILD) && !sim.world.present(child), "deletion still wins");
 
+        coop.presence.fresh = vec![(OFF, true), (CHILD, true), (EDITED, false)];
+        coop.presence_disables(Some(&sim), 1.31, |_| panic!("stale page displaced a pose"));
+        assert!(coop.host_disabled.current.contains(&OFF));
+        assert!(coop.host_disabled.current.contains(&CHILD));
+
+        // Neither removing nor restoring the link changes the child's wire flag.
+        sim.world.set_enable_parent(edited, None);
+        receive(&mut coop, &mut sim, None, &[], vec![], 1.32);
+        place_like_host(&mut sim.world, &mut game, &coop.npcs, &coop.host_disabled.current, 0.0, 1.33, |_| false);
+        assert!(!sim.world.present(edited), "the last pose must not enable it again");
+        assert!(!coop.npcs.contains_key(&EDITED));
+        sim.world.set_enable_parent(edited, Some(FormId(PARENT)));
+        receive(&mut coop, &mut sim, None, &[], vec![ActorPose { reference: EDITED, ..late }, late], 1.34);
+        assert!(coop.npcs.contains_key(&EDITED));
+        assert!(!coop.npcs.contains_key(&CHILD), "a topology change cannot undo deletion");
+
         sim.world.keep_own_enable(edited);
-        receive(&mut coop, &mut sim, None, &[flag(EDITED, false, false)], vec![ActorPose { reference: EDITED, ..late }], 1.4);
+        receive(&mut coop, &mut sim, None, &[], vec![ActorPose { reference: EDITED, ..late }], 1.4);
         assert!(!coop.npcs.contains_key(&EDITED), "an own-flag override wins over the parent");
+
+        sim.world.set_enable_parent(edited, Some(FormId(PARENT)));
+        coop.presence_disables(Some(&sim), 2.0 + STREAM_WINS, |_| {});
+        assert!(!coop.host_disabled.current.contains(&OFF));
+        assert!(!coop.host_disabled.current.contains(&EDITED));
+        assert!(coop.host_disabled.current.contains(&CHILD), "a presence page cannot undelete a placed actor");
     }
 
     #[test]
     fn a_distant_parent_turns_off_as_the_guest_crosses_a_cell_border() {
-        distant_parent_turns_off(None);
+        distant_parent_turns_off(None, false);
+        distant_parent_turns_off(None, true);
     }
 
     #[test]
     fn a_sync_or_stream_restart_keeps_the_vanished_walkers_enabler() {
         for serial in [0, 1] {
             let item = repl::pack_effects(&[Effect::Sync { serial, done: false }], ITEM).into_iter().next().unwrap();
-            distant_parent_turns_off(Some(Event::Reliable { id: 1, item }));
+            distant_parent_turns_off(Some(Event::Reliable { id: 1, item }), true);
         }
-        distant_parent_turns_off(Some(Event::RelReset { id: 1 }));
+        distant_parent_turns_off(Some(Event::RelReset { id: 1 }), false);
     }
 
-    fn distant_parent_turns_off(reset: Option<Event>) {
+    fn distant_parent_turns_off(reset: Option<Event>, crossed_earlier: bool) {
         let (child, parent) = (FormId(0x3100), FormId(0x3101));
         let mut table = fnv_sim::RefTable::default();
         let mut actor = placed_in(child.0, 1, true, Some(parent.0));
         actor.sig = *b"ACHR";
         table.refs.insert(child, actor);
         table.refs.insert(parent, placed_in(parent.0, 1, true, None));
+        let other = FormId(0x3102);
+        table.refs.insert(other, placed_in(other.0, 1, false, None));
         let refs = Box::leak(Box::new(table));
         let forms: &'static fnv_sim::FormStore = Box::leak(Box::default());
         let mut sim = nvf_play::sim::SimState { forms, refs, world: fnv_sim::World::new(forms, refs, Default::default()) };
         sim.world.set_enabled(parent, true).unwrap();
         let mut host = Coop::new(String::new());
-        let session = Session::host_on(Box::new(crate::coop::tests::NoTransport), Box::new(SharedSecret::new(7).unwrap()));
-        host.link = Some(Link::new(session).unwrap());
+        host.link = Some(actor_link(false));
         let at = |x| PlayerState::at(Place::Exterior(7), [x, 0.0, 0.0], 0.0);
         host.peers.entry(1).or_default().samples.push_back((1.0, at(-1.0)));
         host.repl.host_npcs.push(npc(child.0, 0, 0));
@@ -3636,15 +3750,61 @@ mod tests {
             _ => None,
         });
         assert_eq!(enabled(&host), Some(true));
+        assert!(host.repl.shadows[&1].of(parent.0).all(|v| v.comp() == comp::ENABLED), "no distant placement");
+        if crossed_earlier {
+            host.repl.host_npcs.clear();
+            host.peers.get_mut(&1).unwrap().samples.push_back((1.06, at(1.0)));
+            host_side(&mut host, &mut sim, None, (None, None), None, 1.06);
+            assert!(host.repl.poses[&1].is_empty());
+        }
+        let check_retry = reset.is_none() && crossed_earlier;
+        sim.world.set_deleted(child, true).unwrap();
         sim.world.set_enabled(parent, false).unwrap();
         host.repl.host_npcs.clear();
         host.peers.get_mut(&1).unwrap().samples.push_back((1.1, at(1.0)));
         if let Some(event) = reset {
             host.repl.inbox.push(event);
         }
-        host_side(&mut host, &mut sim, None, (None, None), None, 1.1);
+        host_side(&mut host, &mut sim, None, (None, None), None, 1.2);
         assert!(host.repl.poses[&1].is_empty());
         assert_eq!(enabled(&host), Some(false), "the dirty flag went out between sweeps");
+        assert!(host.repl.shadows[&1].of(child.0).any(|v| matches!(v, Value::Enabled { deleted: true, .. })), "the walker's own deletion also goes");
+
+        if check_retry {
+            // The guest times its samples from receipt. Do not shorten the
+            // old ten-second watch to three seconds from transmission.
+            host.link = Some(actor_link(true));
+            sim.world.set_enabled(parent, true).unwrap();
+            host_side(&mut host, &mut sim, None, (None, None), None, 4.2);
+            assert!(host.repl.actor_flags[&1].contains(&parent));
+            host.link = Some(actor_link(false));
+            let before = host.repl.changes_sent[&1];
+            host_side(&mut host, &mut sim, None, (None, None), None, 4.3);
+            assert_eq!(host.repl.changes_sent[&1] - before, 1, "retry just the flag");
+            assert_eq!(host.link.as_ref().unwrap().traffic()[0].pending, 1);
+            assert!(host.repl.shadows[&1].of(parent.0).all(|v| v.comp() == comp::ENABLED));
+        } else if !crossed_earlier {
+            // A session edit can select a never-materialised parent with
+            // an authored flag between sweeps, without writing that parent.
+            sim.world.set_deleted(child, false).unwrap();
+            host_side(&mut host, &mut sim, None, (None, None), None, 1.3);
+            sim.world.set_enable_parent(child, Some(other));
+            host_side(&mut host, &mut sim, None, (None, None), None, 1.4);
+            assert!(host.repl.shadows[&1].of(other.0).any(|v| matches!(v, Value::Enabled { enabled: true, .. })));
+        }
+    }
+
+    #[test]
+    fn a_new_guest_in_the_same_slot_inherits_no_walker_or_retry() {
+        let mut r = Repl::default();
+        for id in [1, 2] {
+            r.recent_actors.entry(id).or_default().insert(9, 1.0);
+            r.actor_flags.entry(id).or_default().insert(FormId(10));
+            r.forced.entry(id).or_default().insert(9);
+        }
+        r.forget_guest_actors(1);
+        assert!(!r.recent_actors.contains_key(&1) && !r.actor_flags.contains_key(&1) && !r.forced.contains_key(&1));
+        assert!(r.recent_actors[&2].contains_key(&9) && r.actor_flags[&2].contains(&FormId(10)) && r.forced[&2].contains(&9));
     }
 
     #[test]
@@ -3660,32 +3820,85 @@ mod tests {
         let mut host = fnv_sim::World::new(forms, refs, Default::default());
         host.set_enabled(parent, true).unwrap();
         let mut forced = BTreeSet::new();
-        force_actor(&host, &mut forced, child.0);
+        let mut flags = BTreeSet::new();
+        force_actor(&host, &mut forced, &mut flags, child.0);
         let mut guest = fnv_sim::World::new(forms, refs, Default::default());
         sweep_to_guest(&host, &mut guest, &mut Shadow::default(), &forced, Place::Interior(2));
+        assert!(!guest.present(child));
+        let mut extra = Vec::new();
+        let mut shadow = Shadow::default();
+        add_actor_flags(&mut extra, &mut shadow, &host, &flags, false);
+        add_actor_flags(&mut extra, &mut shadow, &host, &flags, false);
+        assert_eq!(extra, vec![Change { reference: parent.0, value: Value::Enabled { enabled: true, deleted: false } }]);
+        for c in extra {
+            if let Value::Enabled { enabled, .. } = c.value {
+                guest.set_enabled(FormId(c.reference), enabled).unwrap();
+            }
+        }
         assert!(guest.present(child));
         assert!(!guest.peek(child).unwrap().enabled());
     }
 
-    #[test]
-    fn a_refused_actor_batch_without_an_enable_is_retried() {
-        // A joining session gives us a single reliable queue without a handshake.
-        // NoTransport never acknowledges it. Drive the host sender against that queue.
+    // A joining session gives us one reliable queue without a handshake.
+    // NoTransport never acknowledges it.
+    fn actor_link(full: bool) -> Link {
         let at = std::net::SocketAddr::from((std::net::Ipv4Addr::LOCALHOST, 1));
         let mut session = Session::join_on(Box::new(crate::coop::tests::NoTransport), Box::new(SharedSecret::new(7).unwrap()), &[at], 0, "", 9);
-        for _ in 0..nvf_coop::rel::MAX_UNACKED {
-            assert!(session.send_reliable(None, vec![0]));
+        if full {
+            for _ in 0..nvf_coop::rel::MAX_UNACKED {
+                assert!(session.send_reliable(None, vec![0]));
+            }
         }
+        Link::new(session).unwrap()
+    }
+
+    #[test]
+    fn a_refused_actor_batch_without_an_enable_is_retried() {
         let mut host = Coop::new(String::new());
-        host.link = Some(Link::new(session).unwrap());
+        host.link = Some(actor_link(true));
         host.peers.entry(1).or_default().samples.push_back((1.0, PlayerState::at(Place::Exterior(7), [0.0; 3], 0.0)));
         let mut sim = shared_world();
         let id = 0x4100;
         assert!(world_values(&sim.world, FormId(id), false).is_none());
         host.repl.host_npcs.push(npc(id, 0, 0));
         host_side(&mut host, &mut sim, None, (None, None), None, 1.0);
-        assert!(host.repl.shadows[&1].of(id).any(|v| matches!(v, Value::Anim { .. })));
-        assert!(host.repl.forced.get(&1).is_some_and(|refs| refs.contains(&id)));
+        assert!(!host.repl.shadows[&1].of(id).any(|v| matches!(v, Value::Anim { .. })));
+
+        // The queue has room again, but the actor misses the retry tick.
+        // Keep the same shadow, peer, area and last pose.
+        host.link = Some(actor_link(false));
+        host.repl.host_npcs.clear();
+        host_side(&mut host, &mut sim, None, (None, None), None, 1.1);
+        let before = host.repl.changes_sent[&1];
+        host.repl.host_npcs.push(npc(id, 0, 0));
+        host_side(&mut host, &mut sim, None, (None, None), None, 1.2);
+        assert_eq!(host.repl.changes_sent[&1] - before, 3, "Life, Anim and Look go again before the next sweep");
+        assert_eq!(host.link.as_ref().unwrap().traffic()[0].pending, 1);
+        assert!(host.repl.shadows[&1].of(id).any(|v| matches!(v, Value::Anim { space: 7, .. })));
+
+        // Life can change alone. A lost resurrection would leave Slow.dead
+        // overriding even a live pose.
+        host.repl.host_npcs[0].flags = npc_flag::DEAD;
+        host_side(&mut host, &mut sim, None, (None, None), None, 1.3);
+        assert!(host.repl.shadows[&1].of(id).any(|v| matches!(v, Value::Life { dead: true })));
+        host.link = Some(actor_link(true));
+        host.repl.host_npcs[0].flags = 0;
+        host_side(&mut host, &mut sim, None, (None, None), None, 1.4);
+        assert!(!host.repl.shadows[&1].of(id).any(|v| v.comp() == comp::LIFE));
+        assert!(host.repl.shadows[&1].of(id).any(|v| v.comp() == comp::ANIM));
+        host.link = Some(actor_link(false));
+        let before = host.repl.changes_sent[&1];
+        host_side(&mut host, &mut sim, None, (None, None), None, 1.5);
+        assert_eq!(host.repl.changes_sent[&1] - before, 1);
+        assert_eq!(host.link.as_ref().unwrap().traffic()[0].pending, 1);
+        assert!(host.repl.shadows[&1].of(id).any(|v| matches!(v, Value::Life { dead: false })));
+
+        host.repl.host_npcs.clear();
+        host_side(&mut host, &mut sim, None, (None, None), None, 4.6);
+        let before = host.repl.changes_sent[&1];
+        host.repl.host_npcs.push(npc(id, 0, 0));
+        host_side(&mut host, &mut sim, None, (None, None), None, 4.7);
+        assert_eq!(host.repl.changes_sent[&1] - before, 3, "fresh entry after the guest forgot its sample");
     }
 
     #[test]
@@ -3698,11 +3911,35 @@ mod tests {
         let anim = |space| Change { reference: 7, value: Value::Anim { furniture: 0, weapon: 0, hostile: false, space } };
         receive(&mut coop, &mut sim, None, &[anim(1)], vec![pose], 1.0);
         assert!(coop.npcs.contains_key(&7));
+        let rest = Change { reference: 7, value: Value::Pose { bones: vec![None] } };
+        coop.repl.inbox.push(Event::Reliable { id: 0, item: repl::pack_changes(&[rest], ITEM).remove(0) });
         coop.repl.inbox.push(Event::RelReset { id: 0 });
         receive(&mut coop, &mut sim, None, &[], vec![pose], 1.1);
+        assert!(coop.repl.poses_in.is_empty());
         assert!(!coop.npcs.contains_key(&7));
         receive(&mut coop, &mut sim, None, &[anim(2)], vec![pose], 1.2);
         assert_eq!(coop.npcs[&7].samples.back().unwrap().1.space, 2);
+
+        // A save load is announced outside the reliable stream. Even a
+        // queued old Anim must not supply space before the new RelReset.
+        let item = repl::pack_changes(&[anim(2)], ITEM).remove(0);
+        coop.repl.inbox.push(Event::Reliable { id: 0, item });
+        coop.repl.inbox.push(Event::Reliable { id: 0, item: repl::pack_loose(&Loose::Granted { reference: 8 }) });
+        coop.repl.poses_in.push((7, Vec::new()));
+        coop.host_disabled.current.insert(9);
+        coop.repl.enabled_heard.insert(9, 1.2);
+        let _ = coop.host_event(&Event::HostLost);
+        assert!(coop.npcs.contains_key(&7) && coop.host_disabled.current.contains(&9));
+        let _ = coop.host_event(&Event::HostRestarting);
+        assert!(coop.npcs.is_empty() && coop.host_disabled.current.is_empty());
+        assert!(coop.repl.enabled_heard.is_empty());
+        let _ = coop.host_event(&Event::HostBack);
+        receive(&mut coop, &mut sim, None, &[], vec![pose], 1.3);
+        assert!(coop.npcs.is_empty() && coop.repl.poses_in.is_empty());
+        assert_eq!(coop.repl.loose, 1, "the pickup answer survives the load");
+        coop.repl.inbox.push(Event::RelReset { id: 0 });
+        receive(&mut coop, &mut sim, None, &[anim(3)], vec![pose], 1.4);
+        assert_eq!(coop.npcs[&7].samples.back().unwrap().1.space, 3);
     }
 
     #[test]
@@ -3739,6 +3976,21 @@ mod tests {
         let deleted = Change { reference: id.0, value: Value::Enabled { enabled: false, deleted: true } };
         receive(&mut coop, &mut sim, Some(&mut script), &[deleted, moved(HERE)], vec![], 1.3);
         assert!(script.rt.as_mut().unwrap().game.take_teleported().is_empty(), "deleted actor");
+
+        // No nearby walker, so the only changed component is the placement.
+        // A guest that never received it cannot report it in an area digest.
+        let mut sender = Coop::new(String::new());
+        sender.link = Some(actor_link(true));
+        sender.peers.entry(1).or_default().samples.push_back((1.0, PlayerState::at(Place::Interior(HERE), [0.0; 3], 0.0)));
+        let mut source = nvf_play::sim::SimState { forms, refs, world: host };
+        host_side(&mut sender, &mut source, None, (None, None), None, 1.0);
+        assert_eq!(sender.repl.changes_sent[&1], 1);
+        assert!(sender.repl.forced[&1].contains(&id.0));
+        sender.link = Some(actor_link(false));
+        host_side(&mut sender, &mut source, None, (None, None), None, 1.1);
+        assert_eq!(sender.link.as_ref().unwrap().traffic()[0].pending, 1);
+        assert!(!sender.repl.forced.contains_key(&1));
+        assert!(sender.repl.shadows[&1].of(id.0).any(|v| matches!(v, Value::Place { cell: HERE, .. })));
     }
 
     /// The host's sweep for a guest at `place`, as `host_side` makes it, applied to the

@@ -26,8 +26,16 @@ stored placements are outside the guest's area. Keep sending flag changes
 while the guest has a recent pose, including when the actor disappears on
 the same tick the guest crosses a cell border. Both games must know the
 parent link. The update carries the flag alone.
-A restarted host stream
-needs fresh actor state before a pose can move the guest's copy.
+The guest rechecks an off flag when the chain changes. The host keeps
+watching the actor and its source across area changes for the ten seconds
+of pose history. A new player in that slot starts with no history.
+
+[design] A host load invalidates old actor state at the load notice. A pose
+can arrive after the welcome and before the reliable stream restarts.
+After any stream restart, wait for fresh Anim just as on first entry.
+If the reliable queue refuses Life, Anim or Look, send the current value
+the next time the actor is sampled, even if it missed a tick. Retry a
+placed actor's changed placement even when no walker is being sampled.
 
 [design] A placed actor based on a leveled list can receive a reliable
 placement before its first pose. When that placement changes in a loaded

@@ -573,7 +573,7 @@ pub(crate) struct Coop {
     hidden: HashSet<FormId>,
     /// A guest's: references the host's scripts disabled (and have not enabled since)
     /// ([`place_like_host`]).
-    host_disabled: HashSet<u32>,
+    host_disabled: HostDisables,
     /// A guest's: the host's world's presence as heard ([`follow_presence`]), and the
     /// enabled flags it changed in this world, as they were (put back on leaving).
     presence: HostPresence,
@@ -725,7 +725,7 @@ impl Coop {
             swept_at: 0.0,
             unheard: HashMap::new(),
             hidden: HashSet::new(),
-            host_disabled: HashSet::new(),
+            host_disabled: HostDisables::default(),
             presence: HostPresence::default(),
             presence_was: HashMap::new(),
             presence_made: None,
@@ -1275,6 +1275,10 @@ impl Coop {
                 info!("co-op: {host} is loading a save: waiting for the host's new run");
                 self.host_lost = true;
                 self.host_restarting = true;
+                self.npcs.clear();
+                self.host_disabled = HostDisables::default();
+                self.presence = HostPresence::default();
+                self.repl.host_loading();
                 // The old run's destination cannot be used in the new world.
                 self.scene.clear_story();
                 self.repl.summon = None;
@@ -1588,6 +1592,21 @@ impl Coop {
         self.forget_peers();
         self.progress.reset();
         self.story = Default::default();
+    }
+
+    // A legacy page carries own flags, without a deletion bit. Give it the
+    // same precedence here as when writing those flags in follow_presence.
+    fn presence_disables(&mut self, sim: Option<&nvf_play::sim::SimState>, now: f32, mut removed: impl FnMut(u32)) {
+        self.repl.enabled_heard.retain(|_, at| now - *at < STREAM_WINS);
+        for &(r, on) in &self.presence.fresh {
+            if self.repl.enabled_heard.contains_key(&r) {
+                continue;
+            }
+            let deleted = sim.is_some_and(|s| s.is_actor(r) && s.world.peek(FormId(r)).is_some_and(|st| st.deleted()));
+            if self.host_disabled.hear(&mut self.npcs, sim, r, on, deleted) {
+                removed(r);
+            }
+        }
     }
 
     /// The other players are gone from this game: every body of theirs is taken away on
@@ -3076,6 +3095,7 @@ fn take_events(
         }
         if let Some(id) = guest_started_over(&e, is_host) {
             forget_player(&coop.social_open, id);
+            coop.repl.forget_guest_actors(id);
         }
         match e {
             Event::Welcomed(id) => {
@@ -4725,6 +4745,7 @@ fn follow_npcs(
                 }
             }
             coop.npcs.clear();
+            coop.host_disabled = HostDisables::default();
             coop.npc_moves.clear();
             coop.npc_limps.clear();
             coop.reactions.clear();
@@ -4742,20 +4763,13 @@ fn follow_npcs(
     // host's scene disabled was enabled here again from the samples sent just before, and
     // 6 of 7 stayed standing): an NPC the host disabled is forgotten here, so the disable
     // below reaches it, and no older sample shows it again until the host enables it.
-    for &(r, on) in &coop.presence.fresh {
-        if on {
-            coop.host_disabled.remove(&r);
-        } else {
-            coop.host_disabled.insert(r);
-            if coop.npcs.remove(&r).is_some() {
-                info!("co-op: the host disabled {}: not followed here any more", g.data.name(FormId(r)));
-            }
-        }
-    }
+    coop.presence_disables(sim.as_deref(), now, |r| {
+        info!("co-op: the host disabled {}: not followed here any more", g.data.name(FormId(r)));
+    });
     if let Some(sim) = sim.as_deref_mut() {
         let after = settled.map_or(f32::MIN, |since| since + HOST_SETTLE);
         let has_walker = |id| residents.as_deref().is_some_and(|res| res.walker_of(id).is_some());
-        for r in place_like_host(&mut sim.world, g, &coop.npcs, &coop.host_disabled, after, now, has_walker) {
+        for r in place_like_host(&mut sim.world, g, &coop.npcs, &coop.host_disabled.current, after, now, has_walker) {
             coop.hidden.remove(&r);
             coop.unheard.remove(&r.0);
         }
@@ -4764,7 +4778,6 @@ fn follow_npcs(
     // NPCs the host draws and the actors hidden here are left to the rest.
     if let Some(sim) = sim.as_deref_mut() {
         let (npcs, hidden) = (&coop.npcs, &coop.hidden);
-        coop.repl.enabled_heard.retain(|_, at| now - *at < STREAM_WINS);
         let streamed = &coop.repl.enabled_heard;
         let skip = |r: FormId| npcs.contains_key(&r.0) || hidden.contains(&r) || streamed.contains_key(&r.0);
         let fresh = std::mem::take(&mut coop.presence.fresh);
@@ -5187,6 +5200,46 @@ const PRESENCE_REMAKE: f32 = 2.0;
 /// long (seconds): the presence list, made up to [`PRESENCE_REMAKE`] before and paged at
 /// `net::PRESENCE_EVERY`, does not change it in that time.
 const STREAM_WINS: f32 = 3.0 * PRESENCE_REMAKE;
+
+#[derive(Default)]
+struct HostDisables {
+    current: HashSet<u32>,
+    // The host's raw off flags survive a local change of enable parent.
+    // Deletions never enter this set, so a new parent cannot undo one.
+    off_actors: HashSet<u32>,
+    checked_presence: u64,
+}
+
+impl HostDisables {
+    fn hear(&mut self, npcs: &mut HashMap<u32, NpcTrack>, sim: Option<&nvf_play::sim::SimState>, r: u32, enabled: bool, deleted: bool) -> bool {
+        if !enabled && !deleted && !FormId(r).is_dynamic() && sim.is_some_and(|s| s.is_actor(r)) {
+            self.off_actors.insert(r);
+        } else {
+            self.off_actors.remove(&r);
+        }
+        let follows = !deleted && (enabled || sim.is_some_and(|s| s.world.enable_source(FormId(r)).is_some()));
+        Self::set(&mut self.current, npcs, r, follows)
+    }
+
+    fn recheck(&mut self, npcs: &mut HashMap<u32, NpcTrack>, world: &fnv_sim::World) {
+        let serial = world.presence_serial();
+        if serial != self.checked_presence {
+            self.checked_presence = serial;
+            for &r in &self.off_actors {
+                Self::set(&mut self.current, npcs, r, world.enable_source(FormId(r)).is_some());
+            }
+        }
+    }
+
+    fn set(current: &mut HashSet<u32>, npcs: &mut HashMap<u32, NpcTrack>, r: u32, follows: bool) -> bool {
+        if follows {
+            current.remove(&r);
+            return false;
+        }
+        current.insert(r);
+        npcs.remove(&r).is_some()
+    }
+}
 
 /// A guest's view of the host's world's presence (`net::Msg::Presence`), page by page.
 #[derive(Default)]
