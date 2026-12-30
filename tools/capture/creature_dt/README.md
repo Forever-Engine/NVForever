@@ -59,7 +59,8 @@ nothing worn (except in the `worn` cases) and has 50,000 Health and full poison 
   `nvforever-5fff421f6-worn`. During
   `original-full-jip-defaults`, `original-extra` and the `full` and `guns` runs of 5fff421f6 there was some keyboard or
   mouse input to the PC, and a video played on another monitor during NVForever's. Whether any
-  input reached a game isn't known. For `wear2` and `wear3` it wasn't noted. No hit's Health is out of line.
+  input reached a game isn't known. There was none during either
+  `wear3` run. For `wear2` it wasn't recorded, except that the last 55 seconds of the run with JIP's defaults had none. No hit's Health is out of line.
 - **Crashes while closing**: Windows' log shows that the original crashed in `nvse_1_4.dll` as it closed,
   after `full` (both), `extra`, `guns`, `worn` and `wear`. Every log had its `DONE` line before that, so no measurement was cut short.
 - **Two hits of `wear3`** show more wear than either rule: 21.0 (patches off) and 11.9 (defaults). In both
