@@ -117,7 +117,7 @@ The scripts start a new game, travel to the runway and close the game by themsel
 window is set to 800x600, as in the first runs; the frame rate can differ on another PC.
 
 **Jobs with armed troopers are played in parts**, a new start of the game after each trooper: `guns` in four,
-`wear2` in three, `wear3` in two. In the original's logs the next case began 58 times after a creature without a crash.
+`wear2` in three, `wear3` in two. In the original's logs from before this change the next case began 58 times after a creature without a crash.
 After a trooper with a gun it began 12 times, and 5 times the game crashed first or just then, 1 to 4 seconds after the
 last case's end. No first case of a start crashed. That clearing the armed trooper away is the
 cause is a [hypothesis]. A part is the same script with fewer cases (`tests/test_creature_dt.py` compares them).
