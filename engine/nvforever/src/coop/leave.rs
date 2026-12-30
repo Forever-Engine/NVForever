@@ -389,22 +389,22 @@ mod tests {
             .add_plugins(CoopCompanionsPlugin)
             .add_systems(PostUpdate, guest_leaves);
         app.update();
-        let list = Msg::InvList { actor: actor.0, open: true, items: vec![(CAPS, 2)] };
+        let list = Msg::InvList { id: 1, refused: vec![], actor: actor.0, open: true, items: vec![(CAPS, 2)] };
         app.world_mut().resource_mut::<Tables>().actions_out.clear();
         app.world_mut().resource_mut::<Tables>().actions_in.push((0, 1, game::COMPANION, list.encode()));
         app.update();
         // One take entered the stream. A second is still local when exit begins.
-        let take = |app: &mut App| {
+        let take = |app: &mut App, id| {
             let n = app.world_mut().resource_mut::<SimState>().world.transfer(actor, FormId::PLAYER_REF, FormId(CAPS), 1).unwrap();
             assert_eq!(n, 1);
             app.world_mut().resource_mut::<Time<Real>>().advance_by(Duration::from_secs(1));
             app.update();
-            let page = Msg::InvMoves { actor: actor.0, moves: vec![(CAPS, 1, true)] };
+            let page = Msg::InvMoves { id, actor: actor.0, moves: vec![(CAPS, 1, true)] };
             assert_eq!(app.world().resource::<Tables>().actions_out, [(0, game::COMPANION, page.encode())]);
         };
-        take(&mut app);
+        take(&mut app, 2);
         app.world_mut().resource_mut::<Tables>().actions_out.clear();
-        take(&mut app);
+        take(&mut app, 3);
         app.world_mut().resource_mut::<Coop>().leaving = Leaving::Exit { since: 2.0, asked: false };
         app.world_mut().resource_mut::<Time<Real>>().advance_by(Duration::from_millis(500));
         app.update();
@@ -412,7 +412,9 @@ mod tests {
         assert!(app.world().resource::<Messages<SaveRequest>>().is_empty());
         app.update();
         assert!(app.world().resource::<Tables>().actions_out.is_empty());
-        assert_eq!(app.world_mut().resource_mut::<SimState>().world.item_count(FormId::PLAYER_REF, FormId(CAPS)).unwrap(), 1);
+        // An unanswered take must not enter the exit save.
+        assert_eq!(app.world_mut().resource_mut::<SimState>().world.item_count(FormId::PLAYER_REF, FormId(CAPS)).unwrap(), 0);
+        assert_eq!(app.world_mut().resource_mut::<SimState>().world.item_count(actor, FormId(CAPS)).unwrap(), 1);
         assert_eq!(app.world().resource::<Messages<SaveRequest>>().len(), 1);
         let Leaving::Exit { since, asked } = &app.world().resource::<Coop>().leaving else { panic!() };
         assert!(*asked);

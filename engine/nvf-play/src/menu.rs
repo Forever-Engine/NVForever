@@ -1797,6 +1797,7 @@ pub(crate) fn apply_in_play(
         allowed
     });
     if model.companion_pack {
+        rt.game.coop_view.inventory_closing |= applied.close;
         let changes = &mut rt.game.coop_view.inventory_changes;
         for &(item, n) in &applied.taken {
             *changes.entry(item).or_default() += n;

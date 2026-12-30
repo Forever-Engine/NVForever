@@ -122,6 +122,7 @@ pub(super) fn tick(
     script: Option<Res<nvf_play::script::ScriptState>>,
     mut active: Option<ResMut<ActiveMenu>>,
     lobby: Option<Res<LobbySettings>>,
+    pack: Option<ResMut<nvf_play::coop_companions::GuestSide>>,
     mut picked: MessageReader<nvf_play::RefChanged>,
     time: Res<Time>,
 ) {
@@ -144,6 +145,13 @@ pub(super) fn tick(
         let dead = |x: FormId| script.as_deref().and_then(|s| s.rt.as_ref()).is_some_and(|rt| rt.game.is_dead(x) || rt.game.starts_dead(x));
         host_tick(link, &mut coop.repl.loot, &mut coop.checks, &guests, &mut sim, active.as_deref_mut(), &dead, on, inbox, time.elapsed_secs());
     } else {
+        // Once this body belongs to shared loot, its stock is authoritative.
+        // A late pack decision must not look like a new put into the body.
+        if let (true, Some(mut pack), Some(reference)) = (
+            on, pack, active.as_deref().and_then(|a| a.0.as_ref()).and_then(shared_container),
+        ) {
+            pack.shared_body(FormId(reference));
+        }
         guest_tick(link, &mut coop.repl.loot, &mut sim, active.as_deref_mut(), on, inbox);
         if on {
             ask_for_pickups(link, &mut coop.repl, &mut sim, &picks, time.elapsed_secs());

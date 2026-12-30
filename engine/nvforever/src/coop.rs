@@ -6723,7 +6723,7 @@ mod tests {
     fn a_new_stream_does_not_inherit_the_old_slots_refund() {
         use nvf_play::{coop_companions::Msg, coop_tables::{game, Tables}};
         let mut tables = Tables::default();
-        let refund = Msg::InvRefused { actor: 7, moves: vec![(8, 1, false)] }.encode();
+        let refund = Msg::InvRefused { id: 1, actor: 7, moves: vec![(8, 1, false)] }.encode();
         for id in [1, 2] {
             tables.actions_out.push((id, game::COMPANION, refund.clone()));
         }

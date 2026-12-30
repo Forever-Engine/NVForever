@@ -412,10 +412,10 @@ impl GameRule for Companions {
                 actor
             }
             C::Stimpak { actor, item } | C::Spent { actor, item, .. } if item_ok(item) => actor,
-            C::InvOpen { actor } => actor,
+            C::InvOpen { actor, .. } => actor,
             // The moves are of at least one and of items the game has: what the companion
             // holds and what it may be given is the host's game's to judge.
-            C::InvMoves { actor, moves }
+            C::InvMoves { actor, moves, .. }
                 if !moves.is_empty()
                     && moves.len() <= fnv_game::coop_companions::MOVES_MAX
                     && moves.iter().all(|&(item, count, _)| count >= 1 && item_ok(item)) =>
@@ -875,7 +875,7 @@ mod tests {
         coop.link = Some(Link::new(guest).unwrap());
         let mut app = App::new();
         app.insert_resource(coop).init_resource::<Tables>().add_systems(Update, pump);
-        let page = Companion::InvMoves { actor: 1, moves: vec![(2, 1, true)] }.encode();
+        let page = Companion::InvMoves { id: 1, actor: 1, moves: vec![(2, 1, true)] }.encode();
         app.world_mut().resource_mut::<Tables>().actions_out.push((0, game::COMPANION, page.clone()));
         (app, page)
     }
@@ -915,7 +915,7 @@ mod tests {
             assert!(stream.push(vec![1]));
         }
         let mut tables = Tables::default();
-        let blob = Companion::InvMoves { actor: 1, moves: vec![(2, 1, true), (3, 2, false)] }.encode();
+        let blob = Companion::InvMoves { id: 1, actor: 1, moves: vec![(2, 1, true), (3, 2, false)] }.encode();
         let page = Action { game: game::COMPANION, from: ANYONE, table: 0, blob: blob.clone() };
         send_action(&mut tables, page.clone(), |item| stream.push(item));
         assert_eq!(tables.actions_out, [(0, game::COMPANION, blob.clone())]);
@@ -934,10 +934,10 @@ mod tests {
     #[test]
     fn leaving_keeps_only_unsent_pack_moves_for_rollback() {
         use nvf_play::coop_companions::Msg as Companion;
-        let moves = Companion::InvMoves { actor: 1, moves: vec![(2, 1, true)] }.encode();
+        let moves = Companion::InvMoves { id: 1, actor: 1, moves: vec![(2, 1, true)] }.encode();
         let mut tables = Tables::default();
         tables.actions_out.push((0, game::COMPANION, moves.clone()));
-        tables.actions_out.push((0, game::COMPANION, Companion::InvOpen { actor: 1 }.encode()));
+        tables.actions_out.push((0, game::COMPANION, Companion::InvOpen { id: 1, actor: 1 }.encode()));
         tables.actions_out.push((0, game::SOCIAL, vec![]));
         disconnected(&mut tables);
         assert!(tables.reset_companion_pack);
@@ -948,12 +948,12 @@ mod tests {
     fn only_pack_answers_and_indistinguishable_errors_need_reply_space() {
         use nvf_play::coop_companions::{Answer, Msg as C, Why};
         let reply = |msg: C| pack_reply(game::COMPANION, &msg.encode());
-        assert!(reply(C::InvRefused { actor: 7, moves: vec![(8, 1, false)] }));
-        assert!(reply(C::InvList { actor: 7, open: false, items: vec![] }));
+        assert!(reply(C::InvRefused { id: 1, actor: 7, moves: vec![(8, 1, false)] }));
+        assert!(reply(C::InvList { id: 1, refused: vec![], actor: 7, open: false, items: vec![] }));
         assert!(reply(C::Answer { actor: 7, info: 0, answer: Answer::Refused(Why::NotYours) }));
         assert!(!reply(C::Answer { actor: 7, info: 0, answer: Answer::Done }));
         assert!(!reply(C::Party { led: vec![], perks: vec![] }));
-        let page = C::InvMoves { actor: 7, moves: vec![(8, 1, false)] }.encode();
+        let page = C::InvMoves { id: 1, actor: 7, moves: vec![(8, 1, false)] }.encode();
         let item = Action { game: game::COMPANION, from: ANYONE, table: 0, blob: page }.encode().unwrap();
         assert!(nvf_coop::action::is_pack_page(&item));
     }
@@ -1409,7 +1409,7 @@ mod tests {
             "a stimpak on a placed companion"
         );
         assert_eq!(
-            ask(0, C::InvOpen { actor: boone }),
+            ask(0, C::InvOpen { id: 1, actor: boone }),
             Verdict::Accept,
             "open the companion's inventory"
         );
@@ -1417,6 +1417,7 @@ mod tests {
             ask(
                 0,
                 C::InvMoves {
+                    id: 1,
                     actor: boone,
                     moves: vec![(0x150, 2, true), (0x151, 1, false)]
                 }
@@ -1433,6 +1434,7 @@ mod tests {
                 ask(
                     0,
                     C::InvMoves {
+                        id: 1,
                         actor: boone,
                         moves
                     }
@@ -1447,6 +1449,7 @@ mod tests {
         raw.extend(boone.to_le_bytes());
         raw.push((fnv_game::coop_companions::MOVES_MAX + 1) as u8);
         raw.extend(vec![0u8; (fnv_game::coop_companions::MOVES_MAX + 1) * 7]);
+        raw.extend([0; 4]); // request number
         assert_eq!(
             check_forms(&acts, 1, game::COMPANION, 0, raw, now + Duration::from_secs(900)),
             Verdict::Drop(Reason::Rule("companions: unreadable")),
@@ -1470,11 +1473,14 @@ mod tests {
                 item: 0x150,
             },
             C::InvList {
+                id: 1,
+                refused: vec![],
                 actor: boone,
                 open: true,
                 items: vec![],
             },
             C::InvRefused {
+                id: 1,
                 actor: boone,
                 moves: vec![],
             },

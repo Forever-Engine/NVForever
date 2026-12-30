@@ -22,7 +22,8 @@
 //!   What the menu moves is sent in sets ([`Msg::InvMoves`], every [`MOVES_EVERY`] seconds
 //!   and when the menu closes); the host checks each move (the companion holds what is
 //!   taken, the game knows what is given), does the ones that stand, answers with the moves
-//!   it did not do ([`Msg::InvRefused`], which the guest puts back) and the list as it is.
+//!   it did not do in the same numbered reply as the updated list. Without a list the
+//!   host sends just the decision ([`Msg::InvRefused`]).
 //!   A guest's own items are in its own game: the host never sees them, so a move is as
 //!   far as the host can check it (as in a trade, the owner's game answers for its items).
 //!   The wheel's Use Stimpak is the same: the host checks, asks the guest's game to spend
@@ -176,23 +177,27 @@ pub enum Msg {
     /// Guest to host: the guest used this item (a stimpak it carried) on its companion.
     Stimpak { actor: u32, item: u32 },
     /// Guest to host: open this companion's inventory.
-    InvOpen { actor: u32 },
+    InvOpen { actor: u32, id: u32 },
     /// Guest to host: the guest moved these items (item, count, taken from the companion)
     /// in the companion's inventory menu.
     InvMoves {
         actor: u32,
+        id: u32,
         moves: Vec<(u32, u16, bool)>,
     },
-    /// Host to a guest: what the companion holds now (item, count); `open`: the menu opens
-    /// on it.
+    /// The opening list or a page's complete decision and resulting stock.
+    /// [design] Append the request number and refusals so neither half can be lost alone.
     InvList {
         actor: u32,
+        id: u32,
+        refused: Vec<(u32, u16, bool)>,
         open: bool,
         items: Vec<(u32, u16)>,
     },
-    /// Host to a guest: these moves were not done; put them back.
+    /// The page decision when no list is available. Only these moves failed.
     InvRefused {
         actor: u32,
+        id: u32,
         moves: Vec<(u32, u16, bool)>,
     },
     /// Host to a guest: spend this item (a stimpak) on the companion if you hold it.
@@ -241,23 +246,28 @@ impl Msg {
             Msg::Stimpak { actor, item } => {
                 w.u8(7).u32(*actor).u32(*item);
             }
-            Msg::InvOpen { actor } => {
-                w.u8(8).u32(*actor);
+            Msg::InvOpen { actor, id } => {
+                w.u8(8).u32(*actor).u32(*id);
             }
-            Msg::InvMoves { actor, moves } => {
+            Msg::InvMoves { actor, id, moves } => {
                 w.u8(9).u32(*actor);
                 put_moves(&mut w, moves);
+                w.u32(*id);
             }
-            Msg::InvRefused { actor, moves } => {
+            Msg::InvRefused { actor, id, moves } => {
                 w.u8(11).u32(*actor);
                 put_moves(&mut w, moves);
+                w.u32(*id);
             }
-            Msg::InvList { actor, open, items } => {
+            Msg::InvList { actor, id, open, items, refused } => {
                 let n = items.len().min(fnv_game::coop_companions::INVENTORY_MAX);
                 w.u8(10).u32(*actor).u8(u8::from(*open)).u8(n as u8);
                 for (i, c) in items.iter().take(n) {
                     w.u32(*i).u16(*c);
                 }
+                // [design] A snapshot alone cannot prove that a move succeeded.
+                w.u32(*id);
+                put_moves(&mut w, refused);
             }
             Msg::Spend { actor, item } => {
                 w.u8(12).u32(*actor).u32(*item);
@@ -328,14 +338,16 @@ impl Msg {
                 actor: r.u32()?,
                 item: r.u32()?,
             },
-            8 => Msg::InvOpen { actor: r.u32()? },
+            8 => Msg::InvOpen { actor: r.u32()?, id: r.u32()? },
             9 => Msg::InvMoves {
                 actor: r.u32()?,
                 moves: get_moves(&mut r)?,
+                id: r.u32()?,
             },
             11 => Msg::InvRefused {
                 actor: r.u32()?,
                 moves: get_moves(&mut r)?,
+                id: r.u32()?,
             },
             10 => {
                 let actor = r.u32()?;
@@ -347,7 +359,7 @@ impl Msg {
                 let items = (0..n)
                     .map(|_| Some((r.u32()?, r.u16()?)))
                     .collect::<Option<Vec<_>>>()?;
-                Msg::InvList { actor, open, items }
+                Msg::InvList { actor, open, items, id: r.u32()?, refused: get_moves(&mut r)? }
             }
             12 => Msg::Spend {
                 actor: r.u32()?,
@@ -457,6 +469,10 @@ struct HostSide {
 pub struct GuestSide {
     /// Only the answer to our wheel request can open a pack.
     opening: Option<(FormId, f32)>,
+    /// [design] Never reuse a request number on reopening or stream reset.
+    serial: u32,
+    /// Closed packs with replies in flight when a new list arrived.
+    previous: VecDeque<InvSession>,
     /// The companion inventory menu this guest has open.
     inv: Option<InvSession>,
     leaving: bool,
@@ -465,10 +481,37 @@ pub struct GuestSide {
 }
 
 impl GuestSide {
+    /// A new pack or shared loot now owns the actor's picture, including
+    /// changes made while the initial shared stock is on the way.
+    pub fn shared_body(&mut self, actor: FormId) {
+        for s in self.inv.iter_mut().chain(&mut self.previous) {
+            if s.actor == actor {
+                s.replaced = true;
+            }
+        }
+    }
+
+    /// A live actor's look normally supplies a missing worn unit. While
+    /// it is held, remember the mark and let only its decision supply it.
+    pub fn protect_held(&mut self, sim: &SimState, actor: FormId, worn: &mut Vec<u32>) {
+        for s in self.inv.iter_mut().chain(&mut self.previous)
+            .filter(|s| s.actor == actor && !s.replaced && !s.held.is_empty())
+        {
+            for (&item, (_, marked)) in &mut s.held {
+                *marked = worn.contains(&item.0);
+            }
+            let inv = sim.world.peek(actor).and_then(|s| s.inventory.as_ref());
+            worn.retain(|&base| {
+                let item = FormId(base);
+                !s.held.contains_key(&item) || inv.is_some_and(|i| i.count(item) > 0)
+            });
+        }
+    }
+
     /// Give the guest system a turn to undo unsent moves before the leave
     /// save. While the link is up, also allow time for sent pages to settle.
     pub fn wait_for_pack(&mut self, late: bool) -> bool {
-        let pending = self.inv.is_some() || self.opening.is_some();
+        let pending = self.inv.is_some() || self.opening.is_some() || !self.previous.is_empty();
         let wait = pending && (!self.leaving || !late);
         self.leaving = true;
         wait
@@ -494,13 +537,22 @@ struct InvSession {
     backlog: bool,
     /// When moves first had to wait after close, without an answer since.
     held_since: Option<f32>,
-    /// Reliable actions arrive in order. An empty front set has already
-    /// had its refusal applied and still awaits the list or error.
-    awaiting: VecDeque<Vec<(u32, u16, bool)>>,
+    awaiting: BTreeMap<u32, Vec<(u32, u16, bool)>>,
+    /// Last page sent. An earlier snapshot must never overwrite it.
+    latest: u32,
     /// The menu closed and all moves have reached the local outbox.
     drained: bool,
-    /// An ordinary container menu has taken over this actor's inventory.
-    reopened: bool,
+    /// After close the remaining pages read a frozen picture. Neither
+    /// inventory can spend the units held for an outstanding decision.
+    closed: Option<BTreeMap<FormId, i32>>,
+    /// Count withheld and the latest host worn mark for each base.
+    held: BTreeMap<FormId, (i32, bool)>,
+    /// Shared loot or a newer opening list owns this actor's inventory.
+    replaced: bool,
+    /// Do not put a traded unit back just because the old look still wears it.
+    taken: BTreeSet<FormId>,
+    /// An opening omission is independent of a later gift of the same base.
+    omitted: BTreeSet<FormId>,
 }
 
 impl InvSession {
@@ -509,12 +561,6 @@ impl InvSession {
         items.extend(self.traded.iter().map(|(&item, &n)| (item, n)));
         items
     }
-}
-
-/// A list came in answer to a set: whether it is the answer to the last one sent, and so
-/// the picture to show (an earlier answer leaves out the sets sent after it).
-fn answer_is_current(awaiting: &mut VecDeque<Vec<(u32, u16, bool)>>) -> bool {
-    awaiting.pop_front().is_some() && awaiting.is_empty()
 }
 
 fn page_queued(tables: &Tables) -> bool {
@@ -528,7 +574,7 @@ fn page_queued(tables: &Tables) -> bool {
 fn next_moves(
     last: &BTreeMap<FormId, i32>,
     cur: &BTreeMap<FormId, i32>,
-    awaiting: &VecDeque<Vec<(u32, u16, bool)>>,
+    awaiting: &BTreeMap<u32, Vec<(u32, u16, bool)>>,
 ) -> (Vec<(u32, u16, bool)>, bool) {
     if awaiting.len() >= PAGES_IN_FLIGHT {
         return (Vec::new(), last != cur);
@@ -545,7 +591,7 @@ fn next_moves(
                 return None;
             }
             // A gift taken back too soon may leave nothing to refund.
-            if awaiting.iter().flatten().any(|&(item, _, take)| item == i.0 && take != (d < 0)) {
+            if awaiting.values().flatten().any(|&(item, _, take)| item == i.0 && take != (d < 0)) {
                 more = true;
                 return None;
             }
@@ -650,7 +696,7 @@ impl Plugin for CoopCompanionsPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<HostSide>()
             .init_resource::<GuestSide>()
-            .add_systems(Update, (host, guest.in_set(PackReplies)).in_set(PlaySet::Ui));
+            .add_systems(Update, (host, guest.in_set(PackReplies).after(crate::menu::MenuCommands)).in_set(PlaySet::Ui));
     }
 }
 
@@ -707,9 +753,11 @@ pub fn answer_words(answer: Answer, name: &str) -> String {
 }
 
 /// The companion's inventory as a message to a guest.
-fn inv_list(actor: u32, open: bool, items: &[(FormId, i32)]) -> Msg {
+fn inv_list(actor: u32, id: u32, open: bool, items: &[(FormId, i32)], refused: Vec<(u32, u16, bool)>) -> Msg {
     Msg::InvList {
         actor,
+        id,
+        refused,
         open,
         items: items
             .iter()
@@ -825,7 +873,7 @@ fn host(
                     (actor, item, Err(Refusal::NoItem))
                 }
             }
-            (Msg::InvOpen { actor }, Some(ch)) => {
+            (Msg::InvOpen { actor, id }, Some(ch)) => {
                 match with_world(rt, sim, |rt| {
                     rt.game.coop_inventory_list(ch, FormId(actor))
                 }) {
@@ -833,14 +881,14 @@ fn host(
                         tables.send(
                             u32::from(from),
                             game::COMPANION,
-                            inv_list(actor, true, &items).encode(),
+                            inv_list(actor, id, true, &items, vec![]).encode(),
                         );
                         continue;
                     }
                     Err(r) => (actor, 0, Err(r)),
                 }
             }
-            (Msg::InvMoves { actor, moves }, Some(ch)) => {
+            (Msg::InvMoves { actor, id, moves }, Some(ch)) => {
                 let mv: Vec<(FormId, u16, bool)> = moves
                     .iter()
                     .map(|(i, c, t)| (FormId(*i), *c, *t))
@@ -860,37 +908,28 @@ fn host(
                         refused.len(),
                         rt.game.data.name(FormId(actor))
                     );
-                    tables.send(
-                        u32::from(from),
-                        game::COMPANION,
-                        Msg::InvRefused {
-                            actor,
-                            moves: refused,
-                        }
-                        .encode(),
-                    );
                 }
-                // The host's list, as the guest's menu shows from now on.
-                match with_world(rt, sim, |rt| {
-                    rt.game.coop_inventory_list(ch, FormId(actor))
-                }) {
+                match with_world(rt, sim, |rt| rt.game.coop_inventory_list(ch, FormId(actor))) {
                     Ok(items) => {
                         tables.send(
                             u32::from(from),
                             game::COMPANION,
-                            inv_list(actor, false, &items).encode(),
+                            inv_list(actor, id, false, &items, refused).encode(),
                         );
                         continue;
                     }
-                    Err(r) => (actor, 0, Err(r)),
+                    Err(r) => {
+                        tables.send(u32::from(from), game::COMPANION, Msg::InvRefused { actor, id, moves: refused }.encode());
+                        (actor, 0, Err(r))
+                    }
                 }
             }
             (Msg::Stimpak { actor, item }, None) => (actor, item, Err(Refusal::UnknownLeader)),
-            (Msg::InvMoves { actor, moves }, None) => {
-                tables.send(u32::from(from), game::COMPANION, Msg::InvRefused { actor, moves }.encode());
+            (Msg::InvMoves { actor, id, moves }, None) => {
+                tables.send(u32::from(from), game::COMPANION, Msg::InvRefused { actor, id, moves }.encode());
                 (actor, 0, Err(Refusal::UnknownLeader))
             }
-            (Msg::InvOpen { actor }, None) => {
+            (Msg::InvOpen { actor, .. }, None) => {
                 (actor, 0, Err(Refusal::UnknownLeader))
             }
             (Msg::Line { actor, info }, Some(ch)) => (
@@ -1064,61 +1103,130 @@ fn ready_requests(out: &mut Vec<Request>, draining: bool) -> Vec<Request> {
     ready
 }
 
-/// An explicit refusal and an older host's unknown leader error undo the
-/// same moves. Keep both counts while a local page could still be cancelled.
-fn undo_refused(s: &mut InvSession, sim: &mut SimState, queued: bool, moves: &[(u32, u16, bool)]) {
-    if !s.drained || queued {
-        sent_mine(&mut s.last, moves);
-        sent_moves(&mut s.mine, moves);
+impl InvSession {
+    /// Signed in the player's direction. Reversals wait, so only one
+    /// direction per base can be in flight at a time.
+    fn pending(&self, item: FormId) -> i32 {
+        self.awaiting.values().flatten().filter(|m| m.0 == item.0)
+            .map(|&(_, n, take)| if take { i32::from(n) } else { -i32::from(n) })
+            .sum()
     }
-    for &(item, count, take) in moves {
-        let (item, n) = (FormId(item), i32::from(count));
-        // The baseline above already excludes the refused move. An
-        // opposite menu move may have put some or all of it back.
-        let n = if let Some(&total) = s.traded.get(&item).filter(|_| !s.drained || queued) {
-            let known = s.mine.get(&item).copied().unwrap_or_default();
-            let outstanding = if take { total - known } else { known - total };
-            outstanding.clamp(0, n)
-        } else {
-            n
-        };
-        if n == 0 {
-            continue;
+
+    fn picture(&self, sim: &SimState) -> BTreeMap<FormId, i32> {
+        self.closed.clone().unwrap_or_else(|| {
+            paired_picture(&self.last, &companion_items(sim, self.actor), &self.mine, &self.player_items(sim))
+        })
+    }
+
+    /// [design] Freeze before the send timer, even if the outbox is full.
+    /// Count a reversal once: that unit is already back on its original side.
+    fn close(&mut self, sim: &mut SimState, worn: &[FormId]) {
+        if self.closed.is_some() {
+            return;
         }
-        if !s.drained || queued {
-            // A give already taken back before the refusal needs no second refund.
-            if take {
-                let removed = reclaim_unsent(sim, item, n);
-                if removed > 0 {
-                    let _ = sim.world.add_item(s.actor, item, removed);
-                }
-            } else {
-                let _ = sim.world.transfer(s.actor, FormId::PLAYER_REF, item, n);
+        let target = self.picture(sim);
+        let items: BTreeSet<_> = target.keys().chain(self.last.keys()).copied()
+            .chain(self.awaiting.values().flatten().map(|m| FormId(m.0))).collect();
+        for item in items {
+            let d = target.get(&item).copied().unwrap_or(0) - self.last.get(&item).copied().unwrap_or(0);
+            let p = self.pending(item);
+            // Hold the unsent delta at its destination, plus the part
+            // of the sent moves that the delta hasn't reversed.
+            let unsent_take = (-d).max(0);
+            let unsent_gift = d.max(0);
+            let player = unsent_take + (p.max(0) - unsent_gift).max(0);
+            let actor = unsent_gift + ((-p).max(0) - unsent_take).max(0);
+            let mut held = 0;
+            if player > 0 {
+                self.taken.insert(item);
+                held += reclaim_unsent(sim, item, player);
             }
-            // The player may already have used these units. Retire only
-            // this move from the menu count, keeping any later take.
-            if let Some(total) = s.traded.get_mut(&item) {
-                *total += if take { -n } else { n };
+            if actor > 0 {
+                held += sim.world.remove_item(self.actor, item, actor).unwrap_or(0);
             }
-        } else if take {
-            let removed = reclaim_unsent(sim, item, n);
-            if !s.reopened && removed > 0 {
-                // A look may have restored the missing unit already.
-                let before = s.last.get(&item).copied().unwrap_or_default();
-                if sim.world.item_count(s.actor, item).is_ok_and(|have| have == before) {
-                    let _ = sim.world.add_item(s.actor, item, removed);
-                }
-                *s.last.entry(item).or_default() += n;
+            if held > 0 {
+                self.held.insert(item, (held, worn.contains(&item)));
             }
-        } else {
-            // The picture becomes the guest's loot when the companion dies.
-            // Remove the returned gift there too, until a separate open.
-            if !s.reopened {
-                let _ = sim.world.remove_item(s.actor, item, n);
-                *s.last.entry(item).or_default() -= n;
-            }
-            let _ = sim.world.add_item(FormId::PLAYER_REF, item, n);
         }
+        // The host can omit a worn base entirely. Restore it only outside
+        // the menu, never in place of an outstanding or completed take.
+        let outfit: Vec<_> = worn.iter().copied().filter(|item| {
+            sim.world.peek(self.actor).and_then(|s| s.inventory.as_ref()).is_some_and(|i| i.count(*item) > 0)
+                || (!self.taken.contains(item) && (!self.held.contains_key(item) || self.omitted.contains(item)))
+        }).collect();
+        let _ = sim.world.wear_as(self.actor, &outfit);
+        self.closed = Some(target);
+    }
+
+    fn release(&mut self, sim: &mut SimState, item: FormId, n: i32, player: bool) {
+        let Some((held, worn)) = self.held.get_mut(&item) else { return };
+        let n = n.min(*held);
+        *held -= n;
+        if n > 0 && (player || !self.replaced) {
+            let to = if player { FormId::PLAYER_REF } else { self.actor };
+            let _ = sim.world.add_item(to, item, n);
+            if !player && *worn {
+                if let Ok(inv) = sim.world.inventory_mut(to) {
+                    if !inv.is_equipped(item) {
+                        inv.set_equipped(item);
+                    }
+                }
+            }
+        }
+        if *held == 0 {
+            self.held.remove(&item);
+        }
+    }
+
+    /// A numbered decision is final for just this page. A missing decision
+    /// cannot be inferred from another page or a generic command error.
+    fn settle(&mut self, sim: &mut SimState, id: u32, refused: &[(u32, u16, bool)]) -> bool {
+        let Some(page) = self.awaiting.get(&id) else { return false };
+        if !refused.iter().all(|m| page.contains(m))
+            || refused.iter().map(|m| m.0).collect::<BTreeSet<_>>().len() != refused.len()
+        {
+            return false;
+        }
+        let picture = self.picture(sim);
+        let page = self.awaiting.remove(&id).unwrap();
+        self.held_since = None;
+        for m @ (base, count, take) in page {
+            let (item, n) = (FormId(base), i32::from(count));
+            let d = picture.get(&item).copied().unwrap_or(0) - self.last.get(&item).copied().unwrap_or(0);
+            let reversed = (if take { d } else { -d }).max(0);
+            if !refused.contains(&m) {
+                if self.closed.is_some() {
+                    // Keep enough for any reverse move still to be sent.
+                    let reserve = (reversed - self.pending(item).abs()).clamp(0, n);
+                    self.release(sim, item, n - reserve, take);
+                }
+                continue;
+            }
+            sent_mine(&mut self.last, &[m]);
+            sent_moves(&mut self.mine, &[m]);
+            let outstanding = n - reversed.min(n);
+            if let Some(target) = &mut self.closed {
+                let total = target.entry(item).or_default();
+                *total += if take { outstanding } else { -outstanding };
+                if *total == 0 {
+                    target.remove(&item);
+                }
+                self.release(sim, item, n, !take);
+            } else if outstanding > 0 {
+                if take {
+                    let removed = reclaim_unsent(sim, item, outstanding);
+                    if removed > 0 {
+                        let _ = sim.world.add_item(self.actor, item, removed);
+                    }
+                } else {
+                    let _ = sim.world.transfer(self.actor, FormId::PLAYER_REF, item, outstanding);
+                }
+                if let Some(total) = self.traded.get_mut(&item) {
+                    *total += if take { -outstanding } else { outstanding };
+                }
+            }
+        }
+        true
     }
 }
 
@@ -1129,19 +1237,20 @@ fn reclaim_unsent(sim: &mut SimState, item: FormId, n: i32) -> i32 {
     removed
 }
 
-/// On leave, a new stream or a stalled pack, undo only what never went to the host.
-/// A sent page may already have been applied even if its answer was lost.
-fn cancel_pack(mut session: Option<&mut InvSession>, sim: &mut SimState, tables: &mut Tables) {
+/// Cancel only the local tail. Sent units stay held for their own replies.
+fn cancel_pack(mut session: Option<&mut InvSession>, sim: &mut SimState, tables: &mut Tables, worn: &[FormId]) {
+    if let Some(s) = session.as_mut() {
+        s.close(sim, worn);
+    }
     tables.actions_out.retain(|(_, kind, blob)| {
         if *kind != game::COMPANION {
             return true;
         }
         match Msg::decode(blob) {
-            Some(Msg::InvMoves { actor, moves }) => {
+            Some(Msg::InvMoves { actor, id, moves }) => {
                 if let Some(s) = session.as_mut().filter(|s| s.actor.0 == actor) {
-                    s.awaiting.pop_back();
+                    s.awaiting.remove(&id);
                     sent_mine(&mut s.last, &moves);
-                    sent_moves(&mut s.mine, &moves);
                     s.drained = false;
                 }
                 false
@@ -1152,19 +1261,13 @@ fn cancel_pack(mut session: Option<&mut InvSession>, sim: &mut SimState, tables:
     });
     let Some(s) = session.filter(|s| !s.drained) else { return };
     s.drained = true;
-    let cur = companion_items(sim, s.actor);
-    let mine = s.player_items(sim);
-    let paired = paired_picture(&s.last, &cur, &s.mine, &mine);
-    for &item in s.last.keys().chain(paired.keys()).collect::<BTreeSet<_>>() {
-        let d = paired.get(&item).copied().unwrap_or(0) - s.last.get(&item).copied().unwrap_or(0);
-        if d > 0 {
-            let _ = sim.world.transfer(s.actor, FormId::PLAYER_REF, item, d);
-        } else if d < 0 {
-            let returned = reclaim_unsent(sim, item, -d);
-            if returned > 0 {
-                let _ = sim.world.add_item(s.actor, item, returned);
-            }
-        }
+    let target = s.closed.replace(s.last.clone()).unwrap();
+    for item in target.keys().chain(s.last.keys()).copied().collect::<BTreeSet<_>>() {
+        let d = target.get(&item).copied().unwrap_or(0) - s.last.get(&item).copied().unwrap_or(0);
+        // A reversal of a sent move still belongs to that move.
+        let p = s.pending(item);
+        let reserved = if d.signum() == p.signum() { p.abs().min(d.abs()) } else { 0 };
+        s.release(sim, item, d.abs() - reserved, d > 0);
     }
 }
 
@@ -1186,7 +1289,9 @@ fn guest(
         return;
     };
     let Some(rt) = script.rt.as_mut() else { return };
+    let st = &mut *st;
     let changes = std::mem::take(&mut rt.game.coop_view.inventory_changes);
+    let closing = std::mem::take(&mut rt.game.coop_view.inventory_closing);
     if let Some(s) = st.inv.as_mut().filter(|s| !s.drained) {
         for (item, delta) in changes {
             let start = s.mine.get(&item).copied().unwrap_or_default();
@@ -1201,10 +1306,11 @@ fn guest(
             rt.game.teammate_containers.retain(|&a| a != s.actor);
             rt.game.gaps.jip3.refresh_items_list = true;
         }
-        cancel_pack(st.inv.as_mut(), sim, tables);
+        cancel_pack(st.inv.as_mut(), sim, tables, &rt.game.coop_view.inventory_worn);
         // On a live guest the same inbox can already hold the old host's
         // refusal. Keep the drained session until we have read that inbox.
         if !tables.on || tables.host {
+            st.previous.clear();
             st.inv = None;
         }
         rt.game.coop_view.inventory_actor = None;
@@ -1230,12 +1336,20 @@ fn guest(
     st.on = true;
     let me = tables.me;
     let now = time.elapsed_secs();
-    if let Some(s) = st.inv.as_mut() {
-        s.reopened |= active.as_deref().and_then(|a| a.0.as_ref())
-            .is_some_and(|m| !m.companion_pack && m.mode == crate::menu::Mode::Container(s.actor));
+    // Expire before reading even the first reply after a long frame.
+    if st.opening.is_some_and(|(_, at)| now - at > MENU_WAIT) {
+        st.opening = None;
     }
-    // The local outbox holds at most the last page. Only earlier pages
-    // can have answers, and we still need both counts for cancellation.
+    if let Some(s) = st.inv.as_mut().filter(|s| s.closed.is_none()) {
+        let open = active.as_deref().and_then(|a| a.0.as_ref())
+            .is_some_and(|m| m.companion_pack && m.mode == crate::menu::Mode::Container(s.actor));
+        s.seen_open |= open;
+        if closing || (s.seen_open && !open) || (!s.seen_open && now - s.at > MENU_WAIT) {
+            rt.game.teammate_containers.retain(|&a| a != s.actor);
+            s.close(sim, &rt.game.coop_view.inventory_worn);
+        }
+    }
+    // The local outbox holds at most the last page. It cannot have an answer yet.
     let mut queued = st.inv.is_some() && page_queued(tables);
     for (from, table, blob) in tables.take_actions(game::COMPANION) {
         // Only the host speaks to a guest here.
@@ -1248,6 +1362,30 @@ fn guest(
         else {
             continue;
         };
+        if let Msg::InvRefused { actor, id, moves: refused }
+            | Msg::InvList { actor, id, open: false, refused, .. } = &msg
+        {
+            let Some(s) = st.inv.iter_mut().chain(&mut st.previous)
+                .find(|s| s.actor.0 == *actor && s.awaiting.contains_key(id))
+            else { continue };
+            if (queued && *id == st.serial) || !s.settle(sim, *id, refused) {
+                continue;
+            }
+            rt.game.gaps.jip3.refresh_items_list = true;
+            if !refused.is_empty() {
+                let name = rt.game.data.name(FormId(*actor));
+                say(&mut corner, if refused.iter().any(|m| m.2) {
+                    trf("{name} no longer has that", &[("name", &name)])
+                } else {
+                    trf("{name} did not take that", &[("name", &name)])
+                });
+            }
+            // Earlier snapshots omit later moves. A closed pack has
+            // already handed its picture over to the body or a new menu.
+            if s.closed.is_some() || s.latest != *id || !s.awaiting.is_empty() {
+                continue;
+            }
+        }
         match msg {
             Msg::Party { led, perks } => {
                 let mine: BTreeMap<FormId, u8> = led
@@ -1267,7 +1405,7 @@ fn guest(
                 rt.game.coop_view.out.retain(|r| !matches!(r, Request::Inventory { actor } if !mine.contains_key(actor)));
                 if let Some(s) = st.inv.as_mut().filter(|s| !mine.contains_key(&s.actor)) {
                     rt.game.teammate_containers.retain(|&a| a != s.actor);
-                    cancel_pack(Some(s), sim, tables);
+                    cancel_pack(Some(s), sim, tables, &rt.game.coop_view.inventory_worn);
                     queued = false;
                 }
                 rt.game.coop_view_set_led(mine);
@@ -1299,24 +1437,8 @@ fn guest(
                 }
                 rt.game.coop_view.lost = lost;
             }
-            Msg::Answer { actor, answer, info } => {
-                if info == 0 && matches!(answer, Answer::Refused(_)) {
-                    // An error can end a refusal instead of a list. Older hosts
-                    // sent only the error when they did not know the leader.
-                    if let Some(s) = st.inv.as_mut().filter(|s| {
-                        s.actor.0 == actor && s.awaiting.len() > usize::from(queued)
-                            && (s.awaiting[0].is_empty() || answer == Answer::Refused(Why::UnknownLeader))
-                    }) {
-                        let page = s.awaiting.pop_front().unwrap();
-                        s.held_since = None;
-                        if !page.is_empty() {
-                            undo_refused(s, sim, queued, &page);
-                            rt.game.gaps.jip3.refresh_items_list = true;
-                        }
-                    } else if st.opening.is_some_and(|(a, _)| a.0 == actor) {
-                        st.opening = None;
-                    }
-                }
+            Msg::Answer { actor, answer, .. } => {
+                // A command error has no request number. It cannot settle a pack.
                 let words = answer_words(answer, &rt.game.data.name(FormId(actor)));
                 if !words.is_empty() {
                     say(&mut corner, words);
@@ -1337,35 +1459,22 @@ fn guest(
                 tables.send(0, game::COMPANION, Msg::Spent { actor, item, ok }.encode());
             }
             // The host's list of the companion's items: the menu shows it.
-            Msg::InvList { actor, open, items } => {
+            Msg::InvList { actor, open, items, id, refused } => {
                 let items: Vec<(FormId, i32)> = items
                     .into_iter()
                     .map(|(i, n)| (FormId(i), i32::from(n)))
                     .filter(|(item, _)| fnv_game::coop_companions::pack_item(sim.forms, *item))
                     .collect();
                 let actor = FormId(actor);
-                // A list that is not asked for (no menu of this companion open, not the
-                // one just asked) shows nothing.
-                let current = if open {
-                    st.opening.take_if(|(a, _)| *a == actor).is_some() && !rt.game.is_dead(actor)
-                } else {
-                    st.inv.as_mut().filter(|s| s.actor == actor).is_some_and(|s| {
-                        if s.awaiting.len() <= usize::from(queued) {
-                            return false;
-                        }
-                        s.held_since = None;
-                        answer_is_current(&mut s.awaiting) && !s.drained
-                    })
-                };
-                if current {
+                if !open || (id == st.serial && refused.is_empty()
+                    && st.opening.take_if(|(a, _)| *a == actor).is_some() && !rt.game.is_dead(actor))
+                {
                     let last: BTreeMap<FormId, i32> = items.iter().copied().collect();
                     // A reply to a set sent a moment ago must not wipe the moves made
                     // since: they stay on the picture and are sent next.
                     let shown = match st.inv.as_mut() {
                         Some(s) if !open && s.actor == actor => {
-                            let cur = companion_items(sim, actor);
-                            let mine = s.player_items(sim);
-                            let paired = paired_picture(&s.last, &cur, &s.mine, &mine);
+                            let paired = s.picture(sim);
                             // The host may have spent a unit the menu just took.
                             // A picture cannot go below zero, so undo the excess
                             // before rebasing or that take would never be sent.
@@ -1387,8 +1496,18 @@ fn guest(
                     if open {
                         let mine = sim.world.inventory_mut(FormId::PLAYER_REF)
                             .map(|i| i.iter().collect()).unwrap_or_default();
+                        // A later opening must not steal an older page's reply.
+                        if let Some(old) = st.inv.take().filter(|s| !s.awaiting.is_empty()) {
+                            if st.previous.len() == PAGES_IN_FLIGHT {
+                                st.previous.pop_front();
+                            }
+                            st.previous.push_back(old);
+                        }
+                        st.shared_body(actor);
                         st.inv = Some(InvSession {
                             actor,
+                            omitted: rt.game.coop_view.inventory_worn.iter().copied()
+                                .filter(|item| !last.contains_key(item)).collect(),
                             last,
                             mine,
                             traded: BTreeMap::new(),
@@ -1397,9 +1516,13 @@ fn guest(
                             sent: now,
                             backlog: false,
                             held_since: None,
-                            awaiting: VecDeque::new(),
+                            awaiting: BTreeMap::new(),
+                            latest: id,
                             drained: false,
-                            reopened: false,
+                            closed: None,
+                            held: BTreeMap::new(),
+                            replaced: false,
+                            taken: BTreeSet::new(),
                         });
                     } else if let Some(s) = st.inv.as_mut() {
                         s.last = last;
@@ -1407,37 +1530,8 @@ fn guest(
                     }
                 }
             }
-            // Moves the host did not do: the player's side goes back.
-            Msg::InvRefused { actor, moves } => {
-                let Some(s) = st.inv.as_mut().filter(|s| s.actor.0 == actor) else { continue };
-                if moves.is_empty()
-                    || moves.iter().map(|m| m.0).collect::<BTreeSet<_>>().len() != moves.len()
-                {
-                    continue;
-                }
-                // Replies are ordered. A matching later page means the
-                // earlier answers were lost. Never match the local outbox.
-                let sent = s.awaiting.len().saturating_sub(usize::from(queued));
-                let Some(index) = s.awaiting.iter().take(sent)
-                    .position(|page| moves.iter().all(|m| page.contains(m)))
-                else { continue };
-                s.awaiting.drain(..index);
-                s.awaiting[0].clear();
-                s.held_since = None;
-                let took = moves.iter().any(|m| m.2);
-                undo_refused(s, sim, queued, &moves);
-                rt.game.gaps.jip3.refresh_items_list = true;
-                let name = rt.game.data.name(FormId(actor));
-                say(
-                    &mut corner,
-                    if took {
-                        trf("{name} no longer has that", &[("name", &name)])
-                    } else {
-                        trf("{name} did not take that", &[("name", &name)])
-                    },
-                );
-            }
-            Msg::Line { .. }
+            Msg::InvRefused { .. }
+            | Msg::Line { .. }
             | Msg::Wheel { .. }
             | Msg::Stats { .. }
             | Msg::Stimpak { .. }
@@ -1448,26 +1542,16 @@ fn guest(
     }
     if let Some(s) = st.inv.as_mut().filter(|s| rt.game.is_dead(s.actor)) {
         rt.game.teammate_containers.retain(|&a| a != s.actor);
-        cancel_pack(Some(s), sim, tables);
+        cancel_pack(Some(s), sim, tables, &rt.game.coop_view.inventory_worn);
         queued = false;
     }
     // The companion inventory menu: what it moved goes to the host in sets.
     if let Some(s) = st.inv.as_mut().filter(|s| !s.drained) {
-        let open = active.as_deref().and_then(|a| a.0.as_ref())
-            .is_some_and(|m| m.companion_pack && m.mode == crate::menu::Mode::Container(s.actor));
-        s.seen_open |= open;
-        let closed = (s.seen_open && !open) || (!s.seen_open && now - s.at > MENU_WAIT);
-        if closed && !s.seen_open {
-            // A script opening can wait behind another menu longer than MENU_WAIT.
-            // Never let it open later as an ordinary container.
-            rt.game.teammate_containers.retain(|&a| a != s.actor);
-        }
+        let closed = s.closed.is_some();
         let gap = if s.backlog || closed { MOVES_GAP } else { MOVES_EVERY };
         if !queued && now - s.sent >= gap {
-            let cur = companion_items(sim, s.actor);
-            let mine_now = s.player_items(sim);
-            let mut paired = paired_picture(&s.last, &cur, &s.mine, &mine_now);
-            if paired != cur {
+            let mut paired = s.picture(sim);
+            if !closed && paired != companion_items(sim, s.actor) {
                 // A change the player's side does not mirror: back to what the host holds.
                 info!(
                     "co-op companions: {}'s inventory changed without a move of the player's: shown as the host holds it",
@@ -1484,18 +1568,22 @@ fn guest(
             paired.retain(|item, _| s.last.contains_key(item) || fnv_game::coop_companions::pack_item(sim.forms, *item));
             let (moves, more) = next_moves(&s.last, &paired, &s.awaiting);
             if !moves.is_empty() {
+                st.serial = st.serial.wrapping_add(1);
+                s.latest = st.serial;
                 tables.send(
                     0,
                     game::COMPANION,
                     Msg::InvMoves {
                         actor: s.actor.0,
+                        id: s.latest,
                         moves: moves.clone(),
                     }
                     .encode(),
                 );
                 sent_moves(&mut s.last, &moves);
                 sent_mine(&mut s.mine, &moves);
-                s.awaiting.push_back(moves);
+                s.taken.extend(moves.iter().filter(|m| m.2).map(|m| FormId(m.0)));
+                s.awaiting.insert(s.latest, moves);
                 queued = true;
             }
             s.backlog = more;
@@ -1505,7 +1593,7 @@ fn guest(
             if closed && more && !queued {
                 if now - *s.held_since.get_or_insert(now) >= REVERSE_WAIT {
                     // Leave sent pages for a late refusal.
-                    cancel_pack(Some(s), sim, tables);
+                    cancel_pack(Some(s), sim, tables, &rt.game.coop_view.inventory_worn);
                 }
             } else {
                 s.held_since = None;
@@ -1526,13 +1614,13 @@ fn guest(
     if reset || st.inv.as_ref().is_some_and(|s| s.drained && s.awaiting.is_empty()) {
         st.inv = None;
     }
-    // Even after close, protect the picture used to cancel a locally queued page.
-    rt.game.coop_view.inventory_actor = st.inv.as_ref().filter(|s| !s.drained || queued).map(|s| s.actor);
-    // What this guest asks, after what it is (the conditions of the host's run read it).
-    if st.opening.is_some_and(|(_, at)| now - at > MENU_WAIT) {
-        st.opening = None;
+    if reset {
+        st.previous.clear();
+    } else {
+        st.previous.retain(|s| !s.awaiting.is_empty());
     }
-    let draining = rt.game.coop_view.inventory_actor.is_some() || st.opening.is_some();
+    rt.game.coop_view.inventory_actor = st.inv.as_ref().filter(|s| s.closed.is_none()).map(|s| s.actor);
+    let draining = st.inv.as_ref().is_some_and(|s| !s.drained || queued) || st.opening.is_some();
     let asks = ready_requests(&mut rt.game.coop_view.out, draining);
     if !asks.is_empty() {
         let (stats, perks) = with_world(rt, sim, |rt| rt.game.coop_my_traits());
@@ -1546,8 +1634,9 @@ fn guest(
                 item: item.0,
             },
             Request::Inventory { actor } => {
+                st.serial = st.serial.wrapping_add(1);
                 st.opening = Some((actor, now));
-                Msg::InvOpen { actor: actor.0 }
+                Msg::InvOpen { actor: actor.0, id: st.serial }
             }
             Request::Line { actor, info } => Msg::Line {
                 actor: actor.0,
@@ -1578,14 +1667,18 @@ mod tests {
         pack_with(vec![(TAKE.0, 2)])
     }
 
-    fn pack_with(items: Vec<(u32, u16)>) -> App {
+    fn waiting_for_pack(items: Vec<(u32, u16)>) -> App {
         use crate::sim::test_world::{item_base, placed, sim};
         let mut state = sim(
-            items.iter().map(|&(id, _)| item_base(id)).chain([item_base(GIVE.0)]).collect(),
+            items.iter().map(|m| m.0).chain([GIVE.0]).collect::<BTreeSet<_>>().into_iter().map(|id| {
+                let mut base = item_base(id);
+                base.name = Some(format!("Item {id}"));
+                base
+            }).collect(),
             vec![placed(ACTOR.0, FormId::PLAYER_BASE.0)],
         );
         state.world.add_item(FormId::PLAYER_REF, GIVE, 3).unwrap();
-        let list = Msg::InvList { actor: ACTOR.0, open: true, items };
+        let list = Msg::InvList { id: 0, refused: vec![], actor: ACTOR.0, open: true, items };
         let mut app = App::new();
         app.init_resource::<Time<Real>>()
             .insert_resource(GuestSide { opening: Some((ACTOR, 0.0)), ..Default::default() })
@@ -1598,6 +1691,11 @@ mod tests {
                 ..Default::default()
             })
             .add_systems(Update, guest);
+        app
+    }
+
+    fn pack_with(items: Vec<(u32, u16)>) -> App {
+        let mut app = waiting_for_pack(items);
         app.update();
         let mut menu = crate::menu::model::MenuModel::test_empty(crate::menu::Mode::Container(ACTOR));
         menu.companion_pack = true;
@@ -1619,7 +1717,7 @@ mod tests {
         state.world.transfer(player, ACTOR, alias, 1).unwrap();
         state.world.transfer(ACTOR, player, TAKE, 1).unwrap();
         advance(&mut app);
-        let page = Msg::InvMoves { actor: ACTOR.0, moves: vec![(TAKE.0, 1, true)] };
+        let page = Msg::InvMoves { id: 1, actor: ACTOR.0, moves: vec![(TAKE.0, 1, true)] };
         assert_eq!(app.world().resource::<Tables>().actions_out, [(0, game::COMPANION, page.encode())]);
     }
 
@@ -1631,6 +1729,11 @@ mod tests {
 
     fn advance(app: &mut App) {
         app.world_mut().resource_mut::<Time<Real>>().advance_by(std::time::Duration::from_secs(1));
+        app.update();
+    }
+
+    fn hear(app: &mut App, msg: &Msg) {
+        app.world_mut().resource_mut::<Tables>().actions_in.push((0, 1, game::COMPANION, msg.encode()));
         app.update();
     }
 
@@ -1707,12 +1810,45 @@ mod tests {
     }
 
     #[test]
+    fn omitted_worn_gear_returns_only_after_trade_and_follows_the_latest_look() {
+        for cancel in [false, true] {
+            let mut app = waiting_for_pack(vec![(TAKE.0, 1)]);
+            app.world_mut().resource_mut::<Tables>().actions_in[0].3 = inv_list(ACTOR.0, 0, true, &[], vec![]).encode();
+            app.world_mut().resource_mut::<SimState>().world.wear_as(ACTOR, &[GIVE]).unwrap();
+            // The host omitted the worn base from its count-only list.
+            app.update();
+            let view = &app.world().resource::<ScriptState>().rt.as_ref().unwrap().game.coop_view;
+            assert_eq!(view.inventory_worn, [GIVE]);
+            let mut menu = crate::menu::model::MenuModel::test_empty(crate::menu::Mode::Container(ACTOR));
+            menu.companion_pack = true;
+            app.insert_resource(crate::menu::ActiveMenu(Some(menu)));
+            app.update();
+            let mut state = app.world_mut().resource_mut::<SimState>();
+            assert_eq!(state.world.transfer(ACTOR, FormId::PLAYER_REF, GIVE, 1).unwrap(), 0);
+            let expected = if cancel {
+                // The latest look also names a base missing from the list.
+                app.world_mut().resource_mut::<ScriptState>().rt.as_mut().unwrap().game.coop_view.inventory_worn = vec![TAKE];
+                app.world_mut().resource_mut::<Tables>().reset_companion_pack = true;
+                TAKE
+            } else {
+                app.world_mut().resource_mut::<crate::menu::ActiveMenu>().0 = None;
+                GIVE
+            };
+            advance(&mut app);
+            let state = app.world().resource::<SimState>();
+            assert_eq!(state.world.equipment(ACTOR).unwrap(), [expected]);
+            assert_eq!(companion_items(state, ACTOR).contains_key(&GIVE), !cancel);
+            assert!(!page_queued(app.world().resource::<Tables>()));
+        }
+    }
+
+    #[test]
     fn returning_a_worn_item_before_the_next_page_keeps_its_mark_on_refresh() {
         let mut app = pack_with(vec![(TAKE.0, 1)]);
         app.world_mut().resource_mut::<SimState>().world.wear_as(ACTOR, &[TAKE]).unwrap();
         // Reopen on the host's unchanged outfit.
         app.world_mut().resource_mut::<GuestSide>().opening = Some((ACTOR, 0.0));
-        let open = Msg::InvList { actor: ACTOR.0, open: true, items: vec![(TAKE.0, 1)] };
+        let open = Msg::InvList { id: 0, refused: vec![], actor: ACTOR.0, open: true, items: vec![(TAKE.0, 1)] };
         app.world_mut().resource_mut::<Tables>().actions_in.push((0, 1, game::COMPANION, open.encode()));
         app.update();
         app.world_mut().resource_mut::<SimState>().world.transfer(FormId::PLAYER_REF, ACTOR, GIVE, 1).unwrap();
@@ -1722,7 +1858,7 @@ mod tests {
         let mut state = app.world_mut().resource_mut::<SimState>();
         state.world.transfer(ACTOR, FormId::PLAYER_REF, TAKE, 1).unwrap();
         state.world.transfer(FormId::PLAYER_REF, ACTOR, TAKE, 1).unwrap();
-        let list = Msg::InvList { actor: ACTOR.0, open: false, items: vec![(TAKE.0, 1), (GIVE.0, 1)] };
+        let list = Msg::InvList { id: 1, refused: vec![], actor: ACTOR.0, open: false, items: vec![(TAKE.0, 1), (GIVE.0, 1)] };
         app.world_mut().resource_mut::<Tables>().actions_in.push((0, 1, game::COMPANION, list.encode()));
         advance(&mut app);
         let state = app.world().resource::<SimState>();
@@ -1826,7 +1962,7 @@ mod tests {
     #[test]
     fn a_host_that_lost_the_leader_returns_the_whole_page() {
         let moves = vec![(GIVE.0, 1, false)];
-        let ask = Msg::InvMoves { actor: ACTOR.0, moves: moves.clone() };
+        let ask = Msg::InvMoves { id: 1, actor: ACTOR.0, moves: moves.clone() };
         let mut app = App::new();
         app.init_resource::<Time<Real>>()
             .init_resource::<HostSide>()
@@ -1840,7 +1976,7 @@ mod tests {
             })
             .add_systems(Update, host);
         app.update();
-        let refused = Msg::InvRefused { actor: ACTOR.0, moves };
+        let refused = Msg::InvRefused { id: 1, actor: ACTOR.0, moves };
         assert!(app.world().resource::<Tables>().actions_out.contains(&(2, game::COMPANION, refused.encode())));
     }
 
@@ -1872,7 +2008,7 @@ mod tests {
             app.insert_resource(state);
             app.world_mut().resource_mut::<crate::menu::ActiveMenu>().0 = None;
             advance(&mut app);
-            let page = Msg::InvMoves { actor: ACTOR.0, moves: vec![movement] };
+            let page = Msg::InvMoves { id: 1, actor: ACTOR.0, moves: vec![movement] };
             assert_eq!(app.world().resource::<Tables>().actions_out, [(0, game::COMPANION, page.encode())]);
         }
     }
@@ -1882,7 +2018,7 @@ mod tests {
         let mut app = pack();
         exchange(&mut app);
         advance(&mut app);
-        let moves = Msg::InvMoves { actor: ACTOR.0, moves: vec![(TAKE.0, 1, true), (GIVE.0, 2, false)] };
+        let moves = Msg::InvMoves { id: 1, actor: ACTOR.0, moves: vec![(TAKE.0, 1, true), (GIVE.0, 2, false)] };
         assert_eq!(app.world().resource::<Tables>().actions_out, [(0, game::COMPANION, moves.encode())]);
         // A second take precedes the answer to the first. It must wait
         // while the first page is still in the local outbox.
@@ -1893,10 +2029,10 @@ mod tests {
         advance(&mut app);
         assert_eq!(app.world().resource::<Tables>().actions_out, [(0, game::COMPANION, moves.encode())]);
         app.world_mut().resource_mut::<Tables>().actions_out.clear();
-        let list = Msg::InvList { actor: ACTOR.0, open: false, items: vec![(TAKE.0, 1), (GIVE.0, 2)] };
+        let list = Msg::InvList { id: 1, refused: vec![], actor: ACTOR.0, open: false, items: vec![(TAKE.0, 1), (GIVE.0, 2)] };
         app.world_mut().resource_mut::<Tables>().actions_in.push((0, 1, game::COMPANION, list.encode()));
         advance(&mut app);
-        let tail = Msg::InvMoves { actor: ACTOR.0, moves: vec![(TAKE.0, 1, true)] };
+        let tail = Msg::InvMoves { id: 2, actor: ACTOR.0, moves: vec![(TAKE.0, 1, true)] };
         assert_eq!(app.world().resource::<Tables>().actions_out, [(0, game::COMPANION, tail.encode())]);
     }
 
@@ -1916,7 +2052,7 @@ mod tests {
             g.world.add_item_at_condition(ACTOR, hidden, 1, Some(0.5)).unwrap();
             g.world.add_item(ACTOR, old, 1).unwrap();
             let last = g.coop_inventory_list(1, ACTOR).unwrap().into_iter().collect();
-            let (page, _) = next_moves(&last, &inv(&[(gift.0, 1)]), &VecDeque::new());
+            let (page, _) = next_moves(&last, &inv(&[(gift.0, 1)]), &BTreeMap::new());
             let moves: Vec<_> = page.into_iter().map(|(i, n, take)| (FormId(i), n, take)).collect();
             assert!(g.coop_inventory_moves(1, ACTOR, &moves).unwrap().is_empty());
             assert_eq!(g.coop_inventory_list(1, ACTOR).unwrap(), [(gift, 1)]);
@@ -1962,14 +2098,14 @@ mod tests {
         app.world_mut().resource_mut::<crate::menu::ActiveMenu>().0 = None;
         app.world_mut().resource_mut::<SimState>().world.remove_item(FormId::PLAYER_REF, TAKE, 3).unwrap();
         // The host had just one left. The pair was refused, the single still fits.
-        let refusal = Msg::InvRefused { actor: ACTOR.0, moves: vec![(TAKE.0, 2, true)] };
-        let list = Msg::InvList { actor: ACTOR.0, open: false, items: vec![(TAKE.0, 1)] };
+        let refusal = Msg::InvRefused { id: 1, actor: ACTOR.0, moves: vec![(TAKE.0, 2, true)] };
+        let list = Msg::InvList { id: 1, refused: vec![], actor: ACTOR.0, open: false, items: vec![(TAKE.0, 1)] };
         app.world_mut().resource_mut::<Tables>().actions_in = vec![
             (0, 1, game::COMPANION, refusal.encode()),
             (0, 1, game::COMPANION, list.encode()),
         ];
         advance(&mut app);
-        let page = Msg::InvMoves { actor: ACTOR.0, moves: vec![(TAKE.0, 1, true)] };
+        let page = Msg::InvMoves { id: 2, actor: ACTOR.0, moves: vec![(TAKE.0, 1, true)] };
         assert_eq!(app.world().resource::<Tables>().actions_out, [(0, game::COMPANION, page.encode())]);
     }
 
@@ -1977,11 +2113,32 @@ mod tests {
     fn a_reply_missing_the_last_unit_cannot_grant_an_unsent_take() {
         let mut app = sent_exchange();
         app.world_mut().resource_mut::<SimState>().world.transfer(ACTOR, FormId::PLAYER_REF, TAKE, 1).unwrap();
-        let list = Msg::InvList { actor: ACTOR.0, open: false, items: vec![(GIVE.0, 2)] };
+        let list = Msg::InvList { id: 1, refused: vec![], actor: ACTOR.0, open: false, items: vec![(GIVE.0, 2)] };
         app.world_mut().resource_mut::<Tables>().actions_in.push((0, 1, game::COMPANION, list.encode()));
         advance(&mut app);
         assert_eq!(companion_items(app.world().resource::<SimState>(), FormId::PLAYER_REF)[&TAKE], 1);
         assert!(app.world().resource::<Tables>().actions_out.is_empty());
+    }
+
+    #[test]
+    fn a_first_reply_after_the_open_deadline_cannot_restart_the_wait() {
+        let mut app = waiting_for_pack(vec![(TAKE.0, 1)]);
+        app.world_mut().resource_mut::<Time<Real>>().advance_by(std::time::Duration::from_secs(6));
+        app.update();
+        let side = app.world().resource::<GuestSide>();
+        assert!(side.opening.is_none() && side.inv.is_none());
+        let game = &app.world().resource::<ScriptState>().rt.as_ref().unwrap().game;
+        assert!(game.teammate_containers.is_empty());
+        assert!(companion_items(app.world().resource::<SimState>(), ACTOR).is_empty());
+
+        // Even another wheel request for this actor must not accept the stale list.
+        app.world_mut().resource_mut::<ScriptState>().rt.as_mut().unwrap().game.coop_view.out
+            .push(Request::Inventory { actor: ACTOR });
+        app.update();
+        hear(&mut app, &inv_list(ACTOR.0, 0, true, &[(TAKE, 1)], vec![]));
+        assert!(app.world().resource::<GuestSide>().inv.is_none());
+        hear(&mut app, &inv_list(ACTOR.0, 1, true, &[(TAKE, 2)], vec![]));
+        assert_eq!(companion_items(app.world().resource::<SimState>(), ACTOR)[&TAKE], 2);
     }
 
     #[test]
@@ -1997,12 +2154,84 @@ mod tests {
     }
 
     #[test]
+    fn opening_or_looting_the_body_cannot_expose_an_unanswered_gift() {
+        for loot in [false, true] {
+            let mut app = pack_with(vec![(GIVE.0, 1)]);
+            let player = FormId::PLAYER_REF;
+            app.world_mut().resource_mut::<SimState>().world.transfer(player, ACTOR, GIVE, 1).unwrap();
+            app.world_mut().resource_mut::<crate::menu::ActiveMenu>().0 = None;
+            advance(&mut app);
+            assert!(page_queued(app.world().resource::<Tables>()));
+            app.world_mut().resource_mut::<Tables>().actions_out.clear();
+            app.world_mut().resource_mut::<ScriptState>().rt.as_mut().unwrap().game.extra.entry(ACTOR).or_default().dead = true;
+            advance(&mut app);
+            let mut state = app.world_mut().resource_mut::<SimState>();
+            let menu = crate::menu::model::MenuModel::open_container(&mut state.world, ACTOR).unwrap();
+            app.world_mut().resource_mut::<crate::menu::ActiveMenu>().0 = Some(menu);
+            app.update();
+            let mut state = app.world_mut().resource_mut::<SimState>();
+            assert_eq!(state.world.item_count(ACTOR, GIVE).unwrap(), 1);
+            if loot {
+                let mut menu = crate::menu::model::MenuModel::open_container(&mut state.world, ACTOR).unwrap();
+                let moved = menu.apply(&mut state.world, crate::menu::model::Command::TakeAll);
+                assert_eq!(moved.taken, [(GIVE, 1)]);
+            }
+            let refusal = Msg::InvRefused { id: 1, actor: ACTOR.0, moves: vec![(GIVE.0, 1, false)] };
+            hear(&mut app, &refusal);
+            hear(&mut app, &refusal);
+            let mut state = app.world_mut().resource_mut::<SimState>();
+            assert_eq!(state.world.item_count(player, GIVE).unwrap(), if loot { 4 } else { 3 });
+            assert_eq!(state.world.item_count(ACTOR, GIVE).unwrap(), if loot { 0 } else { 1 });
+        }
+    }
+
+    #[test]
+    fn a_look_before_acceptance_marks_the_held_gift_without_adding_a_copy() {
+        let mut app = sent_exchange();
+        app.world_mut().resource_mut::<crate::menu::ActiveMenu>().0 = None;
+        advance(&mut app);
+        app.world_mut().resource_scope(|world, mut side: Mut<GuestSide>| {
+            let mut state = world.resource_mut::<SimState>();
+            let mut worn = vec![GIVE.0];
+            side.protect_held(&state, ACTOR, &mut worn);
+            assert!(worn.is_empty());
+            assert_eq!(state.world.item_count(ACTOR, GIVE).unwrap(), 0);
+        });
+        hear(&mut app, &inv_list(ACTOR.0, 1, false, &[(GIVE, 2)], vec![]));
+        let state = app.world().resource::<SimState>();
+        assert_eq!(state.world.equipment(ACTOR).unwrap(), [GIVE]);
+        assert_eq!(companion_items(state, ACTOR)[&GIVE], 2);
+    }
+
+    #[test]
+    fn a_late_acceptance_leaves_shared_stock_and_its_subsequent_loot_alone() {
+        for shared in [false, true] {
+            let mut app = sent_exchange();
+            app.world_mut().resource_mut::<ScriptState>().rt.as_mut().unwrap().game.extra.entry(ACTOR).or_default().dead = true;
+            advance(&mut app);
+            assert_eq!(companion_items(app.world().resource::<SimState>(), ACTOR), inv(&[(TAKE.0, 1)]));
+            if shared {
+                app.world_mut().resource_mut::<GuestSide>().shared_body(ACTOR);
+                let mut state = app.world_mut().resource_mut::<SimState>();
+                state.world.add_item(ACTOR, GIVE, 2).unwrap();
+                state.world.transfer(ACTOR, FormId::PLAYER_REF, GIVE, 1).unwrap();
+            }
+            let reply = inv_list(ACTOR.0, 1, false, &[(GIVE, 2), (TAKE, 1)], vec![]);
+            hear(&mut app, &reply);
+            hear(&mut app, &reply);
+            let state = app.world().resource::<SimState>();
+            assert_eq!(companion_items(state, ACTOR)[&GIVE], if shared { 1 } else { 2 });
+            assert_eq!(companion_items(state, FormId::PLAYER_REF)[&GIVE], if shared { 2 } else { 1 });
+        }
+    }
+
+    #[test]
     fn a_refusal_after_death_does_not_leave_the_refund_on_the_body() {
         let mut app = sent_exchange();
         app.world_mut().resource_mut::<ScriptState>().rt.as_mut().unwrap().game.extra.entry(ACTOR).or_default().dead = true;
         advance(&mut app);
         assert!(app.world().resource::<GuestSide>().inv.as_ref().unwrap().drained);
-        let refusal = Msg::InvRefused { actor: ACTOR.0, moves: vec![(TAKE.0, 1, true), (GIVE.0, 2, false)] };
+        let refusal = Msg::InvRefused { id: 1, actor: ACTOR.0, moves: vec![(TAKE.0, 1, true), (GIVE.0, 2, false)] };
         let error = Msg::Answer { actor: ACTOR.0, info: 0, answer: Answer::Refused(Why::OutOfReach) };
         app.world_mut().resource_mut::<Tables>().actions_in = vec![
             (0, 1, game::COMPANION, refusal.encode()),
@@ -2043,13 +2272,30 @@ mod tests {
             .push(Request::Inventory { actor: ACTOR });
         advance(&mut app);
         advance(&mut app);
-        let page = Msg::InvMoves { actor: ACTOR.0, moves: vec![(TAKE.0, 1, true), (GIVE.0, 2, false)] };
+        let page = Msg::InvMoves { id: 1, actor: ACTOR.0, moves: vec![(TAKE.0, 1, true), (GIVE.0, 2, false)] };
         assert_eq!(app.world().resource::<Tables>().actions_out, [(0, game::COMPANION, page.encode())]);
         app.world_mut().resource_mut::<Tables>().actions_out.clear();
         advance(&mut app);
         let out = &app.world().resource::<Tables>().actions_out;
         assert_eq!(out.len(), 2);
-        assert_eq!(out[1].2, Msg::InvOpen { actor: ACTOR.0 }.encode());
+        assert_eq!(out[1].2, Msg::InvOpen { id: 2, actor: ACTOR.0 }.encode());
+    }
+
+    #[test]
+    fn reopening_keeps_a_late_result_but_replaces_the_old_stock() {
+        let mut app = sent_exchange();
+        app.world_mut().resource_mut::<crate::menu::ActiveMenu>().0 = None;
+        app.world_mut().resource_mut::<ScriptState>().rt.as_mut().unwrap().game.coop_view.out
+            .push(Request::Inventory { actor: ACTOR });
+        advance(&mut app);
+        hear(&mut app, &inv_list(ACTOR.0, 2, true, &[(TAKE, 1), (GIVE, 2)], vec![]));
+        let result = inv_list(ACTOR.0, 1, false, &[(TAKE, 1), (GIVE, 2)], vec![]);
+        hear(&mut app, &result);
+        hear(&mut app, &result);
+        let state = app.world().resource::<SimState>();
+        assert_eq!(companion_items(state, FormId::PLAYER_REF), inv(&[(TAKE.0, 1), (GIVE.0, 1)]));
+        assert_eq!(companion_items(state, ACTOR), inv(&[(TAKE.0, 1), (GIVE.0, 2)]));
+        assert!(app.world().resource::<GuestSide>().previous.is_empty());
     }
 
     #[test]
@@ -2077,15 +2323,15 @@ mod tests {
         let mut app = sent_exchange();
         app.world_mut().resource_mut::<SimState>().world.transfer(ACTOR, FormId::PLAYER_REF, TAKE, 1).unwrap();
         advance(&mut app);
-        let second = Msg::InvMoves { actor: ACTOR.0, moves: vec![(TAKE.0, 1, true)] };
+        let second = Msg::InvMoves { id: 2, actor: ACTOR.0, moves: vec![(TAKE.0, 1, true)] };
         assert_eq!(app.world().resource::<Tables>().actions_out, [(0, game::COMPANION, second.encode())]);
         app.world_mut().resource_mut::<Tables>().actions_out.clear();
-        let list = Msg::InvList { actor: ACTOR.0, open: false, items: vec![(TAKE.0, 1), (GIVE.0, 2)] };
+        let list = Msg::InvList { id: 1, refused: vec![], actor: ACTOR.0, open: false, items: vec![(TAKE.0, 1), (GIVE.0, 2)] };
         app.world_mut().resource_mut::<Tables>().actions_in.push((0, 1, game::COMPANION, list.encode()));
         app.world_mut().resource_mut::<Time<Real>>().advance_by(std::time::Duration::from_secs(4));
         app.update();
         assert_eq!(companion_items(app.world().resource::<SimState>(), ACTOR), inv(&[(GIVE.0, 2)]));
-        let refusal = Msg::InvRefused { actor: ACTOR.0, moves: vec![(TAKE.0, 1, true)] };
+        let refusal = Msg::InvRefused { id: 2, actor: ACTOR.0, moves: vec![(TAKE.0, 1, true)] };
         app.world_mut().resource_mut::<Tables>().actions_in = vec![
             (0, 1, game::COMPANION, refusal.encode()),
             (0, 1, game::COMPANION, list.encode()),
@@ -2102,21 +2348,21 @@ mod tests {
         let mut app = pack();
         app.world_mut().resource_mut::<SimState>().world.transfer(ACTOR, FormId::PLAYER_REF, TAKE, 1).unwrap();
         advance(&mut app);
-        let first = Msg::InvMoves { actor: ACTOR.0, moves: vec![(TAKE.0, 1, true)] };
+        let first = Msg::InvMoves { id: 1, actor: ACTOR.0, moves: vec![(TAKE.0, 1, true)] };
         assert_eq!(app.world().resource::<Tables>().actions_out, [(0, game::COMPANION, first.encode())]);
         app.world_mut().resource_mut::<Tables>().actions_out.clear();
         exchange(&mut app);
         advance(&mut app);
-        // The take alone matches the first page. The gift pins this refusal to the second.
+        // Both pages take the same item. Only the second page includes a gift.
         let moves = vec![(TAKE.0, 1, true), (GIVE.0, 2, false)];
-        let second = Msg::InvMoves { actor: ACTOR.0, moves: moves.clone() };
+        let second = Msg::InvMoves { id: 2, actor: ACTOR.0, moves: moves.clone() };
         assert_eq!(app.world().resource::<Tables>().actions_out, [(0, game::COMPANION, second.encode())]);
-        let refusal = Msg::InvRefused { actor: ACTOR.0, moves };
+        let refusal = Msg::InvRefused { id: 2, actor: ACTOR.0, moves };
         app.world_mut().resource_mut::<Tables>().actions_in.push((0, 1, game::COMPANION, refusal.encode()));
         advance(&mut app);
         assert_eq!(companion_items(app.world().resource::<SimState>(), FormId::PLAYER_REF), inv(&[(TAKE.0, 2), (GIVE.0, 1)]));
         app.world_mut().resource_mut::<Tables>().actions_out.clear();
-        let list = Msg::InvList { actor: ACTOR.0, open: false, items: vec![(TAKE.0, 1)] };
+        let list = Msg::InvList { id: 2, refused: vec![], actor: ACTOR.0, open: false, items: vec![(TAKE.0, 1)] };
         app.world_mut().resource_mut::<Tables>().actions_in = vec![
             (0, 1, game::COMPANION, refusal.encode()),
             (0, 1, game::COMPANION, list.encode()),
@@ -2125,30 +2371,61 @@ mod tests {
         let state = app.world().resource::<SimState>();
         assert_eq!(companion_items(state, FormId::PLAYER_REF), inv(&[(TAKE.0, 1), (GIVE.0, 3)]));
         assert_eq!(companion_items(state, ACTOR), inv(&[(TAKE.0, 1)]));
-        assert!(app.world().resource::<GuestSide>().inv.as_ref().unwrap().awaiting.is_empty());
+        assert!(app.world().resource::<GuestSide>().inv.as_ref().unwrap().awaiting.contains_key(&1));
         assert!(app.world().resource::<Tables>().actions_out.is_empty());
     }
 
     #[test]
-    fn an_unknown_leader_error_with_or_without_a_refusal_returns_one_sent_page() {
-        for explicit in [false, true] {
-            let mut app = close_with_queued_take();
-            let error = |info| Msg::Answer { actor: ACTOR.0, info, answer: Answer::Refused(Why::UnknownLeader) }.encode();
-            app.world_mut().resource_mut::<Tables>().actions_in.push((0, 1, game::COMPANION, error(7)));
-            advance(&mut app);
-            assert_eq!(companion_items(app.world().resource::<SimState>(), FormId::PLAYER_REF), inv(&[(TAKE.0, 2), (GIVE.0, 1)]));
-            if explicit {
-                let refusal = Msg::InvRefused { actor: ACTOR.0, moves: vec![(TAKE.0, 1, true), (GIVE.0, 2, false)] };
-                app.world_mut().resource_mut::<Tables>().actions_in.push((0, 1, game::COMPANION, refusal.encode()));
-            }
-            app.world_mut().resource_mut::<Tables>().actions_in.push((0, 1, game::COMPANION, error(0)));
-            advance(&mut app);
-            let state = app.world().resource::<SimState>();
-            assert_eq!(companion_items(state, FormId::PLAYER_REF), inv(&[(TAKE.0, 1), (GIVE.0, 3)]));
-            assert_eq!(companion_items(state, ACTOR), inv(&[(TAKE.0, 1)]));
-            assert!(page_queued(app.world().resource::<Tables>()));
-            assert_eq!(app.world().resource::<GuestSide>().inv.as_ref().unwrap().awaiting.len(), 1);
-        }
+    fn an_unnumbered_error_cannot_refund_a_different_page() {
+        let mut app = close_with_queued_take();
+        let error = Msg::Answer { actor: ACTOR.0, info: 0, answer: Answer::Refused(Why::UnknownLeader) };
+        hear(&mut app, &error);
+        assert_eq!(companion_items(app.world().resource::<SimState>(), FormId::PLAYER_REF), inv(&[(GIVE.0, 1)]));
+        assert_eq!(app.world().resource::<GuestSide>().inv.as_ref().unwrap().awaiting.len(), 2);
+        let refusal = Msg::InvRefused { id: 1, actor: ACTOR.0, moves: vec![(TAKE.0, 1, true), (GIVE.0, 2, false)] };
+        hear(&mut app, &refusal);
+        hear(&mut app, &error);
+        let state = app.world().resource::<SimState>();
+        assert_eq!(companion_items(state, FormId::PLAYER_REF), inv(&[(GIVE.0, 3)]));
+        assert_eq!(companion_items(state, ACTOR), inv(&[(TAKE.0, 1)]));
+        assert!(page_queued(app.world().resource::<Tables>()));
+        assert_eq!(app.world().resource::<GuestSide>().inv.as_ref().unwrap().awaiting.len(), 1);
+    }
+
+    #[test]
+    fn take_all_holds_every_page_before_a_drop_or_leader_change() {
+        use crate::menu::model::{Command, MenuModel};
+        let last = 0xa00 + fnv_game::coop_companions::MOVES_MAX as u32;
+        let mut app = pack_with((0xa00..=last).map(|id| (id, 1)).collect());
+        app.world_mut().resource_scope(|world, mut state: Mut<SimState>| {
+            let mut menu = MenuModel::open_container(&mut state.world, ACTOR).unwrap();
+            menu.companion_pack = true;
+            let mut script = world.resource_mut::<ScriptState>();
+            assert!(crate::menu::apply_in_play(&mut menu, &mut state, Some(&mut script), Command::TakeAll).close);
+        });
+        // The model is still present and the first send isn't due yet.
+        app.update();
+        assert!(!page_queued(app.world().resource::<Tables>()));
+        let mut state = app.world_mut().resource_mut::<SimState>();
+        assert!(state.world.player_drop_item(FormId(last), 1).unwrap().is_empty());
+        advance(&mut app);
+        assert!(page_queued(app.world().resource::<Tables>()));
+        app.world_mut().resource_mut::<Tables>().actions_out.clear();
+        let mut state = app.world_mut().resource_mut::<SimState>();
+        assert!(state.world.player_drop_item(FormId(0xa00), 1).unwrap().is_empty());
+        let party = Msg::Party { led: vec![], perks: vec![] };
+        app.world_mut().resource_mut::<Tables>().actions_in.push((0, game::EVERYONE, game::COMPANION, party.encode()));
+        advance(&mut app);
+        let state = app.world().resource::<SimState>();
+        assert_eq!(companion_items(state, ACTOR), inv(&[(last, 1)]));
+        assert_eq!(companion_items(state, FormId::PLAYER_REF), inv(&[(GIVE.0, 3)]));
+        let reply = inv_list(ACTOR.0, 1, false, &[], vec![(0xa00, 1, true)]);
+        hear(&mut app, &reply);
+        let state = app.world().resource::<SimState>();
+        assert_eq!(companion_items(state, ACTOR), inv(&[(last, 1), (0xa00, 1)]));
+        let mine = companion_items(state, FormId::PLAYER_REF);
+        assert!(!mine.contains_key(&FormId(0xa00)));
+        assert_eq!(mine[&FormId(0xa01)], 1);
     }
 
     #[test]
@@ -2169,10 +2446,10 @@ mod tests {
             advance(&mut app);
             assert!(!page_queued(app.world().resource::<Tables>()));
             if answered {
-                let list = Msg::InvList { actor: ACTOR.0, open: false, items: vec![(last, 1)] };
+                let list = Msg::InvList { id: 1, refused: vec![], actor: ACTOR.0, open: false, items: vec![(last, 1)] };
                 app.world_mut().resource_mut::<Tables>().actions_in.push((0, 1, game::COMPANION, list.encode()));
                 advance(&mut app);
-                let page = Msg::InvMoves { actor: ACTOR.0, moves: vec![(last, 1, true)] };
+                let page = Msg::InvMoves { id: 7, actor: ACTOR.0, moves: vec![(last, 1, true)] };
                 assert_eq!(app.world().resource::<Tables>().actions_out, [(0, game::COMPANION, page.encode())]);
             } else {
                 for _ in 0..10 {
@@ -2180,7 +2457,7 @@ mod tests {
                 }
                 let state = app.world().resource::<SimState>();
                 assert_eq!(companion_items(state, ACTOR), inv(&[(last, 1)]));
-                assert_eq!(companion_items(state, FormId::PLAYER_REF)[&FormId(0xa00)], 1);
+                assert!(!companion_items(state, FormId::PLAYER_REF).contains_key(&FormId(0xa00)));
                 assert!(!companion_items(state, FormId::PLAYER_REF).contains_key(&FormId(last)));
                 assert!(app.world().resource::<GuestSide>().inv.as_ref().unwrap().drained);
             }
@@ -2203,7 +2480,7 @@ mod tests {
         app.world_mut().resource_mut::<SimState>().world.transfer(ACTOR, FormId::PLAYER_REF, FormId(last), 1).unwrap();
         app.world_mut().resource_mut::<crate::menu::ActiveMenu>().0 = None;
         advance(&mut app);
-        let page = Msg::InvMoves { actor: ACTOR.0, moves: vec![(last, 1, true)] };
+        let page = Msg::InvMoves { id: 2, actor: ACTOR.0, moves: vec![(last, 1, true)] };
         assert_eq!(app.world().resource::<Tables>().actions_out, [(0, game::COMPANION, page.encode())]);
     }
 
@@ -2220,16 +2497,16 @@ mod tests {
             advance(&mut app);
         }
         assert!(app.world().resource::<Tables>().actions_out.is_empty());
-        assert_eq!(companion_items(app.world().resource::<SimState>(), FormId::PLAYER_REF)[&GIVE], 2);
+        assert_eq!(companion_items(app.world().resource::<SimState>(), FormId::PLAYER_REF)[&GIVE], 1);
         advance(&mut app);
         let out = &app.world().resource::<Tables>().actions_out;
         assert_eq!(out.len(), 2);
-        assert_eq!(out[1].2, Msg::InvOpen { actor: other.0 }.encode());
+        assert_eq!(out[1].2, Msg::InvOpen { id: 2, actor: other.0 }.encode());
         let state = app.world().resource::<SimState>();
-        assert_eq!(companion_items(state, FormId::PLAYER_REF), inv(&[(TAKE.0, 1), (GIVE.0, 1)]));
-        assert_eq!(companion_items(state, ACTOR), inv(&[(TAKE.0, 1), (GIVE.0, 2)]));
+        assert_eq!(companion_items(state, FormId::PLAYER_REF), inv(&[(GIVE.0, 1)]));
+        assert_eq!(companion_items(state, ACTOR), inv(&[(TAKE.0, 1)]));
         app.world_mut().resource_mut::<Tables>().actions_out.clear();
-        let refusal = Msg::InvRefused { actor: ACTOR.0, moves: vec![(GIVE.0, 2, false)] };
+        let refusal = Msg::InvRefused { id: 1, actor: ACTOR.0, moves: vec![(GIVE.0, 2, false)] };
         app.world_mut().resource_mut::<Tables>().actions_in = vec![(0, 1, game::COMPANION, refusal.encode()); 2];
         advance(&mut app);
         assert_eq!(companion_items(app.world().resource::<SimState>(), FormId::PLAYER_REF), inv(&[(TAKE.0, 1), (GIVE.0, 3)]));
@@ -2248,8 +2525,8 @@ mod tests {
         // One of the two gifts came back through the menu before the reply.
         app.world_mut().resource_mut::<SimState>().world.transfer(ACTOR, player, GIVE, 1).unwrap();
         app.world_mut().resource_mut::<ScriptState>().rt.as_mut().unwrap().game.coop_view.inventory_changes.insert(GIVE, 1);
-        let refusal = Msg::InvRefused { actor: ACTOR.0, moves: vec![(GIVE.0, 2, false)] };
-        let list = Msg::InvList { actor: ACTOR.0, open: false, items: vec![(GIVE.0, 1)] };
+        let refusal = Msg::InvRefused { id: 1, actor: ACTOR.0, moves: vec![(GIVE.0, 2, false)] };
+        let list = Msg::InvList { id: 1, refused: vec![], actor: ACTOR.0, open: false, items: vec![(GIVE.0, 1)] };
         app.world_mut().resource_mut::<Tables>().actions_in = vec![
             (0, 1, game::COMPANION, refusal.encode()),
             (0, 1, game::COMPANION, list.encode()),
@@ -2268,8 +2545,8 @@ mod tests {
         app.world_mut().resource_mut::<crate::menu::ActiveMenu>().0 = None;
         advance(&mut app);
         assert!(app.world().resource::<Tables>().actions_out.is_empty());
-        let refusal = Msg::InvRefused { actor: ACTOR.0, moves: vec![(GIVE.0, 2, false)] };
-        let list = Msg::InvList { actor: ACTOR.0, open: false, items: vec![(TAKE.0, 1)] };
+        let refusal = Msg::InvRefused { id: 1, actor: ACTOR.0, moves: vec![(GIVE.0, 2, false)] };
+        let list = Msg::InvList { id: 1, refused: vec![], actor: ACTOR.0, open: false, items: vec![(TAKE.0, 1)] };
         app.world_mut().resource_mut::<Tables>().actions_in = vec![
             (0, 1, game::COMPANION, refusal.encode()),
             (0, 1, game::COMPANION, list.encode()),
@@ -2287,9 +2564,9 @@ mod tests {
         assert!(app.world_mut().resource_mut::<GuestSide>().wait_for_pack(false));
         advance(&mut app);
         assert!(app.world().resource::<Tables>().actions_out.is_empty());
-        assert_eq!(companion_items(app.world().resource::<SimState>(), FormId::PLAYER_REF), inv(&[(TAKE.0, 1), (GIVE.0, 1)]));
+        assert_eq!(companion_items(app.world().resource::<SimState>(), FormId::PLAYER_REF), inv(&[(GIVE.0, 1)]));
         assert!(app.world_mut().resource_mut::<GuestSide>().wait_for_pack(false));
-        let refusal = Msg::InvRefused { actor: ACTOR.0, moves: vec![(TAKE.0, 1, true), (GIVE.0, 2, false)] };
+        let refusal = Msg::InvRefused { id: 1, actor: ACTOR.0, moves: vec![(TAKE.0, 1, true), (GIVE.0, 2, false)] };
         let error = Msg::Answer { actor: ACTOR.0, info: 0, answer: Answer::Refused(Why::OutOfReach) };
         app.world_mut().resource_mut::<Tables>().actions_in = vec![
             (0, 1, game::COMPANION, refusal.encode()),
@@ -2308,21 +2585,21 @@ mod tests {
         assert!(!app.world_mut().resource_mut::<GuestSide>().wait_for_pack(true));
         app.world_mut().resource_mut::<Tables>().on = false;
         advance(&mut app);
-        assert_eq!(companion_items(app.world().resource::<SimState>(), FormId::PLAYER_REF), inv(&[(TAKE.0, 1), (GIVE.0, 1)]));
+        assert_eq!(companion_items(app.world().resource::<SimState>(), FormId::PLAYER_REF), inv(&[(GIVE.0, 1)]));
         assert!(app.world().resource::<Tables>().actions_out.is_empty());
     }
 
     #[test]
     fn a_refusal_after_close_still_allows_the_unsent_last_take_to_be_cancelled() {
         let mut app = close_with_queued_take();
-        let refusal = Msg::InvRefused { actor: ACTOR.0, moves: vec![(TAKE.0, 1, true)] };
-        let list = Msg::InvList { actor: ACTOR.0, open: false, items: vec![(TAKE.0, 2), (GIVE.0, 2)] };
+        let refusal = Msg::InvRefused { id: 1, actor: ACTOR.0, moves: vec![(TAKE.0, 1, true)] };
+        let list = Msg::InvList { id: 1, refused: vec![], actor: ACTOR.0, open: false, items: vec![(TAKE.0, 2), (GIVE.0, 2)] };
         app.world_mut().resource_mut::<Tables>().actions_in = vec![
             (0, 1, game::COMPANION, refusal.encode()),
             (0, 1, game::COMPANION, list.encode()),
         ];
         advance(&mut app);
-        assert_eq!(companion_items(app.world().resource::<SimState>(), FormId::PLAYER_REF)[&TAKE], 1);
+        assert!(!companion_items(app.world().resource::<SimState>(), FormId::PLAYER_REF).contains_key(&TAKE));
         app.world_mut().resource_mut::<Tables>().on = false;
         advance(&mut app);
         let state = app.world().resource::<SimState>();
@@ -2334,7 +2611,7 @@ mod tests {
     #[test]
     fn a_restart_does_not_discard_a_refusal_already_in_the_inbox() {
         let mut app = close_with_queued_take();
-        let refusal = Msg::InvRefused { actor: ACTOR.0, moves: vec![(TAKE.0, 1, true), (GIVE.0, 2, false)] };
+        let refusal = Msg::InvRefused { id: 1, actor: ACTOR.0, moves: vec![(TAKE.0, 1, true), (GIVE.0, 2, false)] };
         let mut tables = app.world_mut().resource_mut::<Tables>();
         tables.actions_in.push((0, 1, game::COMPANION, refusal.encode()));
         tables.reset_companion_pack = true;
@@ -2342,6 +2619,30 @@ mod tests {
         assert_eq!(companion_items(app.world().resource::<SimState>(), FormId::PLAYER_REF), inv(&[(GIVE.0, 3)]));
         assert!(app.world().resource::<GuestSide>().inv.is_none());
         assert!(!page_queued(app.world().resource::<Tables>()));
+    }
+
+    #[test]
+    fn reclaiming_a_plain_take_preserves_the_original_stacks_token() {
+        for cancel in [false, true] {
+            let mut app = pack();
+            let player = FormId::PLAYER_REF;
+            let mut state = app.world_mut().resource_mut::<SimState>();
+            state.world.add_item_at_condition(player, TAKE, 1, Some(0.4)).unwrap();
+            state.world.inventory_mut(player).unwrap().set_token(TAKE, 12.5, GIVE);
+            state.world.transfer(ACTOR, player, TAKE, 1).unwrap();
+            app.world_mut().resource_mut::<ScriptState>().rt.as_mut().unwrap().game.coop_view.inventory_changes.insert(TAKE, 1);
+            advance(&mut app);
+            if cancel {
+                app.world_mut().resource_mut::<Tables>().reset_companion_pack = true;
+                app.update();
+            } else {
+                app.world_mut().resource_mut::<Tables>().actions_out.clear();
+                hear(&mut app, &Msg::InvRefused { actor: ACTOR.0, id: 1, moves: vec![(TAKE.0, 1, true)] });
+            }
+            let inv = app.world().resource::<SimState>().world.inspect_inventory(player).unwrap();
+            assert_eq!(inv.token(TAKE), Some((12.5, GIVE)));
+            assert_eq!(inv.groups().find(|g| g.0 == TAKE).unwrap().1.condition, Some(0.4));
+        }
     }
 
     #[test]
@@ -2353,6 +2654,9 @@ mod tests {
                 let mut state = app.world_mut().resource_mut::<SimState>();
                 state.world.add_item_at_condition(player, TAKE, 1, Some(0.4)).unwrap();
                 state.world.transfer(ACTOR, player, TAKE, 1).unwrap();
+                if closed && used {
+                    state.world.remove_item(player, TAKE, 1).unwrap();
+                }
                 app.world_mut().resource_mut::<ScriptState>().rt.as_mut().unwrap().game.coop_view.inventory_changes.insert(TAKE, 1);
                 if closed {
                     app.world_mut().resource_mut::<crate::menu::ActiveMenu>().0 = None;
@@ -2361,12 +2665,12 @@ mod tests {
                 assert!(page_queued(app.world().resource::<Tables>()));
                 app.world_mut().resource_mut::<Tables>().actions_out.clear();
                 let mut state = app.world_mut().resource_mut::<SimState>();
-                if used {
+                if used && !closed {
                     state.world.remove_item(player, TAKE, 1).unwrap();
-                } else {
+                } else if !used {
                     assert!(state.world.inventory_mut(player).unwrap().set_equipped(TAKE));
                 }
-                let refusal = Msg::InvRefused { actor: ACTOR.0, moves: vec![(TAKE.0, 1, true)] };
+                let refusal = Msg::InvRefused { id: 1, actor: ACTOR.0, moves: vec![(TAKE.0, 1, true)] };
                 app.world_mut().resource_mut::<Tables>().actions_in.push((0, 1, game::COMPANION, refusal.encode()));
                 app.update();
                 let state = app.world().resource::<SimState>();
@@ -2433,7 +2737,7 @@ mod tests {
         let shown = with_unsent(&host, &last, &cur);
         assert_eq!(shown, vec![(FormId(1), 3), (FormId(2), 3), (FormId(9), 4)], "the picture goes on");
         // And what is sent next is still those moves, once: nothing duplicated, nothing lost.
-        let (moves, more) = next_moves(&host.iter().copied().collect(), &cur, &VecDeque::new());
+        let (moves, more) = next_moves(&host.iter().copied().collect(), &cur, &BTreeMap::new());
         assert!(!more);
         assert_eq!(moves, vec![(1, 2, true), (9, 4, false)]);
         // A list from the host that changed under it (the companion used an item) stands.
@@ -2445,11 +2749,11 @@ mod tests {
     fn closing_after_a_large_ammo_give_keeps_the_last_units() {
         let mut last = inv(&[]);
         let cur = inv(&[(1, 65_537)]);
-        let (first, more) = next_moves(&last, &cur, &VecDeque::new());
+        let (first, more) = next_moves(&last, &cur, &BTreeMap::new());
         assert!(more);
         assert_eq!(first, [(1, u16::MAX, false)]);
         sent_moves(&mut last, &first);
-        let (tail, more) = next_moves(&last, &cur, &VecDeque::new());
+        let (tail, more) = next_moves(&last, &cur, &BTreeMap::new());
         assert!(!more);
         assert_eq!(tail, [(1, 2, false)]);
         sent_moves(&mut last, &tail);
@@ -2465,7 +2769,7 @@ mod tests {
         let cur = inv(&[(3, 6)]);
         let paired = paired_picture(&last, &cur, &mine, &mine);
         assert_eq!(paired, last, "the picture goes back to the host's list");
-        let (moves, more) = next_moves(&last, &paired, &VecDeque::new());
+        let (moves, more) = next_moves(&last, &paired, &BTreeMap::new());
         assert!(moves.is_empty() && !more, "nothing is sent");
     }
 
@@ -2475,14 +2779,14 @@ mod tests {
         let mine = inv(&[(9, 4)]);
         // Taken: companion -6, player +6.
         let paired = paired_picture(&last, &inv(&[]), &mine, &inv(&[(3, 6), (9, 4)]));
-        assert_eq!(next_moves(&last, &paired, &VecDeque::new()).0, vec![(3, 6, true)]);
+        assert_eq!(next_moves(&last, &paired, &BTreeMap::new()).0, vec![(3, 6, true)]);
         // Given: companion +4 of item 9, player -4.
         let paired = paired_picture(&last, &inv(&[(3, 6), (9, 4)]), &mine, &inv(&[]));
-        assert_eq!(next_moves(&last, &paired, &VecDeque::new()).0, vec![(9, 4, false)]);
+        assert_eq!(next_moves(&last, &paired, &BTreeMap::new()).0, vec![(9, 4, false)]);
         // Companion -6 but the player gained only 2: a take of 2.
         let paired = paired_picture(&last, &inv(&[]), &mine, &inv(&[(3, 2), (9, 4)]));
         assert_eq!(paired, inv(&[(3, 4)]));
-        assert_eq!(next_moves(&last, &paired, &VecDeque::new()).0, vec![(3, 2, true)]);
+        assert_eq!(next_moves(&last, &paired, &BTreeMap::new()).0, vec![(3, 2, true)]);
         // After a set went out, the player's side as the host knows it moves with it.
         let mut known = mine.clone();
         sent_mine(&mut known, &[(3, 2, true)]);
@@ -2491,12 +2795,12 @@ mod tests {
 
     #[test]
     fn a_stalled_pack_bounds_pages_and_keeps_one_request_per_actor() {
-        let mut pending = VecDeque::from(vec![vec![(TAKE.0, 1, true)]; 6]);
+        let mut pending: BTreeMap<_, _> = (1..=6).map(|id| (id, vec![(TAKE.0, 1, true)])).collect();
         let last = inv(&[(TAKE.0, 1)]);
         let empty = BTreeMap::new();
         assert_eq!(next_moves(&last, &empty, &pending), (vec![], true));
         assert_eq!(next_moves(&last, &last, &pending), (vec![], false));
-        pending.pop_front();
+        pending.remove(&1);
         assert_eq!(next_moves(&last, &empty, &pending), (vec![(TAKE.0, 1, true)], false));
         let first = Request::Inventory { actor: ACTOR };
         let second = Request::Inventory { actor: FormId(7) };
@@ -2517,10 +2821,10 @@ mod tests {
         let cur = BTreeMap::new();
         let mut last: BTreeMap<_, _> = (1..=fnv_game::coop_companions::MOVES_MAX as u32 + 1)
             .map(|i| (FormId(i), 1)).collect();
-        let (first, backlog) = next_moves(&last, &cur, &VecDeque::new());
+        let (first, backlog) = next_moves(&last, &cur, &BTreeMap::new());
         sent_moves(&mut last, &first);
         assert!(ready_requests(&mut out, backlog).is_empty());
-        let (tail, backlog) = next_moves(&last, &cur, &VecDeque::new());
+        let (tail, backlog) = next_moves(&last, &cur, &BTreeMap::new());
         sent_moves(&mut last, &tail);
         assert!(last.is_empty());
         assert_eq!(ready_requests(&mut out, backlog), [Request::Inventory { actor }]);
@@ -2528,20 +2832,34 @@ mod tests {
     }
 
     #[test]
-    fn a_reply_to_an_earlier_set_is_not_shown_while_a_later_one_is_unanswered() {
-        let later = vec![(2, 1, false)];
-        let mut awaiting = VecDeque::from([vec![(1, 1, true)], later.clone()]);
-        assert!(!answer_is_current(&mut awaiting));
-        assert_eq!(awaiting.front(), Some(&later));
-        assert!(answer_is_current(&mut awaiting));
-        assert!(!answer_is_current(&mut awaiting));
+    fn identical_pages_settle_once_in_reverse_order_without_replacing_the_picture() {
+        let mut app = pack();
+        for _ in 0..2 {
+            app.world_mut().resource_mut::<SimState>().world.transfer(ACTOR, FormId::PLAYER_REF, TAKE, 1).unwrap();
+            advance(&mut app);
+            app.world_mut().resource_mut::<Tables>().actions_out.clear();
+        }
+        app.world_mut().resource_mut::<crate::menu::ActiveMenu>().0 = None;
+        app.update();
+        let accepted = inv_list(ACTOR.0, 2, false, &[(TAKE, 1)], vec![]);
+        hear(&mut app, &accepted);
+        hear(&mut app, &accepted);
+        let state = app.world().resource::<SimState>();
+        assert_eq!(companion_items(state, FormId::PLAYER_REF)[&TAKE], 1);
+        assert!(companion_items(state, ACTOR).is_empty());
+        let refused = inv_list(ACTOR.0, 1, false, &[(TAKE, 2)], vec![(TAKE.0, 1, true)]);
+        hear(&mut app, &refused);
+        let state = app.world().resource::<SimState>();
+        assert_eq!(companion_items(state, FormId::PLAYER_REF)[&TAKE], 1);
+        assert_eq!(companion_items(state, ACTOR), inv(&[(TAKE.0, 1)]));
+        assert!(app.world().resource::<GuestSide>().inv.is_none());
     }
 
     #[test]
     fn a_refused_give_restores_the_open_pack_without_a_follow_up_list() {
         let mut app = sent_exchange();
-        let refusal = Msg::InvRefused { actor: ACTOR.0, moves: vec![(GIVE.0, 2, false)] };
-        let other = Msg::InvList { actor: ACTOR.0, open: true, items: vec![] };
+        let refusal = Msg::InvRefused { id: 1, actor: ACTOR.0, moves: vec![(GIVE.0, 2, false)] };
+        let other = Msg::InvList { id: 0, refused: vec![], actor: ACTOR.0, open: true, items: vec![] };
         app.world_mut().resource_mut::<Tables>().actions_in = vec![
             (0, 2, game::COMPANION, refusal.encode()),
             (0, 1, game::COMPANION, other.encode()),
@@ -2564,7 +2882,7 @@ mod tests {
         app.world_mut().resource_mut::<crate::menu::ActiveMenu>().0 = None;
         advance(&mut app);
         app.world_mut().resource_mut::<Tables>().actions_out.clear();
-        let refusal = Msg::InvRefused { actor: ACTOR.0, moves: vec![(GIVE.0, 2, false)] };
+        let refusal = Msg::InvRefused { id: 1, actor: ACTOR.0, moves: vec![(GIVE.0, 2, false)] };
         app.world_mut().resource_mut::<Tables>().actions_in = vec![(0, 1, game::COMPANION, refusal.encode()); 2];
         app.update();
         assert_eq!(companion_items(app.world().resource::<SimState>(), FormId::PLAYER_REF)[&GIVE], 3);
@@ -2577,7 +2895,7 @@ mod tests {
         let cur = BTreeMap::new();
         let (mut sent, mut at, mut times) = (0usize, 0.0f32, Vec::new());
         loop {
-            let (moves, more) = next_moves(&last, &cur, &VecDeque::new());
+            let (moves, more) = next_moves(&last, &cur, &BTreeMap::new());
             if moves.is_empty() {
                 break;
             }
@@ -2639,21 +2957,27 @@ mod tests {
                 actor: 0x0010_4E85,
                 item: 0x0015_0000,
             },
-            Msg::InvOpen { actor: 0x0010_4E85 },
+            Msg::InvOpen { id: 2, actor: 0x0010_4E85 },
             Msg::InvMoves {
+                id: 1,
                 actor: 0x0010_4E85,
                 moves: vec![(0x0015_0000, 3, true), (0x0015_0001, 1, false)],
             },
             Msg::InvRefused {
+                id: 1,
                 actor: 0x0010_4E85,
                 moves: vec![(0x0015_0000, 3, true)],
             },
             Msg::InvList {
+                id: 1,
+                refused: vec![],
                 actor: 0x0010_4E85,
                 open: true,
                 items: vec![(0x0015_0000, 5), (0xF, 400)],
             },
             Msg::InvList {
+                id: 1,
+                refused: vec![],
                 actor: 0x0010_4E85,
                 open: false,
                 items: vec![],
@@ -2719,6 +3043,8 @@ mod tests {
         use fnv_game::coop_companions::{INVENTORY_MAX, MOVES_MAX};
         // A list over the bound is cut to it on the way out and refused on the way in.
         let big = Msg::InvList {
+            id: 1,
+            refused: vec![],
             actor: 1,
             open: false,
             items: (0..INVENTORY_MAX as u32 + 30).map(|i| (i, 1)).collect(),
@@ -2728,8 +3054,10 @@ mod tests {
         );
         let mut raw = vec![10, 1, 0, 0, 0, 0, (INVENTORY_MAX + 1) as u8];
         raw.extend(vec![0u8; (INVENTORY_MAX + 1) * 6]);
+        raw.extend([0; 5]); // request number and empty refusal list
         assert_eq!(Msg::decode(&raw), None, "more than the list may hold");
         let moves = Msg::InvMoves {
+            id: 1,
             actor: 1,
             moves: vec![(2, 1, true); MOVES_MAX + 5],
         };
@@ -2738,7 +3066,18 @@ mod tests {
         );
         let mut raw = vec![9, 1, 0, 0, 0, (MOVES_MAX + 1) as u8];
         raw.extend(vec![0u8; (MOVES_MAX + 1) * 7]);
+        raw.extend([0; 4]); // request number
         assert_eq!(Msg::decode(&raw), None, "more moves than a message does");
+    }
+
+    #[test]
+    fn a_truncated_decision_cannot_turn_a_refusal_into_an_acceptance() {
+        let decision = inv_list(ACTOR.0, 42, false, &[(TAKE, 1)], vec![(TAKE.0, 1, true)]);
+        let bytes = decision.encode();
+        assert_eq!(Msg::decode(&bytes), Some(decision));
+        for end in 0..bytes.len() {
+            assert!(Msg::decode(&bytes[..end]).is_none());
+        }
     }
 
     #[test]
@@ -2783,8 +3122,9 @@ mod tests {
                 .from_guest()
         );
         assert!(
-            Msg::InvOpen { actor: 1 }.from_guest()
+            Msg::InvOpen { id: 2, actor: 1 }.from_guest()
                 && Msg::InvMoves {
+                    id: 1,
                     actor: 1,
                     moves: vec![]
                 }
@@ -2799,12 +3139,15 @@ mod tests {
         assert!(
             !Msg::Spend { actor: 1, item: 2 }.from_guest()
                 && !Msg::InvList {
+                    id: 1,
+                    refused: vec![],
                     actor: 1,
                     open: false,
                     items: vec![]
                 }
                 .from_guest()
                 && !Msg::InvRefused {
+                    id: 1,
                     actor: 1,
                     moves: vec![]
                 }

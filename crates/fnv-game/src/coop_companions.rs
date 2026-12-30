@@ -288,17 +288,7 @@ fn count_only_unit(mut extra: fnv_sim::inventory::Extra) -> bool {
 /// Undo a count-only take. The player may have used or equipped it
 /// since the menu closed. Never collect a different, detailed copy.
 pub fn reclaim_plain(inv: &mut fnv_sim::inventory::Inventory, item: FormId, n: i32) -> i32 {
-    let mut left = n;
-    // Inventory::take yields unworn units first and skips live units.
-    // Put back the groups this exchange could never have supplied.
-    for (extra, count) in inv.take(item, i32::MAX) {
-        let returned = if count_only_unit(extra) { left.min(count) } else { 0 };
-        if returned < count {
-            inv.add_extra(item, count - returned, extra);
-        }
-        left -= returned;
-    }
-    n - left
+    inv.remove_matching(item, n, count_only_unit)
 }
 
 /// Which of a guest's `moves` in its companion's inventory menu the host may do, in order,
@@ -600,6 +590,8 @@ pub struct View {
     pub inventory_actor: Option<FormId>,
     /// Net gains on the player's side of the current pack since the guest tick.
     pub inventory_changes: BTreeMap<FormId, i32>,
+    /// The menu accepted Close, before the state transition removes it.
+    pub inventory_closing: bool,
     /// Last worn marks for this pack, even while a take is pending.
     pub inventory_worn: Vec<FormId>,
     /// The companions' lines this guest may pick now, by companion.
@@ -1352,12 +1344,13 @@ impl Game<'_> {
             let _ = self.world.add_item(actor, item, n);
         }
         if let Ok(inv) = self.world.inventory_mut(actor) {
-            for item in worn {
+            for &item in &worn {
                 inv.set_equipped(item);
             }
-            if open {
-                self.coop_view.inventory_worn = inv.equipped();
-            }
+        }
+        if open {
+            // Keep even the marks omitted from this count-only picture.
+            self.coop_view.inventory_worn = worn;
         }
         if open && !self.teammate_containers.contains(&actor) {
             self.teammate_containers.push(actor);
