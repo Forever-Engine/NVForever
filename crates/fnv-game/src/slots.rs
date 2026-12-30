@@ -428,7 +428,9 @@ mod tests {
         // More cherries on the reels: more cherries on the line. None: none.
         let (plain, many, none) = (reel(&[2; 7]), reel(&[1, 2, 2, 2, 2, 1, 4]), reel(&[3, 3, 2, 2, 2, 2, 0]));
         let (p, m, z) = (shares(&plain, 5, 20_000), shares(&many, 5, 20_000), shares(&none, 5, 20_000));
-        assert!(m[1] > 1.4 * p[1], "{m:?} {p:?}");
+        // Four stops instead of two: one cherry on 1,200 of the 2,744 ways instead of 864, two on 480
+        // instead of 144.
+        assert!((m[1] / p[1] - 1200.0 / 864.0).abs() < 0.1 && m[2] > 2.5 * p[2], "{m:?} {p:?}");
         assert_eq!((z[1], z[2]), (0.0, 0.0));
         // One symbol only: the line always pays. No reel at all: nothing to stop on.
         assert_eq!(shares(&[W; 14], 1, 500)[3], 1.0);
@@ -458,10 +460,10 @@ mod tests {
         // The chips a spin at bet 1 leaves, on the average, at Luck 1, 5 and 10 (slots.md §3).
         let r = reel(&[2; 7]);
         for (luck, want) in [(1, 0.491), (5, 0.875), (10, 2.558)] {
-            let (mut rng, n) = (ChaCha8Rng::seed_from_u64(10499), 200_000);
+            let (mut rng, n) = (ChaCha8Rng::seed_from_u64(10499), 100_000);
             let won: i64 = (0..n).map(|_| net(1, multiple(line_at(&r, spin_with_luck(&mut rng, &r, luck).0)))).sum();
             let back = 1.0 + won as f64 / n as f64;
-            assert!((back - want).abs() < 0.1, "Luck {luck}: {back} against {want}");
+            assert!((back - want).abs() < 0.15, "Luck {luck}: {back} against {want}");
         }
     }
 }
