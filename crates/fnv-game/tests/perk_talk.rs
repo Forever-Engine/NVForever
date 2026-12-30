@@ -387,6 +387,8 @@ struct Fixture {
 }
 
 fn fixture() -> Fixture {
+    // The runner makes its games inside fnv-game, which has no extender functions of its own.
+    fnv_extender::install();
     let plugins = vec![Plugin::parse(&plugin_bytes(), "PerkTalk.esm".into()).unwrap()];
     let lo = LoadOrder::new(&plugins).unwrap();
     let schema = Schema::load_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../../schemas/fnv")).unwrap();

@@ -892,6 +892,8 @@ fn fixture_bytes(bytes: &[u8]) -> Fixture {
 }
 
 fn fixture_plugins(plugins: &[(&[u8], &str)]) -> Fixture {
+    // The runner makes its games inside fnv-game, which has no extender functions of its own.
+    fnv_extender::install();
     let plugins: Vec<Plugin> = plugins.iter().map(|(bytes, name)| Plugin::parse(bytes, (*name).into()).unwrap()).collect();
     let lo = LoadOrder::new(&plugins).unwrap();
     let schema = Schema::load_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../../schemas/fnv")).unwrap();

@@ -61,6 +61,8 @@ fn worn_weapon_walkthrough_triggers_stage_218_with_either_pistol_stack() {
         steps.push(json!({"op": "call", "line": "player.GetWeaponHealthPerc", "label": "after condition"}));
         steps.extend_from_slice(&actions[setter + 1..=end]);
         let input = serde_json::from_value(json!({"format": "fnv.script.actions/1", "actions": steps})).unwrap();
+        // The runner makes its games inside fnv-game, which has no extender functions of its own.
+        fnv_extender::install();
         let trace = runner::run(&data, &forms, &refs, &input).unwrap();
         assert!(trace["steps"].as_array().unwrap().iter().all(|s| s.get("error").is_none()), "{}", trace["steps"]);
         let observation = |label| trace["observations"].as_array().unwrap().iter().find(|o| o["label"] == label).unwrap();

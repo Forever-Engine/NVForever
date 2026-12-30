@@ -506,6 +506,8 @@ fn fixture() -> Fixture {
 }
 
 fn fixture_from_bytes(bytes: &[u8]) -> Fixture {
+    // The runner makes its games inside fnv-game, which has no extender functions of its own.
+    fnv_extender::install();
     let plugins = vec![Plugin::parse(bytes, "Test.esm".into()).unwrap()];
     let lo = LoadOrder::new(&plugins).unwrap();
     let schema = schema();

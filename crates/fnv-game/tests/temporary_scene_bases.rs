@@ -14,6 +14,8 @@ struct Fixture {
     refs: RefTable,
 }
 fn fixture() -> Fixture {
+    // The runner makes its games inside fnv-game, which has no extender functions of its own.
+    fnv_extender::install();
     let mut bytes = tes4();
     bytes.extend(top(b"NPC_", &record(b"NPC_", 0, 7, &[sub(b"EDID", z("Player"))])));
     bytes.extend(top(b"STAT", &record(b"STAT", 0, 0xD10, &[sub(b"EDID", z("OwnedSceneBase")), sub(b"MODL", z("owned\\original.nif"))])));
