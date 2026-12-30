@@ -222,6 +222,32 @@ fn make_app() -> App {
 }
 
 #[test]
+fn only_the_projectile_blast_relays_its_round() {
+    let mut a = make_app();
+    let (target, weapon, ammo) = (FormId(0xe45), FormId(0xe46), FormId(0xe47));
+    a.world_mut().resource_mut::<PhysState>().world.set_actor_volume(target.0, fnv_phys::HitVolume { feet: [0.0, 55.0, 0.0], radius: 8.0, height: 40.0, dead: false });
+    a.world_mut().resource_mut::<CombatStats>().relay = Some(Vec::new());
+    {
+        let mut c = a.world_mut().resource_mut::<Combat>();
+        // The projectile and the car's stage use the very same EXPL.
+        let x = c.forms.explosions.get_mut(&EXPL_MED).unwrap();
+        x.radius = 80.0; // Reach the target from both centres, but miss the second car.
+        x.flags.push("Ignore LOS Check".into());
+        c.insert_test_flying(1, [0.0; 3], [0.0; 3]);
+        let f = c.flying.last_mut().unwrap();
+        f.by.weapon = weapon;
+        f.by.ammo = Some(ammo);
+        f.p.detonates = true;
+        f.p.explosion = Some(EXPL_MED);
+    }
+    a.world_mut().resource_mut::<ScriptState>().rt.as_mut().unwrap().game.combat_requests.push(CombatRequest::Detonate(FormId::PLAYER_REF));
+    step(&mut a, 0.05);
+    let hits = a.world().resource::<CombatStats>().relay.as_ref().unwrap();
+    let rounds: Vec<_> = hits.iter().filter(|h| h.target == target && h.more.blast == Some(EXPL_MED)).map(|h| (h.weapon, h.more.ammo)).collect();
+    assert_eq!(rounds, [(Some(weapon), Some(ammo)), (Some(weapon), None)]);
+}
+
+#[test]
 fn a_guests_blast_leaves_a_protected_ragdoll_at_rest() {
     let mut a = make_app();
     let id = crate::coop_downed::PUPPET_BASE;

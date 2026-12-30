@@ -632,6 +632,33 @@ fn a_refused_blast_still_lands_on_this_worlds_actor_with_its_damage_alone() {
 }
 
 #[test]
+fn guest_blasts_never_carry_a_direct_limb_hit() {
+    let mut a = blast_app(&[]);
+    let limb = Some(LimbHit { condition: fnv_game::combat::HEAD, health_percent: 100.0, damage: 5.0, points: true });
+    let head = |a: &mut App| query(a, "ref t\nlet t := StringToRef \"00000B46\"\nSetFunctionValue (t.GetAV PerceptionCondition)");
+    let before = head(&mut a);
+    for weapon in [GRENADE, GUN] {
+        let more = HitMore { blast: Some(BLAST), sneak_attack: true, ..Default::default() };
+        let hit = RelayedHit { target: TARGET, weapon: Some(weapon), critical: true, limb, more, ..player_relay(10.0, 1) };
+        a.world_mut().write_message(RemoteHit { from_guest: true, by: SHOOTER, hit });
+        a.update();
+        assert_eq!(head(&mut a), before);
+        let mut host = blast_app(&[]);
+        host.world_mut().resource_mut::<ScriptState>().rt.as_mut().unwrap().game.coop_actors.insert(TARGET, String::new());
+        host.world_mut().write_message(RemoteHit { from_guest: true, by: SHOOTER, hit });
+        host.update();
+        let (_, sent) = host.world_mut().resource_mut::<CombatStats>().coop_hits.pop().unwrap();
+        assert_eq!((sent.location, sent.critical, sent.more.sneak_attack), (-1, false, false));
+        assert!(sent.limb.is_none());
+        assert_eq!(sent.more.blast, (weapon == GRENADE).then_some(BLAST));
+    }
+    let hit = RelayedHit { target: TARGET, limb, ..player_relay(10.0, 1) };
+    a.world_mut().write_message(RemoteHit { from_guest: true, by: SHOOTER, hit });
+    a.update();
+    assert_ne!(head(&mut a), before, "a direct hit still damages the head");
+}
+
+#[test]
 fn a_blast_pushes_a_kill_and_a_corpse_once_each_by_the_hosts_force() {
     let mut a = blast_app(&["Knock Down - Always"]);
     {
@@ -648,6 +675,7 @@ fn a_blast_pushes_a_kill_and_a_corpse_once_each_by_the_hosts_force() {
         let pushes: Vec<_> = a.world_mut().resource_mut::<Messages<ActorPush>>().drain().collect();
         assert_eq!(pushes.len(), 1);
         assert_eq!((pushes[0].form_id, pushes[0].dv), (TARGET.0, [0.0, 50.0, 0.0]));
+        assert!(a.world_mut().resource_mut::<CombatStats>().local_blast_shoves.remove(&TARGET.0));
     }
     assert_eq!(a.world().resource::<CombatStats>().knockdowns, 0);
     let boundary = HitMore { hit_pos: Some([0.0, -80.0, 0.0]), ..more };
@@ -656,6 +684,7 @@ fn a_blast_pushes_a_kill_and_a_corpse_once_each_by_the_hosts_force() {
         a.update();
         assert!(a.world_mut().resource_mut::<Messages<ActorPush>>().drain().next().is_none());
     }
+    assert!(a.world().resource::<CombatStats>().local_blast_shoves.is_empty());
 }
 
 #[test]

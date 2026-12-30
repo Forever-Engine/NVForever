@@ -495,13 +495,12 @@ pub struct ObjectDebris {
 struct Cause {
     actor: FormId,
     weapon: FormId,
-    ammo: Option<FormId>,
     vats: bool,
 }
 
 impl Cause {
     fn of(by: &By) -> Cause {
-        Cause { actor: by.actor, weapon: by.weapon, ammo: by.ammo, vats: by.vats }
+        Cause { actor: by.actor, weapon: by.weapon, vats: by.vats }
     }
 }
 
@@ -579,11 +578,15 @@ fn armour_lines(script: Option<&mut ScriptState>, attacker: Option<FormId>, targ
 /// units [design].
 const BLOW_PROBE: f32 = 24.0;
 
-fn blast_hit_info(cause: Option<Cause>, explosion_ref: Option<FormId>, base_damage: f64) -> HitInfo {
+fn blast_hit_info(blast: &QueuedBlast, explosion_ref: Option<FormId>, base_damage: f64) -> HitInfo {
+    let cause = blast.cause;
     HitInfo {
         attacker: cause.map(|c| c.actor),
         weapon: cause.map(|c| c.weapon),
-        ammo: cause.and_then(|c| c.ammo),
+        ammo: match blast.source {
+            Some(BlastSource::Round(ammo)) => Some(ammo),
+            _ => None,
+        },
         projectile: explosion_ref,
         location: -1,
         critical: false,
@@ -1426,7 +1429,8 @@ pub struct CombatStats {
     /// looked (`crate::hud_target`: the enemy health bar counts the player's own hits, which
     /// are not applied here, so no [`ActorHit`] says so). Capped.
     pub relayed_on: Vec<FormId>,
-    /// Ragdolls shoved by this guest's own blasts since co-op last looked.
+    /// Bodies pushed by a guest's blast since co-op last looked. The firing
+    /// guest suppresses a repeat and the host marks the death report.
     pub local_blast_shoves: std::collections::BTreeSet<u32>,
     /// A co-op guest's: the melee blow about to be relayed is a power attack, which the host
     /// takes with it (set at the blow, taken by the relay).
@@ -2297,7 +2301,7 @@ impl Combat {
         f.p.alive = false;
         let (explosion, at) = (f.p.explosion, f.p.pos);
         if let Some(x) = explosion {
-            self.boom.push(QueuedBlast { id: x, at, cause: Some(Cause { actor: by.0, weapon: by.1, ammo: None, vats: true }), normal: None, source: None, emitter: None, placed: None, turn: None });
+            self.boom.push(QueuedBlast { id: x, at, cause: Some(Cause { actor: by.0, weapon: by.1, vats: true }), normal: None, source: None, emitter: None, placed: None, turn: None });
         }
         Some(explosion.is_some())
     }
@@ -2321,7 +2325,7 @@ impl Combat {
     /// A blast with no projectile (a Meltdown, a reverse pickpocket's): its explosion at
     /// `at`, the hits of `by` (an actor and that weapon), when someone. Shared as any blast.
     pub(crate) fn mine_explodes(&mut self, explosion: FormId, at: V3, by: Option<(FormId, FormId)>) {
-        self.boom.push(QueuedBlast { id: explosion, at, cause: by.map(|(actor, weapon)| Cause { actor, weapon, ammo: None, vats: false }), normal: None, source: None, emitter: None, placed: None, turn: None });
+        self.boom.push(QueuedBlast { id: explosion, at, cause: by.map(|(actor, weapon)| Cause { actor, weapon, vats: false }), normal: None, source: None, emitter: None, placed: None, turn: None });
     }
 
     /// A placed mine goes off (`crate::mines`): as [`Self::mine_explodes`], and marked a
@@ -2332,6 +2336,14 @@ impl Combat {
     }
 }
 
+/// Only the projectile's own explosion carries its round. A stage it sets
+/// off inherits the credit (Cause), but has its own source.
+#[derive(Clone, Copy, Debug)]
+enum BlastSource {
+    Actor(FormId),
+    Round(FormId),
+}
+
 /// An explosion queued for detonation this frame.
 #[derive(Clone, Copy, Debug)]
 struct QueuedBlast {
@@ -2339,7 +2351,7 @@ struct QueuedBlast {
     at: V3,
     cause: Option<Cause>,
     normal: Option<V3>,
-    source: Option<FormId>,
+    source: Option<BlastSource>,
     /// The destructible reference whose stage change emitted this explosion, excluded
     /// from its own blast damage [hypothesis, #4798].
     emitter: Option<FormId>,
@@ -2348,6 +2360,12 @@ struct QueuedBlast {
     placed: Option<FormId>,
     /// The angles of the reference a script placed it at ([`ExplosionFx::turn`]).
     turn: Option<V3>,
+}
+
+impl QueuedBlast {
+    fn projectile(id: FormId, at: V3, normal: Option<V3>, by: &By) -> Self {
+        Self { id, at, cause: Some(Cause::of(by)), normal, source: by.ammo.map(BlastSource::Round), emitter: None, placed: None, turn: None }
+    }
 }
 
 /// A thrown weapon whose projectile ended (`crate::thrown`): the weapon it was, its PROJ,
@@ -5972,7 +5990,7 @@ pub fn vats_hit_estimate(c: &Combat, parts: &ActorParts, mut script: Option<&mut
     let blast = c.forms.chain_with(weapon, &w, c.ammo).explosion.and_then(|e| c.forms.explosions.get(&e)).map_or(0.0, |x| {
         let (dt, dr) = target_armor(c, script.as_deref_mut(), sim, t);
         let raw = damage::explosion_damage(&c.tuning, x.damage, x.radius, 0.0);
-        let (ap, tp) = blast_perks(script, sim, Some(Cause { actor: shooter, weapon, ammo: None, vats: true }), t);
+        let (ap, tp) = blast_perks(script, sim, Some(Cause { actor: shooter, weapon, vats: true }), t);
         damage::blast_hit(&c.rules, &c.tuning, raw, dt, dr, &ap, &tp).dealt
     });
     Some(hit + blast)
@@ -6033,7 +6051,7 @@ pub fn vats_outcome_estimate(
     let blast = c.forms.chain_with(q.weapon, &w, c.ammo).explosion.and_then(|e| c.forms.explosions.get(&e)).map_or(0.0, |x| {
         let (dt, dr) = target_armor(c, script.as_deref_mut(), sim, t);
         let raw = damage::explosion_damage(&c.tuning, x.damage, x.radius, 0.0);
-        let (ap, tp) = blast_perks(script.as_deref_mut(), sim, Some(Cause { actor: shooter, weapon: q.weapon, ammo: None, vats: true }), t);
+        let (ap, tp) = blast_perks(script.as_deref_mut(), sim, Some(Cause { actor: shooter, weapon: q.weapon, vats: true }), t);
         damage::blast_hit(&c.rules, &c.tuning, raw, dt, dr, &ap, &tp).dealt
     });
     let mult = if q.shots > 1 {
@@ -6488,23 +6506,26 @@ fn remote_hits(
             _ => 0.0,
         };
         let blast = combat.as_deref().and_then(|c| remote_blast(&c.forms, &hit, from_guest));
-        let refused = from_guest && more.blast.is_some() && blast.is_none();
+        let guest_blast = from_guest && more.blast.is_some();
+        let refused = guest_blast && blast.is_none();
         // A stand-in forwards a refused blast as ordinary damage. Naming the weapon
         // would make the recipient apply its direct hit effect.
         let refused_relay = refused && script.as_deref().and_then(|s| s.rt.as_ref()).is_some_and(|rt| rt.game.is_coop_actor(hit.target));
+        // A guest blast carries no direct strike, even if the host refuses
+        // the explosion and passes only damage on to another player.
         let mut info = HitInfo {
             // 0: nobody dealt it (the host's word for a trap's hit or an unowned blast).
             attacker: Some(by).filter(|b| b.0 != 0),
             weapon: hit.weapon.filter(|_| !refused_relay),
-            location: hit.location,
-            critical: hit.critical,
-            sneak_attack: more.sneak_attack,
+            location: if guest_blast { -1 } else { hit.location },
+            critical: !guest_blast && hit.critical,
+            sneak_attack: !guest_blast && more.sneak_attack,
             explosion: more.blast.is_some() && !refused,
             fatigue_damage: f64::from(fatigue),
             // A blast has no place on the body (`GetHit3DData` reports zeros for one).
             hit_pos: more.hit_pos.filter(|_| more.blast.is_none()),
             hit_dir: more.hit_dir.filter(|_| more.blast.is_none()).and_then(fnv_game::combat::unit_hit_dir),
-            limb: hit.limb,
+            limb: hit.limb.filter(|_| !guest_blast),
             // A blast's round is evidence for the host only. Even a refused
             // blast must never become a direct ammunition hit on another guest.
             ammo: more.ammo.filter(|_| more.blast.is_none()),
@@ -6537,7 +6558,7 @@ fn remote_hits(
             dealt = mitigate(hit.dealt);
             through = mitigate(hit.dealt / relayed_part_multiplier(c, parts.as_deref(), &hit));
         }
-        if from_guest {
+        if from_guest && more.blast.is_none() {
             if let Some(c) = combat.as_deref_mut() {
                 if let Some((left, broken)) = remote_blow_blocked(c, &sim, by, RelayedHit { dealt, ..hit }, &guard) {
                     if hit.target == FormId::PLAYER_REF {
@@ -6574,6 +6595,7 @@ fn remote_hits(
         if let (Some(c), Some(x), Some(r)) = (combat.as_deref_mut(), &blast, &r) {
             if from_guest && hit.target != FormId::PLAYER_REF && (r.died || r.corpse) {
                 if let Some(shove) = blast_body_push(phys.as_deref(), &sim, hit.target, more.hit_pos, x) {
+                    stats.local_blast_shoves.insert(shove.form_id);
                     pushes.write(shove);
                 }
             }
@@ -7722,7 +7744,7 @@ fn melee(
                     r,
                     d.dealt,
                 );
-                damage_destructible(c, &mut sim, script.as_deref_mut(), r, dealt, Some(Cause { actor: FormId::PLAYER_REF, weapon: id, ammo: None, vats: vats_mark.is_some() }));
+                damage_destructible(c, &mut sim, script.as_deref_mut(), r, dealt, Some(Cause { actor: FormId::PLAYER_REF, weapon: id, vats: vats_mark.is_some() }));
                 stats.object_scripts += ran as u32;
                 info!(
                     "combat: blow hits {} {r} at ({:.0}, {:.0}, {:.0}){}",
@@ -8673,7 +8695,7 @@ fn fly(
                     continue;
                 }
                 CombatRequest::Explode { explosion, at, source, placed, turn } => {
-                    c.boom.push(QueuedBlast { id: explosion, at, cause: None, normal: None, source, emitter: None, placed: Some(placed), turn });
+                    c.boom.push(QueuedBlast { id: explosion, at, cause: None, normal: None, source: source.map(BlastSource::Actor), emitter: None, placed: Some(placed), turn });
                     continue;
                 }
                 // A creature shot dead sets off its destruction stage (#8149, #9129); a
@@ -8703,7 +8725,7 @@ fn fly(
                             continue;
                         }
                     }
-                    c.boom.push(QueuedBlast { id: explosion, at: point, cause: Some(Cause::of(&f.by)), normal, source: None, emitter: None, placed: None, turn: None });
+                    c.boom.push(QueuedBlast::projectile(explosion, point, normal, &f.by));
                     n += 1;
                 }
             }
@@ -8722,7 +8744,7 @@ fn fly(
                     continue;
                 }
                 effects.5.write(crate::RefChanged::new(id.0));
-                c.boom.push(QueuedBlast { id: explosion, at: pos, cause: Some(Cause { actor, weapon, ammo: None, vats: false }), normal: None, source: None, emitter: None, placed: None, turn: None });
+                c.boom.push(QueuedBlast { id: explosion, at: pos, cause: Some(Cause { actor, weapon, vats: false }), normal: None, source: None, emitter: None, placed: None, turn: None });
                 n += 1;
             }
             info!("combat: {actor} detonates placed explosives: {n}");
@@ -9015,7 +9037,7 @@ fn fly(
                         if let Some(r) = shot_ref {
                             pre_explode.push((c.boom.len(), r, f.by.actor));
                         }
-                        c.boom.push(QueuedBlast { id: explosion, at: point, cause: Some(Cause::of(&f.by)), normal, source: None, emitter: None, placed: None, turn: None });
+                        c.boom.push(QueuedBlast::projectile(explosion, point, normal, &f.by));
                     }
                     ProjEvent::Explode { .. } => {}
                     ProjEvent::Settled { point, .. } => c.settled.push(SettledMine { proj: f.proj, point, dir: f.dir, actor: f.by.actor }),
@@ -9282,7 +9304,10 @@ fn fly(
         // The blast's live reference for the scripts (ShowOff's GetExplosionRefRadius and
         // GetExplosionRefSource, and JIP's GetHitProjectile), gone after the frame
         // (`fnv_extender::nvse_showoff5`). A placed explosion's is the one PlaceAtMe made.
-        let source_actor = cause.map(|c| c.actor).or(source);
+        let source_actor = cause.map(|c| c.actor).or(match source {
+            Some(BlastSource::Actor(actor)) => Some(actor),
+            _ => None,
+        });
         let expl_ref = script
             .as_deref_mut()
             .and_then(|s| s.rt.as_mut())
@@ -9332,7 +9357,7 @@ fn fly(
             let dealt = d.dealt;
             // Wave 4D w4d_13_explosion_falloff_outdoor [observed]: GetHitBaseWeaponDamage
             // includes explosion distance falloff (before difficulty scaling).
-            let info = HitInfo { blast: Some(id), ..blast_hit_info(cause, expl_ref, f64::from(raw)) };
+            let info = HitInfo { blast: Some(id), ..blast_hit_info(&blast_req, expl_ref, f64::from(raw)) };
             // The blast's object effect on those it catches (hit-effects.md §1).
             let items: Vec<FormId> = x.enchantment.into_iter().collect();
             // Its limb damage, on the torso and legs (crippled-limbs.md §5): from the damage
@@ -10774,13 +10799,14 @@ mod tests {
     fn a_blast_hit_is_its_causes_not_the_players() {
         let by = By { actor: FormId(0x000F5704), weapon: FormId(0x000906DA), ammo: Some(FormId(0x200)), harmless: false, sure: None, vats: false, sneaking: false, vats_crit_roll: None, vats_dismember_roll: None, vats_weakpoint: None, sound: None };
         let expl = FormId(0xFF00_0042);
-        let info = blast_hit_info(Some(Cause::of(&by)), Some(expl), 125.0);
+        let blast = QueuedBlast::projectile(FormId(0x400), [0.0; 3], None, &by);
+        let info = blast_hit_info(&blast, Some(expl), 125.0);
         assert_eq!(info.ammo, by.ammo);
         assert_eq!(
             (info.attacker, info.weapon, info.projectile, info.location, info.critical, info.explosion, info.base_weapon_damage),
             (Some(FormId(0x000F5704)), Some(FormId(0x000906DA)), Some(expl), -1, false, true, 125.0)
         );
-        let none = blast_hit_info(None, None, 100.0);
+        let none = blast_hit_info(&QueuedBlast { cause: None, source: None, ..blast }, None, 100.0);
         assert_eq!(
             (none.attacker, none.weapon, none.projectile, none.explosion, none.base_weapon_damage),
             (None, None, None, true, 100.0)
@@ -11338,7 +11364,7 @@ mod tests {
             let f = fixture();
             let mut g = game(&f, &[DEMOLITION, DECK]);
             let (player, npc) = (FormId::PLAYER_REF, FormId(NPC_REF));
-            let mine = |weapon: u32| Some(Cause { actor: player, weapon: FormId(weapon), ammo: None, vats: false });
+            let mine = |weapon: u32| Some(Cause { actor: player, weapon: FormId(weapon), vats: false });
             // The player's grenade on an NPC: the damage perk alone.
             assert!(close(blast_on(&mut g, mine(LAUNCHER), npc).dealt, 120.0));
             // On the player too: 100 x 1.2 - 25, each entry once.
@@ -11346,9 +11372,9 @@ mod tests {
             // A blast with another weapon behind it (a Meltdown's) answers neither condition.
             assert!(close(blast_on(&mut g, mine(RIFLE), player).dealt, 100.0));
             // An NPC's grenade: Hit the Deck runs on its weapon; the damage perk is the player's.
-            assert!(close(blast_on(&mut g, Some(Cause { actor: npc, weapon: FormId(LAUNCHER), ammo: None, vats: false }), player).dealt, 75.0));
+            assert!(close(blast_on(&mut g, Some(Cause { actor: npc, weapon: FormId(LAUNCHER), vats: false }), player).dealt, 75.0));
             // Nobody on either side holds perks.
-            let (a, t) = blast_entry_ops(&mut g, Some(Cause { actor: npc, weapon: FormId(LAUNCHER), ammo: None, vats: false }), npc);
+            let (a, t) = blast_entry_ops(&mut g, Some(Cause { actor: npc, weapon: FormId(LAUNCHER), vats: false }), npc);
             assert!(a.is_empty() && t.is_empty());
         }
 
@@ -11442,7 +11468,7 @@ mod tests {
             let h = HitInput { weapon: &w, projectiles: 1, condition: 1.0, ammo_effects: &[], part: HitPart::default(), power: 1.0 };
             let ap = entry_ops(&mut g, player, &[p::CALCULATE_WEAPON_DAMAGE], &[Some(launcher), target], target);
             let direct = damage::hit(&Rules::defaults(), &CombatTuning::default(), &h, &Attacker::default(), &Target::default(), &ap, &NoPerks, 1.0);
-            let blasted = blast_on(&mut g, Some(Cause { actor: player, weapon: launcher, ammo: None, vats: false }), npc);
+            let blasted = blast_on(&mut g, Some(Cause { actor: player, weapon: launcher, vats: false }), npc);
             assert!(direct.base > 0.0 && close(direct.modified, direct.base * 1.2), "{direct:?}");
             assert!(close(blasted.base, 100.0) && close(blasted.modified, 120.0), "{blasted:?}");
         }
@@ -12740,6 +12766,13 @@ mod tests {
             blow(&mut app, false, false, 75.0);
             blow(&mut app, true, false, -75.0);
             assert_eq!(app.world().resource::<Combat>().coop_guards.player_hits, 0);
+            // Even a refused blast cannot break the guard as a power blow.
+            app.world_mut().resource_mut::<SimState>().world.get(TARGET_REF).unwrap().pos = [0.0, 75.0, 0.0];
+            let more = HitMore { blast: Some(FormId(0xbaa)), ..Default::default() };
+            let hit = RelayedHit { target: FormId::PLAYER_REF, dealt: 1.0, weapon: Some(FISTS), location: -1, critical: false, power: true, limb: None, more };
+            app.world_mut().write_message(RemoteHit { by: TARGET_REF, hit, from_guest: true });
+            step(&mut app, 0.05);
+            assert_eq!(app.world().resource::<CombatStats>().blocks_broken, 0);
             blow(&mut app, true, false, 75.0);
             let c = app.world().resource::<Combat>();
             assert_eq!(c.coop_guards.player_hits, 1);

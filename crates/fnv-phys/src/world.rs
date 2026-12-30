@@ -1139,9 +1139,15 @@ impl PhysWorld {
 
     /// As [`Self::push_dynamic_but`], reporting each ragdoll part given a nonzero impulse.
     pub fn push_dynamic_reporting(&mut self, center: [f32; 3], radius: f32, speed: f32, spared: &dyn Fn(u32) -> bool, moved: &mut dyn FnMut(u32)) -> usize {
+        // Check the scaled inputs before rebuilding sleeping bodies. A finite
+        // negative speed still pulls loose bodies towards the centre.
         let k = self.k;
         let c = vec3(center) * k;
-        let r = (radius * k).max(1e-4);
+        let r = radius * k;
+        let speed = speed * k;
+        if r <= 0.0 || speed == 0.0 || !r.is_finite() || !speed.is_finite() || !c.is_finite() {
+            return 0;
+        }
         // Corpses lying at rest in the blast are thrown too.
         for id in self.ragdolls_at_rest_near(center, radius) {
             if !spared(id) {
@@ -1159,20 +1165,20 @@ impl PhysWorld {
             }
             let d = b.position().translation - c;
             let dist = d.length();
-            if dist > r {
+            if !dist.is_finite() || dist >= r {
                 continue;
             }
             let dir = if dist > 1e-4 { d / dist } else { Vector::Z };
-            let dv = speed * k * (1.0 - dist / r);
-            let m = b.mass();
-            b.apply_impulse(dir * (dv * m), true);
+            let impulse = dir * (speed * (1.0 - dist / r) * b.mass());
+            if impulse == Vector::ZERO || !impulse.is_finite() {
+                continue;
+            }
+            b.apply_impulse(impulse, true);
             // A query before the next step must not lose the wake-up (`update_queries`).
             self.struck.push(h);
             if let Some(&(id, _)) = self.ragdoll_of.get(&h) {
                 struck_ragdolls.push(id);
-                if dv * m != 0.0 {
-                    moved(id);
-                }
+                moved(id);
             }
             n += 1;
         }
