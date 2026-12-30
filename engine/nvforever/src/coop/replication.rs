@@ -4953,7 +4953,12 @@ mod tests {
         assert!(coop.npcs.contains_key(&7));
         let rest = Change { reference: 7, value: Value::Pose { bones: vec![None] } };
         coop.repl.inbox.push(Event::Reliable { id: 0, item: repl::pack_changes(&[rest], ITEM).remove(0) });
-        coop.repl.inbox.push(Event::RelReset { id: 0 });
+        // Moves and Limps bypass the inbox. The new stream may never
+        // send a correction for an NPC that is now walking normally.
+        coop.npc_moves.entry(7).or_default().told(1.0, true, false);
+        coop.npc_limps.insert(7, (true, 1.0));
+        coop.queue_stream_reset(0, false);
+        assert!(coop.npc_moves.is_empty() && coop.npc_limps.is_empty());
         receive(&mut coop, &mut sim, None, &[], vec![pose], 1.1);
         assert!(coop.repl.poses_in.is_empty());
         assert!(!coop.npcs.contains_key(&7));
@@ -4968,18 +4973,28 @@ mod tests {
         coop.repl.poses_in.push((7, Vec::new()));
         coop.host_disabled.current.insert(9);
         coop.repl.enabled_heard.insert(9, 1.2);
+        coop.npc_moves.entry(7).or_default().told(1.2, false, true);
+        coop.npc_limps.insert(7, (true, 1.2));
         let _ = coop.host_event(&Event::HostLost);
         assert!(coop.npcs.contains_key(&7) && coop.host_disabled.current.contains(&9));
+        assert!(coop.npc_moves.contains_key(&7) && coop.npc_limps.contains_key(&7));
         let _ = coop.host_event(&Event::HostRestarting);
         assert!(coop.npcs.is_empty() && coop.host_disabled.current.is_empty());
+        assert!(coop.npc_moves.is_empty() && coop.npc_limps.is_empty());
         assert!(coop.repl.enabled_heard.is_empty());
         let _ = coop.host_event(&Event::HostBack);
         receive(&mut coop, &mut sim, None, &[], vec![pose], 1.3);
         assert!(coop.npcs.is_empty() && coop.repl.poses_in.is_empty());
         assert_eq!(coop.repl.loose, 1, "the pickup answer survives the load");
-        coop.repl.inbox.push(Event::RelReset { id: 0 });
+        coop.queue_stream_reset(0, false);
+        // Fresh movement in the same frame must survive the inbox drain.
+        coop.npc_moves.entry(7).or_default().told(1.4, true, false);
+        coop.npc_limps.insert(7, (true, 1.4));
         receive(&mut coop, &mut sim, None, &[anim(3)], vec![pose], 1.4);
         assert_eq!(coop.npcs[&7].samples.back().unwrap().1.space, 3);
+        coop.npc_moves.get_mut(&7).unwrap().drawn_at(1.4);
+        assert!(coop.npc_moves[&7].swimming);
+        assert_eq!(coop.npc_limps[&7], (true, 1.4));
     }
 
     #[test]

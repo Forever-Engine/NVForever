@@ -1625,8 +1625,29 @@ impl Coop {
         self.story = Default::default();
     }
 
+    fn queue_stream_reset(&mut self, id: u8, is_host: bool) {
+        self.progress.views.again();
+        self.codemod.rel_resets.push(id);
+        if is_host {
+            // A guest's game started again in its slot: its place waits (places.rs).
+            self.told_again.push(id);
+            self.progress.places.started_again(id);
+        } else {
+            // take_events applies movement immediately. Waiting for the inbox
+            // drain would also discard movement heard after this reset.
+            self.forget_npc_movement();
+        }
+        self.repl.inbox.push(Event::RelReset { id });
+    }
+
+    fn forget_npc_movement(&mut self) {
+        self.npc_moves.clear();
+        self.npc_limps.clear();
+    }
+
     fn forget_host_npcs(&mut self) {
         self.npcs.clear();
+        self.forget_npc_movement();
         self.struck_by.clear();
         self.unseen_told.clear();
         self.host_disabled = HostDisables::default();
@@ -3826,18 +3847,8 @@ fn take_events(
             Event::CodemodUnreliable { id, payload } => coop.codemod.inbound_unrel.push((id, payload)),
             // For `replication::replicate`; a stream started again also sends the host's
             // progress views again from the start.
-            e @ (Event::Reliable { .. } | Event::RelReset { .. } | Event::Actors { .. }) => {
-                if let Event::RelReset { id } = &e {
-                    coop.progress.views.again();
-                    coop.codemod.rel_resets.push(*id);
-                    // A guest's game started again in its slot: its place waits (places.rs).
-                    if is_host {
-                        coop.told_again.push(*id);
-                        coop.progress.places.started_again(*id);
-                    }
-                }
-                coop.repl.inbox.push(e)
-            }
+            Event::RelReset { id } => coop.queue_stream_reset(id, is_host),
+            e @ (Event::Reliable { .. } | Event::Actors { .. }) => coop.repl.inbox.push(e),
         }
     }
     note_bad(coop);
@@ -4951,8 +4962,6 @@ fn follow_npcs(
                     fighters.set_puppet(v.0, None);
                 }
             }
-            coop.npc_moves.clear();
-            coop.npc_limps.clear();
             coop.reactions.clear();
             coop.killed.clear();
             coop.shoved.clear();
