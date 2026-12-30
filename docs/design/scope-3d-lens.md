@@ -281,6 +281,12 @@ row ("3D scopes (test)", under Debug since #1953) was removed at the owner's req
   depth prepass) [observed: `scope_3d_shots.png` against the same frame without the
   shot, the sniper rifle at the rock by the Prospector Saloon: the hole's mark under the
   reticle].
+- **The weapon made anew** (#10930): the first-person weapon is built again when what the player
+  carries or wears changes, and the two discs, children of its eyepiece, go with it. While the scope
+  stayed up nothing drew them again, so the rifle's own glass showed, black where it reflects nothing
+  [observed: `scope-3d-lens-shots`, where scripts hand out items just after the scope comes up]. The
+  lens is now made again on the new eyepiece (`scope_view.rs`, `Drawn::lost_mount`), and the lens
+  camera waits until the eyepiece has a place in the world.
 - **Cost** (2026-10-26) [observed: `--log-frame-times 1`, Goodsprings at noon, the
   sniper rifle aimed for ~28 s, light glow on, 1280 × 800, this machine, other sessions'
   work possibly running]: the overlay 5.6-5.8 ms a frame while aimed, the 3D lens
