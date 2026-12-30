@@ -39,8 +39,9 @@ In 1 and 2 part is answered [observed: #10426, `p116a`, `p116b`]: one that only 
 player has them as its combat target, draws and closes in. A gun is not fired until the player has
 been detected once [observed: `p210c`, `p210d`, 5 of 5 fights]. **Open**: does it strike with a
 melee weapon, and does it run, while `GetDetected player` still reads 0; does it fire once the
-player hits it, or a comrade that detects them calls it; does a gunman fire at an **NPC** it has
-only noticed.
+player hits it, or a comrade that detects them calls it, or a comrade detects them while it
+already fights; does a gunman fire at an **NPC** it has only noticed; does a **turret**, which
+cannot come nearer, fire at a cloaked player who stands still in its view and is never detected.
 
 Sample A's `GetDetectionValue`, `GetDetected`, `IsInCombat`, `GetCombatTarget`, `IsWeaponOut` and
 position. Report for each trial the value in the last sample before the fight began, the time it

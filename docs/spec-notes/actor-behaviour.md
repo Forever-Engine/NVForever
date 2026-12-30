@@ -424,8 +424,9 @@ measure: observer check 9907-detection-terms-left.
     an NPC with a pistol and a cloaked player: 5 of 5 fights without a shot in 5 to 8 s with the
     weapon out, three of them coming up to about 800 to 950 units; the first shot 0.7 to 1.1 s
     after the detection; after a short detection 26 and 50 shots]. Until #10426 it fired at once.
-    Being hurt by them or called to a comrade's fight lets it fire as well [design: not
-    measured]. A blow does not wait, nor a gun with an NPC as the target [design: neither was
+    Being hurt by them (one with only a grudge too), a script's order, or a comrade's call that
+    brings it into the fight lets it fire as well; one that already fights is not freed by a
+    comrade that detects them, and waits for its own detection [design: none of it measured]. A blow does not wait, nor a gun with an NPC as the target [design: neither was
     measured; with a knife they drew and came, and gave up at about 760 to 910 units]. A shot landing beside an actor counts under a cloak
     too [hypothesis: observer check 10122-how-near-a-shot-lands].
   - Earlier captures, one Powder Ganger in daylight, 2026-12-24, showed no fight with a

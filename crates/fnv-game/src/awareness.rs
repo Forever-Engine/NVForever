@@ -373,7 +373,7 @@ pub struct Awareness {
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub in_sight: BTreeSet<FormId>,
     /// The players it fights for noticing them alone (`cloaked_in_the_open`), whom it has not
-    /// detected yet, been hurt by or been called to: a gun does not fire at one
+    /// detected yet, been hurt by, been called to or been ordered against: a gun does not fire at one
     /// ([`Awareness::only_notices`], #10426).
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub undetected: BTreeSet<FormId>,
@@ -1845,7 +1845,7 @@ impl Game<'_> {
         a.at = me.or(a.at);
         if detected {
             a.undetected.remove(&target);
-        } else if by_notice && a.targets.get(&target).is_none_or(|x| x.detected.is_none()) {
+        } else if by_notice && a.targets.get(&target).is_none_or(|x| x.detected.is_none()) && !a.alarms.iter().any(|x| x.owner == target && x.cause == Cause::Hurt) {
             a.undetected.insert(target);
         }
         a.observe(target, det, at, now, &t);
@@ -2109,7 +2109,10 @@ impl Game<'_> {
         }
         let t = self.awareness_timers();
         let now = self.time;
-        self.awareness.actors.entry(actor).or_default().alarm(by, at, 0.0, Cause::Hurt, now, &t);
+        let a = self.awareness.actors.entry(actor).or_default();
+        a.alarm(by, at, 0.0, Cause::Hurt, now, &t);
+        // Also for one with a grudge, whom `attack_noticed` leaves to search.
+        a.undetected.remove(&by);
         self.attack_noticed(actor, by, at, Cause::Hurt);
         true
     }
@@ -3009,6 +3012,7 @@ impl Game<'_> {
             }
             a.targets.insert(target, Target { band: Band::Detected, value: STARTED_VALUE, at, detected: Some(now), hidden_since: None });
             a.scripted.insert(target);
+            a.undetected.remove(&target);
         }
         if let Some(c) = a.settle(actor, now, &t, true) {
             self.awareness.changes.push(c);
