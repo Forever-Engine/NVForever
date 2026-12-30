@@ -1293,6 +1293,15 @@ impl Coop {
     /// Discard the old run's positions and action counts. Retire its body too so a
     /// clip already playing cannot continue while we wait for the first new state.
     fn restart_peer(&mut self, id: u8, fighters: &mut Fighters) {
+        if id == 0 {
+            // A crash can change the host epoch without a Restarting message.
+            self.host = None;
+            self.host_place = None;
+            self.scene.heard = None;
+            self.story.host_run = Default::default();
+            self.story.heard.clear();
+            self.progress.heard.retain(|(_, item)| !matches!(nvf_coop::progress::decode(item), Some(nvf_coop::progress::Item::Story(_))));
+        }
         if let Some(p) = self.peers.get_mut(&id) {
             fighters.set_puppet(p.reference(id), None);
             p.undraw();
@@ -3242,6 +3251,11 @@ fn take_events(
     let mut notes = Vec::new();
     let mut refusal: Option<nvf_coop::join_error::JoinError> = None;
     for e in link.events() {
+        if matches!(e, Event::HostRestarting | Event::HostNewRun) {
+            if let Some(rt) = rt.as_deref_mut() {
+                rt.game.coop_gear_due = None;
+            }
+        }
         if let Event::Left(id) | Event::Restarted { id } = &e {
             use nvf_play::coop_tables::game::LISTEN;
             // A new player in the slot has lent no skill and cast no vote.
@@ -3857,6 +3871,7 @@ fn take_events(
                     coop.codemod.rel_resets.push(*id);
                     // A guest's game started again in its slot: its place waits (places.rs).
                     if is_host {
+                        coop.repl.checkpoint_stream_reset(*id);
                         coop.told_again.push(*id);
                         coop.progress.places.started_again(*id);
                     }
@@ -6753,6 +6768,22 @@ mod tests {
             assert_eq!(inbox.len(), 1);
             assert!(audio.set_pipboy(1, Some(43)));
         }
+    }
+
+    #[test]
+    fn a_new_host_epoch_without_a_restart_notice_forgets_the_old_strip_evidence() {
+        let mut coop = Coop::new("Guest".into());
+        coop.host_place = Some((Place::Exterior(1), 0.0));
+        coop.story.host_run.hear_quest(7);
+        coop.story.heard.push(vec![nvf_coop::story::StoryEntry::Dead { base: 1, count: 1 }]);
+        coop.story.host_run.strip_over_since = Some(1.0);
+        let page = nvf_coop::progress::encode_story(&coop.story.heard[0]);
+        coop.progress.heard.push((0, page));
+        coop.restart_peer(0, &mut Fighters::default());
+        assert!(coop.host_place.is_none());
+        assert!(!coop.story.host_run.heard(FormId(7)));
+        assert!(coop.story.heard.is_empty() && coop.progress.heard.is_empty());
+        assert!(coop.story.host_run.strip_over_since.is_none());
     }
 
     #[test]

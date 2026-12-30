@@ -97,6 +97,19 @@ fn the_hosts_strip_and_its_way_out_are_told_once_each() {
 }
 
 #[test]
+fn a_valley_strip_that_moves_nothing_does_not_disarm_the_party() {
+    let mut f = fixture();
+    f.data.edids.insert("hvstripcontainer".into(), STASH);
+    let mut g = host(&f);
+    g.strip_containers = Some([STASH].into());
+    g.world.set_quest_object(GEAR, true);
+    run(&mut g, "player.RemoveAllItems TestStashRef");
+    assert_eq!(count(&mut g, ME, GEAR), 3);
+    assert!(g.coop_checkpoints.is_empty());
+    assert!(g.coop_checkpoint_holds.contains(&STASH), "opening it still returns local guest holds");
+}
+
+#[test]
 fn a_host_that_loaded_since_the_strip_still_tells_its_way_out() {
     let f = fixture();
     let mut g = host(&f);

@@ -278,7 +278,7 @@ pub struct ClaimLedger {
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub markers: BTreeSet<FormId>,
     /// Stages whose item hand-outs this character took live in another player's world
-    /// (`Game::take_coop_gift_as`): their replay owes nothing.
+    /// (`Game::take_coop_gift_as`). A kept bunker strip can also have individual receipts.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub given: BTreeMap<FormId, BTreeSet<i32>>,
     /// The item lines a replayed stage's result script would have run on the player and
@@ -556,10 +556,28 @@ impl Game<'_> {
     /// items its own story hands out there].
     pub(crate) fn coop_owe(&mut self, line: OwedLine) {
         let Some((q, stage)) = self.coop_rewards.stage else { return };
-        if !self.coop_replaying || self.player.claims.given.get(&q).is_some_and(|g| g.contains(&stage)) {
+        if !self.coop_replaying {
             return;
         }
         let item = line.item();
+        // Caps go through completion awards. A spent balance is not a missing gift.
+        if item == crate::coop_rewards::CAPS {
+            return;
+        }
+        let bunker = self.coop_dead_money_hold().filter(|_| stage == 5 && self.data.by_edid("NVDLC01MQ01") == Some(q));
+        let receipts = &self.coop_checkpoint_handed;
+        if bunker.is_some() && receipts.contains(&(item, q, stage)) {
+            return;
+        }
+        // Older saves without individual receipts still use the whole-stage marker.
+        let individual = bunker.is_some() && receipts.iter().any(|&(_, quest, s)| (quest, s) == (q, stage));
+        if !individual {
+            let given = self.player.claims.given.get(&q).is_some_and(|g| g.contains(&stage));
+            let recorded = bunker.and_then(|c| self.coop_checkpoint_gear.get(&c)).is_some_and(|gear| gear.iter().any(|&(id, _)| id == item));
+            if given || recorded {
+                return;
+            }
+        }
         let owed_already = self.player.claims.owed.get(&q).and_then(|o| o.get(&stage)).is_some_and(|l| l.iter().any(|o| o.item() == item));
         let wanted = match line {
             OwedLine::Equip { .. } => owed_already,
@@ -577,22 +595,36 @@ impl Game<'_> {
         if self.coop_replaying {
             return 0;
         }
-        let Some(lines) = self.coop_forget_owed(q, stage) else { return 0 };
+        let Some(mut lines) = self.coop_forget_owed(q, stage) else { return 0 };
+        // A save from before the cap filter can already contain these lines.
+        lines.retain(|line| line.item() != crate::coop_rewards::CAPS);
         use crate::functions::{items, Args, Ctx};
         use fnv_script::vm::{ArgValue, Value};
         let ctx = Ctx { unit: "co-op: owed hand-out".into(), opcode: 0, on: Some(FormId::PLAYER_REF), self_ref: None, action_ref: None, quest: Some(q), inst: None, in_condition: false };
         let num = |n: f64| ArgValue::Value(Value::Num(n));
         let flag = |b: bool| ArgValue::Value(Value::Num(if b { 1.0 } else { 0.0 }));
         let outer = self.coop_rewards.stage.replace((q, stage));
+        let locker = self.coop_dead_money_hold().filter(|_| stage == 5 && self.data.by_edid("NVDLC01MQ01") == Some(q));
         for line in &lines {
             let form = ArgValue::Value(Value::Ref(line.item().0));
             let r = match *line {
-                OwedLine::Add { count, silent, .. } => items::add_item(self, &ctx, &Args(&[form, num(f64::from(count)), flag(silent)])),
+                OwedLine::Add { count, silent, .. } => items::add_owed_item(self, &ctx, &Args(&[form, num(f64::from(count)), flag(silent)])),
                 OwedLine::AddHealth { count, health, hidden, .. } => items::add_item_health_percent(self, &ctx, &Args(&[form, num(f64::from(count)), num(health), flag(hidden)])),
                 OwedLine::Equip { no_unequip, hidden, .. } => items::equip_item(self, &ctx, &Args(&[form, flag(no_unequip), flag(hidden)])),
             };
             if let Err(e) = r {
                 tracing::warn!("co-op: an owed hand-out of {q} stage {stage} did not run: {line:?}: {e}");
+            } else if let Some(c) = locker {
+                // A subsequent guest load must not lend spent arrival gear again.
+                let count = match *line {
+                    OwedLine::Add { count, .. } | OwedLine::AddHealth { count, .. } => count,
+                    OwedLine::Equip { .. } => continue,
+                };
+                let item = line.item();
+                if count > 0 && self.world.item_count(FormId::PLAYER_REF, item).unwrap_or(0) > 0 {
+                    self.coop_checkpoint_handed.insert((item, q, stage));
+                    self.coop_checkpoint_gear.entry(c).or_default().push((item, count));
+                }
             }
         }
         self.coop_rewards.stage = outer;
@@ -635,12 +667,13 @@ impl Game<'_> {
         // Only a character that left stripped: one that was elsewhere while its host set
         // the stage holds no strip, stays where its own game was and gets the stage's
         // items at its own fountain ([`Game::coop_pay_owed`]).
-        if self.coop_checkpoint_gear.is_empty() && self.coop_dead_money_hold().is_none() {
+        if self.coop_dead_money_hold().is_none() {
             return;
         }
-        // Collared and in its gear already: the fountain's SetStage owes it nothing.
+        // A save can land after the claim but before the first hand-out.
+        // This arrival replaces the fountain. Pay only lines still owed.
         if let Some(bunker) = self.data.by_edid("NVDLC01MQ01") {
-            self.coop_forget_owed(bunker, 5);
+            self.coop_pay_owed(bunker, 5);
         }
         let Some(marker) = self.data.by_edid("DLC01StartMarker") else { return };
         match crate::functions::refs::move_ref(self, FormId::PLAYER_REF, marker, [0.0; 3]) {
@@ -710,9 +743,6 @@ impl Game<'_> {
                 lines.push(fnv_util::words::trf("From co-op: {name}", &[("name", &name)]));
             }
         }
-        if arrives {
-            self.coop_arrive_in_the_villa();
-        }
         // The character's own acts' reputation in claimed quests (coop-shared-progress.md §3.6).
         for (r, axes) in reputation {
             for (axis, d) in axes.into_iter().enumerate().filter(|(_, d)| *d != 0.0) {
@@ -722,6 +752,9 @@ impl Game<'_> {
         }
         self.coop_replaying = false;
         self.player.claims.live.clear();
+        if arrives {
+            self.coop_arrive_in_the_villa();
+        }
         lines
     }
 

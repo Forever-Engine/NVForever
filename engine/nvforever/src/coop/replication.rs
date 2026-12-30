@@ -171,6 +171,20 @@ impl Repl {
         self.strips_told.remove(&id);
     }
 
+    fn skip_checkpoint(&self, game: &fnv_game::Game<'_>, c: FormId, code: i32, here: Option<u32>) -> bool {
+        // A door verdict may still be waiting for guest_door this frame.
+        let weapon = fnv_game::coop::is_typed_weapon_check(code);
+        let pending = weapon && here.is_some_and(|cell| self.door_verdicts.contains(&(c.0, cell)));
+        let held = if weapon { game.coop_weapons_checked(c) } else { game.coop_checked.contains_key(&c) };
+        pending || super::checkpoint::skip_host_part(held, self.host_held.contains(&c.0))
+    }
+
+    /// A Hello discards even accepted items that were still in flight.
+    pub(super) fn checkpoint_stream_reset(&mut self, id: u8) {
+        self.doors.forget(id);
+        self.strips_told.remove(&id);
+    }
+
     /// The host's: guest `id` follows the strip at `container` as this world has it
     /// ([`super::checkpoint::strips_in_step`]).
     pub(super) fn strip_in_step(&mut self, id: u8, container: u32, stripped: bool) {
@@ -1710,8 +1724,6 @@ fn host_side(coop: &mut Coop, sim: &mut nvf_play::sim::SimState, mut script: Opt
         match e {
             Event::RelReset { id } => {
                 r.rules_sent = None;
-                // A give-back on its way in the old stream is lost: its strips are looked at again.
-                r.strips_told.remove(&id);
                 r.hit_companions_sent = None;
                 r.games_sent = None;
                 r.loot.stream_restarted(id);
@@ -2590,10 +2602,7 @@ fn guest_side(commands: &mut Commands, coop: &mut Coop, sim: &mut nvf_play::sim:
                             } else {
                                 // Already handed over at the door on the host's verdict (`checkpoint::guest_door`): its
                                 // own Sneak list stands, not the host's.
-                                // An earlier verdict can still be waiting for guest_door this frame.
-                                let pending_door = fnv_game::coop::is_typed_weapon_check(code)
-                                    && loc.and_then(|l| l.interior).is_some_and(|cell| r.door_verdicts.contains(&(container, cell)));
-                                let had = pending_door || super::checkpoint::skip_host_part(rt.game.coop_checked.contains_key(&c), r.host_held.contains(&container));
+                                let had = r.skip_checkpoint(&rt.game, c, code, loc.and_then(|l| l.interior));
                                 if code > 0 && !had {
                                     r.host_held.insert(container);
                                     r.held_typed.entry(container).or_insert(super::checkpoint::Held::Fresh);
@@ -4896,6 +4905,18 @@ mod tests {
         assert!(gone_health(&shadow, &drawn).is_empty(), "once");
     }
 
+    #[test]
+    fn a_stream_reset_rechecks_a_door_without_waiting_for_another_entry() {
+        let mut r = Repl::default();
+        let guests = [(1, Place::Interior(7)), (2, Place::Interior(8))];
+        assert_eq!(r.doors.entered(&guests, &[1, 2]), [(1, 7), (2, 8)]);
+        r.strips_told.extend([1, 2]);
+        r.checkpoint_stream_reset(1);
+        assert_eq!(r.doors.entered(&guests, &[1, 2]), [(1, 7)]);
+        assert!(r.doors.entered(&guests, &[1, 2]).is_empty());
+        assert_eq!(r.strips_told, BTreeSet::from([2]));
+    }
+
     /// A host's load can put it before a strip its guests still hold gear from: that gear comes
     /// back at once, and with the host still stripped it comes back with the host's.
     #[test]
@@ -6091,8 +6112,31 @@ mod tests {
     }
 
     #[test]
+    fn a_nonweapon_deposit_leaves_the_door_and_party_checks_due() {
+        let mut world = checkout_world(false);
+        let mut script = world.remove_resource::<nvf_play::script::ScriptState>().unwrap();
+        let rt = script.rt.as_mut().unwrap();
+        let mut sim = world.resource_mut::<nvf_play::sim::SimState>();
+        nvf_play::script::with_world(rt, &mut sim, |rt| {
+            let g = &mut rt.game;
+            let locker = FormId(0x30);
+            assert_eq!(g.coop_check_out(locker), 1);
+            assert_eq!(g.coop_check_in(locker, 41, None), 0);
+            assert!(g.coop_checked.contains_key(&locker));
+            let held = g.coop_weapons_checked(locker);
+            assert_eq!(checkpoint::door_verdict(Some(1), 1, held), checkpoint::Verdict::HandOver);
+            let repl = Repl::default();
+            assert!(!repl.skip_checkpoint(g, locker, 40, Some(1)));
+            assert!(repl.skip_checkpoint(g, locker, -1, Some(1)));
+            assert_eq!(g.coop_check_in(locker, 40, None), 1);
+            assert!(repl.skip_checkpoint(g, locker, 40, Some(1)));
+        });
+    }
+
+    #[test]
     fn a_respawn_returns_weapons_only_after_leaving_the_original_interior() {
         let mut world = checkout_world(false);
+        world.resource_mut::<Coop>().placed = true;
         assert_eq!(checkout_frame(&mut world, Some(true)), 0);
         let here = Place::Interior(1);
         checkpoint::respawning(&mut world.resource_mut::<Coop>().repl.held_typed, here, here);
@@ -6116,6 +6160,21 @@ mod tests {
         assert_eq!(checkout_frame(&mut world, Some(false)), 1);
         let g = &world.resource::<nvf_play::script::ScriptState>().rt.as_ref().unwrap().game;
         assert!(g.coop_checked.is_empty() && g.coop_skip_weapon_checks);
+    }
+
+    #[test]
+    fn a_solo_visit_does_not_queue_a_party_for_the_next_session() {
+        use bevy::ecs::system::RunSystemOnce;
+        use nvf_play::script::ScriptState;
+        let mut world = checkout_world(false);
+        {
+            let mut script = world.resource_mut::<ScriptState>();
+            let g = &mut script.rt.as_mut().unwrap().game;
+            g.coop_guest = false;
+            g.coop_checkpoints.push((FormId(0x30), 40, None, false));
+        }
+        world.run_system_once_with(checkpoint::guest_checkout, (false, None)).unwrap();
+        assert!(world.resource::<ScriptState>().rt.as_ref().unwrap().game.coop_checkpoints.is_empty());
     }
 
     #[test]
@@ -6231,6 +6290,42 @@ mod tests {
         assert!(sent.iter().all(|(_, effect)| matches!(effect, Effect::Checkpoint { container: 0x30, back: true, .. })));
         assert!(r.checkpoint_returns(g, FormId(0x31), &[1, 2]).is_empty());
         assert!(r.parties.give_back(locker.0).is_empty());
+    }
+
+    #[test]
+    fn an_agreed_rejoin_waits_for_placement_before_counting_an_exit() {
+        let mut world = checkout_world(false);
+        world.resource_mut::<nvf_play::Location>().interior = None;
+        assert_eq!(checkout_frame(&mut world, Some(true)), 0);
+        world.resource_mut::<Coop>().placed = true;
+        world.resource_mut::<nvf_play::Location>().interior = Some(1);
+        assert_eq!(checkout_frame(&mut world, Some(true)), 0);
+        world.resource_mut::<nvf_play::Location>().interior = None;
+        assert_eq!(checkout_frame(&mut world, Some(true)), 1);
+    }
+
+    #[test]
+    fn a_failed_join_replays_the_bunker_claim_before_solo_checkout() {
+        use bevy::ecs::system::RunSystemOnce;
+        use fnv_game::coop_joint::ClaimedStage;
+        use nvf_play::script::ScriptState;
+        let (entry, exit, locker) = (FormId(0x0100_D101), FormId(0x0100_D102), FormId(0x0100_D103));
+        let mut script = ScriptState::over_plugins_with(&[], |data| {
+            let mut def = fnv_game::quest::QuestDef { form: entry, ..Default::default() };
+            def.stages.insert(5, Vec::new());
+            data.quests.insert(entry, def);
+            data.edids.insert("nvdlc01mq01".into(), entry);
+            data.edids.insert("nvdlc01mq03".into(), exit);
+            data.edids.insert("nvdlc01playerequipmentcontainerref".into(), locker);
+        });
+        script.rt.as_mut().unwrap().game.player.claims.stages.entry(entry).or_default().push(ClaimedStage { stage: 5, line: None });
+        let mut world = checkout_world_with(script, locker, true);
+        world.resource_mut::<ScriptState>().rt.as_mut().unwrap().game.coop_guest = false;
+        world.resource_mut::<Coop>().joining = nvf_play::lobby::Joining::Failed("timeout".into());
+        world.run_system_once_with(checkpoint::guest_checkout, (false, None)).unwrap();
+        let g = &world.resource::<ScriptState>().rt.as_ref().unwrap().game;
+        assert!(g.player.claims.stages.is_empty() && g.coop_strip_kept_on_solo_load());
+        assert!(g.coop_checked.contains_key(&locker));
     }
 
     #[test]

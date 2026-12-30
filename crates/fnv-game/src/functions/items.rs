@@ -133,10 +133,15 @@ pub fn add_item(g: &mut Game, ctx: &Ctx, a: &Args) -> Result<Value, String> {
         }
         return none();
     }
-    story_items(g, ctx, |g| add_item_now(g, ctx, a))
+    story_items(g, ctx, |g| add_item_now(g, ctx, a, false))
 }
 
-fn add_item_now(g: &mut Game, ctx: &Ctx, a: &Args) -> Result<Value, String> {
+// Resolve mutable form lists when the stage pays, just as for an ordinary AddItem.
+pub(crate) fn add_owed_item(g: &mut Game, ctx: &Ctx, a: &Args) -> Result<Value, String> {
+    story_items(g, ctx, |g| add_item_now(g, ctx, a, true))
+}
+
+fn add_item_now(g: &mut Game, ctx: &Ctx, a: &Args, owed: bool) -> Result<Value, String> {
     let to = ctx.subject()?;
     let count = a.int(1)?;
     if count == 0 {
@@ -144,6 +149,9 @@ fn add_item_now(g: &mut Game, ctx: &Ctx, a: &Args) -> Result<Value, String> {
     }
     let silent = hide_flag(a, 2);
     for item in items(g, a.form(0)?) {
+        if owed && item == crate::coop_rewards::CAPS {
+            continue;
+        }
         // A weapon or armour given by AddItem comes at 99.9% of its health [observed: the
         // peer's jip-fifth rows, a 10mm pistol 79.92 of 80, leather armour 149.85 of 150].
         let added = match g.data.sig(item) {
@@ -348,7 +356,11 @@ fn remove_all_items_now(g: &mut Game, ctx: &Ctx, a: &Args) -> Result<Value, Stri
             // those give a guest's gear back when they are opened, so a call with a target the
             // scan cannot name (a mod's stash in a variable) takes no guest's gear.
             if from == FormId::PLAYER_REF && to != from && !g.coop_guest && g.coop_effects.is_some() && g.is_strip_container(to) {
-                g.coop_checkpoints.push((to, -1, None, false));
+                // An empty Valley locker starts no party. Still tell guests
+                // when it opens, since their own script may have taken gear.
+                if !moved.is_empty() || g.data.by_edid("HVStripContainer") != Some(to) {
+                    g.coop_checkpoints.push((to, -1, None, false));
+                }
                 g.coop_checkpoint_holds.insert(to);
             }
             for &(item, count) in &moved {
@@ -641,7 +653,7 @@ fn remove_all_typed_items_now(g: &mut Game, ctx: &Ctx, a: &Args) -> Result<Value
             if code == -1 && (g.coop_skip_weapon_checks || g.is_strip_container(container)) {
                 return none();
             }
-            if crate::coop::is_typed_weapon_check(code) && g.coop_checked.contains_key(&container) && !g.coop_nonweapon_only.contains(&container) {
+            if crate::coop::is_typed_weapon_check(code) && g.coop_weapons_checked(container) {
                 return none();
             }
             g.coop_check_in(container, code, except_list);
@@ -650,11 +662,23 @@ fn remove_all_typed_items_now(g: &mut Game, ctx: &Ctx, a: &Args) -> Result<Value
         if to == Some(FormId::PLAYER_REF) && guest_checkpoint_return(g, ctx, from) {
             return none();
         }
-    } else if code != 0 {
+    }
+    if guest_hand_over_refused(g, from, to) {
+        return none();
+    }
+    let except = except_list.map(|l| super::refs::list_members(g, l)).unwrap_or_default();
+    let how = RemoveAll { to, retain: a.num_or(1, 0.0) != 0.0, silent: hide_flag(a, 2), code, except, quest_items: false, unplayable: false };
+    // A bad weapon locker must fail before taking the host's first stack.
+    let locker = to.filter(|_| !g.coop_guest && from == FormId::PLAYER_REF && crate::coop::is_typed_weapon_check(code));
+    if let Some(dest) = locker.filter(|_| g.coop_effects.is_some()) {
+        g.world.inventory_mut(dest).map_err(|e| e.to_string())?;
+    }
+    remove_all(g, from, &how)?;
+    if !g.coop_guest && code != 0 {
         // Co-op: the player's weapons put away (a checkpoint's container) are put away for
         // the guests too. Only weapons: code -1 (a mod's stash of everything) would read as
         // the story's strip ([`remove_all_items`]).
-        if let Some(to) = to.filter(|_| from == FormId::PLAYER_REF && crate::coop::is_typed_weapon_check(code)) {
+        if let Some(to) = locker {
             g.coop_checkpoints.push((to, code, except_list, false));
             g.coop_checkpoint_holds.insert(to);
         }
@@ -665,12 +689,6 @@ fn remove_all_typed_items_now(g: &mut Game, ctx: &Ctx, a: &Args) -> Result<Value
             g.coop_checkpoints.push((from, -1, None, true));
         }
     }
-    if guest_hand_over_refused(g, from, to) {
-        return none();
-    }
-    let except = except_list.map(|l| super::refs::list_members(g, l)).unwrap_or_default();
-    let how = RemoveAll { to, retain: a.num_or(1, 0.0) != 0.0, silent: hide_flag(a, 2), code, except, quest_items: false, unplayable: false };
-    remove_all(g, from, &how)?;
     own_checkpoint_back(g, from, to);
     none()
 }
@@ -1044,6 +1062,22 @@ mod add_item_to_leveled_list_tests {
     }
 
     #[test]
+    fn an_invalid_weapon_locker_takes_nothing_and_announces_nothing() {
+        use fnv_script::vm::ArgValue;
+        let f = fixture();
+        let mut g = game(&f);
+        g.coop_effects = Some(Vec::new());
+        let (me, weapon) = (FormId::PLAYER_REF, FormId(0x916));
+        g.world.add_item(me, weapon, 1).unwrap();
+        let ctx = Ctx { unit: "test".into(), opcode: 0, on: Some(me), self_ref: None, action_ref: None, quest: None, inst: None, in_condition: false };
+        let num = |v| ArgValue::Value(Value::Num(v));
+        let args = [ArgValue::Value(Value::Ref(0xBAD)), num(0.0), num(1.0), num(40.0)];
+        assert!(remove_all_typed_items(&mut g, &ctx, &Args(&args)).is_err());
+        assert_eq!(g.world.item_count(me, weapon).unwrap(), 1);
+        assert!(g.coop_checkpoints.is_empty() && g.coop_checkpoint_holds.is_empty());
+    }
+
+    #[test]
     fn a_failed_host_strip_does_not_queue_a_guest_checkpoint() {
         use fnv_script::vm::ArgValue;
 
@@ -1051,6 +1085,7 @@ mod add_item_to_leveled_list_tests {
         let mut g = game(&f);
         g.coop_effects = Some(Vec::new());
         let target = FormId(0x0BAD);
+        g.strip_containers = Some([target].into());
         let ctx = Ctx { unit: "test".into(), opcode: 0x10AD, on: Some(FormId::PLAYER_REF), self_ref: None, action_ref: None, quest: None, inst: None, in_condition: false };
         let args = [ArgValue::Value(Value::Ref(target.0))];
         assert!(remove_all_items(&mut g, &ctx, &Args(&args)).is_err());

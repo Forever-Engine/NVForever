@@ -1952,6 +1952,11 @@ impl Game<'_> {
     /// (`crate::coop_story::CoopStory::locked`) [design]. A loaded game knows none of its
     /// hand-outs: its checkpoint's gear that is locked on the host counts as just taken, once.
     pub fn coop_wear_hand_outs(&mut self, host: &[(FormId, bool)]) {
+        self.coop_wear_hand_outs_in_scene(host, true);
+    }
+
+    /// A full wire list may omit a worn item. Only a complete list proves absence.
+    pub fn coop_wear_hand_outs_in_scene(&mut self, host: &[(FormId, bool)], complete: bool) {
         use crate::functions::{items, Args, Ctx};
         use fnv_script::vm::{ArgValue, Value};
         use fnv_sim::world::EquipLock;
@@ -1959,13 +1964,17 @@ impl Game<'_> {
         let now = self.time;
         self.coop_hand_outs_new.retain(|_, at| (now - *at).abs() <= HAND_OUT_WORN_WAIT);
         let gear: BTreeSet<FormId> = self.coop_checkpoint_gear.values().flatten().map(|(item, _)| *item).collect();
-        let first = !self.coop_gear_checked && host.iter().any(|(item, locked)| *locked && gear.contains(item));
+        // Older hosts send an empty worn list even when the collar is still on.
+        let first = !self.coop_gear_checked && !self.coop_skip_weapon_checks
+            && (gear.iter().any(|&item| self.world.equip_lock(me, item) == Some(EquipLock::NoUnequip))
+                || host.iter().any(|(item, locked)| *locked && gear.contains(item)));
         if first {
             self.coop_gear_checked = true;
-            for &(item, _) in host.iter().filter(|(item, locked)| *locked && gear.contains(item)) {
+            // A loaded lock may already be absent from the host's first scene.
+            for &item in &gear {
                 if self.world.equip_lock(me, item) == Some(EquipLock::NoUnequip) {
                     self.coop_hand_outs_locked.insert(item, now);
-                } else if self.world.item_count(me, item).unwrap_or(0) > 0 {
+                } else if host.contains(&(item, true)) && self.world.item_count(me, item).unwrap_or(0) > 0 {
                     self.coop_hand_outs_new.insert(item, now);
                 }
             }
@@ -1995,6 +2004,12 @@ impl Game<'_> {
         }
         if first {
             self.coop_log_gear(&gear);
+        }
+        if !complete {
+            for at in self.coop_hand_outs_locked.values_mut() {
+                *at = now;
+            }
+            return;
         }
         let gone: Vec<FormId> = self.coop_hand_outs_locked.iter().filter(|(_, at)| (now - **at).abs() > HAND_OUT_GONE).map(|(item, _)| *item).collect();
         for item in gone {
@@ -2232,6 +2247,11 @@ pub fn is_typed_weapon_check(code: i32) -> bool {
 /// Guests follow the host's checkpoints and can also run a local weapon check
 /// (the Tops, SCPT 0x001287E2), using the same per-container store.
 impl Game<'_> {
+    /// Other types in a local multi-part deposit do not satisfy a weapon check.
+    pub fn coop_weapons_checked(&self, container: FormId) -> bool {
+        self.coop_checked.contains_key(&container) && !self.coop_nonweapon_only.contains(&container)
+    }
+
     /// Hand over this player's items of form type `code` (-1: all), but those in
     /// `except` (a form list), to checkpoint `container`; what it took, counted.
     pub fn coop_check_in(&mut self, container: FormId, code: i32, except: Option<FormId>) -> i32 {
@@ -2258,8 +2278,10 @@ impl Game<'_> {
         let carried = stacks.len();
         let (mut other_type, mut kept) = (0, 0);
         for (item, n) in stacks {
-            let Some(it) = forms.item(item) else { continue };
-            if it.non_playable_biped() || except.contains(&item) || self.world.is_quest_item(item) {
+            if forms.item(item).is_none() {
+                continue;
+            }
+            if self.world.effective_non_playable_biped(item) || except.contains(&item) || self.world.is_quest_item(item) {
                 kept += 1;
                 continue;
             }
@@ -2526,10 +2548,18 @@ impl Game<'_> {
     /// Whether this guest is stripped in the host's Dead Money, past the stage that hands the
     /// gear out and before the way out, and that gear was due [`GEAR_LATE`] ago.
     pub fn coop_gear_missing(&mut self) -> bool {
+        self.coop_gear_missing_in_run(|_| true)
+    }
+
+    /// The engine keeps the previous story on screen during a host reload.
+    /// Only stages sent by this run may start or stop the loan timer.
+    pub fn coop_gear_missing_in_run(&mut self, heard: impl Fn(FormId) -> bool) -> bool {
+        let done = |edid: &str, stage: i32| self.data.by_edid(edid).is_some_and(&heard) && self.coop_host_stage_done(edid, stage);
         let inside = self.coop_guest
+            && !self.coop_skip_weapon_checks
             && self.coop_dead_money_hold().is_some()
-            && self.coop_host_stage_done("NVDLC01MQ01", BUNKER_STAGE)
-            && !self.coop_host_stage_done("NVDLC01MQ03", WAY_OUT_STAGE);
+            && done("NVDLC01MQ01", BUNKER_STAGE)
+            && !done("NVDLC01MQ03", WAY_OUT_STAGE);
         if !inside {
             self.coop_gear_due = None;
             return false;
@@ -2574,7 +2604,12 @@ impl Game<'_> {
     /// no soft locks]. The list is the stage's own script's ([`stage_hand_outs_of`]). Once: what
     /// it was handed before does not come again.
     pub fn coop_lend_missing_gear(&mut self) {
-        if !self.coop_gear_missing() {
+        self.coop_lend_missing_gear_in_run(|_| true);
+    }
+
+    /// As above, restricted to the quests heard from the current host run.
+    pub fn coop_lend_missing_gear_in_run(&mut self, heard: impl Fn(FormId) -> bool) {
+        if !self.coop_gear_missing_in_run(heard) {
             return;
         }
         self.coop_gear_due = Some(f64::INFINITY);
@@ -2641,6 +2676,9 @@ impl Game<'_> {
             }
             if take > 0 {
                 self.coop_take_gear_back(item, take, false);
+            } else {
+                // Only the grant remains. It must stop following the host too.
+                self.coop_release_grant(item);
             }
             if let Some(gear) = self.coop_checkpoint_gear.get_mut(&container) {
                 gear.retain(|(id, _)| *id != item);
@@ -2672,6 +2710,15 @@ impl Game<'_> {
         self.coop_finish_check_out(container)
     }
 
+    fn coop_release_grant(&mut self, item: FormId) {
+        // A delayed worn list must not equip or relock a released grant.
+        self.coop_hand_outs_new.remove(&item);
+        self.coop_hand_outs_locked.remove(&item);
+        if self.coop_story_gear.remove(&item).is_some() || self.coop_guest {
+            let _ = self.world.lock_equip(FormId::PLAYER_REF, item, None);
+        }
+    }
+
     fn coop_finish_check_out(&mut self, container: FormId) -> i32 {
         let me = FormId::PLAYER_REF;
         // What the checkpoint's story handed this player and the host's story did not take
@@ -2689,12 +2736,7 @@ impl Game<'_> {
                 tracing::info!("co-op: the add-on's gear taken back: {} x{}: the checkpoint {container} gives this player's items back", self.data.name(item), n.max(1));
                 continue;
             }
-            // A delayed worn list must not equip or relock a released grant.
-            self.coop_hand_outs_new.remove(&item);
-            self.coop_hand_outs_locked.remove(&item);
-            if self.coop_story_gear.remove(&item).is_some() || self.coop_guest {
-                let _ = self.world.lock_equip(me, item, None);
-            }
+            self.coop_release_grant(item);
             if self.world.item_count(me, item).unwrap_or(0) > 0 {
                 tracing::info!("co-op: {} is this player's now: the checkpoint {container} gives its items back", self.data.name(item));
             }

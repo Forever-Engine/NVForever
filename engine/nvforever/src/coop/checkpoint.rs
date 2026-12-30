@@ -153,7 +153,14 @@ impl Parties {
         }
         let members: BTreeSet<u8> = guests.iter().filter(|&&(id, p)| p == place && answers(code, id, sharing)).map(|(id, _)| *id).collect();
         let out = members.iter().map(|&id| (id, Effect::Checkpoint { container, code, except, back: false })).collect();
-        self.0.retain(|p| !(p.container == container && p.code == code && p.except == except && p.members.is_empty()));
+        // Replace the greeting, not the obligation to return earlier deposits.
+        // Someone absent this time may come back during the new window.
+        if let Some(i) = self.0.iter().position(|p| p.container == container && p.code == code && p.except == except && p.place == place && p.at.is_finite()) {
+            let previous = self.0.remove(i);
+            for &id in previous.members.difference(&members) {
+                self.told_of_return(container, id);
+            }
+        }
         self.0.push(Party { container, code, except, at: now, place, members });
         out
     }
@@ -226,7 +233,10 @@ pub(super) struct PendingChecks(BTreeMap<u8, VecDeque<Effect>>);
 
 impl PendingChecks {
     pub fn push(&mut self, id: u8, effect: Effect) {
-        self.0.entry(id).or_default().push_back(effect);
+        let pending = self.0.entry(id).or_default();
+        if pending.back() != Some(&effect) {
+            pending.push_back(effect);
+        }
     }
 
     /// The player in slot `id` left or started its game again: nothing waits for it.
@@ -276,7 +286,8 @@ pub(super) fn party_place(code: i32, now: Option<Place>, was: Option<Place>) -> 
 /// The give-backs a host keeps when no guest is in (to send with the next frame that has one);
 /// the rest of the frame's checks are dropped (nobody to tell).
 pub(super) fn keep_backs(checkpoints: &mut Vec<(FormId, i32, Option<FormId>, bool)>) {
-    checkpoints.retain(|c| c.3);
+    let mut kept = BTreeSet::new();
+    checkpoints.retain(|c| c.3 && kept.insert(c.0));
 }
 
 /// A guest's held containers after this frame: those handed over outdoors that the game has
@@ -629,11 +640,15 @@ pub(super) fn guest_checkout(
     mut script: Option<ResMut<ScriptState>>,
     sim: Option<ResMut<nvf_play::sim::SimState>>,
     (solo, loading, time): (Option<Res<nvf_play::save::SoloBase>>, Option<Res<nvf_play::save::PendingEngine>>, Res<Time>),
-    (mut over_since, mut strip_kept): (Local<Option<f32>>, Local<bool>),
+    (mut strip_kept, corner): (Local<bool>, Option<ResMut<nvf_play::corner_messages::CornerMessages>>),
 ) {
     let (Some(loc), Some(rt), Some(mut sim)) = (loc, script.as_deref_mut().and_then(|s| s.rt.as_mut()), sim) else { return };
     if !is_guest {
         rt.game.coop_skip_weapon_checks = false;
+        // A solo script may use a typed locker. No future session was there.
+        if coop.link.is_none() {
+            rt.game.coop_checkpoints.clear();
+        }
         // A load still being put back: its claimed stages are not replayed into this world
         // yet (`nvf_play::save::replay_claims`, run as the engine part lands), so a guest's
         // save from inside Dead Money's strip would read as one with no shared progression
@@ -650,6 +665,17 @@ pub(super) fn guest_checkout(
             NotGuestBack::Weapons => {
                 coop.repl.held_typed.clear();
                 coop.repl.host_held.clear();
+                // apply_engine defers claims during a carried join. A timeout,
+                // refusal or cancellation can leave us in the restored solo world.
+                let claims = &rt.game.player.claims;
+                if coop.link.is_none() && !rt.game.coop_guest && (!claims.stages.is_empty() || !claims.reputation.is_empty()) {
+                    let lines = nvf_play::script::with_world(rt, &mut sim, |rt| rt.game.replay_claims());
+                    if let Some(mut messages) = corner {
+                        for line in lines {
+                            messages.push(line.into());
+                        }
+                    }
+                }
                 if rt.game.coop_checked.is_empty() && rt.game.coop_checkpoint_gear.is_empty() {
                     return;
                 }
@@ -671,18 +697,22 @@ pub(super) fn guest_checkout(
     // host's world, the load over and the host heard.
     rt.game.coop_skip_weapon_checks = agreed != Some(true);
     if loading.is_some() || coop.handed_off || agreed.is_none() {
-        *over_since = None;
+        coop.story.host_run.strip_over_since = None;
         return;
     }
     let in_hosts_game = solo.as_deref().is_some_and(|s| s.0.is_some()) && !coop.host_lost;
     let host_at = coop.host_place.filter(|_| in_hosts_game).map(|(Place::Interior(at) | Place::Exterior(at), _)| FormId(at));
     let run = &coop.story.host_run;
     let over = host_at.and_then(|at| rt.game.coop_strip_over(at, run.all_heard(), |quest| run.heard(quest)));
-    if let Some(container) = strip_over_for(&mut over_since, over, time.elapsed_secs()) {
+    if let Some(container) = strip_over_for(&mut coop.story.host_run.strip_over_since, over, time.elapsed_secs()) {
         let n = nvf_play::script::with_world(rt, &mut sim, |rt| rt.game.coop_check_out_at_way_out(container));
         log_return(n, || info!("co-op: the host has no strip in force: the checkpoint {container} gives this player's own back: {n} item(s)"));
     }
     let keep = keep_checks(true, agreed);
+    // Until placement this is the character's saved location, not a door out.
+    if keep && !coop.placed {
+        return;
+    }
     // Only weapon holds: whole-gear strip containers give their own back.
     let checked: Vec<u32> = rt.game.coop_weapon_holds().into_iter().map(|c| c.0).collect();
     if nothing_held(keep, checked.len(), coop.repl.held_typed.len()) {
@@ -801,7 +831,7 @@ pub(super) fn guest_door(
     });
     for (container, cell) in std::mem::take(&mut coop.repl.door_verdicts) {
         let c = FormId(container);
-        match door_verdict(loc.interior, cell, rt.game.coop_checked.contains_key(&c)) {
+        match door_verdict(loc.interior, cell, rt.game.coop_weapons_checked(c)) {
             Verdict::Left => info!("co-op: the host's door check for {c} in {} finds this player gone from there: nothing handed over", FormId(cell)),
             Verdict::Held => info!("co-op: the host's door check for {c}: this player's own are held there already, nothing more"),
             Verdict::HandOver => {
@@ -1056,6 +1086,7 @@ mod tests {
     #[test]
     fn a_give_back_with_no_guest_in_is_kept_the_checks_are_not() {
         let mut v = vec![(FormId(BOX), 40, None, false), (FormId(BOX), -1, None, true)];
+        v.push((FormId(BOX), -1, None, true));
         keep_backs(&mut v);
         assert_eq!(v, vec![(FormId(BOX), -1, None, true)]);
     }
@@ -1182,6 +1213,35 @@ mod tests {
         assert_eq!(party_place(-1, Some(below), Some(STREET)), Some(below), "came in from outdoors: where it is now");
         assert_eq!(party_place(-1, Some(below), None), Some(below));
         assert_eq!(party_place(-1, None, Some(STREET)), None, "outdoors: no party");
+    }
+
+    #[test]
+    fn repeated_deposits_do_not_accumulate_parties_or_identical_retries() {
+        let mut parties = Parties::default();
+        let mut pending = PendingChecks::default();
+        for tick in 0..100 {
+            for (id, e) in parties.check(tick as f32, CASINO, BOX, 40, 0, (&[(1, CASINO)], &[])) {
+                pending.push(id, e);
+            }
+            pending.flush(|_, _| false);
+            parties.prune(tick as f32, &[1, 2]);
+        }
+        assert_eq!(parties.0.len(), 1);
+        assert_eq!(pending.0[&1].len(), 1);
+        pending.push(1, Effect::Checkpoint { container: BOX, code: -1, except: 0, back: true });
+        pending.push(1, Effect::Checkpoint { container: BOX, code: 40, except: 0, back: false });
+        assert_eq!(pending.0[&1].len(), 3, "a return separates two checks");
+        assert_eq!(ids(&parties.late(100.0, &[(2, CASINO)], |_, _| false)), [2]);
+        assert_eq!(ids(&parties.give_back(BOX)), [1, 2]);
+    }
+
+    #[test]
+    fn a_renewed_greeting_can_take_an_old_member_again_and_still_owes_absentees() {
+        let mut parties = Parties::default();
+        parties.check(0.0, CASINO, BOX, 40, 0, (&[(1, CASINO), (2, CASINO)], &[]));
+        parties.check(30.0, CASINO, BOX, 40, 0, (&[(3, CASINO)], &[]));
+        assert_eq!(ids(&parties.late(31.0, &[(1, CASINO)], |_, _| false)), [1]);
+        assert_eq!(ids(&parties.give_back(BOX)), [1, 2, 3]);
     }
 
     #[test]
