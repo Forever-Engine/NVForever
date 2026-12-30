@@ -1835,7 +1835,11 @@ at its walk while the target is no more than `CREATURE_RUN_BEYOND` (100 units) b
 it stops, at its run farther off, then all the way there. In the original this told 569 of
 630 choices to walk or run after a blow [observed: combat-rules.md §10.2's recordings of
 2026-12-28]; one distance for all creatures is fitted, and the night stalker there runs from
-nearer too. People run as before.
+nearer too. A target that keeps moving away for over `LEAVING_SECONDS` (1.25 s, longer than a
+blow's push lasts), at half the creature's walk or more, it runs after at any distance
+(`fnv_ai::alert::Leaving`) [design]: those recordings are of a player who stood still, and
+behind one who walked backwards a creature that walked trailed for up to 6 s between its
+blows [observed in NVForever, 2026-12-30]. People run as before.
 
 Median gaps between blows, and blows a minute, with both changes; three fights of 65 s each
 against a standing player not in god mode, and the original's [observed in NVForever,
@@ -1847,14 +1851,14 @@ three fights):
 
 | Creature | Gap before, s | Now | Original | A minute before | Now | Original |
 |---|---|---|---|---|---|---|
-| Deathclaw | 1.33 | 1.61 | 1.63 | 45 | 37 | 36 |
-| Cazador | 1.01 | 1.62 | 1.56 | 47 | 36 | 35 |
-| Fire gecko | 1.34 | 1.66 | 1.76 | 52 | 39 | 34 |
-| Radscorpion | 1.32 | 2.43 | 2.50 | 32 | 25 | 20 |
-| Mole rat | 2.02 | 2.89 | 3.48 | 27 | 17 | 15 |
+| Deathclaw | 1.33 | 1.60 | 1.63 | 45 | 37 | 36 |
+| Cazador | 1.01 | 1.79 | 1.56 | 47 | 36 | 35 |
+| Fire gecko | 1.34 | 1.68 | 1.76 | 52 | 37 | 34 |
+| Radscorpion | 1.32 | 2.44 | 2.50 | 32 | 25 | 20 |
+| Mole rat | 2.02 | 2.90 | 3.48 | 27 | 18 | 15 |
 | Gecko | 0.55 | 2.28 | 2.48 | 61 | 26 | 23 |
-| Giant rat | 2.00 | 2.63 | 2.20 | 24 | 16 | 21 |
-| Night stalker | 2.36 | 2.88 | 2.22 | 24 | 20 | 25 |
+| Giant rat | 2.00 | 2.64 | 2.20 | 24 | 16 | 21 |
+| Night stalker | 2.36 | 2.73 | 2.22 | 24 | 22 | 25 |
 
 The giant rat and the night stalker are now slower than there: their own recovery is long.
 

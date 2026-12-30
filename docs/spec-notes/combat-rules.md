@@ -1290,7 +1290,8 @@ Goodsprings, read from its log [observed in NVForever, 2026-12-24].
   units beyond where its swings begin (gecko at 48 units/s, mole rat 38, giant rat 54), and
   runs from farther off, usually until it is there. That one distance tells 569 of 630 such
   choices; the night stalker often ran from nearer. NVForever:
-  `fnv_ai::alert::creature_pace` [the one distance for all: design].
+  `fnv_ai::alert::creature_pace` [the one distance for all: design]. How it follows a
+  player who keeps walking away was not recorded.
 - **Damage of a hit.** Every blow that was no critical did the same amount: for a creature
   with its own attack, its CREA DATA Damage whole. NVForever does the same. The mutant's
   varied from one spawned mutant to the next (45.2, 49.8; NVForever's did 55.3), never within a
