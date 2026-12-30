@@ -2605,6 +2605,12 @@ Textures2.bsa`, `Fallout - Misc.bsa`, DLC archives]:
   itself, indoors too (`emissive_mult`, `fog::with_emissive_mult`). An actor's clip-driven glow
   map keeps the linear rule and the relative scale; it was not compared.
 
+  The rule holds at every hour [observed, 2026-12-30: jobs of tools/capture/night_light, its
+  `printed/compare.txt`]. Brightest 5 % of the saloon's "OPEN" sign, original / before / with it:
+  (200, 254, 250) / (193, 195, 152) / (213, 244, 206) at 12:00 and (210, 209, 207) /
+  (142, 127, 115) / (205, 185, 142) at 19:50. The saloon's windows, the Tops' and the Vault 21
+  sign, whose lights are out at noon, are the same with and without it there.
+
   Indoors [observed, 2026-12-30: job `indoors` of tools/capture/night_light, noon]: Vault 19's
   image space stores a high value; the brightest part of a security camera's eye is (255, 95,
   43) in the original, (165, 45, 17) in NVForever with the value left out and (255, 107, 63)
