@@ -1614,6 +1614,8 @@ mod tests {
             bridge.apply_actions(&[Phase3aAction::Scope(ScopeEvent::OwnerRetired {
                 owner,
                 reason: fnv_codemod::RetireReason::Unload,
+                targets: Vec::new(),
+                released: Vec::new(),
             })]);
         };
 
