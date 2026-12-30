@@ -71,7 +71,8 @@ Depends on `fnv-esm` and `fnv-world` only.
    as an island for that kind and space until the ground changes, and later searches ask
    the islands first and expand nothing. The first version labelled the whole space
    instead: in the Capital Wasteland that took about 0.2 s each time, also for a goal with
-   a long way round, and again after every change of a door or an obstacle [observed:
+   a long way round (8 to 19 ms before there were labels, 10 to 16 now), and again after
+   every change of a door or an obstacle [observed:
    `fnvtool nav path`, Tale of Two Wastelands, 2026-12-29].
 3. **Across areas** (other spaces, or islands of the same space): the **door route**
    first, a Dijkstra over doors between walkable areas, costed by straight lines between
