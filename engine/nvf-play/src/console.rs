@@ -176,7 +176,7 @@ pub struct ConsoleCall {
 }
 
 impl ConsoleCall {
-    pub(crate) fn programmatic(line: String, selected: Option<u32>) -> Self {
+    pub fn programmatic(line: String, selected: Option<u32>) -> Self {
         Self { line, selected, active_quest: None, origin: CommandOrigin::Programmatic, repl_mode: false }
     }
 }
@@ -3422,7 +3422,7 @@ fn form(rt: &Runtime, s: &str) -> Result<FormId, String> {
 }
 
 /// Run one console line in the script frame.
-pub(crate) fn run_call(rt: &mut Runtime, call: &ConsoleCall) -> ConsoleReply {
+pub fn run_call(rt: &mut Runtime, call: &ConsoleCall) -> ConsoleReply {
     if call.origin.submitted() {
         fnv_game::functions::console::itr_console_command(&mut rt.game, &call.line, call.selected.map(FormId), true);
     }
@@ -3471,7 +3471,7 @@ fn run_line(rt: &mut Runtime, call: &ConsoleCall) -> Result<ConsoleReply, String
         return compiled(&mut rt.game, call, selected);
     }
     if on_name.is_none() {
-        if let Some(lines) = crate::codemods::console_command(rt, &func, args) {
+        if let Some(lines) = crate::codemod_hooks::console_command(rt, &func, args) {
             return Ok(ConsoleReply { lines, ..Default::default() });
         }
     }
@@ -3550,7 +3550,7 @@ fn run_line(rt: &mut Runtime, call: &ConsoleCall) -> Result<ConsoleReply, String
     if call.repl_mode && !tai_alias {
         return compiled(g, call, on);
     }
-    if let Some(result) = rt.codemods.as_deref().and_then(|mods| mods.call(g, &func, args, on)) {
+    if let Some(result) = rt.codemods.as_deref().and_then(|mods| mods.call_script(g, &func, args, on)) {
         return result.map(|line| ConsoleReply { lines: vec![line], ..Default::default() });
     }
     // Decide before calling any host function so a runtime failure never retries a side effect.

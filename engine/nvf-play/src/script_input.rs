@@ -31,7 +31,7 @@ impl Plugin for ScriptInputPlugin {
             .init_resource::<ScriptPadBlock>()
             .init_resource::<MenuPadButtons>()
             .add_message::<MouseWheel>()
-            .configure_sets(PreUpdate, ScriptInputSet.after(bevy::input::InputSystems).after(crate::codemods::FrameBegin).before(crate::pipboy::TouchPointerSet))
+            .configure_sets(PreUpdate, ScriptInputSet.after(bevy::input::InputSystems).after(crate::codemod_hooks::FrameBegin).before(crate::pipboy::TouchPointerSet))
             // [design, #2200] Scripts see consumed switching presses as absent too.
             // Order `sync_script_pad_block` before every filtered ActionPads consumer in PreUpdate
             // (menu translation, binding resolver, ask-hold settling, pointer follow, and ScriptInputSet)
@@ -40,7 +40,7 @@ impl Plugin for ScriptInputPlugin {
                 PreUpdate,
                 sync_script_pad_block
                     .in_set(ScriptPadBlockSet)
-                    .after(crate::codemods::FrameBegin)
+                    .after(crate::codemod_hooks::FrameBegin)
                     .after(crate::script_draw::collect_refreshes)
                     .before(ScriptInputSet)
                     .before(crate::pad::menu_keys)

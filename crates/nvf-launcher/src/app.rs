@@ -289,6 +289,9 @@ pub struct App {
     /// The style in use, and whether it was picked just now (src/app/styles.rs).
     skins: crate::skin::Skins,
     style_retry: bool,
+    /// Custom heading font loader and transition tracker (phase 5, src/app/styles.rs).
+    theme_fonts: styles::ThemeFonts,
+    heading_fonts: crate::fonts::HeadingFonts,
     words: HashMap<&'static str, &'static [&'static str]>,
     lists: HashMap<&'static str, &'static [&'static str]>,
     stored: BTreeMap<String, String>,
@@ -835,6 +838,8 @@ enum PathFor {
     /// The theme editor's Choose…: the background picture, or picture `part`, of the editor that
     /// asked. An answer after it closed is dropped.
     ThemePicture { editor: u64, part: Option<usize> },
+    /// The theme editor's Choose… for a heading font (phase 5).
+    ThemeFont { editor: u64 },
 }
 
 /// What a click on the Home folder row asked for (#6080). Applied after the card is drawn.
@@ -1092,6 +1097,8 @@ impl App {
             pictures: pictures::Pictures::default(),
             skins: crate::skin::Skins::new(crate::skin::STYLES),
             style_retry: false,
+            theme_fonts: styles::ThemeFonts::default(),
+            heading_fonts: crate::fonts::HeadingFonts::default(),
             words: catalog::step_words(),
             lists: catalog::list_choices(),
             stored: BTreeMap::new(),
@@ -2435,7 +2442,7 @@ fn take_links(ctx: &egui::Context) -> Vec<String> {
 
 impl App {
     fn test_shot(&mut self, ctx: &egui::Context) {
-        let loading = self.pictures.loading() || self.skins.loading();
+        let loading = self.pictures.loading() || self.skins.loading() || self.theme_fonts.loading();
         let sources = self.page == Page::CodeMods && self.code_mods.loading();
         let Some((path, frames)) = &mut self.shot else { return };
         // A background picture, a style, or a code-mod source/picture must settle before the
@@ -2487,7 +2494,7 @@ impl App {
                 ui.add(egui::Image::from_bytes("bytes://nvf-logo.png", LOGO).fit_to_exact_size(Vec2::splat(if styled { 42.0 } else { 36.0 })));
                 let title = |ui: &mut egui::Ui| {
                     let p = theme::p();
-                    let name = skin_paint::words(ui, "top_bar", p.panel, p.accent_text, p.text, |ui, ink| ui.label(RichText::new("NVForever").font(crate::fonts::title(22.0)).color(ink)));
+                    let name = skin_paint::words(ui, "top_bar", p.panel, p.accent_text, p.text, |ui, ink| ui.label(RichText::new("NVForever").font(crate::fonts::heading(ui, 22.0)).color(ink)));
                     skin_paint::title_ornament(ui, name.rect);
                 };
                 let mut picker = |ui: &mut egui::Ui| {
@@ -3450,7 +3457,7 @@ fn nav_button(ui: &mut egui::Ui, name: &str, on: bool) -> egui::Response {
     let pad = ui.spacing().button_padding;
     let pad = crate::button_look::look_for(ui, theme::Kind::Tab).and_then(|l| crate::button_look::room(&l, pad, false)).map_or(pad.x, |r| r.0.x);
     let room = ui.available_width() - pad - icon.map_or(pad, |(_, room)| room + 8.0);
-    let (words, font) = fit_button_line(ui.painter(), &theme::heading_text(name), crate::fonts::title(15.0), ink, room);
+    let (words, font) = fit_button_line(ui.painter(), &theme::heading_text(name), crate::fonts::heading(ui, 15.0), ink, room);
     let text = RichText::new(words).font(font).color(ink);
     let b = if icon.is_some() { theme::button(theme::Kind::Tab, (text, egui::Atom::grow())) } else { theme::button(theme::Kind::Tab, text) }
         .on(on)
@@ -6954,6 +6961,7 @@ impl App {
                 None => self.set_launcher_key("Exe", &path.display().to_string()),
             },
             PathFor::ThemePicture { editor, part } => self.picture_chosen(editor, part, path),
+            PathFor::ThemeFont { editor } => self.font_chosen(editor, path),
         }
     }
 

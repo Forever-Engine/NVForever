@@ -1,7 +1,7 @@
 //! Opt-in Native Bevy Mods page (`Page::Mods`) unifying [design: `docs/spec-notes/mcm.md` §7]:
 //! - Legacy MCM ESP/ESM mods (`fnv_game::mcm_driver::McmDriver`)
 //! - MCM Extender JSON configs (`Data/MCM/*.json` via `fnv_game::mcm_json`)
-//! - Native NVForever Wasm/Luau Code Mods (`fnv_codemod::ConfigSchema`)
+//! - Native NVForever Wasm/Luau Code Mods (`crate::codemod_hooks::ConfigSchemaView`)
 //!
 //! **Off by default** (`NativeMcmConfig::default().enabled == false`): unmodded vanilla and
 //! default modded installs stay on the baseline `StartMenu` / `MCM.xml` path (`tiles::mods`).
@@ -10,9 +10,9 @@
 //! the Bevy UI systems here.
 
 use super::*;
-use crate::codemods::Launch;
+use crate::codemod_hooks::CodemodLaunchHooks as Launch;
 use crate::settings::SettingsFile;
-use fnv_codemod::{ConfigKey, ConfigValue, ConfigWidget};
+use crate::codemod_hooks::{ConfigKeyView as ConfigKey, ConfigValueView as ConfigValue, ConfigWidgetView as ConfigWidget};
 use fnv_game::mcm_driver::{McmDriver, McmOptionType, McmSnapshot};
 use fnv_game::mcm_json::{self, IniCache, McmJsonMod, McmJsonOption, McmJsonScale};
 use fnv_install::ini_get;
@@ -775,10 +775,8 @@ pub struct NativeMcmState {
 
 /// Filter installed code mods down to those that are currently enabled, grant `"config"`,
 /// and declare at least one config key [design].
-fn configurable_codemods(launch: &Launch) -> impl Iterator<Item = (&str, &fnv_codemod::Package)> {
-    launch.packages().filter(|(id, _)| {
-        launch.can_configure(id) && launch.schema(id).is_some_and(|s| !s.keys.is_empty())
-    })
+fn configurable_codemods(launch: &Launch) -> Vec<(String, String)> {
+    launch.0.configurable_codemods()
 }
 
 impl NativeMcmState {
@@ -910,7 +908,7 @@ impl NativeMcmState {
                 .and_then(|jm| active_json_submenu(jm, self.selected_submenu))
                 .map_or(0, |(_, sm)| sm.options.len()),
             Some(ModSource::CodeMod { id, .. }) => launch
-                .and_then(|l| l.schema(id))
+                .and_then(|l| l.0.schema_view(id))
                 .map_or(0, |s| s.keys.len()),
             None => 0,
         }
@@ -973,11 +971,8 @@ impl NativeMcmState {
             });
         }
         if let Some(launch) = launch {
-            for (id, pkg) in configurable_codemods(launch) {
-                list.push(ModSource::CodeMod {
-                    id: id.to_owned(),
-                    name: pkg.manifest.name.clone(),
-                });
+            for (id, name) in configurable_codemods(launch) {
+                list.push(ModSource::CodeMod { id, name });
             }
         }
         list.sort_by_key(|a| a.display_name().to_ascii_lowercase());
@@ -1294,8 +1289,8 @@ fn reset_active_defaults(
         }
         Some(ModSource::CodeMod { id, .. }) => {
             if let Some(launch) = launch {
-                if launch.can_configure(&id) {
-                    if let Some(schema) = launch.schema(&id) {
+                if launch.0.can_configure(&id) {
+                    if let Some(schema) = launch.0.schema_view(&id) {
                         for (key, setting) in &schema.keys {
                             let val = match &setting.default {
                                 ConfigValue::Bool(b) => b.to_string(),
@@ -1547,15 +1542,15 @@ pub(super) fn activate_selected_option(
         }
         Some(ModSource::CodeMod { id, .. }) => {
             let Some(launch) = launch else { return };
-            if !launch.can_configure(&id) {
+            if !launch.0.can_configure(&id) {
                 return;
             }
-            let Some(schema) = launch.schema(&id) else { return };
+            let Some(schema) = launch.0.schema_view(&id) else { return };
             let Some((key, setting)) = schema.keys.iter().nth(state.selected_option) else {
                 return;
             };
             let title = setting.label.as_deref().unwrap_or(key.as_str());
-            let cur = launch.configurable_value(&id, key, setting);
+            let cur = launch.0.configurable_value(&id, key, setting);
             if matches!(setting.default, ConfigValue::Bool(_))
                 || matches!(setting.widget, Some(ConfigWidget::Toggle))
             {
@@ -2278,7 +2273,7 @@ pub(super) fn draw(
             }
             ModSource::CodeMod { id, .. } => {
                 if let Some(launch) = launch {
-                    if let Some(schema) = launch.schema(id) {
+                    if let Some(schema) = launch.0.schema_view(id) {
                         let scroll = state
                             .option_scroll
                             .min(schema.keys.len().saturating_sub(vis_opt_rows));
@@ -2304,7 +2299,7 @@ pub(super) fn draw(
                                 }
                             }
                             let label_text = setting.label.as_deref().unwrap_or(key.as_str());
-                            let raw_val = launch.configurable_value(id, key, setting);
+                            let raw_val = launch.0.configurable_value(id, key, setting);
                             let display_val = match (&setting.default, &setting.widget) {
                                 (ConfigValue::Bool(_), _) => {
                                     tr(if raw_val == "true" { "On" } else { "Off" }).to_owned()
@@ -3041,7 +3036,7 @@ pub(super) fn sync_native_mcm(
             .is_some_and(|rt| fnv_game::mcm_shim::has_registered_legacy_mods(&rt.game));
         let has_codemods = launch
             .as_deref()
-            .is_some_and(|l| configurable_codemods(l).next().is_some());
+            .is_some_and(|l| !configurable_codemods(l).is_empty());
         let has_legacy_tiles = legacy_avail.as_deref().is_some_and(|a| a.0);
         mods_entry.0 = has_legacy || !state.json_mods.is_empty() || has_codemods || has_legacy_tiles;
         return;
@@ -3067,7 +3062,7 @@ pub(super) fn sync_native_mcm(
                 state.mods.len(),
                 state.legacy_snapshot.mods.len(),
                 state.json_mods.len(),
-                launch.as_deref().map_or(0, |l| configurable_codemods(l).count()),
+                launch.as_deref().map_or(0, |l| configurable_codemods(l).len()),
                 state.mods.iter().map(ModSource::display_name).collect::<Vec<_>>().join(", "),
             );
         }
@@ -4174,7 +4169,10 @@ pub(super) fn draw_native_mods_overlay(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::codemods::m3b_tests::{discover, installed};
+    use crate::codemod_hooks::{
+        CodemodSession, CodemodSettingsRowView, ConfigKeyView, ConfigSchemaView, ConfigValueView,
+        ConfigWidgetView, LaunchHooks, SavedCodemods,
+    };
     use crate::script::ScriptState;
     use crate::sim::SimState;
     use crate::tiles::mods as tile_mods;
@@ -4192,6 +4190,118 @@ mod tests {
     use fnv_script::FunctionTable;
     use fnv_sim::{FormId, FormStore, RefTable, SimConfig, World as SimWorld};
     use fnv_ui::MemSource;
+    use std::collections::{BTreeMap, BTreeSet};
+    use std::sync::{Arc, Mutex};
+
+    struct MockLaunchEntry {
+        name: String,
+        can_configure: bool,
+        schema: ConfigSchemaView,
+    }
+
+    struct MockLaunchInner {
+        mods: BTreeMap<String, MockLaunchEntry>,
+        values: BTreeMap<(String, String), String>,
+    }
+
+    struct MockLaunchHooks(Mutex<MockLaunchInner>);
+
+    impl MockLaunchHooks {
+        fn build(entries: Vec<(&str, &str, bool, BTreeMap<String, ConfigKeyView>)>) -> Launch {
+            let mut mods = BTreeMap::new();
+            for (id, name, can_configure, keys) in entries {
+                mods.insert(
+                    id.to_owned(),
+                    MockLaunchEntry {
+                        name: name.to_owned(),
+                        can_configure,
+                        schema: ConfigSchemaView { keys },
+                    },
+                );
+            }
+            Launch(Arc::new(Self(Mutex::new(MockLaunchInner {
+                mods,
+                values: BTreeMap::new(),
+            }))))
+        }
+    }
+
+    fn key_default_str(v: &ConfigValueView) -> String {
+        match v {
+            ConfigValueView::Bool(b) => b.to_string(),
+            ConfigValueView::Text(s) => s.clone(),
+            ConfigValueView::Int(i) => i.to_string(),
+            ConfigValueView::Float(f) => f.to_string(),
+        }
+    }
+
+    impl LaunchHooks for MockLaunchHooks {
+        fn start_session(&self, _: SavedCodemods, _: &mut fnv_game::Game<'_>) -> Option<Box<dyn CodemodSession>> { None }
+        fn restore_bridges_from_save(&self, _: &SavedCodemods) {}
+        fn plan_runtime_forms_restore(&self, _: &fnv_save::RuntimeFormsSection) -> (BTreeMap<u32, u32>, BTreeSet<u32>) { Default::default() }
+        fn menu_source(&self, base: Box<dyn fnv_ui::Source + Send + Sync>) -> Box<dyn fnv_ui::Source + Send + Sync> { base }
+        fn load_menu_warnings(&self, _: Option<&ScriptState>, _: &fnv_save::SaveHeader) -> Vec<String> { Vec::new() }
+        fn package_rows(&self) -> usize { self.0.lock().unwrap().mods.len() }
+        fn settings_rows(&self) -> Vec<CodemodSettingsRowView> { Vec::new() }
+        fn permissions_for(&self, _: &str) -> String { String::new() }
+        fn network_approval_info(&self, _: &str) -> Option<(String, String)> { None }
+        fn configurable_codemods(&self) -> Vec<(String, String)> {
+            self.0
+                .lock()
+                .unwrap()
+                .mods
+                .iter()
+                .filter(|(_, e)| e.can_configure && !e.schema.keys.is_empty())
+                .map(|(id, e)| (id.clone(), e.name.clone()))
+                .collect()
+        }
+        fn can_configure(&self, id: &str) -> bool {
+            self.0.lock().unwrap().mods.get(id).is_some_and(|e| e.can_configure)
+        }
+        fn schema_view(&self, id: &str) -> Option<ConfigSchemaView> {
+            self.0.lock().unwrap().mods.get(id).map(|e| e.schema.clone())
+        }
+        fn configurable_value(&self, id: &str, key: &str, setting: &ConfigKeyView) -> String {
+            self.0
+                .lock()
+                .unwrap()
+                .values
+                .get(&(id.to_owned(), key.to_owned()))
+                .cloned()
+                .unwrap_or_else(|| key_default_str(&setting.default))
+        }
+        fn set_enabled_in_world(&self, _: &mut World, _: &str, _: Option<&str>) -> (std::io::Result<()>, bool) { (Ok(()), false) }
+        fn change_config_in_world(&self, _: &mut World, id: &str, key: &str, value: &str) -> std::io::Result<()> {
+            self.0.lock().unwrap().values.insert((id.to_owned(), key.to_owned()), value.to_owned());
+            Ok(())
+        }
+        fn set_network_approved_in_world(&self, _: &mut World, _: &str, _: Option<&str>) -> std::io::Result<()> { Ok(()) }
+    }
+
+    fn mock_key(
+        default: ConfigValueView,
+        min: Option<ConfigValueView>,
+        max: Option<ConfigValueView>,
+        label: Option<&str>,
+        widget: Option<ConfigWidgetView>,
+    ) -> ConfigKeyView {
+        ConfigKeyView {
+            default,
+            min,
+            max,
+            label: label.map(str::to_owned),
+            category: None,
+            description: None,
+            restart_required: false,
+            widget,
+        }
+    }
+
+    fn launch_value(app: &App, id: &str, key: &str) -> String {
+        let launch = app.world().resource::<Launch>();
+        let schema = launch.0.schema_view(id).unwrap();
+        launch.0.configurable_value(id, key, &schema.keys[key])
+    }
 
     fn sub(sig: &[u8; 4], data: Vec<u8>) -> Subrecord {
         Subrecord { sig: *sig, data, extended: false }
@@ -4478,11 +4588,15 @@ mod tests {
     fn mods_entry_single_owner_handles_wasm_only_empty_disabled_and_removed_mods() {
         // M3: ModsEntry turns true for WASM-only, clears back to false when removed, and stays untouched when disabled.
         let tmp = tempfile::tempdir().unwrap();
-        let home = fnv_install::EngineHome::new(tmp.path());
-        let folder = installed(&home, "wasm-only", &["config"], &[]);
-        std::fs::write(folder.join("config.toml"), "[val]\ntype = \"int\"\ndefault = 1\n").unwrap();
-        let mut launch = discover(&home);
-        launch.set_enabled("wasm-only", Some("config")).unwrap();
+        let launch = MockLaunchHooks::build(vec![(
+            "wasm-only",
+            "Wasm Only",
+            true,
+            BTreeMap::from([(
+                "val".into(),
+                mock_key(ConfigValueView::Int(1), None, None, None, None),
+            )]),
+        )]);
 
         let mut app = App::new();
         app.insert_resource(NativeMcmConfig { enabled: true, data_dir: Some(tmp.path().to_path_buf()), config_dir: None, allow_home_writes: false })
@@ -4618,44 +4732,18 @@ mod tests {
     fn wasm_only_install_edits_bool_choice_slider_text_and_keybind_and_pointer_matches_keyboard() {
         // M6 + M7: shared activation across pointer & keyboard for all WASM setting types + JSON.
         let tmp = tempfile::tempdir().unwrap();
-        let home = fnv_install::EngineHome::new(tmp.path());
-        let folder = installed(&home, "full-wasm", &["config"], &[]);
-        std::fs::write(
-            folder.join("config.toml"),
-            r#"
-[a_bool]
-type = "bool"
-default = false
-label = "Enable Flag"
-
-[b_choice]
-type = "text"
-default = "Low"
-widget = "choice"
-choices = ["Low", "Medium", "High"]
-
-[c_slider]
-type = "int"
-default = 50
-min = 10
-max = 100
-widget = "slider"
-step = 5
-
-[d_text]
-type = "text"
-default = "hello"
-widget = "text"
-
-[e_key]
-type = "int"
-default = 18
-widget = "keybind"
-"#,
-        )
-        .unwrap();
-        let mut launch = discover(&home);
-        launch.set_enabled("full-wasm", Some("config")).unwrap();
+        let launch = MockLaunchHooks::build(vec![(
+            "full-wasm",
+            "Full Wasm",
+            true,
+            BTreeMap::from([
+                ("a_bool".into(), mock_key(ConfigValueView::Bool(false), None, None, Some("Enable Flag"), None)),
+                ("b_choice".into(), mock_key(ConfigValueView::Text("Low".into()), None, None, None, Some(ConfigWidgetView::Choice(vec!["Low".into(), "Medium".into(), "High".into()])))),
+                ("c_slider".into(), mock_key(ConfigValueView::Int(50), Some(ConfigValueView::Int(10)), Some(ConfigValueView::Int(100)), None, Some(ConfigWidgetView::Slider { step: 5.0, decimals: 0, suffix: None }))),
+                ("d_text".into(), mock_key(ConfigValueView::Text("hello".into()), None, None, None, Some(ConfigWidgetView::Text))),
+                ("e_key".into(), mock_key(ConfigValueView::Int(18), None, None, None, Some(ConfigWidgetView::Keybind))),
+            ]),
+        )]);
 
         let mut app = App::new();
         let mut state = NativeMcmState::default();
@@ -4676,14 +4764,7 @@ widget = "keybind"
         let btn_bool = app.world_mut().spawn((Button, NativeMcmButton::OptionRow(0), PointerState::Pressed)).id();
         app.world_mut().run_system_once(native_mods_input_system).unwrap();
         app.world_mut().despawn(btn_bool);
-        assert_eq!(
-            app.world().resource::<Launch>().configurable_value(
-                "full-wasm",
-                "a_bool",
-                &app.world().resource::<Launch>().schema("full-wasm").unwrap().keys["a_bool"],
-            ),
-            "true"
-        );
+        assert_eq!(launch_value(&app, "full-wasm", "a_bool"), "true");
 
         // 2. Pointer click on OptionRow(1) -> opens Choice ListModal; pick index 2 ("High").
         let btn_choice = app.world_mut().spawn((Button, NativeMcmButton::OptionRow(1), PointerState::Pressed)).id();
@@ -4693,14 +4774,7 @@ widget = "keybind"
         let pick_high = app.world_mut().spawn((Button, NativeMcmButton::ListPick(2), PointerState::Pressed)).id();
         app.world_mut().run_system_once(native_mods_input_system).unwrap();
         app.world_mut().despawn(pick_high);
-        assert_eq!(
-            app.world().resource::<Launch>().configurable_value(
-                "full-wasm",
-                "b_choice",
-                &app.world().resource::<Launch>().schema("full-wasm").unwrap().keys["b_choice"],
-            ),
-            "High"
-        );
+        assert_eq!(launch_value(&app, "full-wasm", "b_choice"), "High");
 
         // 3. Pointer click on OptionRow(2) -> opens ScaleModal; step +5 and commit via Enter!
         let btn_slider = app.world_mut().spawn((Button, NativeMcmButton::OptionRow(2), PointerState::Pressed)).id();
@@ -4713,14 +4787,7 @@ widget = "keybind"
         app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::Enter);
         app.world_mut().run_system_once(native_mods_input_system).unwrap();
         app.world_mut().resource_mut::<ButtonInput<KeyCode>>().clear();
-        assert_eq!(
-            app.world().resource::<Launch>().configurable_value(
-                "full-wasm",
-                "c_slider",
-                &app.world().resource::<Launch>().schema("full-wasm").unwrap().keys["c_slider"],
-            ),
-            "55"
-        );
+        assert_eq!(launch_value(&app, "full-wasm", "c_slider"), "55");
 
         // 4. Pointer click on OptionRow(3) -> opens TextModal; type "!?" and press Enter!
         let btn_text = app.world_mut().spawn((Button, NativeMcmButton::OptionRow(3), PointerState::Pressed)).id();
@@ -4730,14 +4797,7 @@ widget = "keybind"
         app.world_mut().resource_mut::<SearchKeys>().0 = vec![SearchKey::Text("!".into()), SearchKey::Enter];
         app.world_mut().run_system_once(native_mods_input_system).unwrap();
         app.world_mut().resource_mut::<SearchKeys>().0.clear();
-        assert_eq!(
-            app.world().resource::<Launch>().configurable_value(
-                "full-wasm",
-                "d_text",
-                &app.world().resource::<Launch>().schema("full-wasm").unwrap().keys["d_text"],
-            ),
-            "hello!"
-        );
+        assert_eq!(launch_value(&app, "full-wasm", "d_text"), "hello!");
 
         // 5. Pointer click on OptionRow(4) -> opens KeybindModal; press Space (DX 0x39 = 57)!
         let btn_key = app.world_mut().spawn((Button, NativeMcmButton::OptionRow(4), PointerState::Pressed)).id();
@@ -4747,14 +4807,7 @@ widget = "keybind"
         app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::Space);
         app.world_mut().run_system_once(native_mods_input_system).unwrap();
         app.world_mut().resource_mut::<ButtonInput<KeyCode>>().clear();
-        assert_eq!(
-            app.world().resource::<Launch>().configurable_value(
-                "full-wasm",
-                "e_key",
-                &app.world().resource::<Launch>().schema("full-wasm").unwrap().keys["e_key"],
-            ),
-            "57"
-        );
+        assert_eq!(launch_value(&app, "full-wasm", "e_key"), "57");
     }
 
     #[test]
@@ -5108,26 +5161,15 @@ widget = "keybind"
                 update::propagate_ui_target_cameras,
             },
         };
-        let home = fnv_install::EngineHome::new(tmp);
-        let folder = installed(&home, "ptr-wasm", &["config"], &[]);
-        std::fs::write(
-            folder.join("config.toml"),
-            r#"
-[a_bool]
-type = "bool"
-default = false
-label = "Enable Flag"
-
-[b_choice]
-type = "text"
-default = "Low"
-widget = "choice"
-choices = ["Low", "Medium", "High"]
-"#,
-        )
-        .unwrap();
-        let mut launch = discover(&home);
-        launch.set_enabled("ptr-wasm", Some("config")).unwrap();
+        let launch = MockLaunchHooks::build(vec![(
+            "ptr-wasm",
+            "Ptr Wasm",
+            true,
+            BTreeMap::from([
+                ("a_bool".into(), mock_key(ConfigValueView::Bool(false), None, None, Some("Enable Flag"), None)),
+                ("b_choice".into(), mock_key(ConfigValueView::Text("Low".into()), None, None, None, Some(ConfigWidgetView::Choice(vec!["Low".into(), "Medium".into(), "High".into()])))),
+            ]),
+        )]);
 
         let mut state = NativeMcmState::default();
         state.rebuild_mod_list(Some(&launch));
@@ -5223,8 +5265,7 @@ choices = ["Low", "Medium", "High"]
     }
 
     fn wasm_value(app: &App, key: &str) -> String {
-        let launch = app.world().resource::<Launch>();
-        launch.configurable_value("ptr-wasm", key, &launch.schema("ptr-wasm").unwrap().keys[key])
+        launch_value(app, "ptr-wasm", key)
     }
 
     #[test]
@@ -5903,23 +5944,21 @@ choices = ["Low", "Medium", "High"]
 
         // 3. Code Mod slider: adjusts away from default, R resets to default, Enter saves default.
         let ctmp = tempfile::tempdir().unwrap();
-        let home = fnv_install::EngineHome::new(ctmp.path());
-        let folder = installed(&home, "slider-wasm", &["config"], &[]);
-        std::fs::write(
-            folder.join("config.toml"),
-            r#"
-[gain]
-type = "int"
-default = 50
-min = 10
-max = 100
-widget = "slider"
-step = 5
-"#,
-        )
-        .unwrap();
-        let mut launch = discover(&home);
-        launch.set_enabled("slider-wasm", Some("config")).unwrap();
+        let launch = MockLaunchHooks::build(vec![(
+            "slider-wasm",
+            "Slider Wasm",
+            true,
+            BTreeMap::from([(
+                "gain".into(),
+                mock_key(
+                    ConfigValueView::Int(50),
+                    Some(ConfigValueView::Int(10)),
+                    Some(ConfigValueView::Int(100)),
+                    None,
+                    Some(ConfigWidgetView::Slider { step: 5.0, decimals: 0, suffix: None }),
+                ),
+            )]),
+        )]);
 
         let mut st = NativeMcmState::default();
         st.rebuild_mod_list(Some(&launch));
@@ -5966,36 +6005,17 @@ step = 5
         capp.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::Enter);
         capp.world_mut().run_system_once(native_mods_input_system).unwrap();
         capp.world_mut().resource_mut::<ButtonInput<KeyCode>>().clear();
-        assert_eq!(
-            capp.world().resource::<Launch>().configurable_value(
-                "slider-wasm",
-                "gain",
-                &capp.world().resource::<Launch>().schema("slider-wasm").unwrap().keys["gain"],
-            ),
-            "50"
-        );
+        assert_eq!(launch_value(&capp, "slider-wasm", "gain"), "50");
     }
 
     #[test]
     fn rebuild_mod_list_excludes_non_configurable_codemods() {
-        let tmp = tempfile::tempdir().unwrap();
-        let home = fnv_install::EngineHome::new(tmp.path());
-
-        let disabled_dir = installed(&home, "disabled-mod", &["config"], &[]);
-        std::fs::write(disabled_dir.join("config.toml"), "[val]\ntype = \"int\"\ndefault = 1\n").unwrap();
-
-        let noconfig_dir = installed(&home, "no-config-perm", &[], &[]);
-        std::fs::write(noconfig_dir.join("config.toml"), "[val]\ntype = \"int\"\ndefault = 1\n").unwrap();
-
-        installed(&home, "empty-schema", &["config"], &[]);
-
-        let ok_dir = installed(&home, "enabled-cfg", &["config"], &[]);
-        std::fs::write(ok_dir.join("config.toml"), "[val]\ntype = \"int\"\ndefault = 1\n").unwrap();
-
-        let mut launch = discover(&home);
-        launch.set_enabled("no-config-perm", Some("")).unwrap();
-        launch.set_enabled("empty-schema", Some("config")).unwrap();
-        launch.set_enabled("enabled-cfg", Some("config")).unwrap();
+        let launch = MockLaunchHooks::build(vec![
+            ("disabled-mod", "Disabled", false, BTreeMap::from([("val".into(), mock_key(ConfigValueView::Int(1), None, None, None, None))])),
+            ("no-config-perm", "No Perm", false, BTreeMap::from([("val".into(), mock_key(ConfigValueView::Int(1), None, None, None, None))])),
+            ("empty-schema", "Empty", true, BTreeMap::new()),
+            ("enabled-cfg", "Enabled", true, BTreeMap::from([("val".into(), mock_key(ConfigValueView::Int(1), None, None, None, None))])),
+        ]);
 
         let mut st = NativeMcmState::default();
         st.rebuild_mod_list(Some(&launch));
