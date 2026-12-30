@@ -168,7 +168,13 @@ these go in one.
 - **Steered.** A guest pulls its own falling ragdoll there ([ragdoll](../spec-notes/ragdoll.md),
   "Steering"), from the moment it has its throw, or 0.1 s into a fall without one. What is told
   is a little old, so it is compared with where the guest's own body was 0.1 s ago, and that gap
-  is added to where the body is now: two equal falls have no gap. Told nothing for 0.2 s, it
+  is added to where the body is now. Two equal falls have no gap.
+  [design] If the first comparison puts either trunk bone more than 0.6 rad from its
+  target, use the newest reported rotations directly for this throw. Adding the old
+  angular gap again can repeat up to 0.8 rad of a turn already made at the steering
+  limit. Position and velocity still use the same comparison. When both bones have
+  a large turn to make, the limbs share the acceleration in free flight. A new push
+  starts the comparison over. Told nothing for 0.2 s, it
   falls on by itself. A rest sample lasts up to 4 s. Samples arriving together are spaced
   back in time so the newest is at most 0.1 s ahead. Another shove cancels the old rest
   target and local comparison history, keeping new movement already heard. If the push
@@ -187,8 +193,12 @@ these go in one.
   pose against the new resting pelvis within the same 10 units and 15°. If the track
   disappears or the actor dies while the pose waits for that check, the guest drops it.
   A death has its own whole pose.
-- **Getting up** [design] the guest takes each known side from the latest fresh lie when
-  the host clears KNOCKED. A missing side stays local. A later packet cannot change the clip.
+- **Getting up** [design] the guest compares its last drawn fall with the latest fresh lie
+  when the host clears KNOCKED. If either the pelvis or chest still differs by more than
+  0.6 rad in 3D, use the sides measured on the local bones. This avoids rolling the body
+  into the opposite clip after a wall or the ground stopped its turn. For a close call
+  or without a local trunk sample, the host decides. Each fills in sides the other
+  cannot tell. A later packet cannot change the clip.
   Depending on the skeleton, the game chooses a clip by the face or the side that points up.
   The clip starts over the local body. If the host's choice changes the clip and the clip
   drives the pelvis, the pelvis turns from its last drawn orientation into the clip over at
@@ -196,8 +206,10 @@ these go in one.
   The turn continues in the same direction across a half turn.
   More than 256 units away horizontally or at least 48 units away vertically, it goes
   straight to the host's place once that part of the clip starts.
-- The log of a guest says at each get-up how far off the body lay, how it was turned, and which
-  side was chosen and last reported.
+- [design] The guest logs the larger 3D trunk error at the start of steering and at
+  get-up. The get-up line also gives the horizontal distance, the signed pelvis heading
+  difference and the face chosen and last reported. The clip alignment log measures a
+  separate turn from the clip's pelvis-to-head line to the local ragdoll's.
 - **A peer without the tag** skips it. One without the lane is sent no acts. The falling copy
   gets no steering from this tag. Whole resting poses still travel on the reliable stream.
 

@@ -6,11 +6,11 @@
 //!   and how it and the chest are turned ([`Lie`]): aiming for 10 Hz as it falls, then as
 //!   a state while it rests ([`Told`]), and once more as it gets up.
 //! - **A guest** ([`lies_in`]) steers its own ragdoll there as it falls
-//!   (`fnv_phys::PhysWorld::steer_ragdoll`), the limbs left free. A body that lies in sight
+//!   (`fnv_phys::PhysWorld::steer_ragdoll`), with its joints free. A body that lies in sight
 //!   is left as it lies. One nobody sees, or that lay before this player came, is moved
 //!   there as one piece, unless the host's whole pose comes (`replication::corpses_in`).
-//! - **Getting up** the copy starts where it lies here, with the host's side if known at
-//!   the rise. The way to the host's place goes while it rises (`KnockedOut::rising`).
+//! - **Getting up** the copy starts where it lies here. A trunk that came down far round
+//!   keeps its own side. The way to the host's place goes while it rises (`KnockedOut::rising`).
 //!
 //! Without the act (an older host or guest) a copy lies where its own fall took it, as
 //! before.
@@ -235,6 +235,12 @@ impl Trunk {
     fn near(&self, other: &Self) -> bool {
         self.at.distance(other.at) <= NEAR && self.pelvis.angle_between(other.pelvis) <= TURNED
     }
+
+    /// The larger of the two full turns, including roll (unlike `heading_gap`).
+    fn turn_gap(&self, other: &Self) -> f32 {
+        let chest = self.chest.zip(other.chest).map_or(0.0, |(a, b)| a.angle_between(b));
+        self.pelvis.angle_between(other.pelvis).max(chest)
+    }
 }
 
 /// Where a trunk was at `t` among the moments `kept`, and its velocity then; `None` for a
@@ -367,11 +373,17 @@ impl Heard {
     /// [design] Freeze the side before the rise retires the samples. A moving body's
     /// side ages as quickly as its steering target. Either check can be unknown.
     pub(super) fn get_up(&self, k: &mut fnv_game::unconscious::KnockOut, fall: Option<&Fall>, time: f64, now: f32) {
-        let since = fall.filter(|f| f.began == k.at).map_or(now - (time - k.at) as f32, |f| f.since);
-        let Some((at, _, lie)) = self.newest(since, now) else { return };
+        let fall = fall.filter(|f| f.began == k.at);
+        let since = fall.map_or(now - (time - k.at) as f32, |f| f.since);
+        let Some((at, there, lie)) = self.newest(since, now) else { return };
         if lie.at_rest || now - at <= HOLD {
-            k.facing_up = lie.face_up.or(k.facing_up);
-            k.left_up = lie.left_up.or(k.left_up);
+            // The host can settle a close call on a slope. If physics left this body
+            // far round, forcing the opposite clip would roll it over in plain sight.
+            // Keep each side read from the drawn bones, filling only missing answers.
+            let local = fall.and_then(|f| f.own.back()).is_some_and(|(_, here)| here.turn_gap(there) > SteerParams::default().lying_turn);
+            let pick = |here: Option<bool>, told: Option<bool>| if local { here.or(told) } else { told.or(here) };
+            k.facing_up = pick(k.facing_up, lie.face_up);
+            k.left_up = pick(k.left_up, lie.left_up);
         }
     }
 
@@ -431,6 +443,8 @@ pub(super) struct Fall {
     laid: bool,
     /// It was steered.
     steered: bool,
+    /// A large turn already in progress must not be added to the old gap again.
+    direct_turn: bool,
 }
 
 impl Fall {
@@ -438,6 +452,23 @@ impl Fall {
         self.own.clear();
         self.unseen = None;
         self.steered = false;
+        self.direct_turn = false;
+    }
+
+    fn target(&mut self, heard: &Heard, now: f32) -> Option<(Trunk, Vec3)> {
+        let (mut to, velocity) = aim(heard, &self.own, self.since, now)?;
+        if !self.steered {
+            self.direct_turn = self.own.back()?.1.turn_gap(&to) > SteerParams::default().lying_turn;
+        }
+        if self.direct_turn {
+            // [design] In a tenth of a second at the spin cap the copy can have
+            // closed 0.8 rad already. Aim at the newest known turn through braking,
+            // keeping the time-matched position and velocity.
+            let (_, last) = heard.kept.back()?;
+            to.pelvis = last.pelvis;
+            to.chest = to.chest.and(last.chest);
+        }
+        Some((to, velocity))
     }
 
     /// Whether the body may be put at the host's place now, as one at rest told whole is
@@ -516,11 +547,11 @@ pub(super) fn lies_in(mut coop: ResMut<Coop>, mut ragdolls: ResMut<Ragdolls>, mu
         }
         // With the throw it falls by, or, told none, once it must have come.
         let started = acts.had_throw(k.at) || rt.game.time - k.at >= f64::from(BACK);
-        let to = if started { aim(&acts.lies, &fall.own, fall.since, now) } else { None };
+        let to = if started { fall.target(&acts.lies, now) } else { None };
         if let Some((to, velocity)) = to {
             let steer = RagdollSteer { at: to.at.to_array(), velocity: velocity.to_array(), turn: rows(to.pelvis), chest: chest.zip(to.chest).map(|(i, q)| (i, rows(q))) };
             if phys.world.steer_ragdoll(r, &steer, steering(velocity)) && !std::mem::replace(&mut fall.steered, true) {
-                info!("co-op: {r:08X} falls here as on the host from now on, {:.0} units off", to.at.distance(own.at));
+                info!("co-op: {r:08X} falls here as on the host from now on, {:.0} units off, trunk {:.0}° off target", to.at.distance(own.at), own.turn_gap(&to).to_degrees());
             }
         } else if phys.world.ragdoll_steered(r) {
             // Told no more: it falls on by itself.
@@ -536,11 +567,12 @@ pub(super) fn lies_in(mut coop: ResMut<Coop>, mut ragdolls: ResMut<Ragdolls>, mu
         let up = rt.game.knockout(FormId(r)).filter(|k| !k.lying() && !rt.game.is_dead(FormId(r)));
         if let (Some(k), Some((_, own)), Some((_, there, lie))) = (up, fall.own.back(), npcs.get(&r).and_then(|t| t.acts.lies.newest(fall.since, now))) {
             info!(
-                "co-op: {r:08X} gets up {:.0} units from where it does on the host, turned {:.0}° from it, face {} chosen and {} told",
+                "co-op: {r:08X} gets up {:.0} units from where it does on the host, turned {:.0}° from it, face {} chosen and {} told, trunk {:.0}° off",
                 own.at.truncate().distance(there.at.truncate()),
                 heading_gap(own.pelvis, there.pelvis).to_degrees(),
                 side(k.facing_up),
                 side(lie.face_up),
+                own.turn_gap(there).to_degrees(),
             );
         }
         // The next fall is not steered to where this one lay.
@@ -667,6 +699,32 @@ mod tests {
         assert!(aim(&heard, &later, 0.0, 1.0).is_none(), "the last place is 0.3 s old");
         // Nor is one with nothing heard at all, or before its own body fell.
         assert!(aim(&Heard::default(), &own, 0.0, now).is_none() && aim(&heard, &VecDeque::new(), 0.0, now).is_none());
+    }
+
+    /// [design] Turning fast enough to have closed most of the gap since the
+    /// comparison, a copy brakes for the host's turn. Small gaps keep the old aim.
+    #[test]
+    fn a_large_turn_does_not_repeat_the_last_tenth_of_a_second() {
+        let mut heard = Heard::default();
+        for i in 0..=2 {
+            heard.told(&lie([0.0; 3], Quat::IDENTITY, false), i, f32::from(i) * EVERY);
+        }
+        for start in [1.2, 0.2] {
+            let mut copy = Fall::default();
+            for (at, angle) in [(0.0, start), (0.1, start), (0.2, start * 0.5)] {
+                keep(&mut copy.own, at, Trunk::told(&lie([0.0; 3], Quat::from_rotation_z(angle), false)));
+            }
+            let (to, _) = copy.target(&heard, 0.2).unwrap();
+            let expected = if start > 1.0 { Quat::IDENTITY } else { Quat::from_rotation_z(-0.1) };
+            assert!(to.pelvis.angle_between(expected) < 0.002 && to.chest.unwrap().angle_between(expected) < 0.002);
+            copy.steered = true;
+            keep(&mut copy.own, 0.3, Trunk::told(&lie([0.0; 3], Quat::IDENTITY, false)));
+            if start > 1.0 {
+                assert!(copy.target(&heard, 0.3).unwrap().0.pelvis.angle_between(Quat::IDENTITY) < 0.002);
+            }
+            copy.pushed();
+            assert!(!copy.direct_turn);
+        }
     }
 
     /// At rest there, its place holds between the words of it, and not for good.
@@ -811,6 +869,35 @@ mod tests {
         heard.told(&lie([0.0; 3], Quat::IDENTITY, false), 2, 6.0);
         heard.get_up(&mut k, None, 6.5, 6.5);
         assert_eq!(k, local, "old moving sample");
+    }
+
+    /// A drawn copy lying the other way must not roll over into the host's
+    /// get-up clip. Equal pelvis positions alone do not establish equal sides.
+    #[test]
+    fn a_copy_that_landed_on_the_other_side_gets_up_as_it_lies() {
+        use fnv_game::unconscious::{Cause, KnockOut};
+        let mut heard = Heard::default();
+        let host = Lie { left_up: Some(false), ..lie([0.0; 3], Quat::IDENTITY, false) };
+        heard.told(&host, 1, 1.95);
+        let mut copy = Fall { began: 1.0, since: 1.0, ..Fall::default() };
+        let local = KnockOut {
+            cause: Cause::KnockedDown, at: 1.0, facing_up: Some(false), left_up: Some(true),
+            held: false, rising: Some(2.0), pushed: false, shove: None,
+        };
+        let mut here = Trunk::told(&host);
+        here.chest = Some(Quat::from_rotation_x(std::f32::consts::PI));
+        keep(&mut copy.own, 1.98, here);
+        let mut k = local;
+        heard.get_up(&mut k, Some(&copy), 2.0, 2.0);
+        assert_eq!(k, local, "keep the sides the drawn bones gave");
+        k.left_up = None;
+        heard.get_up(&mut k, Some(&copy), 2.0, 2.0);
+        assert_eq!((k.facing_up, k.left_up), (Some(false), Some(false)), "fill a missing side");
+        here.chest = Some(Quat::from_rotation_x(0.1));
+        keep(&mut copy.own, 1.99, here);
+        let mut k = local;
+        heard.get_up(&mut k, Some(&copy), 2.0, 2.0);
+        assert_eq!((k.facing_up, k.left_up), (host.face_up, host.left_up), "close call");
     }
 
     #[test]

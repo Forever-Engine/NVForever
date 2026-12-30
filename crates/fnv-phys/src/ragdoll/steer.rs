@@ -12,8 +12,8 @@
 //!   pelvis), goes to every body alike, so no joint feels it. Level only: the height is left
 //!   to gravity and the ground.
 //! - **Turn**: the chest and the pelvis are turned, the chest first: until it is nearly
-//!   round, the pelvis goes along with its turn rather than its own. The limbs follow by
-//!   their joints.
+//!   round, the pelvis goes along with its turn rather than its own. For a large initial
+//!   turn in free flight the limbs share the change in spin about the mass centre.
 //! - **Lying** (the pelvis or the chest touches something): only small corrections, and a
 //!   body that lies far from the wanted turn, on its other side, is left as it lies.
 //! - **End**: setting a velocity keeps a body awake, so steering ends by itself once the
@@ -109,6 +109,8 @@ pub(crate) struct Steering {
     /// The wanted rotations of the first body's bone and the chest's.
     pelvis: Rotation,
     chest: Option<(usize, Rotation)>,
+    /// A large turn at the start needs the limbs' help through braking too [design].
+    together: bool,
     /// How long it has lain while it was steered, seconds.
     lain: f32,
 }
@@ -152,8 +154,14 @@ impl PhysWorld {
             return false;
         }
         let chest = chest.filter(|&(i, _)| i != 0 && r.bodies.get(i).copied().flatten().is_some());
-        let lain = self.steering.get(&form_id).map_or(0.0, |s| s.lain);
-        self.steering.insert(form_id, Steering { to: *to, params, pelvis, chest, lain });
+        let (lain, together) = match self.steering.get(&form_id) {
+            Some(s) => (s.lain, s.together),
+            None => {
+                let far = |i, to| self.bone_pose(form_id, i).is_some_and(|b| turn_between(b.rotation, to).length() > params.lying_turn);
+                (0.0, chest.is_some_and(|(i, to)| far(i, to) && far(0, pelvis)))
+            }
+        };
+        self.steering.insert(form_id, Steering { to: *to, params, pelvis, chest, together, lain });
         true
     }
 
@@ -225,10 +233,18 @@ impl PhysWorld {
     }
 
     /// Turn the chest and the first body towards their wanted turns.
-    fn steer_turn(&mut self, form_id: u32, s: &Steering, lies: bool) {
+    fn steer_turn(&mut self, form_id: u32, s: &mut Steering, lies: bool) {
         let gap = |i: usize, to: Rotation| Some(turn_between(self.bone_pose(form_id, i)?.rotation, to));
         let Some(own) = gap(0, s.pelvis) else { return };
         let chest = s.chest.and_then(|(i, to)| Some((i, gap(i, to)?)));
+        if s.together {
+            // Once anything hits, leave the contact response to the solver. Do not
+            // start another big turn on the rebound.
+            s.together = !lies && chest.is_some_and(|(i, c)| self.turn_in_flight(form_id, i, c, &s.params));
+            if s.together {
+                return;
+            }
+        }
         let pelvis = chest.map_or(own, |(_, c)| own.lerp(c, (c.length() / CHEST_FIRST).min(1.0)));
         let torque = s.params.max_torque * if lies { s.params.lying_torque } else { 1.0 };
         let far = |g: Vector| lies && g.length() > s.params.lying_turn;
@@ -239,6 +255,44 @@ impl PhysWorld {
         for (i, gap) in chest.into_iter().chain([(0, pelvis)]) {
             self.steer_spin(form_id, i, gap, torque, &s.params);
         }
+    }
+
+    /// [design] Turning just the trunk spends much of a short fall pulling the limbs
+    /// round. Give every body the same change of spin and its tangential velocity about
+    /// the mass centre. At a shared pivot the two changes of velocity then agree, and
+    /// their mass-weighted sum at the body centres is zero. No pose or joint is set.
+    fn turn_in_flight(&mut self, form_id: u32, chest: usize, gap: Vector, p: &SteerParams) -> bool {
+        let Some(r) = self.ragdolls.get(&form_id) else { return false };
+        if !r.cut.is_empty() || (0..r.bodies.len()).any(|i| self.touches_other(form_id, i)) {
+            return false;
+        }
+        let Some((at, _, mass)) = self.ragdoll_mass_center(form_id) else { return false };
+        let centre = vec3(at) * self.k;
+        let Some(b) = r.bodies[chest].and_then(|h| self.w.bodies.get(h)) else { return false };
+        let spin = b.angvel();
+        // Even the farthest body gets at most its mass share of the force cap.
+        // The largest principal moment bounds the torque on every body.
+        let (mut radius, mut inertia) = (0.0_f32, 0.0_f32);
+        for h in &r.bodies {
+            let Some(b) = h.and_then(|h| self.w.bodies.get(h)) else { return false };
+            radius = radius.max((b.center_of_mass() - centre).length());
+            inertia = inertia.max(b.mass_properties().local_mprops.principal_inertia().max_element());
+        }
+        if !(radius > 0.0 && inertia > 0.0) {
+            return false;
+        }
+        let accel = (p.max_force * self.k / (mass * radius)).min(p.max_torque / inertia);
+        // Leave enough angle to brake with the same limited acceleration.
+        let speed = p.max_spin.min((2.0 * accel * gap.length()).sqrt());
+        let want = (gap * p.turn_stiffness).clamp_length_max(speed);
+        let dw = towards(spin, want, accel * self.params.dt) - spin;
+        for &h in r.bodies.iter().flatten() {
+            if let Some(b) = self.w.bodies.get_mut(h).filter(|b| b.is_dynamic()) {
+                b.set_linvel(b.linvel() + dw.cross(b.center_of_mass() - centre), true);
+                b.set_angvel(b.angvel() + dw, true);
+            }
+        }
+        true
     }
 
     /// Change one body's spin towards the one that closes the turn `gap`.

@@ -274,9 +274,22 @@ NPCs, [coop-anim-sync](../design/coop-anim-sync.md) "Where it lies"). Two games 
 both, and the same throw gives similar falls, not the same one. A falling ragdoll can be
 steered to where the other game's was at the same moment (`PhysWorld::steer_ragdoll`).
 Before each physics step every body gets the same level change of velocity, from the gap of
-the first body (the pelvis), and the chest and the pelvis are turned, the chest first; speed,
-force, spin and torque are capped (`SteerParams`) and the bodies stay dynamic, so walls stop
-them. The height is left to gravity. Once the pelvis or the chest touches something only
+the first body (the pelvis). The chest and pelvis turn towards their targets, chest first.
+Speed, force, spin and torque are capped (`SteerParams`). The bodies stay dynamic, so walls
+stop them. Gravity sets the height of the mass centre.
+
+[design] When both chest and pelvis start more than `lying_turn` (0.6 rad) off, help the
+limbs follow the chest in free flight. For a change of spin Δω give every body that same
+change and add Δω × (body centre − mass centre) to its velocity. This adds no net linear
+momentum and gives both sides of each joint the same velocity change at their shared pivot.
+The farthest centre limits tangential acceleration to the force cap divided by total mass,
+and the largest principal moment limits angular acceleration to the torque cap divided by
+that moment. At acceleration limit α, aim for at most √(2α × remaining angle) rad/s so
+there is room to brake. The first external contact anywhere ends this help. A cut or
+incomplete ragdoll, a small starting turn or a skeleton without a chest uses the usual
+trunk steering throughout. No pose is assigned by steering.
+
+[design] Once the pelvis or the chest touches something only
 small corrections are made, one lying on the wrong side is left so, and after half a second
 of lying the steering ends, since setting a velocity keeps a body awake. Taking hold of a
 ragdoll ends its steering too, so releasing it cannot restore an old target [design].

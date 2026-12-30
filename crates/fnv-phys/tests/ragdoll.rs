@@ -2172,6 +2172,81 @@ fn a_steered_ragdoll_turns_over_as_it_falls() {
     assert!(failed.is_empty(), "{failed:#?}");
 }
 
+/// [design] Two copies of the same throw. A tenth of a second passes before the
+/// first pair of samples arrives. Try a yaw error and a roll onto the opposite
+/// side. The host's target comes from its own simulated fall.
+#[test]
+fn the_same_throw_from_a_different_turn_lands_on_the_same_side_and_heading() {
+    let rag = person();
+    let throw = |heading, tilt| {
+        let mut w = ground();
+        let pose = person_at(&rag, heading, tilt, [100.0, 100.0, 145.0]);
+        w.add_ragdoll(&RagdollStart { velocity: [40.0, 0.0, 150.0], ..start(0x10, &rag, &pose) });
+        w
+    };
+    let heading = |n: &[Iso]| {
+        let (p, h) = (n[0].translation, n[3].translation);
+        (h[1] - p[1]).atan2(h[0] - p[0])
+    };
+    let apart = |a: &[Iso], b: &[Iso]| (heading(a) - heading(b)).cos().clamp(-1.0, 1.0).acos();
+    for (yaw, tilt) in [(2.0, FACE_UP), (std::f32::consts::PI, FACE_DOWN)] {
+        let (mut host, mut copy) = (throw(0.0, FACE_UP), throw(yaw, tilt));
+        let mut last = nodes(&host, 0x10);
+        let mut widest = 0.0_f32;
+        for step in 0..120 {
+            if step != 0 && step % 6 == 0 {
+                let now = nodes(&host, 0x10);
+                let velocity = std::array::from_fn(|i| (now[0].translation[i] - last[0].translation[i]) * 10.0);
+                let to = RagdollSteer { velocity, ..steer_to(now[0].translation, &now) };
+                let active = copy.steer_ragdoll(0x10, &to, SteerParams::default());
+                assert!(active || step > 6);
+                last = now;
+            }
+            host.step();
+            copy.step();
+            if step < 40 {
+                // In free flight, before the blow against the floor.
+                widest = widest.max(joint_gap(&copy, &rag));
+            }
+            if tilt == FACE_UP && step == 26 {
+                // After 0.35 s of steering the pelvis-to-head line should
+                // already be more than halfway round before impact.
+                let gap = apart(&nodes(&host, 0x10), &nodes(&copy, 0x10));
+                assert!(gap < yaw * 0.5, "heading still {gap} rad off in flight");
+            }
+        }
+        for w in [&mut host, &mut copy] {
+            assert!(calm_after(w, 0x10, 60.0, 6.0).is_some());
+        }
+        let (a, b) = (nodes(&host, 0x10), nodes(&copy, 0x10));
+        assert!(front_up(&a) * front_up(&b) > 0.0, "opposite sides from {yaw}, {tilt}");
+        assert!(apart(&a, &b) < 15_f32.to_radians(), "headings {} and {}", heading(&a), heading(&b));
+        assert!(widest < 1.5, "joint opened {widest} units");
+        assert!(lowest(&copy, &rag) > -1.0, "through the floor");
+    }
+}
+
+/// [design] Start the large turn in clear air and hit a wall before it can finish.
+/// Even the outstretched arms must stay on this side.
+#[test]
+fn a_wall_interrupts_a_large_turn_in_flight() {
+    let rag = person();
+    let mut w = ground();
+    slab(&mut w, 0x500, [205.0, 100.0, 150.0], [5.0, 300.0, 150.0]);
+    let poses = person_at(&rag, 0.0, FACE_DOWN, [100.0, 100.0, 120.0]);
+    let told = person_at(&rag, 2.0, FACE_DOWN, [320.0, 100.0, 120.0]);
+    w.add_ragdoll(&start(0x10, &rag, &poses));
+    assert!(w.steer_ragdoll(0x10, &steer_to(told[0].translation, &told), SteerParams::default()));
+    let mut touched = false;
+    for _ in 0..180 {
+        w.step();
+        touched |= w.ragdoll_touches(0x10).iter().any(|t| t.other == Some(0x500));
+        assert!(nodes(&w, 0x10).iter().all(|b| b.translation[0] < 210.0), "through the far face");
+    }
+    assert!(touched && !w.ragdoll_steered(0x10));
+    assert!(nodes(&w, 0x10).iter().all(|b| b.translation[0] < 200.0), "left in the wall");
+}
+
 /// The case steering is for: two games run the same knockdown a little apart. The second
 /// one's ragdoll, steered to where the first one's was at the same moment, told ten times
 /// a second, comes to lie nearer to it and as often on its side as without, and is calm
