@@ -75,6 +75,7 @@ mod itr_effect_events;
 mod experience;
 mod explosion_overrides;
 mod drivables_rides;
+mod drop_alt_list_ownership;
 mod extra_camera;
 mod player_source_commands;
 mod players_fight;
