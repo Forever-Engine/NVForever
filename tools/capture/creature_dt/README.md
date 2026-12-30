@@ -39,7 +39,9 @@ nothing worn (except in the `worn` cases) and has 50,000 Health and full poison 
   spore carrier too far away. The measuring lines were the same. The other jobs' scripts are byte for
   byte what `make_scripts.py` writes today.
 - **Original**: Fallout: New Vegas 1.4.0.525 (Steam), English, no mods, xNVSE 6.4.8, JIP LN NVSE
-  57.30, about 99 frames a second, window 4096x1728. A small plugin of our own was loaded too,
+  57.30, about 99 frames a second. The window was set to 800x600 in
+  `FalloutPrefs.ini`; on this PC another program most likely stretched it over the 5120x2160 monitor (seen in
+  a later run with the same settings, not checked in these). A small plugin of our own was loaded too,
   which logs the frame rate. The scripts don't use it, and it isn't here.
 - **NVForever** ran the same scripts on the same game data with a new settings folder, at about
   165 frames a second, window 1280x720. The `JIP` line of its logs shows stored values only.
@@ -81,8 +83,8 @@ The copy's settings must name your graphics card. The script takes the name from
 `Documents\My Games\FalloutNV\FalloutPrefs.ini`, which it only reads; without one there, start the game
 once from Steam or add `--device "<name>"`. It stops if the game opens its launcher all the same, and closes that launcher.
 
-The scripts start a new game, travel to the runway and close the game by themselves. The window is
-800x600, so the frame rate can differ from the first runs'.
+The scripts start a new game, travel to the runway and close the game by themselves. The
+window is set to 800x600, as in the first runs; the frame rate can differ on another PC.
 
 If the game crashes in the middle of a job, the script starts that job again, three starts at most, and
 keeps the cut-off log.
