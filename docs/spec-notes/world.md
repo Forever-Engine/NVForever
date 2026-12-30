@@ -2559,6 +2559,16 @@ Textures2.bsa`, `Fallout - Misc.bsa`, DLC archives]:
   mostly vault lamps and Old World Blues crystals. Of these only the Tops' panes were compared
   with the original [hypothesis for the rest].
 
+  A controller that only holds a stored black emissive colour black counts as none (#3035,
+  2026-12-30) [hypothesis]. Germantown's office ceiling lamp (`offrmlight02b.nif`, reference
+  0x9E702 of Fallout3.esm, source `OfficeLightKeyCool` 0x0003C2DB) has bit 29, a glow map and
+  a black emissive colour on its shape `:0`, with a `NiMaterialColorController` whose four
+  keys are all 0 [observed: `fnvtool nif decode`]. In the original its tubes glow pale and
+  steady, the same 1 to 20 s after arriving [observed: capture
+  `p217_ttw_three_surfaces_3035_3037_9510`, Tale of Two Wastelands]. One whose keys leave
+  black, such as the 2.3 s flicker of the lamp's shape `:2`, plays its keys and takes no
+  source. SURVEYLINE
+
   Other lit shapes, and a driven one without a
   glow map, keep the linear rule (nif.md §6 "Emissive light"). The driven material is
   also given to the shapes of animated models, except those whose material a clip drives
