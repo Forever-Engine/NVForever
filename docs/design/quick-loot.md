@@ -136,7 +136,37 @@ Columns, each with its own row (all off by default, greyed while Quick Loot is o
 weight**, **Show value**, **Show value per weight**; a pocket always shows each item's
 **chance**. With no column the count stands right-aligned in a column of its own; with any,
 it goes beside the name, "Stimpak (2)", and the heads' line has **ITEM** over the names, where they start; the heads at 50% opacity [design, #2933]. The columns are as wide as their
-widest figure in the drawn font, 40 units apart, so they align in both fonts.
+widest figure in the drawn font, 40 units apart, so they align in both fonts. **Quick View** (`quick-view`, off by default, its own section under *NVF Features*) renders
+a floating item inspector (`engine/nvf-play/src/quick_view/`) in Quick Loot's open-border
+frame to the left of the crosshair, supporting two live modes without pausing the game:
+**Hover** (compact glanceable comparison preserving the canonical segment separators) and
+**Inspect** (hold `I` for the unified two-column Master Panel with passive annotated
+graphs/diagrams, trimming unchanged rows).
+
+- **Weapons:** Hover shows **Normal**, **Critical**, **Sneak**, **Crit chance**, **Burst DPS**,
+  **Sustained DPS**, and **Mag damage** color-coded against the equipped weapon; Inspect expands
+  to the canonical two-column layout (`CRITICAL`: **Base**, **Multiplier**, **Damage**; `WEAPON`:
+  fire rate, magazine, reload, AP cost; `ITEM`: ammo, weight, base value, condition bar,
+  requirements) over a passive 10-second cumulative damage graph with **2s / 5s / 10s** milestone
+  readouts.
+- **Armor & apparel:** Descends from the same two-column Master Panel and canonical field order
+  (keeping weapon crit/DPS/mag impacts above **Total DT** and attribute/skill bonuses when gear
+  affects the equipped weapon, e.g. 1st Recon Beret), shows `CRITICAL` / `SKILL CHECKS` / `ITEM`
+  on the right, and renders a passive two-line **Damage blocked per hit** comparison graph
+  (`Equipped` vs. prospective armor) with annotated divergence and full-benefit/loss breakpoints.
+- **Consumables:** Weapon-affecting chems and magazines (e.g. Psycho, True Police Stories) use the
+  same trimmed two-column Master Panel—keeping only impacted stats and sharing identical full-width
+  10-second damage-graph scales—while accuracy chems (e.g. Steady) show both **Hip fire** and
+  **Aiming** **Before / After** accuracy circles side by side, healing aid shows a segmented HP /
+  overheal bar, and attribute chems show segmented Max HP / Carry weight bars alongside duration
+  (excluding the hidden addiction usage monitor) and addiction risk.
+- **Crafting ingredients & loot:** Prioritizes crafting recipes completable by taking the item
+  (ingredient checklist and workbench skill check on Inspect); weighed loot shows value per lb and
+  carry-weight impact with over-limit warnings; weightless/trivial items stay hidden on Hover
+  while remaining inspectable with `I`.
+
+Sub-settings let the player choose **Show on** (`quick-view-show`: **Both** [default],
+**World items**, or **Quick Loot**) and **Detail** (`quick-view-detail`).
 
 Each drawing checks itself (`quick_loot::overlaps`: texts that meet, a text outside the list
 or off its row) and logs `quick loot: drawn "<name>" (… font Original|Sharp …): no overlaps`,

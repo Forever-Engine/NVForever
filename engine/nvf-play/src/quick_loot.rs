@@ -57,7 +57,7 @@ use fnv_sim::FormId;
 use fnv_game::game::event;
 use fnv_util::words::tr;
 use nvf_assets::GameData;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU8, Ordering};
 
 // ---- the settings -----------------------------------------------------------------------
 
@@ -65,6 +65,85 @@ static ON: AtomicBool = AtomicBool::new(false);
 static WEIGHT: AtomicBool = AtomicBool::new(false);
 static VALUE: AtomicBool = AtomicBool::new(false);
 static PER_WEIGHT: AtomicBool = AtomicBool::new(false);
+static ITEM_CARD: AtomicBool = AtomicBool::new(false);
+/// Where Quick View shows (`quick-view-show`): Both (default), World items only, or Quick Loot only.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum QuickViewShow {
+    Both = 0,
+    World = 1,
+    QuickLoot = 2,
+}
+
+static QUICK_VIEW_SHOW: AtomicU8 = AtomicU8::new(QuickViewShow::Both as u8);
+
+const QUICK_VIEW_SHOW_NAMES: [&str; 3] = ["Both", "World items", "Quick Loot"];
+
+fn quick_view_show() -> QuickViewShow {
+    match QUICK_VIEW_SHOW.load(Ordering::Relaxed) {
+        1 => QuickViewShow::World,
+        2 => QuickViewShow::QuickLoot,
+        _ => QuickViewShow::Both,
+    }
+}
+
+fn quick_view_on_world() -> bool {
+    matches!(quick_view_show(), QuickViewShow::Both | QuickViewShow::World)
+}
+
+fn quick_view_on_quick_loot() -> bool {
+    matches!(quick_view_show(), QuickViewShow::Both | QuickViewShow::QuickLoot)
+}
+
+fn show_names() -> Vec<String> {
+    QUICK_VIEW_SHOW_NAMES.iter().map(|s| (*s).to_string()).collect()
+}
+
+fn show_chosen(_: &World) -> String {
+    QUICK_VIEW_SHOW_NAMES[quick_view_show() as usize].to_string()
+}
+
+fn take_show(_: &mut World, text: &str) -> bool {
+    let t = text.trim();
+    if t.eq_ignore_ascii_case("Both") || t == "0" {
+        QUICK_VIEW_SHOW.store(QuickViewShow::Both as u8, Ordering::Relaxed);
+        true
+    } else if t.eq_ignore_ascii_case("World items") || t.eq_ignore_ascii_case("World") || t == "1" {
+        QUICK_VIEW_SHOW.store(QuickViewShow::World as u8, Ordering::Relaxed);
+        true
+    } else if t.eq_ignore_ascii_case("Quick Loot") || t == "2" {
+        QUICK_VIEW_SHOW.store(QuickViewShow::QuickLoot as u8, Ordering::Relaxed);
+        true
+    } else {
+        false
+    }
+}
+/// `false` = Pip-Boy detail (identical to Pip-Boy ITEMS, no DPS); `true` = Container detail
+/// (identical to Container menu: includes DPS and per-unit weight/value).
+static QUICK_VIEW_CONTAINER: AtomicBool = AtomicBool::new(false);
+
+const QUICK_VIEW_DETAIL_NAMES: [&str; 2] = ["Pip-Boy", "Container"];
+
+fn detail_names() -> Vec<String> {
+    QUICK_VIEW_DETAIL_NAMES.iter().map(|s| (*s).to_string()).collect()
+}
+
+fn detail_chosen(_: &World) -> String {
+    QUICK_VIEW_DETAIL_NAMES[usize::from(QUICK_VIEW_CONTAINER.load(Ordering::Relaxed))].to_string()
+}
+
+fn take_detail(_: &mut World, text: &str) -> bool {
+    let t = text.trim();
+    if t.eq_ignore_ascii_case("Pip-Boy") || t.eq_ignore_ascii_case("pipboy") || t == "0" {
+        QUICK_VIEW_CONTAINER.store(false, Ordering::Relaxed);
+        true
+    } else if t.eq_ignore_ascii_case("Container") || t.eq_ignore_ascii_case("Barter") || t == "1" {
+        QUICK_VIEW_CONTAINER.store(true, Ordering::Relaxed);
+        true
+    } else {
+        false
+    }
+}
 /// The backing's darkness (the Background Opacity row, 0 to 1), the bits of an `f32`: 0.7 by
 /// default, the darkness chosen after the first build [design, #2933: third
 /// look].
@@ -198,6 +277,11 @@ pub struct Shown {
     /// The target's OnActivate block, which passes the activation on, has yet to run for
     /// this showing: the first take runs it ([`take_allowed`], #9700).
     block: bool,
+    /// Separate left-side Quick View card for the currently selected row
+    /// (populated when `quick-view` and `quick-view-quick-loot` are enabled).
+    selected_card: Option<QuickViewCard>,
+    /// Detail mode (`QUICK_VIEW_CONTAINER`) used to compute `selected_card`.
+    selected_detail_container: bool,
     /// When Shift is held with Quick Use (`bQuickUse`) enabled and the selected row is
     /// quick-usable, holds the live action verb ("Equip" or "Use") [design].
     quick_use_verb: Option<&'static str>,
@@ -224,9 +308,110 @@ impl Shown {
     }
 }
 
+/// Presentation mode of the left-side Quick View card [design].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CardLayout {
+    /// Standalone world-item card with item name & category header.
+    Header,
+    /// Compact Quick Loot companion (no duplicated item title).
+    Compact,
+    /// Content-sized effects strip when effects are the only new info beyond WG/VAL.
+    EffectsOnly,
+}
+
+/// Item data rendered by the left-side Quick View card (`pipboy::items::tiles_in`) [design].
+#[derive(Clone, Debug, PartialEq)]
+pub struct QuickViewCard {
+    pub item: FormId,
+    pub kind: Option<fnv_sim::forms::ItemKind>,
+    pub name: String,
+    pub category: &'static str,
+    pub info: crate::pipboy::items::Info,
+    /// Rich floating inspector model (Hover or Inspect on `I`) [design].
+    pub model: Option<crate::quick_view::QuickViewModel>,
+}
+
+/// Count how many trailing effect tiles `pipboy::items::tiles_in` emits for `info`.
+fn effect_tile_count(info: &crate::pipboy::items::Info) -> usize {
+    let Some(effects) = info.effects.as_deref().filter(|s| !s.trim().is_empty()) else {
+        return 0;
+    };
+    if info.ammo_effects {
+        effects.lines().count()
+    } else {
+        1
+    }
+}
+
+/// Conditional display & layout selector for Quick View ("new useful info only") [design]:
+/// - Equipment / custom stats beyond WG/VAL and effects (DAM/DT, DPS, CND, STR/skill req,
+///   ammo/armour-class beside text, or any extra tile emitted by `tiles_in`): `Header` on
+///   loose world items, `Compact` alongside Quick Loot.
+/// - Effects-only items (Stimpaks, food/drink, skill books with effects, special ammo):
+///   collapse to a content-sized `EffectsOnly` strip on loose world items (where the
+///   crosshair already shows name/WG/VAL) and in Quick Loot when both Weight and Value
+///   columns are enabled; otherwise `Compact` alongside Quick Loot.
+/// - WG/VAL-only items: hidden on world items and in Quick Loot when both Weight and Value
+///   columns are on; also skip Bottle Caps (`0x0000000F`), Keys, Notes, and weightless
+///   items worth `<= 1` cap.
+pub(crate) fn quick_view_layout(
+    item: FormId,
+    kind: Option<fnv_sim::forms::ItemKind>,
+    info: &crate::pipboy::items::Info,
+    is_world: bool,
+    ql_shows_wg_val: bool,
+) -> Option<CardLayout> {
+    use fnv_sim::forms::ItemKind;
+    const BOTTLE_CAP: FormId = FormId(0x0000_000F);
+
+    let effects_n = effect_tile_count(info);
+    // `tiles_in` always emits WG and VAL (2 tiles), plus any equipment/custom stat tiles,
+    // plus `effects_n` trailing effect tiles. Checking tile count keeps Quick View
+    // automatically extensible whenever new tiles are added to `pipboy::items::tiles_in`.
+    let tile_count = crate::pipboy::items::tiles_in(info, Vec2::new(300.0, 120.0)).len();
+    let has_other_stats = tile_count > 2 + effects_n || info.skill_req.is_some();
+    if has_other_stats {
+        return Some(if is_world { CardLayout::Header } else { CardLayout::Compact });
+    }
+    if effects_n > 0 {
+        return Some(if is_world || ql_shows_wg_val {
+            CardLayout::EffectsOnly
+        } else {
+            CardLayout::Compact
+        });
+    }
+    if is_world || ql_shows_wg_val {
+        return None;
+    }
+    if item == BOTTLE_CAP || matches!(kind, Some(ItemKind::Key | ItemKind::Note)) {
+        return None;
+    }
+    if info.weight.is_some()
+        || info.value.as_deref().and_then(|v| v.trim().parse::<i32>().ok()).is_some_and(|v| v > 1)
+    {
+        Some(CardLayout::Compact)
+    } else {
+        None
+    }
+}
+
+/// Pip-Boy `Info` for a loose 3D world item under the crosshair (`Action::Take`),
+/// rendered via `pipboy::items::tiles_in` in the left-side Quick View card [design].
+#[derive(Debug, Clone)]
+pub struct WorldCard {
+    pub crime: bool,
+    pub card: QuickViewCard,
+}
+
 #[derive(Resource, Default)]
 pub struct QuickLoot {
     pub shown: Option<Shown>,
+    /// Standalone item details card for a loose physical item under the crosshair.
+    pub world_card: Option<WorldCard>,
+    /// Active Quick View presentation mode (Hover or Inspect on `I`) [design].
+    pub view_mode: crate::quick_view::ViewMode,
+    /// Last `(target, crime, container_detail)` checked for `world_card`.
+    world_card_checked: Option<(u32, bool, bool)>,
     /// The target a caught pickpocketing closed the list on: not shown on it again until
     /// the crosshair leaves it.
     closed_on: Option<u32>,
@@ -411,6 +596,8 @@ pub enum Which {
 pub enum Ink {
     /// The HUD colour, full.
     Hud,
+    /// Card header title: crime colour for theft, else HUD colour, full.
+    CrimeTitle,
     /// The columns' heads (ITEM, WT …): the HUD colour at 50% [design, #2933: sixth
     /// look, "not that visible"].
     Head,
@@ -422,9 +609,19 @@ pub enum Ink {
     Fill,
     /// The dark backing.
     Backing,
+    /// Slightly darker backing for the Quick View card on bright scenery, preserving `backing()`.
+    CardBacking,
     /// The frame's lines: the HUD colour, full; with Sharp on drawn as one vector drawing with
     /// the letters' dark glow (`crate::vector_menu`), their places as laid out.
     Frame,
+    /// Quick View positive comparison delta (green) [design].
+    Good,
+    /// Quick View negative comparison delta / warning (red-orange) [design].
+    Bad,
+    /// Quick View candidate graph curve & legend (ice blue) [design].
+    Ice,
+    /// Quick View light amber highlight [design].
+    Light,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -456,6 +653,10 @@ pub struct Laid {
     pub rule: f32,
     /// Every line of words ([`LINE`] high): the name's, the heads', the rows', the keys'.
     pub lines: Vec<Rect>,
+    /// Optional icons to render (game texture path, target rectangle in panel units, HUD-tinted).
+    pub icons: Vec<(String, Rect, bool)>,
+    /// Optional antialiased vector layers (charts, circles, segmented bars, arrows) [design].
+    pub vectors: Vec<crate::quick_view::VectorLayer>,
 }
 
 fn face(fonts: &Fonts, w: Which) -> &Face {
@@ -530,6 +731,16 @@ pub fn widest(half: f32, edge: f32) -> f32 {
 /// `size`: the room (`widest`) grows as the scale shrinks, the list's width does not.
 pub fn fitted_scale(max_w: f32, width: f32, size: f32) -> f32 {
     ((max_w + LEFT) * size / (width + LEFT)).max(0.1)
+}
+
+/// [design] Move tall cards up first, then shrink only the card if it still
+/// cannot clear the HP panel. Return the top in the card's own scaled units.
+fn card_vertical_fit(height: f32, requested: f32, hud_scale: f32) -> (f32, f32) {
+    let top = -450.0;
+    let bottom = 480.0 - (crate::hud::MARGIN_Y + crate::hud::HP_PANEL.y) * hud_scale - 16.0;
+    let scale = requested.min((bottom - top) / height.max(1.0));
+    let y = (-height * scale / 2.0).min(bottom - height * scale).max(top);
+    (scale, y / scale)
 }
 
 /// The list laid out from its top left corner, measured by `fonts` (the drawn faces), at
@@ -701,7 +912,320 @@ pub fn layout_on(spec: &Spec, fonts: &Fonts, max_w: f32, px: f32) -> Laid {
         piece(p.clone(), Which::Small, x, centred(&fonts.small, top), ink);
         x += width(Which::Small, p) + PROMPT_SPACE;
     }
-    Laid { size: Vec2::new(w, top + LINE), box_h, pieces, bars: frame_bars, bands, rule, lines }
+    Laid { size: Vec2::new(w, top + LINE), box_h, pieces, bars: frame_bars, bands, rule, lines, icons: Vec::new(), vectors: Vec::new() }
+}
+
+/// Short category label for the Quick View header bar.
+fn item_category_label(kind: Option<fnv_sim::forms::ItemKind>) -> &'static str {
+    use fnv_sim::forms::ItemKind;
+    match kind {
+        Some(ItemKind::Weapon) => "WEAPON",
+        Some(ItemKind::Armor) => "APPAREL",
+        Some(ItemKind::Aid) => "AID",
+        Some(ItemKind::Ammo) => "AMMO",
+        Some(ItemKind::Key) => "KEY",
+        Some(ItemKind::Book | ItemKind::Note) => "BOOK",
+        _ => "MISC",
+    }
+}
+
+/// Lay out the separate left-side Quick View card directly from Pip-Boy's
+/// `crate::pipboy::items::tiles_in` (`Vec<Tile>`) using Quick Loot's open-border frame
+/// [design]:
+/// - `CardLayout::Header`: standalone world-item card with item name & category header
+/// - `CardLayout::Compact`: compact Quick Loot companion (no duplicated item title)
+/// - `CardLayout::EffectsOnly`: content-sized effects strip omitting duplicated name/WG/VAL
+pub fn layout_item_card(card: &QuickViewCard, layout: CardLayout, fonts: &Fonts, max_w: f32, px: f32) -> Laid {
+    const CARD_WIDTH: f32 = 440.0;
+    const EFFECTS_MIN_W: f32 = 260.0;
+    const EFFECTS_EXTRA_GAP: f32 = 24.0;
+    const TITLE_VAL_GAP: f32 = 10.0;
+    /// Exact Pip-Boy condition bar height (`pipboy::items::METER`: 20 units high).
+    const CND_BAR_H: f32 = 20.0;
+    /// Pip-Boy condition threshold arrows (`repair_meter_pips.dds`, 16 × 20, middle at 3.5/16).
+    const CND_ARROWS_PATH: &str = "Interface\\Shared\\Arrow\\repair_meter_pips.dds";
+    const CND_ARROWS_W: f32 = 16.0;
+    const CND_ARROWS_MID: f32 = 3.5 / 16.0;
+    /// Weapon skill badge size in HUD units (larger to fill the 40-unit row cleanly since the
+    /// vanilla `weap_skill_icon_*.dds` textures carry internal transparent margins).
+    const ICON_SIZE: f32 = 40.0;
+    /// Vertical optical correction for the downward-biased inner box in `weap_skill_icon_*.dds`.
+    const ICON_OPTICAL_Y_BIAS: f32 = 0.12;
+    const MAX_VALUE_LINES: usize = 4;
+
+    let snap = |v: f32| if px > 0.0 { (v / px).round().max(1.0) * px } else { v };
+    let on_pixel = |v: f32| if px > 0.0 { (v / px).round() * px } else { v };
+    let wide = |v: f32| if px > 0.0 { (v / px - 1e-3).ceil() * px } else { v };
+    let (frame, gap_y, half_gap, line_h, rule_h, tick) = (snap(FRAME), snap(GAP_Y), snap(GAP_Y / 2.0), snap(LINE), snap(RULE), snap(TICK));
+    let pad_x = frame + gap_y;
+    let width = |w: Which, s: &str| ink_width(face(fonts, w), s);
+    let small_font = &face(fonts, Which::Small).font;
+    let show_header = layout == CardLayout::Header;
+    let is_weapon = card.category == "WEAPON"
+        || card.info.dps.is_some()
+        || card.info.strength.is_some()
+        || matches!(&card.info.first, Some((crate::pipboy::items::FirstStat::Damage, _, _)));
+
+    let base_w = wide(CARD_WIDTH.min(max_w).max(280.0f32.min(max_w)));
+    let base_inner_w = (base_w - 2.0 * pad_x).max(120.0);
+    let tiles_size = Vec2::new((base_inner_w - 20.0).max(90.0), 3.0 * line_h);
+    let mut tiles = crate::pipboy::items::tiles_in(&card.info, tiles_size);
+    if layout == CardLayout::EffectsOnly {
+        // Select effects tiles structurally: `tiles_in` always appends them last.
+        let keep = effect_tile_count(&card.info);
+        let drop_n = tiles.len().saturating_sub(keep);
+        tiles.drain(..drop_n);
+    }
+    if tiles.is_empty() && (layout == CardLayout::EffectsOnly || card.info.skill_req.is_none()) {
+        return Laid { size: Vec2::ZERO, box_h: 0.0, pieces: Vec::new(), bars: Vec::new(), bands: Vec::new(), rule: -rule_h, lines: Vec::new(), icons: Vec::new(), vectors: Vec::new() };
+    }
+
+    let w = if layout == CardLayout::EffectsOnly {
+        let natural = tiles
+            .iter()
+            .map(|t| {
+                let title_w = if t.title.is_empty() {
+                    0.0
+                } else {
+                    width(Which::Head, &t.title) + TITLE_VAL_GAP + EFFECTS_EXTRA_GAP
+                };
+                let val_w = width(Which::Small, t.value.trim());
+                2.0 * (pad_x + CELL) + title_w + val_w
+            })
+            .fold(0.0f32, f32::max);
+        wide(natural.clamp(EFFECTS_MIN_W.min(max_w), CARD_WIDTH.min(max_w)))
+    } else {
+        base_w
+    };
+    let inner_w = (w - 2.0 * pad_x).max(120.0);
+
+    // Group `tiles_in` tiles into rows by `rect.min.y` while keeping each tile's exact
+    // 3-column grid span (`1`, `2`, or `3` columns).
+    struct Cell {
+        span: u8,
+        title: String,
+        value: String,
+        meter: Option<f32>,
+        icon: Option<String>,
+    }
+    let col_unit = (tiles_size.x / 3.0).max(1.0);
+    tiles.sort_by(|a, b| a.rect.min.y.total_cmp(&b.rect.min.y).then_with(|| a.rect.min.x.total_cmp(&b.rect.min.x)));
+    let mut rows_by_y: Vec<(f32, Vec<Cell>)> = Vec::new();
+    for t in tiles {
+        let span = ((t.rect.width() + 10.0) / (col_unit + 10.0)).round().clamp(1.0, 3.0) as u8;
+        let cell = Cell { span, title: t.title, value: t.value, meter: t.meter, icon: None };
+        if let Some((_, row)) = rows_by_y.last_mut().filter(|(ry, _)| (t.rect.min.y - *ry).abs() <= 1.0) {
+            row.push(cell);
+        } else {
+            rows_by_y.push((t.rect.min.y, vec![cell]));
+        }
+    }
+
+    // Inject weapon skill badge + requirement (`info.badge` / `info.skill_req`) into Pip-Boy's
+    // top row (`y = -line_h`), matching the Pip-Boy's badge-left / STR-right top row (or
+    // DPS | badge | STR in Container detail mode).
+    if layout != CardLayout::EffectsOnly {
+        if let Some(req) = card.info.skill_req {
+            let skill_cell = Cell {
+                span: 1,
+                title: if card.info.badge.is_some() { String::new() } else { "SKILL".into() },
+                value: req.to_string(),
+                meter: None,
+                icon: card.info.badge.clone(),
+            };
+            let top_y = -line_h;
+            if let Some((_, row)) = rows_by_y.iter_mut().find(|(ry, _)| (*ry - top_y).abs() <= 1.0) {
+                // Insert before STR (or at the start if only STR is present, after DPS if DPS is present).
+                let pos = usize::from(row.len() >= 2 || row.first().is_some_and(|c| c.title.eq_ignore_ascii_case("DPS")));
+                row.insert(pos, skill_cell);
+            } else {
+                rows_by_y.insert(0, (top_y, vec![skill_cell]));
+            }
+        }
+    }
+
+    let mut pieces = Vec::new();
+    let mut bars = Vec::new();
+    let mut lines = Vec::new();
+    let mut icons = Vec::new();
+    let mut piece = |text: String, which: Which, x: f32, base: f32, ink: Ink| {
+        let width = width(which, &text);
+        pieces.push(Piece { text, which, x, base, width, ink });
+    };
+    let mut line = |top: f32| lines.push(Rect::new(0.0, top, w, top + LINE));
+
+    let mut y = frame + half_gap * 0.5;
+    let mut rule = -rule_h;
+
+    // Standalone world-item header: item name (crime-tinted on stolen items) + subtler category + rule.
+    if show_header && !card.name.is_empty() {
+        let name_in = if fonts.name_as_rows { Which::Head } else { Which::Title };
+        let cat_w = width(Which::Head, card.category);
+        let x0 = pad_x + CELL;
+        let x1 = w - x0;
+        line(y);
+        let fit_name = crate::pause::fit_text(|s| width(name_in, s), &card.name, (x1 - x0 - GAP - cat_w).max(20.0));
+        piece(fit_name, name_in, x0, centred(face(fonts, name_in), y), Ink::CrimeTitle);
+        piece(card.category.to_string(), Which::Head, x1 - cat_w, centred(&fonts.head, y), Ink::Dim);
+        y += line_h + half_gap * 0.35;
+        rule = y;
+        bars.push(Bar { rect: Rect::new(pad_x, y, w - pad_x, y + rule_h), ink: Ink::Frame });
+        y += rule_h;
+    }
+
+    // Packed gap-free Pip-Boy rows aligned to the 3-column grid.
+    let single_col_w = (inner_w / 3.0).max(20.0);
+    for (ri, (_, row)) in rows_by_y.into_iter().enumerate() {
+        if ri > 0 {
+            bars.push(Bar { rect: Rect::new(pad_x, y, w - pad_x, y + rule_h), ink: Ink::Dim });
+            y += rule_h;
+        }
+        let total_span: u8 = row.iter().map(|c| c.span).sum::<u8>().max(1);
+        let mut row_lines = 1usize;
+        let n = row.len();
+        let usable_w = inner_w.max(60.0);
+        let mut cell_x = pad_x;
+        let mut dividers = Vec::new();
+
+        for (ci, c) in row.into_iter().enumerate() {
+            // Keep lone 1-column tiles (e.g. CND on melee/clothing without ammo/class text)
+            // capped to a single grid column instead of stretching across the whole card.
+            let cw = if c.span == 1 && (n == 1 || (total_span == 3 && ci + 1 < n)) {
+                single_col_w
+            } else if ci + 1 == n {
+                (pad_x + inner_w - cell_x).max(20.0)
+            } else {
+                usable_w * (c.span as f32 / total_span as f32)
+            };
+            let cx0 = cell_x;
+            let cx1 = cx0 + cw;
+            if ci > 0 {
+                dividers.push(on_pixel(cx0));
+            }
+            let tx0 = cx0 + CELL;
+            let tx1 = (cx1 - CELL).max(tx0);
+
+            let mut content_x0 = tx0;
+            let has_icon = c.icon.is_some();
+            let trimmed = c.value.trim();
+            if let Some(icon_path) = c.icon {
+                let iy = on_pixel(y + (line_h - ICON_SIZE) / 2.0 - ICON_SIZE * ICON_OPTICAL_Y_BIAS);
+                icons.push((icon_path, Rect::new(on_pixel(tx0), iy, on_pixel(tx0) + ICON_SIZE, iy + ICON_SIZE), true));
+                content_x0 = tx0 + ICON_SIZE + 6.0;
+            } else if !c.title.is_empty() {
+                line(y);
+                let cell_w = (tx1 - tx0).max(0.0);
+                let which = if trimmed.is_empty() && c.meter.is_none() { Which::Small } else { Which::Head };
+                let title_gap = if !trimmed.is_empty()
+                    && width(which, &c.title) + TITLE_VAL_GAP + width(Which::Small, trimmed) > cell_w + 0.5
+                {
+                    4.0
+                } else {
+                    TITLE_VAL_GAP
+                };
+                let fit_title = if trimmed.is_empty() && c.meter.is_none() {
+                    crate::pause::fit_text(|s| width(Which::Small, s), &c.title, cell_w)
+                } else if !trimmed.is_empty() {
+                    // Reserve room for the value in tight 1-column cells so a long label
+                    // never squeezes out or overlaps the value.
+                    let min_val_room = width(Which::Small, trimmed).min(cell_w * 0.5);
+                    let max_title_w = (cell_w - title_gap - min_val_room).max(0.0);
+                    if width(which, &c.title) > max_title_w + 0.5 {
+                        crate::pause::fit_text(|s| width(which, s), &c.title, max_title_w)
+                    } else {
+                        c.title.clone()
+                    }
+                } else {
+                    c.title.clone()
+                };
+                if !fit_title.is_empty() {
+                    piece(fit_title.clone(), which, tx0, centred(face(fonts, which), y), Ink::Hud);
+                    content_x0 = tx0 + width(which, &fit_title) + title_gap;
+                }
+            }
+
+            if let Some(fill) = c.meter {
+                let bx = on_pixel(content_x0);
+                let bw = snap((tx1 - bx).max(24.0));
+                let bh = snap(CND_BAR_H);
+                let text_mid = centred(&fonts.small, y) - cap(&fonts.small) / 2.0;
+                let by = on_pixel(text_mid - bh / 2.0);
+                bars.push(Bar { rect: Rect::new(bx, by, bx + bw, by + bh), ink: Ink::Dim });
+                let fw = bw * fill.clamp(0.0, 1.0);
+                if fw > 0.5 {
+                    bars.push(Bar { rect: Rect::new(bx, by, bx + fw, by + bh), ink: Ink::Hud });
+                }
+                // Pip-Boy CND threshold arrows (`repair_meter_pips.dds`, 75% weapon / 50% armour).
+                let threshold = if is_weapon { 0.75 } else { 0.50 };
+                let ax = on_pixel(bx + bw * threshold - CND_ARROWS_W * CND_ARROWS_MID);
+                icons.push((CND_ARROWS_PATH.into(), Rect::new(ax, by, ax + CND_ARROWS_W, by + bh), false));
+            } else if !trimmed.is_empty() {
+                let avail_v = (tx1 - content_x0).max(0.0);
+                if width(Which::Small, trimmed) <= avail_v + 0.5 {
+                    if c.title.is_empty() {
+                        line(y);
+                    }
+                    let vw = width(Which::Small, trimmed);
+                    let vx = if c.title.is_empty() && !has_icon { content_x0 } else { (tx1 - vw).max(content_x0) };
+                    piece(trimmed.to_string(), Which::Small, vx, centred(&fonts.small, y), Ink::Hud);
+                } else {
+                    let wrapped = small_font.lines(trimmed, Some(avail_v));
+                    if wrapped.is_empty() {
+                        // Single unbreakable token wider than `avail_v`: clip gracefully inside
+                        // the cell instead of dropping the value silently.
+                        if c.title.is_empty() {
+                            line(y);
+                        }
+                        let fit = crate::pause::fit_text(|s| width(Which::Small, s), trimmed, avail_v);
+                        if !fit.is_empty() {
+                            let vw = width(Which::Small, &fit);
+                            let vx = if c.title.is_empty() && !has_icon { content_x0 } else { (tx1 - vw).max(content_x0) };
+                            piece(fit, Which::Small, vx, centred(&fonts.small, y), Ink::Hud);
+                        }
+                    } else {
+                        let truncated = wrapped.len() > MAX_VALUE_LINES;
+                        let used = wrapped.len().clamp(1, MAX_VALUE_LINES);
+                        row_lines = row_lines.max(used);
+                        for (li, raw_line) in wrapped.into_iter().take(MAX_VALUE_LINES).enumerate() {
+                            let ly = y + li as f32 * line_h;
+                            if li > 0 || c.title.is_empty() {
+                                line(ly);
+                            }
+                            let mut text = raw_line.text_spaced(small_font);
+                            if truncated && li + 1 == MAX_VALUE_LINES {
+                                text = crate::pause::fit_text(|s| width(Which::Small, &format!("{s}...")), &text, avail_v);
+                                text.push_str("...");
+                            } else {
+                                text = crate::pause::fit_text(|s| width(Which::Small, s), &text, avail_v);
+                            }
+                            piece(text, Which::Small, content_x0, centred(&fonts.small, ly), Ink::Hud);
+                        }
+                    }
+                }
+            }
+            cell_x = cx1;
+        }
+
+        let row_h = row_lines as f32 * line_h;
+        for dx in dividers {
+            bars.push(Bar { rect: Rect::new(dx, y + 4.0, dx + rule_h, y + row_h - 4.0), ink: Ink::Dim });
+        }
+        y += row_h;
+    }
+
+    y += half_gap * 0.5;
+    let box_h = y + frame;
+    // Quick Loot's open-border frame: dark backing + top & bottom bars + 4 corner ticks.
+    let mut frame_bars = vec![
+        Bar { rect: Rect::new(0.0, 0.0, w, box_h), ink: Ink::CardBacking },
+        Bar { rect: Rect::new(0.0, 0.0, w, frame), ink: Ink::Frame },
+        Bar { rect: Rect::new(0.0, box_h - frame, w, box_h), ink: Ink::Frame },
+    ];
+    for (x, y0) in [(0.0, 0.0), (w - frame, 0.0), (0.0, box_h - tick), (w - frame, box_h - tick)] {
+        frame_bars.push(Bar { rect: Rect::new(x, y0, x + frame, y0 + tick), ink: Ink::Frame });
+    }
+    frame_bars.extend(bars);
+    Laid { size: Vec2::new(w, box_h), box_h, pieces, bars: frame_bars, bands: Vec::new(), rule, lines, icons, vectors: Vec::new() }
 }
 
 /// A text's box: from the top of its capitals to a little under its baseline.
@@ -819,7 +1343,7 @@ fn open(t: &crate::activate::Targeted, kind: Kind, sim: &mut SimState, rt: &mut 
     // Read with the world attached, as `wanted` was (`script::with_world`).
     let block = kind != Kind::Pocket && crate::script::with_world(rt, sim, |rt| on_activate_block(id, &rt.game));
     match opened {
-        Ok(model) => Some(Shown { target: t.form_id, holder, kind, crime: t.crime, title: t.name.clone(), model, since_read: 0.0, block, quick_use_verb: None }),
+        Ok(model) => Some(Shown { target: t.form_id, holder, kind, crime: t.crime, title: t.name.clone(), model, since_read: 0.0, block, selected_card: None, selected_detail_container: false, quick_use_verb: None }),
         Err(e) => {
             warn!("quick loot: 0x{:08X} {}: cannot be listed: {e}", t.form_id, t.name);
             None
@@ -879,6 +1403,93 @@ type Out<'w> = (
     Option<MessageWriter<'w, crate::ItemUsed>>,
 );
 
+type CardReads<'w, 's> = (
+    Option<Res<'w, crate::combat::Combat>>,
+    Option<Res<'w, crate::PlayWorld>>,
+    Local<'s, Option<crate::pipboy::stats::read::Forms>>,
+);
+
+fn world_item_row(world: &fnv_sim::World<'_>, ref_id: FormId, name: &str) -> Option<Row> {
+    let (base, count, cond, mods) = if let Some(s) = world.peek(ref_id) {
+        (s.base, s.count.max(1), s.extra.condition_or_whole(), s.extra.mods)
+    } else {
+        let p = world.placed.get(ref_id)?;
+        (p.base, world.forms.placed_count(p.base, p.count).max(1), p.health.unwrap_or(1.0), 0)
+    };
+    let it = world.forms.item(base);
+    let kind = it.as_ref().map(|i| i.kind);
+    let at = matches!(kind, Some(fnv_sim::forms::ItemKind::Weapon | fnv_sim::forms::ItemKind::Armor)).then_some(cond);
+    Some(Row {
+        item: base,
+        at,
+        name: name.to_string(),
+        count,
+        weight: it.as_ref().and_then(|i| i.weight),
+        value: it.as_ref().and_then(|i| i.worth()),
+        kind,
+        equipped: false,
+        quest: world.is_quest_item(base),
+        condition: at,
+        icon: world.item_icon(base),
+        price: None,
+        bartered: false,
+        loaded: false,
+        dim: false,
+        mods,
+        mods_value: world.forms.mods_value(base, mods),
+        folder: None,
+        reference: Some(ref_id),
+        live: false,
+        source: None,
+        ysi: None,
+    })
+}
+
+fn quick_view_info(
+    row: &Row,
+    combat: Option<&crate::combat::Combat>,
+    sim: &mut SimState,
+    forms: Option<&mut crate::pipboy::stats::read::Forms>,
+    script: Option<&mut crate::script::ScriptState>,
+) -> crate::pipboy::items::Info {
+    let mut info = crate::pipboy::items::info_of(row, combat, sim, forms, script);
+    if QUICK_VIEW_CONTAINER.load(Ordering::Relaxed) {
+        // Information identical to ContainerMenu (`menu::look::item_figures`): includes DPS,
+        // per-unit weight, and condition-adjusted per-unit value.
+        info.weight = row.weight.filter(|w| *w > 0.0).map(|w| format!("{w:.2}"));
+        let worth = row.worth(&Default::default()).map(|v| v.round() as i64);
+        info.value = worth.filter(|v| *v > 0).map(|v| v.to_string());
+    } else {
+        // Information identical to the Pip-Boy ITEMS page (no DPS row).
+        info.dps = None;
+    }
+    info
+}
+
+fn update_selected_info(
+    s: &mut Shown,
+    combat: Option<&crate::combat::Combat>,
+    sim: &mut SimState,
+    forms: Option<&mut crate::pipboy::stats::read::Forms>,
+    script: Option<&mut crate::script::ScriptState>,
+) {
+    if !ITEM_CARD.load(Ordering::Relaxed) || !quick_view_on_quick_loot() {
+        s.selected_card = None;
+        return;
+    }
+    let Some(row) = s.rows().get(s.selected()).cloned() else {
+        s.selected_card = None;
+        return;
+    };
+    s.selected_detail_container = QUICK_VIEW_CONTAINER.load(Ordering::Relaxed);
+    let ql_shows_wg_val = WEIGHT.load(Ordering::Relaxed) && VALUE.load(Ordering::Relaxed);
+    let mut forms = forms;
+    let mut script = script;
+    let info = quick_view_info(&row, combat, sim, forms.as_deref_mut(), script.as_deref_mut());
+    let model = crate::quick_view::build_quick_view(&row, false, ql_shows_wg_val, combat, sim, forms, script);
+    s.selected_card = Some(QuickViewCard { item: row.item, kind: row.kind, name: row.name.clone(), category: item_category_label(row.kind), info, model });
+}
+
 /// Whether a scripted HUD quick-loot mod is actively showing its own overlay [design].
 ///
 /// Checks Just Assorted Mods' Just Loot Menu (`JustAssortedMods.esp` /
@@ -930,9 +1541,13 @@ pub(crate) fn follow(
     mut ql: ResMut<QuickLoot>,
     mut sim: ResMut<SimState>,
     script: Option<ResMut<crate::script::ScriptState>>,
+    (combat, play, mut forms): CardReads,
     (wheel, vats, creator, driven, kill_cam, locks, hud_hidden): Overlays,
     (mut taken, mut stolen, mut changed, mut sounds, mut used): Out,
 ) {
+    if ITEM_CARD.load(Ordering::Relaxed) && forms.is_none() {
+        *forms = play.as_ref().map(|p| crate::pipboy::stats::read::Forms::new(p.lo, p.schema));
+    }
     let mut script = script;
     let rest_binding = input.bindings.get(Control::Rest);
     let rest_blocked = input.blocked.as_deref().is_some_and(|b| {
@@ -943,15 +1558,15 @@ pub(crate) fn follow(
         .as_deref()
         .and_then(|s| s.rt.as_ref())
         .is_some_and(|rt| mod_quick_loot_active(&rt.game.ui_tree, rest_blocked));
-    let busy = wheel.is_some_and(|w| w.holds_input())
+    let busy_overlay = wheel.is_some_and(|w| w.holds_input())
         || vats.is_some_and(|v| v.holds_input() || v.selected().is_some() || v.playing_back())
         || creator.is_some_and(|c| c.is_open())
         || driven.is_some_and(|d| d.0)
         || kill_cam.is_some_and(|k| k.active())
         || locks.is_some_and(|l| l.rollover || l.movement)
         // Not drawn, so not holding the keys either (module notes).
-        || hud_hidden.is_some_and(|h| h.on)
-        || mod_loot;
+        || hud_hidden.is_some_and(|h| h.on);
+    let busy = busy_overlay || mod_loot;
     let t = target.0.as_ref().filter(|_| ON.load(Ordering::Relaxed) && !busy);
     if ql.closed_on.is_some() && t.map(|t| t.form_id) != ql.closed_on {
         ql.closed_on = None;
@@ -963,11 +1578,18 @@ pub(crate) fn follow(
     let same = matches!((t, ql.shown.as_ref()), (Some(t), Some(s)) if s.target == t.form_id && s.crime == t.crime && kind_of(&t.action, s.kind == Kind::Container) == Some(s.kind));
     if !same {
         let container = t.is_some_and(|t| sim.base_of(t.form_id).and_then(|b| sim.forms.get(b)).is_some_and(|b| matches!(b.data, BaseData::Container(_))));
-        let opened = match (t, script.as_mut().and_then(|s| s.rt.as_mut())) {
+        let mut opened = match (t, script.as_mut().and_then(|s| s.rt.as_mut())) {
             (Some(t), Some(rt)) => crate::script::with_world(rt, &mut sim, |rt| wanted(t, container, &mut rt.game)).and_then(|kind| open(t, kind, &mut sim, rt)),
             _ => None,
         };
-        if let Some(s) = &opened {
+        if let Some(s) = opened.as_mut() {
+            if let Ok(idx) = std::env::var("NVF_QUICK_LOOT_ROW").and_then(|v| v.parse::<usize>().map_err(|_| std::env::VarError::NotPresent)) {
+                let n = s.rows().len();
+                if n > 0 {
+                    s.model.selected[Side::Container as usize] = idx.min(n - 1);
+                }
+            }
+            update_selected_info(s, combat.as_deref(), &mut sim, forms.as_mut(), script.as_deref_mut());
             info!("quick loot: shown on 0x{:08X} \"{}\" ({:?}{}, {} rows)", s.target, s.title, s.kind, if s.crime { ", theft" } else { "" }, s.rows().len());
         } else if let Some(s) = &ql.shown {
             info!("quick loot: hidden (was on 0x{:08X} \"{}\")", s.target, s.title);
@@ -979,18 +1601,53 @@ pub(crate) fn follow(
     if !shown_now {
         FULL.store(false, Ordering::Relaxed);
     }
+    // Quick View mode: I for Inspect, else Hover (or NVF_QUICK_VIEW_MODE test aid) [design].
+    // Holding Shift only switches the Quick Loot / world prompt to Use/Equip, never Quick View.
+    ql.view_mode = match std::env::var("NVF_QUICK_VIEW_MODE").ok().as_deref() {
+        Some("inspect") => crate::quick_view::ViewMode::Inspect,
+        Some("hover") => crate::quick_view::ViewMode::Hover,
+        _ if input.keys.pressed(KeyCode::KeyI) => crate::quick_view::ViewMode::Inspect,
+        _ => crate::quick_view::ViewMode::Hover,
+    };
+    // Quick View for loose 3D world items is independent of Quick Loot and JLM suppression.
+    let world_t = target.0.as_ref().filter(|_| !busy_overlay);
+    let container_detail = QUICK_VIEW_CONTAINER.load(Ordering::Relaxed);
+    if shown_now || !ITEM_CARD.load(Ordering::Relaxed) || !quick_view_on_world() {
+        ql.world_card = None;
+        ql.world_card_checked = None;
+    } else if let Some(t) = world_t.filter(|t| matches!(t.action, Action::Take { .. })) {
+        let key = (t.form_id, t.crime, container_detail);
+        if ql.world_card_checked != Some(key) {
+            let card = world_item_row(&sim.world, FormId(t.form_id), &t.name).map(|row| {
+                let info = quick_view_info(&row, combat.as_deref(), &mut sim, forms.as_mut(), script.as_deref_mut());
+                let model = crate::quick_view::build_quick_view(&row, true, false, combat.as_deref(), &mut sim, forms.as_mut(), script.as_deref_mut());
+                QuickViewCard { item: row.item, kind: row.kind, name: row.name, category: item_category_label(row.kind), info, model }
+            });
+            ql.world_card = card.map(|card| WorldCard { crime: t.crime, card });
+            if forms.is_some() && script.as_ref().and_then(|s| s.rt.as_ref()).is_some() {
+                ql.world_card_checked = Some(key);
+            }
+        }
+    } else {
+        ql.world_card = None;
+        ql.world_card_checked = None;
+    }
     let Some(s) = ql.shown.as_mut() else { return };
     // The frame a list opens, its keys are not read: the systems that read them before
     // `PlaySet::Activation` (Ready Item, the wheel) saw no list and may have used them.
     if !same {
         return;
     }
+    let want_ql_card = ITEM_CARD.load(Ordering::Relaxed) && quick_view_on_quick_loot();
+    let mut info_dirty = (want_ql_card != s.selected_card.is_some() && !s.rows().is_empty())
+        || (want_ql_card && s.selected_detail_container != container_detail);
     s.since_read += time.delta_secs();
     if s.since_read >= REREAD {
         s.since_read = 0.0;
         if let Err(e) = s.model.refresh(&mut sim.world) {
             warn!("quick loot: 0x{:08X} cannot be listed again: {e}", s.target);
         }
+        info_dirty = true;
     }
     // The wheel moves the selection, up moving it up; with a controller the D-pad's up and
     // down (Hotkey 1, Hotkey 3) do (#5904).
@@ -1000,9 +1657,14 @@ pub(crate) fn follow(
     if notches != 0.0 && !input.suppressed() {
         let steps = if notches > 0.0 { -1 } else { 1 };
         s.model.apply(&mut sim.world, Command::Scroll(steps));
+        info_dirty = true;
     } else if let Some(steps) = pad_step {
         s.model.apply(&mut sim.world, Command::Scroll(steps));
+        info_dirty = true;
         info!("quick loot: the controller moves the selection {} to row {}", if steps < 0 { "up" } else { "down" }, s.selected() + 1);
+    }
+    if info_dirty {
+        update_selected_info(s, combat.as_deref(), &mut sim, forms.as_mut(), script.as_deref_mut());
     }
     // Quick Use (`bQuickUse` / `bRealtimeQuickUse`): holding Shift on a quick-usable row
     // previews Equip / Use in the prompt and equips/consumes one unit on Activate [design].
@@ -1109,12 +1771,15 @@ pub(crate) fn follow(
     if let Err(e) = s.model.refresh(&mut sim.world) {
         warn!("quick loot: 0x{:08X} cannot be listed again: {e}", s.target);
     }
+    update_selected_info(s, combat.as_deref(), &mut sim, forms.as_mut(), script.as_deref_mut());
 }
 
 /// Out of play (a menu, dialogue, a loading screen) the list goes; it is opened again on
 /// the target when play comes back, so what the full menu changed is read.
 fn leave_play(mut ql: ResMut<QuickLoot>) {
     ql.shown = None;
+    ql.world_card = None;
+    ql.world_card_checked = None;
     HOLDS.store(false, Ordering::Relaxed);
 }
 
@@ -1128,18 +1793,23 @@ struct Root;
 #[derive(Component)]
 struct Panel;
 
+#[derive(Component)]
+struct CardPanel;
+
 /// The game's raster faces, loaded once (the sharp ones are made from them as the Menu
 /// Font row says, [`crate::pause::MenuFont::faces`]).
 #[derive(Default)]
 struct Kit {
     raster: Option<Faces>,
+    pictures: Option<crate::interface::Pictures>,
 }
 
-/// What the drawing shows: the words, whether in the sharp font, the room to the HUD's right
-/// edge (whole units), the scale and the backing's darkness (percent), the view's height
-/// (physical pixels), the words' language (`fnv_util::words::generation`), the CJK font's
-/// revision and whether the frame is in vector (`crate::vector_menu::on`).
-type Drawn = Option<(Spec, bool, i32, i32, i32, u32, u32, u32, bool)>;
+/// What the drawing shows: the Quick Loot list (right), the separate Item Card (left),
+/// whether in the sharp font, the room to the HUD's edge (whole units), the scale and the
+/// backing's darkness (percent), the view's height (physical pixels), the words' language
+/// (`fnv_util::words::generation`), the CJK font's revision and whether the frame is in
+/// vector (`crate::vector_menu::on`).
+type Drawn = Option<(Option<Spec>, Option<(QuickViewCard, bool, CardLayout, crate::quick_view::ViewMode)>, bool, i32, i32, i32, u32, u32, u32, bool)>;
 
 fn colour(ink: Ink, crime: bool) -> Color {
     let row = |full: bool| {
@@ -1152,11 +1822,20 @@ fn colour(ink: Ink, crime: bool) -> Color {
     };
     match ink {
         Ink::Hud | Ink::Frame => amber(255.0),
+        Ink::CrimeTitle => row(true),
         Ink::Head => amber(255.0).with_alpha(0.5),
         Ink::Dim => amber(255.0).with_alpha(0.6),
         Ink::Row(full) => row(full),
         Ink::Fill => row(true).with_alpha(0.16),
         Ink::Backing => Color::BLACK.with_alpha(backing()),
+        Ink::CardBacking => {
+            let b = backing();
+            Color::BLACK.with_alpha(if b <= 0.0 { 0.0 } else { (b + 0.10).min(0.95) })
+        }
+        Ink::Good => crate::quick_view::charts::GOOD,
+        Ink::Bad => crate::quick_view::charts::BAD,
+        Ink::Ice => crate::quick_view::charts::ICE,
+        Ink::Light => crate::quick_view::charts::LIGHT,
     }
 }
 
@@ -1169,7 +1848,15 @@ pub fn frame_drawing(laid: &Laid) -> crate::vector_menu::Drawing {
         .fold(crate::vector_menu::Drawing::new(laid.size.x, laid.box_h), |d, b| d.block(b.rect.min.x, b.rect.min.y, b.rect.max.x, b.rect.max.y))
 }
 
-fn spawn_panel(p: &mut ChildSpawnerCommands, laid: &Laid, faces: &Fonts, crime: bool, vector_frame: bool, images: &mut Assets<Image>) {
+fn spawn_panel(
+    p: &mut ChildSpawnerCommands,
+    laid: &Laid,
+    faces: &Fonts,
+    crime: bool,
+    vector_frame: bool,
+    images: &mut Assets<Image>,
+    mut icons_ctx: Option<(&mut crate::interface::Pictures, &GameData, bool)>,
+) {
     let mut framed = false;
     for b in &laid.bars {
         if vector_frame && b.ink == Ink::Frame {
@@ -1181,6 +1868,21 @@ fn spawn_panel(p: &mut ChildSpawnerCommands, laid: &Laid, faces: &Fonts, crime: 
             continue;
         }
         p.spawn((at(b.rect.min.x, b.rect.min.y, b.rect.width(), b.rect.height()), BackgroundColor(colour(b.ink, crime)), Pickable::IGNORE));
+    }
+    if let Some((pictures, data, bc)) = icons_ctx.as_mut() {
+        for (path, rect, tinted) in &laid.icons {
+            if let Some((image, uv)) = pictures.picture(path, Some(*data), images, *bc) {
+                let color = if *tinted { colour(Ink::Hud, crime) } else { Color::WHITE };
+                p.spawn((
+                    at(rect.min.x, rect.min.y, rect.width(), rect.height()),
+                    ImageNode { rect: uv, color, image_mode: NodeImageMode::Stretch, ..ImageNode::new(image) },
+                    Pickable::IGNORE,
+                ));
+            }
+        }
+    }
+    for v in &laid.vectors {
+        crate::vector_menu::spawn(p, &v.drawing, v.x, v.y, v.color, images);
     }
     for piece in &laid.pieces {
         let f = face(faces, piece.which);
@@ -1200,42 +1902,78 @@ fn draw(
     mut kit: Local<Kit>,
     mut drawn: Local<Drawn>,
     mut root: Query<&mut Visibility, With<Root>>,
-    mut panels: Query<(Entity, &mut Node), With<Panel>>,
+    mut panels: Query<(Entity, &mut Node), (With<Panel>, Without<CardPanel>)>,
+    mut card_panels: Query<(Entity, &mut Node), (With<CardPanel>, Without<Panel>)>,
     window: Query<&Window, With<bevy::window::PrimaryWindow>>,
 ) {
     // The list's own size, not the HUD's [design, #2933: second look].
     let size = scale();
     let units = crate::interface::units_at(size);
     let playing = *state.get() == PlayState::Playing;
-    let shown = ql.shown.as_ref().filter(|_| playing && !hidden.is_some_and(|h| h.on));
+    let visible = playing && !hidden.is_some_and(|h| h.on);
+    let shown = ql.shown.as_ref().filter(|_| visible);
+    let world_card = ql.world_card.as_ref().filter(|_| visible && shown.is_none());
+    let key = |c: Control| bindings.as_deref().map_or_else(|| "?)".into(), |b| b.prompt(c));
+    let spec = shown.map(|s| Spec::of(s, Columns::chosen(s.kind == Kind::Pocket), key));
+    // Contextual layout [design]: `Header` for loose 3D equipment, `Compact` alongside
+    // Quick Loot, `EffectsOnly` strip when effects are the only new info beyond WG/VAL,
+    // and hidden when the card would add no useful information (`quick_view_layout`).
+    let ql_shows_wg_val = WEIGHT.load(Ordering::Relaxed) && VALUE.load(Ordering::Relaxed);
+    let view_mode = ql.view_mode;
+    let card = shown
+        .and_then(|s| {
+            s.selected_card.as_ref().and_then(|c| {
+                if let Some(m) = &c.model {
+                    if view_mode == crate::quick_view::ViewMode::Hover && m.hidden_on_hover() {
+                        return None;
+                    }
+                    return Some((c.clone(), s.crime, CardLayout::Compact, view_mode));
+                }
+                quick_view_layout(c.item, c.kind, &c.info, false, ql_shows_wg_val)
+                    .map(|layout| (c.clone(), s.crime, layout, view_mode))
+            })
+        })
+        .or_else(|| {
+            world_card.and_then(|w| {
+                if let Some(m) = &w.card.model {
+                    if view_mode == crate::quick_view::ViewMode::Hover && m.hidden_on_hover() {
+                        return None;
+                    }
+                    return Some((w.card.clone(), w.crime, CardLayout::Header, view_mode));
+                }
+                quick_view_layout(w.card.item, w.card.kind, &w.card.info, true, false)
+                    .map(|layout| (w.card.clone(), w.crime, layout, view_mode))
+            })
+        });
+    let any_shown = spec.is_some() || card.is_some();
     if kit.raster.is_none() {
-        if shown.is_none() {
+        if !any_shown {
             return;
         }
         kit.raster = Some(Faces::load(data.as_deref(), &mut images, bc_supported(formats.as_deref())));
+        kit.pictures = Some(crate::interface::Pictures::load(data.as_deref()));
         commands
             .spawn((Root, Node { position_type: PositionType::Absolute, left: Val::Percent(50.0), top: Val::Percent(50.0), width: Val::Px(0.0), height: Val::Px(0.0), ..default() }, Visibility::Hidden, Pickable::IGNORE))
             .with_children(|r| {
                 r.spawn((Panel, at(LEFT, 0.0, 0.0, 0.0), Pickable::IGNORE));
+                r.spawn((CardPanel, at(-LEFT, 0.0, 0.0, 0.0), Pickable::IGNORE));
             });
         return;
     }
     let Ok(mut vis) = root.single_mut() else { return };
-    let want = if shown.is_some() { Visibility::Inherited } else { Visibility::Hidden };
+    let want = if any_shown { Visibility::Inherited } else { Visibility::Hidden };
     if *vis != want {
         *vis = want;
     }
-    let Some(s) = shown else {
+    if !any_shown {
         *drawn = None;
         return;
-    };
+    }
     let mut menu_font = menu_font;
     let sharp = menu_font.as_deref().is_some_and(crate::pause::MenuFont::drawn_sharp);
     // The frame in vector only while the row says Sharp (`crate::vector_menu::on`): the
     // letters follow the language too, as upstream's, the frame upstream's plain bars.
     let vector_frame = crate::vector_menu::on();
-    let key = |c: Control| bindings.as_deref().map_or_else(|| "?)".into(), |b| b.prompt(c));
-    let spec = Spec::of(s, Columns::chosen(s.kind == Kind::Pocket), key);
     // The room from the list's left to the HUD's right edge, in the list's units at `size`
     // (the HUD's are `ui_scale` of the view's).
     let aspect = window.single().map_or(16.0 / 9.0, |w| w.width() / w.height().max(1.0));
@@ -1248,11 +1986,11 @@ fn draw(
     // height at the list's scale).
     let tall = window.single().map_or(0, |w| w.physical_height());
     let px_at = |size: f32| if tall > 0 { 960.0 / (tall as f32 * size.max(0.1)) } else { 0.0 };
-    let now = Some((spec, sharp, max_w.round() as i32, (size * 100.0).round() as i32, (backing() * 100.0).round() as i32, tall, fnv_util::words::generation(), crate::cjk_font::revision(), vector_frame));
+    let now = Some((spec, card, sharp, max_w.round() as i32, (size * 100.0).round() as i32, (backing() * 100.0).round() as i32, tall, fnv_util::words::generation(), crate::cjk_font::revision(), vector_frame));
     if *drawn == now {
         return;
     }
-    let (spec, ..) = now.clone().expect("set above");
+    let (spec, card, ..) = now.clone().expect("set above");
     let raster = kit.raster.as_ref().expect("loaded above");
     let faces = match (sharp, crate::vector_font::metrics(), menu_font.as_deref_mut(), fonts.as_deref_mut()) {
         (true, Some(m), Some(menu), Some(fonts)) => Fonts::sharp(raster, m, menu.handle(fonts)),
@@ -1260,46 +1998,84 @@ fn draw(
     };
     // While the row says Sharp the name at the rows' size ([`Fonts::with_name_as_rows`]).
     let faces = if vector_frame { faces.with_name_as_rows() } else { faces };
-    let mut laid = layout_on(&spec, &faces, max_w, px_at(size));
-    let (mut size, mut half, mut edge) = (size, half, edge);
+    let (mut size, mut half, mut edge, mut cur_max_w) = (size, half, edge, max_w);
+    let mut laid = spec.as_ref().map(|s| layout_on(s, &faces, cur_max_w, px_at(size)));
     // Wider than its room even with the names cut (every column on a narrow screen, long
     // keys): drawn smaller until it fits. The room grows as the scale shrinks, so the scale
     // that fits is `(max_w + LEFT) * size / (width + LEFT)`.
-    if laid.size.x > max_w + 0.01 {
-        let fitted = fitted_scale(max_w, laid.size.x, size);
-        info!("quick loot: {:.0} units wide in a room of {:.0}: drawn at {:.0}% instead of {:.0}%", laid.size.x, max_w, fitted * 100.0, size * 100.0);
-        size = fitted;
-        let fitted_room = room(size);
-        (half, edge) = (fitted_room.0, fitted_room.1);
-        laid = layout_on(&spec, &faces, fitted_room.2, px_at(size));
+    if let (Some(s), Some(l)) = (spec.as_ref(), laid.as_ref()) {
+        if l.size.x > cur_max_w + 0.01 {
+            let fitted = fitted_scale(cur_max_w, l.size.x, size);
+            info!("quick loot: {:.0} units wide in a room of {:.0}: drawn at {:.0}% instead of {:.0}%", l.size.x, cur_max_w, fitted * 100.0, size * 100.0);
+            size = fitted;
+            let fitted_room = room(size);
+            (half, edge, cur_max_w) = (fitted_room.0, fitted_room.1, fitted_room.2);
+            laid = Some(layout_on(s, &faces, cur_max_w, px_at(size)));
+        }
     }
+    let card_laid = card.as_ref().map(|(c, _, layout, mode)| {
+        if let Some(m) = &c.model {
+            let card_max_w = if *mode == crate::quick_view::ViewMode::Inspect && m.is_wide_inspect() {
+                (half - edge - 24.0).max(cur_max_w)
+            } else {
+                cur_max_w
+            };
+            crate::quick_view::layout_quick_view(m, *mode, &faces, card_max_w)
+        } else {
+            layout_item_card(c, *layout, &faces, cur_max_w, px_at(size))
+        }
+    });
     drop(units);
     let _units = crate::interface::units_at(size);
     // Logged when the words or the font change, not as the selection moves.
-    let new_words = drawn.as_ref().is_none_or(|(d, f, _, z, ..)| d.title != spec.title || d.columns != spec.columns || *f != sharp || d.rows.len() != spec.rows.len() || *z != (size * 100.0).round() as i32);
-    if new_words {
-        let bad = overlaps(&laid, &faces);
-        let font = if sharp { "Sharp" } else { "Original" };
-        let c = |w: Which| cap(face(&faces, w));
-        info!("quick loot: capitals {:.1} (rows), {:.1} (name), {:.1} (heads), {:.1} (figures) units high, font {}", c(Which::Entry), c(Which::Title), c(Which::Head), c(Which::Small), if sharp { "Sharp" } else { "Original" });
-        if bad.is_empty() {
-            info!("quick loot: drawn \"{}\" ({} rows, columns {:?}, font {font}, scale {:.0}%, {:.0} x {:.0} units, box centred, right edge {:.0} of {:.0}, keys \"{}\"): no overlaps", spec.title, spec.rows.len(), spec.columns, size * 100.0, laid.size.x, laid.size.y, LEFT + laid.size.x, half - edge, spec.prompts.join(" | "));
-        } else {
-            warn!("quick loot: drawn \"{}\" (font {font}): overlaps: {}", spec.title, bad.join(", "));
+    if let (Some(spec), Some(laid)) = (spec.as_ref(), laid.as_ref()) {
+        let new_words = drawn.as_ref().is_none_or(|(d, _, f, _, z, ..)| {
+            d.as_ref().is_none_or(|d| d.title != spec.title || d.columns != spec.columns || d.rows.len() != spec.rows.len()) || *f != sharp || *z != (size * 100.0).round() as i32
+        });
+        if new_words {
+            let bad = overlaps(laid, &faces);
+            let font = if sharp { "Sharp" } else { "Original" };
+            let c = |w: Which| cap(face(&faces, w));
+            info!("quick loot: capitals {:.1} (rows), {:.1} (name), {:.1} (heads), {:.1} (figures) units high, font {}", c(Which::Entry), c(Which::Title), c(Which::Head), c(Which::Small), if sharp { "Sharp" } else { "Original" });
+            if bad.is_empty() {
+                info!("quick loot: drawn \"{}\" ({} rows, columns {:?}, font {font}, scale {:.0}%, {:.0} x {:.0} units, box centred, right edge {:.0} of {:.0}, keys \"{}\"): no overlaps", spec.title, spec.rows.len(), spec.columns, size * 100.0, laid.size.x, laid.size.y, LEFT + laid.size.x, half - edge, spec.prompts.join(" | "));
+            } else {
+                warn!("quick loot: drawn \"{}\" (font {font}): overlaps: {}", spec.title, bad.join(", "));
+            }
         }
     }
-    // The box centred on the crosshair's height, however many rows it has [design,
-    // #2933: step 3].
+    // Right panel: Quick Loot list centred on the crosshair's height [design, #2933: step 3].
     for (e, mut node) in &mut panels {
-        let (left, top) = (crate::interface::u(LEFT), crate::interface::u(-laid.box_h / 2.0));
-        if node.top != top || node.left != left {
-            node.top = top;
-            node.left = left;
-        }
         commands.entity(e).despawn_related::<Children>();
-        let crime = spec.crime;
-        let (laid, faces) = (laid.clone(), faces.clone());
-        commands.entity(e).with_children(|p| spawn_panel(p, &laid, &faces, crime, vector_frame, &mut images));
+        if let (Some(spec), Some(laid)) = (spec.as_ref(), laid.as_ref()) {
+            let (left, top) = (crate::interface::u(LEFT), crate::interface::u(-laid.box_h / 2.0));
+            if node.top != top || node.left != left {
+                node.top = top;
+                node.left = left;
+            }
+            let crime = spec.crime;
+            let (laid, faces) = (laid.clone(), faces.clone());
+            commands.entity(e).with_children(|p| spawn_panel(p, &laid, &faces, crime, vector_frame, &mut images, None));
+        }
+    }
+    // Left panel: Separate Item Card mirrored across the crosshair (`right edge = -LEFT`).
+    let bc = bc_supported(formats.as_deref());
+    for (e, mut node) in &mut card_panels {
+        commands.entity(e).despawn_related::<Children>();
+        if let (Some((_, crime, _, _)), Some(laid)) = (card.as_ref(), card_laid.as_ref()) {
+            let (card_size, top_y) = card_vertical_fit(laid.box_h, size, crate::interface::ui_scale());
+            let _card_units = crate::interface::units_at(card_size);
+            let left_x = (-LEFT - laid.size.x).max((-half + edge) * size / card_size);
+            let (left, top) = (crate::interface::u(left_x), crate::interface::u(top_y));
+            if node.top != top || node.left != left {
+                node.top = top;
+                node.left = left;
+            }
+            let crime = *crime;
+            let (laid, faces) = (laid.clone(), faces.clone());
+            let icons_ctx = kit.pictures.as_mut().zip(data.as_deref()).map(|(pics, d)| (pics, d, bc));
+            commands.entity(e).with_children(|p| spawn_panel(p, &laid, &faces, crime, vector_frame, &mut images, icons_ctx));
+        }
     }
     *drawn = now;
 }
@@ -1386,6 +2162,47 @@ impl Plugin for QuickLootPlugin {
                 set: |_, on| PER_WEIGHT.store(on, Ordering::Relaxed),
                 slider: None,
             },
+        );
+        add_setting(
+            app,
+            Setting {
+                key: "quick-view",
+                group,
+                label: "Enabled",
+                note: "Shows a Pip-Boy item preview card to the left of the crosshair.",
+                switches: "",
+                get: |_| ITEM_CARD.load(Ordering::Relaxed),
+                set: |_, on| ITEM_CARD.store(on, Ordering::Relaxed),
+                slider: None,
+            },
+        );
+        crate::settings::add_choice_list(
+            app,
+            Setting {
+                key: "quick-view-show",
+                group,
+                label: "Show on",
+                note: "Where the Quick View item card appears: loose 3D world items, Quick Loot rows, or both.",
+                switches: "",
+                get: |_| false,
+                set: |_, _| {},
+                slider: None,
+            },
+            crate::settings::ChoiceList { names: |_| show_names(), chosen: show_chosen, pick: take_show, save: show_chosen, load: take_show, ask_keep: false },
+        );
+        crate::settings::add_choice_list(
+            app,
+            Setting {
+                key: "quick-view-detail",
+                group,
+                label: "Detail",
+                note: "Pip-Boy: information identical to the Pip-Boy (no DPS). Container: information identical to the Container menu (includes DPS and per-unit weight/value).",
+                switches: "",
+                get: |_| false,
+                set: |_, _| {},
+                slider: None,
+            },
+            crate::settings::ChoiceList { names: |_| detail_names(), chosen: detail_chosen, pick: take_detail, save: detail_chosen, load: take_detail, ask_keep: false },
         );
         app.init_resource::<QuickLoot>()
             .add_systems(OnExit(PlayState::Playing), leave_play)
@@ -1499,6 +2316,81 @@ mod tests {
         }
         prompts.push("T) Search".into());
         Spec { title: "Footlocker".into(), position: "3/8".into(), more_up: true, more_down: true, rows, columns, prompts, crime: false }
+    }
+
+    #[test]
+    fn item_details_card_lays_out_without_overlaps_for_weapon_and_aid() {
+        let weapon = QuickViewCard {
+            item: FormId(0x0017_8DB2),
+            kind: Some(fnv_sim::forms::ItemKind::Weapon),
+            name: "Silenced .22 Pistol".into(),
+            category: "WEAPON",
+            model: None,
+            info: crate::pipboy::items::Info {
+                first: Some((crate::pipboy::items::FirstStat::Damage, "DAM", "8".into())),
+                weight: Some("1.50".into()),
+                value: Some("100".into()),
+                strength: Some(2),
+                condition: Some(0.65),
+                beside: Some("9mm (13/21)".into()),
+                dps: Some("34".into()),
+                badge: Some("Interface\\Icons\\TypeIcons\\weap_skill_icon_sm_arms.dds".into()),
+                skill_req: Some(0),
+                ..crate::pipboy::items::Info::default()
+            },
+        };
+        let aid = QuickViewCard {
+            item: FormId(0x0001_5169),
+            kind: Some(fnv_sim::forms::ItemKind::Aid),
+            name: "Stimpak".into(),
+            category: "AID",
+            model: None,
+            info: crate::pipboy::items::Info {
+                weight: Some("0.15".into()),
+                value: Some("25".into()),
+                effects: Some("Restore Limb Condition, SLP +5 (1x5s), FOD +10 (1x10s), H2O +10 (2x5s), HP +66 (3x22s)".into()),
+                ..crate::pipboy::items::Info::default()
+            },
+        };
+        let short_aid = QuickViewCard {
+            item: FormId(0x0001_5169),
+            kind: Some(fnv_sim::forms::ItemKind::Aid),
+            name: "Stimpak".into(),
+            category: "AID",
+            model: None,
+            info: crate::pipboy::items::Info {
+                weight: None,
+                value: Some("75".into()),
+                effects: Some("HP +39".into()),
+                ..crate::pipboy::items::Info::default()
+            },
+        };
+        for (font, fonts) in both_fonts() {
+            for layout in [CardLayout::Header, CardLayout::Compact, CardLayout::EffectsOnly] {
+                for (kind, card) in [("weapon", weapon.clone()), ("aid", aid.clone()), ("short_aid", short_aid.clone())] {
+                    if kind == "weapon" && layout == CardLayout::EffectsOnly {
+                        continue;
+                    }
+                    let l = layout_item_card(&card, layout, &fonts, room(), 0.0);
+                    let bad = overlaps(&l, &fonts);
+                    assert!(bad.is_empty(), "{font} {kind} layout={layout:?}: overlaps: {bad:?}");
+                    assert!(l.box_h > 0.0 && l.size.x > 0.0);
+                    if kind == "aid" {
+                        let joined: String = l.pieces.iter().map(|p| p.text.as_str()).collect::<Vec<_>>().join(" ");
+                        assert!(joined.contains("Restore Limb"), "{font} aid effects lost spaces: {joined:?}");
+                        if layout == CardLayout::EffectsOnly {
+                            assert!(!joined.contains("WG") && !joined.contains("VAL") && !joined.contains("Stimpak"), "{font} EffectsOnly should omit name/WG/VAL: {joined:?}");
+                        }
+                    } else if kind == "short_aid" && layout == CardLayout::EffectsOnly {
+                        let joined: String = l.pieces.iter().map(|p| p.text.as_str()).collect::<Vec<_>>().join(" ");
+                        assert!(joined.contains("HP +39") && !joined.contains("WG") && !joined.contains("VAL") && !joined.contains("Stimpak"), "{font} short EffectsOnly: {joined:?}");
+                        assert!(l.size.x <= 320.0, "{font} short EffectsOnly strip should be content-sized, got {}", l.size.x);
+                    } else if kind == "weapon" {
+                        assert_eq!(l.icons.len(), 2, "{font} weapon should include skill badge + CND arrows");
+                    }
+                }
+            }
+        }
     }
 
     fn rows() -> Vec<RowSpec> {
@@ -2143,6 +3035,144 @@ End");
         assert_eq!(per_weight_text(Some(2.0), Some(5)), "2.5");
         assert_eq!(per_weight_text(None, Some(5)), "--");
         assert_eq!(per_weight_text(Some(1.0), None), "--");
+    }
+
+    #[test]
+    fn quick_view_fits_above_health_at_independent_scales() {
+        assert_eq!(card_vertical_fit(200.0, 1.0, 1.0), (1.0, -100.0));
+        for (size, hud) in [(1.0, 1.0), (1.2, 0.8), (0.9, 1.25)] {
+            let (scale, y) = card_vertical_fit(860.0, size, hud);
+            assert!(scale <= size && y * scale >= -450.01);
+            assert!((y + 860.0) * scale <= 480.0 - (crate::hud::MARGIN_Y + crate::hud::HP_PANEL.y) * hud - 15.99);
+        }
+    }
+
+    #[test]
+    fn quick_view_cnd_bar_stays_single_column_without_ammo() {
+        use crate::pipboy::items::{FirstStat, Info};
+        let melee = QuickViewCard {
+            item: FormId(0x0000_4326),
+            kind: Some(fnv_sim::forms::ItemKind::Weapon),
+            name: "Combat Knife".into(),
+            category: "WEAPON",
+            model: None,
+            info: Info {
+                first: Some((FirstStat::Damage, "DAM", "9".into())),
+                weight: Some("1.00".into()),
+                value: Some("75".into()),
+                strength: Some(3),
+                condition: Some(0.9),
+                beside: None,
+                effects: None,
+                ammo_effects: false,
+                dps: Some("39".into()),
+                badge: None,
+                skill_req: Some(0),
+                mod_hint: false,
+            },
+        };
+        let ranged = QuickViewCard {
+            item: FormId(0x0017_8DB2),
+            kind: Some(fnv_sim::forms::ItemKind::Weapon),
+            name: "Silenced .22 Pistol".into(),
+            category: "WEAPON",
+            model: None,
+            info: Info { beside: Some("22LR (0/0)".into()), ..melee.info.clone() },
+        };
+        let fonts = both_fonts().into_iter().next().unwrap().1;
+        for layout in [CardLayout::Header, CardLayout::Compact] {
+            let lm = layout_item_card(&melee, layout, &fonts, 500.0, 0.0);
+            let lr = layout_item_card(&ranged, layout, &fonts, 500.0, 0.0);
+            let bar_w = |l: &Laid| {
+                l.bars
+                    .iter()
+                    .find(|b| b.ink == Ink::Dim && (b.rect.height() - 20.0).abs() < 1.0)
+                    .expect("CND meter background bar")
+                    .rect
+                    .width()
+            };
+            let mw = bar_w(&lm);
+            let rw = bar_w(&lr);
+            assert!((mw - rw).abs() < 0.5, "layout={layout:?}: melee CND bar ({mw}) should match ranged ({rw})");
+            assert!(mw < lm.size.x * 0.35, "layout={layout:?}: CND bar ({mw}) must stay within one column of {}", lm.size.x);
+        }
+    }
+
+    #[test]
+    fn quick_view_layout_selects_contextual_presentation() {
+        use crate::pipboy::items::{FirstStat, Info};
+        use fnv_sim::forms::ItemKind;
+
+        let cap = Info { weight: None, value: Some("1".into()), ..Info::default() };
+        assert_eq!(quick_view_layout(FormId(0x0000_000F), Some(ItemKind::Misc), &cap, false, false), None, "Bottle Caps hidden in Quick Loot");
+        assert_eq!(quick_view_layout(FormId(0x0000_000F), Some(ItemKind::Misc), &cap, true, false), None, "Bottle Caps hidden in world");
+
+        let key = Info::default();
+        assert_eq!(quick_view_layout(FormId(0x100), Some(ItemKind::Key), &key, false, false), None, "Keys hidden");
+        assert_eq!(quick_view_layout(FormId(0x101), Some(ItemKind::Note), &key, false, false), None, "Notes hidden");
+
+        let battery = Info { weight: Some("10.00".into()), value: Some("75".into()), ..Info::default() };
+        assert_eq!(quick_view_layout(FormId(0x102), Some(ItemKind::Misc), &battery, false, false), Some(CardLayout::Compact), "Weighted junk Compact in Quick Loot without WT+VAL columns");
+        assert_eq!(quick_view_layout(FormId(0x102), Some(ItemKind::Misc), &battery, false, true), None, "Weighted junk hidden in Quick Loot when WT+VAL columns are both on");
+        assert_eq!(quick_view_layout(FormId(0x102), Some(ItemKind::Misc), &battery, true, false), None, "WG/VAL-only junk hidden on world items");
+
+        let prewar_money = Info { weight: None, value: Some("10".into()), ..Info::default() };
+        assert_eq!(quick_view_layout(FormId(0x103), Some(ItemKind::Misc), &prewar_money, false, false), Some(CardLayout::Compact), "Valuable weightless item (>1 cap) Compact in Quick Loot");
+        assert_eq!(quick_view_layout(FormId(0x103), Some(ItemKind::Misc), &prewar_money, false, true), None, "Pre-war money hidden in Quick Loot when WT+VAL columns are both on");
+        assert_eq!(quick_view_layout(FormId(0x104), Some(ItemKind::Misc), &cap, false, false), None, "Weightless 1-cap item hidden");
+
+        let stim = Info { weight: None, value: Some("75".into()), effects: Some("HP +50".into()), ..Info::default() };
+        assert_eq!(quick_view_layout(FormId(0x105), Some(ItemKind::Aid), &stim, true, false), Some(CardLayout::EffectsOnly), "World Stimpak collapses to EffectsOnly strip");
+        assert_eq!(quick_view_layout(FormId(0x105), Some(ItemKind::Aid), &stim, false, false), Some(CardLayout::Compact), "Quick Loot Aid without WT+VAL uses Compact");
+        assert_eq!(quick_view_layout(FormId(0x105), Some(ItemKind::Aid), &stim, false, true), Some(CardLayout::EffectsOnly), "Quick Loot Aid with WT+VAL collapses to EffectsOnly");
+
+        let ammo_special = Info { weight: Some("0.05".into()), value: Some("2".into()), effects: Some("Damage x1.25\nDT -5".into()), ammo_effects: true, ..Info::default() };
+        assert_eq!(quick_view_layout(FormId(0x107), Some(ItemKind::Ammo), &ammo_special, true, false), Some(CardLayout::EffectsOnly), "Special ammo collapses to EffectsOnly on world items");
+
+        let gun = Info { first: Some((FirstStat::Damage, "DAM", "10".into())), ..Info::default() };
+        assert_eq!(quick_view_layout(FormId(0x106), Some(ItemKind::Weapon), &gun, true, false), Some(CardLayout::Header), "World weapon uses Header");
+        assert_eq!(quick_view_layout(FormId(0x106), Some(ItemKind::Weapon), &gun, false, false), Some(CardLayout::Compact), "Quick Loot weapon uses Compact");
+    }
+
+    #[test]
+    fn quick_view_narrow_cell_fits_long_label_and_unbreakable_value() {
+        use crate::pipboy::items::{FirstStat, Info};
+        let crit = QuickViewCard {
+            item: FormId(0x108),
+            kind: Some(fnv_sim::forms::ItemKind::Weapon),
+            name: "Test Rifle".into(),
+            category: "WEAPON",
+            model: None,
+            info: Info {
+                first: Some((FirstStat::Damage, "CRIT %", "15%".into())),
+                weight: Some("3.50".into()),
+                value: Some("250".into()),
+                ..Info::default()
+            },
+        };
+        let tight = QuickViewCard {
+            info: Info {
+                first: Some((FirstStat::Damage, "LONGSTAT", "1234567890".into())),
+                ..crit.info.clone()
+            },
+            ..crit.clone()
+        };
+        for (_, fonts) in both_fonts() {
+            let lc = layout_item_card(&crit, CardLayout::Compact, &fonts, 500.0, 0.0);
+            assert!(overlaps(&lc, &fonts).is_empty(), "tight 1-col crit cell must not overlap: {:?}", overlaps(&lc, &fonts));
+            assert!(lc.pieces.iter().any(|p| p.text == "CRIT %"), "CRIT % label preserved: {:?}", lc.pieces.iter().map(|p| &p.text).collect::<Vec<_>>());
+            assert!(lc.pieces.iter().any(|p| p.text == "15%"), "15% value preserved: {:?}", lc.pieces.iter().map(|p| &p.text).collect::<Vec<_>>());
+
+            for max_w in [500.0, 300.0] {
+                let laid = layout_item_card(&tight, CardLayout::Compact, &fonts, max_w, 0.0);
+                assert!(overlaps(&laid, &fonts).is_empty(), "narrow cell (max_w={max_w}) must not overlap or overflow: {:?}", overlaps(&laid, &fonts));
+                assert!(
+                    laid.pieces.len() >= 6,
+                    "unbreakable value in narrow cell (max_w={max_w}) must not disappear: {:?}",
+                    laid.pieces.iter().map(|p| &p.text).collect::<Vec<_>>()
+                );
+            }
+        }
     }
 
     #[test]

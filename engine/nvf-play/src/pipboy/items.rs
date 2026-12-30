@@ -198,7 +198,7 @@ pub fn skill_badge(skill: &str) -> Option<&'static str> {
 /// Shots a second of a weapon: the fire rate of an automatic weapon, else its attack
 /// shots a second, else one [hypothesis: the GECK's DPS calculator uses the damage and an
 /// automatic weapon's fire rate, GECK wiki Weapons].
-fn shots_per_second(w: &fnv_combat::data::WeaponStats) -> f32 {
+pub(crate) fn shots_per_second(w: &fnv_combat::data::WeaponStats) -> f32 {
     if w.automatic && w.fire_rate > 0.0 {
         w.fire_rate
     } else if w.attack_shots_per_sec > 0.0 {

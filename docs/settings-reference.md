@@ -3219,6 +3219,26 @@ Gameplay, Progression and Social tabs (the pause menu's Lobby entry, between Co-
 - Greyed while Quick Loot is off. Off by default.
 - Registered in `engine/nvf-play/src/quick_loot.rs`
 
+## NVF Features › Quick View
+
+### `quick-view`: Enabled
+
+- On the page: Shows a Pip-Boy item preview card to the left of the crosshair.
+- Off by default.
+- Registered in `engine/nvf-play/src/quick_loot.rs`
+
+### `quick-view-show`: Show on
+
+- On the page: Where the Quick View item card appears: loose 3D world items, Quick Loot rows, or both.
+- Choices: Both, World items, Quick Loot. Greyed while Quick View is off.
+- Registered in `engine/nvf-play/src/quick_loot.rs`
+
+### `quick-view-detail`: Detail
+
+- On the page: Pip-Boy: information identical to the Pip-Boy (no DPS). Container: information identical to the Container menu (includes DPS and per-unit weight/value).
+- Choices: Pip-Boy, Container. Greyed while Quick View is off.
+- Registered in `engine/nvf-play/src/quick_loot.rs`
+
 ## Tweaks › Pip-Boy Items
 
 ### `menu-list-virtualization`: Virtualize long menu lists
