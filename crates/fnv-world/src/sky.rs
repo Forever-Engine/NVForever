@@ -799,6 +799,13 @@ pub fn night_light_direction(c: &Climate, hour: f32) -> [f32; 3] {
     [x / n, y / n, z / n]
 }
 
+/// The line the night light's path turns about, in game space: the path is a great circle, so
+/// one line is square to it all night. The end toward the north.
+pub fn night_light_axis() -> [f32; 3] {
+    let n = (NIGHT_LIGHT_UP * NIGHT_LIGHT_UP + 1.0).sqrt();
+    [0.0, NIGHT_LIGHT_UP / n, -1.0 / n]
+}
+
 /// One of the three scrolling noise layers of a water type (WATR DNAM) [documented: field
 /// names, xEdit]. How the engine uses them is a hypothesis (world.md §6).
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
@@ -1157,6 +1164,12 @@ mod tests {
             let (a, b) = (dir((20.0 + m as f32 / 60.0) % 24.0), dir((20.0 + (m + 1) as f32 / 60.0) % 24.0));
             let cos: f32 = a.iter().zip(b).map(|(x, y)| x * y).sum();
             assert!(a[2] > 0.1 && cos > 2f32.to_radians().cos(), "minute {m}");
+        }
+        // One axis is square to the path all night, so shadow maps turned about it do not roll.
+        let axis = night_light_axis();
+        assert!((axis.iter().map(|v| v * v).sum::<f32>() - 1.0).abs() < 1e-6 && axis[1] > 0.0);
+        for h in [20.0, 21.5, 0.2, 1.0, 3.0, 6.0] {
+            assert!(dir(h).iter().zip(axis).map(|(x, y)| x * y).sum::<f32>().abs() < 1e-6, "{h}");
         }
         assert_eq!(dir(8.0), dir(6.0));
         assert_eq!(dir(18.0), dir(20.0));

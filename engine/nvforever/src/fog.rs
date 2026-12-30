@@ -317,7 +317,7 @@ mod tests {
         let shader = include_str!("../../nvf-assets/src/nif_material.wesl");
         assert!(shader.contains("select(-fog.bi.x, fog.bi.x - 1.0, fog.bi.x > 0.5)"));
         for display in [false, true] {
-            for mult in [0.0, 0.3, 1.0, 1.5, 5.25] {
+            for mult in [0.0, 0.3, 1.0, 1.7, 6.0] {
                 let plain = if display { 1.0 } else { 0.0 };
                 let mut f = FogFalloff::Atmospheric { extinction: Vec3::ONE, inscattering: Vec3::new(plain, 2.0, 3.0) };
                 with_emissive_mult(&mut f, mult);

@@ -21,7 +21,7 @@
 //!   coloured by the weather's "stars" colour and faded in as the sun sinks from 0° to
 //!   −12° (sunset to full dark) [hypothesis: the stars colour is white by day, so the
 //!   weather alone does not hide them].
-//! - A moon disc opposite the sun (where the night light comes from), textured
+//! - A moon disc opposite the sun (the night light has a path of its own), textured
 //!   `sky\masser_<phase>.dds` by the climate's phase length and the days passed, faded in
 //!   as the sun goes from +5° to −6° [hypothesis].
 //!
@@ -54,7 +54,7 @@ use fnv_nif::NifFile;
 use fnv_world::imagespace::{adapter, cinematic_at, image_space, weather_adapters, Adapter, Cinematic};
 use std::collections::HashMap;
 use fnv_world::sky::{
-    climate, default_weather, eligible, global_value, moon_phase, night_light_direction, roll, roll_due, smoothstep, sun_direction, weather, Climate, ColorType,
+    climate, default_weather, eligible, global_value, moon_phase, night_light_axis, night_light_direction, roll, roll_due, smoothstep, sun_direction, weather, Climate, ColorType,
     RegionWeather, Weather, WeatherChoice, MOON_PHASES,
 };
 use nvf_assets::{GameData, TextureCache};
@@ -2383,13 +2383,23 @@ impl SkyState {
         game_to_bevy().rotation * Vec3::from_array(sun_direction(&self.climate, self.sun_light_hour(), SUN_SOUTH))
     }
 
-    /// Direction towards the night light, in Bevy's axes ([`night_light_direction`]); opposite
-    /// a code mod's own sun, as its documentation says.
+    /// Direction towards the night light, in Bevy's axes ([`night_light_direction`]), at
+    /// [`Self::sun_light_hour`]; opposite a code mod's own sun, as its documentation says.
     pub(crate) fn night_light_dir(&self) -> Vec3 {
+        self.night_light_dir_at(self.sun_light_hour())
+    }
+
+    /// [`Self::night_light_dir`] at the sky's own `hour`, as [`Self::sun_dir`] is the sun's: for
+    /// the clouds, whose light is that of the ground under them.
+    pub(crate) fn night_dir(&self) -> Vec3 {
+        self.night_light_dir_at(self.hour)
+    }
+
+    fn night_light_dir_at(&self, hour: f32) -> Vec3 {
         if self.codemod_override.as_deref().is_some_and(|o| o.sun_direction_game.is_some()) {
             return -self.sun_light_dir();
         }
-        game_to_bevy().rotation * Vec3::from_array(night_light_direction(&self.climate, self.sun_light_hour()))
+        game_to_bevy().rotation * Vec3::from_array(night_light_direction(&self.climate, hour))
     }
 
     /// Sun elevation above the horizon in degrees at [`Self::sun_light_hour`].
@@ -4255,7 +4265,7 @@ pub fn log_sun_cascades(
 }
 
 /// Height of the sun's direction above the horizon (the sine of its elevation; below 0
-/// the directional light is the moon, from the opposite side) and the share of its
+/// the directional light is the night light, on a path of its own) and the share of its
 /// strength the light has at that height (it fades out within [`HORIZON_FADE`]; [`update_sky`]).
 pub fn sun_height_and_fade(sky: &SkyState) -> (f32, f32) {
     let y = (game_to_bevy().rotation * Vec3::from_array(sun_direction(&sky.climate, sky.hour, SUN_SOUTH))).y;
@@ -4769,7 +4779,6 @@ pub fn update_sky(
     let (sun_mod, emissive_mod) = (ratio(fnv_world::imagespace::HDR_SUNLIGHT_DIMMER), ratio(fnv_world::imagespace::HDR_EMISSIVE_MULT));
     let Ok((cam_t, mut fog)) = cam.single_mut() else { return };
     let cam_pos = cam_t.translation;
-    let to_bevy = game_to_bevy();
     let unit = light_unit();
     if sky.time_scale > 0.0 && sky.clock_running && sky.interior.is_none() && !sky.is_previewing_hour() {
         sky.time_lapse_step(time.delta_secs());
@@ -4869,7 +4878,7 @@ pub fn update_sky(
             .unwrap_or(1.0);
         let base_full = PI * unit * sky.sun_scale() * sun_mod * dir_mult;
         let full = if preset_light.sun == 1.0 { base_full } else { base_full * preset_light.sun };
-        aim_sun(&mut light, &mut t, light_dir, sky.night_light_dir(), to_bevy.rotation * Vec3::Y, full, moon_mult);
+        aim_sun(&mut light, &mut t, light_dir, sky.night_light_dir(), full, moon_mult);
         // The display lighting's illuminance, whatever the mode (DisplayLights).
         sky.display_lights.sun_illuminance = sun_illuminance(light_dir.y, full, moon_mult, false);
     }
@@ -5022,6 +5031,10 @@ pub fn update_sky(
             g.tint[2],
             g.tint_amount
         );
+        if let (None, Ok((_, t))) = (&sky.interior, sun.single()) {
+            let from = game_to_bevy().rotation.inverse() * -t.forward().as_vec3();
+            info!("sky: the outdoor light comes from azimuth {:.0}°, {:.0}° up", from.x.atan2(from.y).to_degrees().rem_euclid(360.0), from.z.clamp(-1.0, 1.0).asin().to_degrees());
+        }
         if nvf_assets::authored::physical_pbr() && sky.interior.is_none() {
             info!("sky: {}", sky.twilight_line());
         }
@@ -5035,15 +5048,16 @@ pub fn initial_fog() -> DistanceFog {
 /// Aim the sun light along `sun_dir` (towards the sun, Bevy axes) and set its strength
 /// from `full` (the light at full strength before the sun/moon share).
 ///
-/// `axis` is the line the sun's path turns about (`fnv_world::sky::sun_direction` keeps
-/// the game's north axis fixed). Taken as the light's up, the shadow maps turn rigidly
-/// about it as the sun moves, instead of also rolling as they did with the world's up:
+/// The light's up is the line its path turns about: the game's north axis for the sun
+/// (`fnv_world::sky::sun_direction` keeps it fixed), the night light's own at night
+/// ([`night_light_axis`]). So the shadow maps turn rigidly about it as the light moves, instead of also rolling as they did with the world's up:
 /// less crawl along the shadows' edges while the sun light follows the clock every frame
 /// (`SkyState::sun_light_hour`). [engineering choice]
-pub(crate) fn aim_sun(light: &mut Mut<DirectionalLight>, t: &mut Mut<Transform>, sun_dir: Vec3, night_dir: Vec3, axis: Vec3, full: f32, moon_mult: f32) {
+pub(crate) fn aim_sun(light: &mut Mut<DirectionalLight>, t: &mut Mut<Transform>, sun_dir: Vec3, night_dir: Vec3, full: f32, moon_mult: f32) {
     // With the sun below the horizon the light is the night light, on a path of its own
     // (its colour is the weather's night "sunlight") [observed: world.md §6].
-    let from = if sun_dir.y >= 0.0 { sun_dir } else { night_dir };
+    let to_bevy = game_to_bevy().rotation;
+    let (from, axis) = if sun_dir.y >= 0.0 { (sun_dir, to_bevy * Vec3::Y) } else { (night_dir, to_bevy * Vec3::from_array(night_light_axis())) };
     t.set_if_neq(Transform::IDENTITY.looking_to(-from, axis));
     let physical = nvf_assets::authored::physical_pbr();
     let illuminance = sun_illuminance(sun_dir.y, full, moon_mult, physical);
@@ -8347,7 +8361,7 @@ mod tests {
     }
 
     /// #8403: the archetype clouds' light direction is unchanged, bit for bit, at every hour of the
-    /// dusk and dawn windows and in both sets (it flips by 180 degrees at the turn, sun height
+    /// dusk and dawn windows and in both sets (it changes to the night light's at the turn, sun height
     /// -0.085: a known limit, see cloud_archetypes.rs `cloud_light_dir`); the march's
     /// `sunset_graze`, as the shader computes it from the direction's height times the uniform's
     /// `wind.w` (clamped as the shader clamps it), has no step: 0 at the turn from both sides,
@@ -8358,17 +8372,18 @@ mod tests {
         use crate::cloud_archetypes::{cloud_graze_fade, cloud_light_dir, CLOUD_TURN_Y};
         let c = Climate { sunrise: (6.0, 8.0), sunset: (18.0, 20.0), ..Default::default() };
         let sun = |h: f32| sky_at(&c, h).sun_dir().normalize_or(Vec3::Y);
+        let night = |h: f32| sky_at(&c, h).night_dir();
         // The march's graze (cloud_archetype_march.wesl `sunset_graze`; the lab's `sunset` 1).
         let graze = |h: f32| {
-            let ly = cloud_light_dir(sun(h)).y;
+            let ly = cloud_light_dir(sun(h), night(h)).y;
             smoothstep(0.18, 0.0, ly) * smoothstep(-0.085, -0.025, ly) * (1.0 * cloud_graze_fade(sun(h).y)).clamp(0.0, 2.5)
         };
-        // Main's direction, copied.
-        let main_dir = |s: Vec3| {
+        // The sun's by the rule of #8403, copied; below the turn the night light's (#10920).
+        let main_dir = |s: Vec3, night: Vec3| {
             if s.y >= -0.085 {
                 Vec3::new(s.x, s.y.max(-0.06), s.z).normalize()
             } else {
-                Vec3::new(-s.x, (-s.y).max(0.05), -s.z).normalize()
+                night
             }
         };
         let bits = |v: Vec3| v.to_array().map(f32::to_bits);
@@ -8378,8 +8393,8 @@ mod tests {
                 let hours: Vec<f32> = (0..=n).map(|i| (from + i as f64 / steps_per_hour) as f32).collect();
                 for &h in &hours {
                     let s = sun(h);
-                    assert_eq!(bits(cloud_light_dir(s)), bits(main_dir(s)), "{}", clock(h));
-                    assert_eq!(bits(SkySteps::scoped(SkySteps::Old, || cloud_light_dir(s))), bits(main_dir(s)), "old at {}", clock(h));
+                    assert_eq!(bits(cloud_light_dir(s, night(h))), bits(main_dir(s, night(h))), "{}", clock(h));
+                    assert_eq!(bits(SkySteps::scoped(SkySteps::Old, || cloud_light_dir(s, night(h)))), bits(main_dir(s, night(h))), "old at {}", clock(h));
                 }
                 let g: Vec<f32> = hours.iter().map(|&h| graze(h)).collect();
                 let (big, big_at, _, _) = steps_of(&hours, &g);

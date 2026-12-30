@@ -1,0 +1,18 @@
+# #10920: the night light stood opposite the sun, and the Prospector Saloon's lit windows drew at
+# a third of the original's brightness.
+[[scenario]]
+name = "night-light-saloon"
+source = "#10920 (docs/spec-notes/world.md §6 \"The night light\", §8 \"External emittance\"): Goodsprings by the Prospector Saloon, the clock held at 21:00: the outdoor light comes from the west and low, as measured in the original, not from the east opposite the sun, and the clip that lights the saloon's windows at night lights their glow map in display values; a frame in target/smoke (night_light_saloon.png)"
+note = "the log lines are the check; the picture is for a look"
+areas = ["sky", "lighting", "lights"]
+paths = [
+  "crates/fnv-world/src/sky.rs", "engine/nvforever/src/sky.rs", "engine/nvforever/src/fog.rs",
+  "engine/nvf-assets/src/material_anim.rs", "engine/nvf-assets/src/nif_material*",
+]
+env = { RUST_LOG = "info,nvf_assets::material_anim=debug", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_LOOK = "4:44.75:-12", NVF_PLAY_TEST_SHOTS = "12:night_light_saloon.png" }
+args = ["--play", "--cell", "Goodsprings", "--pos=-67700,3000,8500", "--hour", "21", "--time-scale", "0", "--weather", "NVWastelandClear", "--no-voice", "--no-messages"]
+run_seconds = 14
+expect = [
+  { re = 'sky: the outdoor light comes from azimuth (?P<n>[\d.]+)°', range = [260, 295], label = "the night light comes from the west at 21:00" },
+  { re = 'sky: the outdoor light comes from azimuth [\d.]+°, (?P<n>-?[\d.]+)° up', range = [5, 20], label = "it stands low at 21:00" },
+]

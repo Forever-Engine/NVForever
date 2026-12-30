@@ -24,8 +24,8 @@
 //! - *Sun lobe*: the finished pixel (linear light) moves toward the same blend with the
 //!   weather's sun colour as the in-scatter colour, by a normalised Henyey-Greenstein lobe
 //!   ([`lobe`]; Henyey and Greenstein, "Diffuse radiation in the galaxy", ApJ 93, 1941) toward
-//!   the real sun (the light turns to the moon's side below the horizon; the shader turns it
-//!   back), fading out as the sun sets, times the two pixels' luminance contrast
+//!   the real sun (not the directional light, which below the horizon is the night light on a
+//!   path of its own), fading out as the sun sets, times the two pixels' luminance contrast
 //!   ([`brightening`]): it only ever brightens the pixel shown.
 //! - Both scale with the weight the desert haze uses ([`crate::haze::weight`]): full under a
 //!   clear weather, none as the weather's own fog gets short or dense (a hazy weather, the dust
@@ -40,7 +40,7 @@
 //! values (the pow(1/2.2) encoding it blends in outdoors; the main view is HDR, but the fog
 //! blend is in that encoding), and applies the lobe in linear light.
 //!
-//! **Carried** in three vec4s appended to Bevy's fog uniform (`DistanceFog::nvf_params`, a
+//! **Carried** in four vec4s appended to Bevy's fog uniform (`DistanceFog::nvf_params`, a
 //! patch in engine/vendor/bevy_pbr; the view bind group does not grow): [`pack`]. All zero is
 //! off: `nvf_aerial` makes Bevy's call and `GAME_FOG` runs its old lines.
 //!
@@ -249,10 +249,9 @@ pub struct SkyColours {
     pub sky_scale: f32,
     /// The sun's elevation in degrees.
     pub sun_elevation: f32,
-    /// Whether the directional light points at the sun (its own clock's sun at or above the
-    /// horizon) rather than the opposite side (sky.rs `aim_sun` turns it to the moon's side
-    /// below the horizon).
-    pub light_is_sun: bool,
+    /// The direction to the sun (Bevy axes), also below the horizon, where the directional light
+    /// is the night light on a path of its own (sky.rs `aim_sun`).
+    pub sun_dir: Vec3,
 }
 
 /// What the CPU works out each frame for the uniform; colours in display values.
@@ -268,8 +267,8 @@ pub struct Aerial {
     /// The sun colour and the lobe's strength looking straight at the sun (0..1).
     pub sun: [f32; 3],
     pub lobe: f32,
-    /// The directional light points at the sun (else away from it).
-    pub light_is_sun: bool,
+    /// The direction to the sun, a unit vector.
+    pub sun_dir: Vec3,
 }
 
 /// The aerial terms for `strength` (the weight times the debug multiplier) under `sky`;
@@ -296,22 +295,23 @@ pub fn aerial(strength: f32, sky: &SkyColours) -> Option<Aerial> {
         lower: toward(sky.lower),
         sun: sky.sun.map(display),
         lobe: (a * LOBE_MOST).min(1.0) * up,
-        light_is_sun: sky.light_is_sun,
+        sun_dir: if sky.sun_dir.is_finite() { sky.sun_dir.normalize_or(Vec3::Y) } else { Vec3::Y },
     })
 }
 
-/// The fog uniform's three vectors (`DistanceFog::nvf_params`): [0] the sun colour (display
+/// The fog uniform's four vectors (`DistanceFog::nvf_params`): [0] the sun colour (display
 /// values: `GAME_FOG` blends it like the air colour, with no conversion per fragment) and the
-/// lobe's strength (negative while the directional light points away from the sun, -1..1),
+/// lobe's strength (0..1),
 /// [1] the in-scatter colour at the horizon and the red weight, [2] the one at
 /// the sky-lower height and the blue weight (green follows from the mean of 1, in the
-/// shader). All zero: off.
-pub fn pack(a: Option<&Aerial>) -> [Vec4; 3] {
-    let Some(a) = a else { return [Vec4::ZERO; 3] };
+/// shader), [3] the direction to the sun. All zero: off.
+pub fn pack(a: Option<&Aerial>) -> [Vec4; 4] {
+    let Some(a) = a else { return [Vec4::ZERO; 4] };
     [
-        Vec4::new(a.sun[0], a.sun[1], a.sun[2], if a.light_is_sun { a.lobe } else { -a.lobe }),
+        Vec4::new(a.sun[0], a.sun[1], a.sun[2], a.lobe),
         Vec4::new(a.horizon[0], a.horizon[1], a.horizon[2], a.weights[0]),
         Vec4::new(a.lower[0], a.lower[1], a.lower[2], a.weights[2]),
+        a.sun_dir.extend(0.0),
     ]
 }
 
@@ -319,7 +319,7 @@ pub fn pack(a: Option<&Aerial>) -> [Vec4; 3] {
 /// `ray_y`: the in-scatter colour (display values) and the three weights; `None` when off (the
 /// shader's mirror, for the tests).
 #[cfg(test)]
-pub fn resolve(p: &[Vec4; 3], ray_y: f32) -> Option<([f32; 3], [f32; 3])> {
+pub fn resolve(p: &[Vec4; 4], ray_y: f32) -> Option<([f32; 3], [f32; 3])> {
     let red = p[1].w;
     if red <= 0.0 {
         return None;
@@ -331,16 +331,15 @@ pub fn resolve(p: &[Vec4; 3], ray_y: f32) -> Option<([f32; 3], [f32; 3])> {
 }
 
 /// What `nvf_aerial` hands `GAME_FOG` for the sun lobe, for a view ray whose cosine to the
-/// directional light is `toward_light`: the sun colour (display values, as packed) and the
+/// sun ([`pack`]'s [3]) is `toward_sun`: the sun colour (display values, as packed) and the
 /// lobe's weight (the shader's mirror, for the tests).
 #[cfg(test)]
-pub fn resolve_lobe(p: &[Vec4; 3], toward_light: f32) -> ([f32; 3], f32) {
+pub fn resolve_lobe(p: &[Vec4; 4], toward_sun: f32) -> ([f32; 3], f32) {
     let sun = [p[0][0], p[0][1], p[0][2]];
     if p[0].w == 0.0 {
         return (sun, 0.0);
     }
-    let toward_sun = if p[0].w > 0.0 { toward_light } else { -toward_light };
-    (sun, (p[0].w.abs() * lobe(toward_sun)).clamp(0.0, 1.0))
+    (sun, (p[0].w * lobe(toward_sun)).clamp(0.0, 1.0))
 }
 
 /// How much of the sun lobe applies to a finished pixel `plain` (linear light) whose blend
@@ -417,10 +416,10 @@ const AERIAL_FUNCTION: &str = "// NVForever (nvforever aerial.rs AERIAL_FUNCTION
 // After Hoffman and Preetham, \"Rendering Outdoor Light Scattering in Real Time\" (GDC 2002): the
 // in-scattered colour follows the view ray's direction (the sky toward it, a Henyey-Greenstein
 // lobe toward the sun), the extinction differs per channel. The fog uniform's nvf_params hold
-// (aerial.rs pack): [0] the sun colour (display values) and the lobe's strength (negative while
-// the directional light points away from the sun: below the horizon it is the moon's side), [1]
-// the colour toward the horizon and the red weight, [2] the colour toward the sky-lower height
-// and the blue weight. All zero: off, Bevy's call as it was. On, the game's fog (fog.rs GAME_FOG)
+// (aerial.rs pack): [0] the sun colour (display values) and the lobe's strength, [1] the colour
+// toward the horizon and the red weight, [2] the colour toward the sky-lower height and the blue
+// weight, [3] the direction to the sun (the directional light is the night light once the sun is
+// down, on a path of its own). All zero: off, Bevy's call as it was. On, the game's fog (fog.rs GAME_FOG)
 // gets a copy of the uniform with [0] the colour resolved for this ray (alpha -2), [1] the
 // three weights and [2] the sun colour with the lobe's weight toward this ray; GAME_FOG applies
 // the lobe to the finished pixel, so that it only brightens it.
@@ -442,11 +441,11 @@ fn nvf_aerial(
     let air = mix(fog_params.nvf_params[1].rgb, fog_params.nvf_params[2].rgb, smoothstep(0.0, NVF_AERIAL_LOWER_SIN, ray.y));
     var lobe_weight: f32 = 0.0;
     let lobe_strength = fog_params.nvf_params[0].w;
-    if lobe_strength != 0.0 && view_bindings::lights.n_directional_lights > 0u {
+    if lobe_strength > 0.0 {
         let g: f32 = NVF_AERIAL_HG_G;
-        let toward = sign(lobe_strength) * dot(ray, view_bindings::lights.directional_lights[0].direction_to_light);
+        let toward = dot(ray, fog_params.nvf_params[3].xyz);
         let q = (1.0 - g) * (1.0 - g) / max(1.0 + g * g - 2.0 * g * toward, 1e-6);
-        lobe_weight = clamp(abs(lobe_strength) * q * sqrt(q), 0.0, 1.0);
+        lobe_weight = clamp(lobe_strength * q * sqrt(q), 0.0, 1.0);
     }
     var resolved = fog_params;
     resolved.nvf_params[0] = vec4<f32>(air, -2.0);
@@ -598,8 +597,8 @@ struct AerialState {
 
 /// What the derivation reads: the strength; the weather's fog, horizon, sky-lower, sky-upper
 /// and sun colours, the sky level and sun elevation, the visual preset's sky brightness and
-/// saturation multipliers, the sun's side; the dome mesh read.
-type DeriveKey = (f32, [[f32; 3]; 5], [f32; 2], [f32; 2], bool, Option<AssetId<Mesh>>);
+/// saturation multipliers, the direction to the sun; the dome mesh read.
+type DeriveKey = (f32, [[f32; 3]; 5], [f32; 2], [f32; 2], Vec3, Option<AssetId<Mesh>>);
 
 /// The figures for the log.
 fn describe(weather: Option<&str>, weight: f32, multiplier: f32, a: Option<&Aerial>) -> String {
@@ -636,8 +635,8 @@ fn update_aerial(
     }
     let indoors = sky.as_deref().is_none_or(|s| s.interior.is_some());
     let Some(sky) = sky.filter(|_| wanted && installed && !indoors) else {
-        if fog.nvf_params != [Vec4::ZERO; 3] {
-            fog.nvf_params = [Vec4::ZERO; 3];
+        if fog.nvf_params != [Vec4::ZERO; 4] {
+            fog.nvf_params = [Vec4::ZERO; 4];
         }
         if state.active {
             state.active = false;
@@ -678,7 +677,7 @@ fn update_aerial(
     let preset_vals = presets.as_deref().map_or_else(crate::tone_presets::SceneVisualValues::default, |t| t.effective_values(in_studio));
     let sun_elev = sky.sun_elevation();
     let preset_sky = [preset_vals.lighting.resolve(false, sun_elev).sky, preset_vals.atmosphere.resolve(false, sun_elev).sky_saturation];
-    let key: DeriveKey = (weight * multiplier, raw, [sky.sky_scale(), sky.sun_elevation()], preset_sky, sky.sun_elevation_at(sky.sun_light_hour()) >= 0.0, state.dome.as_ref().map(|(id, _)| *id));
+    let key: DeriveKey = (weight * multiplier, raw, [sky.sky_scale(), sky.sun_elevation()], preset_sky, sky.sun_light_dir(), state.dome.as_ref().map(|(id, _)| *id));
     let now = match &state.derived {
         Some((k, a)) if *k == key => *a,
         _ => {
@@ -690,7 +689,7 @@ fn update_aerial(
                 Some((_, [l, h])) => (l.colour(dome), h.colour(dome)),
                 None => (dome(NO_DOME_WEIGHTS[0]), dome(NO_DOME_WEIGHTS[1])),
             };
-            let colours = SkyColours { fog, horizon: low, lower: high, sun, sky_scale: key.2[0], sun_elevation: key.2[1], light_is_sun: key.4 };
+            let colours = SkyColours { fog, horizon: low, lower: high, sun, sky_scale: key.2[0], sun_elevation: key.2[1], sun_dir: key.4 };
             let a = aerial(key.0, &colours);
             state.derived = Some((key, a));
             a
@@ -728,13 +727,13 @@ mod tests {
     fn clear_noon() -> SkyColours {
         let l = fnv_world::sky::srgb_to_linear;
         let c = |r: u8, g: u8, b: u8| [l(r), l(g), l(b)];
-        SkyColours { fog: c(150, 168, 190), horizon: c(162, 194, 204), lower: c(123, 156, 242), sun: c(255, 240, 200), sky_scale: 0.88, sun_elevation: 70.0, light_is_sun: true }
+        SkyColours { fog: c(150, 168, 190), horizon: c(162, 194, 204), lower: c(123, 156, 242), sun: c(255, 240, 200), sky_scale: 0.88, sun_elevation: 70.0, sun_dir: Vec3::X }
     }
 
     fn dusk() -> SkyColours {
         let l = fnv_world::sky::srgb_to_linear;
         let c = |r: u8, g: u8, b: u8| [l(r), l(g), l(b)];
-        SkyColours { fog: c(170, 140, 120), horizon: c(230, 150, 100), lower: c(120, 110, 150), sun: c(255, 180, 90), sky_scale: 0.88, sun_elevation: 2.0, light_is_sun: true }
+        SkyColours { fog: c(170, 140, 120), horizon: c(230, 150, 100), lower: c(120, 110, 150), sun: c(255, 180, 90), sky_scale: 0.88, sun_elevation: 2.0, sun_dir: Vec3::X }
     }
 
     fn mean(w: [f32; 3]) -> f32 {
@@ -848,7 +847,7 @@ mod tests {
         assert_eq!(crate::haze::weight(1_800.0, 30_000.0, 0.6, 1.0), 0.0);
         assert_eq!(crate::haze::weight(510.0, 55_000.0, 1.0, 1.0), 0.0);
         assert_eq!(aerial(0.0, &clear_noon()), None);
-        assert_eq!(pack(aerial(0.0, &clear_noon()).as_ref()), [Vec4::ZERO; 3]);
+        assert_eq!(pack(aerial(0.0, &clear_noon()).as_ref()), [Vec4::ZERO; 4]);
     }
 
     #[test]
@@ -869,7 +868,7 @@ mod tests {
     /// values; the sky colours times the sky level, as the dome draws them), per channel.
     #[test]
     fn the_in_scatter_colour_stays_within_the_weathers_colours() {
-        for sky in [clear_noon(), dusk(), SkyColours { sky_scale: 1.55, ..clear_noon() }, SkyColours { sun_elevation: -30.0, light_is_sun: false, ..dusk() }] {
+        for sky in [clear_noon(), dusk(), SkyColours { sky_scale: 1.55, ..clear_noon() }, SkyColours { sun_elevation: -30.0, sun_dir: Vec3::X, ..dusk() }] {
             for strength in [0.1, 0.5, 1.0, 4.0] {
                 let a = aerial(strength, &sky).expect("on");
                 let p = pack(Some(&a));
@@ -904,50 +903,39 @@ mod tests {
         let up = resolve(&p, 1.0).unwrap().0;
         assert!(up.iter().zip(night.lower).all(|(a, b)| (a - b).abs() < 1e-6), "{up:?}");
         // Off: nothing resolved.
-        assert_eq!(resolve(&[Vec4::ZERO; 3], 0.0), None);
+        assert_eq!(resolve(&[Vec4::ZERO; 4], 0.0), None);
     }
 
-    /// The sun's direction as sky.rs works it out for an elevation (degrees) at a fixed
-    /// heading, Bevy axes (y up), and the directional light's (aim_sun: the opposite side
-    /// below the horizon).
-    fn sun_and_light(elevation: f32) -> (Vec3, Vec3) {
-        let e = elevation.to_radians();
-        let sun = Vec3::new(e.cos(), e.sin(), 0.0);
-        (sun, if sun.y >= 0.0 { sun } else { -sun })
-    }
-
-    /// Across the horizon the lobe follows the real sun, not the light that turns to the
-    /// moon's side: the in-scatter colour is continuous through 0 degrees.
+    /// Across the horizon the lobe follows the sun, not the directional light, which turns to
+    /// the night light's own path there (#10920): with the live sky's directions, evening and
+    /// morning, the in-scatter colour is continuous and stays the brighter one on the sun's side.
     #[test]
-    fn the_sun_lobe_is_continuous_across_the_horizon() {
+    fn the_sun_lobe_stays_with_the_sun_across_the_horizon() {
         // The finished pixel of a black surface under full fog, toward a ray.
-        let seen = |p: &[Vec4; 3], ray: Vec3, light: Vec3| {
+        let seen = |p: &[Vec4; 4], ray: Vec3| {
             let (air, w) = resolve(p, ray.y).unwrap();
-            shade([0.0; 3], air, w, 1.0, None, resolve_lobe(p, ray.dot(light)))
+            shade([0.0; 3], air, w, 1.0, None, resolve_lobe(p, ray.dot(p[3].truncate())))
         };
-        let at = |elevation: f32, ray: Vec3| {
-            let (_, light) = sun_and_light(elevation);
-            let sky = SkyColours { sun_elevation: elevation, light_is_sun: elevation >= 0.0, ..dusk() };
-            seen(&pack(aerial(1.0, &sky).as_ref()), ray, light)
+        let mut sky = crate::sky::authored_session_sky();
+        sky.climate = fnv_world::sky::Climate { sunrise: (6.0, 8.0), sunset: (18.0, 20.0), ..Default::default() };
+        let mut at = |hour: f32| {
+            sky.hour = hour;
+            let sun = sky.sun_light_dir();
+            let packed = pack(aerial(1.0, &SkyColours { sun_elevation: sky.sun_light_elevation(), sun_dir: sun, ..dusk() }).as_ref());
+            (packed, sun, sky.night_light_dir())
         };
-        let toward = Vec3::new(1.0, 0.0, 0.0);
-        let away = Vec3::new(-1.0, 0.0, 0.0);
-        for ray in [toward, away, Vec3::new(0.7, 0.1, 0.7).normalize()] {
-            let (above, below) = (at(0.01, ray), at(-0.01, ray));
-            assert!(above.iter().zip(below).all(|(a, b)| (a - b).abs() < 2e-3), "{ray:?}: {above:?} vs {below:?}");
+        for (up, down) in [(19.999, 20.001), (6.001, 5.999)] {
+            let ((above, sun, _), (below, sun_down, night)) = (at(up), at(down));
+            assert!(sun.y > 0.0 && sun_down.y < 0.0, "{up} and {down} are either side of the horizon");
+            assert!(night.dot(sun_down) > 0.9, "the night light stands on the sun's side there, not opposite it");
+            let toward = Vec3::new(sun.x, 0.0, sun.z).normalize();
+            for ray in [toward, -toward, Vec3::new(-toward.z, 0.1, toward.x).normalize()] {
+                let (a, b) = (seen(&above, ray), seen(&below, ray));
+                assert!(a.iter().zip(b).all(|(a, b)| (a - b).abs() < 2e-3), "{down}, {ray:?}: {a:?} vs {b:?}");
+            }
+            let luma = |c: [f32; 3]| luminance(c);
+            assert!(luma(seen(&below, toward)) > luma(seen(&below, -toward)) + 1e-3, "{down}: brighter toward the sun");
         }
-        // Below the horizon, still brighter toward the sun than away from it.
-        let sky = SkyColours { sun_elevation: -1.0, light_is_sun: false, ..dusk() };
-        let p = pack(aerial(1.0, &sky).as_ref());
-        assert!(p[0].w < 0.0, "the light points away from the sun");
-        let (_, light) = sun_and_light(-1.0);
-        let (sun_side, moon_side) = (seen(&p, toward, light), seen(&p, away, light));
-        let a = aerial(1.0, &sky).unwrap();
-        let linear = |c: [f32; 3]| c.map(|v| v.max(0.0).powf(2.2));
-        let (sun, horizon) = (linear(a.sun), linear(a.horizon));
-        assert!(sun_side.iter().zip(sun).zip(horizon).all(|((v, s), h)| (v - s).abs() <= (h - s).abs() + 1e-6), "toward the sun the colour is nearer the sun's: {sun_side:?}");
-        assert!(sun_side != horizon, "the lobe applies there");
-        assert!(moon_side.iter().zip(horizon).all(|(v, h)| (v - h).abs() < 1e-3), "away from it hardly any: {moon_side:?}");
     }
 
     /// Under a brighter image space the far land's target is the dome as drawn (its colour
@@ -1102,10 +1090,10 @@ mod tests {
     #[test]
     fn extreme_skies_give_finite_figures() {
         let odd = [
-            SkyColours { fog: [0.0; 3], horizon: [0.0; 3], lower: [0.0; 3], sun: [0.0; 3], sky_scale: 0.0, sun_elevation: 0.0, light_is_sun: true },
-            SkyColours { fog: [f32::NAN; 3], horizon: [f32::INFINITY, 0.0, -1.0], lower: [1e9; 3], sun: [-5.0; 3], sky_scale: f32::NAN, sun_elevation: f32::NAN, light_is_sun: false },
-            SkyColours { fog: [1.0; 3], horizon: [1.0, 0.0, 0.0], lower: [0.0, 0.0, 1.0], sun: [1.0; 3], sky_scale: 1e9, sun_elevation: 90.0, light_is_sun: true },
-            SkyColours { fog: [0.5; 3], horizon: [0.5; 3], lower: [0.5; 3], sun: [0.5; 3], sky_scale: -3.0, sun_elevation: 1.0, light_is_sun: false },
+            SkyColours { fog: [0.0; 3], horizon: [0.0; 3], lower: [0.0; 3], sun: [0.0; 3], sky_scale: 0.0, sun_elevation: 0.0, sun_dir: Vec3::X },
+            SkyColours { fog: [f32::NAN; 3], horizon: [f32::INFINITY, 0.0, -1.0], lower: [1e9; 3], sun: [-5.0; 3], sky_scale: f32::NAN, sun_elevation: f32::NAN, sun_dir: Vec3::X },
+            SkyColours { fog: [1.0; 3], horizon: [1.0, 0.0, 0.0], lower: [0.0, 0.0, 1.0], sun: [1.0; 3], sky_scale: 1e9, sun_elevation: 90.0, sun_dir: Vec3::X },
+            SkyColours { fog: [0.5; 3], horizon: [0.5; 3], lower: [0.5; 3], sun: [0.5; 3], sky_scale: -3.0, sun_elevation: 1.0, sun_dir: Vec3::X },
         ];
         for sky in odd {
             for strength in [1e-6, 1.0, 4.0, 1e9, f32::INFINITY, f32::NAN, -1.0] {
@@ -1115,7 +1103,7 @@ mod tests {
                 };
                 let p = pack(Some(&a));
                 assert!(p.iter().all(|v| v.is_finite()) && p[0].truncate().min_element() >= 0.0 && p[1].min_element() >= 0.0 && p[2].min_element() >= 0.0, "{p:?}");
-                assert!((-1.0..=1.0).contains(&p[0].w), "the lobe's strength and the sun's side: {p:?}");
+                assert!((0.0..=1.0).contains(&p[0].w) && (p[3].truncate().length() - 1.0).abs() < 1e-5, "the lobe's strength and the sun's direction: {p:?}");
                 assert!(p[1].w > 0.0, "on is marked by a red weight above 0");
                 let (air, w) = resolve(&p, 0.1).unwrap();
                 assert!(air.iter().chain(w.iter()).all(|v| v.is_finite() && *v >= 0.0));
@@ -1238,13 +1226,13 @@ mod tests {
     #[test]
     fn the_fog_uniform_carries_three_more_vectors() {
         use bevy::render::render_resource::ShaderType;
-        assert_eq!(<bevy::pbr::GpuFog as ShaderType>::min_size().get(), 64 + 3 * 16);
-        assert_eq!(bevy::pbr::DistanceFog::default().nvf_params, [Vec4::ZERO; 3]);
-        assert_eq!(crate::sky::initial_fog().nvf_params, [Vec4::ZERO; 3]);
+        assert_eq!(<bevy::pbr::GpuFog as ShaderType>::min_size().get(), 64 + 4 * 16);
+        assert_eq!(bevy::pbr::DistanceFog::default().nvf_params, [Vec4::ZERO; 4]);
+        assert_eq!(crate::sky::initial_fog().nvf_params, [Vec4::ZERO; 4]);
         let types = vendored("mesh_view_types.wesl");
         let fog = &types[types.find("struct Fog {").unwrap()..];
         let fog = &fog[..fog.find("\n}\n").unwrap()];
-        assert!(fog.find("    mode: u32,").unwrap() < fog.find("    nvf_params: array<vec4<f32>, 3>,").unwrap(), "{fog}");
+        assert!(fog.find("    mode: u32,").unwrap() < fog.find("    nvf_params: array<vec4<f32>, 4>,").unwrap(), "{fog}");
     }
 
     /// The composed fog path (fog.rs GAME_FOG in the vendored fog.wesl, the haze's and this
@@ -1289,7 +1277,7 @@ struct Lights {
         naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::empty()).validate(&module).unwrap_or_else(|e| panic!("{e:?}"));
         let (_, fog_type) = module.types.iter().find(|(_, t)| t.name.as_deref() == Some("Fog")).expect("Fog");
         let naga::TypeInner::Struct { members, span } = &fog_type.inner else { panic!("Fog is a struct") };
-        assert_eq!(*span, 112);
+        assert_eq!(*span, 128);
         let last = members.last().unwrap();
         assert_eq!((last.name.as_deref(), last.offset), (Some("nvf_params"), 64));
     }

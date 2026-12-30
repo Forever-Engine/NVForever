@@ -58,7 +58,7 @@ Constraints that decide what fits:
 | Bevy volumetric fog | Would replace the game's fog look | Tried: darkens the whole picture on the non-HDR view, box edges | Rejected (§4) |
 | Desert haze: exponential height fog in closed form, in the world shaders' fog path, on top of the weather's fog | Medium: far ridges fade in layers, basins haze over, warmer toward the sun | A few arithmetic operations per fragment where the fog runs; no pass | **Built**, off in every preset (§3.16) |
 | Volumetric clouds: a bent domain ray-marched in the sky's band, its amount and colours the weather's own (Cloud shadows' composition), its placement and shapes ours | Medium-high: clouds with thickness, bright rims and dark bases with the sun low | The medium's trace, 1.25 ms at High in fair weather (RTX 4080 SUPER, 1080p, the trace alone; the set-up is in §3.23) and the levels below it (volumetric-medium.md); the light volume's sweep and the memory beside it | **Experimental**, off in every preset (§3.23) |
-| Aerial perspective: the weather's fog per colour channel and toward the sky's colours in the ray's direction (Hoffman and Preetham), in the world shaders' fog path | Medium: successive ridges separate, bluer at noon, warmer at dusk, brighter toward the sun | A few arithmetic operations per fragment where the fog runs; no pass; the fog uniform grows by 48 bytes | **Built**, off in every preset (§3.18) |
+| Aerial perspective: the weather's fog per colour channel and toward the sky's colours in the ray's direction (Hoffman and Preetham), in the world shaders' fog path | Medium: successive ridges separate, bluer at noon, warmer at dusk, brighter toward the sun | A few arithmetic operations per fragment where the fog runs; no pass; the fog uniform grows by 64 bytes | **Built**, off in every preset (§3.18) |
 | SSR on water | Low: the planar reflection is better where it reaches | Own march in the water shader from the depth prepass | **Built** for where the planar reflection does not reach (§3.8) |
 | Bevy atmosphere | Would replace the game's sky look | | Rejected |
 | Auto exposure, depth of field, motion blur | Change the look; the game's own HDR/eye-adapt values (IMGS DNAM) are not decoded | | Not now (§6) |
@@ -3328,10 +3328,10 @@ fog.rs `GAME_FOG`, a patch of the vendored bevy_pbr fog uniform.
     pixel only raises luminance, so the lobe never darkens what is shown, for any surface, fog
     share, channel weights and haze (tested over a grid through the whole blend and decode); a
     weather with a black sun, or one no brighter than its sky, gets none. The lobe follows the
-    real sun: below the horizon sky.rs `aim_sun` turns the directional light to the moon's
-    side while the fade still runs, so the CPU packs which side the light points to (the sign
-    of the lobe's strength, from the light's own clock) and the shader turns the light's
-    direction back toward the sun; the pixel is continuous through 0° (tested).
+    real sun: below the horizon sky.rs `aim_sun` gives the directional light the night light's
+    direction, a path of its own (world.md §6 "The night light", #10920), while the fade still
+    runs, so the CPU hands the shader the direction to the sun, from the light's own clock; the
+    pixel is continuous through 0° (tested).
   - *Weight.* All of it scales with the desert haze's weight (§3.16, `haze::weight`, reused):
     full under a clear weather, none as the weather's own fog gets short or dense, so
     NVWastelandHazy and HVDustStorm (weight 0: `haze::weight` of their fog distances, which
@@ -3360,11 +3360,11 @@ fog.rs `GAME_FOG`, a patch of the vendored bevy_pbr fog uniform.
   haze never lowers a share, and the total is at least the haze's. Together, the near and
   middle distance take the haze's warm dust and the far ranges the sky's colours behind them,
   the haze's share over them.
-- **Carried** in three vec4s appended to Bevy's fog uniform (`DistanceFog::nvf_params`,
+- **Carried** in four vec4s appended to Bevy's fog uniform (`DistanceFog::nvf_params`,
   `GpuFog`, the shader's `Fog`; a patch of engine/vendor/bevy_pbr, listed in its README): one
-  uniform grows by 48 bytes, the view bind group keeps its bindings. [0] the sun colour
+  uniform grows by 64 bytes, the view bind group keeps its bindings. [0] the sun colour
   (display values, blended like the air colour, so nothing is converted per fragment) and the
-  lobe's strength, negative while the directional light points away from the sun; [1] the
+  lobe's strength; [3] the direction to the sun, whatever the directional light does; [1] the
   in-scatter colour at the horizon and the red weight; [2] the one at 20° and the blue
   weight; green follows from the mean of 1, in the shader. The haze uses up the uniform's
   free fields, per-frame values written into shader text are not acceptable and the view
@@ -3376,7 +3376,7 @@ fog.rs `GAME_FOG`, a patch of the vendored bevy_pbr fog uniform.
   the sun's side not yet turned or the aerial fog without the haze (a scheduling test).
 - **Off.** With the switch off (or a weight of 0) the vectors are zero, `nvf_aerial` makes
   the call as the haze left it and `GAME_FOG` runs its old lines: the picture and the log are
-  as on main. What stays for every player: the fog uniform is 48 bytes larger, and the fog
+  as on main. What stays for every player: the fog uniform is 64 bytes larger, and the fog
   path has one more uniform branch in `nvf_aerial` and one in `GAME_FOG`; the edits are made
   at the start, with no log line. Both fail safe (one `warn!` line, the shader as it was, the
   row does nothing). With the row on, the weather's fog numbers, five of its colours, the sky
@@ -4888,7 +4888,8 @@ and names its functions `vc_m2_*`); a run draws with it and nothing else.
     what the clouds let through of a light from above (Cloud shadows on), the clouds' mean shadow
     as the reference the rays are measured against; a fog the light cannot read, a fog not blended
     in display values, night in a climate without a moon, interiors and under water are shown the plain way. By
-    night the light is the moon's, the weather's night sunlight from the opposite side. The look's
+    night the light is the night light, the weather's night sunlight from the direction the ground
+    takes it (world.md §6). The look's
     constants (ray contrast, lift, shade limit, phase floor, sky weights) are artistic choices made
     from pictures, all live in a tune file (`NVF_PLAY_DEBUG_MEDIUM_LIGHT_TUNE`, a
     developer aid too); the ends of the fog blend, the deck's share and the bright hold are constants.

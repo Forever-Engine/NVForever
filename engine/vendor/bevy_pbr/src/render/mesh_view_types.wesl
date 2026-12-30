@@ -113,7 +113,7 @@ struct Fog {
     mode: u32,
     /// NVForever fog parameters (`fog.rs` `GpuFog::nvf_params`; nvforever `aerial.rs`): zero
     /// unless the application sets them; Bevy's fog functions do not read them.
-    nvf_params: array<vec4<f32>, 3>,
+    nvf_params: array<vec4<f32>, 4>,
 }
 
 // Important: These must be kept in sync with `fog.rs`

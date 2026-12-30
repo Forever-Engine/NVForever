@@ -2026,12 +2026,12 @@ pub fn ground_raise_shift(light: Vec3, domain_h: f32) -> Vec2 {
 }
 
 /// The ground map's [`GroundLab::raise_shift`] for the weights `weights` and the sun's direction
-/// `sun_dir`: [`ground_raise_shift`] toward the clouds' light over the slab the weights give, and
+/// `sun_dir` and the night light's: [`ground_raise_shift`] toward the clouds' light over the slab the weights give, and
 /// none without `varheight` (`l19.x` 0) or without fair and broken weight (under a full deck there
 /// is nothing to raise, so the map's key does not follow the sun there).
-pub fn ground_raise_shift_for(l19: Vec4, weights: [f32; 4], sun_dir: Vec3) -> Vec2 {
+pub fn ground_raise_shift_for(l19: Vec4, weights: [f32; 4], sun_dir: Vec3, night_dir: Vec3) -> Vec2 {
     if l19.x > 0.0 && weights[0] + weights[1] > 1e-4 {
-        ground_raise_shift(cloud_light_dir(sun_dir), slab_height(weights[0]))
+        ground_raise_shift(cloud_light_dir(sun_dir, night_dir), slab_height(weights[0]))
     } else {
         Vec2::ZERO
     }
@@ -3895,14 +3895,14 @@ pub(crate) fn cloud_turn_fade(sun_y: f32) -> f32 {
 
 /// The direction the archetype clouds take their direct light from, with the sun at `sun_dir`
 /// (unit, Bevy axes): toward the sun (no lower than a height of -0.06) down to the turn
-/// ([`CLOUD_TURN_Y`]), toward the moon (the sun's opposite, no lower than 0.05) below it, so it
-/// flips by 180 degrees at the turn [design].
+/// ([`CLOUD_TURN_Y`]), toward the night light below it. Both
+/// stand in the west at dusk and in the east at dawn, so it changes little at the turn [design].
 ///
 /// Known limit (#8403): the direct light is 0 at the turn, but the march shades the clouds' sky
 /// light by terms that follow this direction, chiefly the optical depth toward the light
 /// (`tau_eff`, from the local taps along it and the shadow field marched along it) that dims
-/// the horizon ring of sky light (`ring_cells`); its bearing turns by 180 degrees at once, so in
-/// clear weather with volumetric clouds the sky light steps in one sample there. A time-lapse
+/// the horizon ring of sky light (`ring_cells`); its bearing turned by 180 degrees at once until #10920, so in
+/// clear weather with volumetric clouds the sky light stepped in one sample there. A time-lapse
 /// measured 4.5 of display luma before #8403 and 5.7 with its changes, larger because the
 /// evening's glow lasts longer [observed, a developer build of this change (16 December 2026)].
 /// A swing of the direction round the horizon while the light was 0 was tried and set aside: it
@@ -3910,12 +3910,15 @@ pub(crate) fn cloud_turn_fade(sun_y: f32) -> f32 {
 /// the step by a hump over three samples (4.4 there), while overcast and broken skies measured
 /// the same with and without it. A later fix belongs in the shader, in what the sky light takes
 /// from the direction.
-pub fn cloud_light_dir(sun_dir: Vec3) -> Vec3 {
+///
+/// Below the turn it is the night light's direction (`night_dir`), the one the ground takes its
+/// light and the clouds' shadows from (sky.rs `aim_sun`), wherever the moon's disc stands
+/// (#10920).
+pub fn cloud_light_dir(sun_dir: Vec3, night_dir: Vec3) -> Vec3 {
     if sun_dir.y >= CLOUD_TURN_Y {
         Vec3::new(sun_dir.x, sun_dir.y.max(-0.06), sun_dir.z).normalize()
     } else {
-        // Point directly at the moon disc (-sun_dir), clamping only right at/below the horizon.
-        Vec3::new(-sun_dir.x, (-sun_dir.y).max(0.05), -sun_dir.z).normalize()
+        night_dir
     }
 }
 
@@ -3992,12 +3995,12 @@ fn update_cloud_archetype_uniform(
     // ground horizon (geometric horizon dip + atmospheric refraction), giving luminous peach-gold
     // dusk cloud rims instead of dark charcoal silhouettes.
     let twilight_vis = smoothstep(-0.095, 0.14, sun_dir.y);
-    let light_dir = cloud_light_dir(sun_dir);
+    let light_dir = cloud_light_dir(sun_dir, sky.night_dir());
 
     let daylight = sky.physical_cloud_light();
     let sky_scale = sky.sky_scale();
     let moon_phase_w = archetype_moon_weight(&sky);
-    // The light turns from the sun's side to the moon's at sun y -0.085: it fades to nothing
+    // The light turns from the sun's direction to the night light's at sun y -0.085: it fades to nothing
     // there and back, so the turn is never seen as a jump [design].
     let turn_fade = cloud_turn_fade(sun_dir.y);
     // Cloud-altitude solar transmittance: matches ground-level transmittance by day (`sun_y >= 0.14`)
@@ -4905,7 +4908,7 @@ mod tests {
             let a = (az as f64).to_radians();
             for e0 in [11.5f64, 13.0, 15.0, 20.0, 40.0, 60.0] {
                 let sun = |e: f64| Vec3::new((e.cos() * a.cos()) as f32, e.sin() as f32, (e.cos() * a.sin()) as f32);
-                let lab = |e: f64, w: [f32; 4]| GroundLab { l19: on, raise_shift: ground_raise_shift_for(on, w, sun(e)), ..GroundLab::default() };
+                let lab = |e: f64, w: [f32; 4]| GroundLab { l19: on, raise_shift: ground_raise_shift_for(on, w, sun(e), -sun(e)), ..GroundLab::default() };
                 let (mut n, mut path) = (0usize, 0.0f32);
                 let e = |i: usize| e0.to_radians() + omega * i as f64 * 0.25;
                 let mut last = lab(e(0), fair);
@@ -4923,7 +4926,7 @@ mod tests {
             }
         }
         // Without varheight no shift either.
-        assert_eq!(ground_raise_shift_for(Vec4::ZERO, fair, Vec3::new(0.5, 0.3, 0.2).normalize()), Vec2::ZERO);
+        assert_eq!(ground_raise_shift_for(Vec4::ZERO, fair, Vec3::new(0.5, 0.3, 0.2).normalize(), Vec3::Y), Vec2::ZERO);
     }
 
     /// A build without the developer aids draws the shipped look whatever `NVF_CLOUD_LAB` says:

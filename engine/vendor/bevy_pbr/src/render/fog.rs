@@ -32,7 +32,7 @@ pub struct GpuFog {
     mode: u32,
     /// NVForever fog parameters: `DistanceFog::nvf_params` as they are (`mesh_view_types.wesl`
     /// `Fog::nvf_params`).
-    nvf_params: [Vec4; 3],
+    nvf_params: [Vec4; 4],
 }
 
 // Important: These must be kept in sync with `mesh_view_types.wesl`

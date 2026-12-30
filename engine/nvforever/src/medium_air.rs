@@ -61,8 +61,8 @@
 //!   `full = PI x unit x sky.sun_scale() x sun_mod`: the image space's Sunlight Dimmer
 //!   (`SkyState::sun_scale`) and the screen modifiers' dimmer ratio (`sun_mod`) are in it, times
 //!   the horizon fade `min(|sun_dir.y| / sin(HORIZON_FADE), 1)` (`HORIZON_FADE` 0.1 rad) and the
-//!   day/night share `SUN_SHARE` 0.75 by day or `MOON_SHARE` 0.5 for the opposite-direction night
-//!   light (times MoonlightNVSE.ini's factor where it is given). So the quotient is
+//!   day/night share `SUN_SHARE` 0.75 by day or `NIGHT_LIGHT_SHARE` 0.9 for the night light,
+//!   on a path of its own (times MoonlightNVSE.ini's factor where it is given). So the quotient is
 //!   `sun_scale x sun_mod x fade x share`.
 //! - `ambient_luma`: [`display_luma`] of the ambient colour's RGB (display values, the lightning
 //!   flash added; its alpha -1 is the display-sum marker, lights.rs `display_ambient`, not a
