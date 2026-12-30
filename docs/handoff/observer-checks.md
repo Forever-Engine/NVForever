@@ -256,7 +256,7 @@ engine if needed, and delete the item here.
 7. **Casino payouts.**
    - Slots: ours pays back about 1.35 per chip, so max winnings come fast. Check the
      reading of "= BET × N", the cherry rule and the middle row.
-   - Blackjack: the dealer doesn't peek, split aces play on, one split only, surrender
+   - Blackjack: split aces play on, one split only, surrender
      returns half rounded up, comps come at ¼ / ½ / ¾ of max winnings.
    To check: drive many hands and spins by key taps and read caps and chips.
    ([slots](../spec-notes/slots.md), [blackjack](../spec-notes/blackjack.md))
