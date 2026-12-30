@@ -171,10 +171,13 @@ has them.
   axis by that offset (`lockpick_view::keyhole_shift`) before turning it, so it turns
   about its own end [hypothesis: that the two files were meant to share one space and the
   offset is the original's own correction is not known].
-- **The pin's shake** [design, the owner's wish]: while torque is held against a lock
-  that stopped short, the pin shakes about its end by up to 0.5° with a new pin plus 4° as
-  it wears out (health 1 to 0), two sines of 23 and 37 Hz; none while the lock turns
-  freely or rests. The original's amount is not measured.
+- **The pin's shake**: while torque is held against a lock that stopped short, the pin
+  twitches from side to side by the keys of its bend (`Backward`, above), by up to about 4°
+  and 6 to 8 times a second over a pin that lasts 1.5 to 2 s; none while the lock turns
+  freely or rests. Until the bend followed the wear NVForever shook the pin itself (the
+  owner's wish: a pin that wobbles more as its health drops), up to 4.5° in two sines of 23
+  and 37 Hz, 6 to 8 times as fast as those keys; on top of them it was far more violent
+  than the original [observed 2026-12-30: a player].
 
 ### 2.2 A controller (#5255)
 

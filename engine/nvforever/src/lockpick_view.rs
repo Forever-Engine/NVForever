@@ -74,10 +74,6 @@ const AIM_BELOW: f32 = 0.7;
 const PIN_BEND: &str = "Backward";
 /// The pin model's sequences.
 const PIN_CLIPS: [&str; 3] = ["Forward", "Backward", "Left"];
-/// The pin's shake against a stopped lock, degrees: with a new pin, and added as it wears
-/// out ([`wobble`]) [design].
-const WOBBLE_MIN_DEG: f32 = 0.5;
-const WOBBLE_WORN_DEG: f32 = 4.0;
 
 pub struct LockpickViewPlugin;
 
@@ -263,19 +259,6 @@ fn keyhole_shift(pin: &Rig, centre: Vec3) -> Option<Vec3> {
     Some(Vec3::new(d.x, 0.0, d.z))
 }
 
-/// The pin's shake under strain, degrees: none while the lock turns freely or rests;
-/// against a stopped lock it shakes, more as the pin wears out (`health` 1 new, 0 broken)
-/// [design: the owner asked for a pin that wobbles more as its health drops; the
-/// original's amount is not measured]. Two sines of unrelated frequencies, so it does not
-/// look like a plain vibration.
-pub fn wobble(t: f32, health: f32, strained: bool) -> f32 {
-    if !strained {
-        return 0.0;
-    }
-    let amp = WOBBLE_MIN_DEG + WOBBLE_WORN_DEG * (1.0 - health.clamp(0.0, 1.0));
-    amp * (0.6 * (t * 23.0 * std::f32::consts::TAU).sin() + 0.4 * (t * 37.0 * std::f32::consts::TAU).sin())
-}
-
 pub(crate) fn local_of(world: Affine3A, parent: Affine3A) -> Transform {
     Transform::from_matrix(Mat4::from(parent.inverse() * world))
 }
@@ -392,12 +375,11 @@ fn show(
         p.lock.pose("Backward", g.turn / FULL_TURN * p.lock.length("Backward"), 0.0, p.centre, 0.0, &mut transforms);
     }
     // The pin turns from upright by its own angle only: it stays put as the lock turns,
-    // and shakes while it strains against a stopped lock, which bends it as it wears. `Left`
-    // starts with the pin fully bent.
+    // and strained against a stopped lock it bends with a twitch as it wears, the
+    // sequence's own. `Left` starts with the pin fully bent.
     let (clip, t, long) = pin_pose(&p.pin, s.pin_clip, now - s.pin_since);
-    let strained = g.torque && g.stopped && g.phase == fnv_game::lockpick::Phase::Picking;
     let worn = if s.pin_clip == PinClip::Break { 0.0 } else { 1.0 - g.health / PIN_HEALTH };
-    p.pin.pose(clip, t, worn, p.centre, g.pin - PIN_RANGE / 2.0 + wobble(now, g.health, strained), &mut transforms);
+    p.pin.pose(clip, t, worn, p.centre, g.pin - PIN_RANGE / 2.0, &mut transforms);
     if let Some(v) = p.pin_long.and_then(|e| visibility.get_mut(e).ok()) {
         let mut v = v;
         v.set_if_neq(if long { Visibility::Inherited } else { Visibility::Hidden });
