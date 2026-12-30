@@ -629,6 +629,7 @@ pub(crate) mod tests {
             weapon_test: None, anims: Default::default(), rolls: Default::default(),
             changes: Default::default(), looks: Default::default(), levels: Default::default(), faces: Default::default(), face_bases: Default::default(), creature_models: Default::default(),
             creature_models_stamp: Default::default(),
+            eye_meshes: Default::default(),
             pinned_picks: Default::default(), drawn_picks: Default::default(), picks_epoch: Default::default(),
         }
     }

@@ -21,6 +21,7 @@ mod digest;
 mod abilities;
 mod actor_base_flags;
 mod actor_values;
+mod add_item_alt_no_message;
 mod add_spell_base;
 mod aid;
 mod ammo_overrides;
@@ -267,6 +268,7 @@ fn every_test_file_is_built() {
 mod callable_identity;
 mod default_open;
 mod em_clearance;
+mod empty_reference_lines;
 mod followers_and_detecting_actors;
 mod form_override_queries;
 mod get_respawn;
