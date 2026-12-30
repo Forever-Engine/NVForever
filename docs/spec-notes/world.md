@@ -849,10 +849,17 @@ byte, not needed yet) and 8 WATR records whose DATA holds an older 186-byte layo
   Below the horizon theta runs on from 180° to 360° at the night's own constant rate
   (the Mojave: 10 hours), so the path closes at sunrise begin and the night light,
   which comes from opposite the sun, rises at sunset end and peaks at 01:00 [hypothesis;
-  where the original's night light comes from was not measured]. The moon's own path is
-  another one ("The moon" below). Running the day's rate on through the night instead made
+  that it crosses from east to west is observed, next]. The moon's own path is another one
+  ("The moon" below).
+  Running the day's rate on through the night instead made
   theta jump 51° at midnight, which flipped the moonlight's shadows east to west in
   the time-lapse [observed in nvforever].
+  **The night light does not come from the moon** [observed in the original, 2026-12-30:
+  capture job b9448a, 1,500 units over Goodsprings, NVWastelandClear, the same four views at
+  each hour]. The moon stands in the east all night, but the light goes over to the west: the
+  white cross on the hill, seen from its east side, has a brightness (90th percentile, of 255)
+  of 77 at 21:00, 73 at 00:00 and 49 at 03:00, and the rock dome seen from its west side 23,
+  26 and 40. That fits a light opposite the sun; its exact direction was not measured.
   **No sun shadows from the world** [observed]: the reference frame goodsprings_dusk
   (19:06, looking north-east) shows the crate's front, the boulder's west flank and the
   ground around them lit warm by the sun, and no long shadows east of the boulder or
@@ -1215,7 +1222,9 @@ byte, not needed yet) and 8 WATR records whose DATA holds an older 186-byte layo
     east: due east and 55° up at 00:00, about 35° up in the north-east at 21:00 and in the
     south-east at 03:00. It is not opposite the sun. Aimed at from this rule, it stood in the
     middle of the picture from 19:23 to 04:39.
-  - Size: the disc is 5.68° across, 154 of the texture's 512 texels.
+  - Size: the disc is 5.68° across in the captures. It is 154 of the picture's 512 texels,
+    counted in the decoded `masser_full.dds` (the box round every texel whose alpha is over
+    half), which gives the size of the whole picture.
   - Turn: the texture is not mirrored; its right points to the east end of the axis, its top
     the way the moon moves. At midnight the lit side of a waxing moon is down.
   - Phases: `masser_<phase>`, floor(days passed / phase length) mod 8 in the order full,
@@ -1242,6 +1251,12 @@ byte, not needed yet) and 8 WATR records whose DATA holds an older 186-byte layo
     original's 99, at 00:00 104 against 97, at 4:13 47 against 38 (4:15), at 19:49 76
     against 108 (19:52). Physical lighting takes the place, size, turn, phase and fade, and
     keeps its own brightness and blend [design].
+  - The full moon: a round disc in the same place and size [observed: job m9448w,
+    NVWastelandClear, field of view 75, Goodsprings' saloon and its lamps in the picture].
+    There it is about half as bright in NVForever, 21:00: the disc's mean 72 against the
+    original's 134. That is not the moon alone: in the same two pictures the lit window, the
+    neon sign and the truck are 1.8 to 3.2 times as bright in the original, the bare ground
+    and the wall 0.9 times. Why bright things come out darker in this view is open.
   - Open: observer check 9448-moon-look.
 - **Atmosphere dome shape**: about 1,000 units across but only 250 units above its rim
   [observed]. Sky objects drawn inside it (stars, sun, moon) must stay within about half

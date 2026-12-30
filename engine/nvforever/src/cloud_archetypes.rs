@@ -3914,7 +3914,8 @@ pub fn cloud_light_dir(sun_dir: Vec3) -> Vec3 {
     if sun_dir.y >= CLOUD_TURN_Y {
         Vec3::new(sun_dir.x, sun_dir.y.max(-0.06), sun_dir.z).normalize()
     } else {
-        // Point directly at the moon disc (-sun_dir), clamping only right at/below the horizon.
+        // Toward the night light, opposite the sun and not where the moon disc is drawn
+        // (world.md §6, "The moon"), clamping only right at/below the horizon.
         Vec3::new(-sun_dir.x, (-sun_dir.y).max(0.05), -sun_dir.z).normalize()
     }
 }

@@ -3151,7 +3151,8 @@ impl SkyState {
         let game = |v: [f32; 3]| game_to_bevy().rotation * Vec3::from_array(v);
         if let Some(dir) = self.codemod_override.as_deref().and_then(|o| o.sun_direction_game) {
             let toward = -game(dir);
-            let right = toward.any_orthonormal_vector();
+            // Upright, its top toward the sky's; straight overhead or below, its right points east.
+            let right = toward.cross(Vec3::Y).try_normalize().unwrap_or(Vec3::X);
             return (toward, right, right.cross(toward));
         }
         let p = moon_place(hour);
@@ -8009,6 +8010,26 @@ mod tests {
         // parts keep their shading and the fade is even.
         let s = include_str!("sky.wesl");
         assert!(s.contains("out.color = vec4(add / MOON_COVER, MOON_COVER);"));
+    }
+
+    /// With a code mod's own sun direction the moon's picture stays upright, and does not turn
+    /// round when the direction crosses from north to south.
+    #[test]
+    fn a_code_mods_moon_stays_upright() {
+        let axes = |game: [f32; 3]| {
+            let own = crate::codemod_weather::CodemodSkyOverride { sun_direction_game: Some(game), ..Default::default() };
+            SkyState { codemod_override: Some(Box::new(own)), ..Default::default() }.moon_axes_at(0.0)
+        };
+        for z in [-0.9f32, -0.5, 0.2] {
+            let side = (1.0 - z * z).sqrt();
+            let at = |y: f32| axes([(side * side - y * y).sqrt(), y, z]);
+            let (north, south) = (at(0.001), at(-0.001));
+            assert!(north.1.dot(south.1) > 0.99, "{north:?} {south:?}");
+            assert!(north.2.y > 0.0 && north.1.y.abs() < 1e-5, "{north:?}");
+            assert!((north.0.cross(north.2) - north.1).length() < 1e-4, "not mirrored: {north:?}");
+        }
+        let (_, right, up) = axes([0.0, 0.0, -1.0]);
+        assert!(right.is_finite() && up.is_finite() && right.dot(up).abs() < 1e-6);
     }
 
     /// #5857: the Mojave's climate (NVDefaultClimate TNAM: sunrise 06:00-08:00, sunset
