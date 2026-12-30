@@ -138,10 +138,14 @@ pub struct Settings {
     /// [design].
     pub turn_speed: f32,
     pub return_speed: f32,
-    /// Seconds a pin lasts held against a lock that will not turn, at the lock's own
-    /// skill, and the seconds more for every point of Lockpick above it [design].
+    /// Seconds a pin lasts held against a lock that will not turn: `fPickBreakSecs`, 1.0
+    /// [observed: `GetGameSetting` in the original's console]; 0 or less: it never breaks
+    /// [documented: lockpicking.md §3].
     pub pin_seconds: f32,
-    pub pin_seconds_per_point: f32,
+    /// The part more of it for every point of Lockpick, whatever the lock:
+    /// `fLockpickBonusHealth`, 0.01 [observed: the same way, and 2 s at Lockpick 100 on a
+    /// Very Easy and on a Very Hard lock].
+    pub pin_bonus_per_point: f32,
     /// After a pin breaks, seconds until the next goes in [hypothesis: the length of the
     /// pin model's break, its `Backward` (0.97 s, the pin twisting) and `Left` (0.47 s, the
     /// long piece flying off) sequences, observed in `bobbypin01.nif`; lockpicking.md §2.1].
@@ -169,12 +173,25 @@ impl Default for Settings {
             turn_speed: 120.0,
             return_speed: 240.0,
             pin_seconds: 1.0,
-            pin_seconds_per_point: 0.02,
+            pin_bonus_per_point: 0.01,
             new_pin_seconds: 1.45,
             force_per_point: 3.0,
             force_max: 95.0,
             force_near_bonus: 0.0,
             force_spares_lock: false,
+        }
+    }
+}
+
+impl Settings {
+    /// The numbers with the load order's (or the console's) own pin wear.
+    pub fn read(g: &Game) -> Settings {
+        let d = Settings::default();
+        let s = |name: &str, v: f32| crate::combat::setting(g, name, f64::from(v)) as f32;
+        Settings {
+            pin_seconds: s("fPickBreakSecs", d.pin_seconds),
+            pin_bonus_per_point: s("fLockpickBonusHealth", d.pin_bonus_per_point),
+            ..d
         }
     }
 }
@@ -229,9 +246,11 @@ pub fn force_chance(level: Level, skill: f32, s: &Settings) -> f32 {
     (s.force_per_point * (skill - level.required_skill().unwrap_or(100.0))).clamp(0.0, s.force_max)
 }
 
-/// Seconds a pin lasts against a lock that will not turn.
-pub fn pin_seconds(level: Level, skill: f32, s: &Settings) -> f32 {
-    s.pin_seconds + s.pin_seconds_per_point * margin(level, skill)
+/// Seconds a pin lasts against a lock that will not turn: longer with the whole Lockpick
+/// skill, not only what is above the lock's need [observed: lockpicking.md §3]. That the
+/// two settings multiply is [hypothesis]. 0 or less: it never breaks.
+pub fn pin_seconds(skill: f32, s: &Settings) -> f32 {
+    s.pin_seconds * (1.0 + s.pin_bonus_per_point * skill.clamp(0.0, 100.0))
 }
 
 /// How far the lock turns with the pin `distance` degrees from the sweet spot's middle:
@@ -360,6 +379,8 @@ impl Picking {
                 self.turn = (self.turn - s.return_speed * dt).max(0.0);
                 if since >= s.new_pin_seconds {
                     self.health = PIN_HEALTH;
+                    // The next pin goes in upright [observed: a player in the original].
+                    self.pin = PIN_RANGE / 2.0;
                     self.phase = Phase::Picking;
                     self.torque = false;
                     out.push(Event::NewPin);
@@ -410,7 +431,10 @@ impl Picking {
             self.stopped = true;
             out.push(Event::Stopped { at: self.turn });
         }
-        self.health -= dt / pin_seconds(self.level, self.skill, &s).max(f32::EPSILON);
+        let lasts = pin_seconds(self.skill, &s);
+        if lasts > 0.0 {
+            self.health -= dt / lasts;
+        }
         if self.health <= 0.0 {
             self.health = 0.0;
             self.pins = (self.pins - 1).max(0);
@@ -822,8 +846,36 @@ mod tests {
     }
 
     #[test]
-    fn skill_makes_pins_last_longer() {
-        assert!(pin_seconds(Level::Easy, 75.0, &s()) > pin_seconds(Level::Easy, 25.0, &s()));
+    fn a_pin_lasts_by_the_whole_skill_whatever_the_lock() {
+        assert_eq!([0.0, 50.0, 100.0].map(|skill| (pin_seconds(skill, &s()) * 1000.0).round()), [1000.0, 1500.0, 2000.0]);
+        // [observed: lockpicking.md §3] 2 s at Lockpick 100, Very Easy as Very Hard.
+        for level in [Level::VeryEasy, Level::VeryHard] {
+            let mut p = Picking::new(level, 100.0, 2, 0.0, s());
+            p.set_pin(PIN_RANGE);
+            run_until(&mut p, 2.0, true, |e| matches!(e, Event::Stopped { .. }));
+            assert!(!run(&mut p, 1.9, true).iter().any(|e| matches!(e, Event::PinBroke { .. })), "{level:?}");
+            assert!(run(&mut p, 0.2, true).contains(&Event::PinBroke { left: 1 }), "{level:?}");
+        }
+    }
+
+    #[test]
+    fn a_pin_that_lasts_no_time_at_all_never_breaks() {
+        for pin_seconds in [0.0, -1.0] {
+            let mut p = Picking::new(Level::VeryHard, 100.0, 2, 0.0, Settings { pin_seconds, ..s() });
+            p.set_pin(PIN_RANGE);
+            assert!(run(&mut p, 10.0, true).iter().any(|e| matches!(e, Event::Stopped { .. })));
+            assert_eq!((p.phase, p.pins, p.health), (Phase::Picking, 2, PIN_HEALTH));
+        }
+    }
+
+    #[test]
+    fn the_pin_after_a_broken_one_goes_in_upright() {
+        let mut p = Picking::new(Level::VeryEasy, 0.0, 2, 0.0, s());
+        p.set_pin(PIN_RANGE);
+        run_until(&mut p, 4.0, true, |e| matches!(e, Event::PinBroke { .. }));
+        assert_eq!(p.pin, PIN_RANGE, "the broken piece stays where it was");
+        run_until(&mut p, 4.0, false, |e| matches!(e, Event::NewPin));
+        assert_eq!((p.phase, p.pin), (Phase::Picking, PIN_RANGE / 2.0));
     }
 
     #[test]

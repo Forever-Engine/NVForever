@@ -131,8 +131,8 @@ the bullet and note the ruling in the spec it links to.
    (0.77 % at 50 %), on a 1.5-power curve. NPCs never jam. More, less, or NPCs too?
    (`crates/fnv-combat/src/tuning.rs`)
 7. **Lockpicking and Force Lock tuning.** The sweet spot is 30/20/12/8/5° from Very Easy
-   to Very Hard, +1 % per skill point over the lock's need. A pin lasts 1 s of strain
-   (+0.02 s per point over). The sweet spot is rolled again each time the menu opens.
+   to Very Hard, +1 % per skill point over the lock's need. The sweet spot is rolled
+   again each time the menu opens.
    Force Lock succeeds 3 % per point over the need, at most 95 %; failing breaks the lock
    for good, and forcing gives no XP. ([lockpicking](spec-notes/lockpicking.md))
 8. **Melee controls.** Holding Use for 0.4 s makes a power attack (you described "about

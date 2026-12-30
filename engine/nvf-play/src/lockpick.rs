@@ -555,7 +555,7 @@ fn open(
             stats.opened += 1;
             let mut rng = ChaCha8Rng::seed_from_u64(seed(reference, now));
             // The player's tweak: a force chance that grows near the sweet spot [design: docs/design/tweaks.md].
-            let settings = Settings { force_near_bonus: rt.game.tweaks.lockpick_force_near_bonus, force_spares_lock: rt.game.tweaks.force_spares_lock, ..Settings::default() };
+            let settings = Settings { force_near_bonus: rt.game.tweaks.lockpick_force_near_bonus, force_spares_lock: rt.game.tweaks.force_spares_lock, ..Settings::read(&rt.game) };
             let mut game = Picking::new(level, skill, pins, unit(&mut rng), settings);
             // The player's tweak: the pin in the lock is as worn as the last one left
             // (kept in the save) [design: docs/design/tweaks.md].

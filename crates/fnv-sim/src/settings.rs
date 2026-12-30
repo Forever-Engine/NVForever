@@ -83,6 +83,9 @@ pub const BUILTIN_DEFAULTS: &[(&str, Setting)] = &[
     ("fPickPocketTargetSkillBase", Setting::Float(0.0)),
     ("fPickPocketAmountBase", Setting::Float(0.0)),
     ("fPickPocketMinChance", Setting::Float(5.0)),
+    // [observed: GetGameSetting in the original's console; docs/spec-notes/lockpicking.md §3].
+    ("fPickBreakSecs", Setting::Float(1.0)),
+    ("fLockpickBonusHealth", Setting::Float(0.01)),
     ("fAITrespassWarningTimer", Setting::Float(5.0)),
     ("fKarmaModKillingVeryEvilActor", Setting::Float(2.0)),
     ("iCoolDownTimerSetting", Setting::Int(3)),

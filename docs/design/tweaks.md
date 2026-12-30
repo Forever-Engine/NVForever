@@ -769,7 +769,7 @@ may override NVForever tweak settings and load-order GMSTs at startup beneath
 | `bLightStepAffectsCompanions` | done |  |  | Light Step for Companions |
 | `bLockNeedsKeyShowName` | done |  |  | Name the Key |
 | `bLockpickForceBonusNearSweetSpot` | done |  | 2 | Force Lock Near the Sweet Spot (our falloff: full bonus on the middle, none 90 degrees away) |
-| `bLockpickRememberBobbyPinAngle` | done |  |  | already so: a new pin keeps the angle |
+| `bLockpickRememberBobbyPinAngle` | not built |  |  | a new pin goes in upright, as in the original; keeping the angle would be a switch of its own |
 | `bLootUnconsciousVictims` | done |  |  | Search the Unconscious |
 | `bLuckDoesntAffectGambling` | done |  | 1 | already so: NVForever's casino games do not read Luck |
 | `bMapSelectableCompanions` | done |  | 2 | Summon Companions from the Map with Knocked-Out Too: a click on the companions under the World Map's highlight box brings them all beside the player (in place of the readme's Summon All button, whose text option is a string) |

@@ -255,6 +255,8 @@ dump.
 | `fPickPocketTargetSkillBase` | `Float` | `0.0` | `[documented: GECK wiki Pickpocket; page not reopened]` | docs/spec-notes/pickpocket.md | `fnv_game::pickpocket` |
 | `fPickPocketAmountBase` | `Float` | `0.0` | `[documented: GECK wiki Pickpocket; page not reopened]` | docs/spec-notes/pickpocket.md | `fnv_game::pickpocket` |
 | `fPickPocketMinChance` | `Float` | `5.0` | `[documented: GECK wiki Pickpocket; page not reopened]` | docs/spec-notes/pickpocket.md | `fnv_game::pickpocket` |
+| `fPickBreakSecs` | `Float` | `1.0` | `[observed 2026-12-30: GetGameSetting in the original's console, by a player]` | docs/spec-notes/lockpicking.md §3 | `fnv_game::lockpick` |
+| `fLockpickBonusHealth` | `Float` | `0.01` | `[observed 2026-12-30: GetGameSetting in the original's console, by a player]` | docs/spec-notes/lockpicking.md §3 | `fnv_game::lockpick` |
 | `fAITrespassWarningTimer` | `Float` | `5.0` | `[documented: GECK wiki Guard Package; page not reopened]` | docs/spec-notes/crime-karma.md | `fnv_game::crime` |
 | `fKarmaModKillingVeryEvilActor` | `Float` | `2.0` | `[observed 2026-11-25: GetNumericGameSetting in the running game, w6d8p4_31c_karma_gmsts_and_extra_kills]` | docs/spec-notes/crime-karma.md | `fnv_game::crime` |
 | `iCoolDownTimerSetting` | `Int` | `3` | `[documented: GECK wiki Category:Crime; Complete List of GameSettings; page not reopened]` | docs/spec-notes/crime-karma.md | `fnv_game::crime` |
