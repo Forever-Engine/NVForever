@@ -181,7 +181,9 @@ impl LightFrame {
                 } else {
                     Control::ToggleLight
                 };
-                (bindings.pad_binding(control).map(LightBinding::Pad), hold)
+                let pad = bindings.pad_binding(control);
+                // A hold binding already includes the prefix in its displayed name.
+                (pad.map(LightBinding::Pad), hold && !matches!(pad, Some(PadBinding::Hold(_))))
             }
             InputDevice::KeyboardMouse => {
                 // A dedicated keyboard/mouse key coexists with the Menu Mode hold.
@@ -213,7 +215,8 @@ impl LightFrame {
             None => None,
         };
         fnv_codemod::phase2b::LightToggle {
-            fired: self.pending != 0,
+            // Scope switches must reach native_toggle even when a mod takes personal light input.
+            fired: self.pending != 0 && self.night_vision.is_none(),
             hint: label.map(|label| (label, self.hold)),
         }
     }
@@ -345,6 +348,22 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_light_hint_prefixes_hold_only_once() {
+        let mut keys = Bindings::default();
+        keys.set_pad_binding(Control::ToggleLight, Some(PadBinding::BuiltIn));
+        keys.device = InputDevice::Controller;
+        let button = GamepadButton::East;
+        for (binding, prefix) in [
+            (PadBinding::Press(crate::pad::PadInput::Button(button)), true),
+            (PadBinding::Hold(button), false),
+        ] {
+            keys.set_pad_binding(Control::MenuMode, Some(binding));
+            let hint = LightFrame::new(&keys, true, false, None).snapshot().hint.unwrap();
+            assert_eq!(hint, (binding.shown(crate::pad::pad_labels()).unwrap(), prefix));
+        }
+    }
+
+    #[test]
     fn script_light_drains_only_a_staged_frame() {
         let mut app = App::new();
         app.init_resource::<Flashlight>()
@@ -362,6 +381,17 @@ mod tests {
         assert!(!bridge.replace_light_frame(toggle()).snapshot().fired);
         app.update();
         assert_eq!(app.world().resource::<Flashlight>().toggles, 1);
+    }
+
+    #[test]
+    fn a_scope_switch_stays_pending_for_the_scope_only() {
+        for (held, direct) in [(true, false), (false, true)] {
+            let frame = LightFrame::new(&Bindings::default(), held, direct, Some(false));
+            assert!(!frame.snapshot().fired);
+            assert_eq!(frame.pending, 1);
+            assert_eq!(frame.night_vision, Some(false));
+            assert!(LightFrame::new(&Bindings::default(), held, direct, None).snapshot().fired);
+        }
     }
 
     #[test]

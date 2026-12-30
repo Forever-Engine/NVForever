@@ -143,3 +143,98 @@ end
         .unwrap();
     assert_eq!(game.gaps.view_request, None, "nothing was filed");
 }
+
+#[test]
+fn failed_init_interop_and_repl_leave_the_pending_view_alone() {
+    let dir = tempdir().unwrap();
+    let mut host = Host::new(None, 7, Duration::ZERO).unwrap();
+    let fixture = WorldFixture::new();
+    let mut game = fixture.game();
+    game.gaps.view_request = Some(true);
+    let bad = package(
+        dir.path(), "bad-init", "0.3", r#""script.functions", "game.write""#,
+        r#"function on_init() assert(camera.set_pov("third")) error("abort init") end"#,
+    );
+    let err = host.load_package_in_game(&bad, dir.path(), None, &mut game).unwrap_err();
+    assert!(format!("{err:#}").contains("abort init"));
+    assert_eq!(game.gaps.view_request, Some(true));
+
+    let pkg = package(
+        dir.path(), "pov-target", "0.3", r#""script.functions", "game.write", "interop.export""#,
+        r#"
+function on_init() assert(mod_interop.export_function("switch", "change view")) end
+function on_interop_call(_, _, payload)
+    assert(camera.set_pov("third"))
+    if payload == "fail" then return nil, "abort switch" end
+    return "done"
+end
+"#,
+    );
+    host.load_package_in_game(&pkg, dir.path(), None, &mut game).unwrap();
+    let mut invoke = |game: &mut Game<'_>, payload: &[u8]| {
+        host.invoke_interop_call(
+            "caller".into(), "pov-target".into(), "switch".into(),
+            payload.to_vec(), CALL_FUEL, Some(game),
+        ).0
+    };
+    assert_eq!(invoke(&mut game, b"fail").unwrap_err().message, "abort switch");
+    assert_eq!(game.gaps.view_request, Some(true));
+    assert_eq!(invoke(&mut game, b"ok").unwrap(), b"done");
+    assert_eq!(game.gaps.view_request, Some(false));
+
+    host.set_dev_mode(true);
+    let result = host.eval_repl(
+        crate::phase3g::ReplRuntime::Luau, Some("pov-target"),
+        r#"assert(camera.set_pov("first")) error("abort repl")"#, Some(&mut game),
+    ).unwrap();
+    assert!(!result.ok && result.output.contains("abort repl"));
+    assert_eq!(game.gaps.view_request, Some(false));
+    let result = host.eval_repl(
+        crate::phase3g::ReplRuntime::Luau, Some("pov-target"),
+        r#"assert(camera.set_pov("first"))"#, Some(&mut game),
+    ).unwrap();
+    assert!(result.ok, "{}", result.output);
+    assert_eq!(game.gaps.view_request, Some(true));
+}
+
+#[test]
+fn nested_view_requests_follow_the_last_successful_write() {
+    let dir = tempdir().unwrap();
+    let mut host = Host::new(None, 7, Duration::ZERO).unwrap();
+    let fixture = WorldFixture::new();
+    let mut game = fixture.game();
+    let callee = package(
+        dir.path(), "pov-inner", "0.3", r#""script.functions", "game.write""#,
+        r#"
+function on_init() script.register_function("Pov_Switch", {}, "int") end
+function on_call() assert(camera.set_pov("third")) return 1 end
+"#,
+    );
+    let caller = package(
+        dir.path(), "pov-outer", "0.3", r#""events", "game.write", "script.functions", "save""#,
+        r#"
+local tick = 0
+function on_init() events.subscribe("tick") end
+function on_event()
+    tick += 1
+    assert(camera.set_pov("first"))
+    assert(script.call("Pov_Switch") == 1)
+    if tick ~= 2 then assert(camera.set_pov("first")) end
+    storage.set("reached", tostring(tick))
+    if tick == 1 then error("abort caller") end
+end
+"#,
+    );
+    host.load_package_in_game(&callee, dir.path(), None, &mut game).unwrap();
+    host.load_package_in_game(&caller, dir.path(), None, &mut game).unwrap();
+    // Failed outer write, successful outer with only an earlier write, then a later one.
+    for (i, first) in [false, false, true].into_iter().enumerate() {
+        game.gaps.view_request = Some(!first);
+        host.gameplay_stage(&mut game, Some(0.016));
+        assert_eq!(
+            host.snapshot()["pov-outer"].storage["reached"].as_slice(),
+            (i + 1).to_string().as_bytes()
+        );
+        assert_eq!(game.gaps.view_request, Some(first));
+    }
+}

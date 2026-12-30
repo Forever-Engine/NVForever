@@ -440,6 +440,73 @@ end
 }
 
 #[test]
+fn crosshair_visibility_comes_from_the_adapter_only_with_ui_permission() {
+    struct Visible;
+    impl crate::phase2b::Phase2bHost for Visible {
+        fn crosshair_visible(&self) -> bool {
+            true
+        }
+        fn apply_action(&self, _: crate::phase2b::Phase2bAction) {}
+    }
+    let mut h = host();
+    h.set_phase2b_host(Arc::new(Visible)).unwrap();
+    let world = WorldFixture::new();
+    let mut game = world.game();
+    for (id, permissions, check) in [
+        ("hud-visible", r#""ui.overlay""#, "assert(mark.visible == true)"),
+        ("hud-denied", r#""input.bind""#, r#"assert(mark == nil and err.code == "denied")"#),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let source = format!("function on_init() local mark, err = hud_overlay.crosshair() {check} end");
+        let pkg = script_pkg(tmp.path(), id, "0.4", "luau", "luau", permissions, &source);
+        h.load_package_in_game(&pkg, tmp.path(), None, &mut game).unwrap();
+    }
+}
+
+#[test]
+fn a_warned_event_cannot_leave_persistent_input_blocks() {
+    use crate::phase2b::{Phase2bCommand, RecordingPhase2bHost};
+    let tmp = tempfile::tempdir().unwrap();
+    let pkg = script_pkg(
+        tmp.path(), "block-retry", "0.4", "luau", "luau", r#""events", "input.bind""#,
+        r#"
+local tick = 0
+function on_init()
+    assert(input.register_action("jump_key", "Space"))
+    events.subscribe("tick")
+end
+function on_event()
+    tick += 1
+    assert(input.set_control_blocked("Activate", tick < 3))
+    assert(input.set_input_consumed("jump_key", tick < 3))
+    if tick ~= 2 then error("cancel blocks") end
+end
+"#,
+    );
+    let mut h = host();
+    let input = Arc::new(RecordingPhase2bHost::default());
+    input.set_control("Activate", Default::default());
+    let blocks = Arc::new(RecordingPhase2b1Host::default());
+    h.set_phase2b_host(input.clone()).unwrap();
+    h.set_phase2b1_host(blocks.clone()).unwrap();
+    let world = WorldFixture::combat();
+    let mut game = world.game();
+    h.load_package_in_game(&pkg, tmp.path(), None, &mut game).unwrap();
+    assert!(matches!(input.commands().as_slice(), [Phase2bCommand::RegisterAction { .. }]));
+    let _ = input.take_actions();
+    h.gameplay_stage(&mut game, Some(0.016));
+    assert!(blocks.commands().is_empty() && input.commands().is_empty());
+    h.gameplay_stage(&mut game, Some(0.016));
+    assert!(matches!(blocks.commands().as_slice(), [Phase2b1Command::SetControlBlocked { blocked: true, .. }]));
+    assert!(matches!(input.commands().as_slice(), [Phase2bCommand::ConsumeAction { consumed: true, .. }]));
+    let _ = blocks.take_actions();
+    let _ = input.take_actions();
+    h.gameplay_stage(&mut game, Some(0.016));
+    assert!(matches!(blocks.commands().as_slice(), [Phase2b1Command::SetControlBlocked { blocked: false, .. }]));
+    assert!(matches!(input.commands().as_slice(), [Phase2bCommand::ConsumeAction { consumed: false, .. }]));
+}
+
+#[test]
 fn a_mod_reads_the_hud_colour_as_it_is_now() {
     const SRC: &str = r#"
 function on_init()

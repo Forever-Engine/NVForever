@@ -488,7 +488,10 @@ With `input.bind` in a 0.4 gameplay tick, use
 `local fired, label, hold = input.take_light_toggle()`. When `fired` is true,
 switch your own light. A label may be absent. Prefix it with “Hold” when
 `hold` is true. A permission error returns nil and an error instead.
+When the key controls a scope's night vision, `fired` is false and the
+scope handles the switch.
 Only the first successful tick taking a fired toggle claims it. Otherwise the
 engine handles the switch. A Menu Mode tap still opens the inventory.
 An uncaught event error logs a warning and discards that callback's light
-claim, control holds and view request. Later events still run.
+claim, new control holds and view request. Explicit releases of existing
+control blocks and consumed bindings still take effect. Later events still run.

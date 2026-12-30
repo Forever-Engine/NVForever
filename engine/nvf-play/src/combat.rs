@@ -5464,7 +5464,10 @@ pub(crate) fn fire(
     // Keep VATS shots independent. A hold suppresses pulls even during reload.
     let held_back = consumed.is_some_and(|m| m.holds_gunfire())
         && c.vats_throw.is_none()
-        && vats_shot.is_none();
+        && vats_shot.is_none()
+        && !vats.as_deref().is_some_and(|v| {
+            !c.self_ammo && v.rt_aimed_shot(id, was_winding, control.trigger)
+        });
     let trigger = control.trigger && !held_back;
     if c.self_ammo && trigger {
         if !c.grenade_held {

@@ -385,6 +385,40 @@ end
 }
 
 #[test]
+fn a_wrong_return_type_cancels_the_functions_controls_and_view() {
+    let dir = tempfile::tempdir().unwrap();
+    let permissions = format!(r#"{}, "game.write""#, full_permissions());
+    let _ = p2b_package(dir.path(), Guest::Luau, &permissions);
+    fs::write(dir.path().join("main.luau"), r#"
+local first = true
+function on_init() script.register_function("P2b_Wrong", {}, "int") end
+function on_call()
+    assert(input.hold_fire())
+    script.call("ToggleFirstPerson", nil, {0})
+    if first then
+        first = false
+        return "wrong type"
+    end
+    return 7
+end
+"#).unwrap();
+    let pkg = Package::open(dir.path()).unwrap();
+    let mut h = host();
+    let input = seed_recording_host();
+    h.set_phase2b_host(input.clone()).unwrap();
+    let world = WorldFixture::combat();
+    let mut game = world.game();
+    h.load_package_in_game(&pkg, dir.path(), None, &mut game).unwrap();
+    let error = h.call_function(&mut game, "P2b_Wrong", &ctx(), Vec::new()).unwrap_err();
+    assert!(matches!(error.code, ErrorCode::WrongType));
+    assert!(input.commands().is_empty());
+    assert_eq!(game.gaps.view_request, None);
+    h.call_function(&mut game, "P2b_Wrong", &ctx(), Vec::new()).unwrap();
+    assert!(matches!(input.commands().as_slice(), [Phase2bCommand::ConsumeControl { .. }]));
+    assert_eq!(game.gaps.view_request, Some(false));
+}
+
+#[test]
 fn take_light_toggle_is_tick_only_permission_gated_and_first_in_load_order() {
     use crate::phase2b::{LightToggle, Phase2bHost};
     #[derive(Default)]
@@ -459,7 +493,7 @@ end
         let source = if id == "warning" {
             source.replace(
                 "local again = input.take_light_toggle()",
-                "error('abort after taking light')",
+                "storage.set('seen', tostring(fired)) error('abort after taking light')",
             )
         } else {
             source.to_owned()
@@ -469,12 +503,14 @@ end
         h.load_package_in_game(&package, dir.path(), None, &mut game)
             .unwrap();
     }
+    assert!(h.accepts_light_input());
     let seen =
         |h: &Host, id: &str| String::from_utf8(h.snapshot()[id].storage["seen"].clone()).unwrap();
     for _ in 0..2 {
         *input.pending.lock().unwrap() = true;
         h.gameplay_stage(&mut game, Some(0.016));
         assert!(h.gameplay_active("warning"));
+        assert_eq!(seen(&h, "warning"), "true");
         assert_eq!(seen(&h, "denied"), "denied");
         assert_eq!(seen(&h, "zfirst"), "true/LB + A/false/false");
         assert_eq!(seen(&h, "asecond"), "false/LB + A/false/false");

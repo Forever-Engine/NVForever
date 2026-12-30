@@ -1319,6 +1319,40 @@ mod tests {
     }
 
     #[test]
+    fn a_mod_can_hide_the_arrows_and_still_read_native_visibility() {
+        use crate::codemod_p2b::{ControlConsumeState, Phase2bBridge};
+        use fnv_codemod::phase2b::Phase2bHost;
+        let mut app = App::new();
+        app.insert_resource(State::new(PlayState::Playing))
+            .insert_resource(crate::sim::test_world::sim(Vec::new(), Vec::new()))
+            .init_resource::<Time>()
+            .init_resource::<Target>()
+            .init_resource::<Assets<Image>>()
+            .init_resource::<Phase2bBridge>()
+            .init_resource::<ControlConsumeState>()
+            .insert_resource(DynamicCrosshair(false))
+            .add_systems(Update, draw);
+        app.update();
+        let mut arrows = app.world_mut().query::<(&Cross, &Visibility)>();
+        assert_eq!(arrows.iter(app.world()).filter(|(c, _)| !c.filled).count(), 2);
+        for held in [false, true, false] {
+            let mut controls = app.world_mut().resource_mut::<ControlConsumeState>();
+            controls.clear_frame();
+            if held {
+                assert!(controls.consume_control("test", "crosshair"));
+            }
+            app.update();
+            assert!(app.world().resource::<Phase2bBridge>().crosshair_visible());
+            let visible = arrows.iter(app.world())
+                .filter(|(c, v)| !c.filled && **v == Visibility::Inherited).count();
+            assert_eq!(visible, if held { 0 } else { 2 });
+        }
+        app.insert_resource(State::new(PlayState::Loading));
+        app.update();
+        assert!(!app.world().resource::<Phase2bBridge>().crosshair_visible());
+    }
+
+    #[test]
     fn the_glance_up_without_a_pause_hides_the_crosshair() {
         use crate::pipboy::{glance::Glance, Phase};
         assert!(!pipboy_hides_crosshair(None));
