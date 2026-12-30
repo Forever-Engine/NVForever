@@ -86,7 +86,7 @@ fn plugin_bytes() -> Vec<u8> {
         source_script(
             S_MIXED,
             "TestMixedScript",
-            "short doonce\nbegin OnAdd player\nif doonce == 0\nset TestQuest.nTaken to TestQuest.nTaken + 1\nTestBroughtRef.Enable\nShowMessage TestMessage\nplayer.AddItem TestCap 5\nSetStage TestQuest 10\nset doonce to 1\nendif\nend\n",
+            "short doonce\nbegin OnAdd player\nif doonce == 0\nset TestQuest.nTaken to TestQuest.nTaken + 1\nTestBroughtRef.Enable\nShowMessage TestMessage\nplayer.AddItem TestCap 5\nRewardXP 7\nSetStage TestQuest 10\nset doonce to 1\nendif\nend\n",
         ),
         source_script(S_PLAIN, "TestPlainScript", "begin OnAdd player\nShowMessage TestMessage\nplayer.AddItem TestCap 5\nend\n"),
         source_script(
@@ -112,6 +112,7 @@ fn plugin_bytes() -> Vec<u8> {
     let npc = [person(0x7, "Player"), person(GUARD, "TestGuard")].concat();
     // Stage 10's result script shows the message (after it no format variables, a count of 0, and a duration of 0).
     let stage = st(0x1059, &[le16(1), var(b'r', 1), le16(0), 0i32.to_le_bytes().to_vec()].concat());
+    let stage = [stage, st(0x1177, &[le16(1), vec![b'n'], 11i32.to_le_bytes().to_vec()].concat())].concat();
     let quest = record(
         b"QUST",
         0,
@@ -215,6 +216,59 @@ fn host_takes(g: &mut Game, r: u32) {
 /// A guest's take with per-player loot: the host's copy stays.
 fn guest_takes(g: &mut Game, source: u32, item: u32) -> Option<bool> {
     g.guest_took(FormId(source), FormId(item), 1, Pickup::Private(1))
+}
+
+#[test]
+fn taking_a_partly_counted_stack_runs_the_story_for_the_fresh_units() {
+    let f = fixture();
+    let mut g = game(&f);
+    let (source, item) = (FormId(R_BOX), FormId(TAPE));
+    g.world.add_item(source, item, 1).unwrap();
+    assert_eq!(guest_takes(&mut g, R_BOX, TAPE), Some(true));
+    assert_eq!(g.world.transfer(source, FormId::PLAYER_REF, item, 2).unwrap(), 2);
+    g.menu_item_added(&[source], item, 2);
+    assert_eq!(taken(&g), 2.0);
+    assert!(g.coop_story_counted.is_empty());
+
+    // The guest drops the counted tape and one brought from home together.
+    let made = g.world.place(item, Some(FormId(CELL)), [0.0; 3], [0.0; 3], 2).unwrap();
+    g.guest_put(made, item, 2);
+    assert_eq!(g.coop_story_counted[&(made, item)], 1);
+    host_takes(&mut g, made.0);
+    assert_eq!(taken(&g), 3.0);
+    assert!(g.coop_story_counted.is_empty());
+}
+
+#[test]
+fn a_single_observation_spends_marks_from_every_contributing_source() {
+    let f = fixture();
+    let mut g = game(&f);
+    let (source, item) = (FormId(R_BOX), FormId(TAPE));
+    assert_eq!(guest_takes(&mut g, R_BOX, TAPE), Some(true));
+    assert_eq!(guest_takes(&mut g, R_TAPE_A, TAPE), Some(true));
+    assert_eq!(g.world.transfer(source, FormId::PLAYER_REF, item, 1).unwrap(), 1);
+    g.world.activate(FormId::PLAYER_REF, FormId(R_TAPE_A)).unwrap();
+    g.menu_item_added(&[source, FormId(R_TAPE_A)], item, 2);
+    assert_eq!(taken(&g), 2.0);
+    assert!(g.coop_story_counted.is_empty());
+}
+
+#[test]
+fn a_counted_copy_keeps_direct_rewards_local_and_shares_the_nested_stage() {
+    let f = fixture();
+    let mut host = game(&f);
+    host.coop_rewards.on = true;
+    let before = host.player.xp;
+    assert_eq!(guest_takes(&mut host, R_MIXED, MIXED), Some(true));
+    assert_eq!(host.player.xp - before, 11.0);
+    host_takes(&mut host, R_MIXED);
+    assert_eq!(host.player.xp - before, 18.0);
+    assert_eq!(caps(&mut host), 5);
+    assert!(host.coop_rewards.gifts.is_empty());
+    host.coop_rewards.send_loose_now = true;
+    let awards = host.coop_rewards.due(host.frame);
+    assert_eq!(awards.len(), 1);
+    assert_eq!(awards[0].xp, 11.0);
 }
 
 #[test]

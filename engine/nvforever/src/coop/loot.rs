@@ -35,8 +35,8 @@
 //! [`tell_story`]). With the switch off nothing else is shared: a guest says only that it took
 //! such an item, from the world (`Loose::Took`, [`story_picks`]) or out of a container or body
 //! it had open in the menu or the Quick Loot list (`Loot::Request`, [`story_takes`]); the host
-//! checks the take as with the switch on, moves nothing and answers no request. A host of an
-//! older build ignores the request and answers the pickup with a refusal of nothing.
+//! checks the take as with the switch on, moves nothing and answers no request. Required
+//! feature 6105 keeps both peers on the same pickup rules.
 //! The switch can go on while such a word is under way: the host then refuses it as a take of
 //! the shared copy, and the guest, whose item came from its own copy, keeps it
 //! ([`State::own_take_refused`]). The story of a request refused so is not counted [design].
@@ -66,6 +66,10 @@ pub(super) struct State {
     progress: BTreeMap<(u8, u32, u32), i32>,
     /// A single private stack spanning several full requests, at most one per guest.
     partial: BTreeMap<u8, (u32, u32, i32)>,
+    /// A shared take that continues in the next request.
+    more: BTreeMap<u8, (u32, u32)>,
+    /// Guests whose current shared stack already ran its story block.
+    ran_parts: BTreeSet<u8>,
     /// Moves admitted per guest while the script runtime is loading.
     waiting: Option<BTreeMap<u8, usize>>,
     world: Option<(u64, u64)>,
@@ -100,6 +104,8 @@ pub(super) enum Incoming {
 pub(super) enum Story {
     /// `guest` took `count` of `item` from `source` (a loose item, container or body).
     Took { guest: u8, source: u32, item: u32, count: i32, pickup: Pickup },
+    /// One granted part of a shared take spanning several requests.
+    Part { guest: u8, source: u32, item: u32, count: i32, held: i32, continued: bool },
     /// A guest put `count` of `item` into the container `source`, or dropped it as `source`.
     Put { source: u32, item: u32, count: i32 },
     /// A guest took the player's drop `source` of `item`: it moves no story, and one counted
@@ -146,6 +152,8 @@ impl State {
         self.guest.clear();
         self.story.clear();
         self.progress.clear();
+        self.more.clear();
+        self.ran_parts.clear();
         self.partial.clear();
         self.waiting = None;
         self.world = None;
@@ -154,9 +162,10 @@ impl State {
         self.own_picks.clear();
     }
 
-    /// A new stream forgets the open stock and any unfinished private request group.
+    /// A new stream forgets open stock and unfinished request groups.
     fn resync(&mut self, guest: u8) {
         self.shared.forget(guest);
+        self.more.remove(&guest);
         self.partial.remove(&guest);
     }
 
@@ -195,6 +204,15 @@ impl State {
             }
             _ => false,
         }
+    }
+
+    /// A drop must follow the take that earns its story credit.
+    pub(super) fn take_waiting(&self, item: u32) -> bool {
+        self.out.get(&None).is_some_and(|q| q.iter().any(|word| match word {
+            Pending::Private(Loot::Request { moves, .. }) | Pending::Shared(Loot::Request { moves, .. }) =>
+                moves.iter().any(|&(base, delta)| base == item && delta < 0),
+            _ => false,
+        }))
     }
 
     /// Whether this guest has `reference` open.
@@ -401,6 +419,19 @@ fn tell_story(st: &mut State, sim: &mut nvf_play::sim::SimState, script: Option<
                         info!("replication: player {} took {what} {item} x{count} from {source:#010X}: no story block ran", guest + 1);
                     }
                 }
+                Story::Part { guest, source, item, count, held, continued } => {
+                    // Blocked or fully marked grants may have run nothing.
+                    if !continued {
+                        st.ran_parts.remove(&guest);
+                    }
+                    let item = FormId(item);
+                    if rt.game.story_item(item) {
+                        let pickup = if st.ran_parts.contains(&guest) { Pickup::SharedTail(held) } else { Pickup::Shared(held) };
+                        if rt.player_action(|g| g.guest_took(FormId(source), item, count, pickup)) == Some(true) {
+                            st.ran_parts.insert(guest);
+                        }
+                    }
+                }
                 Story::Put { source, item, count } => rt.game.guest_put(FormId(source), FormId(item), count),
                 Story::TookDrop { source, item } => rt.game.guest_took_drop(FormId(source), FormId(item)),
             }
@@ -428,8 +459,14 @@ impl State {
     }
 
     fn queue(&mut self, words: Vec<Loot>) {
-        if !words.is_empty() {
-            self.out.entry(None).or_default().extend(words.into_iter().map(Pending::Shared));
+        for word in words {
+            let queue = self.out.entry(None).or_default();
+            // An unsent visit with no edits needs no close.
+            if matches!((queue.back(), &word), (Some(Pending::Shared(Loot::Open { reference: a })), Loot::Close { reference: b }) if a == b) {
+                queue.pop_back();
+            } else {
+                queue.push_back(Pending::Shared(word));
+            }
         }
     }
 
@@ -486,10 +523,9 @@ fn take_world_picks(r: &mut replication::Repl, sim: &mut nvf_play::sim::SimState
     ask
 }
 
-fn ask_for_pickups(link: &Link, r: &mut replication::Repl, sim: &mut nvf_play::sim::SimState, picks: &[u32], now: f32) {
+pub(super) fn ask_for_pickups(link: &Link, r: &mut replication::Repl, sim: &mut nvf_play::sim::SimState, picks: &[u32], now: f32) {
     for k in take_world_picks(r, sim, picks, now) {
-        // A full stream refuses it; the stream starts again and resends the whole state.
-        let _ = link.send_reliable(None, nvf_coop::repl::pack_loose(&nvf_coop::repl::Loose::Took { reference: k }));
+        r.send_kept(link, nvf_coop::repl::pack_loose(&nvf_coop::repl::Loose::Took { reference: k }));
     }
 }
 
@@ -498,8 +534,11 @@ fn ask_for_pickups(link: &Link, r: &mut replication::Repl, sim: &mut nvf_play::s
 fn host_decide(st: &mut State, checks: &mut checks::HostChecks, guests: &[(u8, Place, [f32; 3])], sim: &mut nvf_play::sim::SimState, mut active: Option<&mut ActiveMenu>, dead: &dyn Fn(FormId) -> bool, on: bool, inbox: Vec<(u8, Incoming)>, now: f32) -> Vec<Out> {
     if on {
         st.partial.clear();
-    } else if st.shared.watched().next().is_some() {
-        st.shared = wire::Shared::default();
+    } else {
+        st.more.clear();
+        if st.shared.watched().next().is_some() {
+            st.shared = wire::Shared::default();
+        }
     }
     let forms = sim.forms;
     let is_item = |b: u32| !is_clone_alias(FormId(b)) && forms.item(FormId(b)).is_some();
@@ -528,8 +567,12 @@ fn host_decide(st: &mut State, checks: &mut checks::HostChecks, guests: &[(u8, P
                 continue;
             }
         };
+        if !matches!(l, Loot::Request { .. }) {
+            st.more.remove(&id);
+        }
         if let Loot::Request { reference, moves } = &l {
             if !st.admit(id, moves.len()) {
+                st.more.remove(&id);
                 st.partial.remove(&id);
                 if on {
                     out.extend(st.shared.refuse(id, *reference, moves));
@@ -645,6 +688,12 @@ fn note_moves(st: &mut State, sim: &nvf_play::sim::SimState, id: u8, reference: 
         // Walk backwards from the result's stock so even two moves of the same base
         // in one request see the quantity right after each grant.
         let start = st.story.len();
+        let tail = st.more.remove(&id);
+        let more = moves.len() == wire::MOVES_MAX && moves[0].1 == -1 && moves[1].1 == 1 - wire::COUNT_MAX
+            && moves.iter().all(|m| m.0 == moves[0].0) && moves[2..].iter().all(|m| m.1 == -wire::COUNT_MAX);
+        if more && (moves.iter().any(|m| m.2 < 0) || tail == Some((reference, moves[0].0))) {
+            st.more.insert(id, (reference, moves[0].0));
+        }
         let mut stock = BTreeMap::new();
         for &(base, asked, applied) in moves.iter().rev() {
             let what = sim.name(FormId(base));
@@ -654,11 +703,15 @@ fn note_moves(st: &mut State, sim: &nvf_play::sim::SimState, id: u8, reference: 
             let verb = if asked < 0 { "took" } else { "put" };
             if applied != 0 {
                 let held = stock.entry(base).or_insert_with(|| sim.world.peek(FormId(reference)).and_then(|s| s.inventory.as_ref()).map_or(0, |inv| inv.count(FormId(base))));
-                st.story.push(if applied < 0 {
-                    Story::Took { guest: id, source: reference, item: base, count: -applied, pickup: Pickup::Shared(*held) }
+                if applied < 0 {
+                    // Reverse order keeps the stock after the last step.
+                    match st.story[start..].last_mut() {
+                        Some(Story::Took { item, count, .. }) if *item == base => *count -= applied,
+                        _ => st.story.push(Story::Took { guest: id, source: reference, item: base, count: -applied, pickup: Pickup::Shared(*held) }),
+                    }
                 } else {
-                    Story::Put { source: reference, item: base, count: applied }
-                });
+                    st.story.push(Story::Put { source: reference, item: base, count: applied });
+                }
                 *held -= applied;
             }
             if applied == 0 {
@@ -670,11 +723,17 @@ fn note_moves(st: &mut State, sim: &nvf_play::sim::SimState, id: u8, reference: 
             }
         }
         st.story[start..].reverse();
+        if let Some(Story::Took { item, count, pickup: Pickup::Shared(held), .. }) = st.story.get(start).copied() {
+            let continued = tail == Some((reference, item)) && moves.first().is_some_and(|m| m.0 == item && m.2 < 0);
+            if continued || more {
+                st.story[start] = Story::Part { guest: id, source: reference, item, count, held, continued };
+            }
+        }
     }
 }
 
 /// Apply guest-side container/player fixes to `sim.world` and refresh an open container menu.
-fn apply_fixes(st: &mut State, sim: &mut nvf_play::sim::SimState, mut active: Option<&mut ActiveMenu>, fixes: &[Fix]) {
+fn apply_fixes(st: &mut State, sim: &mut nvf_play::sim::SimState, mut active: Option<&mut ActiveMenu>, reply: Option<u32>, fixes: &[Fix]) {
     if fixes.is_empty() {
         return;
     }
@@ -700,6 +759,9 @@ fn apply_fixes(st: &mut State, sim: &mut nvf_play::sim::SimState, mut active: Op
                     let _ = sim.world.add_item(FormId::PLAYER_REF, b, delta);
                 } else if delta < 0 {
                     let back = sim.world.remove_item(FormId::PLAYER_REF, b, -delta).unwrap_or(0);
+                    if let Some(reference) = reply {
+                        st.guest.missing_take(reference, base, -delta - back);
+                    }
                     info!("replication: the host refused a take of {} x{}: {back} given back", sim.name(b).as_deref().unwrap_or("?"), -delta);
                 }
             }
@@ -750,10 +812,10 @@ fn cancel_unsent(st: &mut State, sim: &mut nvf_play::sim::SimState, active: Opti
             let have = sim.world.item_count(FormId(reference), FormId(base)).unwrap_or(0);
             let to = st.guest.without_unsent(reference, base, delta, have);
             fixes.push(Fix::Container { reference, base, to });
-            fixes.push(Fix::Player { base, delta });
+            fixes.push(Fix::Player { base, delta: st.guest.pocket_undo(reference, base, delta) });
         }
     }
-    apply_fixes(st, sim, active, &fixes);
+    apply_fixes(st, sim, active, None, &fixes);
 }
 
 /// A guest: the host's switch and words, what its player did at the containers it has open.
@@ -773,7 +835,11 @@ fn guest_tick(st: &mut State, sim: &mut nvf_play::sim::SimState, mut active: Opt
             continue;
         }
         let fixes = st.guest.hear(l);
-        apply_fixes(st, sim, active.as_deref_mut(), &fixes);
+        let reply = match l {
+            Loot::Result { reference, .. } => Some(*reference),
+            _ => None,
+        };
+        apply_fixes(st, sim, active.as_deref_mut(), reply, &fixes);
     }
     if !on {
         cancel_unsent(st, sim, active);
@@ -784,7 +850,7 @@ fn guest_tick(st: &mut State, sim: &mut nvf_play::sim::SimState, mut active: Opt
     for reference in st.guest.open_ones().collect::<Vec<_>>() {
         let local = local_items(&mut sim.world, reference);
         let revert = st.guest.revert_refused(reference, &local);
-        apply_fixes(st, sim, active.as_deref_mut(), &revert);
+        apply_fixes(st, sim, active.as_deref_mut(), None, &revert);
     }
     out.extend(guest_reads(st, sim, current));
     out
@@ -929,13 +995,34 @@ mod tests {
     }
 
     #[test]
+    fn refusing_a_take_and_its_return_cannot_create_a_refund() {
+        for current in [Some(CAN), None] {
+            let (mut st, mut sim) = (State::default(), host_world());
+            let player = FormId::PLAYER_REF;
+            let (source, item) = (FormId(CAN), FormId(CAPS));
+            guest_exchange(&mut st, &mut sim, None, true, Some(CAN), vec![]);
+            sim.world.transfer(source, player, item, 1).unwrap();
+            guest_exchange(&mut st, &mut sim, None, true, Some(CAN), vec![]);
+            sim.world.transfer(player, source, item, 1).unwrap();
+            guest_exchange(&mut st, &mut sim, None, true, current, vec![]);
+            st.retry(|_, _| true);
+            for asked in [-1, 1] {
+                let result = Loot::Result { reference: CAN, moves: vec![(CAPS, asked, 0)] };
+                guest_exchange(&mut st, &mut sim, None, true, current, menus(vec![(0, result)]));
+            }
+            assert_eq!(sim.world.item_count(player, item).unwrap(), 0);
+            assert_eq!(sim.world.item_count(source, item).unwrap(), 100);
+        }
+    }
+
+    #[test]
     fn shared_loot_leaves_temporary_items_in_their_own_game() {
         let mut sim = host_world();
         let alias = 0x00FE_0018;
         sim.forms.upsert_runtime_base(base(alias, b"MISC", item()));
         sim.world.add_item(FormId(CAN), FormId(alias), 1).unwrap();
         assert!(!local_items(&mut sim.world, CAN).contains_key(&alias));
-        apply_fixes(&mut State::default(), &mut sim, None, &[
+        apply_fixes(&mut State::default(), &mut sim, None, None, &[
             Fix::Container { reference: CAN, base: alias, to: 3 },
             Fix::Player { base: alias, delta: 2 },
         ]);
@@ -1136,6 +1223,21 @@ mod tests {
         rel.frames(std::time::Instant::now(), 16).into_iter()
             .flat_map(|frame| frame.items)
             .map(|item| wire::unpack_loot(&item).unwrap()).collect()
+    }
+
+    #[test]
+    fn looking_across_bodies_with_a_blocked_stream_keeps_only_the_current_open() {
+        let (mut st, mut sim) = (State::default(), host_world());
+        for holder in [CAN, NPC_BODY].into_iter().cycle().take(200) {
+            guest_exchange(&mut st, &mut sim, None, true, Some(holder), vec![]);
+            st.retry(|_, _| false);
+            assert_eq!(st.out[&None].len(), 1);
+        }
+        let mut rel = Reliable::new();
+        st.retry(|_, bytes| rel.push(bytes));
+        assert_eq!(sent(&mut rel), [Loot::Open { reference: NPC_BODY }]);
+        guest_exchange(&mut st, &mut sim, None, true, None, vec![]);
+        assert!(matches!(st.out[&None].front(), Some(Pending::Shared(Loot::Close { reference: NPC_BODY }))));
     }
 
     #[test]
@@ -1461,6 +1563,26 @@ mod tests {
     }
 
     #[test]
+    fn an_unsent_take_keeps_a_later_drop_behind_it() {
+        let at = std::net::SocketAddr::from((std::net::Ipv4Addr::LOCALHOST, 7777));
+        let session = Session::join_on(Box::new(super::super::tests::NoTransport), Box::new(SharedSecret::new(7).unwrap()), &[at], 0, "", 9);
+        let link = Link::new(session).unwrap();
+        let mut sim = host_world();
+        sim.world.number_created_from(GUEST_CREATED);
+        let drop = sim.world.place(FormId(CAPS), None, [0.0; 3], [0.0; 3], 1).unwrap();
+        sim.world.get(drop).unwrap().player_drop = true;
+        let mut r = replication::Repl::default();
+        r.loot.out.entry(None).or_default().push_back(Pending::Private(Loot::Request { reference: CAN, moves: vec![(CAPS, -1)] }));
+        for now in [0.0, 2.0] {
+            replication::guest_drops(&link, &mut r, &mut sim, None, now);
+        }
+        assert_eq!(link.traffic()[0].pending, 0);
+        r.loot.retry(|to, item| link.send_reliable(to, item));
+        replication::guest_drops(&link, &mut r, &mut sim, None, 3.0);
+        assert_eq!(link.traffic()[0].pending, 2);
+    }
+
+    #[test]
     fn a_container_take_precedes_its_drop_and_a_retake_in_one_update() {
         let (mut st, mut sim, mut script) = story_world(1);
         let drop = |sim: &mut SimState| sim.world.place(ITEM, Some(ROOM), [0.0; 3], [0.0; 3], 1).unwrap();
@@ -1548,6 +1670,67 @@ mod tests {
             assert_eq!(g.coop_story_counted[&(CONTAINER, ITEM)], expected);
             assert_eq!(g.coop_story_credit[&ITEM], expected);
         }
+    }
+
+    #[test]
+    fn one_shared_stack_runs_once_across_wire_steps_and_requests() {
+        for n in [wire::COUNT_MAX + 1, wire::COUNT_MAX * wire::MOVES_MAX as i32 + 1] {
+            let (mut st, mut sim, mut script) = story_world(n);
+            let mut guest = wire::Guest::default();
+            let open = guest.open(CONTAINER.0, BTreeMap::from([(ITEM.0, n)]));
+            receive(&mut st, &mut sim, true, vec![(0, Incoming::Menu(open))]);
+            for word in guest.frame(CONTAINER.0, &BTreeMap::new()) {
+                let word = wire::unpack_loot(&wire::pack_loot(&word)).unwrap();
+                receive(&mut st, &mut sim, true, vec![(0, Incoming::Menu(word))]);
+                tell_story(&mut st, &mut sim, Some(&mut script));
+            }
+            assert_eq!(counted(&script), 1.0);
+            assert_eq!(sim.world.item_count(CONTAINER, ITEM).unwrap(), 0);
+            assert_eq!(script.rt.as_ref().unwrap().game.coop_story_credit[&ITEM], n);
+        }
+    }
+
+    #[test]
+    fn a_disabled_first_part_does_not_earn_credit_or_suppress_a_later_grant() {
+        let n = wire::COUNT_MAX * wire::MOVES_MAX as i32 + 1;
+        let (mut st, mut sim, mut script) = story_world(n);
+        let mut guest = wire::Guest::default();
+        let open = guest.open(CONTAINER.0, BTreeMap::from([(ITEM.0, n)]));
+        receive(&mut st, &mut sim, true, vec![(0, Incoming::Menu(open))]);
+        let words = guest.frame(CONTAINER.0, &BTreeMap::new());
+        assert_eq!(words.len(), 2);
+        for (i, word) in words.into_iter().enumerate() {
+            let disabled = &mut script.rt.as_mut().unwrap().game.other.jip10.disabled_events;
+            if i == 0 {
+                disabled.entry(ITEM).or_default().insert(fnv_game::game::event::ON_ADD);
+            } else {
+                disabled.remove(&ITEM);
+            }
+            receive(&mut st, &mut sim, true, vec![(0, Incoming::Menu(word))]);
+            tell_story(&mut st, &mut sim, Some(&mut script));
+        }
+        assert_eq!(counted(&script), 1.0);
+        assert_eq!(script.rt.as_ref().unwrap().game.coop_story_credit[&ITEM], wire::COUNT_MAX + 1);
+    }
+
+    #[test]
+    fn separate_shared_takes_still_run_separately_after_a_partial_grant() {
+        let n = wire::COUNT_MAX + 1;
+        let (mut st, mut sim, mut script) = story_world(n);
+        let mut guest = wire::Guest::default();
+        let open = guest.open(CONTAINER.0, BTreeMap::from([(ITEM.0, n + 1)]));
+        receive(&mut st, &mut sim, true, vec![(0, Incoming::Menu(open))]);
+        for word in guest.frame(CONTAINER.0, &BTreeMap::new()) {
+            let answer = receive(&mut st, &mut sim, true, vec![(0, Incoming::Menu(word))]);
+            assert_eq!(results_to(&answer, 0), [(ITEM.0, -wire::COUNT_MAX, -wire::COUNT_MAX), (ITEM.0, -2, -1)]);
+        }
+        tell_story(&mut st, &mut sim, Some(&mut script));
+        assert_eq!(counted(&script), 1.0);
+        sim.world.add_item(CONTAINER, ITEM, 1).unwrap();
+        receive(&mut st, &mut sim, true, vec![(0, request(-1))]);
+        tell_story(&mut st, &mut sim, Some(&mut script));
+        assert_eq!(counted(&script), 2.0);
+        assert_eq!(script.rt.as_ref().unwrap().game.coop_story_credit[&ITEM], n + 1);
     }
 
     #[test]
@@ -1758,7 +1941,7 @@ mod tests {
         for (_, l) in &out {
             let fixes = guest_st.guest.hear(l);
             assert!(fixes.is_empty(), "refused open emits no wipe fixes");
-            apply_fixes(&mut guest_st, &mut guest, None, &fixes);
+            apply_fixes(&mut guest_st, &mut guest, None, None, &fixes);
         }
         assert_eq!(held(&mut guest, CAN), BTreeMap::from([(CAPS, 100), (STIMPAK, 2)]), "local copy stays intact");
         // Attempting a local take while refused sends nothing and reverts cleanly.
@@ -1766,7 +1949,7 @@ mod tests {
         let local = local_items(&mut guest.world, CAN);
         let revert = guest_st.guest.revert_refused(CAN, &local);
         assert_eq!(revert, vec![Fix::Player { base: CAPS, delta: -40 }, Fix::Container { reference: CAN, base: CAPS, to: 100 }]);
-        apply_fixes(&mut guest_st, &mut guest, None, &revert);
+        apply_fixes(&mut guest_st, &mut guest, None, None, &revert);
         assert_eq!(held(&mut guest, CAN), BTreeMap::from([(CAPS, 100), (STIMPAK, 2)]), "reverted to read-only local copy");
         assert!(guest_reads(&mut guest_st, &mut guest, Some(CAN)).is_empty(), "no request sent while refused");
     }

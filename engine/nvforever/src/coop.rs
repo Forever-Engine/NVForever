@@ -3241,8 +3241,7 @@ fn take_events(
         }
         if let Some(id) = guest_started_over(&e, is_host) {
             forget_player(&coop.social_open, id);
-            // Keep a change of occupant in order with the old and new games' loot.
-            coop.repl.inbox.push(Event::Restarted { id });
+            coop.repl.restart_loot(id);
             if seat_replaced(&mut coop.vacant_seats, &e) {
                 coop.new_runs.push(id);
             }
@@ -3304,6 +3303,7 @@ fn take_events(
             Event::HostNewRun => {
                 info!("co-op: the host's game started again");
                 coop.restart_peer(0, &mut fighters);
+                coop.repl.forget_unsent_pickups();
                 coop.new_runs.push(0);
             }
             Event::Joined { id, name } => {

@@ -287,7 +287,8 @@ moves too, once for each item of the host's world, whoever takes it (issue #6105
   story calls, writes to other scripts' variables and to globals, map markers, and calls on a named
   thing other than the player (someone who appears because the item was found). What it does to the
   player who took it (items, perks, messages, achievements) stays with the guest. When the host later
-  takes its own copy, only that second part runs. A stage the script sets runs in full. A call on a
+  takes its own copy, only that second part runs. Its direct gifts and XP stay with the taker.
+  A stage the script sets runs in full. A call on a
   named thing that has the player among its arguments (start combat with, move to or greet the player)
   is the second part's too, except `KillActor`, where the player is only the killer.
 - **A script that guards itself.** Some scripts note in a variable of their own that they ran. The host
@@ -300,7 +301,8 @@ moves too, once for each item of the host's world, whoever takes it (issue #6105
   once. The next unit counts when either reaches it. A new game or a new occupant of a slot
   starts at the first unit and keeps the saved count. A stream reset in the same game keeps
   the guest's position but discards any unfinished request group. A private pickup marks
-  units only if a block ran.
+  units only if a block ran. Taking a stack containing both counted and fresh units runs one
+  block for the fresh units.
 - **What a guest drops or puts into a shared container** is known to the story only for as many as
   guests took and the host counted. When the host picks up more than that (an item the guest bought or
   brought along), the script runs in full, as for any item new to the host.
@@ -322,11 +324,12 @@ moves too, once for each item of the host's world, whoever takes it (issue #6105
 - **The host decides.** It checks that the item is there in its own world and that the guest is in
   reach, as for any take. A guest names a reference and, for a container, an item. It never names a
   script, a quest or a variable.
-- **On the wire** nothing is new: `Loose::Took` for a loose item, `Loot::Request` for a container or
-  a body. Private reports split at 64 moves and 65,535 units per move. A full request made up
-  of one base continues in the next request, so even a large stack runs one block. With sharing
-  off, an older host ignores container reports and refuses loose ones for zero units. An older
-  guest sends no private reports. Shared requests still use the usual grants and refusals.
+- **On the wire** required feature 6105 revision 1 covers private reports, shared Quick Loot
+  and grouping shared grants. Loose items use `Loose::Took`. Containers and bodies use
+  `Loot::Request`. A move holds up to 65,535 units. A full 64-move private request of
+  one base continues in the next request. A shared take continues when its full single-base
+  request starts with takes of 1 and 65,534 units followed by 62 takes of 65,535.
+  Each shared move gets its own result. The story runs once for the granted stack.
 - **Not covered.** A condition in the script that asks about the player asks the host's player. An
   item the host put back into the same container can count again. An item that never lay in the host's
   world (bought, pickpocketed, given by a script) is not told to the host. If a container's reset takes

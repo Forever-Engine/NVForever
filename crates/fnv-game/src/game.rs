@@ -5644,7 +5644,7 @@ impl<'a> Game<'a> {
             _ => {}
         }
         // Caps for the player: part of a completed quest's reward for co-op guests.
-        match acquired {
+        match acquired.filter(|_| !self.story_taker()) {
             Some((crate::coop_rewards::CAPS, count)) => self.coop_rewards.gain(self.frame, 0.0, count),
             // Anything else a result script hands the player goes to the guests too,
             // quest items included (`crate::coop_rewards`) [design].
@@ -11662,7 +11662,7 @@ impl<'a> Game<'a> {
             Outcome::PickedUp { item, count, .. } => {
                 item_added_event = Some(self.events.len());
                 self.emit(EventKind::ItemAdded { to: actor, item, count, silent: false });
-                self.item_event_with(actor, item, event::ON_ADD, Some(Value::Ref(actor.0)), Some(target));
+                self.item_event_with(actor, item, event::ON_ADD, Some(Value::Ref(actor.0)), Some(target), (&[target], count));
             }
             // Deferred: nobody moved yet (`Game::complete_door_crossing`).
             Outcome::Teleported { .. } if defer_door => {}
@@ -11805,7 +11805,13 @@ impl<'a> Game<'a> {
     /// An inventory event on a scripted item (OnAdd, OnDrop, OnEquip, OnUnequip): the
     /// item's script runs in an instance per holder and item [hypothesis].
     pub fn item_event(&mut self, holder: FormId, item: FormId, ev: u16, subject: Option<Value>) -> bool {
-        self.item_event_with(holder, item, ev, subject, None)
+        self.item_event_with(holder, item, ev, subject, None, (&[], 1))
+    }
+
+    /// Menu sources count toward the story without a second world activation.
+    pub fn menu_item_added(&mut self, sources: &[FormId], item: FormId, count: i32) -> bool {
+        let player = FormId::PLAYER_REF;
+        self.item_event_with(player, item, event::ON_ADD, Some(Value::Ref(player.0)), None, (sources, count))
     }
 
     /// Run only the item's own `Begin <ev>` script block (plus player disguise handling)
@@ -11877,6 +11883,7 @@ impl<'a> Game<'a> {
         ev: u16,
         subject: Option<Value>,
         world_ref: Option<FormId>,
+        pickup: (&[FormId], i32),
     ) -> bool {
         // OnEquip aliases OnActorEquip (already dispatched by `ref_event(ON_ACTOR_EQUIP)`),
         // and OnUnequip aliases OnActorUnequip (`onactorunequip`, null calling reference)
@@ -11898,7 +11905,7 @@ impl<'a> Game<'a> {
         }
         // An item whose story half ran when a guest took its copy: the host's own take runs
         // the taker's half alone, or both halves apart (`crate::coop_story_items`).
-        let split = if ev == event::ON_ADD && holder == FormId::PLAYER_REF { self.story_split(item, world_ref) } else { None };
+        let split = if ev == event::ON_ADD && holder == FormId::PLAYER_REF { self.story_split(item, pickup) } else { None };
         let split = split.map(|(taker, world)| (self.coop_story_run.replace(taker), world));
         let mut ran = self.item_block_only(holder, item, ev, subject);
         if let Some((outer, world)) = split {

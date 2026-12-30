@@ -179,6 +179,15 @@ impl Repl {
         self.rest_told.retain(|id, _| self.carried.contains(id));
     }
 
+    /// Never validate an old request against the next occupant's pose.
+    /// Leave admitted work in order with the restart.
+    pub(super) fn restart_loot(&mut self, id: u8) {
+        self.inbox.retain(|e| !matches!(e, Event::Reliable { id: from, item }
+            if *from == id && matches!(item.first().copied(), Some(repl::kind::LOOT | repl::kind::LOOSE))));
+        self.loose_out.waiting.retain(|(to, _)| *to != Some(id));
+        self.inbox.push(Event::Restarted { id });
+    }
+
     // A disconnect can pre-empt guest_side while the solo snapshot is pending.
     // Only replies before the first boundary can settle this guest's old edits.
     pub(super) fn finish_loot(&mut self, sim: &mut nvf_play::sim::SimState) {
@@ -1200,6 +1209,8 @@ pub(super) fn replicate(
         if let Some(s) = sim.as_deref_mut().filter(|_| !coop.repl.held.is_empty()) {
             return_held(s, &mut coop.repl);
         }
+        // Pickups can be waiting even before the first shadows arrive.
+        coop.repl.loose_out.waiting.clear();
         if !coop.repl.shadows.is_empty() || !coop.repl.slow.is_empty() || !coop.repl.held.is_empty() {
             coop.repl = Repl::default();
         }
@@ -1350,7 +1361,7 @@ fn host_side(coop: &mut Coop, sim: &mut nvf_play::sim::SimState, mut script: Opt
     let world = script.as_deref().and_then(|s| s.rt.as_ref()).map(|rt| (rt.runtime_id(), rt.session_epoch()));
     r.loot.begin_frame(world);
     // Drop and pickup answers a full stream refused go first, in order.
-    r.loose_out.flush(|to, item| link.send_reliable(to, item));
+    r.loose_out.flush(|to, item| link.try_send_loot(to, item));
     let host_checks = &mut coop.checks;
     let guests: Vec<(u8, Place, [f32; 3], f32)> = coop.peers.iter().filter(|(_, p)| !p.lost).filter_map(|(&id, p)| p.samples.back().map(|(_, s)| (id, s.place, s.feet, s.yaw))).collect();
     r.actor_area.retain(|id, _| guests.iter().any(|g| g.0 == *id));
@@ -2123,7 +2134,7 @@ fn guest_side(commands: &mut Commands, coop: &mut Coop, sim: &mut nvf_play::sim:
     let r = &mut coop.repl;
     let shared_items = r.shared_items;
     // Drops and pickups a full stream refused go first, in order.
-    r.loose_out.flush(|to, item| link.send_reliable(to, item));
+    r.loose_out.flush(|to, item| link.try_send_loot(to, item));
     start_destruction(sim, script.as_deref_mut());
     for e in std::mem::take(&mut r.inbox) {
         match e {
@@ -2956,7 +2967,12 @@ impl Repl {
     /// A guest's word to the host on the reliable stream, kept to go again when the stream is
     /// full ([`LooseOut`]).
     pub(super) fn send_kept(&mut self, link: &Link, item: Vec<u8>) {
-        self.loose_out.send(None, item, |to, item| link.send_reliable(to, item));
+        self.loose_out.send(None, item, |to, item| link.try_send_loot(to, item));
+    }
+
+    /// A new host world can reuse the reference. Held units time out as usual.
+    pub(super) fn forget_unsent_pickups(&mut self) {
+        self.loose_out.waiting.retain(|(to, item)| to.is_some() || !matches!(repl::unpack_loose(item), Some(Loose::Took { .. })));
     }
 }
 
@@ -3006,7 +3022,11 @@ impl LooseOut {
 
 /// Send a loose message on the reliable stream, or keep it to go again ([`LooseOut`]).
 fn send_loose(link: &Link, out: &mut LooseOut, to: Option<u8>, l: &Loose) {
-    out.send(to, repl::pack_loose(l), |to, item| link.send_reliable(to, item));
+    out.send(to, repl::pack_loose(l), |to, item| match to {
+        // The network thread may have assigned this slot to a new game.
+        Some(id) => link.try_send_loot(Some(id), item),
+        None => link.send_reliable(None, item),
+    });
 }
 
 /// The host makes what a guest dropped: `count` of `base` lying at `pos`, a player's drop,
@@ -3282,7 +3302,7 @@ fn own_drops(world: &fnv_sim::World, drops_sent: &BTreeSet<u32>, host_items: &BT
         .collect()
 }
 
-fn guest_drops(link: &Link, r: &mut Repl, sim: &mut nvf_play::sim::SimState, phys: Option<&nvf_play::phys::PhysState>, now: f32) {
+pub(super) fn guest_drops(link: &Link, r: &mut Repl, sim: &mut nvf_play::sim::SimState, phys: Option<&nvf_play::phys::PhysState>, now: f32) {
     let mine = own_drops(&sim.world, &r.drops_sent, &r.host_items);
     r.drops_waiting.retain(|k, _| mine.iter().any(|m| m.0 .0 == *k));
     for (k, base, count, cell, pos, rot, data) in mine {
@@ -3293,6 +3313,9 @@ fn guest_drops(link: &Link, r: &mut Repl, sim: &mut nvf_play::sim::SimState, phy
         }
         let (since, still) = (w.0, w.2);
         if !sleeping && now - still < DROP_REST && now - since < CARRY_FALL_MAX {
+            continue;
+        }
+        if r.loot.take_waiting(base) {
             continue;
         }
         send_loose(link, &mut r.loose_out, None, &Loose::Dropped { local: k.0, base, count, cell, pos, rot, data });
@@ -6699,6 +6722,52 @@ mod tests {
         // Taken back here before the host made it: nothing to retire, the host is told.
         let _ = guest.world.set_deleted(hosts, true);
         assert!(!guest_made(&mut r, &mut guest, hosts, FormId(0xFF00_0789), &mut moved));
+    }
+
+    #[test]
+    fn a_replacement_never_supplies_the_pose_for_an_old_pickup() {
+        let mut r = Repl::default();
+        let take = |id| Event::Reliable { id, item: repl::pack_loose(&Loose::Took { reference: PLATE }) };
+        let request = nvf_coop::loot::Loot::Request { reference: SHELF_BOX, moves: vec![(0x30, -1)] };
+        r.inbox.extend([take(1), take(2), Event::Reliable { id: 1, item: nvf_coop::loot::pack_loot(&request) }]);
+        for id in [1, 2] {
+            r.loose_out.send(Some(id), repl::pack_loose(&Loose::Granted { reference: PLATE }), |_, _| false);
+        }
+        r.restart_loot(1);
+        r.inbox.push(take(1));
+        assert!(matches!(&r.inbox[..], [Event::Reliable { id: 2, .. }, Event::Restarted { id: 1 }, Event::Reliable { id: 1, .. }]));
+        assert_eq!(r.loose_out.waiting.len(), 1);
+        assert_eq!(r.loose_out.waiting[0].0, Some(2));
+    }
+
+    #[test]
+    fn shared_world_pickup_waits_for_space_in_the_stream() {
+        let at = std::net::SocketAddr::from((std::net::Ipv4Addr::LOCALHOST, 7777));
+        let mut session = Session::join_on(Box::new(super::super::tests::NoTransport), Box::new(SharedSecret::new(7).unwrap()), &[at], 0, "", 9);
+        for _ in 0..nvf_coop::rel::MAX_UNACKED {
+            assert!(session.send_reliable(None, vec![6]));
+        }
+        let link = Link::new(session).unwrap();
+        let mut sim = shared_world();
+        sim.world.set_deleted(FormId(PLATE), true).unwrap();
+        let mut r = Repl::default();
+        super::super::loot::ask_for_pickups(&link, &mut r, &mut sim, &[PLATE], 0.0);
+        let mut sent = Vec::new();
+        for _ in 0..2 {
+            r.loose_out.flush(|_, item| {
+                sent.push(repl::unpack_loose(&item).unwrap());
+                true
+            });
+        }
+        assert_eq!(sent, [Loose::Took { reference: PLATE }]);
+    }
+
+    #[test]
+    fn unsent_pickups_do_not_follow_a_restarted_host() {
+        let mut r = Repl::default();
+        r.loose_out.send(None, repl::pack_loose(&Loose::Took { reference: PLATE }), |_, _| false);
+        r.forget_unsent_pickups();
+        assert!(r.loose_out.waiting.is_empty());
     }
 
     /// #6225: a drop, pickup or answer a full stream refuses goes again, once, after the

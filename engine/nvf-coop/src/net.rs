@@ -3726,7 +3726,7 @@ impl Link {
     pub fn try_send_loot(&self, to: Option<u8>, item: Vec<u8>) -> bool {
         self.with(|s| {
             let id = to.unwrap_or(0);
-            if s.events.iter().any(|e| matches!(e, Event::RelReset { id: peer } | Event::Left(peer) if *peer == id)) {
+            if s.events.iter().any(|e| matches!(e, Event::RelReset { id: peer } | Event::Restarted { id: peer } | Event::Left(peer) if *peer == id)) {
                 return false;
             }
             match to {
@@ -5181,6 +5181,11 @@ mod tests {
         assert!(!link.try_send_loot(Some(1), old));
         assert!(link.events().contains(&Event::RelReset { id: 1 }));
         assert_eq!(link.traffic()[0].pending, 0);
+        // The first state after a reset can reveal a new run.
+        link.with(|s| s.push_event(Event::Restarted { id: 1 }));
+        let stale = crate::repl::pack_loose(&crate::repl::Loose::Granted { reference: 42 });
+        assert!(!link.try_send_loot(Some(1), stale));
+        assert!(link.events().contains(&Event::Restarted { id: 1 }));
         let fresh = crate::loot::pack_loot(&crate::loot::Loot::Refused { reference: 43 });
         assert!(link.try_send_loot(Some(1), fresh));
         assert_eq!(link.traffic()[0].pending, 1);

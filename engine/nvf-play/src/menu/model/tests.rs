@@ -1781,6 +1781,28 @@ fn in_box(app: &mut App, item: u32) -> i32 {
 }
 
 #[test]
+fn take_all_spends_both_holder_and_loose_marks_for_one_base() {
+    use crate::script::{with_world, ScriptState};
+    let mut app = app_on_the_box();
+    let mut sim = app.world_mut().resource_mut::<crate::sim::SimState>();
+    let (holder, item) = (FormId(BOX_REF), FormId(RIFLE));
+    let loose = sim.world.drop_item(holder, item, 1).unwrap()[0];
+    sim.world.get(loose).unwrap().dropped_by = Some(holder);
+    sim.world.add_item(holder, item, 1).unwrap();
+    let mut model = MenuModel::open_container(&mut sim.world, holder).unwrap();
+    let mut script = ScriptState::over_no_plugins();
+    let rt = script.rt.as_mut().unwrap();
+    with_world(rt, &mut sim, |rt| rt.observe_inventory());
+    rt.game.coop_story_counted.extend([((holder, item), 1), ((loose, item), 1)]);
+    let applied = crate::menu::apply_in_play(&mut model, &mut sim, Some(&mut script), Command::TakeAll);
+    assert!(applied.taken.contains(&(item, 1)));
+    assert_eq!(applied.picked, [loose]);
+    let rt = script.rt.as_mut().unwrap();
+    with_world(rt, &mut sim, |rt| rt.observe_inventory());
+    assert!(rt.game.coop_story_counted.is_empty());
+}
+
+#[test]
 fn itr_pre_pickup_container_menu_honors_allow_and_veto() {
     use crate::script::ScriptState;
 

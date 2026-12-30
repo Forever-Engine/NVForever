@@ -145,6 +145,8 @@ pub enum Pickup {
     Private(i32),
     /// Units left in the shared copy immediately after the grant.
     Shared(i32),
+    /// Further grants of a stack whose block already ran.
+    SharedTail(i32),
 }
 
 impl Game<'_> {
@@ -203,10 +205,14 @@ impl Game<'_> {
         let (script, calls) = self.story_script(item)?;
         let counted = self.coop_story_counted.get(&(source, item)).copied().unwrap_or(0);
         let (new, back) = match pickup {
-            Pickup::Shared(held) => {
+            Pickup::Shared(held) | Pickup::SharedTail(held) => {
                 let spent = (counted - held).clamp(0, count);
                 self.set_story_counted(source, item, counted.min(held));
-                (count - spent, spent)
+                if matches!(pickup, Pickup::SharedTail(_)) {
+                    (0, count)
+                } else {
+                    (count - spent, spent)
+                }
             }
             Pickup::Private(through) => {
                 let held = self.story_held(source, item).unwrap_or(0);
@@ -257,14 +263,13 @@ impl Game<'_> {
         }
     }
 
-    /// The host's own player just got `item` (from the loose reference `source`, when it was
-    /// one): the taker's half of its script, to be run first, and whether the world's half is
-    /// to run after it ([`Game::end_story_split`]). `None`: the script runs whole.
-    pub(crate) fn story_split(&mut self, item: FormId, source: Option<FormId>) -> Option<(StoryRun, bool)> {
+    /// Split the host's pickup into personal and world effects. One inventory
+    /// gain can come from several sources. `None` runs the whole script.
+    pub(crate) fn story_split(&mut self, item: FormId, pickup: (&[FormId], i32)) -> Option<(StoryRun, bool)> {
         if self.coop_guest || (self.coop_story_counted.is_empty() && self.coop_story_locals.is_empty()) {
             return None;
         }
-        let counted = self.story_counted_already(item, source);
+        let counted = self.story_counted_already(item, pickup);
         // Kept variables that read as the host player's item's again are not needed.
         if self.coop_story_locals.contains_key(&item) {
             let vars = self.story_locals(item);
@@ -291,14 +296,15 @@ impl Game<'_> {
         false
     }
 
-    /// Whether the units of `item` the host's own player just got (from `source`, as
-    /// [`Game::story_split`]) were counted when a guest took them.
-    fn story_counted_already(&mut self, item: FormId, source: Option<FormId>) -> bool {
-        let from: Vec<(FormId, i32)> = self.coop_story_counted.iter().filter(|((s, i), _)| *i == item && source.is_none_or(|x| x == *s)).map(|((s, _), n)| (*s, *n)).collect();
-        let mut spent = false;
+    /// A mixed stack runs one block if the gain exceeds the marks spent.
+    fn story_counted_already(&mut self, item: FormId, (sources, count): (&[FormId], i32)) -> bool {
+        let from: Vec<_> = self.coop_story_counted.iter()
+            .filter(|((s, i), _)| *i == item && (sources.is_empty() || sources.contains(s)))
+            .map(|((s, _), n)| (*s, *n)).collect();
+        let mut spent = 0i32;
         for (s, counted) in from {
-            // Not out of a container: an item lying in the world names itself.
-            if source.is_none() && functions::base_of(self, s) == Some(item) {
+            // Without a source, infer container transfers only.
+            if sources.is_empty() && functions::base_of(self, s) == Some(item) {
                 continue;
             }
             // A holder that is gone holds nothing to count again.
@@ -308,10 +314,10 @@ impl Game<'_> {
             };
             if held < counted {
                 self.set_story_counted(s, item, held);
-                spent = true;
+                spent = spent.saturating_add(counted - held);
             }
         }
-        spent
+        spent >= count.max(1)
     }
 
     /// A drop may already be deleted when its take is still waiting in this batch.
@@ -370,5 +376,10 @@ impl Game<'_> {
     /// world's half.
     pub(crate) fn story_leaves_out_write(&self, unit: &Arc<str>) -> bool {
         self.coop_story_run.as_ref().is_some_and(|r| r.depth == self.depth && !r.world && r.unit == *unit)
+    }
+
+    /// Nested stage and item scripts keep their own reward handling.
+    pub(crate) fn story_taker(&self) -> bool {
+        self.coop_story_run.as_ref().is_some_and(|r| !r.world && r.depth == self.depth)
     }
 }
