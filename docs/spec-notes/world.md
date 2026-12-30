@@ -2606,6 +2606,14 @@ Textures2.bsa`, `Fallout - Misc.bsa`, DLC archives]:
   original (90th percentile (255, 229, 41) against (129, 106, 21)): such maps seem to follow
   the value too [hypothesis], and keep the linear rule until they are measured.
 
+  On the Strip at night the weather's image space modifier replaces the value (times 0, plus
+  4) [observed: FalloutNV.esm IMAD 0x00161244, read with xEdit's layout]. The original's
+  picture of the Vault 21 sign at 21:00 is the same with the cell's own value set to 0, 0.75,
+  1.5 and 2.5, so the modifier's value is the one in force [observed, 2026-12-30: capture job
+  h10920s]. The sign's tubes have white cores there, as with this rule, but also a strong red
+  and yellow halo, which NVForever's glow maps cannot throw while they are held under the light
+  glow's threshold (`GLOW_MAP_MAX`): open.
+
   Other lit shapes, and a driven one without a
   glow map, keep the linear rule (nif.md §6 "Emissive light"). The driven material is
   also given to the shapes of animated models, except those whose material a clip drives
