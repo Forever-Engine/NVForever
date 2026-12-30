@@ -7,7 +7,7 @@ Spec: #9774; docs/spec-notes/effect-shaders.md §7 "Holes"
 **What NVForever does now.** The hidden room of the X-13 facility (`NVDLC03X13`, behind
 `X13VRRoomDoorREF`) loses its floor, walls and ceiling about 6 to 8 seconds after the
 player comes in, and its displays float in a void [observed: our picture at (-16, -36, 1001),
-heading 180, 2026-12-30, and three player reports]. The room's script plays `NVDLC03HoloRmShader`
+heading 180, 2026-12-30, and two player reports, R-FG43DB8F and R-VC8R39HZ]. The room's script plays `NVDLC03HoloRmShader`
 on the shell `nvdlc03x13holorm01.nif` when it loads and when the player walks in, without a
 duration. That record's holes go from 255 to 0 over 10 s, and we keep the surface where the holes
 texture's alpha is below the value, held at the end [hypothesis]. The numbers are the ones

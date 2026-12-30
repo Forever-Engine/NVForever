@@ -1222,9 +1222,10 @@ quaternions [documented: nif.xml hkQuaternion vs Quaternion].
   rays and glows of `effects\ambient` and lamp beams (`scol\freesidelightbeam.nif`).
   Without the falloff in the rule it took the glowing wall panels of the mothership's rooms
   too, which lie on curved walls and went dark along their edges [observed: our pictures of
-  DLC05CryoLab01 and DLC05RobotAssembly, 2026-12-30]. How the original draws the rays over a body in that seat was not looked
-  at.
-  The rule is by blend and shader only: no model is named. Survey
+  DLC05CryoLab01 and DLC05RobotAssembly, 2026-12-30]. How the original draws the rays over a body in that seat was
+  not looked at.
+  The rules go by blend, shader and, for the volumes of light, the mesh's own depth: no
+  model is named. Survey
   of the shapes it covers in the placed models of `FalloutNV.esm` [observed,
   `crates/fnv-nif/examples/fx_audit.rs` over `Fallout - Meshes.bsa` and `Update.bsa`,
   joined with `fnvtool world refs` of every worldspace and interior]: 316 additive
