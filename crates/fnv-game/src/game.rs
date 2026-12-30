@@ -3325,9 +3325,9 @@ pub struct Game<'a> {
     /// on its main menu, picking a character, since it started again (#10895). The engine
     /// keeps it; a story scene that holds the host does not wait for them. Not saved.
     pub coop_away: BTreeSet<FormId>,
-    /// The other players' stand-ins whose own games have them cloaked (Invisibility or
+    /// The other players' actors, as this game draws them, whose own games have them cloaked (Invisibility or
     /// Chameleon 1 or more; `nvforever`'s `coop::cloak`): the stand-in holds no effects of its
-    /// own, so detection asks this (#10905). Empty in single player.
+    /// own, so detection (#10905) and [`Game::is_cloaked`] (#10926) ask this. Empty in single player.
     pub coop_cloaked: BTreeSet<FormId>,
     /// Talkers a script activated with the player as the activator (`X.Activate
     /// Player`, not by the player's hand) since the runtime last looked: their

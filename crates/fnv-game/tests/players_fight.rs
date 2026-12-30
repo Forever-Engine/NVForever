@@ -630,7 +630,9 @@ fn a_cloaked_guest_is_measured_as_the_cloaked_host_is() {
     g.coop_actors.insert(guest, "B".into());
     let plain = g.detection_pair(FIRST, guest);
     assert!(!plain.target_invisible);
+    assert!(!g.is_cloaked(guest));
     g.coop_cloaked.insert(guest);
+    assert!(g.is_cloaked(guest) && g.is_cloaked(PLAYER) && !g.is_cloaked(FIRST), "for V.A.T.S. and the crosshair (#10926)");
     let cloaked = g.detection_pair(FIRST, guest);
     assert!(cloaked.target_invisible);
     assert_eq!(settings.evaluate(&cloaked, &sit).visual, settings.evaluate(&host, &sit).visual);
