@@ -14,8 +14,8 @@
 //!   up and gives their timing back.
 //! - **Shots** leave the eye along the view, inside the spread cone (the documented New
 //!   Vegas spread plus bloom, which builds while shots follow each other and shrinks once
-//!   the weapon rests); recoil climbs the view up in a random pattern and stays there
-//!   for the player to pull down (`fnv_combat::spread::Kick`) [design]. They are
+//!   the weapon rests); with Camera Recoil on (off by default) recoil climbs the view up in
+//!   a random pattern and stays there for the player to pull down (`fnv_combat::spread::Kick`) [design]. They are
 //!   drawn from the muzzle of the held weapon ([`WeaponAnim::muzzle`], the model's
 //!   `ProjectileNode`), closing on the view ray by the point aimed at; in third person a
 //!   shot with something between the muzzle and that point leaves the muzzle instead
@@ -5318,8 +5318,11 @@ pub(crate) fn fire(
     c.time += dt;
     // The view's kick of the last shots, with soft recoil, comes in over a moment.
     let soft = inertia.as_deref().is_some_and(|i| i.soft_recoil());
+    // Off by default: firing never moves the aim in the original.
+    let climbs = inertia.as_deref().is_some_and(|i| i.camera_recoil);
     let kick_seconds = soft.then_some(crate::inertia::KICK_EASE_SECONDS);
-    let pending = std::mem::take(&mut c.kick_left);
+    // Switched off mid-kick, the rest of it is dropped.
+    let pending = if climbs { std::mem::take(&mut c.kick_left) } else { [0.0; 2] };
     let turned;
     (c.kick_left, turned) = ease_kick(&mut player, pending, kick_seconds, dt);
     kick_back(&mut c.kick_back_goal, turned, soft);
@@ -5360,7 +5363,7 @@ pub(crate) fn fire(
         }
     }
     // Bloom shrinks whatever happens, once the weapon has rested for the settle delay.
-    // The recoil's climb stays: pulling the view back down is the player's (owner,
+    // The recoil's climb, where Camera Recoil is on, stays: pulling the view back down is the player's (owner,
     // 2026-10-24).
     let was_settled = c.kick.settled();
     c.kick.recover(&c.tuning, dt);
@@ -5956,9 +5959,9 @@ pub(crate) fn fire(
                 // throw (a grenade has no recoil).
                 if vats_shot.is_none() && !c.no_spread && !c.self_ammo {
                     let rng = &mut c.kick_rng;
-                    let kick = c.kick.shot(&c.tuning, &w, cycle.timing.interval, &mut || rng.next_f32());
+                    let kick = c.kick.shot(&c.tuning, &w, cycle.timing.interval, climbs, &mut || rng.next_f32());
                     // With soft recoil its first share shows this frame, the rest over the
-                    // next ones; otherwise all at once, as the original.
+                    // next ones; otherwise all at once.
                     let left = c.kick_left;
                     let (rest, turned) = ease_kick(&mut player, [kick.pitch_deg.to_radians(), kick.yaw_deg.to_radians()], kick_seconds, dt);
                     c.kick_left = [rest[0] + left[0], rest[1] + left[1]];
