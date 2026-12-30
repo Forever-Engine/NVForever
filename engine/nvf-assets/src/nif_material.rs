@@ -1339,8 +1339,7 @@ pub const SOFT_SCALE_UNIFORM: f32 = 0.01;
 /// that grows its flames in grass_fire_fx.rs). No placed fade there: weapons
 /// (weapons.rs) and other actor parts, whose materials (actor.rs) never mark a billboard;
 /// the dialogue Pip-Boy (dialogue_pipboy.rs) clears `soft`; the terminal, roulette and
-/// scope overlay cameras have no depth prepass, so only the near fade runs there (the
-/// scope's lens camera has one, but draws the world's references).
+/// scope overlay cameras have no depth prepass, so only the near fade runs there.
 ///
 /// The shader's `placed_soft_distance` (nif_material.wesl) is this rule, computed in the
 /// same order (the axes, the volume, the uniform test, the model scale's floor, the clamp,
