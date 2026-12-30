@@ -1298,6 +1298,94 @@ Goodsprings, read from its log [observed in NVForever, 2026-12-24].
   45 s; the log's last distance for it is 144 units. Not looked into.
 - Not measured: a player who moves or fights back, several creatures at once, other levels.
 
+#### Higher DT, DR, difficulty and worn armor (2026-12-29, #10889, #10893)
+
+[observed: `tools/capture/creature_dt`, 2026-12-29, Fallout: New Vegas 1.4.0.525 (Steam), no
+mods, xNVSE 6.4.8, JIP LN NVSE 57.30; every `[GamePatches]` entry of JIP at 0 unless a line
+says otherwise] The same runway at 37000, -117160, one creature at a time, a level 1 player
+standing still with nothing worn. NVForever 0.10.2 and a build of main at 5fff421f6 ran the
+same scripts there. Runs, versions, failed tries and printed output: that folder's README.md
+and `counts/`. Every hit of the original's runs with JIP's patches off fits one rule:
+
+```
+loss = difficulty × part × max(D × (1 − DR) − DT, 0.2 × D)
+```
+
+D is the damage before armor, on a critical with the critical's damage added (a creature's own
+attack: its damage again). What each part of it was seen on:
+
+- **DT, no DR** [observed]: 24 hits each of the giant radscorpion (60), deathclaw (125), cazador
+  (50), gecko (30), green gecko (75) and spore carrier (50) at DT 0, 10, 20, 40, 80 and 200,
+  Normal. No creature's melee hit skips DT. The radscorpion: 60, 50, 40, 20, 12, 12. NVForever,
+  both versions: the same amounts, 144 hits each.
+- **DR 30** [observed: radscorpion]: 42 at DT 0, **22** at DT 20 (a critical on Hard 96), 12 at
+  DT 200. So DR came off before DT, and it did not cut the 20 % minimum. With 40 DR and armor on:
+  31 at DT 5, 21 at DT 15, 12 at DT 25 and 40, the same rule. NVForever took **28**
+  at DT 20 (Hard 42, critical 105), the rest the same: it follows damage-armour.md §2, whose
+  rows with both do not state JIP's settings. Which order is the target is open in #10893.
+- **With JIP's defaults** (no settings file) the original took 28 at DR 30 and DT 20, on four of
+  four hits: DT first [observed]. Its rows without DR were the same as with the patches off. The defaults
+  switch several patches together; that `bIgnoreDTDRFix` is the one is a [hypothesis].
+- **Guns** [observed: an NCR trooper with a 10mm Pistol and with a Laser Rifle, Normal; body hits]:
+
+  | DR, DT | 10mm, original | 10mm, NVForever | Laser, original | Laser, NVForever |
+  |---|---|---|---|---|
+  | 0, 0 | 16.06 | 16.06 | 12.65 | 12.65 |
+  | 0, 5 | 11.06 | 11.06 | 9.65 | 9.65 |
+  | 30, 0 | 11.24 | 11.24 | 8.86 | 8.86 |
+  | 30, 5 | **6.24** | **7.74** | **5.86** | **6.75** |
+
+  The laser's Microfusion Cell takes 2 off DT (damage-armour.md §5). A head hit was twice the
+  body's, after armor (12.48 and 11.71 at DR 30, DT 5). The original's three gun criticals added
+  22 to D. NVForever 5fff421f6 gave the same figures as 0.10.2, but its first case (10mm, DR 0)
+  read 16.10 to 16.14 and 11.06 to 11.17: tiny losses of unknown cause fell in the same frames.
+- **Difficulty** [observed: radscorpion]: × 1.5 on Hard, × 2 on Very Hard, after DT, DR and the
+  minimum: at DT 20 60 and 80, not 70 and 100; at DT 200 on Hard 18. NVForever does the same.
+  Other creatures and the easier difficulties are not measured here.
+- **Worn armor** [observed: Combat Armor and Helmet, Reinforced Mark 2, DT 20 + 5]: 25 DT at 100
+  and 60 % condition in both games (radscorpion 35; at 100 % deathclaw 100). At 30 % the
+  original gave 20 DT on four of four hits (40), NVForever 21 falling to 20.5 as the armor wore
+  (39.00 to 39.54, a critical 99.36).
+  At 10, 20 and 40 % the original gave 15, 18 and 23, as GetAV read and as the hits showed. The four
+  figures fit the documented formula of §17 without the 0.8, `DT × (1 − (0.5 − condition))`,
+  rounded up, and so do the three Pip-Boy card figures there (10, 8, 6) [hypothesis: the rounding, and
+  whether it is per piece or on the total; both fit here].
+- **Condition lost per hit at DT 25** [observed]: the deathclaw's 100 took 8.75 off the body
+  armor in both games. The radscorpion's 35 took 8.05 in the original and 8.75 in NVForever; at 30 % condition
+  (DT 20) 7.00 in the original. The helmet lost nothing. The original's radscorpion at other DT, body
+  armor's loss per hit, two or more hits each and always the same [observed]:
+
+  | DT | 15 | 18 | 22 | 23 | 24 | 25 | 30 | 40 |
+  |---|---|---|---|---|---|---|---|---|
+  | DR 0 | 5.25 | 6.30 | 7.70 | 8.05 | 8.40 | 8.05 | 6.30 | 2.80 |
+
+  With DR 40: 10.15 at DT 5, 11.55 at 15, 8.05 at 25, 2.80 at 40. The rule is not given here (#6157).
+- **GetAV and SetAV DamageThreshold** [observed]: in the original GetAV counts the worn armor (25), in
+  NVForever it read 0. SetAV to 0 before the armor went on left the original's player with no DT
+  from it (60 a hit, no wear); NVForever's kept it (35).
+
+Pace of the landed blows, average seconds by the game's own clock (times between two blows in
+a row that both hit). The original's clock ran about 1.35 times as fast as real time at 99
+frames a second, NVForever's as fast as real time, so real times do not compare:
+
+| Creature | Original | NVForever 0.10.2 | NVForever 5fff421f6 |
+|---|---|---|---|
+| Gecko | 2.47 (11 gaps) | 1.11 (23) | 1.13 (23) |
+| Giant radscorpion | 2.70 (9) | 1.44 (23) | 1.79 (23) |
+| Deathclaw | about 1.5 (23) | 1.20 (19) | 1.22 (20) |
+| Spore carrier | 1.41 (23) | 1.08 (23) | 1.10 (23) |
+| Cazador | about 1.7 (23) | 0.98 (23) | 1.52 (23) |
+| Green gecko | about 1.7 (20) | 1.19 (22) | 1.76 (23) |
+
+[observed] for the figures of one run each; "about" is real time × 1.35, as that run did not log
+the clock [hypothesis: that the factor was the same]. In armor, by the clock, the original's
+deathclaw averaged 2.10 (7 gaps) and the radscorpion 2.39 (9). 5fff421f6 has the pause after a
+run of blows (#10161); in its armor run the radscorpion averaged 1.81 (9 gaps) against 1.34 (9)
+in 0.10.2's, the deathclaw 1.21 (7) against 1.24 (6). These are few gaps, so a first reading (#9452).
+
+Not covered: explosions, fire, plasma and named resistances; targets other than the player; any
+DR but 30 and 40; NVForever at 10, 20 and 40 % condition or with DR 40; creatures' ranged attacks and poison; a moving player; third person; co-op.
+
 ## 11. Explosives and destructible objects (step C7)
 
 - **Thrown weapons and mines.** They are their own ammo (`self_ammo`): a shot spends one

@@ -1,0 +1,155 @@
+"""tools/capture/creature_dt: the in-game scripts' shape, the reading of a log, the saved counts and the runner's files."""
+import contextlib
+import importlib.util
+import io
+import re
+import tempfile
+import unittest
+from pathlib import Path
+
+FOLDER = Path(__file__).resolve().parent.parent / "creature_dt"
+
+
+def load(name):
+    # By file: casino_luck has modules of the same names, and the suite runs in one process.
+    spec = importlib.util.spec_from_file_location(f"creature_dt_{name}", FOLDER / f"{name}.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+analyze, make_scripts, run_original = load("analyze"), load("make_scripts"), load("run_original")
+
+
+def scripts(kind, first=""):
+    with tempfile.TemporaryDirectory() as d:
+        make_scripts.main(d, kind, first)
+        return {p.name: p.read_text("ascii") for p in Path(d).rglob("*") if p.suffix in (".gek", ".txt")}
+
+
+class Scripts(unittest.TestCase):
+    def test_every_script_is_whole(self):
+        for kind in make_scripts.JOBS:
+            for first in ("", "moveto"):
+                files = scripts(kind, first)
+                for name, text in files.items():
+                    where, depth = (kind, first, name), 0
+                    for line in map(str.strip, text.splitlines()):
+                        depth += line.startswith("if ") - (line == "endif")
+                        self.assertGreaterEqual(depth, 0, where)
+                        log = re.search(r'sv_Construct "([^"]*)"(.*)', line)
+                        if log:
+                            fields, values = re.findall(r"%[.\d]*[gfzin]", log[1]), re.findall(r"\([^)]*\)|\S+", log[2])
+                            self.assertEqual(len(fields), len(values), (where, line))
+                    self.assertEqual(depth, 0, where)
+                    for wanted in re.findall(r'CompileScript "([^"]+)"', text):
+                        self.assertIn(wanted, files, where)
+                    self.assertLessEqual(set(re.findall(r'WriteStringToFile "([^"]+)"', text)), {"creaturedt.log"})
+
+    def test_a_job_does_not_change_the_next(self):
+        # `run_original.py COPY extra full` writes both in one process.
+        first = scripts("full")
+        scripts("extra", "moveto")
+        self.assertEqual(scripts("full"), first)
+
+    def test_dt_is_left_alone_where_armor_is_worn(self):
+        # SetAV DamageThreshold cancels the armor's DT in the original.
+        self.assertNotIn("SetAV DamageThreshold", scripts("wear")["lk_case.gek"] + scripts("wear")["lk_step.gek"])
+        self.assertRegex(scripts("worn")["lk_case.gek"], r"if b == 4\s+Player.SetAV DamageThreshold 0\s+endif")
+
+
+class Reading(unittest.TestCase):
+    def read(self, *lines):
+        with tempfile.TemporaryDirectory() as d:
+            log = Path(d, "creaturedt.log")
+            log.write_text("\n".join(lines), encoding="latin-1")
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                analyze.main([log])
+        return out.getvalue()
+
+    def test_the_rule_and_the_other_order(self):
+        for d, dt, dr, dr_first, dt_first in ((60, 20, 30, 22, 28), (120, 20, 30, 64, 70), (60, 200, 30, 12, 12), (60, 20, 0, 40, 40)):
+            self.assertAlmostEqual(analyze.rule(d, dt, dr), dr_first)
+            self.assertAlmostEqual(analyze.dt_first(d, dt, dr), dt_first)
+
+    def test_hits_and_pace(self):
+        out = self.read("CASE|1|0|Rad|60|3|0|100|0|30|1",
+                        "BLOW|10|0|0|90|1|2|100|30|1", "HIT|10.5|0|0|20|30|33", "MORE|0|33|0|0",
+                        "BLOW|12|0|0|90|1|2|102.7|30|1", "HIT|12.5|0|0|20|30|96", "MORE|1|96|0|0",
+                        "BLOW|13|0|0|250|1|2|104|30|1",
+                        "BLOW|19|0|0|90|1|2|112|30|1", "HIT|19.5|0|0|20|30|33", "MORE|0|33|0|0", "HIT|19.6|0|0|20|30|0.5")
+        self.assertIn("DT 20 DR 30: lost [33.0] on 2 | rule 33.00 (DT first 42.00", out)
+        self.assertIn("DT 20 DR 30 critical: lost [96.0] on 1 | rule 96.00", out)
+        # The blow at 13 missed: neither gap beside it counts.
+        self.assertIn("game's clock, 1 gaps: average 2.70 s", out)
+        self.assertIn("blows without a hit, at distance: [250]", out)
+        self.assertIn("1 losses under 2 left out, 0.50", out)
+
+    def test_worn_armor(self):
+        out = self.read("CASE|1|0|Rad worn|60|2|1|100|25|0|1", "HIT|10|0|0|25|0|35", "MORE|0|35|640|100", "HIT|12|0|0|25|0|95", "MORE|1|95|631.95|100")
+        self.assertIn("critical, DT read 25, DR 0, DT that fits 25.00, body 631.95, head 100.00, worn by 8.05 and 0.00", out)
+
+    def test_an_empty_log_says_so(self):
+        self.assertIn("NO HITS", self.read("RUN|1|creaturedt full|6.48|57.3"))
+
+
+class Counts(unittest.TestCase):
+    """The saved outputs say what README.md and combat-rules.md 10.2 say."""
+
+    def test_which_order_each_run_shows(self):
+        found = {}
+        for path in sorted((FOLDER / "counts").glob("*.txt")):
+            for line in path.read_text(encoding="utf-8").splitlines():
+                m = re.match(r"  DT ([\d.]+)( DR \d+)?.*: lost \[([\d.]+)\] on \d+ \| rule ([\d.]+)(?: \(DT first ([\d.]+))?", line)
+                if not m:
+                    self.assertNotIn("| rule", line, path.name)
+                    continue
+                dt, dr, lost, rule, other = float(m[1]), m[2], float(m[3]), float(m[4]), m[5]
+                if dr and dt == 20:
+                    self.assertIn(lost, (rule, float(other)))
+                    found.setdefault(path.stem, set()).add("DR" if lost == rule else "DT")
+                else:
+                    self.assertEqual(lost, rule, (path.name, line))
+        self.assertEqual({k: v for k, v in found.items() if k.startswith("original")},
+                         {"original-full": {"DR"}, "original-extra": {"DR"}, "original-full-jip-defaults": {"DT"}})
+        self.assertEqual({k: v for k, v in found.items() if k.startswith("nvforever")},
+                         {"nvforever-0.10.2-full": {"DT"}, "nvforever-5fff421f6-full": {"DT"}})
+
+
+    def test_worn_armor_in_the_original_fits_the_dt_it_reads(self):
+        n = d = 0
+        for name in ("original-worn", "original-wear"):
+            for line in (FOLDER / "counts" / f"{name}.txt").read_text(encoding="utf-8").splitlines():
+                m = re.match(r".*: record (\d+),", line)
+                d = float(m[1]) if m else d
+                hit = re.match(r"  t \S+ lost ([\d.]+)( critical)?, DT read ([\d.]+), DR (\d+)", line)
+                if hit:
+                    n += 1
+                    self.assertAlmostEqual(float(hit[1]), analyze.rule(d * (2 if hit[2] else 1), float(hit[3]), float(hit[4])), places=2, msg=line)
+        self.assertEqual(n, 57)
+
+
+class Runner(unittest.TestCase):
+    def test_it_writes_the_scripts_and_jips_settings(self):
+        with tempfile.TemporaryDirectory() as d:
+            game = Path(d)
+            (game / "Fallout_default.ini").write_text("[General]\niFPSClamp=3\n", encoding="cp1252")
+            old = game / "Data/NVSE/user_defined_functions/lk_old.gek"
+            old.parent.mkdir(parents=True)
+            old.write_text("", encoding="ascii")
+            ini = game / "Data/NVSE/Plugins/jip_nvse.ini"
+            run_original.prepare(game, "guns", False)
+            self.assertIn("iFPSClamp=0", (game / "Fallout.ini").read_text("cp1252"))
+            self.assertIn("bIgnoreDTDRFix=0", ini.read_text("ascii"))
+            self.assertIn("gun laser DR 30", (old.parent / "lk_start.gek").read_text("ascii"))
+            self.assertFalse(old.exists())
+            run_original.prepare(game, "short", True)
+            self.assertFalse(ini.exists())
+            self.assertIn("iFPSClamp=3", (game / "Fallout_default.ini.before-creature-dt").read_text("cp1252"))
+
+    def test_its_jobs_exist(self):
+        self.assertLessEqual(set(run_original.JOBS), set(make_scripts.JOBS))
+
+
+if __name__ == "__main__":
+    unittest.main()

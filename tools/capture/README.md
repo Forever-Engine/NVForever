@@ -795,6 +795,13 @@ Plays slots, blackjack and roulette in the original by script and counts the win
 (docs/spec-notes/casino-luck.md §2), with a small run anyone with the game can repeat:
 [casino_luck/README.md](casino_luck/README.md).
 
+## Creatures' hits, guns and armor (`creature_dt/`)
+
+Lets creatures and an armed NCR trooper hit a player who stands still, at set DT, DR and difficulty
+or in real armor, and logs the Health each hit takes and the time between blows, in the original and
+in NVForever (docs/spec-notes/combat-rules.md §10.2):
+[creature_dt/README.md](creature_dt/README.md).
+
 ## NVSE / extender black-box probe harness (`nvse/`)
 
 `tools/capture/nvse/` contains a strictly read-only clean-room black-box
