@@ -1851,6 +1851,50 @@ mod tests {
     }
 
     #[test]
+    fn later_rosters_cannot_turn_a_departing_guests_loss_into_a_refund() {
+        use crate::coop_tables::blackjack::{pump, Tell, QUEUE_MAX};
+
+        let mut r = Rig::new(200);
+        r.frame(0.1);
+        r.other(Intent::Arrive { casino: 7, min: 5, max: 100, chips: 200 });
+        r.host.stack(T, &cards("9c 10h 8h 6d 7s 5c 5h"));
+        r.wait(10);
+        r.press(BlackjackInput::Deal);
+        r.wait(10);
+        r.press(BlackjackInput::Play(Action::Stay));
+        r.wait(10);
+        r.press(BlackjackInput::Exit);
+        r.app.update();
+        assert!(r.s().table.waiting);
+        assert_eq!(r.chips(), 195);
+
+        // Hold the result (15 loses to 18), removal and later activity for one pump.
+        r.host.handle(r.t, 2, T, &Intent::Act { action: Action::Stay, chips: 195 }, &lookup);
+        let mut backlog = r.host.tells();
+        for bet in 6..6 + QUEUE_MAX as u32 {
+            r.host.handle(r.t, 2, T, &Intent::Seat { bet, chips: 195 }, &lookup);
+            backlog.extend(r.host.tells());
+        }
+        for _ in 0..QUEUE_MAX {
+            let chips = r.host.table(T).unwrap().seat_of(2).unwrap().chips;
+            r.host.stack(T, &cards("Ah 9c Kd 7s"));
+            r.host.handle(r.t, 2, T, &Intent::Deal { chips }, &lookup);
+            backlog.extend(r.host.tells());
+        }
+        r.app.init_resource::<Time<Real>>().add_systems(Update, pump.before(follow));
+        {
+            let mut tables = r.app.world_mut().resource_mut::<Tables>();
+            for (id, view) in backlog {
+                tables.actions_in.push((0, id, crate::coop_tables::game::BLACKJACK, Tell::State(view).encode().unwrap()));
+            }
+        }
+        r.app.update();
+        assert_eq!(r.chips(), 195);
+        assert_eq!(r.s().table.phase, Phase::Over);
+        assert!(r.app.world().resource::<BlackjackNet>().at.is_none());
+    }
+
+    #[test]
     fn a_guest_removed_without_its_settlement_gets_the_stake_back() {
         let mut r = Rig::new(500);
         r.frame(0.1);

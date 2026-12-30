@@ -477,6 +477,11 @@ impl BlackjackNet {
     }
 
     fn hear(&mut self, table: u32, tell: Tell, me: u8) {
+        // Ordered tells can confirm our departure while the menu is closed.
+        // A recreated table can repeat both the round number and the deal.
+        if matches!(&tell, Tell::State(v) if v.seat(me).is_none()) {
+            self.closed.retain(|(t, _)| *t != table);
+        }
         if self.at != Some(table) {
             return;
         }
@@ -494,7 +499,16 @@ impl BlackjackNet {
                     }
                 }
                 if self.view.as_ref().is_none_or(|held| not_older(held, &v)) {
-                    if self.queue.len() >= QUEUE_MAX {
+                    // Keep the latest roster for each local log. After removal even
+                    // later rounds have no steps for us. Keep the settlement before it.
+                    let replace = self.queue.last().is_some_and(|old| match (old.seat(me), v.seat(me)) {
+                        (None, None) => true,
+                        (Some(a), Some(b)) => old.round == v.round && a.steps == b.steps,
+                        _ => false,
+                    });
+                    if replace {
+                        self.queue.pop();
+                    } else if self.queue.len() >= QUEUE_MAX {
                         self.queue.remove(0);
                     }
                     self.queue.push(v.clone());
@@ -935,6 +949,71 @@ mod tests {
         n.hear(T, Tell::State(h.table(T).unwrap().view()), 1);
         assert_eq!(n.queue.len(), 1);
         assert!(n.queue[0].seat(1).unwrap().steps.is_empty());
+    }
+
+    #[test]
+    fn repeated_rosters_keep_the_last_bet_and_each_rounds_settlement() {
+        let (mut host, mut guest) = (Game::new(true, 0), Game::new(false, 1));
+        guest.net().arrive(T, 7, 5, 100, 200);
+        link(&mut host, &mut [(1, &mut guest)]);
+        guest.net().queue.clear();
+        for chips in [200, 207] {
+            host.net().host.stack(T, &cards("Ah 9c Kd 7s"));
+            guest.net().ask(Intent::Deal { chips });
+            link(&mut host, &mut [(1, &mut guest)]);
+        }
+        for bet in 6..6 + QUEUE_MAX as u32 {
+            guest.net().ask(Intent::Seat { bet, chips: 214 });
+            link(&mut host, &mut [(1, &mut guest)]);
+        }
+        let net = guest.net();
+        assert_eq!(net.queue.len(), 2);
+        assert_eq!((net.queue[0].round, net.queue[1].round), (1, 2));
+        assert_eq!(net.queue[1].seat(1).unwrap().bet, 5 + QUEUE_MAX as u32);
+        assert_eq!(net.queue.last(), net.view.as_ref());
+    }
+
+    #[test]
+    fn a_return_after_a_dropped_leave_gets_an_answer_without_the_paid_log() {
+        let (mut host, mut guest) = (Game::new(true, 0), Game::new(false, 1));
+        guest.net().arrive(T, 7, 5, 100, 200);
+        link(&mut host, &mut [(1, &mut guest)]);
+        host.net().host.stack(T, &cards("Ah 9c Kd 7s"));
+        guest.net().ask(Intent::Seat { bet: 10, chips: 200 });
+        guest.net().ask(Intent::Deal { chips: 200 });
+        link(&mut host, &mut [(1, &mut guest)]);
+        assert_eq!(guest.view().unwrap().seat(1).unwrap().chips, 215);
+        guest.net().leave();
+        guest.net().out.clear(); // The host never received Leave.
+        guest.net().arrive(T, 7, 5, 100, 100);
+        link(&mut host, &mut [(1, &mut guest)]);
+        let view = guest.view().unwrap();
+        let seat = view.seat(1).unwrap();
+        assert_eq!((seat.mode, seat.bet, seat.chips), (Mode::Watching, 5, 100));
+        assert!(seat.steps.is_empty());
+    }
+
+    #[test]
+    fn an_emptied_table_can_deal_the_same_first_hand_again() {
+        let (mut host, mut guest) = (Game::new(true, 0), Game::new(false, 1));
+        for chips in [200, 195] {
+            host.net().arrive(T, 7, 5, 100, chips);
+            link(&mut host, &mut [(1, &mut guest)]);
+            // The guest arrives in the same pump as the host's deal.
+            guest.net().arrive(T, 7, 5, 100, chips);
+            host.net().host.stack(T, &cards(DEAL));
+            host.net().ask(Intent::Deal { chips });
+            link(&mut host, &mut [(1, &mut guest)]);
+            assert_eq!(guest.view().unwrap().phase, Phase::Playing);
+            guest.net().ask(Intent::Act { action: Action::Stay, chips: chips - 5 });
+            host.net().ask(Intent::Act { action: Action::Stay, chips: chips - 5 });
+            link(&mut host, &mut [(1, &mut guest)]);
+            assert_eq!(guest.view().unwrap().seat(1).unwrap().chips, chips - 5);
+            guest.net().leave();
+            host.net().leave();
+            link(&mut host, &mut [(1, &mut guest)]);
+            assert!(host.net().host.is_empty());
+        }
     }
 
     #[test]
