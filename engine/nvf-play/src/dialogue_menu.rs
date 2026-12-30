@@ -180,6 +180,8 @@ pub struct ChoiceRow {
     /// Co-op: the players listening in who voted for it (`crate::coop_listen`), each shown
     /// as their Vault Boy head with the name under it at the row's right end.
     pub votes: Vec<Vote>,
+    /// Explicit ITR `SetDialogueTopicEntryAlpha` override (0-255), when set [design].
+    pub alpha: Option<u8>,
 }
 
 /// A listener's vote on a choice: their name and the head drawn over it, an icon's path under
@@ -951,8 +953,9 @@ fn spawn_menu_on(commands: &mut Commands, view: &MenuView, l: &Layout, kit: &Kit
                             });
                         }
                     }
-                    // Said before: as bright as the interface's disabled text (128 of 255).
-                    let color = if row.darkened { amber(128.0) } else { bright };
+                    // Explicit ITR SetDialogueTopicEntryAlpha overrides default/darkened alpha;
+                    // otherwise said-before choices draw dim (128 of 255) [design].
+                    let color = choice_row_color(row, bright);
                     for t in &c.lines {
                         set_line(r, &kit.body, &t.line, t.x - x, t.base - y, color);
                     }
@@ -975,6 +978,16 @@ fn spawn_menu_on(commands: &mut Commands, view: &MenuView, l: &Layout, kit: &Kit
     });
 }
 
+
+/// Text colour for a dialogue choice row: explicit ITR `SetDialogueTopicEntryAlpha`
+/// override wins over darkened/default [design].
+pub(crate) fn choice_row_color(row: &ChoiceRow, bright: Color) -> Color {
+    let base = if row.darkened { amber(128.0) } else { bright };
+    match row.alpha {
+        Some(a) => base.with_alpha(f32::from(a) / 255.0),
+        None => base,
+    }
+}
 
 /// What the drawn menu was made from: the menu's view, the first choice shown, the width
 /// in units, the "Goodbye hint" switch, the button labels and the current font revision.

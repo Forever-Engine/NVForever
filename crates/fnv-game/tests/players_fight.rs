@@ -143,9 +143,11 @@ fn a_dying_enemy_leaves_the_others_of_its_group_in_the_fight() {
     let f = fixture();
     let mut g = game(&f);
     assert_eq!(hunters(&g), 0, "hostile and near, but no fight yet");
-    // The third half-notices the player and searches; the first finds the player and calls
-    // the others.
-    round(&mut g, 0.25, &[(THIRD, PLAYER, Band::Noticed)]);
+    // The third half-hears a shot of the player's and searches (one that only noticed the
+    // player would join the first, #10426); the first finds the player and calls the others.
+    let shot = fnv_game::awareness::DetectionEvent { owner: PLAYER, at: [100.0, 0.0, 0.0], level: 50.0, kind: fnv_game::awareness::EventType::Bullet, scripted: false };
+    assert!(g.hear_event(THIRD, &shot, &seen(Band::Noticed)));
+    round(&mut g, 0.25, &[]);
     round(&mut g, 0.25, &[(FIRST, PLAYER, Band::Detected)]);
     assert_eq!(g.awareness.state(FIRST), State::Combat);
     assert!(g.in_players_fight(THIRD));
@@ -392,6 +394,82 @@ fn a_noticed_player_or_an_enemy_behind_a_wall_is_looked_for() {
     assert!(g.would_attack(COMPANION, FIRST));
     measures(&mut g, &[(COMPANION, FIRST, seen)], 2.0);
     assert_eq!(g.awareness.state(COMPANION), State::Alert);
+}
+
+/// #10426: a Very Aggressive raider that only notices a neutral leaves it be, noticing the
+/// player too or not, and searches for nobody but the player; one it detects it fights, and
+/// one it has a grudge against it fights on noticing it, as it does an enemy.
+#[test]
+fn a_neutral_only_noticed_is_left_alone() {
+    let f = fixture();
+    let very = |g: &mut Game| {
+        g.run_source("SetActorValue Aggression 2", fnv_game::game::RunCtx { self_ref: Some(FIRST), ..Default::default() }).unwrap();
+        assert!(g.would_attack(FIRST, BYSTANDER) && !g.provocations.holds(FIRST, BYSTANDER));
+    };
+    let (half, full) = (at_value(-19.0, false, true), at_value(10.0, false, true));
+    let mut g = game(&f);
+    very(&mut g);
+    measures(&mut g, &[(FIRST, BYSTANDER, half)], 30.0);
+    assert_eq!(g.awareness.state(FIRST), State::Normal);
+    measures(&mut g, &[(FIRST, PLAYER, half), (FIRST, BYSTANDER, half)], 30.0);
+    assert_eq!(g.awareness.state(FIRST), State::Alert);
+    assert!(g.awareness.get(FIRST).unwrap().alarms.iter().all(|a| a.owner == PLAYER));
+    measures(&mut g, &[(FIRST, BYSTANDER, full)], 0.25);
+    assert_eq!(g.fighting_target_of(FIRST), Some(BYSTANDER));
+    // Once in the fight, noticing it is enough to go on.
+    measures(&mut g, &[(FIRST, BYSTANDER, half)], 30.0);
+    assert_eq!(g.fighting_target_of(FIRST), Some(BYSTANDER));
+    let mut g = game(&f);
+    assert!(g.attacked_by_actor(FIRST, BYSTANDER));
+    g.awareness.actors.clear();
+    g.run_source("SetActorValue Aggression 2", fnv_game::game::RunCtx { self_ref: Some(FIRST), ..Default::default() }).unwrap();
+    measures(&mut g, &[(FIRST, BYSTANDER, half)], 0.25);
+    assert_eq!(g.fighting_target_of(FIRST), Some(BYSTANDER));
+}
+
+/// #10426: one that has noticed the player joins a comrade's fight with it after the same
+/// delay as one that knows nothing; the comrade dead by then, it stays in Alert.
+/// Nobody that notices the player fights it without a comrade that detects it.
+#[test]
+fn one_that_noticed_the_player_joins_a_comrades_fight() {
+    let f = fixture();
+    let alerted = |g: &mut Game| {
+        for _ in 0..8 {
+            three(g, [Noticed, Noticed, Hidden]);
+            assert_eq!((g.awareness.state(FIRST), g.awareness.state(SECOND)), (State::Alert, State::Alert));
+            assert_eq!(g.combat_target_of(SECOND), Some(PLAYER), "its target, though it calls nobody");
+            assert_eq!(g.goes_for_noticed(SECOND).map(|x| x.0), Some(PLAYER));
+        }
+    };
+    // Still noticing the player, or having lost it since.
+    for later in [Noticed, Hidden] {
+        let mut g = game(&f);
+        alerted(&mut g);
+        three(&mut g, [Detected, later, Hidden]);
+        let began = g.time;
+        while g.awareness.state(SECOND) != State::Combat {
+            assert_eq!(g.awareness.state(SECOND), State::Alert);
+            three(&mut g, [Detected, later, Hidden]);
+            assert!(g.time - began <= 2.25, "{later:?}");
+        }
+        assert!(g.time - began >= 1.4, "{later:?}: {}", g.time - began);
+        assert_eq!(g.combat_target_of(SECOND), Some(PLAYER));
+
+        let mut g = game(&f);
+        alerted(&mut g);
+        three(&mut g, [Detected, later, Hidden]);
+        g.kill(FIRST, Some(PLAYER));
+        for _ in 0..80 {
+            three(&mut g, [Hidden, later, Hidden]);
+            assert_ne!(g.awareness.state(SECOND), State::Combat, "{later:?}");
+        }
+    }
+    // It detects the player itself meanwhile: at once.
+    let mut g = game(&f);
+    alerted(&mut g);
+    three(&mut g, [Detected, Noticed, Hidden]);
+    three(&mut g, [Detected, Detected, Hidden]);
+    assert_eq!(g.awareness.state(SECOND), State::Combat);
 }
 
 /// #9213, the original's trials: a comrade that fights an NPC it has not detected brings

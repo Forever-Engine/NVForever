@@ -226,10 +226,21 @@ pub struct SceneMirror {
     /// game runs did): the engine then tells the player's tree and those of created
     /// references every frame, before any script asks (#2133, #5247).
     nif_scripts: bool,
+    /// When `true`, no script in the load order (or compiled at runtime) calls
+    /// JohnnyGuitar's `GetNiBound`, so the engine skips computing per-node bounding
+    /// spheres (`NodeInfo::bound`) every frame. Defaults to `false` (bounds enabled) so
+    /// standalone/test mirrors keep full bounds unless opted out [design, #10864].
+    skip_bounds: bool,
     edits: Vec<TargetedSceneEdit>,
     attachment_changes: Vec<AttachmentChange>,
     attachment_session: std::sync::Arc<()>,
     identified: HashMap<(FormId, ModelView), Option<u64>>,
+    /// `(ref, view)` entries whose `trees` `Vec<SceneNode>` still matches the exact node
+    /// list last published by [`Self::set_tree_inner`] with a concrete model identity and
+    /// no subsequent mirror-side structural or property mutation, enabling in-place
+    /// transform/bound/flag/material updates without reallocating `Vec`/`String`/`Box`
+    /// [design, #10864].
+    in_place_ready: HashSet<(FormId, ModelView)>,
     /// The shapes whose vertices a script asked for (SUP's NifBlockGetVerticles), by
     /// reference and lower-case name, and what the engine told of them.
     vert_wanted: HashSet<(FormId, String)>,
@@ -275,6 +286,7 @@ enum RuntimeNodeState {
 impl SceneMirror {
     pub(crate) fn track_code_mod_transitions(&mut self, track: bool) {
         self.code_mod_3d = track.then(CodeMod3d::default);
+        self.in_place_ready.clear();
     }
 
     /// Whether a code-mod host is currently attached and listening for 3D transitions
@@ -501,6 +513,7 @@ impl SceneMirror {
         for n in nodes {
             t.push(SceneNode { name: format!("{}{suffix}", n.name), parent: Some(n.parent.map_or(at, |p| base + p)), ..n });
         }
+        self.in_place_ready.remove(&(r, view));
         true
     }
 
@@ -546,6 +559,7 @@ impl SceneMirror {
             n.parent = n.parent.and_then(|p| remap.get(p).copied().flatten());
         }
         *t = next;
+        self.in_place_ready.remove(&(r, view));
     }
 
     /// Whether the engine should tell the player's tree and those of the references
@@ -561,6 +575,17 @@ impl SceneMirror {
     /// file, CompileScript, the console): created trees are told from now on.
     pub fn set_nif_scripts(&mut self) {
         self.nif_scripts = true;
+    }
+
+    /// Whether any script may read per-node bounding spheres (`GetNiBound`); when `false`,
+    /// the engine skips computing `NodeInfo::bound` each frame [design, #10864].
+    pub fn needs_bounds(&self) -> bool {
+        !self.skip_bounds
+    }
+
+    /// Enable or disable per-node bounding sphere computation in the engine mirror [design, #10864].
+    pub fn set_needs_bounds(&mut self, needs: bool) {
+        self.skip_bounds = !needs;
     }
 
     /// Have the engine tell `r`'s trees from now on, before any script asks (the player:
@@ -664,6 +689,46 @@ impl SceneMirror {
         self.set_tree_inner(r, view, nodes, Some(Some(model)));
     }
 
+    /// Update an already-published identified model tree in place when no mirror-side
+    /// structural or property mutation has occurred since the last [`Self::set_tree_inner`]
+    /// publication for the same `model` identity, avoiding per-frame `Vec`/`String`/`Box`
+    /// reallocation on animated rigs [design, #10864].
+    ///
+    /// Returns `true` when `f` succeeded on the existing tree, or `false` when the caller
+    /// must fall back to a full [`Self::set_identified_model_for`] rebuild.
+    pub fn update_identified_tree_in_place(
+        &mut self,
+        r: FormId,
+        view: ModelView,
+        model: u64,
+        expected_len: usize,
+        f: impl FnOnce(&mut [SceneNode]) -> bool,
+    ) -> bool {
+        let view = self.resolve_view(r, view);
+        let key = (r, view);
+        if !self.in_place_ready.contains(&key)
+            || self.identified.get(&key) != Some(&Some(model))
+        {
+            return false;
+        }
+        let Some(tree) = self.trees.get_mut(&key) else {
+            self.in_place_ready.remove(&key);
+            return false;
+        };
+        if tree.len() != expected_len {
+            self.in_place_ready.remove(&key);
+            return false;
+        }
+        if !f(tree.as_mut_slice()) {
+            self.in_place_ready.remove(&key);
+            return false;
+        }
+        if !self.missing.is_empty() {
+            self.missing.remove(&key);
+        }
+        true
+    }
+
     fn set_tree_inner(
         &mut self,
         r: FormId,
@@ -695,6 +760,11 @@ impl SceneMirror {
             }
         }
         self.trees.insert((r, view), nodes);
+        if identified.flatten().is_some() {
+            self.in_place_ready.insert((r, view));
+        } else {
+            self.in_place_ready.remove(&(r, view));
+        }
         self.note_code_mod_loaded(r, view, identified.flatten());
     }
 
@@ -724,6 +794,7 @@ impl SceneMirror {
     /// The reference's 3D is gone.
     pub fn forget(&mut self, r: FormId) {
         self.trees.retain(|(reference, _), _| *reference != r);
+        self.in_place_ready.retain(|(reference, _)| *reference != r);
         if let Some(cm) = &mut self.code_mod_3d {
             cm.forget(r);
         }
@@ -738,6 +809,7 @@ impl SceneMirror {
     /// [`SceneMirror::forget`], so a model with no tree has none to drop [design].
     pub fn forget_model(&mut self, r: FormId, view: ModelView) {
         let view = self.resolve_view(r, view);
+        self.in_place_ready.remove(&(r, view));
         if self.trees.remove(&(r, view)).is_none() {
             return;
         }
@@ -757,6 +829,7 @@ impl SceneMirror {
     /// under the block; RenameNifBlock): the runtime node list leaves them out of it.
     fn taken_out(&mut self, r: FormId, view: ModelView, names: Vec<String>) {
         let view = self.resolve_view(r, view);
+        self.in_place_ready.remove(&(r, view));
         let model = self.identified.get(&(r, view)).copied().flatten();
         for name in names {
             self.inserted.insert((r, view, name.to_ascii_lowercase()), (model, RuntimeNodeState::Taken, false));
@@ -819,7 +892,9 @@ impl SceneMirror {
     }
 
     fn queue_targeted(&mut self, view: ModelView, edit: SceneEdit, target: SceneTarget) {
-        let view = self.resolve_view(edit.reference(), view);
+        let r = edit.reference();
+        let view = self.resolve_view(r, view);
+        self.in_place_ready.remove(&(r, view));
         let edit = if view == ModelView::Reference { edit }
             else { SceneEdit::ForModel { view, edit: Box::new(edit) } };
         self.edits.push(TargetedSceneEdit { edit, target });
@@ -1547,6 +1622,54 @@ pub fn model_of(g: &Game, f: FormId) -> Option<String> {
     }
 }
 
+enum ModlFieldMatch {
+    Absent,
+    Value(bool),
+}
+
+fn record_modl_field_matches(g: &Game, form: FormId, path: &str, expected: Option<&str>) -> ModlFieldMatch {
+    if let Some(v) = crate::live_reads::field_override(g, form, "MODL", path) {
+        let actual = match &v {
+            XVal::Str(s) if !s.is_empty() => Some(s.as_str()),
+            _ => None,
+        };
+        return ModlFieldMatch::Value(actual == expected);
+    }
+    let Some(field) = g.data.record_field(g.unclone(form), "MODL", path) else {
+        return ModlFieldMatch::Absent;
+    };
+    match field {
+        serde_json::Value::Number(n) => match n.as_f64() {
+            Some(_) => ModlFieldMatch::Value(expected.is_none()),
+            None => ModlFieldMatch::Absent,
+        },
+        serde_json::Value::String(s) if s.starts_with("0x") => {
+            match u32::from_str_radix(&s[2..], 16) {
+                Ok(_) => ModlFieldMatch::Value(expected.is_none()),
+                Err(_) => ModlFieldMatch::Absent,
+            }
+        }
+        serde_json::Value::String(s) => {
+            let actual = (!s.is_empty()).then_some(s.as_str());
+            ModlFieldMatch::Value(actual == expected)
+        }
+        _ => ModlFieldMatch::Absent,
+    }
+}
+
+/// Whether [`model_of`]`(g, f)` equals `expected`, without cloning the record's `MODL`
+/// string on the common un-overridden path [design, #10864].
+pub fn model_of_matches(g: &Game, f: FormId, expected: Option<&str>) -> bool {
+    let b = crate::functions::base_of(g, f).unwrap_or(f);
+    match record_modl_field_matches(g, b, "", expected) {
+        ModlFieldMatch::Value(matched) => matched,
+        ModlFieldMatch::Absent => match record_modl_field_matches(g, b, "model", expected) {
+            ModlFieldMatch::Value(matched) => matched,
+            ModlFieldMatch::Absent => expected.is_none(),
+        },
+    }
+}
+
 /// The script functions that read or change a reference's tree in the mirror by node
 /// name, in lower case by their catalogue names (and SynchronizePosition's alias
 /// `syncpos`): this file's, and those of the extenders' other modules that ask the mirror
@@ -1621,23 +1744,39 @@ pub fn is_nif_block_function(name: &str) -> bool {
     NIF_BLOCK_FUNCTIONS.iter().any(|n| n.eq_ignore_ascii_case(name))
 }
 
-/// Finds calls of [`NIF_BLOCK_FUNCTIONS`] in compiled programs: by opcode where the
+/// Finds calls of a set of script functions in compiled programs: by opcode where the
 /// function table numbers the function, else by name, an alias read as the catalogue
 /// name it stands for (`FunctionTable::unnumbered`).
 pub struct NifCallFinder<'t> {
     table: &'t fnv_script::FunctionTable,
+    names: &'static [&'static str],
     opcodes: HashSet<u16>,
 }
 
 impl<'t> NifCallFinder<'t> {
     pub fn new(table: &'t fnv_script::FunctionTable) -> Self {
+        Self::for_names(table, NIF_BLOCK_FUNCTIONS)
+    }
+
+    /// Finder for calls of JohnnyGuitar's `GetNiBound`, the sole consumer of per-node
+    /// bounding spheres in [`SceneMirror`] [design, #10864].
+    pub fn for_bounds(table: &'t fnv_script::FunctionTable) -> Self {
+        Self::for_names(table, &["getnibound"])
+    }
+
+    fn for_names(table: &'t fnv_script::FunctionTable, names: &'static [&'static str]) -> Self {
+        let matches = |n: &str| names.iter().any(|target| target.eq_ignore_ascii_case(n));
         let opcodes = table
             .functions
             .iter()
-            .filter(|(_, f)| std::iter::once(&f.name).chain(&f.aliases).any(|n| is_nif_block_function(n)))
+            .filter(|(_, f)| std::iter::once(&f.name).chain(&f.aliases).any(|n| matches(n)))
             .map(|(&op, _)| op)
             .collect();
-        NifCallFinder { table, opcodes }
+        NifCallFinder { table, names, opcodes }
+    }
+
+    fn matches_name(&self, name: &str) -> bool {
+        self.names.iter().any(|target| target.eq_ignore_ascii_case(name))
     }
 
     fn opcode(&self, op: u16) -> bool {
@@ -1645,11 +1784,12 @@ impl<'t> NifCallFinder<'t> {
     }
 
     fn name(&self, name: &str) -> bool {
-        if is_nif_block_function(name) {
+        if self.matches_name(name) {
             return true;
         }
         let low = name.to_ascii_lowercase();
-        self.table.unnumbered.get(&low).is_some_and(|u| is_nif_block_function(&u.name)) || self.table.by_name(&low).is_some_and(|op| self.opcode(op))
+        self.table.unnumbered.get(&low).is_some_and(|u| self.matches_name(&u.name))
+            || self.table.by_name(&low).is_some_and(|op| self.opcode(op))
     }
 
     /// Whether the program calls one anywhere: in its blocks' statements (user-defined

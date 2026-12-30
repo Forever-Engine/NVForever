@@ -651,7 +651,12 @@ pub fn heading(ui: &mut Ui, text: &str) -> egui::Response {
 /// A heading that holds a name, such as a mod's: it keeps its own capitals.
 #[allow(clippy::disallowed_methods)]
 pub fn name(ui: &mut Ui, text: impl Into<egui::RichText>) -> egui::Response {
-    let r = ui.heading(text);
+    let r = if crate::fonts::skin_title_active() && ui.layer_id().order == egui::Order::Background && !theme::is_scoped() {
+        let size = ui.style().text_styles.get(&egui::TextStyle::Heading).map_or(26.0, |f| f.size);
+        ui.label(text.into().heading().font(crate::fonts::heading(ui, size)))
+    } else {
+        ui.heading(text)
+    };
     to_the_end(ui, "heading_ornament", &r);
     r
 }
@@ -1654,6 +1659,7 @@ pub(crate) mod tests {
             ("top_bar", p.panel, p.accent_text, p.text),
             ("top_bar", p.panel, p.weak, p.text),
             (bottom, p.panel, p.weak, p.text),
+            (bottom, p.panel, p.accent_text, p.text),
             (bottom, p.panel, p.good, p.good),
             (bottom, p.panel, p.bad, p.bad),
             ("message_frame", p.panel, p.good, p.good),

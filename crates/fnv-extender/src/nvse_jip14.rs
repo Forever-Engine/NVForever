@@ -530,18 +530,29 @@ pub(crate) fn call(g: &mut Game, _ctx: &RunCtx, name: &str, subject: Option<Form
             zero
         }
         // ---- models and textures ----
-        // The reference's own model (under meshes), the base's without one [documented];
-        // drawn when its 3D is made again [documented: "followed by a call to Update3D";
-        // NVForever's engine draws it at the next drawing of the reference].
+        // The reference's own model, the base's without one [documented; observed:
+        // fix_rmp_01_setrefrmodelpath]; `ref_model_raw` serves immediate `GetModelPath`
+        // readback before Update3D (preserving the exact string), while `ref_models`
+        // strips a leading `meshes\` for `nvforever::destroyed`. Empty string and omitted
+        // arg both restore the base path (`emp(r=0,rest=1)|omit(r=0,rest=1)`).
         "setrefrmodelpath" => {
             let Some(r) = subject else { return Some(Ok(zero)) };
-            let m = text(args, 0).filter(|m| !m.is_empty()).map(|m| {
+            let raw = text(args, 0).filter(|m| !m.is_empty());
+            let m = raw.as_ref().map(|m| {
                 let m = m.replace('/', "\\");
                 match m.to_ascii_lowercase().strip_prefix("meshes\\") {
                     Some(_) => m[7..].to_string(),
                     None => m,
                 }
             });
+            match raw {
+                Some(raw) => {
+                    g.other.jip14.ref_model_raw.insert(r, raw);
+                }
+                None => {
+                    g.other.jip14.ref_model_raw.remove(&r);
+                }
+            }
             g.other.jip14.ref_models.insert(r, m);
             zero
         }

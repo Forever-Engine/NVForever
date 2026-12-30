@@ -2,7 +2,7 @@
 //! the places a bet can go (the table's model's bet points), what each pays, the bets on
 //! the table, the spin and the paying out. The casino record, the player's earnings and
 //! the winnings levels are blackjack's (`crate::blackjack`); the engine draws the table and
-//! the wheel (nvf-play `roulette`, nvforever `roulette_view.rs`).
+//! the wheel (nvf-minigames `roulette`, nvforever `roulette_view.rs`).
 
 use crate::game::Game;
 use fnv_sim::FormId;
@@ -342,6 +342,13 @@ pub fn first_help(g: &mut Game) -> Option<(String, String)> {
 /// (casino-luck.md §4) [observed: 27,500 bets on the 16/19 split at Luck 1 to 10].
 pub fn spin(rng: &mut ChaCha8Rng) -> u8 {
     (rng.next_u32() % POCKETS as u32) as u8
+}
+
+/// What opens the line of a win at this Luck level: "You feel lucky." from Luck 6 up, on
+/// every win [observed: 668 of 668 wins at Luck 6 to 10, none of 975 at 1 to 5;
+/// casino-luck.md §4]. Luck still changes nothing about the wheel.
+pub fn feel(luck: u8) -> Option<crate::casino::Feel> {
+    (luck >= 6).then_some(crate::casino::Feel::Lucky)
 }
 
 /// Why a bet was refused.
