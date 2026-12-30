@@ -474,21 +474,26 @@ pub(crate) fn call(g: &mut Game, ctx: &RunCtx, name: &str, subject: Option<FormI
             g.other.unlisted2.casino_deck_textures.insert((c, at), path);
             XVal::Num(1.0)
         }
-        // `to from`: NPC base `to` takes `from`'s look for the session, every reference
-        // of it [documented: CopyFaceGenFrom, the reference form; the name's "Base" and
-        // ShowOff's `to from` order, hypothesis]: race, sex, face, skin tone, hair, eyes
-        // and head parts, drawn by the engine (`nvforever` actors.rs), and GetIsRace and
-        // GetIsSex read them. 1 as the original answered [observed: §8]; the same NPC
-        // twice, or not two NPCs, changes nothing.
+        // `to from`: NPC base `to` takes `from`'s facegen look for the session, every
+        // reference of it [observed: fix_bcfg_01_basecopyfacegenfrom]: returns 1 when both
+        // arguments are NPC_ base forms (including same-NPC and TempCloneForm), else 0
+        // for non-NPC or null 0. Copies race, hair, and eyes (and rendered facegen via
+        // `nvforever` actors.rs) without changing GetIsSex or inventory.
         "basecopyfacegenfrom" => {
             let (to, from) = (form_arg(args, 0), form_arg(args, 1));
-            if let (Some(to), Some(from)) = (to, from) {
-                let npc = |f: FormId| g.data.sig(f).is_some_and(|s| &s == b"NPC_");
-                if to != from && npc(to) && npc(from) {
-                    g.face_from_base.insert(to, from);
+            let npc = |f: FormId| g.data.sig(g.unclone(f)) == Some(*b"NPC_");
+            match (to, from) {
+                (Some(to), Some(from)) if npc(to) && npc(from) => {
+                    if to != from {
+                        let resolved = g.face_from_base.get(&from).copied().unwrap_or(from);
+                        if resolved != to {
+                            g.face_from_base.insert(to, resolved);
+                        }
+                    }
+                    XVal::Num(1.0)
                 }
+                _ => XVal::Num(0.0),
             }
-            XVal::Num(1.0)
         }
         "getswitchnodeindex" | "setweapadditionalfloat"
         | "setweapadditionalflag" | "setondamagecalcflag" | "addperkentry" | "istemporaryreference" | "getlevelupmenuunspentpoints"

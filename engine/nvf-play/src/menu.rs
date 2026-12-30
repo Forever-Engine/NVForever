@@ -83,7 +83,7 @@ use crate::ui_pointer::PointerState;
 use bevy::ui::{RelativeCursorPosition,UiGlobalTransform};
 use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow};
 use fnv_sim::FormId;
-pub(crate) use model::Mode;
+pub use model::Mode;
 use model::{Command, MenuModel, Side};
 use nvf_assets::GameData;
 
@@ -476,7 +476,7 @@ type CombatGate<'w> = (Option<Res<'w, crate::after_combat::AfterCombat>>, Option
 /// container still opens (a script's own `Activate` asks for it). The barter menu also
 /// opens over a conversation, and so does the companion's inventory its line asked for.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn open_menus(
+pub fn open_menus(
     (mut containers, mut steals): (MessageReader<OpenContainer>, MessageReader<crate::pickpocket::OpenPickpocket>),
     mut inventory: MessageReader<OpenInventory>,
     mut barters: MessageReader<OpenBarter>,

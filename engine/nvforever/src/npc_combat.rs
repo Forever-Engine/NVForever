@@ -2365,7 +2365,7 @@ pub(crate) fn fight(
     mut sim: ResMut<SimState>,
     player: Option<Res<Player>>,
     (blocks, mut phys): (Option<Res<ActorBlocks>>, Option<ResMut<PhysState>>),
-    motion: Option<Res<nvf_play::codemod_p4a::MotionFrame>>,
+    motion: Option<Res<nvf_codemods::codemod_p4a::MotionFrame>>,
     (nav, location, mut battle, residents): Where,
     actors: Query<Fought>,
     (held, body, body_melee, body_away): Drawn,

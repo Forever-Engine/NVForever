@@ -12,6 +12,12 @@ printed counts behind its tables are in [counts/](counts/).
 | `run_repeat.py` | prepares a copy of the game and plays the small run in it |
 | `counts/main-run.txt` | `analyze.py luck_full1.log … luck_full5.log`, 2026-12-28 |
 | `counts/early-bird.txt` | `analyze.py --early-bird luck_eb1.log`, 2026-12-28 |
+| `slots_rule.py` | sets the counts of slot logs beside the rule of casino-luck.md §5 |
+| `counts/slots-rule.txt` | its output for the test of the rule and for the spins it was made from, 2026-12-29 |
+| `blackjack_rule.py` | plays the rule of casino-luck.md §6 (`--predict`) and sets the counts of blackjack logs beside it |
+| `counts/blackjack-rule.json` | what the rule gives, 1.8 million hands for each Luck and way to play |
+| `counts/blackjack-rule.txt` | the test of the rule, and the 29,700 hands counted before it, 2026-12-29 |
+| `counts/blackjack-bet-2.txt` | `analyze.py luck_bj1.log … luck_bj5.log`, 2026-12-29 |
 
 The scripts open the casino menus, press their own buttons and write down what the menus show.
 They read and patch no game program. `plans.py` gives the plans that were played, and
@@ -21,6 +27,12 @@ The raw logs (24 MB) are not in the repository. While they were made, a small pl
 was loaded too, which logged the frame rate through xNVSE's plugin interface. The scripts do not
 use it, the repeat runs without it, and it is not here.
 
+For the pictures of the reels that plugin pressed the game's own picture key (Print Screen)
+after each result, through xNVSE's console interface. For those of the cards the scripts pressed it
+themselves (`shots` in a plan), or, while the game ran in the background, a small tool asked Windows
+for a picture of the game's window. The pictures hold the game's art and are
+not in the repository. Neither the plugin nor the scripts read the game's program or memory.
+
 ## Repeating it: Luck 1, 5 and 10
 
 About 35 minutes at the pace of the first run (118 frames a second; each start of the game
@@ -28,16 +40,25 @@ adds some seconds). 1,000 rounds for each game and Luck, then 45 longer blackjac
 count the crashes. Leave the PC alone meanwhile: a key press can reach the game.
 
 You need Windows, the original game on Steam (1.4.0.525, English, with its DLC), Python 3.11 or
-newer, [xNVSE](https://github.com/xNVSE/NVSE/releases) and
+newer (`python --version` says which one starts), [xNVSE](https://github.com/xNVSE/NVSE/releases) and
 [JIP LN NVSE](https://www.nexusmods.com/newvegas/mods/58277). The first run had xNVSE 6.4.8 and
 JIP LN 57.30.
 
 1. In Steam, let it verify the game's files, so that `FalloutNV.exe` is the one Steam ships.
-   Mods and a 4 GB patch must be off.
+   Mods and a 4 GB patch must be off. Verifying leaves added files in place, so a folder used for
+   modding can still hold some; the script names the usual ones in the copy (`d3d9.dll`, other
+   xNVSE plugins). Take them out of the copy.
 2. **Copy** the game's folder to a place outside `steamapps`, such as `C:\CasinoLuck`. Everything
    below happens in the copy, which can be deleted afterwards.
-3. Put xNVSE in the copy's root and JIP LN in its `Data` folder. No other plugin.
-4. With Steam running, from the root of this repository:
+3. Unpack both downloads into the copy, no other plugin:
+   - xNVSE: what is inside its folder (`nvse_6_4_8`) goes next to `FalloutNV.exe`, so that
+     `C:\CasinoLuck\nvse_loader.exe` is there.
+   - JIP LN: its `nvse` folder goes into `Data`, so that
+     `C:\CasinoLuck\Data\nvse\plugins\jip_nvse.dll` is there.
+4. Get this repository: clone it, or unpack
+   [the ZIP of main](https://github.com/LootJunkieAzza/NVForever/archive/refs/heads/main.zip). Open
+   a command prompt in the folder that holds `tools`.
+5. With Steam running, in that folder:
 
    ```
    python tools/capture/casino_luck/run_repeat.py C:\CasinoLuck
@@ -45,8 +66,9 @@ JIP LN 57.30.
 
    It checks the copy, changes the copy's three INI files, and starts the game again after every
    crash until all blocks are done. A crash loses only the block it was in. Your own settings and
-   saves in `My Games` are not used. Casino play can unlock Steam achievements.
-5. Print the counts and post them, with the versions of xNVSE and JIP LN, on the pull request or
+   saves in `My Games` are not used. Casino play can unlock Steam achievements. The game plays its sound: turn the
+   volume down if that is in the way.
+6. Print the counts and post them, with the versions of xNVSE and JIP LN, on the pull request or
    issue that asked for the run:
 
    ```

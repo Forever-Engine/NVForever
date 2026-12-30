@@ -5,7 +5,7 @@ areas = ["codemod", "renderer"]
 paths = [
   "engine/nvforever/src/codemod_vfx/dust.rs",
   "engine/nvforever/src/codemod_vfx.rs",
-  "engine/nvf-play/src/codemod_p2a.rs",
+  "engine/nvf-codemods/src/codemod_p2a.rs",
   "crates/fnv-codemod/src/runtime/v04.rs",
   "crates/fnv-codemod/luau-host/src/api_v02.rs",
   "crates/fnv-codemod/luau-host/src/lib.rs",

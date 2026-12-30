@@ -264,8 +264,9 @@ pub fn failing_mod_text(id: &str) -> String {
 /// A code mod whose same warning or error came again and again (fnv-codemod's log
 /// counts, `take_failing_mods`) is named in the corner once a run: its log line is no
 /// longer written each time, so the player is told the mod is not working [design, #10443].
-fn failing_mods(mut told: Local<std::collections::HashSet<String>>, mut corner: ResMut<CornerMessages>) {
-    for (id, line) in fnv_codemod::take_failing_mods() {
+pub fn failing_mods(source: Option<Res<crate::codemod_hooks::FailingMods>>, mut told: Local<std::collections::HashSet<String>>, mut corner: ResMut<CornerMessages>) {
+    let Some(source) = source else { return };
+    for (id, line) in (source.0)() {
         // Both tiers of one mod (gameplay, visual) can fail: it is named once.
         if told.insert(id.clone()) {
             warn!("codemod[{id}]: not working: the same error keeps coming ({line}); the player is told");
@@ -476,20 +477,6 @@ fn draw(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_failing_code_mod_is_named_once() {
-        let mut app = App::new();
-        app.init_resource::<CornerMessages>().add_systems(Update, failing_mods);
-        fnv_codemod::mark_failing_mod_for_test("broken-test-mod", "main.luau:3: attempt to index nil with 'clock'");
-        fnv_codemod::mark_failing_mod_for_test("broken-test-mod", "the visual tier's failure");
-        app.update();
-        fnv_codemod::mark_failing_mod_for_test("broken-test-mod", "again");
-        app.update();
-        let corner = app.world().resource::<CornerMessages>();
-        assert_eq!(corner.total(), 1);
-        assert!(failing_mod_text("broken-test-mod").contains("broken-test-mod is not working"));
-    }
 
     fn note(text: &str, seconds: Option<f32>) -> Note {
         Note { text: text.into(), seconds, ..Note::default() }

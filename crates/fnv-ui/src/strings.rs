@@ -112,6 +112,7 @@ pub const BUILT_IN: &[Entry] = &[
     ("sInventoryValue", "VAL", "setting name + item_stats_display.xml: an item figure's card [observed: docs/spec-notes/screen-strings-observed.md, the Pip-Boy ITEMS page, o40f_pip.017.items_row0]"),
     ("sInventoryWeight", "Wg", "setting name + inventory_menu.xml, reputation_menu.xml: a headline card [observed: docs/spec-notes/screen-strings-observed.md, the Pip-Boy ITEMS page, o40f_pip.017.items_row0]"),
     ("sInventoryWeightUpper", "WG", "setting name + item_stats_display.xml: an item figure's card (the upper-case form) [observed: docs/spec-notes/screen-strings-observed.md, the Pip-Boy ITEMS page, o40f_pip.017.items_row0]"),
+    ("sKBColon", ":", "setting name + the mod Sleep Wait Hardcore Needs (Nexus #85148) SWM_HardcoreNeeds.xml: a mark between a word and its value [hypothesis: the word \"colon\" in the name and the place it stands]"),
     ("sLevelProgress", "Level Progress", "setting name + loading_menu.xml: the label over the level bar"),
     ("sLevelUp", "Level Up!", "setting name + hud_main_menu.xml: the HUD's level-up text"),
     ("sLoad", "Load", "setting name + main_menu.xml, pause_menu.xml: a list entry"),

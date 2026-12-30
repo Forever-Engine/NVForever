@@ -13,7 +13,7 @@ use bevy::camera::visibility::RenderLayers;
 use bevy::light::NotShadowCaster;
 use bevy::pbr::decal::{ForwardDecal, ForwardDecalMaterial, ForwardDecalMaterialExt};
 use bevy::prelude::*;
-use nvf_play::codemod_p2a::fnv_codemod;
+use nvf_codemods::codemod_p2a::fnv_codemod;
 use fnv_codemod::modifiers::{BlendMode, LayerName, OwnerScope};
 use fnv_codemod::owned_handles::{HandleKind, HandleToken};
 use fnv_codemod::phase2a::{
@@ -22,7 +22,7 @@ use fnv_codemod::phase2a::{
 };
 use fnv_codemod::ScopeEvent;
 use nvf_assets::actor::LiveSkeleton;
-use nvf_play::codemod_p2a::{Phase2aBridge, MAX_MOD_ASSET_BYTES};
+use nvf_codemods::codemod_p2a::{Phase2aBridge, MAX_MOD_ASSET_BYTES};
 use std::collections::{BTreeMap, HashMap};
 
 use crate::limbs::ActorRig;
@@ -772,7 +772,7 @@ pub fn vfx_active(
     script: Option<Res<nvf_play::script::ScriptState>>,
     state: Option<Res<CodemodVfxState>>,
 ) -> bool {
-    nvf_play::codemods::host_active(script) || state.is_some_and(|s| s.dust.running())
+    nvf_codemods::codemods::host_active(script) || state.is_some_and(|s| s.dust.running())
 }
 
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
@@ -800,7 +800,7 @@ pub fn drive_vfx(
     ),
 ) {
     // Standalone VFX apps have no script resource and still advance their own particles.
-    if state.dust.running() && script.is_some() && !nvf_play::codemods::host_active(script) {
+    if state.dust.running() && script.is_some() && !nvf_codemods::codemods::host_active(script) {
         state.dust.retire(&mut commands, None);
         return;
     }
@@ -1703,7 +1703,7 @@ pub fn update_ropes_post_propagate(
 mod tests {
     use super::*;
     use fnv_codemod::phase2a::Phase2aHost;
-    use nvf_play::codemod_p2a::fnv_codemod::modifiers::{InstanceGeneration, SessionEpoch, TierKind};
+    use nvf_codemods::codemod_p2a::fnv_codemod::modifiers::{InstanceGeneration, SessionEpoch, TierKind};
 
     fn owner(id: &str, gen: u64) -> OwnerScope {
         OwnerScope::new(
