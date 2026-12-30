@@ -126,6 +126,8 @@ None of these is used.
 - `run_original.py guns`, second try, 9:40 PM, with that line: no launcher, but the original crashed
   (access violation in `FalloutNV.exe`) after 49 seconds, just after the trooper of the fourth and last
   case was placed. Why is not known: the scripts were the same as in `original-guns`. The three cases it finished
-  gave the same amounts as there.
+  gave the same amounts as there. The copy differed from that run's in window size, autosaves (on here,
+  off there), graphics settings and our frame rate plugin; none was tested as the cause. The script now
+  turns autosaves off too.
 - NVForever, first try from the start house: `MoveToCell` doesn't move the player there. Started
   outdoors instead.

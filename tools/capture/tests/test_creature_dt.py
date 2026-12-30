@@ -140,6 +140,7 @@ class Runner(unittest.TestCase):
             old.write_text("", encoding="ascii")
             ini = game / "Data/NVSE/Plugins/jip_nvse.ini"
             run_original.prepare(game, "guns", False, '"Card 1"')
+            self.assertIn("bSaveOnTravel=0", (game / "Fallout.ini").read_text("cp1252"))
             self.assertIn("iFPSClamp=0", (game / "Fallout.ini").read_text("cp1252"))
             self.assertEqual(run_original.device_in(game / "FalloutPrefs.ini"), '"Card 1"')
             self.assertIn("bIgnoreDTDRFix=0", ini.read_text("ascii"))

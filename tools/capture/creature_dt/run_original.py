@@ -40,7 +40,10 @@ make_scripts = load("creature_dt_make_scripts", HERE / "make_scripts.py")
 GAME, LAUNCHER = "FalloutNV.exe", "FalloutNVLauncher.exe"
 JOBS = ("full", "extra", "guns", "worn", "wear", "short")
 TRIES = 3   # starts of a job, when the game crashes in the middle of it
-SETTINGS = {"General": {**run_repeat.SETTINGS["General"], "iFPSClamp": "0"}, "Display": run_repeat.SETTINGS["Display"]}
+# As in the runs in counts/: real speed, and no autosaves.
+SETTINGS = {"General": {**run_repeat.SETTINGS["General"], "iFPSClamp": "0"}, "Display": run_repeat.SETTINGS["Display"],
+            "GamePlay": {k: "0" for k in ("bSaveOnInteriorExteriorSwitch", "bSaveOnRest", "bSaveOnTravel", "bSaveOnWait")},
+            "SaveGame": {"bAllowScriptedAutosave": "0"}}
 
 
 def documents():
