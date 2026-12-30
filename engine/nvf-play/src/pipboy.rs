@@ -758,7 +758,7 @@ impl KeysTaken {
 /// when an app has captured navigation or stops responding.
 #[allow(clippy::too_many_arguments)]
 fn route_app_input(
-    bridge: Option<Res<crate::codemod_p3c::Phase3cBridge>>,
+    bridge: Option<Res<crate::codemod_hooks::CodemodFxHooks>>,
     pip: Res<PipBoy>,
     // `TakingKeys`, not `PageKeys`: this system writes `KeysTaken`, which `PageKeys` reads
     // (#8999); both in one system is a Bevy access conflict that panics at start-up.
@@ -781,8 +781,7 @@ fn route_app_input(
         taken.take();
         return;
     }
-    let Some(host) = rt.codemods.as_ref().and_then(|s| s.host.clone()) else { return };
-    let Ok(mut host) = host.try_lock() else { return };
+    if !rt.codemods.as_ref().is_some_and(|s| s.is_host_active()) { return }
     taken.hold_for_message();
     let wheel = scroll.as_ref().map_or(0.0, |s| s.delta.y);
     let inputs = [
@@ -796,11 +795,13 @@ fn route_app_input(
         (keys.any_just_pressed([PageUp, KeyQ]), "prev-tab"),
         (keys.any_just_pressed([PageDown, KeyR]), "next-tab"),
     ];
+    let Some(mut mods) = rt.codemods.take() else { return };
     for (pressed, action) in inputs {
         if pressed && bridge.captured_owner(true).as_ref() == Some(&owner) {
-            crate::script::with_world(rt, &mut sim, |rt| host.pipboy_input(&mut rt.game, &owner, action));
+            crate::script::with_world(rt, &mut sim, |rt| mods.pipboy_input(&mut rt.game, &owner, action));
         }
     }
+    rt.codemods = Some(mods);
 }
 
 /// [design, #2553] First runs once per frame, before any Update key handler.
@@ -845,7 +846,7 @@ impl Plugin for PipBoyPlugin {
             .init_resource::<script_toggle::UnshownHold>()
             .add_systems(Startup, setup_screen)
             .add_systems(Update, route_app_input.before(crate::menu::MenuSystems)
-                .before(PlaySet::Input).before(PointerSet).before(PlaySet::Ui).run_if(crate::codemods::host_active))
+                .before(PlaySet::Input).before(PointerSet).before(PlaySet::Ui).run_if(crate::codemod_hooks::host_active))
             .add_systems(First, clear_keys_taken)
             // Before the menus open this frame's requests (`crate::menu::open_menus`).
             // The scripts' requests in the frame they were made, before the menus act on
@@ -968,13 +969,14 @@ fn report_menu(
     // to Code Mods without pausing gameplay or firing script menu handlers.
     if let Some(mods) = rt.codemods.as_mut() {
         let page = (pip.live && pip.open()).then(|| menu_code(pip.page, repair.is_open(), modding.is_open()));
-        if page != mods.live_pipboy_page {
-            for (code, open) in [(mods.live_pipboy_page, false), (page, true)] {
+        let prev = mods.live_pipboy_page();
+        if page != prev {
+            for (code, open) in [(prev, false), (page, true)] {
                 if let Some(code) = code {
                     rt.game.queue_code_mod_event(fnv_game::code_mod::Event::Menu { code, open });
                 }
             }
-            mods.live_pipboy_page = page;
+            mods.set_live_pipboy_page(page);
         }
     }
     if !pip.opening() || pip.live {
@@ -1440,7 +1442,7 @@ fn follow_session(tables: Option<Res<crate::coop_tables::Tables>>, pip: Option<R
     }
 }
 
-pub(crate) fn apply_input(bridge: Option<Res<crate::codemod_p3c::Phase3cBridge>>, mut input: MessageReader<PipBoyInput>, mut pip: ResMut<PipBoy>, tweaks: Option<Res<crate::tweaks::TweakSettings>>, mut hud: Option<ResMut<crate::activate::HudMessage>>) {
+pub(crate) fn apply_input(bridge: Option<Res<crate::codemod_hooks::CodemodFxHooks>>, mut input: MessageReader<PipBoyInput>, mut pip: ResMut<PipBoy>, tweaks: Option<Res<crate::tweaks::TweakSettings>>, mut hud: Option<ResMut<crate::activate::HudMessage>>) {
     if bridge.is_some_and(|b| b.captured_owner(pip.app_open()).is_some()) {
         input.clear();
         return;

@@ -144,7 +144,7 @@ pub struct Phase2bNavSlot {
 
 impl Phase2bNavSlot {
     /// Build the thread-safe `NavPathProvider` callback backed by this slot.
-    pub fn provider(&self) -> nvf_play::codemod_p2b::NavPathProvider {
+    pub fn provider(&self) -> nvf_codemods::codemod_p2b::NavPathProvider {
         let active = self.active.clone();
         std::sync::Arc::new(move |from, to| {
             let guard = active
@@ -179,7 +179,7 @@ impl Phase2bNavSlot {
 
 /// Register the live navmesh pathfinder callback on `Phase2bBridge` at startup.
 pub fn install_phase2b_nav_provider(
-    bridge: Option<Res<nvf_play::codemod_p2b::Phase2bBridge>>,
+    bridge: Option<Res<nvf_codemods::codemod_p2b::Phase2bBridge>>,
     slot: Res<Phase2bNavSlot>,
 ) {
     if let Some(bridge) = bridge {
@@ -931,7 +931,7 @@ mod tests {
     #[test]
     fn phase2b_nav_slot_shares_arc_without_emptying_navgraph_for_concurrent_readers() {
         use fnv_nav::{NavMeshRecord, Triangle};
-        use nvf_play::codemod_p2a::fnv_codemod::phase2b::Phase2bHost;
+        use nvf_codemods::codemod_p2a::fnv_codemod::phase2b::Phase2bHost;
 
         let cell = 0x0001_0001u32;
         let space = Space::Interior(cell);
@@ -964,7 +964,7 @@ mod tests {
 
         let mut nav = NavState::from_graph(std::sync::Arc::new(graph));
         let slot = Phase2bNavSlot::default();
-        let bridge = nvf_play::codemod_p2b::Phase2bBridge::default();
+        let bridge = nvf_codemods::codemod_p2b::Phase2bBridge::default();
         bridge.set_nav_path_provider(Some(slot.provider()));
 
         // Before publish: cleanly returns empty path, and `nav.graph` is live.
@@ -1008,7 +1008,7 @@ mod tests {
     #[test]
     fn phase2b_nav_schedule_preserves_non_empty_graph_for_npc_combat_and_coop_readers() {
         use fnv_nav::{NavMeshRecord, Triangle};
-        use nvf_play::codemod_p2a::fnv_codemod::phase2b::Phase2bHost;
+        use nvf_codemods::codemod_p2a::fnv_codemod::phase2b::Phase2bHost;
         use nvf_play::PlaySet;
 
         #[derive(Resource, Default)]
@@ -1062,7 +1062,7 @@ mod tests {
         );
         app.insert_resource(NavState::from_graph(std::sync::Arc::new(graph)))
             .init_resource::<Phase2bNavSlot>()
-            .init_resource::<nvf_play::codemod_p2b::Phase2bBridge>()
+            .init_resource::<nvf_codemods::codemod_p2b::Phase2bBridge>()
             .init_resource::<ObservedCounts>()
             .add_systems(Startup, install_phase2b_nav_provider)
             .add_systems(
@@ -1075,7 +1075,7 @@ mod tests {
                     .after(PlaySet::Activation)
                     .before(PlaySet::Scripts),
                     // Mirrors `PlaySet::Scripts` code-mod query.
-                    (|bridge: Res<nvf_play::codemod_p2b::Phase2bBridge>,
+                    (|bridge: Res<nvf_codemods::codemod_p2b::Phase2bBridge>,
                       mut obs: ResMut<ObservedCounts>| {
                         let pts = bridge
                             .find_navmesh_path([20.0, 20.0, 0.0], [180.0, 180.0, 0.0])

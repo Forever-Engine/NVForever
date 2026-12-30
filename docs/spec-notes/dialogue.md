@@ -81,24 +81,39 @@ documented** in our sources. What the data shows:
   pair names 0x001467B2, the line of `…Topic006` [observed:
   FalloutNV.esm, #10550]. The original offers it beside Goodbye after those answers, in that
   talk and in later ones [observed: p168na-p168nd]. Here it is offered the same way, through
-  the line it shares (`GameData::lines_tried`; test `topic_without_lines`). That choosing it
-  says that line is [hypothesis: probe p212]. If p212 shows another line, the place to
-  change is `GameData::lines_tried`, the one list of lines a topic is said with.
-- Its Add Topics are learned only once the answer's line is heard out (`Game::finish_line`).
-  A talk that ends while that line is said cut it, so `…Topic009` was never learned and
-  later talks offered only Goodbye [observed: in our game, the coordinator's run of
-  `veronica-come-back` on #10805, its first walkthrough ending the talk right after the
-  choice]. Now a line the player chose that the talk's end cuts still teaches its Add
-  Topics; its end script does not run, as before (`Game::end_dialogue_as`) [design;
-  observer check p213 asks the original]. Not in a co-op guest's talk the host runs, whose
-  lines teach nothing there (`Game::party_line_over`).
-  - What ends the player's talk during a line in our game: the engine's Shift+Tab (only
-    with the debug switch), an unattended run's time limit, a script's `ForceFlee` on the
-    speaker, the player going through a seamless door without the speaker, the runner's
-    `end_talk` step and the pilot's test aids. Tab, a hit or a fight in single player do
-    not: Tab acts only while the player chooses, and a speaker killed or in combat finishes
-    its line first. In co-op: the player down or a loading screen at once; walking away
-    after the line.
+  the line it shares (`GameData::lines_tried`; test `topic_without_lines`). Choosing it
+  says that line, and the answers that belong to her question follow [observed: capture
+  `p212_veronica_asked_later_10550`, one run, 2026-12-29].
+- Its Add Topics are learned once the answer's line is over (`Game::finish_line`). What was
+  done about 0.4 s into INFO 0x001467AB, which adds `…Topic009`, in the original [observed:
+  captures p213, base game data, 2026-12-30, #10550]:
+
+  | Done during the line | Talk ended | Topic offered in later talks |
+  |---|---|---|
+  | closed by a script (`CloseAllMenus`) | yes | no, 2 of 2 |
+  | mouse click (skips the line) | no | yes, 2 of 2 |
+  | player moved 1,500 units off | no | yes, 2 of 2 |
+  | `StartCombat` on the player | no | yes, 2 of 2 |
+  | Tab | no | yes, 3 of 3 (the key was seen to arrive in one) |
+  | nothing | no | yes, 1 of 1 |
+
+  So a talk closed during a line teaches nothing of it (`Game::end_dialogue_as`; scenario
+  `veronica-cut-off`).
+  - In our game, single player: moving off, a fight and Tab do not end the talk either (Tab
+    acts only while the player chooses), a click ends the line early as in the original, and
+    a speaker killed or in combat finishes its line first. What closes it during a line, and
+    then teaches nothing: a script's `ForceFlee` on the speaker [hypothesis: as the script's
+    close above], the engine's Shift+Tab (only with the debug switch), an unattended run's
+    time limit, the runner's `end_talk` step and the pilot's test aids.
+  - Ends that are only ours still teach the line's Add Topics (`ended::BROKEN`) [design]: a
+    seamless door that leaves the speaker behind, and in co-op a player down or on a loading
+    screen, and a guest's talk that the host has to end because a menu or loading screen
+    holds its line (`Game::party_run`). In co-op, walking away and a fight end the talk only after the line, which
+    teaches as usual. In a guest's talk that the host runs, the host has said the lines to
+    their end before the guest hears them, and they teach nothing in the guest's game
+    (`Game::party_line_over`).
+  - `CloseAllMenus` itself does not end a talk in our game yet (`extender_registry.tsv`,
+    con_CloseAllMenus).
 - How many player topics this concerns: `fnvtool dialogue topics` counts the named player
   topics with no line of their own that share one
   (`player_topics_with_a_name_and_only_shared_lines`, offered through it) and those that
@@ -193,7 +208,10 @@ open for the in-game check.
 [documented: xEdit wbDefinitionsFNV.pas INFO record, for names, layouts and order;
 observed: the masters' records follow that order, scratch parse.] A line defined by
 several plugins (37 lines) is read from its winning record and keeps the place of its
-first definition.
+first definition. A line whose winning record is deleted (header flag 0x20, esm.md) is in no
+topic; a deleted topic goes with its lines [hypothesis: the original drops deleted records,
+issue #10470; the ten masters delete neither, observed: count of the flag by record type]. An
+added line whose PNAM names a deleted line keeps the place behind it [design].
 
 Flags (`InfoDef::flags`: flags 1 in bits 0–7, flags 2 in bits 8–15, the combined value
 the wiki's GetDialogueInfoFlags page lists) [documented: xEdit for the names;
@@ -1329,7 +1347,12 @@ Jason Bright remains open in observer check 8646-jason-bright-player-below.
   AddScriptPackage, ResetAI) is obeyed at once, as before [documented for EvaluatePackage:
   GECK wiki; design: the others]. Asked for by the end script of the talk's last line (a
   Goodbye line that leads nowhere), the talk is over: the package is done first and its end
-  script runs [hypothesis]. The hold is read from the lines being said, so whatever
+  script runs [hypothesis]. ResetAI in a line's end script has the talk again: the talk that
+  ends with that line does not count as the talk of the package begun afresh (#9673)
+  [hypothesis, from the data: at Honest Hearts' arrival `NVDLC02StellaForceGreet` and
+  `NVDLC02JedForceGreet2` each have several Say Once lines, the end scripts of INFO 0x0101118A
+  and 0x01011187 call ResetAI on their speaker, and only the last line, 0x01011189, starts
+  `NVDLC02MQ01` and gives the controls back (documented: the records)]. The hold is read from the lines being said, so whatever
   cuts them (above, and **Cut**) ends it. A Say To line that leads on is the start of such
   a talk: its package lasts until the talk is over [hypothesis; before, for its own line
   only].
@@ -1402,6 +1425,15 @@ a five-line exchange at Nellis. 1,065 have Link From blank, so can start one
   (`Game::say_hello_fresh`): a Random pool picks among its other lines, and an actor
   whose plain line, or whose whole pool, was said of late says nothing rather than a
   line stored further down (`crates/fnv-ai/src/social.rs`).
+- **Being restrained does not silence an actor** [observed in the original, 2026-12-30: capture
+  jobs a10724e at 18:00, a10724f and a10724g at 09:00; #10724]: Anders (0x001413C3), tied to
+  the cross at Cottonwood Cove (GetRestrained 1, GetSitting 3), talks on his own when the
+  player walks up to him in his sight, in both hours, at 147 units, the nearest the player
+  came. The one line read off the screen is INFO 0x0017529B, at 18:00. After `SetRestrained 0`, still on
+  the cross, he does the same. So neither the restraint nor the cross is a reason for
+  silence, and NVForever, which looks at neither, matches. In each run of four approaches the
+  first and the third counted, and he talked both times; before the other two the player had
+  ended up about 1,400 units away.
 - **Which lines**: a hello to the player may be a Topic or a Conversation line (the
   Fiends' openers are Conversation lines, owner statement above); a random
   conversation uses Conversation lines only (§5.1). In the engine in Vault 3 (200 s)

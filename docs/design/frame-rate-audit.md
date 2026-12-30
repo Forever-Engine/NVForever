@@ -703,8 +703,7 @@ What is built now [design: `particles.rs` and `effect_particles.rs`, module note
   geometry build and the mesh write are left out for a system whose live particles' box
   (squares within half their size × √2, ribbons within their half width of every trail
   point, effect-shader squares the same) lies outside every active 3D camera drawing its
-  layers: the main camera, the water reflection camera while it is on, a 3D scope's lens
-  camera. The test uses each frustum's four sides only, so a box between a camera and its
+  layers: the main camera, the water reflection camera while it is on, a code mod's. The test uses each frustum's four sides only, so a box between a camera and its
   near plane, or under the reflection's water clip plane, counts as seen.
 - Meanwhile its render entity is hidden, so its old mesh cannot draw; its emitter is not
   touched. In doubt (no box, no placement, no active camera, a frustum not set) it is built
@@ -1848,3 +1847,39 @@ faint dust specks, not of the large puffs that fill the picture.
 **Left** [design proposals]: the overlapping layers themselves are the cost. Fewer or smaller
 puffs near the camera change the look, so they need the maintainer's yes, as an option that is
 off by default; half-resolution drawing is #8537.
+
+## 17. A large actor's shadows on the staggered schedule (#10714, 2026-12-29)
+
+Shadows flickered on Liberty Prime's body while the player followed him (TTW, Take it Back!)
+[observed: the owner's playthrough]. A held cascade (§10, §12; `shadow_rate.rs`) is a map of
+where its casters were when it was drawn, one to three frames ago. Something that shades
+itself from such a map is lit and shaded by turns as its limbs run ahead of the map and the
+map catches up. That was seen on the player's clothes in #9191, and the nearest cascade has
+been drawn every frame since. Liberty Prime is some 700 units tall, so he is seen from where the farther
+cascades shade him: on Quality the nearest one ends at 700.
+
+**Reproduced** [observed: GTX 1050, 1280 × 720, 14:00, the march of smoke
+`ttw-prime-first-gate-fades`, the player on the bridge behind him looking up at his back, 24
+consecutive frames captured]:
+
+| | Schedule for all (before) | Large actors left out (now) |
+|---|---|---|
+| Heel of the raised foot, Quality | lit and dark on alternate frames | lit in each frame |
+| His shadow on the bridge, Quality | moves every other frame, stands still between | moves every frame |
+| Pixels on him that alternate by more than 4 of 255, Quality | 6,451 | 5,754 (5,648 with every cascade drawn every frame) |
+| The same, Performance | 8,089 | 5,323 |
+| The same, Quality, with a fixed frame time of 16.7 ms | 1,763 | 1,613 |
+
+What is left in the right column is his own movement, which the measure does not wholly
+cancel. Capturing a picture every frame lengthens the frame, so he moves further between two
+of them than in play; the last row has the step of 60 frames a second, where the effect is
+smaller. Whether it is all that the owner saw is [hypothesis]: their picture was not measured.
+
+**Changed** [design]: while a living actor 256 units tall or more (twice a person) is in the
+camera's view, the cascades its body reaches into are drawn every frame
+(`large_actor_cascades`). The others keep their schedule, and so do these once it is gone.
+
+**Cost** [observed: the same scene on the GTX 1050, `--log-frame-times 2`, the mean of the
+last 8 s of each of two runs a side, no captures]: 15.49 and 15.46 ms a frame before, 15.52 and 15.57 ms now, no
+difference beyond the noise. That machine waits for its processor in this scene, so a
+computer held back by its graphics card may pay for the maps drawn more often.

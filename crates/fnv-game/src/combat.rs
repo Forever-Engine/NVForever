@@ -237,6 +237,25 @@ pub struct LimbHit {
     pub points: bool,
 }
 
+/// Who took a hit on an object ([`Game::object_hit`]).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ObjectHit {
+    /// A hit block of its script ran.
+    pub blocks: bool,
+    /// How many extender handlers took it.
+    pub handlers: usize,
+    /// How many of them are set on the object itself, not on every hit of the game (a hit
+    /// marker, a combat log).
+    pub own_handlers: usize,
+}
+
+impl ObjectHit {
+    /// Whether something of the object's own took the hit.
+    pub fn taken(&self) -> bool {
+        self.blocks || self.own_handlers > 0
+    }
+}
+
 /// A hit's circumstances.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct HitInfo {
@@ -377,6 +396,23 @@ pub fn leg_speed(g: &Game, crippled: usize) -> f64 {
     }
     .clamp(0.0, 1.0)
 }
+
+/// `fMoveBaseSpeed`, `fMoveRunMult` and `fMove2HBigPenalty` when the load order lacks them
+/// [observed: 77, 4 and 0.1 in FalloutNV.esm].
+pub const MOVE_BASE_SPEED: f64 = 77.0;
+pub const MOVE_RUN_MULT: f64 = 4.0;
+pub const MOVE_2H_PENALTY: f64 = 0.1;
+/// `fMoveNoWeaponMult`, which FalloutNV.esm does not set [documented: GECK wiki Movement
+/// Settings, 1.1; observed: fast-travel.md §4].
+pub const NO_WEAPON_MOVE_MULT: f64 = 1.1;
+/// [`Game::travel_speed`] of a healthy player in light armour with no weapon out.
+pub const TRAVEL_SPEED: f64 = MOVE_BASE_SPEED * MOVE_RUN_MULT * NO_WEAPON_MOVE_MULT;
+
+/// The two-handed weapon stances, by WEAP DNAM animation type: Melee (2 Hand) 2, the
+/// rifles 5-7, Handle (2 Hand) 8 and Launcher (2 Hand) 9 [documented: xEdit
+/// wbWeaponAnimTypeEnum, schemas/fnv/objects.json], the "(2 Hand)" types
+/// `fnv_combat::WeaponStats::two_handed` reads.
+pub const TWO_HANDED_ANIM_TYPES: [i64; 6] = [2, 5, 6, 7, 8, 9];
 
 /// `fMoveMediumArmorPenalty` and `fMoveHeavyArmorPenalty` when the load order lacks
 /// them [observed: 0.075 and 0.15 in FalloutNV.esm].
@@ -1368,18 +1404,30 @@ impl Game<'_> {
     /// questions answer for the guest's shot ([`Game::shot_for_player`]), so a placed
     /// object a script counts the player's hits on counts a guest's too [design].
     pub fn hit_object(&mut self, target: FormId, info: HitInfo) -> bool {
+        self.object_hit(target, info).blocks
+    }
+
+    /// [`Game::hit_object`], and how many extender handlers of `OnHit` and `OnHitWith` took
+    /// the hit: a mod can move an object's hit block into one (#10828).
+    pub fn object_hit(&mut self, target: FormId, info: HitInfo) -> ObjectHit {
         let guest = info.attacker.filter(|&a| self.is_coop_actor(a));
         let attacker = info.attacker.map(|a| self.as_player(a));
         let was = self.shot_for_player;
         if guest.is_some() {
             self.shot_for_player = info.weapon.or(Some(FormId(0)));
         }
-        let mut ran = self.ref_event(target, event::ON_HIT, attacker.map(|a| Value::Ref(a.0)), attacker);
-        if let Some(w) = info.weapon {
-            ran |= self.ref_event(target, event::ON_HIT_WITH, Some(Value::Ref(w.0)), attacker);
+        let mut hit = ObjectHit::default();
+        let subjects = [(event::ON_HIT, attacker, true), (event::ON_HIT_WITH, info.weapon, info.weapon.is_some())];
+        for (event, subject, sent) in subjects {
+            if sent {
+                hit.own_handlers += self.hit_handlers_on(event, target, subject);
+                let subject = subject.map(|s| Value::Ref(s.0));
+                hit.handlers += self.ext_event(event, target, subject);
+                hit.blocks |= self.ref_blocks(target, event, subject, attacker);
+            }
         }
         self.shot_for_player = was;
-        ran
+        hit
     }
 
     /// A hit that deals no damage: a Use Weapon package's or UseWeapon's Do No Damage
@@ -1630,6 +1678,32 @@ impl Game<'_> {
         let per = self.tweaks.agility_speed_per_point;
         let agility = if per != 0.0 { (1.0 + per * (actor::actor_value(self, r, crate::actor_values::AGILITY).unwrap_or(5.0) - 5.0)).max(0.1) } else { 1.0 };
         (mult / 100.0).clamp(0.0, 10.0) * self.armor_speed_mult(r) * agility
+    }
+
+    /// The speed (units a second) the clock counts a fast travel at: the actor's run now
+    /// [observed: the original's trips, fast-travel.md §4]. `fMoveBaseSpeed` × `fMoveRunMult`,
+    /// × `fMoveNoWeaponMult` with no weapon out, × its Speed Mult, × what its legs allow, × 1
+    /// less the body armour's penalty and, with a two-handed weapon out (`weapon_slows`),
+    /// `fMove2HBigPenalty`: the two penalties add up. The original takes a changed Speed Mult
+    /// or setting only after a change of equipment; here it counts at once, as it does for
+    /// the player's own run ([`Game::move_speed_mult`]) [design].
+    pub fn travel_speed(&mut self, r: FormId, weapon_slows: bool) -> f64 {
+        let run = setting(self, "fMoveBaseSpeed", MOVE_BASE_SPEED) * setting(self, "fMoveRunMult", MOVE_RUN_MULT);
+        let armor = self.armor_speed_mult(r);
+        let (hand, two_handed) = if self.weapon_is_out(r) {
+            (1.0, if weapon_slows && self.holds_two_handed(r) { setting(self, "fMove2HBigPenalty", MOVE_2H_PENALTY) } else { 0.0 })
+        } else {
+            (setting(self, "fMoveNoWeaponMult", NO_WEAPON_MOVE_MULT), 0.0)
+        };
+        let speed = run * hand * (self.move_speed_mult(r) / armor) * (armor - two_handed).clamp(0.1, 1.0) * self.leg_speed_mult(r);
+        if speed.is_finite() { speed.max(0.0) } else { 0.0 }
+    }
+
+    /// Whether the weapon the actor has equipped is one of the two-handed ones.
+    fn holds_two_handed(&self, r: FormId) -> bool {
+        let items = self.world.equipment(r).unwrap_or_default();
+        let weapon = items.into_iter().find(|&i| self.world.forms.item(i).is_some_and(|it| it.kind == fnv_sim::forms::ItemKind::Weapon));
+        weapon.and_then(|w| self.data.weapon_anim_types.get(&w)).is_some_and(|t| TWO_HANDED_ANIM_TYPES.contains(t))
     }
 
     /// An actor's limb conditions, codes 25–31 in order.

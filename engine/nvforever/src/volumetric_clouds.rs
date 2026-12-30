@@ -23,7 +23,7 @@
 //!   FSR and DLSS treat it as they treat the sky. Only the main world camera draws it
 //!   ([`VOLUME_LAYER`]); while it is drawn the flat layers move to [`FLAT_CLOUD_LAYER`]
 //!   ([`hide_flat_layers`], in the same frame as the volume shows or goes), out of the main
-//!   camera's view. The scope and extra cameras see those layers. The water camera sees them
+//!   camera's view. The mods' cameras see those layers. The water camera sees them
 //!   until its own reflected volume is ready. The volume shows only once the medium has written its buffer at the
 //!   right size (medium.rs, the handover). The march (volumetric_clouds_march.wesl) is a
 //!   module of plain functions the medium's trace imports.
@@ -101,7 +101,7 @@ use fnv_world::sky::{smoothstep, ColorType};
 mod air;
 
 /// Render layer of the volume: only the main world camera has it (main.rs), so the
-/// reflection and lens cameras never run the march [design].
+/// reflection and code mod cameras never run the march [design].
 pub const VOLUME_LAYER: usize = 21;
 
 // --- The constants that trade cost for look, in one place [engineering choice: starting
@@ -155,46 +155,7 @@ pub const COARSE_THIN_UP_TO: f32 = 0.1;
 /// The Volumetric clouds row's choices, in its order: Off, then the levels ([`CloudLevel`]).
 pub const CLOUD_CHOICES: [&str; 4] = ["Off", "Performance", "Normal", "High"];
 
-/// The level the clouds are drawn at while the row is on [design, 2026-11-23]:
-/// the far buffer's scale (medium.rs [`crate::medium::BUFFER_SCALE`], whatever the source) and how
-/// far apart the refined march probes the support ([`VolumeInputs::probe`]). The fine step, the tile
-/// side and everything else are the same at each. Where the row was an on/off switch, on is Normal.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum CloudLevel {
-    Performance,
-    #[default]
-    Normal,
-    /// The look judged by eye on 2026-11-23 as it was.
-    High,
-}
-
-impl CloudLevel {
-    /// The name the row shows and the INI keeps ([`CLOUD_CHOICES`]).
-    pub fn name(self) -> &'static str {
-        match self {
-            CloudLevel::Performance => "Performance",
-            CloudLevel::Normal => "Normal",
-            CloudLevel::High => "High",
-        }
-    }
-
-    /// What the main pass's render size is divided by for the medium's far buffer.
-    pub fn buffer_scale(self) -> f64 {
-        match self {
-            CloudLevel::Performance => 4.0,
-            CloudLevel::Normal => 3.0,
-            CloudLevel::High => crate::medium::BUFFER_SCALE,
-        }
-    }
-
-    /// The factor on the refined march's coarse spacing ([`coarse_spacing`]).
-    pub fn probe_factor(self) -> f32 {
-        match self {
-            CloudLevel::Performance | CloudLevel::Normal => 2.0,
-            CloudLevel::High => 1.0,
-        }
-    }
-}
+pub use nvf_platform::quality_governor::CloudLevel;
 
 /// The most fine cells a block of the refined march holds (march `VC_BLOCK_MOST`): its entry or
 /// exit is bracketed by at most four halvings [engineering choice: the coarse spacing over the near
@@ -2226,7 +2187,7 @@ struct Follow {
     told_level: Option<CloudLevel>,
 }
 
-/// The weather's flat layers while the main volume draws. The scope and extra cameras see them
+/// The weather's flat layers while the main volume draws. The mods' cameras see them
 /// (#3032 decision 9), as does the water camera while its own reflected volume is warming.
 pub const FLAT_CLOUD_LAYER: usize = 20;
 
@@ -4409,7 +4370,7 @@ pub(crate) mod tests {
             assert!(f != v, "switching on, frame {frame}: one of the two each frame, flat {f} volume {v}");
         }
         assert_eq!(seen(&mut app), (false, true), "on: the volume alone");
-        assert_eq!(app.world().get::<RenderLayers>(flat), Some(&RenderLayers::layer(FLAT_CLOUD_LAYER)), "the flat layer moved for the mirror and the lens");
+        assert_eq!(app.world().get::<RenderLayers>(flat), Some(&RenderLayers::layer(FLAT_CLOUD_LAYER)), "the flat layer moved for the mirror and the mods' cameras");
         assert_ne!(app.world().get::<Visibility>(flat), Some(&Visibility::Hidden), "its weather visibility kept");
         assert!(app.world().resource::<CloudCoverWanted>().0);
         let output = app.world().resource::<MediumOutput>().clone();

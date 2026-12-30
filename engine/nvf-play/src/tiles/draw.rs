@@ -1747,7 +1747,7 @@ fn origins(ui: &Ui, menu: TileId) -> (usize, usize) {
 
 #[derive(SystemParam)]
 pub(crate) struct View<'w, 's> {
-    render_fx: Option<Res<'w, crate::codemod_p3c::Phase3cBridge>>,
+    render_fx: Option<Res<'w, crate::codemod_hooks::CodemodFxHooks>>,
     menus: Option<Res<'w, TileMenus>>,
     readability: Option<Res<'w, crate::menu_readability::MenuReadability>>,
     hud: Option<Res<'w, HudView>>,

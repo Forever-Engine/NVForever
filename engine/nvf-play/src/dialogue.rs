@@ -459,6 +459,23 @@ pub(crate) fn view_named(g: &Game, speaker: String) -> Option<MenuView> {
 
 // ---- the log ----------------------------------------------------------------------------
 
+/// The log's line for a function no system of ours answers when a condition of a
+/// dialogue line, or of a line's quest, asks for it (#9479): it reads 0, so a line only its
+/// own speaker should have can pass for everyone, or for nobody. `None` for a script's
+/// call. The trace has one such event per function and line, so each is said once. A
+/// function without a name in the catalogue goes by the opcode table's name.
+pub(crate) fn unbuilt_condition_line(opcode: &str, name: &str, unit: &str) -> Option<String> {
+    // The labels `Game::line_verdict` gives; a script's unit names its plugin first
+    // (`<plugin>|<owner>`).
+    let condition = unit.strip_prefix("INFO ").is_some_and(|i| !i.contains('|')) || (unit.starts_with("QUST ") && unit.ends_with(" dialogue"));
+    if !condition {
+        return None;
+    }
+    let known = opcode.strip_prefix("0x").and_then(|h| u32::from_str_radix(h, 16).ok()).map(fnv_game::command_opcodes::opcode_names).unwrap_or_default();
+    let name = if name == opcode { known.first().map_or(name, String::as_str) } else { name };
+    Some(format!("dialogue: a condition of {unit} asks {name} ({opcode}), which is not built: it reads 0"))
+}
+
 /// The log lines of the conversation's trace events (called for every event
 /// `script::log_event` has no line of its own for).
 pub(crate) fn log_event(data: &GameData, e: &Event) {
@@ -1280,7 +1297,7 @@ fn sync_state(
 pub struct ChoiceButton(pub usize, pub Option<ListId>);
 
 /// Hand the menu what it shows and the selection.
-pub(crate) fn draw(script: Option<Res<ScriptState>>, sim: Res<SimState>, screen: Res<DialogueScreen>, mut menu: ResMut<DialogueMenu>) {
+pub fn draw(script: Option<Res<ScriptState>>, sim: Res<SimState>, screen: Res<DialogueScreen>, mut menu: ResMut<DialogueMenu>) {
     let v = script.as_ref().and_then(|s| s.rt.as_ref()).and_then(|rt| view(&rt.game, &sim));
     if menu.view != v {
         menu.view = v;
@@ -1631,5 +1648,24 @@ mod tests {
         let hidden = view_named(&g, "Moriarty".into()).unwrap();
         assert!(!hidden.choices[0].label.contains("[Speech"));
         assert!(!hidden.choices[1].label.contains("[Speech"));
+    }
+
+    /// #9479: an unbuilt function a dialogue condition asks for is named in the log; a
+    /// script's call is not a condition.
+    #[test]
+    fn an_unbuilt_condition_function_is_named() {
+        let line = |opcode: &str, name: &str, unit: &str| unbuilt_condition_line(opcode, name, unit);
+        let said = line("0x1ABC", "MadeUpCheck", "INFO 0x01000ABC").unwrap();
+        assert!(said.contains("INFO 0x01000ABC asks MadeUpCheck (0x1ABC)"), "{said}");
+        assert!(line("0x1ABC", "MadeUpCheck", "QUST 0x01000ABD dialogue").is_some());
+        // Nameless in the catalogue: the opcode table's name, else the opcode alone.
+        let (known, code) = fnv_game::command_opcodes::opcodes().iter().find(|(_, c)| fnv_game::command_opcodes::opcode_names(**c).len() == 1).unwrap();
+        let hex = format!("0x{code:04X}");
+        assert!(line(&hex, &hex, "INFO 0x01000ABC").unwrap().to_ascii_lowercase().contains(&format!("asks {known} (")));
+        assert!(line("0xFFFFFF", "0xFFFFFF", "INFO 0x01000ABC").unwrap().contains("asks 0xFFFFFF (0xFFFFFF)"));
+        // A line's result script, a quest's script, another record's conditions.
+        for unit in ["Made.esp|INFO 0x01000ABC begin", "INFO 0x1|x", "Made.esp|SCPT 0x01000ABE", "MESG 0x01000ABF button 0"] {
+            assert_eq!(line("0x1ABC", "MadeUpCheck", unit), None, "{unit}");
+        }
     }
 }

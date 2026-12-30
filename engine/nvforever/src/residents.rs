@@ -2094,7 +2094,7 @@ impl Residents {
     /// Apply pending Code Mods 0.2 Phase 2C `ai-patrols` directives into `fnv_ai::Ai`.
     pub fn apply_codemod_ai(
         &mut self,
-        sets: Vec<(u32, u64, nvf_play::codemod_p2a::fnv_codemod::phase2c::AiOrderSpec)>,
+        sets: Vec<(u32, u64, nvf_codemods::codemod_p2a::fnv_codemod::phase2c::AiOrderSpec)>,
         clears: Vec<u32>,
     ) {
         for actor in clears {
@@ -5645,7 +5645,7 @@ type Moves<'w, 's> = (
     ResMut<'w, crate::door_fade::DoorFades>,
     MessageWriter<'w, nvf_play::world_sounds::DoorPassed>,
     Option<ResMut<'w, crate::attack_anims::AttackTravel>>,
-    Option<Res<'w, nvf_play::codemod_p4a::RootMotionOverride>>,
+    Option<Res<'w, nvf_codemods::codemod_p4a::RootMotionOverride>>,
     Option<MessageReader<'w, 's, nvf_play::combat::Knockback>>,
     Option<MessageReader<'w, 's, nvf_play::Travel>>,
     Option<ResMut<'w, nvf_play::loading::Loading>>,
@@ -6563,6 +6563,16 @@ pub(crate) mod tests {
         use super::{Clock, Residents};
         let mut residents = Residents::build(world, &[], Clock { hour: Some(12.0), days_passed: Some(1.0), rate: 0.0 }, 100.0, true).unwrap();
         residents.core.ai.add(game, actor).unwrap();
+        residents
+    }
+
+    pub(crate) fn with_undrawn_walker(world: &crate::world::WorldData, game: &fnv_game::Game<'_>, actor: FormId) -> super::Residents {
+        let mut residents = with_test_walker(world, game, actor);
+        let p = game.world.placed.get(actor).unwrap();
+        residents.core.add_resident(actor, p.base.0, false, 1.0, p.pos, String::new(), false);
+        let r = residents.core.list.iter_mut().find(|r| r.actor == actor).unwrap();
+        r.joined = true;
+        r.present = true;
         residents
     }
 

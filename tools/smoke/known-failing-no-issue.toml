@@ -21,11 +21,6 @@ labels = [
 why = "the lane's per-batch GPU stamps read 0.000 ms on the bench's card. The bounce light issues (#3009, #6471) are about the feature, not about this measurement; rtgi-live-torch-ring measures the same budget and passes"
 
 [[mark]]
-scenario = "detection-game"
-labels = ['detection: GSSettlerAM 00104F0A → the player: \w+ → detected']
-why = "sight rays stopped passing through walls on purpose; whether the original's settler detects the player here is not captured. No open detection issue asks about this scene"
-
-[[mark]]
 scenario = "combat-violet"
 labels = ['attack anims summary.*2hrattack3\.kf', "a dozen 'Violet hits the player for 44.7'"]
 why = "the first names the hip-fire clip, and she aims down the sights at that range by design (combat-ai.md §10.6), so the check needs a rewrite; the cause of the second (8 hits) was never looked at. No issue names the scenario's figures"
