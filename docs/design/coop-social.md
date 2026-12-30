@@ -197,9 +197,9 @@ A refused action is dropped and counted (`Session::guard_stats`). A guest's stat
 - Limits: a guest's blasts are rate-limited by the host's guard to a burst of 24 and
   12 a second (a volley or a thrown handful, each with a water splash beside it).
 - A placed mine goes off in the host's world alone, so its blast is sent like any other. For a guest's stand-in, the host trusts the guest's own clamped Explosives skill and Light Step flag (`Trap::Skills`, `CoopSkills::clamped`) rather than verifying them as a cheat check, since a guest's character is its own [design].
-- Known limits: destructibles' stage blasts and gas clouds' blasts stay in their own
-  game, as they do outside co-op: each game runs the destructible stages its own shots and
-  fires cause (nothing replays them), so sharing a stage blast would show it twice. The missile and Meltdown legs are covered by unit tests only.
+- A destructible's stage blast goes from the host to the guests, whose games follow the
+  host's destruction stages and set off none themselves (required feature 5574,
+  docs/spec-notes/destruction-stages.md §5). The missile and Meltdown legs are covered by unit tests only.
 - A guest's Meltdown: the guest's stand-in holds no perks, so the guest's state carries
   `more_flag::MELTDOWN` (0x10, net `VERSION` 162) while its player has the perk. For an
   Energy Weapons kill by that guest the host gives off one Meltdown explosion at the killer's
@@ -214,9 +214,10 @@ A refused action is dropped and counted (`Session::guard_stats`). A guest's stat
 
 - [design] A guest's game decides its player's hits and sends each to the host, which applies
   it to the one world's actor. A hit carries what it was beyond its damage (required
-  feature 7765 revision 1): a flag byte (a sneak attack), the ammunition of a shot or its blast, the
-  explosion a blast's hit is, the weapon poison the hit gave, and where it struck with the way
-  it was going. Nothing is carried that the host can read from its own records.
+  feature 7765 revision 1). The flag byte marks a sneak attack and, with required feature
+  5574, a gas cloud and whether it is set alight. The hit also names the ammunition of a
+  shot or its blast on an actor, the explosion, the weapon poison the hit gave, and where
+  it struck with the way it was going. The host reads the rest from its own records.
 - What the host does with it, as its own hit would: the weapon's object effect (or, for a blow
   with no weapon, the attacker's unarmed attack effect), the weapon's critical effect on a
   critical hit, a blast's object effect, the ammunition's fatigue damage (a bean bag takes
@@ -229,19 +230,23 @@ A refused action is dropped and counted (`Session::guard_stats`). A guest's stat
   the target as it is there and its own roll (`blast_knockdown`, `blast_limb_hits`). A
   guest's blast has them only with a weapon that can set that explosion off. A blast's hit
   fills the message's place with the blast's centre and its way with the push on that target,
-  for the way the body is thrown. The message's layout is the same, and a game from before
-  this drops both for a blast. Without them living knockdown points away from the shooter.
-- [design] The host checks a named round against the explosion. Without a round
-  any possible load counts. A kill or corpse gets [one shove](../spec-notes/coop-blast-shove.md)
-  from an accepted centre, using the host's explosion force and radius.
+  for the way the body is thrown. The layout is unchanged. A game that lacks the push
+  direction throws a living target away from the shooter.
+- [design] For blast effects on an actor, the host checks that the named round produces
+  the explosion. Without a round any possible load counts. A kill or corpse gets
+  [one shove](../spec-notes/coop-blast-shove.md) from an accepted centre within the
+  host's explosion radius, with the force falling to zero at the edge.
 - As before, the scripts' hit blocks read no place for a blast.
 - The host's checks (guard rules): the ammunition must be one the weapon loads; the blast
   form must be an explosion and the poison form an item a player can carry; a point must lie within
   `BLAST_REACH` (30000 units) of the guest's feet, and is only used within `HIT_POINT_REACH`
   (768 units, [design]: a large creature's reach and about a second of a fast one's run) of the
-  target, as the guest's copy of a moving actor is a little behind. A hit that fails a check
-  is dropped; a point that is too far off is dropped and the hit still lands.
-  An unresolved weapon uses unarmed bounds and loses the ammunition effects [design].
+  target, as the guest's copy of a moving actor is a little behind. The host first checks
+  a blast's damage and centre against its explosion record, allowing for perks and target
+  size. A missing centre or a failed check drops the blast hit. If only the tighter
+  `HIT_POINT_REACH` limit fails, the damage still lands without a body shove.
+  An unresolved weapon loses ammunition effects. Direct hits then use unarmed bounds,
+  while blasts keep the explosion's bounds [design].
 - An effect is only given by a weapon that can give it: a blast's effect only for a weapon
   that can set that explosion off (`blast_effect`), a poison only on a weapon that takes one
   (melee and unarmed, not a gun).
@@ -406,3 +411,44 @@ ends. Issue #7762 (superseding #6567).
   that rate limit.
 - **Wire.** One new reliable item, kind 0x17 (`nvf_coop::loot::Loot`); the setting itself needs no
   wire change. Negotiated games require feature 7762 revision 2 (see coop-net-core.md).
+
+## How a staked darts or pool match ends (#5457) [design]
+
+Each game moves only its own player's caps, so every seat has to settle alike.
+
+- **One word for all.** The board's or table's owner keeps the match, decides how its stake ended
+  and says it in its view (`coop_tables::StakeView::end`); every seat pays itself by that
+  (`stake::End::pays`):
+  - *won*: the winners share the pot;
+  - *left*: a player who left loses its stake to the others, in equal parts, rounded down;
+  - *back*: a player is gone without a word, and every player takes its own stake back.
+
+  Only the seats the stake was agreed with count, each once; an end that names no seat
+  gives every stake back, so no word of the owner's pays out more than the pot.
+- **Gone without a word** is a player out of the session after the 120 s wait, or one whose game
+  started again inside it: the new run comes from a save and never paid. The host sees a guest's
+  game start again (`Event::Restarted`: a new token, or its states count from the start) and tells
+  the other guests with a table view from that player for everyone, of one byte, the number of
+  that restart. It says them all again to a guest whose stream started again; a number heard
+  before does nothing. A guest's own message of that kind is refused.
+- **A new host run.** A host that crashed and hosts again numbers its streams from a new random
+  start, while a running one counts up by one for each Hello; so a guest finds it by itself
+  (`Event::HostNewRun`). Every staked match still open is then off, the ones between guests too:
+  what the old run was passing on is lost, and the new one may number the players anew. A
+  number within 1024 of the old one, either way, is taken for the same run (a late frame, or
+  Hellos the host heard meanwhile), so about one new run in 32 is not noticed.
+- **The owner gone.** The seats then go by what the host passed on: the owner said it left (its
+  stake is shared), its game started again or it is out of the session (every stake goes back).
+- **Close Lobby at a guest's table.** While the host has caps at stake or a
+  positive offer still open, leave the lobby running. The owner may already
+  have paid a win whose view is on the way. Finish or leave the match, then
+  ask to close again. There is no queued close to cut off the table's Leave.
+  Ending split screen still closes its private lobby immediately.
+- **The session over.** Every game takes its own stake back at once, and a guest's autosave
+  waits for it (`leave::holds_for_stake`), so the save has the caps.
+- **A lost link.** While a seated player's link is lost, a staked match takes no throw and no
+  shot, so no pot is won with a stake that may never have been paid. Leaving still works.
+- **The wire.** The table games' feature, 7767, is at revision 2: the stake in a table's view is
+  part of its contract and has a new layout, and a build that settles by itself may not share a
+  table.
+- Fillet races keep their own rules.

@@ -70,6 +70,8 @@ pub struct AimZoom {
     /// The wheel's share of a scope's Sight FOV under the Adjustable Scope Zoom tweak
     /// (0: none set, as 1); back to none when the scope goes down.
     scope_zoom: f32,
+    /// The pause menu was open last frame ([`zoom`]).
+    paused: bool,
     /// The vertical field of view (radians) that [`AimZoom::pixel_velocity_scale`] tracks:
     /// identical to `applied` for iron sights, 2D scopes, and `no_sight_zoom`, while for 3D
     /// scopes it blends smoothly toward the lens's full `sight` FOV over the zoom so
@@ -237,8 +239,8 @@ impl LensSway {
 
 impl AimZoom {
     /// Zoomed all the way down the sights: `base` unzoomed, `sight` on the camera (tests).
-    #[cfg(test)]
-    pub(crate) fn down_the_sights(base: f32, sight: f32) -> AimZoom {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn down_the_sights(base: f32, sight: f32) -> AimZoom {
         AimZoom { blend: 1.0, aimed: true, sight: Some(sight), base: Some(base), main: 1.0, applied: Some(sight), told: true, ..AimZoom::default() }
     }
 }
@@ -252,14 +254,14 @@ impl Plugin for AimZoomPlugin {
 }
 
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
-pub(crate) fn zoom(
+pub fn zoom(
     time: Res<Time<Real>>,
-    state: Res<State<PlayState>>,
+    (state, paused): (Res<State<PlayState>>, Option<Res<crate::pause::Paused>>),
     control: Res<PlayerControl>,
     anim: Res<WeaponAnim>,
     combat: Option<Res<Combat>>,
     script: Option<Res<crate::script::ScriptState>>,
-    (free, photo, vats, kill_cam): (Option<Res<FreeCam>>, Option<Res<crate::photo_mode::PhotoMode>>, Option<Res<crate::vats_mode::VatsMode>>, Option<Res<crate::kill_cam::KillCam>>),
+    (free, photo, vats, kill_cam): (Option<Res<FreeCam>>, Option<Res<crate::camera_hooks::PhotoModeState>>, Option<Res<crate::vats_mode::VatsMode>>, Option<Res<crate::camera_hooks::KillCamState>>),
     mut z: ResMut<AimZoom>,
     mut scope: ResMut<Scope>,
     lens: Res<Scope3d>,
@@ -267,7 +269,7 @@ pub(crate) fn zoom(
     inertia: Option<Res<crate::inertia::MovementInertia>>,
     mut cams: Query<&mut Projection, With<PlayerCamera>>,
     tweaks: Option<Res<crate::tweaks::TweakSettings>>,
-    (consumed, fx): (Option<Res<crate::codemod_p2b::ControlConsumeState>>, Option<Res<crate::codemod_p3c::Phase3cBridge>>),
+    (consumed, fx): (Option<Res<crate::codemod_hooks::ControlConsumeState>>, Option<Res<crate::codemod_hooks::CodemodFxHooks>>),
     scroll: Option<Res<bevy::input::mouse::AccumulatedMouseScroll>>,
 ) {
     let Ok(mut proj) = cams.single_mut() else { return };
@@ -280,6 +282,14 @@ pub(crate) fn zoom(
     if z.applied != Some(seen) {
         z.base = Some(seen);
         z.applied = None;
+    }
+    // Under the pause menu the zoom and the scope stay as they were, as the rest of the
+    // picture does (#10249). They run on the real clock and the menu lets go of the aim, so
+    // the view widened behind the menu from its first frame on. The frame that closes the
+    // menu still has the menu's state: held too, or a scope blinked off for it.
+    let menu = paused.is_some_and(|p| p.0);
+    if (std::mem::replace(&mut z.paused, menu) || menu) && !photo.as_deref().is_some_and(|p| p.on) {
+        return;
     }
     let classic_vats = vats.as_deref().is_some_and(crate::vats_mode::VatsMode::classic_holds_aim);
     let playing = *state.get() == PlayState::Playing
@@ -502,6 +512,47 @@ mod tests {
         app.world_mut().resource_mut::<PlayerControl>().aiming = false;
         app.update();
         assert!(!app.world().resource::<Scope>().on);
+    }
+
+    #[test]
+    fn the_pause_menu_holds_the_zoom_and_the_scope() {
+        // #10249: opened part-way through the zoom and at its end, with the plain picture and
+        // the 3D lens.
+        for lens_3d in [false, true] {
+            for frames in [3, 12] {
+                let mut app = scoped_app(lens_3d);
+                app.init_resource::<crate::pause::Paused>();
+                for _ in 0..frames {
+                    app.update();
+                }
+                let seen = |app: &mut App| {
+                    let mut q = app.world_mut().query::<&Projection>();
+                    let Projection::Perspective(p) = q.single(app.world()).unwrap() else { panic!() };
+                    let fov = p.fov;
+                    (fov, app.world().resource::<AimZoom>().blend, app.world().resource::<Scope>().clone())
+                };
+                // The frame the menu is asked for in: the state changes with the next.
+                app.world_mut().resource_mut::<crate::pause::Paused>().0 = true;
+                app.world_mut().resource_mut::<NextState<PlayState>>().set(PlayState::Menu);
+                let before = seen(&mut app);
+                assert!(before.0 < vertical_fov(75.0), "zoomed");
+                for frame in 0..10 {
+                    app.world_mut().resource_mut::<PlayerControl>().drop_aim();
+                    app.update();
+                    assert_eq!(seen(&mut app), before, "frame {frame}");
+                }
+                // The frame that closes it, still in the menu's state.
+                app.world_mut().resource_mut::<crate::pause::Paused>().0 = false;
+                app.update();
+                assert_eq!(seen(&mut app), before, "the closing frame");
+                // Back in play with Block let go it zooms out.
+                app.world_mut().resource_mut::<NextState<PlayState>>().set(PlayState::Playing);
+                for _ in 0..20 {
+                    app.update();
+                }
+                assert_eq!(seen(&mut app), (vertical_fov(75.0), 0.0, Scope::default()));
+            }
+        }
     }
 
     #[test]

@@ -109,6 +109,16 @@ them, as short records on an optional kind 32 lane ([coop-net-core](coop-net-cor
   tags use the same death count. If several pushes combine in that frame,
   the whole report uses tag 8. The reliable death and resting pose still reach
   older guests. A death with neither a shove nor a hit location needs no act.
+- A guest moves a body that died in sight to the host's place only while nobody there sees it
+  (`replication::corpses_in`): where it lies and where it goes both out of every camera's view
+  for half a second, and the body not being looted. One the guest carried stays where it was
+  put down until the host's body moves: the host is not told of a carried body, so each game
+  has it in its own place then. A piece shot off on the guest stays where it lies, and a body
+  in other pieces than the host's stays as it fell. One drawn dead, or drawn alive for less
+  than a second, can take the host's pose as soon as nobody is looting it.
+- [design] The host's rest already includes the fall and its blow. The guest puts it back
+  asleep without lifting or dropping it to fit local ground. A later hit, grab or scripted
+  move can move it again. A new destination starts its own half second out of view.
 
 ## Knockdowns that throw
 

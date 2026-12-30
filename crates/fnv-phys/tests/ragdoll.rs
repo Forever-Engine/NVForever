@@ -62,6 +62,15 @@ fn start<'a>(form_id: u32, ragdoll: &'a Arc<Ragdoll>, nodes: &'a [Iso]) -> Ragdo
     RagdollStart { form_id, ragdoll, scale: 1.0, nodes, velocity: [0.0; 3], parts: &[], asleep: false }
 }
 
+/// A hollow box of triangles, `h` from its centre to each side.
+fn box_shell(h: f32) -> Shape {
+    let vertices = (0..8).map(|i| [0, 1, 2].map(|b| if i >> b & 1 == 1 { h } else { -h })).collect();
+    // The corners of each side, around it.
+    let sides = [[0u32, 1, 3, 2], [4, 5, 7, 6], [0, 1, 5, 4], [2, 3, 7, 6], [0, 2, 6, 4], [1, 3, 7, 5]];
+    let triangles: Vec<_> = sides.iter().flat_map(|q| [[q[0], q[1], q[2]], [q[0], q[2], q[3]]]).collect();
+    Shape::TriMesh { vertices, materials: vec![0; triangles.len()], triangles }
+}
+
 fn nodes(w: &PhysWorld, id: u32) -> Vec<Iso> {
     w.ragdoll_nodes(id).unwrap().into_iter().map(|b| b.map(|b| Iso { translation: b.translation, rotation: b.rotation }).unwrap()).collect()
 }
@@ -662,6 +671,81 @@ fn a_blast_without_an_impulse_neither_wakes_nor_reports_a_body() {
     assert!(w.ragdoll_speed(7).unwrap().0 < 0.01);
 }
 
+/// Which bodies still belong to the trunk (part 0) after dismemberment, and which lie apart:
+/// an uncut ragdoll is one part, and so is a body its stored joints never held (#9270).
+#[test]
+fn a_severed_part_is_told_from_the_trunk() {
+    use fnv_phys::ragdoll::cut_parts;
+    let rag = figure();
+    assert_eq!(cut_parts(&rag, &[]), vec![0; 7]);
+    // The neck (joint 1): the head alone.
+    assert_eq!(cut_parts(&rag, &[1]), vec![0, 0, 1, 0, 0, 0, 0]);
+    // And the left hip (joint 2): the thigh with its calf, still joined to each other.
+    assert_eq!(cut_parts(&rag, &[1, 2]), vec![0, 0, 1, 2, 2, 0, 0]);
+    // The knee of that severed leg too: two pieces.
+    assert_eq!(cut_parts(&rag, &[2, 3]), vec![0, 0, 0, 1, 2, 0, 0]);
+    // The trunk is the heaviest body's side (the chest), not the first body's.
+    assert_eq!(cut_parts(&rag, &[0]), vec![1, 0, 0, 1, 1, 1, 1]);
+    // A head no joint holds in the data is not a severed one.
+    let mut loose = (*rag).clone();
+    loose.joints.remove(1);
+    assert_eq!(cut_parts(&loose, &[]), vec![0; 7]);
+    assert_eq!(cut_parts(&Ragdoll { bodies: vec![], joints: vec![], problems: vec![] }, &[]), Vec::<usize>::new());
+}
+
+/// A severed leg under the ground is raised alone, stopped and whole, and lands; the corpse
+/// it came from stays where it lies (#9270).
+#[test]
+fn a_severed_part_is_raised_without_the_corpse() {
+    let mut w = ground();
+    let rag = figure();
+    let lying = Iso { translation: [0.0, 0.0, 12.0], rotation: [1.0, 0.0, 0.0, 0.0, 0.0, -1.0, 0.0, 1.0, 0.0] };
+    let poses: Vec<Iso> = rag
+        .bodies
+        .iter()
+        .enumerate()
+        .map(|(i, b)| {
+            let mut p = lying.compose(&b.rest());
+            if i == 3 || i == 4 {
+                p.translation[0] += 300.0;
+                p.translation[2] -= 200.0;
+            }
+            p
+        })
+        .collect();
+    w.add_ragdoll(&start(0x10, &rag, &poses));
+    assert_eq!(w.cut_ragdoll(0x10, &[3, 4]), 1);
+    for _ in 0..10 {
+        w.step();
+    }
+    let before = nodes(&w, 0x10);
+    assert!(before[3].translation[2] < -190.0, "the leg falls under the ground: {:?}", before[3].translation);
+    for up in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, -5.0, 0.0] {
+        assert_eq!(w.raise_ragdoll_bodies(0x10, &[3, 4], up), 0, "{up}");
+    }
+    assert!(nodes(&w, 0x10).iter().zip(&before).all(|(a, b)| a.translation == b.translation), "left where they were");
+    assert_eq!(w.raise_ragdoll_bodies(0x10, &[3, 4], 230.0), 2);
+    let after = nodes(&w, 0x10);
+    for (i, (a, b)) in after.iter().zip(&before).enumerate() {
+        let up = if i == 3 || i == 4 { 230.0 } else { 0.0 };
+        assert!((a.translation[2] - b.translation[2] - up).abs() < 1e-2, "body {i}: {:?} from {:?}", a.translation, b.translation);
+    }
+    let still = w.ragdoll_nodes(0x10).unwrap()[3].unwrap();
+    assert_eq!(still.linvel, [0.0; 3], "stopped, not falling on");
+    for _ in 0..120 {
+        w.step();
+    }
+    let landed = nodes(&w, 0x10);
+    for (i, p) in landed.iter().enumerate() {
+        assert!(p.translation[2] > 0.0 && p.translation[2] < 45.0, "body {i} at {:?}", p.translation);
+    }
+    assert!(rag.joints[3].pivot_gap(&landed[4], &landed[3]) < 1.5, "the knee holds");
+    // Held at rest it is not moved.
+    assert!(w.set_ragdoll_at_rest(0x10));
+    assert_eq!(w.raise_ragdoll_bodies(0x10, &[3, 4], 230.0), 0);
+    assert_eq!(w.raise_ragdoll_bodies(0x99, &[0], 230.0), 0);
+}
+
 /// A throw told after the fall moves the whole body, not one limb.
 #[test]
 fn a_fallen_ragdoll_is_thrown_whole() {
@@ -877,6 +961,34 @@ fn an_object_ragdoll_swings_from_its_fixed_anchor() {
         assert!((n[1].translation[2] - 300.0).abs() < 1e-3, "the anchor stays: {:?}", n[1].translation);
     }
     assert!(lowest < 260.0, "the arm swung down: lowest end at z {lowest}");
+}
+
+/// #10116: a chain whose top link starts inside the fixed body its own reference keeps (a
+/// hollow mesh, as the game's are) falls free of it, and still lands on the ground; inside
+/// another reference's body it is held as before.
+#[test]
+fn an_object_ragdoll_falls_out_of_its_own_fixed_body() {
+    const CHAIN: u32 = 0x0010_0AAA;
+    let run = |around: u32| {
+        let mut w = ground();
+        let mut mount = body("mount", box_shell(8.0), 0.0, [0.0; 3]).object;
+        mount.motion = Motion::Static;
+        w.add_ref(&RefPose { form_id: around, position: [0.0, 0.0, 300.0], rotation: Iso::IDENTITY.rotation, scale: 1.0 }, &[mount]);
+        let mut link = body("link", Shape::Sphere { radius: 5.0 }, 5.0, [0.0, 0.0, 300.0]);
+        let mut weight = body("weight", Shape::Sphere { radius: 10.0 }, 100.0, [0.0, 0.0, 270.0]);
+        (link.object.motion, weight.object.motion) = (Motion::Dynamic, Motion::Dynamic);
+        let rag = Arc::new(Ragdoll { bodies: vec![link, weight], joints: vec![joint(0, 1, [0.0, 0.0, -30.0], [0.0; 3], JointKind::Ball)], problems: vec![] });
+        let rest: Vec<Iso> = rag.bodies.iter().map(|b| b.rest()).collect();
+        w.add_object_ragdoll(&start(CHAIN, &rag, &rest));
+        for _ in 0..90 {
+            w.step();
+        }
+        nodes(&w, CHAIN)[1].translation[2]
+    };
+    let own = run(CHAIN);
+    assert!((0.0..60.0).contains(&own), "the weight lies on the ground: z {own}");
+    let other = run(0x0010_0BBB);
+    assert!(other > 200.0, "held up by another reference's body: z {other}");
 }
 
 /// A placed object's joint that starts outside its limits (the swinging log's rear chain
@@ -1914,4 +2026,28 @@ fn a_corpse_on_a_floor_is_freed_of_nothing() {
         }
     }
     assert!(lowest(&w, &rag) > 59.0);
+}
+
+/// A resting pair keeps its last solver contacts (rapier count-clears only the pair's
+/// solver hint when the bodies sleep), so the stats must count only pairs with a
+/// dynamic awake side: asleep corpses add no solver load.
+#[test]
+fn stats_count_solver_contacts_of_awake_bodies_only() {
+    let mut w = ground();
+    let rag = figure();
+    let lean = Iso { translation: [100.0, 100.0, 6.0], rotation: { let (s, c) = 0.12f32.sin_cos(); [1.0, 0.0, 0.0, 0.0, c, -s, 0.0, s, c] } };
+    let poses: Vec<Iso> = rag.bodies.iter().map(|b| lean.compose(&b.rest())).collect();
+    w.add_ragdoll(&start(0x10, &rag, &poses));
+    let mut saw_awake = false;
+    for _ in 0..(20.0 * 60.0) as usize {
+        w.step();
+        saw_awake |= w.dynamic_bodies_awake() > 0 && w.stats().solver_contacts > 0;
+        if w.ragdoll_asleep(0x10) {
+            break;
+        }
+    }
+    assert!(saw_awake, "the falling figure reports its contacts");
+    assert!(w.ragdoll_asleep(0x10), "the figure comes to rest");
+    let s = w.stats();
+    assert_eq!((s.contact_pairs, s.manifolds, s.solver_contacts), (0, 0, 0), "an asleep pair holds no solver load");
 }

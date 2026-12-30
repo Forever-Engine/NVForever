@@ -715,7 +715,7 @@ fn keys(
     mut moved: MessageReader<bevy::window::CursorMoved>,
     mut asked: MessageReader<RecipeInput>,
     mut commands: Commands,
-    (mut normal,preferences,mut p2b_hooks):(crate::menu::normal_services::Commits,crate::maintenance_touch::Requests,Option<ResMut<crate::codemod_p2b::Phase2bEventQueue>>),
+    (mut normal,preferences,mut p2b_hooks):(crate::menu::normal_services::Commits,crate::maintenance_touch::Requests,Option<ResMut<crate::codemod_hooks::Phase2bEventQueue>>),
 ) {
     let keys = keys.snapshot();
     let asked: Vec<RecipeInput> = asked.read().copied().collect();
@@ -1047,7 +1047,7 @@ fn make_recipe(
     times: u32,
     sounds: &mut MessageWriter<UiSound>,
     corner: Option<&mut crate::corner_messages::CornerMessages>,
-    p2b_hooks: Option<&mut crate::codemod_p2b::Phase2bEventQueue>,
+    p2b_hooks: Option<&mut crate::codemod_hooks::Phase2bEventQueue>,
 ) {
     let made = crate::script::with_world(rt, sim, |rt| {
         let skill = recipe.skill.map_or(0.0, |(av, _)| fnv_game::functions::actor_value_capped(&mut rt.game, FormId::PLAYER_REF, av));
@@ -1105,8 +1105,8 @@ fn make_recipe(
                     rt.game.item_crafted(i, i64::from(k));
                 }
             });
-            if let Some(q) = p2b_hooks.filter(|q| q.wants(crate::codemod_p2b::Phase2bHook::Craft)) {
-                q.push(crate::codemod_p2b::Phase2bEvent::Craft {
+            if let Some(q) = p2b_hooks.filter(|q| q.wants(crate::codemod_hooks::Phase2bHook::Craft)) {
+                q.push(crate::codemod_hooks::Phase2bEvent::Craft {
                     recipe: recipe.form,
                     outputs: added.clone(),
                     times,
@@ -1845,8 +1845,8 @@ mod tests {
             f
         };
         for f in [face(24.0, 26.0, 1.0), face(22.0, 22.0, 1.0), face(22.0, 22.0, 1.5)] {
-            let height = recipe_row_height(&f, ".308 Round");
-            let base = row_text_top(&f, ".308 Round", height) + f.font.size * 0.8 * f.scale;
+            let height = recipe_row_height(&f, ".291 Round");
+            let base = row_text_top(&f, ".291 Round", height) + f.font.size * 0.8 * f.scale;
             // The capitals' middle on the box's, inside its border.
             assert!((base - 11.0 * f.scale - (height / 2.0 - LINE)).abs() < 1e-4, "{base} in {height}");
         }
@@ -2048,7 +2048,7 @@ mod tests {
     #[test]
     fn a_label_says_how_many_are_made_once() {
         let r = |name: &str, n: i32| RecipeDef { name: name.into(), outputs: vec![(FormId(1), n)], ..Default::default() };
-        assert_eq!(label(&r("Antivenom", 2)), "Antivenom (2)");
+        assert_eq!(label(&r("Sting-Eze", 2)), "Sting-Eze (2)");
         assert_eq!(label(&r("Conversion, Fission Battery to SEC (25)", 25)), "Conversion, Fission Battery to SEC (25)");
         assert_eq!(label(&r("Battle Brew", 1)), "Battle Brew");
         assert_eq!(label(&r("Negated Output", -5)), "Negated Output");

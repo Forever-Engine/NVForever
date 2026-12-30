@@ -1150,7 +1150,7 @@ impl Game<'_> {
         let seen_by: Vec<FormId> = self.crime_witnesses().into_iter().filter(|&w| w != victim).collect();
         // The victim's allies and friends that ignore crime say MurderNoCrime (#974).
         for w in self.crime_ignorers() {
-            if w != victim && matches!(self.reaction_to(w, victim), ALLY | FRIEND) {
+            if w != victim && matches!(self.own_reaction(w, victim), ALLY | FRIEND) {
                 self.say_no_crime(w, Kind::Murder);
             }
         }
@@ -1158,7 +1158,7 @@ impl Game<'_> {
         // A witness who cares, turned now or a crime enemy already.
         let mut cared = false;
         for &w in &seen_by {
-            if matches!(self.reaction_to(w, victim), ALLY | FRIEND) {
+            if matches!(self.own_reaction(w, victim), ALLY | FRIEND) {
                 cared = true;
                 if self.turn_on_player(w, Kind::Murder) {
                     hostile.push(w);
@@ -1683,9 +1683,9 @@ pub const ASSAULT_ALARM_REACH: f32 = 1900.0;
 /// FormID order could stand in an unloaded cell across the map, or ignore crime, and the
 /// members by the player stayed calm). The first of them is the crime's victim and says
 /// Assault; the others turn with it. The combat-group alarm is not relied on to reach
-/// them: it spreads [`crate::combat_group::ALARM_RADIUS`] (9,216 units) from a fighter
-/// in the high process, far past the members check 241 saw stay out, and only once that
-/// fighter starts fighting.
+/// them: it spreads [`crate::game::Game::alarm_reach`] (1,500 units in an interior) from
+/// a fighter in the high process, not from the player, and only once that fighter starts
+/// fighting.
 ///
 /// With a faction given and no such member, nobody is the victim and nothing happens:
 /// the caller is no member, so it is never picked [documented: the wiki's "an NPC in the
