@@ -29,8 +29,9 @@ Giant Radscorpion: record 60, 24 hits, 24 blows
   DT 200: lost [12.0] on 4 | rule 12.00
 
 Deathclaw: record 125, 24 hits, 28 blows
-  pace by the game's clock, 19 gaps: average 1.20 s, median 0.98 (0.97-1.53)
-  pace in real time, 19 gaps: average 1.21 s, median 0.97 (0.97-1.53); the clock ran 1.00 times as fast
+  pace by the game's clock, 27 gaps: average 1.37 s, median 1.52 (0.97-2.16)
+  pace in real time, 27 gaps: average 1.37 s, median 1.51 (0.97-2.16); the clock ran 1.00 times as fast
+  only between two blows that both hit, 19 gaps: average 1.20 s
   blows without a hit, at distance: [362, 357, 358, 348]
   DT 0: lost [125.0] on 2 | rule 125.00
   DT 0 critical: lost [250.0] on 2 | rule 250.00
@@ -63,8 +64,9 @@ Gecko: record 30, 24 hits, 24 blows
   DT 200: lost [6.0] on 4 | rule 6.00
 
 Green Gecko: record 75, 24 hits, 25 blows
-  pace by the game's clock, 22 gaps: average 1.19 s, median 1.02 (0.53-2.98)
-  pace in real time, 22 gaps: average 1.19 s, median 1.02 (0.53-2.98); the clock ran 1.00 times as fast
+  pace by the game's clock, 24 gaps: average 1.17 s, median 1.02 (0.36-2.98)
+  pace in real time, 24 gaps: average 1.17 s, median 1.02 (0.35-2.98); the clock ran 1.00 times as fast
+  only between two blows that both hit, 22 gaps: average 1.19 s
   blows without a hit, at distance: [203]
   DT 0: lost [75.0] on 3 | rule 75.00
   DT 0 critical: lost [150.0] on 1 | rule 150.00

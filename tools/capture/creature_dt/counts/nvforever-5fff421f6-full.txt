@@ -29,8 +29,9 @@ Giant Radscorpion: record 60, 24 hits, 24 blows
   DT 200: lost [12.0] on 4 | rule 12.00
 
 Deathclaw: record 125, 24 hits, 27 blows
-  pace by the game's clock, 20 gaps: average 1.22 s, median 0.97 (0.92-1.88)
-  pace in real time, 20 gaps: average 1.22 s, median 0.97 (0.93-1.89); the clock ran 1.00 times as fast
+  pace by the game's clock, 26 gaps: average 1.40 s, median 1.45 (0.92-2.32)
+  pace in real time, 26 gaps: average 1.40 s, median 1.45 (0.93-2.32); the clock ran 1.00 times as fast
+  only between two blows that both hit, 20 gaps: average 1.22 s
   blows without a hit, at distance: [253, 271, 240]
   DT 0: lost [125.0] on 2 | rule 125.00
   DT 0 critical: lost [250.0] on 2 | rule 250.00

@@ -1391,25 +1391,28 @@ attack: its damage again). What each part of it was seen on:
   NVForever it read 0. SetAV to 0 before the armor went on left the original's player with no DT
   from it (60 a hit, no wear); NVForever's kept it (35).
 
-Pace of the landed blows, average seconds by the game's own clock (times between two blows in
-a row that both hit). The original's clock ran 1.31 to 1.39 times as fast as real time at 99
+Pace: average seconds by the game's own clock from the start of one attack to the start of the
+next, whether it hit or not. The original's clock ran 1.31 to 1.39 times as fast as real time at 99
 frames a second, NVForever's as fast as real time, so real times do not compare:
 
-| Creature | Original | NVForever 0.10.2 | NVForever 5fff421f6 |
+| Creature | Original, one figure per run | NVForever 0.10.2 | NVForever 5fff421f6 |
 |---|---|---|---|
 | Gecko | 2.47 (11 gaps), 2.70 (23), 2.64 (23), 2.39 (11) | 1.11 (23) | 1.13 (23) |
-| Giant radscorpion | 2.70 (9), 2.44 (19), 2.64 (19), 2.76 (10) | 1.44 (23) | 1.79 (23) |
-| Deathclaw | 1.82 (22), 1.75 (23) | 1.20 (19) | 1.22 (20) |
+| Giant radscorpion | 2.78 (13), 2.39 (27), 2.52 (27), 2.65 (12) | 1.44 (23) | 1.79 (23) |
+| Deathclaw | 1.76 (24), 1.75 (23) | 1.37 (27) | 1.40 (26) |
 | Spore carrier | 1.41 (23), 1.44 (23), 1.35 (23) | 1.08 (23) | 1.10 (23) |
 | Cazador | 1.80 (23), 1.76 (23) | 0.98 (23) | 1.52 (23) |
-| Green gecko | 2.34 (15), 2.13 (11) | 1.19 (22) | 1.76 (23) |
+| Green gecko | 1.74 (31), 1.29 (35) | 1.17 (24) | 1.76 (23) |
 
-[observed]; each figure is one run's average, NVForever's of one run each. The original's first `full`
-run is left out, since it did not log the clock; its real times were shorter for the deathclaw and green
-gecko (1.13 and 1.24 s, against 1.26 to 1.31 and 1.54 to 1.69 later), so single runs differ. In armor, by the clock, the original's
+[observed], one run each for NVForever. The original's first `full` run did not log the clock and is
+left out. The original's green gecko often strikes twice within 0.5 to 0.8 s, and the second blow
+often misses the player its first one pushed away: 8 of 32 and 12 of 36 blows missed, in
+NVForever 1 of 25 and none of 24. So a pace taken only between two blows that both hit drops most of
+those short gaps and reads much too long for it (2.34 and 2.13 s). In armor the original's
 deathclaw averaged 2.10 (7 gaps) and the radscorpion 2.39 (9). 5fff421f6 has the pause after a
 run of blows (#10161); in its armor run the radscorpion averaged 1.81 (9 gaps) against 1.34 (9)
-in 0.10.2's, the deathclaw 1.21 (7) against 1.24 (6). These are few gaps, so a first reading (#9452).
+in 0.10.2's, the deathclaw 1.21 (7) against 1.39 (8). These are few gaps, and the green gecko's two
+runs differ widely, so a first reading (#9452).
 
 Not covered: explosions, fire, plasma and named resistances; targets other than the player; DR
 above 70; NVForever at 10, 20 and 40 % condition or at any DR but 30; creatures' ranged attacks and

@@ -36,15 +36,17 @@ Giant Radscorpion Hard DR 30: record 60, 9 hits, 9 blows
   DT 200 DR 30: lost [18.0] on 3 | rule 18.00 (DT first 18.00; if DR also cut the minimum 12.60) (difficulty before armor 18.00)
 
 Giant Radscorpion: record 60, 12 hits, 14 blows
-  pace by the game's clock, 9 gaps: average 2.70 s, median 2.37 (2.05-4.03)
-  pace in real time, 9 gaps: average 1.99 s, median 1.72 (1.50-2.97); the clock ran 1.36 times as fast
+  pace by the game's clock, 13 gaps: average 2.78 s, median 2.39 (2.05-4.28)
+  pace in real time, 13 gaps: average 2.04 s, median 1.77 (1.50-3.14); the clock ran 1.36 times as fast
+  only between two blows that both hit, 9 gaps: average 2.70 s
   blows without a hit, at distance: [499, 206]
   DT 0: lost [60.0] on 12 | rule 60.00
 
 Giant Radscorpion worn: record 60, 10 hits, 12 blows
   NOT VALID: the armor worn gave no DT and did not wear
-  pace by the game's clock, 7 gaps: average 2.32 s, median 2.31 (2.10-2.78)
-  pace in real time, 7 gaps: average 1.70 s, median 1.70 (1.55-2.03); the clock ran 1.37 times as fast
+  pace by the game's clock, 11 gaps: average 2.33 s, median 2.22 (1.36-3.92)
+  pace in real time, 11 gaps: average 1.71 s, median 1.62 (1.00-2.92); the clock ran 1.36 times as fast
+  only between two blows that both hit, 7 gaps: average 2.32 s
   blows without a hit, at distance: [506, 200]
   t 112.4 lost 60.00, DT read 0, DR 0, DT that fits 0.00, body 649.35, head 99.90
   t 116.7 lost 60.00, DT read 0, DR 0, DT that fits 0.00, body 649.35, head 99.90, worn by 0.00 and 0.00
@@ -59,8 +61,9 @@ Giant Radscorpion worn: record 60, 10 hits, 12 blows
 
 Deathclaw worn: record 125, 8 hits, 9 blows
   NOT VALID: the armor worn gave no DT and did not wear
-  pace by the game's clock, 6 gaps: average 1.96 s, median 1.72 (0.97-3.72)
-  pace in real time, 6 gaps: average 1.47 s, median 1.30 (0.72-2.81); the clock ran 1.33 times as fast
+  pace by the game's clock, 8 gaps: average 1.71 s, median 1.47 (0.97-3.72)
+  pace in real time, 8 gaps: average 1.29 s, median 1.12 (0.70-2.81); the clock ran 1.33 times as fast
+  only between two blows that both hit, 6 gaps: average 1.96 s
   blows without a hit, at distance: [296]
   t 135.5 lost 125.00, DT read 0, DR 0, DT that fits 0.00, body 649.35, head 99.90
   t 138.1 lost 250.00 critical, DT read 0, DR 0, DT that fits 0.00, body 649.35, head 99.90, worn by 0.00 and 0.00
@@ -82,8 +85,9 @@ Giant Radscorpion worn out: record 60, 5 hits, 5 blows
   t 158.4 lost 60.00, DT read 0, DR 0, DT that fits 0.00, body 195.00, head 30.00, worn by 0.00 and 0.00
 
 Giant Radscorpion Hard: record 60, 12 hits, 15 blows
-  pace by the game's clock, 9 gaps: average 2.55 s, median 2.44 (1.80-3.92)
-  pace in real time, 9 gaps: average 1.89 s, median 1.81 (1.33-2.92); the clock ran 1.35 times as fast
+  pace by the game's clock, 14 gaps: average 2.37 s, median 2.33 (1.39-3.92)
+  pace in real time, 14 gaps: average 1.76 s, median 1.73 (1.03-2.92); the clock ran 1.35 times as fast
+  only between two blows that both hit, 9 gaps: average 2.55 s
   blows without a hit, at distance: [183, 205, 207]
   DT 0: lost [90.0] on 3 | rule 90.00 (difficulty before armor 90.00)
   DT 20: lost [60.0] on 3 | rule 60.00 (difficulty before armor 70.00)

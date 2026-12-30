@@ -4,8 +4,9 @@ Usage: python analyze.py LOG [LOG ...]
 
 The rule, before the body part and difficulty: max(D x (1 - DR) - DT, 0.2 x D), D doubled on a critical (a creature's own
 attack). With DR above 0 the other order, max((D - DT) x (1 - DR), 0.2 x D), is printed too.
-A blow is the start of an attack; it landed when a hit follows before the next blow. The pace is the time between two landed
-blows in a row, so the walks after a miss are left out. Averages, since some creatures strike in bursts with pauses between.
+A blow is the start of an attack; it landed when a hit follows before the next blow. The pace is the time from one attack's start
+to the next one's, whether they hit or not. The second line counts only two blows in a row that both hit: it runs long for a
+creature that often misses the quick second blow of a pair (the green gecko), so don't compare creatures by it. Averages, since some creatures strike in bursts with pauses between.
 A case that measured nothing, or not what its name says, is marked NOT VALID with the reason.
 """
 import statistics as st
@@ -71,12 +72,12 @@ def not_valid(c):
 
 
 def gaps(c):
-    """Between landed blows in a row: real seconds, seconds of the game's clock (none in the first version's logs). And the blows that missed."""
+    """Between two blows in a row: real seconds, seconds of the game's clock (none in the first version's logs), both hit. And the blows that missed."""
     w = c["blows"]
     ends = [x["t"] for x in w[1:]] + [float("inf")]
     landed = [any(x["t"] <= h["t"] < e for h in c["hits"]) for x, e in zip(w, ends)]
-    pairs = [(x, y) for x, y, a, b in zip(w, w[1:], landed, landed[1:]) if a and b]
-    return ([y["t"] - x["t"] for x, y in pairs], [y["clock"] - x["clock"] for x, y in pairs if x["clock"] is not None],
+    pairs = list(zip(w, w[1:]))
+    return ([y["t"] - x["t"] for x, y in pairs], [y["clock"] - x["clock"] for x, y in pairs if x["clock"] is not None], [a and b for a, b in zip(landed, landed[1:])],
             [round(x["far"]) for x, a in zip(w, landed) if not a])
 
 
@@ -90,11 +91,14 @@ def report(c):
     if not_valid(c):
         print(f"  NOT VALID: {not_valid(c)}")
     guns = c["name"].startswith("gun ")
-    real, clock, missed = ([], [], []) if guns else gaps(c)   # shots come in bursts: no pace to read
+    real, clock, both, missed = ([], [], [], []) if guns else gaps(c)   # shots come in bursts: no pace to read
     if clock:
         print(f"  pace by the game's clock, {len(clock)} gaps: {spread(clock)}")
     if real:
         print(f"  pace in real time, {len(real)} gaps: {spread(real)}" + (f"; the clock ran {sum(clock) / sum(real):.2f} times as fast" if clock else ""))
+    hits_only = [x for x, b in zip(clock or real, both) if b]
+    if missed and hits_only:
+        print(f"  only between two blows that both hit, {len(hits_only)} gaps: average {st.mean(hits_only):.2f} s")
     if missed:
         print(f"  blows without a hit, at distance: {missed}")
     if c["small"]:

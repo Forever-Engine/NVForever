@@ -26,8 +26,9 @@ Giant Radscorpion worn 40: record 60, 2 hits, 2 blows
   t 28.2 lost 37.00, DT read 23, DR 0, DT that fits 23.00, body 243.90, head 40.00, worn by 8.05 and 0.00
 
 Giant Radscorpion wear by DT: record 60, 14 hits, 15 blows
-  pace by the game's clock, 12 gaps: average 2.57 s, median 2.45 (2.11-3.67)
-  pace in real time, 12 gaps: average 1.91 s, median 1.83 (1.56-2.80); the clock ran 1.34 times as fast
+  pace by the game's clock, 14 gaps: average 2.50 s, median 2.41 (1.78-3.67)
+  pace in real time, 14 gaps: average 1.86 s, median 1.80 (1.33-2.80); the clock ran 1.34 times as fast
+  only between two blows that both hit, 12 gaps: average 2.57 s
   blows without a hit, at distance: [197]
   t 33.0 lost 35.00, DT read 25, DR 0, DT that fits 25.00, body 641.30, head 99.90
   t 34.8 lost 35.00, DT read 25, DR 0, DT that fits 25.00, body 633.25, head 99.90, worn by 8.05 and 0.00

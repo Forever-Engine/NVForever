@@ -29,8 +29,9 @@ Giant Radscorpion: record 60, 24 hits, 24 blows
   DT 200: lost [12.0] on 4 | rule 12.00
 
 Deathclaw: record 125, 24 hits, 25 blows
-  pace by the game's clock, 22 gaps: average 1.28 s, median 0.97 (0.97-1.88)
-  pace in real time, 22 gaps: average 1.28 s, median 0.97 (0.97-1.89); the clock ran 1.00 times as fast
+  pace by the game's clock, 24 gaps: average 1.33 s, median 1.20 (0.97-1.90)
+  pace in real time, 24 gaps: average 1.33 s, median 1.20 (0.97-1.90); the clock ran 1.00 times as fast
+  only between two blows that both hit, 22 gaps: average 1.28 s
   blows without a hit, at distance: [230]
   DT 0: lost [125.0] on 2 | rule 125.00
   DT 0 critical: lost [250.0] on 2 | rule 250.00
@@ -106,8 +107,9 @@ Giant Radscorpion worn: record 60, 10 hits, 10 blows
   t 277.6 lost 35.00, DT read 0, DR 0, DT that fits 25.00, body 562.50, head 100.00, worn by 8.75 and 0.00
 
 Deathclaw worn: record 125, 8 hits, 9 blows
-  pace by the game's clock, 6 gaps: average 1.30 s, median 1.23 (0.97-1.82)
-  pace in real time, 6 gaps: average 1.30 s, median 1.23 (0.97-1.82); the clock ran 1.00 times as fast
+  pace by the game's clock, 8 gaps: average 1.44 s, median 1.54 (0.97-1.85)
+  pace in real time, 8 gaps: average 1.44 s, median 1.54 (0.97-1.85); the clock ran 1.00 times as fast
+  only between two blows that both hit, 6 gaps: average 1.30 s
   blows without a hit, at distance: [257]
   t 282.7 lost 100.00, DT read 0, DR 0, DT that fits 25.00, body 632.50, head 100.00
   t 283.7 lost 100.00, DT read 0, DR 0, DT that fits 25.00, body 623.75, head 100.00, worn by 8.75 and 0.00

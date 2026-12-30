@@ -118,8 +118,9 @@ class Reading(unittest.TestCase):
                         "BLOW|19|0|0|90|1|2|112|30|1", "HIT|19.5|0|0|20|30|33", "MORE|0|33|0|0", "HIT|19.6|0|0|20|30|0.5")
         self.assertIn("DT 20 DR 30: lost [33.0] on 2 | rule 33.00 (DT first 42.00", out)
         self.assertIn("DT 20 DR 30 critical: lost [96.0] on 1 | rule 96.00", out)
-        # The blow at 13 missed: neither gap beside it counts.
-        self.assertIn("game's clock, 1 gaps: average 2.70 s", out)
+        # Every attack counts for the pace; the blow at 13 missed, so neither gap beside it is one between two hits.
+        self.assertIn("game's clock, 3 gaps: average 4.00 s", out)
+        self.assertIn("both hit, 1 gaps: average 2.70 s", out)
         self.assertIn("blows without a hit, at distance: [250]", out)
         self.assertIn("1 losses under 2 left out, 0.50", out)
 
@@ -170,6 +171,16 @@ class Counts(unittest.TestCase):
             text = (FOLDER / "counts" / f"{name}.txt").read_text(encoding="utf-8")
             self.assertEqual(re.findall(r"^(.*): record", text, re.M), [c[0] for c in make_scripts.JOBS[kind]])
             self.assertNotIn("NOT VALID", text)
+
+    def test_the_pace_table_of_the_notes(self):
+        notes = (FOLDER.parents[2] / "docs/spec-notes/combat-rules.md").read_text(encoding="utf-8")
+        runs = (("original-extra", "original-full-2", "original-full-3", "original-extra-2"), ("nvforever-0.10.2-full",), ("nvforever-5fff421f6-full",))
+        for creature in ("Gecko", "Giant Radscorpion", "Deathclaw", "Spore Carrier", "Cazador", "Green Gecko"):
+            row = re.search(rf"^\| {creature.capitalize()} \| (.*) \|$", notes[notes.index("one figure per run"):], re.M)[1].split(" | ")
+            for told, names in zip(row, runs, strict=True):
+                text = "\n".join((FOLDER / "counts" / f"{n}.txt").read_text(encoding="utf-8") for n in names)
+                seen = re.findall(rf"^{creature}: .*\n  pace by the game's clock, (\d+) gaps: average ([\d.]+)", text, re.M)
+                self.assertEqual(re.findall(r"([\d.]+) \((\d+)", told), [(mean, n) for n, mean in seen], creature)
 
     def test_guns_in_parts_gave_what_the_whole_job_gave(self):
         def hits(name):
