@@ -369,6 +369,8 @@ ends. Issue #7762 (superseding #6567).
   the guest's copy held. Closing an accepted open is `Loot::Close`.
   Quick Loot shows no list on what is empty in the guest's own game. The guest asks about it all the
   same while the crosshair is on it, and the list opens once the host's items are in [design].
+  Behind its loading screen a guest asks for nothing, as the host knows no place for it yet. If the
+  first look after one is refused all the same, it is asked once more a second later [design].
 - **A take or a put** is a request the host validates (the form is an item, the count is there, the
   guest is within reach) and applies to its one copy, answering the asker with what it applied
   (`Loot::Result`) and every other guest looking at the same container with the change (`Loot::Delta`),

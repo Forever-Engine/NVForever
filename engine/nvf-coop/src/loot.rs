@@ -503,6 +503,11 @@ impl Guest {
         self.seen.contains_key(&reference)
     }
 
+    /// Whether the host refused to share `reference`, open here.
+    pub fn refused(&self, reference: u32) -> bool {
+        self.seen.get(&reference).is_some_and(|s| !s.closed && s.refused)
+    }
+
     /// The containers whose menu is open here.
     pub fn open_ones(&self) -> impl Iterator<Item = u32> + '_ {
         self.seen.iter().filter(|(_, s)| !s.closed).map(|(&r, _)| r)

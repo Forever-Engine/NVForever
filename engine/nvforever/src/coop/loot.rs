@@ -271,6 +271,7 @@ pub(super) fn tick(
     mut picked: MessageReader<nvf_play::RefChanged>,
     mut taken: MessageReader<ItemsTaken>,
     time: Res<Time>,
+    (real, state, loading, mut arrived): (Option<Res<Time<Real>>>, Option<Res<State<PlayState>>>, Option<Res<Loading>>, Local<Option<f32>>),
 ) {
     let coop = &mut *coop;
     let on = is_on(lobby.as_deref());
@@ -301,6 +302,9 @@ pub(super) fn tick(
         }
     } else {
         let current = open_container(active.as_deref(), quick.as_deref());
+        // The same words `super::send` tells the host this player is loading by.
+        let loading = state.as_deref().is_some_and(|s| *s.get() == PlayState::Loading) || loading.as_deref().is_some_and(|l| l.travelling());
+        let current = after_loading(&coop.repl.loot, &mut arrived, loading, real.as_deref().map_or(0.0, Time::elapsed_secs), current);
         guest_exchange(&mut coop.repl.loot, &mut sim, active.as_deref_mut(), on, current, inbox);
         if on {
             taken.clear();
@@ -330,6 +334,26 @@ pub(super) fn tick(
     if on && !link.is_host() {
         ask_for_pickups(link, r, &mut sim, &picks, time.elapsed_secs());
     }
+}
+
+/// How long after a loading screen a refused look is asked again (real seconds). [design:
+/// the host has this player's new place and its answer is back by then]
+const ASK_AGAIN: f32 = 1.0;
+
+/// What this guest looks into, `current`, minded for a loading screen: the host knows no place
+/// for a player behind one and would refuse the look, so it is not asked until the screen is
+/// gone. A look that still overtook this player's new place is closed once, to be asked again
+/// the next frame; one refused later stays so while it is open.
+fn after_loading(st: &State, arrived: &mut Option<f32>, loading: bool, now: f32, current: Option<u32>) -> Option<u32> {
+    if loading {
+        *arrived = Some(now);
+        return None;
+    }
+    if arrived.is_some_and(|t| now - t >= ASK_AGAIN) {
+        *arrived = None;
+        return current.filter(|&r| !st.guest.refused(r));
+    }
+    current
 }
 
 /// The full menu takes precedence. Quick Loot can show a body's items on its ash pile. Its
@@ -1323,6 +1347,27 @@ mod tests {
         st.answers(vec![(1, Loot::Refused { reference: CAN }); 25]);
         st.retry_at(start + Duration::from_secs(2), |to, _| to == Some(1));
         assert!(st.out.is_empty());
+    }
+
+    /// A guest back from a load looks at the container it saved beside while its loading screen
+    /// is still up: not asked until the screen is gone, and asked once more if that was refused.
+    #[test]
+    fn a_look_behind_a_loading_screen_waits_and_a_refused_one_is_asked_once_more() {
+        let (mut st, mut sim, mut arrived) = (State::default(), host_world(), None);
+        let open = vec![Loot::Open { reference: CAN }];
+        let mut look = |st: &mut State, loading, now, said| {
+            let current = after_loading(st, &mut arrived, loading, now, Some(CAN));
+            guest_tick(st, &mut sim, None, true, current, menus(said))
+        };
+        let refused = || vec![(0, Loot::Refused { reference: CAN })];
+        assert!(look(&mut st, true, 1.0, vec![]).is_empty(), "the host has no place for this player");
+        assert_eq!(look(&mut st, false, 1.1, vec![]), open);
+        assert!(look(&mut st, false, 1.2, refused()).is_empty());
+        assert!(look(&mut st, false, 2.1, vec![]).is_empty(), "closed here; a refused look needs no close there");
+        assert_eq!(look(&mut st, false, 2.2, vec![]), open);
+        assert!(look(&mut st, false, 2.3, refused()).is_empty());
+        assert!(look(&mut st, false, 9.0, vec![]).is_empty(), "refused again: it stays so");
+        assert!(st.guest.refused(CAN));
     }
 
     #[test]
