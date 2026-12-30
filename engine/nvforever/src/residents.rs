@@ -2094,7 +2094,7 @@ impl Residents {
     /// Apply pending Code Mods 0.2 Phase 2C `ai-patrols` directives into `fnv_ai::Ai`.
     pub fn apply_codemod_ai(
         &mut self,
-        sets: Vec<(u32, u64, nvf_play::codemod_p2a::fnv_codemod::phase2c::AiOrderSpec)>,
+        sets: Vec<(u32, u64, nvf_codemods::codemod_p2a::fnv_codemod::phase2c::AiOrderSpec)>,
         clears: Vec<u32>,
     ) {
         for actor in clears {
@@ -4951,6 +4951,7 @@ impl Core {
                         | AiEvent::ToDoor { .. }
                         | AiEvent::Warn { .. }
                         | AiEvent::Close { .. }
+                        | AiEvent::GoesForNoticed { .. }
                         | AiEvent::Pace { .. }
                         | AiEvent::NoPost { .. }
                         | AiEvent::PostFailed { .. }
@@ -5374,6 +5375,13 @@ fn describe(data: &GameData, world: &WorldData, e: &AiEvent) -> String {
             to[1],
             to[2]
         ),
+        AiEvent::GoesForNoticed { target, to, away, length } => format!(
+            "only notices {} and walks at them, to ({:.0}, {:.0}, {:.0}): {away:.0} units away, {length:.0} units to go",
+            if *target == FormId::PLAYER_REF { "the player".to_string() } else { n(target) },
+            to[0],
+            to[1],
+            to[2]
+        ),
         AiEvent::SearchLook { seconds, .. } => format!("looks about for {seconds:.0}s"),
         AiEvent::Hold { target, away } => format!(
             "stops and faces {}, {away:.0} units away",
@@ -5637,7 +5645,7 @@ type Moves<'w, 's> = (
     ResMut<'w, crate::door_fade::DoorFades>,
     MessageWriter<'w, nvf_play::world_sounds::DoorPassed>,
     Option<ResMut<'w, crate::attack_anims::AttackTravel>>,
-    Option<Res<'w, nvf_play::codemod_p4a::RootMotionOverride>>,
+    Option<Res<'w, nvf_codemods::codemod_p4a::RootMotionOverride>>,
     Option<MessageReader<'w, 's, nvf_play::combat::Knockback>>,
     Option<MessageReader<'w, 's, nvf_play::Travel>>,
     Option<ResMut<'w, nvf_play::loading::Loading>>,

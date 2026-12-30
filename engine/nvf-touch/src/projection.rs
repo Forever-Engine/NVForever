@@ -242,7 +242,7 @@ pub type PointerPoseInputs<'w, 's> = (Query<'w, 's, Ref<'static, GlobalTransform
 type TouchPointerInput<'w> = (Option<Res<'w,nvf_play::pipboy::PointerPresentationChanged>>, Option<Res<'w,nvf_play::pad::pointer::PadPointer>>, Option<ResMut<'w,nvf_play::pipboy::touch_items::TouchItems>>, Option<Res<'w,nvf_play::ui_pointer::TouchUiCapture>>);
 #[allow(clippy::too_many_arguments)]
 pub fn follow_pointer(
-    (pip, app): (Res<PipBoy>, Option<Res<nvf_play::codemod_p3c::Phase3cBridge>>),
+    (pip, app): (Res<PipBoy>, Option<Res<nvf_play::codemod_hooks::CodemodFxHooks>>),
     glance: Option<Res<nvf_play::pipboy::glance::Glance>>,
     screen: Option<ResMut<PipBoyScreen>>,
     cams: Query<(Entity, &Camera, &GlobalTransform, &bevy::camera::RenderTarget), With<PlayerCamera>>,

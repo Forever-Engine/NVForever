@@ -27,12 +27,18 @@ CASINO = {"tops": ("144C3F", "144C3B", 75), "ultraluxe": ("144C40", "144C3C", 75
           "vikki": ("144C41", "144C3D", 25), "wrangler": ("144C42", "144C3E", 40),
           "gomorrah": ("140521", "139FE0", 60)}
 GAMES = {"slots": 1, "blackjack": 2, "roulette": 3}
-POLICY = {"spin": 1, "double": 2, "stay": 3, "hit": 4, "none": 5}
+POLICY = {"spin": 1, "double": 2, "stay": 3, "hit": 4, "none": 5, "hit1": 6}
 
 START = """Player.AuxVarSetFlt "*lk_st" 0
 Player.AuxVarSetFlt "*lk_ph" 0
 Player.AuxVarSetFlt "*lk_b" 0
 Player.AuxVarSetFlt "*lk_s" 0
+Player.AuxVarSetFlt "*lk_v0" 0
+Player.AuxVarSetFlt "*lk_wait" 0
+Player.AuxVarSetFlt "*lk_vn" 0
+Player.AuxVarSetFlt "*lk_one" 0
+Player.AuxVarSetFlt "*lk_hv" 0
+Player.AuxVarSetFlt "*lk_h0" 0
 @PRE0@SetGameMainLoopCallback (CompileScript "lk_loop.gek") 1 1 3
 """
 
@@ -143,6 +149,8 @@ LOOP = r'''begin Function {}
    Player.AuxVarSetFlt "*lk_f0" st
    Player.AuxVarSetFlt "*lk_time0" t
    Player.AuxVarSetFlt "*lk_n" 0
+   Player.AuxVarSetFlt "*lk_vn" 0
+   Player.AuxVarSetFlt "*lk_one" 0
    Player.AuxVarSetFlt "*lk_pv" 1
    Player.AuxVarSetFlt "*lk_p5" -1
    return
@@ -158,7 +166,7 @@ LOOP = r'''begin Function {}
      con_QuitGame
      return
    endif
-   let rFn := CompileScript "lk_click.gek"
+@PIC@   let rFn := CompileScript "lk_click.gek"
    if rFn
      Call rFn
    endif
@@ -166,7 +174,7 @@ LOOP = r'''begin Function {}
    float t0 = Player.AuxVarGetFlt "*lk_time0"
    int n = Player.AuxVarGetFlt "*lk_n"
    int want = Player.AuxVarGetFlt "*lk_want"
-   if n >= want || (t - t0) > lim
+   if (n >= want && (Player.AuxVarGetFlt "*lk_wait") == 0) || (t - t0) > lim
      if n >= want
        let sOut := sv_Construct "END|%g|%.3f|%g|rounds|%g" st t b n
      else
@@ -259,6 +267,75 @@ PLAY = r'''begin Function {}
 end
 '''
 
+# Picture plans only. The game sweeps the cards away about 9 frames after a result, so its own picture key (Print Screen,
+# 183) goes down at the frames "shots" after the result, 2 frames each; no click for "pics" frames. With "deal_shot" also
+# that many frames after the Hit button appears, when the first cards lie there; clicks wait until 3 frames later.
+# PIC|frame|session s|block|round of the block|chips shown|frames since the result, or 100 + frames since the Hit button
+PIC = r'''begin Function {}
+ int lqSt = Player.AuxVarGetFlt "*lk_st"
+ int lqN = Player.AuxVarGetFlt "*lk_n"
+ int lqH = Player.AuxVarGetFlt "*lk_p6"
+ int lqShot = -1
+ string_var lqOut = ""
+ Player.AuxVarSetFlt "*lk_wait" 0
+ if lqN != (Player.AuxVarGetFlt "*lk_vn")
+   Player.AuxVarSetFlt "*lk_vn" lqN
+   Player.AuxVarSetFlt "*lk_v0" lqSt
+ endif
+ if lqH != (Player.AuxVarGetFlt "*lk_hv")
+   Player.AuxVarSetFlt "*lk_hv" lqH
+   Player.AuxVarSetFlt "*lk_h0" lqSt
+ endif
+ int lqAge = lqSt - (Player.AuxVarGetFlt "*lk_v0")
+ int lqAgh = lqSt - (Player.AuxVarGetFlt "*lk_h0")
+ if lqN > 0 && lqAge < @PICS@
+   Player.AuxVarSetFlt "*lk_wait" 1
+@ENDS@ elseif lqH && lqAgh < @DEALW@
+   Player.AuxVarSetFlt "*lk_wait" 1
+   if lqAgh == @DEAL@
+     let lqShot := 100 + lqAgh
+   elseif lqAgh == (@DEAL@ + 2)
+     ReleaseKey 183
+   endif
+ endif
+ if lqShot >= 0
+   int lqB = Player.AuxVarGetFlt "*lk_b"
+   float lqT = GetSessionTime
+   float lqP = Player.AuxVarGetFlt "*lk_p1"
+   let lqOut := sv_Construct "PIC|%g|%.3f|%g|%g|%g|%g" lqSt lqT lqB lqN lqP lqShot
+   WriteStringToFile "@LOG@" 1 "%z%r" lqOut
+   HoldKey 183
+ endif
+ sv_Destruct lqOut
+end
+'''
+
+
+def pic(plan, log):
+    rows = []
+    for k, a in enumerate(plan["shots"]):
+        rows += [f"   {'if' if k == 0 else 'elseif'} lqAge == {a}", "     let lqShot := lqAge", f"   elseif lqAge == {a + 2}", "     ReleaseKey 183"]
+    d = plan.get("deal_shot")
+    return (PIC.replace("@PICS@", str(plan["pics"])).replace("@LOG@", log).replace("@ENDS@", "\n".join(rows + ["   endif", ""]))
+            .replace("@DEALW@", str(d + 3 if d else 0)).replace("@DEAL@", str(d or 99)))
+
+
+# "hold" plans: the next click waits this many frames from the result on, so that a picture taken from
+# outside shows the reels at rest whether the spin won or lost. No key is pressed here.
+HOLD = r'''begin Function {}
+ int lqSt = Player.AuxVarGetFlt "*lk_st"
+ int lqN = Player.AuxVarGetFlt "*lk_n"
+ Player.AuxVarSetFlt "*lk_wait" 0
+ if lqN != (Player.AuxVarGetFlt "*lk_vn")
+   Player.AuxVarSetFlt "*lk_vn" lqN
+   Player.AuxVarSetFlt "*lk_v0" lqSt
+ endif
+ if lqN > 0 && (lqSt - (Player.AuxVarGetFlt "*lk_v0")) < @HOLD@
+   Player.AuxVarSetFlt "*lk_wait" 1
+ endif
+end
+'''
+
 CLICK = r'''begin Function {}
  int lqSt = Player.AuxVarGetFlt "*lk_st"
  int lqB = Player.AuxVarGetFlt "*lk_b"
@@ -272,11 +349,15 @@ CLICK = r'''begin Function {}
  if (Player.AuxVarGetFlt "*lk_n") >= (Player.AuxVarGetFlt "*lk_want")
    return
  endif
- if (lqSt - lqF0) < 11 || (lqSt % lqEv) != 0
+@WAIT@ if (lqSt - lqF0) < 11 || (lqSt % lqEv) != 0
    return
  endif
  int lqHit = Player.AuxVarGetFlt "*lk_p6"
  float lqTot = Player.AuxVarGetFlt "*lk_p3"
+ int lqOne = Player.AuxVarGetFlt "*lk_one"
+ if lqHit == 0
+   Player.AuxVarSetFlt "*lk_one" 0
+ endif
  if lqG == 1
    ClickMenuButton "SlotMachineMenu#3" 1
  elseif lqG == 2
@@ -286,6 +367,16 @@ CLICK = r'''begin Function {}
    elseif lqPol == 3
      let lqBtn := 8
      ClickMenuButton "BlackJackMenu#8" 1
+   elseif lqPol == 6
+     if lqOne == 0
+       Player.AuxVarSetFlt "*lk_one" lqSt
+       ClickMenuButton "BlackJackMenu#3" 1
+     elseif (lqSt - lqOne) > 11
+       let lqBtn := 8
+       ClickMenuButton "BlackJackMenu#8" 1
+     else
+       let lqBtn := 0
+     endif
    else
      ClickMenuButton "BlackJackMenu#3" 1
    endif
@@ -365,7 +456,8 @@ def block_files(plan, log):
         form = f'ref rCas = GetFormFromMod "FalloutNV.esm" "{c}"'
         chipf = f'ref rChip = GetFormFromMod "FalloutNV.esm" "{chip}"'
         spn = str(sp).replace(".", "p")
-        key = f"{cas}_{SHOW[game][4:9].lower()}"
+        mn = x.get("min", 1)
+        key = f"{cas}_{SHOW[game][4:9].lower()}" + (f"_{mn}" if mn > 1 else "")
         ex = x.get("extra", "none")
         if early:
             first = {"lk_held": udf(EB, "int h = 0", "if rEB", "  let h := Player.HasPerk rEB", "endif", 'Player.AuxVarSetFlt "*lk_perks" h')}
@@ -391,9 +483,9 @@ def block_files(plan, log):
                                       "float hr = GetCurrentTime", 'let sOut := sv_Construct "SP|%g|%g|%g|%g|%g|%g|%g|%.3f" st b h bl cl bc cc hr', f'WriteStringToFile "{log}" 1 "%z%r" sOut')
             files[f"lk_pa{i}"] = udf(EB, "if rEB", "  if Player.HasPerk rEB", "    Player.RemovePerk rEB", "  endif", "endif", f"Player.SetAV Luck {luck}", "set GameHour to 9")
             files[f"lk_pb{i}"] = udf(EB, "if rEB", "  Player.AddPerk rEB", "endif", "set GameHour to 9") if ex == "earlybird" else udf("set GameHour to 9")
-        opens = {f"lk_open_{key}_a": udf(form, f"{SHOW[game]} rCas 1 {mx} 0"),
-                 f"lk_open_{key}_b": udf(f"{SHOW[game]} {EDID[cas]} 1 {mx} 0"),
-                 f"lk_open_{key}_c": udf(f'Console "{SHOW[game]} {c} 1 {mx} 0"')}
+        opens = {f"lk_open_{key}_a": udf(form, f"{SHOW[game]} rCas {mn} {mx} 0"),
+                 f"lk_open_{key}_b": udf(f"{SHOW[game]} {EDID[cas]} {mn} {mx} 0"),
+                 f"lk_open_{key}_c": udf(f'Console "{SHOW[game]} {c} {mn} {mx} 0"')}
         files.update(steps)
         files.update(opens)
         for n in steps:
@@ -425,10 +517,14 @@ def block_files(plan, log):
 def scripts(plan):
     """Every in-game script of the plan, by its path under Data/NVSE."""
     log, early = plan["name"] + ".log", is_early(plan)
-    loop = (LOOP.replace("@PREP@", PREP if early else "").replace("@LOG@", log).replace("@N@", str(len(plan["order"])))
+    loop = (LOOP.replace("@PIC@", '   let rFn := CompileScript "lk_pic.gek"\n   if rFn\n     Call rFn\n   endif\n' if plan.get("pics") or plan.get("hold") else "").replace("@PREP@", PREP if early else "").replace("@LOG@", log).replace("@N@", str(len(plan["order"])))
             .replace("@NAME@", plan["name"]).replace("@CELL@", plan["cell"]).replace("@STATE@", plan["name"] + "_state.log"))
     udfs = {"lk_loop.gek": loop, "lk_play.gek": PLAY.replace("@LOG@", log),
-            "lk_click.gek": CLICK.replace("@CLK@", CLK if plan.get("log_clicks") else "").replace("@LOG@", log), **block_files(plan, log)}
+            "lk_click.gek": CLICK.replace("@WAIT@", ' if (Player.AuxVarGetFlt "*lk_wait")\n   return\n endif\n' if plan.get("pics") or plan.get("hold") else "").replace("@CLK@", CLK if plan.get("log_clicks") else "").replace("@LOG@", log), **block_files(plan, log)}
+    if plan.get("hold"):
+        udfs["lk_pic.gek"] = HOLD.replace("@HOLD@", str(plan["hold"]))
+    if plan.get("pics"):
+        udfs["lk_pic.gek"] = pic(plan, log)
     start = START.replace("@PRE0@", 'Player.AuxVarSetFlt "*lk_pre" 0\n' if early else "")
     return {"Plugins/Scripts/gr_casino_luck.txt": start, **{"user_defined_functions/" + k: v for k, v in udfs.items()}}
 

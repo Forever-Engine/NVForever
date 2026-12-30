@@ -33,6 +33,9 @@
 //! - `NVF_COOP_TEST_GUEST_DOWN=<from>:<to>`: from `from` to `to` seconds after it is let in,
 //!   the guest says it is down (`flag::DOWN`); after, up again as a revived player is, so the
 //!   host's run can check the downed stand-in stays in its world and is drawn (#6095).
+//! - `NVF_COOP_TEST_GUEST_PICK=<from>:<to>`: from `from` to `to` seconds after it is let in,
+//!   the guest stays in touch but tells no place, as a game on its character picker does
+//!   (#10895). Not with `_WALK`, `_EMOTE` or `_CHARACTER`, which keep telling one.
 //! - `NVF_COOP_TEST_GUEST_RELOAD=<seconds>`: that long after it was let in, the test guest
 //!   restarts with the same key (a guest's load restarts its game) and goes straight back
 //!   to the host's address, as the game does: it is in again with no second ask.
@@ -249,12 +252,13 @@ pub(super) fn join_as_test_guest(code: &str, password: &str, load_order: &str) {
             let mut welcomed: Option<Instant> = None;
             let menu_window = std::env::var("NVF_COOP_TEST_GUEST_MENU").ok().and_then(|v| window(&v));
             let down_window = std::env::var("NVF_COOP_TEST_GUEST_DOWN").ok().and_then(|v| window(&v));
+            let pick_window = std::env::var("NVF_COOP_TEST_GUEST_PICK").ok().and_then(|v| window(&v));
             let walk: Option<[f32; 5]> = std::env::var("NVF_COOP_TEST_GUEST_WALK").ok().and_then(|v| {
                 let n: Vec<f32> = v.split(':').filter_map(|p| p.trim().parse().ok()).collect();
                 <[f32; 5]>::try_from(n).ok().filter(|w| w[4] > 0.0)
             });
             let mut last_walk = Instant::now();
-            let mut sent: Option<(bool, bool)> = None;
+            let mut sent: Option<(bool, bool, bool)> = None;
             let mut host_at: Option<nvf_coop::net::PlayerState> = None;
             let mut chosen = false;
             let initial_state = std::env::var(AT_ENV).ok().and_then(|v| guest_state(&v));
@@ -304,7 +308,8 @@ pub(super) fn join_as_test_guest(code: &str, password: &str, load_order: &str) {
                     let secs = (now - at).as_secs_f32();
                     let in_menu = menu_window.is_some_and(|(from, to)| secs >= from && secs < to);
                     let down = down_window.is_some_and(|(from, to)| secs >= from && secs < to);
-                    if sent != Some((in_menu, down)) {
+                    let picks = pick_window.is_some_and(|(from, to)| secs >= from && secs < to);
+                    if sent != Some((in_menu, down, picks)) {
                         let mut state = initial_state.unwrap_or_else(|| nvf_coop::net::PlayerState::at(nvf_coop::net::Place::Exterior(0x000D_A726), [0.0, 0.0, 100.0], 0.0));
                         if in_menu {
                             state.more |= nvf_coop::net::more_flag::IN_MENU;
@@ -312,14 +317,21 @@ pub(super) fn join_as_test_guest(code: &str, password: &str, load_order: &str) {
                         if down {
                             state.flags |= nvf_coop::net::flag::DOWN;
                         }
-                        guest.set_state(state);
-                        if sent.is_none_or(|(m, _)| m != in_menu) {
+                        if picks {
+                            guest.clear_state();
+                        } else {
+                            guest.set_state(state);
+                        }
+                        if sent.is_none_or(|(m, _, _)| m != in_menu) {
                             info!("co-op test guest: {name} is {} a menu", if in_menu { "in" } else { "not in" });
                         }
-                        if down_window.is_some() && sent.is_none_or(|(_, d)| d != down) {
+                        if down_window.is_some() && sent.is_none_or(|(_, d, _)| d != down) {
                             info!("co-op test guest: {name} is {}", if down { "down" } else { "up" });
                         }
-                        sent = Some((in_menu, down));
+                        if pick_window.is_some() && sent.is_none_or(|(_, _, p)| p != picks) {
+                            info!("co-op test guest: {name} {}", if picks { "picks a character: it tells no place" } else { "is in the world" });
+                        }
+                        sent = Some((in_menu, down, picks));
                     }
                 }
                 if let (Some(at), Some([cx, cy, cz, r, lap])) = (welcomed, walk) {

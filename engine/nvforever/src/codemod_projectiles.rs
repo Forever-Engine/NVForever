@@ -17,7 +17,7 @@
 //! (#7551: before, every form was drawn as that orb).
 
 use bevy::prelude::*;
-use nvf_play::codemod_p2a::fnv_codemod;
+use nvf_codemods::codemod_p2a::fnv_codemod;
 use fnv_codemod::modifiers::OwnerScope;
 use fnv_codemod::owned_handles::{HandleKind, HandleToken};
 use fnv_codemod::phase2a::Rgb;
@@ -26,9 +26,9 @@ use fnv_codemod::phase2b1::{
     MAX_PROJECTILES_PER_MOD,
 };
 use fnv_codemod::ScopeEvent;
-use nvf_play::codemod_p2a::Phase2aBridge;
-use nvf_play::codemod_p2b::actors_in_radius;
-use nvf_play::codemod_p2b1::{CodemodProjectileImpact, Phase2b1Bridge};
+use nvf_codemods::codemod_p2a::Phase2aBridge;
+use nvf_codemods::codemod_p2b::actors_in_radius;
+use nvf_codemods::codemod_p2b1::{CodemodProjectileImpact, Phase2b1Bridge};
 use nvf_assets::model::ModelCtx;
 use nvf_play::combat::Combat;
 use fnv_sim::FormId;
@@ -694,7 +694,7 @@ pub fn drive_codemod_projectiles(
 /// `0.4.1` mod (`capable`); anything else, or a file the game lacks, is drawn
 /// as the default orb (#8192).
 fn game_nif_model(asset: &str, capable: bool) -> Option<&str> {
-    nvf_play::codemod_p2a::fnv_codemod::phase2a::game_asset_path(asset)
+    nvf_codemods::codemod_p2a::fnv_codemod::phase2a::game_asset_path(asset)
         .filter(|_| asset.to_ascii_lowercase().ends_with(".nif"))
         .filter(|_| capable)
 }

@@ -61,8 +61,8 @@ observed: the five casinos]:
   (1, 2, 3, 4, 5, 6, W, 1, 2 … while each has stops left) [hypothesis]. The three reels
   are alike [hypothesis].
 - **A spin**: each reel stops at one of its 14 stops, two of each symbol. How often a kind of
-  line comes goes by the player's Luck, by shares counted in the original
-  ([casino-luck.md](casino-luck.md) §2 and §5 [observed]); among the stops that show that
+  line comes goes by the player's Luck, by the rule of
+  [casino-luck.md](casino-luck.md) §5 [hypothesis: tested on the original's spins]; among the stops that show that
   kind of line each is as likely [design].
 - **The payline**: the middle row of the three reels [hypothesis: the payout screen
   shows single rows].
