@@ -823,6 +823,12 @@ impl Game<'_> {
     }
 }
 
+/// Supplies a guest receives even when it carries a stack of its own.
+pub(crate) fn stackable_supply(kind: fnv_sim::forms::ItemKind) -> bool {
+    use fnv_sim::forms::ItemKind;
+    matches!(kind, ItemKind::Ammo | ItemKind::Aid | ItemKind::CasinoChip | ItemKind::CaravanMoney)
+}
+
 /// Whether a guest takes one item of a hand-out (module notes): `kind` the item's,
 /// `had_cards` `Some` for a Caravan card (whether this player had cards when its batch
 /// began), `has` how many it carries, `filed` a note it has filed already. `every`: split
@@ -832,7 +838,7 @@ pub fn gift_given(kind: Option<fnv_sim::forms::ItemKind>, had_cards: Option<bool
     use fnv_sim::forms::ItemKind;
     match (had_cards, kind) {
         (Some(had), _) => every || !had,
-        (None, Some(ItemKind::Ammo | ItemKind::Aid | ItemKind::CasinoChip | ItemKind::CaravanMoney)) => true,
+        (None, Some(k)) if stackable_supply(k) => true,
         // A note is filed with the player's notes, never carried (`Game::file_note`).
         (None, Some(ItemKind::Note)) => !filed,
         (None, _) => every || has == 0,

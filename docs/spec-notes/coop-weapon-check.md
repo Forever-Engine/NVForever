@@ -39,6 +39,9 @@ player's items of a form type into a container (`RemoveAllTypedItems`).
 - A check or give-back a guest's full stream refuses goes again before any later one to that
   guest; a guest that left or started its game again is checked anew [design].
 - Ordinary single-player scripts are unchanged [design].
+- [design] An empty or fully exempt weapon transfer leaves the destination
+  unopened. A valid locker still counts for a late join, without rolling loot.
+  Validate the inventory before removing the first eligible weapon.
 - [design] The door finder chooses one check per locker, preferring the most
   exception lists and keeping the first tie. The guest's Sneak selects the list.
   A party deposit yields to a held locker or a matching door verdict already queued.
@@ -61,6 +64,9 @@ player's items of a form type into a container (`RemoveAllTypedItems`).
   preserves the receipts for gear still held, so spent ammunition stays spent.
 - [design] Full recovery removes both a loaned collar and a later granted
   collar before returning personal items. The scripted exit settles them separately.
+- [design] A personal stack before the bunker strip does not count as a receipt
+  for arrival supplies that can stack in live play. Replay defers those supplies
+  until arrival even if the character has yet to visit the bunker.
 - [design] Only a successful live reward marks a stage as received. For a
   held bunker kit with individual receipts, Villa arrival supplies missing
   items without replacing spent ones. Other stages and older saves with only
@@ -92,7 +98,9 @@ player's items of a form type into a container (`RemoveAllTypedItems`).
   its guests what its scripts put on it and it still wears (`SceneView::worn`, a field the
   message already had and sent empty). A guest equips those of them it took as hand-outs in
   the last 10 game seconds, with the same lock. One it refused or had already is left
-  alone. A locked one comes off when the host's script takes the host's off.
+  alone. A host reporting the same item worn unlocked releases the guest's
+  tracked lock and leaves the item on. When it disappears, keep tracking the
+  lock for save cleanup and retry removal while a script veto leaves it locked.
 - [observed: pair run p5990-off, 2026-12-22, build 6456e8f671] A guest that shares no quest
   progress was stripped too and then refused all six hand-outs, so it stood in the Villa
   with nothing. [design] While the add-on's checkpoint holds its items, such a guest is lent

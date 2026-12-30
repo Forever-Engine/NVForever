@@ -549,7 +549,7 @@ impl Game<'_> {
     /// A muted item line while claimed stages replay (`functions::items`): owed to the
     /// character when a stage's result script ran it on the player and the character did
     /// not get that stage's hand-outs live ([`ClaimLedger::given`]). An item it already
-    /// holds is not owed (kept through a leave, or its own), and an EquipItem is owed only
+    /// holds is normally not owed, except for stackable bunker supplies. EquipItem is owed only
     /// with its item. The original gives these at the stage's own SetStage; a replay sets
     /// the stage before the character's own world comes to that point, so they wait for it
     /// ([`Game::coop_pay_owed`]) [design: a claimed stage must not cost the character the
@@ -562,15 +562,16 @@ impl Game<'_> {
             return;
         }
         let given = self.player.claims.given.get(&q).is_some_and(|g| g.contains(&stage));
-        let locker = self.coop_bunker_locker(q, stage);
-        if let Some(c) = locker {
+        let bunker = self.coop_bunker_stage(q, stage);
+        if bunker {
             // A disconnect can split a batch. A receipt still counts after
             // consumption. Older saves may have gear but no stage receipts.
             if self.coop_checkpoint_handed.contains(&(item, q, stage)) {
                 return;
             }
             let itemized = self.coop_checkpoint_handed.iter().any(|&(_, quest, at)| (quest, at) == (q, stage));
-            if !itemized && (given || self.coop_checkpoint_gear.get(&c).is_some_and(|gear| gear.iter().any(|g| g.0 == item))) {
+            let gear = self.coop_dead_money_hold().and_then(|c| self.coop_checkpoint_gear.get(&c));
+            if !itemized && (given || gear.is_some_and(|gear| gear.iter().any(|g| g.0 == item))) {
                 return;
             }
         } else if given {
@@ -579,6 +580,8 @@ impl Game<'_> {
         let owed_already = self.player.claims.owed.get(&q).and_then(|o| o.get(&stage)).is_some_and(|l| l.iter().any(|o| o.item() == item));
         let wanted = match line {
             OwedLine::Equip { .. } => owed_already,
+            // A personal stack can still be waiting for the bunker to take it.
+            _ if bunker && self.world.forms.item(item).is_some_and(|i| crate::coop_rewards::stackable_supply(i.kind)) => true,
             _ => owed_already || self.world.item_count(FormId::PLAYER_REF, item).unwrap_or(0) <= 0,
         };
         if wanted {
@@ -586,8 +589,8 @@ impl Game<'_> {
         }
     }
 
-    fn coop_bunker_locker(&self, q: FormId, stage: i32) -> Option<FormId> {
-        self.coop_dead_money_hold().filter(|_| stage == 5 && self.data.by_edid("NVDLC01MQ01") == Some(q))
+    fn coop_bunker_stage(&self, q: FormId, stage: i32) -> bool {
+        stage == 5 && self.data.by_edid("NVDLC01MQ01") == Some(q)
     }
 
     /// The character's own world sets a stage a replay already set (`Game::set_stage`,
@@ -600,7 +603,7 @@ impl Game<'_> {
         let Some(mut lines) = self.coop_forget_owed(q, stage) else { return 0 };
         // A save from before this fix may already contain a muted caps line.
         lines.retain(|line| line.item() != crate::coop_rewards::CAPS);
-        let locker = self.coop_bunker_locker(q, stage);
+        let locker = self.coop_dead_money_hold().filter(|_| self.coop_bunker_stage(q, stage));
         use crate::functions::{items, Args, Ctx};
         use fnv_script::vm::{ArgValue, Value};
         let ctx = Ctx { unit: "co-op: owed hand-out".into(), opcode: 0, on: Some(FormId::PLAYER_REF), self_ref: None, action_ref: None, quest: Some(q), inst: None, in_condition: false };

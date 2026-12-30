@@ -115,14 +115,82 @@ fn the_host_is_checked_by_the_played_worlds_locker_not_the_games_stand_in_world(
 /// as one check, the one with the exception lists, and its Sneak picks the list.
 #[test]
 fn the_ultra_luxe_is_one_check_that_keeps_what_the_guests_sneak_allows() {
+    use fnv_game::coop::WEAPON_TYPE;
+    use fnv_script::ir::{Arg, Stmt};
+    use fnv_script::unit::RefSlot;
+
     let Some(dir) = nvf_test_data::data_dir() else { return };
     let l = load(&dir);
+    let locker = FormId(0x0016_569C);
+    let me = FormId::PLAYER_REF;
+    let typed = l.data.table.by_name("RemoveAllTypedItems").unwrap();
+    // Read the alternatives in script order, independently of the door's plan.
+    let exceptions = |id| {
+        let script = l.data.script(id).expect("frisk script");
+        let form = |arg: Option<&Arg>| match arg {
+            Some(Arg::Ref(r)) => match script.unit.slot(*r) {
+                Some(RefSlot::Form(f)) if f != 0 => Some(FormId(f)),
+                _ => None,
+            },
+            _ => None,
+        };
+        let mut lists = Vec::new();
+        script.program.walk(&mut |s| {
+            let Stmt::Call { call } = s else { return };
+            if call.opcode != typed || form(call.args.first()) != Some(locker)
+                || !matches!(call.on.and_then(|r| script.unit.slot(r)), Some(RefSlot::Form(f)) if f == me.0)
+            {
+                return;
+            }
+            let code = match call.args.get(3) {
+                Some(Arg::Int(n)) => *n,
+                Some(Arg::Float(n)) => *n as i32,
+                _ => return,
+            };
+            if code == WEAPON_TYPE {
+                lists.push(form(call.args.get(4)));
+            }
+        });
+        lists
+    };
+    let scripts = [exceptions(FormId(0x0016_5687)), exceptions(FormId(0x0016_5689))];
+    assert!(scripts.iter().any(|parts| !parts.is_empty() && parts.iter().all(Option::is_none)), "the plain check competes for this locker");
+    let (high, low) = scripts
+        .iter()
+        .find_map(|parts| match parts.as_slice() {
+            [Some(first), .., Some(last)] => Some((&l.data.form_lists[first], &l.data.form_lists[last])),
+            _ => None,
+        })
+        .expect("the alternative check has high and low lists");
     let checks = fnv_game::coop::weapon_checks_of(&l.data);
-    let at: Vec<_> = checks.iter().filter(|c| c.container == FormId(0x0016_569C)).collect();
+    let at: Vec<_> = checks.iter().filter(|c| c.container == locker).collect();
     assert_eq!(at.len(), 1, "one check at the locker: {at:X?}");
-    let (low, high) = (at[0].plan(false), at[0].plan(true));
-    for plan in [&low, &high] {
-        assert!(matches!(plan.as_slice(), [(fnv_game::coop::WEAPON_TYPE, Some(_))]), "weapons, with a list: {plan:X?}");
+
+    let eligible = |item: &FormId| {
+        l.forms.item(*item).is_some_and(|i| i.kind == fnv_sim::forms::ItemKind::Weapon && !i.non_playable)
+            && !l.forms.is_quest_item(*item)
+    };
+    let advanced = high.iter().copied().find(|i| eligible(i) && !low.contains(i)).expect("a high-only weapon");
+    let basic = low.iter().copied().find(eligible).expect("a low-list weapon");
+    let ordinary = l.forms.bases.keys().copied().find(|i| eligible(i) && !low.contains(i) && !high.contains(i)).expect("a weapon on neither list");
+    for (sneak, keep) in [(1, low), (91, high)] {
+        let mut g = guest(&l);
+        g.run_source(&format!("player.SetActorValue Sneak {sneak}"), Default::default()).unwrap();
+        let weapons = [basic, advanced, ordinary];
+        for item in weapons {
+            assert_eq!(count(&mut g, me, item), 0);
+            g.world.add_item(me, item, 2).unwrap();
+        }
+        g.coop_weapon_check_in(at[0]);
+        for item in weapons {
+            let held: i32 = g.coop_checked[&locker].iter().filter(|s| s.0 == item).map(|s| s.1).sum();
+            let kept = if keep.contains(&item) { 2 } else { 0 };
+            assert_eq!((count(&mut g, me, item), held), (kept, 2 - kept), "Sneak {sneak}, {item}");
+        }
+        g.coop_check_out(locker);
+        for item in weapons {
+            assert_eq!(count(&mut g, me, item), 2, "returned at Sneak {sneak}, {item}");
+        }
+        assert_eq!(g.coop_check_out(locker), 0);
     }
-    assert_ne!(low, high, "a high Sneak keeps another list");
 }

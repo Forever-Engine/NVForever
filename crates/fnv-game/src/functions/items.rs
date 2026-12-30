@@ -661,19 +661,14 @@ fn remove_all_typed_items_now(g: &mut Game, ctx: &Ctx, a: &Args) -> Result<Value
     if guest_hand_over_refused(g, from, to) {
         return none();
     }
-    // Validate the destination before the first removal, including an
-    // empty check. Keep the shared ShowOff transfer helper unchanged.
-    if let Some(target) = to.filter(|_| from == FormId::PLAYER_REF && crate::coop::is_typed_weapon_check(code)) {
-        g.world.inventory_mut(target).map_err(|e| e.to_string())?;
-    }
+    let weapon_target = to.filter(|_| from == FormId::PLAYER_REF && crate::coop::is_typed_weapon_check(code));
     let except = except_list.map(|l| super::refs::list_members(g, l)).unwrap_or_default();
     let how = RemoveAll { to, retain: a.num_or(1, 0.0) != 0.0, silent: hide_flag(a, 2), code, except, quest_items: false, unplayable: false };
-    remove_all(g, from, &how)?;
+    remove_all_inner(g, from, &how, weapon_target)?;
     if !g.coop_guest && code != 0 {
         // The host's choice still counts for a later entrant, even with
         // an empty locker. Only a live party needs the hand-over event.
-        if let Some(target) = to.filter(|&target| from == FormId::PLAYER_REF && target != from
-            && crate::coop::is_typed_weapon_check(code) && !g.is_strip_container(target)) {
+        if let Some(target) = weapon_target.filter(|&target| target != from && valid_locker(g, target) && !g.is_strip_container(target)) {
             g.coop_checkpoint_holds.insert(target);
             if g.coop_effects.is_some() {
                 g.coop_checkpoints.push((target, code, except_list, false));
@@ -685,6 +680,14 @@ fn remove_all_typed_items_now(g: &mut Game, ctx: &Ctx, a: &Args) -> Result<Value
     }
     own_checkpoint_back(g, from, to);
     none()
+}
+
+/// An empty check still counts, but opening a placed locker would roll its loot.
+fn valid_locker(g: &Game, target: FormId) -> bool {
+    match g.world.peek(target) {
+        Some(state) => !state.deleted() && state.inventory.is_some(),
+        None => g.world.placed.get(target).is_some_and(|p| g.world.forms.entries(p.base).is_some()),
+    }
 }
 
 /// A checkpoint giving the player's things back in a game that is no guest's (its own world's
@@ -718,6 +721,10 @@ pub struct RemoveAll {
 
 /// The items `how` picks leave `from` (module notes of [`remove_all_typed_items`]).
 pub fn remove_all(g: &mut Game, from: FormId, how: &RemoveAll) -> Result<(), String> {
+    remove_all_inner(g, from, how, None)
+}
+
+fn remove_all_inner(g: &mut Game, from: FormId, how: &RemoveAll, mut validate: Option<FormId>) -> Result<(), String> {
     let (to, retain, silent, code) = (how.to, how.retain, how.silent, how.code);
     if code == 0 {
         return Ok(());
@@ -740,6 +747,10 @@ pub fn remove_all(g: &mut Game, from: FormId, how: &RemoveAll) -> Result<(), Str
         }
         if code != -1 && forms.sig(g.unclone(item)).as_ref().and_then(form_type_code) != Some(code) {
             continue;
+        }
+        // Validate a weapon destination once, just before the first eligible stack leaves.
+        if let Some(target) = validate.take() {
+            g.world.inventory_mut(target).map_err(|e| e.to_string())?;
         }
         let groups = fnv_sim::inventory::unequipped(g.world.inventory_mut(from).map_err(|e| e.to_string())?.take(item, n));
         g.emit(EventKind::ItemRemoved { from, item, count: n, silent });
@@ -1041,7 +1052,16 @@ mod add_item_to_leveled_list_tests {
         let lvli = record(b"LVLI", 0, LIST_ID, &[sub(b"EDID", z("OwnedLootList")), sub(b"LVLD", vec![0]), sub(b"LVLF", vec![0]), sub(b"LVLO", lvlo)]);
         let player = record(b"NPC_", 0, FormId::PLAYER_BASE.0, &[sub(b"EDID", z("Player"))]);
         let weapon = record(b"WEAP", 0, 0x916, &[sub(b"EDID", z("TestWeapon")), sub(b"DATA", vec![0; 15])]);
-        let bytes = [tes4(), top(b"NPC_", &player), top(b"MISC", &misc), top(b"LVLI", &lvli), top(b"WEAP", &weapon)].concat();
+        let box_id = 0x918u32;
+        let box_base = record(b"CONT", 0, box_id, &[sub(b"EDID", z("LootBox")), sub(b"CNTO", u32s(&[LIST_ID, 1]))]);
+        let locker = record(b"REFR", 0x400, 0x919, &[sub(b"NAME", u32s(&[box_id])), sub(b"DATA", vec![0; 24])]);
+        let cell_id = 0x91Au32;
+        let cell = [
+            record(b"CELL", 0, cell_id, &[sub(b"EDID", z("LootRoom")), sub(b"DATA", vec![1])]),
+            group(cell_id.to_le_bytes(), 6, &group(cell_id.to_le_bytes(), 8, &locker)),
+        ]
+        .concat();
+        let bytes = [tes4(), top(b"NPC_", &player), top(b"MISC", &misc), top(b"LVLI", &lvli), top(b"WEAP", &weapon), top(b"CONT", &box_base), top(b"CELL", &cell)].concat();
         let plugins = [Plugin::parse(&bytes, "OwnedLvli.esm".into()).unwrap()];
         let lo = LoadOrder::new(&plugins).unwrap();
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../schemas");
@@ -1098,6 +1118,37 @@ mod add_item_to_leveled_list_tests {
         assert!(remove_all_items(&mut g, &ctx, &Args(&args)).is_err());
         assert!(g.coop_checkpoints.is_empty());
         assert!(!g.coop_checkpoint_holds.contains(&target));
+    }
+
+    #[test]
+    fn empty_and_exempt_weapon_checks_leave_leveled_loot_unrolled() {
+        use fnv_script::vm::ArgValue;
+        let f = fixture();
+        let (me, locker, weapon, exempt) = (FormId::PLAYER_REF, FormId(0x919), FormId(0x916), FormId(0x917));
+        let ctx = Ctx { unit: "test".into(), opcode: 0, on: Some(me), self_ref: None, action_ref: None, quest: None, inst: None, in_condition: false };
+        let num = |v| ArgValue::Value(Value::Num(v));
+        let args = |target: FormId| [ArgValue::Value(Value::Ref(target.0)), num(0.0), num(1.0), num(40.0), ArgValue::Value(Value::Ref(exempt.0))];
+        for party in [false, true] {
+            for carried in [0, 1] {
+                let mut g = game(&f);
+                g.coop_effects = party.then(Vec::new);
+                g.form_lists.insert(exempt, vec![weapon]);
+                if carried > 0 {
+                    g.world.add_item(me, weapon, carried).unwrap();
+                }
+                assert!(g.world.peek(locker).is_none());
+                remove_all_typed_items(&mut g, &ctx, &Args(&args(locker))).unwrap();
+                assert!(g.world.peek(locker).is_none());
+                assert!(g.coop_host_checked(locker));
+                assert_eq!(g.coop_checkpoints.len(), usize::from(party));
+                assert_eq!(g.world.item_count(me, weapon).unwrap(), carried);
+                let invalid = FormId(0x0BAD);
+                remove_all_typed_items(&mut g, &ctx, &Args(&args(invalid))).unwrap();
+                assert!(!g.coop_host_checked(invalid));
+                assert_eq!(g.coop_checkpoints.len(), usize::from(party));
+                assert_eq!(g.world.item_count(locker, FormId(ITEM_A)).unwrap(), 1);
+            }
+        }
     }
 
     #[test]

@@ -1979,6 +1979,20 @@ impl Game<'_> {
         for &(item, locked) in host {
             if let Some(at) = self.coop_hand_outs_locked.get_mut(&item) {
                 *at = now;
+                if !locked {
+                    // The host may have taken it off and put it back on between samples.
+                    if self.world.equip_lock(me, item) == Some(EquipLock::NoUnequip) {
+                        if let Err(e) = self.world.lock_equip(me, item, None) {
+                            tracing::warn!("co-op: could not unlock the worn hand-out {item}: {e}");
+                            continue;
+                        }
+                        if let Some(flag) = self.script_worn.get_mut(&item) {
+                            *flag = false;
+                        }
+                    }
+                    self.coop_hand_outs_locked.remove(&item);
+                    self.coop_story.locked.remove(&item);
+                }
             }
             if self.coop_hand_outs_new.remove(&item).is_none() {
                 continue;
@@ -2003,16 +2017,18 @@ impl Game<'_> {
         }
         let gone: Vec<FormId> = self.coop_hand_outs_locked.iter().filter(|(_, at)| (now - **at).abs() > HAND_OUT_GONE).map(|(item, _)| *item).collect();
         for item in gone {
+            if self.world.equip_lock(me, item) == Some(EquipLock::NoUnequip) {
+                if let Err(e) = items::unequip_item(self, &ctx, &Args(&[ArgValue::Value(Value::Ref(item.0))])) {
+                    tracing::warn!("co-op: the hand-out {} could not be taken off: {e}", self.data.name(item));
+                }
+                // A script veto returns success. Keep the retry and save cleanup while locked.
+                if self.world.equip_lock(me, item) == Some(EquipLock::NoUnequip) {
+                    continue;
+                }
+                tracing::info!("co-op: the hand-out {} comes off: the host's story took its own off", self.data.name(item));
+            }
             self.coop_hand_outs_locked.remove(&item);
             self.coop_story.locked.remove(&item);
-            // Let go already (the checkpoint gave this player's things back).
-            if self.world.equip_lock(me, item) != Some(EquipLock::NoUnequip) {
-                continue;
-            }
-            match items::unequip_item(self, &ctx, &Args(&[ArgValue::Value(Value::Ref(item.0))])) {
-                Ok(_) => tracing::info!("co-op: the hand-out {} comes off: the host's story took its own off", self.data.name(item)),
-                Err(e) => tracing::warn!("co-op: the hand-out {} could not be taken off: {e}", self.data.name(item)),
-            }
         }
     }
 
