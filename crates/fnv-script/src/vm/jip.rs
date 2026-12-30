@@ -430,13 +430,10 @@ impl Vm<'_, '_> {
             // [documented: GetFormFromMod; observed: "14" and "000014" give the player;
             // observed: `w6d11_08_form_resolution_gffm_buildref_sourcemod`,
             // `gffm(pad=1,d8=1,ox=1,lo=1,dm=1,mid=1,mmod=1)`].
-            // An ID given as a number and a plugin named without its extension: ext-forms.md §3.
+            // A plugin named without its extension, and an ID typed without quotes (the
+            // compiler's, text by now; any other number is no ID): ext-forms.md §3.
             "getformfrommod" | "gffm" => {
-                let p = text(val(self, 0)?).unwrap_or_default();
-                let h = match val(self, 1)? {
-                    XVal::Num(n) => digits_of_id(n).unwrap_or_default(),
-                    v => text(v).unwrap_or_default(),
-                };
+                let (p, h) = (text(val(self, 0)?).unwrap_or_default(), text(val(self, 1)?).unwrap_or_default());
                 let h = h.trim();
                 let h = h.strip_prefix("0x").unwrap_or(h);
                 let f = self.loaded_plugin(&p).and_then(|i| self.form_of(i, h));
@@ -1455,13 +1452,6 @@ impl Vm<'_, '_> {
         }
         [".esm", ".esp"].iter().find_map(|ext| self.host.mod_index(&format!("{name}{ext}")))
     }
-}
-
-/// A FormID written as a number where its hex text belongs, `5805` for `"005805"`: the
-/// digits as they stand. None for a fraction, a negative number or more digits than an ID
-/// has (ext-forms.md §3).
-fn digits_of_id(n: f64) -> Option<String> {
-    (n >= 0.0 && n.fract() == 0.0 && n < 1e8).then(|| format!("{n:.0}"))
 }
 
 /// ValidateRegex's code for a pattern error [documented: ValidateRegex lists the codes;

@@ -382,7 +382,7 @@ fn looked_up(args: &str) -> Value {
     }
     let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../schemas/script/functions.json");
     let table = FunctionTable::load(&p).expect("functions.json loads");
-    let src = format!("ref rA\nbegin GameMode\nlet rA := GetFormFromMod {args}\nend\n");
+    let src = format!("ref rA\nfloat fId\nbegin GameMode\nlet fId := 1234\nlet rA := GetFormFromMod {args}\nend\n");
     // As a mod's file is compiled at run time.
     let compiled = fnv_script::compile::compile_mod_runtime(&src, &table, &NoForms);
     assert!(compiled.errors().next().is_none(), "{args}: {:?}", compiled.diags);
@@ -397,7 +397,10 @@ fn getformfrommod_takes_an_id_written_as_a_number() {
     assert_eq!(looked_up(r#""Loot.esp" "1234""#), Value::Ref(0x0100_1234));
     assert_eq!(looked_up(r#""Loot.esp" 1234"#), Value::Ref(0x0100_1234), "the digits, not the number's own hex");
     assert_eq!(looked_up(r#""Loot.esp" 001234"#), Value::Ref(0x0100_1234));
-    for no_id in ["1234.5", "-1234", "123400000000", "4660"] {
+    assert_eq!(looked_up(r#""Loot.esp" 0x1234"#), Value::Ref(0x0100_1234), "as typed, not 4660");
+    assert_eq!(looked_up(r#""Loot.esp" 0X1234"#), Value::Ref(0x0100_1234));
+    // A number a script worked out or keeps is no ID, whatever its digits spell.
+    for no_id in ["1234.5", "-1234", "123400000000", "4660", "fId", "(1234)", "(1000 + 234)"] {
         assert_eq!(looked_up(&format!(r#""Loot.esp" {no_id}"#)), Value::Ref(0), "{no_id}");
     }
 }

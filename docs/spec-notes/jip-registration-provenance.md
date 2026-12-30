@@ -51,4 +51,5 @@ each mod script that asks and each such value, until the next load: the same scr
 again at every look at a body (2,035 lines from 18 installs of 0.10.2 [observed: the
 player-reports audit of 2026-12-28, issue #10441]). The script is its source file, else its
 unit key. A console or query line, or a call with no executing unit, is reported every
-time. Nothing is registered in either case, as before.
+time. Nothing is registered in either case, as before. One limit: when one script asks for
+two different functions and both are null, only the first is reported.
