@@ -165,6 +165,13 @@ impl Repl {
         self.strips_told.remove(&id);
     }
 
+    pub(super) fn checkpoint_stream_restarted(&mut self, id: u8) {
+        // A new reliable stream may have discarded the old door verdict.
+        // Keep pending retries and party membership for the same character.
+        self.doors.forget(id);
+        self.strips_told.remove(&id);
+    }
+
     /// The host's: guest `id` follows the strip at `container` as this world has it
     /// ([`super::checkpoint::strips_in_step`]).
     pub(super) fn strip_in_step(&mut self, id: u8, container: u32, stripped: bool) {
@@ -1514,8 +1521,6 @@ fn host_side(coop: &mut Coop, sim: &mut nvf_play::sim::SimState, mut script: Opt
         match e {
             Event::RelReset { id } => {
                 r.rules_sent = None;
-                // A give-back on its way in the old stream is lost: its strips are looked at again.
-                r.strips_told.remove(&id);
                 r.hit_companions_sent = None;
                 r.games_sent = None;
                 r.loot.stream_restarted(id);
@@ -3841,6 +3846,27 @@ mod tests {
         assert!(gone_health(&shadow, &drawn).is_empty(), "once");
     }
 
+    #[test]
+    fn a_new_stream_rechecks_a_guest_that_never_left_the_room() {
+        let mut r = Repl::default();
+        let placed = [(1, Place::Interior(7)), (2, Place::Interior(7))];
+        assert_eq!(r.doors.entered(&placed, &[1, 2]).len(), 2);
+        r.strips_told.extend([1, 2]);
+        r.parties.told_of_return(8, 1);
+        r.pending_checks.push(1, Effect::DoorCheck { container: 9, cell: 7 });
+        r.checkpoint_stream_restarted(1);
+        assert_eq!(r.doors.entered(&placed, &[1, 2]), [(1, 7)]);
+        assert!(r.doors.entered(&placed, &[1, 2]).is_empty());
+        assert_eq!(r.strips_told, BTreeSet::from([2]));
+        assert_eq!(r.parties.give_back(8).len(), 1);
+        let mut sent = Vec::new();
+        r.pending_checks.flush(|id, e| {
+            sent.push((id, e.clone()));
+            true
+        });
+        assert_eq!(sent, [(1, Effect::DoorCheck { container: 9, cell: 7 })]);
+    }
+
     /// A host's load can put it before a strip its guests still hold gear from: that gear comes
     /// back at once, and with the host still stripped it comes back with the host's.
     #[test]
@@ -5050,6 +5076,33 @@ mod tests {
         assert_eq!(checkout_frame(&mut world, Some(false)), 1);
         let g = &world.resource::<nvf_play::script::ScriptState>().rt.as_ref().unwrap().game;
         assert!(g.coop_checked.is_empty() && g.coop_skip_weapon_checks);
+    }
+
+    #[test]
+    fn a_failed_carried_join_replays_before_deciding_the_bunker_hold() {
+        use bevy::ecs::system::RunSystemOnce;
+        use fnv_game::coop_joint::ClaimedStage;
+        use nvf_play::script::ScriptState;
+        let (entry, exit, locker) = (FormId(0x0100_0900), FormId(0x0100_0901), FormId(0x0100_0902));
+        let mut script = ScriptState::over_plugins_with(&[], |data| {
+            data.edids.insert("nvdlc01mq01".into(), entry);
+            data.edids.insert("nvdlc01mq03".into(), exit);
+            data.edids.insert("nvdlc01playerequipmentcontainerref".into(), locker);
+            let mut quest = fnv_game::quest::QuestDef { form: entry, ..Default::default() };
+            quest.stages.insert(5, Vec::new());
+            data.quests.insert(entry, quest);
+        });
+        script.rt.as_mut().unwrap().game.player.claims.stages.entry(entry).or_default().push(ClaimedStage { stage: 5, line: None });
+        let mut world = checkout_world_with(script, locker, true);
+        world.resource_mut::<ScriptState>().rt.as_mut().unwrap().game.coop_guest = false;
+        world.resource_mut::<Coop>().joining = nvf_play::lobby::Joining::Finding;
+        world.run_system_once_with(checkpoint::guest_checkout, (false, None)).unwrap();
+        assert!(!world.resource::<ScriptState>().rt.as_ref().unwrap().game.player.claims.stages.is_empty());
+        world.resource_mut::<Coop>().joining = nvf_play::lobby::Joining::Failed("test".into());
+        world.run_system_once_with(checkpoint::guest_checkout, (false, None)).unwrap();
+        let g = &world.resource::<ScriptState>().rt.as_ref().unwrap().game;
+        assert!(g.player.claims.stages.is_empty() && g.coop_strip_kept_on_solo_load());
+        assert!(g.coop_checked.contains_key(&locker));
     }
 
     #[test]

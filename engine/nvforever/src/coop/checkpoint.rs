@@ -107,6 +107,8 @@ pub(super) struct Party {
     /// The place of the check (the casino's interior).
     pub place: Place,
     pub members: BTreeSet<u8>,
+    /// Who has answered this greeting. Earlier members still get a return.
+    answered: BTreeSet<u8>,
 }
 
 /// A guest's held container: whether the hand-over was made indoors or the game has been
@@ -155,8 +157,16 @@ impl Parties {
         let Place::Interior(cell) = place else { return Vec::new() };
         let members: BTreeSet<u8> = guests.iter().filter(|&&(id, p)| p == place && answers(code, id, sharing)).map(|(id, _)| *id).collect();
         let out = members.iter().map(|&id| (id, Effect::Checkpoint { cell, container, code, except, back: false })).collect();
-        self.0.retain(|p| !(p.container == container && p.code == code && p.except == except && p.members.is_empty()));
-        self.0.push(Party { container, code, except, at: now, place, members });
+        // Keep one greeting per choice and place. A member who left and
+        // came back can join the new greeting even if still owed a return.
+        if let Some(p) = self.0.iter_mut().find(|p| p.container == container && p.code == code
+            && p.except == except && p.place == place && p.at.is_finite()) {
+            p.at = now;
+            p.members.extend(&members);
+            p.answered = members;
+        } else {
+            self.0.push(Party { container, code, except, at: now, place, answered: members.clone(), members });
+        }
         out
     }
 
@@ -171,7 +181,8 @@ impl Parties {
             }
             let Place::Interior(cell) = party.place else { continue };
             for &(id, place) in guests {
-                if place == party.place && (!fnv_game::coop::is_whole_gear_strip(party.code) || shares(party.container, id)) && party.members.insert(id) {
+                if place == party.place && (!fnv_game::coop::is_whole_gear_strip(party.code) || shares(party.container, id)) && party.answered.insert(id) {
+                    party.members.insert(id);
                     out.push((id, Effect::Checkpoint { cell, container: party.container, code: party.code, except: party.except, back: false }));
                 }
             }
@@ -183,6 +194,7 @@ impl Parties {
     pub fn prune(&mut self, now: f32, known: &[u8]) {
         for p in &mut self.0 {
             p.members.retain(|id| known.contains(id));
+            p.answered.retain(|id| known.contains(id));
         }
         self.0.retain(|p| !p.members.is_empty() || now - p.at <= PARTY_WINDOW);
     }
@@ -191,6 +203,7 @@ impl Parties {
     pub fn forget(&mut self, id: u8) {
         for p in &mut self.0 {
             p.members.remove(&id);
+            p.answered.remove(&id);
         }
     }
 
@@ -202,7 +215,7 @@ impl Parties {
             Some(p) => {
                 p.members.insert(id);
             }
-            None => self.0.push(Party { container, code: -1, except: 0, at: f32::NEG_INFINITY, place: Place::Interior(0), members: BTreeSet::from([id]) }),
+            None => self.0.push(Party { container, code: -1, except: 0, at: f32::NEG_INFINITY, place: Place::Interior(0), members: BTreeSet::from([id]), answered: BTreeSet::new() }),
         }
     }
 
@@ -629,7 +642,7 @@ pub(super) fn guest_checkout(
     loc: Option<Res<Location>>,
     mut script: Option<ResMut<ScriptState>>,
     sim: Option<ResMut<nvf_play::sim::SimState>>,
-    (solo, loading, time): (Option<Res<nvf_play::save::SoloBase>>, Option<Res<nvf_play::save::PendingEngine>>, Res<Time>),
+    (solo, loading, time, corner): (Option<Res<nvf_play::save::SoloBase>>, Option<Res<nvf_play::save::PendingEngine>>, Res<Time>, Option<ResMut<nvf_play::corner_messages::CornerMessages>>),
     (mut over_since, mut strip_kept): (Local<Option<f32>>, Local<bool>),
 ) {
     let (Some(loc), Some(rt), Some(mut sim)) = (loc, script.as_deref_mut().and_then(|s| s.rt.as_mut()), sim) else { return };
@@ -652,6 +665,16 @@ pub(super) fn guest_checkout(
                 coop.repl.held_typed.clear();
                 if rt.game.coop_checked.is_empty() && rt.game.coop_checkpoint_gear.is_empty() {
                     return;
+                }
+                // A carried join skips the loader's replay. If it failed, this is
+                // now the character's own world and retention needs the replay first.
+                if !rt.game.coop_guest && !rt.game.player.claims.stages.is_empty() {
+                    let lines = nvf_play::script::with_world(rt, &mut sim, |rt| rt.game.replay_claims());
+                    if let Some(mut corner) = corner {
+                        for line in lines {
+                            corner.push(line.into());
+                        }
+                    }
                 }
                 let held = rt.game.coop_dead_money_hold().is_some();
                 let keep_strip = strip_stays(&mut strip_kept, held, rt.game.coop_strip_kept_on_solo_load());
@@ -1039,6 +1062,17 @@ mod tests {
     }
 
     #[test]
+    fn an_earlier_member_can_join_a_new_greeting_late() {
+        let mut p = Parties::default();
+        p.check(0.0, CASINO, BOX, 40, 7, (&[(1, CASINO), (2, CASINO)], &[]));
+        p.check(30.0, CASINO, BOX, 40, 7, (&[(3, CASINO)], &[]));
+        assert_eq!(p.0.len(), 1);
+        assert_eq!(ids(&p.late(31.0, &[(1, CASINO), (3, CASINO)], |_, _| true)), [1]);
+        assert!(p.late(32.0, &[(1, CASINO)], |_, _| true).is_empty());
+        assert_eq!(ids(&p.give_back(BOX)), [1, 2, 3]);
+    }
+
+    #[test]
     fn a_guest_coming_in_after_the_greeting_is_not_in_the_party() {
         let mut p = Parties::default();
         p.check(100.0, CASINO, BOX, 40, 0, (&[(1, CASINO)], &[]));
@@ -1199,6 +1233,7 @@ mod tests {
         assert!(p.late(106.0, &[(1, CASINO), (3, CASINO)], |_, _| true).is_empty());
         // The strip told twice still makes one return each.
         p.check(107.0, CASINO, BOX, -1, 0, (&[(1, CASINO)], &[1]));
+        assert_eq!(p.0.len(), 1, "a repeated strip does not grow the per-frame list");
         assert_eq!(ids(&p.give_back(BOX)), vec![1, 3]);
         assert!(p.give_back(BOX).is_empty());
         assert!(p.late(108.0, &[(4, CASINO)], |_, _| true).is_empty(), "over: a late guest is not stripped after the return");

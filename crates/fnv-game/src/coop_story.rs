@@ -62,6 +62,39 @@ pub struct HandOut {
     pub stage: Option<i32>,
 }
 
+/// A guest can save before checkout. Only story changes that predate these
+/// stacks can be charged to them. Claims are settled later, at save time.
+#[derive(Debug, Clone)]
+pub struct Deposit {
+    pub(crate) container: FormId,
+    range: std::ops::Range<usize>,
+    items: Vec<(FormId, Extra, i32)>,
+    hand_outs: Vec<HandOut>,
+}
+
+impl Deposit {
+    fn take(held: &mut [(FormId, i32, Extra)], item: FormId, extra: Extra, limit: i32) -> i32 {
+        // Use the same condition, magazine, mod and owner preferences as a
+        // carried stack. Equal groups may have merged when unequipped.
+        let mut inventory = fnv_sim::inventory::Inventory::default();
+        for &(base, count, data) in held.iter() {
+            if base == item && count > 0 {
+                inventory.add_extra(base, count, data);
+            }
+        }
+        let mut took = 0;
+        for (data, mut count) in inventory.take_like(item, limit, extra) {
+            for stack in held.iter_mut().filter(|s| s.0 == item && s.2 == data) {
+                let used = count.min(stack.1);
+                stack.1 -= used;
+                took += used;
+                count -= used;
+            }
+        }
+        took
+    }
+}
+
 /// The host's story's net changes to the guest's player (see the module notes).
 #[derive(Debug, Clone, Default)]
 pub struct CoopStory {
@@ -69,6 +102,8 @@ pub struct CoopStory {
     pub hand_outs: Vec<HandOut>,
     /// Items by base form and extra data (not equipped), net count added (taken: < 0).
     pub items: Vec<(FormId, Extra, i32)>,
+    /// Live checkpoint deposits in order, omitted from saves.
+    pub deposits: Vec<Deposit>,
     /// Perks changed, with the rank the player had before the first change.
     pub perks: BTreeMap<FormId, u8>,
     /// Spells added (true) or removed (false), net.
@@ -135,6 +170,15 @@ impl CoopStory {
         taken.iter().copied().filter(|&(item, _)| self.told.insert(item)).collect()
     }
 
+    pub(crate) fn record_deposit(&mut self, container: FormId, start: usize, held: &[(FormId, i32, Extra)]) {
+        let forms: BTreeSet<_> = held[start..].iter().map(|g| g.0).collect();
+        let items: Vec<_> = self.items.iter().copied().filter(|g| forms.contains(&g.0)).collect();
+        let hand_outs: Vec<_> = self.hand_outs.iter().copied().filter(|h| h.kind == HandOutKind::Item && forms.contains(&h.item)).collect();
+        if !items.is_empty() || !hand_outs.is_empty() {
+            self.deposits.push(Deposit { container, range: start..held.len(), items, hand_outs });
+        }
+    }
+
     /// Record a hand-out this guest took.
     pub fn record_hand_out(&mut self, h: HandOut) {
         self.hand_outs.push(h);
@@ -162,6 +206,11 @@ impl CoopStory {
             match h.kind {
                 HandOutKind::Item => add_group(&mut s.items, h.item, Extra::default(), h.count),
                 HandOutKind::Note | HandOutKind::Card => s.hand_outs.push(*h),
+            }
+        }
+        for d in &mut s.deposits {
+            for h in d.hand_outs.drain(..).filter(|h| !earned(h)) {
+                add_group(&mut d.items, h.item, Extra::default(), h.count);
             }
         }
         s
@@ -217,6 +266,9 @@ impl CoopStory {
     pub fn without(&self, keep: impl Fn(FormId) -> bool) -> CoopStory {
         let mut s = self.clone();
         s.items.retain(|&(item, _, n)| n <= 0 || !keep(item));
+        for d in &mut s.deposits {
+            d.items.retain(|&(item, _, n)| n <= 0 || !keep(item));
+        }
         s.unequip.retain(|item| !keep(*item));
         s.perks.retain(|&perk, _| !keep(perk));
         s.spells.retain(|&spell, &mut added| !added || !keep(spell));
@@ -254,8 +306,21 @@ impl CoopStory {
         if let Some(inv) = s.sim.refs.get_mut(&p).and_then(|r| r.inventory.as_mut()) {
             for &(item, extra, n) in &self.items {
                 if n > 0 {
-                    // Given: take it back, those units first, then any of the item.
-                    let took: i32 = inv.take_like(item, n, extra).iter().map(|g| g.1).sum();
+                    // Each deposit sees the cumulative debt at its check-in.
+                    // Charge it once, even across several lockers of the same form.
+                    let mut took = 0;
+                    for d in &self.deposits {
+                        let Some(&(_, _, due)) = d.items.iter().find(|g| g.0 == item && g.1 == extra) else { continue };
+                        if due.min(n) <= took {
+                            continue;
+                        }
+                        if let Some(held) = s.coop_checked.get_mut(&d.container).and_then(|h| h.get_mut(d.range.clone())) {
+                            took += Deposit::take(held, item, extra, due.min(n) - took);
+                        }
+                    }
+                    if took < n {
+                        took += inv.take_like(item, n - took, extra).iter().map(|g| g.1).sum::<i32>();
+                    }
                     if took > 0 {
                         undone.took(item, took);
                         done.push(format!("{took} x {item} given by the story taken back"));
@@ -264,6 +329,12 @@ impl CoopStory {
                     inv.add_extra(item, -n, extra);
                     done.push(format!("{} x {item} the story took given back", -n));
                 }
+            }
+        }
+        // Keep the empty hold. Remove spent groups only after using all ranges.
+        for d in &self.deposits {
+            if let Some(held) = s.coop_checked.get_mut(&d.container) {
+                held.retain(|g| g.1 > 0);
             }
         }
         for h in &self.hand_outs {

@@ -61,8 +61,10 @@ player's items of a form type into a container (`RemoveAllTypedItems`).
   preserves the receipts for gear still held, so spent ammunition stays spent.
 - [design] Full recovery removes both a loaned collar and a later granted
   collar before returning personal items. The scripted exit settles them separately.
-- [design] Only a successful live reward marks a stage as received. The marker
-  covers the entire stage, so a disconnect between items can still cost a later item.
+- [design] Only a successful live reward marks a stage as received. For a
+  held bunker kit with individual receipts, Villa arrival supplies missing
+  items without replacing spent ones. Other stages and older saves with only
+  a stage marker can still lose a later item on a disconnect between items.
 
 - [observed: DeadMoney.esm SCPT 0x0100C59E, FalloutNV.esm SCPT 0x0015E57A and INFO 0x000E2849,
   fnvtool script decompile, 2026-12-24] Dead Money's bunker and Hidden Valley use
@@ -183,8 +185,10 @@ player's items of a form type into a container (`RemoveAllTypedItems`).
   back with the host's. Otherwise it comes back at once, so a host that loaded a save from
   before the strip leaves nobody without gear. Dead Money's strip does not go by this rule but
   by the host's story and place (above).
-- [design] The host tells its guests of a strip only after its own items moved, and only into a
-  container the scripts strip the player into.
+- [design] For an ordinary strip the host tells guests only after its items
+  moved into a recognized strip container. The host still tracks the locker
+  for guests stripped by a local script. Dead Money needs a party even with
+  an empty pack because the bunker kit depends on it.
 - [design] A guest's own copy of the strip script uses the same hold as the host's word, so the
   second of the two takes nothing. It is not counted as the host's story.
 - [design, owner 2026-12-09] A solo load of a guest's save keeps the strip only when the

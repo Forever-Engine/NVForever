@@ -916,6 +916,18 @@ fn dead_moneys_gear_stays_in_the_sierra_madre() {
     assert!(at.0.is_some() && marker_cell.is_some(), "arrives: in the Villa's cell");
     assert!(held(&mut arrives, collar) > 0, "arrives: collared");
     assert_eq!(held(&mut arrives, pistol), 0, "arrives: its own pistol is still held for the way out");
+    // The strip and stage claim arrived, but the connection failed before the kit.
+    let mut missed = game(&l);
+    missed.world.add_item(FormId::PLAYER_REF, pistol, 1).unwrap();
+    missed.coop_check_in(DM_CHECKPOINT, -1, None);
+    missed.player.claims.stages.entry(mq01).or_default().push(fnv_game::coop_joint::ClaimedStage { stage: 5, line: None });
+    assert!(missed.coop_check_out_on_leave().1);
+    missed.replay_claims();
+    assert_eq!(missed.world.peek(FormId::PLAYER_REF).unwrap().pos, marker_pos);
+    assert_eq!(held(&mut missed, collar), 1);
+    assert_eq!(held(&mut missed, pistol), 0);
+    assert!(!missed.set_stage(mq01, 5));
+    assert_eq!(held(&mut missed, collar), 1);
     // Nothing shared: the replay moves nobody.
     let mut stays = fnv_extender::restore(&l.data, World::restore(&l.forms, &l.refs, &back.sim).unwrap(), saver.cfg, &back).unwrap();
     let before = stays.world.get(FormId::PLAYER_REF).map(|p| (p.cell, p.pos)).ok();

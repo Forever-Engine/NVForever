@@ -3640,6 +3640,7 @@ fn take_events(
                     coop.codemod.rel_resets.push(*id);
                     // A guest's game started again in its slot: its place waits (places.rs).
                     if is_host {
+                        coop.repl.checkpoint_stream_restarted(*id);
                         coop.progress.places.started_again(*id);
                     }
                 }

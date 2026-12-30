@@ -272,7 +272,11 @@ fn remove_all_items_now(g: &mut Game, ctx: &Ctx, a: &Args) -> Result<Value, Stri
             // those give a guest's gear back when they are opened, so a call with a target the
             // scan cannot name (a mod's stash in a variable) takes no guest's gear.
             if from == FormId::PLAYER_REF && to != from && !g.coop_guest && g.coop_effects.is_some() && g.is_strip_container(to) {
-                g.coop_checkpoints.push((to, -1, None, false));
+                // Keep the return path for a guest whose local script stripped
+                // it. Only Dead Money needs a party even with an empty pack.
+                if !moved.is_empty() || g.coop_dead_money_strip() == Some(to) {
+                    g.coop_checkpoints.push((to, -1, None, false));
+                }
                 g.coop_checkpoint_holds.insert(to);
             }
             for &(item, count) in &moved {
@@ -574,27 +578,32 @@ fn remove_all_typed_items_now(g: &mut Game, ctx: &Ctx, a: &Args) -> Result<Value
         if to == Some(FormId::PLAYER_REF) && guest_checkpoint_return(g, ctx, from) {
             return none();
         }
-    } else if code != 0 {
-        // Co-op: the player's weapons put away (a checkpoint's container) are put away for
-        // the guests too. Only weapons: code -1 (a mod's stash of everything) would read as
-        // the story's strip ([`remove_all_items`]).
-        if let Some(to) = to.filter(|_| from == FormId::PLAYER_REF && crate::coop::is_typed_weapon_check(code)) {
-            g.coop_checkpoints.push((to, code, except_list, false));
-            g.coop_checkpoint_holds.insert(to);
-        }
-        // The checkpoint giving the player's things back by type, as the Fort's gate does
-        // (`<container>.RemoveAllTypedItems player 1 1`, SCPT 0x00164763): the
-        // guests get theirs back too.
-        if to == Some(FormId::PLAYER_REF) && g.coop_checkpoint_holds.remove(&from) {
-            g.coop_checkpoints.push((from, -1, None, true));
-        }
     }
     if guest_hand_over_refused(g, from, to) {
         return none();
     }
+    // Validate the destination before the first removal, including an
+    // empty check. Keep the shared ShowOff transfer helper unchanged.
+    if let Some(target) = to.filter(|_| from == FormId::PLAYER_REF && crate::coop::is_typed_weapon_check(code)) {
+        g.world.inventory_mut(target).map_err(|e| e.to_string())?;
+    }
     let except = except_list.map(|l| super::refs::list_members(g, l)).unwrap_or_default();
     let how = RemoveAll { to, retain: a.num_or(1, 0.0) != 0.0, silent: hide_flag(a, 2), code, except, quest_items: false, unplayable: false };
     remove_all(g, from, &how)?;
+    if !g.coop_guest && code != 0 {
+        // The host's choice still counts for a later entrant, even with
+        // an empty locker. Only a live party needs the hand-over event.
+        if let Some(target) = to.filter(|&target| from == FormId::PLAYER_REF && target != from
+            && crate::coop::is_typed_weapon_check(code) && !g.is_strip_container(target)) {
+            g.coop_checkpoint_holds.insert(target);
+            if g.coop_effects.is_some() {
+                g.coop_checkpoints.push((target, code, except_list, false));
+            }
+        }
+        if to == Some(FormId::PLAYER_REF) && g.coop_checkpoint_holds.remove(&from) {
+            g.coop_checkpoints.push((from, -1, None, true));
+        }
+    }
     own_checkpoint_back(g, from, to);
     none()
 }
@@ -966,6 +975,31 @@ mod add_item_to_leveled_list_tests {
     }
 
     #[test]
+    fn spending_a_live_caps_award_does_not_make_the_stage_owe_it_again() {
+        use crate::coop_rewards::CAPS;
+        use fnv_script::vm::ArgValue;
+        let f = fixture_with_chip(CAPS.0);
+        let mut g = game(&f);
+        let me = FormId::PLAYER_REF;
+        let q = FormId(0x913);
+        assert!(g.take_coop_award(q, 42, 0.0, 17).unwrap().is_some());
+        assert_eq!(g.world.remove_item(me, CAPS, 17).unwrap(), 17);
+        g.coop_replaying = true;
+        g.coop_rewards.stage = Some((q, 5));
+        let ctx = Ctx { unit: "test".into(), opcode: 0, on: Some(me), self_ref: None, action_ref: None, quest: Some(q), inst: None, in_condition: false };
+        let args = [ArgValue::Value(Value::Ref(CAPS.0)), ArgValue::Value(Value::Num(17.0))];
+        add_item(&mut g, &ctx, &Args(&args)).unwrap();
+        assert!(g.player.claims.owed.is_empty());
+        g.coop_replaying = false;
+        assert_eq!(g.coop_pay_owed(q, 5), 0);
+        assert_eq!(g.world.item_count(me, CAPS).unwrap(), 0);
+        let old = crate::coop_joint::OwedLine::Add { item: CAPS, count: 17, silent: false };
+        g.player.claims.owed.entry(q).or_default().insert(5, vec![old]);
+        assert_eq!(g.coop_pay_owed(q, 5), 0);
+        assert_eq!(g.world.item_count(me, CAPS).unwrap(), 0);
+    }
+
+    #[test]
     fn a_failed_host_strip_does_not_queue_a_guest_checkpoint() {
         use fnv_script::vm::ArgValue;
 
@@ -973,11 +1007,29 @@ mod add_item_to_leveled_list_tests {
         let mut g = game(&f);
         g.coop_effects = Some(Vec::new());
         let target = FormId(0x0BAD);
+        // Make this a recognised destination so the failure is the only reason to skip it.
+        g.strip_containers = Some([target].into());
         let ctx = Ctx { unit: "test".into(), opcode: 0x10AD, on: Some(FormId::PLAYER_REF), self_ref: None, action_ref: None, quest: None, inst: None, in_condition: false };
         let args = [ArgValue::Value(Value::Ref(target.0))];
         assert!(remove_all_items(&mut g, &ctx, &Args(&args)).is_err());
         assert!(g.coop_checkpoints.is_empty());
         assert!(!g.coop_checkpoint_holds.contains(&target));
+    }
+
+    #[test]
+    fn a_failed_weapon_transfer_cannot_disarm_the_party() {
+        use fnv_script::vm::ArgValue;
+        let f = fixture();
+        let mut g = game(&f);
+        g.coop_effects = Some(Vec::new());
+        let me = FormId::PLAYER_REF;
+        let ctx = Ctx { unit: "test".into(), opcode: 0, on: Some(me), self_ref: None, action_ref: None, quest: None, inst: None, in_condition: false };
+        let num = |v| ArgValue::Value(Value::Num(v));
+        let args = [ArgValue::Value(Value::Ref(0x0BAD)), num(0.0), num(1.0), num(40.0)];
+        g.world.add_item(me, FormId(0x916), 1).unwrap();
+        assert!(remove_all_typed_items(&mut g, &ctx, &Args(&args)).is_err());
+        assert_eq!(g.world.item_count(me, FormId(0x916)).unwrap(), 1);
+        assert!(g.coop_checkpoints.is_empty() && g.coop_checkpoint_holds.is_empty());
     }
 
     #[test]

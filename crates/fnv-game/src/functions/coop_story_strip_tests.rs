@@ -86,6 +86,22 @@ fn count(g: &mut Game, of: FormId, item: FormId) -> i32 {
 }
 
 #[test]
+fn a_solo_weapon_check_keeps_the_late_join_verdict_without_queuing_a_party() {
+    let f = fixture();
+    let check = "player.RemoveAllTypedItems TestStashRef 1 1 40";
+    let mut g = game(&f);
+    run(&mut g, check);
+    assert!(g.coop_checkpoints.is_empty());
+    assert!(g.coop_host_checked(STASH), "even an empty check counts for a late joiner");
+    g.coop_effects = Some(Vec::new());
+    run(&mut g, "TestStashRef.RemoveAllTypedItems player 1 1 40");
+    assert_eq!(std::mem::take(&mut g.coop_checkpoints), [(STASH, -1, None, true)]);
+    assert!(!g.coop_host_checked(STASH));
+    run(&mut g, check);
+    assert_eq!(g.coop_checkpoints, [(STASH, 40, None, false)]);
+}
+
+#[test]
 fn the_hosts_strip_and_its_way_out_are_told_once_each() {
     let f = fixture();
     let mut g = host(&f);
@@ -95,6 +111,20 @@ fn the_hosts_strip_and_its_way_out_are_told_once_each() {
     run(&mut g, WAY_OUT);
     assert_eq!((count(&mut g, ME, GEAR), count(&mut g, LOCKER, GEAR)), (3, 0));
     assert_eq!(std::mem::take(&mut g.coop_checkpoints), [(LOCKER, -1, None, true)]);
+}
+
+#[test]
+fn an_empty_ordinary_strip_has_no_party_but_the_bunker_still_needs_a_hold() {
+    let f = fixture();
+    let mut g = host(&f);
+    g.strip_containers = Some([STASH].into());
+    g.world.set_quest_object(GEAR, true);
+    run(&mut g, "player.RemoveAllItems TestStashRef");
+    assert_eq!(count(&mut g, ME, GEAR), 3);
+    assert!(g.coop_checkpoints.is_empty());
+    assert!(g.coop_checkpoint_holds.contains(&STASH), "a local guest strip can still be returned");
+    run(&mut g, STRIP);
+    assert_eq!(g.coop_checkpoints, [(LOCKER, -1, None, false)]);
 }
 
 #[test]
