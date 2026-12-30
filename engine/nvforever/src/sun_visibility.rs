@@ -2475,7 +2475,7 @@ pub(crate) mod tests {
                 }
             }
         }
-        for (package, dir) in [("bevy_pbr", "vendor/bevy_pbr/src"), ("bevy_render", "vendor/bevy_render/src"), ("nvforever", "nvforever/src"), ("nvf_assets", "nvf-assets/src")] {
+        for (package, dir) in [("bevy_pbr", "vendor/bevy_pbr/src"), ("bevy_render", "vendor/bevy_render/src"), ("nvforever", "nvforever/src"), ("nvforever", "nvf-terrain/src"), ("nvf_assets", "nvf-assets/src")] {
             let root = engine.join(dir);
             let mut files = Vec::new();
             walk(&root, &mut files);
