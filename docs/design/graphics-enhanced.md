@@ -85,7 +85,7 @@ Code: `graphics.rs` (preset, switches, applying them), `ssao.rs`/`ssao.wesl`,
 `settings.rs`.
 
 [design: `engine/nvf-play/src/graphics_resume.rs`, `settings.rs`, `pause.rs`;
-`engine/nvforever/src/settings.rs`, `pipeline_gate.rs`] **Resuming after graphics edits
+`engine/nvf-platform/src/settings.rs`, `pipeline_gate.rs`] **Resuming after graphics edits
 (pipeline portion of #1820).** Effective edits to the registered renderer rows latch for
 the pause session, including Defaults. Continue, Esc and the timed resume aid use one
 request. An unchanged session resumes immediately. A changed session keeps
@@ -285,7 +285,7 @@ in closed form, ¼(−cos(2h − γ) + cos γ + 2h sin γ) for each horizon h.
   "in `enhanced`": it stays in the `--graphics enhanced` preset as before; only the settings
   page's Enhanced effects row is gone since the settings menu overhaul), the two placements, MSAA, TAA, FSR and
   DLSS paths, the far fade 4,000–7,000 units, the 60,000-unit distance cap, the main camera
-  only (the scope lens and Pip-Boy views carry no `AmbientOcclusion`).
+  only (the Pip-Boy's and code mods' views carry no `AmbientOcclusion`).
 - **Log**: `ambient occlusion: ground-truth estimate (GTAO), 2 slices x 4 steps a side at
   half resolution, depth-aware denoise` each time the occlusion turns on on the main camera;
   since stage b the line goes on with what runs (§3.1.2), on the picture `, on the picture
@@ -415,7 +415,7 @@ engine/vendor/README.md). The aim is that a decal on a crease does not cover the
 occlusion with an unoccluded patch [design]. Other blended shapes do not read it, including those that
 write depth (hair, blended cut-outs). Bevy leaves blended draws out of the depth prepass, so
 the texels under them belong to whatever stands behind. Every other view (the reflection
-camera, the scope lens, the Pip-Boy) does not read it either. A compile test composes the
+camera, the Pip-Boy) does not read it either. A compile test composes the
 materials that read it with the def through Bevy's shader cache (`nvf-shader-tests`).
 
 **What it scales.** The display-value sum (lights.rs `DISPLAY_HELPERS`): the ambient term, and
@@ -733,10 +733,11 @@ nearer the sun than those away. Smoke `freeside-store-shadow` keeps the frame.
 
 ### 3.3 Bloom (`bloom`)
 
-On the tonemapped picture (linear values 0..1): the brightest channel over 0.82 with a soft knee
-of 0.12 is kept at a quarter of the size (four bilinear taps over 4 × 4 pixels), blurred across
-and down with a 9-tap Gaussian two texels a step (about 34 quarter-size texels wide, ~136 pixels
-of the full picture), and added back at 0.9. This is how bloom was done in the original's era,
+On the tonemapped picture (linear values 0..1, with HDR output values above 1 held to white
+while preserving hue): the brightest channel over 0.82 with a soft knee of 0.12 is kept at a
+quarter of the size (four bilinear taps over 4 × 4 pixels), blurred across and down with a
+9-tap Gaussian 1.5 texels a step (about 26 quarter-size texels wide, ~102 pixels of the full
+picture), and added back at 0.9. This is how bloom was done in the original's era,
 on display values; it does not touch the HDR parameters of the game's image spaces, which are
 still not decoded (image-modifiers.md §5).
 
@@ -1130,6 +1131,13 @@ Settings rows that are not improvements and do not change the vanilla picture un
   hundredth of a frame's time at a time. Bevy has no limiter of its own (`bevy_framepace` is a
   separate crate); this plain one is enough to keep a fast GPU from drawing hundreds of
   frames a second in menus [engineering choice].
+- **Menu pacing** (`menu_pace.rs`, no row; #7873, #10478): the Pip-Boy, barter (over a
+  conversation too), containers, the other still menus, the pause menu and the main menu get
+  no more frames a second than play had over about the 5 seconds before, at least 30 and at
+  most the refresh rate. The 3 seconds after a loading screen are not counted, and a menu
+  opened before a second of play was counted after them is held to the refresh rate (60 when
+  it is not known). Conversations are not held: faces and the camera move in them. The log
+  says the cap and why; `NVF_MENU_PACE=0` turns it off [design].
 
 ### 3.11 Light glow (`glow`; on in vanilla too)
 
@@ -1812,7 +1820,9 @@ because there a same-handle republish is the signal of an in-place edit.
 The first frame after the blend turns on always runs it. A pass's own commands can call for one more pass in the next frame, which changes
 nothing. Every frame, pass or not, follows the coverage of the recorded publications
 (`follow_coverage`: one check per publication, a walk over its clones only when its
-coverage changed or it gained a clone). A quiet frame then stores `settled` again and
+coverage changed, it gained a clone or its last walk was cut short by the frame's budget:
+without the last, a coverage that went back before the walk ended left up to all of the
+changed clones with the wrong one, #10554). A quiet frame then stores `settled` again and
 refreshes a ready line a census change deferred (60 frames, `REFRESH_FRAMES`) from the last
 pass's census.
 Before this, the full pass ran every frame: [observed] Tracy, RTX 5070 Ti, 2560x1440,
@@ -2221,8 +2231,8 @@ turns it on. Code: `heat_haze.rs`, `heat_haze.wesl`.
   (`dlss/frame_gen.rs` `tag`, `frame_gen.rs` `capture_hudless`): that copy includes the
   shimmer, while the depth and motion they are given do not move with it.
 - **What is never distorted.** The HUD, menus and the pause page are Bevy UI drawn after
-  `PostProcess`; the Pip-Boy's screen and a 3D scope's lens are other cameras drawing into
-  textures shown on first-person shapes, and the pass is only on the main camera. The
+  `PostProcess`; the Pip-Boy's screen is another camera drawing into
+  a texture shown on a first-person shape, and the pass is only on the main camera. The
   first-person arms, weapon and Pip-Boy are drawn with their depth squeezed into the nearest
   share of the range (nvf_assets `first_person_depth.wesl`): read raw they lie within 1.02
   times the near plane's distance, so the distance mask covers them; near things are nearer than the mask's
@@ -3089,7 +3099,9 @@ of it is measured in game yet**:
   1,024-unit cells (larger than 512 units, unbounded or not culled: listed for every light),
   kept up to date from what moved or went; each drawing lamp is tested only against the
   meshes of the cells its sphere (grown by 512) overlaps. The flashlight and the menu
-  scenes' lights keep Bevy's search. Aid `NVF_LIGHT_SHADOW_CASTER_GRID=0`.
+  scenes' lights keep Bevy's search. A lamp whose box holds more cells than have a mesh (its
+  range is the data's, not capped) goes over the filed cells instead, so its search ends
+  (#9544). Aid `NVF_LIGHT_SHADOW_CASTER_GRID=0`.
 - **Fade by distance** (`distance_fade`, `DISTANCE_FADE` 20 %): a light's shadow weakens over
   the last fifth of the reach to none at it, times its time fade, instead of ending there.
   Transients keep full strength. Aid `NVF_LIGHT_SHADOW_DISTANCE_FADE=0`.
@@ -3164,8 +3176,8 @@ measured in game yet.**
   25 MB a lamp. The start line says `static shadow cache on (<n> MB)`.
 - **Log**: the performance line ends `static cache (on) <s> static redraws (faces) a frame,
   <c> dynamic recomposites a frame, <k> layer copies a frame, <p> faces put back after a
-  static redraw, <d> shapes became dynamic, <u> moving casters without bounds kept out of the
-  cache`; the renderer line's events add `static cache
+  static redraw, <d> shapes became dynamic, <m> moving casters (<u> without bounds) kept out
+  of the cache`; the renderer line's events add `static cache
   draws`, `static cache composites` and `static cache misses` (a composite whose cache layer
   held no map of its light: drawn with the dynamic casters only; expected 0).
 - **Aid** `NVF_LIGHT_SHADOW_STATIC_CACHE=0`: no cache, every face drawn with every caster,
@@ -3192,7 +3204,7 @@ measured in game yet.**
   nothing on screen (it lies in no cluster). Their faces out of view go into the static cache
   as any. Within the same 3-s cap; 32 lamps take four frames. When the screen comes down:
   `light shadows: <n> lights pre-drawn under the loading screen (<f> faces, <s> into the
-  static cache); <c> casting, <u> of them not drawn yet; <o> of those pre-drawn out of view`
+  static cache, <m> moving casters kept out of it); <c> casting, <u> of them not drawn yet; <o> of those pre-drawn out of view`
   (`<u>` should now be 0 but for the cap). In play they then sample their held maps when
   seen, with nothing to draw.
 - [hypothesis] Where it should help: a lamp near an idle or walking actor redrew every
@@ -3356,12 +3368,14 @@ fog.rs `GAME_FOG`, a patch of the vendored bevy_pbr fog uniform.
   in-scatter colour at the horizon and the red weight; [2] the one at 20° and the blue
   weight; green follows from the mean of 1, in the shader. The haze uses up the uniform's
   free fields, per-frame values written into shader text are not acceptable and the view
-  bind group is not to grow, hence the patch. The reflection and lens cameras clone the main
+  bind group is not to grow, hence the patch. The reflection camera and the mods' cameras clone the main
   camera's fog, so they get the same vectors; the reflection camera's rays are the mirrored
-  ones, which see the sky above the reflected land. The 3D scope's lens camera copies the
-  main camera's fog after both writers of it after the sky (fog.rs `FogWriters`: the desert
-  haze and this; the reflection camera copies in PostUpdate), so neither shows a frame with
-  the sun's side not yet turned or the aerial fog without the haze (a scheduling test).
+  ones, which see the sky above the reflected land. The
+  reflection's and the extender functions' cameras copy it in PostUpdate, after both writers
+  of it after the sky (fog.rs `FogWriters`: the desert haze and this), so neither shows a
+  frame with the sun's side not yet turned or the aerial fog without the haze. The Code
+  Mods' cameras copy it in Update, in no fixed order against the writers, so their fog can
+  be a frame behind.
 - **Off.** With the switch off (or a weight of 0) the vectors are zero, `nvf_aerial` makes
   the call as the haze left it and `GAME_FOG` runs its old lines: the picture and the log are
   as on main. What stays for every player: the fog uniform is 48 bytes larger, and the fog
@@ -3571,7 +3585,7 @@ too. Code: `night_sky.rs` and the night part of `sky.wesl`.
   light runs the lattice, eight corner waves of two hash finalisations and two sines each,
   and an `exp`. With FSR the stars, the clouds and the moon are drawn a second time into
   FSR's opaque reference (`fsr.rs`, the reactive reference pass), so the stars' and clouds'
-  terms run twice there. The water reflection's and a 3D scope's cameras draw the sky too.
+  terms run twice there. The water reflection's camera draws the sky too.
 - **Not done**:
   - The twinkle was judged only from the log and still pictures; no clip of it was taken.
   - No colour change in the twinkle (chromatic scintillation) and no twinkle of the moon.
@@ -4962,8 +4976,8 @@ and names its functions `vc_m2_*`); a run draws with it and nothing else.
     time it has not had (`SkyState::follow_game_clock`). The game's fade, the one scripts read, takes the
     half-minute steps alone with the row on or off; main gave it the smooth cadence too while the volume
     was drawn, so its GetCurrentWeatherPercent moved between the steps only then (#5492, below).
-  - Render layers with nothing on them: the volume's on the main camera, the flat clouds' on the mirror's,
-    the lens's and the extra cameras'.
+  - Render layers with nothing on them: the volume's on the main camera, the flat clouds' on the mirror's
+    and the mods' cameras'.
   - The sky material's uniform is a vector longer (the fair sun's disc, zero) and sky.wesl tests it.
   - The shaders' sources are registered at the start; none is compiled.
   - With Cloud shadows or Terrain shadows on, the buffer of their uniform is six vectors (96 bytes) longer,
@@ -4981,7 +4995,7 @@ and names its functions `vc_m2_*`); a run draws with it and nothing else.
   eye into a small image. The sky dome composites it behind the reflected landscape and the water
   material samples that image of the scene through its usual ripples. Looking down can reflect clouds
   above the main camera's field of view. The mirror keeps the weather's flat layers until its own
-  trace and dome material are ready. The scope and extra cameras still see the flat layers.
+  trace and dome material are ready. The mods' cameras still see the flat layers.
 - **Switching**: the row, `--graphics-only volumetric-clouds`, `NVF_PLAY_TEST_SETTINGS=<t>:
   volumetric-clouds=<choice>`. Log lines (`volumetric clouds: ...`):
   - `noise generated: base 128x128x128 R8 with 8 levels, erosion 32x32x32 RGBA8 with 6 levels, ...` once a
@@ -5224,8 +5238,10 @@ and names its functions `vc_m2_*`); a run draws with it and nothing else.
     physical_ibl.rs; the values design]: outdoors, with the archetype clouds active, three compute passes
     rewrite the Physical environment map in place (`nvf_cloud_ibl`): a 10-step march of the maps and the
     height table with the shadow field plus the cirrus over the clear sky and ground cube (32x32 a face),
-    the sun's disc and aureole dimmed by the clouds' transmittance; a 32-tap diffuse convolution (16x16 a
-    face); a GGX prefilter of specular levels 1 to 4. It runs every 12 frames (`CLOUD_IBL_REFRESH_INTERVAL`)
+    the sun's disc and aureole dimmed by the clouds' transmittance; a diffuse convolution (16x16 a face)
+    over every 2x2 cell of that cube, so that a lit cloud's edge cannot fall between samples and draw
+    bands on faces and arms (#10284; it was 32 point samples; the three passes took 0.45 ms
+    where they took 0.12, once in 12 frames, on a GTX 1050); a GGX prefilter of specular levels 1 to 4. It runs every 12 frames (`CLOUD_IBL_REFRESH_INTERVAL`)
     and at once when the clear-sky cubes are rewritten, when the camera has moved over 2,500 units, when
     the cloud amount has moved by over 0.015, and during a flash; when the clouds go, the CPU's clear-sky
     cubes are written back. A visual preset reaches it only through the environment map's intensity
@@ -5886,8 +5902,8 @@ paired cube (every view without a pack) takes a preset's `sky × ambient` scale 
 dims: above 1 it is held at 1, the paired view's unit, so no view is lit brighter by the sky
 without a pack than with one (`UNPAIRED_IBL_SCALE_MAX`). The hold is on every view without
 a paired cube: also with a pack whose Reflections or Authored materials row is off or which
-has no `_orm` set, and always on the water mirror and the scope's lens (ReflectionCamera,
-LensCamera), which carry no cube [design]. This scale is the one place pack presence
+has no `_orm` set, and always on the water mirror and code mods' cameras (ReflectionCamera,
+CodemodRttCamera), which carry no cube [design]. This scale is the one place pack presence
 changes the diffuse fill on every surface (before the hold, up to 4 times the paired unit
 without a pack; since, only a dimming preset's darker fill, which a paired view does not
 take); the pairing below (`NVF_LIGHTS_PAIRING`)
@@ -5913,7 +5929,7 @@ surface as without a pack. With the pairing:
   specular light at full roughness. Rough surfaces lose little by it; an un-authored metal
   or glass surface reflects a blurred sky instead of a sharp one. It never reads the
   reflection cube, which is built in display values (below).
-The water mirror and the scope (ReflectionCamera, LensCamera) keep the sky's own specular
+The water mirror and code mods' cameras (ReflectionCamera, CodemodRttCamera) keep the sky's own specular
 cube; in such a run the pairing's text is in their shaders too, so their un-authored
 surfaces also take the diffuse-cube reflection there. Such a run is one whose mount has an
 authored set with an `_orm` (the only kind a NIF reads the cube through; a height-only pack
@@ -6581,7 +6597,7 @@ limit and occlusion culling.
 | `eye-adaptation` | brightens dark pictures only; needs Light glow | different: a two-way curve (brightens dark pictures, darkens bright ones, a dead band between), the meter leaves the brightest 2 % out, indoors the image space's Target LUM held to at most the base one; runs with Light glow off. The game's page greys the row only with both Light glow and Physical lighting off, the launcher by the glow alone | eye_adapt.rs:185-197, :202-234, :242-255, :277-279; graphics.rs:1213-1217; settings.rs:1943, :2025-2027; nvf-settings-layout lib.rs:1165 |
 | `neon-glow` | the bright pass on the HDR view where Bright Scale is high, added before the tonemapper; needs Light glow | same | graphics.rs:1218-1222; post.rs:302-308, :332, :407 |
 | `water-reflections` | screen-space reflections on water where the mirror camera does not show the plane (§3.8) | same; under Physical the view is always HDR, so a hit is always mixed in before the fog, never by the swap after an in-shader tonemap that a Display view without HDR takes | reflection.rs:724-728; water.wesl:639-647, :701-706; graphics.rs:1208-1210 |
-| `water-mirror` | the reflection camera draws the world for the water (§3.8.1) | different: in every Physical run that camera takes the physical loop and the sky's image-based light (as the world and lens cameras do), at the visual preset's sky and ambient scale. It never carries the reflection cube, which only the world camera gets (#6124). In a run with the pairing (see `authored-reflections`) the pairing edit is in its shader too: authored materials read the sky's specular cube and every other surface the sky's diffuse cube along its reflection; without the pairing, diffuse and specular as they are. Its mirrored volumetric clouds: see `volumetric-clouds` | physical_ibl.rs:68-70, :1395-1404, :1446-1477, :1353-1367; reflection_sky.rs:1267-1272, :1399-1414; lights.rs:316-317, :329-337, :397-409; vendor bevy_pbr pbr_functions.wesl `NVF_LIGHTS_PAIRING` |
+| `water-mirror` | the reflection camera draws the world for the water (§3.8.1) | different: in every Physical run that camera takes the physical loop and the sky's image-based light (as the world camera does), at the visual preset's sky and ambient scale. It never carries the reflection cube, which only the world camera gets (#6124). In a run with the pairing (see `authored-reflections`) the pairing edit is in its shader too: authored materials read the sky's specular cube and every other surface the sky's diffuse cube along its reflection; without the pairing, diffuse and specular as they are. Its mirrored volumetric clouds: see `volumetric-clouds` | physical_ibl.rs:68-70, :1395-1404, :1446-1477, :1353-1367; reflection_sky.rs:1267-1272, :1399-1414; lights.rs:316-317, :329-337, :397-409; vendor bevy_pbr pbr_functions.wesl `NVF_LIGHTS_PAIRING` |
 | `water-effects` | caustics, flow and rings (§3.8.2) | same | water.rs:306-309, :314-323, :1067-1084; underwater.rs:169, :217-218; underwater_caustics.rs:181-183 |
 | `distant-lod` | distant LOD land and object blocks with their own values; the generated Level-4 land chunks take the loaded land's roughness and reflectance | different: the game's LOD land chunks and object blocks with no specular map, authored mark or metallic get at least the loaded land's roughness and at most its reflectance (#6158); the generated chunks as under Display | lod.rs:1198-1216, :1294-1299, :1352-1359, :1568-1569; nvf-assets nif_surface_blend.rs:145-146 |
 | `full-detail` | full models of static scenery past the loaded cells (§3.20) | same (no `physical_pbr()` in full_detail.rs); its models get the material values every NIF gets under Physical lighting (roughness floors, faint reflectance) | nvf-assets nif_spawn.rs:847-888, :963-983, :1694, :1705-1717 |
@@ -7494,12 +7510,12 @@ scene capture under Physical lighting: two Physical rows, marked in the table.
 | display values | world camera | no | none |
 | display values | world camera | yes, no scene cube | synthetic (black diffuse, the cube's specular) |
 | display values | world camera | yes, scene cube installed | scene capture (black diffuse, the shown cube), synthetic |
-| display values | scope lens, water mirror, capture camera | any | none |
+| display values | code mod camera, water mirror, capture camera | any | none |
 | display values | room probe | yes / no | synthetic / none |
 | Physical | world camera | yes, no scene cube | sky's diffuse + synthetic specular, the sky's pair, synthetic [2] |
 | Physical | world camera | yes, scene cube installed | sky's diffuse + scene capture, sky's diffuse + synthetic specular, the sky's pair, synthetic [2] (slice 3a) |
 | Physical | world camera | no | the sky's pair |
-| Physical | scope lens, water mirror | any | the sky's pair |
+| Physical | code mod camera, water mirror | any | the sky's pair |
 | Physical | capture camera | any | the sky's pair (slice 3a; it exists only where the scene cube is installed) |
 | Physical | room probe | any | none (none exists, reflection_sky.rs `produce`) |
 | both | any other entity with a cube (the reflection field's camera A) | any | synthetic |
@@ -7532,12 +7548,12 @@ never get a light.
   Three cases were already decided by the render thread or by system order and can now come
   a frame apart from before: the GPU upload landing between Update and PostUpdate (the pairing is
   now always seen in PostUpdate); any view spawned in Update under Physical lighting, now lit on
-  the frame it is spawned (a scope's lens, a respawned world camera); and a replaced camera or
+  the frame it is spawned (a code mod's camera, a respawned world camera); and a replaced camera or
   cube (noticed in the same frame; tests only). The line `physical PBR: the sky's image-based
   light is attached to a world camera` now comes from the first frame's PostUpdate.
 - **Where it differs from before, in states the game does not reach**: a light from an unrelated
   source on a view the table knows is replaced (before, it stayed); a cube on the water mirror or
-  a scope's lens under Physical lighting is not paired; and if the scene cube's blend pipeline
+  a code mod's camera under Physical lighting is not paired; and if the scene cube's blend pipeline
   fails on the frame the world camera's cube vanishes, the camera has no light, where before the
   captured light stayed.
 - **Log**: the lines of before keep their words: `reflection cube: attached to ... (generation

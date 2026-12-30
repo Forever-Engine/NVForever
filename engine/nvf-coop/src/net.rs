@@ -68,9 +68,10 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use crate::acts::{self, Act, Receiver as ActsReceiver, Who};
-use crate::guard::{FormCheck, Guard, Kind, Rate, Reason, Rule, Stats, Verdict};
+use crate::guard::{FormCheck, Guard, Kind, Rate, Reason, Rule, Stats, Verdict, HIT_SEND};
 use crate::item_use::{self, ItemUse, Receiver as ItemUseReceiver, Sender as ItemUseSender};
 use crate::sneak::{self, Receiver as SneakReceiver, Sender as SneakSender, SneakView};
+use crate::cloak::Cloak;
 use crate::stealth::{self, Cloaked, Fields as StealthFields, Receiver as StealthReceiver};
 use crate::out_cold::{self, Downed, Fields as OutColdFields, Receiver as OutColdReceiver};
 use crate::rel::{Frame, Reliable, ITEM_MAX, PACKET_BUDGET};
@@ -137,10 +138,14 @@ pub const FAMILY: u32 = 256;
 
 /// Negotiated optional text chat lane (`engine/nvf-coop/features/coop-chat.wire`).
 pub const CHAT_FEATURE: u32 = features::CHAT;
+/// Negotiated optional Listen to Conversation (`engine/nvf-coop/features/coop-listen.wire`).
+pub const LISTEN_FEATURE: u32 = features::LISTEN;
 /// Negotiated optional Party-mode box numbers (`engine/nvf-coop/features/party-box-vars.wire`, #8621).
 pub const PARTY_BOX_VARS_FEATURE: u32 = features::PARTY_BOX_VARS;
 /// Negotiated optional early quest reward lane (`engine/nvf-coop/features/reward-early.wire`).
 pub const REWARD_EARLY_FEATURE: u32 = features::REWARD_EARLY;
+/// Temporary scene placements with guest-local base identities.
+pub const SCENE_CLONES_FEATURE: u32 = features::SCENE_CLONES;
 
 pub const MAX_GUESTS: usize = 5;
 pub const SEND_HZ: u32 = 20;
@@ -212,6 +217,11 @@ const RESTARTED: u32 = 200;
 /// A reliable frame of a stream this few behind the guest's is one late on the way (each
 /// Hello the host hears starts one more); any other number is a new stream [design].
 const EPOCHS_LATE: u16 = 8;
+/// How far apart two numbers of a running host's streams with a guest can be: it counts up by
+/// one for each Hello, at most 240 in a whole [`GRACE`], and a frame of an old stream can come
+/// late. A host game started again begins at a random number; about one in 32 of those falls
+/// this near the old one, either way, and is not told from a running host.
+const EPOCHS_SAME_RUN: u16 = 1024;
 /// Worn items sent with a state, at most.
 pub const MAX_WORN: usize = 10;
 
@@ -336,6 +346,9 @@ pub const HITS_KEPT: usize = 64;
 /// back-to-back copies went down together; the hit's last copy comes within two tenths of a
 /// second, and [`HITS_KEPT`] ids cover the hits sent in that time many times over].
 pub const HIT_COPY_GAP: Duration = Duration::from_millis(40);
+/// A guest's hits that may wait for their turn ([`Session::send_hit`]) [design: some eight
+/// seconds of them, more than a blast reaches; past that the newest is dropped].
+pub const HITS_WAITING: usize = 256;
 /// The copies of one unlock, door or revive ([`COPIES`]) go in one burst: another the
 /// same within this long is one of them [design].
 pub const COPY_WINDOW: Duration = Duration::from_secs(1);
@@ -379,6 +392,10 @@ fn door_key(reference: u32, open: bool) -> (u8, u32, u8) {
 
 fn lockout_key(reference: u32) -> (u8, u32, u8) {
     (4, reference, 0)
+}
+
+fn key_unlock_key(reference: u32) -> (u8, u32, u8) {
+    (5, reference, 0)
 }
 
 fn revive_key(target: u8, by: u8, perks: u8) -> (u8, u32, u8) {
@@ -459,11 +476,17 @@ pub struct HitAt {
 pub mod hit_flag {
     /// A sneak attack (its damage is in the hit's own).
     pub const SNEAK: u8 = 1;
+    /// The hit is on a gas cloud ([`super::HitView::OBJECT`]): a shot through it, or a blast
+    /// that reached it (`blast`). Its scripts deal the damage, the hit none (required feature
+    /// 5574; [`crate::world::check_hit`]).
+    pub const GAS: u8 = 2;
+    /// The gas is set alight: a blast, or a gun fired inside the cloud.
+    pub const SPARK: u8 = 4;
     /// On the wire only: [`super::HitView::at`] follows.
     pub(super) const AT: u8 = 0x80;
     /// Every bit a game may set in [`super::HitView::flags`]; a hit with another does not
     /// parse.
-    pub const KNOWN: u8 = SNEAK;
+    pub const KNOWN: u8 = SNEAK | GAS | SPARK;
 }
 
 /// Wire bits of the [`HitView`] hit-kind byte: bit 0 = `critical`, bit 1 = `power`;
@@ -795,6 +818,9 @@ pub enum Msg {
     /// A terminal's hacking game was lost: it is locked out for good (#9277). Its own
     /// optional lane ([`features::LOCKOUT`]): a build without it is not told.
     Lockout { reference: u32 },
+    /// A guest opened the lock of `reference` with the key `key` (#10433), guest to host
+    /// only. Its own optional lane ([`features::KEY_UNLOCK`]).
+    KeyUnlock { reference: u32, key: u32 },
     /// The host's game clock.
     Clock(ClockView),
     /// What the host's scripts do to the host's player now ([`SceneView`]).
@@ -848,6 +874,9 @@ pub enum Msg {
     /// The host's cloaked actors near one guest ([`crate::stealth`]), optional kind-32 lane
     /// (#9147): host to guest only.
     Stealth(StealthFields),
+    /// One player's cloak ([`crate::cloak`]), optional kind-32 lane (#10905): a guest's own to
+    /// the host, the host's and the other guests' to each guest.
+    Cloak(Cloak),
     /// The host's out-cold and compass-hidden actors near one guest ([`crate::out_cold`]),
     /// optional kind-32 lane (#9276): host to guest only.
     OutCold(OutColdFields),
@@ -873,7 +902,7 @@ impl Msg {
             Msg::Npcs { .. } => Kind::Npcs,
             Msg::Hit { .. } => Kind::Hit,
             // A lockout ends a terminal's hacking the other way: the same rate as an unlock.
-            Msg::Unlock { .. } | Msg::Lockout { .. } => Kind::Unlock,
+            Msg::Unlock { .. } | Msg::Lockout { .. } | Msg::KeyUnlock { .. } => Kind::Unlock,
             Msg::Clock(_) => Kind::Clock,
             Msg::Scene(_) | Msg::StoryWait(_) => Kind::Scene,
             Msg::Lines { .. } => Kind::Lines,
@@ -887,6 +916,7 @@ impl Msg {
             Msg::JoinDiag(_) => Kind::JoinDiag,
             Msg::CodemodUnreliable { .. } => Kind::CodemodUnreliable,
             Msg::ItemUse(_) => Kind::ItemUse,
+            Msg::Cloak(_) => Kind::Cloak,
             Msg::RewardEarly(_) => Kind::RewardEarly,
             Msg::Acts(_) => Kind::Acts,
             Msg::Sneak(_) => Kind::Sneak,
@@ -943,9 +973,14 @@ pub enum Event {
     /// a new stream from the host on a guest, id 0): what was sent on it before may be
     /// lost, so the layer above sends its whole state again.
     RelReset { id: u8 },
-    /// The host recognized a new run for guest `id` by a new token or a local
-    /// port handoff. The guest's counters start over.
+    /// The host recognized a new run for guest `id`: by a new token, by a local port handoff,
+    /// or by a known token whose states then count from the start, or that has no state yet.
+    /// The guest's counters start over. A known token coming back that counts on (the host
+    /// was silent a while) is not this: nothing of its was lost.
     Restarted { id: u8 },
+    /// The host's game started again (guests only): its stream with this guest has a number
+    /// a running host would not have come to. Before anything of the new stream.
+    HostNewRun,
     /// Some of the host's NPCs, as it draws them (guests only).
     Npcs(Vec<NpcState>),
     /// Player `id` hit something: on the host, guest `id`'s hit on its world (`by` 0);
@@ -959,6 +994,10 @@ pub enum Event {
     /// (#9277). Each comes once ([`COPY_WINDOW`]); on the host, a guest's reaches the other
     /// guests only through [`Session::relay_lockout`], once the game's checks pass.
     LockedOut { id: u8, reference: u32 },
+    /// Guest `id` opened the lock of `reference` with `key` (#10433; the host only). The
+    /// other guests hear of it as an unlock, once the game's checks pass
+    /// ([`Session::relay_unlock`]).
+    KeyUnlocked { id: u8, reference: u32, key: u32 },
     /// The host's game clock, each time it comes (guests only).
     Clock(ClockView),
     /// The host's [`SceneView`], each time it comes (guests only).
@@ -1013,6 +1052,9 @@ pub enum Event {
     /// The host's newest snapshot of its cloaked actors near this guest (guests only, on the
     /// optional lane, #9147): it replaces the last one whole. Late and repeated ones dropped.
     Stealth(StealthFields),
+    /// Another player's cloak ([`crate::cloak`]), the newest: late and repeated ones dropped.
+    /// On the host, a guest's has gone on to the other guests.
+    Cloak(Cloak),
     /// The host's newest snapshot of its out-cold and compass-hidden actors near this guest
     /// (guests only, on the optional lane, #9276): it replaces the last one whole. Late and
     /// repeated ones dropped.
@@ -1026,8 +1068,8 @@ impl Event {
         match self {
             Event::Welcomed(id) | Event::Lost(id) | Event::Back(id) | Event::Left(id) => Some(*id),
             Event::Joined { id, .. } | Event::State { id, .. } | Event::Look { id, .. } | Event::Named { id, .. } | Event::Reliable { id, .. } | Event::RelReset { id } | Event::Restarted { id } | Event::CodemodUnreliable { id, .. } => Some(*id),
-            Event::Incompatible(_) | Event::JoinRejected(_) | Event::WrongPassword | Event::Refused | Event::HostLost | Event::HostRestarting | Event::HostBack | Event::HostGone | Event::Kicked { .. } => Some(0),
-            Event::Npcs(_) | Event::Hit { .. } | Event::Unlocked { .. } | Event::Clock(_) | Event::Scene(_) | Event::StoryWait(_) | Event::Lines(_) | Event::Presence { .. } | Event::Wear(_) | Event::Door { .. } | Event::Revived { .. } | Event::ReviveAsked { .. } | Event::ReviveAnswered { .. } | Event::Actors { .. } | Event::Voice(_) | Event::ItemUse(_) | Event::Acts { .. } | Event::Sneak(_) | Event::Stealth(_) | Event::LockedOut { .. } | Event::OutCold(_) | Event::RewardEarly(_) => None,
+            Event::Incompatible(_) | Event::JoinRejected(_) | Event::WrongPassword | Event::Refused | Event::HostLost | Event::HostRestarting | Event::HostNewRun | Event::HostBack | Event::HostGone | Event::Kicked { .. } => Some(0),
+            Event::Npcs(_) | Event::Hit { .. } | Event::Unlocked { .. } | Event::KeyUnlocked { .. } | Event::Clock(_) | Event::Scene(_) | Event::StoryWait(_) | Event::Lines(_) | Event::Presence { .. } | Event::Wear(_) | Event::Door { .. } | Event::Revived { .. } | Event::ReviveAsked { .. } | Event::ReviveAnswered { .. } | Event::Actors { .. } | Event::Voice(_) | Event::ItemUse(_) | Event::Acts { .. } | Event::Sneak(_) | Event::Stealth(_) | Event::Cloak(_) | Event::LockedOut { .. } | Event::OutCold(_) | Event::RewardEarly(_) => None,
         }
     }
 
@@ -1056,6 +1098,9 @@ struct Peer {
     token: u64,
     last_heard: Instant,
     last_seq: Option<u32>,
+    /// The newest state's number before its last Hello, until the next state (host only): a
+    /// game that started again counts from the start, one that only lost touch counts on.
+    seq_before: Option<u32>,
     lost: bool,
     look: Option<Vec<u8>>,
     /// Its name: the host's record of a guest's (its Hello), a guest's of another player's
@@ -1075,7 +1120,7 @@ struct Peer {
 
 impl Peer {
     fn new(id: u8, now: Instant) -> Self {
-        Self { agreed: None, id, addr: None, token: 0, last_heard: now, last_seq: None, lost: false, look: None, name: String::new(), rel: Reliable::new(), epoch: 0, hits: VecDeque::new(), copies: Copies::default(), block_hits: 0 }
+        Self { agreed: None, id, addr: None, token: 0, last_heard: now, last_seq: None, seq_before: None, lost: false, look: None, name: String::new(), rel: Reliable::new(), epoch: 0, hits: VecDeque::new(), copies: Copies::default(), block_hits: 0 }
     }
 
     /// Keep `look`; whether it is new.
@@ -1134,6 +1179,23 @@ struct HitCopies {
     due: Option<Instant>,
 }
 
+impl WorldWire {
+    /// Drop what is still to send of this game's hits: who they were for is not there.
+    fn forget_hits(&mut self) {
+        self.hit_copies.clear();
+        self.hits_waiting.clear();
+    }
+
+    /// Whether one more hit may go now (counted as gone when it may).
+    fn hit_may_go(&mut self) -> bool {
+        let goes = self.hits_spent + 1.0 <= HIT_SEND.burst;
+        if goes {
+            self.hits_spent += 1.0;
+        }
+        goes
+    }
+}
+
 /// What the host sends of its world, and what a guest heard of it (module notes).
 #[derive(Default)]
 struct WorldWire {
@@ -1149,6 +1211,13 @@ struct WorldWire {
     heard_hits: VecDeque<u16>,
     /// Hits whose later copies are still to go ([`HIT_COPY_GAP`]).
     hit_copies: Vec<HitCopies>,
+    /// A guest's hits that wait for their turn ([`crate::guard::HIT_SEND`]), at most
+    /// [`HITS_WAITING`].
+    hits_waiting: VecDeque<Msg>,
+    /// How much of the burst of [`crate::guard::HIT_SEND`] this guest has used, in hits, and
+    /// when that was last counted down.
+    hits_spent: f32,
+    hits_counted: Option<Instant>,
     /// The host's unlocks, doors and revives lately (guest only).
     heard_copies: Copies,
     /// The host's game clock now, and when it was last sent.
@@ -1214,6 +1283,8 @@ pub struct Session {
     /// A guest's reliable stream with the host, and the host's number for it once heard.
     rel: Reliable,
     host_epoch: Option<u16>,
+    /// The host's number for the stream before a Welcome, until the new stream is heard.
+    host_epoch_before: Option<u16>,
     /// Bytes sent to and heard from each address (the perf lines), at most
     /// [`TRAFFIC_ADDRS`] addresses.
     sent: RefCell<HashMap<SocketAddr, u64>>,
@@ -1237,6 +1308,9 @@ pub struct Session {
     /// The optional item-use lane: local event numbers and duplicate/order check on heard ones.
     item_use_out: ItemUseSender,
     item_use_in: ItemUseReceiver,
+    /// The cloak lane (#10905): this player's numbers, and the order check on the others'.
+    cloak_seq: u16,
+    cloak_in: ItemUseReceiver,
     /// The optional early-reward lane: burst-copy deduplication on heard host messages (guest only).
     reward_early_in: RewardEarlyReceiver,
     /// The optional lane of acts: each act heard is taken once.
@@ -1303,6 +1377,7 @@ impl Session {
             events_dropped: 0,
             rel: Reliable::new(),
             host_epoch: None,
+            host_epoch_before: None,
             sent: RefCell::new(HashMap::new()),
             heard: HashMap::new(),
             guard: Guard::default(),
@@ -1318,6 +1393,8 @@ impl Session {
             diag_pages: join_diag::pack_profile(1, &crate::join_error::JoinProfile::default()),
             item_use_out: ItemUseSender::default(),
             item_use_in: ItemUseReceiver::default(),
+            cloak_seq: 0,
+            cloak_in: ItemUseReceiver::default(),
             reward_early_in: RewardEarlyReceiver::default(),
             acts_in: ActsReceiver::default(),
             sneak_out: SneakSender::default(),
@@ -1341,12 +1418,13 @@ impl Session {
         self.pending_welcome = None;
         self.host_build = None;
         self.item_use_in.clear();
+        self.cloak_in.clear();
         self.reward_early_in.clear();
         self.acts_in.clear();
         self.sneak_in.clear();
         self.stealth_in.clear();
         self.out_cold_in.clear();
-        self.world.hit_copies.clear();
+        self.world.forget_hits();
         *candidates = vec![to];
         *host = Some(to);
         *asked = true;
@@ -1482,6 +1560,12 @@ impl Session {
         self.state = Some(state);
     }
 
+    /// This game's player is in no world (its main menu): its last state is not sent on, so
+    /// the others hear no place of it, only that it is there ([`Msg::Ping`]).
+    pub fn clear_state(&mut self) {
+        self.state = None;
+    }
+
     /// Sets this game's build version and active plugin load order for pre-join diagnostics.
     /// When the peer also supports [`features::JOIN_DIAG`], build and load-order mismatches are
     /// rejected before joining the world.
@@ -1595,6 +1679,10 @@ impl Session {
     /// A guest's hit on the host's world, for the host to apply ([`COPIES`] times, the first
     /// at once and the others [`HIT_COPY_GAP`] apart on later ticks; nothing before the host
     /// answered, nor from the host).
+    ///
+    /// A guest damages no object of the host's world itself, so a hit the host's guard
+    /// drops is lost for good. A blast is a hit on each thing it reaches: those past what
+    /// the guard takes at once ([`HIT_SEND`]) wait here and go in order in the next ticks.
     pub fn send_hit(&mut self, hit: HitView) {
         let Role::Guest { host: Some(host), id: Some(_), .. } = &self.role else { return };
         if self.host_agreement.is_none() {
@@ -1603,7 +1691,27 @@ impl Session {
         let host = *host;
         self.world.hit_seq = self.world.hit_seq.wrapping_add(1);
         let msg = Msg::Hit { id: self.world.hit_seq, by: 0, hit };
-        self.send_hit_copies(msg, host);
+        if self.world.hits_waiting.is_empty() && self.world.hit_may_go() {
+            self.send_hit_copies(msg, host);
+        } else if self.world.hits_waiting.len() < HITS_WAITING {
+            self.world.hits_waiting.push_back(msg);
+        }
+    }
+
+    /// A guest's waiting hits whose turn it is ([`Session::send_hit`]).
+    fn send_waiting_hits(&mut self, now: Instant) {
+        let since = self.world.hits_counted.replace(now).map_or(0.0, |at| now.saturating_duration_since(at).as_secs_f32());
+        self.world.hits_spent = (self.world.hits_spent - since * HIT_SEND.per_sec).max(0.0);
+        let Role::Guest { host: Some(host), host_lost: false, gone: false, .. } = &self.role else { return };
+        let host = *host;
+        if self.host_agreement.is_none() {
+            return;
+        }
+        while !self.world.hits_waiting.is_empty() && self.world.hit_may_go() {
+            if let Some(msg) = self.world.hits_waiting.pop_front() {
+                self.send_hit_copies(msg, host);
+            }
+        }
     }
 
     /// The first copy of a hit now, the rest queued for [`Session::tick`].
@@ -1715,6 +1823,17 @@ impl Session {
         self.to_all_copies(&Msg::Unlock { reference, terminal });
     }
 
+    /// This player opened the lock of `reference` with `key`: a guest tells the host which
+    /// key it was, so a lock only its key opens is unlocked there too (#10433). The host's
+    /// own, and a guest's to a host without the lane, goes as a plain unlock.
+    pub fn send_key_unlock(&mut self, reference: u32, key: u32) {
+        if !self.is_host() && self.supports_peer(0, features::KEY_UNLOCK) {
+            self.to_all_copies(&Msg::KeyUnlock { reference, key });
+        } else {
+            self.send_unlock(reference, false);
+        }
+    }
+
     /// This player was locked out of terminal `reference`: to the host, or from the host to
     /// every guest ([`COPIES`] times).
     pub fn send_lockout(&mut self, reference: u32) {
@@ -1808,6 +1927,22 @@ impl Session {
         }
         let Some(item) = self.item_use_out.next(id, kind) else { return false };
         self.to_all_copies(&Msg::ItemUse(item));
+        true
+    }
+
+    /// This player's own cloak ([`crate::cloak`]), numbered anew: to the host, or from the
+    /// host to every guest, where the lane was agreed; [`COPIES`] times (`copies`: it
+    /// changed) or once. False while this player has no id or a guest awaits negotiation.
+    pub fn send_cloak(&mut self, chameleon: u8, invisibility: u8, copies: bool) -> bool {
+        let Some(player) = self.id() else { return false };
+        if !self.is_host() && self.host_agreement.is_none() {
+            return false;
+        }
+        self.cloak_seq = self.cloak_seq.wrapping_add(1);
+        let msg = Msg::Cloak(Cloak { player, seq: self.cloak_seq, chameleon, invisibility });
+        for _ in 0..if copies { COPIES } else { 1 } {
+            self.to_all(&msg);
+        }
         true
     }
 
@@ -2011,10 +2146,9 @@ impl Session {
         }
         self.receive(now);
         self.check_peers(now);
-        self.send_due_hit_copies(now);
         if let Role::Guest { candidates, host, token, lobby, name, id, last_heard, last_hello, host_lost, asked, gone, .. } = &mut self.role {
             if *gone {
-                self.world.hit_copies.clear();
+                self.world.forget_hits();
                 return;
             }
             let silent = now.saturating_duration_since(*last_heard);
@@ -2027,18 +2161,19 @@ impl Session {
                 *host_lost = true;
                 self.host_agreement = None;
                 self.item_use_in.clear();
+                self.cloak_in.clear();
                 self.reward_early_in.clear();
                 self.acts_in.clear();
                 self.sneak_in.clear();
                 self.stealth_in.clear();
                 self.out_cold_in.clear();
-                self.world.hit_copies.clear();
+                self.world.forget_hits();
                 self.events.push(Event::HostLost);
             }
             if silent >= GRACE {
                 self.pending_welcome = None;
                 *gone = true;
-                self.world.hit_copies.clear();
+                self.world.forget_hits();
                 self.events.push(Event::HostGone);
                 return;
             }
@@ -2072,6 +2207,9 @@ impl Session {
                 return;
             }
         }
+        // A long frame may have cost us the host. Check that before draining the queue.
+        self.send_due_hit_copies(now);
+        self.send_waiting_hits(now);
         let due = self.last_send.is_none_or(|t| now.saturating_duration_since(t) >= Duration::from_secs(1) / SEND_HZ);
         if let (true, Some(id)) = (due, self.id()) {
             let msg = match self.state {
@@ -2255,6 +2393,9 @@ impl Session {
         {
             return;
         }
+        if matches!(msg, Msg::Cloak(_)) && !self.supports(to, features::CLOAK) {
+            return;
+        }
         if matches!(msg, Msg::ItemUse(_)) && !self.supports(to, features::ITEM_USE) {
             return;
         }
@@ -2274,6 +2415,9 @@ impl Session {
             return;
         }
         if matches!(msg, Msg::Lockout { .. }) && !self.supports(to, features::LOCKOUT) {
+            return;
+        }
+        if matches!(msg, Msg::KeyUnlock { .. }) && !self.supports(to, features::KEY_UNLOCK) {
             return;
         }
         if matches!(msg, Msg::OutCold(_)) && !self.supports(to, features::OUT_COLD) {
@@ -2336,6 +2480,7 @@ impl Session {
         if let Event::Left(id) = &e {
             self.voice_in.forget(*id);
             self.item_use_in.forget(*id);
+            self.cloak_in.forget(*id);
             self.acts_in.forget(*id);
         }
         if let Event::State { id, .. } | Event::Look { id, .. } = &e {
@@ -2356,6 +2501,11 @@ impl Session {
                     break;
                 }
             }
+        }
+        // Of a player's cloaks only the newest counts.
+        if let Event::Cloak(c) = &e {
+            let player = c.player;
+            self.events.retain(|o| !matches!(o, Event::Cloak(old) if old.player == player));
         }
         // Voice never crowds the others out: a talker's backlog drops its own oldest first.
         if matches!(e, Event::Voice(_)) {
@@ -2491,7 +2641,9 @@ impl Session {
                     p.addr = Some(from);
                     p.last_heard = now;
                     // A game started again counts its states from the start.
-                    p.last_seq = None;
+                    // Its next state tells whether it did, when the token does not.
+                    let before = p.last_seq.take().or(p.seq_before);
+                    p.seq_before = before.filter(|_| !restarted);
                     p.name = name;
                     let id = p.id;
                     // A Hello starts the reliable stream again (the guest may have started
@@ -2507,6 +2659,7 @@ impl Session {
                     // A game started again numbers its voice and item-use runs from 0, so the order checks forget the old run.
                     self.voice_in.forget(id);
                     self.item_use_in.forget(id);
+                    self.cloak_in.forget(id);
                     self.acts_in.forget(id);
                     self.push_event(Event::RelReset { id });
                     if restarted {
@@ -2570,12 +2723,16 @@ impl Session {
                 let id = p.id;
                 let block_hits = p.block_hits;
                 let back = std::mem::take(&mut p.lost);
+                let new_run = p.seq_before.take().is_some_and(|s| s.checked_sub(seq).is_some_and(|d| d > RESTARTED));
                 let stale = p.last_seq.is_some_and(|s| !fresh(seq, s));
                 if !stale {
                     p.last_seq = Some(seq);
                 }
                 if back {
                     self.push_event(Event::Back(id));
+                }
+                if new_run {
+                    self.push_event(Event::Restarted { id });
                 }
                 if stale {
                     return;
@@ -2595,8 +2752,13 @@ impl Session {
                 };
                 p.last_heard = now;
                 let id = p.id;
+                // A game in its world always has a state to send.
+                let new_run = p.seq_before.take().is_some();
                 if std::mem::take(&mut p.lost) {
                     self.push_event(Event::Back(id));
+                }
+                if new_run {
+                    self.push_event(Event::Restarted { id });
                 }
             }
             Msg::Look { look, .. } => {
@@ -2678,6 +2840,14 @@ impl Session {
                 let id = p.id;
                 self.push_event(Event::LockedOut { id, reference });
             }
+            Msg::KeyUnlock { reference, key } => {
+                let Some(p) = self.peers.iter_mut().find(|p| Some(p.id) == peer) else { return };
+                if !p.copies.first(key_unlock_key(reference), now) {
+                    return;
+                }
+                let id = p.id;
+                self.push_event(Event::KeyUnlocked { id, reference, key });
+            }
             Msg::Door { reference, open } => {
                 let Some(p) = self.peers.iter_mut().find(|p| Some(p.id) == peer) else { return };
                 if !p.copies.first(door_key(reference, open), now) {
@@ -2735,6 +2905,13 @@ impl Session {
                     self.push_event(Event::ItemUse(u));
                 }
             }
+            // Checked by the guard (its own player's, rate); copies end here.
+            Msg::Cloak(c) => {
+                if peer.is_some() && self.cloak_in.take(c.player, c.seq, now) {
+                    self.relay_from(c.player, &Msg::Cloak(c));
+                    self.push_event(Event::Cloak(c));
+                }
+            }
             // Checked by the guard (its own player's attacks, rate); copies end here. The rest
             // go on to the other guests at once, as the state that counts them does, or that
             // state would get there first.
@@ -2787,7 +2964,8 @@ impl Session {
     fn hear_anew(&mut self) {
         // Before any stream was heard (the first Welcome), what is queued keeps (as the
         // first stream keeps it, `Msg::Rel`).
-        if self.host_epoch.take().is_some() {
+        if let Some(e) = self.host_epoch.take() {
+            self.host_epoch_before = Some(e);
             self.rel = Reliable::new();
         }
         // A host started again numbers its rounds from 1; its hits from a new random
@@ -2867,12 +3045,13 @@ impl Session {
                 self.pending_welcome = None;
                 self.host_agreement = None;
                 self.item_use_in.clear();
+                self.cloak_in.clear();
                 self.reward_early_in.clear();
                 self.acts_in.clear();
                 self.sneak_in.clear();
                 self.stealth_in.clear();
                 self.out_cold_in.clear();
-                self.world.hit_copies.clear();
+                self.world.forget_hits();
                 for p in std::mem::take(&mut self.peers) {
                     self.push_event(Event::Left(p.id));
                 }
@@ -2886,12 +3065,13 @@ impl Session {
                 *restarting = false;
                 self.host_agreement = None;
                 self.item_use_in.clear();
+                self.cloak_in.clear();
                 self.reward_early_in.clear();
                 self.acts_in.clear();
                 self.sneak_in.clear();
                 self.stealth_in.clear();
                 self.out_cold_in.clear();
-                self.world.hit_copies.clear();
+                self.world.forget_hits();
                 for p in std::mem::take(&mut self.peers) {
                     self.push_event(Event::Left(p.id));
                 }
@@ -2918,11 +3098,12 @@ impl Session {
                 self.pending_welcome = None;
                 self.host_agreement = None;
                 self.item_use_in.clear();
+                self.cloak_in.clear();
                 self.acts_in.clear();
                 self.sneak_in.clear();
                 self.stealth_in.clear();
                 self.out_cold_in.clear();
-                self.world.hit_copies.clear();
+                self.world.forget_hits();
                 if id.is_some() {
                     *host_lost = true;
                     self.push_event(Event::HostRestarting);
@@ -2988,12 +3169,13 @@ impl Session {
                 self.host_agreement = None;
                 self.pending_welcome = None;
                 self.item_use_in.clear();
+                self.cloak_in.clear();
                 self.reward_early_in.clear();
                 self.acts_in.clear();
                 self.sneak_in.clear();
                 self.stealth_in.clear();
                 self.out_cold_in.clear();
-                self.world.hit_copies.clear();
+                self.world.forget_hits();
                 *asked = true;
                 *last_hello = None;
             }
@@ -3085,7 +3267,12 @@ impl Session {
                             // A host started again counts its NPCs' acts from the start.
                             self.acts_in.forget_npcs(now);
                         }
+                        let before = was.or(self.host_epoch_before);
+                        self.host_epoch_before = None;
                         self.host_epoch = Some(epoch);
+                        if before.is_some_and(|b| new_host_run(b, epoch)) {
+                            self.push_event(Event::HostNewRun);
+                        }
                         self.push_event(Event::RelReset { id: 0 });
                     }
                 }
@@ -3184,6 +3371,12 @@ impl Session {
                     self.push_event(Event::ItemUse(u));
                 }
             }
+            // From the host: the host's own or another guest's (never this one's).
+            Msg::Cloak(c) => {
+                if Some(c.player) != me && self.cloak_in.take(c.player, c.seq, now) {
+                    self.push_event(Event::Cloak(c));
+                }
+            }
             // From the host on the optional kind-32 lane: dedupe the three UDP copies.
             Msg::RewardEarly(r) => {
                 if self.reward_early_in.take(&r, now) {
@@ -3214,7 +3407,7 @@ impl Session {
                 }
             }
             // A guest's messages, for the host only; the host's restart is taken above.
-            Msg::Incompatible { .. } | Msg::Hello { .. } | Msg::PasswordRequest { .. } | Msg::PasswordReply { .. } | Msg::Ping | Msg::Restarting => {}
+            Msg::Incompatible { .. } | Msg::Hello { .. } | Msg::PasswordRequest { .. } | Msg::PasswordReply { .. } | Msg::Ping | Msg::Restarting | Msg::KeyUnlock { .. } => {}
         }
     }
 
@@ -3304,7 +3497,7 @@ impl Session {
         };
         self.pending_welcome = None;
         self.host_agreement = None;
-        self.world.hit_copies.clear();
+        self.world.forget_hits();
         *id = None;
         *gone = true;
         for p in std::mem::take(&mut self.peers) {
@@ -3493,6 +3686,11 @@ impl Link {
         self.with(|s| s.set_state(state));
     }
 
+    /// [`Session::clear_state`].
+    pub fn clear_state(&self) {
+        self.with(|s| s.clear_state());
+    }
+
     /// [`Session::set_join_profile`].
     pub fn set_join_profile(&self, build: impl Into<String>, plugins: &[String]) {
         self.with(|s| s.set_join_profile(build, plugins));
@@ -3647,6 +3845,11 @@ impl Link {
         self.with(|s| s.send_door(reference, open));
     }
 
+    /// [`Session::send_key_unlock`].
+    pub fn send_key_unlock(&self, reference: u32, key: u32) {
+        self.with(|s| s.send_key_unlock(reference, key));
+    }
+
     /// [`Session::send_unlock`].
     pub fn send_unlock(&self, reference: u32, terminal: bool) {
         self.with(|s| s.send_unlock(reference, terminal));
@@ -3748,6 +3951,11 @@ impl Link {
         self.with(|s| s.send_actors(to, poses));
     }
 
+    /// [`Session::send_cloak`].
+    pub fn send_cloak(&self, chameleon: u8, invisibility: u8, copies: bool) -> bool {
+        self.with(|s| s.send_cloak(chameleon, invisibility, copies))
+    }
+
     /// [`Session::send_stealth`].
     pub fn send_stealth(&self, to: u8, actors: Vec<Cloaked>, copies: bool) -> bool {
         self.with(|s| s.send_stealth(to, actors, copies))
@@ -3796,6 +4004,13 @@ impl Drop for Link {
 /// `a` is newer than `b`, allowing for the counter wrapping.
 fn newer(a: u32, b: u32) -> bool {
     a != b && a.wrapping_sub(b) < u32::MAX / 2
+}
+
+/// Whether the host's stream `epoch`, after `before`, is a host game started again: one still
+/// running counts up by one for each Hello it hears, and a frame of a stream before is only
+/// late, so the number is far from the last one both ways ([`EPOCHS_SAME_RUN`]).
+fn new_host_run(before: u16, epoch: u16) -> bool {
+    epoch.wrapping_sub(before) > EPOCHS_SAME_RUN && before.wrapping_sub(epoch) > EPOCHS_SAME_RUN
 }
 
 /// A state to take after `last`: newer, or so much older that its game started again
@@ -4108,6 +4323,13 @@ pub(crate) fn encode(msg: &Msg) -> Vec<u8> {
             b.extend_from_slice(&4u16.to_le_bytes());
             b.extend_from_slice(&reference.to_le_bytes());
         }
+        Msg::KeyUnlock { reference, key } => {
+            b.push(32);
+            b.extend_from_slice(&features::KEY_UNLOCK.to_le_bytes());
+            b.extend_from_slice(&8u16.to_le_bytes());
+            b.extend_from_slice(&reference.to_le_bytes());
+            b.extend_from_slice(&key.to_le_bytes());
+        }
         Msg::ItemUse(u) => {
             if let Some(body) = item_use::encode(u) {
                 b.push(32);
@@ -4147,6 +4369,13 @@ pub(crate) fn encode(msg: &Msg) -> Vec<u8> {
                 b.extend_from_slice(&(body.len() as u16).to_le_bytes());
                 b.extend_from_slice(&body);
             }
+        }
+        Msg::Cloak(c) => {
+            let body = crate::cloak::encode(c);
+            b.push(32);
+            b.extend_from_slice(&features::CLOAK.to_le_bytes());
+            b.extend_from_slice(&(body.len() as u16).to_le_bytes());
+            b.extend_from_slice(&body);
         }
         Msg::Sneak(v) => {
             let body = sneak::encode(v);
@@ -4441,7 +4670,9 @@ pub(crate) fn decode(b: &[u8]) -> Option<Msg> {
                 (features::ACTS, body) => Msg::Acts(acts::decode(body)?),
                 (features::SNEAK, body) => Msg::Sneak(sneak::decode(body)?),
                 (features::STEALTH, body) => Msg::Stealth(stealth::decode(body)?),
+                (features::CLOAK, body) => Msg::Cloak(crate::cloak::decode(body)?),
                 (features::LOCKOUT, &[a, b, c, d]) => Msg::Lockout { reference: u32::from_le_bytes([a, b, c, d]) },
+                (features::KEY_UNLOCK, &[a, b, c, d, e, f, g, h]) => Msg::KeyUnlock { reference: u32::from_le_bytes([a, b, c, d]), key: u32::from_le_bytes([e, f, g, h]) },
                 (features::OUT_COLD, body) => Msg::OutCold(out_cold::decode(body)?),
                 _ => return None,
             };
@@ -4656,6 +4887,7 @@ mod tests {
             Msg::Sneak(SneakView { seq: 4, fighting: 0x0010_4F0A, searching: 0x0001_0203, detected_by: vec![0x0010_4F0A, 7] }),
             Msg::Stealth(StealthFields { seq: 9, actors: vec![Cloaked { reference: 0x000B_9A2D, chameleon: 75, shaders: vec![0x0015_8A64] }, Cloaked { reference: 0x000B_9A40, chameleon: 0, shaders: Vec::new() }] }),
             Msg::Stealth(StealthFields { seq: u16::MAX, actors: Vec::new() }),
+            Msg::Cloak(Cloak { player: 2, seq: 9, chameleon: 75, invisibility: 0 }),
             Msg::OutCold(OutColdFields { seq: 9, actors: vec![Downed { reference: 0x000F_3D6D, flags: out_cold::flag::UNCONSCIOUS }, Downed { reference: 0x000F_3D74, flags: out_cold::flag::KNOWN }] }),
             Msg::OutCold(OutColdFields { seq: u16::MAX, actors: Vec::new() }),
             Msg::Bye { id: 3 },
@@ -4765,9 +4997,11 @@ mod tests {
             Msg::Npcs { seq: u32::MAX, npcs: (0..NPCS_PER_PACKET as u32).map(npc).collect() },
             Msg::Hit { id: 65_000, by: 0, hit: hit(0x00AB_C104) },
             Msg::Hit { id: 1, by: 0x00AB_C105, hit: HitView { target: 7, dealt: 0.0, weapon: 0, location: HitView::OBJECT, critical: false, power: false, limb: None, flags: 0, ammo: 0, blast: 0x0001_540D, poison: 0, at: None } },
+            Msg::Hit { id: 1, by: 0, hit: HitView { target: 8, dealt: 0.0, weapon: 0, location: HitView::OBJECT, critical: false, power: false, limb: None, flags: hit_flag::GAS | hit_flag::SPARK, ammo: 0, blast: 0x0001_540D, poison: 0, at: None } },
             Msg::Hit { id: 2, by: 0x00AB_C106, hit: HitView { power: true, blast: 0x0001_540D, ..hit(0x00AB_C104) } },
             Msg::Unlock { reference: 0x0001_2345, terminal: true },
             Msg::Lockout { reference: 0x0001_2346 },
+            Msg::KeyUnlock { reference: 0x0001_2347, key: 0x0001_2348 },
             Msg::Clock(ClockView { year: 2281.0, month: 9.0, day: 19.0, hour: 13.25, days_passed: 6.05 }),
             Msg::Scene(SceneView::default()),
             Msg::Scene(scene()),
@@ -5084,6 +5318,38 @@ mod tests {
         short[5 + 1 + 4] = 3;
         short.pop();
         assert!(decode(&short).is_none());
+    }
+
+    /// A guest's key goes to the host once, with the lock and the key it names (#10433); no
+    /// other guest hears it before the host passes the unlock on. A host without the lane is
+    /// told of a plain unlock, and the host's own key is a plain unlock to every guest.
+    #[test]
+    fn a_guests_key_reaches_the_host_and_an_older_host_hears_an_unlock() {
+        let (door, key) = (0x0001_7A21, 0x0001_7A22);
+        for old_host in [false, true] {
+            let hub = Hub::new();
+            let mut host = Session::host_on(Box::new(hub.endpoint(addr(1))), Box::new(secret()));
+            if old_host {
+                host.offer.without_feature(features::KEY_UNLOCK);
+            }
+            let mut a = Session::join_on(Box::new(hub.endpoint(addr(2))), Box::new(secret()), &[addr(1)], 0, "A", 1);
+            let mut b = Session::join_on(Box::new(hub.endpoint(addr(3))), Box::new(secret()), &[addr(1)], 0, "B", 2);
+            let mut clock = Instant::now();
+            let step = Duration::from_millis(10);
+            run(&mut [&mut host, &mut a, &mut b], &mut clock, step, |seen| welcomed(&seen[1]) && welcomed(&seen[2]));
+            let ida = a.id().unwrap();
+            a.send_key_unlock(door, key);
+            let seen = settle(&mut [&mut host, &mut a, &mut b], &mut clock, step);
+            let keyed = seen[0].iter().filter(|e| **e == Event::KeyUnlocked { id: ida, reference: door, key }).count();
+            let plain = seen[0].iter().filter(|e| **e == Event::Unlocked { id: ida, reference: door, terminal: false }).count();
+            assert_eq!((keyed, plain), if old_host { (0, 1) } else { (1, 0) }, "{:?}", seen[0]);
+            assert!(!seen[2].iter().any(|e| matches!(e, Event::KeyUnlocked { .. } | Event::Unlocked { .. })), "{:?}", seen[2]);
+            host.send_key_unlock(door, key);
+            let seen = settle(&mut [&mut host, &mut a, &mut b], &mut clock, step);
+            for g in [1, 2] {
+                assert_eq!(seen[g].iter().filter(|e| **e == Event::Unlocked { id: 0, reference: door, terminal: false }).count(), 1, "{:?}", seen[g]);
+            }
+        }
     }
 
     /// A guest's revive of another guest reaches the host's game, and its target only once
@@ -5533,6 +5799,50 @@ mod tests {
             heard += host.take_events().iter().filter(|e| matches!(e, Event::Hit { .. })).count();
         }
         assert_eq!(heard, 30);
+    }
+
+    /// #5574: a guest's blast on more objects than the host's guard takes at once: the rest
+    /// go in the next seconds, and the host takes each once, in order. Nothing waits for a
+    /// host that is lost.
+    #[test]
+    fn a_blast_on_many_objects_reaches_the_host_whole() {
+        const N: u32 = 100;
+        let (h, g) = pair(addr(1), addr(2));
+        let mut host = Session::host_on(Box::new(h), Box::new(secret()));
+        let mut a = Session::join_on(Box::new(g), Box::new(secret()), &[addr(1)], 0, "A", 1);
+        let mut clock = Instant::now();
+        run(&mut [&mut host, &mut a], &mut clock, Duration::from_millis(10), |seen| welcomed(&seen[1]));
+        for i in 0..N {
+            a.send_hit(hit(0x00AB_C100 + i));
+        }
+        assert_eq!(a.world.hit_copies.len(), HIT_SEND.burst as usize, "the burst at once");
+        let mut heard = Vec::new();
+        for _ in 0..300 {
+            clock += Duration::from_millis(10);
+            a.tick(clock);
+            host.tick(clock);
+            heard.extend(host.take_events().into_iter().filter_map(|e| match e {
+                Event::Hit { hit, .. } => Some(hit.target),
+                _ => None,
+            }));
+        }
+        assert_eq!(heard, (0..N).map(|i| 0x00AB_C100 + i).collect::<Vec<_>>());
+        // What the host sent last is read, so the silence below starts here.
+        a.tick(clock);
+        for i in 0..N {
+            a.send_hit(hit(i + 1));
+        }
+        assert!(!a.world.hits_waiting.is_empty());
+        // Drain the first burst without answering. Check the wire before the host's
+        // guard can discard any stragglers.
+        let mut buf = [0u8; 1500];
+        while host.transport.recv_from(&mut buf).unwrap().is_some() {}
+        clock += LOST_AFTER + Duration::from_secs(1);
+        a.tick(clock);
+        assert!(a.world.hits_waiting.is_empty());
+        while let Some((n, _)) = host.transport.recv_from(&mut buf).unwrap() {
+            assert!(!matches!(decode(&buf[..n]), Some(Msg::Hit { .. })), "no hits after losing the host");
+        }
     }
 
     /// A revive's reviver is its sender, whatever the message names, and its perks keep
@@ -6406,6 +6716,101 @@ mod tests {
         let items: Vec<Vec<u8>> = seen[1].iter().filter_map(|e| if let Event::Reliable { item, .. } = e { Some(item.clone()) } else { None }).collect();
         assert_eq!(items, (0..5u8).map(|i| vec![2, i]).collect::<Vec<_>>(), "the new host's items, once and in order");
         assert!(seen[1].iter().any(|e| matches!(e, Event::RelReset { id: 0 })), "the guest starts the host's stream again");
+    }
+
+    /// The same with the host's game really gone and hosting again: the guest finds the new run
+    /// by the stream's number, ahead of the stream's items. A host that was only quiet for a
+    /// while is the same run.
+    #[test]
+    fn a_guest_tells_a_new_host_run_from_a_quiet_host() {
+        assert!(!new_host_run(9, 9) && !new_host_run(9, 10) && !new_host_run(u16::MAX, 2) && !new_host_run(9, 249), "it went on");
+        assert!(!new_host_run(9, 8) && !new_host_run(2, u16::MAX), "a late frame of the stream before");
+        for now in [5_000u16, 3] {
+            for behind in [9, 300, 1_000] {
+                assert!(!new_host_run(now, now.wrapping_sub(behind)), "a late frame {behind} streams behind {now}");
+            }
+            assert!(!new_host_run(now, now.wrapping_add(240)), "a Hello every half second of a whole wait");
+        }
+        assert!(new_host_run(9, 5_000) && new_host_run(5_000, 9) && new_host_run(9, 1_034) && new_host_run(1_034, 9));
+        for restart in [false, true] {
+            let (mut host, mut g, addr) = host_and(1);
+            let mut a = g.pop().unwrap();
+            let mut clock = Instant::now();
+            let step = Duration::from_millis(10);
+            run(&mut [&mut host, &mut a], &mut clock, step, |seen| welcomed(&seen[1]));
+            let id = a.id().unwrap();
+            assert!(host.send_reliable(Some(id), vec![1]));
+            run(&mut [&mut host, &mut a], &mut clock, step, |seen| seen[1].iter().any(|e| matches!(e, Event::Reliable { .. })));
+            clock += LOST_AFTER + Duration::from_secs(1);
+            a.tick(clock);
+            assert!(a.take_events().contains(&Event::HostLost));
+            if restart {
+                drop(host);
+                host = Session::host(addr.port(), secret()).unwrap();
+            }
+            // Two runs' random numbers can be near each other: this one's is not.
+            let old = a.host_epoch.unwrap();
+            run(&mut [&mut host, &mut a], &mut clock, step, |seen| seen[1].contains(&Event::HostBack));
+            if restart {
+                host.peers[0].epoch = old.wrapping_add(20_000);
+            }
+            assert!(host.send_reliable(Some(id), vec![2]));
+            let seen = run(&mut [&mut host, &mut a], &mut clock, step, |seen| seen[1].contains(&Event::Reliable { id: 0, item: vec![2] }));
+            let new = seen[1].iter().position(|e| *e == Event::HostNewRun);
+            let item = seen[1].iter().position(|e| *e == Event::Reliable { id: 0, item: vec![2] });
+            assert_eq!(new.is_some(), restart, "{:?}", seen[1]);
+            assert!(new.is_none() || new < item, "ahead of what the new run says");
+        }
+    }
+
+    /// A network guest keeps its key, so its token, over a restart of its game, and may come
+    /// from the same address: its states tell. One that only lost touch counts on; one that
+    /// started again counts from the start, or has no state yet.
+    #[test]
+    fn a_guests_states_tell_a_new_run_with_its_old_token() {
+        let (hub, mut host, a, mut clock) = host_with_raw_guest();
+        let raw = hub.endpoint(addr(2));
+        let Role::Guest { token, .. } = &a.role else { panic!("a guest") };
+        let hello = encode(&Msg::Hello { token: *token, lobby: 0, proof: a.admission.hello(), name: "A".into(), offer: Default::default() });
+        let mut say = |msgs: &[Vec<u8>]| {
+            for m in msgs {
+                raw.send_to(m, addr(1)).unwrap();
+            }
+            clock += Duration::from_millis(10);
+            host.tick(clock);
+            host.take_events().iter().filter(|e| matches!(e, Event::Restarted { id: 1 })).count()
+        };
+        let at = |seq| encode(&Msg::State { id: 1, seq, state: state(1.0) });
+        assert_eq!(say(&[at(5_000)]), 0);
+        assert_eq!(say(&[hello.clone(), at(5_001)]), 0, "it lost touch and counts on");
+        assert_eq!(say(&[hello.clone(), hello.clone(), at(1)]), 1, "a new run, told once");
+        assert_eq!(say(&[at(2)]), 0);
+        assert_eq!(say(&[at(6_000)]), 0);
+        assert_eq!(say(&[hello, encode(&Msg::Ping)]), 1, "a new run still choosing its save");
+        assert_eq!(say(&[at(1)]), 0, "already told");
+    }
+
+    /// #10895: a guest back on its main menu is still there, but tells no place any more.
+    #[test]
+    fn a_cleared_state_is_not_sent_on() {
+        let (_hub, mut host, mut a, mut clock) = host_with_raw_guest();
+        let mut states = |a: &mut Session| {
+            let mut n = 0;
+            for _ in 0..20 {
+                clock += Duration::from_millis(100);
+                a.tick(clock);
+                host.tick(clock);
+                let seen = host.take_events();
+                assert!(!seen.iter().any(|e| matches!(e, Event::Lost(_))), "in touch");
+                n += seen.iter().filter(|e| matches!(e, Event::State { id: 1, .. })).count();
+            }
+            n
+        };
+        a.set_state(state(1.0));
+        assert!(states(&mut a) > 5, "the last one again and again");
+        a.clear_state();
+        states(&mut a);
+        assert_eq!(states(&mut a), 0);
     }
 
     /// A host link set quiet (its game restarting for a load, split screen's lobby) goes

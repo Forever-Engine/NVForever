@@ -273,8 +273,10 @@ fn slots(event: &str) -> &'static [Slot] {
         // `ret=1,0,1,0|n1=1,n2=0|s0=1,qOk=1,arg=10,in=10,post=10`; no DLL, PDB, or
         // third-party source consulted].
         "queststage" => &[Slot::Arg(0), Slot::ExactArg(1)],
-        "controldown" | "controlup" | "triggerdown" | "triggerup" => &[Slot::ExactArg(0)],
-        "useaiditem" | "dialogtopic" | "keydown" | "keyup" | "menuopen" | "menuclose" | "mouseoverchange" => &[Slot::Arg(0)],
+        // A key code of 0 is no key, not "any key": True Leaning's Settings.ini ships
+        // KeyLeft = 0 / KeyRight = 0 for "no lean keys" (from forever-sunset c9d232c85).
+        "controldown" | "controlup" | "triggerdown" | "triggerup" | "keydown" | "keyup" => &[Slot::ExactArg(0)],
+        "useaiditem" | "dialogtopic" | "menuopen" | "menuclose" | "mouseoverchange" => &[Slot::Arg(0)],
         _ => &[],
     }
 }
@@ -397,11 +399,19 @@ impl Game<'_> {
             match self.main_loop_callable(&func) {
                 Ok(key) => key,
                 Err(reason) => {
+                    let error = format!("cannot register {reason} {}", diagnostic_value(&func));
+                    // One message for each script that asks: an add-on asks at every look at
+                    // a body, 2,035 lines on 18 installs [design, #10441].
+                    if let Some(script) = registrar.as_deref().and_then(Registrar::mod_script) {
+                        if !self.unusable_reported.insert((script, error.clone())) {
+                            return;
+                        }
+                    }
                     let receiver = on.map_or_else(|| "none".into(), |r| format!("0x{:08X}", r.0));
                     let callable = diagnostic_value(&func);
                     self.handler_failed_with_registrar(
                         "JIP main-loop callback".into(),
-                        format!("cannot register {reason} {callable}"),
+                        error,
                         || Some(format!("registration=0 callable={callable} receiver={receiver} delay={} flags={flags}", delay.max(1))),
                         registrar.as_deref(),
                     );
@@ -629,8 +639,11 @@ impl Game<'_> {
     }
 
     /// Resolve a materialized clone's declared type, keeping its own list edits.
-    /// Unmaterialized clones cannot use an absent copied list as a wildcard
-    /// (docs/spec-notes/jip-cloned-list-wildcard.md).
+    /// `TempCloneForm` now snapshots every cloned `FLST`'s members into `list_edits`
+    /// at clone time, so an untouched clone of a populated list uses its copied
+    /// members while an untouched clone of an empty list acts as an any-actor
+    /// wildcard [design] (docs/spec-notes/jip-cloned-list-wildcard.md). Unmaterialized
+    /// clones still fail closed instead of treating an absent list as a wildcard.
     fn jip_empty_form_list(&self, list: FormId) -> bool {
         if self.clones.contains_key(&list) && !self.list_edits.contains_key(&list) && !self.form_lists.contains_key(&list) {
             return false;
@@ -714,6 +727,10 @@ impl Game<'_> {
         if value.is_finite() { value.clamp(0.0, 1.0) } else { 0.0 }
     }
 
+    /// Trigger pressed bitmask (bit 0 = left, bit 1 = right) combining physical
+    /// trigger threshold and `HoldTrigger`. `DisableTrigger` only keeps the game
+    /// from registering the trigger; script functions still register the input
+    /// [documented: DisableTrigger].
     fn trigger_mask(&self) -> u8 {
         let p = &self.jip2.told.pad;
         let left = p.held_triggers[0] || p.triggers[0] >= TRIGGER_PRESS_THRESHOLD;
@@ -740,6 +757,11 @@ impl Game<'_> {
         self.trigger_edges(now);
     }
 
+    /// Update held-trigger history and dispatch `triggerdown` / `triggerup` edges
+    /// (`0` left, `1` right). `DisableTrigger` only keeps the game from registering
+    /// the trigger; script functions and trigger handlers still register the input
+    /// [documented: DisableTrigger; SetOnTriggerDownEventHandler;
+    /// SetOnTriggerUpEventHandler].
     fn trigger_edges(&mut self, now: u8) {
         let before = std::mem::replace(&mut self.jip.triggers_held, now);
         let changed = now ^ before;

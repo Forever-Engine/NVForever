@@ -237,7 +237,7 @@ fn x(e: &XExpr) -> String {
         XExpr::Unary { op, e } => format!("({op:?} {})", x(e)),
         XExpr::Binary { op, l, r } => format!("({} {op:?} {})", x(l), x(r)),
         XExpr::Member { l, key } => format!("{}->{key}", x(l)),
-        XExpr::Assign { op, target, value } => format!("({} {op:?}= {})", x(target), x(value)),
+        XExpr::Assign { op, target, value, .. } => format!("({} {op:?}= {})", x(target), x(value)),
         XExpr::Lambda { params, body, value, .. } => format!(
             "lambda[{}]({})",
             params.len(),
@@ -1295,7 +1295,7 @@ end",
     );
     assert_eq!(h.0[&1], Value::Num(1.0));
     assert_eq!(h.0[&2], Value::Num(1.0));
-    assert_eq!(h.0[&3], Value::Num(9999.0));
+    assert_eq!(h.0[&3], Value::Num(17600.0));
     assert_eq!(h.0[&4], Value::Num(0.0));
     assert_eq!(h.0[&5], Value::Num(0.0));
     assert_eq!(h.0[&6], Value::Num(-1.0));
@@ -2020,6 +2020,24 @@ fn names_read_from_mods_compiled_bytes_have_their_codes() {
     let (c, _) = mod_source(src);
     assert_eq!(c.errors().count(), 0, "{:?}", c.diags);
     assert_eq!(warnings(&c, "unknown_enum_name"), ["form_type: NoSuchType"]);
+}
+
+#[test]
+fn a_form_type_is_named_by_its_code_tables_word() {
+    // The names a placed object can have (scripts.md §2.2, "enum, form type"): each one's
+    // code is the one its record type has at run time, so the two tables cannot drift apart.
+    let t = table();
+    let types: [(&str, &[u8; 4]); 17] = [
+        ("Activator", b"ACTI"), ("Terminal", b"TERM"), ("Armor", b"ARMO"), ("Book", b"BOOK"), ("Container", b"CONT"), ("Light", b"LIGH"),
+        ("Static", b"STAT"), ("Tree", b"TREE"), ("Flora", b"FLOR"), ("Furniture", b"FURN"), ("Weapon", b"WEAP"), ("Ammo", b"AMMO"),
+        ("Creature", b"CREA"), ("Key", b"KEYM"), ("Note", b"NOTE"), ("Projectile", b"PROJ"), ("Explosion", b"EXPL"),
+    ];
+    for (name, sig) in types {
+        let c = compile(&format!("ref r\nbegin GameMode\nif r.GetIsObjectType {name}\nendif\nend"), &t, &World, None);
+        assert_eq!(c.errors().count(), 0, "{name}: {:?}", c.diags);
+        let [low, high] = fnv_script::vm::form_type_code(sig).unwrap().to_le_bytes();
+        assert!(c.bytes.windows(8).any(|w| w == [0xB1, 0x11, 0x04, 0x00, 0x01, 0x00, low, high]), "{name}: {:02X?}", c.bytes);
+    }
 }
 
 #[test]
@@ -3207,15 +3225,25 @@ end
 
 #[test]
 fn idle_and_pipboy_anim_group_names_compile_with_expected_codes() {
-    // DynamicIdle: see scripts.md section 2.4. PipBoy groups [documented: xEdit wbDefinitionsCommon.pas wbAttackAnimationEnum].
-    // The jumps [documented: GECK wiki AnimGroups].
+    // DynamicIdle: see scripts.md section 2.4. The others
+    // [documented: GECK wiki AnimGroups].
     let t = table();
     for (group, code) in [
         ("DynamicIdle", 1u16),
         ("Idle", 0),
         ("SpecialIdle", 2),
-        ("PipBoy", 167u16),
-        ("PipBoyChild", 178u16),
+        ("PipBoy", 226u16),
+        ("PipBoyChild", 240u16),
+        ("AttackLeft", 26),
+        ("AttackRightIS", 35),
+        ("AttackSpin2ISDown", 91),
+        ("AttackCustom5Power", 101),
+        ("AttackThrow8ISDown", 167),
+        ("BlockHit", 171),
+        ("ReloadA", 177),
+        ("ReloadB", 178),
+        ("ReloadZ", 199),
+        ("JamZ", 222),
         ("JumpLand", 229),
         ("JumpLoopForward", 236),
         ("JumpLoopRight", 239),

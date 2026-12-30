@@ -123,6 +123,8 @@ pub(crate) struct Props {
     pub(crate) textures: Vec<String>,
     alpha: Option<(i64, i64)>,
     pub(crate) material_alpha: Option<f32>,
+    pub(crate) material_block: Option<i32>,
+    pub(crate) actor_parent: Option<usize>,
     emissive: Option<[f32; 3]>,
     emissive_mult: Option<f32>,
     /// Glow map: texture-set slot 2 of a BSShaderPPLightingProperty without the face-gen
@@ -233,6 +235,23 @@ impl Props {
     /// "Unlit shapes that are pictures, and cut-out signs"].
     pub(crate) fn emissive_parts(&self) -> ([f32; 3], f32) {
         (self.emissive.unwrap_or([0.0; 3]), self.emissive_mult.unwrap_or(1.0).max(0.0))
+    }
+
+    pub(crate) fn unbacked(&self) -> bool {
+        self.unlit && self.material_block.is_none() && self.material_alpha.is_none() && self.alpha.is_none()
+    }
+
+    pub(crate) fn glow_sibling(&self, glow: &Self) -> bool {
+        self.actor_parent.is_some() && self.actor_parent == glow.actor_parent
+            && shape_alpha_mode(self) == AlphaMode::Add && shape_alpha_mode(glow) == AlphaMode::Add
+    }
+
+    pub(crate) fn shades(&self, display: &Self) -> bool {
+        !self.unlit && self.material_alpha == Some(1.0) && self.alpha.is_none()
+            && self.refraction.is_none() && display.unbacked()
+            && self.actor_parent.is_some() && self.actor_parent == display.actor_parent
+            && self.textures.first().zip(display.textures.first())
+                .is_some_and(|(a, b)| !a.is_empty() && a.eq_ignore_ascii_case(b))
     }
 
     /// The stored refraction strength (0 when the shape does not refract).
@@ -533,6 +552,7 @@ fn apply_property(file: &NifFile, dec: &Decoded, r: i32, p: &mut Props) {
         }
         "NiAlphaProperty" => p.alpha = Some((s.int("flags").unwrap_or(0), s.int("threshold").unwrap_or(128))),
         "NiMaterialProperty" => {
+            p.material_block = Some(r);
             p.material_alpha = s.float("alpha");
             p.emissive = s.floats("emissive_color").and_then(|e| e.try_into().ok());
             p.emissive_mult = s.float("emissive_mult");
@@ -719,11 +739,21 @@ pub(crate) fn material_alpha_controlled(file: &NifFile, dec: &Decoded, shape: us
     material_controller(file, dec, shape, false, |kind, _| kind == "NiAlphaController")
 }
 
-/// Whether a material or shader property carries a controller for emissive color or strength.
+/// Whether the material `prop` stores a black emissive colour that its controller `idx` only
+/// holds there ([`fnv_nif::anim::emissive_held_black`]): the shape is as one without the
+/// controller, so an emittance source can light it (#3035).
+pub(crate) fn restates_black(file: &NifFile, dec: &Decoded, prop: i32, idx: i32) -> bool {
+    dec.get(prop).and_then(|m| m.floats("emissive_color")).is_some_and(|e| e.iter().all(|&c| c <= 0.0))
+        && fnv_nif::anim::emissive_held_black(dec, idx, |i| Some(file.blocks.get(usize::try_from(i).ok()?)?.type_name.clone()))
+}
+
+/// Whether a material or shader property carries a controller for emissive color or strength,
+/// other than one that only holds a black colour black ([`restates_black`]).
 pub(crate) fn material_emissive_controlled(file: &NifFile, dec: &Decoded, shape: usize) -> bool {
     material_controller(file, dec, shape, true, |kind, block| {
         kind == "BSMaterialEmittanceMultController"
-            || (kind == "NiMaterialColorController" && dec.get(block).and_then(|c| c.int("target_color")) == Some(3))
+            || (kind == "NiMaterialColorController" && dec.get(block).and_then(|c| c.int("target_color")) == Some(3)
+                && !dec.get(block).and_then(|c| c.block_ref("target")).is_some_and(|p| restates_black(file, dec, p, block)))
     })
 }
 
@@ -791,8 +821,9 @@ pub(crate) fn shape_props(file: &NifFile, dec: &Decoded, o: &SceneObject, by_blo
     props.vertex_faded = props.vertex_faded && props.unlit && props.alpha.is_none() && vertex_alpha_below_one(dec, o.block);
     props.shadow_patch = baked_shadow_patch(&props, dec, o.block);
     // A shadow patch takes its vertex alpha whatever the flag ([`baked_shadow_patch`]), and so
-    // does a blended sheet with no other picture ([`blended_vertex_fade`]).
-    props.vertex_alpha |= props.shadow_patch || blended_vertex_fade(&props, dec, o.block);
+    // does a blended sheet with no other picture ([`blended_vertex_fade`]) and a light beam
+    // ([`additive_beam_fade`], [`blended_beam_fade`]).
+    props.vertex_alpha |= props.shadow_patch || blended_vertex_fade(&props, dec, o.block) || additive_beam_fade(&props, dec, o.block) || blended_beam_fade(&props, dec, o.block);
     props
 }
 
@@ -801,6 +832,12 @@ pub(crate) fn shape_props(file: &NifFile, dec: &Decoded, o: &SceneObject, by_blo
 /// 6 SRC_ALPHA, 7 INV_SRC_ALPHA].
 pub(crate) fn blends_over(flags: i64) -> bool {
     flags & 1 != 0 && (flags >> 1) & 15 == 6 && (flags >> 5) & 15 == 7
+}
+
+/// NiAlphaProperty flags that blend SRC_ALPHA / ONE [documented: nif.xml AlphaFlags, as for
+/// [`blends_over`]; 0 is ONE]: what is added is scaled by the shape's alpha.
+pub(crate) fn adds_by_alpha(flags: i64) -> bool {
+    flags & 1 != 0 && (flags >> 1) & 15 == 6 && (flags >> 5) & 15 == 0
 }
 
 /// Whether these vertex colours (as stored) are a shadow's: every one black (each channel
@@ -872,6 +909,49 @@ fn blended_vertex_fade(props: &Props, dec: &Decoded, shape: usize) -> bool {
     {
         return false;
     }
+    stores_alpha_gradient(dec, shape)
+}
+
+/// Whether a shape is an additive light beam: an unlit shape (BSShaderNoLightingProperty) that
+/// blends SRC_ALPHA / ONE ([`adds_by_alpha`]), has a view-angle falloff and whose stored vertex
+/// alphas are a clean gradient ([`clean_gradient`]). Its texture is asked nothing: it shapes the
+/// beam across, the vertex alpha along and in strength.
+///
+/// Such a shape takes its vertex alpha although its shader sets neither "Vertex_Alpha" nor
+/// "Dynamic_Alpha" [hypothesis, from a player's comparison of the original and NVForever with
+/// the same modded mesh; no committed probe]. The case: a mesh replacer that clears the flag on
+/// the Freeside street lamps' beams (`meshes\scol\freesidelightbeam.nif`) and leaves their
+/// alpha of 0 to 0.25: with the alpha taken as 1 they were near-solid cones with a hard edge.
+/// docs/spec-notes/nif.md §6 "Vertex colours".
+fn additive_beam_fade(props: &Props, dec: &Decoded, shape: usize) -> bool {
+    props.unlit
+        && props.falloff.is_some()
+        && props.alpha.is_some_and(|(flags, _)| adds_by_alpha(flags))
+        && stores_alpha_gradient(dec, shape)
+}
+
+/// Whether a shape is a light beam blended over what is behind it: [`additive_beam_fade`]'s
+/// shape with the blend SRC_ALPHA / INV_SRC_ALPHA ([`blends_over`]; not one its alpha test cuts)
+/// and a texture.
+///
+/// Such a shape takes its vertex alpha although its shader sets neither "Vertex_Alpha" nor
+/// "Dynamic_Alpha". The case: the thin beams of Lonesome Road's light cracks, shape
+/// `NVDLC04LightCracks:2` of `nvdlc04lightcracks.nif`, shader flags 0xA2000140, NiAlphaProperty
+/// 4333, alpha 0 at both ends and 0.25 near the top [observed: fnvtool nif decode]. With the
+/// alpha taken as 1 they were bright rods of one strength from end to end; the original draws
+/// them barely visible and fading downwards [observed: the same camera in both games]. Without a
+/// texture the shape is left as it was [design: no frame of the original was compared].
+/// docs/spec-notes/nif.md §6 "Vertex colours".
+fn blended_beam_fade(props: &Props, dec: &Decoded, shape: usize) -> bool {
+    props.unlit
+        && props.falloff.is_some()
+        && props.textures.iter().any(|t| !t.is_empty())
+        && props.alpha.is_some_and(|(flags, threshold)| blends_over(flags) && matches!(alpha_mode(flags, threshold), AlphaMode::Blend))
+        && stores_alpha_gradient(dec, shape)
+}
+
+/// Whether a shape's stored vertex alphas are a gradient ([`clean_gradient`]).
+fn stores_alpha_gradient(dec: &Decoded, shape: usize) -> bool {
     let data = dec.blocks.get(shape).and_then(|b| b.as_ref().ok()).and_then(|s| s.block_ref("data")).and_then(|r| dec.get(r));
     data.and_then(|d| d.floats("vertex_colors")).is_some_and(|c| clean_gradient(c.as_chunks::<4>().0))
 }
@@ -946,7 +1026,8 @@ pub(crate) fn physical_unauthored_roughness(
 /// Clean a shape's vertex colours: non-finite values become 1 and the rest are clamped
 /// to 0..1, and the alpha is 1 unless the shape takes its vertex alpha: the shader property
 /// sets the vertex-alpha flag, or the alpha is the shape's only picture
-/// ([`baked_shadow_patch`], [`blended_vertex_fade`])
+/// ([`baked_shadow_patch`], [`blended_vertex_fade`]) or a light beam's fade
+/// ([`additive_beam_fade`], [`blended_beam_fade`])
 /// [hypothesis, docs/spec-notes/nif.md §6 "Vertex colours": of 3,032 visible shapes with
 /// some vertex alpha below 1, 2,445 set the flag, while 331 of the 343 shapes with
 /// non-finite or out-of-range values do not (Victor's shack trim: NaN, −3e38 and denormal
@@ -1148,6 +1229,16 @@ fn is_body_skin_shape(props: &Props, diffuse: Option<&str>) -> bool {
 /// their mean alpha 21 / 35 / 58; the choice of the median is a hypothesis].
 pub const UNMASKED_SPECULAR: f32 = 35.0 / 255.0;
 
+/// Whether a shape is alpha-tested on a texture that is black wherever it is clear, so its
+/// soft edge must not take the texture's colour past the cutoff (`NifSurface::clear_black`,
+/// #10198). `no_channel`: its texture has no alpha channel ([`lacks_alpha`]); of such formats
+/// only a DXT1 has clear texels, and those are black [documented: Microsoft Direct3D 9,
+/// "Opaque and 1-Bit Alpha Textures", docs/spec-notes/dds.md]. Not a shape whose alpha is
+/// also its vertices': where they do the cutting, the texture's colour is not black.
+fn clear_texels_black(props: &Props, alpha_mode: AlphaMode, no_channel: bool) -> bool {
+    no_channel && !props.vertex_alpha && matches!(alpha_mode, AlphaMode::Mask(_))
+}
+
 /// Whether an unexpanded loaded format has no alpha channel to hold a specular mask.
 pub fn lacks_alpha(image: &Image) -> bool {
     format_lacks_alpha(image.texture_descriptor.format)
@@ -1261,19 +1352,41 @@ pub(crate) fn shape_emissive(props: &Props, alpha_mode: AlphaMode) -> Option<Lin
     let e = props.emissive.filter(|e| e.iter().any(|&c| c > 0.0))?;
     let m = shape_emissive_mult(props, alpha_mode);
     if props.unlit && !matches!(alpha_mode, AlphaMode::Multiply) {
-        let mut tint = unlit_emissive(e, m);
         if emissive_in_display(alpha_mode) {
-            // The hue is already a display colour raised to the gamma; the brightness
-            // (max(1, m x brightest channel)) is raised too.
-            let top = e.iter().copied().fold(0.0f32, f32::max);
-            let scale = (m * top).max(1.0);
-            tint = tint.map(|c| c * scale.powf(crate::nif_material::MULTIPLY_GAMMA - 1.0));
+            return Some(unlit_additive_emission(e, m));
         }
-        let [r, g, b] = tint;
+        let [r, g, b] = unlit_emissive(e, m);
         return Some(LinearRgba::rgb(r, g, b));
     }
     let value = |c: f32| if emissive_in_display(alpha_mode) { display_emissive(c * m) } else { c * m };
     Some(LinearRgba::rgb(value(e[0]), value(e[1]), value(e[2])))
+}
+
+/// What a lit shape with External Emittance and a glow map emits per unit of its source's
+/// colour when its own emissive colour is black: the source's colour then stands in for it,
+/// at the shape's multiplier [hypothesis, docs/spec-notes/world.md §8 "External emittance"].
+/// `None` for every other shape: one without a glow map would light up whole and stays dark
+/// until the original is compared; one with a colour of its own keeps it, scaled by the source; a black
+/// unlit one already draws its surface colour ([`unlit_emissive`]); one whose emissive colour
+/// or multiplier a controller drives keeps to its keys.
+pub(crate) fn shape_outside_glow(props: &Props, alpha_mode: AlphaMode) -> Option<f32> {
+    let black = props.emissive.is_some_and(|e| e.iter().all(|&c| c <= 0.0));
+    if !black || !props.external_emittance || props.glow.is_none() || props.unlit || props.animated_emissive {
+        return None;
+    }
+    let m = shape_emissive_mult(props, alpha_mode);
+    let level = if emissive_in_display(alpha_mode) { display_emissive(m) } else { m };
+    (level > 0.0).then_some(level)
+}
+
+/// Static and live unlit additive materials share one display transfer.
+/// The hue is already raised to the display gamma, so raise the brightness too.
+pub fn unlit_additive_emission(e: [f32; 3], m: f32) -> LinearRgba {
+    let top = e.iter().copied().fold(0.0f32, f32::max);
+    if top <= 0.0 { return LinearRgba::BLACK; }
+    let scale = (m * top).max(1.0).powf(crate::nif_material::MULTIPLY_GAMMA - 1.0);
+    let [r, g, b] = unlit_emissive(e, m).map(|c| c * scale);
+    LinearRgba::rgb(r, g, b)
 }
 
 /// The factor on an unlit shape's surface colour from its emissive colour `e` and
@@ -1302,6 +1415,30 @@ fn mesh_extent(mesh: &Mesh) -> f32 {
         hi = hi.max(p);
     }
     if ps.is_empty() { 0.0 } else { (hi - lo).max_element() }
+}
+
+/// How far a mesh leaves its own plane, in its own units (0 for a flat card): the plane goes
+/// through its first vertex, the one farthest from it and the one farthest from their line.
+fn mesh_depth(mesh: &Mesh) -> f32 {
+    let Some(bevy::mesh::VertexAttributeValues::Float32x3(ps)) = mesh.attribute(Mesh::ATTRIBUTE_POSITION) else { return 0.0 };
+    let Some(first) = ps.first().map(|p| Vec3::from_array(*p)) else { return 0.0 };
+    let from_first = || ps.iter().map(|p| Vec3::from_array(*p) - first);
+    let along = from_first().max_by(|a, b| a.length_squared().total_cmp(&b.length_squared())).unwrap_or(Vec3::ZERO);
+    let normal = from_first().map(|d| along.cross(d)).max_by(|a, b| a.length_squared().total_cmp(&b.length_squared())).unwrap_or(Vec3::ZERO);
+    let normal = normal.normalize_or_zero();
+    from_first().map(|d| d.dot(normal).abs()).fold(0.0, f32::max)
+}
+
+/// Whether a soft shape is a volume of several panels (a window's light rays, a lamp's beam)
+/// rather than one card laid on a floor or wall (a pool of light, a stain), which a kerb or
+/// a rounded table edge under it must not break up: only a volume passes through things as
+/// wide as a head without lying on them (`roundness_behind` in nif_material.wesl, #8594).
+/// Asked of shapes that add light, with the view-angle falloff of a beam and without the decal
+/// flags: the blended ones of several panels are often grime laid round a room piece's corners,
+/// the additive ones without a falloff a glow laid on a curved wall (the mothership's)
+/// [engineering choice: 8 units, a head's width, and a twentieth of its largest side].
+fn soft_volume(mesh: &Mesh, extent: f32) -> bool {
+    mesh_depth(mesh) > (0.05 * extent).max(8.0)
 }
 
 /// Where a shape's material takes its textures from: the texture cache and image store on
@@ -1490,6 +1627,10 @@ pub struct BlendSurveyShape {
     pub only_window_env: bool,
     /// Kept blended, it writes its depth in the main pass ([`blend_writes_depth`], #6174).
     pub writes_depth: bool,
+    /// Kept blended, marked for an environment map and not writing its depth, how solid the
+    /// texture is of a shape that can have a solid core ([`solid_core_rules`]): nvforever
+    /// `solid_cores.rs` draws the core of its solid texels at all times (#10908).
+    pub reflecting_core: Option<crate::texture::SolidTexels>,
 }
 
 /// The shapes of one model that are drawn blended by their NiAlphaProperty, with whether
@@ -1520,7 +1661,8 @@ pub fn blend_opaque_survey(bytes: &[u8], schema: &fnv_nif::Schema, opaque: impl 
             blend_is_opaque(&p, None, mode, tex_opaque)
         };
         let writes_depth = !drawn_opaque && blend_writes_depth(&props, None, mode, || solid(&texture));
-        out.push(BlendSurveyShape { shape: o.name.clone().unwrap_or_else(|| "?".into()), texture, drawn_opaque, tested: flags & 0x200 != 0, only_window_env, writes_depth });
+        let reflecting_core = (!drawn_opaque && !writes_depth && props.env.is_some() && solid_core_rules(&props, None, mode)).then(|| solid(&texture)).filter(|t| t.cut().is_some());
+        out.push(BlendSurveyShape { shape: o.name.clone().unwrap_or_else(|| "?".into()), texture, drawn_opaque, tested: flags & 0x200 != 0, only_window_env, writes_depth, reflecting_core });
     }
     out
 }
@@ -1592,7 +1734,8 @@ pub const BLEND_DEPTH_CUT: f32 = 0.05;
 /// #6174; fnvtool nif decode]. That the original writes depth there is a hypothesis (its
 /// shader asks for it). Such a shape without an environment map has its solid core at all
 /// times where it is placed (nvforever `solid_cores.rs`, #4290), which fixes the same order;
-/// one with an environment map has no such core, and an actor's parts (a weapon in the hands,
+/// one with an environment map has none for a texture this rule takes (its glass with thin solid
+/// parts does, #10908), and an actor's parts (a weapon in the hands,
 /// first-person ones) have none at all, so this rule holds for the environment-mapped ones
 /// wherever they are drawn. Survey: docs/spec-notes/nif.md "Solid shapes that blend".
 pub(crate) fn blend_writes_depth(props: &Props, cut: Option<f32>, alpha_mode: AlphaMode, solid: impl FnOnce() -> crate::texture::SolidTexels) -> bool {
@@ -1648,6 +1791,19 @@ pub fn solid_core(m: &NifMaterial, cut: f32) -> Option<NifMaterial> {
     core.extension.solid_core = None;
     core.extension.legacy = None;
     Some(core)
+}
+
+/// The solid core of a blended shape an actor wears or is made of, `solid` telling how solid
+/// its base texture is: the shape is then drawn as a hair model is ([`hair_model_cut_out`]),
+/// the core first and its own blended material over it (`actor::PartUse::layers`). Placed
+/// shapes have their cores from nvforever `solid_cores.rs`, which leaves everything under an
+/// actor's rig out; without one a worn blended shape wrote no depth, so its far side drew
+/// over its near side and the clothes looked see-through [observed: outfit meshes with flags
+/// 4845, threshold 0]. The core takes only the texels from [`SOLID_CORE_CUT`] on
+/// (`texture::SolidTexels::cut`), so lenses, visors and the soft ends of fur stay the
+/// blend's [engineering choice].
+pub fn worn_core(m: &NifMaterial, solid: crate::texture::SolidTexels) -> Option<NifMaterial> {
+    solid.cut().and_then(|cut| solid_core(m, cut))
 }
 
 /// The base textures of the materials [`blend_writes_depth`] took this run, each logged once
@@ -1855,6 +2011,8 @@ fn shape_material_inner(props: &Props, mesh: &mut Mesh, textures: &mut impl Text
     let glow = props.glow.as_deref()
         .filter(|_| bind_glow)
         .and_then(|t| textures.texture(t, true));
+    let outside_glow = shape_outside_glow(props, alpha_mode)
+        .and_then(|level| Some(crate::nif_material::OutsideGlow { level, mask: textures.texture(props.glow.as_deref()?, true)? }));
     let (reflectance, masked) = specular(props, normal.is_some(), unmasked);
     let physical = crate::authored::physical_pbr();
     let sss = crate::authored::sss_enabled();
@@ -1901,9 +2059,11 @@ fn shape_material_inner(props: &Props, mesh: &mut Mesh, textures: &mut impl Text
         ..default()
     };
     let mut material = nif_material(material);
+    material.extension.unbacked = props.unbacked();
     if !bind_glow && props.actor_clip_target {
         material.extension.actor_clip_glow_path = props.glow.as_deref().map(std::sync::Arc::from);
     }
+    material.extension.outside_glow = outside_glow;
     if let Some(f) = shape_falloff(props, alpha_mode) {
         material.extension.falloff = f.params;
     }
@@ -1912,7 +2072,7 @@ fn shape_material_inner(props: &Props, mesh: &mut Mesh, textures: &mut impl Text
     if solid_core_rules(props, cut, alpha_mode) {
         material.extension.solid_core = diffuse
             .zip(material.base.base_color_texture.as_ref())
-            .map(|(t, image)| crate::nif_material::SolidCoreSource { texture: t.clone(), image: image.id(), animated: false });
+            .map(|(t, image)| crate::nif_material::SolidCoreSource { texture: t.clone(), image: image.id(), animated: false, shiny: props.env.is_some() });
     }
     if props.hair && cut.is_none() && matches!(alpha_mode, AlphaMode::Blend) {
         material.extension.alpha_cut = HAIR_DEPTH_CUT;
@@ -1956,10 +2116,15 @@ fn shape_material_inner(props: &Props, mesh: &mut Mesh, textures: &mut impl Text
     // A billboard glow card's largest side goes with its fade distance, so the shader can
     // scale it by the reference's scale (`NifSurface::soft`; the model's own scale of the
     // shape, z, is the model loader's to give), unless a clip animates its scale or it is
-    // skinned. Every other soft shape stores no side and keeps its distance at every scale.
+    // skinned. Every other soft shape stores no side and keeps its distance at every scale; one
+    // of several panels is marked in the side's place ([`soft_volume`], #8594).
     if !props.shadow_patch && crate::nif_material::soft_intersections(alpha_mode, props.unlit, props.refraction.is_some(), burns(props)) {
         let extent = mesh_extent(mesh);
-        let side = if billboard_glow_card(props) && !props.scale_animated && !props.skinned { extent } else { 0.0 };
+        let side = match billboard_glow_card(props) {
+            true if !props.scale_animated && !props.skinned => extent,
+            false if alpha_mode == AlphaMode::Add && props.falloff.is_some() && !props.decal && soft_volume(mesh, extent) => crate::nif_material::SOFT_VOLUME,
+            _ => 0.0,
+        };
         material.extension.soft = Vec4::new(crate::nif_material::soft_distance(extent), side, 0.0, 0.0);
     }
     if let Some(strength) = props.refraction {
@@ -1971,6 +2136,7 @@ fn shape_material_inner(props: &Props, mesh: &mut Mesh, textures: &mut impl Text
     // Object LOD atlases hold near-black colour where their alpha is 0 (see
     // `shape_alpha_mode`); a soft edge would draw a little of it around every cut-out.
     material.extension.hard_edges = props.lod_building;
+    material.extension.clear_black = clear_texels_black(props, alpha_mode, material.base.base_color_texture.as_ref().is_some_and(|h| textures.lacks_alpha(h)));
     // The game's own height map, before the legacy look is taken (it is part of the game's
     // material, so a set taken off later puts it back) and before any set (a set's `_p`
     // replaces it: `crate::authored::apply_height`).
@@ -2634,6 +2800,66 @@ impl SpawnCtx<'_, '_> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn unbacked_display_requires_unlit_and_no_material_or_alpha_property() {
+        let source = Props { unlit: true, ..Props::default() };
+        for (props, expected) in [
+            (source.clone(), true),
+            (Props { material_block: Some(1), ..source.clone() }, false),
+            (Props { material_alpha: Some(1.0), ..source.clone() }, false),
+            (Props { alpha: Some((0, 0)), ..source.clone() }, false),
+            (Props { alpha: Some((1 | (6 << 1), 0)), ..source }, false),
+            (Props::default(), false),
+        ] {
+            let (m, _) = shape_material_with(&props, &mut card(7.0), &mut NoTextures, Tangents::Generate);
+            assert_eq!(m.extension.unbacked, expected);
+            assert_eq!(m.base.alpha_mode, shape_alpha_mode(&props), "no change to world geometry");
+        }
+    }
+
+    #[test]
+    fn display_shade_requires_same_parent_and_texture() {
+        let source = Props { unlit: true, textures: vec!["display.dds".into()], actor_parent: Some(5), ..Props::default() };
+        let mut shade = Props { unlit: false, material_alpha: Some(1.0), textures: vec!["Display.dds".into()], ..source.clone() };
+        assert!(shade.shades(&source));
+        shade.actor_parent = Some(9);
+        assert!(!shade.shades(&source));
+        shade.actor_parent = source.actor_parent;
+        shade.textures.clear();
+        assert!(!shade.shades(&source));
+        shade.textures.push("other.dds".into());
+        assert!(!shade.shades(&source));
+        shade.textures.clone_from(&source.textures);
+        shade.alpha = Some((1, 0));
+        assert!(!shade.shades(&source));
+        assert!(!source.shades(&source));
+    }
+
+    #[test]
+    fn unlit_additive_emission_preserves_authored_multiplier_and_hue() {
+        let colour = [0.5, 0.25, 0.0];
+        let live = unlit_additive_emission(colour, 3.0);
+        let props = Props { unlit: true, emissive: Some(colour), emissive_mult: Some(3.0), ..Props::default() };
+        assert_eq!(shape_emissive(&props, AlphaMode::Add), Some(live));
+        assert!((live.red - 1.5_f32.powf(2.2)).abs() < 0.00001);
+        assert!((live.green - 0.75_f32.powf(2.2)).abs() < 0.00001);
+        assert_eq!(unlit_additive_emission([0.0; 3], 3.0), LinearRgba::BLACK);
+    }
+
+    #[test]
+    fn display_glow_layer_requires_a_shared_parent_and_additive_blend() {
+        let glow = Props { actor_parent: Some(6), alpha: Some((1 | (6 << 1), 0)), ..Props::default() };
+        let mut layer = Props { material_block: Some(23), ..glow.clone() };
+        assert!(layer.glow_sibling(&glow));
+        layer.actor_parent = Some(9);
+        assert!(!layer.glow_sibling(&glow));
+        layer.actor_parent = glow.actor_parent;
+        layer.alpha = None;
+        assert!(!layer.glow_sibling(&glow));
+        assert!(!glow.glow_sibling(&layer));
+        assert!(!Props::default().glow_sibling(&Props::default()));
+    }
+
     struct NoTextures;
     impl TextureSource for NoTextures {
         fn texture(&mut self, _: &str, _: bool) -> Option<Handle<Image>> {
@@ -2683,6 +2909,18 @@ mod tests {
         fn authored_on(&self) -> bool {
             false
         }
+    }
+
+    /// #10198: the worn line on McCarran's kerb (NiAlphaProperty 4844, threshold 120, on a DXT1).
+    #[test]
+    fn only_a_dxt1_cut_out_has_black_clear_texels() {
+        let line = Props { alpha: Some((4844, 120)), ..Default::default() };
+        let mode = shape_alpha_mode(&line);
+        assert!(clear_texels_black(&line, mode, true));
+        assert!(!clear_texels_black(&line, mode, false), "a texture with an alpha channel (the caution stripes' DXT5) keeps its own colour");
+        assert!(!clear_texels_black(&line, AlphaMode::Blend, true));
+        assert!(!clear_texels_black(&line, AlphaMode::Opaque, true));
+        assert!(!clear_texels_black(&Props { vertex_alpha: true, ..line }, mode, true), "cut by its vertices");
     }
 
     #[test]
@@ -2862,6 +3100,40 @@ mod tests {
         for scale in [0.2, 1.0, 3.0] {
             assert_eq!(placed_soft_distance(m.extension.soft.with_z(1.0), Mat3::from_diagonal(Vec3::splat(scale))), 16.0);
         }
+    }
+
+    /// Two crossed panels, as a street lamp's beam, and one card tilted any way: only the
+    /// panels are marked as a volume (#8594), and the mark changes no fade distance.
+    #[test]
+    fn a_beam_of_two_panels_is_a_volume_and_a_card_is_not() {
+        use crate::nif_material::{placed_soft_distance, SOFT_VOLUME};
+        let mesh = |ps: Vec<[f32; 3]>, tris: Vec<u32>| {
+            let mut m = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default());
+            m.insert_attribute(Mesh::ATTRIBUTE_POSITION, ps);
+            m.insert_indices(Indices::U32(tris));
+            m
+        };
+        let quads = vec![0, 1, 2, 2, 1, 3, 4, 5, 6, 6, 5, 7];
+        let beam = vec![
+            [-20.0f32, 0.0, 0.0], [20.0, 0.0, 0.0], [-20.0, 0.0, 200.0], [20.0, 0.0, 200.0],
+            [0.0, -20.0, 0.0], [0.0, 20.0, 0.0], [0.0, -20.0, 200.0], [0.0, 20.0, 200.0],
+        ];
+        let mut beam = mesh(beam, quads);
+        let light = Props { falloff: Falloff::from_fields(0.7, 0.0, 1.0, 0.0), ..white_glow(1.0) };
+        assert!(light.falloff.is_some());
+        let (m, _) = shape_material_with(&light, &mut beam, &mut NoTextures, Tangents::Generate);
+        assert_eq!(m.extension.soft, Vec4::new(50.0, SOFT_VOLUME, 0.0, 0.0));
+        assert_eq!(placed_soft_distance(m.extension.soft.with_z(1.0), Mat3::from_diagonal(Vec3::splat(0.2))), 50.0);
+        // Blended (0x10ED), a decal, or without the falloff: laid on what it touches.
+        for props in [Props { alpha: Some((0x10ED, 0)), ..light.clone() }, Props { decal: true, ..light.clone() }, white_glow(1.0)] {
+            let (m, _) = shape_material_with(&props, &mut beam, &mut NoTextures, Tangents::Generate);
+            assert_eq!(m.extension.soft, Vec4::new(50.0, 0.0, 0.0, 0.0), "{props:?}");
+        }
+        let turn = Quat::from_euler(EulerRot::XYZ, 0.4, 0.9, 0.2);
+        // Slightly uneven, as a pool of light draped over a road is.
+        let pool = [[0.0f32, 0.0, 0.0], [200.0, 0.0, 3.0], [0.0, 200.0, 2.0], [200.0, 200.0, 0.0]].map(|p| (turn * Vec3::from_array(p)).to_array());
+        let (m, _) = shape_material_with(&light, &mut mesh(pool.to_vec(), vec![0, 1, 2, 2, 1, 3]), &mut NoTextures, Tangents::Generate);
+        assert!(m.extension.soft.x > 0.0 && m.extension.soft.y == 0.0, "{}", m.extension.soft);
     }
 
     #[test]
@@ -3134,6 +3406,24 @@ mod tests {
     }
 
     /// `hairbase.nif`'s NiAlphaProperty: blended, no test (flags 4333) [observed].
+    /// A worn blended shape is drawn over a core of its solid texels: a cut-out, which writes
+    /// depth and casts a shadow. Where nothing is solid, or the material fades, there is none.
+    #[test]
+    fn a_worn_blended_shape_has_a_core_of_its_solid_texels() {
+        use crate::texture::SolidTexels;
+        let outfit = Props { alpha: Some((4845, 0)), z_write: true, textures: vec!["textures\\armor\\a.dds".into()], ..Default::default() };
+        let (mut m, _) = shape_material_with(&outfit, &mut triangle(), &mut SolidityTextures, Tangents::Generate);
+        assert!(matches!(m.base.alpha_mode, AlphaMode::Blend) && !m.extension.depth_write);
+        for (solid, cut) in [(SolidTexels::Whole, SOLID_CORE_CUT), (SolidTexels::Surface, SOLID_CORE_CUT), (SolidTexels::Mostly, SOLID_CORE_CUT), (SolidTexels::Some, SOLID_CORE_CUT_THIN)] {
+            let core = worn_core(&m, solid).expect("a core");
+            assert_eq!(core.base.alpha_mode, AlphaMode::Mask(cut), "{solid:?}");
+            assert!(!crate::nif_material::see_through(&core), "it casts a shadow");
+        }
+        assert!(worn_core(&m, SolidTexels::None).is_none(), "glass");
+        m.base.base_color.set_alpha(0.5);
+        assert!(worn_core(&m, SolidTexels::Whole).is_none(), "a fade");
+    }
+
     #[test]
     fn blended_hair_writes_depth_above_its_cut() {
         let hair = Props { hair: true, alpha: Some((4333, 0)), ..Default::default() };
@@ -3548,6 +3838,38 @@ mod tests {
             assert_eq!(shape_emissive(&lit, AlphaMode::Opaque).unwrap().red, 30.0);
             assert_eq!(shape_emissive_rule(&Props { emissive_mult: Some(4.0), ..lit }, AlphaMode::Mask(0.5)), Vec4::ZERO);
         }
+    }
+
+    /// A lit shape with External Emittance and a black emissive colour stays dark by itself and
+    /// keeps its multiplier and glow map for an emittance source (nvforever `emittance.rs`);
+    /// no other shape does.
+    #[test]
+    fn a_black_flagged_shape_keeps_its_glow_for_a_source() {
+        let mut sink = ActorGlowAssets { mask: Handle::Uuid(bevy::asset::uuid::Uuid::from_u128(7), default()), ..default() };
+        let mut build = |p: &Props| shape_material_with(p, &mut crate::texture::bc5_tests::triangle(), &mut sink, Tangents::Generate).0;
+        let pane = Props {
+            textures: vec!["pane.dds".into(), String::new(), "pane_g.dds".into()], glow: Some("pane_g.dds".into()),
+            external_emittance: true, emissive: Some([0.0; 3]), emissive_mult: Some(6.0), ..Default::default()
+        };
+        let m = build(&pane);
+        assert_eq!((m.base.emissive, m.base.emissive_texture.is_none()), (LinearRgba::BLACK, true), "dark without a source");
+        let glow = m.extension.outside_glow.clone().expect("kept for a source");
+        assert_eq!(glow.level, 6.0);
+        assert!(crate::release::material_images(&m).any(|h| h == &glow.mask), "its glow map is counted");
+        for (what, other) in [
+            ("no flag", Props { external_emittance: false, ..pane.clone() }),
+            ("no glow map", Props { glow: None, ..pane.clone() }),
+            ("a colour of its own", Props { emissive: Some([0.0, 0.1, 0.0]), ..pane.clone() }),
+            ("no material", Props { emissive: None, ..pane.clone() }),
+            ("multiplier 0", Props { emissive_mult: Some(0.0), ..pane.clone() }),
+            ("unlit", Props { unlit: true, ..pane.clone() }),
+            ("keyed", Props { animated_emissive: true, ..pane.clone() }),
+        ] {
+            assert_eq!(build(&other).extension.outside_glow, None, "{what}");
+        }
+        // Blending that forms light in display values takes the multiplier so.
+        let level = shape_outside_glow(&pane, AlphaMode::Add).unwrap();
+        assert!((level - 6f32.powf(2.2)).abs() < 1e-2);
     }
 
     #[test]
@@ -4193,6 +4515,74 @@ mod tests {
         // With the flag nothing changes: the alpha is taken whatever it holds.
         assert!(takes(SHAFT | 1 << 3, "", [0.3; 4], OVER) && takes(SHAFT | 1 << 3, "map.dds", fading, OVER));
         assert!(!clean_gradient(&[]));
+    }
+
+    /// A shape like a street lamp's beam whose Vertex_Alpha a mesh replacer cleared: unlit,
+    /// textured, added by its alpha, with a view-angle falloff and an alpha that fades. It is
+    /// drawn by that alpha with the flag and without it; every neighbour without the flag is
+    /// left as it was. Fixtures written for the test.
+    #[test]
+    fn an_additive_beam_takes_its_vertex_alpha_with_the_flag_set_or_clear() {
+        const FLAG: u32 = 1 << 3;
+        const BEAM: u32 = 0x8000_0040;
+        const ADD: Option<u16> = Some(0x100D);
+        let fading = [0.2, 0.2, 0.0, 0.0];
+        assert!(!uses_vertex_alpha("BSShaderNoLightingProperty", BEAM as i64));
+
+        let (set, with_flag) = faded_model(BEAM | FLAG, "beam.dds", fading, ADD);
+        let (clear, without) = faded_model(BEAM, "beam.dds", fading, ADD);
+        assert!(set.vertex_alpha && clear.vertex_alpha);
+        for m in [&with_flag, &without] {
+            assert_eq!(m.base.alpha_mode, AlphaMode::Add);
+        }
+        assert_eq!(with_flag.base.emissive, without.base.emissive);
+        assert_eq!(with_flag.extension.falloff, without.extension.falloff);
+        assert_eq!(clean_vertex_color([1.0, 1.0, 1.0, 0.2], clear.vertex_alpha)[3], 0.2);
+
+        let takes = |flags, texture, alphas, alpha| faded_model(flags, texture, alphas, alpha).0.vertex_alpha;
+        assert!(takes(BEAM, "", fading, ADD), "the texture is not asked for");
+        assert!(!takes(BEAM & !(1 << 6), "beam.dds", fading, ADD), "no view-angle falloff");
+        assert!(!takes(BEAM, "beam.dds", fading, Some(0x1001)), "ONE / ONE does not add by the alpha");
+        assert!(!takes(BEAM, "", fading, Some(0x10ED)), "SRC_ALPHA / INV_SRC_ALPHA without a texture");
+        assert!(!takes(BEAM, "beam.dds", fading, Some(0x100C)), "blending off");
+        assert!(!takes(BEAM, "beam.dds", fading, None), "no NiAlphaProperty");
+        assert!(!takes(BEAM, "beam.dds", [0.2; 4], ADD), "one alpha throughout is no gradient");
+        assert!(!takes(BEAM, "beam.dds", [0.2, f32::NAN, 0.0, 0.0], ADD), "no number");
+        assert!(!takes(BEAM, "beam.dds", [0.2, -3e38, 0.0, 1.0], ADD), "out of range");
+        // A lit shape has no such rule, whatever else it has.
+        assert!(adds_by_alpha(0x100D) && !adds_by_alpha(0x100C) && !adds_by_alpha(0x1001) && !adds_by_alpha(0x10ED));
+    }
+
+    /// A shape like the thin beams of Lonesome Road's light cracks: unlit, textured, blended
+    /// over what is behind it, with a view-angle falloff, an alpha that fades and no Vertex_Alpha.
+    /// It is drawn by that alpha as the same shape with the flag is; every neighbour without the
+    /// flag is left as it was. Fixtures written for the test.
+    #[test]
+    fn a_blended_beam_takes_its_vertex_alpha_with_the_flag_set_or_clear() {
+        const FLAG: u32 = 1 << 3;
+        const BEAM: u32 = 0xA200_0140;
+        const OVER: Option<u16> = Some(4333);
+        let fading = [0.0, 0.25, 0.25, 0.0];
+        assert!(!uses_vertex_alpha("BSShaderNoLightingProperty", BEAM as i64));
+
+        let (set, with_flag) = faded_model(BEAM | FLAG, "beam.dds", fading, OVER);
+        let (clear, without) = faded_model(BEAM, "beam.dds", fading, OVER);
+        assert!(set.vertex_alpha && clear.vertex_alpha && !clear.shadow_patch);
+        for m in [&with_flag, &without] {
+            assert_eq!(m.base.alpha_mode, AlphaMode::Blend);
+        }
+        assert_eq!(with_flag.base.emissive, without.base.emissive);
+        assert_eq!(with_flag.extension.falloff, without.extension.falloff);
+        assert_eq!(clean_vertex_color([1.0, 1.0, 1.0, 0.25], clear.vertex_alpha)[3], 0.25);
+
+        let takes = |flags, texture, alphas, alpha| faded_model(flags, texture, alphas, alpha).0.vertex_alpha;
+        assert!(!takes(BEAM, "", fading, OVER), "no texture");
+        assert!(!takes(BEAM & !(1 << 6), "beam.dds", fading, OVER), "no view-angle falloff");
+        assert!(!takes(BEAM, "beam.dds", fading, Some(4332)), "blending off");
+        assert!(!takes(BEAM, "beam.dds", fading, None), "no NiAlphaProperty");
+        assert!(!takes(BEAM, "beam.dds", [0.25; 4], OVER), "one alpha throughout is no gradient");
+        assert!(!takes(BEAM, "beam.dds", [0.25, f32::NAN, 0.0, 0.0], OVER), "no number");
+        assert!(!takes(BEAM, "beam.dds", [0.25, -3e38, 0.0, 1.0], OVER), "out of range");
     }
 
     #[test]

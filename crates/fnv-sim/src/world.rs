@@ -139,6 +139,7 @@ pub struct ItemOverride {
     pub armor_dr: Option<f32>,
     pub weight: Option<f32>,
     pub health: Option<i32>,
+    pub weapon_damage: Option<f32>,
 }
 
 impl ItemOverride {
@@ -787,6 +788,8 @@ pub struct World<'a> {
     /// Created references whose state is persisted by an owning subsystem instead.
     /// Retired IDs stay here until this world is dropped, so tombstones are excluded too.
     transient_refs: BTreeSet<FormId>,
+    // Display-only imports cannot become local inventory or script placements.
+    guest_scene_bases: BTreeSet<FormId>,
     /// Counts lock changes ([`World::lock`], [`World::unlock`]) so the AI can bring its
     /// nav graph's door locks in line when one changed ([`World::lock_serial`]). Not
     /// saved: every world made (a new or a restored one) starts from a number no other
@@ -898,6 +901,7 @@ impl<'a> World<'a> {
             death_items: BTreeMap::new(),
             deleted_created: BTreeMap::new(),
             transient_refs: BTreeSet::new(),
+            guest_scene_bases: BTreeSet::new(),
             lock_serial: serial,
             presence_serial: serial,
             presence_epoch: serial,
@@ -1419,11 +1423,15 @@ impl<'a> World<'a> {
         // so a stack with a sound unit stays a choice and one with no condition is whole.
         let mut weapon: Option<((bool, f32), FormId)> = None;
         for &i in &carried {
-            let Some(it) = self.forms.item(i).filter(|it| it.kind == ItemKind::Weapon && it.drawable && !it.not_for_npcs && it.can_hurt()) else { continue };
+            let Some(it) = self.resolve_item(i).filter(|it| it.kind == ItemKind::Weapon && it.drawable && !it.not_for_npcs) else { continue };
+            let dmg = self.effective_weapon_damage(i);
+            if !dmg.is_none_or(|d| crate::forms::weapon_can_hurt(d, it.projectile.is_some())) {
+                continue;
+            }
             if inv.condition_in_use(i).is_none_or(|c| c <= 0.0) {
                 continue;
             }
-            let key = (!it.thrown, it.weapon_damage.unwrap_or(0.0));
+            let key = (!it.thrown, dmg.unwrap_or(0.0));
             if weapon.is_none_or(|(best, _)| (key.0 && !best.0) || (key.0 == best.0 && key.1 > best.1)) {
                 weapon = Some((key, i));
             }
@@ -1717,6 +1725,23 @@ impl<'a> World<'a> {
         self.item_override(item).and_then(|o| o.health).or_else(|| self.resolve_item(item)?.health)
     }
 
+    /// Effective weapon selection damage (`weapon_choice_damage`: scripted `DATA/base_damage`
+    /// override + derived projectile explosion bonus, or authored `Item::weapon_damage`).
+    /// Resolves `weapon_damage` per-field across clone origins so an unrelated override
+    /// (e.g. weight/health) on a clone never hides the origin's scripted base damage.
+    pub fn effective_weapon_damage(&self, item: FormId) -> Option<f32> {
+        let scripted_base = self
+            .item_overrides
+            .get(&item)
+            .and_then(|o| o.weapon_damage)
+            .or_else(|| self.clone_items.get(&item).and_then(|o| self.item_overrides.get(o).and_then(|ov| ov.weapon_damage)));
+        let it = self.resolve_item(item)?;
+        match scripted_base {
+            Some(base) => Some(base + it.weapon_traits.map_or(0.0, |t| t.choice_explosion_damage)),
+            None => it.weapon_damage,
+        }
+    }
+
     /// Whether putting on `item` takes `other` off ([`World::equip_at`]): a weapon replaces
     /// the equipped weapon, armour replaces equipped armour sharing an effective biped slot.
     fn equip_clashes_item(&self, item: FormId, other: FormId) -> bool {
@@ -1926,7 +1951,11 @@ impl<'a> World<'a> {
     /// as bit 10 [documented: GECK wiki GetFormFlag]; that a script's value replaces the
     /// authored one for every reference is [hypothesis: the change is to the base form].
     pub fn is_quest_item(&self, item: FormId) -> bool {
-        self.quest_objects.get(&item).copied().unwrap_or_else(|| self.forms.is_quest_item(item))
+        self.quest_objects
+            .get(&item)
+            .copied()
+            .or_else(|| self.clone_items.get(&item).and_then(|o| self.quest_objects.get(o).copied()))
+            .unwrap_or_else(|| self.forms.is_quest_item(self.clone_original(item)))
     }
 
     /// `SetQuestObject item flag`: set or clear the quest-item flag of a base form. It is
@@ -2075,6 +2104,9 @@ impl<'a> World<'a> {
     }
 
     fn drop_groups(&mut self, from: FormId, item: FormId, groups: Vec<(Extra, i32)>, placing: Placing) -> Result<Vec<FormId>, SimError> {
+        if self.guest_scene_bases.contains(&item) {
+            return Err(SimError::UnsupportedTemporaryBase(item));
+        }
         let holder = self.get(from)?.clone();
         // A z rotation turns clockwise seen from above and 0 faces +Y (world.md §4), so
         // the heading's direction is (sin z, cos z).
@@ -2896,6 +2928,12 @@ impl<'a> World<'a> {
             .unwrap_or_else(|| self.placed.get(id).is_some_and(|p| p.open_by_default))
     }
 
+    /// The references whose default open state a script has set to open
+    /// ([`World::set_default_open`]).
+    pub fn set_open_by_default(&self) -> impl Iterator<Item = FormId> + '_ {
+        self.default_open.iter().filter(|(_, open)| **open).map(|(id, _)| *id)
+    }
+
     /// Validated default-open query (`GetDefaultOpen`, `0x10D7`): checks that `id` is a live
     /// reference without materializing an untouched placement.
     pub fn check_default_open(&self, id: FormId) -> Result<bool, SimError> {
@@ -3150,6 +3188,37 @@ impl<'a> World<'a> {
         true
     }
 
+    /// Take created reference `id` out of the world whole, as if it had never been made:
+    /// its number is free for [`World::place_as`]. A deleted one ([`World::set_deleted`])
+    /// keeps its number. For a co-op guest, whose host gives its numbers again after it
+    /// loaded a save [design]. Whether it was there.
+    pub fn remove_created(&mut self, id: FormId) -> bool {
+        if !id.is_dynamic() || self.refs.remove(&id).is_none() {
+            return false;
+        }
+        self.touch(id);
+        self.touched_refs.insert(id);
+        self.sorted_refs.remove(&id);
+        self.cell_index.get_mut().unwrap_or_else(|e| e.into_inner()).mark_dirty(id);
+        self.non_actor_created.remove(&id);
+        self.note_dynamic_touch(id, None);
+        // What is kept by reference beside its state.
+        self.temporary_scene_ref_models.remove(&id);
+        self.default_open.remove(&id);
+        self.carry_bonus.remove(&id);
+        self.weight_rules.remove(&id);
+        self.inventory_sources.remove(&id);
+        self.created_inventory_sources.remove(&id);
+        self.ref_levels.remove(&id);
+        self.death_items.remove(&id);
+        self.deleted_created.remove(&id);
+        self.transient_refs.remove(&id);
+        self.enable_parent_edits.remove(&id);
+        self.own_enable.remove(&id);
+        self.note_presence(Some(id));
+        true
+    }
+
     /// Move the dynamic counter to at least `next`: references created from now on are
     /// numbered from there (a co-op guest keeps its own above the host's,
     /// [`World::place_as`]).
@@ -3200,6 +3269,57 @@ impl<'a> World<'a> {
     /// Admit a known original's direct temporary alias without losing its identity.
     /// Other item types, actors, clone chains and changed descriptors are outside this preview.
     pub fn place_temporary_scene_base(&mut self, alias: FormId, descriptor: TemporarySceneBase, cell: Option<FormId>, pos: [f32; 3], rot: [f32; 3], count: i32) -> Result<FormId, SimError> {
+        if self.guest_scene_bases.contains(&alias) {
+            return Err(SimError::UnsupportedTemporaryBase(alias));
+        }
+        self.validate_scene_alias(alias, &descriptor)?;
+        let reference = self.place(descriptor.original, cell, pos, rot, count)?;
+        self.bind_scene_alias(reference, alias, descriptor);
+        Ok(reference)
+    }
+
+    /// Always reserve a fresh local number, even when the host's ID is free.
+    /// An epoch can replace a model in the same frame. Drawing and physics
+    /// must see a different reference even at the same cell and pose.
+    pub fn place_guest_scene(&mut self, floor: u32, alias: FormId, descriptor: TemporarySceneBase, cell: Option<FormId>, pos: [f32; 3], rot: [f32; 3]) -> Result<FormId, SimError> {
+        self.validate_scene_alias(alias, &descriptor)?;
+        let mut next = self.next_dynamic.max(floor);
+        let id = loop {
+            let id = FormId(next);
+            next = next.checked_add(1).ok_or(SimError::Taken(id))?;
+            if !self.refs.contains_key(&id) && !self.deleted_created.contains_key(&id) && self.placed.get(id).is_none() {
+                break id;
+            }
+        };
+        self.place_as(id, descriptor.original, cell, pos, rot)?;
+        self.next_dynamic = next;
+        self.bind_scene_alias(id, alias, descriptor);
+        self.guest_scene_bases.insert(alias);
+        self.transient_refs.insert(id);
+        Ok(id)
+    }
+
+    pub fn remove_guest_scene(&mut self, id: FormId, alias: FormId, last: bool) {
+        if !self.guest_scene_bases.contains(&alias) || !self.transient_refs.contains(&id)
+            || self.refs.get(&id).is_none_or(|s| s.base != alias) {
+            return;
+        }
+        self.transient_refs.remove(&id);
+        self.temporary_scene_ref_models.remove(&id);
+        self.refs.remove(&id);
+        self.sorted_refs.remove(&id);
+        self.touched_refs.insert(id);
+        self.cell_index.get_mut().unwrap_or_else(|e| e.into_inner()).mark_dirty(id);
+        self.note_presence(Some(id));
+        self.note_dynamic_touch(id, None);
+        if last {
+            self.temporary_scene_bases.remove(&alias);
+            self.guest_scene_bases.remove(&alias);
+            self.item_overrides.remove(&alias);
+        }
+    }
+
+    fn validate_scene_alias(&self, alias: FormId, descriptor: &TemporarySceneBase) -> Result<(), SimError> {
         // Model-only scene bases and pickup-capable MISC. Other interactive types
         // need their own behavior before they can be placed as clones.
         let supported = self.forms.sig(descriptor.original).is_some_and(TemporarySceneBase::supports_kind);
@@ -3208,12 +3328,14 @@ impl<'a> World<'a> {
         if !supported || self.forms.sig(alias).is_some() || self.temporary_scene_bases.get(&alias).is_some_and(|old| old.original != descriptor.original) {
             return Err(SimError::UnsupportedTemporaryBase(alias));
         }
-        let reference = self.place(descriptor.original, cell, pos, rot, count)?;
+        Ok(())
+    }
+
+    fn bind_scene_alias(&mut self, reference: FormId, alias: FormId, descriptor: TemporarySceneBase) {
         self.refs.get_mut(&reference).expect("place inserted this reference").base = alias;
         // Each reference keeps the model it was placed with.
         self.temporary_scene_ref_models.insert(reference, descriptor.model_override.clone());
         self.temporary_scene_bases.insert(alias, descriptor);
-        Ok(reference)
     }
 
     /// The alias's descriptor as its latest placement left it: the model the next
@@ -3432,6 +3554,9 @@ impl<'a> World<'a> {
         let base = self.forms.get(self.activation_base_id(t.base));
         let script = base.as_ref().and_then(|b| b.script);
         let done = |outcome, unlocked_with| Activation { outcome, unlocked_with, script };
+        if self.guest_scene_bases.contains(&t.base) {
+            return Ok(done(Outcome::NoDefault { sig: base.map(|b| String::from_utf8_lossy(&b.sig).into_owned()).unwrap_or_default() }, None));
+        }
         // Scripted activation of an item gives its stack on every call, whether the
         // reference was already taken or is disabled, and leaves the reference's enabled
         // state alone. [observed in game, docs/spec-notes/simulation.md §5: one stimpak

@@ -101,6 +101,8 @@ pub enum Kind {
     CodemodUnreliable,
     /// Optional item-use animations (`crate::item_use`): unreliable kind-32 lane in both directions.
     ItemUse,
+    /// A player's own cloak (`crate::cloak`): optional kind-32 lane in both directions.
+    Cloak,
     /// Optional early quest completion rewards (`crate::reward_early`): kind-32 lane, from the host only.
     RewardEarly,
     /// What an actor did (`crate::acts`): unreliable kind-32 lane in both directions.
@@ -126,6 +128,10 @@ pub struct Rate {
     pub per_sec: f32,
 }
 
+/// How many hits a guest sends, at most; the rest wait their turn
+/// ([`crate::net::Session::send_hit`]) [design: a blast on forty things at once].
+pub const HIT_SEND: Rate = Rate { burst: 40.0, per_sec: 30.0 };
+
 /// Network ticks a second.
 const TICKS: f32 = 1000.0 / TICK.as_millis() as f32;
 
@@ -135,7 +141,8 @@ const TICKS: f32 = 1000.0 / TICK.as_millis() as f32;
 /// budget ([`REL_PACKETS`] every network tick), a Hello every half second while
 /// unanswered, a look every two seconds; half as much again or more on top. The world's
 /// guest messages each go [`COPIES`] times, so their rates are in copies: hits as a fast
-/// automatic weapon or a shotgun's pellets land, a burst of 40 and 30 a second; unlocks
+/// automatic weapon or a shotgun's pellets land, or a blast on many things, half as much
+/// again as a guest sends ([`HIT_SEND`]), a burst of 60 and 45 a second; unlocks
 /// 2 a second, doors 4, revives 1. A guest's reliable items: a carried object's poses
 /// (sent 20 times a second) 30 a second, drops and takes 10, a digest's items (one
 /// every few seconds, a crowded area's in several) 4, and the syncing screen's ask, one
@@ -151,13 +158,14 @@ pub fn default_rate(kind: Kind) -> Option<Rate> {
     let r = |burst: f32, per_sec: f32| Some(Rate { burst, per_sec });
     let copies = |burst: f32, per_sec: f32| r(burst * COPIES as f32, per_sec * COPIES as f32);
     match kind {
-        Kind::Hit => copies(40.0, 30.0),
+        Kind::Hit => copies(1.5 * HIT_SEND.burst, 1.5 * HIT_SEND.per_sec),
         Kind::Unlock => copies(4.0, 2.0),
         Kind::Door => copies(8.0, 4.0),
         Kind::Revive | Kind::ReviveAnswer => copies(3.0, 1.0),
         Kind::Voice => Some(crate::voice::RATE),
         Kind::JoinDiag => r(64.0, 32.0),
         Kind::ItemUse => Some(crate::item_use::RATE),
+        Kind::Cloak => copies(8.0, 4.0),
         Kind::Acts => Some(crate::acts::RATE),
         Kind::Npcs | Kind::Lines | Kind::Presence | Kind::Wear | Kind::Clock | Kind::Scene | Kind::Actors | Kind::Sneak | Kind::Stealth | Kind::OutCold => r(10.0, 10.0),
         Kind::State | Kind::Ping => r(2.0 * SEND_HZ as f32, 3.0 * SEND_HZ as f32),
@@ -529,7 +537,7 @@ impl Guard {
             }
             Msg::ReviveAnswer { answer, .. } => bounded(*answer <= revive_answer::MAX),
             // Their checks are the world's rules (`crate::world`).
-            Msg::Hit { .. } | Msg::Unlock { .. } | Msg::Lockout { .. } | Msg::Door { .. } => Ok(None),
+            Msg::Hit { .. } | Msg::Unlock { .. } | Msg::Lockout { .. } | Msg::KeyUnlock { .. } | Msg::Door { .. } => Ok(None),
             Msg::Hello { name, .. } | Msg::PasswordReply { name, .. } => {
                 *name = clean_name(name);
                 Ok(None)
@@ -546,6 +554,8 @@ impl Guard {
                 Some(Ok(())) | None => Ok(None),
                 Some(Err(_)) => Err(Reason::Bounds),
             },
+            // Its own player's cloak only (`crate::cloak`).
+            Msg::Cloak(c) => bounded(peer.is_none_or(|id| id == c.player)),
             // Its own player's attacks only: the NPCs are the host's (`crate::acts::check`).
             Msg::Acts(acts) => bounded(peer.is_none_or(|id| crate::acts::check(id, acts))),
             Msg::Look { look, .. } => bounded(look.len() <= LOOK_MAX),

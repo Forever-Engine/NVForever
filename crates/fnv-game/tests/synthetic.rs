@@ -920,7 +920,7 @@ fn snapshots_round_trip() {
     g.provocations.forgiven.insert(FormId(ACT_REF), 7.5);
     // A gate a script opened (PlayGroup Forward) shows and collides open after a load
     // (issue #1396).
-    g.ask_anim(fnv_game::anims::AnimRequest { on: FormId(ACT_REF), group: 1, name: Some("Forward".into()), start: fnv_game::anims::Start::Normal });
+    g.ask_anim(fnv_game::anims::AnimRequest { passes: None, on: FormId(ACT_REF), group: 1, name: Some("Forward".into()), start: fnv_game::anims::Start::Normal });
     let s = g.snapshot();
     let text = serde_json::to_string(&s).unwrap();
     let back: fnv_game::game::GameSnapshot = serde_json::from_str(&text).unwrap();
@@ -1589,6 +1589,13 @@ fn load_only(g: &mut Game, cell: u32) {
     g.set_loaded([FormId(cell)].into_iter().collect());
 }
 
+/// As [`load_only`], the cell no longer kept from an earlier visit: read again, its
+/// references run OnLoad (#10169; a kept one's do not, `kept_cells.rs`).
+fn read_again(g: &mut Game, cell: u32) {
+    g.run_source("PurgeCellBuffers", Default::default()).unwrap();
+    load_only(g, cell);
+}
+
 /// #9615: a script's move of the player is kept with its unit and function for the engine's
 /// log; a move of another reference is not.
 #[test]
@@ -1639,7 +1646,7 @@ fn a_scripted_npc_sent_through_a_door_runs_in_its_destination() {
     assert_eq!(on_loads(&g, npc), 2.0, "no second load while the cell stays loaded");
     load_only(&mut g, CELL);
     assert_eq!(on_loads(&g, npc), 2.0, "the authored cell loads without it");
-    load_only(&mut g, OTHER_CELL);
+    read_again(&mut g, OTHER_CELL);
     assert_eq!(on_loads(&g, npc), 3.0, "once on destination reload");
 
     let saved: fnv_game::game::GameSnapshot = serde_json::from_str(&serde_json::to_string(&g.snapshot()).unwrap()).unwrap();
@@ -1653,7 +1660,7 @@ fn a_scripted_npc_sent_through_a_door_runs_in_its_destination() {
     restored.tick();
     assert_eq!(frames(&restored), Value::Num(3.0));
     assert_eq!(on_loads(&restored, npc), 3.0);
-    load_only(&mut restored, OTHER_CELL);
+    read_again(&mut restored, OTHER_CELL);
     assert_eq!(on_loads(&restored, npc), 4.0);
     restored.tick();
     assert_eq!(frames(&restored), Value::Num(4.0));
@@ -1719,11 +1726,11 @@ fn a_moved_reference_runs_on_load_with_its_new_cell() {
     assert_eq!(on_loads(&g, act), 1.0, "moving into a loaded cell is no cell load");
     load_only(&mut g, CELL);
     assert_eq!(on_loads(&g, act), 1.0, "its old cell loads without it");
-    load_only(&mut g, OTHER_CELL);
+    read_again(&mut g, OTHER_CELL);
     assert_eq!(on_loads(&g, act), 2.0, "its new cell loads with it, once");
     // Moved back, it goes by its first cell again.
     g.run_source("TestActivatorREF.MoveTo TestPatrolPointREF", Default::default()).unwrap();
-    load_only(&mut g, CELL);
+    read_again(&mut g, CELL);
     assert_eq!(on_loads(&g, act), 3.0);
 }
 
@@ -1760,7 +1767,7 @@ fn a_created_reference_runs_on_load_when_its_cell_loads_later() {
     assert_eq!(on_loads(&g, made), 1.0);
     load_only(&mut g, CELL);
     assert_eq!(on_loads(&g, made), 1.0);
-    load_only(&mut g, OTHER_CELL);
+    read_again(&mut g, OTHER_CELL);
     assert_eq!(on_loads(&g, made), 2.0);
 }
 
@@ -1811,7 +1818,7 @@ fn on_load_handlers_hear_a_moved_reference_once_with_its_new_cell() {
     load_only(&mut g, CELL);
     assert_eq!(g.world.global(FormId(GLOBAL)).unwrap(), 10.0, "the trigger stayed; the activator left");
     g.world.set_global(FormId(GLOBAL), 0.0).unwrap();
-    load_only(&mut g, OTHER_CELL);
+    read_again(&mut g, OTHER_CELL);
     assert_eq!(g.world.global(FormId(GLOBAL)).unwrap(), 101.0, "the activator and the unscripted reference, once each");
     assert_eq!(on_loads(&g, FormId(ACT_REF)), 1.0);
 }
@@ -1865,6 +1872,13 @@ fn an_ai_that_runs_packages_runs_their_begin_end_and_change_scripts() {
     assert_eq!(g.evaluate_package(npc), Some(FormId(PACK_IDLE)));
     assert_eq!(global(&g), 23.0);
     assert_eq!(g.current_package(npc), Some(FormId(PACK_IDLE)));
+    // On the furniture a Use Item At names: under way, so no end script (#9793), and what a
+    // met goal lets go it lets go.
+    add(&mut g);
+    g.evaluate_package(npc);
+    g.package_in_use(npc);
+    assert_eq!(global(&g), 21.0);
+    assert!(g.extra[&npc].package_goal_met);
     // Without the interval a choice runs no package script (Layer 5 behaviour).
     let mut quiet = game(&f);
     quiet.extra.entry(npc).or_default().script_package = Some(FormId(PACK_EVENTS));
@@ -2452,6 +2466,62 @@ fn an_actor_whose_traits_come_from_a_leveled_list_speaks_with_the_picked_entrys_
     f.data.actors.get_mut(&FormId(NPC)).unwrap().template = Some(FormId(LIST));
     let g = game(&f);
     assert_eq!(g.voice_base(FormId(NPC), speaker), FormId(NPC));
+}
+
+#[test]
+fn the_records_own_voice_says_a_line_bound_to_it_that_the_picked_voice_lacks() {
+    // Issue #10439: a Freeside gambler's greeting is recorded in his record's own voice
+    // only, while his Traits come from a list. #1051 stays: the picked voice first, no
+    // stand-in for a bark, nor for an actor showing the other sex.
+    const LIST: u32 = 0x9F0;
+    const OWN: FormId = FormId(0x9F1);
+    const PICKED: FormId = FormId(0x9F2);
+    struct Sounds {
+        picked_too: bool,
+    }
+    impl fnv_game::voice::VoiceLengths for Sounds {
+        fn response_seconds(&self, info: FormId, _response: usize, speaker_base: Option<FormId>) -> Option<f64> {
+            (self.picked_too && info == FormId(INFO_A) && speaker_base == Some(FormId(NPC_AUTO))).then_some(0.75)
+        }
+        fn response_seconds_in_voice(&self, info: FormId, _response: usize, voice_type: FormId) -> Option<f64> {
+            (info == FormId(INFO_A) && voice_type == OWN).then_some(0.5)
+        }
+    }
+    let run = |bound: bool, by_id: bool, other_sex: bool, picked_too: bool| {
+        let mut f = fixture();
+        f.data.leveled_actors.insert(FormId(LIST), fnv_game::data::LeveledActorDef { entries: vec![(1, FormId(NPC_AUTO))], counts: vec![1], ..Default::default() });
+        let npc = f.data.actors.get_mut(&FormId(NPC)).unwrap();
+        npc.template = Some(FormId(LIST));
+        npc.template_traits = true;
+        npc.voice = Some(OWN);
+        let female = npc.female;
+        let entry = f.data.actors.get_mut(&FormId(NPC_AUTO)).unwrap();
+        entry.voice = Some(PICKED);
+        entry.female = female != other_sex;
+        let line = f.data.infos.get_mut(&FormId(INFO_A)).unwrap();
+        line.conditions.clear();
+        line.speaker = (bound && !by_id).then_some(FormId(NPC));
+        if bound && by_id {
+            line.conditions.push(fnv_game::cond::Condition {
+                cmp: fnv_game::cond::Cmp::Eq,
+                or: false,
+                run_on: fnv_game::cond::RunOn::Subject,
+                function: 0x48,
+                params: vec![fnv_script::vm::ArgValue::Value(fnv_script::vm::Value::Ref(NPC))],
+                rhs: fnv_game::cond::Operand::Value(1.0),
+            });
+        }
+        let mut g = game(&f);
+        g.new_game();
+        g.voice = Some(std::sync::Arc::new(Sounds { picked_too }));
+        g.response_seconds(FormId(NPC_REF), FormId(INFO_A), 0)
+    };
+    let silent = 1.7875;
+    assert_eq!(run(true, false, false, false), 0.5, "bound by ANAM");
+    assert_eq!(run(true, true, false, false), 0.5, "bound by GetIsID");
+    assert_eq!(run(true, false, false, true), 0.75, "the picked voice has a file: it wins");
+    assert_eq!(run(false, false, false, false), silent, "a line anyone can say");
+    assert_eq!(run(true, false, true, false), silent, "the actor shows the other sex");
 }
 
 #[test]
@@ -3813,6 +3883,8 @@ fn udf_fixture() -> Fixture {
         // Functions that return a lambda (#1088): two in one unit, one in another.
         (0x0000_0906u32, "TestMaker", "scn TestMaker\nint k\nint w\nBegin Function {w}\n  if w\n    SetFunctionValue ({k} => k + 100)\n  else\n    SetFunctionValue ({k} => k * 2)\n  endif\nEnd\n".to_string()),
         (0x0000_0907u32, "TestMaker2", "scn TestMaker2\nint k\nBegin Function {}\n  SetFunctionValue ({k} => k - 1)\nEnd\n".to_string()),
+        (0x0000_0908u32, "TestFlagsA", "scn TestFlagsA\nBegin Function {}\n  SetFunctionValue (GetGameRestarted) * 10 + (GetGameLoaded)\nEnd\n".to_string()),
+        (0x0000_0909u32, "TestFlagsB", "scn TestFlagsB\nBegin Function {}\n  SetFunctionValue (GetGameRestarted) * 10 + (GetGameLoaded)\nEnd\n".to_string()),
     ] {
         // TestFact calls itself: its own name resolves through a seed reference list.
         let c = if edid != "TestAdd" {
@@ -4070,6 +4142,12 @@ fn lambdas_and_the_array_functions_that_take_them() {
     let src = "array_var a\narray_var b\narray_var it\nlet a := Ar_List 1, 2, 3, 4\nlet b := Ar_Filter a, ({it} => *it > 2)\nlet TestGlobal := Ar_Size b";
     assert_eq!(global_after(&f, src), 2.0);
     let src = "array_var a\narray_var b\narray_var it\nlet a := Ar_List 1, 2, 3\nlet b := Ar_MapTo a, ({it} => *it * 10)\nlet TestGlobal := b[2]";
+    for (reverse, expected) in [(0, 123.0), (1, 321.0)] {
+        let sort = format!("array_var a\narray_var b\narray_var x\narray_var y\nlet a := Ar_List 3, 1, 2\nlet b := Ar_CustomSort a, ({{x, y}} => x[0] < y[0]), {reverse}\nlet TestGlobal := b[0] * 100 + b[1] * 10 + b[2]");
+        assert_eq!(global_after(&f, &sort), expected);
+    }
+    let visit = "array_var a\narray_var it\nlet a := Ar_List 1, 2, 3\nlet TestGlobal := 0\nAr_ForEach a, (Begin Function {it}\nlet TestGlobal := TestGlobal + *it\nEnd)";
+    assert_eq!(global_after(&f, visit), 6.0);
     assert_eq!(global_after(&f, src), 30.0);
 }
 
@@ -4579,15 +4657,39 @@ fn set_event_handler_and_alt_deduplicate_identical_registrations() {
 }
 
 #[test]
+fn plugin_queries_match_filenames_without_regard_to_case() {
+    use fnv_script::vm::XVal;
+    let f = udf_fixture();
+    let mut g = game(&f);
+    let mut query = |expr: &str| g.run_query(&format!("Begin Function {{}}\nSetFunctionValue ({expr})\nEnd\n"), Default::default()).unwrap();
+    assert_eq!(query("IsModLoaded \"uDF.ESM\""), XVal::Num(1.0));
+    assert_eq!(query("GetModIndex \"uDF.ESM\""), XVal::Num(0.0));
+    assert_eq!(query("IsModLoaded \"Missing.esp\""), XVal::Num(0.0));
+    assert_eq!(query("GetModIndex \"Missing.esp\""), XVal::Num(255.0));
+}
+
+#[test]
 fn get_game_loaded_and_restarted_are_true_once_per_script() {
     // [documented: GetGameLoaded; GetGameRestarted] once per script after a load / per
     // session; a session's SetEventHandler registrations carry over a load.
     let f = udf_fixture();
     let mut g = game(&f);
+    use fnv_script::vm::XVal;
+    let flags = |g: &mut fnv_game::Game, script: &str| {
+        g.run_query(&format!("Begin Function {{}}\nSetFunctionValue (Call {script})\nEnd\n"), Default::default()).unwrap()
+    };
+    for script in ["TestFlagsA", "TestFlagsB"] {
+        assert_eq!(flags(&mut g, script), XVal::Num(11.0));
+        assert_eq!(flags(&mut g, script), XVal::Num(0.0));
+    }
     g.run_source("SetEventHandler \"NVFTestEvent\" TestSet", Default::default()).unwrap();
     let session = g.take_session();
     let mut g2 = game(&f);
     g2.put_session(session);
+    for script in ["TestFlagsA", "TestFlagsB"] {
+        assert_eq!(flags(&mut g2, script), XVal::Num(1.0), "only GetGameLoaded resets on load");
+        assert_eq!(flags(&mut g2, script), XVal::Num(0.0));
+    }
     g2.run_source("DispatchEventAlt \"NVFTestEvent\" 3", Default::default()).unwrap();
     assert_eq!(g2.world.global(FormId(0x0000_0800)).unwrap(), 3.0, "the handler lasted for the session");
 }
@@ -4909,7 +5011,7 @@ fn message_ex_box_ex_and_debug_print() {
     // Task D4 [documented: MessageEx; MessageBoxEx; DebugPrint; SetDebugMode].
     let f = udf_fixture();
     let mut g = game(&f);
-    g.run_source("MessageEx \"n %g\", 3\nMessageBoxEx \"Pick|Ok|Cancel\"\nDebugPrint \"hidden\"\nSetDebugMode 1\nDebugPrint \"shown\"", Default::default()).expect("compiles");
+    g.run_source("MessageEx \"n %g\", 3\nMessageBoxEx \"Pick|Ok|Cancel\"\nDebugPrint \"hidden\"\nPrintDebug \"off\"\nSetDebugMode 1\nDebugPrint \"shown\"\nPrintDebug \"on\"\nPrintD \"alias\"", Default::default()).expect("compiles");
     let shown: Vec<(Option<String>, Vec<String>)> = g.events.iter().filter_map(|e| match &e.kind {
         EventKind::MessageShown { text, buttons, .. } => Some((text.clone(), buttons.clone())),
         _ => None,
@@ -4920,7 +5022,7 @@ fn message_ex_box_ex_and_debug_print() {
         EventKind::ScriptPrint { text, .. } => Some(text.as_str()),
         _ => None,
     }).collect();
-    assert_eq!(printed, ["shown"]);
+    assert_eq!(printed, ["shown", "on", "alias"]);
 }
 
 #[test]
@@ -5949,7 +6051,7 @@ fn compile_script_reads_a_udf_file_and_print_var_names_variables() {
     let reader: fnv_game::mod_files::Reader = std::sync::Arc::new(|p: &str| {
         (p.eq_ignore_ascii_case("nvse\\user_defined_functions\\sub\\add.txt")).then(|| b"begin Function { int iA, int iB }\nSetFunctionValue iA + iB\nend\n".to_vec())
     });
-    fnv_game::mod_files::set_roots(fnv_game::mod_files::Roots { hosted_from: None, read: Vec::new(), config: None, write: None, lookup: None, reader: Some(reader), archives: Vec::new(), list: None });
+    fnv_game::mod_files::set_roots(fnv_game::mod_files::Roots { hosted_from: None, read: Vec::new(), config: None, write: None, legacy: None, lookup: None, reader: Some(reader), archives: Vec::new(), list: None });
     let f = udf_fixture();
     let mut g = game(&f);
     let ctx = fnv_game::game::RunCtx::default;
@@ -5959,7 +6061,7 @@ fn compile_script_reads_a_udf_file_and_print_var_names_variables() {
     assert_eq!(q(&mut g, "let rF := CompileScript \"Sub/Add.txt\"\nSetFunctionValue (IsFormValid rF)"), Ok(XVal::Num(1.0)));
     assert_eq!(q(&mut g, "let rF := CompileScript \"sub\\add.txt\"\nlet rG := GetUDFFromFile \"Sub/Add.txt\"\nSetFunctionValue (rF == rG)"), Ok(XVal::Num(1.0)), "cached by path");
     assert_eq!(q(&mut g, "SetFunctionValue (CompileScript \"Sub/None.txt\")"), Ok(XVal::Ref(0)), "no file");
-    fnv_game::mod_files::set_roots(fnv_game::mod_files::Roots { hosted_from: None, read: Vec::new(), config: None, write: None, lookup: None, reader: None, archives: Vec::new(), list: None });
+    fnv_game::mod_files::set_roots(fnv_game::mod_files::Roots { hosted_from: None, read: Vec::new(), config: None, write: None, legacy: None, lookup: None, reader: None, archives: Vec::new(), list: None });
 
     g.console_out.clear();
     q(&mut g, "let fRes := 2.5\nlet aA := ar_List 2, 4\nPrintVar fRes, aA").unwrap();
@@ -6238,6 +6340,7 @@ fn jip_batch_four_reads_the_game_state() {
     q(&mut g, "SetGlobalRef TestRefGlobal TestClass");
     assert_eq!(n(&mut g, "GetGlobalRef TestRefGlobal"), XVal::Ref(0x0000_0A01));
     // The form is the global's own value: its float's bits are the form ID [observed: jip4].
+    assert_eq!(n(&mut g, "GetGlobalVariable TestRefGlobal"), XVal::Num(f64::from(f32::from_bits(0x0000_0A01))));
     assert_eq!(n(&mut g, "GetGlobalValue TestRefGlobal"), XVal::Num(f64::from(f32::from_bits(0x0000_0A01))));
     q(&mut g, "PlayerREF.SetGlobalRef TestRefGlobal");
     assert_eq!(n(&mut g, "GetGlobalRef TestRefGlobal"), XVal::Ref(FormId::PLAYER_REF.0), "the calling reference");
@@ -6334,6 +6437,103 @@ fn lines_a_later_plugin_adds_follow_their_previous_info() {
     let refs = RefTable::build(&lo, &schema);
     let data = GameData::build(&lo, &schema, table, &j, &refs);
     assert_eq!(data.topics[&FormId(TOPIC)], [0xA01, 0xA02, 0xA03].map(FormId));
+}
+
+/// A form whose winning record is deleted holds nothing (#10470): a deleted line is in no
+/// topic, one put behind it by Previous INFO keeps that place (also when the deleted one was
+/// itself put behind another), a deleted topic is gone with its lines, and a deleted record
+/// that still has its data gives none of it. A line that a still later plugin brings back is
+/// there again.
+#[test]
+fn deleted_records_are_read_as_nothing() {
+    const DELETED: u32 = 0x20;
+    const TOPIC: u32 = 0x900;
+    const GONE_TOPIC: u32 = 0x910;
+    const EMPTIED_TOPIC: u32 = 0x920;
+    const LIST: u32 = 0x930;
+    const QUEST: u32 = 0x940;
+    let info = |id: u32, pnam: Option<u32>| {
+        let mut subs = vec![sub(b"DATA", vec![0, 0, 0, 0]), sub(b"NAM1", z("line"))];
+        subs.extend(pnam.map(|p| sub(b"PNAM", p.to_le_bytes().to_vec())));
+        record(b"INFO", 0, id, &subs)
+    };
+    let gone = |id: u32| record(b"INFO", DELETED, id, &[]);
+    // DATA: type Topic, flag Top-level.
+    let dial = |id: u32, edid: &str| record(b"DIAL", 0, id, &[sub(b"EDID", z(edid)), sub(b"DATA", vec![0, 2])]);
+    let lines = |topic: u32, body: &[Vec<u8>]| group(topic.to_le_bytes(), 7, &body.concat());
+    let base = [
+        tes4(),
+        top(b"QUST", &record(b"QUST", 0, QUEST, &[sub(b"EDID", z("GoneQuest"))])),
+        top(b"FLST", &record(b"FLST", 0, LIST, &[sub(b"EDID", z("GoneList")), sub(b"LNAM", TOPIC.to_le_bytes().to_vec())])),
+        top(
+            b"DIAL",
+            &[
+                dial(TOPIC, "TestTopic"),
+                lines(TOPIC, &[info(0xA01, None), info(0xA02, None), info(0xA03, None), info(0xA04, None)]),
+                dial(GONE_TOPIC, "GoneTopic"),
+                lines(GONE_TOPIC, &[info(0xA11, None)]),
+                dial(EMPTIED_TOPIC, "EmptiedTopic"),
+                lines(EMPTIED_TOPIC, &[info(0xA21, None)]),
+            ]
+            .concat(),
+        ),
+    ]
+    .concat();
+    let header = |masters: &[&str]| {
+        let hedr = [1.34f32.to_le_bytes(), 0i32.to_le_bytes(), 0x800u32.to_le_bytes()].concat();
+        let mut subs = vec![sub(b"HEDR", hedr)];
+        for m in masters {
+            subs.extend([sub(b"MAST", z(m)), sub(b"DATA", vec![0; 8])]);
+        }
+        record(b"TES4", 0, 0, &subs)
+    };
+    // Two lines of the patch: `added` behind a line it deletes, `chained` behind `between`,
+    // which Back.esp deletes.
+    let (added, between, chained) = (0x0100_0B01, 0x0100_0B02, 0x0100_0B03);
+    let patch = [
+        header(&["Base.esm"]),
+        top(b"QUST", &record(b"QUST", DELETED, QUEST, &[])),
+        // Deleted, its data left in.
+        top(b"FLST", &record(b"FLST", DELETED, LIST, &[sub(b"EDID", z("GoneList")), sub(b"LNAM", TOPIC.to_le_bytes().to_vec())])),
+        top(
+            b"DIAL",
+            &[
+                dial(TOPIC, "TestTopic"),
+                lines(TOPIC, &[gone(0xA02), gone(0xA04), info(added, Some(0xA02)), info(between, Some(0xA01)), info(chained, Some(between))]),
+                record(b"DIAL", DELETED, GONE_TOPIC, &[]),
+                dial(EMPTIED_TOPIC, "EmptiedTopic"),
+                lines(EMPTIED_TOPIC, &[gone(0xA21)]),
+            ]
+            .concat(),
+        ),
+    ]
+    .concat();
+    let back = [header(&["Base.esm", "Patch.esp"]), top(b"DIAL", &[dial(TOPIC, "TestTopic"), lines(TOPIC, &[info(0xA04, None), gone(between)])].concat())].concat();
+    let plugins = vec![
+        Plugin::parse(&base, "Base.esm".into()).unwrap(),
+        Plugin::parse(&patch, "Patch.esp".into()).unwrap(),
+        Plugin::parse(&back, "Back.esp".into()).unwrap(),
+    ];
+    let lo = LoadOrder::new(&plugins).unwrap();
+    let schema = schema();
+    let (table, j) = catalogue();
+    let refs = RefTable::build(&lo, &schema);
+    let data = GameData::build(&lo, &schema, table, &j, &refs);
+    let f = FormId;
+    assert_eq!(data.topics[&f(TOPIC)], [0xA01, chained, added, 0xA03, 0xA04].map(f), "the added lines stand where the deleted ones were");
+    assert!(!data.infos.contains_key(&f(0xA02)) && !data.infos.contains_key(&f(between)) && data.infos.contains_key(&f(0xA04)));
+    assert!(!data.topic_defs.contains_key(&f(GONE_TOPIC)) && !data.topics.contains_key(&f(GONE_TOPIC)));
+    assert!(!data.infos.contains_key(&f(0xA11)), "a line of a deleted topic is gone with it");
+    assert_eq!(data.sig(f(0xA11)), None);
+    assert!(data.topic_defs.contains_key(&f(EMPTIED_TOPIC)) && !data.topics.contains_key(&f(EMPTIED_TOPIC)));
+    let mut top_level = data.top_level.clone();
+    top_level.sort();
+    assert_eq!(top_level, [TOPIC, EMPTIED_TOPIC].map(f));
+    assert!(!data.is_quest(f(QUEST)) && !data.form_lists.contains_key(&f(LIST)));
+    assert_eq!(data.by_edid("GoneList"), None);
+    // Only the flags stay known: scripts find no form.
+    assert_eq!((data.sig(f(LIST)), data.form_flags.get(&f(LIST))), (None, Some(&DELETED)));
+    assert!(!data.forms_of_type(fnv_game::data::loaded_type_code(b"FLST").unwrap()).contains(&f(LIST)));
 }
 
 /// `killall` (KillAllActors, #1046): the console word reaches it by alias; every actor of
@@ -7026,22 +7226,92 @@ fn built_in_plugins_report_installed() {
     let f = udf_fixture();
     let mut g = game(&f);
     let q = |g: &mut fnv_game::Game, body: &str| g.run_query(&format!("Begin Function {{ }}\nSetFunctionValue ({body})\nEnd\n"), Default::default());
-    for name in ["JIP NVSE Plugin", "JohnnyGuitarNVSE", "ShowOffNVSE Plugin", "SUP NVSE Plugin", "JIP PP LN", "CUI", "AnhNVSE", "Extensions for NVSE", "UI Organizer Plugin", "hNVSE", "Improved Console", "sup nvse plugin"] {
+    for name in [
+        "JIP NVSE Plugin",
+        "JohnnyGuitarNVSE",
+        "ShowOffNVSE Plugin",
+        "SUP NVSE Plugin",
+        "JIP PP LN",
+        "CacheUI",
+        "CUI",
+        "AnhNVSE",
+        "Extensions for NVSE",
+        "Plugins+",
+        "UI Organizer Plugin",
+        "hNVSE",
+        "Improved Console",
+        "MLF",
+        "Book Menu Restored",
+        "ttw_nvse",
+        "sup nvse plugin",
+    ] {
         assert_eq!(q(&mut g, &format!("IsPluginInstalled \"{name}\"")), Ok(XVal::Num(1.0)), "{name}");
         let Ok(XVal::Num(v)) = q(&mut g, &format!("GetPluginVersion \"{name}\"")) else { panic!("{name}") };
         assert!(v > 0.0, "{name}: {v}");
     }
-    // A version a mod asks for "at least" is met where none was read in the original.
-    assert_eq!(q(&mut g, "GetPluginVersion \"SUP NVSE Plugin\" >= 250"), Ok(XVal::Num(1.0)));
+    // Climate Control NVSE registers version 0 (distinct from absent -1).
+    assert_eq!(q(&mut g, "IsPluginInstalled \"ClimateControl\""), Ok(XVal::Num(1.0)));
+    assert_eq!(q(&mut g, "GetPluginVersion \"ClimateControl\""), Ok(XVal::Num(0.0)));
+    // Exact observed versions for built-in plugins (JIP LN stays 57.3; JIP PP LN reports
+    // 57.55 [design] so >= 57.54 checks pass while > 57.30 && <= 57.54 checks do not trip).
+    assert_eq!(q(&mut g, "GetPluginVersion \"JIP NVSE Plugin\""), Ok(XVal::Num(57.3)));
+    assert_eq!(q(&mut g, "GetPluginVersion \"JIP PP LN\""), Ok(XVal::Num(57.55)));
+    assert_eq!(q(&mut g, "GetPluginVersion \"JIP PP LN\" > 57.30 && GetPluginVersion \"JIP PP LN\" <= 57.54"), Ok(XVal::Num(0.0)));
+    assert_eq!(q(&mut g, "GetPluginVersion \"JIP PP LN\" >= 57.54"), Ok(XVal::Num(1.0)));
+    assert_eq!(q(&mut g, "GetPluginVersion \"SUP NVSE Plugin\""), Ok(XVal::Num(855.0)));
+    assert_eq!(q(&mut g, "GetPluginVersion \"AnhNVSE\""), Ok(XVal::Num(131.0)));
+    assert_eq!(q(&mut g, "GetPluginVersion \"Extensions for NVSE\""), Ok(XVal::Num(20.0)));
+    assert_eq!(q(&mut g, "GetPluginVersion \"Plugins+\""), Ok(XVal::Num(17600.0)));
+    assert_eq!(q(&mut g, "GetPluginVersion \"CacheUI\""), Ok(XVal::Num(125.0)));
+    assert_eq!(q(&mut g, "GetPluginVersion \"MLF\""), Ok(XVal::Num(7.0)));
+    assert_eq!(q(&mut g, "GetPluginVersion \"ttw_nvse\""), Ok(XVal::Num(333.0)));
+    assert_eq!(q(&mut g, "GetPluginVersion \"Book Menu Restored\""), Ok(XVal::Num(1.0)));
     assert_eq!(q(&mut g, "GetPluginVersion \"CUI\""), Ok(XVal::Num(120.0)));
     assert_eq!(q(&mut g, "GetPluginVersion \"Improved Console\""), Ok(XVal::Num(3.0)));
+    assert_eq!(q(&mut g, "GetPluginVersion \"UI Organizer Plugin\""), Ok(XVal::Num(230.0)));
     // No script functions; the engine does their work itself (#4491).
     assert_eq!(q(&mut g, "GetPluginVersion \"Engine Optimizations\""), Ok(XVal::Num(100.0)));
     assert_eq!(q(&mut g, "GetPluginVersion \"HighResLocalMaps\""), Ok(XVal::Num(12.0)));
-    for name in ["yUI", "NVTF", "No Such Plugin"] {
+    // IsDLLLoaded matches observed bare stems without `.dll` suffix.
+    for stem in [
+        "mlf",
+        "supnvse",
+        "anhnvse",
+        "climatecontrol",
+        "ttw_nvse",
+        "bookmenurestored",
+        "ui_organizer",
+        "improved_console",
+        "hnvse",
+        "engineoptimizations",
+        "highreslocalmaps",
+        "nvse_extender",
+        "vanillapluginsplus",
+        "cacheui",
+    ] {
+        assert_eq!(q(&mut g, &format!("IsDLLLoaded \"{stem}\"")), Ok(XVal::Num(1.0)), "{stem}");
+        assert_eq!(q(&mut g, &format!("IsDLLLoaded \"{stem}.dll\"")), Ok(XVal::Num(0.0)), "{stem}.dll");
+    }
+    // Absent / dynamically-gated / intentional non-installed plugins stay 0 / -1 in vanilla.
+    for name in [
+        "yUI",
+        "pn_nvse",
+        "One One One One",
+        "vheyes-nvse",
+        "NVTF",
+        "NewVegasReloaded",
+        "hot_reload",
+        "No Such Plugin",
+    ] {
         assert_eq!(q(&mut g, &format!("IsPluginInstalled \"{name}\"")), Ok(XVal::Num(0.0)), "{name}");
         assert_eq!(q(&mut g, &format!("GetPluginVersion \"{name}\"")), Ok(XVal::Num(-1.0)), "{name}");
     }
+    assert_eq!(q(&mut g, "IsDLLLoaded \"pn_nvse\""), Ok(XVal::Num(0.0)));
+    // Staging Project Nevada's plugin file activates dynamic pn_nvse reporting (v2).
+    assert!(g.mod_files.write_bytes("NVSE\\Plugins\\pn_nvse.dll", b""));
+    assert_eq!(q(&mut g, "IsPluginInstalled \"pn_nvse\""), Ok(XVal::Num(1.0)));
+    assert_eq!(q(&mut g, "GetPluginVersion \"pn_nvse\""), Ok(XVal::Num(2.0)));
+    assert_eq!(q(&mut g, "IsDLLLoaded \"pn_nvse\""), Ok(XVal::Num(1.0)));
 }
 
 /// The test aid's list of what scripts ask about plugins (`fnv_game::plugin_questions`):
