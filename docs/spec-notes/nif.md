@@ -1610,11 +1610,17 @@ quaternions [documented: nif.xml hkQuaternion vs Quaternion].
     NiAlphaProperty 4109 (additive) and emissive multiplier 3, `NVDLC04LightCracks:2` has 4333
     (blended) and multiplier 1; `…02.nif` is built the same way [observed 2026-12-30, `fnvtool nif
     decode`].
-  - With the alpha taken as 1 those four were bright rods of one strength from end to end. The
-    original draws them barely visible and fading downwards [observed 2026-12-30: `nvdlc04lightcracks.nif`
-    in NVDLC04DivideStartBldg, the camera above, 12:00; Steam's unedited game 1.4.0.525 without
-    mods, xNVSE 6.4.8 with a console helper plugin that places the camera, its own screenshot;
-    compared by eye]. For `…02.nif` it is a [hypothesis].
+  - With the alpha taken as 1 the four thin beams of NVDLC04DivideStartBldg were bright rods of
+    one strength from end to end; taking it changes those four and no other beam in the picture,
+    so they are `:2`'s. The original draws them faint and fading downwards, and so does
+    NVForever with the alpha taken [observed 2026-12-30, compared by eye: the camera above,
+    12:00, 2560x1440; Steam's unedited game 1.4.0.525 without mods, xNVSE 6.4.8 with a console
+    helper plugin that places the camera, its own screenshot; NVForever 487d1cb5b2 and
+    1d0825dd83 without mods]. The two wide shafts (`:1`) and the wall are still darker there than
+    in the original.
+  - `…02.nif`, in the restroom of NVDLC04RoadHQ: wide pale cones cut off at their end before, faint
+    ones after [observed in NVForever, the same two commits]. That the original draws them
+    faint too is a [hypothesis].
   - Census of the base game's and the add-ons' mesh archives [observed 2026-12-30, visible
     shapes, `baked_shadow_survey.rs`]: 3 shapes meet the rule, `:2` of the two light cracks and
     `sStorm02:0` of `meshes\effects\nv\sanddust\sanddust01.nif`, which has material alpha 0 and no
