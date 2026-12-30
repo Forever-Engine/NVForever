@@ -2240,7 +2240,7 @@ quaternions [documented: nif.xml hkQuaternion vs Quaternion].
     would; which light is open. Ours is the same in every light, too dim in a room.
   - Ours is read by the x and y of the view direction reflected about the vertex normal, in view
     space (`env_map::eye_glint_uv`). It fits the front only, and p199b contradicts it: on round
-    eyes it slides 2 to 4 half iris widths over those 90 degrees [calculated]. The same lookup
+    eyes it slides 2 to 6 half iris widths over those 90 degrees [calculated]. The same lookup
     fixed to the head instead of the camera gives 0.2 to 0.6 there and the same front view, so
     the picture is taken to be fixed to the head or the eye [hypothesis]. Which of the two, and
     by normals or texture coordinates, is open. The first try, a sphere map, drew the spot about
