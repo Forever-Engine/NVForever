@@ -46,6 +46,7 @@ fnv-font.workspace = true
 nvf-play.workspace = true
 nvf-minigames.workspace = true
 nvf-play-photo.workspace = true
+nvf-codemods.workspace = true
 nvf-tool-kit.workspace = true
 nvf-coop-voice.workspace = true
 nvf-touch.workspace = true
@@ -199,6 +200,7 @@ wgpu = { version = "30", default-features = false, features = ["noop"] }
 # [design, #2652] Authored-plugin runtimes for the Use Weapon shooter tests.
 nvf-minigames = { workspace = true, features = ["test-support", "report-test-support", "dev-aids"] }
 nvf-play = { workspace = true, features = ["test-support", "report-test-support", "test-fixtures", "dev-aids"] }
+nvf-codemods = { workspace = true, features = ["test-support", "dev-aids"] }
 # [design, review of #6124] A ready reflection cube and its attach step for the physical IBL
 # tests (physical_ibl.rs).
 nvf-assets = { workspace = true, features = ["test-support"] }
