@@ -2626,7 +2626,7 @@ pub struct Game<'a> {
     next_lambda: u32,
     /// Extender handlers and queued calls whose function cannot run, by (where, error),
     /// reported once each ([`Game::handler_failed`], #2280).
-    unusable_reported: std::collections::HashSet<(String, String)>,
+    pub(crate) unusable_reported: std::collections::HashSet<(String, String)>,
     /// CompileScript's scripts and their exact owned handles; file paths are lower case.
     compiled_files: Vec<&'a Compiled>,
     compiled_slots: std::collections::HashMap<u32, usize>,
@@ -3318,6 +3318,17 @@ pub struct Game<'a> {
     /// ([`Game::story_gate`]); the far players, and when it was last asked (game
     /// seconds). Not saved.
     pub coop_story_wait: Option<crate::coop::StoryWait>,
+    /// The far players such a talk found down while a story scene holds the host: since when and at the last ask (game seconds; [`Game::story_gate`]). Not
+    /// saved.
+    pub(crate) coop_story_down: BTreeMap<FormId, (f64, f64)>,
+    /// On a co-op host, the players' actors whose game is in touch but not in this world:
+    /// on its main menu, picking a character, since it started again (#10895). The engine
+    /// keeps it; a story scene that holds the host does not wait for them. Not saved.
+    pub coop_away: BTreeSet<FormId>,
+    /// The other players' actors, as this game draws them, whose own games have them cloaked (Invisibility or
+    /// Chameleon 1 or more; `nvforever`'s `coop::cloak`): the stand-in holds no effects of its
+    /// own, so detection (#10905) and [`Game::is_cloaked`] (#10926) ask this. Empty in single player.
+    pub coop_cloaked: BTreeSet<FormId>,
     /// Talkers a script activated with the player as the activator (`X.Activate
     /// Player`, not by the player's hand) since the runtime last looked: their
     /// conversation is the script's scene, which the co-op story gate does not hold, as
@@ -3546,8 +3557,6 @@ pub struct Game<'a> {
     /// Cannibal's and Mister Sandman's acts under way (GetCannibal, GetSandman). Not
     /// saved.
     pub perk_acts: Vec<crate::activate_choices::PerkAct>,
-    /// The story guards' steps (`crate::story_guards`). Not saved.
-    pub story_guards: crate::story_guards::StoryGuards,
     /// Challenge rewards and notices waiting for the next frame (`crate::challenges`).
     /// Not saved.
     pub challenge_queue: crate::challenges::Queue,
@@ -3683,10 +3692,6 @@ pub struct Game<'a> {
     /// Actors whose talk with the player the world cut short, and when
     /// ([`Game::offer_cut_talk_again`]). Not saved.
     pub(crate) cut_talks: BTreeMap<FormId, f64>,
-    /// The line the player chose last in this conversation (or the failure line a Fallout 3
-    /// speech challenge said instead), while it is said: cut by the conversation's end, it
-    /// still teaches its Add Topics ([`Game::end_dialogue_as`], #10550). Not saved.
-    pub(crate) chosen_line: Option<FormId>,
     /// The actor that last answered the player's own talk with its Goodbye greeting, and
     /// the package it was in then ([`Game::greeted_in`]). Not saved.
     pub(crate) greeted_in: Option<(FormId, Option<FormId>)>,
@@ -5385,6 +5390,9 @@ impl<'a> Game<'a> {
             coop_perk_triggers: std::sync::OnceLock::new(),
             coop_shared_triggers: std::sync::OnceLock::new(),
             coop_story_wait: None,
+            coop_story_down: BTreeMap::new(),
+            coop_away: BTreeSet::new(),
+            coop_cloaked: BTreeSet::new(),
             script_talks: Vec::new(),
             story_speakers: None,
             coop_checkpoints: Vec::new(),
@@ -5467,7 +5475,6 @@ impl<'a> Game<'a> {
             compiled_profile_keys: std::collections::HashMap::new(),
             activate_menu: None,
             perk_acts: Vec::new(),
-            story_guards: Default::default(),
             challenge_queue: Default::default(),
             note_notices: Vec::new(),
             fighting: BTreeSet::new(),
@@ -5506,7 +5513,6 @@ impl<'a> Game<'a> {
             last_line_said: None,
             break_after_line: None,
             cut_talks: BTreeMap::new(),
-            chosen_line: None,
             greeted_in: None,
             coop_talk_kill: true,
             coop_listen_boost: BTreeMap::new(),
@@ -8865,11 +8871,6 @@ impl<'a> Game<'a> {
             self.activate_due_children();
             // Fighting NPCs take up the weapon their combat style allows (`crate::style_weapon`).
             self.arm_by_style();
-        }
-        // NVForever's fallbacks for scenes seen to stall (`crate::story_guards`), in a
-        // co-op game only.
-        if !in_menu && self.coop_game {
-            self.story_guards_tick(dt);
         }
         // The GameMode pass: the world's scripts. In a co-op game where this player's menu
         // does not stop the world ([`Game::world_runs_in_menu`]) the menu's own MenuMode pass

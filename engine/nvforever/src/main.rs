@@ -2466,6 +2466,7 @@ fn run_with_args(line: Vec<String>) -> AppExit {
             let mut inertia = nvf_play::inertia::MovementInertia::switched(args.movement_inertia);
             inertia.weapon_handling = args.weapon_handling;
             inertia.smooth = args.animation_smoothing;
+            inertia.camera_recoil = args.camera_recoil;
             inertia.recoil = !args.no_advanced_recoil;
             inertia.sprint = args.sprint;
             inertia.advanced = !args.no_advanced_movement;
