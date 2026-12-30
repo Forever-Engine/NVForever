@@ -598,8 +598,6 @@ struct Drawn {
     entities: Vec<Entity>,
     model: Option<String>,
     lens: bool,
-    /// The eyepiece the 3D lens's discs hang on ([`LensMount`]).
-    mount: Option<Entity>,
     size: UVec2,
     /// The 2D picture's images, held here: its cameras, which held them as their targets,
     /// are gone once it is drawn (`settle_picture`).
@@ -607,15 +605,6 @@ struct Drawn {
     targets: ScopeCompositeTargets,
     hidden: bool,
     warned: Option<String>,
-}
-
-impl Drawn {
-    /// Whether the 3D lens lost its eyepiece: the first-person weapon is made anew when what
-    /// the player carries or wears changes, and the discs, its children, go with it while the
-    /// scope stays up (#10930). `there`: whether an eyepiece is still in the world.
-    fn lost_mount(&self, there: impl Fn(Entity) -> bool) -> bool {
-        self.lens && self.mount.is_some_and(|m| !there(m))
-    }
 }
 
 /// What [`show`] does with what is drawn, for the scope wanted (`want`: its picture's
@@ -926,12 +915,6 @@ fn show(
     let suppressed = !scope.lens_3d && bridge.is_some_and(|b| b.suppress_vanilla_scope());
     let want = scope.model.as_deref().filter(|_| scope.on && !suppressed).map(model_path);
     let lens = scope.lens_3d;
-    if drawn.lost_mount(|m| mounts.contains(m)) {
-        // As if the scope had gone down: what is left of the lens goes, and it is made again
-        // below, on the new weapon's eyepiece (or as soon as there is one).
-        info!("scope view: the weapon was drawn anew under the lens; the lens is made again");
-        apply_keep(&mut commands, &mut drawn, &mut composite, &mut check, None, lens, size);
-    }
     apply_keep(&mut commands, &mut drawn, &mut composite, &mut check, want.as_deref(), lens, size);
     let Some(path) = want else { return };
     if drawn.model.is_some() {
@@ -950,7 +933,6 @@ fn show(
         info!("scope view: {path} in the lens (3D scope), radius {:.2}, reticle cut to {LENS_CIRCLE} units", m.radius);
         drawn.model = Some(path);
         drawn.lens = true;
-        drawn.mount = Some(mount);
         *composite = ScopeCompositeTargets::default();
         return;
     }
@@ -1099,10 +1081,6 @@ fn lens_camera(
     };
     let (Ok((cam, main_proj, main_fog)), Some((mount, m)), Some(z)) = (main.single(), mounts.iter().next(), zoom) else { return };
     let (Some(base), Some(sight), Projection::Perspective(mp)) = (z.base(), z.sight, main_proj) else { return };
-    // A new eyepiece has no place in the world before the transforms are worked out, after this.
-    if *mount == GlobalTransform::IDENTITY {
-        return;
-    }
     let centre = mount.translation();
     let edge = mount.transform_point(Vec3::X * m.radius);
     let tan_a = (edge - centre).length() / (centre - cam.translation()).length().max(1e-3);
@@ -1408,23 +1386,6 @@ mod tests {
         assert_eq!(keep(a, false, s, true, a, true, s), Keep::Remake, "the 3D lens instead");
         assert_eq!(keep(a, true, s, false, None, true, s), Keep::Remake, "the 3D lens goes down with its scope");
         assert_eq!(keep(a, true, s, false, a, true, t), Keep::Leave, "the 3D lens does not follow the window size");
-    }
-
-    /// #10930: the discs go with the weapon they hang on, so a weapon made anew while the scope
-    /// is up asks for the lens again; the 2D picture hangs on nothing.
-    #[test]
-    fn a_weapon_drawn_anew_under_the_lens_loses_it() {
-        let mut world = World::new();
-        let (old, new) = (world.spawn_empty().id(), world.spawn_empty().id());
-        let mut drawn = Drawn { model: Some("meshes\\a.nif".into()), lens: true, mount: Some(old), ..default() };
-        assert!(!drawn.lost_mount(|m| world.entities().contains(m)), "the same weapon");
-        world.despawn(old);
-        assert!(drawn.lost_mount(|m| world.entities().contains(m)), "its eyepiece is gone");
-        drawn.mount = Some(new);
-        assert!(!drawn.lost_mount(|m| world.entities().contains(m)), "made again on the new one");
-        drawn.mount = Some(old);
-        drawn.lens = false;
-        assert!(!drawn.lost_mount(|m| world.entities().contains(m)), "the 2D picture");
     }
 
     /// #4781: every pass's camera renders without MSAA, holds its picture's image, and each

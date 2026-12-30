@@ -49,12 +49,11 @@
 //!   one colour and that colour's brightest channel ([`one_colour`]: `<n> % of the view is one
 //!   colour (level <l> of 255)`), for a scenario to check without reading the file: a view the
 //!   world is not drawn into is one bright colour, a black one one dark colour.
-//! - `NVF_PLAY_TEST_SHOT_LEVELS=1`: each of those shots also logs the mean colour of parts
-//!   of the view ([`band_levels`]: `levels top (r, g, b), ground (r, g, b), middle (r, g, b)`), the top
-//!   three tenths (the sky in a level view), the rows from 55 % to 80 % down (the ground before the
-//!   player, above the HUD) and the middle 4 % of the width by 6 % of the height (what the crosshair
-//!   or a 3D scope's lens is on, #10930), 0-255 a channel, for a scenario to check how bright the
-//!   sky, the ground and the middle are drawn (#6054).
+//! - `NVF_PLAY_TEST_SHOT_LEVELS=1`: each of those shots also logs the mean colour of two bands
+//!   of the view ([`band_levels`]: `levels top (r, g, b), ground (r, g, b)`), the top three tenths
+//!   (the sky in a level view) and the rows from 55 % to 80 % down (the ground before the
+//!   player, above the HUD), 0-255 a channel, for a scenario to check how bright the sky and the
+//!   ground are drawn (#6054).
 //! - `NVF_PLAY_TEST_SHOT_DIFF=1`: each of those shots also logs how far it is from the one before
 //!   and from the one before that ([`picture_difference`]), with the tolerance that gives another
 //!   pair as far apart in time ([`difference_tolerance`]), for a scenario that switches something
@@ -1301,10 +1300,10 @@ fn take_shots(time: crate::pause::AidTime, mut aids: ResMut<Aids>, mut commands:
                 let bgra = matches!(ev.image.texture_descriptor.format, bevy::render::render_resource::TextureFormat::Bgra8Unorm | bevy::render::render_resource::TextureFormat::Bgra8UnormSrgb);
                 if let Some(data) = ev.image.data.as_deref() {
                     let (w, h) = (size.width as usize, size.height as usize);
-                    let [top, ground, middle] = [((0.0, 1.0), (0.0, 0.3)), ((0.0, 1.0), (0.55, 0.8)), ((0.48, 0.52), (0.47, 0.53))].map(|(x, y)| band_levels(data, w, h, x, y, bgra));
+                    let [top, ground] = [(0.0, 0.3), (0.55, 0.8)].map(|(a, b)| band_levels(data, w, h, a, b, bgra));
                     info!(
-                        "test aid: {name}: levels top ({:.1}, {:.1}, {:.1}), ground ({:.1}, {:.1}, {:.1}), middle ({:.1}, {:.1}, {:.1})",
-                        top[0], top[1], top[2], ground[0], ground[1], ground[2], middle[0], middle[1], middle[2]
+                        "test aid: {name}: levels top ({:.1}, {:.1}, {:.1}), ground ({:.1}, {:.1}, {:.1})",
+                        top[0], top[1], top[2], ground[0], ground[1], ground[2]
                     );
                 }
             });
@@ -1360,15 +1359,14 @@ fn picture_difference(a: &[u8], b: &[u8], width: usize, height: usize) -> (f64, 
 /// brightest channel (the lower end of its level, 0-248). A view the world has not been drawn
 /// into is one colour (#1520): the clear colour, bright; a black one is one dark colour.
 /// `pixels`: four bytes each, row by row.
-/// Test aid `NVF_PLAY_TEST_SHOT_LEVELS`: the mean red, green and blue (0-255) of the columns
-/// `across` and the rows `down` (from and to, shares of the width from the left and of the height
-/// from the top), every fourth pixel of every fourth row.
+/// Test aid `NVF_PLAY_TEST_SHOT_LEVELS`: the mean red, green and blue (0-255) of the rows from
+/// `from` to `to` (shares of the height, top down), every fourth pixel of every fourth row.
 /// `pixels`: four bytes each, row by row, blue first when `bgra`.
-fn band_levels(pixels: &[u8], width: usize, height: usize, across: (f64, f64), down: (f64, f64), bgra: bool) -> [f64; 3] {
-    let at = |size: usize, share: f64| ((size as f64 * share) as usize).min(size);
+fn band_levels(pixels: &[u8], width: usize, height: usize, from: f64, to: f64, bgra: bool) -> [f64; 3] {
+    let rows = |share: f64| ((height as f64 * share) as usize).min(height);
     let (mut sum, mut seen) = ([0u64; 3], 0u64);
-    for y in (at(height, down.0)..at(height, down.1)).step_by(4) {
-        for x in (at(width, across.0)..at(width, across.1)).step_by(4) {
+    for y in (rows(from)..rows(to)).step_by(4) {
+        for x in (0..width).step_by(4) {
             if let Some(p) = pixels.get((y * width + x) * 4..(y * width + x) * 4 + 3) {
                 let rgb = if bgra { [p[2], p[1], p[0]] } else { [p[0], p[1], p[2]] };
                 for (s, c) in sum.iter_mut().zip(rgb) {
@@ -1560,18 +1558,15 @@ mod tests {
                 rgba.extend_from_slice(&c);
             }
         }
-        assert_eq!(band_levels(&rgba, w, h, (0.0, 1.0), (0.0, 0.3), false), [200.0, 60.0, 40.0]);
-        assert_eq!(band_levels(&rgba, w, h, (0.0, 1.0), (0.55, 0.8), false), [10.0, 0.0, 4.0]);
+        assert_eq!(band_levels(&rgba, w, h, 0.0, 0.3, false), [200.0, 60.0, 40.0]);
+        assert_eq!(band_levels(&rgba, w, h, 0.55, 0.8, false), [10.0, 0.0, 4.0]);
         let bgra: Vec<u8> = rgba.as_chunks::<4>().0.iter().flat_map(|p| [p[2], p[1], p[0], p[3]]).collect();
-        assert_eq!(band_levels(&bgra, w, h, (0.0, 1.0), (0.0, 0.3), true), [200.0, 60.0, 40.0]);
+        assert_eq!(band_levels(&bgra, w, h, 0.0, 0.3, true), [200.0, 60.0, 40.0]);
         // Half sky, half ground: the mean of the two.
-        assert_eq!(band_levels(&rgba, w, h, (0.0, 1.0), (0.0, 1.0), false), [105.0, 30.0, 22.0]);
-        // A part of the width: a blue left half beside it is left out (#10930).
-        let sides: Vec<u8> = (0..w * h).flat_map(|i| if i % w < w / 2 { [0, 0, 90, 255] } else { [30, 20, 10, 255] }).collect();
-        assert_eq!(band_levels(&sides, w, h, (0.5, 1.0), (0.4, 0.6), false), [30.0, 20.0, 10.0]);
+        assert_eq!(band_levels(&rgba, w, h, 0.0, 1.0, false), [105.0, 30.0, 22.0]);
         // An empty band or picture reads 0, not NaN.
-        assert_eq!(band_levels(&rgba, w, h, (0.0, 1.0), (0.5, 0.5), false), [0.0; 3]);
-        assert_eq!(band_levels(&[], 0, 0, (0.0, 1.0), (0.0, 1.0), false), [0.0; 3]);
+        assert_eq!(band_levels(&rgba, w, h, 0.5, 0.5, false), [0.0; 3]);
+        assert_eq!(band_levels(&[], 0, 0, 0.0, 1.0, false), [0.0; 3]);
     }
 
     use super::*;
