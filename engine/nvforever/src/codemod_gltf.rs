@@ -4136,8 +4136,8 @@ mod tests {
         use crate::codemod_anim_ik::{AnimIkRuntime, CodemodAnimIkPlugin, LiveSkinnedRig};
         use bevy::asset::{AssetApp, AssetPlugin};
         use bevy::camera::visibility::VisibilityPlugin;
-        use nvf_play::codemod_p3b::Phase3bBridge;
-        use nvf_play::codemod_p3e::{fnv_codemod, Phase3eBridge};
+        use nvf_codemods::codemod_p3b::Phase3bBridge;
+        use nvf_codemods::codemod_p3e::{fnv_codemod, Phase3eBridge};
         use fnv_codemod::modifiers::{InstanceGeneration, OwnerScope, SessionEpoch, TierKind};
         use fnv_codemod::owned_handles::HandleToken;
         use fnv_codemod::phase3b::Phase3bHost;
