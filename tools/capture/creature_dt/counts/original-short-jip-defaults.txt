@@ -1,0 +1,20 @@
+RUN 1.313 creaturedt short 6.48 57.3
+JIP bIgnoreDTDRFix 1 bProjImpactDmgFix 1 bLocalizedDTDR 0
+CHECK 11.328 0 1 0 37000.1 -117158.3 2 0 0 0 50000 0 30 100 2 1 290.2
+CHECK 31.250 1 1 0 37000.3 -117159.6 2 0 0 0 50000 0 0 100 2 1 259.7
+DONE 49.610 2
+
+Giant Radscorpion DR 30: record 60, 9 hits, 11 blows
+  pace by the game's clock, 6 gaps: average 2.33 s, median 2.30 (1.99-2.73)
+  pace in real time, 6 gaps: average 1.69 s, median 1.65 (1.47-2.00); the clock ran 1.38 times as fast
+  blows without a hit, at distance: [191, 196]
+  DT 0 DR 30: lost [42.0] on 3 | rule 42.00 (DT first 42.00; if DR also cut the minimum 42.00)
+  DT 20 DR 30: lost [28.0] on 3 | rule 22.00 (DT first 28.00; if DR also cut the minimum 22.00)
+  DT 200 DR 30: lost [12.0] on 3 | rule 12.00 (DT first 12.00; if DR also cut the minimum 8.40)
+
+Giant Radscorpion: record 60, 8 hits, 9 blows
+  pace by the game's clock, 6 gaps: average 3.07 s, median 3.14 (2.31-3.87)
+  pace in real time, 6 gaps: average 2.21 s, median 2.27 (1.67-2.78); the clock ran 1.39 times as fast
+  blows without a hit, at distance: [196]
+  DT 0: lost [60.0] on 4 | rule 60.00
+  DT 80: lost [12.0] on 4 | rule 12.00

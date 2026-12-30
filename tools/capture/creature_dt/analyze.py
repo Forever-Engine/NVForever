@@ -6,6 +6,7 @@ The rule, before the body part and difficulty: max(D x (1 - DR) - DT, 0.2 x D), 
 attack). With DR above 0 the other order, max((D - DT) x (1 - DR), 0.2 x D), is printed too.
 A blow is the start of an attack; it landed when a hit follows before the next blow. The pace is the time between two landed
 blows in a row, so the walks after a miss are left out. Averages, since some creatures strike in bursts with pauses between.
+A case that measured nothing, or not what its name says, is marked NOT VALID with the reason.
 """
 import statistics as st
 import sys
@@ -37,17 +38,36 @@ def read(path):
     for k, p in rows(path):
         if k in ECHO:
             shown.append(" ".join([k, *p]))
+            if k == "QUIET" and int(p[1]) in cases:
+                cases[int(p[1])]["quiet"] = True
         elif k == "CASE":
-            cases[int(p[1])] = dict(name=p[2], d=float(p[3]), dif=int(float(p[4])), worn=int(float(p[5])), hits=[], small=[], blows=[])
+            cases[int(p[1])] = dict(name=p[2], d=float(p[3]), dif=int(float(p[4])), worn=int(float(p[5])), hits=[], small=[], blows=[], steps={0}, quiet=False)
         elif k == "HIT":
             c = cases[int(p[1])]
-            last = dict(t=float(p[0]), dt=float(p[3]), dr=float(p[4]), lost=float(p[5]), crit=0, body=0.0, head=0.0, part=0)
+            last = dict(t=float(p[0]), step=int(p[2]), dt=float(p[3]), dr=float(p[4]), lost=float(p[5]), crit=0, body=0.0, head=0.0, part=0)
             c["hits" if last["lost"] >= 2 else "small"].append(last)
         elif k == "MORE":
             last.update(zip(("crit", "jip", "body", "head", "part"), map(float, p)))
+        elif k == "STEP":
+            cases[int(p[1])]["steps"].add(int(p[2]))
         elif k == "BLOW":
             cases[int(p[1])]["blows"].append(dict(t=float(p[0]), far=float(p[3]), clock=float(p[6]) if len(p) > 6 else None))
     return cases, shown
+
+
+def not_valid(c):
+    """Why the case is no measurement of what its name says; None if it is one."""
+    h = c["hits"]
+    if not h:
+        return "no hit"
+    if c["quiet"]:
+        return "cut short, no blow for 15 s"
+    empty = sorted(c["steps"] - {x["step"] for x in h})
+    if empty:
+        return f"no hit at DT step {', '.join(map(str, empty))} (the first is 0)"
+    if c["worn"] and c["d"] and all(x["dr"] == 0 and abs(x["lost"] - c["d"] * (2 if x["crit"] else 1) * FACTOR[c["dif"]]) < .01 and x["body"] == h[0]["body"] for x in h):
+        return "the armor worn gave no DT and did not wear"
+    return None
 
 
 def gaps(c):
@@ -67,6 +87,8 @@ def spread(v):
 def report(c):
     h = c["hits"]
     print(f"\n{c['name']}: record {c['d']:g}, {len(h)} hits, {len(c['blows'])} blows")
+    if not_valid(c):
+        print(f"  NOT VALID: {not_valid(c)}")
     guns = c["name"].startswith("gun ")
     real, clock, missed = ([], [], []) if guns else gaps(c)   # shots come in bursts: no pace to read
     if clock:

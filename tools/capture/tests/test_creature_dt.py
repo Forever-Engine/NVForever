@@ -84,7 +84,16 @@ class Scripts(unittest.TestCase):
     def test_dt_is_left_alone_where_armor_is_worn(self):
         # SetAV DamageThreshold cancels the armor's DT in the original.
         self.assertNotIn("SetAV DamageThreshold", "".join(scripts(k)[n] for k in ("wear", "wear2", "wear3") for n in ("lk_case.gek", "lk_step.gek")))
+        # And any such SetAV earlier in the game does too, so armor is worn in jobs of its own.
+        self.assertFalse([c[0] for k in ("full", "extra", "short", "guns") for c in make_scripts.JOBS[k] if c[8]])
         self.assertRegex(scripts("worn")["lk_case.gek"], r"if b == 4\s+Player.SetAV DamageThreshold 0\s+endif")
+
+
+    def test_the_spore_carrier_must_be_near(self):
+        for kind in ("full", "extra"):
+            files, b = scripts(kind), [c[0] for c in make_scripts.JOBS[kind]].index("Spore Carrier")
+            self.assertRegex(files["lk_put.gek"], rf"if b == {b}\s+rC.MoveTo Player 0 100 0\s+endif\s+end\s*$")
+            self.assertRegex(files["lk_check.gek"], rf"if b == {b} && far > 190\s+let good := 0\s+endif")
 
 
 class Reading(unittest.TestCase):
@@ -118,6 +127,17 @@ class Reading(unittest.TestCase):
         out = self.read("CASE|1|0|Rad worn|60|2|1|100|25|0|1", "HIT|10|0|0|25|0|35", "MORE|0|35|640|100", "HIT|12|0|0|25|0|95", "MORE|1|95|631.95|100")
         self.assertIn("critical, DT read 25, DR 0, DT that fits 25.00, body 631.95, head 100.00, worn by 8.05 and 0.00", out)
 
+    def test_cases_that_measured_nothing_say_so(self):
+        case = "CASE|1|0|Rad worn|60|3|1|100|0|0|1"
+        void = self.read(case, "HIT|10|0|0|0|0|90", "MORE|0|60|649.35|99.9", "HIT|12|0|0|0|0|180", "MORE|1|120|649.35|99.9")
+        self.assertIn("NOT VALID: the armor worn gave no DT and did not wear", void)
+        # NVForever reads DT 0 off worn armor that works.
+        self.assertNotIn("NOT VALID", self.read(case, "HIT|10|0|0|0|0|52.5", "MORE|0|35|649.35|99.9", "HIT|12|0|0|0|0|52.5", "MORE|0|35|640.60|99.9"))
+        bare = "CASE|1|0|Spore Carrier|50|2|0|100|0|0|1"
+        self.assertIn("NOT VALID: no hit\n", self.read(bare, "QUIET|17|0", "END|17|0|0"))
+        self.assertIn("NOT VALID: cut short", self.read(bare, "HIT|2|0|0|0|0|50", "MORE|0|50|0|0", "QUIET|17|0"))
+        self.assertIn("NOT VALID: no hit at DT step 1", self.read(bare, "HIT|2|0|0|0|0|50", "MORE|0|50|0|0", "STEP|3|0|1|10|1", "STEP|4|0|2|20|1", "HIT|5|0|2|20|0|30", "MORE|0|30|0|0"))
+
     def test_an_empty_log_says_so(self):
         self.assertIn("NO HITS", self.read("RUN|1|creaturedt full|6.48|57.3"))
 
@@ -140,10 +160,24 @@ class Counts(unittest.TestCase):
                 else:
                     self.assertEqual(lost, rule, (path.name, line))
         self.assertEqual({k: v for k, v in found.items() if k.startswith("original")},
-                         {"original-full": {"DR"}, "original-extra": {"DR"}, "original-full-jip-defaults": {"DT"}})
+                         {"original-full": {"DR"}, "original-full-2": {"DR"}, "original-extra": {"DR"}, "original-full-jip-defaults": {"DT"}, "original-short-jip-defaults": {"DT"}})
         self.assertEqual({k: v for k, v in found.items() if k.startswith("nvforever")},
                          {"nvforever-0.10.2-full": {"DT"}, "nvforever-5fff421f6-full": {"DT"}, "nvforever-a5c59519ec-full": {"DR"}})
 
+
+    def test_guns_in_parts_gave_what_the_whole_job_gave(self):
+        def hits(name):
+            out, gun = {}, ""
+            for line in (FOLDER / "counts" / f"{name}.txt").read_text(encoding="utf-8").splitlines():
+                gun = line.split()[1] if line.startswith("gun ") else gun
+                m = re.match(r"  DR (\d+) DT (\d+) part (\d+)( critical)?: \[([\d.]+)", line)
+                if m:
+                    out.setdefault((gun, m[1], m[2], m[3] == "1", bool(m[4])), []).append(float(m[5]))
+            return out
+        one, two = hits("original-guns"), hits("original-guns-parts")
+        self.assertEqual(sum(not k[3] and not k[4] for k in one.keys() & two.keys()), 8)
+        for k in one.keys() & two.keys():
+            self.assertAlmostEqual(max(one[k]), min(two[k]), delta=.02, msg=k)
 
     def test_worn_armor_in_the_original_fits_the_dt_it_reads(self):
         n = d = 0
@@ -277,6 +311,12 @@ class Runner(unittest.TestCase):
         # A part has one case at times, so the setup is good once the player got to the runway.
         self.assertEqual(played("RUN|1\nDID|3|0|placed", "END|2|0|8\nDONE|9|1"), ("done", 1, 0))
         self.assertEqual(played("RUN|1", crash), ("stopped", 1, 1))
+
+    def test_the_runner_counts_only_valid_cases(self):
+        with tempfile.TemporaryDirectory() as d:
+            log = Path(d, "x.log")
+            log.write_text("CASE|1|0|Rad|60|2|0|100|0|0|1\nHIT|2|0|0|0|0|60\nCASE|5|1|Spore Carrier|50|2|0|100|0|0|1\nQUIET|20|1\nFAIL|25|2\nDONE|26|3\n", encoding="latin-1")
+            self.assertEqual(run_original.verdict(log), "1 cases valid, 1 left out by a failed check, 1 NOT VALID: Spore Carrier (no hit)")
 
     def test_a_job_with_troopers_is_played_in_parts(self):
         ran = []

@@ -20,7 +20,7 @@ raw logs hold paths of the PC they were made on and are not here.
 
 ## The runs
 
-December 29, 2026, 8:41 to 9:51 PM US Eastern, one Windows 11 PC; the last two runs
+December 29, 2026, 8:41 to 9:51 PM US Eastern, one Windows 11 PC; those marked so
 on the 30th. Place: the Searchlight
 Airport runway, WastelandNV 37000, -117160, one creature at a time. The player is level 1, stands still with
 nothing worn (except in the `worn` cases) and has 50,000 Health and full poison resistance.
@@ -38,6 +38,9 @@ nothing worn (except in the `worn` cases) and has 50,000 Health and full poison 
 | `original-wear2-jip-defaults` | original | defaults | `wear2`, first version | 1.4 min | the same |
 | `original-wear3` | original | off | `wear3` | 1.7 min | |
 | `original-wear3-jip-defaults` | original | defaults | `wear3` | 1.5 min | crashed as its ninth and last case began |
+| `original-guns-parts` | original | off | `guns`, four starts | 2.0 min | `run_original.py` at 7bf020cdb, December 30, 12:48 AM, nobody at the PC |
+| `original-full-2` | original | off | `full` | 6.8 min | the same script, 12:50 AM; three worn cases and the spore carrier not valid, see below |
+| `original-short-jip-defaults` | original | defaults | `short` | 0.9 min | the same script, 12:57 AM |
 | `nvforever-0.10.2-full`, `-guns`, `-worn` | NVForever 0.10.2 | not applicable | `full`, `guns`, `worn` | 6.2, 0.9, 1.4 min | |
 | `nvforever-5fff421f6-full`, `-guns`, `-worn` | our build of main at 5fff421f6 | not applicable | `full`, `guns`, `worn` | 7.0, 0.9, 1.2 min | |
 | `nvforever-a5c59519ec-full`, `-guns` | our branch with DR before DT (#10893) at a5c59519ec | not applicable | `full`, `guns` | 7.0, 0.9 min | December 30, 12:14 to 12:22 AM, nobody at the PC |
@@ -48,8 +51,14 @@ nothing worn (except in the `worn` cases) and has 50,000 Health and full poison 
   spore carrier too far away. The measuring lines were the same.
   The first `wear2` gave the creatures a gun they can't hold, which ended the placing script early: the
   DT steps of its seven creature cases were not those planned. The hits log the DT they met, so they count;
-  `wear3` ran the planned ones. The other jobs' scripts are byte for
+  `wear3` ran the planned ones.
+- **`full` and `extra` since then**: every run of them above still had three cases in worn armor, which never gave a valid
+  result in the original, and only placed the spore carrier near the player, without moving it there. Both are
+  changed now; the other cases are the same. The scripts of `guns`, `short`, `worn`, `wear` and `wear3` are byte for
   byte what `make_scripts.py` writes today.
+- **Cases that aren't valid** are marked `NOT VALID` in the output, with the reason: no hit, cut short, a DT step
+  without a hit, or worn armor that gave no DT and didn't wear. No value in the notes comes from one, except that the last
+  case of `worn` shows this last fault on purpose.
 - **Original**: Fallout: New Vegas 1.4.0.525 (Steam), English, no mods, xNVSE 6.4.8, JIP LN NVSE
   57.30, about 99 frames a second. The window was set to 800x600 in
   `FalloutPrefs.ini`; on this PC another program most likely stretched it over the 5120x2160 monitor (seen in
@@ -64,7 +73,7 @@ nothing worn (except in the `worn` cases) and has 50,000 Health and full poison 
   input reached a game isn't known. There was none during either
   `wear3` run. For `wear2` it wasn't recorded, except that the last 55 seconds of the run with JIP's defaults had none. No hit's Health is out of line.
 - **Crashes while closing**: Windows' log shows that the original crashed in `nvse_1_4.dll` as it closed,
-  after `full` (both), `extra`, `guns`, `worn` and `wear`. Every log had its `DONE` line before that, so no measurement was cut short.
+  after `full` (all three), `extra`, `guns` (in parts too), `short`, `worn` and `wear`. Every log had its `DONE` line before that, so no measurement was cut short.
 - **Two hits of `wear3`** show more wear than either rule: 21.0 (patches off) and 11.9 (defaults). In both
   cases the player's Health was already lower at the case's check, by what hits before the first logged frame
   take. The extra wear is what the run's rule gives for those hits.
@@ -114,8 +123,11 @@ cause is a [hypothesis]. A part is the same script with fewer cases (`tests/test
 If the game crashes in the middle of a job or part, the script starts that one again, three starts at most, and
 keeps the cut-off log.
 
-**`run_original.py` has not finished a run yet.** The runs above were started by another script of
-ours. Its tries with the game failed (below), all before it played `guns` in parts.
+It says how many cases were valid and names the others. For `worn`, one `NOT VALID` is right: the case that sets
+DamageThreshold to 0 on purpose.
+
+`run_original.py` played the last three original runs of December 30 in the table, each at the first start. Another
+script of ours started the earlier ones.
 
 **What counts as agreement**: at 30 DR and 20 DT the radscorpion takes 22 with
 JIP's patches off, and 28 with its defaults. A critical would give 64 and 70 by the rule; none landed in
@@ -144,9 +156,11 @@ None of these is used.
   to 14.5 frames a second.
 - One run failed at its second case: a check asked for full Health, and `SetAV` doesn't heal.
 - The worn cases of the two `full` runs of the original: the check looked for the helmet in the wrong slot.
-- The worn cases of `original-extra`: no DT applied, 60 a hit. The script had set DamageThreshold to 0
-  with `SetAV` before the armor went on. The last case of `original-worn` repeats this on purpose,
+- The worn cases of `original-extra` and `original-full-2`: no DT applied, 60 a hit. The script had set DamageThreshold to 0
+  with `SetAV` before the armor went on. Those cases are no longer in either job; `worn` does them alone. The last case of `original-worn` repeats this on purpose,
   with the same result.
+- The spore carrier in `original-full` and `original-full-2`: it stood 223 and 214 units away and slept on. In the
+  runs where it struck it was placed 51 to 60 units away. It is moved to the player now, and the check fails it beyond 190.
 - `run_original.py`, first try, 9:34 PM: the game quit before its main menu and opened its launcher, and
   the launcher rewrote the user's own `FalloutPrefs.ini` with the same content. The copy's settings had no
   `sD3DDevice` line, unlike those of the runs above; that this was the cause is a [hypothesis].

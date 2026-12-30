@@ -61,6 +61,7 @@ Gecko: record 30, 24 hits, 24 blows
   DT 200: lost [6.0] on 4 | rule 6.00
 
 Spore Carrier: record 50, 0 hits, 0 blows
+  NOT VALID: no hit
 
 Green Gecko: record 75, 24 hits, 28 blows
   pace in real time, 20 gaps: average 1.24 s, median 1.09 (0.39-3.14)

@@ -39,6 +39,7 @@ def load(name, path):
 sys.path[:] = [p for p in sys.path if Path(p or ".").resolve() != HERE]
 run_repeat = load("casino_run_repeat", HERE.parent / "casino_luck/run_repeat.py")
 make_scripts = load("creature_dt_make_scripts", HERE / "make_scripts.py")
+analyze = load("creature_dt_analyze", HERE / "analyze.py")
 
 GAME, LAUNCHER = "FalloutNV.exe", "FalloutNVLauncher.exe"
 JOBS = ("full", "extra", "guns", "worn", "wear", "wear2", "wear3", "short")
@@ -140,6 +141,14 @@ def play(game, name):
     sys.exit(f"{name}: stopped. nvse.log and creaturedt-{name}-unfinished-*.log say how far it came.")
 
 
+def verdict(log):
+    """How many cases gave a result, and which did not."""
+    cases, shown = analyze.read(log)
+    bad = [f"{c['name']} ({why})" for c in cases.values() if (why := analyze.not_valid(c))]
+    failed = sum(x.startswith("FAIL ") for x in shown)
+    return f"{len(cases) - len(bad)} cases valid, {failed} left out by a failed check, {len(bad)} NOT VALID" + (": " + "; ".join(bad) if bad else "")
+
+
 def start(game, name):
     """One start of the game. True when the job came to its end."""
     log = game / "creaturedt.log"
@@ -164,9 +173,8 @@ def start(game, name):
             stop_at_launcher(before, games)
             time.sleep(1)
         return False
-    text = log.read_text("latin-1")
-    log.replace(game / f"creaturedt-{name}.log")
-    print(f"{name}: done, {text.count('END|')} cases, {text.count('FAIL|')} left out by a failed check", flush=True)
+    log = log.replace(game / f"creaturedt-{name}.log")
+    print(f"{name}: done, {verdict(log)}", flush=True)
     return True
 
 

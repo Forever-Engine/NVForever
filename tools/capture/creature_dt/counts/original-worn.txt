@@ -51,6 +51,7 @@ Giant Radscorpion worn 30: record 60, 4 hits, 4 blows
   t 65.1 lost 40.00, DT read 20, DR 0, DT that fits 20.00, body 167.00, head 30.00, worn by 7.00 and 0.00
 
 Giant Radscorpion worn, DT set to 0: record 60, 3 hits, 3 blows
+  NOT VALID: the armor worn gave no DT and did not wear
   pace by the game's clock, 2 gaps: average 2.28 s, median 2.28 (2.26-2.31)
   pace in real time, 2 gaps: average 1.67 s, median 1.67 (1.66-1.69); the clock ran 1.36 times as fast
   t 70.6 lost 60.00, DT read 0, DR 0, DT that fits 0.00, body 649.35, head 99.90

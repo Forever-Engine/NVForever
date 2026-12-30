@@ -1,6 +1,6 @@
 """Write the in-game scripts that measure creatures' hits on the player at different armor (issue 10889).
 
-Jobs: full, six creatures and the armor cases; extra, criticals, difficulty, DR and the pace by both clocks; short, what JIP LN's
+Jobs: full, six creatures, DR, difficulty and criticals; extra, criticals, difficulty, DR and the pace by both clocks; short, what JIP LN's
 defaults could change; guns, a 10mm Pistol and a Laser Rifle; worn, real armor; wear, its condition;
 wear2 and wear3, the test of the wear rule; trial, one minute.
 Usage: python make_scripts.py OUTDIR [full|extra|short|guns|worn|wear|wear2|wear3|trial] [moveto]
@@ -45,15 +45,13 @@ CASES = [("Giant Radscorpion", NV, "14F401", 60, 2, SWEEP, HITS, CAP, 0, 100),
          ("Green Gecko", HH, "D663", 75, 2, SWEEP, HITS, CAP, 0, 100),
          ("Giant Radscorpion Hard", NV, "14F401", 60, 3, [0, 20, 55, 200], 3, CAP, 0, 100),
          ("Giant Radscorpion DR 30", NV, "14F401", 60, 2, [0, 20, 200], 3, CAP, 0, 100),
-         ("Giant Radscorpion worn", NV, "14F401", 60, 2, [0], 10, 35, 1, 100),
-         ("Deathclaw worn", NV, "14F42C", 125, 2, [0], 8, 30, 1, 100),
-         ("Giant Radscorpion worn out", NV, "14F401", 60, 2, [0], 5, 20, 1, 30),
          ("Giant Radscorpion Very Hard", NV, "14F401", 60, 4, [0, 20], 3, CAP, 0, 100),
          ("Giant Radscorpion Hard DR 30", NV, "14F401", 60, 3, [0, 20, 200], 3, CAP, 0, 100),
          ("Giant Radscorpion critical", NV, "14F401", 60, 2, [100, 200], 6, 30, 0, 100),
          ("Spore Carrier", NV, "E60F7", 50, 2, SWEEP, HITS, CAP, 0, 100)]
-# The spore carrier's own script keeps it unconscious until the player is within 200 units: it is placed close.
-CLOSE = {"Spore Carrier": 100}
+# The spore carrier's own script keeps it unconscious until the player is within 200 units: it is placed close. PlaceAtMe
+# still put it 214 to 223 units away in two runs of the original, so it is moved there too, and the check wants it nearer than CLOSE_MAX.
+CLOSE, CLOSE_MAX = {"Spore Carrier": 100}, 190
 # The first step's DT is never set: a case starts at DT 0 (its STEP lines begin with the second). So this one ran at DT 0 and 200.
 CRIT = "Giant Radscorpion critical"   # its CritChance is set to 100, to see criticals against the 20% minimum
 DR = {"Giant Radscorpion DR 30": 30, "Giant Radscorpion Hard DR 30": 30}             # case: the player's DamageResist (0 in the others), to tell the order of DT and DR
@@ -66,7 +64,7 @@ TRIAL = [("Giant Radscorpion", NV, "14F401", 60, 2, [0, 20], 3, 20, 0, 100)]
 # extra: the pace by the game clock and by real time, and the spore carrier. short: what JIP LN's defaults could change.
 NAMED = {c[0]: c for c in CASES}
 EXTRA = [NAMED["Giant Radscorpion critical"], NAMED["Giant Radscorpion DR 30"], NAMED["Giant Radscorpion Hard DR 30"], ("Giant Radscorpion", NV, "14F401", 60, 2, [0], 12, 40, 0, 100),
-         NAMED["Giant Radscorpion worn"], NAMED["Deathclaw worn"], NAMED["Giant Radscorpion worn out"], NAMED["Giant Radscorpion Hard"], NAMED["Giant Radscorpion Very Hard"],
+         NAMED["Giant Radscorpion Hard"], NAMED["Giant Radscorpion Very Hard"],
          ("Gecko", NV, "14F3FD", 30, 2, [0], 12, 40, 0, 100), NAMED["Spore Carrier"]]
 SHORT = [NAMED["Giant Radscorpion DR 30"], ("Giant Radscorpion", NV, "14F401", 60, 2, [20, 80], 4, 20, 0, 100)]
 
@@ -78,7 +76,7 @@ GUNS = [(f"gun {n} DR {d}", NV, TROOPER, 0, 2, [0, 5], 8, 25, 0, 100) for n in (
 ARMED = {"gun 10mm": ("434F", "4241"), "gun laser": ("4336", "4485")}  # Weap10mmPistol with Ammo10mm, WeapLaserRifle with AmmoMicroFusionCell
 DR |= {c[0]: 30 for c in GUNS if c[0].endswith("DR 30")}
 
-# worn: real armor, with the player's DT and DR left alone (in run 1c a SetAV DamageThreshold 0 came before the armor and no DT applied).
+# worn: real armor, a job of its own, because in the original any SetAV DamageThreshold before it cancels the armor's DT. The player's DT and DR are left alone.
 # The last case repeats that SetAV on purpose, to see whether it is the cause.
 WORN = [("Giant Radscorpion worn", NV, "14F401", 60, 2, [0], 10, 35, 1, 100), ("Deathclaw worn", NV, "14F42C", 125, 2, [0], 8, 30, 1, 100),
         ("Giant Radscorpion worn 60%", NV, "14F401", 60, 2, [0], 4, 20, 1, 60), ("Giant Radscorpion worn 30%", NV, "14F401", 60, 2, [0], 4, 20, 1, 30),
@@ -225,7 +223,8 @@ def main(outdir, kind="full", first="", cases=None):
             give = ["int armed = 0", *[x for i, c in enumerate(cases) if c[0].startswith("gun ") for x in (f"if b == {i}", "  let armed := 1", "endif")], "if armed", *["  " + x for x in give], "endif"]
         arm = ["ref rGun = Player", "ref rAmm = Player", *arm, *give]
     put = [f"int b = {g('b')}", "ref rBase = Player", *forms, "endif", "float t = GetSessionTime", 'string_var sOut = ""',
-            f"int away = {g('dist')}", "ref rC = Player.PlaceAtMe rBase 1 away 0", "rC.SetAV Aggression 3", *[x for i, c in enumerate(cases) if c[0] in CRITS for x in (f"if b == {i}", "  rC.SetAV CritChance 100", "endif")], *arm, 'Player.AuxVarSetRef "*lk_c" rC', s("k", 0), s("n", 0), s("kn", 0), s("was", 0), *did("placed"), "sv_Destruct sOut"]
+            f"int away = {g('dist')}", "ref rC = Player.PlaceAtMe rBase 1 away 0", "rC.SetAV Aggression 3", *[x for i, c in enumerate(cases) if c[0] in CRITS for x in (f"if b == {i}", "  rC.SetAV CritChance 100", "endif")], *arm, 'Player.AuxVarSetRef "*lk_c" rC', s("k", 0), s("n", 0), s("kn", 0), s("was", 0), *did("placed"), "sv_Destruct sOut",
+            *[x for i, c in enumerate(cases) if c[0] in CLOSE for x in (f"if b == {i}", f"  rC.MoveTo Player 0 {CLOSE[c[0]]} 0", "endif")]]
     check = [f"int b = {g('b')}", f"int w = {g('worn')}", f"int dif = {g('dif')}", f"float dres = {g('dres')}", "float t = GetSessionTime",
              "int inside = Player.IsInInterior", "float px = Player.GetPos X", "float py = Player.GetPos Y", "int kinds = Player.GetNumItems",
              *[x for n, slot in (("Arm", 5), ("Bod", 2), ("Hat", 0), ("Hair", 1)) for x in (f"ref r{n} = Player.GetEquippedObject {slot}", f"int i{n} = 0", f"if r{n}", f"  let i{n} := 1", "endif")],
@@ -233,6 +232,7 @@ def main(outdir, kind="full", first="", cases=None):
              'ref rC = Player.AuxVarGetRef "*lk_c"', "int there = 0", "float far = -1", "if rC", "  let far := rC.GetDistance Player", "  if rC.GetDead == 0", "    let there := 1", "  endif", "endif",
              "int good = 1", f"if inside || px < {X - 250} || px > {X + 250} || py < {Y - 250} || py > {Y + 250}", "  let good := 0", "endif", "if iHair", "  let iHat := iHat + 2", "endif", "if iArm || iBod != w || hp < 20000", "  let good := 0", "endif",
              "if dnow != dif || dr < dres || pr < 80 || there == 0 || far > 1500", "  let good := 0", "endif", "if w == 0 && (dt > 0 || dr > dres)", "  let good := 0", "endif",
+             *[x for i, c in enumerate(cases) if c[0] in CLOSE for x in (f"if b == {i} && far > {CLOSE_MAX}", "  let good := 0", "endif")],
              s("ok", "good"), 'string_var sOut = sv_Construct "CHECK|%.3f|%g|%g|%g|%.1f|%.1f|%g" t b good inside px py kinds', 'string_var sMore = sv_Construct "|%g|%g|%g|%g|%g|%g|%g|%g|%g|%.1f" iArm iBod iHat hp dt dr pr dnow there far',
              "let sOut := sOut + sMore", log(), "sv_Destruct sOut sMore"]
     names = []
