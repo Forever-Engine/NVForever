@@ -1786,7 +1786,7 @@ mod tests {
         first.host.stack(T, &cards("Ah 9c Kd 7s"));
         first.wait(10);
         first.press(BlackjackInput::Deal);
-        assert_eq!(first.chips(), 207);
+        assert_eq!(first.chips(), 208);
         let mut reply = first.host.table(T).unwrap().view();
         let mut net = first.app.world_mut().remove_resource::<BlackjackNet>().unwrap();
         net.leave();
@@ -1817,11 +1817,11 @@ mod tests {
         // Even the same cards in a fresh round must be played once.
         reply.round += 1;
         reply.seats[0].bet = 5;
-        reply.seats[0].chips = 107;
+        reply.seats[0].chips = 108;
         tell(&mut r, &reply);
         tell(&mut r, &reply);
         assert_eq!(r.s().table.rounds, 1);
-        assert_eq!(r.chips(), 107);
+        assert_eq!(r.chips(), 108);
     }
 
     #[test]

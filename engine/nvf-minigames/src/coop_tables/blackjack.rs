@@ -973,13 +973,13 @@ mod tests {
         guest.net().arrive(T, 7, 5, 100, 200);
         link(&mut host, &mut [(1, &mut guest)]);
         guest.net().queue.clear();
-        for chips in [200, 207] {
+        for chips in [200, 208] {
             host.net().host.stack(T, &cards("Ah 9c Kd 7s"));
             guest.net().ask(Intent::Deal { chips });
             link(&mut host, &mut [(1, &mut guest)]);
         }
         for bet in 6..6 + QUEUE_MAX as u32 {
-            guest.net().ask(Intent::Seat { bet, chips: 214 });
+            guest.net().ask(Intent::Seat { bet, chips: 216 });
             link(&mut host, &mut [(1, &mut guest)]);
         }
         let net = guest.net();

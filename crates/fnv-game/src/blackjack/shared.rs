@@ -798,14 +798,14 @@ mod tests {
         t.deal(0, 500, 0.0).unwrap();
         assert_eq!(t.seat(1, 10, 5), Err(Refusal::Chips), "the ask must cover its bet");
         t.seat(1, 5, 5).unwrap();
-        assert_eq!(t.seat_of(1).unwrap().chips, 12);
+        assert_eq!(t.seat_of(1).unwrap().chips, 13);
         t.deal(1, 5, 0.0).unwrap();
         let views = t.take_views();
         assert_eq!(views.len(), 2);
-        assert_eq!(views[0].seat(1).unwrap().chips, 12);
-        assert_eq!(views[1].seat(1).unwrap().chips, 7);
-        t.act(1, Action::Double, 7, 1.0).unwrap();
-        assert_eq!(t.seat_of(1).unwrap().chips, 2);
+        assert_eq!(views[0].seat(1).unwrap().chips, 13);
+        assert_eq!(views[1].seat(1).unwrap().chips, 8);
+        t.act(1, Action::Double, 8, 1.0).unwrap();
+        assert_eq!(t.seat_of(1).unwrap().chips, 3);
     }
 
     #[test]
