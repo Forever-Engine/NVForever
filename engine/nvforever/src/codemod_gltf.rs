@@ -4133,14 +4133,34 @@ mod tests {
 
     #[test]
     fn folding_only_hides_the_opted_in_part_and_preserves_its_visibility() {
+        use crate::codemod_anim_ik::{AnimIkRuntime, CodemodAnimIkPlugin, LiveSkinnedRig};
+        use bevy::asset::{AssetApp, AssetPlugin};
+        use bevy::camera::visibility::VisibilityPlugin;
+        use nvf_play::codemod_p3b::Phase3bBridge;
+        use nvf_play::codemod_p3e::{fnv_codemod, Phase3eBridge};
+        use fnv_codemod::modifiers::{InstanceGeneration, OwnerScope, SessionEpoch, TierKind};
+        use fnv_codemod::owned_handles::HandleToken;
+        use fnv_codemod::phase3b::Phase3bHost;
         use Visibility::{Hidden, Inherited};
 
-        let mut world = World::new();
-        let node = world.spawn(Inherited).id();
-        let part = world.spawn((Hidden, ChildOf(node))).id();
-        let plain = world.spawn((Inherited, ChildOf(node))).id();
+        let scene = Phase3bBridge::new();
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default(), bevy::transform::TransformPlugin))
+            .init_asset::<Mesh>()
+            .init_asset::<SkinnedMeshInverseBindposes>()
+            .init_asset::<StandardMaterial>()
+            .init_asset::<Image>()
+            .add_message::<nvf_play::combat::ActorPush>()
+            .init_resource::<Phase3eBridge>()
+            .insert_resource(scene.clone())
+            .add_plugins((VisibilityPlugin, CodemodAnimIkPlugin));
+        let world = app.world_mut();
+        let node = world.spawn((Transform::IDENTITY, Inherited)).id();
+        let part = world.spawn((Transform::IDENTITY, Inherited, ChildOf(node))).id();
+        let plain = world.spawn((Transform::IDENTITY, Inherited, ChildOf(node))).id();
+        let hidden = world.spawn((Transform::IDENTITY, Hidden, ChildOf(node))).id();
         let mut bindings = Vec::new();
-        for (entity, hide_at_one) in [(part, true), (plain, false)] {
+        for (entity, hide_at_one) in [(part, true), (plain, false), (hidden, true)] {
             let spec = MorphSpec {
                 names: vec!["fin/fold".into()],
                 defaults: vec![1.0],
@@ -4162,13 +4182,48 @@ mod tests {
         assert_eq!(world.get::<Visibility>(gate), Some(&Hidden));
         assert!(bindings[1].visibility_parent.is_none());
         assert_eq!(world.get::<ChildOf>(plain).unwrap().parent(), node);
-        for (weight, want) in [(0.999, Inherited), (1.0, Hidden), (0.0, Inherited)] {
-            world
-                .get_mut::<Visibility>(gate)
-                .unwrap()
-                .set_if_neq(morph_visibility(&[weight]));
+
+        let hidden_gate = bindings[2].visibility_parent.unwrap();
+        assert_ne!(hidden_gate, gate);
+        assert_eq!(world.get::<ChildOf>(hidden).unwrap().parent(), hidden_gate);
+        let owner = OwnerScope::new(SessionEpoch(1), "test", InstanceGeneration(1), TierKind::Gameplay);
+        let token = HandleToken::new(1).unwrap();
+        scene.rig_ready(&owner, token, [0.; 3], bindings[0].spec.names.clone());
+        let rig = LiveSkinnedRig {
+            owner: owner.clone(),
+            root: node,
+            root_transform: Transform::IDENTITY,
+            node_entities: BTreeMap::new(),
+            node_base_transforms: BTreeMap::new(),
+            node_parents: BTreeMap::new(),
+            named_nodes: BTreeMap::new(),
+            animations: Vec::new(),
+            active_clips: Vec::new(),
+            joint_overrides: BTreeMap::new(),
+            morphs: bindings,
+            vats_ref_id: None,
+        };
+        world.resource_mut::<AnimIkRuntime>().rigs.insert((owner.clone(), token), rig);
+
+        // Clearing the override must restore the folded default in the same update.
+        for (weight, want) in [
+            (None, Hidden),
+            (Some(0.999), Inherited),
+            (Some(1.0), Hidden),
+            (Some(0.0), Inherited),
+            (None, Hidden),
+        ] {
+            scene.morph(&owner, token, "fin/fold".into(), weight).unwrap();
+            app.update();
+            let world = app.world();
+            let visible = |e| world.get::<InheritedVisibility>(e).unwrap().get();
+            assert_eq!(visible(part), want == Inherited);
+            assert!(visible(plain));
+            assert_eq!(visible(hidden_gate), want == Inherited);
+            assert!(!visible(hidden));
             assert_eq!(world.get::<Visibility>(gate), Some(&want));
-            assert_eq!(world.get::<Visibility>(part), Some(&Hidden));
+            assert_eq!(world.get::<Visibility>(part), Some(&Inherited));
+            assert_eq!(world.get::<Visibility>(hidden), Some(&Hidden));
             assert_eq!(world.get::<Visibility>(plain), Some(&Inherited));
         }
         assert_eq!(morph_visibility(&[1.0, 0.0]), Inherited);
