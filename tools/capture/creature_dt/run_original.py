@@ -3,14 +3,17 @@
 Usage: python run_original.py COPY [JOB ...] [--jip-defaults] [--device NAME] [--prepare]
 
 COPY is a folder made as tools/capture/casino_luck/README.md says (steps 1 to 3): xNVSE and JIP LN, no other plugin.
-JOB: full (default), extra, guns, worn, wear, wear2, wear3, short. Each is one start of the game, which closes by itself.
+JOB: full (default), extra, guns, worn, wear, wear2, wear3, short. The game closes by itself after each.
+A job with armed troopers is played in parts, a new start of the game after each trooper, because the original often crashed
+in the case after one: guns in four parts, wear2 in three, wear3 in two. The other jobs are one start each.
 Every JIP LN game patch is switched off, unless --jip-defaults is given. --prepare writes the files and starts nothing.
-The logs are COPY\\creaturedt-JOB.log, with JIP's defaults creaturedt-JOB-jip-defaults.log. This script writes nothing outside COPY.
+The logs are COPY\\creaturedt-JOB.log, with JIP's defaults creaturedt-JOB-jip-defaults.log; those of
+parts end in -1, -2 and so on. This script writes nothing outside COPY.
 
 The copy's settings must name the graphics card (sD3DDevice): in the one start without that line the game opened its launcher
 instead. The name comes from --device, else from the copy's FalloutPrefs.ini, else from your own in Documents, which is only read.
-A job the game crashes in is started again from its beginning, three starts at most; each cut-off log is kept as
-COPY\\creaturedt-JOB-unfinished-N.log. If no case was finished, the setup is at fault and nothing is started again.
+A job or part the game crashes in is started again from its beginning, three starts at most; each cut-off log is kept as
+COPY\\creaturedt-JOB-unfinished-N.log. If the player never got to the runway, the setup is at fault and nothing is started again.
 If the game opens the launcher all the same, that launcher is closed and the run stops.
 """
 import csv
@@ -39,7 +42,7 @@ make_scripts = load("creature_dt_make_scripts", HERE / "make_scripts.py")
 
 GAME, LAUNCHER = "FalloutNV.exe", "FalloutNVLauncher.exe"
 JOBS = ("full", "extra", "guns", "worn", "wear", "wear2", "wear3", "short")
-TRIES = 3   # starts of a job, when the game crashes in the middle of it
+TRIES = 3   # starts of a job or part, when the game crashes in the middle of it
 # As in the runs in counts/: real speed, and no autosaves.
 SETTINGS = {"General": {**run_repeat.SETTINGS["General"], "iFPSClamp": "0"}, "Display": run_repeat.SETTINGS["Display"],
             "GamePlay": {k: "0" for k in ("bSaveOnInteriorExteriorSwitch", "bSaveOnRest", "bSaveOnTravel", "bSaveOnWait")},
@@ -105,7 +108,7 @@ def stop_at_launcher(before, games):
              + " Check that sD3DDevice in the copy's FalloutPrefs.ini is the name of your graphics card (--device sets it).")
 
 
-def prepare(game, job, jip_defaults, device):
+def prepare(game, job, jip_defaults, device, cases=None):
     default, kept = game / "Fallout_default.ini", game / "Fallout_default.ini.before-creature-dt"
     if not kept.exists():
         kept.write_bytes(default.read_bytes())
@@ -115,7 +118,7 @@ def prepare(game, job, jip_defaults, device):
         (game / name).write_bytes(text.encode("cp1252"))
     for old in (game / "Data/NVSE/user_defined_functions").glob("lk_*.gek"):
         old.unlink()
-    make_scripts.main(game, job)
+    make_scripts.main(game, job, cases=cases)
     ini = game / "Data/NVSE/Plugins/jip_nvse.ini"
     if jip_defaults:
         ini.unlink(missing_ok=True)
@@ -123,17 +126,16 @@ def prepare(game, job, jip_defaults, device):
         ini.write_bytes((HERE / "jip-all-off.ini").read_bytes())
 
 
-def play(game, job, name=None):
-    name = name or job
+def play(game, name):
     for n in range(1, TRIES + 1):
         if start(game, name):
             return
         log = game / "creaturedt.log"
-        cases = log.read_text("latin-1").count("END|") if log.exists() else 0
+        text = log.read_text("latin-1") if log.exists() else ""
         if log.exists():
             log.replace(game / f"creaturedt-{name}-unfinished-{n}.log")
-        print(f"{name}: start {n} of at most {TRIES} did not finish, {cases} cases were done", flush=True)
-        if not cases:
+        print(f"{name}: start {n} of at most {TRIES} did not finish, {text.count('END|')} cases were done", flush=True)
+        if "DID|" not in text:
             break
     sys.exit(f"{name}: stopped. nvse.log and creaturedt-{name}-unfinished-*.log say how far it came.")
 
@@ -162,8 +164,9 @@ def start(game, name):
             stop_at_launcher(before, games)
             time.sleep(1)
         return False
+    text = log.read_text("latin-1")
     log.replace(game / f"creaturedt-{name}.log")
-    print(f"{name}: done", flush=True)
+    print(f"{name}: done, {text.count('END|')} cases, {text.count('FAIL|')} left out by a failed check", flush=True)
     return True
 
 
@@ -184,9 +187,16 @@ def main(args):
         sys.exit("Fallout: New Vegas is running already. Close it first.")
     device = find_device(game, given)
     for job in jobs:
-        prepare(game, job, "--jip-defaults" in args, device)
-        if "--prepare" not in args:
-            play(game, job, job + ("-jip-defaults" if "--jip-defaults" in args else ""))
+        name = job + ("-jip-defaults" if "--jip-defaults" in args else "")
+        parts = make_scripts.parts(job)
+        if "--prepare" in args or len(parts) == 1:
+            prepare(game, job, "--jip-defaults" in args, device)
+            if "--prepare" not in args:
+                play(game, name)
+            continue
+        for n, cases in enumerate(parts, 1):
+            prepare(game, job, "--jip-defaults" in args, device, cases)
+            play(game, f"{name}-{n}")
 
 
 if __name__ == "__main__":

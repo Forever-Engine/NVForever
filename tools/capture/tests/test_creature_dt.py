@@ -23,9 +23,9 @@ analyze, analyze_wear = load("analyze"), load("analyze_wear")
 make_scripts, run_original = load("make_scripts"), load("run_original")
 
 
-def scripts(kind, first=""):
+def scripts(kind, first="", cases=None):
     with tempfile.TemporaryDirectory() as d:
-        make_scripts.main(d, kind, first)
+        make_scripts.main(d, kind, first, cases)
         return {p.name: p.read_text("ascii") for p in Path(d).rglob("*") if p.suffix in (".gek", ".txt")}
 
 
@@ -53,6 +53,33 @@ class Scripts(unittest.TestCase):
         first = scripts("full")
         scripts("extra", "moveto")
         self.assertEqual(scripts("full"), first)
+
+    def test_no_case_follows_an_armed_trooper(self):
+        self.assertEqual({k: [len(p) for p in make_scripts.parts(k)] for k in make_scripts.JOBS if len(make_scripts.parts(k)) > 1},
+                         {"guns": [1, 1, 1, 1], "wear2": [1, 1, 7], "wear3": [8, 1]})
+        for kind, cases in make_scripts.JOBS.items():
+            parts = make_scripts.parts(kind)
+            self.assertEqual([c for p in parts for c in p], cases)
+            for part in parts:
+                self.assertFalse(any(c[0].startswith("gun ") for c in part[:-1]), kind)
+
+    def test_a_part_has_the_lines_of_its_cases(self):
+        """What a case is given in the whole job it is given in its part, under a new number."""
+        def settings(files, b):
+            text = files["lk_case.gek"] + files["lk_put.gek"] + files["lk_start.gek"]
+            found = re.findall(rf"^ *(?:else)?if b == {b}\n((?: {{3,}}(?!endif).*\n)+)", text, re.M)
+            return [x.replace("  let armed := 1\n", "") for x in found if x.strip() != "let armed := 1"]
+        for kind in ("guns", "wear2", "wear3"):
+            whole, i = scripts(kind), 0
+            for part in make_scripts.parts(kind):
+                files = scripts(kind, cases=part)
+                for b in range(len(part)):
+                    self.assertGreater(len(settings(files, b)), 10)
+                    self.assertEqual(settings(files, b), settings(whole, i), (kind, i))
+                    i += 1
+                armed = part[-1][0].startswith("gun ")
+                self.assertEqual("AddItem rGun" in files["lk_put.gek"], armed)
+                self.assertIn(f"if b >= {len(part)}\n", files["lk_loop.gek"])
 
     def test_dt_is_left_alone_where_armor_is_worn(self):
         # SetAV DamageThreshold cancels the armor's DT in the original.
@@ -247,7 +274,20 @@ class Runner(unittest.TestCase):
         crash = "CASE|1|0\nEND|2|0|8\nDID|3|1|placed"
         self.assertEqual(played(crash, "END|2|0|8\nDONE|9|1"), ("done", 1, 0))
         self.assertEqual(played(crash, crash, crash, crash), ("stopped", 3, 1))
+        # A part has one case at times, so the setup is good once the player got to the runway.
+        self.assertEqual(played("RUN|1\nDID|3|0|placed", "END|2|0|8\nDONE|9|1"), ("done", 1, 0))
         self.assertEqual(played("RUN|1", crash), ("stopped", 1, 1))
+
+    def test_a_job_with_troopers_is_played_in_parts(self):
+        ran = []
+        with tempfile.TemporaryDirectory() as d, contextlib.redirect_stdout(io.StringIO()), \
+                mock.patch.object(run_original.run_repeat, "problems", return_value=[]), mock.patch.object(run_original, "processes", return_value=set()), \
+                mock.patch.object(run_original, "find_device", return_value='"Card"'), \
+                mock.patch.object(run_original, "play", lambda game, name: ran.append((name, re.findall(r'let sN := "(.*)"', (game / "Data/NVSE/user_defined_functions/lk_start.gek").read_text("ascii"))))):
+            Path(d, "Fallout_default.ini").write_text("[General]\n", encoding="cp1252")
+            Path(d, "Data/NVSE/Plugins").mkdir(parents=True)
+            run_original.main([d, "guns", "short", "--jip-defaults"])
+        self.assertEqual(ran, [*((f"guns-jip-defaults-{i + 1}", [c[0]]) for i, c in enumerate(make_scripts.GUNS)), ("short-jip-defaults", [c[0] for c in make_scripts.SHORT])])
 
     def test_its_jobs_exist(self):
         self.assertLessEqual(set(run_original.JOBS), set(make_scripts.JOBS))

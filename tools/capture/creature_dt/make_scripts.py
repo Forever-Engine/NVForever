@@ -4,6 +4,7 @@ Jobs: full, six creatures and the armor cases; extra, criticals, difficulty, DR 
 defaults could change; guns, a 10mm Pistol and a Laser Rifle; worn, real armor; wear, its condition;
 wear2 and wear3, the test of the wear rule; trial, one minute.
 Usage: python make_scripts.py OUTDIR [full|extra|short|guns|worn|wear|wear2|wear3|trial] [moveto]
+       It writes the whole job. run_original.py plays some jobs in parts, each in a new start of the game (parts()).
        moveto: for NVForever only, MoveTo the marker comes first. There the marker always exists, and MoveToCell and a script's cow don't move the player.
 The same scripts run in the original (xNVSE + JIP LN NVSE) and in NVForever. Only documented script functions; nothing
 reads or patches a game binary. One creature at a time on the Searchlight Airport runway (WastelandNV 37000, -117160), the place of upstream's
@@ -140,9 +141,19 @@ DR |= WEAR2_DR
 JOBS = dict(full=CASES, trial=TRIAL, extra=EXTRA, short=SHORT, guns=GUNS, worn=WORN, wear=WEAR, wear2=WEAR2, wear3=WEAR3)
 
 
-def main(outdir, kind="full", first=""):
+def parts(kind):
+    """The job's cases, cut after every one with an armed trooper: the original often crashed once it was cleared away and the next case began (README.md)."""
+    out = [[]]
+    for c in JOBS[kind]:
+        out[-1].append(c)
+        if c[0].startswith("gun "):
+            out.append([])
+    return [p for p in out if p]
+
+
+def main(outdir, kind="full", first="", cases=None):
     far = [("MoveTo marker, far", NEAR[0][1]), *FAR] if first == "moveto" else FAR
-    cases = JOBS[kind]
+    cases = cases or JOBS[kind]
     play = "mm == 0 || mm == 1023 || mm == 1002 || mm == 1028"
     loop = ["ref rFn = Player", 'string_var sOut = ""', *[f"int {k} = {g(k)}" for k in ("st", "ph", "b", "s")],
             f"float t0 = {g('t0')}", f"float wt = {g('wt')}", "float t = GetSessionTime", "float d = t - t0", "int mm = GetActiveMenuMode", s("st", "(st + 1)"),

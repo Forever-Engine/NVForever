@@ -89,14 +89,14 @@ nothing worn (except in the `worn` cases) and has 50,000 Health and full poison 
 
    ```
    python tools/capture/creature_dt/run_original.py C:\CreatureDT extra guns worn
-   python tools/capture/creature_dt/analyze.py C:\CreatureDT\creaturedt-extra.log C:\CreatureDT\creaturedt-guns.log C:\CreatureDT\creaturedt-worn.log
+   python tools/capture/creature_dt/analyze.py C:\CreatureDT\creaturedt-extra.log C:\CreatureDT\creaturedt-guns-1.log C:\CreatureDT\creaturedt-worn.log
    ```
 
-   About 7 minutes. `full` plays all six creatures at six DT values, about 8 minutes more. Leave the PC alone
+   About 8 minutes. `guns` is played in four parts, so its logs are `creaturedt-guns-1.log` to `-4.log`: name all four. `full` plays all six creatures at six DT values, about 8 minutes more. Leave the PC alone
    meanwhile.
 3. With JIP LN's defaults: `run_original.py C:\CreatureDT short --jip-defaults`, about 45 seconds.
 4. The armor's wear: `run_original.py C:\CreatureDT wear2 wear3`, then the same with `--jip-defaults`, about
-   6 minutes in all; read with `analyze_wear.py`.
+   8 minutes in all; read with `analyze_wear.py`.
 
 The copy's settings must name your graphics card. The script takes the name from your own
 `Documents\My Games\FalloutNV\FalloutPrefs.ini`, which it only reads; without one there, start the game
@@ -105,12 +105,17 @@ once from Steam or add `--device "<name>"`. It stops if the game opens its launc
 The scripts start a new game, travel to the runway and close the game by themselves. The
 window is set to 800x600, as in the first runs; the frame rate can differ on another PC.
 
-If the game crashes in the middle of a job, the script starts that job again, three starts at most, and
+**Jobs with armed troopers are played in parts**, a new start of the game after each trooper: `guns` in four,
+`wear2` in three, `wear3` in two. In the original's logs the next case began 58 times after a creature without a crash.
+After a trooper with a gun it began 12 times, and 5 times the game crashed first or just then, 1 to 4 seconds after the
+last case's end. No first case of a start crashed. That clearing the armed trooper away is the
+cause is a [hypothesis]. A part is the same script with fewer cases (`tests/test_creature_dt.py` compares them).
+
+If the game crashes in the middle of a job or part, the script starts that one again, three starts at most, and
 keeps the cut-off log.
 
 **`run_original.py` has not finished a run yet.** The runs above were started by another script of
-ours. Its two tries with the game failed (below); starting a job again was only tried on a stand-in
-(`tests/test_creature_dt.py`).
+ours. Its tries with the game failed (below), all before it played `guns` in parts.
 
 **What counts as agreement**: at 30 DR and 20 DT the radscorpion takes 22 with
 JIP's patches off, and 28 with its defaults. A critical would give 64 and 70 by the rule; none landed in
@@ -153,5 +158,8 @@ None of these is used.
   crashed in the same place by Windows' log, also as a trooper with a gun was placed or had just
   started, in the first copy with autosaves off. So the second copy's settings can't be the only cause;
   most such cases ran through. The script now turns autosaves off too.
+- `run_original.py guns`, third try, December 30, 12:41 to 12:43 AM, autosaves off, with new starts after a crash: all three
+  starts crashed as the case after a trooper began, after two, two and one finished cases. Their amounts were those of
+  `original-guns` again. Since then the job is played in parts.
 - NVForever, first try from the start house: `MoveToCell` doesn't move the player there. Started
   outdoors instead.
