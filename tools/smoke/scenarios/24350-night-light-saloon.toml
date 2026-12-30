@@ -9,10 +9,12 @@ paths = [
   "crates/fnv-world/src/sky.rs", "engine/nvforever/src/sky.rs", "engine/nvforever/src/fog.rs",
   "engine/nvf-assets/src/material_anim.rs", "engine/nvf-assets/src/nif_material*",
 ]
-env = { RUST_LOG = "info,nvf_assets::material_anim=debug", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_LOOK = "4:44.75:-12", NVF_PLAY_TEST_SHOTS = "12:night_light_saloon.png" }
+env = { RUST_LOG = "info,nvf_assets::material_anim=debug", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_LOOK = "4:44.75:12", NVF_PLAY_TEST_SHOTS = "12:night_light_saloon.png" }
 args = ["--play", "--cell", "Goodsprings", "--pos=-67700,3000,8500", "--hour", "21", "--time-scale", "0", "--weather", "NVWastelandClear", "--no-voice", "--no-messages"]
 run_seconds = 14
 expect = [
   { re = 'sky: the outdoor light comes from azimuth (?P<n>[\d.]+)°', range = [260, 295], label = "the night light comes from the west at 21:00" },
   { re = 'sky: the outdoor light comes from azimuth [\d.]+°, (?P<n>-?[\d.]+)° up', range = [5, 20], label = "it stands low at 21:00" },
+  { re = 'clip glow: shape Object03:3 at \S+ lit in display values', label = "one window of nv_prospectorsaloon_lights.nif is lit by its clip" },
+  { re = 'clip glow: shape Object04:3 at \S+ lit in display values', label = "the other window too" },
 ]
