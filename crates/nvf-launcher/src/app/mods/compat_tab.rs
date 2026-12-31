@@ -6,20 +6,7 @@ use eframe::egui::{self, RichText};
 use nvf_settings_layout::mod_runtime::{CompatStatus, ModAssessment};
 
 use super::super::*;
-use super::compat::format_compat_report;
-
-const STATUS_PILLS: [(CompatStatus, &str); 10] = [
-    (CompatStatus::OutOfScope, "Out of scope"),
-    (CompatStatus::ScriptIssues, "Script issues"),
-    (CompatStatus::Partial, "Partial"),
-    (CompatStatus::Overlaps, "Overlaps"),
-    (CompatStatus::BuiltIn, "Built-in"),
-    (CompatStatus::Emulated, "Emulated"),
-    (CompatStatus::LoadsOnly, "Loads only"),
-    (CompatStatus::StaticScanned, "Static scanned"),
-    (CompatStatus::Verified, "Verified"),
-    (CompatStatus::Untested, "Untested"),
-];
+use super::compat::{format_compat_report, status_counts, STATUS_PILLS};
 
 pub(in crate::app) fn status_color(status: CompatStatus) -> Color32 {
     match status {
@@ -64,10 +51,7 @@ impl App {
         });
 
         // Severity summary pills (click to filter tab list).
-        let mut counts = [0usize; 9];
-        for (_, a) in &entries {
-            counts[(a.status.severity_rank() as usize).min(8)] += 1;
-        }
+        let counts = status_counts(entries.iter().map(|(_, a)| a.status));
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = egui::vec2(4.0, 2.0);
             for (status, label) in STATUS_PILLS {

@@ -361,28 +361,39 @@ pub(crate) fn assess_row(
     mod_runtime::assess_mod(row.files, row.top_level, &row_overlaps, script_scan.as_ref())
 }
 
+pub(super) const STATUS_PILLS: [(CompatStatus, &str); 10] = [
+    (CompatStatus::OutOfScope, "Out of scope"),
+    (CompatStatus::ScriptIssues, "Script issues"),
+    (CompatStatus::Partial, "Partial"),
+    (CompatStatus::Overlaps, "Overlaps"),
+    (CompatStatus::BuiltIn, "Built-in"),
+    (CompatStatus::Emulated, "Emulated"),
+    (CompatStatus::LoadsOnly, "Loads only"),
+    (CompatStatus::StaticScanned, "Static scanned"),
+    (CompatStatus::Verified, "Verified"),
+    (CompatStatus::Untested, "Untested"),
+];
+
+pub(super) fn status_counts(statuses: impl Iterator<Item = CompatStatus>) -> [usize; STATUS_PILLS.len()] {
+    let mut counts = [0; STATUS_PILLS.len()];
+    for status in statuses {
+        counts[status.severity_rank() as usize] += 1;
+    }
+    counts
+}
+
+#[test]
+fn summary_counts_each_status_separately() {
+    let counts = status_counts(STATUS_PILLS.iter().map(|&(status, _)| status));
+    assert_eq!(counts, [1; STATUS_PILLS.len()]);
+}
+
 /// Formats a sanitized plain-text/Markdown compatibility summary for `Copy report` (zero personal
 /// filesystem paths or game content).
 pub(crate) fn format_compat_report(entries: &[(String, &ModAssessment)]) -> String {
-    let mut counts = [0usize; 10];
-    for (_, a) in entries {
-        let idx = (a.status.severity_rank() as usize).min(9);
-        counts[idx] += 1;
-    }
-    let labels = [
-        ("Out of scope", CompatStatus::OutOfScope),
-        ("Script issues", CompatStatus::ScriptIssues),
-        ("Partial", CompatStatus::Partial),
-        ("Overlaps", CompatStatus::Overlaps),
-        ("Built-in", CompatStatus::BuiltIn),
-        ("Emulated", CompatStatus::Emulated),
-        ("Loads only", CompatStatus::LoadsOnly),
-        ("Static scanned", CompatStatus::StaticScanned),
-        ("Verified", CompatStatus::Verified),
-        ("Untested", CompatStatus::Untested),
-    ];
+    let counts = status_counts(entries.iter().map(|(_, a)| a.status));
     let mut out = String::from("# NVForever Mod Compatibility Summary\n\n");
-    for (label, status) in labels {
+    for (status, label) in STATUS_PILLS {
         out.push_str(&format!("- {label}: {}\n", counts[status.severity_rank() as usize]));
     }
     let mut sorted: Vec<&(String, &ModAssessment)> = entries.iter().filter(|(_, a)| a.status.is_issue()).collect();
