@@ -4925,6 +4925,21 @@ fn queue_player_anim_refresh_if_overridden(rt: &mut crate::script::Runtime) {
     }
 }
 
+/// Re-evaluate the player's AnimGroupOverride folder entries now, at the shot (#10006
+/// review point 1): `fire` spends the round before the engine picks this shot's clip, so
+/// a refresh queued for `apply_anim_overrides` on a later frame is evaluated with the
+/// magazine's count *after* the shot, and a "one round left" clip plays one shot early.
+/// Refreshing here reads the count from before this shot. Only when there are folders to
+/// re-evaluate, as for the queue above [design].
+fn refresh_anim_overrides_for_shot(rt: &mut crate::script::Runtime) {
+    let has_folders = !rt.game.anim_paths.actor.is_empty()
+        || !rt.game.anim_paths.weapon.is_empty()
+        || !rt.game.anim_folders.active.is_empty();
+    if has_folders {
+        rt.game.refresh_anim_folders_for(FormId::PLAYER_REF);
+    }
+}
+
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub(crate) fn fire(
     time: Res<Time>,
@@ -5287,12 +5302,12 @@ pub(crate) fn fire(
                 anim.attacks += 1;
                 c.last_shot = c.time;
                 stats.shots += 1;
-                // Queue an AnimGroupOverride refresh for the player so conditions on
-                // the loaded ammo (GetCurrentAmmoRounds) re-evaluate for the next clip
-                // pick rather than up to 15 frames later (#10006). The refresh is
-                // consumed by apply_anim_overrides.
+                // Re-evaluate the player's folder entries at the shot, before the round
+                // leaves the magazine: the engine picks this shot's clip after `fire`,
+                // so conditions on the loaded ammo (GetCurrentAmmoRounds) read the count
+                // from before the shot (#10006 review point 1).
                 if let Some(rt) = script.as_deref_mut().and_then(|s| s.rt.as_mut()) {
-                    queue_player_anim_refresh_if_overridden(rt);
+                    refresh_anim_overrides_for_shot(rt);
                 }
                 if rounds > 0 && !god {
                     if let Some(a) = c.ammo {
@@ -10919,6 +10934,66 @@ mod tests {
 
         fn close(a: f32, b: f32) -> bool {
             (a - b).abs() < 1e-3
+        }
+
+        /// #10006 review point 1: the clip each shot of a magazine gets is chosen with the
+        /// rounds from before that shot. `fire` spends the round at the shot, so the
+        /// folder entries are re-evaluated there (`refresh_anim_overrides_for_shot`) and
+        /// not queued for `apply_anim_overrides` on a later frame, which would see the
+        /// post-shot count. A "one round left" entry holds on the shot that leaves the
+        /// last round (the shot before the last), and not on the last one.
+        #[test]
+        fn the_one_round_left_clip_holds_on_the_shot_before_the_last() {
+            use fnv_game::ext_state::nvse_anim_folders::FolderEntry;
+            let f = fixture();
+            let mut g = game(&f, &[]);
+            g.anim_folders.loaded = true;
+            // The entry holds while the magazine has exactly one round: `GetPlayerCurrentAmmoRounds`
+            // reads the engine's magazine count (`player_magazine`, which `tell_player_state`
+            // syncs from the firing cycle after the shot).
+            g.anim_folders.entries.push(FolderEntry {
+                forms: vec![fnv_sim::FormId::PLAYER_REF],
+                third: vec!["last_round.kf".into()],
+                condition: Some("GetPlayerCurrentAmmoRounds == 1".into()),
+                ..Default::default()
+            });
+            // The count before the shot that leaves the last round is 2: the entry does not hold.
+            g.player_magazine = Some(2);
+            g.refresh_anim_folders_for(fnv_sim::FormId::PLAYER_REF);
+            assert!(g.anim_overrides(fnv_sim::FormId::PLAYER_REF, false).is_empty(), "2 rounds: the entry does not hold");
+            // The count before the next shot is 1: the entry holds for that shot.
+            g.player_magazine = Some(1);
+            g.refresh_anim_folders_for(fnv_sim::FormId::PLAYER_REF);
+            assert_eq!(g.anim_overrides(fnv_sim::FormId::PLAYER_REF, false), vec!["last_round.kf".to_string()], "one round left: the entry holds for this shot");
+            // The count before the shot after that is 0: the entry drops again.
+            g.player_magazine = Some(0);
+            g.refresh_anim_folders_for(fnv_sim::FormId::PLAYER_REF);
+            assert!(g.anim_overrides(fnv_sim::FormId::PLAYER_REF, false).is_empty(), "no rounds: the entry drops");
+        }
+
+        /// #10006 review point 3: a reload re-evaluates the player's folder entries at once
+        /// (`Event::Reloaded` queues the refresh, `apply_anim_overrides` consumes it), so a
+        /// condition on the loaded rounds holds from the shot after the reload, not up to
+        /// the periodic refresh's 15 frames later.
+        #[test]
+        fn a_reload_re_evaluates_the_folder_entries_at_once() {
+            use fnv_game::ext_state::nvse_anim_folders::FolderEntry;
+            let f = fixture();
+            let mut g = game(&f, &[]);
+            g.anim_folders.loaded = true;
+            g.anim_folders.entries.push(FolderEntry {
+                forms: vec![fnv_sim::FormId::PLAYER_REF],
+                third: vec!["full_mag.kf".into()],
+                condition: Some("GetPlayerCurrentAmmoRounds >= 5".into()),
+                ..Default::default()
+            });
+            // Below 5 the entry does not hold; after the reload's 12 rounds it does.
+            g.player_magazine = Some(2);
+            g.refresh_anim_folders_for(fnv_sim::FormId::PLAYER_REF);
+            assert!(g.anim_overrides(fnv_sim::FormId::PLAYER_REF, false).is_empty(), "2 rounds: the entry does not hold");
+            g.player_magazine = Some(12);
+            g.refresh_anim_folders_for(fnv_sim::FormId::PLAYER_REF);
+            assert_eq!(g.anim_overrides(fnv_sim::FormId::PLAYER_REF, false), vec!["full_mag.kf".to_string()], "12 rounds: the entry holds from the next shot");
         }
 
         #[test]
