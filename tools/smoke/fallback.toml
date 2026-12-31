@@ -50,6 +50,16 @@ paths = ["crates/fnv-game/src/functions/quest.rs", "crates/fnv-game/src/quest.rs
 scenarios = ["pause-mods-page", "pause-mods-page-jam", "pause-mods-json-menu"]
 
 [[rule]]
+name = "pause-mods-page"
+why = "#1232: keep the pause Mods/MCM page covered for nvf-play pause, tile, menu and settings files after moving pause-mods-page out of nvf-play's crate baseline so coop files stay within MOST_PER_FILE."
+paths = [
+  "engine/nvf-play/src/pause.rs", "engine/nvf-play/src/pause/",
+  "engine/nvf-play/src/tiles/", "engine/nvf-play/src/settings*.rs",
+  "engine/nvf-play/src/menu*.rs",
+]
+scenarios = ["pause-mods-page"]
+
+[[rule]]
 name = "dependencies"
 always = true
 why = "#7893: a lock-file or workspace change (a dependency's version, a profile) selected no scenario or a few; it changes every build: the game starts, loads, plays and saves, and the tools read the data."
@@ -275,6 +285,10 @@ dir = "engine/nvf-assets"
 baseline = ["auto-fly", "pbr-authored-field", "placed-smoke-scroll"]
 
 [[crate]]
+dir = "engine/nvf-codemods"
+baseline = ["codemod-hello"]
+
+[[crate]]
 dir = "engine/nvf-coop-voice"
 baseline = ["coop-voice-settings"]
 
@@ -300,7 +314,7 @@ baseline = ["photo-mode", "vats-kill-cam"]
 
 [[crate]]
 dir = "engine/nvf-play"
-baseline = ["load-phases-goodsprings", "tiles-hud-hardcore", "tiles-container", "save-write", "save-load", "pause-mods-page"]
+baseline = ["load-phases-goodsprings", "tiles-hud-hardcore", "tiles-container", "save-write", "save-load"]
 
 [[crate]]
 dir = "engine/nvf-rtgi"

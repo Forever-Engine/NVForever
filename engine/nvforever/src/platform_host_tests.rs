@@ -232,10 +232,10 @@ mod controller_touch {
 
 mod shader_budget {
     use nvf_platform::settings::shader_budget::register;
-    use nvf_play::codemod_p2a::fnv_codemod::phase3c::{ShaderBudget, ShaderLimit};
-    use nvf_play::codemod_p3c::Phase3cBridge;
+    use nvf_codemods::codemod_p2a::fnv_codemod::phase3c::{ShaderBudget, ShaderLimit};
+    use nvf_codemods::codemod_p3c::Phase3cBridge;
     use bevy::prelude::*;
-    use nvf_play::codemod_p2a::fnv_codemod::phase3c::Phase3cHost;
+    use nvf_codemods::codemod_p2a::fnv_codemod::phase3c::Phase3cHost;
     use nvf_play::settings::{apply_stored, pick, Settings, SettingsFile};
     #[test]
     fn shader_controls_round_trip_without_granting_or_changing_asset_presets() {

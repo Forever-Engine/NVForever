@@ -756,7 +756,7 @@ fn register_codemod_asset_consumers(app: &mut App) {
             .after(nvf_play::PlaySet::Scripts)
             .after(codemod_devtools::CodemodHotReloadEvictSet)
             .before(imagespace::update_grade)
-            .run_if(nvf_play::codemods::host_active),
+            .run_if(nvf_codemods::codemods::host_active),
     )
     .add_systems(
         Update,
@@ -772,7 +772,7 @@ fn register_codemod_asset_consumers(app: &mut App) {
             codemod_vehicles::drive_vehicles.after(codemod_devtools::CodemodHotReloadEvictSet),
         )
             .after(nvf_play::PlaySet::Scripts)
-            .run_if(nvf_play::codemods::host_active),
+            .run_if(nvf_codemods::codemods::host_active),
     )
     .add_systems(
         Update,
@@ -783,14 +783,14 @@ fn register_codemod_asset_consumers(app: &mut App) {
                 .after(codemod_content::drive_codemod_content),
         )
             // These two keep something of a mod's: they run once more when the last is gone.
-            .distributive_run_if(nvf_play::codemods::host_active_or_ending),
+            .distributive_run_if(nvf_codemods::codemods::host_active_or_ending),
     );
 }
 
 fn register_codemod_devtools(app: &mut App, dev_cfg: codemod_devtools::CodemodDevToolsConfig) {
     let bridge3g = app
         .world()
-        .get_resource::<nvf_play::codemod_p3g::Phase3gBridge>()
+        .get_resource::<nvf_codemods::codemod_p3g::Phase3gBridge>()
         .cloned()
         .unwrap_or_default();
     bridge3g.set_dev_mode(dev_cfg.dev_mode);
@@ -2156,7 +2156,7 @@ fn run_with_args(line: Vec<String>) -> AppExit {
         codemod_weather::sync_and_fold
             .after(sky::weather_region)
             .before(sky::update_sky)
-            .run_if(nvf_play::codemods::host_active),
+            .run_if(nvf_codemods::codemods::host_active),
     )
     .add_plugins(register_codemod_asset_consumers)
     .add_systems(
@@ -2168,7 +2168,7 @@ fn run_with_args(line: Vec<String>) -> AppExit {
             .after(bevy::transform::TransformSystems::Propagate)
             // Its new particles get their place's layer in the same frame.
             .before(place_layers::tag)
-            .run_if(nvf_play::codemods::host_active),
+            .run_if(nvf_codemods::codemods::host_active),
     )
     .add_systems(Update, sky::tell_grade_sources.after(sky::update_sky))
     .add_systems(Update, (fly::fly.run_if(move || play.is_none() && !benchmarking), sky::sky_keys.run_if(move || play.is_none() && !benchmarking), sky::weather_region.after(nvf_play::PlaySet::Physics), sky::update_sky, sky::interior_clip, sky::update_clouds, sky::update_night_sky, world::stream.run_if(world::world_not_held).run_if(move || !synthetic_benchmark), imposters::update, fade::fade_cells, world::face_billboards, lod::update_lod, treelod::update_distant_trees, overlay, keys.run_if(move || !benchmarking)).chain())
@@ -2366,7 +2366,7 @@ fn run_with_args(line: Vec<String>) -> AppExit {
                 cosave_ignored: save.report.cosave_ignored,
             })
         }));
-        app.add_plugins(nvf_play::PlayPlugin(data))
+        install_play_plugins(&mut app, data)
             .add_plugins(nvf_minigames::MinigamesPlugin)
             .add_plugins(nvf_play_photo::PlayPhotoPlugin)
             .add_plugins(nvf_coop_voice::CoopVoicePlugin)
@@ -2457,7 +2457,6 @@ fn run_with_args(line: Vec<String>) -> AppExit {
             // The Vigor Tester's machine: its camera and lights, the room behind it.
             app.add_plugins(vigor_view::VigorViewPlugin);
             app.add_plugins((player_body::PlayerBodyPlugin { first_person_body: args.first_person_body, weapon_sway: !args.no_weapon_sway, head_bob: args.head_bob, weapon_lower: !args.no_weapon_lower, true_iron_sights: !args.no_true_iron_sights, third_motion: args.third_person_motion }, stealth_field::StealthFieldPlugin, pipboy_arm::PipBoyArmPlugin, deaths::DeathsPlugin, limbs::LimbsPlugin, ragdoll::RagdollPlugin, swing_traps::SwingTrapsPlugin, wrecks::WrecksPlugin, shot_fx::ShotFxPlugin, particles::ParticlesPlugin, dismember::DismemberPlugin, grass_fire_fx::GrassFireFxPlugin, pipboy_check::PipBoyCheckPlugin));
-            app.insert_resource(nvf_play::aim_zoom::Scope3d { on: args.scope_3d, lens: false });
             // Advanced Movement's parts are off unless switched on, Advanced Recoil on
             // [design: the owner, 2026-11-16, "make sure all advanced
             // movement features are off by default except the improved/advanced recoil"];
@@ -2466,6 +2465,7 @@ fn run_with_args(line: Vec<String>) -> AppExit {
             let mut inertia = nvf_play::inertia::MovementInertia::switched(args.movement_inertia);
             inertia.weapon_handling = args.weapon_handling;
             inertia.smooth = args.animation_smoothing;
+            inertia.camera_recoil = args.camera_recoil;
             inertia.recoil = !args.no_advanced_recoil;
             inertia.sprint = args.sprint;
             inertia.advanced = !args.no_advanced_movement;
@@ -3123,6 +3123,13 @@ fn start_from_save(name: &str, opened: &world::OpenedPlugins, args: &mut Args, s
     Ok(nvf_play::save::PendingLoad { path, body, order, code_mod_versions: header.codemods })
 }
 
+fn install_play_plugins(app: &mut App, data: nvf_play::PlayData) -> &mut App {
+    // Discovery has already installed any launch bridges. Keep the schedules
+    // present even without a launch, as for a benchmark or --no-codemods.
+    app.add_plugins(nvf_play::PlayPlugin(data))
+        .add_plugins(nvf_codemods::CodemodsPlugin)
+}
+
 fn install_code_mods(
     app: &mut App,
     args: &Args,
@@ -3134,69 +3141,69 @@ fn install_code_mods(
     }
     let vfs = app.world().resource::<GameData>().vfs.clone();
     let discover = if dev.dev_mode {
-        nvf_play::codemods::Launch::discover_for_development
+        nvf_codemods::codemods::Launch::discover_for_development
     } else {
-        nvf_play::codemods::Launch::discover
+        nvf_codemods::codemods::Launch::discover
     };
     if let Some(mut launch) = discover(home().as_ref(), vfs, &args.plugins, args.codemod.as_deref()) {
         let bridge = app
             .world()
-            .get_resource::<nvf_play::codemod_p2a::Phase2aBridge>()
+            .get_resource::<nvf_codemods::codemod_p2a::Phase2aBridge>()
             .cloned()
             .unwrap_or_default();
         launch.set_phase2a_bridge(bridge.clone());
         app.insert_resource(bridge);
         let bridge2b = app
             .world()
-            .get_resource::<nvf_play::codemod_p2b::Phase2bBridge>()
+            .get_resource::<nvf_codemods::codemod_p2b::Phase2bBridge>()
             .cloned()
             .unwrap_or_default();
         launch.set_phase2b_bridge(bridge2b.clone());
         app.insert_resource(bridge2b);
         let bridge2b1 = app
             .world()
-            .get_resource::<nvf_play::codemod_p2b1::Phase2b1Bridge>()
+            .get_resource::<nvf_codemods::codemod_p2b1::Phase2b1Bridge>()
             .cloned()
             .unwrap_or_default();
         launch.set_phase2b1_bridge(bridge2b1.clone());
         app.insert_resource(bridge2b1);
         let bridge2c = app
             .world()
-            .get_resource::<nvf_play::codemod_p2c::Phase2cBridge>()
+            .get_resource::<nvf_codemods::codemod_p2c::Phase2cBridge>()
             .cloned()
             .unwrap_or_default();
         launch.set_phase2c_bridge(bridge2c.clone());
         app.insert_resource(bridge2c);
         let bridge2c1 = app
             .world()
-            .get_resource::<nvf_play::codemod_p2c1::Phase2c1Bridge>()
+            .get_resource::<nvf_codemods::codemod_p2c1::Phase2c1Bridge>()
             .cloned()
             .unwrap_or_default();
         launch.set_phase2c1_bridge(bridge2c1.clone());
         app.insert_resource(bridge2c1);
         let bridge2d = app
             .world()
-            .get_resource::<nvf_play::codemod_p2d::Phase2dBridge>()
+            .get_resource::<nvf_codemods::codemod_p2d::Phase2dBridge>()
             .cloned()
             .unwrap_or_default();
         launch.set_phase2d_bridge(bridge2d.clone());
         app.insert_resource(bridge2d);
         let bridge3a = app
             .world()
-            .get_resource::<nvf_play::codemod_p3a::Phase3aBridge>()
+            .get_resource::<nvf_codemods::codemod_p3a::Phase3aBridge>()
             .cloned()
             .unwrap_or_default();
         launch.set_phase3a_bridge(bridge3a.clone());
         app.insert_resource(bridge3a);
         let bridge3b = app
             .world()
-            .get_resource::<nvf_play::codemod_p3b::Phase3bBridge>()
+            .get_resource::<nvf_codemods::codemod_p3b::Phase3bBridge>()
             .cloned()
             .unwrap_or_default();
         launch.set_phase3b_bridge(bridge3b.clone());
         {
             let b3 = bridge3b.clone();
-            if let Some(b2b) = app.world().get_resource::<nvf_play::codemod_p2b::Phase2bBridge>() {
+            if let Some(b2b) = app.world().get_resource::<nvf_codemods::codemod_p2b::Phase2bBridge>() {
                 b2b.set_terrain_sculpt_provider(Some(std::sync::Arc::new(move |x, y, base_z| {
                     b3.evaluate_terrain_sculpt(x, y, base_z)
                 })));
@@ -3205,7 +3212,7 @@ fn install_code_mods(
         app.insert_resource(bridge3b);
         let bridge3_1_assets = app
             .world()
-            .get_resource::<nvf_play::codemod_p3_1_assets::Phase3_1AssetsBridge>()
+            .get_resource::<nvf_codemods::codemod_p3_1_assets::Phase3_1AssetsBridge>()
             .cloned()
             .unwrap_or_default();
         launch.set_phase3_1_assets_bridge(bridge3_1_assets.clone());
@@ -3214,12 +3221,12 @@ fn install_code_mods(
         app.add_plugins(codemod_world_builder::WorldBuilderPlugin);
         let bridge3c = app
             .world()
-            .get_resource::<nvf_play::codemod_p3c::Phase3cBridge>()
+            .get_resource::<nvf_codemods::codemod_p3c::Phase3cBridge>()
             .cloned()
             .unwrap_or_default();
         launch.set_phase3c_bridge(bridge3c.clone());
         app.insert_resource(bridge3c);
-        let surface = nvf_play::codemods::SurfaceWeatherBridge::default();
+        let surface = nvf_codemods::codemods::SurfaceWeatherBridge::default();
         launch.set_surface_weather_bridge(surface.clone());
         app.insert_resource(surface);
         nvf_play::save::add_save_hook(app, surface_weather::SAVE_HOOK);
@@ -3227,7 +3234,7 @@ fn install_code_mods(
         app.add_plugins(codemod_render_fx::CodemodRenderFxPlugin);
         let bridge3e = app
             .world()
-            .get_resource::<nvf_play::codemod_p3e::Phase3eBridge>()
+            .get_resource::<nvf_codemods::codemod_p3e::Phase3eBridge>()
             .cloned()
             .unwrap_or_default();
         launch.set_phase3e_bridge(bridge3e.clone());
@@ -3235,7 +3242,7 @@ fn install_code_mods(
         app.add_plugins(codemod_anim_ik::CodemodAnimIkPlugin);
         let bridge3f = app
             .world()
-            .get_resource::<nvf_play::codemod_p3f::Phase3fBridge>()
+            .get_resource::<nvf_codemods::codemod_p3f::Phase3fBridge>()
             .cloned()
             .unwrap_or_default();
         launch.set_phase3f_bridge(bridge3f.clone());
@@ -3243,26 +3250,26 @@ fn install_code_mods(
         app.add_plugins(codemod_ui_menus::CodemodUiMenusPlugin);
         let bridge3g = app
             .world()
-            .get_resource::<nvf_play::codemod_p3g::Phase3gBridge>()
+            .get_resource::<nvf_codemods::codemod_p3g::Phase3gBridge>()
             .cloned()
             .unwrap_or_default();
         // Before the visual plan is asked: developer mode keeps its adapter ready.
         bridge3g.set_dev_mode(dev.dev_mode);
-        if let Some(b2b) = app.world().get_resource::<nvf_play::codemod_p2b::Phase2bBridge>() {
+        if let Some(b2b) = app.world().get_resource::<nvf_codemods::codemod_p2b::Phase2bBridge>() {
             b2b.set_phase3g_bridge(bridge3g.clone());
         }
         launch.set_phase3g_bridge(bridge3g.clone());
         app.insert_resource(bridge3g);
         let bridge3h = app
             .world()
-            .get_resource::<nvf_play::codemod_p3h::Phase3hBridge>()
+            .get_resource::<nvf_codemods::codemod_p3h::Phase3hBridge>()
             .cloned()
             .unwrap_or_default();
         launch.set_phase3h_bridge(bridge3h.clone());
         app.insert_resource(bridge3h);
         let bridge_audio_live = app
             .world()
-            .get_resource::<nvf_play::codemod_audio_live::AudioLiveBridge>()
+            .get_resource::<nvf_codemods::codemod_audio_live::AudioLiveBridge>()
             .cloned()
             .unwrap_or_default();
         launch.set_audio_live_bridge(bridge_audio_live.clone());
@@ -3270,7 +3277,7 @@ fn install_code_mods(
         app.add_plugins(codemod_world_sim::CodemodWorldSimPlugin);
         let bridge4a = app
             .world()
-            .get_resource::<nvf_play::codemod_p4a::Phase4aBridge>()
+            .get_resource::<nvf_codemods::codemod_p4a::Phase4aBridge>()
             .cloned()
             .unwrap_or_default();
         if let Some(home) = fnv_install::EngineHome::user() {
@@ -3283,22 +3290,22 @@ fn install_code_mods(
         app.insert_resource(bridge4a);
         app.add_plugins(codemod_motion::CodemodMotionPlugin);
         app.add_plugins(codemod_rig::CodemodRigPlugin);
-        let bridge4b = nvf_play::codemod_p4b::Phase4bBridge::new();
+        let bridge4b = nvf_codemods::codemod_p4b::Phase4bBridge::new();
         launch.set_phase4b_bridge(bridge4b.clone());
         app.insert_resource(bridge4b);
         app.add_plugins(codemod_destruct::CodemodDestructPlugin);
-        let bridge4c_proc = nvf_play::codemod_p4c_procedural::Phase4cProceduralBridge::new();
+        let bridge4c_proc = nvf_codemods::codemod_p4c_procedural::Phase4cProceduralBridge::new();
         launch.set_phase4c_procedural_bridge(bridge4c_proc.clone());
         app.insert_resource(bridge4c_proc);
         app.add_plugins(codemod_procedural::CodemodProceduralPlugin);
-        let bridge4c_net = nvf_play::codemod_p4c_bridge::Phase4cBridge::new();
+        let bridge4c_net = nvf_codemods::codemod_p4c_bridge::Phase4cBridge::new();
         launch.set_phase4c_bridge(bridge4c_net.clone());
         app.insert_resource(bridge4c_net);
-        let bridge4c_world = nvf_play::codemod_p4c_world::Phase4cWorldBridge::new();
+        let bridge4c_world = nvf_codemods::codemod_p4c_world::Phase4cWorldBridge::new();
         launch.set_phase4c_world_bridge(bridge4c_world.clone());
         app.insert_resource(bridge4c_world);
         codemod_visual::install(app, &mut launch);
-        app.insert_resource(launch);
+        nvf_codemods::install_launch(app, launch);
     }
 }
 

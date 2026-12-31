@@ -211,8 +211,8 @@ pub struct RadioSound {
 const METER_SAMPLES: u32 = 2048;
 
 impl RadioSound {
-    #[cfg(test)]
-    pub(crate) fn test_tone() -> Self {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn test_tone() -> Self {
         // Mono 8 kHz PCM WAV with two samples, opened through the real radio decoder.
         let wav = b"RIFF\x28\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x40\x1f\0\0\x80\x3e\0\0\x02\0\x10\0data\x04\0\0\0\x01\0\xff\xff";
         Self::new(Arc::from(&wav[..]), 0.0, false).unwrap().0
@@ -517,7 +517,7 @@ pub fn parse_aids(v: &str) -> Result<Vec<(f32, RadioAid)>, String> {
 /// One Zero-ESP Code Mods 0.4 station visible in Pip-Boy `DATA -> Radio`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CodemodPipboyStation {
-    pub handle: fnv_codemod::owned_handles::HandleToken,
+    pub handle: crate::codemod_hooks::HandleId,
     pub key: String,
     pub name: String,
     pub signal_strength: f32,
@@ -557,15 +557,15 @@ pub struct Radio {
     /// Active Zero-ESP Code Mods 0.4 stations in range (or all when `select_unavailable_radios`).
     pub codemod_stations: Vec<CodemodPipboyStation>,
     /// Currently tuned Zero-ESP Code Mods 0.4 station handle, if any.
-    pub tuned_codemod_station: Option<fnv_codemod::owned_handles::HandleToken>,
+    pub tuned_codemod_station: Option<crate::codemod_hooks::HandleId>,
     /// Collision-checked bijective map between full 64-bit Code Mod station handles and
     /// unique Pip-Boy UI station IDs (guaranteed disjoint from all loaded vanilla FormIDs).
-    codemod_synthetic_ids: std::collections::BTreeMap<fnv_codemod::owned_handles::HandleToken, u32>,
-    synthetic_to_codemod: std::collections::BTreeMap<u32, fnv_codemod::owned_handles::HandleToken>,
+    codemod_synthetic_ids: std::collections::BTreeMap<crate::codemod_hooks::HandleId, u32>,
+    synthetic_to_codemod: std::collections::BTreeMap<u32, crate::codemod_hooks::HandleId>,
     next_codemod_synthetic: u32,
     /// Live Bevy audio entity playing the tuned Zero-ESP station `(handle, asset, entity, levels)`.
     codemod_playing: Option<(
-        fnv_codemod::owned_handles::HandleToken,
+        crate::codemod_hooks::HandleId,
         String,
         Entity,
         Arc<[std::sync::atomic::AtomicU32; 3]>,
@@ -602,8 +602,9 @@ pub struct Radio {
     pub refused: u32,
     pub conversations: u32,
     pub conversations_ignored: u32,
-    /// The Pip-Boy radio plays a station now ([`pipboy_holds_music`]). The place's music is
-    /// turned down while it does (`crate::music`, #3311).
+    /// The Pip-Boy radio plays a station now, or the Esc menu has paused it
+    /// ([`pipboy_holds_music`]). The place's music and battle music are turned down while
+    /// it does (`crate::music`, #3311).
     pub pipboy_playing: bool,
     /// The station (placed reference) the Pip-Boy last made one of its lines or songs
     /// heard on, and when (the radios' clock); cleared on retuning, switching off and a
@@ -1795,9 +1796,10 @@ fn play(
     });
     // The Pip-Boy plays its station for the music while one of that station's lines or
     // songs is heard (not static alone, not a line without a file, not one at no level),
-    // bridged over the gaps; not while it is held (the Esc menu, a loading screen it does
-    // not go on through), its clock standing still. Read after what no longer sounds was
-    // let go, so a line of the station tuned away from is not credited to the new one.
+    // bridged over the gaps, and the Esc menu, where it is only paused: its clock stands
+    // still, so its line is as recent as when the menu opened. Not behind a loading screen
+    // it does not go on through. Read after what no longer sounds was let go, so a line of
+    // the station tuned away from is not credited to the new one.
     let tuned = pip_station.filter(|_| pip_heard);
     // Muted outright even between lines: no sound, the Radio volume or the conversation
     // tweak at 0, or the station all static.
@@ -1828,7 +1830,8 @@ fn play(
         });
     }
     radio.pipboy_line_at = pipboy_line_seen(radio.pipboy_line_at, tuned.map(|(s, _)| s), line_gain, muted, now);
-    radio.pipboy_playing = pipboy_holds_music(tuned.map(|(s, _)| s), held && carried.is_none(), radio_volume, radio.pipboy_line_at, now);
+    let covered = *state.get() == PlayState::Loading && carried.is_none();
+    radio.pipboy_playing = pipboy_holds_music(tuned.map(|(s, _)| s), covered, radio_volume, radio.pipboy_line_at, now);
     for (e, sink) in &sinks {
         match (held && !(travelling && radio.is_pipboys(e)), sink.is_paused()) {
             (true, false) => sink.pause(),
@@ -2089,13 +2092,14 @@ pub fn pipboy_line_seen(last: Option<(FormId, f64)>, tuned: Option<FormId>, line
 }
 
 /// Whether the Pip-Boy radio counts as playing for the music (#3311): tuned to a station
-/// it plays (`tuned`, as for [`pipboy_line_seen`]), the Pip-Boy not held (`held`: the Esc
-/// menu, a loading screen but a travel's), the player's Radio volume above 0, and a line
-/// or song of that station heard within [`MUSIC_HOLD`] seconds (`line`, on the radios'
-/// clock `now`).
+/// it plays (`tuned`, as for [`pipboy_line_seen`]), not behind a loading screen it does
+/// not go on through (`covered`: any but a travel's), the player's Radio volume above 0,
+/// and a line or song of that station heard within [`MUSIC_HOLD`] seconds (`line`, on the
+/// radios' clock `now`). The Esc menu stops that clock, so a radio paused by it still
+/// counts, and the music does not come up for the time of the menu and a fade after it.
 /// Static alone and a station with nothing to play leave the music alone [design].
-pub fn pipboy_holds_music(tuned: Option<FormId>, held: bool, radio_volume: f32, line: Option<(FormId, f64)>, now: f64) -> bool {
-    !held && radio_volume > 0.0 && tuned.is_some_and(|st| line.is_some_and(|(s, t)| s == st && now - t < MUSIC_HOLD))
+pub fn pipboy_holds_music(tuned: Option<FormId>, covered: bool, radio_volume: f32, line: Option<(FormId, f64)>, now: f64) -> bool {
+    !covered && radio_volume > 0.0 && tuned.is_some_and(|st| line.is_some_and(|(s, t)| s == st && now - t < MUSIC_HOLD))
 }
 
 fn report(mut exit: MessageReader<AppExit>, radio: Res<Radio>, script: Res<ScriptState>, places: Option<Res<RadioPlaces>>) {
@@ -2172,7 +2176,7 @@ pub const CODEMOD_RADIO_SYNTH_END: u32 = 0xFE80_0000;
 
 const _: () = {
     assert!(CODEMOD_RADIO_SYNTH_START < CODEMOD_RADIO_SYNTH_END);
-    assert!(CODEMOD_RADIO_SYNTH_START >= fnv_codemod::phase3b::CODEMOD_SCULPT_COLLIDER_FORM_END);
+    assert!(CODEMOD_RADIO_SYNTH_START >= crate::codemod_hooks::consts::CODEMOD_SCULPT_COLLIDER_FORM_END);
     assert!(CODEMOD_RADIO_SYNTH_END <= fnv_game::game::LAMBDA_BASE);
     assert!(CODEMOD_RADIO_SYNTH_END <= FormId::FIRST_DYNAMIC.0);
     assert!(CODEMOD_RADIO_SYNTH_END <= TABLE);
@@ -2191,7 +2195,7 @@ impl Radio {
     /// Returns `None` if every slot in the window is occupied.
     pub fn allocate_codemod_station_id(
         &mut self,
-        handle: fnv_codemod::owned_handles::HandleToken,
+        handle: crate::codemod_hooks::HandleId,
         vanilla_used: impl Fn(u32) -> bool,
     ) -> Option<u32> {
         if let Some(&existing) = self.codemod_synthetic_ids.get(&handle) {
@@ -2221,7 +2225,7 @@ impl Radio {
     /// Return the allocated collision-proof Pip-Boy station ID for a Code Mod station handle.
     pub fn codemod_station_id(
         &self,
-        handle: fnv_codemod::owned_handles::HandleToken,
+        handle: crate::codemod_hooks::HandleId,
     ) -> Option<u32> {
         self.codemod_synthetic_ids.get(&handle).copied()
     }
@@ -2230,7 +2234,7 @@ impl Radio {
     pub fn find_codemod_station_by_id(
         &self,
         id: u32,
-    ) -> Option<fnv_codemod::owned_handles::HandleToken> {
+    ) -> Option<crate::codemod_hooks::HandleId> {
         let handle = *self.synthetic_to_codemod.get(&id)?;
         self.codemod_stations
             .iter()
@@ -2241,7 +2245,7 @@ impl Radio {
     /// Tune the Pip-Boy to a Zero-ESP Code Mods 0.4 radio station (or `None` to untune).
     pub fn tune_codemod_station(
         &mut self,
-        handle: Option<fnv_codemod::owned_handles::HandleToken>,
+        handle: Option<crate::codemod_hooks::HandleId>,
     ) {
         self.tuned_codemod_station = handle;
     }
@@ -2255,7 +2259,7 @@ pub fn sync_codemod_radio_stations(
     settings: Res<crate::sfx::SfxSettings>,
     mut radio: ResMut<Radio>,
     places: Option<Res<RadioPlaces>>,
-    phase4b: Option<Res<crate::codemod_p4b::Phase4bBridge>>,
+    phase4b: Option<Res<crate::codemod_hooks::CodemodCombatHooks>>,
     mut layered_assets: ResMut<Assets<crate::music::LayeredMusic>>,
     tweaks: Option<Res<crate::tweaks::TweakSettings>>,
 ) {
@@ -2265,7 +2269,7 @@ pub fn sync_codemod_radio_stations(
     let allow_unavailable = tweaks
         .as_deref()
         .is_some_and(|t| t.game.select_unavailable_radios);
-    let active_list = bridge.active_radio_stations();
+    let active_list = bridge.0.active_radio_stations();
     let live_handles: HashSet<_> = active_list.iter().map(|(h, _, _, _)| *h).collect();
     // Prune retired station handles from the bijective ID maps.
     let r = &mut *radio;
@@ -2307,7 +2311,7 @@ pub fn sync_codemod_radio_stations(
 
     let desired = radio
         .tuned_codemod_station
-        .and_then(|tok| bridge.active_radio_playback(tok).map(|pb| (tok, pb)));
+        .and_then(|tok| bridge.0.active_radio_playback(tok).map(|pb| (tok, pb)));
 
     let Some((tok, (owner_mod_id, asset, signal))) = desired else {
         if let Some((_, _, entity, _)) = radio.codemod_playing.take() {
@@ -2329,7 +2333,7 @@ pub fn sync_codemod_radio_stations(
         radio.codemod_playing = None;
     }
 
-    match bridge.read_mod_asset(&owner_mod_id, &asset) {
+    match bridge.0.read_package_asset(&owner_mod_id, &asset) {
         Ok(bytes) => {
             let arc: Arc<[u8]> = Arc::from(bytes);
             if let Some((source, levels)) = crate::music::LayeredMusic::single(arc, false) {
@@ -2734,7 +2738,7 @@ mod tests {
         assert!(!pipboy_holds_music(a, false, 0.0, line, 10.0));
         // Off, out of range, at the poker table: never, whatever played.
         assert!(!pipboy_holds_music(None, false, 0.5, line, 10.0));
-        // The Esc menu holds the radios and their clock: the music is let go meanwhile.
+        // A loading screen the Pip-Boy does not go on through: the music is let go.
         assert!(!pipboy_holds_music(a, true, 0.5, line, 10.0));
         // Retuned to a quiet station: the last station's line does not hold it.
         assert!(!pipboy_holds_music(b, false, 0.5, line, 10.5));
@@ -2818,8 +2822,8 @@ mod tests {
     #[test]
     fn codemod_station_ids_use_non_reference_window_and_never_hit_sim_world() {
         let mut radio = Radio::default();
-        let tok_a = fnv_codemod::owned_handles::HandleToken::new(1).unwrap();
-        let tok_b = fnv_codemod::owned_handles::HandleToken::new(2).unwrap();
+        let tok_a = crate::codemod_hooks::HandleId::new(1).unwrap();
+        let tok_b = crate::codemod_hooks::HandleId::new(2).unwrap();
         let id_a = radio.allocate_codemod_station_id(tok_a, |_| false).unwrap();
         let id_b = radio.allocate_codemod_station_id(tok_b, |_| false).unwrap();
         assert!(is_codemod_radio_synth_id(id_a));
@@ -2862,7 +2866,7 @@ mod tests {
         assert_eq!(received(&sim, &places, None, id_a, &listener), None);
 
         // Exhausting all slots in the window returns None cleanly instead of looping.
-        let tok_full = fnv_codemod::owned_handles::HandleToken::new(999).unwrap();
+        let tok_full = crate::codemod_hooks::HandleId::new(999).unwrap();
         assert_eq!(radio.allocate_codemod_station_id(tok_full, |_| true), None);
     }
 
@@ -2870,7 +2874,7 @@ mod tests {
     fn codemod_station_ids_never_leak_into_save_hooks() {
         let mut w = World::new();
         w.init_resource::<Radio>();
-        let tok = fnv_codemod::owned_handles::HandleToken::new(42).unwrap();
+        let tok = crate::codemod_hooks::HandleId::new(42).unwrap();
         let synth = w
             .resource_mut::<Radio>()
             .allocate_codemod_station_id(tok, |_| false)

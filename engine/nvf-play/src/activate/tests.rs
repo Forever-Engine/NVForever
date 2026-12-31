@@ -1,7 +1,6 @@
 //! Targeting, activation and visual sync in a small Bevy app over a hand-built
 //! simulation (forms and references in memory) and physics world (no game data).
 
-mod codemod_companion_tests;
 mod itr_pre_pickup;
 
 use super::*;
@@ -16,6 +15,7 @@ use fnv_sim::refs::{Lock, PlacedRef, Teleport};
 use fnv_sim::{FormStore, RefTable, SimConfig, World};
 use fnv_world::{Cell, WorldIndex};
 
+mod codemod_companion_tests;
 mod creature_onactivate_tests;
 mod crosshair_bars_tests;
 mod crosshair_barricade_tests;
