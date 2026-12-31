@@ -60,6 +60,10 @@ pub(super) const CLOAK: u32 = 10905;
 /// [`crate::repl::Loose::Made`], sent again only to a guest that has this. One without it
 /// reads the repeat as its own pickup and can lose the item, so it is told nothing, as before.
 pub(super) const DROP_REPEATS: u32 = 10368;
+/// A guest's item through a trap's volume (#10904): [`crate::repl::Trap::Crossed`], guest to
+/// host only. Neither side sends it without the feature: a guest's item then sets off no
+/// tripwire, as before.
+pub(super) const CROSSINGS: u32 = 10904;
 const LIMIT: usize = 128;
 const LOCAL: &[Feature] = include!(concat!(env!("OUT_DIR"), "/features.rs"));
 const _: () = assert!(LOCAL.len() <= LIMIT);
@@ -116,6 +120,7 @@ pub fn feature_name(id: u32) -> Option<&'static str> {
         LINE_SOURCES => Some("Spatial Subtitles"),
         CLOAK => Some("Player Cloaks"),
         DROP_REPEATS => Some("Repeated Drop Numbers"),
+        CROSSINGS => Some("Items Through Traps"),
         LISTEN => Some("Listen to Conversation"),
         _ => None,
     }

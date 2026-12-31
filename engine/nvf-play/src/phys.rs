@@ -2217,6 +2217,20 @@ impl PhysState {
     /// [engineering choice: not met yet].
     pub fn repose_ref(&mut self, ctx: &LoadCtx, id: u32, now: f64) {
         let Some(s) = ctx.sim.world.peek(FormId(id)) else { return };
+        // A made item moved from one cell to another (#10902): out of the loaded cells its
+        // collision goes, and in from a cell that is not loaded it gets one, which there was
+        // none to build again from.
+        if FormId(id).is_dynamic() && !fnv_game::ai::is_actor_base(ctx.sim.world.forms, s.base) {
+            let cell = Some(s).filter(|s| dropped::present(s)).and_then(|s| dropped::phys_cell(ctx.d.index, self.worldspace, self.space, s)).filter(|c| self.cells.contains_key(c));
+            if cell != self.ref_cell.get(&id).copied() {
+                let had = self.has_collision(id);
+                self.sync_created(ctx, id, false);
+                if !had || !self.has_collision(id) {
+                    self.repose_pending.remove(&id);
+                    return;
+                }
+            }
+        }
         let single = match self.created.get(&id) {
             Some(cb) => cb.local.filter(|_| cb.dynamic).map(|l| (l, 1.0)),
             None => self.placed_dynamic.get(&id).map(|p| (p.local, p.scale)),

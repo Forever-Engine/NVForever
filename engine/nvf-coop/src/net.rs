@@ -151,6 +151,8 @@ pub const SCENE_CLONES_FEATURE: u32 = features::SCENE_CLONES;
 /// Negotiated optional repeat of a guest's drop numbers after a stream restart
 /// (`engine/nvf-coop/features/drop-repeats.wire`, #10368).
 pub const DROP_REPEATS_FEATURE: u32 = features::DROP_REPEATS;
+/// Negotiated optional items through a trap's volume (`engine/nvf-coop/features/item-crossings.wire`, #10904).
+pub const CROSSINGS_FEATURE: u32 = features::CROSSINGS;
 /// Lock changes and digests name the reference that owns the lock.
 pub const OWN_LOCKS_FEATURE: u32 = features::OWN_LOCKS;
 
