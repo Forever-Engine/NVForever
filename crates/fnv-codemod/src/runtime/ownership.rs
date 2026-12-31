@@ -203,6 +203,7 @@ type StagedSimUpdate = (Option<[f32; 3]>, Option<Vec<u8>>);
 /// restores the registries and drops the events.
 #[derive(Default)]
 struct Transaction {
+    callback_failed: bool,
     weather: crate::surface_weather::Pending,
     undo: Vec<Undo>,
     actions: Vec<ScopeAction>,
@@ -1471,6 +1472,12 @@ impl ScopeState {
         }
     }
 
+    pub(super) fn callback_failed(&mut self, owner: &OwnerScope) {
+        if let Some(tx) = self.open.get_mut(owner) {
+            tx.callback_failed = true;
+        }
+    }
+
     pub(super) fn surface_request(
         &mut self,
         owner: &OwnerScope,
@@ -1495,6 +1502,12 @@ impl ScopeState {
                             phase2a.apply_action(Phase2aAction::Command(command));
                         }
                     }
+                    // Warned callbacks still publish legacy input commands. Only the two
+                    // new holds are discarded, using the same names as the play adapter.
+                    ScopeAction::Phase2b(Phase2bCommand::ConsumeControl { ref control_name, .. })
+                        if transaction.callback_failed
+                            && (control_name.trim().eq_ignore_ascii_case("gunfire")
+                                || control_name.trim().eq_ignore_ascii_case("crosshair")) => {}
                     ScopeAction::Phase2b(command) => {
                         if let Some(phase2b) = &self.phase2b {
                             phase2b.apply_action(Phase2bAction::Command(command));
@@ -2629,6 +2642,17 @@ impl TierScope {
 
     pub(super) fn begin(&self) {
         self.state().begin(&self.owner);
+    }
+
+    /// Light and view requests are published outside the adapter action queue.
+    pub(super) fn commit_gameplay(&self) -> bool {
+        let mut state = self.state();
+        let failed = state
+            .open
+            .get(&self.owner)
+            .is_some_and(|tx| tx.callback_failed);
+        state.commit(&self.owner);
+        !failed
     }
 
     pub(super) fn commit(&self) {
