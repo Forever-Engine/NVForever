@@ -5826,6 +5826,9 @@ Code: `medium_air_compose.rs` and `.wesl` (shader def `AIR_PHYSICAL_HDR`),
   the air grid's passes, and the composite adds it (`picture x A + RGB`). With no lamp and
   no haze the pass is skipped and a 1 x 1 x 1 clear-air texture (0, 0, 0, 1) is bound.
   Lamps alone can open the composite at night and indoors, when the sun's gate is closed.
+  In an interior the air grid's volumes, which this pass needs, are freed 3 s after the entry
+  or after the last lamp left the view, whichever is later (`InteriorDwell`) [design, #5052,
+  #11100].
   - *Which lights* (`collect_air_local_lights`, main world, `PostUpdate`): visible
     `PointLight` and `SpotLight` entities, except the player's flashlight (`PlayerFlashlight`)
     and lights whose `RenderLayers` leave out the world's layer 0 (`light_on_world_layer`;
