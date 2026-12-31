@@ -119,6 +119,11 @@ them, as short records on an optional kind 32 lane ([coop-net-core](coop-net-cor
 - [design] The host's rest already includes the fall and its blow. The guest puts it back
   asleep without lifting or dropping it to fit local ground. A later hit, grab or scripted
   move can move it again. A new destination starts its own half second out of view.
+- A death with no blow on the body (a script's, a poison's) is told nothing more of. Nor is one
+  by a blast of the host's own: it strikes no one part of the body, and this engine does not
+  throw somebody it kills, in single player either, so the body drops where it stood in both
+  games. Only a guest's blast throws somebody it kills on the host. An NPC that a blast knocks
+  down and does not kill is #9904.
 
 ## Knockdowns that throw
 
@@ -143,7 +148,8 @@ them, as short records on an optional kind 32 lane ([coop-net-core](coop-net-cor
   there was a throw to tell. Lost, or told by nobody (a host without
   the tag), the copy falls where it stands and gets up at the host's place, as before. Where it
   comes to rest is always the host's; the two falls may differ a little.
-- A guest's lethal blast uses the death report above. Tag 7 is for knockdowns.
+- Somebody killed by a blast of the host's own is not thrown, so there is none to tell. A
+  guest's lethal blast uses the death report above. Tag 7 is for knockdowns.
 
 ## Not covered
 
