@@ -419,7 +419,12 @@ pub(super) fn process_pair(
         let soft_margin1 = rb1.map_or(0.0, |rb| co1.soft_motion_margin(rb));
         let soft_margin2 = rb2.map_or(0.0, |rb| co2.soft_motion_margin(rb));
         let soft_body_prediction = soft_margin1 + soft_margin2;
-        let contact_skin_sum = contact_skins(co1, co2);
+        // NVForever: unless the pair filter leaves them out.
+        let contact_skin_sum = if solver_flags.contains(SolverFlags::WITHOUT_SKINS) {
+            0.0
+        } else {
+            contact_skins(co1, co2)
+        };
         let soft_ccd_prediction1 = rb1.map(|rb| rb.soft_ccd_prediction()).unwrap_or(0.0);
         let soft_ccd_prediction2 = rb2.map(|rb| rb.soft_ccd_prediction()).unwrap_or(0.0);
         let effective_prediction_distance = if soft_ccd_prediction1 > 0.0
@@ -857,7 +862,7 @@ pub(super) fn process_pair(
                 max_extent,
                 max_drift,
                 apart,
-                skins: contact_skin_sum,
+                skins: contact_skins(co1, co2),
             });
         }
     }

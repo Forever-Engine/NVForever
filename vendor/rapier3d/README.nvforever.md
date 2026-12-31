@@ -104,6 +104,9 @@ no others (`src/pipeline/physics_hooks.rs`, `src/geometry/narrow_phase/pair_upda
   (`crates/fnv-phys/src/sides.rs`, `fit_shell`).
 - A pair's last contact result is not taken over when the skins have changed since; the
   published step did not notice (`ContactRecycleState::skins`).
+- `SolverFlags::WITHOUT_SKINS`: the pair filter can leave the skins out for one pair. A corpse
+  lies on a table itself and a loose cup on the table's shell
+  (`crates/fnv-phys/src/ragdoll.rs`, `RagdollHooks`).
 
 [design] `src/dynamics/island_manager/manager.rs`: `IslandManager::split_sleeping_island_of`
 splits the island of a sleeping body now, if it lost a body or a joint. The published step

@@ -291,6 +291,17 @@ pub fn reuses_pairs() -> bool {
     *ON.get_or_init(|| std::env::var("NVF_PHYS_RAGDOLL_PAIR_REUSE").map_or(true, |v| v.trim() != "0"))
 }
 
+/// How a corpse or a gore piece meets a collider of `other`: on the terrain's shell, but on a
+/// reference's shapes themselves. The references' shells (`crate::sides`) are for the loose
+/// items the level data has lying on them; a corpse held off by them now and then stayed on
+/// its feet against what it stood beside [measured, smoke `severed-corpse-moved-away`].
+fn on_shell(other: Option<Owner>) -> SolverFlags {
+    match other {
+        Some(Owner::Ref { .. }) => SolverFlags::COMPUTE_RIGID_IMPULSES | SolverFlags::WITHOUT_SKINS,
+        _ => SolverFlags::COMPUTE_RIGID_IMPULSES,
+    }
+}
+
 /// Contact filtering for ragdoll colliders (see the module notes).
 pub(crate) struct RagdollHooks<'a> {
     pub ragdolls: &'a BTreeMap<u32, RagdollBodies>,
@@ -313,7 +324,7 @@ impl PhysicsHooks for RagdollHooks<'_> {
         if PhysWorld::is_gore(o1) || PhysWorld::is_gore(o2) {
             let other = if PhysWorld::is_gore(o1) { o2 } else { o1 };
             let alive_or_corpse = matches!(other, Some(Owner::Character { .. } | Owner::Actor { .. })) && !PhysWorld::is_gore(other);
-            return (!alive_or_corpse).then_some(SolverFlags::COMPUTE_RIGID_IMPULSES);
+            return (!alive_or_corpse).then_some(on_shell(other));
         }
         match (rag(c.rigid_body1), rag(c.rigid_body2)) {
             (Some((fa, ia)), Some((fb, ib))) if fa == fb => {
@@ -324,8 +335,8 @@ impl PhysicsHooks for RagdollHooks<'_> {
                 let small = |f: u32| self.ragdolls.get(&f).is_some_and(|r| r.small);
                 (!(small(fa) && small(fb))).then_some(SolverFlags::COMPUTE_RIGID_IMPULSES)
             }
-            (Some(a), None) => self.meets(a, owner(c.collider2)).then_some(SolverFlags::COMPUTE_RIGID_IMPULSES),
-            (None, Some(b)) => self.meets(b, owner(c.collider1)).then_some(SolverFlags::COMPUTE_RIGID_IMPULSES),
+            (Some(a), None) => self.meets(a, o2).then_some(on_shell(o2)),
+            (None, Some(b)) => self.meets(b, o1).then_some(on_shell(o1)),
             (None, None) => Some(SolverFlags::COMPUTE_RIGID_IMPULSES),
         }
     }

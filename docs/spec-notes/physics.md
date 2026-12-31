@@ -1560,7 +1560,10 @@ rules for this are not known; what is seen of it is that items at rest stay at r
   a thinner shell of its own, a negative one where it has less room than the other's), found when it
   or what is round it is added; once it has been clear of everything it has a whole one.
   So nothing is pushed apart that the level data has touching. Ragdolls' and gore's own shapes have no
-  shell; they rest on the statics'. The character controller goes by the same shells as before (§6.2).
+  shell; they meet references without theirs and the ground with its own (`RagdollHooks`, `SolverFlags::WITHOUT_SKINS`): with them a corpse a
+  script had moved stayed on its feet against what stood there in about 6 of 20 runs of smoke
+  `severed-corpse-moved-away`, without them in none of 21 [observed].
+  The character controller goes by the same shells as before (§6.2).
   **`NVF_PHYS_SHELLS=0`** (read once) takes them away again.
 
 It is for references' loose bodies. Corpses' limbs have a rule of their own under the same switch

@@ -274,6 +274,27 @@ fn a_figure_falls_and_comes_to_rest_on_the_ground() {
     assert!((n[0].translation[0] - 100.0).abs() < 80.0 && (n[0].translation[1] - 100.0).abs() < 120.0, "{:?}", n[0].translation);
 }
 
+/// References have shells for the loose things on them. A corpse falls on a platform with one
+/// just as on a platform without.
+#[test]
+fn a_corpse_lies_on_a_thing_itself_not_on_its_shell() {
+    let fall = |shell: f32| {
+        let mut w = ground();
+        let mut top = body("top", Shape::Box { half_extents: [150.0, 150.0, 10.0] }, 0.0, [0.0; 3]).object;
+        (top.motion, top.layer, top.shell) = (Motion::Static, layers::STATIC, shell);
+        w.add_ref(&RefPose { form_id: 1, position: [100.0, 100.0, 40.0], rotation: ID, scale: 1.0 }, &[top]);
+        let (_, _, slept) = drop_figure(&mut w, 0x10, [100.0, 100.0, 56.0], 20.0);
+        assert!(slept, "the figure comes to rest");
+        nodes(&w, 0x10).iter().map(|n| n.translation).collect::<Vec<_>>()
+    };
+    let (bare, shelled) = (fall(0.0), fall(3.0));
+    assert!(bare.iter().all(|p| p[2] > 50.0 && p[2] < 95.0), "{bare:?}");
+    // (Not to the last bit: the shell makes the pair known a little earlier.)
+    for (b, s) in bare.iter().zip(&shelled) {
+        assert!((0..3).all(|k| (b[k] - s[k]).abs() < 0.5), "{b:?} on the bare platform, {s:?} on the one with a shell");
+    }
+}
+
 #[test]
 fn falls_repeat_exactly() {
     let run = || {

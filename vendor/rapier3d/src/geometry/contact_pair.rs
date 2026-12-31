@@ -23,6 +23,9 @@ bitflags::bitflags! {
         /// The constraint solver will take this contact manifold into
         /// account for force computation between two rigid colliders.
         const COMPUTE_RIGID_IMPULSES = 0b001;
+        /// NVForever: the colliders' contact skins do not count for this pair: it meets on the
+        /// bare shapes.
+        const WITHOUT_SKINS = 0b010;
         // TODO: add a COMPUTE_SOFT_IMPULSES flag too?
     }
 }
