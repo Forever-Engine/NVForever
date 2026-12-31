@@ -182,7 +182,15 @@ conditions are run on.
   starts at once, heard or not, and interrupts the line on the air, whose end script
   then does not run [design]. A call while the station is still saying a conversation's
   line is not taken [design: the NCR quest asks every ten seconds and its first line
-  lasts 12 s]. Afterwards a broadcasting station starts again from RadioHello, a silent
+  lasts 12 s]. Nor is a call on a station whose every transmitter is disabled, and it is
+  not kept for later: none of its lines' result scripts run (#10215) [hypothesis: the
+  station talks "like normal dialogue conversations", a disabled actor starts none
+  (documented: StartConversation), and a disabled station cannot be tuned to (documented:
+  PipBoyRadio); observer check 10215-disabled-station-conversation]. Before, Anchorage's Outcast signal, placed
+  Initially Disabled, talked within a minute of a new TTW game and its last line started
+  Aiding the Outcasts [observed: NVForever's log, #10215]. Not changed: the continuous
+  programme of a disabled station heard from a receiver (§8), and a conversation begun
+  before the station was disabled. Afterwards a broadcasting station starts again from RadioHello, a silent
   one falls silent [documented: "return to generating looping broadcasts as before"].
   A station that stops broadcasting finishes the line it is saying [design: some lines
   stop their own station in their begin script].
@@ -333,7 +341,7 @@ conditions are run on.
   tuned to <station> playing <file> [from <s> s]`, `radio: <receiver> (<station>)
   switched on|off`, `radio: <receiver> (<station>) is destroyed: silent`,
   `radio: <station> starts a conversation (StartRadioConversation)`, `… ends its
-  conversation[: silent]`, `pipboy radio: …`, and at the end `radio summary: N receivers
+  conversation[: silent]`, `radio: <station> is disabled: StartRadioConversation not taken`, `pipboy radio: …`, and at the end `radio summary: N receivers
   heard, N songs started, N DJ lines, …; receivers switched N times, N on at exit (N
   more start on)` and `pipboy radio summary: …`.
 - Smoke test (CLAUDE.md): the Prospector Saloon with the jukebox switched off at 20 s
@@ -407,12 +415,15 @@ No texts are printed.
   attenuation, DJ lines at full level, as for receivers. The station's programme is the
   one its receivers play (§6).
 - **The music** (#3311): while the Pip-Boy plays its station (received here, the
-  Radio volume above 0, not held by the Esc menu, a line or song of the station tuned
-  heard above zero level now or within 8 s), the place's music
-  is turned down to silence and fades back in, where it has got to, when it stops;
-  static alone leaves the music alone, battle music still plays over the radio, and
-  world receivers do not turn the music down [hypothesis: observer check 266; design:
-  the 8 s hold; audio.md §13.2 item 9]. With Play Music off the Pip-Boy's songs are
+  Radio volume above 0, a line or song of the station tuned heard above zero level now
+  or within 8 s; also while the Esc menu has paused it), the place's music and battle
+  music are turned down to silence and fade back in, where they have got to, when it
+  stops; static alone leaves the music alone, and
+  world receivers do not turn the music down. The silence, in fights and the Esc menu
+  too, is the original's [observed: p320]; there the place's track then starts again from
+  its beginning, and the station goes on in the Esc menu, which pauses ours [observed:
+  p320]. The rest [hypothesis: observer check 266; design: the 8 s hold; audio.md §13.2
+  item 9]. With Play Music off the Pip-Boy's songs are
   silent (§6), so they do not count as heard here; the music is silent then anyway.
 - **Through a loading screen** (#8039): behind the screen of a travel (a door, fast
   travel, a script moving the player, a seamless door's black) the Pip-Boy goes on with

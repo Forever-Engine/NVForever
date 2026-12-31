@@ -855,6 +855,38 @@ fn unprefixed_and_prefixed_rads_per_second_resolve_and_allow_plugin_override() {
     assert_eq!(overridden.get_string("HUDMainMenu/RadsPrefixed/string").as_deref(), Some("RAD/S"));
 }
 
+/// Two unprefixed names side by side in a trait of the mod's own, copied into `<string>`,
+/// with the value placed from the label's width (the shape of the Wait menu's needs row in
+/// Sleep Wait Hardcore Needs, Nexus #85148).
+#[test]
+fn a_word_and_its_colon_read_as_a_short_label_and_a_plugin_still_wins() {
+    struct Files {
+        mem: MemSource,
+        strings: crate::GameStrings,
+    }
+    impl Source for Files {
+        fn read(&self, path: &str) -> Option<Vec<u8>> {
+            self.mem.read(path)
+        }
+        fn game_string(&self, name: &str) -> Option<String> {
+            self.strings.get(name)
+        }
+    }
+    let label = |settings: Vec<(&str, &str)>| {
+        let mem = MemSource::default().with(
+            "menus/needs.xml",
+            r#"<menu name="N"><rect name="Need"><_label> &SStatsH20Abbrev;&sKBColon; </_label>
+  <text name="Label"> <string> <copy src="parent()" trait="_label" /> </string> </text></rect></menu>"#,
+        );
+        let mut ui = Ui::new();
+        ui.load_menu(&Files { mem, strings: crate::GameStrings::from_settings(settings) }, "menus/needs.xml").unwrap();
+        ui.update();
+        ui.get_string("N/Need/Label/string")
+    };
+    assert_eq!(label(vec![]).as_deref(), Some("H2O:"));
+    assert_eq!(label(vec![("SKBCOLON", " -")]).as_deref(), Some("H2O -"));
+}
+
 #[test]
 fn mem_source_game_strings_ignore_case_and_unknown_names_read_empty() {
     // [observed: menu-xml.md §2.4] lookup ignores case; an unknown name is empty text.
@@ -2943,4 +2975,30 @@ fn a_feed_rows_trait_inside_a_tile_level_add_is_kept_on_the_row() {
     assert_eq!(ui.get_string("Feed/Row1/Attacker/string").as_deref(), Some("Raider"));
     assert!(!ui.warnings.iter().any(|w| w.contains("is no operator")), "{:?}", ui.warnings);
     assert!(ui.warnings.iter().any(|w| w.contains("<_KF_Attacker> inside <add>")), "{:?}", ui.warnings);
+}
+
+#[test]
+fn alpha_and_brightness_operators_without_a_copy_start_from_the_default() {
+    let src = MemSource::default().with(
+        "start.xml",
+        r#"<menu name="M">
+  <text name="Dim"><brightness><mul>0.8</mul></brightness><alpha><mul>0.5</mul></alpha></text>
+  <image name="Pic"><Brightness><sub>55</sub></Brightness></image>
+  <text name="Copied"><brightness><copy>100</copy><mul>0.5</mul></brightness></text>
+  <text name="Nested"><brightness><copy>10</copy><add><add>5</add></add></brightness></text>
+  <rect name="Box"><alpha><add>40</add></alpha></rect>
+  <text name="Placed"><x><add>15</add></x><_brightness><mul>2</mul></_brightness></text>
+</menu>"#,
+    );
+    let mut ui = Ui::new();
+    ui.load_menu(&src, "start.xml").unwrap();
+    ui.update();
+    let f = |path: &str| ui.get_float(&format!("M/{path}")).unwrap();
+    assert_eq!((f("Dim/brightness"), f("Dim/alpha")), (204.0, 127.5));
+    assert_eq!(f("Pic/brightness"), 200.0);
+    // A `<copy>` first, a nested list, a kind without the default and other traits: as before.
+    assert_eq!(f("Copied/brightness"), 50.0);
+    assert_eq!(f("Nested/brightness"), 15.0);
+    assert_eq!(f("Box/alpha"), 40.0);
+    assert_eq!((f("Placed/x"), f("Placed/_brightness")), (15.0, 0.0));
 }

@@ -65,7 +65,7 @@ use bevy::prelude::*;
 use crate::pad::binding::PadBinding;
 use crate::pad::resolver::VirtualButton;
 use crate::pad::PadInput;
-use fnv_install::{guard_write, ini_get, ini_set};
+use fnv_install::{ini_get, ini_set};
 use std::path::Path;
 
 /// The game's controls, in the INI's order.
@@ -1947,16 +1947,8 @@ fn store(world: &World) {
 }
 
 fn write(path: &Path, b: &Bindings) -> Result<(), String> {
-    guard_write(path, None).map_err(|e| e.to_string())?;
-    let old = match std::fs::read_to_string(path) {
-        Ok(t) => t,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
-        Err(e) => return Err(format!("{}: {e}", path.display())),
-    };
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    }
-    std::fs::write(path, with_controls(&old, b)).map_err(|e| format!("{}: {e}", path.display()))
+    let b = b.clone();
+    crate::ini_file::edit(path, "controls", move |old| with_controls(old, &b))
 }
 
 /// A text field has the keyboard this frame (the settings page's search while it is open,
@@ -2071,7 +2063,7 @@ pub struct ControlInput<'w, 's> {
     pub live_tool: Option<Res<'w, crate::live_tool::LiveTool>>,
     /// A screen in the world has its controls' keys and buttons ([`AskHold`]), paired with
     /// Code Mods 0.2 per-frame vanilla control intercepts ([`ControlConsumeState`]).
-    pub ask: (Option<Res<'w, AskHold>>, Option<Res<'w, crate::codemod_p2b::ControlConsumeState>>),
+    pub ask: (Option<Res<'w, AskHold>>, Option<Res<'w, crate::codemod_hooks::ControlConsumeState>>),
     /// The vanity camera's double tap on the keyboard ([`KeyTaps`]).
     pub taps: Option<Res<'w, KeyTaps>>,
     /// The controller's classic V.A.T.S. screen holds its own buttons
@@ -2394,7 +2386,8 @@ pub(crate) fn pad_control_held(b: &Bindings, c: Control, resolver: Option<&crate
         return v.pressed;
     }
     match b.pad_binding(c) {
-        Some(PadBinding::Press(p)) => pad_binding_held(Some(p), pads, sticks),
+        Some(PadBinding::Press(PadInput::Button(x))) => pads.iter_without_script_block().any(|g| g.pressed(x)),
+        Some(PadBinding::Press(PadInput::Stick(d))) => sticks.is_some_and(|s| s.pressed(d) && pads.iter_without_script_block().any(|g| d.amount(g.left_stick()) >= crate::pad::STICK_PRESS)),
         _ => false,
     }
 }

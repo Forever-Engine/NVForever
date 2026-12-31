@@ -471,6 +471,86 @@ fn enable_button_clears_only_selected_bits() {
 }
 
 #[test]
+fn disable_trigger_keeps_script_trigger_events_active() {
+    let f = fixture();
+    let mut g = game(&f);
+    q(
+        &mut g,
+        r#"
+        SetOnTriggerDownEventHandler (Begin Function {int iTrig}
+            PlayerREF.AuxVarSetFlt "*tr_dn_l" ((PlayerREF.AuxVarGetFlt "*tr_dn_l") + 1)
+        End) 1 0
+        SetOnTriggerUpEventHandler (Begin Function {int iTrig}
+            PlayerREF.AuxVarSetFlt "*tr_up_l" ((PlayerREF.AuxVarGetFlt "*tr_up_l") + 1)
+        End) 1 0
+        SetOnTriggerDownEventHandler (Begin Function {int iTrig}
+            PlayerREF.AuxVarSetFlt "*tr_dn_r" ((PlayerREF.AuxVarGetFlt "*tr_dn_r") + 1)
+        End) 1 1
+        SetOnTriggerUpEventHandler (Begin Function {int iTrig}
+            PlayerREF.AuxVarSetFlt "*tr_up_r" ((PlayerREF.AuxVarGetFlt "*tr_up_r") + 1)
+        End) 1 1
+        "#,
+    );
+    let counts = |g: &mut Game| {
+        (
+            n(g, r#"PlayerREF.AuxVarGetFlt "*tr_dn_l""#) as i32,
+            n(g, r#"PlayerREF.AuxVarGetFlt "*tr_up_l""#) as i32,
+            n(g, r#"PlayerREF.AuxVarGetFlt "*tr_dn_r""#) as i32,
+            n(g, r#"PlayerREF.AuxVarGetFlt "*tr_up_r""#) as i32,
+        )
+    };
+
+    // 1) Press left trigger while enabled -> fires L down once.
+    g.set_pad_triggers(0.9, 0.0);
+    assert_eq!(counts(&mut g), (1, 0, 0, 0));
+
+    // 2) Held-disable: disabling physically held L trigger must NOT synthesize fake triggerup.
+    q(&mut g, "DisableTrigger 0");
+    g.set_pad_triggers(0.9, 0.0);
+    assert_eq!(counts(&mut g), (1, 0, 0, 0));
+
+    // 3) Held-enable: re-enabling still-held L trigger must NOT synthesize fake triggerdown.
+    q(&mut g, "EnableTrigger 0");
+    g.set_pad_triggers(0.9, 0.0);
+    assert_eq!(counts(&mut g), (1, 0, 0, 0));
+
+    // 4) While disabled, scripts still register trigger input (GetLeftTrigger and trigger events).
+    q(&mut g, "DisableTrigger 0");
+    g.set_pad_triggers(0.0, 0.0);
+    assert_eq!(counts(&mut g), (1, 1, 0, 0));
+    g.set_pad_triggers(0.9, 0.0);
+    assert_eq!(counts(&mut g), (2, 1, 0, 0));
+    assert!((n(&mut g, "GetLeftTrigger") - 0.9).abs() < 1e-4);
+    g.set_pad_triggers(0.0, 0.0);
+    assert_eq!(counts(&mut g), (2, 2, 0, 0));
+    q(&mut g, "EnableTrigger 0");
+    g.set_pad_triggers(0.0, 0.0);
+    assert_eq!(counts(&mut g), (2, 2, 0, 0));
+
+    // 5) Right trigger independence: physical edges and script HoldTrigger/ReleaseTrigger
+    //    both drive trigger events while disabled.
+    q(&mut g, "DisableTrigger 1");
+    g.set_pad_triggers(0.0, 0.9);
+    g.set_pad_triggers(0.0, 0.0);
+    assert_eq!(counts(&mut g), (2, 2, 1, 1));
+    q(&mut g, "HoldTrigger 1");
+    g.set_pad_triggers(0.0, 0.0);
+    assert_eq!(counts(&mut g), (2, 2, 2, 1));
+    q(&mut g, "ReleaseTrigger 1");
+    g.set_pad_triggers(0.0, 0.0);
+    assert_eq!(counts(&mut g), (2, 2, 2, 2));
+    q(&mut g, "EnableTrigger 1");
+
+    // 6) Session reset: fresh Game starts with triggers enabled.
+    let mut fresh = game(&f);
+    q(&mut fresh, "DisableTrigger 0\nDisableTrigger 1");
+    assert_eq!(n(&mut fresh, "IsTriggerDisabled 0"), 1.0);
+    let mut reloaded = game(&f);
+    assert_eq!(n(&mut reloaded, "IsTriggerDisabled 0"), 0.0);
+    assert_eq!(n(&mut reloaded, "IsTriggerDisabled 1"), 0.0);
+}
+
+#[test]
 fn attack_damage_override_reaches_script_calculation() {
     let f = fixture();
     let mut g = game(&f);
@@ -479,8 +559,151 @@ fn attack_damage_override_reaches_script_calculation() {
     q(&mut g, "SetAttackDamage 32 CalcGun");
     assert_eq!(n(&mut g, "GetAttackDamage CalcGun"), 32.0);
     assert_eq!(n(&mut g, "GetCalculatedWeaponDamage CalcGun"), 24.0);
-    // Known limitation: the simulation still sees the original weapon damage.
+    // Authored winning record stays untouched while the simulation effective weapon damage reflects the session override.
     assert_eq!(g.world.forms.item(FormId(WEAP_CALC)).unwrap().weapon_damage, Some(20.0));
+    assert_eq!(g.world.effective_weapon_damage(FormId(WEAP_CALC)), Some(32.0));
+    // A fresh session (reload) restores the authored winning record damage.
+    let fresh = game(&f);
+    assert_eq!(fresh.world.effective_weapon_damage(FormId(WEAP_CALC)), Some(20.0));
+}
+
+#[test]
+fn attack_damage_override_drives_rearm_combat_style_explosion_clones_and_reload() {
+    const FIGHTER_NPC: u32 = 0x0B10;
+    const FIGHTER_REF: u32 = 0x0B11;
+    const EXPL_TEST: u32 = 0x0B12;
+    const PROJ_EXPL: u32 = 0x0B13;
+    const WEAP_LOW: u32 = 0x0B14;
+    const WEAP_HIGH: u32 = 0x0B15;
+    const WEAP_PROJ: u32 = 0x0B16;
+    const WEAP_FISTS: u32 = 0x0B17;
+    const CELL_SIM: u32 = 0x0B18;
+
+    let make_weap = |fid: u32, name: &str, base_dmg: i16, anim_type: u32, skill: u32, proj: u32| {
+        let data = [100i32.to_le_bytes().to_vec(), 100i32.to_le_bytes().to_vec(), f32b(2.0), base_dmg.to_le_bytes().to_vec(), vec![10]].concat();
+        let mut dnam = vec![0u8; 204];
+        dnam[0..4].copy_from_slice(&anim_type.to_le_bytes());
+        dnam[36..40].copy_from_slice(&proj.to_le_bytes());
+        dnam[88..92].copy_from_slice(&2.0f32.to_le_bytes());
+        dnam[104..108].copy_from_slice(&skill.to_le_bytes());
+        edid(b"WEAP", fid, name, &[sub(b"MODL", z("weapons\\test.nif")), sub(b"DATA", data), sub(b"DNAM", dnam)])
+    };
+
+    let mut expl_data = vec![0u8; 52];
+    expl_data[4..8].copy_from_slice(&40.0f32.to_le_bytes()); // damage = 40
+    expl_data[8..12].copy_from_slice(&128.0f32.to_le_bytes()); // radius = 128
+    let expl = edid(b"EXPL", EXPL_TEST, "OwnDmgExpl", &[sub(b"DATA", expl_data)]);
+
+    let mut proj_data = vec![0u8; 84];
+    proj_data[0..2].copy_from_slice(&0x0002u16.to_le_bytes()); // Explosion flag (bit 1)
+    proj_data[2..4].copy_from_slice(&1u16.to_le_bytes()); // Missile
+    proj_data[12..16].copy_from_slice(&2000.0f32.to_le_bytes()); // range
+    proj_data[36..40].copy_from_slice(&EXPL_TEST.to_le_bytes()); // explosion FormID
+    let proj = edid(b"PROJ", PROJ_EXPL, "OwnDmgProj", &[sub(b"DATA", proj_data)]);
+
+    let npcs = [
+        edid(b"NPC_", 0x7, "Player", &[sub(b"ACBS", acbs(0, 1, 0, 0))]),
+        edid(b"NPC_", FIGHTER_NPC, "OwnDmgFighter", &[sub(b"ACBS", acbs(0, 5, 0, 0))]),
+    ]
+    .concat();
+    let weaps = [
+        make_weap(WEAP_LOW, "OwnWeapLow", 10, 3, 41, 0),
+        make_weap(WEAP_HIGH, "OwnWeapHigh", 30, 3, 41, 0),
+        make_weap(WEAP_PROJ, "OwnWeapProj", 12, 3, 41, PROJ_EXPL),
+        make_weap(WEAP_FISTS, "Fists", 5, 0, 45, 0),
+    ]
+    .concat();
+    let cell = record(b"CELL", 0, CELL_SIM, &[sub(b"EDID", z("OwnDmgCell")), sub(b"DATA", vec![1])]);
+    let refs = [
+        record(b"ACHR", 0x400, 0x14, &[sub(b"EDID", z("PlayerREF")), sub(b"NAME", u32s(&[0x7])), sub(b"DATA", vec![0; 24])]),
+        record(b"ACHR", 0, FIGHTER_REF, &[sub(b"EDID", z("OwnDmgFighterRef")), sub(b"NAME", u32s(&[FIGHTER_NPC])), sub(b"DATA", vec![0; 24])]),
+    ]
+    .concat();
+    let children = group(CELL_SIM.to_le_bytes(), 6, &group(CELL_SIM.to_le_bytes(), 8, &refs));
+
+    let bytes = [
+        tes4(),
+        top(b"NPC_", &npcs),
+        top(b"EXPL", &expl),
+        top(b"PROJ", &proj),
+        top(b"WEAP", &weaps),
+        top(b"CELL", &group(0i32.to_le_bytes(), 2, &group(0i32.to_le_bytes(), 3, &[cell, children].concat()))),
+    ]
+    .concat();
+
+    let plugins = vec![Plugin::parse(&bytes, "OwnAttackDmgSim.esm".into()).unwrap()];
+    let lo = LoadOrder::new(&plugins).unwrap();
+    let schema = Schema::load_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../../schemas/fnv")).unwrap();
+    let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../schemas/script/functions.json");
+    let json: Json = serde_json::from_str(&std::fs::read_to_string(&p).unwrap()).unwrap();
+    let functions = FunctionTable::load(&p).unwrap();
+    let forms = FormStore::build(&lo, &schema);
+    let refs_tbl = RefTable::build(&lo, &schema);
+    let data = GameData::build(&lo, &schema, functions, &json, &refs_tbl);
+    let mut g = fnv_extender::new_game(&data, World::new(&forms, &refs_tbl, SimConfig::default()), GameConfig { strict: true, ..Default::default() });
+
+    let fighter = FormId(FIGHTER_REF);
+    g.world.add_item(fighter, FormId(WEAP_LOW), 1).unwrap();
+    g.world.add_item(fighter, FormId(WEAP_HIGH), 1).unwrap();
+
+    // 1) Actual AI weapon selection (rearm::best_carried) picks WeapHigh (30 > 10), then switches to WeapLow
+    //    after SetAttackDamage 60.9 (integer-truncated to 60 matching script_weapon_stats.rs).
+    assert_eq!(g.best_carried(fighter).map(|(w, _, _)| w), Some(FormId(WEAP_HIGH)));
+    q(&mut g, "SetAttackDamage 60.9 OwnWeapLow");
+    assert_eq!(g.world.effective_weapon_damage(FormId(WEAP_LOW)), Some(60.0));
+    assert_eq!(g.best_carried(fighter).map(|(w, _, _)| w), Some(FormId(WEAP_LOW)));
+
+    // 2) combat_style::bare_hands_dps consumes SetAttackDamage on Fists.
+    let dps_before = g.bare_hands_dps(fighter);
+    q(&mut g, "SetAttackDamage 25 Fists");
+    let dps_after = g.bare_hands_dps(fighter);
+    assert!(dps_after > dps_before + 4.0, "bare_hands_dps must rise with Fists SetAttackDamage: {dps_before} -> {dps_after}");
+
+    // 3) Derived projectile/explosion weapon_choice_damage is preserved when overriding base damage.
+    assert_eq!(g.world.effective_weapon_damage(FormId(WEAP_PROJ)), Some(52.0)); // 12 base + 40 explosion
+    q(&mut g, "SetAttackDamage 20 OwnWeapProj");
+    assert_eq!(g.world.effective_weapon_damage(FormId(WEAP_PROJ)), Some(60.0)); // 20 base + 40 explosion
+    // Even with base damage 0, the projectile explosion weapon remains usable (40.0) in rearm::weapon_rank.
+    q(&mut g, "SetAttackDamage 0 OwnWeapProj");
+    assert_eq!(g.world.effective_weapon_damage(FormId(WEAP_PROJ)), Some(40.0));
+    assert!(g.weapon_rank(fighter, FormId(WEAP_PROJ), 1.0, true).is_some());
+
+    // 4) Zero damage on a non-projectile weapon disqualifies it from rearm::weapon_rank (!can_hurt).
+    q(&mut g, "SetAttackDamage 0 OwnWeapLow");
+    assert_eq!(g.world.effective_weapon_damage(FormId(WEAP_LOW)), Some(0.0));
+    assert!(g.weapon_rank(fighter, FormId(WEAP_LOW), 1.0, true).is_none());
+
+    // 5) Per-field clone inheritance: an unrelated weight override on a clone must NOT hide origin's scripted damage.
+    let XVal::Ref(clone_raw) = q(
+        &mut g,
+        r#"
+        ref rClone = TempCloneForm OwnWeapLow 0
+        SetWeight 1.5 rClone
+        SetAttackDamage 45 OwnWeapLow
+        SetFunctionValue rClone
+        "#,
+    ) else {
+        panic!("expected clone ref");
+    };
+    let clone_id = FormId(clone_raw);
+    assert_eq!(g.world.effective_weight(clone_id), Some(1.5));
+    assert_eq!(g.world.effective_weapon_damage(clone_id), Some(45.0));
+    // Overriding damage on the clone itself overrides only the clone.
+    g.run_query(
+        "Begin Function {}\nref rC = GetSelf\nSetAttackDamage 70 rC\nEnd\n",
+        RunCtx { self_ref: Some(clone_id), ..Default::default() },
+    )
+    .unwrap();
+    assert_eq!(g.world.effective_weapon_damage(clone_id), Some(70.0));
+    assert_eq!(g.world.effective_weapon_damage(FormId(WEAP_LOW)), Some(45.0));
+
+    // 6) Save/restore (fresh session reload) restores authored winning record damages & AI selection.
+    let snap = g.world.snapshot();
+    let restored_world = World::restore(&forms, &refs_tbl, &snap).unwrap();
+    let mut fresh = fnv_extender::new_game(&data, restored_world, GameConfig { strict: true, ..Default::default() });
+    assert_eq!(fresh.world.effective_weapon_damage(FormId(WEAP_LOW)), Some(10.0));
+    assert_eq!(fresh.world.effective_weapon_damage(FormId(WEAP_PROJ)), Some(52.0));
+    assert_eq!(fresh.best_carried(fighter).map(|(w, _, _)| w), Some(FormId(WEAP_HIGH)));
 }
 
 #[test]

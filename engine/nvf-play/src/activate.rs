@@ -333,9 +333,9 @@ pub(crate) fn find_target(
     combat: Option<Res<crate::combat::Combat>>,
     place: PickPlace,
     (mut p2b_hooks, p2c, p3b, location): (
-        Option<ResMut<crate::codemod_p2b::Phase2bEventQueue>>,
-        Option<Res<crate::codemod_p2c::Phase2cBridge>>,
-        Option<Res<crate::codemod_p3b::Phase3bBridge>>,
+        Option<ResMut<crate::codemod_hooks::Phase2bEventQueue>>,
+        Option<Res<crate::codemod_hooks::CodemodDialogueHooks>>,
+        Option<Res<crate::codemod_hooks::CodemodWorldHooks>>,
         Option<Res<crate::Location>>,
     ),
 ) {
@@ -367,7 +367,7 @@ pub(crate) fn find_target(
     let _ = picker;
     if let (Some(ref mut t), Some(ref bridge2c)) = (&mut new, &p2c) {
         let base_id = sim.base_of(t.form_id).map(|f| f.0);
-        if let Some(prompt) = bridge2c.activator_prompt(t.form_id, base_id) {
+        if let Some(prompt) = bridge2c.0.activator_prompt(t.form_id, base_id) {
             t.name = prompt.prompt_text;
             t.action = Action::Custom(prompt.verb);
         }
@@ -377,9 +377,9 @@ pub(crate) fn find_target(
         let cur_interior = location.as_deref().and_then(|l| l.interior);
         let picked_ref = new.as_ref().map(|t| t.form_id);
         let picked_bridge_ref = picked_ref
-            .and_then(|id| p2c.as_deref().map(|b| b.resolve_bridge_ref(id)))
+            .and_then(|id| p2c.as_deref().map(|b| b.0.resolve_bridge_ref(id)))
             .filter(|&b| Some(b) != picked_ref);
-        if let Some(portal) = bridge3b.find_targeted_portal(
+        if let Some((form_id, prompt_text, distance)) = bridge3b.0.find_targeted_portal(
             cur_interior,
             eye,
             dir,
@@ -388,10 +388,10 @@ pub(crate) fn find_target(
             picked_bridge_ref,
         ) {
             new = Some(Targeted {
-                form_id: portal.form_id,
-                name: portal.prompt_text,
+                form_id,
+                name: prompt_text,
                 action: Action::Custom("Open".into()),
-                distance: portal.distance,
+                distance,
                 source: Source::Bounds,
                 crime: false,
                 empty: false,
@@ -403,7 +403,7 @@ pub(crate) fn find_target(
             if let (Some(loc), Some(p)) = (place.location.as_deref(), phys.as_deref_mut()) {
                 let origin = player.eye();
                 if let Some((form_id, name, verb, distance)) =
-                    bridge3b.pick_interaction(*loc, eye, dir, REACH, |at| {
+                    bridge3b.0.pick_interaction(*loc, eye, dir, REACH, &mut |at| {
                         let delta = Vec3::from_array(at) - Vec3::from_array(origin);
                         let mut filter = p
                             .player
@@ -472,7 +472,7 @@ struct TargetPicker<'a,'w,'s>{
     bindings: Option<&'a crate::bindings::Bindings>,
     /// The place picks keep to ([`PickPlace::here`]).
     here:Option<crate::Location>,
-    p2b_hooks: Option<&'a mut crate::codemod_p2b::Phase2bEventQueue>,
+    p2b_hooks: Option<&'a mut crate::codemod_hooks::Phase2bEventQueue>,
 }
 impl TargetPicker<'_,'_,'_>{
     fn at(&mut self,eye:[f32;3],dir:[f32;3],publish_crosshair:bool)->(Option<Targeted>, Option<String>){
@@ -821,13 +821,15 @@ impl TargetPicker<'_,'_,'_>{
         let empty = holds_nothing(game, sim, form_id, &action);
         Targeted { form_id, name, action, distance, source, crime, empty, through }
     });
-    // Open water met before anything solid, and nearer than the target picked, is drunk
-    // from (#8372): what floats above the surface or stands in front of it keeps the
-    // crosshair [hypothesis: the original's crosshair can be on cell water, GECK wiki
-    // GetCrosshairRefEx; that something sunk under the surface yields to the water is
-    // ours]. GetCrosshairRef stays the collision hit above.
+    // Open water met before anything solid is drunk from (#8372) when nothing the player
+    // can use is under the crosshair: what floats above the surface or stands in front of
+    // it keeps the crosshair, and so does something usable sunk under it, a bear trap in a
+    // river (#10996) [observed: the original, 2026-12-31, two traps and a bottle 5 to 59 units
+    // under Zion's river, activators.md §9.1; hypothesis: a body or a container too, observer
+    // check 10996-body-and-large-activator-in-water]. A name alone or a hostile actor under the surface
+    // yields to the water. GetCrosshairRef stays the collision hit above.
     let chosen = match (water, script.as_deref_mut().and_then(|s| s.rt.as_mut())) {
-        (Some((id, distance)), Some(rt)) if raw_hit.is_none_or(|h| distance < h.distance) && chosen.as_ref().is_none_or(|c| distance < c.distance) => {
+        (Some((id, distance)), Some(rt)) if raw_hit.is_none_or(|h| distance < h.distance) && chosen.as_ref().is_none_or(|c| distance < c.distance && matches!(c.action, Action::Name | Action::Hostile)) => {
             water_target(rt, sim, id, distance).or(chosen)
         }
         _ => chosen,
@@ -1353,7 +1355,7 @@ pub(crate) fn activate(
     script: Option<ResMut<crate::script::ScriptState>>,
     locks: Option<Res<crate::control::ControlLocks>>,
     stats: Option<ResMut<crate::control::LockStats>>,
-    (mut mines, mut disarm_rolls, mut hold, mut used, (match_tables, match_extra, p2c, p3b, player), mut bottles, mut keys_used, mut sips, (mut staged, location, staged_phys, real, crossing_hold, idle_hold)): (Option<ResMut<crate::mines::Mines>>, Local<u64>, Local<Option<(u32, f32, bool)>>, Option<ResMut<Messages<crate::ItemUsed>>>, (Option<Res<crate::coop_tables::Tables>>, Option<Res<crate::extra_games::ExtraGames>>, Option<Res<crate::codemod_p2c::Phase2cBridge>>, Option<Res<crate::codemod_p3b::Phase3bBridge>>, Option<Res<Player>>), Option<MessageWriter<crate::drink_world::BottleUsed>>, Option<MessageWriter<crate::lockpick::KeyUsed>>, Local<SipPace>, SeamlessDoor),
+    (mut mines, mut disarm_rolls, mut hold, mut used, (match_tables, match_extra, p2c, p3b, player), mut bottles, mut keys_used, mut sips, (mut staged, location, staged_phys, real, crossing_hold, idle_hold)): (Option<ResMut<crate::mines::Mines>>, Local<u64>, Local<Option<(u32, f32, bool)>>, Option<ResMut<Messages<crate::ItemUsed>>>, (Option<Res<crate::coop_tables::Tables>>, Option<Res<crate::extra_games::ExtraGames>>, Option<Res<crate::codemod_hooks::CodemodDialogueHooks>>, Option<Res<crate::codemod_hooks::CodemodWorldHooks>>, Option<Res<Player>>), Option<MessageWriter<crate::minigame_hooks::BottleUsed>>, Option<MessageWriter<crate::lockpick::KeyUsed>>, Local<SipPace>, SeamlessDoor),
 ) {
     // A reference queued by a lock just opened, or by the perks' choice list answered
     // with the default action: activated as if E were pressed on it.
@@ -1511,8 +1513,8 @@ pub(crate) fn activate(
     }
     // Code Mods 0.3 Pillar 2 (`world-builder`): `[E]` Zero-ESP door portal transition.
     if let Some(ref bridge3b) = p3b {
-        if (fnv_codemod::phase3b::CODEMOD_DOOR_PORTAL_FORM_BASE
-            ..fnv_codemod::phase3b::CODEMOD_DOOR_PORTAL_FORM_END)
+        if (crate::codemod_hooks::consts::CODEMOD_DOOR_PORTAL_FORM_BASE
+            ..crate::codemod_hooks::consts::CODEMOD_DOOR_PORTAL_FORM_END)
             .contains(&t.form_id)
         {
             let loc = location.as_deref().copied().unwrap_or(crate::Location {
@@ -1520,7 +1522,7 @@ pub(crate) fn activate(
                 interior: None,
             });
             if let Some(p) = player.as_deref() {
-                if bridge3b.activate_interaction(t.form_id, loc, p.eye(), REACH) {
+                if bridge3b.0.activate_interaction(t.form_id, loc, p.eye(), REACH) {
                     return;
                 }
             }
@@ -1529,7 +1531,7 @@ pub(crate) fn activate(
                 .map(|p| (p.feet, p.heading.to_degrees()))
                 .unwrap_or(([0.0; 3], 0.0));
             if let Some(dest_travel) =
-                bridge3b.activate_portal(t.form_id, loc, feet, heading_deg)
+                bridge3b.0.activate_portal(t.form_id, loc, feet, heading_deg)
             {
                 travel.write(TravelRequest(dest_travel));
             }
@@ -1542,46 +1544,28 @@ pub(crate) fn activate(
     let wheel_first = script.as_ref().and_then(|s| s.rt.as_ref()).is_some_and(|rt| rt.game.has_companion_wheel(FormId(t.form_id)));
     if let Some(bridge2c) = p2c.as_deref().filter(|_| !wheel_first) {
         let base_id = sim.base_of(t.form_id).map(|f| f.0);
-        let guest_ref_id = bridge2c.resolve_bridge_ref(t.form_id);
-        if let Some(prompt) = bridge2c.activator_prompt(t.form_id, base_id) {
+        let guest_ref_id = bridge2c.0.resolve_bridge_ref(t.form_id);
+        if let Some(prompt) = bridge2c.0.activator_prompt(t.form_id, base_id) {
             if let Some(rt) = script.as_mut().and_then(|s| s.rt.as_mut()) {
-                crate::codemods::dispatch_custom_activate(
+                crate::codemod_hooks::dispatch_custom_activate(
                     rt,
                     &mut sim,
-                    prompt.owner.mod_id.to_string(),
+                    prompt.owner_mod_id,
                     guest_ref_id,
                     FormId::PLAYER_REF.0,
                 );
             }
             return;
         }
-        if let Some(root) = bridge2c.find_dialogue_root(t.form_id, base_id, None) {
-            if let Some(rt) = script.as_mut().and_then(|s| s.rt.as_mut()) {
-                let speaker_name = sim
-                    .base_of(t.form_id)
-                    .and_then(|b| sim.name(b))
-                    .map(|s| s.to_string())
-                    .unwrap_or_else(|| t.name.clone());
-                let evaluated = crate::script::with_world(rt, &mut sim, |rt| {
-                    root.choices
-                        .iter()
-                        .map(|c| crate::codemod_p2c::evaluate_dialogue_choice(c, &mut rt.game))
-                        .collect::<Vec<_>>()
-                });
-                bridge2c.set_active_dialogue(Some(crate::codemod_p2c::ActiveCodemodDialogue {
-                    owner_mod_id: root.owner.mod_id.to_string(),
-                    root_token: Some(root.token.get()),
-                    npc: guest_ref_id,
-                    speaker_name,
-                    node_id: root.node_id,
-                    line_text: Some(root.greeting),
-                    line_remaining: 0.0,
-                    choices: evaluated,
-                    selected: 0,
-                    close_after_line: false,
-                }));
+        let speaker_name = sim
+            .base_of(t.form_id)
+            .and_then(|b| sim.name(b))
+            .map(|s| s.to_string())
+            .unwrap_or_else(|| t.name.clone());
+        if let Some(rt) = script.as_mut().and_then(|s| s.rt.as_mut()) {
+            if bridge2c.0.try_open_dialogue(rt, &mut sim, FormId(t.form_id), base_id, &speaker_name) {
+                return;
             }
-            return;
         }
     }
     if let Action::Listen { player } = t.action {
@@ -1666,19 +1650,19 @@ pub(crate) fn activate(
         return;
     }
     // A darts board, a Five Finger Fillet knife or a pool table in a co-op session with the
-    // extra games on: the co-op match opens on the activation (`crate::minigames`,
-    // `crate::pool`), the mod's own script is left alone. Single player never gets here.
-    if crate::coop_tables::native_on(match_tables.as_deref(), match_extra.as_deref()) && crate::minigames::claims(&sim, t.form_id) {
+    // extra games on: the co-op match opens on the activation (`nvf_minigames::minigames`,
+    // `nvf_minigames::pool`), the mod's own script is left alone. Single player never gets here.
+    if crate::coop_tables::native_on(match_tables.as_deref(), match_extra.as_deref()) && crate::minigame_hooks::claims_match_table(&sim, t.form_id) {
         sounds.write(crate::world_sounds::Activated { reference: t.form_id });
         info!("activate 0x{:08X} {}: a co-op match table, played natively", t.form_id, t.name);
         return;
     }
-    // A drinking contest's bottle: the contest's stake page (`crate::drink_world`), never taken
+    // A drinking contest's bottle: the contest's stake page (`nvf_minigames::drink_world`), never taken
     // or drunk from.
     if fnv_game::drink_table::bar_of_bottle(FormId(t.form_id)).is_some() {
         info!("activate 0x{:08X} {}: a drinking contest's bottle", t.form_id, t.name);
         if let Some(b) = bottles.as_mut() {
-            b.write(crate::drink_world::BottleUsed { bottle: t.form_id });
+            b.write(crate::minigame_hooks::BottleUsed { bottle: t.form_id });
         }
         return;
     }

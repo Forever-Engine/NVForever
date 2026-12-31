@@ -27,7 +27,7 @@ name: ci
 #   placement, the launcher) that the Linux jobs never compile, and a Windows-only clippy
 #   failure reached main that way (#3059). Clippy only, no build and no tests: it checks
 #   every Windows item at a fraction of a build's time. A second, `windows-play-tests`,
-#   builds nvf-play's library tests and runs only the ones that reach Windows-only code
+#   builds nvf-play and nvf-codemods library tests and runs the Windows-specific paths
 #   (#7904), on main and not on pull requests (#9646, at the job). The rest of the tests on Windows and all of macOS are still covered by the
 #   local checks in CLAUDE.md before each push.
 # - a draft pull request runs `changes` and `tools` only (#9641): the Rust jobs (about 165
@@ -75,12 +75,14 @@ jobs:
       code: ${{ steps.changes.outputs.code }}
       build: ${{ steps.changes.outputs.build }}
       wasm: ${{ steps.changes.outputs.wasm }}
+      appimage: ${{ steps.changes.outputs.appimage }}
     steps:
       - uses: actions/checkout@v7
         with:
           # A pull request checks out its merge commit; its first parent is the base (depth 2).
           # Multi-commit pushes fetch $BEFORE on demand below.
           fetch-depth: 2
+          persist-credentials: false
       - name: Which files changed
         id: changes
         env:
@@ -105,8 +107,17 @@ jobs:
           fi
           if [ -n "$base" ]; then
             wasm=$(git diff --no-renames --name-only -z "$base" HEAD | python3 tools/codemod_wasm/changes.py)
+            # The AppImage's own files (the appimage job): a push to main counts them as a pull
+            # request does. The job downloads its tools, so an outage there must not turn every
+            # push to main red (main-red.yml goes by the whole run).
+            if git diff --no-renames --name-only "$base" HEAD | grep -E '^tools/release/(appimage|licenses/appimage-runtime/|tests/test_appimage\.py|nvforever\.sh|nvf-viewer\.sh)|^\.github/workflows/(build|release|ci)\.yml$|^crates/nvf-launcher/assets/(logo-256|icon-64)\.png$' > /dev/null; then
+              appimage=true
+            else
+              appimage=false
+            fi
           else
             wasm=true
+            appimage=true
           fi
           # A draft builds nothing (#9641, header): `build` is `code` for any other run.
           draft=false
@@ -114,8 +125,10 @@ jobs:
             echo "Draft pull request: the Rust jobs run when it is marked ready."
             draft=true
             wasm=false
+            appimage=false
           fi
           echo "wasm=$wasm" >> "$GITHUB_OUTPUT"
+          echo "appimage=$appimage" >> "$GITHUB_OUTPUT"
           if [ "$EVENT_NAME" != pull_request ]; then
             echo "code=true" >> "$GITHUB_OUTPUT"; echo "build=true" >> "$GITHUB_OUTPUT"; exit 0
           fi
@@ -140,6 +153,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
           toolchain: "1.101.0"
@@ -222,6 +237,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       # The engine's release target dir is large (it filled the disk with the root's
       # beside it, #1477). Drop preinstalled SDKs we never use, in the background: the
       # deletion took 202 s in the foreground (#1956), and the build only needs the room
@@ -312,6 +329,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - name: Free disk space (in the background)
         run: |
           df -h /
@@ -361,6 +380,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - name: Free disk space (in the background)
         run: |
           df -h /
@@ -409,6 +430,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
           toolchain: "1.101.0"
@@ -440,6 +463,8 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
           toolchain: "1.101.0"
@@ -470,10 +495,9 @@ jobs:
   # page tests), the console's key layout, memory figures, the clipboard, the system
   # font lookup, the FOS import's folder picker, the full-screen key, the codemod UI
   # loader's junctions, and the Stewie profile controls (each run in a fresh process,
-  # so the path handling is checked on Windows too). Only these tests run: the same
-  # command as engine-play-tests with test names after `--`, so the build is the one
-  # cost (it is most of the Linux job too); the rest of the suite is platform-neutral
-  # and runs on Linux.
+  # so the path handling is checked on Windows too). Filter each library separately.
+  # The Linux workspace suite already includes nvf-codemods, while engine-play-tests
+  # runs the nvf-play library tests.
   # Not on pull requests (#9646): the build is 38 of the job's 39 minutes, a quarter of a
   # run's job-minutes and its critical path, for about a dozen test groups. It runs on a
   # push to main, on a run by hand and on a merge queue's run (`merge_group`), so a
@@ -485,6 +509,8 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
           toolchain: "1.101.0"
@@ -493,7 +519,11 @@ jobs:
         with:
           workspaces: engine -> target
       - name: Play library tests (Windows-only paths)
-        run: cargo test --release --locked -p nvf-play --lib --features nvf-play/test-support,nvf-play/report-test-support,nvf-play/test-fixtures,nvf-play/dev-aids,nvf-assets/test-support --timings -- script_cursor script_input::mcm_page_tests script_switches os_key_layout mem_status clipboard cjk_font full_screen_key pause::fos_import codemods::m3b_tests::codemod_ui_xml stewie_profile_controls
+        run: cargo test --release --locked -p nvf-play --lib --features nvf-play/test-support,nvf-play/report-test-support,nvf-play/test-fixtures,nvf-play/dev-aids,nvf-assets/test-support --timings -- script_cursor script_input::mcm_page_tests script_switches os_key_layout mem_status clipboard cjk_font full_screen_key pause::fos_import stewie_profile_controls
+        working-directory: engine
+        timeout-minutes: 75
+      - name: Code Mods XML tests (Windows-only paths)
+        run: cargo test --release --locked -p nvf-codemods --lib -- codemods::m3b_tests::codemod_ui_xml
         working-directory: engine
         timeout-minutes: 75
       - name: Build timings
@@ -522,6 +552,7 @@ jobs:
           # The merge's first parent is the base: the smoke self-tests count the source files
           # the pull request adds from it (NVF_SMOKE_BASE below, #7978).
           fetch-depth: 2
+          persist-credentials: false
       - uses: actions/setup-python@v7
         with:
           python-version: "3.11"
@@ -579,6 +610,8 @@ jobs:
       WASI_SDK_SHA256: b761e3a0721dbae9c09a0059e5fdb2bf917d1b4a8a7b430fb3b5aafb0984b2c4
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # pinned action
         with:
           # Not the version of rust-toolchain.toml: the tracked Wasm bytes were built with this
@@ -616,17 +649,46 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
 
+  # Builds an AppImage with tools/release/appimage.sh from a stub tarball (programs that print
+  # their name) and starts it unpacked: the script, AppRun's choice of program and the
+  # metadata check, as release.yml's appimage job runs them (#6630). On 24.04, the release
+  # build's system.
+  appimage:
+    needs: changes
+    if: needs.changes.outputs.appimage == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Tools
+        run: sudo apt-get update && sudo apt-get install -y file appstream
+      - name: Build and start (unpacked)
+        env:
+          NVF_APPIMAGE_BUILD: "1"
+        run: python3 -m unittest discover -s tools/release/tests -p test_appimage.py -v
+      # Started mounted too, through the runner's FUSE. Not counted yet: how often the
+      # runner's FUSE fails on its own is not known; it joins the check once it has a record.
+      - name: Start mounted (not counted yet)
+        continue-on-error: true
+        env:
+          NVF_APPIMAGE_BUILD: "1"
+          NVF_APPIMAGE_MOUNT: "1"
+        run: python3 -m unittest -v test_appimage.BuildTest.test_mounted_run
+        working-directory: tools/release/tests
+
   # The one required status check: passes when every mandatory job above passed or was skipped
   # (a docs-only pull request and a draft skip core, engine and the Windows jobs), fails when any failed or was
   # cancelled. The optional codemod-wasm byte check is deliberately not included.
   ci:
-    needs: [changes, core, engine, engine-game-tests, engine-play-tests, engine-clippy, windows-clippy, windows-play-tests, tools]
+    needs: [changes, core, engine, engine-game-tests, engine-play-tests, engine-clippy, windows-clippy, windows-play-tests, tools, appimage]
     if: always()
     runs-on: ubuntu-latest
     steps:
       - name: Every check passed
         run: |
-          echo 'changes=${{ needs.changes.result }} core=${{ needs.core.result }} engine=${{ needs.engine.result }} engine-game-tests=${{ needs.engine-game-tests.result }} engine-play-tests=${{ needs.engine-play-tests.result }} engine-clippy=${{ needs.engine-clippy.result }} windows-clippy=${{ needs.windows-clippy.result }} windows-play-tests=${{ needs.windows-play-tests.result }} tools=${{ needs.tools.result }}'
+          echo 'changes=${{ needs.changes.result }} core=${{ needs.core.result }} engine=${{ needs.engine.result }} engine-game-tests=${{ needs.engine-game-tests.result }} engine-play-tests=${{ needs.engine-play-tests.result }} engine-clippy=${{ needs.engine-clippy.result }} windows-clippy=${{ needs.windows-clippy.result }} windows-play-tests=${{ needs.windows-play-tests.result }} tools=${{ needs.tools.result }} appimage=${{ needs.appimage.result }}'
           case '${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}' in
             true) exit 1 ;;
           esac

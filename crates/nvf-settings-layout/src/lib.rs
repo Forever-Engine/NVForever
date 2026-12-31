@@ -16,6 +16,7 @@ pub mod gpu;
 pub mod known_crash;
 pub mod menu;
 pub mod mod_overlap;
+pub mod mod_runtime;
 
 /// Where a row is shown: its tab, the Tweaks tab's group, the category (heading) over it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -211,9 +212,11 @@ pub const SECTIONS: &[Section] = &[
     // 2026-12-08, #6536].
     // The vanity camera on a key after the holstered camera spot, its three sliders right
     // after it [owner 2026-12-07, #6536].
+    // Camera Recoil by the other things that move the view (its Advanced Recoil is the
+    // owner's, in NVF Features) [design; NVF Features is the owner's call, recommended to them].
     // Terminals on their own screens, the view going up to them, after the other switches
     // [design, #10281; NVF Features is the owner's call, recommended to them, not moved there].
-    section("Gameplay", Some("Camera"), &["detached-camera", "detached-camera-sneak", "detached-camera-weapon-out", "detached-camera-idles", "detached-camera-lean", "detached-camera-turn", "detached-camera-face-turn", "holstered-camera", "holstered-camera-x", "holstered-camera-z", "aim-shoulder-camera", "aim-shoulder-camera-x", "aim-shoulder-camera-z", "aim-shoulder-camera-distance", "vanity-camera-key", "vanity-camera-swing-x", "vanity-camera-swing-y", "vanity-camera-distance", "true-iron-sights", "first-person-body", "weapon-lower", "gore-shake"]),
+    section("Gameplay", Some("Camera"), &["detached-camera", "detached-camera-sneak", "detached-camera-weapon-out", "detached-camera-idles", "detached-camera-lean", "detached-camera-turn", "detached-camera-face-turn", "holstered-camera", "holstered-camera-x", "holstered-camera-z", "aim-shoulder-camera", "aim-shoulder-camera-x", "aim-shoulder-camera-z", "aim-shoulder-camera-distance", "vanity-camera-key", "vanity-camera-swing-x", "vanity-camera-swing-y", "vanity-camera-distance", "true-iron-sights", "first-person-body", "weapon-lower", "camera-recoil", "gore-shake"]),
     section("Gameplay", Some("Dialogue"), &["dialogue-zoom", "dialogue-free-camera", "dialogue-look", "dialogue-recentre", "menu-pause"]),
     section("Gameplay", Some("Saving"), &["autosave-travel", "autosave-fast-travel", "autosave-wait", "autosave-sleep", "autosave-scripts"]),
     section("Gameplay", Some("Bug Reports"), &["send-reports", "reports-delete"]),
@@ -772,7 +775,7 @@ pub const SECTIONS: &[Section] = &[
     group_section(
         "Quality of Life",
         "Minigames and Machines",
-        &["tweak-faster-hacking", "tweak-no-tutorials", "tweak-pick-locks-with-key", "tweak-vigor-review-first", "tweak-show-current-skill", "tweak-slots-hold-to-spin"],
+        &["tweak-casino-speed", "tweak-faster-hacking", "tweak-no-tutorials", "tweak-pick-locks-with-key", "tweak-vigor-review-first", "tweak-show-current-skill", "tweak-slots-hold-to-spin"],
     ),
     group_section("Quality of Life", "Travel and Loading", &["tweak-unsafe-fast-travel", "tweak-midair-fast-travel", "tweak-faster-sleep-wait", "tweak-pause-on-load", "tweak-plain-going-out"]),
     group_section(
@@ -1243,6 +1246,7 @@ pub const NEEDS: &[(&str, &str, &str)] = &[
     ("quick-loot-value-per-weight", "quick-loot", "Needs Quick Loot."),
     // The door transition applies only with Seamless doors on (#8227).
     ("seamless-door-transition", "seamless-doors", "Needs Seamless doors."),
+    ("advanced-recoil", "camera-recoil", "Needs Camera Recoil (Gameplay)."),
     ("aim-slowdown", "aim-assist", "Needs Aim Assist."),
     // Sprint's Hold or Toggle (#6634) and combat-only AP row: the Global Toggle first, then Sprint's own switch.
     ("sprint-mode", "advanced-movement", "Needs Global Toggle."),

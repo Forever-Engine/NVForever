@@ -34,7 +34,7 @@
 //!   weapon out and not aiming or firing, is checked every [`FIDGET_CHECK_SECONDS`]
 //!   for a fidget from the IDLE tree (`Game::fidget`); the tree's own random
 //!   percentages decide whether one plays. A fidget ends when its actor moves, puts the
-//!   weapon away, or (the player) aims, fires, reloads or goes to first person.
+//!   weapon away or crouches, or (the player) aims, fires, reloads or goes to first person.
 //! - **Fidgets with the weapon away** (idles.md §11.4, #2026). An NPC standing still with
 //!   its weapon away (not drawing it), not alerted and under no package flagged No Idle
 //!   Anims is checked as often for a fidget from the tree's branches that want the weapon
@@ -1056,7 +1056,7 @@ fn clip_path(game: &Game, idle: FormId) -> Option<String> {
 /// after it, the stack's top winning) [hypothesis: as `Rig::clip`, a kNVSE idle replacement
 /// goes by its file's name]. Vanilla actors with no active overrides keep the exact record
 /// path. `exists`: whether the game has a file at a path.
-fn clip_path_for(game: &Game, actor: FormId, pov: Option<IdlePov>, idle: FormId, exists: impl Fn(&str) -> bool) -> Option<String> {
+pub(crate) fn clip_path_for(game: &Game, actor: FormId, pov: Option<IdlePov>, idle: FormId, exists: impl Fn(&str) -> bool) -> Option<String> {
     let vanilla = clip_path(game, idle)?;
     if game.anim_paths.actor.is_empty() && game.anim_paths.weapon.is_empty() && game.anim_folders.active.is_empty() {
         return Some(vanilla);
@@ -1132,7 +1132,7 @@ fn weapon_word(clip: &Clip) -> String {
 /// knock-down clip under its calm idles (ED-E's `EDECloneKnockDownFaceUp`): picked for a
 /// knocked-down ED-E on a co-op guest, it was played every 2 s, 32 times in a minute
 /// [observed: report R-QDRWBUFL's log, #6094].
-fn out_cold(game: &Game, actor: u32) -> bool {
+pub(crate) fn out_cold(game: &Game, actor: u32) -> bool {
     game.is_dead(FormId(actor)) || game.extra.get(&FormId(actor)).is_some_and(|e| e.dead || e.out_cold())
 }
 
@@ -1171,7 +1171,7 @@ type Drawn = (Entity, &'static RefVisual, &'static ActorRig, Option<&'static mut
 type FallenAndHit<'w, 's> = (Query<'w, 's, (), crate::furniture::Fallen>, Local<'s, DriveScratch>, Option<Res<'w, Messages<nvf_play::combat::ActorHit>>>);
 
 /// The player's controls, and the arm-wrestling table (whose chairs have no fidgets).
-type PlayerInputs<'w> = (Option<Res<'w, PlayerControl>>, Option<Res<'w, nvf_play::armwrestle::ArmTable>>);
+type PlayerInputs<'w> = (Option<Res<'w, PlayerControl>>, Option<Res<'w, nvf_minigames::armwrestle::ArmTable>>);
 /// Install the input-driven cancellation ahead of the same frame's body pose.
 pub(crate) fn install_inspect_cancellation(app: &mut App) {
     app.add_systems(Update, cancel_inspect
@@ -1640,8 +1640,8 @@ pub fn drive(
         }
         busy.insert(v.0, idle.0.playing().is_some());
     }
-    // The player stands still with a weapon ready in third person: may fidget [design,
-    // owner 2026-10-16]; a fidget playing ends otherwise.
+    // The player stands still and upright with a weapon ready in third person: may fidget
+    // [design, owner 2026-10-16]; a fidget playing ends otherwise.
     let feet = player.as_deref().map(|p| p.feet);
     let moved = match (feet, st.player_feet) {
         (Some(a), Some(b)) => (0..3).map(|i| (a[i] - b[i]).powi(2)).sum::<f32>().sqrt() > PLAYER_STILL,
@@ -1649,7 +1649,7 @@ pub fn drive(
     };
     st.player_feet = feet;
     let player_still = !moved
-        && control.as_deref().is_some_and(|c| c.weapon_out && !c.aiming && !c.trigger && !c.reload && c.third_person_view())
+        && control.as_deref().is_some_and(player_may_fidget)
         && weapon_out(game, player_ref)
         && package_of(game, player_ref).is_none();
     if let Some(c) = pi.third.cur.as_mut().filter(|c| c.source == IdleSource::Fidget && !player_still) {
@@ -2474,6 +2474,13 @@ fn stands_upright(l: &Locomotion) -> bool {
     l.velocity == [0.0; 2] && !l.sneaking
 }
 
+/// Whether the player's controls leave room for a fidget with the weapon out: the weapon
+/// ready in third person, not aiming, firing or reloading [design], and not sneaking, as
+/// [`stands_upright`] asks of everyone else.
+fn player_may_fidget(c: &PlayerControl) -> bool {
+    c.weapon_out && !c.sneak && !c.aiming && !c.trigger && !c.reload && c.third_person_view()
+}
+
 /// Whether a fidget with the weapon away ends: its actor moves or crouches
 /// ([`stands_upright`]), its weapon is no longer
 /// away (drawn, or coming out), it is alerted, it is dead, it is drawn into a
@@ -2903,6 +2910,24 @@ mod tests {
         assert!(lo.set_sneaking(false));
         lo.velocity = [0.0, 60.0];
         assert!(!stands_upright(&lo), "it walks");
+    }
+
+    /// The player's fidgets pose the whole body too, so none starts or plays on while it
+    /// sneaks: `GeneralIdles` wants `IsSneaking` 0 of the player as of NPCs (idles.md §11.1).
+    #[test]
+    fn the_player_fidgets_upright_with_the_weapon_ready_only() {
+        let ready = || PlayerControl { weapon_out: true, pov: Pov::Third, ..PlayerControl::default() };
+        assert!(player_may_fidget(&ready()));
+        for (what, c) in [
+            ("sneaking", PlayerControl { sneak: true, ..ready() }),
+            ("the weapon away", PlayerControl { weapon_out: false, ..ready() }),
+            ("aiming", PlayerControl { aiming: true, ..ready() }),
+            ("firing", PlayerControl { trigger: true, ..ready() }),
+            ("reloading", PlayerControl { reload: true, ..ready() }),
+            ("first person", PlayerControl { pov: Pov::First, ..ready() }),
+        ] {
+            assert!(!player_may_fidget(&c), "{what}");
+        }
     }
 
     #[test]

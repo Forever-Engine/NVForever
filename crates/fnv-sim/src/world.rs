@@ -139,6 +139,7 @@ pub struct ItemOverride {
     pub armor_dr: Option<f32>,
     pub weight: Option<f32>,
     pub health: Option<i32>,
+    pub weapon_damage: Option<f32>,
 }
 
 impl ItemOverride {
@@ -789,6 +790,9 @@ pub struct World<'a> {
     transient_refs: BTreeSet<FormId>,
     // Display-only imports cannot become local inventory or script placements.
     guest_scene_bases: BTreeSet<FormId>,
+    /// Host lock levels for untouched placements. Keep these out of the guest's
+    /// item levels so replication alone never rolls the inventory.
+    guest_lock_levels: BTreeMap<FormId, u8>,
     /// Counts lock changes ([`World::lock`], [`World::unlock`]) so the AI can bring its
     /// nav graph's door locks in line when one changed ([`World::lock_serial`]). Not
     /// saved: every world made (a new or a restored one) starts from a number no other
@@ -901,6 +905,7 @@ impl<'a> World<'a> {
             deleted_created: BTreeMap::new(),
             transient_refs: BTreeSet::new(),
             guest_scene_bases: BTreeSet::new(),
+            guest_lock_levels: BTreeMap::new(),
             lock_serial: serial,
             presence_serial: serial,
             presence_epoch: serial,
@@ -1182,7 +1187,10 @@ impl<'a> World<'a> {
     fn own_lock_of(&self, id: FormId) -> Option<LockState> {
         match self.peek(id) {
             Some(s) => s.lock,
-            None => self.placed.get(id).and_then(|p| p.lock).map(|l| LockState { level: l.level_at(self.lock_read_level(id)), key: l.key, locked: true }),
+            None => self.placed.get(id).and_then(|p| p.lock).map(|l| {
+                let level = self.guest_lock_levels.get(&id).copied().unwrap_or_else(|| l.level_at(self.lock_read_level(id)));
+                LockState { level, key: l.key, locked: true }
+            }),
         }
     }
 
@@ -1200,7 +1208,10 @@ impl<'a> World<'a> {
             if self.deleted_created.contains_key(&id) {
                 return Err(SimError::Deleted(id));
             }
-            let s = self.initial(id)?;
+            let mut s = self.initial(id)?;
+            if let (Some(level), Some(lock)) = (self.guest_lock_levels.remove(&id), s.lock.as_mut()) {
+                lock.level = level;
+            }
             // Until it has a state, a placed reference's presence is read from its
             // placement (`is_enabled`: enabled unless Initially Disabled; not deleted). A
             // state that starts with those values changes nothing a reader of presence
@@ -1422,11 +1433,15 @@ impl<'a> World<'a> {
         // so a stack with a sound unit stays a choice and one with no condition is whole.
         let mut weapon: Option<((bool, f32), FormId)> = None;
         for &i in &carried {
-            let Some(it) = self.forms.item(i).filter(|it| it.kind == ItemKind::Weapon && it.drawable && !it.not_for_npcs && it.can_hurt()) else { continue };
+            let Some(it) = self.resolve_item(i).filter(|it| it.kind == ItemKind::Weapon && it.drawable && !it.not_for_npcs) else { continue };
+            let dmg = self.effective_weapon_damage(i);
+            if !dmg.is_none_or(|d| crate::forms::weapon_can_hurt(d, it.projectile.is_some())) {
+                continue;
+            }
             if inv.condition_in_use(i).is_none_or(|c| c <= 0.0) {
                 continue;
             }
-            let key = (!it.thrown, it.weapon_damage.unwrap_or(0.0));
+            let key = (!it.thrown, dmg.unwrap_or(0.0));
             if weapon.is_none_or(|(best, _)| (key.0 && !best.0) || (key.0 == best.0 && key.1 > best.1)) {
                 weapon = Some((key, i));
             }
@@ -1720,6 +1735,23 @@ impl<'a> World<'a> {
         self.item_override(item).and_then(|o| o.health).or_else(|| self.resolve_item(item)?.health)
     }
 
+    /// Effective weapon selection damage (`weapon_choice_damage`: scripted `DATA/base_damage`
+    /// override + derived projectile explosion bonus, or authored `Item::weapon_damage`).
+    /// Resolves `weapon_damage` per-field across clone origins so an unrelated override
+    /// (e.g. weight/health) on a clone never hides the origin's scripted base damage.
+    pub fn effective_weapon_damage(&self, item: FormId) -> Option<f32> {
+        let scripted_base = self
+            .item_overrides
+            .get(&item)
+            .and_then(|o| o.weapon_damage)
+            .or_else(|| self.clone_items.get(&item).and_then(|o| self.item_overrides.get(o).and_then(|ov| ov.weapon_damage)));
+        let it = self.resolve_item(item)?;
+        match scripted_base {
+            Some(base) => Some(base + it.weapon_traits.map_or(0.0, |t| t.choice_explosion_damage)),
+            None => it.weapon_damage,
+        }
+    }
+
     /// Whether putting on `item` takes `other` off ([`World::equip_at`]): a weapon replaces
     /// the equipped weapon, armour replaces equipped armour sharing an effective biped slot.
     fn equip_clashes_item(&self, item: FormId, other: FormId) -> bool {
@@ -1929,7 +1961,11 @@ impl<'a> World<'a> {
     /// as bit 10 [documented: GECK wiki GetFormFlag]; that a script's value replaces the
     /// authored one for every reference is [hypothesis: the change is to the base form].
     pub fn is_quest_item(&self, item: FormId) -> bool {
-        self.quest_objects.get(&item).copied().unwrap_or_else(|| self.forms.is_quest_item(item))
+        self.quest_objects
+            .get(&item)
+            .copied()
+            .or_else(|| self.clone_items.get(&item).and_then(|o| self.quest_objects.get(o).copied()))
+            .unwrap_or_else(|| self.forms.is_quest_item(self.clone_original(item)))
     }
 
     /// `SetQuestObject item flag`: set or clear the quest-item flag of a base form. It is
@@ -2996,6 +3032,43 @@ impl<'a> World<'a> {
         Ok(())
     }
 
+    /// Lock levels that can differ between games even without a RefState. A host
+    /// update can arrive before the guest loads the cell and fixes its item level.
+    pub fn unmaterialized_leveled_locks(&self) -> impl Iterator<Item = FormId> + '_ {
+        let (states, placed, levels) = (&self.refs, &self.placed.refs, &self.ref_levels);
+        let fixed = levels.keys().copied().filter(move |id| {
+            !states.contains_key(id) && placed.get(id).and_then(|p| p.lock).is_some_and(|l| l.leveled) && !self.guest_lock_levels.contains_key(id)
+        });
+        // A deferred host level can also override a fixed lock, even after cell entry.
+        fixed.chain(self.guest_lock_levels.keys().copied())
+    }
+
+    /// Forget the previous host's levels when its stream ends or restarts.
+    pub fn clear_guest_lock_levels(&mut self) {
+        if !self.guest_lock_levels.is_empty() {
+            self.guest_lock_levels.clear();
+            self.lock_serial += 1;
+        }
+    }
+
+    /// Apply the co-op host's own lock state to this reference. An absent lock lets a
+    /// load door read its partner again. Calling `unlock` here could change that partner.
+    pub fn sync_own_lock(&mut self, id: FormId, lock: Option<LockState>) -> Result<bool, SimError> {
+        if self.own_lock(id) == lock {
+            return Ok(false);
+        }
+        // A level alone must not roll the guest's loot or advance the simulation RNG.
+        if let Some(l) = lock.filter(|l| {
+            l.locked && self.peek(id).is_none() && self.placed.get(id).and_then(|p| p.lock).is_some_and(|p| p.key == l.key)
+        }) {
+            self.guest_lock_levels.insert(id, l.level);
+        } else {
+            self.get(id)?.lock = lock;
+        }
+        self.lock_serial += 1;
+        Ok(true)
+    }
+
     /// [hypothesis, #2538] Change the applicable source lock's key without changing
     /// its level or access state, as `unlock` shares the source. A reference with no
     /// applicable lock gets an open level-zero lock [hypothesis: existing fallback].
@@ -3008,7 +3081,7 @@ impl<'a> World<'a> {
     }
 
     /// [design] Goes up with every lock change ([`World::lock`], [`World::unlock`],
-    /// [`World::set_open_key`]): a reader that
+    /// [`World::sync_own_lock`], [`World::set_open_key`]): a reader that
     /// saw the same number has nothing new to learn about locks.
     pub fn lock_serial(&self) -> u64 {
         self.lock_serial

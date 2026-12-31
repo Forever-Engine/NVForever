@@ -432,6 +432,9 @@ pub struct TweakSettings {
     pub blackjack_total: bool,
     /// `bSlotsAutoSpinHotkey`: W held spins the slot machine again each time it stops.
     pub slots_hold_to_spin: bool,
+    /// Casino Speed: how fast blackjack, roulette and the slots play out (each player's
+    /// own view only; nothing of it is sent).
+    pub casino_speed: crate::casino_speed::CasinoSpeed,
     /// `bTalkWhileSneakingIfShiftIsHeld`: Shift held while sneaking talks to a person
     /// instead of picking their pocket.
     pub shift_talks_sneaking: bool,
@@ -702,6 +705,12 @@ pub struct TweakSettings {
     /// per weapon base form while magazine ammo counts are already tracked per weapon
     /// via `magazine_ammo`].
     pub keep_chosen_ammo: bool,
+    /// `[Remember Weapon Ammos] bIncludeCount` [documented: lStewieAl's Tweaks 10.00
+    /// `Stewie Tweaks Readme.txt` (`Options (Remember Weapon Ammos): bIncludeCount`);
+    /// no DLL or source consulted]: gates VHeyes `GetStoredAmmoRounds` / `GetStoredClip`
+    /// alongside `keep_chosen_ammo` (`bRememberWeaponAmmos`). Off by default; modular
+    /// `Tweaks\INIs\*.ini` overrides can set it.
+    pub keep_chosen_ammo_include_count: bool,
 }
 
 /// The colours a companion's compass pip may take, ours; the first leaves it as anyone's.
@@ -827,6 +836,17 @@ fn take_date_style(world: &mut World, text: &str) -> bool {
     let Some(i) = choice_of(text, &names, |v| choice_index(v, crate::wait::model::DATE_STYLES.len())) else { return false };
     if let Some(mut t) = world.get_resource_mut::<TweakSettings>() {
         t.date_style = i;
+        true
+    } else {
+        false
+    }
+}
+
+fn take_casino_speed(world: &mut World, text: &str) -> bool {
+    let names: Vec<String> = crate::casino_speed::CasinoSpeed::ALL.iter().map(|s| s.name().to_string()).collect();
+    let Some(i) = choice_of(text, &names, |v| choice_index(v, crate::casino_speed::CasinoSpeed::ALL.len())) else { return false };
+    if let Some(mut t) = world.get_resource_mut::<TweakSettings>() {
+        t.casino_speed = crate::casino_speed::CasinoSpeed::from_index(i);
         true
     } else {
         false
@@ -1019,6 +1039,7 @@ impl Default for TweakSettings {
             weapon_cnd_flash_below: 0.0,
             blackjack_total: false,
             slots_hold_to_spin: false,
+            casino_speed: crate::casino_speed::CasinoSpeed::X1,
             shift_talks_sneaking: false,
             tab_closes_terminals: false,
             tab_back_in_pause: false,
@@ -1134,6 +1155,7 @@ impl Default for TweakSettings {
             compass_quest_height: false,
             compass_marker_height: false,
             keep_chosen_ammo: false,
+            keep_chosen_ammo_include_count: false,
         }
     }
 }
@@ -1983,7 +2005,8 @@ impl Plugin for TweaksPlugin {
         switch!(app, "god-mode-free-crafting", "Free Crafting in God Mode", "In god mode recipes need no parts or skill. (Stewie's Tweaks bGodModeAllowsCraftingWithoutRequirements)", game.god_mode_free_crafting);
         switch!(app, "pov-follows-weapon", "View Follows the Weapon", "Drawing the weapon goes to first person, holstering it to third. (Stewie's Tweaks bTogglePOVWhenHolsteringWeapon)", pov_follows_weapon);
         part!(app, "kill-cam-chance", "Kill Camera Chance", "The share of kill cameras that play (after the Kill Camera setting's own choice); 100% changes nothing. (Stewie's Tweaks bChanceBasedKillcams)", kill_cam_chance);
-        amount!(app, "subtitle-distance", "Subtitle Distance", "General subtitles show for speakers within this many units; 0 changes nothing. (Stewie's Tweaks bCustomSubtitleDistance)", 10000.0, f32, game.subtitle_distance);
+        // [design] Intercoms bypass a custom range in the listener's space (voice::subtitle_in_reach).
+        amount!(app, "subtitle-distance", "Subtitle Distance", "Set the range for general subtitles in game units (0 keeps the default). Intercoms in your interior or worldspace ignore this limit. (Stewie's Tweaks bCustomSubtitleDistance)", 10000.0, f32, game.subtitle_distance);
         switch!(app, "sneak-criticals-head", "Sneak Criticals Head Only", "Sneak attacks are criticals only on the head. (Stewie's Tweaks bSneakCriticalsHeadshotsOnly)", game.sneak_criticals_head_only);
         switch!(app, "compare-weapons", "Compare Weapons", "A weapon's DAM and DPS in the Pip-Boy show the difference from the weapon in hand (both whole). (Stewie's Tweaks bCompareWeaponStats)", game.compare_weapons);
         switch!(app, "warn-encumbrance", "Weight Warning", "In a container, the player's weight shows red when taking the selected item would be too much to carry. (Stewie's Tweaks bContainerEncumbranceIndicator)", warn_encumbrance);
@@ -2134,6 +2157,27 @@ impl Plugin for TweaksPlugin {
         switch!(app, "pause-on-load", "Pause On Load", "A loaded save starts in the pause menu instead of straight into play. (Stewie's Tweaks bPauseOnSaveLoad)", game.pause_on_load);
         switch!(app, "swap-ammo-holstered", "Swap Ammo While Holstered", "Ammo Swap changes the ammo type with the weapon put away; it reloads when drawn. (Stewie's Tweaks bSwapAmmoWithWeaponHolstered)", game.swap_ammo_holstered);
         switch!(app, "slots-hold-to-spin", "Slots: Hold to Spin", "Holding W at a slot machine spins it again each time the reels stop. (Stewie's Tweaks bSlotsAutoSpinHotkey)", slots_hold_to_spin);
+        add_choice_list(
+            app,
+            Setting {
+                key: "tweak-casino-speed",
+                group: GROUP,
+                label: "Casino Speed",
+                note: "How fast blackjack, roulette and the slots play out: cards, wheel, reels and the pauses between. Only your own screen; the results are the same.",
+                switches: "",
+                get: |_| false,
+                set: |_, _| {},
+                slider: None,
+            },
+            ChoiceList {
+                names: |_| crate::casino_speed::CasinoSpeed::ALL.iter().map(|s| s.name().to_string()).collect(),
+                chosen: |w| w.get_resource::<TweakSettings>().map_or(crate::casino_speed::CasinoSpeed::X1, |t| t.casino_speed).name().to_string(),
+                pick: take_casino_speed,
+                save: |w| w.get_resource::<TweakSettings>().map_or(crate::casino_speed::CasinoSpeed::X1, |t| t.casino_speed).name().to_string(),
+                load: take_casino_speed,
+                ask_keep: false,
+            },
+        );
         switch!(app, "no-auto-continue-dialogue", "Click to Continue Dialogue", "In a conversation each line waits for a click before the next, giving time to read. (Stewie's Tweaks bNoAutoContinueDialog)", game.no_auto_continue_dialogue);
         switch!(app, "shift-talks-sneaking", "Shift to Talk While Sneaking", "While sneaking, holding Shift talks to a person instead of picking their pocket. (Stewie's Tweaks bTalkWhileSneakingIfShiftIsHeld)", shift_talks_sneaking);
         switch!(app, "no-quest-set-on-objective", "No Active Quest From New Objectives", "With no quest active, a new objective does not make its quest the active one. (Stewie's Tweaks bDontSetQuestWhenObjectivesAdded)", game.no_quest_set_on_objective);
@@ -3425,6 +3469,10 @@ pub fn apply_modular_overrides_to_settings(overrides: &fnv_game::stewie_inis::St
     bool_tweak!("bCompassQuestHeightIndicator", compass_quest_height);
     bool_tweak!("bPlacedMarkerHeightIndicator", compass_marker_height);
     bool_tweak!("bRememberWeaponAmmos", keep_chosen_ammo);
+    if let Some(v) = overrides.get_bool("Remember Weapon Ammos", "bIncludeCount") {
+        settings.keep_chosen_ammo_include_count = v;
+        applied += 1;
+    }
 
     if let Some(style) = overrides.get_i32("Tweaks", "iDateFormat").filter(|&s| s >= 0) {
         let max = crate::wait::model::DATE_STYLES.len() - 1;
@@ -3619,10 +3667,21 @@ pub(crate) fn sync(
     let Some(rt) = script.as_deref().and_then(|s| s.rt.as_ref()) else { return };
     let mut effective = tweaks.game.clone();
     effective.npc_weapon_mods = npc_mods;
-    if rt.game.tweaks != effective {
-        info!("tweaks: the game takes {:?}", effective);
+    let tweaks_changed = rt.game.tweaks != effective;
+    let vheyes_changed = rt.game.remember_weapon_ammos_enabled() != tweaks.keep_chosen_ammo
+        || rt.game.remember_weapon_ammo_count_enabled() != tweaks.keep_chosen_ammo_include_count;
+    if tweaks_changed || vheyes_changed {
+        if tweaks_changed {
+            info!("tweaks: the game takes {:?}", effective);
+        }
         if let Some(rt) = script.as_deref_mut().and_then(|s| s.rt.as_mut()) {
-            rt.game.tweaks = effective;
+            if tweaks_changed {
+                rt.game.tweaks = effective;
+            }
+            if vheyes_changed {
+                rt.game.set_remember_weapon_ammos(tweaks.keep_chosen_ammo);
+                rt.game.set_remember_weapon_ammo_count(tweaks.keep_chosen_ammo_include_count);
+            }
         }
     }
 }
@@ -3939,12 +3998,16 @@ mod tests {
         assert_eq!(apply_modular_overrides_to_settings(&invalid_map, &mut invalid_settings), 0);
         assert!(!invalid_settings.keep_chosen_ammo);
 
-        // Modular Tweaks/INIs/10_enable.ini enables keep_chosen_ammo.
-        std::fs::write(inis.join("10_enable.ini"), "; Stewie 10.05 modular override\n[Tweaks]\nbRememberWeaponAmmos = 1\n").unwrap();
+        // Modular Tweaks/INIs/10_enable.ini enables keep_chosen_ammo and bIncludeCount.
+        std::fs::write(
+            inis.join("10_enable.ini"),
+            "; Stewie 10.05 modular override\n[Tweaks]\nbRememberWeaponAmmos = 1\n[Remember Weapon Ammos]\nbIncludeCount = 1\n",
+        )
+        .unwrap();
         let (files_on, map_on) = fnv_game::stewie_inis::load_modular_inis_from_roots(std::slice::from_ref(&data));
         assert_eq!(files_on, 1);
 
-        // Unmentioned in NVForever.ini: modular bRememberWeaponAmmos=1 stays enabled.
+        // Unmentioned in NVForever.ini: modular bRememberWeaponAmmos=1 and bIncludeCount=1 stay enabled.
         let nvf_unmentioned = root.join("NVForever-unmentioned.ini");
         std::fs::write(&nvf_unmentioned, "[Settings]\n").unwrap();
         let mut app_on = App::new();
@@ -3952,11 +4015,13 @@ mod tests {
         app_on.insert_resource(crate::settings::SettingsFile(Some(nvf_unmentioned)));
         {
             let mut settings = app_on.world_mut().resource_mut::<TweakSettings>();
-            assert_eq!(apply_modular_overrides_to_settings(&map_on, &mut settings), 1);
+            assert_eq!(apply_modular_overrides_to_settings(&map_on, &mut settings), 2);
             assert!(settings.keep_chosen_ammo);
+            assert!(settings.keep_chosen_ammo_include_count);
         }
         crate::settings::apply_stored(app_on.world_mut());
         assert!(app_on.world().resource::<TweakSettings>().keep_chosen_ammo);
+        assert!(app_on.world().resource::<TweakSettings>().keep_chosen_ammo_include_count);
 
         // Explicit NVForever.ini off wins over modular bRememberWeaponAmmos=1.
         let nvf_off = root.join("NVForever-off.ini");
@@ -3966,20 +4031,30 @@ mod tests {
         app_user_off.insert_resource(crate::settings::SettingsFile(Some(nvf_off)));
         {
             let mut settings = app_user_off.world_mut().resource_mut::<TweakSettings>();
-            assert_eq!(apply_modular_overrides_to_settings(&map_on, &mut settings), 1);
+            assert_eq!(apply_modular_overrides_to_settings(&map_on, &mut settings), 2);
             assert!(settings.keep_chosen_ammo);
+            assert!(settings.keep_chosen_ammo_include_count);
         }
         crate::settings::apply_stored(app_user_off.world_mut());
         assert!(!app_user_off.world().resource::<TweakSettings>().keep_chosen_ammo, "explicit NVForever.ini off wins");
 
-        // Later modular file setting bRememberWeaponAmmos=0 turns it back off,
+        // Later modular file setting bRememberWeaponAmmos=0 and bIncludeCount=0 turns both back off,
         // overrides base INI for query_value, and still yields to explicit NVForever.ini=1.
-        std::fs::write(inis.join("20_disable.INI"), "[tweaks]\nbRememberWeaponAmmos = 0\n").unwrap();
+        std::fs::write(
+            inis.join("20_disable.INI"),
+            "[tweaks]\nbRememberWeaponAmmos = 0\n[remember weapon ammos]\nbIncludeCount = 0\n",
+        )
+        .unwrap();
         let (files_off, map_off) = fnv_game::stewie_inis::load_modular_inis_from_roots(std::slice::from_ref(&data));
         assert_eq!(files_off, 2);
-        let mut disabled = TweakSettings { keep_chosen_ammo: true, ..TweakSettings::default() };
-        assert_eq!(apply_modular_overrides_to_settings(&map_off, &mut disabled), 1);
+        let mut disabled = TweakSettings {
+            keep_chosen_ammo: true,
+            keep_chosen_ammo_include_count: true,
+            ..TweakSettings::default()
+        };
+        assert_eq!(apply_modular_overrides_to_settings(&map_off, &mut disabled), 2);
         assert!(!disabled.keep_chosen_ammo, "later modular file with 0 disables keep_chosen_ammo");
+        assert!(!disabled.keep_chosen_ammo_include_count, "later modular file with 0 disables bIncludeCount");
 
         assert!(mod_files.write_bytes("NVSE/Plugins/Tweaks/INIs/20_disable.INI", b"[tweaks]\nbRememberWeaponAmmos = 0\n"));
         assert_eq!(fnv_game::stewie_inis::query_value(&mod_files, "bRememberWeaponAmmos", "Tweaks").as_deref(), Some("0"));
@@ -3991,8 +4066,9 @@ mod tests {
         app_user_on.insert_resource(crate::settings::SettingsFile(Some(nvf_on)));
         {
             let mut settings = app_user_on.world_mut().resource_mut::<TweakSettings>();
-            assert_eq!(apply_modular_overrides_to_settings(&map_off, &mut settings), 1);
+            assert_eq!(apply_modular_overrides_to_settings(&map_off, &mut settings), 2);
             assert!(!settings.keep_chosen_ammo);
+            assert!(!settings.keep_chosen_ammo_include_count);
         }
         crate::settings::apply_stored(app_user_on.world_mut());
         assert!(app_user_on.world().resource::<TweakSettings>().keep_chosen_ammo, "explicit NVForever.ini on wins");

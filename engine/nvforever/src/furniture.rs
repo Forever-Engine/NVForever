@@ -514,7 +514,7 @@ impl Furnishings {
 }
 
 /// Where `furniture` stands: its placement in the plugins, else, for a reference the game
-/// made at run time (the arm-wrestling table's chairs, `nvf_play::armwrestle`), the
+/// made at run time (the arm-wrestling table's chairs, `nvf_minigames::armwrestle`), the
 /// simulation's own pose and base [design: created furniture is used as placed].
 fn placed_at(world: &WorldData, sim: Option<&nvf_play::sim::SimState>, furniture: u32) -> Option<fnv_world::placed::Placement> {
     if let Some(p) = world.index.placement(world.lo, world.schema, furniture) {

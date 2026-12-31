@@ -15,7 +15,7 @@ from collections import Counter, defaultdict
 from pathlib import Path
 
 GAME = {1: "slots", 2: "blackjack", 3: "roulette"}
-PLAY = {1: "spin", 2: "double", 3: "stay", 4: "hit", 5: "none"}
+PLAY = {1: "spin", 2: "double", 3: "stay", 4: "hit", 5: "none", 6: "hit1"}
 # Wins and rounds counted in the original on 2026-12-28 (casino-luck.md §2), for --repeat.
 FIRST = {("slots", 1): (255, 2000), ("slots", 5): (459, 2000), ("slots", 10): (708, 2000),
          ("blackjack", 1): (302, 2000), ("blackjack", 5): (618, 2000), ("blackjack", 10): (1185, 2000)}
@@ -32,7 +32,7 @@ def read(paths):
                 cur = None
             elif f[0] == "BLK" and len(f) >= 14:
                 cur = dict(log=Path(path).stem, block=int(float(f[3])), game=GAME[int(f[4])], luck=int(float(f[6])), read=int(float(f[7])), play=PLAY[int(f[8])],
-                           clamp=float(f[12]), extra=int(float(f[13])), end="cut off", rounds=[], special=None, screen="")
+                           clamp=float(f[12]), extra=int(float(f[13])), end="cut off", rounds=[], bet=None, special=None, screen="")
                 blocks.append(cur)
                 last = None
             elif cur is None:
@@ -46,6 +46,7 @@ def read(paths):
                     m = re.search(r"(win|lose) (\d+)", status)
                     net = 0 if "break even" in status else int(m[2]) * (1 if m[1] == "win" else -1) if m else None
                     cur["rounds"].append((net, shown - last[0], status))
+                    cur["bet"] = int(float(f[6]))
                     last = (shown, visible)
                 elif last and visible:
                     last = (shown, visible)
