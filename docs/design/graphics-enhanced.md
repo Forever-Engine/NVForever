@@ -5890,8 +5890,9 @@ Every value in these bullets is [design, #6079], tuned by eye in NVForever, none
 about the original. Frame time: `--log-frame-times` times the local pass as
 `nvf_medium_air_local`, its filter as `nvf_medium_air_local_filter`, beside `nvf_medium_air`
 (grid), `nvf_medium_air_filter` and `nvf_medium_air_compose`. Beside a lamp of the Novac motel
-at 23:00 (RTX 5070, 1920 x 1080) the local pass took 0.06 ms, before #11001 and after it, and
-its filter was not among the line's twelve longest passes. Tests: `medium_air_local.rs` (the
+at 23:00 and at 22:00 on the Strip and in Freeside, the local pass took 0.05 to 0.06 ms, before
+#11001 and after it, and its filter 0.015 ms [observed: 2026-12-31, NVForever, RTX 5070,
+1920 x 1080, three runs each]. Tests: `medium_air_local.rs` (the
 shader's validity, the radiance decode, the culling, the haze's answer to wind, rain and sun,
 the glow without its dither) and
 `medium_air_compose.rs` `the_composite_is_valid_wgsl_with_either_depth` (both lighting
