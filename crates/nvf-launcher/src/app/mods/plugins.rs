@@ -162,8 +162,13 @@ impl App {
     pub(in crate::app) fn enter_mods(&mut self) {
         let started = std::time::Instant::now();
         self.warning.enter(self.open_dialogs());
-        self.load_mods();
         let gone = self.refresh_profile_list();
+        // A loaded profile can differ from the home lists. Do not replace its
+        // rows or active plugins with the defaults on a return to the page.
+        let active = self.picked_profile_dir().is_some_and(|dir| self.profile_owned(&dir));
+        if !self.profile_restored || !active {
+            self.load_mods();
+        }
         self.refresh_owned_profiles();
         if let Some(name) = gone {
             self.message = Some((format!("Profile {name} is gone, so no profile is open."), false));

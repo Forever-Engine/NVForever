@@ -1473,11 +1473,6 @@ impl App {
             let downloads = h.root.join(DOWNLOADS);
             std::thread::spawn(move || sweep_parts(&downloads, crate::fomod::process_alive));
         }
-        // Test aid: NVF_LAUNCHER_PAGE=mods opens the mod page for a layout shot.
-        if std::env::var("NVF_LAUNCHER_PAGE").ok().as_deref() == Some("mods") {
-            app.page = Page::Mods;
-            app.enter_mods();
-        }
         if let Some(source) = crate::codemods::cli_source(std::env::args_os().skip(1)) {
             app.code_mods = crate::codemods::view::Browser::from_cli(source);
             app.page = Page::CodeMods;
