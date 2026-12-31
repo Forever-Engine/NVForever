@@ -81,7 +81,7 @@ pub const COL_SPECS: [ColSpec; 7] = [
         label: "Type",
         default_visible: true,
         required: false,
-        default_w: 96.0,
+        default_w: 72.0,
         min_w: 56.0,
         max_w: 360.0,
         sortable: true,
@@ -92,7 +92,7 @@ pub const COL_SPECS: [ColSpec; 7] = [
         label: "Tags",
         default_visible: true,
         required: false,
-        default_w: 88.0,
+        default_w: 64.0,
         min_w: 56.0,
         max_w: 360.0,
         sortable: true,
@@ -719,8 +719,11 @@ pub fn render_virtual_table(
 ) -> TableRenderOut {
     let mut actions = Vec::new();
     let available_w = ui.available_width().max(PICKER_WIDTH);
-    let col_widths = state.column_widths(available_w);
-    let content_w = state.total_row_width(available_w).max(available_w);
+    // Reserve the picker in the scroll extent too, so the last header can
+    // scroll fully into view at narrow widths.
+    let columns_w = available_w - PICKER_WIDTH;
+    let col_widths = state.column_widths(columns_w);
+    let content_w = state.total_row_width(columns_w).max(columns_w) + PICKER_WIDTH;
     let max_scroll_x = (content_w - available_w).max(0.0);
     let scroll_x = if state.scroll_x.is_finite() { state.scroll_x.clamp(0.0, max_scroll_x) } else { 0.0 };
 
