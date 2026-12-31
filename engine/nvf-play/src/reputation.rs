@@ -66,7 +66,8 @@ const DESCRIPTIONS: [[&str; 4]; 4] = [
         "Enough news of your good works has been passed around that people like you.",
         "People know you're good at heart even though you're occasionally a troublemaker.",
         "No one's sure what to make of your unpredictable nature, but you've left a strong impression.",
-        "Most people say you're the devil himself, but they also admit you've done a bit of good.",
+        // FalloutNV.esm holds this one's setting, and its words are read from there.
+        "",
     ],
     [
         "Renowned for your extensive support and goodwill, you are idolized by the community.",
@@ -267,6 +268,7 @@ mod tests {
         assert!(description(2, 0, none).starts_with("Enough news"));
         let one = |n: &str| (n == "sRepTitlePosTwoNegThreeDesc").then(|| "Theirs.".to_string());
         assert_eq!(description(2, 3, one), "Theirs.");
+        assert_eq!(description(2, 3, none), "", "FalloutNV.esm's own setting");
         assert!(description(3, 2, one).starts_with("Folks still think"));
         let zero = |n: &str| (n == "sRepTitlePosNoneNegThree").then(|| "Theirs".to_string());
         assert_eq!(title_shown(0, 3, zero), "Theirs");

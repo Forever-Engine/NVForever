@@ -182,7 +182,7 @@ conditions are run on.
   starts at once, heard or not: the first line's begin script runs [observed: the NCR
   Emergency Radio with the Pip-Boy off, a script's call and four of its quest's own]. It
   interrupts the line on the air, whose end script then does not run [design].
-- **It goes on only while somebody listens and the station is enabled** (#10955) [observed:
+- **It goes on only if somebody listens, and while the station is enabled** (#10955) [observed:
   `tools/capture/radio_conversations`, 2026-12-31, and the runs on the issue, 2026-12-30]:
 
   | What happened | The conversation |
@@ -191,15 +191,20 @@ conditions are run on.
   | heard on a radio in the world, the Pip-Boy off | goes on to its end: the same with the speaker back, the last line 106 s after a new call |
   | heard on the Pip-Boy | goes on to its end (the Outcast signal, 5 of 5; Hanlon's, during a second call) |
   | called unheard, the Pip-Boy tuned to it afterwards | does not go on without a new call (the Outcast signal, 0 of 4) |
+  | heard beside the speaker, the player gone to Goodsprings 16 s after the first reading | stops: Hanlon's last line had not come 235 s after the player arrived there (one run, `radioleft`) |
   | the station disabled 3 s into the first line | stops (the Outcast signal, 0 of 2); the Pip-Boy's radio turns off at once |
 
-  So ours drops a conversation at the first look at which its station is disabled or
-  unheard: the line on the air ends without its end script, no line follows, and the next
+  So ours drops a conversation when its station is disabled, or when nobody has listened
+  since the call: the line on the air ends without its end script, no line follows, and the next
   call is taken at once. Heard is what plays here (a radio of the world within its reach,
-  an actor's, the Pip-Boy), also with the volume at 0, or what a co-op guest's game plays
-  [design]. With no sound output at all, and at the poker table, every station counts as
-  heard, so that no quest waits for good [design]. A conversation whose last listener
-  leaves in the middle stops the same way [hypothesis: not measured for long enough].
+  an actor's, the Pip-Boy), also with the volume at 0; for a co-op guest what its game
+  plays, and its Pip-Boy's station also with its sound off [design]. Left out: a guest
+  without sound output beside a radio of the world does not count, as its game does not
+  look at those radios then. With no sound output at all, and at the poker table, every station counts as
+  heard, so that no quest waits for good [design]. A conversation that was heard and whose last
+  listener leaves goes on to its end [design: other than the original, which stops (the
+  table). Hanlon's trigger asks once and locks his door, and only a late line's script moves
+  the quest on: whoever walks out in between would be left without its end].
 - **End scripts of a station's lines** never ran in these runs, also when the line was
   heard to its end: neither the NCR lines' (flagged Run Immediately) nor those of Hanlon's
   lines before the last (not flagged; the last one was reached) [observed: the same jobs]. Ours runs them [open: a

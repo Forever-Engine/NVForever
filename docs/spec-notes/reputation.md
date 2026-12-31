@@ -146,7 +146,8 @@ are in scripts.md §7.6 and layer5-captures.md §9.3 a. This note is what play a
   The levels' words in those names are `None`, `One`, `Two`, `Three` [observed: the
   translation's `FalloutNV.esm.GMST.json` (Sources below) names all sixteen titles and
   sixteen descriptions so: 31 at FormIDs 000C05 to 000C23, and
-  `sRepTitlePosTwoNegThreeDesc` at 16951C, the one FalloutNV.esm itself holds]. The face goes by the
+  `sRepTitlePosTwoNegThreeDesc` at 16951C, the one FalloutNV.esm itself holds]; that one has no
+  fallback of ours, as the game's data always brings it. The face goes by the
   pair, not by which level is higher [observed: `tools/capture/reputation_titles`, the
   open box's icon tile, 2026-12-31] (`glow_message_vaultboy_…`):
 

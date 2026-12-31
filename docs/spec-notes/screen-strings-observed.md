@@ -137,7 +137,7 @@ with fame rising last, once with infamy). No mod that changes text was loaded.
 | 2 | 0 | Liked | Enough news of your good works has been passed around that people like you. | `f2i0_fame` |
 | 2 | 1 | Smiling Troublemaker | People know you're good at heart even though you're occasionally a troublemaker. | `f2i1_fame` |
 | 2 | 2 | Unpredictable | No one's sure what to make of your unpredictable nature, but you've left a strong impression. | `f2i2_fame` |
-| 2 | 3 | Soft-Hearted Devil | Most people say you're the devil himself, but they also admit you've done a bit of good. | `f2i3_fame` |
+| 2 | 3 | Soft-Hearted Devil | (the setting `sRepTitlePosTwoNegThreeDesc`, a record of FalloutNV.esm: read from there, not repeated here) | `f2i3_fame` |
 | 3 | 0 | Idolized | Renowned for your extensive support and goodwill, you are idolized by the community. | `f3i0_fame` |
 | 3 | 1 | Good Natured Rascal | Your reputation as a good-natured friend of the community manages to outshine your dark side. | `f3i1_fame` |
 | 3 | 2 | Dark Hero | Folks still think you're some kind of hero, but you sure can be nasty sometimes. | `f3i2_fame` |
