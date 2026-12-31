@@ -593,7 +593,9 @@ fn a_mixed_link_keeps_the_bunker_trip_but_neither_half_of_a_strip() {
         guest.tick(now);
         let trip = Effect::Summon { interior: 4, world: 0, pos: [1.0; 3], yaw: 0.0 };
         let strip = |back| Effect::Checkpoint { cell: if back { 0 } else { 4 }, container: 5, code: -1, except: 0, back };
-        let item = pack_effects(&[strip(false), trip.clone(), strip(true)], crate::rel::ITEM_MAX).remove(0);
+        let shader = Effect::Shader { on: 7, shader: 8, millis: 900 };
+        let stop = Effect::ShaderStop { on: 7, shader: 8 };
+        let item = pack_effects(&[strip(false), trip.clone(), shader.clone(), strip(true), stop.clone()], crate::rel::ITEM_MAX).remove(0);
         if host_has_checks {
             assert!(host.send_reliable(Some(1), item));
         } else {
@@ -605,7 +607,49 @@ fn a_mixed_link_keeps_the_bunker_trip_but_neither_half_of_a_strip() {
             Event::Reliable { item, .. } => unpack_effects(item),
             _ => None,
         }).flatten().collect();
-        assert_eq!(heard, [trip]);
+        assert_eq!(heard, [trip, shader, stop]);
+    }
+}
+
+/// Revision 4 has no cell in a checkpoint's record. Such a peer and this build play on together
+/// without weapon checks, whichever of the two hosts.
+#[test]
+fn a_revision_4_peer_neither_gets_nor_sends_a_weapon_check() {
+    use crate::repl::{kind, pack_effects, unpack_effects, Effect};
+    // One revision 4 hand-over: tag, container, type, exception list, not a return.
+    let old_strip: Vec<u8> = [vec![kind::EFFECTS, 6], 5u32.to_le_bytes().to_vec(), 40i32.to_le_bytes().to_vec(), 0u32.to_le_bytes().to_vec(), vec![0]].concat();
+    for old_hosts in [true, false] {
+        let hub = Hub::new();
+        let mut host = Session::host_on(Box::new(hub.endpoint(addr(1))), Box::new(secret()));
+        let mut guest = guest(&hub, 2);
+        let old = if old_hosts { &mut host } else { &mut guest };
+        old.offer.set_revision(WEAPON_CHECK_FEATURE, 4);
+        let mut now = Instant::now();
+        guest.tick(now);
+        host.tick(now);
+        guest.set_state(PlayerState { more: more_flag::JOINING | more_flag::IN_MENU, ..state(1.0) });
+        guest.tick(now);
+        assert_eq!(guest.id(), Some(1), "they still play together");
+        assert!(!guest.supports_peer(0, WEAPON_CHECK_FEATURE) && !host.supports_peer(1, WEAPON_CHECK_FEATURE));
+        assert_eq!(next_state(&mut host).more, more_flag::IN_MENU);
+
+        // The host's own sender leaves the checks out and keeps what is beside them.
+        let music = Effect::Music { music: 7 };
+        let checks = [
+            Effect::DoorCheck { container: 3, cell: 4 },
+            Effect::Checkpoint { cell: 4, container: 3, code: 40, except: 0, back: false },
+            music.clone(),
+            Effect::Checkpoint { cell: 0, container: 3, code: -1, except: 0, back: true },
+        ];
+        assert!(host.send_reliable(Some(1), pack_effects(&checks, crate::rel::ITEM_MAX).remove(0)));
+        if old_hosts {
+            // Even an unfiltered record of the old layout hands nothing over here.
+            assert!(host.peers[0].rel.push(old_strip.clone()));
+        }
+        let seen = settle(&mut [&mut host, &mut guest], &mut now, Duration::from_millis(10));
+        let items: Vec<_> = seen[1].iter().filter_map(|e| if let Event::Reliable { item, .. } = e { Some(item) } else { None }).filter(|i| i.first() == Some(&kind::EFFECTS)).collect();
+        assert_eq!(items.len(), 1, "old host: {old_hosts}");
+        assert_eq!(unpack_effects(items[0]), Some(vec![music]));
     }
 }
 

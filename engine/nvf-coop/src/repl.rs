@@ -1188,7 +1188,7 @@ pub fn pack_effects(effects: &[Effect], max: usize) -> Vec<Vec<u8>> {
                 rec.push(u8::from(*back));
             }
             Effect::DoorCheck { container, cell } => {
-                rec.push(15);
+                rec.push(21);
                 rec.extend_from_slice(&container.to_le_bytes());
                 rec.extend_from_slice(&cell.to_le_bytes());
             }
@@ -1292,8 +1292,8 @@ pub fn loading_ended(item: &[u8]) -> bool {
 /// The effects of a [`kind::EFFECTS`] item (None: it does not parse, or a float is not
 /// finite). Codes 9 and 10 are kept for the grass fire's effects, which this build does
 /// not read. Code 11 is the lobby settings, code 12 the extra-games choice, code 13 a
-/// companion, code 15 a door check, code 18 the shared faction standing, codes 19 and 20
-/// a critical stage's shader played and stopped.
+/// companion, code 18 the shared faction standing, codes 19 and 20
+/// a critical stage's shader played and stopped, code 21 a door check.
 pub fn unpack_effects(item: &[u8]) -> Option<Vec<Effect>> {
     let (&k, rest) = item.split_first()?;
     if k != kind::EFFECTS {
@@ -1316,7 +1316,7 @@ pub fn unpack_effects(item: &[u8]) -> Option<Vec<Effect>> {
             20 => Effect::ShaderStop { on: r.u32()?, shader: r.u32()? },
             12 => Effect::Games { extra: r.u8()? != 0 },
             13 => Effect::HitCompanion { actor: r.u32()?, last: r.u8()? != 0 },
-            15 => Effect::DoorCheck { container: r.u32()?, cell: r.u32()? },
+            21 => Effect::DoorCheck { container: r.u32()?, cell: r.u32()? },
             18 => {
                 let shared = r.u8()? != 0;
                 let n = r.u8()? as usize;
@@ -2173,8 +2173,13 @@ mod tests {
         assert!(unpack_effects(&[kind::EFFECTS, 14, 0, 0, 0, 0]).is_none());
         // The door verdict is its tag, the container and the cell, nine bytes; a short one does not parse.
         let door = pack_effects(&[Effect::DoorCheck { container: 0x0012_7D84, cell: 0x0010_D2D4 }], 1100).remove(0);
-        assert_eq!(door, [kind::EFFECTS, 15, 0x84, 0x7D, 0x12, 0x00, 0xD4, 0xD2, 0x10, 0x00]);
-        assert!(unpack_effects(&[kind::EFFECTS, 15, 0, 0, 0, 0]).is_none());
+        assert_eq!(door, [kind::EFFECTS, 21, 0x84, 0x7D, 0x12, 0x00, 0xD4, 0xD2, 0x10, 0x00]);
+        assert!(unpack_effects(&[kind::EFFECTS, 21, 0, 0, 0, 0]).is_none());
+        // A checkpoint is its tag, the cell, the container, the type, the exceptions and the
+        // return, eighteen bytes. Revision 4 of the feature had no cell: its record does not parse.
+        let check = pack_effects(&[Effect::Checkpoint { cell: 0x0101, container: 0x0202, code: 40, except: 0x0303, back: false }], 1100).remove(0);
+        assert_eq!(check, [kind::EFFECTS, 6, 1, 1, 0, 0, 2, 2, 0, 0, 40, 0, 0, 0, 3, 3, 0, 0, 0]);
+        assert!(unpack_effects(&[kind::EFFECTS, 6, 2, 2, 0, 0, 40, 0, 0, 0, 3, 3, 0, 0, 0]).is_none());
     }
 
     #[test]

@@ -463,12 +463,15 @@ pub(super) fn share_scene(
     // Hand-outs the host's script also put on its player (module notes). Not heard: no word
     // of the host's either way.
     let run = &coop.story.host_run;
-    let played = if rt.game.coop_gear_missing_in(run.all_heard(), |q| run.heard(q)) || rt.game.coop_hand_outs_wait() { sim.as_deref_mut() } else { None };
+    let due = rt.game.coop_gear_missing_in_run(run.all_heard(), |q| run.heard(q));
+    let played = if due || rt.game.coop_hand_outs_wait() { sim.as_deref_mut() } else { None };
     if let (Some(view), Some(sim)) = (heard.as_ref(), played) {
         let gear: Vec<(FormId, bool)> = view.worn.iter().map(|&(item, locked)| (FormId(item), locked)).collect();
         nvf_play::script::with_world(rt, sim, |rt| {
-            rt.game.coop_lend_missing_gear_in(run.all_heard(), |q| run.heard(q));
-            rt.game.coop_wear_hand_outs(&gear);
+            if due {
+                rt.game.coop_lend_missing_gear_in_run(run.all_heard(), |q| run.heard(q));
+            }
+            rt.game.coop_wear_hand_outs_in_run(&gear, view.worn.len() < net::SCENE_MODS_MAX, |q| run.heard(q));
         });
     }
     let view = heard.unwrap_or_default();

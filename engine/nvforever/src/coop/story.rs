@@ -91,6 +91,8 @@ pub(super) type Told = (u32, String, bool);
 #[derive(Default)]
 pub(super) struct HostRun {
     quests: std::collections::BTreeSet<u32>,
+    pub(super) strip_over_since: Option<f32>,
+    any_anchor: Option<Anchor>,
     anchor: Option<Anchor>,
     all: bool,
 }
@@ -98,7 +100,8 @@ pub(super) struct HostRun {
 impl HostRun {
     fn hear(&mut self, page: &[StoryEntry]) {
         self.quests.extend(page.iter().filter_map(|e| if let StoryEntry::Quest { quest, .. } = e { Some(*quest) } else { None }));
-        self.all = self.all || Anchor::watch(&mut self.anchor, page, |e| matches!(e, StoryEntry::Quest { .. }));
+        self.all = self.all || Anchor::watch(&mut self.anchor, page, |e| matches!(e, StoryEntry::Quest { .. }))
+            || (self.quests.is_empty() && Anchor::watch(&mut self.any_anchor, page, |_| true));
     }
 
     #[cfg(test)]
@@ -466,6 +469,15 @@ pub(super) fn share_story(time: Res<Time>, mut coop: ResMut<Coop>, mut script: O
 mod tests {
     use super::*;
     use std::collections::BTreeMap;
+
+    #[test]
+    fn a_host_with_no_quests_can_finish_a_story_round() {
+        let mut run = HostRun::default();
+        for all in [false, false, true] {
+            run.hear(&[StoryEntry::Dead { base: 1, count: 1 }]);
+            assert_eq!(run.all_heard(), all);
+        }
+    }
 
     #[test]
     fn a_host_run_is_all_heard_after_a_full_round_of_its_pages() {

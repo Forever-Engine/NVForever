@@ -937,7 +937,46 @@ fn dead_moneys_gear_stays_in_the_sierra_madre() {
     // A sharer that was elsewhere while its host set the bunker stage: its own world gets
     // the stage replayed with the item lines muted, and they are owed. Its own trip to the
     // fountain (SCPT 0x010118E3, which sets that stage) hands them out there, once.
-    let stage = gifts.iter().filter(|gift| gift.quest == Some(mq01)).find_map(|gift| gift.stage).expect("arrival stage");
+    use fnv_game::coop_joint::OwedLine;
+    // The host ran the stage before leaving. Notes are filed separately from inventory.
+    let listed: Vec<_> = gifts.iter().filter(|gift| kind(&host, gift.item) != Some(ItemKind::Note)).map(|gift| (gift.item, gift.count)).collect();
+    let mut expected = BTreeMap::new();
+    for &(item, count) in &listed {
+        *expected.entry(item).or_insert(0) += count;
+    }
+    assert!(expected.contains_key(&collar) && expected.contains_key(&jumpsuit));
+    for edid in ["NVDLC01WeapHolorifle", "AmmoMicroFusionCellBulk", "DrainedMicrofusionCell"] {
+        assert!(expected.contains_key(&l.data.by_edid(edid).unwrap()), "missing hand-out: {edid}");
+    }
+    let mut away = game(&l);
+    away.player.claims.stages.entry(mq01).or_default().push(fnv_game::coop_joint::ClaimedStage { stage: 5, line: None });
+    away.player.claims.order.push(mq01);
+    let before = away.world.get(FormId::PLAYER_REF).map(|p| (p.cell, p.pos)).ok();
+    away.replay_claims();
+    assert_eq!(away.world.get(FormId::PLAYER_REF).map(|p| (p.cell, p.pos)).ok(), before, "away: no strip held, so nobody is moved");
+    let mut adds = Vec::new();
+    let mut equips = Vec::new();
+    for line in &away.player.claims.owed[&mq01][&5] {
+        match *line {
+            OwedLine::Add { item, count, .. } | OwedLine::AddHealth { item, count, .. } => adds.push((item, count)),
+            OwedLine::Equip { item, no_unequip, .. } => equips.push((item, no_unequip)),
+        }
+    }
+    assert_eq!(adds, listed, "away: every hand-out is owed in script order");
+    equips.sort_unstable();
+    assert_eq!(equips, gear, "away: the replay owes what the stage equipped on the host");
+    for &item in expected.keys() {
+        assert_eq!(held(&mut away, item), 0, "away: replay gave {} early", l.data.name(item));
+    }
+    for attempt in 1..=2 {
+        assert!(!away.set_stage(mq01, 5), "away: the stage is already done");
+        for (&item, &count) in &expected {
+            assert_eq!(held(&mut away, item), count, "away: {} after SetStage attempt {attempt}", l.data.name(item));
+        }
+        assert!(away.player.claims.owed.is_empty(), "away: paid and cleared");
+    }
+    // The same with ammunition of its own: the strip takes that first, then the stage pays
+    // as it does in a game that was never a guest's.
     let inventory = |g: &Game| {
         let inv = g.world.inspect_inventory(FormId::PLAYER_REF).unwrap();
         inv.iter().map(|(item, n)| (item, (n, inv.is_equipped(item), g.world.equip_lock(FormId::PLAYER_REF, item)))).collect::<BTreeMap<_, _>>()
@@ -946,7 +985,7 @@ fn dead_moneys_gear_stays_in_the_sierra_madre() {
     let mut local = game(&l);
     local.run_query(BUNKER_STRIP, RunCtx::default()).unwrap();
     let stripped = inventory(&local);
-    assert!(local.set_stage(mq01, stage));
+    assert!(local.set_stage(mq01, 5));
     let paid = inventory(&local);
     let ammo = paid
         .iter()
@@ -956,26 +995,26 @@ fn dead_moneys_gear_stays_in_the_sierra_madre() {
         })
         .expect("transferable ammunition granted on arrival");
 
-    let mut away = game(&l);
-    away.world.add_item(FormId::PLAYER_REF, ammo, 1).unwrap();
-    away.player.claims.stages.entry(mq01).or_default().push(fnv_game::coop_joint::ClaimedStage { stage, line: None });
-    away.player.claims.order.push(mq01);
-    let before = away.world.get(FormId::PLAYER_REF).map(|p| (p.cell, p.pos)).ok();
-    let personal = inventory(&away);
-    away.replay_claims();
-    assert_eq!(away.world.get(FormId::PLAYER_REF).map(|p| (p.cell, p.pos)).ok(), before, "away: no strip held, so nobody is moved");
-    assert_eq!(inventory(&away), personal, "replay leaves the personal stack alone");
-    away.run_query(BUNKER_STRIP, RunCtx::default()).unwrap();
-    assert_eq!(inventory(&away), stripped, "the strip takes the personal stack before payout");
-    assert!(!away.set_stage(mq01, stage), "away: the stage is already done");
-    assert_eq!(inventory(&away), paid, "the same changes in counts, equipment and locks as the ordinary stage");
-    assert!(away.player.claims.owed.is_empty(), "away: paid and cleared");
-    assert!(!away.set_stage(mq01, stage), "away: set again");
-    assert_eq!(inventory(&away), paid, "away: never given twice");
+    let mut stocked = game(&l);
+    stocked.world.add_item(FormId::PLAYER_REF, ammo, 1).unwrap();
+    stocked.player.claims.stages.entry(mq01).or_default().push(fnv_game::coop_joint::ClaimedStage { stage: 5, line: None });
+    stocked.player.claims.order.push(mq01);
+    let before = stocked.world.get(FormId::PLAYER_REF).map(|p| (p.cell, p.pos)).ok();
+    let personal = inventory(&stocked);
+    stocked.replay_claims();
+    assert_eq!(stocked.world.get(FormId::PLAYER_REF).map(|p| (p.cell, p.pos)).ok(), before, "own ammunition: no strip held, so nobody is moved");
+    assert_eq!(inventory(&stocked), personal, "replay leaves the personal stack alone");
+    stocked.run_query(BUNKER_STRIP, RunCtx::default()).unwrap();
+    assert_eq!(inventory(&stocked), stripped, "the strip takes the personal stack before payout");
+    assert!(!stocked.set_stage(mq01, 5), "own ammunition: the stage is already done");
+    assert_eq!(inventory(&stocked), paid, "the same changes in counts, equipment and locks as the ordinary stage");
+    assert!(stocked.player.claims.owed.is_empty(), "own ammunition: paid and cleared");
+    assert!(!stocked.set_stage(mq01, 5), "own ammunition: set again");
+    assert_eq!(inventory(&stocked), paid, "own ammunition: never given twice");
     // Given live in the host's game: the replay owes nothing.
     let mut live = game(&l);
-    live.player.claims.stages.entry(mq01).or_default().push(fnv_game::coop_joint::ClaimedStage { stage, line: None });
-    live.player.claims.given.entry(mq01).or_default().insert(stage);
+    live.player.claims.stages.entry(mq01).or_default().push(fnv_game::coop_joint::ClaimedStage { stage: 5, line: None });
+    live.player.claims.given.entry(mq01).or_default().insert(5);
     live.replay_claims();
     assert!(live.player.claims.owed.is_empty(), "given live: nothing owed");
     // Kept through the leave (above): the arrival cleared what the replay noted.

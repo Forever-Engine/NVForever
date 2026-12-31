@@ -114,17 +114,18 @@ fn the_hosts_strip_and_its_way_out_are_told_once_each() {
 }
 
 #[test]
-fn an_empty_ordinary_strip_has_no_party_but_the_bunker_still_needs_a_hold() {
-    let f = fixture();
+fn a_valley_strip_that_moves_nothing_does_not_disarm_the_party() {
+    let mut f = fixture();
+    f.data.edids.insert("hvstripcontainer".into(), STASH);
     let mut g = host(&f);
     g.strip_containers = Some([STASH].into());
     g.world.set_quest_object(GEAR, true);
     run(&mut g, "player.RemoveAllItems TestStashRef");
     assert_eq!(count(&mut g, ME, GEAR), 3);
     assert!(g.coop_checkpoints.is_empty());
-    assert!(g.coop_checkpoint_holds.contains(&STASH), "a local guest strip can still be returned");
+    assert!(g.coop_checkpoint_holds.contains(&STASH), "opening it still returns local guest holds");
     run(&mut g, STRIP);
-    assert_eq!(g.coop_checkpoints, [(LOCKER, -1, None, false)]);
+    assert_eq!(g.coop_checkpoints, [(LOCKER, -1, None, false)], "the bunker's strip counts even when it moves nothing");
 }
 
 #[test]

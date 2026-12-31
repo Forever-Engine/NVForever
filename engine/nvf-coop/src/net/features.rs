@@ -244,6 +244,10 @@ impl Offer {
         }
     }
 
+    pub(crate) fn set_revision(&mut self, id: u32, revision: u16) {
+        self.features.iter_mut().find(|f| f.id == id).unwrap().revision = revision;
+    }
+
     pub(crate) fn require(&mut self, id: u32) {
         self.features.push(Feature { id, revision: 1, required: true });
         self.features.sort_by_key(|f| f.id);
@@ -259,21 +263,22 @@ mod tests {
     use super::*;
 
     #[test]
-    fn spatial_subtitles_use_the_issue_id_in_packets_and_offers() {
-        assert_eq!(LINE_SOURCES, 10723);
-        assert!(LOCAL.contains(&Feature { id: LINE_SOURCES, revision: 1, required: false }));
+    fn a_strip_requires_the_same_return_rules_on_both_ends() {
+        let current = Offer::default();
+        assert!(current.select(&current).unwrap().has(WEAPON_CHECK));
+        assert!(LOCAL.contains(&Feature { id: WEAPON_CHECK, revision: 5, required: false }));
+        for revision in 1..5 {
+            let mut older = current.clone();
+            older.features.iter_mut().find(|f| f.id == WEAPON_CHECK).unwrap().revision = revision;
+            assert!(!current.select(&older).unwrap().has(WEAPON_CHECK));
+            assert!(!older.select(&current).unwrap().has(WEAPON_CHECK));
+        }
     }
 
     #[test]
-    fn only_peers_with_the_same_locker_selection_agree() {
-        let current = Offer::default();
-        assert!(current.select(&current).unwrap().has(WEAPON_CHECK));
-        for revision in 1..=3 {
-            let mut old = current.clone();
-            old.features.iter_mut().find(|f| f.id == WEAPON_CHECK).unwrap().revision = revision;
-            assert!(!current.select(&old).unwrap().has(WEAPON_CHECK));
-            assert!(!old.select(&current).unwrap().has(WEAPON_CHECK));
-        }
+    fn spatial_subtitles_use_the_issue_id_in_packets_and_offers() {
+        assert_eq!(LINE_SOURCES, 10723);
+        assert!(LOCAL.contains(&Feature { id: LINE_SOURCES, revision: 1, required: false }));
     }
 
     #[test]

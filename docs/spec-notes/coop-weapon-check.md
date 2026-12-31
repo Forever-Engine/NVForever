@@ -47,11 +47,14 @@ player's items of a form type into a container (`RemoveAllTypedItems`).
   A party deposit yields to a held locker or a matching door verdict already queued.
   A party weapon deposit applies only in the original interior. A whole-gear
   strip can follow scripted travel, and a return can reach another cell.
-- Weapon checks are optional per host–guest link (feature 5189 revision 4,
+- Weapon checks are optional per host–guest link (feature 5189 revision 5,
   `engine/nvf-coop/features/casino-weapon-check.wire`, [negotiation](../design/coop-net-core.md)).
   Only an agreeing guest joins the party, receives hand-overs and returns (`Effect::Checkpoint`,
-  tag 6) or door verdicts (`Effect::DoorCheck`, tag 15), and sends `more_flag::JOINING`.
+  tag 6) or door verdicts (`Effect::DoorCheck`, tag 21), and sends `more_flag::JOINING`.
   The host never relays that bit. Both ends ignore unselected checks [design].
+- Revision 5 puts the interior first in `Effect::Checkpoint`. Revision 4 had no interior there,
+  so the two would misread each other. A peer at revision 4 and one at revision 5 play on
+  without weapon checks, whichever of the two hosts [design].
 - A missing or different optional revision permits play together. The host skips that guest.
   This build also skips the guest's own scripted weapon hand-over on such a link. A reconnect
   waits for the answer before releasing earlier weapon holds, even indoors. Dead Money's
@@ -67,10 +70,25 @@ player's items of a form type into a container (`RemoveAllTypedItems`).
 - [design] A personal stack before the bunker strip does not count as a receipt
   for arrival supplies that can stack in live play. Replay defers those supplies
   until arrival even if the character has yet to visit the bunker.
-- [design] Only a successful live reward marks a stage as received. For a
-  held bunker kit with individual receipts, Villa arrival supplies missing
-  items without replacing spent ones. Other stages and older saves with only
-  a stage marker can still lose a later item on a disconnect between items.
+- [design] Only a successful live item reward marks a stage as received. Caps
+  use the award ledger. A kept bunker strip has individual receipts, so Villa
+  arrival pays the missing items even after a partial delivery. Spent ammunition
+  with a receipt stays spent.
+- **Older saves can repeat a reward.** [observed: `ClaimLedger`, `coop_owe`,
+  `coop_pay_owed` and `coop_arrive_in_the_villa` in
+  `crates/fnv-game/src/coop_joint.rs`] When a pending claim replays, an old
+  save may have no record that the guest received an item and later sold it
+  or used it up. If the guest has none left, the replay can mark it as owed.
+  The guest gets it again once, when its own world sets the stage or on
+  arrival in the Villa with the strip kept. A saved stage receipt or a
+  matching entry in the kept bunker's gear can still prevent this. Caps
+  are excluded even from an old list of outstanding rewards.
+- **A partial delivery can leave items missing.** [observed:
+  `take_coop_gift_or_loan` in `crates/fnv-game/src/coop_rewards.rs` and
+  `coop_owe` in `crates/fnv-game/src/coop_joint.rs`] Except for the kept
+  bunker stage with individual receipts, replay treats the first non-loan
+  hand-out received as payment for the entire stage. If the connection
+  breaks before the next item arrives, replay skips that item too.
 
 - [observed: DeadMoney.esm SCPT 0x0100C59E, FalloutNV.esm SCPT 0x0015E57A and INFO 0x000E2849,
   fnvtool script decompile, 2026-12-24] Dead Money's bunker and Hidden Valley use
@@ -99,7 +117,8 @@ player's items of a form type into a container (`RemoveAllTypedItems`).
   message already had and sent empty). A guest equips those of them it took as hand-outs in
   the last 10 game seconds, with the same lock. One it refused or had already is left
   alone. A host reporting the same item worn unlocked releases the guest's
-  tracked lock and leaves the item on. When it disappears, keep tracking the
+  tracked lock and leaves the item on, unless the guest keeps the strip for its
+  own way out (below). When it disappears, keep tracking the
   lock for save cleanup and retry removal while a script veto leaves it locked.
 - [observed: pair run p5990-off, 2026-12-22, build 6456e8f671] A guest that shares no quest
   progress was stripped too and then refused all six hand-outs, so it stood in the Villa
@@ -113,7 +132,11 @@ player's items of a form type into a container (`RemoveAllTypedItems`).
   gear out, so a load inside the add-on (everyone down, or a quickload in the lobby) left it
   stripped and with nothing. [design] While the checkpoint holds its items, its save keeps
   the gear, how it is worn, the lock and the ammo that is left, and marks as lent what it did
-  not earn. Used-up ammo stays used. After a load the lock follows the host's again.
+  not earn. Used-up ammo stays used. A guest who kept the strip for its own
+  way out keeps the collar locked beside a host who never reached the strip.
+  Only the current host's trap, bunker or exit progress lets its worn list
+  release that lock. A complete list must omit the collar for more than
+  three game seconds [design].
 - [design] The save also keeps which stage handed out each piece. A host that loads a save and
   plays the stage again gives such a guest nothing twice, its ammo included.
 - [design] A guest that is stripped 5 game seconds after the host's story has NVDLC01MQ01 stage
@@ -193,10 +216,9 @@ player's items of a form type into a container (`RemoveAllTypedItems`).
   back with the host's. Otherwise it comes back at once, so a host that loaded a save from
   before the strip leaves nobody without gear. Dead Money's strip does not go by this rule but
   by the host's story and place (above).
-- [design] For an ordinary strip the host tells guests only after its items
-  moved into a recognized strip container. The host still tracks the locker
-  for guests stripped by a local script. Dead Money needs a party even with
-  an empty pack because the bunker kit depends on it.
+- [design] An empty transfer to Hidden Valley starts no party. The host still
+  tracks the footlocker for returns from local guest scripts. Dead Money's
+  bunker can strip the party even when the host carries nothing eligible.
 - [design] A guest's own copy of the strip script uses the same hold as the host's word, so the
   second of the two takes nothing. It is not counted as the host's story.
 - [design, owner 2026-12-09] A solo load of a guest's save keeps the strip only when the
