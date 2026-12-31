@@ -500,20 +500,25 @@ final class MobileLauncher {
         if (page == Page.HOME) render();
         new Thread(() -> {
             File dir = ApkUpdateProvider.updatesDir(activity);
-            File part = new File(dir, name + ".part");
+            File stagingDir = new File(activity.getCacheDir(), "updates-staging");
             File target = new File(dir, name);
+            File staged = null;
             try {
-                if (!dir.isDirectory() && !dir.mkdirs()) throw new IOException("Cannot create updates cache folder");
-                byte[] digest = downloadHttpsApk(url, part, expectedSize);
+                if (!stagingDir.isDirectory() && !stagingDir.mkdirs()) throw new IOException("Cannot create update staging folder");
+                staged = File.createTempFile("update-", ".apk", stagingDir);
+                byte[] digest = downloadHttpsApk(url, staged, expectedSize);
                 if (!UpdatePolicy.checksumMatches(expectedSha, digest)) {
                     throw new IOException("Downloaded APK failed SHA-256 verification");
                 }
-                if (target.exists() && !target.delete()) throw new IOException("Cannot replace previous cached APK");
-                if (!part.renameTo(target)) throw new IOException("Cannot finalize downloaded APK");
-                String authError = verifyDownloadedApk(activity, target);
+                String authError = verifyDownloadedApk(activity, staged);
                 if (authError != null) {
-                    target.delete();
                     throw new IOException(authError);
+                }
+                if (!dir.isDirectory() && !dir.mkdirs()) throw new IOException("Cannot create updates cache folder");
+                try {
+                    android.system.Os.rename(staged.getAbsolutePath(), target.getAbsolutePath());
+                } catch (android.system.ErrnoException e) {
+                    throw new IOException("Cannot finalize downloaded APK", e);
                 }
                 activity.runOnUiThread(() -> {
                     updateDownloading = false;
@@ -524,7 +529,6 @@ final class MobileLauncher {
                     activity.installUpdateApk(target);
                 });
             } catch (Exception e) {
-                part.delete();
                 boolean cancelled = updateCancel.get();
                 activity.runOnUiThread(() -> {
                     updateDownloading = false;
@@ -533,6 +537,8 @@ final class MobileLauncher {
                     message(cancelled ? "Update download cancelled." : "Update failed: " + e.getMessage());
                     if (page == Page.HOME) render();
                 });
+            } finally {
+                if (staged != null && staged.exists()) staged.delete();
             }
         }, "nvf-apk-download").start();
     }
@@ -743,12 +749,16 @@ final class MobileLauncher {
         HttpsURLConnection connection = null;
         try {
             for (int hop = 0; hop <= UpdatePolicy.MAX_REDIRECTS; hop++) {
-                if (android.os.SystemClock.elapsedRealtime() > deadline) return null;
+                if (!UpdatePolicy.isAllowedMetadataRedirectUrl(currentUrl)) return null;
+                long remaining = deadline - android.os.SystemClock.elapsedRealtime();
+                if (remaining <= 0) return null;
                 URL url = new URL(currentUrl);
                 if (!"https".equals(url.getProtocol())) return null;
                 connection = (HttpsURLConnection) url.openConnection();
                 connection.setInstanceFollowRedirects(false);
-                connection.setConnectTimeout(10000); connection.setReadTimeout(10000);
+                int timeoutMs = (int) Math.min(10000L, remaining);
+                connection.setConnectTimeout(timeoutMs);
+                connection.setReadTimeout(timeoutMs);
                 connection.setRequestProperty("User-Agent", "NVForever-Android-Launcher");
                 int code = connection.getResponseCode();
                 if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
@@ -756,12 +766,11 @@ final class MobileLauncher {
                     connection.disconnect();
                     connection = null;
                     if (location == null || location.isEmpty()) return null;
-                    String next = new URL(url, location).toString();
-                    if (!UpdatePolicy.isAllowedMetadataRedirectUrl(next)) return null;
-                    currentUrl = next;
+                    currentUrl = new URL(url, location).toString();
                     continue;
                 }
                 if (code != 200) return null;
+                if (android.os.SystemClock.elapsedRealtime() >= deadline) return null;
                 try (InputStream in = connection.getInputStream(); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
                     byte[] bytes = new byte[8192]; int n;
                     while ((n = in.read(bytes)) != -1) {

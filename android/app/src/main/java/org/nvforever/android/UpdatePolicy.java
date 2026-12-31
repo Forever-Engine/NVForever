@@ -53,6 +53,8 @@ final class UpdatePolicy {
             if (!"https".equalsIgnoreCase(uri.getScheme())) return false;
             String host = uri.getHost();
             if (host == null || host.isEmpty() || uri.getUserInfo() != null) return false;
+            int port = uri.getPort();
+            if (port != -1 && port != 443) return false;
             String lower = host.toLowerCase(Locale.ROOT);
             return lower.equals("github.com")
                 || lower.equals("objects.githubusercontent.com")
@@ -76,6 +78,8 @@ final class UpdatePolicy {
             if (!"https".equalsIgnoreCase(uri.getScheme())) return false;
             String host = uri.getHost();
             if (host == null || host.isEmpty() || uri.getUserInfo() != null) return false;
+            int port = uri.getPort();
+            if (port != -1 && port != 443) return false;
             String lower = host.toLowerCase(Locale.ROOT);
             return lower.equals("nv-forever.com")
                 || lower.equals("www.nv-forever.com")
