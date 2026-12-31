@@ -11,8 +11,11 @@
 //! 100.64.0.0/10, or a private network above this one) gives no candidate: nobody outside
 //! could use it.
 
+use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, SocketAddrV4};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use nvf_nat::portmap::{Failure, Mapper, Protocol, SERVER_PORT};
@@ -34,9 +37,42 @@ pub enum MapEvent {
     Note(String),
 }
 
+/// Process-wide coordination slot for one `(gateway_addr, external_port)` UPnP mapping.
+///
+/// Serializes router `add_port` / `remove_port` operations for that mapping across
+/// successive `PortMap` sessions and uses a monotonic `generation` counter so a delayed
+/// `release()` or `renew` from an older session never removes or overwrites a newer
+/// session's active mapping.
+struct UpnpPortSlot {
+    lock: Mutex<()>,
+    generation: AtomicU64,
+    released_gen: AtomicU64,
+}
+
+impl UpnpPortSlot {
+    fn new() -> Arc<Self> {
+        Arc::new(Self { lock: Mutex::new(()), generation: AtomicU64::new(0), released_gen: AtomicU64::new(0) })
+    }
+
+    fn claim(&self) -> u64 {
+        self.generation.fetch_add(1, Ordering::AcqRel) + 1
+    }
+}
+
+type UpnpSlotMap = HashMap<(SocketAddr, u16), Arc<UpnpPortSlot>>;
+
+fn upnp_port_slot(gateway_addr: SocketAddr, external_port: u16) -> Arc<UpnpPortSlot> {
+    static SLOTS: OnceLock<Mutex<UpnpSlotMap>> = OnceLock::new();
+    let map = SLOTS.get_or_init(|| Mutex::new(HashMap::new()));
+    let mut guard = map.lock().unwrap_or_else(|e| e.into_inner());
+    Arc::clone(guard.entry((gateway_addr, external_port)).or_insert_with(UpnpPortSlot::new))
+}
+
 struct Upnp {
     gateway: igd_next::Gateway,
     external_port: u16,
+    slot: Arc<UpnpPortSlot>,
+    generation: u64,
 }
 
 enum State {
@@ -131,14 +167,11 @@ impl PortMap {
             },
             State::Upnp(u, renew) if now >= *renew => {
                 *renew = now + Duration::from_secs(UPNP_LEASE as u64 / 2);
-                let (gw, port, client) = (u.gateway.clone(), u.external_port, self.client);
+                let (gw, port, client, slot, generation) = (u.gateway.clone(), u.external_port, self.client, Arc::clone(&u.slot), u.generation);
                 let local = SocketAddr::V4(SocketAddrV4::new(client, self.port));
-                std::thread::Builder::new()
-                    .name("coop-upnp".into())
-                    .spawn(move || {
-                        let _ = gw.add_port(igd_next::PortMappingProtocol::UDP, port, local, UPNP_LEASE, UPNP_NAME);
-                    })
-                    .ok();
+                let _ = spawn_upnp_renew(slot, generation, move || {
+                    let _ = gw.add_port(igd_next::PortMappingProtocol::UDP, port, local, UPNP_LEASE, UPNP_NAME);
+                });
             }
             State::Upnp(..) | State::Idle => {}
         }
@@ -179,17 +212,14 @@ impl PortMap {
     }
 
     /// Leaving: the PCP/NAT-PMP packet that removes the mapping (to send from the mapped
-    /// socket), and a UPnP mapping removed (one request to the router, on this thread: the
-    /// game may be about to exit).
+    /// socket). A UPnP mapping is removed on a background thread on a best-effort basis
+    /// without blocking the caller; its finite lease (`UPNP_LEASE`, 7200 s) expires it if
+    /// the process exits before the worker finishes.
     pub fn release(&mut self) -> Option<(SocketAddr, Vec<u8>)> {
-        match std::mem::replace(&mut self.state, State::Idle) {
-            State::Asking(m) => m.release().map(|b| (self.gateway(), b)),
-            State::Upnp(u, _) => {
-                let _ = u.gateway.remove_port(igd_next::PortMappingProtocol::UDP, u.external_port);
-                None
-            }
-            State::Searching(_) | State::Idle => None,
-        }
+        let gateway = self.gateway();
+        release_with(&mut self.state, gateway, |u| {
+            let _ = u.gateway.remove_port(igd_next::PortMappingProtocol::UDP, u.external_port);
+        })
     }
 }
 
@@ -223,24 +253,102 @@ fn upnp_thread(client: Ipv4Addr, port: u16) -> Receiver<Result<(Upnp, Ipv4Addr),
     rx
 }
 
-fn upnp(client: Ipv4Addr, port: u16) -> Result<(Upnp, Ipv4Addr), String> {
+fn release_with(state: &mut State, gateway: SocketAddr, remove_upnp: impl FnOnce(Upnp) + Send + 'static) -> Option<(SocketAddr, Vec<u8>)> {
+    match std::mem::replace(state, State::Idle) {
+        State::Asking(m) => m.release().map(|b| (gateway, b)),
+        State::Upnp(u, _) => {
+            let slot = Arc::clone(&u.slot);
+            let generation = u.generation;
+            let _ = spawn_upnp_release(slot, generation, move || remove_upnp(u));
+            None
+        }
+        State::Searching(_) | State::Idle => None,
+    }
+}
+
+fn spawn_upnp_renew(slot: Arc<UpnpPortSlot>, generation: u64, op: impl FnOnce() + Send + 'static) -> Option<std::thread::JoinHandle<()>> {
+    std::thread::Builder::new()
+        .name("coop-upnp".into())
+        .spawn(move || {
+            let _guard = slot.lock.lock().unwrap_or_else(|e| e.into_inner());
+            if slot.generation.load(Ordering::Acquire) != generation || slot.released_gen.load(Ordering::Acquire) >= generation {
+                return;
+            }
+            op();
+        })
+        .ok()
+}
+
+fn spawn_upnp_release(slot: Arc<UpnpPortSlot>, generation: u64, op: impl FnOnce() + Send + 'static) -> Option<std::thread::JoinHandle<()>> {
+    slot.released_gen.fetch_max(generation, Ordering::AcqRel);
+    std::thread::Builder::new()
+        .name("coop-upnp".into())
+        .spawn(move || {
+            let _guard = slot.lock.lock().unwrap_or_else(|e| e.into_inner());
+            if slot.generation.load(Ordering::Acquire) != generation {
+                return;
+            }
+            op();
+        })
+        .ok()
+}
+
+/// Search options for SSDP discovery with explicit SSDP source-address binding.
+fn upnp_search_options(client: Ipv4Addr) -> igd_next::SearchOptions {
     let mut o = igd_next::SearchOptions::default();
     o.timeout = Some(UPNP_SEARCH);
-    let gateway = igd_next::search_gateway(o).map_err(|_| "found no router".to_string())?;
+    o.bind_addr = SocketAddr::V4(SocketAddrV4::new(client, 0));
+    o
+}
+
+fn acquire_upnp_with<E1: std::fmt::Display, E2: std::fmt::Display>(
+    gateway_addr: SocketAddr,
+    port: u16,
+    mut add_port: impl FnMut(u16) -> Result<(), E1>,
+    add_any_port: impl FnOnce() -> Result<u16, E2>,
+) -> Result<(u16, Arc<UpnpPortSlot>, u64), String> {
+    let preferred_slot = upnp_port_slot(gateway_addr, port);
+    let preferred_gen = {
+        let _guard = preferred_slot.lock.lock().unwrap_or_else(|e| e.into_inner());
+        add_port(port).ok().map(|()| preferred_slot.claim())
+    };
+    if let Some(generation) = preferred_gen {
+        return Ok((port, preferred_slot, generation));
+    }
+    let any_port = add_any_port().map_err(|e| format!("was refused ({e})"))?;
+    let any_slot = upnp_port_slot(gateway_addr, any_port);
+    // Wait for any in-flight prior removal on `any_port`, ensure our mapping is live,
+    // and claim ownership only if restoration succeeds.
+    let any_gen = {
+        let _guard = any_slot.lock.lock().unwrap_or_else(|e| e.into_inner());
+        add_port(any_port).map_err(|e| format!("was refused ({e})"))?;
+        any_slot.claim()
+    };
+    Ok((any_port, any_slot, any_gen))
+}
+
+fn upnp(client: Ipv4Addr, port: u16) -> Result<(Upnp, Ipv4Addr), String> {
+    let gateway = igd_next::search_gateway(upnp_search_options(client)).map_err(|_| "found no router".to_string())?;
     let local = SocketAddr::V4(SocketAddrV4::new(client, port));
     let proto = igd_next::PortMappingProtocol::UDP;
-    let external_port = match gateway.add_port(proto, port, local, UPNP_LEASE, UPNP_NAME) {
-        Ok(()) => port,
-        Err(_) => gateway.add_any_port(proto, local, UPNP_LEASE, UPNP_NAME).map_err(|e| format!("was refused ({e})"))?,
-    };
+    let (external_port, slot, generation) = acquire_upnp_with(
+        gateway.addr,
+        port,
+        |external_port| gateway.add_port(proto, external_port, local, UPNP_LEASE, UPNP_NAME),
+        || gateway.add_any_port(proto, local, UPNP_LEASE, UPNP_NAME),
+    )?;
     let ip = match gateway.get_external_ip() {
         Ok(IpAddr::V4(ip)) => ip,
         _ => {
-            let _ = gateway.remove_port(proto, external_port);
+            slot.released_gen.fetch_max(generation, Ordering::AcqRel);
+            let _guard = slot.lock.lock().unwrap_or_else(|e| e.into_inner());
+            if slot.generation.load(Ordering::Acquire) == generation {
+                let _ = gateway.remove_port(proto, external_port);
+            }
             return Err("did not say the router's address".into());
         }
     };
-    Ok((Upnp { gateway, external_port }, ip))
+    Ok((Upnp { gateway, external_port, slot, generation }, ip))
 }
 
 fn nonce() -> [u8; 12] {
@@ -342,5 +450,255 @@ mod tests {
         let mut pm = PortMap::with_gateway(GW, Ipv4Addr::new(192, 168, 1, 20), 47960, now);
         pm.tick(now);
         assert!(!pm.on_packet(SocketAddr::from((GW, 47960)), &[0xE0; 40], now));
+    }
+
+    fn dummy_upnp() -> Upnp {
+        let gateway = igd_next::Gateway {
+            addr: SocketAddr::from((GW, 80)),
+            root_url: String::new(),
+            control_url: String::new(),
+            control_schema_url: String::new(),
+            control_schema: Default::default(),
+            service_type: String::new(),
+        };
+        let slot = UpnpPortSlot::new();
+        let generation = slot.claim();
+        Upnp { gateway, external_port: 47960, slot, generation }
+    }
+
+    #[test]
+    fn upnp_search_options_bind_selected_client_and_preserve_defaults() {
+        let client = Ipv4Addr::new(192, 168, 1, 20);
+        let opts = upnp_search_options(client);
+        let defaults = igd_next::SearchOptions::default();
+        assert_eq!(opts.bind_addr, SocketAddr::V4(SocketAddrV4::new(client, 0)));
+        assert_eq!(opts.timeout, Some(UPNP_SEARCH));
+        assert_eq!(opts.broadcast_address, defaults.broadcast_address);
+        assert_eq!(opts.single_search_timeout, defaults.single_search_timeout);
+        assert_eq!(opts.gateway_ip_version, defaults.gateway_ip_version);
+        assert_eq!(opts.allowed_gateway_ips, defaults.allowed_gateway_ips);
+    }
+
+    #[test]
+    fn upnp_release_is_nonblocking_and_idempotent_and_pcp_returns_once() {
+        use std::sync::atomic::AtomicUsize;
+
+        // UPnP release returns immediately while removal is blocked, transitions to Idle, and fires once.
+        let mut state = State::Upnp(dummy_upnp(), Instant::now());
+        let (entered_tx, entered_rx) = mpsc::channel();
+        let (allow_exit_tx, allow_exit_rx) = mpsc::channel();
+        let (finished_tx, finished_rx) = mpsc::channel();
+        let calls = Arc::new(AtomicUsize::new(0));
+        let calls_first = Arc::clone(&calls);
+
+        assert!(release_with(&mut state, SocketAddr::from((GW, SERVER_PORT)), move |_| {
+            calls_first.fetch_add(1, Ordering::SeqCst);
+            let _ = entered_tx.send(());
+            let _ = allow_exit_rx.recv();
+            let _ = finished_tx.send(());
+        })
+        .is_none());
+        assert!(matches!(state, State::Idle));
+        entered_rx.recv_timeout(Duration::from_secs(5)).expect("release worker started");
+
+        // Second release call does nothing and invokes no second removal.
+        let calls_second = Arc::clone(&calls);
+        assert!(release_with(&mut state, SocketAddr::from((GW, SERVER_PORT)), move |_| {
+            calls_second.fetch_add(1, Ordering::SeqCst);
+        })
+        .is_none());
+        assert!(matches!(state, State::Idle));
+
+        let _ = allow_exit_tx.send(());
+        finished_rx.recv_timeout(Duration::from_secs(5)).expect("release worker finished");
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+
+        // PCP release still returns its packet synchronously once, then None.
+        let now = Instant::now();
+        let mut pm = PortMap::with_gateway(GW, Ipv4Addr::new(192, 168, 1, 20), 47960, now);
+        let send = pm.tick(now);
+        let at = SocketAddrV4::new(Ipv4Addr::new(203, 0, 113, 9), 40000);
+        assert!(pm.on_packet(pm.gateway(), &pcp_answer(&send[0].1, 600, at), now));
+        assert!(pm.release().is_some());
+        assert!(pm.release().is_none());
+    }
+
+    #[test]
+    fn upnp_release_orders_after_in_flight_renew_and_cancels_queued_renew() {
+        // Part A: release runs strictly after an already-in-flight renew.
+        let slot = UpnpPortSlot::new();
+        let gen1 = slot.claim();
+        let log = Arc::new(Mutex::new(Vec::new()));
+        let (renew_started_tx, renew_started_rx) = mpsc::channel();
+        let (allow_renew_exit_tx, allow_renew_exit_rx) = mpsc::channel();
+
+        let log_renew = Arc::clone(&log);
+        let renew_handle = spawn_upnp_renew(Arc::clone(&slot), gen1, move || {
+            let _ = renew_started_tx.send(());
+            let _ = allow_renew_exit_rx.recv();
+            log_renew.lock().unwrap().push("renew");
+        })
+        .expect("renew thread spawned");
+        renew_started_rx.recv_timeout(Duration::from_secs(5)).expect("renew entered critical section");
+
+        let log_release = Arc::clone(&log);
+        let release_handle = spawn_upnp_release(Arc::clone(&slot), gen1, move || {
+            log_release.lock().unwrap().push("release");
+        })
+        .expect("release thread spawned");
+        assert!(slot.released_gen.load(Ordering::Acquire) >= gen1);
+        assert!(log.lock().unwrap().is_empty(), "release must wait for in-flight renew");
+
+        let _ = allow_renew_exit_tx.send(());
+        renew_handle.join().unwrap();
+        release_handle.join().unwrap();
+        assert_eq!(*log.lock().unwrap(), vec!["renew", "release"]);
+
+        // Part B: a queued renew that acquires the lock after release is cancelled.
+        let slot2 = UpnpPortSlot::new();
+        let gen2 = slot2.claim();
+        let log2 = Arc::new(Mutex::new(Vec::new()));
+        let held = slot2.lock.lock().unwrap();
+        let log2_renew = Arc::clone(&log2);
+        let renew_handle2 = spawn_upnp_renew(Arc::clone(&slot2), gen2, move || {
+            log2_renew.lock().unwrap().push("renew");
+        })
+        .expect("queued renew thread spawned");
+        let log2_release = Arc::clone(&log2);
+        let release_handle2 = spawn_upnp_release(Arc::clone(&slot2), gen2, move || {
+            log2_release.lock().unwrap().push("release");
+        })
+        .expect("release thread spawned");
+        drop(held);
+        renew_handle2.join().unwrap();
+        release_handle2.join().unwrap();
+        assert_eq!(*log2.lock().unwrap(), vec!["release"]);
+    }
+
+    #[test]
+    fn upnp_delayed_release_from_prior_session_does_not_remove_newer_sessions_mapping() {
+        use std::sync::atomic::AtomicUsize;
+
+        let gw_addr = SocketAddr::from((GW, 8080));
+        let ext_port = 47961;
+
+        // Session 1 acquires the (gateway, external_port) slot through the production seam.
+        let (p1, slot_s1, gen1) =
+            acquire_upnp_with(gw_addr, ext_port, |_| Ok::<(), &str>(()), || Err::<u16, &str>("unused")).expect("session 1 acquires port");
+        assert_eq!(p1, ext_port);
+
+        // Session 2 acquires the exact same (gateway, external_port) before Session 1's delayed release runs.
+        let (p2, slot_s2, gen2) =
+            acquire_upnp_with(gw_addr, ext_port, |_| Ok::<(), &str>(()), || Err::<u16, &str>("unused")).expect("session 2 acquires port");
+        assert_eq!(p2, ext_port);
+        assert!(Arc::ptr_eq(&slot_s1, &slot_s2), "same (gateway, external_port) shares one slot");
+        assert!(gen2 > gen1);
+
+        // Session 1's delayed release runs after Session 2 claimed the slot: it must skip remove_port.
+        let removed_s1 = Arc::new(AtomicUsize::new(0));
+        let r1 = Arc::clone(&removed_s1);
+        let s1_release = spawn_upnp_release(Arc::clone(&slot_s1), gen1, move || {
+            r1.fetch_add(1, Ordering::SeqCst);
+        })
+        .expect("session 1 release thread spawned");
+        s1_release.join().unwrap();
+        assert_eq!(removed_s1.load(Ordering::SeqCst), 0, "delayed session 1 release must not delete session 2 mapping");
+
+        // Session 2's own renew and release still execute normally.
+        let renewed_s2 = Arc::new(AtomicUsize::new(0));
+        let rn2 = Arc::clone(&renewed_s2);
+        let s2_renew = spawn_upnp_renew(Arc::clone(&slot_s2), gen2, move || {
+            rn2.fetch_add(1, Ordering::SeqCst);
+        })
+        .expect("session 2 renew thread spawned");
+        s2_renew.join().unwrap();
+        assert_eq!(renewed_s2.load(Ordering::SeqCst), 1, "active session 2 renew still runs");
+
+        let removed_s2 = Arc::new(AtomicUsize::new(0));
+        let r2 = Arc::clone(&removed_s2);
+        let s2_release = spawn_upnp_release(Arc::clone(&slot_s2), gen2, move || {
+            r2.fetch_add(1, Ordering::SeqCst);
+        })
+        .expect("session 2 release thread spawned");
+        s2_release.join().unwrap();
+        assert_eq!(removed_s2.load(Ordering::SeqCst), 1, "active session 2 release runs once");
+    }
+
+    #[test]
+    fn upnp_failed_preferred_add_preserves_prior_owner_generation() {
+        use std::sync::atomic::AtomicUsize;
+
+        let gw_addr = SocketAddr::from((GW, 8081));
+        let preferred_port = 47962;
+        let fallback_port = 47963;
+
+        // Session 1 owns `preferred_port`.
+        let (_, slot1, gen1) =
+            acquire_upnp_with(gw_addr, preferred_port, |_| Ok::<(), &str>(()), || Err::<u16, &str>("unused")).expect("session 1 acquires preferred");
+
+        // Session 2 fails on `preferred_port` and fails fallback too: `slot1` must keep `gen1`.
+        let err = acquire_upnp_with(gw_addr, preferred_port, |_| Err::<(), &str>("port in use"), || Err::<u16, &str>("table full"));
+        assert!(err.is_err());
+        assert_eq!(slot1.generation.load(Ordering::Acquire), gen1, "failed preferred add must not bump prior owner's generation");
+
+        // Session 3 fails on `preferred_port` and succeeds on `fallback_port`: `slot1` still keeps `gen1`.
+        let (got_port, fallback_slot, fallback_gen) = acquire_upnp_with(
+            gw_addr,
+            preferred_port,
+            |p| if p == fallback_port { Ok::<(), &str>(()) } else { Err("port in use") },
+            || Ok::<u16, &str>(fallback_port),
+        )
+        .expect("fallback succeeds");
+        assert_eq!(got_port, fallback_port);
+        assert!(!Arc::ptr_eq(&slot1, &fallback_slot));
+        assert!(fallback_gen >= 1);
+        assert_eq!(slot1.generation.load(Ordering::Acquire), gen1, "fallback to another port must not disturb preferred slot owner");
+
+        // Session 1 can still renew and release its mapping on `preferred_port`.
+        let ops = Arc::new(AtomicUsize::new(0));
+        let o1 = Arc::clone(&ops);
+        spawn_upnp_renew(Arc::clone(&slot1), gen1, move || {
+            o1.fetch_add(1, Ordering::SeqCst);
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+        let o2 = Arc::clone(&ops);
+        spawn_upnp_release(Arc::clone(&slot1), gen1, move || {
+            o2.fetch_add(1, Ordering::SeqCst);
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+        assert_eq!(ops.load(Ordering::SeqCst), 2, "prior owner retains renew and release rights after competitor's failed add_port");
+    }
+
+    #[test]
+    fn upnp_fallback_restoration_failure_returns_err_without_claiming_slot() {
+        let gw_addr = SocketAddr::from((GW, 8082));
+        let preferred_port = 47964;
+        let fallback_port = 47965;
+
+        // Establish a prior owner on `fallback_port` so we can verify its generation is preserved on restoration failure.
+        let (_, fallback_slot, prior_gen) =
+            acquire_upnp_with(gw_addr, fallback_port, |_| Ok::<(), &str>(()), || Err::<u16, &str>("unused")).expect("prior owner on fallback port");
+
+        let mut add_attempts = Vec::new();
+        let res = acquire_upnp_with(
+            gw_addr,
+            preferred_port,
+            |p| {
+                add_attempts.push(p);
+                Err::<(), &str>("add_port refused")
+            },
+            || Ok::<u16, &str>(fallback_port),
+        );
+        assert!(res.is_err(), "fallback restoration failure must propagate Err instead of reporting an active mapping");
+        assert_eq!(add_attempts, vec![preferred_port, fallback_port]);
+        assert_eq!(
+            fallback_slot.generation.load(Ordering::Acquire),
+            prior_gen,
+            "failed fallback restoration must not claim or invalidate the slot"
+        );
     }
 }
