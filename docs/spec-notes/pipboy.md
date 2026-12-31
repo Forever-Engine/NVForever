@@ -846,8 +846,8 @@ is the top left 85 × 92 of `head.dds`) [observed].
   The list 500 wide from 40, 100, nine rows [hypothesis: the file's height, 542 from
   100, would reach the tab line]. Reputations: those with fame or infamy [hypothesis],
   the selected one's picture (REPU ICON, zoom 150) and its title by the levels of fame
-  and infamy, in NVForever's own words (`crate::reputation::TITLES`) [design, #2982;
-  the data holds no title setting], and
+  and infamy, in the original's words as seen on its screen (`crate::reputation::TITLES`)
+  [observed: screen-strings-observed.md, #10912; the data holds no title setting], and
   "Fame n, Infamy n" [design]. Statistics: the 43 New Vegas names [documented: GECK wiki
   GetPCMiscStat] in the order of their codes [observed: the owner's screenshot of the
   original's list, 2026-10-14] with their counters (docs/spec-notes/misc-stats.md; "--"
@@ -1188,7 +1188,7 @@ settings `sKarmicTitle…`, `sStatsGeneral`, `sPCMenuHintR` or the pad's own nam
 "Reputation", the "(n)" of a rank; figures, and the "--" of §5.1.1. From the model and no data file,
 as on the hand-built page: the 43 statistics' names (`misc_stats::NAMES`) [documented: GECK wiki
 GetPCMiscStat, a script function's argument], reputation titles (`reputation::TITLES`)
-[design: NVForever's own words, #2982], the alignment's words spelled from
+[observed: the original's screen, #10912], the alignment's words spelled from
 the globals' Editor IDs (`model::karma_alignment`) [hypothesis], "(+)" and "(-)"
 (`model::modified_mark`, §5.1.1). They stay until the maintainer settles the words or a setting is
 found for them.

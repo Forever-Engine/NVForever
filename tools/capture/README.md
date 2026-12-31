@@ -795,6 +795,11 @@ Plays slots, blackjack and roulette in the original by script and counts the win
 (docs/spec-notes/casino-luck.md §2), with a small run anyone with the game can repeat:
 [casino_luck/README.md](casino_luck/README.md).
 
+## Reputation titles on screen (`reputation_titles/`)
+
+Shows the original's box for each of the 16 pairs of fame and infamy level
+(docs/spec-notes/reputation.md §3): [reputation_titles/README.md](reputation_titles/README.md).
+
 ## Creatures' hits, guns and armor (`creature_dt/`)
 
 Lets creatures and an armed NCR trooper hit a player who stands still, at set DT, DR and difficulty
