@@ -1351,8 +1351,15 @@ Goodsprings, read from its log [observed in NVForever, 2026-12-24].
   found the player still within reach at the key (within the distance nine in ten of that
   fight's swings began from), 28 were followed by one there: deathclaw 8 of 89, cazador 9 of
   45, fire gecko 5 of 13, night stalker 4 of 8, radscorpion 2 of 38, mole rat 0 of 9, giant
-  rat 0 of 2; the gecko never had the player in reach then. NVForever uses one chance for
-  all of them, 0.14 [design; docs/design/combat-ai.md §15.1].
+  rat 0 of 2; the gecko never had the player in reach then. The 204 count every blow, power
+  attacks too: the recordings do not say which kind a blow was. The player stood in the open,
+  out of reach by the key after 510 of all 714 blows, so the share holds for the open, not
+  for a player who can't be pushed away. Another count, of left and right attacks alone, has 15 of 27 go on for a player
+  free to be pushed, 81 of 123 with a fence behind the player and 295 of 388 with the player
+  put back on one spot every frame [observed: BruTalc's recordings, on #10898, 2026-12-31].
+  NVForever uses one chance for all creatures, 0.14 [design: it gives about the right pace in
+  the open, and is too low where the player can't be pushed away, a known gap, #9452;
+  docs/design/combat-ai.md §15.1].
 - **Walk or run back after a blow** [observed: the same recordings]. A creature whose hit
   pushed the player out of reach walks up again when the player is no more than about 100
   units beyond where its swings begin (gecko at 48 units/s, mole rat 38, giant rat 54), and

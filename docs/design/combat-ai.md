@@ -1851,12 +1851,16 @@ attack (observer check 244: 0.1-2.1 s after its follow-through) fits a Hold-Time
 
 **Creatures seldom chain (#9452).** A creature's blow goes on a combo by a chance of its
 own, `CREATURE_COMBO_CHANCE` (0.14), rolled as the blow begins; otherwise its next decision
-waits for the clip's end, as without an `a:` key, and the recovery follows. In the original,
-of 204 blows by eight creatures that found the standing player still within reach at the
-key, 28 were followed by one there [observed: combat-rules.md §10.2]. Ours went on whenever
+waits for the clip's end, as without an `a:` key, and the recovery follows. The value is
+fitted to fights in the open [design]: in the original, of 204 blows by eight creatures, power
+attacks included, that found the standing player still within reach at the key (within the
+distance nine in ten of that fight's swings began from), 28 were followed by one there
+[observed: combat-rules.md §10.2]. **Known gap (#9452):** it is too low where the player can't
+be pushed away. With a fence behind the player the original's creatures went on after 81 of
+123 left and right attacks (same section), so ours strike more slowly there. Ours went on whenever
 the attack roll allowed: for six of the eight a third to over half of the gaps were under
-1.2 s [observed in NVForever, 2026-12-29], against 0 to 18 % in the original. One chance for every creature is a simplification [design]:
-the counts differ by creature, and what decides it there is not known. People are unchanged.
+1.2 s [observed in NVForever, 2026-12-29], against 0 to 18 % in the original. One chance for every creature is a simplification
+[design]: the counts differ by creature, and what decides it there is not known. People are unchanged.
 **A creature walks up to a target a little out of its reach** (`fnv_ai::alert::creature_pace`):
 at its walk while the target is no more than `CREATURE_RUN_BEYOND` (100 units) beyond where
 it stops, at its run farther off, then all the way there. In the original this told 569 of

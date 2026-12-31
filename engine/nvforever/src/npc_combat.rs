@@ -266,11 +266,14 @@ pub const STRIKE_SECONDS: f32 = 1.2;
 pub const MAX_COMBO_BLOWS: u32 = 3;
 /// The chance that a creature's blow goes on to a combo at its clip's `a:` key (#9452),
 /// rolled once a blow; without it the creature recovers as after a run of blows
-/// ([`owes_recovery`]). In the original, with the player still within reach at the key,
-/// 28 of 204 blows of eight creatures were followed by one at the key, the rest later
-/// [observed: campaigns `creature_blows` and `creature_idles`, 2026-12-28, combat-rules.md
-/// §10.2]; one chance for every creature is a simplification [design], and what decides
-/// it there is not known. People always go on (the owner's request of 2026-10-16).
+/// ([`owes_recovery`]). Fitted to the pace of fights in the open [design]: there 28 of 204
+/// blows of eight creatures in the original, power attacks included, that found the player
+/// within reach at the key (the distance nine in ten of that fight's swings began from) were
+/// followed by one at it [observed: campaigns `creature_blows` and `creature_idles`,
+/// 2026-12-28, combat-rules.md §10.2]. Too low where the player can't be pushed away, as
+/// with a wall behind them: the original goes on far more often there (known gap, #9452).
+/// One chance for every creature is a simplification [design], and what decides it in the
+/// original is not known. People always go on (the owner's request of 2026-10-16).
 pub const CREATURE_COMBO_CHANCE: f32 = 0.14;
 /// The hold and the recovery of a fighter without a combat style, seconds [design].
 const DEFAULT_HOLD: (f32, f32) = (0.5, 1.5);
