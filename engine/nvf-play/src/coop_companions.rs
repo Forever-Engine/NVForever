@@ -1405,6 +1405,10 @@ fn guest(
                 rt.game.coop_view.out.retain(|r| !matches!(r, Request::Inventory { actor } if !mine.contains_key(actor)));
                 if let Some(s) = st.inv.as_mut().filter(|s| !mine.contains_key(&s.actor)) {
                     rt.game.teammate_containers.retain(|&a| a != s.actor);
+                    if s.closed.is_none() {
+                        // Its menu closes with the trade (`crate::menu`): say why.
+                        say(&mut corner, answer_words(Answer::Refused(Why::NotYours), &rt.game.data.name(s.actor)));
+                    }
                     cancel_pack(Some(s), sim, tables, &rt.game.coop_view.inventory_worn);
                     queued = false;
                 }

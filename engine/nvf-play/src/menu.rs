@@ -280,7 +280,7 @@ impl Plugin for MenuPlugin {
                     sync_refresh_items_list,
                     publish_menu_picks,
                     sync_jip_barter_overrides,
-                    (sync_script_item_filter_steps, quantity_keys, menu_keys, menu_mouse, quantity_mouse, apply_input.in_set(MenuCommands)).chain().run_if(menu_open),
+                    (sync_script_item_filter_steps, quantity_keys, menu_keys, menu_mouse, quantity_mouse, close_ended_pack, apply_input.in_set(MenuCommands)).chain().run_if(menu_open),
                     publish_jip_menus,
                     draw,
                 )
@@ -573,6 +573,10 @@ mod vendor_added_stock_tests;
 #[cfg(test)]
 #[path = "menu/container_respawn_tests.rs"]
 mod container_respawn_tests;
+
+#[cfg(test)]
+#[path = "menu/ended_pack_tests.rs"]
+mod ended_pack_tests;
 
 /// What `merchant` sells, by its services (`fnv_game::services`,
 /// docs/spec-notes/vendor-services.md §4), logged with whether it offers its services now;
@@ -1815,6 +1819,24 @@ fn publish_jip_menus(mut active: ResMut<ActiveMenu>, script: Option<ResMut<crate
 
 fn companion_pack(game: &fnv_game::Game<'_>, actor: FormId) -> bool {
     game.coop_view.inventory_actor == Some(actor) && !game.is_dead(actor)
+}
+
+/// Close a guest's companion pack once its exchange has let go of the companion: it died,
+/// has another leader, or the host's stream restarted. Nothing in it can move any more, and
+/// the exchange has already settled what it moved (`crate::coop_companions`). It closes as
+/// by Exit, a prompt over it included, and waits for the pause menu to go down [design].
+fn close_ended_pack(active: Res<ActiveMenu>, script: Option<Res<crate::script::ScriptState>>, under: PauseOver, mut out: MessageWriter<MenuInput>) {
+    let Some(m) = active.0.as_ref().filter(|m| m.companion_pack) else { return };
+    let Mode::Container(actor) = m.mode else { return };
+    let trading = script.as_deref().and_then(|s| s.rt.as_ref()).is_some_and(|rt| rt.game.coop_view.inventory_actor == Some(actor));
+    if trading || under.holds() {
+        return;
+    }
+    info!("menu: the trade with {actor} is over: its pack closes");
+    if m.quantity.is_some() {
+        out.write(MenuInput(Command::AmountCancel));
+    }
+    out.write(MenuInput(Command::Close));
 }
 
 /// Apply a menu command with the same pre-pickup check as world activation.

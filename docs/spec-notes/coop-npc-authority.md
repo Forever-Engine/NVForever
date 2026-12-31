@@ -13,6 +13,13 @@ while the guest is counting moves.
 If the menu cannot open in time, discard its pending opening. Death or
 loss of leadership cancels local moves. Sent pages can still be refused.
 
+[design] When the exchange lets go of a companion while its pack is open
+(death, loss of leadership, a new host stream), close the menu on the next
+frame as Exit does, with any quantity prompt. Settle the moves first, exactly
+as if the menu had stayed open. Under the pause menu, wait until it closes.
+On loss of leadership, also tell the guest that the companion is not in
+their party.
+
 [design] Compare the two inventories the menu changed. Send only matching
 gains and losses, splitting large counts across messages. The exchange carries
 only an item and a count. Leave stacks with damage, modifications or other
