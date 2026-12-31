@@ -3044,6 +3044,7 @@ impl Host {
                 Some(game),
                 GuestCall::Function {
                     id,
+                    returns: signature.returns,
                     args: &args,
                     context: &context,
                 },
@@ -3052,14 +3053,7 @@ impl Host {
         let bridge::GuestOutput::Function(value) = returned else {
             unreachable!("function result");
         };
-        let value = bridge::from_wit(value.map_err(GuestError::from)?);
-        if !signature.returns.accepts(&value) {
-            return Err(GuestError::new(
-                types::ErrorCode::WrongType,
-                "code-mod return value does not match its signature",
-            ));
-        }
-        Ok(value)
+        value
     }
 
     fn purge_faulted_boxes(&mut self, game: Option<&mut Game<'_>>) {
@@ -3506,6 +3500,7 @@ impl Host {
                                 let (decisions,) = Bridge::without_game(
                                     func.call_async(&mut tier.store, (batch,)),
                                 )?;
+                                tier.store.data().scope.finish_audio_callback();
                                 for (slot, raw_dec) in
                                     matching_indices.into_iter().zip(decisions)
                                 {
@@ -3524,6 +3519,7 @@ impl Host {
                             Bridge::without_game(
                                 func.call_async(&mut tier.store, (stopped.to_vec(),)),
                             )?;
+                            tier.store.data().scope.finish_audio_callback();
                         }
                     }
                     if dt > 0.0 && dt.is_finite() {

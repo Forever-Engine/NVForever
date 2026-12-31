@@ -206,6 +206,9 @@ struct Transaction {
     weather: crate::surface_weather::Pending,
     undo: Vec<Undo>,
     actions: Vec<ScopeAction>,
+    overflow_reported: bool,
+    // Actions before this index belong to completed callbacks in the same batch.
+    callback_start: usize,
     staged_state_sets: BTreeSet<(String, String)>,
     staged_state_deletes: BTreeSet<(String, String)>,
     staged_entities: BTreeMap<HandleToken, String>,
@@ -1828,8 +1831,21 @@ impl ScopeState {
         }
     }
 
+    pub(super) fn discard_dust(&mut self, owner: &OwnerScope) {
+        if let Some(tx) = self.open.get_mut(owner) {
+            tx.actions
+                .extract_if(tx.callback_start.., |a| {
+                    matches!(a, ScopeAction::Phase2a(Phase2aCommand::EmitDust { .. }))
+                })
+                .for_each(drop);
+        }
+    }
+
     pub(super) fn record_command(&mut self, owner: &OwnerScope, command: Phase2aCommand) {
         match self.open.get_mut(owner) {
+            Some(transaction) if matches!(&command, Phase2aCommand::EmitDust { .. }) => {
+                Self::push_bounded_action(owner, transaction, ScopeAction::Phase2a(command));
+            }
             Some(transaction) => transaction.actions.push(ScopeAction::Phase2a(command)),
             None => {
                 if let Some(phase2a) = &self.phase2a {
@@ -1843,7 +1859,8 @@ impl ScopeState {
         const MAX_TRANSACTION_ACTIONS: usize = 4096;
         if transaction.actions.len() < MAX_TRANSACTION_ACTIONS {
             transaction.actions.push(action);
-        } else if transaction.actions.len() == MAX_TRANSACTION_ACTIONS {
+        } else if !transaction.overflow_reported {
+            transaction.overflow_reported = true;
             tracing::warn!(
                 "codemod[{owner}]: per-call command queue reached {MAX_TRANSACTION_ACTIONS}; \
                  dropping further commands in this call"
@@ -2631,6 +2648,13 @@ impl TierScope {
         self.state().begin(&self.owner);
     }
 
+    // Luau recovers errors per callback. A trap still rolls back the whole audio batch.
+    pub(super) fn finish_audio_callback(&self) {
+        if let Some(tx) = self.state().open.get_mut(&self.owner) {
+            tx.callback_start = tx.actions.len();
+        }
+    }
+
     pub(super) fn commit(&self) {
         self.state().commit(&self.owner);
     }
@@ -2992,6 +3016,70 @@ mod tests {
                 mode: BlendMode::Add,
                 value: 1.0,
             },
+        }
+    }
+
+    #[test]
+    fn dropped_puffs_warn_once_per_transaction() {
+        use crate::phase2a::{ParticleEmitterSpec, Rgb, VfxAnchor};
+
+        let note = include_str!("../../../../docs/spec-notes/codemod-dust.md");
+        assert!(note.contains("warns once per transaction"));
+        assert!(!note.contains("once per callback"));
+
+        let state = ScopeState::new(Box::<RecordingScopeAdapter>::default());
+        let m = owner(1);
+        let scope = TierScope::new(Arc::new(Mutex::new(state)), m.clone());
+        let puff = Phase2aCommand::EmitDust {
+            owner: m.clone(),
+            spec: ParticleEmitterSpec {
+                anchor: VfxAnchor::World([0.0; 3]),
+                velocity: [0.0; 3],
+                spread_angle: 0.15,
+                rate: 0.0,
+                lifetime: 1.0,
+                size_start: 1.0,
+                size_end: 2.2,
+                color_start: Rgb::new(1.0, 1.0, 1.0),
+                color_end: Rgb::new(1.0, 1.0, 1.0),
+                alpha: 1.0,
+                gravity: 0.0,
+                texture: None,
+                burst_count: 1,
+                additive: false,
+                emit_radius: 0.0,
+            },
+            motion: None,
+            facing_light: false,
+        };
+        let (log, _guard) = crate::runtime::script_host_tests::capture_logs();
+        let warnings = || {
+            String::from_utf8_lossy(&log.0.lock().unwrap())
+                .matches("per-call command queue reached")
+                .count()
+        };
+        for previous in 0..2 {
+            scope.begin();
+            {
+                let mut state = scope.state();
+                for _ in 0..4096 {
+                    state.record_command(&m, puff.clone());
+                }
+            }
+            assert_eq!(warnings(), previous);
+            // Sound start, stop and tick can all overflow the same transaction.
+            for callback in 0..3 {
+                if callback != 0 {
+                    scope.finish_audio_callback();
+                }
+                let mut state = scope.state();
+                for _ in 0..100 {
+                    state.record_command(&m, puff.clone());
+                }
+                assert_eq!(state.open[&m].actions.len(), 4096);
+                assert_eq!(warnings(), previous + 1);
+            }
+            scope.rollback();
         }
     }
 
