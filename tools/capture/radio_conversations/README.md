@@ -6,11 +6,12 @@ world, and with the station disabled in a line (#10955):
 
 | File | What it is |
 |---|---|
-| `make_job.py` | writes the four capture jobs; `--read` prints a finished run |
+| `make_job.py` | writes the five capture jobs; `--read` prints a finished run |
 | `printed/radiotalk.txt` | the NCR Emergency Radio (one line a call): which calls start a line, 2026-12-31 |
 | `printed/radioends.txt` | the same station: whether a line heard to its end runs its end script, 2026-12-31 |
 | `printed/radionear.txt` | Hanlon's station (eight lines, each said once), in its own cell: its speaker gone, then back, 2026-12-31 |
 | `printed/radiotuned.txt` | the same lines with only the Pip-Boy tuned to them, far away, 2026-12-31 |
+| `printed/radioleft.txt` | the same lines heard beside the speaker for the first 16 s, then the player gone to Goodsprings, 2026-12-31 |
 
 How to read them:
 - The NCR lines' begin scripts set one of the quest's variables from 1 to 2 or draw new

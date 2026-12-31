@@ -1,6 +1,6 @@
 [[scenario]]
 name = "radio-conversation-heard-only"
-source = "#10955: a conversation a script starts on a station goes on only while somebody listens and the station is enabled [observed: the original, tools/capture/radio_conversations, 2026-12-31] (docs/spec-notes/radio.md section 5)"
+source = "#10955: a conversation a script starts on a station goes on only if somebody listens, and while the station is enabled [observed: the original, tools/capture/radio_conversations, 2026-12-31] (docs/spec-notes/radio.md section 5)"
 note = "Beside the speaker (0x0015867F) in Camp Golf that plays Hanlon's station (0x0015867C). At 5 s the NCR Emergency Radio, which nothing here plays, is asked, says its first line and drops its conversation, so its quest's own call ten seconds after its start is taken too; at 7 s Hanlon's is asked: his first line lasts 10.7 s and the second begins; at 22 s the station is disabled in the second line, so the third never comes"
 areas = ["radio"]
 paths = ["engine/nvf-play/src/radio.rs", "crates/fnv-game/src/radio.rs"]

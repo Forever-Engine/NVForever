@@ -1,8 +1,8 @@
 """Write the capture jobs that ask radio stations for conversations, heard and unheard (#10955).
 
-`python make_job.py <out folder>` writes four `fnv.capture.steps/1` jobs: `radiotalk` and
+`python make_job.py <out folder>` writes five `fnv.capture.steps/1` jobs: `radiotalk` and
 `radioends` on the NCR Emergency Radio (one line a call), `radionear` and `radiotuned` on
-Hanlon's station (eight lines, each said once). What each reads: README.md beside this file.
+Hanlon's station (eight lines, each said once), `radioleft` on it with the player leaving in the middle. What each reads: README.md beside this file.
 
 `python make_job.py --read <out.jsonl>` prints a finished run.
 """
@@ -152,6 +152,14 @@ def job_tuned():
             "start": "any save outdoors far from Camp Golf", "steps": s}
 
 
+def job_left():
+    """Heard beside the speaker for the first lines, then the player leaves for Goodsprings."""
+    start, _, look, to_speaker, call = hanlon()
+    s = start + to_speaker + call + look("heard", 24) + [{"console": "coc Goodsprings"}, {"frames": 300}] + look("left", 280)
+    return {"format": "fnv.capture.steps/1", "name": "radioleft", "title": "A radio conversation left in the middle (#10955)",
+            "start": "any save", "steps": s}
+
+
 def table(path):
     """Per case and field the readings in order, a repeated value as `value x times`."""
     rows = {}
@@ -171,5 +179,5 @@ if __name__ == "__main__":
     if sys.argv[1] == "--read":
         table(sys.argv[2])
     else:
-        for j in (job(), job_ends(), job_near(), job_tuned()):
+        for j in (job(), job_ends(), job_near(), job_tuned(), job_left()):
             (Path(sys.argv[1]) / f"{j['name']}.steps.json").write_text(json.dumps(j, indent=1), encoding="utf8", newline="\n")
