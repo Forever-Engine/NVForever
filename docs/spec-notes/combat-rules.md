@@ -2529,6 +2529,9 @@ Owner's request, 2026-10-11. Code: `fnv_combat::condition`, `fnv_sim::inventory`
   - The weapon is the one the renderer put in the hand. The simulation rolls an
     actor's inventory on its own, so when it lacks that weapon one is added first
     [design; the two choices should become one].
+  - A weapon that breaks or is knocked out of the hand has left it at once: the rest of
+    that frame's hits (a shotgun's other pellets) find no weapon and do nothing
+    [design, #10999].
 - **What a worn item is worth** [documented: GECK wiki SetConditionDamagePenalty and
   SetArmorConditionPenalty (JIP), the hard-coded formulas those functions override]:
   - a weapon deals all its damage at and above 75 % condition; below,

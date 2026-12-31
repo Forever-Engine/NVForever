@@ -148,6 +148,10 @@ pub const PARTY_BOX_VARS_FEATURE: u32 = features::PARTY_BOX_VARS;
 pub const REWARD_EARLY_FEATURE: u32 = features::REWARD_EARLY;
 /// Temporary scene placements with guest-local base identities.
 pub const SCENE_CLONES_FEATURE: u32 = features::SCENE_CLONES;
+/// Negotiated optional items through a trap's volume (`engine/nvf-coop/features/item-crossings.wire`, #10904).
+pub const CROSSINGS_FEATURE: u32 = features::CROSSINGS;
+/// Lock changes and digests name the reference that owns the lock.
+pub const OWN_LOCKS_FEATURE: u32 = features::OWN_LOCKS;
 
 pub const MAX_GUESTS: usize = 5;
 pub const SEND_HZ: u32 = 20;
