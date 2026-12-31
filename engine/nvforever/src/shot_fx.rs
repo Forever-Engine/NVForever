@@ -321,6 +321,7 @@ impl Plugin for ShotFxPlugin {
             // The casings' knocks are sounds: before sfx plays them.
             .configure_sets(Update, ShotFxSet.before(nvf_play::sfx::SfxSet))
             .add_systems(Update, (preload, flash, draw_flying, casings, impacts, explosions).chain().in_set(ShotFxSet).after(nvf_play::PlaySet::Activation).run_if(resource_exists::<Combat>))
+            .add_systems(Update, count_unseen.before(ready_shots))
             .add_systems(Update, ready_shots.in_set(ShotFxSet).after(impacts).run_if(resource_exists::<Combat>))
             .add_systems(Update, temp_particles.in_set(ShotFxSet).after(flash).after(nvf_play::PlaySet::Scripts))
             .add_systems(Update, age_flashes.in_set(ShotFxSet).before(flash))
@@ -651,6 +652,32 @@ fn common_blasts(forms: &fnv_combat::fx::FxForms) -> Vec<FormId> {
 /// with a model [observed: the EXPL records' MODL, counted].
 const COMMON_BLASTS: usize = 5;
 
+/// Count down the frames of what is drawn unseen ([`Unseen`]) and take it away after them.
+/// Not while the main menu has the view off: no camera draws it then, so nothing asks for its
+/// pipelines, and New Game goes on in the same run.
+fn count_unseen(
+    mut commands: Commands,
+    mut unseen: Query<(Entity, &mut Unseen)>,
+    children: Query<&Children>,
+    culled: Query<(), (With<Mesh3d>, Without<NoFrustumCulling>)>,
+    off: crate::menu_view::ViewOff,
+) {
+    if off.now() {
+        return;
+    }
+    for (e, mut u) in &mut unseen {
+        u.0 = u.0.saturating_sub(1);
+        if u.0 == 0 {
+            commands.entity(e).try_despawn();
+            continue;
+        }
+        // It stands at the world's origin, wherever the camera looks.
+        for shape in children.iter_descendants(e).filter(|&c| culled.contains(c)) {
+            commands.entity(shape).try_insert(NoFrustumCulling);
+        }
+    }
+}
+
 /// Have what the weapons in use draw at their first shot ready before it (module notes): the
 /// player's when it comes to hand, another actor's when it is drawn. One thing at a time, a
 /// model's file read and prepared on a worker thread, so a weapon drawn in a fight costs no
@@ -666,23 +693,9 @@ fn ready_shots(
     mut last: Local<Option<FormId>>,
     drawn: Query<&HeldWeapon, Added<HeldWeapon>>,
     root: Query<Entity, With<WorldRoot>>,
-    mut unseen: Query<(Entity, &mut Unseen)>,
-    children: Query<&Children>,
-    culled: Query<(), (With<Mesh3d>, Without<NoFrustumCulling>)>,
     (on, mut common_asked): (Local<ReadyOn>, Local<bool>),
-    loading: Option<Res<nvf_play::loading::Loading>>,
+    (loading, intro, off): (Option<Res<nvf_play::loading::Loading>>, Option<Res<nvf_play::intro::Intro>>, crate::menu_view::ViewOff),
 ) {
-    for (e, mut u) in &mut unseen {
-        u.0 = u.0.saturating_sub(1);
-        if u.0 == 0 {
-            commands.entity(e).try_despawn();
-            continue;
-        }
-        // It stands at the world's origin, wherever the camera looks.
-        for shape in children.iter_descendants(e).filter(|&c| culled.contains(c)) {
-            commands.entity(shape).try_insert(NoFrustumCulling);
-        }
-    }
     if !on.0 {
         return;
     }
@@ -700,8 +713,13 @@ fn ready_shots(
             fx.blasts.extend(first_blast(&sfx.forms, x, &mut fx.asked));
         }
     }
-    // Not under a loading screen, which would wait for their pipelines (`pipeline_gate`).
-    let blasts = fx.to_ready.is_empty() && !loading.is_some_and(|l| l.active());
+    // Nothing behind the main menu, where no camera draws it ([`count_unseen`]).
+    if off.now() {
+        return;
+    }
+    // The blasts not under a loading screen or the intro film, nor while the opening waits
+    // after it: those would wait for their pipelines too (`pipeline_gate`).
+    let blasts = fx.to_ready.is_empty() && !loading.is_some_and(|l| l.active()) && !intro.is_some_and(|i| i.holds_game());
     if blasts && !std::mem::replace(&mut *common_asked, true) {
         for x in common_blasts(&sfx.forms) {
             fx.blasts.extend(first_blast(&sfx.forms, x, &mut fx.asked));
@@ -1397,6 +1415,36 @@ mod stump_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #11090: what is drawn unseen keeps its frames while the main menu has the cameras off,
+    /// its handover after New Game included, and has all of them once the view is on.
+    #[test]
+    fn what_is_drawn_unseen_keeps_its_frames_behind_the_main_menu() {
+        let mut app = App::new();
+        let mut menu = nvf_play::main_menu::MainMenu::default();
+        menu.open = true;
+        let watch = nvf_play::intro::CoverWatch::default();
+        app.insert_resource(menu).insert_resource(watch.clone()).add_plugins(crate::menu_view::MenuViewPlugin).add_systems(Update, count_unseen);
+        app.world_mut().spawn((Camera3d::default(), Camera::default()));
+        let e = app.world_mut().spawn(Unseen(UNSEEN_FRAMES)).id();
+        let left = |app: &App| app.world().get::<Unseen>(e).map(|u| u.0);
+        for _ in 0..UNSEEN_FRAMES * 2 {
+            app.update();
+        }
+        assert_eq!(left(&app), Some(UNSEEN_FRAMES), "the menu is open");
+        app.world_mut().resource_mut::<nvf_play::main_menu::MainMenu>().open = false;
+        for _ in 0..UNSEEN_FRAMES * 2 {
+            app.update();
+        }
+        assert_eq!(left(&app), Some(UNSEEN_FRAMES), "New Game, the view still off");
+        watch.set_interface_ready(true);
+        for frame in 1..UNSEEN_FRAMES {
+            app.update();
+            assert_eq!(left(&app), Some(UNSEEN_FRAMES - frame), "the view is on");
+        }
+        app.update();
+        assert_eq!(left(&app), None);
+    }
 
     /// #10406: what a weapon's first shot draws is asked for once, whichever weapon names it.
     #[test]

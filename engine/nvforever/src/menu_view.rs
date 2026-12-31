@@ -47,6 +47,21 @@ pub fn holds_view(menu: Option<&nvf_play::main_menu::MainMenu>) -> bool {
     menu.is_some_and(|m| m.open)
 }
 
+/// Whether the menu has the world's cameras off in this frame: while it is open, and closed
+/// until it has handed the interface over (module notes). From `First` on it is right for
+/// the whole frame.
+#[derive(bevy::ecs::system::SystemParam)]
+pub struct ViewOff<'w, 's> {
+    menu: Option<Res<'w, nvf_play::main_menu::MainMenu>>,
+    ui: Query<'w, 's, (), With<MenuUiCamera>>,
+}
+
+impl ViewOff<'_, '_> {
+    pub fn now(&self) -> bool {
+        holds_view(self.menu.as_deref()) || !self.ui.is_empty()
+    }
+}
+
 /// The longest the closed menu keeps the 3D view off for the interface pipelines (module
 /// notes) [engineering choice: they are three small pipelines asked for at start-up; a
 /// material pipeline took 0.6 to 0.8 s on a first launch, `pipeline_disk_cache.rs`].

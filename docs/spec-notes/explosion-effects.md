@@ -89,7 +89,10 @@ Survey of the 76 files under `meshes\effects\` whose names hold "explosion", "im
   stand in, as explosions share their pipelines. One is not enough: the most shared is the
   frag grenade's, particles alone, and the next is empty; the missile's comes fifth [observed:
   the EXPL records' MODL, counted]. It runs after the shots' things and never under a
-  loading screen, which would wait for the pipelines. Without it the first blast with an
+  loading screen, which would wait for the pipelines, nor under the intro film and the
+  opening's wait after it. Behind the main menu, where every world camera is off and nothing
+  would ask for a pipeline, it does not run and what is there keeps its frames: New Game
+  goes on in the same run. Without it the first blast with an
   empty pipeline cache asked for three pipelines, ready after 11, 181 and 744 ms, and the
   fireball was missing until then; with a filled cache they took 26 ms; the frag grenade
   5 s after the missile's explosion asked for none [observed in NVForever 2026-12-31, one

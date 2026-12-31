@@ -1,0 +1,21 @@
+[[scenario]]
+name = "first-blast-cold-new-game"
+source = "[observed + design, #11090] docs/spec-notes/explosion-effects.md \"Ready before the first blast\": started with the main menu, what was made ready was used up behind it, with every world camera off, and the first blast after New Game had no pipelines"
+areas = ["combat", "particles", "renderer", "main-menu"]
+paths = ["engine/nvforever/src/shot_fx.rs", "engine/nvforever/src/menu_view.rs", "engine/nvforever/src/pipeline_gate.rs"]
+# A home of its own and a cold driver cache each run, as first-blast-cold-pipelines.
+env = { NVFOREVER_HOME = "first-blast-new-game-home", NVF_PLAY_TEST_SPIRV_SALT = "run", NVF_PLAY_TEST_PIPELINE_LOG = "1", NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_MAIN_MENU = "6:new", NVF_PLAY_TEST_INTRO_SKIP = "0.5", NVF_PLAY_TEST_SCRIPT = "20:call:player:PlaceAtMe:0x0005F9CD:1:0:0,23:call:player:PlaceAtMe:0x000179DA:1:0:0" }
+args = ["--play", "--menu", "--no-voice", "--size", "1280x720"]
+run_seconds = 27
+timeout = 300
+order = [[
+  "main menu: 3D view off",
+  "main menu: New Game",
+  "main menu: 3D view on again",
+  "intro: the opening begins",
+  { re = 'shot fx: explosion meshes.effects.explosiongenericl01.nif: ', label = "the missile's model is made ready once the opening runs" },
+  { text = "combat: explosion MissileExplosion at", label = "then the blast" },
+]]
+forbid = [
+  { re = 'pipeline \d+ asked: pbr_(opaque|alpha_blend)_mesh_pipeline', after = 'combat: explosion MissileExplosion at', label = "neither blast needs a pipeline nothing asked for before" },
+]
