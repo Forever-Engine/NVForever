@@ -1287,8 +1287,8 @@ pub fn phase(cos: f32) -> f32 {
 }
 
 /// The direct light: the unit direction toward it and its strength (0..1). By day the sun's
-/// disc direction (`sun_dir`, Bevy axes), by night the moon's (opposite it, as sky.rs draws
-/// the moon disc) when the climate has one; nothing at the horizon, full from
+/// disc direction (`sun_dir`, Bevy axes), by night the night light's (opposite it, not
+/// where sky.rs draws the moon disc; world.md §6) when the climate has a moon; nothing at the horizon, full from
 /// [`LIGHT_FADE_DEG`], so the change of direction at the horizon shows no step.
 pub fn direct_light(sun_dir: Vec3, sun_elevation_deg: f32, has_moon: bool) -> (Vec3, f32) {
     let dir = if sun_dir.is_finite() { sun_dir.try_normalize().unwrap_or(Vec3::Y) } else { Vec3::Y };

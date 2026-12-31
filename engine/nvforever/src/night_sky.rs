@@ -65,7 +65,7 @@ pub const GLOW_PEAK: f32 = 0.06;
 pub const GLOW_HAZE_GAIN: f32 = 0.5;
 /// The glow's Henyey-Greenstein g in clear air and under a full fog share: half its peak at
 /// about 4.6° from the moon's centre in clear air, about 12.7° under full haze (the disc is
-/// 3.6° across, sky.rs `MOON_SIZE`).
+/// 5.7° across, sky.rs `MOON_SIZE`).
 pub const GLOW_G_CLEAR: f32 = 0.9;
 pub const GLOW_G_HAZY: f32 = 0.75;
 /// A moonlight colour whose largest channel is below this keeps its hue with its brightness
@@ -209,7 +209,7 @@ pub struct Inputs {
     pub has_moon: bool,
     /// `SkyState::night_visibility().1`.
     pub moon_vis: f32,
-    /// The direction to the moon disc (Bevy axes): `-SkyState::sun_dir()`.
+    /// The direction to the moon disc (Bevy axes): `SkyState::moon_dir()`.
     pub moon_dir: Vec3,
     /// `SkyState::moon_phase()`.
     pub phase: usize,
@@ -415,7 +415,7 @@ fn update_detail(
                 let inputs = Inputs {
                     has_moon,
                     moon_vis: sky.night_visibility().1,
-                    moon_dir: -sky.sun_dir(),
+                    moon_dir: sky.moon_dir(),
                     phase,
                     fog,
                     fog_power,
@@ -935,7 +935,7 @@ mod tests {
             "moon: vec4<f32>,",
             "night: vec4<f32>,",
             "return get_world_from_local(instance_index)[3].xyz;",
-            "let moon_offset = select(sky.moon.xyz, -live_sun_dir() * length(sky.moon.xyz), smooth_sun.w > 0.5);",
+            "let moon_offset = select(sky.moon.xyz, smooth_sky[1].xyz * length(sky.moon.xyz), smooth_sky[1].w > 0.5);",
             "let to_moon = night_centre(instance_index) + moon_offset - view.world_position.xyz;",
             "return night_moon(select(own, vec3(1.0), sky.params.w > 1.5), dir, to_moon);",
             "add += night_moon_part(in.instance_index, pbr_input.material.base_color.rgb * sky.params.x, dir);",

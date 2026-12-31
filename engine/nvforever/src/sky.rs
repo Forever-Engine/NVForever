@@ -21,9 +21,10 @@
 //!   coloured by the weather's "stars" colour and faded in as the sun sinks from 0° to
 //!   −12° (sunset to full dark) [hypothesis: the stars colour is white by day, so the
 //!   weather alone does not hide them].
-//! - A moon disc opposite the sun (where the night light comes from), textured
-//!   `sky\masser_<phase>.dds` by the climate's phase length and the days passed, faded in
-//!   as the sun goes from +5° to −6° [hypothesis].
+//! - A moon disc on the original's own path (`fnv_world::sky::moon_place`), textured
+//!   `sky\masser_<phase>.dds` by the climate's phase length and the days passed, faded
+//!   in and out by the clock (`fnv_world::sky::moon_opacity`) [observed: world.md §6, "The
+//!   moon"].
 //!
 //! Every sky part uses `SkyMaterial` (sky.wesl): its colour is a display value, mapped
 //! through the inverse of the camera's tonemapper so the image-space grade sees the
@@ -54,8 +55,8 @@ use fnv_nif::NifFile;
 use fnv_world::imagespace::{adapter, cinematic_at, image_space, weather_adapters, Adapter, Cinematic};
 use std::collections::HashMap;
 use fnv_world::sky::{
-    climate, default_weather, eligible, global_value, moon_phase, roll, roll_due, smoothstep, sun_direction, weather, Climate, ColorType,
-    RegionWeather, Weather, WeatherChoice, MOON_PHASES,
+    climate, default_weather, eligible, global_value, moon_opacity, moon_place, night_moon_phase, roll, roll_due, smoothstep, sun_direction,
+    weather, Climate, ColorType, RegionWeather, Weather, WeatherChoice, MOON_PHASES,
 };
 use nvf_assets::{GameData, TextureCache};
 use std::f32::consts::PI;
@@ -76,10 +77,8 @@ const SKY_INNER: f32 = 0.5 * DOME_RADIUS;
 /// and in the depth prepass); nothing of the world is drawn this far (sun shafts,
 /// `shafts.rs`).
 pub const SKY_DEPTH_FROM: f32 = 0.9 * SKY_INNER;
-/// Distance of the sun and moon discs and the sun's size [hypothesis: about 4 degrees
-/// across].
+/// Distance of the sun and moon discs (`MOON_SIZE`; the sun's own size: `SUN_SIZE_DEG`).
 pub(crate) const SUN_DISTANCE: f32 = 0.8 * SKY_INNER;
-const SUN_SIZE: f32 = 0.07 * SUN_DISTANCE;
 /// Angular size (full width, degrees) over which the sun texture is spread around the
 /// sun and the factor on its colour, and the same for the glare texture [hypothesis,
 /// fitted to the sun and its glow in screenshots of the original game,
@@ -196,12 +195,12 @@ impl FairSun {
         std::array::from_fn(|i| self.high[i] + (self.low[i] - self.high[i]) * low)
     }
 }
-/// Moon quad size at SUN_DISTANCE; the disc fills about 30% of the masser textures
-/// [observed], so this draws it about 3.6 degrees across [tuned by eye].
-const MOON_SIZE: f32 = 2.4 * SUN_SIZE;
-/// Sun elevations (degrees) over which the stars and the moon fade in [hypothesis].
+/// Moon quad size at SUN_DISTANCE: the original's disc is 5.68 degrees across and fills 154 of
+/// the masser textures' 512 texels, so the quad is 2 tan(5.68°/2) · 512/154 of its distance
+/// [observed: world.md §6, "The moon"].
+const MOON_SIZE: f32 = 0.33 * SUN_DISTANCE;
+/// Sun elevations (degrees) over which the stars fade in [hypothesis].
 const STARS_FADE: (f32, f32) = (0.0, -12.0);
-const MOON_FADE: (f32, f32) = (5.0, -6.0);
 /// The moon disc is hidden while its direction's height (Bevy y) is below this
 /// (`update_night_sky`; night_sky.rs follows the same rule).
 pub(crate) const MOON_HIDDEN_Y: f32 = -0.1;
@@ -746,7 +745,8 @@ pub(crate) fn light_unit() -> f32 {
 /// camera's tonemapper so the display value reaches the image-space grade (sky.wesl).
 pub type SkyMaterial = ExtendedMaterial<StandardMaterial, SkyDisplay>;
 
-/// Shared storage buffer carrying the live per-frame sun direction (`xyz`, `w = 1` active)
+/// Shared storage buffer carrying the live per-frame directions of the sun and, second, of
+/// the moon disc (`xyz`, `w = 1` active)
 /// for every sky part (`SkyDisplay::smooth_sun`). Updated in place via `ShaderBuffer`
 /// (`queue.write_buffer`) so the visible sun disc, glare, and moon glow glide every frame
 /// without mutating `Assets<SkyMaterial>` or recreating GPU bind groups (#897, #6175).
@@ -757,6 +757,11 @@ pub struct SmoothSkySun(pub Handle<ShaderBuffer>);
 pub(crate) fn smooth_sun_value(dir: Vec3) -> [f32; 4] {
     let d = dir.normalize_or_zero();
     if d == Vec3::ZERO { [0.0; 4] } else { [d.x, d.y, d.z, 1.0] }
+}
+
+/// What the [`SmoothSkySun`] buffer holds: the sun's direction and the moon disc's.
+fn smooth_sky_values(sky: &SkyState) -> [[f32; 4]; 2] {
+    [smooth_sun_value(sky.sun_light_dir()), smooth_sun_value(sky.moon_light_axes().0)]
 }
 
 #[derive(Asset, AsBindGroup, Reflect, Debug, Clone, Default)]
@@ -779,7 +784,7 @@ pub struct SkyDisplay {
     #[texture(105)]
     #[sampler(106)]
     pub atmo_lut: Option<Handle<Image>>,
-    /// Live per-frame sun direction (`xyz`, `w > 0.5` when active; [`SmoothSkySun`]).
+    /// Live per-frame sun and moon directions (`xyz`, `w > 0.5` when active; [`SmoothSkySun`]).
     #[storage(107, read_only, visibility(fragment))]
     pub smooth_sun: Handle<ShaderBuffer>,
     /// Draw this part before the water copies the scene, so that the surface seen from below
@@ -846,7 +851,7 @@ pub struct SkyLight {
     pub moon: Vec4,
     /// Night sky detail, by part: on the stars x the twinkle's amplitude and y its lattice
     /// cells per unit of direction; on the dome and clouds rgb the moon term's gain and w its
-    /// cap (0: none).
+    /// cap (0: none). On the moon disc, always: rgb the sky behind it ([`sky_behind`]).
     pub night: Vec4,
     /// The sun's disc enlarged (the fair sun aid): x the magnification of the sun texture's
     /// middle (0: none), y that middle's radius in the texture (uv), z the factor on the rest.
@@ -922,8 +927,9 @@ fn sky_material(base: StandardMaterial, sun: f32) -> SkyMaterial {
 }
 
 /// Material for the moon disc: alpha-blended (`params.y = 1`) and unscaled by daytime
-/// sky brightness (`params.z = 0`), so `sky.wesl` linearizes its sRGB-authored alpha halo
-/// without amplifying DXT5 noise or shifting low-alpha colour through `tony_inverse`.
+/// sky brightness (`params.z = 0`). `sky.wesl` adds it to the sky as the original does, in
+/// display values, by its alpha (the texture's times the fade); the sky behind it is in `night`
+/// ([`sky_behind`]).
 fn moon_material() -> SkyMaterial {
     let mut m = sky_material(
         StandardMaterial {
@@ -956,7 +962,7 @@ pub fn sync_smooth_sun(
     smooth: Option<Res<SmoothSkySun>>,
     buffers: Option<ResMut<Assets<ShaderBuffer>>>,
     photo: Option<Res<nvf_play_photo::photo_mode::PhotoMode>>,
-    mut last: Local<Option<[f32; 4]>>,
+    mut last: Local<Option<[[f32; 4]; 2]>>,
 ) {
     if photo.as_deref().is_some_and(|p| p.holds_view()) {
         return;
@@ -967,13 +973,13 @@ pub fn sync_smooth_sun(
     if sky.interior.is_some() {
         return;
     }
-    let next = smooth_sun_value(sky.sun_light_dir());
+    let next = smooth_sky_values(&sky);
     if *last == Some(next) {
         return;
     }
     if let Some(mut buf) = buffers.get_mut(&smooth.0) {
         buf.clear();
-        buf.extend_from_slice(&[next]);
+        buf.extend_from_slice(&next);
         *last = Some(next);
     };
 }
@@ -3137,15 +3143,41 @@ impl SkyState {
         sun_direction(&self.climate, hour, SUN_SOUTH)[2].clamp(-1.0, 1.0).asin().to_degrees()
     }
 
+    /// The moon disc's place at `hour`, in Bevy's axes: the direction toward it, and those its
+    /// texture's right edge and top point in (`fnv_world::sky::moon_place`). Not opposite the
+    /// sun, so not where the night light comes from ([`aim_sun`]) [observed: world.md §6, "The
+    /// moon"]. A code mod that sets the sun's direction keeps the moon opposite it.
+    fn moon_axes_at(&self, hour: f32) -> (Vec3, Vec3, Vec3) {
+        let game = |v: [f32; 3]| game_to_bevy().rotation * Vec3::from_array(v);
+        if let Some(dir) = self.codemod_override.as_deref().and_then(|o| o.sun_direction_game) {
+            let toward = -game(dir);
+            // Upright, its top toward the sky's; straight overhead or below, its right points east.
+            let right = toward.cross(Vec3::Y).try_normalize().unwrap_or(Vec3::X);
+            return (toward, right, right.cross(toward));
+        }
+        let p = moon_place(hour);
+        (game(p.toward), game(p.right), game(p.up))
+    }
+
+    /// Direction toward the moon disc, in Bevy's axes (also below the horizon).
+    pub fn moon_dir(&self) -> Vec3 {
+        self.moon_axes_at(self.hour).0
+    }
+
+    /// The moon disc's place at [`Self::sun_light_hour`], so that it moves every frame.
+    fn moon_light_axes(&self) -> (Vec3, Vec3, Vec3) {
+        self.moon_axes_at(self.sun_light_hour())
+    }
+
     /// Star and moon visibility (0..1) at this hour.
     pub fn night_visibility(&self) -> (f32, f32) {
         let e = self.sun_elevation();
-        (smoothstep(STARS_FADE.0, STARS_FADE.1, e), smoothstep(MOON_FADE.0, MOON_FADE.1, e))
+        (smoothstep(STARS_FADE.0, STARS_FADE.1, e), moon_opacity(&self.climate, self.hour))
     }
 
-    /// Index into MOON_PHASES for the current day.
+    /// Index into MOON_PHASES of the moon in the sky (one phase through a whole night).
     pub fn moon_phase(&self) -> usize {
-        moon_phase(self.days_passed + self.hour / 24.0, self.climate.moon_phase_length())
+        night_moon_phase(self.days_passed + self.hour / 24.0, self.climate.moon_phase_length())
     }
 
     /// Load optional `Data\NVSE\Plugins\MoonlightNVSE.ini` and
@@ -3599,7 +3631,7 @@ pub fn setup_sky(
         Some(existing) => existing.0.clone(),
         None => {
             let handle = buffers.add(ShaderBuffer::new(
-                vec![smooth_sun_value(sky.sun_light_dir())],
+                smooth_sky_values(&sky).to_vec(),
                 RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD,
             ));
             commands.insert_resource(SmoothSkySun(handle.clone()));
@@ -4374,6 +4406,19 @@ pub fn update_clouds(
     }
 }
 
+/// The sky's colour (linear, before the tonemapper's inverse, as the dome takes it) at the
+/// elevation whose sine is `up`: what the moon disc is added to in display values (sky.wesl).
+/// Black without a dome, where the disc is its own colour.
+fn sky_behind(sky: &SkyState, dome: Option<(&Mesh, &SkyDome)>, up: f32) -> Vec3 {
+    let sample = dome.and_then(|(mesh, dome)| match mesh.attribute(Mesh::ATTRIBUTE_POSITION) {
+        Some(bevy::mesh::VertexAttributeValues::Float32x3(positions)) => crate::aerial::dome_sample_at(positions, dome.weights(), up),
+        _ => None,
+    });
+    let Some(sample) = sample else { return Vec3::ZERO };
+    let [lower, horizon, upper] = [ColorType::SkyLower, ColorType::Horizon, ColorType::SkyUpper].map(|t| sky.color(t));
+    Vec3::from_array(sample.colour(|w| dome_color(w, lower, horizon, upper))) * sky.sky_scale()
+}
+
 /// Stars and moon follow the camera; their visibility, colour and the moon's phase and
 /// position follow the hour.
 #[allow(clippy::type_complexity)]
@@ -4382,7 +4427,7 @@ pub fn update_night_sky(
     cam: Query<&Transform, (With<FlyCam>, Without<Stars>, Without<MoonDisc>)>,
     mut stars: Query<(&mut Transform, &MeshMaterial3d<SkyMaterial>, &mut Visibility), (With<Stars>, Without<FlyCam>, Without<MoonDisc>)>,
     mut moon: Query<(&mut Transform, &MeshMaterial3d<SkyMaterial>, &mut MoonDisc), (Without<FlyCam>, Without<Stars>)>,
-    mut materials: ResMut<Assets<SkyMaterial>>,
+    (mut materials, domes, meshes): (ResMut<Assets<SkyMaterial>>, Query<(&Mesh3d, &SkyDome)>, Option<Res<Assets<Mesh>>>),
     mut last: Local<Option<(f32, f32)>>,
     (photo, mut last_cam): (Option<Res<nvf_play_photo::photo_mode::PhotoMode>>, Local<Option<Vec3>>),
 ) {
@@ -4402,9 +4447,8 @@ pub fn update_night_sky(
         return;
     }
     let indoors = sky.interior.is_some();
-    // Move the moon disc smoothly every frame with the game clock (`sun_light_dir`),
+    // Move the moon disc smoothly every frame with the game clock (`moon_light_axes`),
     // while keeping its texture/alpha material refresh on the sky's half-minute cadence (#6175).
-    let sun_dir = sky.sun_light_dir();
     let (star_vis, moon_vis) = if indoors { (0.0, 0.0) } else { sky.night_visibility() };
     let refresh = *last != Some((sky.hour, sky.days_passed));
     *last = Some((sky.hour, sky.days_passed));
@@ -4425,22 +4469,28 @@ pub fn update_night_sky(
         }
     }
     for (mut t, m, mut disc) in &mut moon {
-        let moon_dir = -sun_dir;
+        let (moon_dir, right, up) = sky.moon_light_axes();
         if indoors || moon_vis <= 0.0 || moon_dir.y < MOON_HIDDEN_Y {
             t.scale = Vec3::ZERO;
             continue;
         }
         t.scale = Vec3::ONE;
         t.translation = cam_pos + moon_dir * SUN_DISTANCE;
-        t.look_at(cam_pos, Vec3::Y);
+        // The quad's front (its +z) to the camera: its back would show the phase mirrored.
+        t.rotation = Quat::from_mat3(&Mat3::from_cols(right, up, -moon_dir));
         let phase = sky.moon_phase();
         if refresh || disc.shown != Some(phase) {
             let color = Color::LinearRgba(LinearRgba::new(1.0, 1.0, 1.0, moon_vis));
+            let dome = domes.iter().next().and_then(|(mesh, dome)| Some((meshes.as_ref()?.get(&mesh.0)?, dome)));
+            let behind = sky_behind(&sky, dome, moon_dir.y).extend(0.0);
             // Read first, as the stars.
-            if materials.get(&m.0).is_some_and(|mat| mat.base.base_color_texture != disc.phases[phase] || mat.base.base_color != color) {
+            if materials.get(&m.0).is_some_and(|mat| {
+                mat.base.base_color_texture != disc.phases[phase] || mat.base.base_color != color || !mat.extension.light.night.abs_diff_eq(behind, 1e-3)
+            }) {
                 if let Some(mut mat) = materials.get_mut(&m.0) {
                     mat.base.base_color_texture = disc.phases[phase].clone();
                     mat.base.base_color = color;
+                    mat.extension.light.night = behind;
                 }
             }
             disc.shown = Some(phase);
@@ -4881,7 +4931,7 @@ pub fn update_sky(
     // Physical lighting night lunar scatter strength (0 by day, on new/absent moon, or outside
     // Physical lighting), packed into `twilight.w` so SkyLight keeps its 11-vec4 std140 layout.
     let phys_moon = if nvf_assets::authored::physical_pbr() && !crate::lights::display_clip() && sky.climate.has_moon() {
-        let moon_y = (-sky.sun_dir().y).max(0.0);
+        let moon_y = sky.moon_dir().y.max(0.0);
         let moon_vis = sky.night_visibility().1;
         let lit = crate::night_sky::lit_share(sky.moon_phase());
         let elev = smoothstep(0.0, 0.22, moon_y);
@@ -7906,7 +7956,7 @@ mod tests {
         sky.climate.sunset = (18.0, 19.0);
         sky.climate.moons = 64;
         sky.set_hour(22.0, true);
-        let dir0 = -sky.sun_light_dir();
+        let dir0 = sky.moon_light_axes().0;
         assert!(dir0.y > MOON_HIDDEN_Y);
         let moon_mat = app.world_mut().resource_mut::<Assets<SkyMaterial>>().add(moon_material());
         app.insert_resource(sky)
@@ -7930,11 +7980,56 @@ mod tests {
         // Same day as the sky's (0), so it is not read as a whole-day wait (#5483).
         app.world_mut().resource_mut::<SkyState>().follow_game_clock(22.0 + 1.0 / 360.0, 0.0);
         assert_eq!(app.world().resource::<SkyState>().hour, 22.0);
-        let dir1 = -app.world().resource::<SkyState>().sun_light_dir();
+        let (dir1, right, up) = app.world().resource::<SkyState>().moon_light_axes();
         app.update();
         let pos1 = app.world().entity(moon).get::<Transform>().unwrap().translation;
         assert!((pos1 - dir1 * SUN_DISTANCE).length() < 1e-2);
+        // #9448: the quad's front faces the camera, with the texture's right edge and top where
+        // the original's are (its back would show the phase mirrored).
+        let turned = app.world().entity(moon).get::<Transform>().unwrap().rotation;
+        assert!((turned * Vec3::Z + dir1).length() < 1e-4);
+        assert!((turned * Vec3::X - right).length() < 1e-4 && (turned * Vec3::Y - up).length() < 1e-4);
         assert!((pos1 - pos0).length() > 1.0, "moon disc must advance between half-minute steps");
+    }
+
+    /// #9448: the original's moon at midnight stands due east, 55 degrees up, wherever the sun
+    /// is; its disc (154 of the texture's 512 texels) is 5.68 degrees across.
+    #[test]
+    fn the_moon_has_the_originals_place_and_size() {
+        let mut sky = SkyState::default();
+        sky.climate.sunrise = (6.0, 8.0);
+        sky.climate.sunset = (18.0, 20.0);
+        sky.set_hour(0.0, true);
+        let game = game_to_bevy().rotation.inverse() * sky.moon_dir();
+        assert!(game.y.abs() < 1e-4 && game.x > 0.0, "due east: {game}");
+        assert!((game.z.asin().to_degrees() - 55.0).abs() < 0.01, "{game}");
+        assert!(sky.moon_dir().dot(-sky.sun_dir()) < 0.98, "not opposite the sun");
+        let disc = 2.0 * (MOON_SIZE / SUN_DISTANCE / 2.0 * 154.0 / 512.0).atan().to_degrees();
+        assert!((disc - 5.68).abs() < 0.03, "{disc}");
+        // The disc is added to the sky in display values, as the texture has it, so its bright
+        // parts keep their shading and the fade is even.
+        let s = include_str!("sky.wesl");
+        assert!(s.contains("out.color = vec4(add / MOON_COVER, MOON_COVER);"));
+    }
+
+    /// With a code mod's own sun direction the moon's picture stays upright, and does not turn
+    /// round when the direction crosses from north to south.
+    #[test]
+    fn a_code_mods_moon_stays_upright() {
+        let axes = |game: [f32; 3]| {
+            let own = crate::codemod_weather::CodemodSkyOverride { sun_direction_game: Some(game), ..Default::default() };
+            SkyState { codemod_override: Some(Box::new(own)), ..Default::default() }.moon_axes_at(0.0)
+        };
+        for z in [-0.9f32, -0.5, 0.2] {
+            let side = (1.0 - z * z).sqrt();
+            let at = |y: f32| axes([(side * side - y * y).sqrt(), y, z]);
+            let (north, south) = (at(0.001), at(-0.001));
+            assert!(north.1.dot(south.1) > 0.99, "{north:?} {south:?}");
+            assert!(north.2.y > 0.0 && north.1.y.abs() < 1e-5, "{north:?}");
+            assert!((north.0.cross(north.2) - north.1).length() < 1e-4, "not mirrored: {north:?}");
+        }
+        let (_, right, up) = axes([0.0, 0.0, -1.0]);
+        assert!(right.is_finite() && up.is_finite() && right.dot(up).abs() < 1e-6);
     }
 
     /// #5857: the Mojave's climate (NVDefaultClimate TNAM: sunrise 06:00-08:00, sunset

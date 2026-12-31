@@ -501,14 +501,15 @@ mod tests {
             assert_eq!((moonlit.tune, moonlit.share), (AirTune { moon: medium_air::MoonTune::START, ..by_day.tune }.lit_by(AirSource::Moon, 1.0), by_day.share));
             assert_eq!(cores::cores(&mut app).len(), 1, "the cores stay");
         }
-        // The moon's phase (a phase length of 3 days: day 0 full, day 9 a crescent, day 12 new): the strength
+        // The moon's phase (a phase length of 3 days: day 0 full, day 9 a crescent, day 12 new; at 1:00
+        // the moon is still the evening's, so a day later each, #9448): the strength
         // follows the lit share, the share is the light's own; a new moon closes the gate (#8725).
         let full = step(&mut app).tune.strength;
-        app.world_mut().resource_mut::<crate::sky::SkyState>().days_passed = 9.0;
+        app.world_mut().resource_mut::<crate::sky::SkyState>().days_passed = 10.0;
         let crescent = step(&mut app);
         assert!(crescent.draws && crescent.share == by_day.share, "{crescent:?}");
         assert!((crescent.tune.strength - 0.25 * full).abs() < 1e-6, "{} against {full}", crescent.tune.strength);
-        app.world_mut().resource_mut::<crate::sky::SkyState>().days_passed = 12.0;
+        app.world_mut().resource_mut::<crate::sky::SkyState>().days_passed = 13.0;
         assert!(!step(&mut app).draws && !app.world().resource::<AirOpen>().0, "a new moon lights nothing");
         app.world_mut().resource_mut::<crate::sky::SkyState>().days_passed = 0.0;
         assert!(step(&mut app).draws);

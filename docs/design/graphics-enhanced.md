@@ -3503,18 +3503,18 @@ too. Code: `night_sky.rs` and the night part of `sky.wesl`.
   cos))^1.5, the denominator written so that it stays exact on the axis in f32; 1 at the
   centre, falling monotonically (tested).
   - Axis: from the rendering eye to the disc's centre. `moon.xyz` is where the disc is drawn
-    from the sky's centre (`-sun_dir` from `SkyState::hour` x `SUN_DISTANCE`, as
+    from the sky's centre (`SkyState::moon_dir` x `SUN_DISTANCE`, as
     `update_night_sky` places it), and the shader adds the sky part's own place (the main
     camera's). In the main view that is the moon's direction; the water reflection's
     mirrored eye sees the disc elsewhere (3.97° off the moon's direction with the camera
     5,000 units above the water and the moon 10° up: our arithmetic, a test), and its glow
     stays round the disc it sees.
   - Width [engineering choice]: g = 0.9 in clear air to 0.75 under a full fog share, half
-    the peak at 4.6° to 12.7° from the centre (the disc is 3.6° across, `sky.rs`
+    the peak at 4.6° to 12.7° from the centre (the disc is 5.7° across, `sky.rs`
     `MOON_SIZE`).
   - Strength at the centre [engineering choice]: 0.06 x (1 + 0.5 q) (at most 0.09, linear)
     x the moon's strength. The moon's strength is its visibility
-    (`SkyState::night_visibility`, fading in as the sun goes from +5° to -6°) x the phase's
+    (`SkyState::night_visibility`, by the clock: `fnv_world::sky::moon_opacity`) x the phase's
     lit share (from the phase index in `MOON_PHASES` order: full 1, three quarters 0.75,
     half 0.5, a quarter 0.25, new 0, then back up) x the debug multiplier. It is 0 while the
     disc is hidden (its direction's height below -0.1, `sky::MOON_HIDDEN_Y`, the disc's own

@@ -847,11 +847,20 @@ byte, not needed yet) and 8 WATR records whose DATA holds an older 186-byte layo
   18:20, 3° low around noon) suggest the real motion is not uniform, which these
   frames cannot settle. Sunrise was not seen directly (hills to the east).
   Below the horizon theta runs on from 180° to 360° at the night's own constant rate
-  (the Mojave: 10 hours), so the path closes at sunrise begin and the moon, drawn
-  opposite the sun, rises at sunset end and peaks at 01:00 [hypothesis; the night
-  sky was not measured]. Running the day's rate on through the night instead made
+  (the Mojave: 10 hours), so the path closes at sunrise begin and the night light,
+  which NVForever sends from opposite the sun, rises at sunset end and peaks at 01:00. The
+  original's crosses the other way, from west to east [observed, next]. The moon's own path
+  is another one ("The moon" below).
+  Running the day's rate on through the night instead made
   theta jump 51° at midnight, which flipped the moonlight's shadows east to west in
   the time-lapse [observed in nvforever].
+  **The night light does not come from the moon** [observed in the original, 2026-12-30:
+  capture job b9448a, 1,500 units over Goodsprings, NVWastelandClear, the same four views at
+  each hour]. The moon stands in the east all night, but the light goes over from the west to the
+  east: the white cross on the hill, whose west side the camera sees, has a brightness (90th
+  percentile, of 255) of 77 at 21:00, 73 at 00:00 and 49 at 03:00, and the rock dome, whose
+  east side it sees, 23, 26 and 40. The light opposite the sun that NVForever draws goes the
+  other way (#10920 has the directions measured at eleven hours, job h10920e).
   **No sun shadows from the world** [observed]: the reference frame goodsprings_dusk
   (19:06, looking north-east) shows the crate's front, the boulder's west flank and the
   ground around them lit warm by the sun, and no long shadows east of the boulder or
@@ -1197,19 +1206,59 @@ byte, not needed yet) and 8 WATR records whose DATA holds an older 186-byte layo
   NiAlphaProperty 0x1001 = blend ONE/ONE), and its TNAM moons byte is 131 (0x83): bit 7 set,
   low bits 3, read as one moon flag and a 3-day phase length [hypothesis; the schema keeps
   the byte raw]. `textures\sky\` ships `masser_{full,new,half_wax,half_wan,one_wax,one_wan,
-  three_wax,three_wan}.dds`, `skymoonfull.dds` and `moonshadow.dds`; which one the engine
-  draws for that flag is not known. NVWastelandClearNight's cloud layer 0
+  three_wax,three_wan}.dds`, `skymoonfull.dds` and `moonshadow.dds`; the engine draws the
+  `masser_` ones ("The moon" below). NVWastelandClearNight's cloud layer 0
   (`sky\NVWastelandStarfieldSky.dds`) exists in no archive; the renderer leaves that layer
   without a texture and, the weather being the base game's own, says so at debug only (a
   mod's weather naming a missing texture is still warned about; issue #2408; what the
   original draws on that layer is not captured). The NAM0 "stars" colour of
   NVWastelandClear is black at sunrise and white at day, sunset and night, so day-time
   hiding of the stars must come from elsewhere (engine) [hypothesis]. The renderer
-  fades the stars in as the sun sinks from 0° to −12° and the moon from +5° to −6°,
-  puts the moon opposite the sun, and picks `masser_<phase>` as
-  floor(days passed / phase length) mod 8 in the order full, three_wan, half_wan,
-  one_wan, new, one_wax, half_wax, three_wax [hypothesis]. Days passed start from the
+  fades the stars in as the sun sinks from 0° to −12° [hypothesis]. Days passed start from the
   `GameDaysPassed` global (5.0 in the masters [observed], `crates/fnv-sim/src/clock.rs`).
+- **The moon** [observed in the original, 2026-12-30: capture jobs m9448a to m9448r at
+  Goodsprings under NVDefaultClimate (sunrise 6:00 to 8:00, sunset 18:00 to 20:00), field of
+  view 20, clear night (NVWastelandClearNight) and cloudy (NVWastelandClear); #9448]:
+  - Place: it turns about the east-west axis at 15° an hour, on a circle held 35° toward the
+    east: due east and 55° up at 00:00, about 35° up in the north-east at 21:00 and in the
+    south-east at 03:00. It is not opposite the sun. Aimed at from this rule, it stood in the
+    middle of the picture from 19:23 to 04:39.
+  - Size: the disc is 5.68° across in the captures. It is 154 of the picture's 512 texels,
+    counted in the decoded `masser_full.dds` (the box round every texel whose alpha is over
+    half), which gives the size of the whole picture.
+  - Turn: the texture is not mirrored; its right points to the east end of the axis, its top
+    the way the moon moves. At midnight the lit side of a waxing moon is down.
+  - Phases: `masser_<phase>`, floor(days passed / phase length) mod 8 in the order full,
+    three_wan, half_wan, one_wan, new, one_wax, half_wax, three_wax. Seen with the numbers
+    of `GetMoonPhase`: 4 nothing visible (new), 5 one_wax, 7 three_wax; the others follow
+    from the order [hypothesis]. The disc keeps the evening's phase through the night:
+    `GetMoonPhase` went from 7 to 0 at midnight and three_wax stayed until dawn.
+  - Fade: even, within an hour, by the clock: in from 19:20 to 20:20, out from 3:40 to
+    4:40. At 19:15 and 4:42 there is nothing to see. The same hours reached by other steps
+    gave the same picture, so it does not lag. Where the moon comes and goes it is about 16°
+    up: it is never seen near the horizon. NVForever ties these hours to the climate's
+    sunrise begin and sunset end [hypothesis].
+  - Brightness: the texture's own colour by its alpha, graded with the rest of the picture;
+    shown about 1.5 to 1.7 times as bright as the texture, the brightest parts about 200 of
+    255, over a sky of 0 to 3, with a faint halo. Its darker and lighter ground stays apart.
+  - Blending: it is added to the sky in display values. At dusk, from 19:30 to 20:15, the
+    disc's mean is the sky's beside it plus the night disc's by the fade, 2 to 12 levels of
+    255 under that sum; were it to cover the sky, it would be 9 to 19 darker than it is.
+  - Clouds are in front of it: a thin one leaves the disc about 55 to 70 % of its brightness.
+  - NVForever before #9448 [measured the same way]: 2.9° across, opposite the sun, mirrored
+    and upright, and its brightness was raised so far that the lit part was one flat tone,
+    without the ground's shading; it faded by the sun's height. That is what looked pasted
+    on. After: the same place, size and turn; the disc's mean at 21:00 is 111 against the
+    original's 99, at 00:00 104 against 97, at 4:13 47 against 38 (4:15), at 19:49 76
+    against 108 (19:52). Physical lighting takes the place, size, turn, phase and fade, and
+    keeps its own brightness and blend [design].
+  - The full moon: a round disc in the same place and size [observed: job m9448w,
+    NVWastelandClear, field of view 75, Goodsprings' saloon and its lamps in the picture].
+    There it is about half as bright in NVForever, 21:00: the disc's mean 72 against the
+    original's 134. That is not the moon alone: in the same two pictures the lit window, the
+    neon sign and the truck are 1.8 to 3.2 times as bright in the original, the bare ground
+    and the wall 0.9 times. Why bright things come out darker in this view is open.
+  - Open: observer check 9448-moon-look.
 - **Atmosphere dome shape**: about 1,000 units across but only 250 units above its rim
   [observed]. Sky objects drawn inside it (stars, sun, moon) must stay within about half
   its radius, or the opaque dome hides them overhead.
