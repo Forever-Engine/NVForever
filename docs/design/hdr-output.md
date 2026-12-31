@@ -1,10 +1,21 @@
 # HDR output
 
 Optional, off by default. With **HDR output** on (Display page; `NVF_HDR=1` for a run),
-the game draws to an HDR screen through Windows' scRGB swapchain. Below paper white the
+the game draws to an HDR screen through scRGB or, with DLSS Frame Generation, HDR10 (#5513). Below paper white the
 picture is the SDR picture, exactly, unless the player asks for highlight expansion. Light
 that the SDR picture cuts off at white (the sun, fire, explosions, neon, lamps) is shown
 brighter than paper white, up to the screen's peak, and never cut.
+
+## HDR10 for DLSS Frame Generation (#5513)
+
+[design] With HDR enabled, the DLSS-G request selects a 10-bit RGB surface with
+BT.2100 PQ when the current screen offers that pair. The window converts linear
+Rec.709 to Rec.2020 and encodes absolute brightness with ST 2084 after applying
+paper white. The HUD-less and UI buffers use the same transfer function. The
+calibration controls and saved HDR switch are unchanged. Without that pair the
+usual rules below apply. On scRGB, keep Streamline loaded but suspend generation
+and explain why on the Frame generation row. Recheck after a monitor change.
+See [format notes](../spec-notes/dlssg-hdr10.md).
 
 ## Requirements
 
@@ -200,8 +211,8 @@ expansion at 50 % the brightest clouds rose 25 to 50 % into the room.
   2.2 off), light above white clipped and negatives to black: the SDR picture, as an SDR screen
   shows the game. Before it the form went without a screenshot, photo mode saved no photo, and
   the key (Bevy's `save_to_disk`) clipped at scRGB's 80 nits, a washed-out picture.
-- `Rgb10a2Unorm` is read too, as sRGB-encoded (every surface but fp16 is configured in sRGB)
-  [hypothesis: no HDR10 surface is asked for today].
+- `Rgb10a2Unorm` is read too, as sRGB-encoded. HDR10 screenshots still need a PQ-to-SDR
+  conversion and can differ from the picture on the monitor [design limitation].
 - The test aids' and time-lapse captures still use Bevy's `save_to_disk` (not changed here).
 
 ## Linux
@@ -230,7 +241,7 @@ HDR screen. What is known and what is not:
   `DisplayHdrInfo` reports nits on Windows only, `None` for Vulkan elsewhere [documented:
   wgpu-types 30.0.1 `surface.rs` `DisplayHdrInfo::luminance`]; the peak calibration is the
   way to set it on Linux.
-- **No HDR10 (PQ) path.** Mesa and gamescope may offer `HDR10_ST2084_EXT` (wgpu `Bt2100Pq`)
+- **No Linux DLSS-G path.** Mesa and gamescope may offer `HDR10_ST2084_EXT` (wgpu `Bt2100Pq`)
   more widely than extended linear sRGB [hypothesis, #6256]. The game does not ask for it:
   a PQ surface needs the window blit to convert Rec.709 to BT.2020 and encode absolute nits
   with the ST 2084 curve, for the picture, the HUD and the calibration pictures alike, and
@@ -241,6 +252,6 @@ HDR screen. What is known and what is not:
 ## Not done
 
 - Wide gamut: the output stays within Rec.709 primaries (the game's content is sRGB).
-- An HDR10 (PQ) swapchain: scRGB only; Windows converts for the screen. On Linux a surface
+- HDR10 without DLSS-G. On Linux a surface
   offering fp16 only in PQ stays SDR ("Linux").
 - Exclusive full screen: not tested with HDR.

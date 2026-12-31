@@ -1,0 +1,17 @@
+[[scenario]]
+name = "dlssg-hdr10"
+source = "#5513, docs/design/hdr-output.md: require actual 2x presentation with Windows HDR enabled"
+note = "Opt in with NVF_SMOKE_HDR10 on a Windows HDR10 display and NVF_DLSS_DIR on an RTX 40 or newer with hardware GPU scheduling."
+areas = ["graphics"]
+paths = ["engine/nvforever/src/dlss/**", "engine/nvforever/src/frame_gen.rs", "engine/nvforever/src/hdr.rs", "engine/vendor/bevy_render/src/view/window/**", "engine/vendor/bevy_core_pipeline/src/blit/**", "engine/vendor/bevy_core_pipeline/src/upscaling/**"]
+requires = ["NVF_DLSS_DIR", "NVF_SMOKE_HDR10"]
+front = true
+env = { WGPU_BACKEND = "vulkan", NVFOREVER_HOME = "dlssg-hdr10-home", NVF_HDR = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3" }
+args = ["--cell", "Goodsprings", "--play", "--size", "1280x720", "--upscaler", "dlss", "--upscaler-quality", "quality", "--frame-generation", "dlss", "--log-frame-times", "10", "--no-voice", "--no-lodgen"]
+run_seconds = 45
+expect = [
+  "hdr: window surface configured as Rgb10a2Unorm in colour space Bt2100Pq",
+  "DLSS-G: options: mode On, 1 generated frame(s) per real frame",
+  { re = 'DLSS-G: 1\d\.\d s: \d+ real frames, \d+ presented \((1\.[89]|2\.[0-2])\d* per real frame\), status eOk', label = "about two presented per real frame over ten seconds" },
+]
+forbid = ["Validation Error", "Caught rendering error", "DLSS-G: not started", "DLSS-G: status "]

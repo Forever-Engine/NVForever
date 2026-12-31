@@ -221,7 +221,17 @@ fn chosen_dlss(world: &World) -> bool {
 
 /// The Frame generation row's note now: [`DLSSG_WAITS_NOTE`] while it is true.
 pub(crate) fn note_now(world: &World) -> Option<String> {
+    if chosen_dlss(world) && hdr_blocks_dlssg() {
+        return Some(fnv_util::words::tr(DLSSG_HDR_NOTE).to_string());
+    }
     dlssg_waits(world).then(|| fnv_util::words::tr(DLSSG_WAITS_NOTE).to_string())
+}
+
+const DLSSG_HDR_NOTE: &str = "DLSS frame generation needs HDR10. This screen is using 16-bit HDR. Turn off HDR output or use an HDR10 screen.";
+
+pub(crate) fn hdr_blocks_dlssg() -> bool {
+    use bevy::render::view::window::{NVF_HDR_PQ, NVF_HDR_SURFACE_ACTIVE};
+    NVF_HDR_SURFACE_ACTIVE.load(Ordering::Relaxed) && !NVF_HDR_PQ.load(Ordering::Relaxed)
 }
 
 /// Why the row's DLSS choice cannot run now, in the settings page's words: the loader's reason
@@ -466,9 +476,12 @@ fn add_switch_systems(app: &mut App) {
 /// does not change under this system.
 fn request_dlssg(world: &mut World) {
     let (on, held) = dlssg_wanted(chosen_dlss(world), dlssg_bar(world), crate::dlss::frame_generation_loaded(), *LIVE_LOAD);
+    // Keep Streamline loaded across monitor changes (#9543). Only suspend generation
+    // on scRGB, so returning to an HDR10 display needs no live load or restart.
+    bevy::render::view::window::NVF_HDR_PQ_WANTED.store(on, Ordering::Relaxed);
     let request = DlssgRequest {
         on,
-        held,
+        held: held || (on && hdr_blocks_dlssg()),
         // At most what the GPU allows once it is known (`DLSSGState::numFramesToGenerateMax`).
         frames: world.resource::<DlssgFrames>().0.clamp(1, match crate::dlss::frame_generation_max() {
             0 => 3,
@@ -520,7 +533,7 @@ fn log_switch(world: &World, mut said: Local<Option<SwitchState>>) {
     let reason = match kind {
         FrameGenKind::Off => None,
         FrameGenKind::Fsr => unavailable_reason(world),
-        FrameGenKind::Dlss => dlss_unavailable_reason(world).or_else(|| dlssg_waits(world).then_some(DLSSG_WAITS)),
+        FrameGenKind::Dlss => dlss_unavailable_reason(world).or_else(|| dlssg_waits(world).then_some(DLSSG_WAITS)).or_else(|| hdr_blocks_dlssg().then_some(DLSSG_HDR_NOTE)),
     };
     let refresh = world.resource::<crate::frame_pace::Refresh>().millihertz;
     let now = (kind, reason, refresh);

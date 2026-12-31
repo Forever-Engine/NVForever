@@ -591,7 +591,8 @@ The [Android settings supplement](settings-reference-android.md) covers the mobi
 - On the page: On: the game is drawn for an HDR screen (Windows HDR on). Takes effect at once.
   Calibrate... sets the screen's peak and the brightness.
 - In full: A choice list: Off, On, Calibrate.... On draws the game in HDR on a screen with Windows
-  HDR on; with no HDR screen or no fp16 surface it stays SDR. It switches live, with no restart.
+  HDR on. DLSS Frame Generation uses HDR10 where available and pauses on 16-bit HDR.
+  With no HDR surface the game stays SDR. It switches live, with no restart.
   Calibrate... opens the calibration pictures for the screen's peak and the brightness.
 - More: docs/design/hdr-output.md
 - Registered in `engine/nvforever/src/hdr.rs`
