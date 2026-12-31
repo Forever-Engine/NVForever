@@ -58,8 +58,9 @@ jobs:
           python3 -m unittest discover -s tools/android/tests
           "$JAVA_HOME/bin/java" -Djava.awt.headless=true tools/android/LauncherIcons.java --check
           mkdir -p "$RUNNER_TEMP/java-tests"
-          "$JAVA_HOME/bin/javac" -d "$RUNNER_TEMP/java-tests" android/app/src/main/java/org/nvforever/android/InstallConfig.java android/app/src/test/java/org/nvforever/android/InstallConfigTest.java
+          "$JAVA_HOME/bin/javac" -d "$RUNNER_TEMP/java-tests" android/app/src/main/java/org/nvforever/android/InstallConfig.java android/app/src/test/java/org/nvforever/android/InstallConfigTest.java android/app/src/main/java/org/nvforever/android/UpdaterCleanup.java android/app/src/test/java/org/nvforever/android/UpdaterCleanupTest.java
           "$JAVA_HOME/bin/java" -cp "$RUNNER_TEMP/java-tests" org.nvforever.android.InstallConfigTest
+          "$JAVA_HOME/bin/java" -cp "$RUNNER_TEMP/java-tests" org.nvforever.android.UpdaterCleanupTest
       - name: Loading handoff, gyro math, markdown, updater and thermal state controls
         shell: bash
         run: |

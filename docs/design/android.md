@@ -72,21 +72,24 @@ updater (`crates/nvf-launcher/src/update.rs`):
     `check_update` omits `asset` so the launcher offers only `"Open release page"` in the
     system browser instead of an unverified download.
   - `MobileLauncher.downloadAndInstallUpdate` re-checks the URL and 64-hex SHA-256 before
-    opening a socket, enforces a 512 MiB cap (`UpdatePolicy.MAX_APK_BYTES`) and non-empty
-    download check, computes SHA-256 while streaming into `cache/updates/<name>.part`,
-    fsyncs, verifies the digest in constant time (`UpdatePolicy.checksumMatches`), deletes
-    `.part` on any error or cancellation, and only then atomically renames to
-    `cache/updates/<name>`.
+    opening a socket, cleans up any abandoned files in `cache/updates-staging` and leftover
+    `*.part` files in `cache/updates`, enforces a 512 MiB cap (`UpdatePolicy.MAX_APK_BYTES`)
+    and non-empty download check, computes SHA-256 while streaming into a temporary `.apk`
+    file in `cache/updates-staging`, fsyncs, and verifies the digest in constant time
+    (`UpdatePolicy.checksumMatches`).
   - **Pre-install package, signing-certificate, and versionCode authenticity check:**
-    before handing the downloaded APK to Android's package installer, `MobileLauncher`
-    inspects the archive with `PackageManager.getPackageArchiveInfo(..., GET_SIGNING_CERTIFICATES)`
-    (API 29+) and fails closed via `UpdatePolicy.verifyApkMetadata` — deleting the APK —
-    unless (a) `archiveInfo.packageName` equals the installed app's `packageName`,
-    (b) the archive's signing certificate SHA-256 digest set matches the currently installed
-    app's signing certificate set, and (c) `archiveInfo.getLongVersionCode()` is strictly
-    greater than the installed app's `longVersionCode` (`android/app/build.gradle` derives
-    a monotonic `versionCode` from the release version/revision or `NVF_ANDROID_VERSION_CODE`
-    so downgrade protection applies on every release).
+    before publishing anything into `cache/updates` (so any prior verified APK remains
+    intact on failure), `MobileLauncher` inspects the staged archive with
+    `PackageManager.getPackageArchiveInfo(..., GET_SIGNING_CERTIFICATES)` (API 29+) and
+    fails closed via `UpdatePolicy.verifyApkMetadata` — deleting the staged file on any
+    error or cancellation — unless (a) `archiveInfo.packageName` equals the installed app's
+    `packageName`, (b) the archive's signing certificate SHA-256 digest set matches the
+    currently installed app's signing certificate set, and (c)
+    `archiveInfo.getLongVersionCode()` is strictly greater than the installed app's
+    `longVersionCode` (`android/app/build.gradle` derives a monotonic `versionCode` from the
+    release version/revision or `NVF_ANDROID_VERSION_CODE` so downgrade protection applies
+    on every release). Only after both SHA-256 and package/signature/version checks pass
+    does `MobileLauncher` atomically rename the staged APK into `cache/updates/<name>`.
   - **System installer handoff:** the verified APK is exposed read-only (`mode == "r"`) via
     the non-exported `ApkUpdateProvider` (`android:exported="false"`,
     `FLAG_GRANT_READ_URI_PERMISSION`, canonical path check inside `cache/updates/`) to

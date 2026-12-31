@@ -504,6 +504,7 @@ final class MobileLauncher {
             File target = new File(dir, name);
             File staged = null;
             try {
+                UpdaterCleanup.cleanAbandoned(stagingDir, dir);
                 if (!stagingDir.isDirectory() && !stagingDir.mkdirs()) throw new IOException("Cannot create update staging folder");
                 staged = File.createTempFile("update-", ".apk", stagingDir);
                 byte[] digest = downloadHttpsApk(url, staged, expectedSize);
