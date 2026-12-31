@@ -190,7 +190,7 @@ pub const PROFILER_CACHE: &str = "profiler";
 /// `%LOCALAPPDATA%\NVForever` (the Local AppData known folder), macOS
 /// `~/Library/Application Support/NVForever`, other Unix `$XDG_DATA_HOME/nvforever` or
 /// `~/.local/share/nvforever`. The home of earlier builds on Windows.
-pub(crate) fn local_data_dir() -> Option<PathBuf> {
+pub fn local_data_dir() -> Option<PathBuf> {
     let name = if cfg!(any(windows, target_os = "macos")) { "NVForever" } else { "nvforever" };
     directories::BaseDirs::new().map(|d| d.data_local_dir().join(name))
 }
