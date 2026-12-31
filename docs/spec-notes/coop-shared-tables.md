@@ -115,8 +115,9 @@ comes faster than a burst of 12 and 6 a second, and drops any table state a gues
   each change, so a state is the whole table: one that is missed, repeated or arrives late
   changes nothing (a game keeps a state not older than the one it holds, by round and phase;
   the states it has not followed yet are kept in order, so two that come in one frame, a hand's
-  end and the next deal, are both played). Keep only the latest consecutive roster
-  with the same local log in a round, or the latest in a run without our seat.
+  end and the next deal, are both played). Keep only the latest of
+  consecutive rosters in a round whose local log is the same or continues the one
+  before, or the latest in a run without our seat.
   This keeps later activity from pushing a departing seat's result out of the queue.
   A seat may switch hands at most four times a round, which bounds its log.
 - Refused (tag 17): a player was turned away (no such casino or no more tables; no place at
@@ -168,6 +169,8 @@ pool, arm wrestling, the drinking contest and fillet. Pool, darts and fillet are
 mods' own scripts when those are installed, not by native code [design].
 
 ## 9. Roulette (shared wheel)
+
+[design] Shared roulette and slots (§10) run at 1x for players and spectators regardless of Casino Speed, so the host sets the pace for each round.
 
 NVForever's own addition, on the same layer. Code: nvf-minigames `coop_tables/roulette.rs` (the
 messages and the host's wheels), `roulette.rs` (the menu), nvforever `coop/casino_tables.rs`

@@ -512,12 +512,14 @@ impl BlackjackNet {
                     self.closed.retain(|(t, _)| *t != table);
                 }
                 if self.view.as_ref().is_none_or(|held| not_older(held, &v)) {
-                    // Keep the latest roster for each local log. After removal even
-                    // later rounds have no steps for us. Keep the settlement before it.
+                    // Keep the latest roster for each local log: a log that continues the
+                    // one before replaces it. After removal even later rounds have no steps
+                    // for us. Keep the settlement just before our seat leaves the roster.
                     let replace = self.queue.last().is_some_and(|old| match (old.seat(me), v.seat(me)) {
                         (None, None) => true,
-                        (Some(a), Some(b)) => old.round == v.round && a.steps == b.steps,
-                        _ => false,
+                        (None, Some(_)) => old.round == v.round,
+                        (Some(a), Some(b)) => old.round == v.round && b.steps.starts_with(&a.steps),
+                        (Some(_), None) => false,
                     });
                     if replace {
                         self.queue.pop();
@@ -545,7 +547,10 @@ pub fn pump(real: Res<Time<Real>>, tables: Option<ResMut<Tables>>, mut net: ResM
     let Some(mut tables) = tables else { return };
     if !tables.on {
         if net.at.is_some() || net.view.is_some() || !net.closed.is_empty() || !net.host.is_empty() || !net.out.is_empty() {
-            *net = BlackjackNet::default();
+            // The menu still owes any settlements received before the link went.
+            let mut queue = std::mem::take(&mut net.queue);
+            queue.retain(|v| v.phase == Phase::Over);
+            *net = BlackjackNet { queue, ..default() };
         }
         return;
     }
@@ -657,6 +662,35 @@ mod tests {
         t.act(0, Action::Split, 495, 1.0).unwrap();
         t.act(1, Action::Double, 295, 1.0).unwrap();
         t.view()
+    }
+
+    #[test]
+    fn roster_updates_cannot_evict_a_leaving_seats_queued_settlement() {
+        let mut net = BlackjackNet { at: Some(T), ..default() };
+        let mut host = TableHost::default();
+        for p in 0..2 {
+            host.handle(0.0, p, T, &arrive(100), &lookup);
+        }
+        host.stack(T, &cards(DEAL));
+        host.handle(0.0, 0, T, &Intent::Deal { chips: 100 }, &lookup);
+        for (table, v) in host.tells() {
+            net.hear(table, Tell::State(v), 1);
+        }
+        host.handle(1.0, 1, T, &Intent::Leave, &lookup);
+        host.handle(2.0, 0, T, &Intent::Act { action: Action::Stay, chips: 95 }, &lookup);
+        for (table, v) in host.tells() {
+            net.hear(table, Tell::State(v), 1);
+        }
+        for i in 0..QUEUE_MAX {
+            host.handle(3.0, 0, T, &Intent::Seat { bet: 5 + (i % 2) as u32, chips: 95 }, &lookup);
+            for (table, v) in host.tells() {
+                net.hear(table, Tell::State(v), 1);
+            }
+        }
+        assert_eq!(net.queue.len(), 2);
+        assert!(matches!(net.queue[0].seat(1).unwrap().steps.last(), Some(Step::Settle { .. })));
+        assert!(net.queue[1].seat(1).is_none());
+        assert_eq!(net.queue[1].seat(0).unwrap().bet, 6);
     }
 
     #[test]

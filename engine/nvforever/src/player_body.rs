@@ -1548,6 +1548,11 @@ struct SightsLine {
     /// clip's own pose keep its distance from the eye (`iron_sights::kept_relief`, #6373):
     /// the stock clips are lined up as they always were.
     replaced_aim: bool,
+    /// This frame: the third of [`Posed::sights`].
+    half_view: f32,
+    /// The eye relief last logged: it eases in with the zoom, by less each frame than is
+    /// worth a line, so the next line is measured from here and not from the last frame.
+    relief_logged: Option<f32>,
 }
 
 type ScriptEditedQuery<'w, 's> = Query<'w, 's, (), Or<(With<crate::nif_mirror::InsertedNode>, With<crate::nif_mirror::ScriptTransformedNode>)>>;
@@ -1982,9 +1987,10 @@ impl Rig {
         // `iron_sights::kept_relief`, #6373); a code mod's scope keeps its own eye point.
         if iron && (!busy || self.sight_relief.is_none()) {
             let grip = a.skel.by_name.get("Bip01 R Hand").map(|&h| Vec3::from(a.model_space(h).translation));
-            let replaced = self.sights_line.replaced_aim;
-            let relief = if replaced { crate::iron_sights::kept_relief(eye, view, sight, barrel, grip) } else { grip.map_or(0.0, |g| crate::iron_sights::eye_relief(sight, barrel, g)) };
-            if self.sight_relief.is_none_or(|r| (r - relief).abs() > 0.5) {
+            let (replaced, half_view) = (self.sights_line.replaced_aim, self.sights_line.half_view);
+            let relief = if replaced { crate::iron_sights::kept_relief(eye, view, sight, barrel, grip, half_view) } else { grip.map_or(0.0, |g| crate::iron_sights::eye_relief(sight, barrel, view, g, half_view)) };
+            if self.sights_line.relief_logged.is_none_or(|r| (r - relief).abs() > 0.5) {
+                self.sights_line.relief_logged = Some(relief);
                 let authored = if replaced { crate::iron_sights::authored_share(eye, view, sight, barrel) } else { 0.0 };
                 if authored > 0.0 {
                     info!("true iron sights: the clip holds the sights on the eye's line ({authored:.2}); kept {relief:.1} units out");
@@ -5079,8 +5085,9 @@ struct Posed<'a> {
     /// The sway of the arms (first person, `view_sway.rs`).
     sway: SwayPose,
     /// True iron sights (first person, `iron_sights.rs`): how far in (0–1), and the
-    /// view's direction in the rig's model space.
-    sights: Option<(f32, Vec3)>,
+    /// view's direction in the rig's model space; the tangent of half the height of the view
+    /// the arms are drawn in once they are up (`iron_sights::eye_relief`; 0: not known).
+    sights: Option<(f32, Vec3, f32)>,
     /// Third-person body motion's turns of the upper body (`third_motion.rs`) and how far
     /// down the sights it is held square to the view (0–1; [`turn_upper_body`]): the
     /// third-person rig in third person, while the motion shows.
@@ -5941,9 +5948,9 @@ fn pose_rig(rig: &mut Rig, f: &Frame, events: &[HandEvent], posed: Posed, ctx: &
     }
     // This frame's measures start at nothing; the hold lasts while the sights are up.
     let replaced_aim = sights.is_some() && rig.replaced_aim_in(ctx, f);
-    rig.sights_line = SightsLine { held: rig.sights_line.held, held_settled: rig.sights_line.held_settled, held_turn: rig.sights_line.held_turn, kept_out: rig.sights_line.kept_out, replaced_aim, ..default() };
-    match (sights.filter(|(s, _)| *s > 0.0), rig.translate) {
-        (Some((share, view)), Some(t)) => rig.line_up_sights(t, share, view, (parents, &*transforms, script_edited)),
+    rig.sights_line = SightsLine { held: rig.sights_line.held, held_settled: rig.sights_line.held_settled, held_turn: rig.sights_line.held_turn, kept_out: rig.sights_line.kept_out, relief_logged: rig.sights_line.relief_logged, replaced_aim, half_view: sights.map_or(0.0, |s| s.2), ..default() };
+    match (sights.filter(|(s, ..)| *s > 0.0), rig.translate) {
+        (Some((share, view, _)), Some(t)) => rig.line_up_sights(t, share, view, (parents, &*transforms, script_edited)),
         _ => rig.sights_line.held = None,
     }
     let a = &mut rig.animator;
@@ -5956,7 +5963,7 @@ fn pose_rig(rig: &mut Rig, f: &Frame, events: &[HandEvent], posed: Posed, ctx: &
         a.locals[t].translation = sway.rotation * posed.translation + sway.offset;
     }
     // Fully down the sights, a shot's kick keeps the sights off the eye.
-    if let (Some((_, view)), Some(t)) = (sights.filter(|(s, _)| *s >= 1.0), rig.translate) {
+    if let (Some((_, view, _)), Some(t)) = (sights.filter(|(s, ..)| *s >= 1.0), rig.translate) {
         rig.keep_sights_ahead(t, view, (parents, &*transforms, script_edited));
     }
     let a = &mut rig.animator;
@@ -8083,7 +8090,11 @@ fn drive_body(
         Some(s) => s.look_dir(player.heading, player.pitch),
         None => nvf_play::space::look_dir(player.heading, player.pitch),
     };
-    let sights = sights_in.map(|s| (s, Quat::from_rotation_z(held) * Vec3::from_array(gun_dir)));
+    let half_view = zoom.as_deref().and_then(|z| z.aimed_view()).map_or(0.0, |(base, aimed)| {
+        let base = first_fov.3.as_deref().map_or(base, |h| h.arms_vfov(base));
+        (aimed / 2.0).tan() / arms_magnification(base, viewmodel_fov).max(1e-3)
+    });
+    let sights = sights_in.map(|s| (s, Quat::from_rotation_z(held) * Vec3::from_array(gun_dir), half_view));
     // The crosshair goes while the gun is on its way to the eye.
     let lined = sights.is_some();
     if let Some(t) = true_sights.as_deref_mut() {

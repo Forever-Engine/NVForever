@@ -20,7 +20,7 @@ use rapier3d::math::Pose;
 use rapier3d::parry::query::ShapeCastOptions;
 use rapier3d::prelude::*;
 
-use crate::world::{probe, Owner, PhysWorld};
+use crate::world::{probe, Filter, Owner, PhysParams, PhysWorld, RefPose};
 
 /// What happened at the volumes since the last [`PhysWorld::take_zone_events`].
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -104,9 +104,10 @@ impl PhysWorld {
     }
 
     /// Reference `form_id` was to be added now and may have got no body (its cell is not
-    /// loaded): one it gets later is an arrival as any other's.
-    pub fn not_fallen(&mut self, form_id: u32) {
-        self.fallen.remove(&form_id);
+    /// loaded): one it gets later is an arrival as any other's. Whether it was told to have
+    /// fallen and got none.
+    pub fn not_fallen(&mut self, form_id: u32) -> bool {
+        self.fallen.remove(&form_id)
     }
 
     /// The step just made: which moving bodies came into a volume (module notes).
@@ -147,10 +148,28 @@ impl PhysWorld {
     }
 }
 
+/// Which of `zones` (reference, shape, place) a loose body of `objects` that sets off
+/// traps is in, with their reference lying at `pose`: for an item this game's world has no
+/// body of (co-op, a guest's drop far from the host, #10933). Asked in a world of its own
+/// that holds nothing else, so the answer is the one the item's body would give here.
+pub fn zones_around(params: PhysParams, pose: &RefPose, objects: &[fnv_collide::CollisionObject], zones: &[(u32, Shape, Iso)]) -> BTreeSet<u32> {
+    let mut w = PhysWorld::new(params);
+    w.add_ref(pose, objects);
+    let filter = Filter { only_dynamic: true, ..Default::default() };
+    let sets_off = |w: &PhysWorld, o: &Owner| matches!(*o, Owner::Ref { form_id, object, .. } if w.sets_off_traps(form_id, object));
+    let mut on = BTreeSet::new();
+    for (zone, shape, at) in zones {
+        let found = w.queries().overlap(shape, at, &filter).unwrap_or_default();
+        if found.iter().any(|o| sets_off(&w, o)) {
+            on.insert(*zone);
+        }
+    }
+    on
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::world::{PhysParams, RefPose};
     use fnv_collide::{CollisionObject, Motion};
 
     const TRAP: u32 = 0x10;
@@ -234,6 +253,21 @@ mod tests {
         assert!(speed > 0.0, "it bounced up again (lowest {lowest})");
         assert!(!inside(&mut w, &over), "clear of the volume at the next look");
         assert!(w.take_zone_events().crossed.contains(&(TRAP, ITEM)));
+    }
+
+    /// #10933: an item this world has no body of is in the volumes its body would be in: by
+    /// its shape at its place, turned and all, and by its layer.
+    #[test]
+    fn an_item_without_a_body_is_in_the_zones_its_shape_reaches() {
+        let long = object([20.0, 2.0, 2.0], Motion::Dynamic);
+        let zones = [wire([5.0; 3], [18.0, 0.0, 0.0]), (0x11, Shape::Box { half_extents: [5.0; 3] }, Iso { translation: [0.0, 18.0, 0.0], rotation: FLAT })];
+        let on = |pose: &RefPose, o: &CollisionObject| zones_around(PhysParams::default(), pose, std::slice::from_ref(o), &zones).into_iter().collect::<Vec<_>>();
+        assert_eq!(on(&pose(ITEM, [0.0; 3]), &long), [TRAP]);
+        let turned = RefPose { rotation: [0.0, -1.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0], ..pose(ITEM, [0.0; 3]) };
+        assert_eq!(on(&turned, &long), [0x11]);
+        assert!(on(&pose(ITEM, [0.0, 0.0, 30.0]), &long).is_empty(), "above them");
+        assert!(on(&pose(ITEM, [0.0; 3]), &CollisionObject { layer: crate::layers::PROPS, ..long.clone() }).is_empty(), "a prop sets off none");
+        assert!(on(&pose(ITEM, [0.0; 3]), &CollisionObject { motion: Motion::Static, ..long }).is_empty(), "nor a thing that does not move");
     }
 
     /// Items of layers 4 and 5 (and one not measured) cross a volume, one of layer 10 does
