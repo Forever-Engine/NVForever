@@ -293,6 +293,41 @@ pub mod codemod_test_support {
         assert!(app.world().resource::<Radio>().playing[&PIPBOY].injected);
     }
 
+    /// The pause menu only pauses a source heard from inside it, so the music stays down
+    /// under the menu, as for the Pip-Boy. Without the source, or on a travel, it comes back.
+    pub fn check_music_under_the_menu(bridge: &impl RadioFixture) {
+        let (mut app, _files) = app();
+        app.insert_resource(bridge.hooks());
+        let holds = |w: &World| w.resource::<Radio>().pipboy_playing;
+        // The Pip-Boy is off: the source alone holds the music.
+        app.world_mut().resource_mut::<ScriptState>().rt.as_mut().unwrap().game.radio.pipboy.on = false;
+        step(&mut app, 0.1, 1);
+        assert!(!holds(app.world()));
+        for travels in [false, true] {
+            bridge.set(OTHER.0, MAST, 100.0, 1.0, true, None);
+            until(&mut app, "the source holds the music", holds);
+            let key = app.world().resource::<Radio>().mod_sources[0].want_key();
+            app.insert_resource(Paused(true));
+            for _ in 0..100 {
+                step(&mut app, 0.1, 1);
+                assert!(holds(app.world()), "the music stays down under the menu");
+            }
+            assert_eq!(paused(app.world(), key), Some(true));
+            if travels {
+                app.insert_resource(Paused(false));
+                step(&mut app, 0.1, 1);
+                assert!(holds(app.world()), "and after it");
+                assert_eq!(paused(app.world(), key), Some(false));
+                travel(&mut app, None);
+            } else {
+                bridge.stop();
+                step(&mut app, 0.1, 1);
+            }
+            assert!(!holds(app.world()));
+            app.insert_resource(Paused(false));
+        }
+    }
+
     pub fn check_guest_receiver(bridge: &impl RadioFixture) {
         let (mut app, _files) = app();
         app.insert_resource(bridge.hooks());

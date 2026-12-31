@@ -62,6 +62,11 @@ fn an_inside_receiver_does_not_play_the_pipboys_injected_track() {
 }
 
 #[test]
+fn an_inside_receiver_keeps_the_music_down_under_the_pause_menu() {
+    codemod_test_support::check_music_under_the_menu(&Phase4bBridge::new());
+}
+
+#[test]
 fn guest_follows_existing_radio_without_requesting_it_and_respects_music_setting() {
     codemod_test_support::check_guest_receiver(&Phase4bBridge::new());
 }
