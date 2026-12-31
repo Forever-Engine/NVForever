@@ -1,7 +1,7 @@
 [[scenario]]
 name = "codemod-pivot-target"
 source = "[design] `vehicles.set_pivot_target` (docs/codemods/api-0.4.md, docs/spec-notes/codemod-part-drawing.md; #10797), called by a made-up script mod with a made-up model (tools/smoke/fixtures/codemod-pivot-target): the arm of a turntable in front of the player turns from 0 to 1.0 radians at 0.5 radians a second, then is sent to 3.0 and stops at its upper limit, 1.2"
-note = "Not run yet when it was written (no game there). The mod reads the angle every 0.2 s of physics steps by sending the same target again; between two readings it makes no call. In the picture, taken when it is done: the white bar shows where the red arm pointed at first (away from the player), the arm stands 69 degrees to the left of it. The log has the angle, only the picture the part that is drawn."
+note = "The mod reads the angle every 0.2 s of physics steps by sending the same target again; between two readings it makes no call. In the picture, taken when it is done: the white bar shows where the red arm pointed at first (away from the player), the arm stands 69 degrees to the left of it. The log has the angle, only the picture the part that is drawn."
 areas = ["codemod"]
 paths = ["crates/fnv-codemod/src/phase2d.rs", "crates/fnv-codemod/src/runtime/v04.rs", "crates/fnv-codemod/src/runtime/ownership.rs", "crates/fnv-codemod/luau-host/src/api_v02.rs", "engine/nvf-codemods/src/codemod_p2d.rs", "engine/nvforever/src/codemod_vehicles.rs", "schemas/codemod/wit-v04/**", "tools/smoke/fixtures/codemod-pivot-target/**"]
 env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_LOOK = "1:0:-15", NVF_PLAY_TEST_SHOTS = "17:codemod_pivot_target.png" }
