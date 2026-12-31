@@ -461,3 +461,10 @@ with no mod at all. A mod can do two things around it.
   of the screen but their widths and radii in logical pixels; with the size you can
   convert between the two, for example to place a dot at a given distance inside a circle.
 - Luau: `local s = nvf.screen_v04.size()` then `s.width`, `s.height`.
+
+### 21. Who is on the compass (`script.call`, `game.write`)
+Each running mod holds its own word on its own machine; it ends when the mod is disabled,
+unloaded or fails, and no save has it. Without it nothing changes. [design]
+
+`SetCompassActors(word)` with `"usual"`, `"with-detection"` (people and creatures are on
+the compass only with a perk that improves detection, at the usual range) or `"never"`.
