@@ -1908,6 +1908,56 @@ mod tests {
         assert_eq!(deltas_to(&out, 0), vec![(CAPS, -30)]);
     }
 
+    #[test]
+    fn a_local_take_reaches_the_host_before_stock_or_a_large_delta_can_erase_it() {
+        use nvf_play::menu::model::MenuModel;
+
+        for before_stock in [false, true] {
+            let (mut host, mut guest) = (host_world(), host_world());
+            let (mut host_st, mut guest_st) = (State::default(), State::default());
+            let (can, item, player) = (FormId(CAN), FormId(CAPS), FormId::PLAYER_REF);
+            for sim in [&mut host, &mut guest] {
+                sim.forms.upsert_runtime_base(base(FormId::PLAYER_BASE.0, b"NPC_", BaseData::Actor(ActorBase { entries: Vec::new(), attributes: None })));
+                sim.world.add_item(can, item, 69_900).unwrap();
+            }
+            let mut menu = ActiveMenu(Some(MenuModel::open_container(&mut guest.world, can).unwrap()));
+            let mut tick = |menu: &mut ActiveMenu, guest: &mut nvf_play::sim::SimState, inbox: Vec<(u8, Loot)>| -> Vec<(u8, Loot)> {
+                let current = open_container(Some(&*menu), None);
+                guest_tick(&mut guest_st, guest, Some(menu), true, current, menus(inbox)).into_iter().map(|l| (0, l)).collect()
+            };
+            let mut sent = tick(&mut menu, &mut guest, vec![]);
+            assert_eq!(sent, vec![(0, Loot::Open { reference: CAN })]);
+            if !before_stock {
+                let stock = decide(&mut host_st, &mut host, true, std::mem::take(&mut sent));
+                assert!(tick(&mut menu, &mut guest, stock).is_empty(), "the copies agree");
+            }
+
+            // The host wins the stack. The guest takes one before hearing about it,
+            // either in the initial stock or in a two-row change to an open menu.
+            assert_eq!(host.world.transfer(can, player, item, 70_000).unwrap(), 70_000);
+            let update = decide(&mut host_st, &mut host, true, std::mem::take(&mut sent));
+            assert_eq!(guest.world.transfer(can, player, item, 1).unwrap(), 1);
+            if before_stock {
+                menu.0 = None; // Also close in the frame of the take.
+            } else {
+                assert_eq!(deltas_to(&update, 0), vec![(CAPS, -65_535), (CAPS, -4_465)]);
+            }
+            let sent = tick(&mut menu, &mut guest, update);
+            let mut expected = vec![(0, Loot::Request { reference: CAN, moves: vec![(CAPS, -1)] })];
+            if before_stock {
+                expected.push((0, Loot::Close { reference: CAN }));
+            }
+            assert_eq!(sent, expected);
+            let answer = decide(&mut host_st, &mut host, true, sent);
+            assert_eq!(results_to(&answer, 0), vec![(CAPS, -1, 0)]);
+            assert!(tick(&mut menu, &mut guest, answer).is_empty(), "no second request");
+            assert_eq!(host.world.item_count(player, item).unwrap(), 70_000);
+            assert_eq!(guest.world.item_count(player, item).unwrap(), 0);
+            assert_eq!(host.world.item_count(can, item).unwrap(), 0);
+            assert_eq!(guest.world.item_count(can, item).unwrap(), 0);
+        }
+    }
+
     /// What a script added to a host's container whose base lacks the Respawns flag (#9609) is
     /// in a guest's view of it, also after the cell's reset.
     #[test]
