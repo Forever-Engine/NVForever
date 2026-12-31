@@ -21,6 +21,8 @@
 //!   pose (so an arm rests on the chest instead of inside it, and overlapping neighbours
 //!   do not fight their joints).
 //!
+//! - **Steering** [design]: a falling ragdoll can be drawn towards where the same fall went
+//!   in another game ([`PhysWorld::steer_ragdoll`]).
 //! - **Rest** [design]: a ragdoll that has come to rest is held with fixed bodies until a
 //!   hit or a blast ([`PhysWorld::set_ragdoll_at_rest`]). Before that the game settles it
 //!   ([`PhysWorld::settle_ragdoll`]: damping raised over a fraction of a second or two), so
@@ -41,7 +43,10 @@ use std::sync::Arc;
 
 pub mod calm;
 mod motors;
+mod steer;
 pub use motors::{axis_angles, BodyMode, MotorTarget, RigTouch};
+pub(crate) use steer::Steering;
+pub use steer::{RagdollSteer, SteerParams};
 
 /// Largest friction given to a ragdoll collider [design: some stored values (10 on the
 /// human pelvis) would glue a body to a slope].
@@ -388,6 +393,46 @@ pub fn widest_joint_gap(data: &Ragdoll, scale: f32, cut: &[usize], nodes: &[Opti
         .max_by(|x, y| x.1.total_cmp(&y.1))
 }
 
+/// Which part of a dismembered ragdoll each body belongs to, in body order: 0 for the trunk
+/// (the bodies still joined to the heaviest one, [`PhysWorld::ragdoll_center`]'s), and a
+/// number from 1 up for each piece the joints in `cut` parted from it (a severed head, a leg
+/// with its foot). A body the stored joints never held, cut or not, counts with the trunk:
+/// an uncut ragdoll is one part. A severed part is still a body of its corpse's ragdoll, but
+/// where it lies says nothing about where the corpse lies (#9270).
+pub fn cut_parts(data: &Ragdoll, cut: &[usize]) -> Vec<usize> {
+    let n = data.bodies.len();
+    // Each body's piece, named by the lowest body in it.
+    let mut piece: Vec<usize> = (0..n).collect();
+    let joints = || data.joints.iter().enumerate().filter(|(_, j)| j.a < n && j.b < n);
+    for (_, j) in joints().filter(|(ji, _)| !cut.contains(ji)) {
+        let (low, high) = (piece[j.a].min(piece[j.b]), piece[j.a].max(piece[j.b]));
+        piece.iter_mut().filter(|p| **p == high).for_each(|p| *p = low);
+    }
+    // The first of equals, as `PhysWorld::heaviest` picks it.
+    let mut heaviest = 0;
+    for (i, b) in data.bodies.iter().enumerate() {
+        if b.object.mass > data.bodies[heaviest].object.mass {
+            heaviest = i;
+        }
+    }
+    let trunk = piece.get(heaviest).copied();
+    let mut severed = Vec::new();
+    for (_, j) in joints().filter(|(ji, _)| cut.contains(ji)) {
+        for p in [piece[j.a], piece[j.b]] {
+            if piece[j.a] != piece[j.b] && Some(p) != trunk && !severed.contains(&p) {
+                severed.push(p);
+            }
+        }
+    }
+    piece.iter().map(|p| severed.iter().position(|s| s == p).map_or(0, |i| i + 1)).collect()
+}
+
+/// The stored joints between a body in `bodies` and one outside them: those that go when
+/// dismemberment parts `bodies` from the rest.
+pub fn cut_joints(data: &Ragdoll, bodies: &[usize]) -> Vec<usize> {
+    data.joints.iter().enumerate().filter(|(_, j)| bodies.contains(&j.a) != bodies.contains(&j.b)).map(|(i, _)| i).collect()
+}
+
 /// Whether a stored constraint's pivots (and a spring's length or prismatic limits) are
 /// finite once scaled by `s`: a NaN pivot or limit in a joint would poison every body of
 /// the ragdoll.
@@ -556,14 +601,23 @@ impl PhysWorld {
     /// unloaded, or it is lifted out of the terrain): as [`PhysWorld::remove_ragdoll`], but
     /// the joints dismemberment cut stay cut in the next [`PhysWorld::add_ragdoll`] (#6140:
     /// built again whole, a radscorpion whose limbs lay apart from it was yanked together
-    /// and flung before dismemberment cut them again). Returns false without a ragdoll.
+    /// and flung before dismemberment cut them again). Returns false without a ragdoll; one
+    /// set aside already stays so, its cuts still kept (#10272).
     pub fn set_ragdoll_aside(&mut self, form_id: u32) -> bool {
-        let cut = self.ragdolls.get(&form_id).map(|r| r.cut.clone()).unwrap_or_default();
+        let Some(cut) = self.ragdolls.get(&form_id).map(|r| r.cut.clone()) else { return false };
         let removed = self.remove_ragdoll(form_id);
-        if removed && !cut.is_empty() {
-            self.kept_cuts.insert(form_id, cut);
-        }
+        self.keep_ragdoll_cuts(form_id, &cut);
         removed
+    }
+
+    /// Leave the joints `cut` out of the next [`PhysWorld::add_ragdoll`] of actor `form_id`,
+    /// in place of any kept from a ragdoll set aside (those stay when `cut` is empty): what the game knows to be severed from
+    /// a corpse this world has not held, one from a save (#10272). Nothing while its ragdoll
+    /// is in the world ([`PhysWorld::cut_ragdoll`]).
+    pub fn keep_ragdoll_cuts(&mut self, form_id: u32, cut: &[usize]) {
+        if !cut.is_empty() && !self.ragdolls.contains_key(&form_id) {
+            self.kept_cuts.insert(form_id, cut.to_vec());
+        }
     }
 
     /// Add the jointed bodies of placed object `s.form_id` (a swinging trap,
@@ -762,8 +816,9 @@ impl PhysWorld {
         let mut handles = Vec::new();
         let mut woken = Vec::new();
         let mut newly = 0;
-        for (ji, j) in r.data.joints.iter().enumerate() {
-            if bodies.contains(&j.a) != bodies.contains(&j.b) && !r.cut.contains(&ji) {
+        for ji in cut_joints(&r.data, bodies) {
+            if !r.cut.contains(&ji) {
+                let j = &r.data.joints[ji];
                 r.cut.push(ji);
                 newly += 1;
                 handles.extend(r.joints.get_mut(ji).map(std::mem::take).unwrap_or_default());
@@ -856,6 +911,7 @@ impl PhysWorld {
 
     /// Remove an actor's ragdoll.
     pub fn remove_ragdoll(&mut self, form_id: u32) -> bool {
+        self.steering.remove(&form_id);
         self.kept_cuts.remove(&form_id);
         let Some(r) = self.ragdolls.remove(&form_id) else {
             // Bodies of a build that stopped part way (a panic its caller caught) are
@@ -1267,6 +1323,39 @@ impl PhysWorld {
             }
         }
         slowed
+    }
+
+    /// Raise the bodies `bodies` (by index) of actor `form_id`'s ragdoll by `up` game units,
+    /// as a placement (a teleport, as [`PhysWorld::lift_ref`]'s), and stop them: a severed
+    /// part put back over the ground it fell through, the rest of the corpse left where it
+    /// is (#9270). Returns how many moved (0 without a ragdoll, for one held at rest, and for an
+    /// `up` that is no height to raise by: a NaN would spread through the physics).
+    pub fn raise_ragdoll_bodies(&mut self, form_id: u32, bodies: &[usize], up: f32) -> usize {
+        if !up.is_finite() || up <= 0.0 {
+            return 0;
+        }
+        let Some(r) = self.ragdolls.get(&form_id).filter(|r| !r.at_rest) else { return 0 };
+        let handles: Vec<RigidBodyHandle> = bodies.iter().filter_map(|&i| r.bodies.get(i).copied().flatten()).collect();
+        let by = vec3([0.0, 0.0, up]) * self.k;
+        let mut moved = 0;
+        for h in handles {
+            let Some(body) = self.w.bodies.get_mut(h) else { continue };
+            let mut to = *body.position();
+            to.translation += by;
+            body.set_position(to, true);
+            body.set_linvel(Vector::ZERO, true);
+            body.set_angvel(Vector::ZERO, true);
+            for &c in body.colliders() {
+                if let Some(co) = self.w.colliders.get_mut(c) {
+                    let mut at = *co.position();
+                    at.translation += by;
+                    co.set_position(at);
+                }
+            }
+            self.body_placed(h);
+            moved += 1;
+        }
+        moved
     }
 
     /// Step with the ragdolls' contact filter.

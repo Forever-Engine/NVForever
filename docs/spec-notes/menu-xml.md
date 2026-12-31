@@ -171,6 +171,20 @@ codes [documented: GetActiveMenuMode]. Other numbers stay as before [hypothesis]
 - `&xbox;` `&console;` `&xenon;` 0, the PC build;
 - `&hudmain;` 1, `&hudalt;` 2 [observed: private job hud_jip file_0032;
   hud_hardcore2 hc2-hc5; hud.md §14.8];
+- `&left;` 1, `&center;` 2, `&right;` 4, only where a file uses the constant as the number
+  it stands for: the end of a trait name (§4.4), and `eq` or `neq` against a plain number
+  other than 0 [hypothesis: Vanilla UI Plus (New Vegas) 9.48, Nexus Mods 66347, gives each
+  limb bar of STATS > Status one of the three (`menus/prefabs/VUI+/paperdoll.xml`), copies
+  it before a trait whose name ends in `_` and tests it with `eq 1`
+  (`menus/main/stats_menu.xml`); the tile it reads has those names ending in 1, 2 and 4
+  and no other, the 1 with the left picture and the 4 with the right one; #10005. No DLL
+  or source consulted; not checked in the original: §8.1 asks for `&center;` and
+  `&right;` as a `justify`, not for `&left;` nor for these two uses]. Against 0 the three
+  compare as every other constant without a number, equal: a trait a tile lacks reads 0,
+  and the same mod's `menus/message_menu.xml` places its title and text by `eq &left;`
+  and `eq &center;` on a `justify` its file does not set [design: kept as it was; what
+  the original answers there is not known]. In sums, as a condition and as a `justify`
+  the three are as every other constant;
 - every other constant reads 0 as a number [hypothesis].
 
 Scripts writing entity-shaped strings via `SetUIString` (e.g. `"&false"`, `"&true"`,
@@ -329,6 +343,16 @@ unprefixed `<string>&sRadsPerSecond;</string>`. The `"RAD/SEC"` wording itself i
 to `"RAD/SEC"` in `fnv_ui::strings::BUILT_IN` is [hypothesis] because no `GMST` record with
 that Editor ID appears in the vanilla masters or MAPMO plugins. Load-order `GMST` overrides
 still take precedence.
+
+**Mod-derived `BUILT_IN` addition (`sKBColon`)** [hypothesis]: also outside the vanilla menu
+census. The mod Sleep Wait Hardcore Needs (Nexus `#85148`, version 3.0.1.0,
+`menus/prefabs/stentorious/sleepwaithardcoreneeds/sleepwaitmenu/swm_hardcoreneeds.xml`)
+writes each label of its Wait menu row as two unprefixed names side by side,
+`&sStatsFODAbbrev;&sKBColon;`, and places the number after it from the label's width. With
+no text for `sKBColon` the name itself was drawn, and the longer labels pushed the numbers
+into the next label and the Wait button. NVForever's text is `":"`, read from the setting's
+name and from its place between a word and its value; the original's own text for it has not
+been looked at.
 
 ## 3. Traits
 
@@ -1106,6 +1130,22 @@ named-before-built-in precedence, nested duplicate order, another-menu fallback,
 unloading, injection and menu reload. These are core implementation checks, not
 original-game captures or a measured installed-mod frame-rate result.
 
+**What the first operator works on.** Nearly every list starts with a `<copy>`. One that
+does not starts from 0, except `alpha` and `brightness` on a `<text>` or `<image>`, which
+start from their default there, 255 (above): `<brightness> <mul> 0.8 </mul> </brightness>`
+is 204. [observed: the original with xNVSE 6.4.8 and JIP LN 57.30, 2026-12-30, tiles of our
+own added to `hud_main_menu.xml` and read by `GetUIFloat`
+(`tools/capture/menu_text_probe.py`, tables `tools/capture/menu_text/original.txt`): on a
+`<text>`, `brightness` with a lone `<mul>` 0.8 read 204, 0.4 read 102 (as with a
+`<copy>` 255 first), a lone `<sub>` 55 read 200, `alpha` with a lone `<mul>` 0.4 read 102;
+an `<image>` read the same 204 and 102; on a `<rect>` a lone `<add>` 40 read 40 for both;
+a trait of our own read 0 for a lone `<mul>` 2 and 5 for a lone `<add>` 5. A list nested in
+an operator starts from 0: 10 and a nested `<add>` 5 read 15.] A nested list on `alpha` or
+`brightness` itself, and other tile kinds, were not measured [hypothesis: from 0]. Vanilla
+UI Plus dims its message box's text with a lone `<mul>` 0.8. No stock menu file starts
+either trait without a `<copy>` [observed: a search of the 121 menu XML files of
+`Fallout - Misc.bsa`, 473 such traits, 2026-12-30].
+
 ### 4.3 `onlyif`
 
 `onlyif` never comes first: 196 are last in their list and 99 in the middle, always
@@ -1129,7 +1169,8 @@ reads the constant's number (§2.3; `&false;` 0, `&true;` 1) [hypothesis, T15a: 
 prefab copies `_SolidMeter` and `vertical_fade_line.xml` copies `_bottom_to_top`, both
 `&false;` or `&true;`, before the copy, and their `_filename_0`/`_Filename_1` are the two
 pictures; until T15a the name was read without a number, and the message box's corner
-lines and the prompt's meter had no picture].
+lines and the prompt's meter had no picture]. After `&left;`, `&center;` or `&right;` it
+reads 1, 2 or 4 [hypothesis: §2.3]; after any other constant the name as written.
 
 ## 5. Paths
 

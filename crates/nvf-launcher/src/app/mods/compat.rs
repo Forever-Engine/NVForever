@@ -2,7 +2,6 @@
 //! script scanning, and sanitized report formatting (`docs/spec-notes/mod-compat-runtime.md`,
 //! `#6923`, `#7235`; co-authored with `@jojokengly`, `#10194`).
 //!
-//! Optional `compat-index.json` catalog lookup lives separately in `catalog.rs` (Commit 5).
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -10,7 +9,7 @@ use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use nvf_settings_layout::mod_overlap;
-use nvf_settings_layout::mod_runtime::{self, CatalogHint, CompatStatus, ModAssessment, ScriptScanRow};
+use nvf_settings_layout::mod_runtime::{self, CompatStatus, ModAssessment, ScriptScanRow};
 use serde::Deserialize;
 
 #[cfg(windows)]
@@ -344,7 +343,6 @@ pub(crate) fn assess_row(
     row: RowInputs<'_>,
     active_overlaps: &[mod_overlap::Found],
     per_plugin_scripts: &HashMap<String, ScriptScanRow>,
-    catalog_hint: Option<&CatalogHint>,
 ) -> ModAssessment {
     let row_overlaps: Vec<mod_overlap::Found> = if row.row_on {
         active_overlaps
@@ -360,7 +358,7 @@ pub(crate) fn assess_row(
         Vec::new()
     };
     let script_scan = aggregate_mod_scripts(row.mod_plugins, per_plugin_scripts);
-    mod_runtime::assess_mod_with_catalog(row.files, row.top_level, &row_overlaps, script_scan.as_ref(), catalog_hint)
+    mod_runtime::assess_mod(row.files, row.top_level, &row_overlaps, script_scan.as_ref())
 }
 
 /// Formats a sanitized plain-text/Markdown compatibility summary for `Copy report` (zero personal
@@ -451,9 +449,9 @@ mod tests {
         let ov = mod_overlap::find(["JustAssortedMods.esp"], |k| k == "quick-loot");
         let jam_files = ["JustAssortedMods.esp".into()];
         let jam_plugs = ["justassortedmods.esp".into()];
-        let when_on = assess_row(RowInputs { row_on: true, files: &jam_files, top_level: &[], mod_plugins: &jam_plugs }, &ov, &HashMap::new(), None);
+        let when_on = assess_row(RowInputs { row_on: true, files: &jam_files, top_level: &[], mod_plugins: &jam_plugs }, &ov, &HashMap::new());
         assert_eq!(when_on.status, CompatStatus::Overlaps);
-        let when_off = assess_row(RowInputs { row_on: false, files: &jam_files, top_level: &[], mod_plugins: &jam_plugs }, &ov, &HashMap::new(), None);
+        let when_off = assess_row(RowInputs { row_on: false, files: &jam_files, top_level: &[], mod_plugins: &jam_plugs }, &ov, &HashMap::new());
         assert_eq!(when_off.status, CompatStatus::Untested);
         assert!(is_base_game_master("FalloutNV.esm"));
         assert!(!is_base_game_master("JustAssortedMods.esp"));

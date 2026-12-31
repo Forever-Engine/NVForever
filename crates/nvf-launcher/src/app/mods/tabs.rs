@@ -319,7 +319,7 @@ impl App {
         let files = self.overwrite_list.clone().unwrap_or_default();
         let total: u64 = files.iter().map(|(_, size)| *size).sum();
         ui.horizontal_wrapped(|ui| {
-            ui.label(RichText::new("Overwrite").small().color(theme::p().accent_text)).on_hover_text("The launcher's overwrite folder. The game does not load it, so these files win over no mod until you make a mod from them.");
+            ui.label(RichText::new("Overwrite").small().color(theme::p().accent_text)).on_hover_text("The launcher's overwrite folder. Files here take precedence over installed mods. GameRoot stays here when you make a mod.");
             let count = if files.len() == 1 { "1 file".to_string() } else { format!("{} files", files.len()) };
             ui.label(RichText::new(count).small().color(theme::p().weak));
             if total > 0 {
@@ -334,12 +334,15 @@ impl App {
                 launch::open_folder(&dir);
             }
             let running = self.running();
-            let can_make = !running && !files.is_empty();
+            let has_movable = files.iter().any(|(rel, _)| !is_overwrite_game_root_rel(rel));
+            let can_make = !running && has_movable;
             let make = ui.add_enabled(can_make, theme::button(theme::Kind::Regular, "Make a mod from it"));
             let make = if can_make {
-                make.on_hover_text("Moves everything here into a new mod at the bottom of the list, where its files win.")
+                make.on_hover_text("Moves everything here except GameRoot into a new mod at the bottom of the list, where its files win.")
             } else if running {
                 make.on_disabled_hover_text("The game is running.")
+            } else if !files.is_empty() {
+                make.on_disabled_hover_text("Nothing to move yet: only GameRoot files are in Overwrite, which stay there.")
             } else {
                 make.on_disabled_hover_text("Nothing to move yet: Overwrite is empty.")
             };

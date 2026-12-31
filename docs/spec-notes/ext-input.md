@@ -160,6 +160,24 @@ staging copy, read-only, `w6d13_22_gamepad_controller_buttons_triggers_sticks_de
 (`tools/capture/nvse/catalogs/wave6d13_ui_controls_camera_anim.json`):
 `dz(0.24->0.35,0.27->0.40)`; no DLL or source consulted].
 
+**DisableTrigger** `DisableTrigger trigger` (`0` left, `1` right) keeps the *game* from
+registering the trigger while script functions still register the input, and
+**EnableTrigger** restores it [documented: DisableTrigger; EnableTrigger]. In NVForever,
+`DisableTrigger` suppresses gameplay `ActionPads` trigger readings and controller
+bindings bound to that trigger, while `sync_pad_state` reads the pad without the script
+block (retaining platform and device-switching filters) so `GetLeftTrigger`/
+`GetRightTrigger` and `SetOnTriggerDownEventHandler`/`SetOnTriggerUpEventHandler`
+continue to register the trigger [documented: DisableTrigger; live FNV controller
+behavior unprobed].
+
+**SetStickDisabled** `SetStickDisabled stick disabled` (`0` left, nonzero right) blocks
+gameplay stick input through `ActionPads` while script stick getters
+(`GetLeftStickX`/`Y`, `GetRightStickX`/`Y`, `GetLSX`/`Y`, `GetRSX`/`Y`) continue to read
+the stick through the same script-unblocked pad view (retaining platform and
+device-switching filters) [design: the wiki page does not say whether stick getters read
+a disabled stick, so NVForever follows the same script-visible rule as `DisableTrigger`;
+live FNV controller behavior unprobed].
+
 ## 3b. A menu's pad buttons and what scripts see (#9216)
 
 On a controller an open menu takes some buttons for its own keys

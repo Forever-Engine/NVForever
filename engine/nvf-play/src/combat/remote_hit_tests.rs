@@ -353,6 +353,41 @@ fn a_hit_on_this_player_wears_the_armour_it_wears_here() {
     });
 }
 
+/// The Health this player loses to `hit` with DR 30 and the vest's DT 5.
+fn lost_through_dr_and_dt(hit: RelayedHit) -> f64 {
+    let mut a = app();
+    query(&mut a, "ref r\nlet r := StringToRef \"00000014\"\nr.SetAV Health 1000\nr.SetAV DamageResist 30");
+    equip_armor(&mut a, VEST);
+    let health = |a: &mut App| {
+        let XVal::Num(v) = query(a, "ref r\nlet r := StringToRef \"00000014\"\nSetFunctionValue (r.GetAV Health)") else { panic!("a number") };
+        v
+    };
+    let before = health(&mut a);
+    land_player_relay(&mut a, hit);
+    before - health(&mut a)
+}
+
+/// A shot another game decided on this player meets its armour as one of this game's own
+/// (`damage::hit`): DR first, then DT, and DR does not cut the floor (#10893).
+#[test]
+fn a_relayed_shot_takes_dr_off_before_dt() {
+    let near = |lost: f64, v: f64| assert!((lost - v).abs() < 1e-3, "{lost} of {v}");
+    // 20 x 0.7 - 5; DT first would be 10.5.
+    near(lost_through_dr_and_dt(player_relay(20.0, 0)), 9.0);
+    // 5 x 0.7 - 5 is under the floor's fifth of 5, which DR leaves whole.
+    near(lost_through_dr_and_dt(player_relay(5.0, 0)), 1.0);
+}
+
+/// A relayed blast keeps a blast's own order (`damage::blast_hit`): DT, then DR.
+#[test]
+fn a_relayed_blast_takes_dt_off_before_dr() {
+    let mut hit = player_relay(20.0, 0);
+    hit.more.blast = Some(FormId(0xb62));
+    let lost = lost_through_dr_and_dt(hit);
+    let r = damage::blast_hit(&Rules::defaults(), &CombatTuning::default(), 20.0, 5.0, 30.0, &damage::NoPerks, &damage::NoPerks);
+    assert!((lost - 10.5).abs() < 1e-3 && (lost - f64::from(r.dealt)).abs() < 1e-3, "{lost} of {}", r.dealt);
+}
+
 /// With localized DT and DR the head has the helmet's (0) and not the vest's (5): all 7
 /// goes through, as for a shot of this game's own, and wears by the total DT of 5.
 #[test]
@@ -552,6 +587,30 @@ fn a_blast_knocks_down_only_by_this_games_record_and_a_weapon_that_has_it() {
     let mut trap = blast_app(&["Knock Down - Always"]);
     send_blast(&mut trap, false, None, None);
     assert!(thrown(&mut trap).is_some(), "the host's own blast without a weapon (a trap's)");
+}
+
+/// #10166: a guest's blast this game refuses is no explosion to its scripts either (flag 8,
+/// the hit's own explosion flag); one it takes and the host's own without a weapon are.
+#[test]
+fn a_refused_guest_blast_is_no_explosion_to_the_scripts() {
+    let flag = |a: &mut App| {
+        let body = "ref t\nlet t := StringToRef \"00000B46\"\nSetFunctionValue (t.GetHitExtendedFlag 8)";
+        let XVal::Num(v) = query(a, body) else { panic!("not a number") };
+        v
+    };
+    let told = |from_guest: bool, weapon: Option<FormId>, known: bool| {
+        let mut a = blast_app(&[]);
+        if !known {
+            a.world_mut().resource_mut::<Combat>().forms.explosions.clear();
+        }
+        send_blast(&mut a, from_guest, weapon, None);
+        flag(&mut a)
+    };
+    assert_eq!(told(true, Some(GUN), true), 0.0, "a weapon that cannot set it off");
+    assert_eq!(told(true, None, true), 0.0, "no weapon named");
+    assert_eq!(told(true, Some(GRENADE), false), 0.0, "an explosion this game has no record of");
+    assert_eq!(told(true, Some(GRENADE), true), 1.0, "a guest's blast that is taken");
+    assert_eq!(told(false, None, true), 1.0, "the host's own blast without a weapon");
 }
 
 #[test]

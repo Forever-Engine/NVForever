@@ -85,6 +85,8 @@ pub enum CombatRequest {
     /// `turn`: the angles of the reference it was placed at, which its model takes; `None`
     /// where there are none to take (no such reference, or one that is not turned).
     Explode { explosion: FormId, at: [f32; 3], source: Option<FormId>, placed: FormId, turn: Option<[f32; 3]> },
+    /// A guest shows and hears a returned quest strike without setting off a live explosion.
+    ShowBlast { explosion: FormId, at: [f32; 3] },
     /// A creature with a destruction stage (a turret) was killed by a hit (`by` its
     /// killer): its stage goes off (docs/spec-notes/turret-death.md, `crate::turret_death`).
     /// The engine calls [`Game::blow_up`], sets off the explosions and throws the debris.
@@ -237,6 +239,25 @@ pub struct LimbHit {
     pub points: bool,
 }
 
+/// Who took a hit on an object ([`Game::object_hit`]).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ObjectHit {
+    /// A hit block of its script ran.
+    pub blocks: bool,
+    /// How many extender handlers took it.
+    pub handlers: usize,
+    /// How many of them are set on the object itself, not on every hit of the game (a hit
+    /// marker, a combat log).
+    pub own_handlers: usize,
+}
+
+impl ObjectHit {
+    /// Whether something of the object's own took the hit.
+    pub fn taken(&self) -> bool {
+        self.blocks || self.own_handlers > 0
+    }
+}
+
 /// A hit's circumstances.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct HitInfo {
@@ -377,6 +398,23 @@ pub fn leg_speed(g: &Game, crippled: usize) -> f64 {
     }
     .clamp(0.0, 1.0)
 }
+
+/// `fMoveBaseSpeed`, `fMoveRunMult` and `fMove2HBigPenalty` when the load order lacks them
+/// [observed: 77, 4 and 0.1 in FalloutNV.esm].
+pub const MOVE_BASE_SPEED: f64 = 77.0;
+pub const MOVE_RUN_MULT: f64 = 4.0;
+pub const MOVE_2H_PENALTY: f64 = 0.1;
+/// `fMoveNoWeaponMult`, which FalloutNV.esm does not set [documented: GECK wiki Movement
+/// Settings, 1.1; observed: fast-travel.md §4].
+pub const NO_WEAPON_MOVE_MULT: f64 = 1.1;
+/// [`Game::travel_speed`] of a healthy player in light armour with no weapon out.
+pub const TRAVEL_SPEED: f64 = MOVE_BASE_SPEED * MOVE_RUN_MULT * NO_WEAPON_MOVE_MULT;
+
+/// The two-handed weapon stances, by WEAP DNAM animation type: Melee (2 Hand) 2, the
+/// rifles 5-7, Handle (2 Hand) 8 and Launcher (2 Hand) 9 [documented: xEdit
+/// wbWeaponAnimTypeEnum, schemas/fnv/objects.json], the "(2 Hand)" types
+/// `fnv_combat::WeaponStats::two_handed` reads.
+pub const TWO_HANDED_ANIM_TYPES: [i64; 6] = [2, 5, 6, 7, 8, 9];
 
 /// `fMoveMediumArmorPenalty` and `fMoveHeavyArmorPenalty` when the load order lacks
 /// them [observed: 0.075 and 0.15 in FalloutNV.esm].
@@ -624,16 +662,23 @@ impl Game<'_> {
     /// The actor dies, of no hit: dead flag, killer, GetDeadCount, OnDeath (KillActor's
     /// effect). False when it was already dead.
     pub fn kill(&mut self, r: FormId, killer: Option<FormId>) -> bool {
-        self.die(r, killer, None, None)
+        self.die(r, killer, None, None, None)
     }
 
     /// A scripted kill with a limb argument still delivers pre-death observers.
-    pub(crate) fn kill_scripted(&mut self, r: FormId, killer: Option<FormId>, limb: Option<i32>, cause: Option<i32>) -> bool {
+    pub(crate) fn kill_scripted(
+        &mut self,
+        r: FormId,
+        killer: Option<FormId>,
+        limb: Option<i32>,
+        cause: Option<i32>,
+        death: Option<crate::resurrect::ScriptedDeath>,
+    ) -> bool {
         if self.pending_scripted_kills.iter().any(|kill| kill.actor == r) {
             return false;
         }
         let request = limb.map(|location| PendingScriptedKill { actor: r, location, by: killer, cause });
-        self.die(r, killer, None, request)
+        self.die(r, killer, None, request, death)
     }
 
     /// [`Game::kill`], with the hit that killed if one did (`RefExtra::killing_hit`, set
@@ -645,6 +690,7 @@ impl Game<'_> {
         killer: Option<FormId>,
         fatal: Option<crate::game::LastHit>,
         scripted: Option<PendingScriptedKill>,
+        player_script: Option<crate::resurrect::ScriptedDeath>,
     ) -> bool {
         if self.is_dead(r) || self.itr_death_callbacks.contains(&r) {
             return false;
@@ -668,6 +714,9 @@ impl Game<'_> {
                 }
                 return false;
             }
+        }
+        if r == FormId::PLAYER_REF {
+            self.scripted_death = player_script;
         }
         self.record_death(r, killer, fatal);
         true
@@ -715,14 +764,10 @@ impl Game<'_> {
         if killer == Some(FormId::PLAYER_REF) && r != FormId::PLAYER_REF {
             match raw_killer.filter(|&k| self.is_coop_actor(k)) {
                 Some(guest) => {
-                    let from = self.crimes.notes.len();
-                    let karma = self.player_kills_karma(r, false);
-                    let infamy = self.crimes.notes[from.min(self.crimes.notes.len())..]
-                        .iter()
-                        .filter_map(|n| match n {
-                            crate::crime::Note::Infamy { reputation, before, after } if after != before => Some((*reputation, after - before)),
-                            _ => None,
-                        })
+                    let (karma, changes) = self.player_kills_karma(r, guest);
+                    let infamy = changes.into_iter()
+                        .filter(|&(_, before, after)| after != before)
+                        .map(|(rep, before, after)| (rep, after - before))
                         .collect();
                     self.coop_guest_killed(r, guest, karma, infamy);
                 }
@@ -1319,7 +1364,7 @@ impl Game<'_> {
             } else {
                 // Also when an OnHit script or the hit's Script effect took the last of the
                 // Health ([`Game::health_lowered`]): this hit decides, so it is the killing one.
-                out.died = self.die(target, info.attacker, Some(this_hit), None);
+                out.died = self.die(target, info.attacker, Some(this_hit), None, None);
                 if !out.died && self.knockout(target).is_some_and(|down| down.cause == crate::unconscious::Cause::Essential) {
                     out.knocked_out = true;
                     out.health = actor::actor_value(self, target, HEALTH).unwrap_or(health);
@@ -1368,18 +1413,30 @@ impl Game<'_> {
     /// questions answer for the guest's shot ([`Game::shot_for_player`]), so a placed
     /// object a script counts the player's hits on counts a guest's too [design].
     pub fn hit_object(&mut self, target: FormId, info: HitInfo) -> bool {
+        self.object_hit(target, info).blocks
+    }
+
+    /// [`Game::hit_object`], and how many extender handlers of `OnHit` and `OnHitWith` took
+    /// the hit: a mod can move an object's hit block into one (#10828).
+    pub fn object_hit(&mut self, target: FormId, info: HitInfo) -> ObjectHit {
         let guest = info.attacker.filter(|&a| self.is_coop_actor(a));
         let attacker = info.attacker.map(|a| self.as_player(a));
         let was = self.shot_for_player;
         if guest.is_some() {
             self.shot_for_player = info.weapon.or(Some(FormId(0)));
         }
-        let mut ran = self.ref_event(target, event::ON_HIT, attacker.map(|a| Value::Ref(a.0)), attacker);
-        if let Some(w) = info.weapon {
-            ran |= self.ref_event(target, event::ON_HIT_WITH, Some(Value::Ref(w.0)), attacker);
+        let mut hit = ObjectHit::default();
+        let subjects = [(event::ON_HIT, attacker, true), (event::ON_HIT_WITH, info.weapon, info.weapon.is_some())];
+        for (event, subject, sent) in subjects {
+            if sent {
+                hit.own_handlers += self.hit_handlers_on(event, target, subject);
+                let subject = subject.map(|s| Value::Ref(s.0));
+                hit.handlers += self.ext_event(event, target, subject);
+                hit.blocks |= self.ref_blocks(target, event, subject, attacker);
+            }
         }
         self.shot_for_player = was;
-        ran
+        hit
     }
 
     /// A hit that deals no damage: a Use Weapon package's or UseWeapon's Do No Damage
@@ -1630,6 +1687,32 @@ impl Game<'_> {
         let per = self.tweaks.agility_speed_per_point;
         let agility = if per != 0.0 { (1.0 + per * (actor::actor_value(self, r, crate::actor_values::AGILITY).unwrap_or(5.0) - 5.0)).max(0.1) } else { 1.0 };
         (mult / 100.0).clamp(0.0, 10.0) * self.armor_speed_mult(r) * agility
+    }
+
+    /// The speed (units a second) the clock counts a fast travel at: the actor's run now
+    /// [observed: the original's trips, fast-travel.md §4]. `fMoveBaseSpeed` × `fMoveRunMult`,
+    /// × `fMoveNoWeaponMult` with no weapon out, × its Speed Mult, × what its legs allow, × 1
+    /// less the body armour's penalty and, with a two-handed weapon out (`weapon_slows`),
+    /// `fMove2HBigPenalty`: the two penalties add up. The original takes a changed Speed Mult
+    /// or setting only after a change of equipment; here it counts at once, as it does for
+    /// the player's own run ([`Game::move_speed_mult`]) [design].
+    pub fn travel_speed(&mut self, r: FormId, weapon_slows: bool) -> f64 {
+        let run = setting(self, "fMoveBaseSpeed", MOVE_BASE_SPEED) * setting(self, "fMoveRunMult", MOVE_RUN_MULT);
+        let armor = self.armor_speed_mult(r);
+        let (hand, two_handed) = if self.weapon_is_out(r) {
+            (1.0, if weapon_slows && self.holds_two_handed(r) { setting(self, "fMove2HBigPenalty", MOVE_2H_PENALTY) } else { 0.0 })
+        } else {
+            (setting(self, "fMoveNoWeaponMult", NO_WEAPON_MOVE_MULT), 0.0)
+        };
+        let speed = run * hand * (self.move_speed_mult(r) / armor) * (armor - two_handed).clamp(0.1, 1.0) * self.leg_speed_mult(r);
+        if speed.is_finite() { speed.max(0.0) } else { 0.0 }
+    }
+
+    /// Whether the weapon the actor has equipped is one of the two-handed ones.
+    fn holds_two_handed(&self, r: FormId) -> bool {
+        let items = self.world.equipment(r).unwrap_or_default();
+        let weapon = items.into_iter().find(|&i| self.world.forms.item(i).is_some_and(|it| it.kind == fnv_sim::forms::ItemKind::Weapon));
+        weapon.and_then(|w| self.data.weapon_anim_types.get(&w)).is_some_and(|t| TWO_HANDED_ANIM_TYPES.contains(t))
     }
 
     /// An actor's limb conditions, codes 25–31 in order.

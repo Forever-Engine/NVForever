@@ -204,7 +204,7 @@ Audio and Controls, observed in the original's pause menu, 2026-11-09].
 | Gameplay | Combat | `localized-dt-dr` (#3843) |
 | Gameplay | Menus | `quantity-select-short-keys` (#3799), `restart-prompt` (#5091) |
 | Gameplay | Dialogue | `menu-pause`, `dialogue-goodbye-hint`, `dialogue-look`, `dialogue-recentre`, `dialogue-zoom`, `dialogue-free-camera`, `lip-sync` |
-| Gameplay | Camera | `detached-camera`, `detached-camera-sneak`, `detached-camera-weapon-out`, `detached-camera-idles`, `detached-camera-lean`, `detached-camera-turn`, `detached-camera-face-turn`, `holstered-camera`, `holstered-camera-x`, `holstered-camera-z`, `aim-shoulder-camera`, `aim-shoulder-camera-x`, `aim-shoulder-camera-z`, `aim-shoulder-camera-distance`, `vanity-camera-key`, `vanity-camera-swing-x`, `vanity-camera-swing-y`, `vanity-camera-distance`, `true-iron-sights`, `first-person-body`, `weapon-lower`, `gore-shake`, `field-of-view`, `viewmodel-field-of-view` |
+| Gameplay | Camera | `detached-camera`, `detached-camera-sneak`, `detached-camera-weapon-out`, `detached-camera-idles`, `detached-camera-lean`, `detached-camera-turn`, `detached-camera-face-turn`, `holstered-camera`, `holstered-camera-x`, `holstered-camera-z`, `aim-shoulder-camera`, `aim-shoulder-camera-x`, `aim-shoulder-camera-z`, `aim-shoulder-camera-distance`, `vanity-camera-key`, `vanity-camera-swing-x`, `vanity-camera-swing-y`, `vanity-camera-distance`, `true-iron-sights`, `first-person-body`, `weapon-lower`, `camera-recoil` (off by default; `advanced-recoil` is greyed while it is off), `gore-shake`, `field-of-view`, `viewmodel-field-of-view` |
 | Gameplay | World | `grass-fire` (#2662), `sound-cover` (#2688) |
 | Display | Screen | `resolution`, `borderless`, `monitor`, `display-sync`, `frame-cap`, `physics-rate`, `ui-scale`, `menu-scale` |
 | Display | Interface | `hud-colour`, `hud-red`, `hud-green`, `hud-blue`, `pipboy-colour`, `pipboy-red`, `pipboy-green`, `pipboy-blue`, `language`, `dynamic-crosshair`, `crosshair-style`, `sneak-gauges`, `location-load-screens` (#3844) |
@@ -508,7 +508,7 @@ does not write that over the stored choice (`KeptRows`); the log says `settings:
 Download DLSS... (an action; nothing kept)`, or `... not taken` where it is not offered. The
 test aids name it `upscaler=Download DLSS...`. The dialog and its test aid
 `NVF_PLAY_TEST_DLSS_DOWNLOAD` are described in docs/dlss.md and
-`engine/nvforever/src/dlss_download/`.
+`engine/nvf-platform/src/dlss_download/`.
 
 **A list that took over from an older row** [design: #2198's play-test]: the Upscaler and
 Upscaling mode rows replaced the one `fsr-upscaling` row. `set_older_key` lets a list read
@@ -785,7 +785,7 @@ never the game folder. Code and tests: `engine/nvf-play/src/pause/restart_prompt
 ## Performance usage availability (#2249)
 
 [design, #2249: `engine/nvforever/src/perf_overlay/{usage,readings,mod}.rs`,
-`engine/nvforever/src/settings.rs`] The existing switches and defaults stay the same.
+`engine/nvf-platform/src/settings.rs`] The existing switches and defaults stay the same.
 CPU and GPU rows each say **Not available** when their reading is missing, including
 while an initial rate awaits its second sample. A CPU row can still show the game's
 cores when the machine reading is missing. These are NVForever's own words; the new

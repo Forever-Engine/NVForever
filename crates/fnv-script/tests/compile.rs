@@ -273,6 +273,21 @@ fn extender_precedence_follows_the_operator_table() {
     assert_eq!(l[4], "(v1 Set= (Neg (Not v2)))");
 }
 
+/// A plain `if`, `elseif` or `set` that calls an extender function is still the original's
+/// line: `||` binds tighter than `&&`, as in one without. `if eval` and `let` are not.
+#[test]
+fn a_plain_line_calling_an_extender_function_groups_or_first() {
+    let l = lets("int a\nint b\nbegin GameMode\nif a && 1 || IsKeyPressed 14\nelseif IsKeyPressed 14 && a == 0 && b == 2 || b == 6\nendif\nif eval IsKeyPressed 14 && 1 || 2\nendif\nset a to IsKeyPressed 14 && 1 || 2\nlet a := IsKeyPressed 14 && 1 || 2\nif (a && 1) || IsKeyPressed 14\nendif\nend");
+    let ops = |s: &str| s.replace("IsKeyPressed(14)", "K");
+    let l: Vec<String> = l.iter().map(|s| ops(s)).collect();
+    assert_eq!(l[0], "if (v1 And (1 Or K))");
+    assert_eq!(l[1], "if ((K And (v1 Eq 0)) And ((v2 Eq 2) Or (v2 Eq 6)))");
+    assert_eq!(l[2], "if ((K And 1) Or 2)", "if eval keeps the extender's order");
+    assert_eq!(l[3], "(v1 Set= (K And (1 Or 2)))");
+    assert_eq!(l[4], "(v1 Set= ((K And 1) Or 2))", "let keeps the extender's order");
+    assert_eq!(l[5], "if ((v1 And 1) Or K)", "parentheses decide");
+}
+
 #[test]
 fn a_functions_argument_is_an_operand() {
     // [documented: Inline Expression] `Player.GetActorValue Health + 50` is
@@ -2020,6 +2035,24 @@ fn names_read_from_mods_compiled_bytes_have_their_codes() {
     let (c, _) = mod_source(src);
     assert_eq!(c.errors().count(), 0, "{:?}", c.diags);
     assert_eq!(warnings(&c, "unknown_enum_name"), ["form_type: NoSuchType"]);
+}
+
+#[test]
+fn a_form_type_is_named_by_its_code_tables_word() {
+    // The names a placed object can have (scripts.md §2.2, "enum, form type"): each one's
+    // code is the one its record type has at run time, so the two tables cannot drift apart.
+    let t = table();
+    let types: [(&str, &[u8; 4]); 17] = [
+        ("Activator", b"ACTI"), ("Terminal", b"TERM"), ("Armor", b"ARMO"), ("Book", b"BOOK"), ("Container", b"CONT"), ("Light", b"LIGH"),
+        ("Static", b"STAT"), ("Tree", b"TREE"), ("Flora", b"FLOR"), ("Furniture", b"FURN"), ("Weapon", b"WEAP"), ("Ammo", b"AMMO"),
+        ("Creature", b"CREA"), ("Key", b"KEYM"), ("Note", b"NOTE"), ("Projectile", b"PROJ"), ("Explosion", b"EXPL"),
+    ];
+    for (name, sig) in types {
+        let c = compile(&format!("ref r\nbegin GameMode\nif r.GetIsObjectType {name}\nendif\nend"), &t, &World, None);
+        assert_eq!(c.errors().count(), 0, "{name}: {:?}", c.diags);
+        let [low, high] = fnv_script::vm::form_type_code(sig).unwrap().to_le_bytes();
+        assert!(c.bytes.windows(8).any(|w| w == [0xB1, 0x11, 0x04, 0x00, 0x01, 0x00, low, high]), "{name}: {:02X?}", c.bytes);
+    }
 }
 
 #[test]

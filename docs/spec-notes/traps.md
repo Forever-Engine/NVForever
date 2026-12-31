@@ -66,6 +66,28 @@ trap models read with `fnvtool nif decode`, the placed references read from the 
 - A disarmed or sprung trap is its script's own business: the item enters the volume and
   the script does nothing.
 - A guest in co-op runs none of this: the host's world does, once for both.
+  A guest's drop is made in the host's world only when it has come to rest in the guest's,
+  so one lying in a trap's volume there has come onto the trap and enters it [design]
+  (`PhysWorld::will_have_fallen`). Until then it counted as already lying there, and
+  neither a bear trap nor a plate went off [observed: NVForever f99355eddf, two games,
+  2026-12-30, #10031]. The host never sees the way a guest's
+  item goes, only where it is carried to or comes to rest, so one through a tripwire set
+  nothing off. So the guest's game watches the volumes for the items its own player dropped,
+  carries or has just let go of, and tells the host which came into which (#10904,
+  `nvf_coop::repl::Trap::Crossed`) [design]; then a battery that falls through the tripwire in
+  TestTraps sets it off, once [observed: NVForever, two games, 2026-12-30, #10904].
+  Far from the host's player the host
+  has no collision, so the item gets no body: it is on the traps that its model's shapes
+  reach from where it lies, tested once as the drop is made, and it stays inside until it
+  is moved or taken or the trap's cell unloads [design, #10933]
+  (`fnv_phys::trap_zones::zones_around`). When the host comes near and the item gets its
+  body, it is inside already, so the trap does not go off a second time.
+- In TestTraps, NVForever f99355eddf [observed: 2026-12-30, #10031]: a battery (15 units)
+  and a garden gnome (40 units) set off a plate; a battery let go from the grab key sets
+  off a plate, one thrown at 600 units a second a tripwire; on a disarmed plate and a
+  sprung bear trap an item enters and nothing more happens; batteries lying on a plate, on
+  a bear trap and under a tripwire as the cell loads set off none (smoke
+  `traps-plate-item`, `traps-item-held-thrown`, `traps-item-lying`).
 - A drum made by script and dropped from 40 and from 120 units on the Jury Street plate
   sets it off [observed: NVForever, #10101, 2026-12-26, smoke `ttw-jury-plate-drum-high`].
   Before the step test a drop from 40 units set nothing off [observed: #9120]; that a touch

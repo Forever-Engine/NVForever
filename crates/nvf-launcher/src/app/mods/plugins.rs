@@ -26,11 +26,10 @@ impl App {
             }
         }
         self.mod_tags = std::fs::read_to_string(home.root.join(MOD_TAGS)).ok().map(|text| fnv_install::mod_tags::read_tags(&text)).unwrap_or_default();
-        self.compat_catalog = super::catalog::CompatCatalog::load_optional(Some(&home.root));
         self.tools = std::fs::read_to_string(home.root.join(TOOLS)).ok().map(|text| tools::read_tools(&text)).unwrap_or_default();
         self.tool_acks = std::fs::read_to_string(home.root.join(TOOL_ACKS)).ok().map(|text| tools::read_acks(&text)).unwrap_or_default();
         self.saved_lists = self.lists_text();
-        self.origins = plugin_origins(&self.mod_rows, &self.row_plugins, &self.loose_plugins);
+        self.origins = plugin_origins(&self.mod_rows, &self.row_plugins, &self.loose_plugins, &self.overwrite_plugins);
     }
 
     pub(in crate::app) fn scan_is_obsolete(&self, started_gen: u64, started_rows_key: u64) -> bool {
@@ -207,7 +206,7 @@ impl App {
         }
         self.mods_dirty = false;
         self.saved_lists = self.lists_text();
-        self.origins = plugin_origins(&self.mod_rows, &self.row_plugins, &self.loose_plugins);
+        self.origins = plugin_origins(&self.mod_rows, &self.row_plugins, &self.loose_plugins, &self.overwrite_plugins);
     }
 
     pub(in crate::app) fn restore_remembered_profile(&mut self) {
@@ -355,7 +354,6 @@ impl App {
                 },
                 &self.cached_overlaps,
                 &self.script_scan_results,
-                self.compat_catalog.lookup(None, &row.name, mod_plugins),
             );
             out.insert(row.name.clone(), assessment);
         }
@@ -555,6 +553,7 @@ impl App {
     pub(in crate::app) fn open_origin(&mut self, origin: &Origin) {
         let dir = match origin {
             Origin::Mod(name) | Origin::Off(name) => Self::one_name(name).ok().and_then(|_| self.home.as_ref().map(|h| h.mods().join(name))),
+            Origin::Overwrite => self.home.as_ref().map(EngineHome::overwrite),
             Origin::ModsFolder => self.home.as_ref().map(|h| h.mods()),
             Origin::Data => self.game().map(|g| g.data),
         };
@@ -993,6 +992,7 @@ impl App {
                 None => self.set_launcher_key("Exe", &path.display().to_string()),
             },
             PathFor::ThemePicture { editor, part } => self.picture_chosen(editor, part, path),
+            PathFor::ThemeFont { editor } => self.font_chosen(editor, path),
         }
     }
 

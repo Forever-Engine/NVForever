@@ -438,18 +438,115 @@ number, recorded in `NVForever.ini` (`[Launcher] ThemeUpdateSeen=<folder>@<forma
 
 ### Phase 5: custom fonts (decided)
 
-All items are `[design]` (#6949, decided by the maintainer). A style may name a font file (`skin.font`). It
-replaces only the existing heading (`TITLE`) family: the title, page headings and sidebar labels; body
-text, the editor and the Mods page stay on the system font. The file is a TTF or OTF, at most 2 MiB,
-checked with the style's pictures. A file that cannot be parsed, or a
-glyph it lacks, falls back to the system font, glyph by glyph, and is logged, never a crash. It adds no
-new dependency (egui already loads fonts). The font must be open-licensed (OFL or
-similar) and sit beside its licence text, and the credit names its author.
+All items are `[design]` (#6949, #9516, decided by the maintainer). Built-in styles (`skin.json` `"font"`,
+referencing a file in `BuiltIn::fonts`) and player-made themes (`theme.json` `"font": { "file", "copied" }`)
+may supply a heading font (TTF or OTF).
 
-### Phase 6: animation (decided)
+- **Isolation (`src/fonts.rs`):** custom heading fonts load into their own `SKIN_TITLE` family, and the
+  Theme Editor's live preview uses `EDITOR_PREVIEW`. The existing `TITLE` family stays on the system font.
+  `fonts::heading(ui, size)` uses `SKIN_TITLE` only on `Order::Background` when not `theme::is_scoped()`,
+  replacing only the top-bar launcher title, page headings (`skin_paint::name` / `heading`), and sidebar tab
+  labels. Body text, dialogs, menus, tooltips, the Theme Editor, Play buttons, news titles, and the Mods page
+  heading stay on the system font.
+- **Caching and transitions:** base `FontDefinitions` (system UI font + egui defaults) are cached once in a
+  `OnceLock`. `HeadingFonts::sync` calls `ctx.set_fonts` only when the active font `Arc` pointer changes,
+  never per frame. Precedence: Theme Editor **Show** preview > worn built-in style font > custom theme font.
+- **Limits and safety:** at most **2 MiB** per font file and **200 MiB** total per custom theme folder
+  (`save_with` checks `folder_bytes + incoming`). Off the UI thread (`skin::read` for built-in styles;
+  `ThemeFonts` worker thread for custom themes), files are checked for symlinks (`symlink_metadata`), size,
+  magic bytes (`\x00\x01\x00\x00` / `true` for TTF, `OTTO` for OTF), and a throwaway `epaint::Fonts` layout
+  inside `catch_unwind` (no new Rust dependencies). Any missing, oversized, unreadable, or corrupt font is
+  logged and falls back to `None` (system heading font), never crashing the launcher. Missing glyphs fall
+  back to the system font glyph by glyph.
+- **Theme Editor (`src/app/themes.rs`):** Advanced mode adds a **Heading font** section matching the
+  background picture picker: **Choose…**, a typed full path (with `~`, quote and `file://` handling) +
+  **Use**, drag-and-drop for `.ttf`/`.otf` files, an **In this theme's folder** list with **Refresh**, a
+  live preview line, **Show** to preview across the launcher, **Save & Apply** (copies as
+  `heading-font.ttf` or `.otf` with `copied: true`; replaced/removed launcher copies move to the bin via
+  `files_to_bin`), and **Remove**. Simple mode shows a hint when a custom theme already carries a heading
+  font.
+- **Bundled fonts (follow-up):** none are bundled with the three built-in styles yet. Any font later bundled
+  with a built-in style must be open-licensed (OFL or similar), sit beside its licence text, be registered in
+  `tools/release/third_party_licenses.py` `NOTICES`, and credit its author in `CREDITS` and `LEGAL.md`.
 
-All items are `[design]` (#6949, decided by the maintainer). Animated parts (lamps, tube glow) come after Phase 5, as their own design. Styles up to Phase 5 are static.
-The cost to weigh then is repaint load on weak hardware.
+### Phase 6: animation (6a agreed conditionally; 6b open)
+
+All items are `[design]` (#6949, #9517). Styles up to Phase 5 remain static. Per the maintainer
+decision (2026-12-30), implementation splits into two follow-up code phases:
+
+- **Phase 6a — built-in style animations and governor (agreed conditionally, zero new
+  dependencies):** `skin.json` small glows and lamps (`<= 2 Hz` at most), the master off-switch,
+  OS reduced-motion handling, the two-stage weak-hardware governor, and measured idle cost at
+  `1180×760`. Agreed only if cost is small: on by default only if measured cost is small, and
+  off when Windows has animations turned off.
+- **Phase 6b — player-made custom-theme animations (open — not decided, no code yet):** animated
+  WebP, APNG, and GIF on background and buttons (adds `image`'s `"gif"` feature), per-slot caps,
+  worst-case `Range` across frames, and editor refusal messages. Deferred for maintainer decision
+  until after 6a.
+
+**6a — Built-in styles (`skin.json`, agreed conditionally):**
+
+- **Mechanisms** (on decorative, non-text parts such as `top_bar_centre`, `bottom_bar_strip`,
+  `title_ornament`, `content_decoration`):
+  1. **Emissive/glow overlay:** a small alpha-modulated overlay texture blended over the
+     existing static WebP for smooth breathing or slow pulsing without rewriting 9-slice UVs.
+  2. **Discrete frame swaps (optional):** 2–4 separate frame WebPs stepped on a timer (e.g.
+     marquee chase bulbs), staying within the existing `64 MiB` total style texture budget.
+- **Safety and readability:** built-in blink/flash rate is capped at `<= 2 Hz` (WCAG 2.3.1,
+  enforced by unit test). Any animated part overlapping text computes the worst-case
+  `theme_picture::Range` union across all states and frames so text stays at 4.5:1.
+
+**6b — Player-made custom themes (`theme.json`, open — not decided, no code yet):**
+
+- **Formats and slots:** animated **WebP**, **APNG**, and **GIF** on **Background** and
+  **Buttons** (`play`, `regular`, `tab` × `normal`, `hover`, `pressed`). **The window icon stays
+  static frame 0.**
+- **Hard per-slot caps and refusal:**
+  - **Background:** `<= 1920 px` long side, `<= 32` frames, `<= 64 MiB` total RGBA. Because the
+    `64 MiB` RGBA cap binds simultaneously, a full `1920×1080` frame (~8 MiB) fits at most
+    8 frames, while a full 32-frame animation fits at about `960×540`.
+  - **Buttons:** `<= 512 px` long side, `<= 32` frames, `<= 16 MiB` total RGBA per button kind
+    (`play`, `regular`, `tab`), for a `112 MiB` hard ceiling across a whole theme.
+  - Existing `20 MB` file cap, `200 MiB` theme folder cap, `512 MiB` decode-memory estimate cap,
+    worker-thread `catch_unwind`, and `picture-loading` crash marker all apply.
+  - Files exceeding frame count, dimension, or VRAM caps are **refused with a clear `Reason`** in
+    the editor (never silently downgraded to frame 0).
+- **Timing and readability:** frame delays are floored at **`50 ms` (20 Hz max)**. Animated
+  buttons compute the worst-case `theme_picture::Range` across all frames for their readability
+  plate. The editor shows a caution note for rapid or high-contrast custom animations (matching
+  Phase 2's opacity stance).
+
+**Repaint cadence, hard stops, and two-stage weak-hardware governor:**
+
+- **Focused cadence:** up to **15–20 Hz** (`50–66 ms` `request_repaint_after`) while focused and
+  animating.
+- **Hard stops (`0 Hz`, no repaint requested):** whenever `self.running()` (#6520), the window is
+  unfocused or minimized, `NVF_LAUNCHER_SHOT` is active (frozen deterministically at `t = 0`),
+  Theme Editor **Show** is on (for worn built-in styles), or no active animated part is present.
+- **Two-stage governor (session-only; never silently rewrites `NVForever.ini`):** samples process
+  CPU as a share of **one logical core** (process CPU time divided by wall-clock elapsed time via
+  `GetProcessTimes` on Windows using the existing `Win32_System_Threading` feature, or
+  `/proc/self/schedstat` / `getrusage` on Linux — zero new dependencies) and P95 **per-frame
+  work time** (time spent updating and painting a single frame, not the interval between frames)
+  over a `3 s` sliding window while animating:
+  1. **Stage 1 (step down):** sustained CPU `> 5%` of one core or P95 per-frame work time
+     `> 16 ms` drops cadence to **2 Hz** (`500 ms`, advancing by wall-clock elapsed time so
+     playback speed stays consistent) and shows a tooltip note in the theme dropdown.
+  2. **Stage 2 (pause):** still over threshold for another `3 s` at `2 Hz` pauses animations for
+     the session, with a dropdown note and a **Re-enable** action.
+- **Acceptance gate before enabling by default (#9517):** Phase 6a must measure idle CPU/GPU and
+  frame time at `1180×760` on weak/integrated hardware (and a software renderer); if the cost
+  cannot be kept small, Phase 6 stays closed.
+
+**Player control and OS reduced-motion:**
+
+- **One master switch:** `[Launcher] Animations=0|1`, exposed as a single tick box in the theme
+  dropdown covering both built-in styles and custom themes.
+- **Default = auto:** when the key is missing, animations are on by default only if 6a's
+  measured cost is small, and off when Windows `SPI_GETCLIENTAREAANIMATION` is disabled (Linux
+  defaults on under the same condition; no `zbus`/D-Bus per `deny.toml`). Explicit `0` or `1`
+  always overrides the OS setting.
+- **Android untouched:** all new code stays behind the `desktop` feature.
 
 ### Tests
 
@@ -461,13 +558,19 @@ The cost to weigh then is repaint load on weak hardware.
   (`NVF_LAUNCHER_SHOT`) on a test home. The ignored test `write_sample_themes` writes four sample themes
   (`NVF_THEME_SAMPLES=<home>/themes`), and `NVF_LAUNCHER_OPEN=theme-editor` or `theme-popup` opens the
   editor (with Show on) or the update popup for the shot. Phase 2's aid waits for the pictures to load (the shot fails with exit code 3 after 1200
-  frames), and `NVF_LAUNCHER_OPEN=theme-editor-picture` opens the editor scrolled to its picture section.
+  frames), and `NVF_LAUNCHER_OPEN=theme-editor-picture` opens the editor scrolled to its picture section,
+  and `NVF_LAUNCHER_OPEN=theme-editor-font` scrolls to its **Heading font** section.
   `NVF_PICTURE_SAMPLES=<folder>` with the ignored test `floors_over_sample_pictures` prints each
   built-in's floor over each picture there. Test pictures are made by the tests; none are committed.
 - Phase 3: the picture schema round-trips with unknown keys; the plate keeps 4.5:1 over the darkest and
   the brightest colour of test-made pictures, for every built-in's colours, with and without a tint, and
   is absent over a picture easy to read on; both lines of a big button keep 4.5:1 on it; themes without
   pictures draw exactly as before; the three kinds are dressed on a page and nothing else is.
+- Phase 6 (6a agreed conditionally; 6b open): 6a checks the `<= 2 Hz` built-in flash ceiling, worst-case `Range` across
+  states/frames, hard stops (`running()`, unfocused, minimized, `NVF_LAUNCHER_SHOT` frozen at
+  `t = 0`), two-stage governor step-down/pause transitions, `[Launcher] Animations=0|1` INI
+  round-trip, and measured `1180×760` idle cost; 6b checks per-slot cap refusals, the `50 ms`
+  delay floor, and animated button worst-case plate contrast.
 - Android untouched: `android()` and its test stay; all new code is behind the `desktop` feature.
 
 ## Left to the builder

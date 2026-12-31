@@ -266,6 +266,9 @@ pub struct WeaponTraits {
     pub projectile_range: f32,
     pub blast: f32,
     pub flame: bool,
+    /// Derived projectile explosion damage added by [`weapon_choice_damage`] when the
+    /// weapon is not thrown and not an Explosives-skill weapon (0 otherwise).
+    pub choice_explosion_damage: f32,
     /// WMI1-WMI3: the item mod (IMOD) of each mod slot (global FormID; set by the caller).
     pub mods: [Option<FormId>; 3],
 }
@@ -326,11 +329,21 @@ pub struct Entry {
     /// COED that follows the CNTO: condition and owner of these items.
     #[serde(skip_serializing_if = "Extra::is_plain")]
     pub extra: Extra,
+    /// A code mod's own item for an actor it defined, not one of the record's: the actor
+    /// carries it whichever base its other items come from (a template's Inventory source,
+    /// [`crate::World::give_items_of`]) (#11013) [design].
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub added: bool,
 }
 
 impl Entry {
     pub fn new(item: FormId, count: i32) -> Entry {
-        Entry { item, count, extra: Extra::default() }
+        Entry { item, count, extra: Extra::default(), added: false }
+    }
+
+    /// A code mod's own item ([`Entry::added`]).
+    pub fn added(item: FormId, count: i32) -> Entry {
+        Entry { added: true, ..Entry::new(item, count) }
     }
 }
 
@@ -1085,9 +1098,10 @@ fn load_one(lo: &LoadOrder, schema: &Schema, id: FormId, pi: usize, r: &Record, 
                     let anim = first(&d, b"DNAM").and_then(|v| v.get("animation_type")).and_then(text);
                     let skill = first(&d, b"DNAM").and_then(|v| v.get("skill")).and_then(text);
                     let proj = i.projectile.map(|p| projectile_facts(lo, schema, p)).unwrap_or_default();
-                    i.weapon_damage = i.weapon_damage.map(|base| weapon_choice_damage(base, proj.explosion_damage, anim.as_deref(), skill.as_deref()));
+                    let choice_expl = weapon_choice_damage(0.0, proj.explosion_damage, anim.as_deref(), skill.as_deref());
+                    i.weapon_damage = i.weapon_damage.map(|base| base + choice_expl);
                     if let Some(t) = i.weapon_traits.as_mut() {
-                        (t.projectile_range, t.blast, t.flame) = (proj.range, proj.blast, proj.flame);
+                        (t.projectile_range, t.blast, t.flame, t.choice_explosion_damage) = (proj.range, proj.blast, proj.flame, choice_expl);
                     }
                 }
                 if let Some(t) = i.weapon_traits.as_mut() {

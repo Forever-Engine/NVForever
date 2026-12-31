@@ -723,10 +723,24 @@ is the top left 85 × 92 of `head.dds`) [observed].
     with the repository's string table as fallback (NVForever's own label) [design:
     `crates/fnv-ui/src/strings.rs`, entry `sSwitchLimbs`]. Its labels follow the other
     hints: keyboard X, Xbox X, PlayStation Square. Pressing it or clicking its hint
-    cycles body → head → torso → left arm → right arm → left leg → right leg → body.
+    cycles body → head → torso → left arm → right arm → left leg → right leg → body
+    (with the keyboard and mouse; a controller has the limb mode below).
     A pointer still on a limb is cleared when cycling so the chosen limb takes effect,
     and a limb's bar redrawn under the unmoved pointer right after does not take it
     back; other redraws leave a limb under the unmoved pointer hovered.
+    **The controller's limb mode** (#10068): the hint reads "Limbs X)"; X goes into the limbs
+    and it reads "Body B)"; CND, RAD, EFF and the page's tabs dim; the chosen part and its bar
+    fade out and in; the left stick moves the choice round the body; B goes back to the body,
+    the hint and the buttons as before [observed: #10068, the reporter's video of the original
+    with a controller]. NVForever's choices, all [hypothesis] (observer check
+    10068-limbs-on-a-controller): it begins at the head; the stick goes by where the parts stand
+    on the screen (`LIMB_STEPS`: down from the head the torso, from the torso the left leg; to
+    the sides the arms; an arm down to the leg under it), the D-pad with it; A uses a Stimpak
+    and Y a Doctor's Bag as outside the mode, on the part chosen; LT and RT do nothing; one
+    fade takes a second. The chosen part has no box there. Taking up the keyboard and mouse,
+    or leaving the page, ends the mode. Start still opens the pause menu.
+    [design: `stats/mod.rs::StatsView::limb_mode`, `pipboy.rs::close_keys` and `keys`,
+    `tiles/stats_menu.rs::show_limb_mode`; both drawings.]
     [design: `engine/nvf-play/src/pipboy.rs::keys`, `stats/mod.rs::hint_pressed`,
     `stats/mod.rs::use_hints`; #1899] On RAD, keyboard A and controller A/Cross both
     belong to RadAway while its hint is shown: use one carried item through the inventory's
@@ -1221,7 +1235,8 @@ The arrow's place is the file's from the root's two values [observed: the runs: 
 over `user2`]. `stats_healing_mode` is the file's, a controller's only [documented: the file]; hidden, it
 keeps a box's height over the bag's hint [observed: the runs, the bag's y 114], so with no words of its own
 its text holds a space to be measured, or `sSwitchLimbs` when present so it displays and cycles limbs
-(`StatsTile::SwitchLimbs`) when shown with a controller [design: #3431].
+(`StatsTile::SwitchLimbs`) when shown with a controller [design: #3431]; on a controller it says
+"Limbs", in the limb mode "Body" [observed: #10068], its key written to `_PCButtonText`.
 
 **Pictures' sizes**, on every tab: `filewidth` and `fileheight` of each picture under the menu, its file's
 texels times its zoom, written for the file it shows (`write_file_sizes`), as the file works from them
@@ -1232,13 +1247,19 @@ none [design].
 
 **The six buttons** are the tabs' prefab, so they get `write_tabs`' marks (`mark_inner_rects`): unmarked each
 inner rect stands twice as far down, its words hidden and over the next button.
+Theirs are written again whenever the tree changes shape, for the tiles that have none yet [design]: a
+mod's script may add words under a button's inner rect after the page was first written, and unmarked they
+took the rect's `alpha`, 0, and were not drawn [documented: Pip-Boy UI Tweaks 5.2.2, Nexus Mods 85343,
+`NVSE/plugins/Scripts/ln_PipBoyUITweaks.txt`, an `InjectUIXML` into each of the four Hardcore buttons'
+`stb_text_box`; #10004. No DLL consulted; not checked in the original].
 Input: `StatsTile::Sub`, `Hint`, `SwitchLimbs`, `Limb`, and hover gives `StatsView::hover` for `aimed()`
 (an unmoved pointer on a limb does not reclaim a limb chosen by keyboard/controller, matching the hand-built
 page's `keep_limb`).
 
 **Selection box and dim hints** [design: #3431]: when a limb is hovered or chosen on CND (`StatsView::aimed`),
 the tile page frames that limb's bar (`_pct`) or `"Crippled"` word (`_crippled`) with a four-edge `Look::Box`
-appended to `pieces` after `usable` (no extra tile, zero pieces added when no limb is aimed). **Lost behind
+appended to `pieces` after `usable` (no extra tile, zero pieces added when no limb is aimed); in the
+controller's limb mode no box, the part's painted pieces fade and the tabs' and buttons' dim (#10068). **Lost behind
 the switch**, for the maintainer to accept: a dim hint gives no click, so no refusal's sound or log line from it.
 
 **Left out**: the rad effects' row (`stats_rad_effects_template`, `stats_rad_effects_bracket`), a label
@@ -1545,7 +1566,15 @@ with `page=data` and `tab=5` in a negotiated session.
   active (`ClearActiveQuest`): then no row has a square, also after a save and a load, until
   a quest starts or shows an objective, which makes it active [observed: the same and
   `p58e_no_active_quest_loaded_9935`]. In ours, until the player
-  picks one, the newest running quest is active [design]. When the page comes up the
+  picks one, the newest running quest is active [design]. **Ours differs on purpose**
+  [design, #10773]: the active quest used again (click, Enter, controller A) leaves no quest
+  active, the state `ClearActiveQuest` gives (`UiRequests::no_active_quest`), kept in the
+  save as `no_active_quest`. Nothing picks a quest then but the player, a script, a stage's
+  Next Quest or an objective that comes on show, which makes its quest active; the tweaks No
+  Active Quest From New Objectives / After Completing One stop that last one. A code mod's
+  quest does not end the state. On the active quest the controller's A hint is our own
+  "Unset Active". A co-op guest's list stays read only, and guests show no quest while the
+  host has none. When the page comes up the
   active quest is selected [hypothesis: the screenshot shows its objectives with the
   pointer elsewhere].
   - Objectives at the right: 400 wide at the menus' right edge, under the buttons' place

@@ -35,6 +35,9 @@ FROM_SCRIPTS = "NVF_PLAY_AIDS_FROM_SCRIPTS"
 # logged and is measured as heard (engine/nvf-play/src/audio_out.rs). `run --audible`
 # (Env.audible) leaves it out; a scenario can set it to "0" to be heard.
 MUTE = "NVF_PLAY_TEST_MUTE"
+# Every game launch rolls V.A.T.S. and dismemberment from fixed seeds, so a run repeats
+# (engine/nvf-play/src/roll_seed.rs, #10923); a player's game starts them from the clock.
+FIXED_ROLLS = "NVF_PLAY_FIXED_ROLLS"
 OWNER = "smoke-owner.txt"
 
 
@@ -132,7 +135,7 @@ def write_owner(lock: Path, text: str) -> None:
 
 def child_pids(pid: int, born: tuple[int, int] | None, exe: str) -> list[int]:
     """The processes `pid` started that are still running (a load's new run, which goes on
-    after the run that started it ends: engine/nvforever/src/handoff.rs). Windows keeps a
+    after the run that started it ends: engine/nvf-platform/src/handoff.rs). Windows keeps a
     process's parent id after the parent ends and reuses ids, so only a process running
     `exe` (its file name) created while `pid` ran (`born`: its times from
     [`process_times`], read while it was still open) counts. None elsewhere."""
@@ -214,7 +217,7 @@ def group_alive(pgid: int) -> bool:
 
 def wait_for_group(pgid: int, deadline: float) -> str:
     """POSIX: wait for the rest of a launch's process group (a load's new run is started
-    into it: engine/nvforever/src/handoff.rs sets no group of its own) until `deadline`;
+    into it: engine/nvf-platform/src/handoff.rs sets no group of its own) until `deadline`;
     past it, end the group. An error text when it had to be ended."""
     while group_alive(pgid) and time.monotonic() < deadline:
         time.sleep(0.2)
@@ -568,12 +571,13 @@ def aid_free_environ(extra: dict[str, str]) -> dict[str, str]:
 
 def game_env(launch: Launch, audible: bool = False) -> dict[str, str]:
     """The test aids a game launch runs with: its own, FROM_SCRIPTS on for `--play`, and
-    MUTE on unless the run is `audible`."""
+    MUTE on unless the run is `audible`, and the rolls fixed unless a scenario says "0"."""
     env = dict(launch.env)
     if "--play" in launch.args:
         env.setdefault(FROM_SCRIPTS, "1")
     if not audible:
         env.setdefault(MUTE, "1")
+    env.setdefault(FIXED_ROLLS, "1")
     return env
 
 

@@ -464,6 +464,8 @@ pub struct PhysWorld {
     /// The moving bodies (reference, object) whose own model puts them on a layer that
     /// sets off no trap (`crate::trap_zones`).
     pub(crate) off_traps: BTreeSet<(u32, u16)>,
+    /// References whose bodies, once added, fell where they lie ([`Self::will_have_fallen`]).
+    pub(crate) fallen: BTreeSet<u32>,
     /// The keyframed bodies of each reference (a subset of `refs`), kept because they are
     /// fixed bodies like the static ones and so cannot be told apart by body type. A door's
     /// moving parts are keyframed; its static frame is not.
@@ -475,6 +477,8 @@ pub struct PhysWorld {
     /// Ragdolls by actor reference FormID, and the ragdoll body each of their rigid
     /// bodies is (`crate::ragdoll`).
     pub(crate) ragdolls: BTreeMap<u32, crate::ragdoll::RagdollBodies>,
+    /// Ragdolls with a target or a completed steering interval.
+    pub(crate) steering: BTreeMap<u32, crate::ragdoll::Steering>,
     pub(crate) ragdoll_of: HashMap<RigidBodyHandle, (u32, u16)>,
     /// The cut joints of ragdolls set aside to be built again
     /// ([`PhysWorld::set_ragdoll_aside`]), by actor reference FormID.
@@ -599,10 +603,12 @@ impl PhysWorld {
             ref_nodes: BTreeMap::new(),
             script_pins: HashSet::new(),
             off_traps: BTreeSet::new(),
+            fallen: BTreeSet::new(),
             keyframed: BTreeMap::new(),
             wind: BTreeMap::new(),
             actors: BTreeMap::new(),
             ragdolls: BTreeMap::new(),
+            steering: BTreeMap::new(),
             ragdoll_of: HashMap::new(),
             kept_cuts: HashMap::new(),
             passes_ragdoll: HashMap::new(),
@@ -898,7 +904,8 @@ impl PhysWorld {
             handles.push(body);
         }
         report.bodies = handles.len();
-        if self.zones.any() && handles.iter().any(|&b| self.w.bodies[b].is_dynamic()) {
+        let fell = self.fallen.remove(&p.form_id);
+        if self.zones.any() && !fell && handles.iter().any(|&b| self.w.bodies[b].is_dynamic()) {
             self.zones.events.arrived.insert(p.form_id);
         }
         if !handles.is_empty() {
@@ -1816,6 +1823,7 @@ impl PhysWorld {
         {
             let _span = tracing::info_span!("phys::grip_buoy").entered();
             self.drive_grip();
+            self.drive_steering();
             self.drive_mod_grabs();
             self.drive_vehicles();
             self.drive_vehicle_joints();
@@ -2193,10 +2201,12 @@ impl PhysWorld {
             ref_nodes: self.ref_nodes.clone(),
             script_pins: self.script_pins.clone(),
             off_traps: self.off_traps.clone(),
+            fallen: self.fallen.clone(),
             keyframed: self.keyframed.clone(),
             wind: self.wind.clone(),
             actors: self.actors.clone(),
             ragdolls: self.ragdolls.clone(),
+            steering: self.steering.clone(),
             ragdoll_of: self.ragdoll_of.clone(),
             kept_cuts: self.kept_cuts.clone(),
             passes_ragdoll: self.passes_ragdoll.clone(),

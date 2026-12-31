@@ -6,6 +6,7 @@ use fnv_extender::traits::*;
 use super::*;
 use fnv_collide::{CollisionObject, Iso, Motion, Shape};
 use fnv_phys::{CharacterInput, PreparedRef, PreparedTerrain, RefPose};
+use fnv_sim::refs::PlacedRef;
 use fnv_sim::{FormStore, RefTable, SimConfig, World};
 use fnv_world::land::SIDE;
 use fnv_world::WorldIndex;
@@ -16,6 +17,14 @@ mod travel;
 fn sim() -> SimState {
     let forms: &'static FormStore = Box::leak(Box::default());
     let refs: &'static RefTable = Box::leak(Box::default());
+    SimState { forms, refs, world: World::new(forms, refs, SimConfig::default()) }
+}
+
+/// [`sim`] knowing one item, `0x05000000`, to make references of.
+fn sim_with_item() -> SimState {
+    let mut forms = FormStore::default();
+    forms.sigs.insert(FormId(0x0500_0000), *b"MISC");
+    let (forms, refs): (&'static FormStore, &'static RefTable) = (Box::leak(Box::new(forms)), Box::leak(Box::default()));
     SimState { forms, refs, world: World::new(forms, refs, SimConfig::default()) }
 }
 
@@ -935,6 +944,174 @@ fn a_script_moved_fixed_reference_collides_at_its_new_pose() {
     assert_eq!(p.refs_built, built + 1);
 }
 
+/// #10031: a co-op guest's drop made where the host has no collision gets its body only when
+/// the host comes there: it was lying there then, and has not just fallen on a trap.
+#[test]
+fn a_guests_drop_far_from_the_host_is_an_arrival_when_its_body_comes_later() {
+    let (d, mut sim) = (play_data(), sim_with_item());
+    let item = sim.world.place(FormId(0x0500_0000), None, [0.0; 3], [0.0; 3], 1).expect("made");
+    let flat = fnv_collide::Iso { translation: [0.0; 3], rotation: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0] };
+    for (synced, arrives) in [(false, false), (true, true)] {
+        let mut p = state(true);
+        p.world.set_zones(vec![(0x10, Shape::Box { half_extents: [20.0; 3] }, flat)]);
+        p.world.will_have_fallen(item.0);
+        if synced {
+            p.sync_ref(&LoadCtx { d: &d, sim: &sim, data: None }, item.0);
+            assert!(!p.has_collision(item.0), "its cell is not loaded");
+        }
+        p.world.add_ref(&RefPose { form_id: item.0, position: [0.0; 3], rotation: flat.rotation, scale: 1.0 }, &[object(5.0, Motion::Dynamic)]);
+        assert_eq!(p.world.take_zone_events().arrived.contains(&item.0), arrives, "told of the drop before its body: {synced}");
+    }
+}
+
+/// #10949: an item that a script fetched from another interior and sends back to that very
+/// cell leaves no collision behind: it lies in its own cell again, but not here.
+#[test]
+fn a_placed_item_sent_back_home_leaves_no_collision() {
+    let (here, home) = (0x202, 0x203);
+    let mut ix = WorldIndex::default();
+    for id in [here, home] {
+        ix.cells.insert(id, fnv_world::Cell { form_id: id, ..Default::default() });
+    }
+    let d = PlayData { index: Box::leak(Box::new(ix)), ..play_data() };
+    let id = fake_ref(9, 0, 5);
+    let mut sim = SimState::over_placed([PlacedRef { pos: [10.0; 3], cell: Some(FormId(home)), ..crate::sim::placed_ref(id) }]);
+    let mut p = state(true);
+    p.space = Space::Interior(here);
+    p.cells.insert(PhysCell::Interior(here), LoadedCell::default());
+    // The test's cells are exterior ones; the item is built as one of theirs.
+    p.fake = Some(|job| fake_cell(&Job { cell: PhysCell::Exterior(9, 0), refs: job.refs.clone(), land: None, lands: Default::default(), surface: job.surface, poses: job.poses.clone(), scales: job.scales.clone(), models: job.models.clone() }));
+    sim.world.get(FormId(id)).expect("placed").cell = Some(FormId(here));
+    p.repose_ref(&LoadCtx { d: &d, sim: &sim, data: None }, id, 0.0);
+    assert_eq!(p.ref_cell.get(&id), Some(&PhysCell::Interior(here)));
+    if !p.has_collision(id) {
+        p.world.add_ref(&RefPose { form_id: id, position: [0.0; 3], rotation: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0], scale: 1.0 }, &[object(5.0, Motion::Dynamic)]);
+    }
+    {
+        let s = sim.world.get(FormId(id)).unwrap();
+        (s.cell, s.pos) = (Some(FormId(home)), [10.0; 3]);
+    }
+    p.repose_ref(&LoadCtx { d: &d, sim: &sim, data: None }, id, 0.1);
+    assert!(!p.has_collision(id) && !p.ref_cell.contains_key(&id), "nothing of it is left here");
+}
+
+/// #10949: a crate the plugins place in a square that is not loaded, moved into the loaded
+/// one by a script, gets its collision there, awake; it survives its own square loading and
+/// unloading, comes back with the square it lies in, and is gone when moved to another place.
+#[test]
+fn a_placed_item_moved_in_from_an_unloaded_cell_gets_its_collision() {
+    let (here, home, house) = (0x202, 0x203, 0x204);
+    let mut ix = WorldIndex::default();
+    for (id, world, x) in [(here, Some(0x3C), 0), (home, Some(0x3C), 9), (house, None, 0)] {
+        ix.cells.insert(id, fnv_world::Cell { form_id: id, world, ..Default::default() });
+        if world.is_some() {
+            ix.worldspaces.entry(0x3C).or_default().grid.insert((x, 0), id);
+        }
+    }
+    let d = PlayData { index: Box::leak(Box::new(ix)), ..play_data() };
+    let id = fake_ref(9, 0, 5);
+    let mut sim = SimState::over_placed([PlacedRef { pos: [9.0 * CELL_SIZE + 3300.0, 2400.0, 400.0], cell: Some(FormId(home)), ..crate::sim::placed_ref(id) }]);
+    let (near, far) = (PhysCell::Exterior(0, 0), PhysCell::Exterior(9, 0));
+    let mut p = state(true);
+    p.worldspace = 0x3C;
+    p.load(&LoadCtx { d: &d, sim: &sim, data: None }, near);
+    p.repose_ref(&LoadCtx { d: &d, sim: &sim, data: None }, id, 0.0);
+    p.admit_moved(&LoadCtx { d: &d, sim: &sim, data: None });
+    assert!(!p.has_collision(id), "in its own square, which is not loaded");
+    // MoveTo into the loaded square: the test's cells build a reference of the square asked.
+    let to = [2000.0, 600.0, 300.0];
+    {
+        let s = sim.world.get(FormId(id)).expect("placed");
+        (s.cell, s.pos) = (Some(FormId(here)), to);
+    }
+    let one: Option<fn(&Job) -> Prepared> = Some(|job| fake_cell(&Job { cell: if job.refs.len() == 1 { PhysCell::Exterior(9, 0) } else { job.cell }, refs: job.refs.clone(), land: None, lands: Default::default(), surface: job.surface, poses: job.poses.clone(), scales: job.scales.clone(), models: job.models.clone() }));
+    p.fake = one;
+    p.repose_ref(&LoadCtx { d: &d, sim: &sim, data: None }, id, 0.1);
+    let body = |p: &PhysState| p.world.ref_bodies(id).first().copied();
+    let b = body(&p).expect("it has its body now");
+    assert!((0..3).all(|i| (b.translation[i] - to[i]).abs() < 1e-2) && !b.sleeping, "{b:?}");
+    assert_eq!(p.ref_cell.get(&id), Some(&near));
+    assert!(p.placed_dynamic.contains_key(&id), "its fall is written back");
+    // Moved in while disabled, enabled in a later frame: solid from then on.
+    {
+        let mut p = state(true);
+        p.worldspace = 0x3C;
+        p.fake = Some(fake_cell);
+        p.load(&LoadCtx { d: &d, sim: &sim, data: None }, near);
+        p.fake = one;
+        sim.world.set_enabled(FormId(id), false).unwrap();
+        p.repose_ref(&LoadCtx { d: &d, sim: &sim, data: None }, id, 0.1);
+        assert!(!p.has_collision(id), "disabled");
+        sim.world.set_enabled(FormId(id), true).unwrap();
+        p.sync_ref(&LoadCtx { d: &d, sim: &sim, data: None }, id);
+        assert!(body(&p).is_some_and(|b| !b.sleeping), "enabled where it was put");
+    }
+    // Followed by a co-op guest and moved into a house by the host: its collision goes too.
+    {
+        let mut p = state(true);
+        p.worldspace = 0x3C;
+        p.fake = Some(fake_cell);
+        p.load(&LoadCtx { d: &d, sim: &sim, data: None }, near);
+        p.fake = one;
+        p.repose_ref(&LoadCtx { d: &d, sim: &sim, data: None }, id, 0.1);
+        p.follow_only.insert(id);
+        assert!(body(&p).is_some() && p.placed_dynamic.contains_key(&id));
+        sim.world.get(FormId(id)).expect("placed").cell = Some(FormId(house));
+        p.repose_ref(&LoadCtx { d: &d, sim: &sim, data: None }, id, 0.2);
+        assert!(body(&p).is_none() && !p.ref_cell.contains_key(&id), "nothing unseen is left of a followed item");
+        sim.world.get(FormId(id)).expect("placed").cell = Some(FormId(here));
+    }
+    // Its own square comes and goes: the one body stays.
+    p.load(&LoadCtx { d: &d, sim: &sim, data: None }, far);
+    assert_eq!(p.world.ref_bodies(id).len(), 1);
+    p.unload(far);
+    assert!(body(&p).is_some() && p.ref_cell.get(&id) == Some(&near));
+    // The square it lies in is left, and entered again.
+    p.unload(near);
+    assert!(body(&p).is_none() && !p.ref_cell.contains_key(&id));
+    p.load(&LoadCtx { d: &d, sim: &sim, data: None }, near);
+    p.admit_moved(&LoadCtx { d: &d, sim: &sim, data: None });
+    assert!(body(&p).is_some(), "it lies there still");
+    // Into a house: nothing of it is left out here, and its own square does not bring it back.
+    sim.world.get(FormId(id)).expect("placed").cell = Some(FormId(house));
+    p.repose_ref(&LoadCtx { d: &d, sim: &sim, data: None }, id, 0.2);
+    assert!(body(&p).is_none() && !p.ref_cell.contains_key(&id));
+    p.load(&LoadCtx { d: &d, sim: &sim, data: None }, far);
+    assert!(body(&p).is_none(), "it is in the house");
+}
+
+/// #10902: a made item a script moves in from a cell that is not loaded is given its
+/// collision in the cell it comes to, once (here its base has no model to read), and loses
+/// it when it is moved out again.
+#[test]
+fn a_made_item_moved_between_cells_gets_and_loses_its_collision() {
+    let (here, away) = (0x202, 0x203);
+    let mut ix = WorldIndex::default();
+    for id in [here, away] {
+        ix.cells.insert(id, fnv_world::Cell { form_id: id, ..Default::default() });
+    }
+    let d = PlayData { index: Box::leak(Box::new(ix)), ..play_data() };
+    let mut sim = sim_with_item();
+    let item = sim.world.place(FormId(0x0500_0000), Some(FormId(away)), [0.0; 3], [0.0; 3], 1).expect("made");
+    let mut p = state(true);
+    p.space = Space::Interior(here);
+    p.cells.insert(PhysCell::Interior(here), LoadedCell::default());
+    let looked = |p: &PhysState| p.stats.counts.get("created_no_model").copied().unwrap_or(0);
+    p.repose_ref(&LoadCtx { d: &d, sim: &sim, data: None }, item.0, 0.0);
+    assert_eq!((looked(&p), p.ref_cell.get(&item.0)), (0, None), "still away");
+    sim.world.get(item).unwrap().cell = Some(FormId(here));
+    p.repose_ref(&LoadCtx { d: &d, sim: &sim, data: None }, item.0, 0.0);
+    p.repose_ref(&LoadCtx { d: &d, sim: &sim, data: None }, item.0, 0.1);
+    assert_eq!(looked(&p), 1, "its collision is asked for when it comes in, not at every move after");
+    assert_eq!(p.ref_cell.get(&item.0), Some(&PhysCell::Interior(here)));
+    // Out again, with a body this time.
+    p.world.add_ref(&RefPose { form_id: item.0, position: [0.0; 3], rotation: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0], scale: 1.0 }, &[object(5.0, Motion::Dynamic)]);
+    assert!(p.has_collision(item.0));
+    sim.world.get(item).unwrap().cell = Some(FormId(away));
+    p.repose_ref(&LoadCtx { d: &d, sim: &sim, data: None }, item.0, 0.2);
+    assert!(!p.has_collision(item.0) && !p.ref_cell.contains_key(&item.0), "nothing of it is left here");
+}
+
 /// JIP's ClampToGround (#9198): a fixed box raised 200 units by a script is put back on
 /// the terrain below it, past its own collision; the queue is empty afterwards and the
 /// box's collision follows it down. A request for a reference outside the loaded cells
@@ -1780,6 +1957,30 @@ fn a_ragdoll_started_under_the_terrain_rises_onto_what_stands_there() {
     let lift = p.lift_from_under(&[(0, [2000.0, 2000.0, t - 30.0])], 0.0).expect("under the terrain");
     assert!((lift.up - (110.0 + START_CLEARANCE)).abs() < 0.5, "{lift:?}");
     assert!(lift.onto.starts_with("ref 09000011"), "{lift:?}");
+}
+
+#[test]
+fn a_fallen_ragdoll_is_lifted_over_the_ground_under_each_of_its_bodies() {
+    use super::sinking::{fallen_parts, rise_over, under_terrain};
+    let (mut p, t) = steep();
+    // #9270: a head cut off lies 500 units down the slope, 200 lower than the ground under
+    // the trunk: nothing has fallen.
+    let pose = [[2000.0, 2000.0, t + 5.0], [2030.0, 2000.0, t + 17.0], [1500.0, 2000.0, t - 195.0]];
+    assert!(under_terrain(pose.iter().copied().enumerate(), |x, y| p.terrain_z(x, y), 150.0).is_empty());
+    // The trunk level, 160 under the terrain at its first body and 200 under it at the one
+    // uphill, which needs the most; then with a rock over the first, its top 80 over the
+    // terrain, that one does: onto the rock, not into it.
+    let fell = [[2000.0, 2000.0, t - 160.0], [2100.0, 2000.0, t - 160.0], pose[2]];
+    let under = under_terrain(fell.iter().copied().enumerate(), |x, y| p.terrain_z(x, y), 150.0);
+    let fallen = fallen_parts(&under, &[0, 0, 1]);
+    assert_eq!(fallen.iter().map(|f| (f.part, f.at)).collect::<Vec<_>>(), vec![(0, fell[1])]);
+    assert!((rise_over(&p.grounds(&fell[..2]), 20.0) - 220.0).abs() < 0.1, "the uphill body's 200 and the clearance");
+    box_at(&mut p, 0x0900_0013, [2000.0, 2000.0, t + 30.0], LEVEL, object(50.0, Motion::Static));
+    let grounds = p.grounds(&fell[..2]);
+    assert!(grounds[0].onto.starts_with("ref 09000013") && grounds[1].onto.starts_with("terrain"), "{grounds:?}");
+    assert!((rise_over(&grounds, 20.0) - 260.0).abs() < 0.5, "{grounds:?}");
+    // Where no terrain is loaded there is no ground to measure.
+    assert!(p.grounds(&[[-50_000.0, 0.0, 0.0]]).is_empty());
 }
 
 #[test]

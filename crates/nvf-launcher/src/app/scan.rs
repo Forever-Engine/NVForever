@@ -103,6 +103,7 @@ pub(crate) struct Scan {
     /// Rows whose folder is not there (name in lower case), with the plugins last recorded.
     pub gone: HashMap<String, Vec<String>>,
     pub loose: HashSet<String>,
+    pub overwrite: HashSet<String>,
     pub data_plugins: HashMap<String, PathBuf>,
     /// Every plugin in the mods folder or `Data`. Only a full scan reads it.
     pub present: Option<Vec<String>>,
@@ -223,6 +224,12 @@ pub(crate) fn scan_with_progress_and_rows(
     let mut loose: Vec<(&String, (u64, Option<std::time::SystemTime>))> = loose_files.iter().map(|(k, p)| (k, file_stamp(p))).collect();
     loose.sort();
     add(&|h| loose.hash(h));
+    let mut overwrite = plugins::plugins_in_tree(&home.overwrite());
+    overwrite.sort_by_key(|(_, path)| path.components().count());
+    out.overwrite = overwrite.iter().map(|(name, _)| name.to_ascii_lowercase()).collect();
+    let mut stamps: Vec<_> = overwrite.iter().map(|(_, path)| (path, file_stamp(path))).collect();
+    stamps.sort();
+    add(&|h| stamps.hash(h));
     out.data_plugins = game.map(|g| data_plugin_files(&g.data)).unwrap_or_default();
     let mut data: Vec<(&String, (u64, Option<std::time::SystemTime>))> = out.data_plugins.iter().map(|(k, p)| (k, file_stamp(p))).collect();
     data.sort();
@@ -230,7 +237,7 @@ pub(crate) fn scan_with_progress_and_rows(
     out.print = print;
     if full {
         let mut present: Vec<String> = seen_present.into_iter().collect();
-        for (_, path) in &loose_files {
+        for (_, path) in overwrite.iter().chain(&loose_files) {
             if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
                 if !present.iter().any(|p| p.eq_ignore_ascii_case(name)) {
                     present.push(name.to_string());
@@ -253,7 +260,7 @@ pub(crate) fn scan_with_progress_and_rows(
             return out;
         }
         out.precomputed_rows_key = Some(mod_rows_key(mod_rows));
-        let sources = resolve_precomputed_sources(mod_rows, &folder_plugin_paths, &loose_files, &out.data_plugins);
+        let sources = resolve_precomputed_sources(mod_rows, &folder_plugin_paths, &overwrite, &loose_files, &out.data_plugins);
         if let Some(p) = progress {
             p.total.store(sources.len(), Ordering::Relaxed);
             p.done.store(0, Ordering::Relaxed);
@@ -303,10 +310,14 @@ pub(crate) fn scan_with_progress_and_rows(
 fn resolve_precomputed_sources(
     mod_rows: &[ModRow],
     folder_plugin_paths: &HashMap<String, Vec<(String, PathBuf)>>,
+    overwrite: &[(String, PathBuf)],
     loose_files: &[(String, PathBuf)],
     data_plugins: &HashMap<String, PathBuf>,
 ) -> HashMap<String, PathBuf> {
     let mut sources: HashMap<String, PathBuf> = HashMap::new();
+    for (name, path) in overwrite {
+        sources.entry(name.to_ascii_lowercase()).or_insert_with(|| path.clone());
+    }
     for row in mod_rows.iter().rev().filter(|r| r.on && !r.separator) {
         if let Some(listed) = folder_plugin_paths.get(&row.name.to_ascii_lowercase()) {
             for (name, path) in listed {
@@ -450,10 +461,12 @@ impl App {
         self.mod_sources.clear();
         self.row_plugins.clear();
         self.loose_plugins.clear();
+        self.overwrite_plugins.clear();
         self.mod_missing.clear();
         self.kept_plugins.clear();
         let Some(home) = self.home.clone() else { return };
         self.loose_plugins = s.loose;
+        self.overwrite_plugins = s.overwrite;
         let mut folders = s.folders;
         let record_path = home.root.join(crate::modlist::MOD_PLUGINS);
         let recorded = std::fs::read_to_string(&record_path).unwrap_or_default();
@@ -507,7 +520,7 @@ impl App {
             }
         }
         self.data_plugins = s.data_plugins;
-        self.origins = super::plugin_origins(&self.mod_rows, &self.row_plugins, &self.loose_plugins);
+        self.origins = super::plugin_origins(&self.mod_rows, &self.row_plugins, &self.loose_plugins, &self.overwrite_plugins);
         self.master_cache.clear();
         self.notes_gen = self.notes_gen.wrapping_add(1);
         self.scan_print = s.print;
@@ -843,6 +856,21 @@ mod tests {
     }
 
     #[test]
+    fn overwrite_plugins_are_discovered_on_a_fresh_home_and_invalidate_the_scan() {
+        let (home, root) = home("overwrite-scan");
+        let before = scan(&home, None, &[], true);
+        std::fs::create_dir_all(home.overwrite()).unwrap();
+        let path = home.overwrite().join("New.esp");
+        std::fs::write(&path, b"TES4").unwrap();
+        let s = scan_with_progress_and_rows(&home, None, &[], Some(&[]), true, None);
+        assert_ne!(s.print, before.print);
+        assert_eq!(s.present.unwrap(), ["New.esp"]);
+        assert!(s.precomputed_masters.unwrap().0.contains("new.esp"));
+        assert_eq!(super::super::master_sources(Some(&home.mods()), &[], &HashMap::new())["new.esp"], path);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
     fn mod_rows_key_detects_mid_scan_row_changes() {
         let a = vec![ModRow::module("One", true), ModRow::module("Two", true)];
         let b = vec![ModRow::module("One", false), ModRow::module("Two", true)];
@@ -881,7 +909,7 @@ mod tests {
         data.insert("falloutnv.esm".into(), PathBuf::from("Data/FalloutNV.esm"));
         data.insert("loose.esp".into(), PathBuf::from("Data/Loose.esp"));
 
-        let got = resolve_precomputed_sources(&rows, &by_folder, &loose, &data);
+        let got = resolve_precomputed_sources(&rows, &by_folder, &[], &loose, &data);
         assert_eq!(got.get("shared.esp"), Some(&PathBuf::from("high/Shared.esp")));
         assert_eq!(got.get("onlylow.esp"), Some(&PathBuf::from("low/OnlyLow.esp")));
         assert_eq!(got.get("loose.esp"), Some(&PathBuf::from("mods/Loose.esp")));

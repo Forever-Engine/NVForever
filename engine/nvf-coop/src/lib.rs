@@ -21,6 +21,7 @@
 
 pub mod action;
 pub mod acts;
+pub mod cloak;
 pub mod code;
 pub mod codemod_net;
 pub mod guard;
@@ -45,6 +46,7 @@ pub mod sockets;
 pub mod stack;
 pub mod stealth;
 pub mod story;
+pub mod vendor;
 pub mod voice;
 pub mod world;
 

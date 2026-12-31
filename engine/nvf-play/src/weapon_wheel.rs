@@ -723,9 +723,9 @@ fn mod_hotkeys(item: u32) -> Hotkeys {
 }
 
 /// `player-weapons.swap-to` (#8671): the mods' swaps, for the next `read`.
-fn take_codemod_swaps(bridge: Option<Res<crate::codemod_p2b1::Phase2b1Bridge>>, mut wheel: ResMut<WeaponWheel>) {
+fn take_codemod_swaps(bridge: Option<Res<crate::codemod_hooks::CodemodCombatHooks>>, mut wheel: ResMut<WeaponWheel>) {
     if let Some(bridge) = bridge {
-        wheel.mod_swaps.extend(bridge.drain_weapon_swaps().into_iter().map(|(_, item)| item));
+        wheel.mod_swaps.extend(bridge.0.drain_weapon_swaps().into_iter().map(|(_, item)| item));
     }
 }
 

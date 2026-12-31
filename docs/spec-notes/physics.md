@@ -605,7 +605,7 @@ are fixed, but how many run per frame depends on frame times).
 NPCs and corpses at rest on the terrain in exteriors going through it, the same creatures at
 the same spots on many installs [observed: player reports, build 0.7.0, issue #2753]; the
 safety nets (`dropped 0x… fell through the world`, 10,000 units under the drop point, and
-the ragdoll's `fell through at`, 150 under the terrain under its first bone) put them back.
+the ragdoll's `fell through at`, 150 under the terrain) put them back.
 Synthetic fnv-phys experiments did not reproduce it (square reloads, waking, the contact
 shell, characters, slow motion, shots, blasts). Diagnostic lines (`engine/nvf-play`
 `phys/sinking.rs` [design, #2753]): `dropped 0x… woke after resting S s … touching …` when a
@@ -613,9 +613,10 @@ resting drop moves again, with what its colliders touch; `dropped 0x… sank: �
 actor … sank: bone …` once, the first frame a body's centre is more than 20 units under the
 terrain at its own x, y, with its speed, its rest or settle state, every collider a ray finds
 straight down there (whether the terrain collider is in place where the surface says) and,
-for a drop, what it touches. A ragdoll `fell through` line with no `sank` line before it is
-the guard's reading on a slope (it measures under the first bone), not a body under the
-ground. Smoke probes `sinking-drop-*-spot` and `sinking-corpse-*-spot` run at the reported
+for a drop, what it touches. In logs from before #9270 a ragdoll `fell through` line with no
+`sank` line before it is the guard's reading on a slope (it measured the lowest bone against
+the terrain under the first one), not a body under the ground; it now measures each bone at
+its own x, y (ragdoll.md §4, Guard). Smoke probes `sinking-drop-*-spot` and `sinking-corpse-*-spot` run at the reported
 spots.
 
 What the probes found [observed: smoke runs of 241f1581d, 2026-11-18, logs in the session's
@@ -1311,9 +1312,18 @@ How many fixed steps a second play takes [design: the owner's approved plan,
   jump's first step at 60, 120, 144 and 160 Hz (not counted as walking off an edge, which
   would land it early and smooth its drawn height as the ground's). The one difference
   drawn is the interpolation's: the player is drawn between the last two steps, one step
-  behind, 16.7 ms at 60 and 8.3 ms at 120 [design: `PhysState::draw_alpha`]. Nothing in
-  the physics makes 120 heavier; what the player felt is not found [hypothesis: a
-  frame-paced part of the view or the clips].
+  behind, 16.7 ms at 60 and 8.3 ms at 120 [design: `PhysState::draw_alpha`]. That was on
+  terrain only.
+- **From a static floor a jump lost the end of its fall above 60 Hz** (#7152, found
+  2026-12-30, the player's Atomic Wrangler) [observed: `NVF_PLAY_TEST_MOTION_TRACE` there,
+  two runs at each rate]: 0.83 s in the air at 60 Hz, 0.72 at 120, a running jump over the
+  furniture down to 0.43. rapier calls a character within 3.4 units of a static floor
+  grounded; a jump's first step rises 4.8 units at 60 Hz and 2.4 at 120, so at 120 the
+  character left the ground a step after its jump, was taken for one that walked off an
+  edge, and was put on the floor once that came within the cast's reach (about 32 units).
+  A character still rising has not walked off [design]. The arc is now whole at 30 to
+  240 Hz on both floors [observed: test
+  `a_jump_from_a_static_floor_or_terrain_flies_its_whole_arc_at_every_rate`].
 - **What changes with the rate** [observed: `fnvtool phys walk` with the
   `parity-lab/inputs/layer4/move_*.walk.json` scripts scaled to the same seconds at each
   rate, and `character_rules_hold_at_every_physics_rate` in
@@ -1628,6 +1638,15 @@ Goodsprings' 3×3 that gives 839
 references with collision against `fnvtool phys cell`'s 849 [observed: `nvforever --play`
 debug log: 18 references not in the world, the 8 that `fnvtool` also counts as Initially
 Disabled and 10 that the simulation disables through their enable parents].
+
+A placed reference a script moved (MoveTo, SetPos) belongs to the cell the simulation has it
+in, not to the one its plugin lists it under (#10949): moved into a loaded cell from one that
+is not, it gets its collision there and is drawn there (`PhysState::admit_moved`,
+`script_draw.rs`), now and each time that cell loads; moved out, it leaves the collision of
+the cell that lists it. Before, such an item was neither solid nor seen [observed:
+NVForever, a skull moved into Doc Mitchell's house, 2026-12-30]. Not covered: a light moved in
+shows its model without its light, and one moved away while its own cell stays loaded is
+still drawn by that cell, at the place it was moved to [design].
 
 While a cell is loaded the same rule is applied again to every reference a change names
 (`RefChanged` → `PhysState::sync_ref`): a script's Enable or Disable of a reference names
@@ -4009,8 +4028,9 @@ deck.rs`]:
   … under a deck over it: lifted N units onto …`. A saved pose is lifted only past 20 units
   (`SANK_NOTE`), as under the terrain.
 - **The fell-through guard's recovery** lifts a corpse onto what stands on the terrain where it
-  last lay (the first collision a ray finds coming down from 100 units over the terrain,
-  `PhysState::surface_over`: a rock, a road deck) and `LIFT_ABOVE` over it, rather than onto
+  last lay, at each body's own x, y (the first collision a ray finds coming down from 100
+  units over the terrain, `PhysState::surface_over`: a rock, a road deck) and `LIFT_ABOVE`
+  over it, also when the pose it last lay in was stuck in that deck, rather than onto
   the bare terrain, which at Grub n' Gulp lies inside the slab. The guard's trigger stays the
   terrain's: a corpse lying on the terrain under a bridge deck has fallen off it, not through.
 - Not changed: the static triangle meshes are still built without rapier's internal-edge fix
