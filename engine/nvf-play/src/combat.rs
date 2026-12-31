@@ -185,6 +185,8 @@ mod session_effects_tests;
 #[cfg(test)]
 mod critical_damage_hit_tests;
 #[cfg(test)]
+mod broken_weapon_tests;
+#[cfg(test)]
 mod world_blood_tests;
 #[cfg(test)]
 mod weapon_sound_bridge_tests;
@@ -3729,7 +3731,7 @@ fn disarm(
     mut feedback: ResMut<HitFeedback>,
     mut sim: ResMut<SimState>,
     mut stats: ResMut<CombatStats>,
-    parts: Res<ActorParts>,
+    mut parts: ResMut<ActorParts>,
     (c, mut script): (Res<Combat>, Option<ResMut<ScriptState>>),
     mut hud: Option<ResMut<HudMessage>>,
     mut broken: MessageWriter<WeaponBroken>,
@@ -3763,6 +3765,8 @@ fn disarm(
         match dropped {
             Ok(refs) => {
                 stats.disarmed += 1;
+                // Both arms crippled in one frame disarm once (#10999).
+                parts.weapon_left(actor);
                 let dropped = refs.first().copied();
                 if actor == FormId::PLAYER_REF {
                     if let Some(h) = hud.as_deref_mut() {
@@ -5328,8 +5332,8 @@ pub(crate) fn fire(
     kick_back(&mut c.kick_back_goal, turned, soft);
     let back_seconds = soft.then_some(crate::inertia::KICK_BACK_SECONDS);
     ease_back(&mut player, &mut c.kick_back_goal, &mut c.kick_back, back_seconds, dt);
-    // Where the gun points: the view, turned by a 3D scope's sway (the view itself sways
-    // otherwise).
+    // Where the gun points: the view, turned by the sway of a scope a code mod draws (the
+    // view itself sways otherwise).
     let gun_dir = lens_sway.as_deref().map_or_else(|| player.look_dir(), |s| s.look_dir(player.heading, player.pitch));
     // The attack clip passed its `Eject` key since the last frame (the casing is thrown
     // below, with the weapon's effects at hand).
@@ -6545,11 +6549,15 @@ fn wear_actor_weapon(
     item: FormId,
     points: f32,
     at: V3,
+    parts: Option<&mut ActorParts>,
 ) {
     if actor == FormId::PLAYER_REF || points <= 0.0 || !npc_weapon_wears(forms, item) {
         return;
     }
     let Some(w) = wear_weapon(forms, sim, stats, None, Some(broken), script, actor, item, points, Some(at)) else { return };
+    if let Some(parts) = parts.filter(|_| w.broke) {
+        parts.weapon_left(actor);
+    }
     let e = stats.npc_weapon_wear.entry((actor.0, item.0)).or_insert(NpcWeaponWear { first: w.before, ..NpcWeaponWear::default() });
     e.attacks += 1;
     e.points += (w.before - w.after) * forms.item_health(item) as f32;
@@ -6570,7 +6578,9 @@ fn player_equips(sim: &SimState, item: FormId) -> bool {
 /// A hit landed on the weapon `target` holds (§17): the hit's damage comes off the
 /// weapon's condition; the actor is not hurt [design: the owner's rule, 2026-10-11].
 /// The weapon is the one the renderer put in the hand (`PosedParts::weapon`); when the
-/// simulation's inventory, rolled on its own, lacks it, one is added first [design].
+/// simulation's inventory, rolled on its own, lacks it, one is added first [design]. One
+/// that breaks has left the hand, so the rest of the frame's hits find none
+/// ([`ActorParts::weapon_left`], #10999).
 #[allow(clippy::too_many_arguments)]
 fn strike_weapon(
     forms: &CombatForms,
@@ -6579,7 +6589,7 @@ fn strike_weapon(
     hud: Option<&mut HudMessage>,
     broken: &mut MessageWriter<WeaponBroken>,
     script: Option<&mut ScriptState>,
-    parts: &ActorParts,
+    parts: &mut ActorParts,
     target: FormId,
     points: f32,
     at: V3,
@@ -6594,7 +6604,12 @@ fn strike_weapon(
     }
     stats.weapon_hits += 1;
     match wear_weapon(forms, sim, stats, hud, Some(broken), script, target, item, points, Some(at)) {
-        Some(w) => info!("combat: hit {target}'s {} for {points:.1}: condition {:.1}% -> {:.1}%", item_name(sim, item), w.before * 100.0, w.after * 100.0),
+        Some(w) => {
+            info!("combat: hit {target}'s {} for {points:.1}: condition {:.1}% -> {:.1}%", item_name(sim, item), w.before * 100.0, w.after * 100.0);
+            if w.broke {
+                parts.weapon_left(target);
+            }
+        }
         None => info!("combat: hit {target}'s {} ({item}): it does not wear", item_name(sim, item)),
     }
 }
@@ -6833,9 +6848,11 @@ fn remote_hits(
             _ => Vec::new(),
         };
         // A guest's blast refused above is not named to the game it goes on to, which would
-        // take it as this host's word: only its damage and its weapon go.
+        // take it as this host's word, nor is it a blast to this game's scripts
+        // (`HitInfo::explosion`): only its damage and its weapon go.
         if from_guest && blast.is_none() {
             info.blast = None;
+            info.explosion = false;
         }
         let push = remote_blast_push(&sim, by, &hit);
         // On another player's actor it goes on to that player's game, with its push.
@@ -7780,7 +7797,7 @@ fn melee(
     mut feedback: ResMut<HitFeedback>,
     mut hud: Option<ResMut<HudMessage>>,
     (mut messages, mut pushes, mut broken, mut forced): (MessageWriter<ActorHit>, MessageWriter<ActorPush>, MessageWriter<WeaponBroken>, MessageWriter<ForcedHitReaction>),
-    (parts, limbs): (Res<ActorParts>, Res<PlayerLimbs>),
+    (mut parts, limbs): (ResMut<ActorParts>, Res<PlayerLimbs>),
     (sfx, mut sounds, mut impacts, mut loops): (Option<Res<Sfx>>, MessageWriter<PlaySound>, MessageWriter<ImpactFx>, MessageWriter<LoopSound>),
     (mut vats, mut dm, mut knocks): (Option<ResMut<crate::vats_mode::VatsMode>>, ResMut<crate::dismember::Dismemberment>, MessageWriter<Knockback>),
     (tweaks, mut p2b_hooks): (Option<Res<crate::tweaks::TweakSettings>>, Option<ResMut<crate::codemod_hooks::Phase2bEventQueue>>),
@@ -8139,7 +8156,7 @@ fn melee(
             let (ap, tp) = hit_perks(script.as_deref_mut(), &mut sim, FormId::PLAYER_REF, id, Some(target));
             if hit.part == Some(WEAPON_PART) {
                 let d = damage::hit(&c.rules, &c.tuning, &h, &a, &Target::default(), &ap, &NoPerks, roll);
-                strike_weapon(&c.forms, &mut sim, &mut stats, hud.as_deref_mut(), &mut broken, script.as_deref_mut(), &parts, target, d.raw, hit.point);
+                strike_weapon(&c.forms, &mut sim, &mut stats, hud.as_deref_mut(), &mut broken, script.as_deref_mut(), &mut parts, target, d.raw, hit.point);
                 continue;
             }
             let resist = target_resist(script.as_deref_mut(), &mut sim, target, &w);
@@ -8585,7 +8602,7 @@ fn actor_attacks(
     (mut shots, mut blows): (MessageReader<ActorFire>, MessageReader<ActorStrike>),
     (mut fired, mut sounds, mut messages, mut pushes, mut scaled): ActorAttackOut,
     (sfx, second, ws, location): ActorAttackSound,
-    (mut impacts, mut broken, mut knocks): (MessageWriter<ImpactFx>, MessageWriter<WeaponBroken>, MessageWriter<Knockback>),
+    (mut impacts, mut broken, mut knocks, mut parts): (MessageWriter<ImpactFx>, MessageWriter<WeaponBroken>, MessageWriter<Knockback>, Option<ResMut<ActorParts>>),
     (control, anim, player): Guard,
     mut dm: ResMut<crate::dismember::Dismemberment>,
     mut grenade_probe: ResMut<held_grenade_probe::Probe>,
@@ -8710,7 +8727,7 @@ fn actor_attacks(
                 let owned = session_effects::ammo_effects(&c.forms, &chain.ammo_effects, script.as_deref().and_then(|s| s.rt.as_ref()).map(|rt| &rt.game));
                 let effects: Vec<&AmmoEffect> = owned.iter().collect();
                 let points = weapon_wear(&c.rules, script.as_deref(), s.weapon, w, &effects);
-                wear_actor_weapon(&c.forms, &mut sim, &mut stats, &mut broken, script.as_deref_mut(), s.shooter, s.weapon, points, seen_from);
+                wear_actor_weapon(&c.forms, &mut sim, &mut stats, &mut broken, script.as_deref_mut(), s.shooter, s.weapon, points, seen_from, parts.as_deref_mut());
             }
         }
     }
@@ -8863,7 +8880,7 @@ fn actor_attacks(
         // a creature's own attack are no item and do not wear.
         if let (Some(weapon), true) = (b.weapon, b.creature_damage.is_none()) {
             let points = weapon_wear(&c.rules, script.as_deref(), weapon, &w, &[]);
-            wear_actor_weapon(&c.forms, &mut sim, &mut stats, &mut broken, script.as_deref_mut(), b.attacker, weapon, points, b.point);
+            wear_actor_weapon(&c.forms, &mut sim, &mut stats, &mut broken, script.as_deref_mut(), b.attacker, weapon, points, b.point, parts.as_deref_mut());
         }
         let items = hit_items(c, script.as_deref_mut(), &mut sim, &mut stats, b.attacker, b.weapon, b.anim);
         note_hit_point(script.as_deref_mut(), b.target, b.point);
@@ -9128,7 +9145,7 @@ fn fly(
     mut hud: Option<ResMut<HudMessage>>,
     mut messages: MessageWriter<ActorHit>,
     mut pushes: MessageWriter<ActorPush>,
-    (parts, player): (Res<ActorParts>, Option<Res<Player>>),
+    (mut parts, player): (ResMut<ActorParts>, Option<Res<Player>>),
     mut visuals: ResMut<ShotVisuals>,
     anim: Res<WeaponAnim>,
     sfx: Option<Res<Sfx>>,
@@ -10234,7 +10251,7 @@ fn fly(
         let (ap, tp) = hit_perks(script.as_deref_mut(), &mut sim, shooter, id, Some(target));
         if p.part == Some(WEAPON_PART) {
             let d = damage::hit(&c.rules, &c.tuning, &h, &a, &Target::default(), &ap, &NoPerks, roll);
-            strike_weapon(&c.forms, &mut sim, &mut stats, hud.as_deref_mut(), &mut effects.3, script.as_deref_mut(), &parts, target, d.raw, p.point);
+            strike_weapon(&c.forms, &mut sim, &mut stats, hud.as_deref_mut(), &mut effects.3, script.as_deref_mut(), &mut parts, target, d.raw, p.point);
             continue;
         }
         // A piece of gore (an exploded part's bits, dismemberment.md §6) is seen hit, no more.

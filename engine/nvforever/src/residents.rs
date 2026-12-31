@@ -866,11 +866,13 @@ impl Mover for PhysMover<'_> {
             return None;
         }
         // On a jump over an obstacle it keeps to its way until it is down (`Leap`).
-        let (mut leaping, mut along) = (false, None);
+        let (mut leaping, mut along, mut landing) = (false, None, false);
         if let Some(l) = self.leaps.get_mut(&id) {
             let b = &phys.npcs[&id];
+            let flying = l.until.is_some();
             let (on, climbed) = l.step(feet, (standing(&b.ch) && !b.jump) || b.ch.swimming, self.now);
             (leaping, along) = (on, l.along);
+            landing = flying && l.until.is_none();
             if let Some(u) = self.unstuck.get_mut(&id).filter(|_| climbed) {
                 u.reset();
             }
@@ -889,8 +891,10 @@ impl Mover for PhysMover<'_> {
                 f = new;
                 (WalkEvent::Moved, [0.0, 0.0])
             }
-            // Over its goal in the air: it comes down there first.
-            Steer::Arrived | Steer::OffPath if leaping => (WalkEvent::Moved, [0.0, 0.0]),
+            // Over its goal in the air: it comes down there first. A fall counts as landed up
+            // to about 3.4 units over the ground, and the step after puts the feet on it: a
+            // walk that ended on the landing itself left its actor that high (#7152).
+            Steer::Arrived | Steer::OffPath if leaping || landing => (WalkEvent::Moved, [0.0, 0.0]),
             Steer::Arrived | Steer::OffPath => {
                 phys.remove_npc(id);
                 walker.travelled += (feet[0] - walker.feet[0]).hypot(feet[1] - walker.feet[1]);

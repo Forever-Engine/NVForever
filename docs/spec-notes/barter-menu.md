@@ -551,6 +551,15 @@ controller's buttons that stand in for no key). Smoke `tiles-quantity`,
 `tiles-container-quantity-alone`; the drop aid's
 `ask` now holds the prompt open until it is answered.
 
+**On a controller** (#10070) [observed: the reporter's play of the original, in the
+crafting, selling and transferring boxes]: the right trigger raises the amount by 25 % of
+the most that can be chosen and the left trigger lowers it by as much; the right bumper
+raises it by 10 % and the left bumper lowers it. NVForever does the same in every box: the
+item menus', the crafting menu's and a script's ShowQuantityMenu (`crate::menu::quantity_jump`,
+`model::quantity_share`). It rounds a share to the nearest unit, moves by at least one, and
+moves once a press [hypothesis: observer check 10070-how-many-on-a-controller]. The
+keyboard's Page Up and Page Down stay ten [design].
+
 ## 8. The container menu from its file (T15c)
 
 Behind `[UI] TileMenus=ContainerMenu` (`engine/nvf-play/src/tiles/container_menu.rs`,
