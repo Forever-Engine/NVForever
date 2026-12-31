@@ -1307,6 +1307,20 @@ storage capacities (`storage_buffer_capacity`), and `src/cluster/gpu.rs` uses
 `StoreOp::Store` on desktop GPUs for the tiny dummy cluster color attachment (keeping
 `StoreOp::Discard` on Android) so `wgpu_core`'s encoder `discards` list stays empty.
 
+### Eye-relative vertices (#5055, #8388)
+
+Marked `NVForever eye-relative`, in `src/render/{mesh,mesh_functions,skinning,view_transformations}.wesl`
+and `src/prepass/prepass.wesl`. With the vertex shader def `NVF_EYE_RELATIVE`, which only
+nvf-assets' `first_person_depth` sets (the player's arms, held weapon and Pip-Boy in a
+perspective view's main pass and prepass), a vertex's place is taken from the view's eye: the eye
+is subtracted from the translation of the shape's matrix, or of each joint before the skin's
+weights, and the clip position is `clip_from_view * (rotation of view_from_world * place)`.
+Upstream adds and multiplies world coordinates instead; at 80,000 units one f32 step is 0.008
+units, about half a pixel to a whole one on a shape 10 units from the eye, so such a shape jumped as
+the eye moved. `world_position` is the eye plus that place. The previous frame's place (motion
+vectors) is as upstream's. Without the def the shaders are upstream's. nvf-shader-tests
+`depth_invariance.rs` compiles both forms.
+
 ### Light loop hooks in `src/render/pbr_functions.wesl` (#6219)
 
 nvforever's light loop is written in this file, each part under `@if` with a run-wide
