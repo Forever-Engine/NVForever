@@ -55,6 +55,10 @@ under the title while the pointer is over that segment (placed with JIP `SetCurs
 | "Open Inventory", with "Wg 17/145" under the centre | `.049.wheel_12` |
 | "Use Melee", with the weapon's name under the centre | `.052.wheel_13` |
 
+The words of the other states, seen in the bar right after pressing the button (run `cwords`,
+2026-12-31, Arcade's wheel; `tools/capture/companion_wheel`): "Be Passive", "Follow Me", "Stay
+Close" and "Use Ranged".
+
 ## Crosshair: the activation prompt and Living Anatomy
 
 Run o40i: an actor placed with `PlaceAtMe` and `MoveTo player dx dy 0`, the player then
