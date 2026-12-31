@@ -905,6 +905,10 @@ pub enum Trap {
     /// Host to disarmer only. Zero item means the reward is in the world.
     /// Otherwise grant this item directly, retaining its owner (zero for none).
     Disarmed { reference: u32, item: u32, owner: u32 },
+    /// Guest to host: the guest's item `item` (one it dropped, carries or threw, by the
+    /// host's number) came into the volume of the trap `trap` in the guest's game. The host
+    /// lets it enter the trap once. Only with feature 10904 (`features/item-crossings.wire`).
+    Crossed { trap: u32, item: u32 },
 }
 
 pub fn pack_trap(t: &Trap) -> Vec<u8> {
@@ -937,6 +941,11 @@ pub fn pack_trap(t: &Trap) -> Vec<u8> {
             u(reference);
             u(item);
             u(owner);
+        }
+        Trap::Crossed { trap, item } => {
+            u(6);
+            u(trap);
+            u(item);
         }
         Trap::Fuse { reference, millis } => {
             u(3);
@@ -982,6 +991,11 @@ pub fn unpack_trap(item: &[u8]) -> Option<Trap> {
             let (reference, item, owner) = (r.u32()?, r.u32()?, r.u32()?);
             if reference == 0 || (item == 0 && owner != 0) { return None; }
             Trap::Disarmed { reference, item, owner }
+        }
+        6 => {
+            let (trap, item) = (r.u32()?, r.u32()?);
+            if trap == 0 || item == 0 || trap == item { return None; }
+            Trap::Crossed { trap, item }
         }
         _ => return None,
     };
@@ -1361,6 +1375,10 @@ impl Shadow {
         if self.held.get(&key) == Some(value) {
             return false;
         }
+        // The next pose may arrive several ticks after the new life.
+        if matches!(value, Value::Life { .. }) {
+            self.forget_pose(reference);
+        }
         self.owed.remove(&key);
         self.held.insert(key, value.clone());
         true
@@ -1396,6 +1414,11 @@ impl Shadow {
     /// go again among them.
     pub fn told(&self, comp: u8) -> impl Iterator<Item = (u32, &Value)> {
         self.held.iter().chain(&self.owed).filter(move |((_, c), _)| *c == comp).map(|((r, _), v)| (*r, v))
+    }
+
+    /// A rise or a new push can end a rest without changing life.
+    pub fn forget_pose(&mut self, reference: u32) {
+        self.held.remove(&(reference, comp::POSE));
     }
 
     /// The references the guest holds a value of component `comp` for, as sent.
@@ -1646,6 +1669,22 @@ mod tests {
 
     use super::*;
 
+    #[test]
+    fn a_pose_after_a_life_change_is_new_even_on_a_later_tick() {
+        let mut s = Shadow::default();
+        let pose = Value::Pose { bones: vec![] };
+        assert!(s.take(1, &Value::Life { dead: false }));
+        assert!(s.take(1, &pose));
+        assert!(!s.take(1, &Value::Life { dead: false }));
+        assert!(!s.take(1, &pose));
+        s.forget_pose(1);
+        assert!(s.take(1, &pose));
+        assert!(!s.take(1, &pose));
+        assert!(s.take(1, &Value::Life { dead: true }));
+        assert!(!s.take(1, &Value::Life { dead: true }));
+        assert!(s.take(1, &pose));
+    }
+
     /// Piece 1's kinds are 0x00-0x0F and the world's 0x10-0x2F; every one is a kind the
     /// guard lets through, and none shares a number.
     #[test]
@@ -1673,6 +1712,7 @@ mod tests {
             Trap::Disarm { reference: 18, pick_up: true },
             Trap::Disarmed { reference: 17, item: 0, owner: 0 },
             Trap::Disarmed { reference: 18, item: 19, owner: 20 },
+            Trap::Crossed { trap: 0x0016_5269, item: 0xFF00_0003 },
         ];
         for t in all {
             assert_eq!(unpack_trap(&pack_trap(&t)), Some(t));
@@ -1692,6 +1732,9 @@ mod tests {
         bad[9] = 2;
         assert_eq!(unpack_trap(&bad), None);
         assert_eq!(unpack_trap(&pack_trap(&Trap::Disarmed { reference: 17, item: 0, owner: 1 })), None);
+        for (trap, item) in [(0, 5), (5, 0), (5, 5)] {
+            assert_eq!(unpack_trap(&pack_trap(&Trap::Crossed { trap, item })), None, "no trap, no item, or one and the same");
+        }
         assert_eq!(unpack_trap(&[kind::TRAP, 9, 0, 0, 0]), None, "a tag there is not");
         assert_eq!(unpack_trap(&[kind::TRAP, 0, 0, 0, 0, 0, 2, 0, 0]), None, "a flag that is neither 0 nor 1");
         assert_eq!(unpack_trap(&[kind::TRAP, 3, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0]), None, "a fuse past 65 seconds");

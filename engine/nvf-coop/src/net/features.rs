@@ -56,6 +56,10 @@ pub(super) const LINE_SOURCES: u32 = 10723;
 /// Which players are cloaked (#10905, [`crate::cloak`]), both ways. A peer without it is told
 /// of none and tells none: its player is measured and drawn as not cloaked, as before.
 pub(super) const CLOAK: u32 = 10905;
+/// A guest's item through a trap's volume (#10904): [`crate::repl::Trap::Crossed`], guest to
+/// host only. Neither side sends it without the feature: a guest's item then sets off no
+/// tripwire, as before.
+pub(super) const CROSSINGS: u32 = 10904;
 const LIMIT: usize = 128;
 const LOCAL: &[Feature] = include!(concat!(env!("OUT_DIR"), "/features.rs"));
 const _: () = assert!(LOCAL.len() <= LIMIT);
@@ -111,6 +115,7 @@ pub fn feature_name(id: u32) -> Option<&'static str> {
         OWN_LOCKS => Some("Reference Lock Ownership"),
         LINE_SOURCES => Some("Spatial Subtitles"),
         CLOAK => Some("Player Cloaks"),
+        CROSSINGS => Some("Items Through Traps"),
         LISTEN => Some("Listen to Conversation"),
         _ => None,
     }
