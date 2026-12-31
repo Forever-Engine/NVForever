@@ -619,11 +619,19 @@ impl Game<'_> {
     /// is its base, or a faction it is in at the rank asked for [documented: GECK wiki
     /// Reference ownership, Faction Rank; HasOwnership].
     pub fn counts_as_owner(&self, actor: FormId, o: &Ownership) -> bool {
+        self.owner_standing(actor, o.owner) >= o.rank.unwrap_or(0).max(0)
+    }
+
+    /// `actor`'s standing with an owner, for [`Game::counts_as_owner`]: above every rank when
+    /// it or its base is the owner, its rank in an owning faction (−1 when not in it), below
+    /// every rank with anyone else. The same for all that `owner` owns, so whoever asks about
+    /// many things asks this once an owner.
+    pub fn owner_standing(&self, actor: FormId, owner: FormId) -> i32 {
         let base = if actor == FormId::PLAYER_REF { Some(FormId::PLAYER_BASE) } else { base_of(self, actor) };
-        if base == Some(o.owner) || o.owner == actor {
-            return true;
+        if base == Some(owner) || owner == actor {
+            return i32::MAX;
         }
-        self.is_faction(o.owner) && faction_rank(self, actor, o.owner) >= o.rank.unwrap_or(0).max(0)
+        if self.is_faction(owner) { faction_rank(self, actor, owner) } else { i32::MIN }
     }
 
     fn is_faction(&self, f: FormId) -> bool {

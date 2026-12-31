@@ -625,6 +625,10 @@ struct Slow {
     hostile: bool,
     /// Its interior cell or worldspace in the host's world (`net::NpcState::space`).
     space: u32,
+    /// What it wears in the host's game, heard before this game had made it: this game
+    /// makes an actor the host created from this very look, a little later, and the host
+    /// says a look again only when it changes (#11014). Put on by [`dress_made`].
+    worn_waiting: Option<Vec<FormId>>,
 }
 
 #[derive(Default)]
@@ -3019,19 +3023,51 @@ fn apply(sim: &mut nvf_play::sim::SimState, slow: &mut HashMap<u32, Slow>, c: &C
             }
             let s = slow.entry(c.reference).or_default();
             (s.base, s.level, s.all_levels, s.rolls) = (*base, *level, *all_levels, *rolls);
+            let items: Vec<FormId> = worn.iter().map(|&i| FormId(i)).filter(|&i| !is_clone_alias(i)).collect();
+            // Heard of a dead one too: it may live again before this game makes it.
+            if !is_here(w, rf) {
+                s.worn_waiting = Some(items);
+                return false;
+            }
+            s.worn_waiting = None;
             // The body's inventory is this player's own loot, not the host's.
             if s.dead {
                 return false;
             }
-            let items: Vec<FormId> = worn.iter().map(|&i| FormId(i)).filter(|&i| !is_clone_alias(i)).collect();
-            let dressed = w.wear_as(rf, &items).unwrap_or(false);
-            if dressed {
-                info!("replication: {rf} dressed as in the host's game ({} items)", items.len());
-                if let Some(res) = residents {
-                    res.redraw(commands, c.reference);
-                }
-            }
-            dressed
+            dress(w, rf, &items, residents, commands)
+        }
+    }
+}
+
+/// Whether this game has the reference `rf`, placed or made.
+fn is_here(world: &fnv_sim::World, rf: FormId) -> bool {
+    world.peek(rf).is_some() || world.placed.get(rf).is_some()
+}
+
+/// Dress `rf` as in the host's game, and draw it again if that changed anything.
+fn dress(world: &mut fnv_sim::World, rf: FormId, items: &[FormId], residents: Option<&mut Residents>, commands: &mut Commands) -> bool {
+    let dressed = world.wear_as(rf, items).unwrap_or(false);
+    if dressed {
+        info!("replication: {rf} dressed as in the host's game ({} items)", items.len());
+        if let Some(res) = residents {
+            res.redraw(commands, rf.0);
+        }
+    }
+    dressed
+}
+
+/// The guest: put on what was heard of an actor's clothes before it was made here
+/// ([`Slow::worn_waiting`]), once it is. Not on a dead one: its inventory is this player's
+/// own loot. A temporary clone of this game's own under the number is not the host's actor.
+pub(super) fn dress_made(r: &mut Repl, world: &mut fnv_sim::World, mut residents: Option<&mut Residents>, commands: &mut Commands) {
+    for (&id, s) in r.slow.iter_mut().filter(|(_, s)| s.worn_waiting.is_some()) {
+        let rf = FormId(id);
+        if !is_here(world, rf) {
+            continue;
+        }
+        let items = s.worn_waiting.take().unwrap_or_default();
+        if !s.dead && !local_clone_ref(world, id) {
+            dress(world, rf, &items, residents.as_deref_mut(), commands);
         }
     }
 }
@@ -8377,5 +8413,79 @@ mod tests {
         assert!(super::apply(&mut guest, &mut slow, &live_look, None, &mut commands, false, LockRule::Own));
         assert_eq!(guest.world.item_count(alive, armor).unwrap(), 1);
         assert_eq!(guest.world.equipment(alive), Some(vec![armor]));
+    }
+
+    /// The host's word on what an actor it created wears comes before this game has made the
+    /// actor, and is not said again: it is put on once the actor is here, a code mod's own
+    /// actor and item among them. A temporary clone stays this game's own (#11014).
+    #[test]
+    fn an_actor_made_after_its_look_was_heard_wears_what_the_host_said() {
+        use fnv_sim::forms::{ActorBase, ArmorClass, BaseData, BaseForm, Entry, Item, ItemKind};
+        let (outfit, armor, mod_armor) = (FormId(0x0001_5001), FormId(0x0001_5004), FormId(fnv_game::game::CODEMOD_RUNTIME_FORM_BASE + 1));
+        let (plain, defined, clone) = (FormId(0x0001_5002), FormId(fnv_game::game::CODEMOD_RUNTIME_FORM_BASE), FormId(HOST_CLONE));
+        let mut forms = fnv_sim::forms::FormStore::default();
+        let item = || Item {
+            kind: ItemKind::Armor, value: Some(50), money: None, auto_worth: None, weight: Some(5.0), slots: Some(1 << 2), projectile: None, health: Some(100), non_playable: false, cant_drop: false,
+            armor_class: ArmorClass::Light, power_armor: false, armor_dr: None, armor_dt: Some(6.0), weapon_damage: None, weight_mods: [0.0; 3], drawable: false,
+            not_for_npcs: false, thrown: false, quest_item: false, icon: None, placed_count: None, teaches: None, cant_be_taken: false, modulates_voice: false, weapon_traits: None,
+        };
+        let actor = || BaseData::Actor(ActorBase { entries: vec![Entry::new(outfit, 1)], attributes: None });
+        for (id, sig, data) in [
+            (outfit, *b"ARMO", BaseData::Item(item())),
+            (armor, *b"ARMO", BaseData::Item(item())),
+            (mod_armor, *b"ARMO", BaseData::Item(item())),
+            (plain, *b"NPC_", actor()),
+            (defined, *b"NPC_", actor()),
+            (clone, *b"NPC_", actor()),
+        ] {
+            forms.bases.insert(id, BaseForm { id, sig, edid: None, name: None, script: None, prompt: None, voice_filter: false, data });
+            forms.sigs.insert(id, sig);
+        }
+        let forms = Box::leak(Box::new(forms));
+        let refs = Box::leak(Box::new(fnv_sim::RefTable::default()));
+        let mut guest = nvf_play::sim::SimState { forms, refs, world: fnv_sim::World::new(forms, refs, fnv_sim::SimConfig::default()) };
+        let (mut queue, bevy_world) = (bevy::ecs::world::CommandQueue::default(), bevy::ecs::world::World::default());
+        let mut commands = Commands::new(&mut queue, &bevy_world);
+        let mut r = Repl::default();
+        let look = |id: u32, base: FormId, worn: FormId| Change { reference: id, value: Value::Look { base: base.0, level: 1, all_levels: false, rolls: 0, worn: vec![worn.0] } };
+        let hear = |guest: &mut nvf_play::sim::SimState, r: &mut Repl, commands: &mut Commands, c: Change| super::apply(guest, &mut r.slow, &c, None, commands, false, LockRule::Own);
+
+        // Plain and defined by a mod, in the game's armour and in the mod's.
+        for (i, base, worn) in [(1, plain, armor), (2, defined, armor), (3, defined, mod_armor)] {
+            let rf = FormId(0xFF00_0000 + i);
+            assert!(!hear(&mut guest, &mut r, &mut commands, look(rf.0, base, worn)), "{base}: nothing to dress yet");
+            super::dress_made(&mut r, &mut guest.world, None, &mut commands);
+            guest.world.place_as(rf, base, None, [0.0; 3], [0.0; 3]).unwrap();
+            assert_eq!(guest.world.equipment(rf), Some(vec![outfit]), "{base}: made in its base's own clothes");
+            super::dress_made(&mut r, &mut guest.world, None, &mut commands);
+            assert_eq!(guest.world.equipment(rf), Some(vec![worn]), "{base}");
+            // A later change is put on as it is heard.
+            let next = if worn == armor { mod_armor } else { armor };
+            assert!(hear(&mut guest, &mut r, &mut commands, look(rf.0, base, next)));
+            super::dress_made(&mut r, &mut guest.world, None, &mut commands);
+            assert_eq!(guest.world.equipment(rf), Some(vec![next]), "{base}: the newest look stays");
+        }
+
+        // Heard dead before it is made: its things are this player's loot.
+        let corpse = FormId(0xFF00_0004);
+        hear(&mut guest, &mut r, &mut commands, look(corpse.0, plain, armor));
+        hear(&mut guest, &mut r, &mut commands, Change { reference: corpse.0, value: Value::Life { dead: true } });
+        guest.world.place_as(corpse, plain, None, [0.0; 3], [0.0; 3]).unwrap();
+        super::dress_made(&mut r, &mut guest.world, None, &mut commands);
+        assert_eq!(guest.world.item_count(corpse, armor).unwrap(), 0);
+
+        // Dressed again while dead and brought back before it is made: the newest look.
+        let back = FormId(0xFF00_0006);
+        hear(&mut guest, &mut r, &mut commands, look(back.0, plain, armor));
+        hear(&mut guest, &mut r, &mut commands, Change { reference: back.0, value: Value::Life { dead: true } });
+        hear(&mut guest, &mut r, &mut commands, look(back.0, plain, mod_armor));
+        hear(&mut guest, &mut r, &mut commands, Change { reference: back.0, value: Value::Life { dead: false } });
+        guest.world.place_as(back, plain, None, [0.0; 3], [0.0; 3]).unwrap();
+        super::dress_made(&mut r, &mut guest.world, None, &mut commands);
+        assert_eq!(guest.world.equipment(back), Some(vec![mod_armor]));
+
+        // The host's temporary clone is not this game's form of the same number.
+        hear(&mut guest, &mut r, &mut commands, look(0xFF00_0005, clone, armor));
+        assert!(!r.slow.contains_key(&0xFF00_0005));
     }
 }
