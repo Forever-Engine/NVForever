@@ -461,3 +461,11 @@ with no mod at all. A mod can do two things around it.
   of the screen but their widths and radii in logical pixels; with the size you can
   convert between the two, for example to place a dot at a given distance inside a circle.
 - Luau: `local s = nvf.screen_v04.size()` then `s.width`, `s.height`.
+
+### 21. Hardcore's needs (`script.call`, `game.write`)
+Each running mod holds its own word on its own machine; it ends when the mod is disabled,
+unloaded or fails, and no save has it. Without it nothing changes. [design]
+
+`SetNeedRules(thirst, hunger, sleep, no_effects)` sets the seconds of play per
+point, `0` for the game's own, and with `no_effects` 1 keeps the effects of the need stages off
+(radiation's stay). A save made meanwhile gives the effects back in a game without the mod.
