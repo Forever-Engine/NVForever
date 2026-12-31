@@ -746,6 +746,8 @@ fn material_tracks_of_own(file: &NifFile, dec: &Decoded, inactive: bool) -> Vec<
             "NiAlphaController" => MaterialTarget::Alpha,
             // The emissive colour (TC_SELF_ILLUM, 3) [documented: nif.xml MaterialColor];
             // the other colours are not drawn from the material here.
+            // One that only holds a black colour black drives nothing (#3035).
+            "NiMaterialColorController" if crate::nif_spawn::restates_black(file, dec, prop, i as i32) => continue,
             "NiMaterialColorController" if c.int("target_color") == Some(3) => MaterialTarget::SelfIllum,
             "BSMaterialEmittanceMultController" => MaterialTarget::EmissiveMult,
             _ => continue,
@@ -1135,6 +1137,15 @@ pub struct ModelCache {
 }
 
 impl ModelCache {
+    /// Supply the prepared attachment and its Prn links without a game archive.
+    #[cfg(feature = "test-support")]
+    #[doc(hidden)]
+    pub fn insert_test_idle_model(&mut self, path: &str, idle: u32, model: PreparedModel, parents: HashMap<String, String>) {
+        let path = fnv_vfs::normalize(path);
+        self.map.insert(format!("{path}|actor-idle-{idle:08x}"), Some(Arc::new(model)));
+        self.node_strings.insert((path, "prn".into()), Arc::new(parents));
+    }
+
     pub fn billboard(&self, id: u32) -> Option<Option<MeshAndMaterial>> {
         self.billboards.get(&id).cloned()
     }

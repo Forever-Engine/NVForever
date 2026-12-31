@@ -1931,7 +1931,7 @@ The combat controls are the tab's own rows (above); after Block stands how aimin
   are drawn. High draws them into a buffer of two
   fifths of the render size, Normal a third, Performance a quarter; Normal and Performance
   also look for cloud along each ray at twice the spacing. A prototype. The water's
-  reflection, the scope's lens and a mod's extra cameras keep the weather's flat clouds while
+  reflection and a mod's extra cameras keep the weather's flat clouds while
   it is drawn. With Cloud shadows on, switching it rebuilds the world's material pipelines.
   Off in every preset; not in the original. Outdoors only.
 - Shown as a list since 2026-11-23; an INI written while it was an on/off switch (`1`/`0`,
@@ -3229,6 +3229,12 @@ Gameplay, Progression and Social tabs (the pause menu's Lobby entry, between Co-
 - On the page: Quick Loot lists each item's value divided by its weight.
 - Greyed while Quick Loot is off. Off by default.
 - Registered in `engine/nvf-play/src/quick_loot.rs`
+
+## Tweaks › Prompts and Subtitles
+
+[design] In the HUD group, **Subtitle Distance** (`tweak-subtitle-distance`) sets the
+range for general subtitles in game units. Zero keeps the default. Intercoms in the
+listener's interior or worldspace ignore this limit, including shared intercoms in co-op.
 
 ## Tweaks › Pip-Boy Items
 
