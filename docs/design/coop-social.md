@@ -101,8 +101,8 @@ A refused action is dropped and counted (`Session::guard_stats`). A guest's stat
   - [design] Shared placed items and drops use the same pickup queue. On a stream restart
     or disconnect, discard unsent pickup requests and their held units. Cancel an expired
     hold before retrying its request. If the queue fills, defer new drops and cancel new
-    pickups. The host still controls whether the item is available. A stream change blocks
-    pickups and carries until the guest receives the reset.
+    pickups. The host still controls whether the item is available. A lost host or a
+    stream change blocks pickups and carries until the guest receives the reset.
   - [design] Disabling a drop transfers nothing. A guest asks for a pickup
     on deletion. Taking back a drop still in the local queue cancels the drop.
     Once the link accepts the drop, hold the pickup under its local number

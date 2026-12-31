@@ -1638,7 +1638,7 @@ impl Session {
     /// Queue `item` on the reliable stream: a host's to guest `to` (None: every guest), a
     /// guest's to the host (`to` is ignored). False on a full stream
     /// ([`crate::rel::MAX_UNACKED`]) or for guest pickups and carries while
-    /// the host is gone or the game has yet to see a stream restart
+    /// the host is lost or gone or the game has yet to see a stream restart
     /// ([`Event::RelReset`]).
     /// Guest vendor traffic also waits for the new stream and any host change
     /// notice to reach the game, so a queued retry cannot cross host runs.
@@ -1679,7 +1679,10 @@ impl Session {
             false
         } else if radio && !self.radio_sync() {
             true
-        } else if (self.world_reset_pending || matches!(self.role, Role::Guest { gone: true, .. } | Role::Guest { restarting: true, .. }))
+        } else if (self.world_reset_pending
+            // Nothing leaves until the host's next Welcome, and that drops this stream.
+            || (self.host_epoch.is_some() && self.host_agreement.is_none())
+            || matches!(self.role, Role::Guest { gone: true, .. } | Role::Guest { restarting: true, .. }))
             && (matches!(crate::repl::unpack_loose(&item), Some(crate::repl::Loose::Took { .. })) || crate::repl::unpack_carry(&item).is_some())
         {
             // The stream can change between draining events and sending.
@@ -5439,6 +5442,42 @@ mod tests {
         assert!(guest.send_reliable(None, take()));
         guest.guest_handle(Msg::Bye { id: 0 }, addr(1), now);
         assert!(!guest.send_reliable(None, take()));
+    }
+
+    /// While the host is lost a pickup would wait on a stream the next Welcome drops: the
+    /// guest would hold units for a request the host never gets, and get them back while
+    /// the host still has the item.
+    #[test]
+    fn a_guest_cannot_send_a_pickup_on_a_lost_hosts_stream() {
+        let take = || crate::repl::pack_loose(&crate::repl::Loose::Took { reference: 7 });
+        for silent in [true, false] {
+            let (_hub, mut host, mut guest, mut clock) = host_with_raw_guest();
+            let step = Duration::from_millis(10);
+            // A guest hears of a stream by its first item.
+            let hear_stream = |host: &mut Session, guest: &mut Session, clock: &mut Instant| {
+                (0..200).any(|_| {
+                    assert!(host.send_reliable(Some(1), vec![0]));
+                    *clock += step;
+                    host.tick(*clock);
+                    guest.tick(*clock);
+                    guest.take_events().contains(&Event::RelReset { id: 0 })
+                })
+            };
+            assert!(hear_stream(&mut host, &mut guest, &mut clock));
+            assert!(guest.send_reliable(None, take()), "the host is here");
+            if silent {
+                clock += LOST_AFTER + Duration::from_secs(1);
+                guest.tick(clock);
+                assert!(guest.take_events().contains(&Event::HostLost));
+            } else {
+                // The host asks who this is: a Hello and a new stream follow.
+                guest.guest_handle(Msg::Who, addr(1), clock);
+                guest.take_events();
+            }
+            assert!(!guest.send_reliable(None, take()));
+            assert!(hear_stream(&mut host, &mut guest, &mut clock));
+            assert!(guest.send_reliable(None, take()), "the new stream");
+        }
     }
 
     /// The world's messages only the host sends are dropped from a guest, and counted
