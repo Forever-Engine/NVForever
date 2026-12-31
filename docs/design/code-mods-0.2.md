@@ -430,6 +430,13 @@ across Rust SDK (`nvforever_codemod::v02`) and Luau (`content`, `ai_patrols`/`ai
     the perk's own and "only in co-op" are 0.4's `content-v04.define-perk-v04`
     (code-mods-0.4.md §11a). Still open under #6540: text in the chosen language,
     effects (entry points) of its own, and ids that agree between co-op players.
+  - `define-npc` with `clone-from`: the NPC carries the cloned actor's items and, on top of
+    them, the mod's `inventory` (#11013); an empty `inventory` leaves the cloned actor's
+    alone. When the cloned actor takes its items from a template (template flag
+    "Inventory"), those are the template's. Not covered: a leveled actor list that picks
+    such an NPC gives the template's alone. Read and checked but not used yet: an item's `equip` (the NPC puts on and holds
+    what any actor would of what it carries; `actors.equip` after the spawn chooses for it),
+    and the NPC's `level` and `health` (#10951).
 - **`ai-patrols` (`ai.control`):**
   - Session-owned directive layer (`fnv_ai::Ai::codemod_directives`) arbitrated ahead of
     authored `PACK` resolution while preserving `Agent::package` / `Agent::goal` progress:

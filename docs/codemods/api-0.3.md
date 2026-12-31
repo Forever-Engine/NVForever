@@ -230,6 +230,18 @@ and the [Render FX design](../design/code-mods-0.3.md) for the budgets and
   Case, `-`, `_` and spaces are ignored. `PadLeftTrigger`/`PadRightTrigger` keep
   their old meaning: the bumpers.
 
+- With `input.bind`, use `control:Activate` or `control:TogglePOV` to follow the
+  player's key and mouse button, including later remaps. Names match
+  `consume-control`. An unbound control stays up. A player's override for the
+  mod action takes priority. Register a plain key first for older hosts that
+  ignore the control name, and give a controller button its own action.
+
+  ```luau
+  input.register_action("use", "KeyE")
+  input.register_action("use", "control:Activate")
+  input.register_action("use_pad", "PadA")
+  ```
+
 ### 10. The player's heading (`player-facing`, `physics.write`)
 For a mod that moves the player itself (a board, a rail, a scripted dash) with
 `physics-movement.set-velocity`: the look input turns the player otherwise.
@@ -265,6 +277,24 @@ For an action such as accepting a quest, set `goodbye = false` on the choice.
 Perform the action in `on_dialogue_choice` and return `{ close = true }`.
 If the response includes a timed line, the dialogue closes after the line.
 See [the choice handler](../../engine/nvf-codemods/src/codemod_p2c.rs).
+
+## Quest notices
+
+With `content.define`, the first active objective of a new quest shows its
+title and objective in the usual quest area. For a registered quest, use
+the same objective ID when the player completes it.
+
+```luau
+quests_world.set_quest_objective("repair", 10, "Find a bolt", target, "active")
+-- When the player finds it
+quests_world.set_quest_objective("repair", 10, "Find a bolt", target, "completed")
+```
+
+The target still guides the player through the normal quest markers. Updating
+only the text, target or journal stage is silent. Add the next objective in
+the same frame to keep the quest open. When all objectives have ended, the
+quest fails if all failed and completes otherwise. Loading a save does not
+repeat notices. The game's quest message setting applies.
 
 ## Live session & input ergonomics
 

@@ -19,6 +19,14 @@ fn sim() -> SimState {
     SimState { forms, refs, world: World::new(forms, refs, SimConfig::default()) }
 }
 
+/// [`sim`] knowing one item, `0x05000000`, to make references of.
+fn sim_with_item() -> SimState {
+    let mut forms = FormStore::default();
+    forms.sigs.insert(FormId(0x0500_0000), *b"MISC");
+    let (forms, refs): (&'static FormStore, &'static RefTable) = (Box::leak(Box::new(forms)), Box::leak(Box::default()));
+    SimState { forms, refs, world: World::new(forms, refs, SimConfig::default()) }
+}
+
 fn play_data() -> PlayData {
     let lo: &'static fnv_esm::LoadOrder<'static> = Box::leak(Box::new(fnv_esm::LoadOrder::new(&[]).expect("empty load order")));
     let schema: &'static fnv_esm::Schema = Box::leak(Box::default());
@@ -933,6 +941,58 @@ fn a_script_moved_fixed_reference_collides_at_its_new_pose() {
     // Where it was built now: nothing more.
     p.repose_ref(&LoadCtx { d: &d, sim: &sim, data: None }, id, 0.0);
     assert_eq!(p.refs_built, built + 1);
+}
+
+/// #10031: a co-op guest's drop made where the host has no collision gets its body only when
+/// the host comes there: it was lying there then, and has not just fallen on a trap.
+#[test]
+fn a_guests_drop_far_from_the_host_is_an_arrival_when_its_body_comes_later() {
+    let (d, mut sim) = (play_data(), sim_with_item());
+    let item = sim.world.place(FormId(0x0500_0000), None, [0.0; 3], [0.0; 3], 1).expect("made");
+    let flat = fnv_collide::Iso { translation: [0.0; 3], rotation: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0] };
+    for (synced, arrives) in [(false, false), (true, true)] {
+        let mut p = state(true);
+        p.world.set_zones(vec![(0x10, Shape::Box { half_extents: [20.0; 3] }, flat)]);
+        p.world.will_have_fallen(item.0);
+        if synced {
+            p.sync_ref(&LoadCtx { d: &d, sim: &sim, data: None }, item.0);
+            assert!(!p.has_collision(item.0), "its cell is not loaded");
+        }
+        p.world.add_ref(&RefPose { form_id: item.0, position: [0.0; 3], rotation: flat.rotation, scale: 1.0 }, &[object(5.0, Motion::Dynamic)]);
+        assert_eq!(p.world.take_zone_events().arrived.contains(&item.0), arrives, "told of the drop before its body: {synced}");
+    }
+}
+
+/// #10902: a made item a script moves in from a cell that is not loaded is given its
+/// collision in the cell it comes to, once (here its base has no model to read), and loses
+/// it when it is moved out again.
+#[test]
+fn a_made_item_moved_between_cells_gets_and_loses_its_collision() {
+    let (here, away) = (0x202, 0x203);
+    let mut ix = WorldIndex::default();
+    for id in [here, away] {
+        ix.cells.insert(id, fnv_world::Cell { form_id: id, ..Default::default() });
+    }
+    let d = PlayData { index: Box::leak(Box::new(ix)), ..play_data() };
+    let mut sim = sim_with_item();
+    let item = sim.world.place(FormId(0x0500_0000), Some(FormId(away)), [0.0; 3], [0.0; 3], 1).expect("made");
+    let mut p = state(true);
+    p.space = Space::Interior(here);
+    p.cells.insert(PhysCell::Interior(here), LoadedCell::default());
+    let looked = |p: &PhysState| p.stats.counts.get("created_no_model").copied().unwrap_or(0);
+    p.repose_ref(&LoadCtx { d: &d, sim: &sim, data: None }, item.0, 0.0);
+    assert_eq!((looked(&p), p.ref_cell.get(&item.0)), (0, None), "still away");
+    sim.world.get(item).unwrap().cell = Some(FormId(here));
+    p.repose_ref(&LoadCtx { d: &d, sim: &sim, data: None }, item.0, 0.0);
+    p.repose_ref(&LoadCtx { d: &d, sim: &sim, data: None }, item.0, 0.1);
+    assert_eq!(looked(&p), 1, "its collision is asked for when it comes in, not at every move after");
+    assert_eq!(p.ref_cell.get(&item.0), Some(&PhysCell::Interior(here)));
+    // Out again, with a body this time.
+    p.world.add_ref(&RefPose { form_id: item.0, position: [0.0; 3], rotation: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0], scale: 1.0 }, &[object(5.0, Motion::Dynamic)]);
+    assert!(p.has_collision(item.0));
+    sim.world.get(item).unwrap().cell = Some(FormId(away));
+    p.repose_ref(&LoadCtx { d: &d, sim: &sim, data: None }, item.0, 0.2);
+    assert!(!p.has_collision(item.0) && !p.ref_cell.contains_key(&item.0), "nothing of it is left here");
 }
 
 /// JIP's ClampToGround (#9198): a fixed box raised 200 units by a script is put back on
