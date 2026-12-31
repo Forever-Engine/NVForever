@@ -33,6 +33,8 @@ of pose history. A new player in that slot starts with no history.
 [design] A host load invalidates old actor state at the load notice. A pose
 can arrive after the welcome and before the reliable stream restarts.
 After any stream restart, wait for fresh Anim just as on first entry.
+Keep only a known death until Life corrects it, so a Look that comes
+first cannot dress a looted body again.
 If the reliable queue refuses Life, Anim or Look, send the current value
 the next time the actor is sampled, even if it missed a tick. Retry a
 placed actor's changed placement even when no walker is being sampled.

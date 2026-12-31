@@ -2411,7 +2411,11 @@ fn guest_side(commands: &mut Commands, coop: &mut Coop, sim: &mut nvf_play::sim:
                 r.hit_companions_in = None;
                 // A host that loaded a save numbers what it creates from there again.
                 r.untold = sim.world.created().map(|(k, _)| k.0).take_while(|k| *k < GUEST_CREATED).collect();
+                // A Look can come ahead of the new stream's Life. A death already told
+                // stays until Life says otherwise, so it cannot dress a looted body again.
+                let dead: Vec<u32> = r.slow.iter().filter(|(_, s)| s.dead).map(|(&id, _)| id).collect();
                 r.forget_host_actors();
+                r.slow.extend(dead.into_iter().map(|id| (id, Slow { dead: true, ..Slow::default() })));
                 // No old position or space (or attack count) belongs to the new
                 // world. Wait for its reliable Anim before accepting poses again.
                 coop.npcs.clear();
@@ -9299,6 +9303,16 @@ mod tests {
         assert_eq!(guest.world.item_count(corpse, armor).unwrap(), 0, "looted armor must not come back");
         let s = &slow[&corpse.0];
         assert_eq!((s.base, s.level, s.all_levels, s.rolls), (npc_base.0, 7, true, 3));
+
+        // The host's stream starts again between the batches with its Life and its Look, so
+        // the new stream says the Look first. The old run's space is still forgotten.
+        let mut coop = Coop::new(String::new());
+        coop.repl.slow.insert(corpse.0, Slow { dead: true, space: 1, ..Slow::default() });
+        coop.queue_stream_reset(0, false);
+        receive(&mut coop, &mut guest, None, std::slice::from_ref(&look), vec![], 1.0);
+        assert_eq!(guest.world.item_count(corpse, armor).unwrap(), 0, "nor on a stream that starts with the Look");
+        let s = &coop.repl.slow[&corpse.0];
+        assert_eq!((s.base, s.dead, s.space), (npc_base.0, true, 0));
 
         // A living actor's Look still adds and equips the worn item.
         assert_eq!(guest.world.item_count(alive, armor).unwrap(), 0);
