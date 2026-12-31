@@ -199,6 +199,10 @@ impl FairSun {
 /// Moon quad size at SUN_DISTANCE; the disc fills about 30% of the masser textures
 /// [observed], so this draws it about 3.6 degrees across [tuned by eye].
 const MOON_SIZE: f32 = 2.4 * SUN_SIZE;
+/// The moon's disc, lit and dark side together, over the width of the masser textures: 154 of
+/// 512 texels, in the middle [observed: masser_full.dds decoded, the texels with an alpha over
+/// half]. The textures' dark side has an alpha of 0 [observed: masser_one_wax.dds].
+const MOON_DISC_SHARE: f32 = 154.0 / 512.0;
 /// Sun elevations (degrees) over which the stars and the moon fade in [hypothesis].
 const STARS_FADE: (f32, f32) = (0.0, -12.0);
 const MOON_FADE: (f32, f32) = (5.0, -6.0);
@@ -850,17 +854,19 @@ pub struct SkyLight {
     pub night: Vec4,
     /// The sun's disc enlarged (the fair sun aid): x the magnification of the sun texture's
     /// middle (0: none), y that middle's radius in the texture (uv), z the factor on the rest.
+    /// On the stars instead what the moon hides of them ([`stars_behind_the_moon`]).
     pub disc: Vec4,
     /// Physical lighting only (zero otherwise): rgb the twilight glow's horizon band colour
     /// ([`SkyState::twilight_colours`] `horizon`, sky.wesl `twilight_glow`); w the physical
-    /// night's lunar scatter strength (`update_sky`; 0 by day and without a moon).
+    /// night's lunar scatter strength ([`PhysicalMoon`] `air`; 0 by day and without a moon).
     pub twilight: Vec4,
     /// Physical lighting only (zero otherwise): rgb the twilight glow's arch colour
     /// ([`SkyState::twilight_colours`] `upper`); w the twilight gate's lower edge for the half of
     /// the day ([`SkyState::twilight_gate_low`], sky.wesl `twilight_glow`'s `gate_low`; #8403).
     pub twilight_upper: Vec4,
     /// Visual preset sky overrides (`tone_presets.rs`): x sky brightness scale (1 unchanged),
-    /// y sky saturation multiplier (1 unchanged).
+    /// y sky saturation multiplier (1 unchanged). z: Physical lighting's glow round the moon
+    /// ([`PhysicalMoon`] `halo`; 0 by day, at the new moon and without a moon).
     pub preset: Vec4,
 }
 
@@ -908,6 +914,28 @@ impl MaterialExtension for SkyDisplay {
         }
         Ok(())
     }
+}
+
+/// The moon in the sky under Physical lighting, each 0 by day and without a moon [design].
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct PhysicalMoon {
+    /// The night air's own faint light over the whole sky (`SkyLight::twilight` w): never under
+    /// 0.15 of the full moon's while the moon is up, so that a dark moon's night is not black.
+    air: f32,
+    /// The glow round the moon (`SkyLight::preset` z): the lit share's, so none at the new moon.
+    halo: f32,
+    /// How much of the stars behind its disc the moon hides ([`stars_behind_the_moon`]): the
+    /// disc's own fade, whatever the phase.
+    cover: f32,
+}
+
+/// `SkyLight::disc` on the stars: x how much the moon hides of the stars behind it, y the sine of
+/// its disc's angular radius, z its distance from the sky's centre (sky.wesl `star_past_moon`).
+/// The moon textures' dark side is see-through ([`MOON_DISC_SHARE`]), so the disc drawn over the
+/// stars does not hide them there. Only the stars go: the sky's own light is in front of the moon.
+fn stars_behind_the_moon(cover: f32) -> Vec4 {
+    let radius = (MOON_DISC_SHARE * MOON_SIZE / 2.0 / SUN_DISTANCE).atan();
+    Vec4::new(cover, radius.sin(), SUN_DISTANCE, 0.0)
 }
 
 /// Daylight (`SkyLight`) applies to every part but the additive ones; `sun` is the
@@ -3169,6 +3197,23 @@ impl SkyState {
         }
     }
 
+    /// What the moon does to the sky under Physical lighting now ([`PhysicalMoon`]).
+    fn physical_moon(&self) -> PhysicalMoon {
+        if !self.climate.has_moon() {
+            return PhysicalMoon::default();
+        }
+        let moon_y = -self.sun_dir().y;
+        let vis = self.night_visibility().1;
+        let lit = crate::night_sky::lit_share(self.moon_phase());
+        let up = vis * smoothstep(0.0, 0.22, moon_y.max(0.0)) * self.moon_brightness_multiplier();
+        PhysicalMoon {
+            air: (up * (0.15 + 0.85 * lit)).clamp(0.0, 2.0),
+            halo: (up * lit).clamp(0.0, 2.0),
+            // As the disc is drawn (`update_night_sky`).
+            cover: if self.interior.is_some() || moon_y < MOON_HIDDEN_Y { 0.0 } else { vis },
+        }
+    }
+
     /// Cloud layer scroll rate (texture repeats per real second): exact vanilla
     /// `Weather::cloud_scroll` when `CloudUpgrade.ini` is absent, otherwise modulated
     /// by `CloudUpgradeConfig`.
@@ -4878,19 +4923,12 @@ pub fn update_sky(
         light.sun = (light.sun.truncate() * preset_light.sun).extend(light.sun.w);
         light.glare = (light.glare.truncate() * preset_light.sun).extend(light.glare.w);
     }
-    // Physical lighting night lunar scatter strength (0 by day, on new/absent moon, or outside
-    // Physical lighting), packed into `twilight.w` so SkyLight keeps its 11-vec4 std140 layout.
-    let phys_moon = if nvf_assets::authored::physical_pbr() && !crate::lights::display_clip() && sky.climate.has_moon() {
-        let moon_y = (-sky.sun_dir().y).max(0.0);
-        let moon_vis = sky.night_visibility().1;
-        let lit = crate::night_sky::lit_share(sky.moon_phase());
-        let elev = smoothstep(0.0, 0.22, moon_y);
-        (moon_vis * (0.15 + 0.85 * lit) * elev * sky.moon_brightness_multiplier()).clamp(0.0, 2.0)
-    } else {
-        0.0
-    };
-    light.twilight.w = phys_moon;
-    light.preset = Vec4::new(preset_light.sky, preset_atmo.sky_saturation, 0.0, 0.0);
+    // Physical lighting's moon (all 0 outside it), packed into `twilight.w` and `preset.z` so
+    // SkyLight keeps its 11-vec4 std140 layout.
+    let phys_moon = if nvf_assets::authored::physical_pbr() && !crate::lights::display_clip() { sky.physical_moon() } else { PhysicalMoon::default() };
+    light.twilight.w = phys_moon.air;
+    light.preset = Vec4::new(preset_light.sky, preset_atmo.sky_saturation, phys_moon.halo, 0.0);
+    let hidden_stars = stars_behind_the_moon(phys_moon.cover);
     // Written only when the light moved noticeably: each write remakes the material's
     // uniform buffer on the GPU, and writing every frame (the sun creeps a little each
     // frame) made and freed GPU memory every frame, part of the night stalls (#897). A
@@ -4900,7 +4938,8 @@ pub fn update_sky(
         let Some(m) = materials.get(id) else { continue };
         let old = m.extension.light;
         // The night sky detail's fields are night_sky.rs's own: kept as they are.
-        let new = SkyLight { params: light.params.with_y(old.params.y).with_z(old.params.z).with_w(old.params.w), moon: old.moon, night: old.night, ..light };
+        let disc = if matches!(m.base.alpha_mode, AlphaMode::Add) { hidden_stars } else { light.disc };
+        let new = SkyLight { params: light.params.with_y(old.params.y).with_z(old.params.z).with_w(old.params.w), moon: old.moon, night: old.night, disc, ..light };
         let exact = ended || preset_changed;
         let same = |a: Vec4, b: Vec4| if exact { a == b } else { a.abs_diff_eq(b, 1e-3) };
         let same_preset = |a: Vec4, b: Vec4| {
@@ -7895,6 +7934,95 @@ mod tests {
         app.update();
         let after_release = app.world().resource::<Assets<ShaderBuffer>>().get(&handle).unwrap().cast_slice::<[f32; 4]>().unwrap()[0];
         assert_eq!(after_release, expected_released);
+    }
+
+    /// A clear night at 01:00 with the moon high, `day` days passed in a climate of 3-day phases.
+    fn moonlit_night(day: f32) -> SkyState {
+        let climate = Climate { sunrise: (6.0, 8.0), sunset: (18.0, 20.0), moons: 0x83, ..Default::default() };
+        SkyState { climate, hour: 1.0, days_passed: day, ..Default::default() }
+    }
+
+    /// Under Physical lighting the glow round the moon follows its lit share, so a new moon has
+    /// none; the night air's own faint light stays, as it was.
+    #[test]
+    fn a_new_moon_has_no_glow_round_it() {
+        let full = moonlit_night(0.0).physical_moon();
+        assert!(full.halo > 0.9 && full.halo == full.air, "{full:?}");
+        let new = moonlit_night(13.0);
+        assert_eq!(MOON_PHASES[new.moon_phase()], "new");
+        let new = new.physical_moon();
+        assert_eq!(new.halo, 0.0);
+        assert!((new.air - 0.15 * full.air).abs() < 1e-5, "{new:?}");
+        let crescent = moonlit_night(16.0).physical_moon();
+        assert!((crescent.halo - 0.25 * full.halo).abs() < 1e-5, "{crescent:?}");
+
+        let noon = SkyState { hour: 13.0, ..moonlit_night(0.0) };
+        assert_eq!(noon.physical_moon(), PhysicalMoon::default());
+        let mut moonless = moonlit_night(0.0);
+        moonless.climate.moons = 3;
+        assert_eq!(moonless.physical_moon(), PhysicalMoon::default());
+        let s = include_str!("sky.wesl");
+        assert!(s.contains("(ray_sky * sky.twilight.w + (mie_aura + mie_core) * sky.preset.z) * above_h"));
+    }
+
+    /// The moon hides the stars behind its whole disc in every phase, its see-through dark side
+    /// too, and none beside it; from the water reflection's mirrored eye as well.
+    #[test]
+    fn no_star_shows_through_the_moon() {
+        // sky.wesl `star_past_moon`.
+        let past = |disc: Vec4, dir: Vec3, to_moon: Vec3| {
+            let to_moon = to_moon.normalize();
+            let off = if dir.dot(to_moon) > 0.0 { dir.cross(to_moon).length() } else { 1.0 };
+            1.0 - disc.x * smoothstep(disc.y, 0.97 * disc.y, off)
+        };
+        let s = include_str!("sky.wesl");
+        assert!(s.contains("return 1.0 - sky.disc.x * (1.0 - smoothstep(0.97 * sky.disc.y, sky.disc.y, off));"));
+        assert_eq!(s.matches("a *= star_past_moon(in.instance_index, dir);").count(), 2, "both of the fragment's paths");
+
+        for day in [0.0, 7.0, 13.0, 16.0] {
+            let sky = moonlit_night(day);
+            let disc = stars_behind_the_moon(sky.physical_moon().cover);
+            assert_eq!(disc.x, 1.0, "day {day}");
+            // The disc as drawn: its part of the quad, seen from the quad's distance.
+            let radius = (MOON_DISC_SHARE * MOON_SIZE / 2.0 / SUN_DISTANCE).atan();
+            for eye in [Vec3::ZERO, Vec3::new(0.0, -4000.0, 0.0)] {
+                let to_moon = -sky.sun_dir() * SUN_DISTANCE - eye;
+                let toward = to_moon.normalize();
+                let side = toward.any_orthonormal_vector();
+                let at = |share: f32| toward * (share * radius).cos() + side * (share * radius).sin();
+                assert_eq!(past(disc, at(0.0), to_moon), 0.0);
+                assert_eq!(past(disc, at(0.95), to_moon), 0.0);
+                assert_eq!(past(disc, at(1.05), to_moon), 1.0);
+                assert_eq!(past(disc, -at(0.0), to_moon), 1.0, "nothing hidden on the other side of the sky");
+            }
+        }
+        // No disc, nothing hidden: by day and indoors.
+        assert_eq!(SkyState { hour: 13.0, ..moonlit_night(0.0) }.physical_moon().cover, 0.0);
+        assert_eq!(SkyState { interior: Some(Default::default()), ..moonlit_night(0.0) }.physical_moon().cover, 0.0);
+    }
+
+    /// Without Physical lighting (as tests run) the sky's parts get none of it: the picture stays
+    /// the original's.
+    #[test]
+    fn the_moon_changes_nothing_without_physical_lighting() {
+        let mut app = App::new();
+        app.insert_resource(Time::<()>::default())
+            .insert_resource(Assets::<Mesh>::default())
+            .insert_resource(Assets::<SkyMaterial>::default())
+            .insert_resource(ClearColor::default())
+            .insert_resource(GlobalAmbientLight::default())
+            .insert_resource(moonlit_night(0.0))
+            .add_systems(Update, update_sky);
+        app.world_mut().spawn((Transform::default(), bevy::pbr::DistanceFog::default(), FlyCam { yaw: 0.0, pitch: 0.0, speed: 0.0 }));
+        app.world_mut().spawn((Sun, DirectionalLight::default(), Transform::IDENTITY));
+        let mut mats = app.world_mut().resource_mut::<Assets<SkyMaterial>>();
+        let stars = mats.add(sky_material(StandardMaterial { alpha_mode: AlphaMode::Add, ..default() }, 0.0));
+        let dome = mats.add(sky_material(StandardMaterial::default(), 2.0));
+        app.update();
+        let light = |h: &Handle<SkyMaterial>| app.world().resource::<Assets<SkyMaterial>>().get(h).unwrap().extension.light;
+        assert_ne!(light(&stars).sun_dir, Vec4::ZERO, "the sky wrote its parts");
+        assert_eq!(light(&stars).disc, stars_behind_the_moon(0.0), "the stars' own figures");
+        assert_eq!((light(&dome).twilight.w, light(&dome).preset.z), (0.0, 0.0));
     }
 
     #[test]

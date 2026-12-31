@@ -40,6 +40,8 @@ struct SkyLight {
     // The sun's disc enlarged over the volume sky (sky.rs FairSun): x the magnification of the
     // texture's middle, 0 for none; y the radius of that middle in the texture (uv); z the
     // factor on the sun texture outside the disc.
+    // On the stars (sky.rs `stars_behind_the_moon`): x how much the moon hides of the stars
+    // behind it, 0 for none; y the sine of its disc's angular radius; z its distance.
     disc: vec4<f32>,
     // Physical lighting only (zero otherwise): rgb the colour of the twilight glow's horizon
     // band and (`twilight_upper`) of its arch, the weather's own (sky.rs
@@ -49,7 +51,8 @@ struct SkyLight {
     twilight: vec4<f32>,
     twilight_upper: vec4<f32>,
     // Visual preset sky overrides (tone_presets.rs): x sky brightness scale (1 unchanged),
-    // y sky saturation multiplier (1 unchanged).
+    // y sky saturation multiplier (1 unchanged). z: Physical lighting's glow round the moon
+    // (sky.rs `PhysicalMoon`; 0 by day, at the new moon and without a moon).
     preset: vec4<f32>,
 }
 
@@ -386,6 +389,18 @@ fn night_star_factor(instance_index: u32, world_position: vec3<f32>, added: vec3
     return 1.0;
 }
 
+// The share of a star's light along the view ray `dir` that the moon lets past: 0 behind its
+// disc, lit or dark, 1 beside it, with a thin soft edge. Aimed from this eye at the disc, as the
+// moon's glow (`night_moon_part`). 1 everywhere outside Physical lighting (`disc.x` 0).
+fn star_past_moon(instance_index: u32, dir: vec3<f32>) -> f32 {
+    if sky.disc.x <= 0.0 {
+        return 1.0;
+    }
+    let to_moon = normalize(night_centre(instance_index) - live_sun_dir() * sky.disc.z - view.world_position.xyz);
+    let off = select(1.0, length(cross(dir, to_moon)), dot(dir, to_moon) > 0.0);
+    return 1.0 - sky.disc.x * (1.0 - smoothstep(0.97 * sky.disc.y, sky.disc.y, off));
+}
+
 // The sky seen from under water (#2916) [hypothesis, world.md §6 "Under-water colour"]: the
 // camera's under-water fog takes the dome as it takes any surface at that distance. Only that
 // fog is linear (underwater.rs; a weather's and a cell's are packed as atmospheric, fog.rs
@@ -433,6 +448,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
             var a = c.rgb * select(1.0, c.a, sky.params.y > 0.5);
             // Night sky detail: the stars twinkle (#6478; the display-value path below too).
             a *= night_star_factor(in.instance_index, in.world_position.xyz, a);
+            a *= star_past_moon(in.instance_index, dir);
             out.color = vec4(a * 1.35, 1.0);
         } else if sky.params.y > 0.5 {
             let a = clamp(c.a, 0.0, 1.0);
@@ -441,7 +457,8 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         } else if sky.params.w > 1.5 {
             var phys_sky = eval_physical_sky(dir, sd, clearness) + twilight_glow(dir, sd, clearness, sky.twilight.rgb, sky.twilight_upper.rgb, sky.twilight_upper.w);
             // Physical lunar Rayleigh + Mie scattering in the night atmosphere (zero by day and
-            // on moonless climates; driven by BETA_R and phase/visibility in `sky.twilight.w`).
+            // on moonless climates; driven by BETA_R and phase/visibility in `sky.twilight.w`,
+            // the glow round the moon by its lit share in `sky.preset.z`).
             if sky.twilight.w > 0.0 {
                 let md = -sd;
                 let cos_m = clamp(dot(dir, md), -1.0, 1.0);
@@ -461,7 +478,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
                 let ray_sky = ray_col * (0.018 * ray_phase * horizon_lift);
                 let mie_aura = mix(ray_col, vec3<f32>(1.0), 0.55) * (0.046 * lobe_out);
                 let mie_core = mix(ray_col, vec3<f32>(1.0), 0.80) * (0.14 * lobe_in);
-                phys_sky += (ray_sky + mie_aura + mie_core) * (sky.twilight.w * above_h);
+                phys_sky += (ray_sky * sky.twilight.w + (mie_aura + mie_core) * sky.preset.z) * above_h;
             }
             // A visual preset grades the whole physical dome once: the sky, the twilight glow and
             // the lunar scatter above (as main grades the weather dome).
@@ -519,6 +536,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         var a = c.rgb * select(1.0, c.a, sky.params.y > 0.5);
         // Night sky detail: the stars (the additive parts the light does not apply to) twinkle.
         a *= night_star_factor(in.instance_index, in.world_position.xyz, a);
+        a *= star_past_moon(in.instance_index, dir);
         out.color = vec4(to_tonemap_input(a, sky.glow.w), 1.0);
     } else if sky.params.y > 0.5 {
         // Moon disc (masser_*.dds): authored with a bright background behind a faint DXT5

@@ -1210,6 +1210,12 @@ byte, not needed yet) and 8 WATR records whose DATA holds an older 186-byte layo
   floor(days passed / phase length) mod 8 in the order full, three_wan, half_wan,
   one_wan, new, one_wax, half_wax, three_wax [hypothesis]. Days passed start from the
   `GameDaysPassed` global (5.0 in the masters [observed], `crates/fnv-sim/src/clock.rs`).
+- **The moon textures' dark side is see-through** [observed: the `masser_*.dds` in `Fallout -
+  Textures*.bsa`, decoded]: the disc is 154 of 512 texels across, in the middle; its lit part
+  has an alpha over half, its dark side the rock's colours with an alpha of 0. `masser_new.dds`
+  is 8 x 8 and empty. So the disc alone hides no star behind its dark side. Whether the
+  original hides them is not known. NVForever hides them under Physical lighting only
+  [design] (sky.rs `stars_behind_the_moon`).
 - **Atmosphere dome shape**: about 1,000 units across but only 250 units above its rim
   [observed]. Sky objects drawn inside it (stars, sun, moon) must stay within about half
   its radius, or the opaque dome hides them overhead.

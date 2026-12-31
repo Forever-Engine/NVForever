@@ -56,7 +56,8 @@ fn the_sky_shader_compiles_with_the_night_sky_detail() {
         );
         // The night sky detail's helpers, which both of the fragment's paths call (the Physical
         // branch too, #6478), are in the composed module (names may carry the composer's suffix).
-        for helper in ["night_moon_part", "night_star_factor"] {
+        // So is the moon's hiding of the stars behind it (sky.rs `stars_behind_the_moon`).
+        for helper in ["night_moon_part", "night_star_factor", "star_past_moon"] {
             assert!(
                 compiled.module.functions.iter().any(|(_, f)| f.name.as_deref().is_some_and(|n| n.contains(helper))),
                 "{extra:?}: {helper} is compiled"
