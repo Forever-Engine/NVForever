@@ -125,6 +125,10 @@ pub struct PhysState {
     /// drawn again after they had fallen): they enter no trigger by it
     /// ([`crate::script_trigger::objects_on_traps`], #10116).
     pub let_go_again: HashSet<u32>,
+    /// A co-op host's: guests' drops that came to rest where this game has no collision
+    /// loaded, for the traps there ([`crate::script_trigger::objects_on_traps`], #10933).
+    /// Taken by it.
+    pub fell_far: Vec<FellFar>,
     /// Loaded cells.
     pub cells: BTreeMap<PhysCell, LoadedCell>,
     /// The cell of every reference of the loaded cells, in the world or not (so a
@@ -318,6 +322,7 @@ impl PhysState {
             worldspace: 0,
             space: Space::Exterior,
             let_go_again: HashSet::new(),
+            fell_far: Vec::new(),
             cells: BTreeMap::new(),
             ref_cell: HashMap::new(),
             created: BTreeMap::new(),
@@ -632,6 +637,13 @@ pub struct LoadedCell {
     /// The landscape surface its terrain collides as (exterior squares with terrain):
     /// the LAND grid as stored or smoothed (`crate::smooth_terrain`).
     pub surface: Option<fnv_world::land_surface::Surface>,
+}
+
+/// A guest's drop lying where this game has no collision loaded ([`PhysState::fell_far`]).
+pub struct FellFar {
+    pub pose: RefPose,
+    /// Its model's collision objects, as its body would be built of them.
+    pub objects: Arc<Vec<fnv_collide::CollisionObject>>,
 }
 
 /// The collision of a reference created at run time (a dropped item).
@@ -2205,6 +2217,20 @@ impl PhysState {
     /// [engineering choice: not met yet].
     pub fn repose_ref(&mut self, ctx: &LoadCtx, id: u32, now: f64) {
         let Some(s) = ctx.sim.world.peek(FormId(id)) else { return };
+        // A made item moved from one cell to another (#10902): out of the loaded cells its
+        // collision goes, and in from a cell that is not loaded it gets one, which there was
+        // none to build again from.
+        if FormId(id).is_dynamic() && !fnv_game::ai::is_actor_base(ctx.sim.world.forms, s.base) {
+            let cell = Some(s).filter(|s| dropped::present(s)).and_then(|s| dropped::phys_cell(ctx.d.index, self.worldspace, self.space, s)).filter(|c| self.cells.contains_key(c));
+            if cell != self.ref_cell.get(&id).copied() {
+                let had = self.has_collision(id);
+                self.sync_created(ctx, id, false);
+                if !had || !self.has_collision(id) {
+                    self.repose_pending.remove(&id);
+                    return;
+                }
+            }
+        }
         let single = match self.created.get(&id) {
             Some(cb) => cb.local.filter(|_| cb.dynamic).map(|l| (l, 1.0)),
             None => self.placed_dynamic.get(&id).map(|p| (p.local, p.scale)),
@@ -2391,8 +2417,31 @@ impl PhysState {
             }
         }
         // A guest's drop that got no body here (far from the host) does not set off the
-        // trap it lies on when its cell loads later (`PhysWorld::will_have_fallen`).
-        self.world.not_fallen(id);
+        // trap it lies on when its cell loads later (`PhysWorld::will_have_fallen`): it does
+        // now, by its shapes alone (#10933).
+        if self.world.not_fallen(id) && cell.is_none() {
+            if let Some((s, (_, _, objects))) = s.and_then(|s| Some((s, self.created_objects(ctx, id, s).ok()?))) {
+                let objects = one_dynamic_body(&objects).map_or(objects, |o| Arc::new(vec![o]));
+                self.fell_far.push(FellFar { pose: RefPose { form_id: id, position: s.pos, rotation: ref_rotation(s.rot), scale: 1.0 }, objects });
+            }
+        }
+    }
+
+    /// The model a created reference is drawn with, its base without the model mods'
+    /// stand-in, and the model's collision objects; or what counts it as one without.
+    fn created_objects(&mut self, ctx: &LoadCtx, id: u32, s: &fnv_sim::world::RefState) -> Result<(String, FormId, prepare::Objects), &'static str> {
+        // The model it is drawn with: a missing mod-combination model leaves the plain one (#6087).
+        let original = ctx.sim.world.temporary_scene_base(s.base).map_or(s.base, |b| b.original);
+        let mods = ctx.data.map_or(s.extra.mods, |data| dropped::drawn_mods(ctx.d, original, s.extra.mods, |p| data.vfs.exists(p)));
+        let path = dropped::created_model_path(ctx.d, &ctx.sim.world, s.base, Some(FormId(id)), mods).ok_or("created_no_model")?;
+        let data = ctx.data.ok_or("awaiting_collision")?;
+        let mut times = LoadTimes::default();
+        let read = self.models.objects(data, &path, &mut times);
+        self.stats.times.add(&times);
+        match read {
+            Ok(o) if !o.is_empty() => Ok((path, original, o)),
+            _ => Err("created_without_collision"),
+        }
     }
 
     /// Created reference `id` is gone and its number may be another's by now (a co-op host
@@ -2463,24 +2512,10 @@ impl PhysState {
             }
             return false;
         }
-        // The model it is drawn with: a missing mod-combination model leaves the plain one (#6087).
-        let original = ctx.sim.world.temporary_scene_base(s.base).map_or(s.base, |b| b.original);
-        let mods = ctx.data.map_or(s.extra.mods, |data| dropped::drawn_mods(ctx.d, original, s.extra.mods, |p| data.vfs.exists(p)));
-        let Some(path) = dropped::created_model_path(ctx.d, &ctx.sim.world, s.base, Some(FormId(id)), mods) else {
-            *counts.entry("created_no_model").or_default() += 1;
-            return false;
-        };
-        let Some(data) = ctx.data else {
-            *counts.entry("awaiting_collision").or_default() += 1;
-            return false;
-        };
-        let mut times = LoadTimes::default();
-        let read = self.models.objects(data, &path, &mut times);
-        self.stats.times.add(&times);
-        let objects = match read {
-            Ok(o) if !o.is_empty() => o,
-            _ => {
-                *self.stats.counts.entry("created_without_collision").or_default() += 1;
+        let (path, original, objects) = match self.created_objects(ctx, id, s) {
+            Ok(m) => m,
+            Err(why) => {
+                *self.stats.counts.entry(why).or_default() += 1;
                 return false;
             }
         };
