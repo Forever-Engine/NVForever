@@ -73,6 +73,11 @@ final class MobileLauncher {
     private final AtomicBoolean updateCancel = new AtomicBoolean(false);
     private volatile HttpsURLConnection activeDownload;
     private int newsEpoch;
+    private String cachedShotB64;
+    private int cachedShotW;
+    private int cachedShotH;
+    private Bitmap cachedShotBitmap;
+    private boolean cachedShotValid;
     private final int bg, panel, card, button, gold, onGold, text, weak;
     private final Runnable tick = this::updateCountdown;
     private final Runnable checkGameExit = this::watchGameExit;
@@ -277,6 +282,9 @@ final class MobileLauncher {
         if (preview != null && wide) {
             addSavePreview(actions, preview, canPlay, true);
         }
+        if (preview == null) {
+            clearSavePreviewCache();
+        }
         try {
             switch (page) {
                 case HOME -> homePage();
@@ -296,21 +304,16 @@ final class MobileLauncher {
         fill.setCornerRadius(dp(8));
         box.setBackground(new RippleDrawable(ColorStateList.valueOf(0x30ffffff), fill, null));
         String shotB64 = preview.isNull("shotBase64") ? "" : preview.optString("shotBase64", "");
-        if (!shotB64.isEmpty()) {
-            try {
-                byte[] bytes = Base64.decode(shotB64, Base64.DEFAULT);
-                Bitmap bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.length);
-                if (bmp != null) {
-                    ImageView thumb = new ImageView(activity);
-                    thumb.setImageBitmap(bmp);
-                    thumb.setScaleType(ImageView.ScaleType.CENTER_CROP);
-                    LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(dp(84), dp(48));
-                    tlp.rightMargin = dp(8);
-                    box.addView(thumb, tlp);
-                }
-            } catch (IllegalArgumentException ignored) {
-                // Ignore malformed preview bytes and keep metadata visible.
-            }
+        int targetW = Math.max(1, dp(84));
+        int targetH = Math.max(1, dp(48));
+        Bitmap bmp = decodeSavePreviewBitmap(shotB64, targetW, targetH);
+        if (bmp != null) {
+            ImageView thumb = new ImageView(activity);
+            thumb.setImageBitmap(bmp);
+            thumb.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(dp(84), dp(48));
+            tlp.rightMargin = dp(8);
+            box.addView(thumb, tlp);
         }
         LinearLayout meta = column();
         String name = preview.optString("name", "Last save");
@@ -337,6 +340,45 @@ final class MobileLauncher {
             : new LinearLayout.LayoutParams(-1, -2);
         lp.setMargins(dp(4), dp(2), dp(4), dp(4));
         parent.addView(box, lp);
+    }
+
+    private void clearSavePreviewCache() {
+        cachedShotB64 = null;
+        cachedShotW = 0;
+        cachedShotH = 0;
+        cachedShotBitmap = null;
+        cachedShotValid = false;
+    }
+
+    private Bitmap decodeSavePreviewBitmap(String shotB64, int targetW, int targetH) {
+        if (shotB64.isEmpty() || shotB64.length() > ThumbnailBounds.MAX_ENCODED_CHARS) {
+            clearSavePreviewCache();
+            return null;
+        }
+        if (cachedShotValid && cachedShotW == targetW && cachedShotH == targetH && shotB64.equals(cachedShotB64)) {
+            return cachedShotBitmap;
+        }
+        cachedShotB64 = shotB64;
+        cachedShotW = targetW;
+        cachedShotH = targetH;
+        cachedShotBitmap = null;
+        cachedShotValid = true;
+        try {
+            byte[] bytes = Base64.decode(shotB64, Base64.DEFAULT);
+            BitmapFactory.Options bounds = new BitmapFactory.Options();
+            bounds.inJustDecodeBounds = true;
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.length, bounds);
+            int sampleSize = ThumbnailBounds.computeSampleSize(bounds.outWidth, bounds.outHeight, targetW, targetH);
+            if (sampleSize <= 0) {
+                return null;
+            }
+            BitmapFactory.Options decode = new BitmapFactory.Options();
+            decode.inSampleSize = sampleSize;
+            cachedShotBitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.length, decode);
+        } catch (IllegalArgumentException ignored) {
+            // Ignore malformed preview bytes and keep metadata visible.
+        }
+        return cachedShotBitmap;
     }
 
     private void gamePage() {

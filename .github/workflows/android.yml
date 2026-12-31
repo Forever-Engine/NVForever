@@ -63,8 +63,8 @@ jobs:
       - name: Loading handoff, gyro math, markdown, updater and thermal state controls
         shell: bash
         run: |
-          "$JAVA_HOME/bin/javac" -encoding UTF-8 -d "$RUNNER_TEMP/java-tests" android/app/src/main/java/org/nvforever/android/HandoffCoordinator.java android/app/src/main/java/org/nvforever/android/LoadingState.java android/app/src/main/java/org/nvforever/android/GyroMotion.java android/app/src/main/java/org/nvforever/android/PerformanceThermals.java android/app/src/main/java/org/nvforever/android/MarkdownParser.java android/app/src/main/java/org/nvforever/android/UpdatePolicy.java android/tests/HandoffCoordinatorTest.java android/tests/GyroMotionTest.java android/tests/AndroidPerformanceTest.java android/tests/MarkdownParserTest.java android/tests/UpdatePolicyTest.java
-          for control in HandoffCoordinatorTest GyroMotionTest AndroidPerformanceTest MarkdownParserTest UpdatePolicyTest; do
+          "$JAVA_HOME/bin/javac" -encoding UTF-8 -d "$RUNNER_TEMP/java-tests" android/app/src/main/java/org/nvforever/android/HandoffCoordinator.java android/app/src/main/java/org/nvforever/android/LoadingState.java android/app/src/main/java/org/nvforever/android/GyroMotion.java android/app/src/main/java/org/nvforever/android/PerformanceThermals.java android/app/src/main/java/org/nvforever/android/MarkdownParser.java android/app/src/main/java/org/nvforever/android/UpdatePolicy.java android/app/src/main/java/org/nvforever/android/ImportBudget.java android/app/src/main/java/org/nvforever/android/ThumbnailBounds.java android/tests/HandoffCoordinatorTest.java android/tests/GyroMotionTest.java android/tests/AndroidPerformanceTest.java android/tests/MarkdownParserTest.java android/tests/UpdatePolicyTest.java android/tests/ImportBudgetTest.java android/tests/ThumbnailBoundsTest.java
+          for control in HandoffCoordinatorTest GyroMotionTest AndroidPerformanceTest MarkdownParserTest UpdatePolicyTest ImportBudgetTest ThumbnailBoundsTest; do
             "$JAVA_HOME/bin/java" -cp "$RUNNER_TEMP/java-tests" "org.nvforever.android.$control"
           done
       - name: Independent native-window loading cover controls
