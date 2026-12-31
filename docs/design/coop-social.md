@@ -122,7 +122,10 @@ A refused action is dropped and counted (`Session::guard_stats`). A guest's stat
     before saving the inventory.
   - [design] The host repeats its drop assignments (`Made`) before the fresh
     sweep on a reconnect by the same guest run. A new run or a change of
-    player in that slot starts without the previous assignments.
+    player in that slot starts without the previous assignments. Only a guest
+    that agreed to the optional feature 10368 gets the repeat (see
+    coop-net-core.md). An older guest would answer it with a pickup and the
+    item could be lost, so it is told nothing again, as before.
   - [design] A guest's old player drops and NPC death drops stay in its solo
     save. Hide them while visiting so the player cannot take them into the
     inventory that goes back into that same save. On disconnect re-enable
@@ -138,7 +141,8 @@ A refused action is dropped and counted (`Session::guard_stats`). A guest's stat
     still change a saved item at the same number. After a load the host
     can reuse a drop number in either range. Until the new stream confirms
     a drop, its old copy stays hidden. A change of base retires the known
-    host copy and its collision. No new messages are needed.
+    host copy and its collision. No new message is needed, only feature 10368
+    for the repeated `Made`.
 
 ## One conversation per NPC (`nvf_play::coop_talk`)
 

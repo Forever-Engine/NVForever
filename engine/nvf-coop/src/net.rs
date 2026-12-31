@@ -148,6 +148,9 @@ pub const PARTY_BOX_VARS_FEATURE: u32 = features::PARTY_BOX_VARS;
 pub const REWARD_EARLY_FEATURE: u32 = features::REWARD_EARLY;
 /// Temporary scene placements with guest-local base identities.
 pub const SCENE_CLONES_FEATURE: u32 = features::SCENE_CLONES;
+/// Negotiated optional repeat of a guest's drop numbers after a stream restart
+/// (`engine/nvf-coop/features/drop-repeats.wire`, #10368).
+pub const DROP_REPEATS_FEATURE: u32 = features::DROP_REPEATS;
 
 pub const MAX_GUESTS: usize = 5;
 pub const SEND_HZ: u32 = 20;

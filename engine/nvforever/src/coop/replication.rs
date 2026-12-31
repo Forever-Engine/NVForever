@@ -1712,8 +1712,9 @@ fn host_side(coop: &mut Coop, sim: &mut nvf_play::sim::SimState, mut script: Opt
                 r.games_sent = None;
                 r.loot.stream_restarted(id);
                 // The fresh Item sweep names only the host number. First
-                // identify any original the guest might still have.
-                if let Some(drops) = r.drop_assignments.get(&id) {
+                // identify any original the guest might still have. An older guest
+                // would answer the repeat with a pickup and lose the item (#10368).
+                if let Some(drops) = r.drop_assignments.get(&id).filter(|_| link.supports_peer(id, nvf_coop::net::DROP_REPEATS_FEATURE)) {
                     for (&local, &host) in drops {
                         send_loose(link, &mut r.loose_out, Some(id), &Loose::Made { local, host });
                     }
@@ -6631,6 +6632,63 @@ mod tests {
         Link::new(session).unwrap()
     }
 
+    /// Datagrams between two sessions in this process: (to, from, bytes).
+    type Post = std::sync::Arc<std::sync::Mutex<Vec<(std::net::SocketAddr, std::net::SocketAddr, Vec<u8>)>>>;
+
+    struct PostBox {
+        at: std::net::SocketAddr,
+        post: Post,
+        /// A guest from before drop repeats. Its offer names a revision the host does not
+        /// have, which the host's selection treats the same as no entry at all.
+        older: bool,
+    }
+
+    impl nvf_coop::seam::Transport for PostBox {
+        fn send_to(&self, bytes: &[u8], to: std::net::SocketAddr) -> std::io::Result<usize> {
+            let mut sent = bytes.to_vec();
+            if self.older {
+                let mut entry = nvf_coop::net::DROP_REPEATS_FEATURE.to_le_bytes().to_vec();
+                entry.extend([1, 0, 0]); // revision 1, optional
+                if let Some(i) = sent.windows(entry.len()).position(|w| w == entry) {
+                    sent[i + 4] = 0xFF;
+                }
+            }
+            self.post.lock().unwrap().push((to, self.at, sent));
+            Ok(bytes.len())
+        }
+        fn recv_from(&mut self, buf: &mut [u8]) -> std::io::Result<Option<(usize, std::net::SocketAddr)>> {
+            let mut post = self.post.lock().unwrap();
+            let Some(i) = post.iter().position(|(to, _, _)| *to == self.at) else { return Ok(None) };
+            let (_, from, bytes) = post.remove(i);
+            buf[..bytes.len()].copy_from_slice(&bytes);
+            Ok(Some((bytes.len(), from)))
+        }
+        fn local_addr(&self) -> std::io::Result<std::net::SocketAddr> {
+            Ok(self.at)
+        }
+    }
+
+    /// A host's link with guest 1 let in and its stream full, so every answer about drops
+    /// stays in [`LooseOut`] to inspect.
+    fn full_link_to_guest(older: bool) -> Link {
+        let post = Post::default();
+        let at = |n: u8| std::net::SocketAddr::from(([10, 0, 0, n], 7777));
+        let secret = || Box::new(nvf_coop::seam::SharedSecret::new(7).unwrap());
+        let mut host = net::Session::host_on(Box::new(PostBox { at: at(1), post: post.clone(), older: false }), secret());
+        let mut guest = net::Session::join_on(Box::new(PostBox { at: at(2), post, older }), secret(), &[at(1)], 0, "Guest", 9);
+        let now = std::time::Instant::now();
+        guest.tick(now);
+        host.tick(now);
+        guest.tick(now);
+        assert_eq!(guest.id(), Some(1), "let in, an older build too");
+        assert_eq!(host.supports_peer(1, nvf_coop::net::DROP_REPEATS_FEATURE), !older);
+        for _ in 0..nvf_coop::rel::MAX_UNACKED {
+            assert!(host.send_reliable(Some(1), vec![0]));
+        }
+        assert!(!host.send_reliable(Some(1), vec![0]));
+        Link::new(host).unwrap()
+    }
+
     fn hear_drop(coop: &mut Coop, guest: &mut nvf_play::sim::SimState, id: FormId, values: &[Value]) {
         let changes: Vec<_> = values.iter().map(|v| Change { reference: id.0, value: v.clone() }).collect();
         for item in repl::pack_changes(&changes, ITEM) {
@@ -7203,11 +7261,7 @@ mod tests {
         let live = world_values(&host.world, id, false).unwrap();
 
         // A full reliable stream leaves the actual reply in LooseOut to inspect.
-        let link = pickup_link();
-        for _ in 0..nvf_coop::rel::MAX_UNACKED {
-            assert!(link.send_reliable(None, vec![0]));
-        }
-        server.link = Some(link);
+        server.link = Some(full_link_to_guest(false));
         server.peers.entry(1).or_default().samples.push_back((1.0, PlayerState::at(Place::Interior(1), [0.0; 3], 0.0)));
         server.repl.inbox.push(Event::RelReset { id: 1 });
         let _ = host_side(&mut server, &mut host, None, (None, None), None, 1.0);
@@ -7236,6 +7290,39 @@ mod tests {
         server.repl.inbox.push(Event::RelReset { id: 1 });
         let _ = host_side(&mut server, &mut host, None, (None, None), None, 2.0);
         assert!(server.repl.loose_out.waiting.is_empty());
+    }
+
+    /// A guest from before #10368 has retired the number it dropped under. It reads a second
+    /// Made as a pickup from before the host made the drop, and asks for the item: granted
+    /// near it, gone for everyone and in nobody's inventory. So the host repeats none to it.
+    #[test]
+    fn an_older_guest_is_sent_no_made_again_and_the_item_stays() {
+        for older in [true, false] {
+            let mut host = gun_world();
+            let mut server = Coop::new(String::new());
+            let local = GUEST_CREATED;
+            let drop = Loose::Dropped { local, base: GUN, count: 1, cell: 1, pos: [0.0; 3], rot: [0.0; 3], data: ItemData::default() };
+            host_loose(&drop_link(), &mut server.repl, (&mut server.checks, None, None), &mut host, 1, drop, 0.0);
+            let id = FormId(server.repl.refreshed[0]);
+            assert!(host.world.present(id));
+
+            server.link = Some(full_link_to_guest(older));
+            server.peers.entry(1).or_default().samples.push_back((1.0, PlayerState::at(Place::Interior(1), [0.0; 3], 0.0)));
+            server.repl.inbox.push(Event::RelReset { id: 1 });
+            let _ = host_side(&mut server, &mut host, None, (None, None), None, 1.0);
+            let told: Vec<Loose> = server.repl.loose_out.waiting.iter().filter_map(|(_, item)| repl::unpack_loose(item)).collect();
+            if older {
+                assert!(told.is_empty(), "{told:?}");
+            } else {
+                assert_eq!(told, [Loose::Made { local, host: id.0 }]);
+            }
+            // What an older guest does with each one it hears.
+            for l in told {
+                let Loose::Made { host: reference, .. } = l else { continue };
+                assert!(matches!(decide_take(&mut host, &mut checks::HostChecks::default(), false, reference, Ok(())), Take::Grant { .. }));
+            }
+            assert_eq!(host.world.present(id), older, "an older guest's answer to a repeat takes the item");
+        }
     }
 
     #[test]
