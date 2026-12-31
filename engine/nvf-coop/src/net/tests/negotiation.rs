@@ -373,6 +373,25 @@ fn acts_reach_only_the_guests_that_agreed_to_the_lane() {
 }
 
 #[test]
+fn lock_ownership_is_negotiated_separately_with_each_guest() {
+    for host_has in [true, false] {
+        let hub = Hub::new();
+        let mut host = Session::host_on(Box::new(hub.endpoint(addr(1))), Box::new(secret()));
+        let (mut new, mut old) = (guest(&hub, 2), guest(&hub, 3));
+        old.offer.without_feature(OWN_LOCKS_FEATURE);
+        if !host_has {
+            host.offer.without_feature(OWN_LOCKS_FEATURE);
+        }
+        let mut clock = Instant::now();
+        run(&mut [&mut host, &mut new, &mut old], &mut clock, Duration::from_millis(10), |s| welcomed(&s[1]) && welcomed(&s[2]));
+        assert_eq!(host.supports_peer(new.id().unwrap(), OWN_LOCKS_FEATURE), host_has);
+        assert_eq!(new.supports_peer(0, OWN_LOCKS_FEATURE), host_has);
+        assert!(!host.supports_peer(old.id().unwrap(), OWN_LOCKS_FEATURE));
+        assert!(!old.supports_peer(0, OWN_LOCKS_FEATURE));
+    }
+}
+
+#[test]
 fn mixed_lobby_supports_peer_distinguishes_patched_and_unpatched_guests() {
     let hub = Hub::new();
     let mut host = Session::host_on(Box::new(hub.endpoint(addr(1))), Box::new(secret()));
@@ -766,6 +785,57 @@ fn an_incompatible_restarting_host_can_still_explain_the_refusal() {
     assert_eq!(g.host_build, Some(build));
     g.handle(&encode(&Msg::Incompatible { proof, reason: Mismatch::Core }), addr(1), now);
     assert!(g.take_events().contains(&Event::Incompatible(Mismatch::Core)));
+}
+
+/// A kick held over the host's load meets a guest that rejoins with a numbered Hello
+/// (#9591, #10015): the answer that proves the host carries that Hello's number, and the
+/// kick ends the exchange for good.
+#[test]
+fn a_kick_held_over_a_load_ends_a_numbered_rejoin() {
+    // Split screen's hold: its guest is on this PC.
+    let local = |port| SocketAddr::from(([127, 0, 0, 1], port));
+    let hub = Hub::new();
+    let mut host = Session::host_on(Box::new(hub.endpoint(local(47_960))), Box::new(secret()));
+    let mut g = Session::join_on(Box::new(hub.endpoint(local(50_001))), Box::new(secret()), &[local(47_960)], 0, "Guest", 7);
+    let now = Instant::now();
+    g.tick(now);
+    host.tick(now);
+    g.tick(now);
+    assert_eq!(g.id(), Some(1));
+
+    // The host starts again for a load and still holds the kick.
+    host.sock_send(&Msg::Restarting, local(50_001));
+    drop(host);
+    let mut host = Session::host_on(Box::new(hub.endpoint(local(47_960))), Box::new(crate::seam::TogetherAdmission::new(Box::new(secret()))));
+    host.local_kick = Some((7, now + crate::stack::KICK_HOLD));
+    g.tick(now);
+    let round = g.exchange.round;
+    assert_ne!(round, 0);
+    assert!(g.take_events().contains(&Event::HostRestarting));
+    host.receive(now);
+
+    let mut buf = [0; 1500];
+    let (mut proved, mut kicked) = (0, 0);
+    while let Some((n, from)) = g.transport.recv_from(&mut buf).unwrap() {
+        if matches!(numbered_packet(&buf[..n]), Some((r, Msg::PasswordRequest { .. })) if r == round) {
+            proved += 1;
+        }
+        if matches!(decode(&buf[..n]), Some(Msg::Kicked { banned: false })) {
+            kicked += 1;
+        }
+        g.handle(&buf[..n], from, now);
+    }
+    assert_eq!((proved, kicked), (1, 1));
+    assert!(g.take_events().contains(&Event::Kicked { banned: false }));
+
+    // Nothing brings it back: no more Hello, and no slot on the host.
+    host.receive(now);
+    g.tick(now + HELLO_EVERY);
+    while let Some((n, _)) = host.transport.recv_from(&mut buf).unwrap() {
+        let msg = numbered_packet(&buf[..n]).map(|(_, msg)| msg).or_else(|| decode(&buf[..n]));
+        assert!(!matches!(msg, Some(Msg::Hello { .. })));
+    }
+    assert!(host.peers.is_empty());
 }
 
 #[test]

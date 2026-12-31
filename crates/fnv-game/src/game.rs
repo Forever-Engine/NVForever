@@ -3510,6 +3510,8 @@ pub struct Game<'a> {
     /// loaded cells or the data are not those they were read for ([`Game::active_refs`]).
     /// Not saved.
     pub(crate) placed_scripted: PlacedScripted<'a>,
+    /// The order each topic's lines are tried in, kept ([`Game::tried`]). Not saved.
+    pub(crate) tried_order: crate::dialogue::TriedOrder<'a>,
     /// References other than the player that a script put somewhere (MoveTo or a door) since the
     /// layer that moves actors last took them ([`Game::take_teleported`]): it has to
     /// start them again from where they are now. Not saved.
@@ -3846,7 +3848,7 @@ pub struct Game<'a> {
     pub npc_door_run: Option<crate::npc_doors::DoorRun>,
     /// By door (or any form): the placed references whose OnTriggerEnter blocks unlock it
     /// or set it open, read once from the scripts (`crate::npc_doors`, doors.md §5.5).
-    pub(crate) door_openers: std::sync::OnceLock<std::collections::HashMap<FormId, Vec<FormId>>>,
+    pub(crate) door_openers: std::sync::OnceLock<BTreeMap<FormId, Vec<FormId>>>,
     /// Reference events the engine reported outside a script run (a container menu
     /// opened or closed: OnOpen, OnClose), run at the start of the next frame with the
     /// world in place ([`Game::queue_ref_event`]).
@@ -5491,6 +5493,7 @@ impl<'a> Game<'a> {
             placed_effect_actors: None,
             moved: BTreeSet::new(),
             placed_scripted: PlacedScripted::default(),
+            tried_order: Default::default(),
             teleported: BTreeSet::new(),
             rotations: BTreeMap::new(),
             turned: BTreeSet::new(),
@@ -12880,25 +12883,35 @@ impl<'a> Game<'a> {
         }
         let outer = std::mem::replace(&mut self.condition_target, target);
         for c in conds {
-            let on = match c.run_on {
-                RunOn::Subject => subject,
-                RunOn::Target => target,
-                RunOn::Reference(r) => r.map(FormId),
-                // SetLinkedReference's link first, as GetLinkedRef reads it (#7058).
-                RunOn::LinkedReference => subject.and_then(|s| self.linked_ref(s)),
-                RunOn::CombatTarget => subject.and_then(|s| self.combat_target_of(s)),
-                RunOn::Other(_) => None,
-            };
+            let on = self.condition_runs_on(c, subject, target);
             let value = self.condition_value(c, on, label);
-            let rhs = match c.rhs {
-                Operand::Value(x) => x,
-                Operand::Global(Some(g)) => self.world.global(FormId(g)).map(|v| v as f64).unwrap_or(0.0),
-                Operand::Global(None) => 0.0,
-            };
+            let rhs = self.condition_operand(c);
             results.push(cond::CondResult { value, rhs, passed: c.cmp.test(value, rhs), or: c.or, on: on.map(|f| f.0) });
         }
         self.condition_target = outer;
         results
+    }
+
+    /// The reference a condition runs on (`None`: nothing to run on).
+    pub(crate) fn condition_runs_on(&self, c: &Condition, subject: Option<FormId>, target: Option<FormId>) -> Option<FormId> {
+        match c.run_on {
+            RunOn::Subject => subject,
+            RunOn::Target => target,
+            RunOn::Reference(r) => r.map(FormId),
+            // SetLinkedReference's link first, as GetLinkedRef reads it (#7058).
+            RunOn::LinkedReference => subject.and_then(|s| self.linked_ref(s)),
+            RunOn::CombatTarget => subject.and_then(|s| self.combat_target_of(s)),
+            RunOn::Other(_) => None,
+        }
+    }
+
+    /// What a condition's value is compared with now.
+    pub(crate) fn condition_operand(&self, c: &Condition) -> f64 {
+        match c.rhs {
+            Operand::Value(x) => x,
+            Operand::Global(Some(g)) => self.world.global(FormId(g)).map(|v| v as f64).unwrap_or(0.0),
+            Operand::Global(None) => 0.0,
+        }
     }
 
     /// The buttons of a message (indices in record order) whose conditions fail when it

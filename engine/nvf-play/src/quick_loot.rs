@@ -114,6 +114,12 @@ static TOOK: AtomicBool = AtomicBool::new(false);
 /// Activate would ([`take_full_request`]).
 static FULL: AtomicBool = AtomicBool::new(false);
 
+/// Quick Loot on for the rest of this process, as its settings row turns it on.
+#[cfg(test)]
+pub(crate) fn switch_on_for_tests() {
+    ON.store(true, Ordering::Relaxed);
+}
+
 /// Whether the Quick Loot list shows and has Activate, Wait, Ready Item and the mouse wheel:
 /// the systems that read those leave them alone while it does (set in `PlaySet::Activation`;
 /// the input systems before it see the last frame's).

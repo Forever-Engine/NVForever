@@ -1353,6 +1353,18 @@ fn a_stack_that_goes_hands_the_selection_to_the_next_row_in_a_tag_sorted_list() 
     assert_eq!(m.selected[Side::Player as usize], 0);
 }
 
+/// #10070: the shares a controller's triggers (25) and bumpers (10) move "How many?" by, to
+/// the nearest unit, at least one, down with a minus.
+#[test]
+fn a_share_of_the_most_is_at_least_one_unit() {
+    let shares = |most| [25, 10, -25, -10].map(|p| quantity_share(most, p));
+    assert_eq!(shares(200), [50, 20, -50, -20]);
+    assert_eq!(shares(18), [5, 2, -5, -2]);
+    assert_eq!(shares(4), [1, 1, -1, -1]);
+    assert_eq!(shares(1), [1, 1, -1, -1]);
+    assert_eq!(shares(i32::MAX)[0], 536_870_912);
+}
+
 #[test]
 fn stacks_of_more_than_five_ask_how_many() {
     let f = fixture();
@@ -1376,6 +1388,13 @@ fn stacks_of_more_than_five_ask_how_many() {
     assert_eq!(m.quantity.unwrap().amount, 1);
     m.apply(&mut w, Command::AmountStep(QUANTITY_JUMP));
     m.apply(&mut w, Command::AmountStep(1));
+    assert_eq!(m.quantity.unwrap().amount, 12);
+    // A controller's shares of the 200 (#10070).
+    m.apply(&mut w, Command::AmountStep(quantity_share(200, 25)));
+    m.apply(&mut w, Command::AmountStep(quantity_share(200, 10)));
+    assert_eq!(m.quantity.unwrap().amount, 82);
+    m.apply(&mut w, Command::AmountStep(quantity_share(200, -25)));
+    m.apply(&mut w, Command::AmountStep(quantity_share(200, -10)));
     assert_eq!(m.quantity.unwrap().amount, 12);
     let a = m.apply(&mut w, Command::AmountOk);
     assert!(a.changed && !a.close);
