@@ -84,6 +84,8 @@
 //!   - should player 2's window have the focus all the same, its game hands it straight
 //!     back to player 1's window, the next frame ([`p2_give_focus_back`]; a program may give
 //!     the focus away while it holds it).
+//!   - when another program takes the focus, what player 2's controller held is let go in
+//!     the relay ([`p1_watch_focus`]), as player 1's own is (nvf-play `pad/focus.rs`).
 //! - **Player 2's start** ([`start_p2`]): its command line is player 1's as acted on
 //!   ([`p2_args`]; a game started with no arguments has its `--play` only there), its own
 //!   console goes to `split\p2-console.txt`, so what it says before its log is up is kept,
@@ -295,6 +297,12 @@ pub struct PadState {
 }
 
 impl PadState {
+    /// Every button up and every axis at rest; still the same controller.
+    fn let_go(&mut self) {
+        self.buttons = Default::default();
+        self.axes = Default::default();
+    }
+
     pub fn encode(&self) -> Vec<u8> {
         let mut b = MAGIC.to_vec();
         b.push(u8::from(self.connected));
@@ -1208,8 +1216,7 @@ fn p1_route_pads(
                     if r.p2 == Some(c.gamepad) {
                         r.p2 = None;
                         r.state.connected = false;
-                        r.state.buttons = Default::default();
-                        r.state.axes = Default::default();
+                        r.state.let_go();
                         say("Player 2's controller unplugged".to_string(), tr("Player 2's controller unplugged").to_string());
                     } else if r.p1 == Some(c.gamepad) {
                         r.p1 = None;
@@ -1341,8 +1348,15 @@ fn p1_watch_focus(mut p1: ResMut<P1>, windows: Query<&Window, With<PrimaryWindow
         info!("split: focus: player 1's window has it (the keyboard, mouse and controllers reach this game)");
     } else {
         let fg = foreground_window();
-        let whose = if fg.is_some() && fg == p1.p2_hwnd { "player 2's window (which gives it back)" } else { "another program's window" };
+        let given_back = fg.is_some() && fg == p1.p2_hwnd;
+        let whose = if given_back { "player 2's window (which gives it back)" } else { "another program's window" };
         info!("split: focus: player 1's window lost it to {whose}");
+        // Nothing more is told of player 2's controller while the focus is away: what it
+        // held is let go in player 2's game too, as this game lets go of its own (nvf-play
+        // `pad/focus.rs`, #10909).
+        if !given_back {
+            p1.pads.state.let_go();
+        }
     }
 }
 
@@ -2998,8 +3012,12 @@ mod tests {
         let mut s = PadState { name: "Xbox Wireless Controller".into(), vendor: Some(0x045E), product: None, connected: true, ..default() };
         s.buttons[0] = 1.0;
         s.axes[3] = -0.25;
-        assert_eq!(PadState::decode(&s.encode()), Some(s));
+        assert_eq!(PadState::decode(&s.encode()), Some(s.clone()));
         assert_eq!(PadState::decode(b"XXXX"), None);
+        // The focus gone to another program (#10909): the same controller, nothing held.
+        s.let_go();
+        let still = PadState { name: s.name.clone(), vendor: s.vendor, connected: true, ..default() };
+        assert_eq!(PadState::decode(&s.encode()), Some(still));
         // A name that is too long is cut at a character, never in the middle of one.
         let long = PadState { name: "\u{e9}".repeat(100), connected: true, ..default() };
         let back = PadState::decode(&long.encode()).expect("the cut name still decodes");

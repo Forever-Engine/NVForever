@@ -18,6 +18,13 @@ the crosshair. The game does not stop for it.
 | Wait (T) | opens the full container or pickpocket menu, as Activate would without Quick Loot |
 | mouse wheel | moves the selection (up moves it up) |
 
+The keys are the player's own bindings. A press that takes never opens the menu too, on any
+key: only the next press, on the emptied container, does. With Activate moved off E the
+container and pickpocket menus also close on the player's Activate key, as they do on E and
+Tab [design, #10963], so a press too many opens and closes the menu as it does by default. A
+key those menus use themselves (W, A, S, D, R, Space, Enter, the arrows and the like) keeps
+its use there, and with a controller B closes them (`menu.rs::activate_closes`).
+
 Empty containers, bodies and pockets are not shown in Quick Loot; they fall back to the
 native crosshair prompt (`[Empty]` on containers and bodies via `activate::holds_nothing`;
 pockets show the plain pickpocket prompt without `[Empty]`), so Activate still opens an

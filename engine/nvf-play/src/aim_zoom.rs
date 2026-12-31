@@ -94,6 +94,13 @@ impl AimZoom {
         self.base
     }
 
+    /// The vertical fields of view (radians) of the view unzoomed and once it is zoomed all the
+    /// way for the aim, whatever part of the way it is now. `None` with no gun aimed.
+    pub fn aimed_view(&self) -> Option<(f32, f32)> {
+        let (base, sight) = self.base.zip(self.sight)?;
+        Some((base, base + (sight - base) * self.main))
+    }
+
     /// How far the view is zoomed for the aim, eased as the field of view moves
     /// ([`zoom_share`] of [`AimZoom::blend`]): 0 unzoomed, 1 at the full zoom. The look's
     /// Aim Sensitivity follows it (`crate::player::aim_scale`).

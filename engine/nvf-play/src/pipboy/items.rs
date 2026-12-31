@@ -784,10 +784,9 @@ pub fn draw(
     }
     // The mod menu in place of the page's body (`super::item_mod`).
     if let Some(s) = modding.0.as_ref() {
-        let chosen = s.selected.checked_sub(1).and_then(|i| s.offer.choices.get(i));
-        let desc = chosen.zip(forms.as_mut()).map(|(ch, f)| f.text(ch.item.0).description.clone());
+        let desc = forms.as_mut().and_then(|f| super::item_mod::description(s, |id| f.text(id.0).description.clone()));
         let mut c = Ctx::new(&mut kit, data.as_deref(), &mut images, formats.as_deref(), &glyphs);
-        let line = format!("mod menu: {}", frame::hints_line(&super::item_mod::menu_hints(s)));
+        let line = format!("mod menu: {}", frame::hints_line(&super::item_mod::menu_hints()));
         if *logged != line {
             info!("pipboy hints: {line}");
             *logged = line;
