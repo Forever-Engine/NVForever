@@ -381,6 +381,7 @@ mod shared_table_tests {
         ("vanity-camera-swing-x", "Gameplay"),
         ("vanity-camera-swing-y", "Gameplay"),
         ("vanity-camera-distance", "Gameplay"),
+        ("camera-recoil", "Gameplay"),
         ("gore-shake", "Gameplay"),
         ("real-terminals", "Gameplay"),
         ("advanced-movement", "Gameplay"),
@@ -418,7 +419,6 @@ mod shared_table_tests {
         ("quick-loot-value-per-weight", "Gameplay"),
         ("quick-view", "Gameplay"),
         ("quick-view-show", "Gameplay"),
-        ("quick-view-detail", "Gameplay"),
         ("music", "Gameplay"),
         ("voice", "Gameplay"),
         ("dialogue-look", "Gameplay"),
@@ -974,7 +974,7 @@ mod shared_table_tests {
         assert_eq!(keys(&list, &l, "Controls")[..9], ["[Input]", "@device", "button-style", "@automatic-input", "@rumble", "@hold-time", "@double-tap", "@combo-window", ""]);
         assert_eq!(
             keys(&list, &l, NVF_FEATURES_TAB),
-            ["[Advanced Movement]", "advanced-movement", "movement-weight", "", "[Gameplay]", "movement-inertia", "weapon-handling", "advanced-recoil", "sprint", "sprint-ap-combat-only", "poker-tables", "PipBoyGlance", "pipboy-glance-size-first-person", "pipboy-glance-size-third-person", "real-terminals", "", "[Visual Only]", "weapon-inertia", "animation-smoothing", "camera-motion", "third-person-motion", "third-person-head-look", "third-person-diagonal", "third-person-lean", "third-person-lag", "third-person-turn-sway", "third-person-head-bob", "third-person-interior-drop", "npc-diagonal-movement", "", "[World Interaction]", "grass-fire", "light-campfires", "seamless-doors", "seamless-door-transition", "", "[Quick Loot]", "quick-loot", "quick-loot-scale", "quick-loot-background", "quick-loot-weight", "quick-loot-value", "quick-loot-value-per-weight", "", "[Quick View]", "quick-view", "quick-view-show", "quick-view-detail"]
+            ["[Advanced Movement]", "advanced-movement", "movement-weight", "", "[Gameplay]", "movement-inertia", "weapon-handling", "advanced-recoil", "sprint", "sprint-ap-combat-only", "poker-tables", "PipBoyGlance", "pipboy-glance-size-first-person", "pipboy-glance-size-third-person", "real-terminals", "", "[Visual Only]", "weapon-inertia", "animation-smoothing", "camera-motion", "third-person-motion", "third-person-head-look", "third-person-diagonal", "third-person-lean", "third-person-lag", "third-person-turn-sway", "third-person-head-bob", "third-person-interior-drop", "npc-diagonal-movement", "", "[World Interaction]", "grass-fire", "light-campfires", "seamless-doors", "seamless-door-transition", "", "[Quick Loot]", "quick-loot", "quick-loot-scale", "quick-loot-background", "quick-loot-weight", "quick-loot-value", "quick-loot-value-per-weight", "", "[Quick View]", "quick-view", "quick-view-show"]
         );
         assert_eq!(keys(&list, &l, "Debug"), ["overlay", "hit-markers", "god-mode", "navmesh", "terrain-wireframe", "phys-step-off-chain", "lip-sync", "head-tracking", "foot-ik", "sky-clock", "child-world-door-handoff", "deferred-present"]);
         assert_eq!(keys(&list, &l, COOP_TAB), ["coop", "coop-connection", "coop-router-port", "coop-relay", "name-tags", "name-tag-near", "name-tag-far", "coop-voice", "coop-voice-input", "coop-voice-mode", "coop-voice-threshold", "coop-voice-mic", "coop-voice-volume", "coop-skip-scenes"]);
@@ -1425,7 +1425,7 @@ mod android_profile_tests {
         assert_eq!(keys(&list, &l, "Controls")[..9], ["[Input]", "@device", "button-style", "@automatic-input", "@rumble", "@hold-time", "@double-tap", "@combo-window", ""]);
         assert_eq!(
             keys(&list, &l, NVF_FEATURES_TAB),
-            ["[Advanced Movement]", "advanced-movement", "movement-weight", "", "[Gameplay]", "movement-inertia", "weapon-handling", "advanced-recoil", "sprint", "sprint-ap-combat-only", "poker-tables", "PipBoyGlance", "pipboy-glance-size-first-person", "pipboy-glance-size-third-person", "real-terminals", "", "[Visual Only]", "weapon-inertia", "animation-smoothing", "camera-motion", "third-person-motion", "third-person-head-look", "third-person-diagonal", "third-person-lean", "third-person-lag", "third-person-turn-sway", "third-person-head-bob", "third-person-interior-drop", "npc-diagonal-movement", "", "[World Interaction]", "grass-fire", "light-campfires", "seamless-doors", "seamless-door-transition", "", "[Quick Loot]", "quick-loot", "quick-loot-scale", "quick-loot-background", "quick-loot-weight", "quick-loot-value", "quick-loot-value-per-weight", "", "[Quick View]", "quick-view", "quick-view-show", "quick-view-detail"]
+            ["[Advanced Movement]", "advanced-movement", "movement-weight", "", "[Gameplay]", "movement-inertia", "weapon-handling", "advanced-recoil", "sprint", "sprint-ap-combat-only", "poker-tables", "PipBoyGlance", "pipboy-glance-size-first-person", "pipboy-glance-size-third-person", "real-terminals", "", "[Visual Only]", "weapon-inertia", "animation-smoothing", "camera-motion", "third-person-motion", "third-person-head-look", "third-person-diagonal", "third-person-lean", "third-person-lag", "third-person-turn-sway", "third-person-head-bob", "third-person-interior-drop", "npc-diagonal-movement", "", "[World Interaction]", "grass-fire", "light-campfires", "seamless-doors", "seamless-door-transition", "", "[Quick Loot]", "quick-loot", "quick-loot-scale", "quick-loot-background", "quick-loot-weight", "quick-loot-value", "quick-loot-value-per-weight", "", "[Quick View]", "quick-view", "quick-view-show"]
         );
         assert_eq!(keys(&list, &l, "Debug"), ["overlay", "hit-markers", "god-mode", "navmesh", "terrain-wireframe", "phys-step-off-chain", "lip-sync", "head-tracking", "foot-ik", "sky-clock", "child-world-door-handoff", "deferred-present"]);
         assert_eq!(keys(&list, &l, COOP_TAB), ["coop", "coop-connection", "coop-router-port", "coop-relay", "name-tags", "name-tag-near", "name-tag-far", "coop-voice", "coop-voice-input", "coop-voice-mode", "coop-voice-threshold", "coop-voice-mic", "coop-voice-volume", "coop-skip-scenes"]);

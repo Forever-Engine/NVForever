@@ -11,9 +11,10 @@ use super::charts::{
     VectorLayer, AMBER, BAD, GOOD, LIGHT,
 };
 use super::model::{
-    group_cm_at_25m, ArmorView, ConsumableKind, ConsumableView, CraftView, MiscView,
-    QuickViewModel, ViewMode, WeaponCalc, WeaponView,
+    group_cm_at_25m, ArmorView, BonusRow, ConsumableKind, ConsumableView, CraftView, MiscView,
+    QuickViewModel, ViewMode, WeaponCalc, WeaponImpact, WeaponView,
 };
+use fnv_combat::damage::AttackKind;
 use crate::quick_loot::{ink_width, Bar, Fonts, Ink, Laid, Piece, Which};
 use bevy::prelude::*;
 
@@ -597,28 +598,30 @@ fn layout_weapon(v: &WeaponView, mode: ViewMode, fonts: &Fonts, max_w: f32) -> L
                     row_with_delta("Mag damage", cand.mag_damage, eq.map(|e| e.mag_damage), "", true),
                 ]));
             }
-            // Accuracy segment (only if spread differs from equipped, or standalone)
-            let hip_d = eq.map_or(0.0, |e| cand.hip_spread_deg - e.hip_spread_deg);
-            let aim_d = eq.map_or(0.0, |e| cand.aim_spread_deg - e.aim_spread_deg);
-            if hip_d.abs() >= 0.01 || aim_d.abs() >= 0.01 {
-                let mut acc_rows = Vec::new();
-                if hip_d.abs() >= 0.01 {
-                    acc_rows.push(MasterRow::kv(
-                        "Hip spread",
-                        format!("{:.2} deg ({hip_d:+.2})", cand.hip_spread_deg),
-                        Ink::Hud,
-                        ink_for_delta(hip_d, false),
-                    ));
+            // Accuracy segment (only when both weapons are guns and spread differs)
+            if cand.kind == AttackKind::Gun && eq.is_none_or(|e| e.kind == AttackKind::Gun) {
+                let hip_d = eq.map_or(0.0, |e| cand.hip_spread_deg - e.hip_spread_deg);
+                let aim_d = eq.map_or(0.0, |e| cand.aim_spread_deg - e.aim_spread_deg);
+                if hip_d.abs() >= 0.01 || aim_d.abs() >= 0.01 {
+                    let mut acc_rows = Vec::new();
+                    if hip_d.abs() >= 0.01 {
+                        acc_rows.push(MasterRow::kv(
+                            "Hip spread",
+                            format!("{:.2} deg ({hip_d:+.2})", cand.hip_spread_deg),
+                            Ink::Hud,
+                            ink_for_delta(hip_d, false),
+                        ));
+                    }
+                    if aim_d.abs() >= 0.01 {
+                        acc_rows.push(MasterRow::kv(
+                            "Aim spread",
+                            format!("{:.2} deg ({aim_d:+.2})", cand.aim_spread_deg),
+                            Ink::Hud,
+                            ink_for_delta(aim_d, false),
+                        ));
+                    }
+                    left_groups.push(MasterGroup::plain(acc_rows));
                 }
-                if aim_d.abs() >= 0.01 {
-                    acc_rows.push(MasterRow::kv(
-                        "Aim spread",
-                        format!("{:.2} deg ({aim_d:+.2})", cand.aim_spread_deg),
-                        Ink::Hud,
-                        ink_for_delta(aim_d, false),
-                    ));
-                }
-                left_groups.push(MasterGroup::plain(acc_rows));
             }
 
             let bonus_d = eq.map_or(0.0, |e| cand.crit_bonus.round() - e.crit_bonus.round());
@@ -645,7 +648,18 @@ fn layout_weapon(v: &WeaponView, mode: ViewMode, fonts: &Fonts, max_w: f32) -> L
                     "WEAPON",
                     vec![
                         MasterRow::kv("Fire rate", format!("{:.1} / s", cand.fire_rate), Ink::Hud, Ink::Light),
-                        MasterRow::kv("Magazine", if cand.clip_size > 0 { format!("{} rounds", cand.clip_size) } else { "Melee".into() }, Ink::Hud, Ink::Light),
+                        MasterRow::kv(
+                            "Magazine",
+                            if cand.clip_size > 0 {
+                                format!("{} rounds", cand.clip_size)
+                            } else if cand.is_thrown {
+                                "Thrown".into()
+                            } else {
+                                "Melee".into()
+                            },
+                            Ink::Hud,
+                            Ink::Light,
+                        ),
                         MasterRow::kv("Reload", if cand.clip_size > 0 { format!("{:.2} s", cand.reload_time) } else { "--".into() }, Ink::Hud, Ink::Light),
                         MasterRow::kv("AP cost", format!("{:.0}", cand.ap_cost), Ink::Hud, Ink::Light),
                     ],
@@ -676,36 +690,173 @@ fn layout_weapon(v: &WeaponView, mode: ViewMode, fonts: &Fonts, max_w: f32) -> L
     }
 }
 
+/// Build trimmed Hover segments (`[Normal..Crit chance]` | `[Burst DPS, Sustained DPS]` |
+/// `[Mag damage]` | `[Hip spread, Aim spread]`) for any `WeaponImpact` (armor or consumable).
+/// When `signed_deltas` is true (consumables), shows `+N`/`-N`; when false (armor), shows new values.
+fn weapon_impact_hover_segments(
+    impact: &WeaponImpact,
+    signed_deltas: bool,
+) -> Vec<Vec<(String, String, Ink)>> {
+    let (b, a) = (&impact.before, &impact.after);
+    let mut segs = Vec::new();
+
+    let mut s1 = Vec::new();
+    for (lbl, bv, av, suf) in [
+        ("Normal", b.normal, a.normal, ""),
+        ("Critical", b.critical, a.critical, ""),
+        ("Sneak", b.sneak, a.sneak, ""),
+        ("Crit chance", b.crit_chance, a.crit_chance, "%"),
+    ] {
+        let d = av.round() - bv.round();
+        if d.abs() >= 0.5 {
+            let val = if signed_deltas {
+                let u = if suf == "%" { " pts" } else { "" };
+                format!("{d:+.0}{u}")
+            } else {
+                format!("{}{suf}", fmt_num(av))
+            };
+            s1.push((lbl.into(), val, ink_for_delta(d, true)));
+        }
+    }
+    if !s1.is_empty() {
+        segs.push(s1);
+    }
+
+    let mut s2 = Vec::new();
+    for (lbl, bv, av) in [("Burst DPS", b.burst_dps, a.burst_dps), ("Sustained DPS", b.sustained_dps, a.sustained_dps)] {
+        let d = av.round() - bv.round();
+        if d.abs() >= 0.5 {
+            let val = if signed_deltas { format!("{d:+.0}") } else { fmt_num(av) };
+            s2.push((lbl.into(), val, ink_for_delta(d, true)));
+        }
+    }
+    if !s2.is_empty() {
+        segs.push(s2);
+    }
+
+    if a.clip_size > 0 {
+        let md = a.mag_damage.round() - b.mag_damage.round();
+        if md.abs() >= 0.5 {
+            let val = if signed_deltas { format!("{md:+.0}") } else { fmt_num(a.mag_damage) };
+            segs.push(vec![("Mag damage".into(), val, ink_for_delta(md, true))]);
+        }
+    }
+
+    if a.kind == AttackKind::Gun {
+        let mut s4 = Vec::new();
+        let hd = a.hip_spread_deg - b.hip_spread_deg;
+        if hd.abs() >= 0.01 {
+            let val = if signed_deltas { format!("{hd:+.2} deg") } else { format!("{:.2} deg", a.hip_spread_deg) };
+            s4.push(("Hip spread".into(), val, ink_for_delta(hd, false)));
+        }
+        let ad = a.aim_spread_deg - b.aim_spread_deg;
+        if ad.abs() >= 0.01 {
+            let val = if signed_deltas { format!("{ad:+.2} deg") } else { format!("{:.2} deg", a.aim_spread_deg) };
+            s4.push(("Aim spread".into(), val, ink_for_delta(ad, false)));
+        }
+        if !s4.is_empty() {
+            segs.push(s4);
+        }
+    }
+
+    segs
+}
+
+/// Build trimmed Master Panel left-column groups for any `WeaponImpact`, preserving Weapon
+/// Inspect's canonical segment order and separators.
+fn weapon_impact_master_groups(impact: &WeaponImpact) -> Vec<MasterGroup> {
+    let (b, a) = (&impact.before, &impact.after);
+    let mut groups = Vec::new();
+
+    let mut s1 = Vec::new();
+    for (lbl, bv, av, suf) in [
+        ("Normal", b.normal, a.normal, ""),
+        ("Critical", b.critical, a.critical, ""),
+        ("Sneak", b.sneak, a.sneak, ""),
+        ("Crit chance", b.crit_chance, a.crit_chance, "%"),
+    ] {
+        let d = av.round() - bv.round();
+        if d.abs() >= 0.5 {
+            s1.push(MasterRow::kv(lbl, fmt_value_with_delta(av, d, suf), Ink::Hud, ink_for_delta(d, true)));
+        }
+    }
+    if !s1.is_empty() {
+        groups.push(MasterGroup::plain(s1));
+    }
+
+    let mut s2 = Vec::new();
+    for (lbl, bv, av) in [("Burst DPS", b.burst_dps, a.burst_dps), ("Sustained DPS", b.sustained_dps, a.sustained_dps)] {
+        let d = av.round() - bv.round();
+        if d.abs() >= 0.5 {
+            s2.push(MasterRow::kv(lbl, fmt_value_with_delta(av, d, ""), Ink::Hud, ink_for_delta(d, true)));
+        }
+    }
+    if !s2.is_empty() {
+        groups.push(MasterGroup::plain(s2));
+    }
+
+    if a.clip_size > 0 {
+        let md = a.mag_damage.round() - b.mag_damage.round();
+        if md.abs() >= 0.5 {
+            groups.push(MasterGroup::plain(vec![MasterRow::kv(
+                "Mag damage",
+                fmt_value_with_delta(a.mag_damage, md, ""),
+                Ink::Hud,
+                ink_for_delta(md, true),
+            )]));
+        }
+    }
+
+    if a.kind == AttackKind::Gun {
+        let mut s4 = Vec::new();
+        let hd = a.hip_spread_deg - b.hip_spread_deg;
+        if hd.abs() >= 0.01 {
+            s4.push(MasterRow::kv("Hip spread", format!("{:.2} deg ({hd:+.2})", a.hip_spread_deg), Ink::Hud, ink_for_delta(hd, false)));
+        }
+        let ad = a.aim_spread_deg - b.aim_spread_deg;
+        if ad.abs() >= 0.01 {
+            s4.push(MasterRow::kv("Aim spread", format!("{:.2} deg ({ad:+.2})", a.aim_spread_deg), Ink::Hud, ink_for_delta(ad, false)));
+        }
+        if !s4.is_empty() {
+            groups.push(MasterGroup::plain(s4));
+        }
+    }
+
+    groups
+}
+
+fn bonus_rows_to_master(rows: &[BonusRow]) -> Vec<MasterRow> {
+    rows.iter()
+        .map(|r| {
+            let d = r.after - r.before;
+            MasterRow::kv(&r.label, fmt_value_with_delta(r.after, d, r.suffix), Ink::Hud, ink_for_delta(d, r.higher_is_better))
+        })
+        .collect()
+}
+
+fn bonus_rows_to_hover_delta(rows: &[BonusRow]) -> Vec<(String, String, Ink)> {
+    rows.iter()
+        .map(|r| {
+            let d = r.after - r.before;
+            (r.label.clone(), format!("{d:+.0}{}", r.suffix), ink_for_delta(d, r.higher_is_better))
+        })
+        .collect()
+}
+
 fn layout_armor(v: &ArmorView, mode: ViewMode, fonts: &Fonts, max_w: f32) -> Laid {
     let wt_label = if v.is_headwear { "Headwear weight" } else { "Armor weight" };
 
     match mode {
         ViewMode::Hover => {
             // Titleless Hover in canonical Master Panel order:
-            // [Crit chance] | [Burst DPS, Sustained DPS] | [Mag damage] | [Total DT] | [Bonuses] | [Weight]
+            // [Weapon impacts] | [Total DT, Bonuses, Weight]
             let w = 310.0f32.min(max_w);
             let mut c = Canvas::new(fonts, w);
             let mut y = 34.0;
             let mut segments: Vec<Vec<(String, String, Ink)>> = Vec::new();
 
             if let Some(we) = &v.with_weapon {
-                let cd = we.crit_after.round() - we.crit_before.round();
-                segments.push(vec![(
-                    "Crit chance".into(),
-                    format!("{}%", fmt_num(we.crit_after)),
-                    ink_for_delta(cd, true),
-                )]);
-                segments.push(vec![
-                    ("Burst DPS".into(), fmt_num(we.burst_after), ink_for_delta(we.burst_after.round() - we.burst_before.round(), true)),
-                    ("Sustained DPS".into(), fmt_num(we.sustained_after), ink_for_delta(we.sustained_after.round() - we.sustained_before.round(), true)),
-                ]);
-                if we.has_mag {
-                    segments.push(vec![(
-                        "Mag damage".into(),
-                        fmt_num(we.mag_after),
-                        ink_for_delta(we.mag_after.round() - we.mag_before.round(), true),
-                    )]);
-                }
+                segments.extend(weapon_impact_hover_segments(we, false));
             }
 
             let mut gear_seg = vec![(
@@ -740,32 +891,9 @@ fn layout_armor(v: &ArmorView, mode: ViewMode, fonts: &Fonts, max_w: f32) -> Lai
             c.finish_balanced(y)
         }
         ViewMode::Inspect => {
-            // Canonical Master Panel Inspect:
-            // Left: [Crit chance] | [Burst DPS, Sustained DPS] | [Mag damage] | [Total DT] | [Bonuses]
             let mut left_groups = Vec::new();
             if let Some(we) = &v.with_weapon {
-                let cd = we.crit_after.round() - we.crit_before.round();
-                left_groups.push(MasterGroup::plain(vec![MasterRow::kv(
-                    "Crit chance",
-                    fmt_value_with_delta(we.crit_after, cd, "%"),
-                    Ink::Hud,
-                    ink_for_delta(cd, true),
-                )]));
-                let bd = we.burst_after.round() - we.burst_before.round();
-                let sd = we.sustained_after.round() - we.sustained_before.round();
-                left_groups.push(MasterGroup::plain(vec![
-                    MasterRow::kv("Burst DPS", fmt_value_with_delta(we.burst_after, bd, ""), Ink::Hud, ink_for_delta(bd, true)),
-                    MasterRow::kv("Sustained DPS", fmt_value_with_delta(we.sustained_after, sd, ""), Ink::Hud, ink_for_delta(sd, true)),
-                ]));
-                if we.has_mag {
-                    let md = we.mag_after.round() - we.mag_before.round();
-                    left_groups.push(MasterGroup::plain(vec![MasterRow::kv(
-                        "Mag damage",
-                        fmt_value_with_delta(we.mag_after, md, ""),
-                        Ink::Hud,
-                        ink_for_delta(md, true),
-                    )]));
-                }
+                left_groups.extend(weapon_impact_master_groups(we));
             }
             let dt_d = v.total_dt_after - v.total_dt_before;
             left_groups.push(MasterGroup::plain(vec![MasterRow::kv(
@@ -775,33 +903,21 @@ fn layout_armor(v: &ArmorView, mode: ViewMode, fonts: &Fonts, max_w: f32) -> Lai
                 ink_for_delta(dt_d, true),
             )]));
             if !v.bonuses.is_empty() {
-                left_groups.push(MasterGroup::plain(
-                    v.bonuses
-                        .iter()
-                        .map(|b| {
-                            let d = b.after - b.before;
-                            MasterRow::kv(
-                                &b.label,
-                                fmt_value_with_delta(b.after, d, b.suffix),
-                                Ink::Hud,
-                                ink_for_delta(d, b.higher_is_better),
-                            )
-                        })
-                        .collect(),
-                ));
+                left_groups.push(MasterGroup::plain(bonus_rows_to_master(&v.bonuses)));
             }
 
-            // Right: [CRITICAL (if crit weapon effect)] | [SKILL CHECKS] | [ITEM]
             let mut right_groups = Vec::new();
             if let Some(we) = &v.with_weapon {
-                let bd = we.base_crit_after.round() - we.base_crit_before.round();
-                right_groups.push(MasterGroup::titled(
-                    "CRITICAL",
-                    vec![
-                        MasterRow::kv("Base", fmt_value_with_delta(we.base_crit_after, bd, "%"), Ink::Hud, ink_for_delta(bd, true)),
-                        MasterRow::kv("Multiplier", format!("x{}", fmt_num(we.crit_mult)), Ink::Hud, Ink::Light),
-                    ],
-                ));
+                let bd = we.after.base_crit.round() - we.before.base_crit.round();
+                if bd.abs() >= 0.5 {
+                    right_groups.push(MasterGroup::titled(
+                        "CRITICAL",
+                        vec![
+                            MasterRow::kv("Base", fmt_value_with_delta(we.after.base_crit, bd, "%"), Ink::Hud, ink_for_delta(bd, true)),
+                            MasterRow::kv("Multiplier", format!("x{}", fmt_num(we.after.crit_mult)), Ink::Hud, Ink::Light),
+                        ],
+                    ));
+                }
             }
             if !v.skill_gates.is_empty() {
                 let first_thr = v.skill_gates[0].threshold;
@@ -855,42 +971,19 @@ fn layout_consumable(v: &ConsumableView, mode: ViewMode, fonts: &Fonts, max_w: f
             let w = 310.0f32.min(max_w);
             let mut c = Canvas::new(fonts, w);
             let mut y = 34.0;
-            if let ConsumableKind::DamageChem { weapon_name, .. }
-            | ConsumableKind::CritChem { weapon_name, .. }
-            | ConsumableKind::AccuracyChem { weapon_name, .. } = &v.kind
-            {
-                c.left_fit(PAD, y, w - 2.0 * PAD, Which::Small, Ink::Light, &format!("With {weapon_name}"));
-                c.rule(PAD, w - PAD, y + 12.0);
-                y += c.row_h + 10.0;
-            }
             let mut segments: Vec<Vec<(String, String, Ink)>> = Vec::new();
 
             match &v.kind {
-                ConsumableKind::DamageChem { before, after, .. } => {
-                    segments.push(vec![
-                        ("Normal".into(), format!("{:+.0}", after.normal.round() - before.normal.round()), ink_for_delta(after.normal.round() - before.normal.round(), true)),
-                        ("Critical".into(), format!("{:+.0}", after.critical.round() - before.critical.round()), ink_for_delta(after.critical.round() - before.critical.round(), true)),
-                        ("Sneak".into(), format!("{:+.0}", after.sneak.round() - before.sneak.round()), ink_for_delta(after.sneak.round() - before.sneak.round(), true)),
-                    ]);
-                    segments.push(vec![
-                        ("Burst DPS".into(), format!("{:+.0}", after.burst_dps.round() - before.burst_dps.round()), ink_for_delta(after.burst_dps.round() - before.burst_dps.round(), true)),
-                        ("Sustained DPS".into(), format!("{:+.0}", after.sustained_dps.round() - before.sustained_dps.round()), ink_for_delta(after.sustained_dps.round() - before.sustained_dps.round(), true)),
-                    ]);
-                    if after.clip_size > 0 {
-                        let md = after.mag_damage.round() - before.mag_damage.round();
-                        segments.push(vec![("Mag damage".into(), format!("{md:+.0}"), ink_for_delta(md, true))]);
+                ConsumableKind::DamageChem { before, after, extra_rows, .. } => {
+                    segments.extend(weapon_impact_hover_segments(&WeaponImpact { before: before.clone(), after: after.clone() }, true));
+                    if !extra_rows.is_empty() {
+                        segments.push(bonus_rows_to_hover_delta(extra_rows));
                     }
                 }
-                ConsumableKind::CritChem { before, after, .. } => {
-                    let cd = after.crit_chance.round() - before.crit_chance.round();
-                    segments.push(vec![("Crit chance".into(), format!("{cd:+.0} pts"), ink_for_delta(cd, true))]);
-                    segments.push(vec![
-                        ("Burst DPS".into(), format!("{:+.0}", after.burst_dps.round() - before.burst_dps.round()), ink_for_delta(after.burst_dps.round() - before.burst_dps.round(), true)),
-                        ("Sustained DPS".into(), format!("{:+.0}", after.sustained_dps.round() - before.sustained_dps.round()), ink_for_delta(after.sustained_dps.round() - before.sustained_dps.round(), true)),
-                    ]);
-                    if after.clip_size > 0 {
-                        let md = after.mag_damage.round() - before.mag_damage.round();
-                        segments.push(vec![("Mag damage".into(), format!("{md:+.0}"), ink_for_delta(md, true))]);
+                ConsumableKind::CritChem { before, after, extra_rows, .. } => {
+                    segments.extend(weapon_impact_hover_segments(&WeaponImpact { before: before.clone(), after: after.clone() }, true));
+                    if !extra_rows.is_empty() {
+                        segments.push(bonus_rows_to_hover_delta(extra_rows));
                     }
                 }
                 ConsumableKind::AccuracyChem { hip_spread_before, hip_spread_after, aim_spread_before, aim_spread_after, .. } => {
@@ -901,23 +994,23 @@ fn layout_consumable(v: &ConsumableView, mode: ViewMode, fonts: &Fonts, max_w: f
                         ("Aim spread".into(), format!("{ad:+.2} deg"), ink_for_delta(ad, false)),
                     ]);
                 }
-                ConsumableKind::Healing { hp_before, hp_after, .. } => {
+                ConsumableKind::Healing { hp_before, hp_after, side_effects, .. } => {
                     let gained = hp_after - hp_before;
-                    segments.push(vec![(
+                    let mut seg = vec![(
                         "HP".into(),
                         format!("+{gained}"),
                         if gained > 0 { Ink::Good } else { Ink::Hud },
-                    )]);
+                    )];
+                    seg.extend(bonus_rows_to_hover_delta(side_effects));
+                    segments.push(seg);
                 }
-                ConsumableKind::Attributes { rows, .. } => {
-                    segments.push(
-                        rows.iter()
-                            .map(|r| {
-                                let d = r.after - r.before;
-                                (r.label.clone(), format!("{d:+.0}"), ink_for_delta(d, r.higher_is_better))
-                            })
-                            .collect(),
-                    );
+                ConsumableKind::Attributes { rows, weapon_impact, .. } => {
+                    if let Some(wi) = weapon_impact {
+                        segments.extend(weapon_impact_hover_segments(wi, true));
+                    }
+                    if !rows.is_empty() {
+                        segments.push(bonus_rows_to_hover_delta(rows));
+                    }
                 }
                 ConsumableKind::Generic { effects } => {
                     for eff in effects.iter().take(6) {
@@ -949,26 +1042,10 @@ fn layout_consumable(v: &ConsumableView, mode: ViewMode, fonts: &Fonts, max_w: f
             c.finish_balanced(y)
         }
         ViewMode::Inspect => match &v.kind {
-            ConsumableKind::DamageChem { weapon_name, normal_bonus_pct, before, after } => {
-                let mut left_groups = vec![
-                    MasterGroup::plain(vec![
-                        MasterRow::kv("Normal", fmt_value_with_delta(after.normal, after.normal.round() - before.normal.round(), ""), Ink::Hud, ink_for_delta(after.normal.round() - before.normal.round(), true)),
-                        MasterRow::kv("Critical", fmt_value_with_delta(after.critical, after.critical.round() - before.critical.round(), ""), Ink::Hud, ink_for_delta(after.critical.round() - before.critical.round(), true)),
-                        MasterRow::kv("Sneak", fmt_value_with_delta(after.sneak, after.sneak.round() - before.sneak.round(), ""), Ink::Hud, ink_for_delta(after.sneak.round() - before.sneak.round(), true)),
-                    ]),
-                    MasterGroup::plain(vec![
-                        MasterRow::kv("Burst DPS", fmt_value_with_delta(after.burst_dps, after.burst_dps.round() - before.burst_dps.round(), ""), Ink::Hud, ink_for_delta(after.burst_dps.round() - before.burst_dps.round(), true)),
-                        MasterRow::kv("Sustained DPS", fmt_value_with_delta(after.sustained_dps, after.sustained_dps.round() - before.sustained_dps.round(), ""), Ink::Hud, ink_for_delta(after.sustained_dps.round() - before.sustained_dps.round(), true)),
-                    ]),
-                ];
-                if after.clip_size > 0 {
-                    let md = after.mag_damage.round() - before.mag_damage.round();
-                    left_groups.push(MasterGroup::plain(vec![MasterRow::kv(
-                        "Mag damage",
-                        fmt_value_with_delta(after.mag_damage, md, ""),
-                        Ink::Hud,
-                        ink_for_delta(md, true),
-                    )]));
+            ConsumableKind::DamageChem { weapon_name, normal_bonus_pct, before, after, extra_rows } => {
+                let mut left_groups = weapon_impact_master_groups(&WeaponImpact { before: before.clone(), after: after.clone() });
+                if !extra_rows.is_empty() {
+                    left_groups.push(MasterGroup::plain(bonus_rows_to_master(extra_rows)));
                 }
                 let mut eff_rows = vec![
                     MasterRow::kv("Normal damage", format!("+{normal_bonus_pct}%"), Ink::Hud, Ink::Good),
@@ -984,18 +1061,10 @@ fn layout_consumable(v: &ConsumableView, mode: ViewMode, fonts: &Fonts, max_w: f
                 let bottom = draw_damage_graph_block(&mut c, graph_top, before, Some(after), "Before", Some("After"));
                 c.finish(bottom)
             }
-            ConsumableKind::CritChem { weapon_name, before, after } => {
-                let cd = after.crit_chance.round() - before.crit_chance.round();
-                let mut left_groups = vec![
-                    MasterGroup::plain(vec![MasterRow::kv("Crit chance", fmt_value_with_delta(after.crit_chance, cd, "%"), Ink::Hud, ink_for_delta(cd, true))]),
-                    MasterGroup::plain(vec![
-                        MasterRow::kv("Burst DPS", fmt_value_with_delta(after.burst_dps, after.burst_dps.round() - before.burst_dps.round(), ""), Ink::Hud, ink_for_delta(after.burst_dps.round() - before.burst_dps.round(), true)),
-                        MasterRow::kv("Sustained DPS", fmt_value_with_delta(after.sustained_dps, after.sustained_dps.round() - before.sustained_dps.round(), ""), Ink::Hud, ink_for_delta(after.sustained_dps.round() - before.sustained_dps.round(), true)),
-                    ]),
-                ];
-                if after.clip_size > 0 {
-                    let md = after.mag_damage.round() - before.mag_damage.round();
-                    left_groups.push(MasterGroup::plain(vec![MasterRow::kv("Mag damage", fmt_value_with_delta(after.mag_damage, md, ""), Ink::Hud, ink_for_delta(md, true))]));
+            ConsumableKind::CritChem { weapon_name, before, after, extra_rows } => {
+                let mut left_groups = weapon_impact_master_groups(&WeaponImpact { before: before.clone(), after: after.clone() });
+                if !extra_rows.is_empty() {
+                    left_groups.push(MasterGroup::plain(bonus_rows_to_master(extra_rows)));
                 }
                 let bd = after.base_crit.round() - before.base_crit.round();
                 let mut eff_rows = vec![MasterRow::kv("Duration", &v.duration, Ink::Hud, Ink::Light)];
@@ -1068,15 +1137,18 @@ fn layout_consumable(v: &ConsumableView, mode: ViewMode, fonts: &Fonts, max_w: f
                 );
                 c.finish(bottom)
             }
-            ConsumableKind::Healing { hp_before, hp_after, hp_max, heal_amount } => {
+            ConsumableKind::Healing { hp_before, hp_after, hp_max, heal_amount, side_effects } => {
                 let gained = hp_after - hp_before;
                 let unused = (heal_amount - gained).max(0);
-                let left_groups = vec![MasterGroup::plain(vec![MasterRow::kv(
+                let mut left_groups = vec![MasterGroup::plain(vec![MasterRow::kv(
                     "HP",
                     format!("{hp_after} (+{gained})"),
                     Ink::Hud,
                     if gained > 0 { Ink::Good } else { Ink::Hud },
                 )])];
+                if !side_effects.is_empty() {
+                    left_groups.push(MasterGroup::plain(bonus_rows_to_master(side_effects)));
+                }
                 let mut eff_rows = vec![
                     MasterRow::kv("Restore HP", format!("+{heal_amount} HP"), Ink::Hud, Ink::Good),
                     MasterRow::kv("Unused healing", format!("{unused} HP"), Ink::Hud, if unused > 0 { Ink::Bad } else { Ink::Hud }),
@@ -1094,22 +1166,29 @@ fn layout_consumable(v: &ConsumableView, mode: ViewMode, fonts: &Fonts, max_w: f
                 c.vectors.extend(segmented_bar(PAD, hdr_y + 14.0, c.w - 2.0 * PAD, 18.0, *hp_before as f32, *hp_after as f32, *hp_max as f32, GOOD, None));
                 c.finish(hdr_y + 52.0)
             }
-            ConsumableKind::Attributes { rows, bars } => {
-                let left_groups = vec![MasterGroup::plain(
-                    rows.iter()
-                        .map(|r| {
-                            let d = r.after - r.before;
-                            MasterRow::kv(&r.label, fmt_value_with_delta(r.after, d, r.suffix), Ink::Hud, ink_for_delta(d, r.higher_is_better))
-                        })
-                        .collect(),
-                )];
+            ConsumableKind::Attributes { rows, bars, weapon_impact } => {
+                let mut left_groups = Vec::new();
+                if let Some(wi) = weapon_impact {
+                    left_groups.extend(weapon_impact_master_groups(wi));
+                }
+                if !rows.is_empty() {
+                    left_groups.push(MasterGroup::plain(bonus_rows_to_master(rows)));
+                }
                 let mut eff_rows = vec![MasterRow::kv("Duration", &v.duration, Ink::Hud, Ink::Light)];
                 if let Some(risk) = v.addiction_risk {
                     eff_rows.push(MasterRow::kv("Addiction risk", format!("{risk}%"), Ink::Hud, if risk > 0 { Ink::Bad } else { Ink::Light }));
                 }
                 let right_groups = vec![MasterGroup::titled("EFFECT", eff_rows)];
-                let (mut c, split_bottom) = render_master_shell(fonts, max_w, &v.name, "", &left_groups, &right_groups);
-                if bars.is_empty() {
+                let subtitle = weapon_impact.as_ref().map(|wi| format!("with {}", wi.before.name)).unwrap_or_default();
+                let (mut c, split_bottom) = render_master_shell(fonts, max_w, &v.name, &subtitle, &left_groups, &right_groups);
+                let dmg_changed = weapon_impact.as_ref().is_some_and(|wi| (wi.after.burst_dps.round() - wi.before.burst_dps.round()).abs() >= 0.5);
+                if dmg_changed {
+                    let wi = weapon_impact.as_ref().unwrap();
+                    let graph_top = split_bottom + 6.0;
+                    c.rule(PAD, c.w - PAD, graph_top);
+                    let bottom = draw_damage_graph_block(&mut c, graph_top, &wi.before, Some(&wi.after), "Before", Some("After"));
+                    c.finish(bottom)
+                } else if bars.is_empty() {
                     c.finish(split_bottom + 14.0)
                 } else {
                     let bar_top = split_bottom + 6.0;

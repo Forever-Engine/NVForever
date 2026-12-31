@@ -170,8 +170,8 @@ graphs/diagrams, trimming unchanged rows).
   carry-weight impact with over-limit warnings; weightless/trivial items stay hidden on Hover
   while remaining inspectable with `I`.
 
-Sub-settings let the player choose **Show on** (`quick-view-show`: **Both** [default],
-**World items**, or **Quick Loot**) and **Detail** (`quick-view-detail`).
+A sub-setting lets the player choose **Show on** (`quick-view-show`: **Both** [default],
+**World items**, or **Quick Loot**).
 
 Each drawing checks itself (`quick_loot::overlaps`: texts that meet, a text outside the list
 or off its row) and logs `quick loot: drawn "<name>" (… font Original|Sharp …): no overlaps`,

@@ -190,6 +190,7 @@ pub mod reputation;
 pub mod quick_loot;
 pub mod quick_view;
 pub mod reticle;
+pub mod roll_seed;
 pub mod rumble;
 pub mod safe_zone;
 pub mod save;

@@ -118,32 +118,6 @@ fn take_show(_: &mut World, text: &str) -> bool {
         false
     }
 }
-/// `false` = Pip-Boy detail (identical to Pip-Boy ITEMS, no DPS); `true` = Container detail
-/// (identical to Container menu: includes DPS and per-unit weight/value).
-static QUICK_VIEW_CONTAINER: AtomicBool = AtomicBool::new(false);
-
-const QUICK_VIEW_DETAIL_NAMES: [&str; 2] = ["Pip-Boy", "Container"];
-
-fn detail_names() -> Vec<String> {
-    QUICK_VIEW_DETAIL_NAMES.iter().map(|s| (*s).to_string()).collect()
-}
-
-fn detail_chosen(_: &World) -> String {
-    QUICK_VIEW_DETAIL_NAMES[usize::from(QUICK_VIEW_CONTAINER.load(Ordering::Relaxed))].to_string()
-}
-
-fn take_detail(_: &mut World, text: &str) -> bool {
-    let t = text.trim();
-    if t.eq_ignore_ascii_case("Pip-Boy") || t.eq_ignore_ascii_case("pipboy") || t == "0" {
-        QUICK_VIEW_CONTAINER.store(false, Ordering::Relaxed);
-        true
-    } else if t.eq_ignore_ascii_case("Container") || t.eq_ignore_ascii_case("Barter") || t == "1" {
-        QUICK_VIEW_CONTAINER.store(true, Ordering::Relaxed);
-        true
-    } else {
-        false
-    }
-}
 /// The backing's darkness (the Background Opacity row, 0 to 1), the bits of an `f32`: 0.7 by
 /// default, the darkness chosen after the first build [design, #2933: third
 /// look].
@@ -280,8 +254,6 @@ pub struct Shown {
     /// Separate left-side Quick View card for the currently selected row
     /// (populated when `quick-view` and `quick-view-quick-loot` are enabled).
     selected_card: Option<QuickViewCard>,
-    /// Detail mode (`QUICK_VIEW_CONTAINER`) used to compute `selected_card`.
-    selected_detail_container: bool,
     /// When Shift is held with Quick Use (`bQuickUse`) enabled and the selected row is
     /// quick-usable, holds the live action verb ("Equip" or "Use") [design].
     quick_use_verb: Option<&'static str>,
@@ -410,8 +382,8 @@ pub struct QuickLoot {
     pub world_card: Option<WorldCard>,
     /// Active Quick View presentation mode (Hover or Inspect on `I`) [design].
     pub view_mode: crate::quick_view::ViewMode,
-    /// Last `(target, crime, container_detail)` checked for `world_card`.
-    world_card_checked: Option<(u32, bool, bool)>,
+    /// Last `(target, crime, player_state_sig)` checked for `world_card`.
+    world_card_checked: Option<(u32, bool, u64)>,
     /// The target a caught pickpocketing closed the list on: not shown on it again until
     /// the crosshair leaves it.
     closed_on: Option<u32>,
@@ -1351,7 +1323,7 @@ fn open(t: &crate::activate::Targeted, kind: Kind, sim: &mut SimState, rt: &mut 
     // Read with the world attached, as `wanted` was (`script::with_world`).
     let block = kind != Kind::Pocket && crate::script::with_world(rt, sim, |rt| on_activate_block(id, &rt.game));
     match opened {
-        Ok(model) => Some(Shown { target: t.form_id, holder, kind, crime: t.crime, title: t.name.clone(), model, since_read: 0.0, block, selected_card: None, selected_detail_container: false, quick_use_verb: None }),
+        Ok(model) => Some(Shown { target: t.form_id, holder, kind, crime: t.crime, title: t.name.clone(), model, since_read: 0.0, block, selected_card: None, quick_use_verb: None }),
         Err(e) => {
             warn!("quick loot: 0x{:08X} {}: cannot be listed: {e}", t.form_id, t.name);
             None
@@ -1453,27 +1425,6 @@ fn world_item_row(world: &fnv_sim::World<'_>, ref_id: FormId, name: &str) -> Opt
     })
 }
 
-fn quick_view_info(
-    row: &Row,
-    combat: Option<&crate::combat::Combat>,
-    sim: &mut SimState,
-    forms: Option<&mut crate::pipboy::stats::read::Forms>,
-    script: Option<&mut crate::script::ScriptState>,
-) -> crate::pipboy::items::Info {
-    let mut info = crate::pipboy::items::info_of(row, combat, sim, forms, script);
-    if QUICK_VIEW_CONTAINER.load(Ordering::Relaxed) {
-        // Information identical to ContainerMenu (`menu::look::item_figures`): includes DPS,
-        // per-unit weight, and condition-adjusted per-unit value.
-        info.weight = row.weight.filter(|w| *w > 0.0).map(|w| format!("{w:.2}"));
-        let worth = row.worth(&Default::default()).map(|v| v.round() as i64);
-        info.value = worth.filter(|v| *v > 0).map(|v| v.to_string());
-    } else {
-        // Information identical to the Pip-Boy ITEMS page (no DPS row).
-        info.dps = None;
-    }
-    info
-}
-
 fn update_selected_info(
     s: &mut Shown,
     combat: Option<&crate::combat::Combat>,
@@ -1489,11 +1440,10 @@ fn update_selected_info(
         s.selected_card = None;
         return;
     };
-    s.selected_detail_container = QUICK_VIEW_CONTAINER.load(Ordering::Relaxed);
     let ql_shows_wg_val = WEIGHT.load(Ordering::Relaxed) && VALUE.load(Ordering::Relaxed);
     let mut forms = forms;
     let mut script = script;
-    let info = quick_view_info(&row, combat, sim, forms.as_deref_mut(), script.as_deref_mut());
+    let info = crate::pipboy::items::info_of(&row, combat, sim, forms.as_deref_mut(), script.as_deref_mut());
     let model = crate::quick_view::build_quick_view(&row, false, ql_shows_wg_val, combat, sim, forms, script);
     s.selected_card = Some(QuickViewCard { item: row.item, kind: row.kind, name: row.name.clone(), category: item_category_label(row.kind), info, model });
 }
@@ -1612,12 +1562,6 @@ pub(crate) fn follow(
             other => other,
         };
         if let Some(s) = opened.as_mut() {
-            if let Ok(idx) = std::env::var("NVF_QUICK_LOOT_ROW").and_then(|v| v.parse::<usize>().map_err(|_| std::env::VarError::NotPresent)) {
-                let n = s.rows().len();
-                if n > 0 {
-                    s.model.selected[Side::Container as usize] = idx.min(n - 1);
-                }
-            }
             update_selected_info(s, combat.as_deref(), &mut sim, forms.as_mut(), script.as_deref_mut());
             info!("quick loot: shown on 0x{:08X} \"{}\" ({:?}{}, {} rows)", s.target, s.title, s.kind, if s.crime { ", theft" } else { "" }, s.rows().len());
         } else if let Some(s) = &ql.shown {
@@ -1630,25 +1574,30 @@ pub(crate) fn follow(
     if !shown_now {
         FULL.store(false, Ordering::Relaxed);
     }
-    // Quick View mode: I for Inspect, else Hover (or NVF_QUICK_VIEW_MODE test aid) [design].
+    // Quick View mode: I for Inspect, else Hover [design].
     // Holding Shift only switches the Quick Loot / world prompt to Use/Equip, never Quick View.
-    ql.view_mode = match std::env::var("NVF_QUICK_VIEW_MODE").ok().as_deref() {
-        Some("inspect") => crate::quick_view::ViewMode::Inspect,
-        Some("hover") => crate::quick_view::ViewMode::Hover,
-        _ if input.keys.pressed(KeyCode::KeyI) => crate::quick_view::ViewMode::Inspect,
-        _ => crate::quick_view::ViewMode::Hover,
+    ql.view_mode = if input.keys.pressed(KeyCode::KeyI) {
+        crate::quick_view::ViewMode::Inspect
+    } else {
+        crate::quick_view::ViewMode::Hover
     };
     // Quick View for loose 3D world items is independent of Quick Loot and JLM suppression.
     let world_t = target.0.as_ref().filter(|_| !busy_overlay);
-    let container_detail = QUICK_VIEW_CONTAINER.load(Ordering::Relaxed);
     if shown_now || !ITEM_CARD.load(Ordering::Relaxed) || !quick_view_on_world() {
         ql.world_card = None;
         ql.world_card_checked = None;
     } else if let Some(t) = world_t.filter(|t| matches!(t.action, Action::Take { .. })) {
-        let key = (t.form_id, t.crime, container_detail);
+        // Include equipped gear + carried weight in cache key so hotkey weapon swaps / chems refresh live.
+        let mut sig = (sim.world.carried_weight(FormId::PLAYER_REF).unwrap_or(0.0) * 10.0).round() as u64;
+        if let Some(worn) = sim.world.equipment(FormId::PLAYER_REF) {
+            for e in worn {
+                sig = sig.rotate_left(7) ^ (e.0 as u64);
+            }
+        }
+        let key = (t.form_id, t.crime, sig);
         if ql.world_card_checked != Some(key) {
             let card = world_item_row(&sim.world, FormId(t.form_id), &t.name).map(|row| {
-                let info = quick_view_info(&row, combat.as_deref(), &mut sim, forms.as_mut(), script.as_deref_mut());
+                let info = crate::pipboy::items::info_of(&row, combat.as_deref(), &mut sim, forms.as_mut(), script.as_deref_mut());
                 let model = crate::quick_view::build_quick_view(&row, true, false, combat.as_deref(), &mut sim, forms.as_mut(), script.as_deref_mut());
                 QuickViewCard { item: row.item, kind: row.kind, name: row.name, category: item_category_label(row.kind), info, model }
             });
@@ -1668,8 +1617,7 @@ pub(crate) fn follow(
         return;
     }
     let want_ql_card = ITEM_CARD.load(Ordering::Relaxed) && quick_view_on_quick_loot();
-    let mut info_dirty = (want_ql_card != s.selected_card.is_some() && !s.rows().is_empty())
-        || (want_ql_card && s.selected_detail_container != container_detail);
+    let mut info_dirty = want_ql_card != s.selected_card.is_some() && !s.rows().is_empty();
     s.since_read += time.delta_secs();
     if s.since_read >= REREAD {
         s.since_read = 0.0;
@@ -2234,20 +2182,6 @@ impl Plugin for QuickLootPlugin {
                 slider: None,
             },
             crate::settings::ChoiceList { names: |_| show_names(), chosen: show_chosen, pick: take_show, save: show_chosen, load: take_show, ask_keep: false },
-        );
-        crate::settings::add_choice_list(
-            app,
-            Setting {
-                key: "quick-view-detail",
-                group,
-                label: "Detail",
-                note: "Pip-Boy: information identical to the Pip-Boy (no DPS). Container: information identical to the Container menu (includes DPS and per-unit weight/value).",
-                switches: "",
-                get: |_| false,
-                set: |_, _| {},
-                slider: None,
-            },
-            crate::settings::ChoiceList { names: |_| detail_names(), chosen: detail_chosen, pick: take_detail, save: detail_chosen, load: take_detail, ask_keep: false },
         );
         app.init_resource::<QuickLoot>()
             .add_systems(OnExit(PlayState::Playing), leave_play)

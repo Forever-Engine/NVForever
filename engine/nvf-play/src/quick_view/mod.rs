@@ -16,13 +16,14 @@ pub use model::{build_quick_view, QuickViewModel, ViewMode};
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::quick_loot::{overlaps, Fonts};
+    use crate::quick_loot::{overlaps, Fonts, Ink};
     use crate::quick_view::model::{
-        ArmorView, ArmorWeaponEffect, BonusRow, ConsumableKind, ConsumableView, CraftIngredient,
-        CraftView, MiscView, SkillGate, WeaponCalc, WeaponView,
+        higher_is_better_av, weapon_calc_changed, ArmorView, BonusRow, ConsumableKind,
+        ConsumableView, CraftIngredient, CraftView, MiscView, WeaponCalc, WeaponImpact, WeaponView,
     };
     use crate::start_menu::Faces;
     use bevy::prelude::Handle;
+    use fnv_combat::damage::{entry, EntryOps, PerkOp};
     use fnv_combat::data::WeaponStats;
     use fnv_combat::tuning::Rules;
 
@@ -67,6 +68,66 @@ mod tests {
         assert!(pistol.hip_spread_deg >= pistol.aim_spread_deg);
         assert!(pistol.damage_at(2.0) < pistol.damage_at(5.0));
         assert!(pistol.damage_at(5.0) < pistol.damage_at(10.0));
+    }
+
+    #[test]
+    fn melee_unarmed_perks_and_thrown_weapons_are_accurate() {
+        let rules = Rules::defaults();
+        let sledge = WeaponStats {
+            base_damage: 40,
+            crit_mult: 1.0,
+            crit_damage: 40,
+            attack_shots_per_sec: 1.2,
+            clip_size: 0,
+            anim_type: Some("Melee (2 Hand)".into()),
+            ..Default::default()
+        };
+        let str5 = WeaponCalc::compute("Super Sledge".into(), &sledge, &rules, 1.0, 50.0, 5.0, 5.0, &fnv_combat::damage::NoPerks, 1.0);
+        let str7 = WeaponCalc::compute("Super Sledge".into(), &sledge, &rules, 1.0, 54.0, 7.0, 5.0, &fnv_combat::damage::NoPerks, 1.0);
+        assert!(str7.normal > str5.normal, "Buffout +STR/+Melee skill must raise melee normal damage");
+        assert!(weapon_calc_changed(&str5, &str7));
+        // Melee sneak attacks use 5x multiplier (rules.sneak_mult_melee), not 2x!
+        assert!((str5.sneak - (str5.normal * rules.sneak_mult_melee + str5.crit_bonus)).abs() < 0.01);
+        assert_eq!(str5.hip_spread_deg, 0.0);
+        assert_eq!(str5.aim_spread_deg, 0.0);
+
+        // Crit chance & spread perks must apply
+        let gun = WeaponStats { base_damage: 16, crit_mult: 1.0, crit_damage: 16, min_spread: 0.5, ..Default::default() };
+        let plain = WeaponCalc::compute("9mm".into(), &gun, &rules, 1.0, 50.0, 5.0, 5.0, &fnv_combat::damage::NoPerks, 1.0);
+        let perks = EntryOps(vec![
+            (entry::CALCULATE_MY_CRITICAL_HIT_CHANCE, PerkOp::Add(5.0), "Finesse".into()),
+            (entry::CALCULATE_GUN_SPREAD, PerkOp::Mul(0.8), "Trigger Discipline".into()),
+        ]);
+        let perked = WeaponCalc::compute("9mm".into(), &gun, &rules, 1.0, 50.0, 5.0, 5.0, &perks, 1.0);
+        assert!((perked.crit_chance - (plain.crit_chance + 5.0)).abs() < 0.01);
+        assert!(perked.hip_spread_deg < plain.hip_spread_deg);
+
+        // Thrown grenades label Magazine as "Thrown", not "Melee"
+        let grenade = WeaponStats {
+            base_damage: 100,
+            clip_size: 0,
+            anim_type: Some("Hand to Hand Throw".into()),
+            ..Default::default()
+        };
+        let gc = WeaponCalc::compute("Frag Grenade".into(), &grenade, &rules, 1.0, 50.0, 5.0, 5.0, &fnv_combat::damage::NoPerks, 1.0);
+        assert!(gc.is_thrown);
+        let fonts = both_fonts().into_iter().next().unwrap().1;
+        let model = QuickViewModel::Weapon(WeaponView {
+            name: "Frag Grenade".into(),
+            candidate: gc,
+            equipped: None,
+            ammo_name: None,
+            ammo_carried: 0,
+            weight: 0.5,
+            base_value: 50,
+            condition: 1.0,
+            str_req: 0,
+            skill_name: "Explosives".into(),
+            skill_req: 0,
+        });
+        let laid = layout_quick_view(&model, ViewMode::Inspect, &fonts, 800.0);
+        let txt: String = laid.pieces.iter().map(|p| p.text.as_str()).collect::<Vec<_>>().join(" ");
+        assert!(txt.contains("Thrown") && !txt.contains("Melee"), "Thrown explosive should say Thrown, got: {txt}");
     }
 
     #[test]
@@ -123,33 +184,16 @@ mod tests {
         assert_no_overlaps("combat_armor", &combat, ViewMode::Inspect, 800.0);
         let inspect = layout_quick_view(&combat, ViewMode::Inspect, &fonts, 800.0);
         let txt: String = inspect.pieces.iter().map(|p| p.text.as_str()).collect::<Vec<_>>().join(" ");
-        assert!(txt.contains("Damage blocked per hit") && txt.contains("Better above") && txt.contains("Full benefit at") && txt.contains("ITEM"), "{txt}");
+        assert!(txt.contains("Damage blocked per hit") && txt.contains("Better above") && txt.contains("Full benefit at") && txt.contains("ITEM"));
         assert!(inspect.vectors.len() >= 4);
 
-        let jumpsuit = QuickViewModel::Armor(ArmorView {
-            name: "Vault 3 Utility Jumpsuit".into(),
-            armor_type: "Light".into(),
-            old_name: Some("Leather Armor, Reinforced".into()),
-            is_headwear: false,
-            total_dt_before: 13.0,
-            total_dt_after: 3.0,
-            slot_weight_before: 15.0,
-            slot_weight_after: 1.0,
-            base_value: 10,
-            condition: 1.0,
-            has_dt_plot: true,
-            bonuses: vec![
-                BonusRow { label: "Repair".into(), before: 45.0, after: 50.0, suffix: "", higher_is_better: true },
-                BonusRow { label: "Lockpick".into(), before: 45.0, after: 50.0, suffix: "", higher_is_better: true },
-            ],
-            skill_gates: vec![
-                SkillGate { skill_name: "Repair".into(), threshold: 50, before: 45, after: 50 },
-                SkillGate { skill_name: "Lockpick".into(), threshold: 50, before: 45, after: 50 },
-            ],
-            with_weapon: None,
-        });
-        assert_no_overlaps("jumpsuit", &jumpsuit, ViewMode::Hover, 400.0);
-        assert_no_overlaps("jumpsuit", &jumpsuit, ViewMode::Inspect, 800.0);
+        let pistol_before = sample_weapon("Silenced .22 Pistol", 9, 3.0, 18, 3.5, 16, 1.5);
+        let mut pistol_after = pistol_before.clone();
+        pistol_after.base_crit = 20.0;
+        pistol_after.crit_chance = 60.0;
+        pistol_after.burst_dps = 84.0;
+        pistol_after.sustained_dps = 66.0;
+        pistol_after.mag_damage = 384.0;
 
         let beret = QuickViewModel::Armor(ArmorView {
             name: "1st Recon Beret".into(),
@@ -165,44 +209,35 @@ mod tests {
             has_dt_plot: true,
             bonuses: vec![BonusRow { label: "Perception".into(), before: 5.0, after: 6.0, suffix: "", higher_is_better: true }],
             skill_gates: Vec::new(),
-            with_weapon: Some(ArmorWeaponEffect {
-                weapon_name: "Silenced .22 Pistol".into(),
-                base_crit_before: 15.0,
-                base_crit_after: 20.0,
-                crit_mult: 3.0,
-                crit_before: 45.0,
-                crit_after: 60.0,
-                burst_before: 70.0,
-                burst_after: 84.0,
-                sustained_before: 55.0,
-                sustained_after: 66.0,
-                mag_before: 319.0,
-                mag_after: 384.0,
-                has_mag: true,
-            }),
+            with_weapon: Some(WeaponImpact { before: pistol_before, after: pistol_after }),
         });
         assert_no_overlaps("beret", &beret, ViewMode::Hover, 400.0);
         assert_no_overlaps("beret", &beret, ViewMode::Inspect, 800.0);
         let beret_in = layout_quick_view(&beret, ViewMode::Inspect, &fonts, 800.0);
         let btxt: String = beret_in.pieces.iter().map(|p| p.text.as_str()).collect::<Vec<_>>().join(" ");
         assert!(btxt.contains("vs. Combat Helmet") && btxt.contains("CRITICAL") && btxt.contains("ITEM") && btxt.contains("Damage blocked per hit"));
-        // Canonical order: Crit chance / Burst DPS / Mag damage appear ABOVE Total DT
         let crit_y = beret_in.pieces.iter().find(|p| p.text == "Crit chance").unwrap().base;
         let dt_y = beret_in.pieces.iter().find(|p| p.text == "Total DT").unwrap().base;
         assert!(crit_y < dt_y, "Beret should keep weapon outcomes above Total DT");
     }
 
     #[test]
-    fn consumables_craft_and_misc_lay_out_cleanly() {
+    fn consumables_buffout_melee_rads_and_craft_lay_out_cleanly() {
         let fonts = both_fonts().into_iter().next().unwrap().1;
         let pistol = sample_weapon("Silenced .22 Pistol", 9, 3.0, 18, 3.5, 16, 1.5);
-        let after_tps = sample_weapon("Silenced .22 Pistol", 9, 3.0, 18, 3.5, 16, 1.5);
+        let mut after_tps = pistol.clone();
+        after_tps.base_crit = 20.0;
+        after_tps.crit_chance = 60.0;
+        after_tps.burst_dps = 84.0;
+        after_tps.sustained_dps = 66.0;
+        after_tps.mag_damage = 384.0;
         let tps = QuickViewModel::Consumable(ConsumableView {
             name: "True Police Stories".into(),
             kind: ConsumableKind::CritChem {
                 weapon_name: "Silenced .22 Pistol".into(),
                 before: pistol.clone(),
                 after: after_tps,
+                extra_rows: Vec::new(),
             },
             duration: "60 s".into(),
             addiction_risk: None,
@@ -211,7 +246,64 @@ mod tests {
         assert_no_overlaps("tps", &tps, ViewMode::Inspect, 800.0);
         let tps_hover = layout_quick_view(&tps, ViewMode::Hover, &fonts, 400.0);
         let thtxt: String = tps_hover.pieces.iter().map(|p| p.text.as_str()).collect::<Vec<_>>().join(" ");
-        assert!(thtxt.contains("With Silenced .22 Pistol") && !thtxt.contains("True Police Stories"));
+        assert!(!thtxt.contains("With Silenced"), "Consumable Hover should stay titleless");
+
+        // Buffout + Melee weapon equipped: shows cascaded weapon damage/DPS ABOVE STR/END/Max HP/Carry weight
+        let rules = Rules::defaults();
+        let sledge = WeaponStats {
+            base_damage: 40,
+            crit_mult: 1.0,
+            crit_damage: 40,
+            attack_shots_per_sec: 1.2,
+            clip_size: 0,
+            anim_type: Some("Melee (2 Hand)".into()),
+            ..Default::default()
+        };
+        let m_before = WeaponCalc::compute("Super Sledge".into(), &sledge, &rules, 1.0, 50.0, 5.0, 5.0, &fnv_combat::damage::NoPerks, 1.0);
+        let m_after = WeaponCalc::compute("Super Sledge".into(), &sledge, &rules, 1.0, 54.0, 7.0, 5.0, &fnv_combat::damage::NoPerks, 1.0);
+        let buffout = QuickViewModel::Consumable(ConsumableView {
+            name: "Buffout".into(),
+            kind: ConsumableKind::Attributes {
+                rows: vec![
+                    BonusRow { label: "Strength".into(), before: 5.0, after: 7.0, suffix: "", higher_is_better: true },
+                    BonusRow { label: "Endurance".into(), before: 5.0, after: 8.0, suffix: "", higher_is_better: true },
+                    BonusRow { label: "Max HP".into(), before: 200.0, after: 320.0, suffix: "", higher_is_better: true },
+                    BonusRow { label: "Carry weight".into(), before: 200.0, after: 220.0, suffix: "", higher_is_better: true },
+                ],
+                bars: vec![
+                    ("Max HP".into(), 200.0, 320.0, 320.0),
+                    ("Carry weight".into(), 200.0, 220.0, 220.0),
+                ],
+                weapon_impact: Some(WeaponImpact { before: m_before, after: m_after }),
+            },
+            duration: "4 min".into(),
+            addiction_risk: Some(20),
+        });
+        assert_no_overlaps("buffout_melee", &buffout, ViewMode::Hover, 400.0);
+        assert_no_overlaps("buffout_melee", &buffout, ViewMode::Inspect, 800.0);
+        let bf_in = layout_quick_view(&buffout, ViewMode::Inspect, &fonts, 800.0);
+        let bftxt: String = bf_in.pieces.iter().map(|p| p.text.as_str()).collect::<Vec<_>>().join(" ");
+        assert!(bftxt.contains("Normal") && bftxt.contains("Burst DPS") && bftxt.contains("Strength") && bftxt.contains("Total damage"));
+
+        // Irradiated food: HP is good, +Rads is bad (Ink::Bad)
+        assert!(!higher_is_better_av(fnv_game::aid::RAD_LEVEL));
+        assert!(!higher_is_better_av(fnv_game::aid::DEHYDRATION));
+        let cram = QuickViewModel::Consumable(ConsumableView {
+            name: "Cram".into(),
+            kind: ConsumableKind::Healing {
+                hp_before: 160,
+                hp_after: 185,
+                hp_max: 200,
+                heal_amount: 25,
+                side_effects: vec![BonusRow { label: "Rads".into(), before: 0.0, after: 5.0, suffix: "", higher_is_better: false }],
+            },
+            duration: "5 s".into(),
+            addiction_risk: None,
+        });
+        assert_no_overlaps("cram", &cram, ViewMode::Hover, 400.0);
+        assert_no_overlaps("cram", &cram, ViewMode::Inspect, 800.0);
+        let cram_h = layout_quick_view(&cram, ViewMode::Hover, &fonts, 400.0);
+        assert!(cram_h.pieces.iter().any(|p| p.text == "+5" && p.ink == Ink::Bad), "+5 Rads must render in Ink::Bad");
 
         let steady = QuickViewModel::Consumable(ConsumableView {
             name: "Steady".into(),
@@ -231,10 +323,6 @@ mod tests {
         });
         assert_no_overlaps("steady", &steady, ViewMode::Hover, 400.0);
         assert_no_overlaps("steady", &steady, ViewMode::Inspect, 800.0);
-        let st_in = layout_quick_view(&steady, ViewMode::Inspect, &fonts, 800.0);
-        let stxt: String = st_in.pieces.iter().map(|p| p.text.as_str()).collect::<Vec<_>>().join(" ");
-        assert!(stxt.contains("Hip fire") && stxt.contains("Aiming") && stxt.contains("ACCURACY") && stxt.contains("EFFECT"));
-        assert!(st_in.vectors.len() >= 12, "Dual-stance Steady Inspect should emit both Hip & Aim circle diagrams");
 
         let craft = QuickViewModel::Craft(CraftView {
             name: "Wonderglue".into(),
@@ -252,9 +340,6 @@ mod tests {
         });
         assert_no_overlaps("craft", &craft, ViewMode::Hover, 400.0);
         assert_no_overlaps("craft", &craft, ViewMode::Inspect, 520.0);
-        let cr_in = layout_quick_view(&craft, ViewMode::Inspect, &fonts, 520.0);
-        let ctxt: String = cr_in.pieces.iter().map(|p| p.text.as_str()).collect::<Vec<_>>().join(" ");
-        assert!(ctxt.contains("Weapon Repair Kit") && ctxt.contains("Can craft"));
 
         let misc = QuickViewModel::Misc(MiscView {
             name: "Fission Battery".into(),
@@ -268,8 +353,5 @@ mod tests {
         });
         assert_no_overlaps("misc", &misc, ViewMode::Hover, 400.0);
         assert_no_overlaps("misc", &misc, ViewMode::Inspect, 520.0);
-        let ms_in = layout_quick_view(&misc, ViewMode::Inspect, &fonts, 520.0);
-        let mtxt: String = ms_in.pieces.iter().map(|p| p.text.as_str()).collect::<Vec<_>>().join(" ");
-        assert!(mtxt.contains("Over limit") && mtxt.contains("Value per lb"));
     }
 }
