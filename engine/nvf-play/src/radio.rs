@@ -47,7 +47,8 @@
 //!   nowhere, and the station then goes back to its programme or, not broadcasting, falls
 //!   silent [documented]. A call while the station is still saying a conversation's
 //!   line is not taken [design: the NCR Emergency Radio's quest asks every ten seconds],
-//!   nor one on a disabled station ([`Radio::takes_conversation`]).
+//!   nor one on a disabled station ([`Radio::takes_conversation`]). It goes on only while
+//!   somebody listens and the station is enabled ([`conversation_stops`]).
 //! - **Silence and static**: what plays a station that is saying nothing plays the
 //!   station's own looping sound (TACT `SNAM`; Hanlon's recording has `OBJRadioStaticLP`)
 //!   [hypothesis: GECK wiki SetBroadcastState, off, "the station will play static except
@@ -436,6 +437,28 @@ impl Programme {
         if quiet {
             self.on_air = None;
         }
+    }
+
+    /// Drop the conversation a script started where it is: the line on the air ends without
+    /// its end script and no line follows. A broadcasting station then begins again from
+    /// RadioHello, a silent one falls silent.
+    fn drop_conversation(&mut self, now: f64) {
+        self.on_air = None;
+        self.last = None;
+        self.conversation = false;
+        self.wait_until = now;
+    }
+}
+
+/// Why a conversation a script started does not go on, if it does not: it is said only while
+/// somebody listens to its station and the station is enabled [observed: the original,
+/// Hanlon's station, `tools/capture/radio_conversations`, 2026-12-31; docs/spec-notes/radio.md §5]
+/// (#10955).
+fn conversation_stops(enabled: bool, heard: bool) -> Option<&'static str> {
+    match (enabled, heard) {
+        (false, _) => Some("the station is disabled"),
+        (true, false) => Some("nobody listens"),
+        (true, true) => None,
     }
 }
 
@@ -948,9 +971,7 @@ fn speaker(sim: &SimState, places: &RadioPlaces, host: Option<&BTreeSet<u32>>, b
 impl Radio {
     /// Whether a script's StartRadioConversation on the station `base` is taken: not while
     /// every transmitter of it is disabled, so none of its lines' result scripts run
-    /// (#10215) [hypothesis: as a disabled actor starts no conversation (documented: GECK
-    /// wiki StartConversation) and a disabled station cannot be tuned to (documented:
-    /// PipBoyRadio); docs/spec-notes/radio.md §5]. The call is not kept for later. Refusals
+    /// (#10215) [observed: the original, #10955; docs/spec-notes/radio.md §5]. The call is not kept for later. Refusals
     /// are logged once until the station is enabled, as some quests ask every few seconds.
     fn takes_conversation(&mut self, sim: &SimState, places: &RadioPlaces, base: u32) -> bool {
         if places.transmitters_of(base).iter().any(|&r| enabled(sim, places, None, r)) {
@@ -1500,11 +1521,36 @@ fn play(
         }
     }
     if !held && !follows {
+        // The stations somebody listens to: what plays here, the Pip-Boy's own also with the
+        // sound off or at the poker table, and those the co-op guests' games play. With no
+        // sound at all, or at the table, the world's radios are not looked at: every station
+        // then counts as heard, so no quest waits for a line that never comes.
+        let all_heard = !settings.play || table.is_some();
+        let mut listened: BTreeSet<u32> = heard.iter().map(|h| h.1).collect();
+        listened.extend(pip_station.filter(|_| pip_share.is_some()).map(|(_, b)| b));
+        if let Some(sh) = shared.as_deref().filter(|s| s.on && s.host) {
+            listened.extend(sh.asked.keys().copied());
+        }
         for &st in &stations {
             let Some(sref) = speaker(&sim, &places, host_enabled, st) else { continue };
             let station_ref = FormId(sref);
             let broadcasting = with_world(rt, &mut sim, |rt| rt.game.broadcasting(station_ref));
+            let on = places.transmitters_of(st).iter().any(|&r| enabled(&sim, &places, None, r));
+            let stops = conversation_stops(on, all_heard || listened.contains(&st));
             for _ in 0..8 {
+                // Before the next call is looked at: one made while nobody listened is over
+                // with its first line's begin script, so the next one is taken.
+                if let Some(why) = stops {
+                    let p = radio.programmes.entry(st).or_default();
+                    if p.conversation {
+                        p.drop_conversation(now);
+                        // Once per station and reason: the NCR Emergency Radio's quest asks
+                        // again every ten seconds.
+                        if radio.reported.insert(format!("drop {st:08X} {why}")) {
+                            info!("radio: {} drops its conversation: {why}", name(&places, st));
+                        }
+                    }
+                }
                 let p = radio.programmes.entry(st).or_default();
                 if let Some(topic) = p.pending.take() {
                     if p.conversation && p.on_air.is_some() {
@@ -2689,6 +2735,25 @@ mod tests {
         assert!(radio.takes_conversation(&sim, &places, signal), "enabled by the game");
         sim.world.set_enabled(FormId(0x110), false).unwrap();
         assert!(!radio.takes_conversation(&sim, &places, signal), "and off again");
+    }
+
+    /// #10955: a script's conversation goes on only while its station is enabled and heard; one
+    /// that does not go on leaves nothing on the air, so the next call is taken.
+    #[test]
+    fn a_conversation_goes_on_only_while_it_is_heard() {
+        assert_eq!(conversation_stops(true, true), None);
+        assert_eq!(conversation_stops(true, false), Some("nobody listens"));
+        assert_eq!(conversation_stops(false, true), Some("the station is disabled"));
+        let part = Part { response: 1, path: None, stereo: None, seconds: 8.0, song: false, gain: 1.0 };
+        let mut p = Programme {
+            on_air: Some(OnAir { info: FormId(1), parts: vec![part], part: 0, started: 3.0 }),
+            last: Some(FormId(1)),
+            conversation: true,
+            ..Default::default()
+        };
+        p.drop_conversation(5.0);
+        assert!(p.on_air.is_none() && !p.conversation && p.last.is_none());
+        assert_eq!(p.wait_until, 5.0);
     }
 
     /// Play Music off silences a station's songs and leaves its talk; on changes
