@@ -30,6 +30,7 @@ use bevy::mesh::skinning::SkinnedMesh;
 use bevy::mesh::{Indices, PrimitiveTopology, VertexAttributeValues};
 use bevy::prelude::*;
 use nvf_assets::texture::levels::Drawn;
+use nvf_assets::nif_material::SHEET_RULE;
 use nvf_assets::{ModelCache, NifMaterial, TextureCache};
 use nvf_play_photo::photo_lights::PhotoLightSource;
 use nvf_play::{DrawOnly, RefVisual};
@@ -430,7 +431,8 @@ fn material_numbers(m: &NifMaterial) -> Material {
         cull,
         double_sided: b.double_sided,
         unlit: b.unlit,
-        display_colors: x.emissive_rule.z > 0.5,
+        // An effect model's sheet keeps display values under its own rule (#10406).
+        display_colors: x.emissive_rule.z > 0.5 || x.emissive_rule.z == SHEET_RULE,
         uv: [[uv.matrix2.x_axis.x, uv.matrix2.y_axis.x, uv.translation.x], [uv.matrix2.x_axis.y, uv.matrix2.y_axis.y, uv.translation.y]],
     }
 }
@@ -1002,6 +1004,19 @@ mod material_tests {
             drawn.base.alpha_mode = mode;
             assert!(translucent_material(&drawn).is_none());
         }
+    }
+
+    /// #10406: an effect model's sheet, marked for its blend, still has display values for
+    /// vertex colours; a particle system's are linear.
+    #[test]
+    fn a_marked_sheet_keeps_its_vertex_colours_as_display_values() {
+        let mut m = NifMaterial { base: StandardMaterial { unlit: true, alpha_mode: AlphaMode::Blend, ..default() }, extension: default() };
+        m.extension.emissive_rule.z = 1.0;
+        assert!(material_numbers(&m).display_colors);
+        assert!(nvf_assets::nif_material::blend_as_sheet(&mut m));
+        assert!(material_numbers(&m).display_colors);
+        m.extension.emissive_rule.z = -3.0;
+        assert!(!material_numbers(&m).display_colors);
     }
 
     #[test]
