@@ -1418,7 +1418,7 @@ mod tests {
     }
 
     /// #11090: a blast's model and what its own impacts leave are asked for once, and the
-    /// model most explosions share stands for those no weapon names.
+    /// five models most explosions share stand for those no weapon names.
     #[test]
     fn what_a_first_blast_draws_is_asked_for_once() {
         use fnv_combat::fx::{ExplosionFx, FxForms, Impact};

@@ -93,7 +93,10 @@ Survey of the 76 files under `meshes\effects\` whose names hold "explosion", "im
   empty pipeline cache asked for three pipelines, ready after 11, 181 and 744 ms, and the
   fireball was missing until then; with a filled cache they took 26 ms; the frag grenade
   5 s after the missile's explosion asked for none [observed in NVForever 2026-12-31, one
-  run each].
+  run each]. With it the missile's, the frag grenade's and eight other explosions (large,
+  big fiery, plasma, pulse, flashbang, nuka grenade, tesla, a glowing one's) asked for none,
+  with an empty cache; the same runs without it asked for six to eight, the slowest ready
+  after 1.0 to 2.5 s [observed in NVForever 2026-12-31, on a busy machine].
 - **Not played**: `NiGeomMorpherController` (`explosionsplash.nif`). Played since
   2026-10-20 (particles.md §6): `NiPSysGravityStrengthCtlr`, `NiPSysEmitterSpeedCtlr`,
   `NiPSysEmitterInitialRadiusCtlr` and the other emitter float controllers, keyed birth
