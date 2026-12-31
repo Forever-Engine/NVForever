@@ -461,3 +461,12 @@ with no mod at all. A mod can do two things around it.
   of the screen but their widths and radii in logical pixels; with the size you can
   convert between the two, for example to place a dot at a given distance inside a circle.
 - Luau: `local s = nvf.screen_v04.size()` then `s.width`, `s.height`.
+
+### 21. Fast travel off (`script.call`, `game.write`)
+Each running mod holds its own word on its own machine; it ends when the mod is disabled,
+unloaded or fails, and no save has it. Without it nothing changes. [design]
+
+`SetFastTravelBlocked(1, text?)` blocks it with the mod's words on the map, `0`
+takes the block back. The game's own `EnableFastTravel` is not touched. In co-op it is this
+player's own: a mod that wants the host's word to count for the guests sends it to them. Nobody
+travels to a player whose game has it on.

@@ -132,6 +132,7 @@ pub mod destruction_sync;
 pub mod detection;
 pub mod drivables_encounters;
 pub mod fast_travel;
+pub mod travel_rules;
 pub mod itr_contacts;
 pub mod followers;
 pub mod dialogue;

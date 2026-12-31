@@ -2790,7 +2790,7 @@ fn send(coop: Res<Coop>, player: Option<Res<Player>>, loc: Option<Res<Location>>
     if doing.cues.as_deref().is_some_and(|c| c.combat) {
         s.more |= net::more_flag::COMBAT;
     }
-    if doing.script.as_deref().and_then(|s| s.rt.as_ref()).is_some_and(|rt| rt.game.player.fast_travel.travel_disabled) {
+    if doing.script.as_deref().and_then(|s| s.rt.as_ref()).is_some_and(|rt| rt.game.travel_blocked()) {
         s.more |= net::more_flag::NO_TRAVEL;
     }
     if local_in_menu(&doing, state.as_deref().map(|s| *s.get())) {
