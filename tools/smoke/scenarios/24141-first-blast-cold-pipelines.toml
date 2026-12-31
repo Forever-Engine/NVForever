@@ -1,0 +1,19 @@
+[[scenario]]
+name = "first-blast-cold-pipelines"
+source = "[observed + design, #11090] docs/spec-notes/explosion-effects.md \"Ready before the first blast\": with an empty pipeline cache the first explosion asked for three pipelines, the last ready after 744 ms, and its fireball was missing until then"
+areas = ["combat", "particles", "renderer"]
+paths = ["engine/nvforever/src/shot_fx.rs", "engine/nvforever/src/particles.rs", "engine/nvforever/src/pipeline_gate.rs"]
+# A home of its own and a cold driver cache each run (NVF_PLAY_TEST_SPIRV_SALT=run), as scene-reflections-cold-pipelines.
+env = { NVFOREVER_HOME = "first-blast-cold-home", NVF_PLAY_TEST_SPIRV_SALT = "run", NVF_PLAY_TEST_PIPELINE_LOG = "1", NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_LOOK = "2:75:0", NVF_PLAY_TEST_SCRIPT = "3:call:player:PlaceAtMe:0x00000034:1:0:0,3.6:call:0xFF000000:SetPos:X:36079.78,3.7:call:0xFF000000:SetPos:Y:-117406.54,3.8:call:0xFF000000:SetPos:Z:6062,12:call:0xFF000000:PlaceAtMe:0x0005F9CD:1:0:0,14:call:0xFF000000:PlaceAtMe:0x000179DA:1:0:0" }
+args = ["--cell", "Goodsprings", "--play", "--no-voice", "--no-messages", "--no-actors", "--pos=33182,-118183,6062", "--hour", "12", "--weather", "NVWastelandClear", "--still-sky", "--size", "1280x720"]
+run_seconds = 17
+timeout = 300
+expect = [
+  { text = "combat: explosion MissileExplosion at", count = 1 },
+  { re = 'shot fx: explosion meshes.effects.explosiongenericl01.nif: ', label = "its model is the one made ready" },
+  { re = 'shot fx: (?P<n>\d+) explosion models made ready before a blast', range = [1, 3], label = "made ready with no weapon in hand that names it" },
+]
+forbid = [
+  { re = 'pipeline \d+ asked: pbr_(opaque|alpha_blend)_mesh_pipeline', after = 'combat: explosion MissileExplosion at', label = "neither blast needs a pipeline nothing asked for before (three before #11090)" },
+]
+note = "Placed by script, so no weapon in use brings the explosion: the common one stands in. The start's screen waits for every pipeline and stands long on the salted cache; the aids' clock starts when it comes down."

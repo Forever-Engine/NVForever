@@ -15,11 +15,12 @@ expect = [
   { re = "nif attach probe: preflight shape .* vertices=4 .* positions_finite=1 .* roughness_finite=1", count = 2, label = "real prepared geometry and material fields before Attach" },
   { re = 'script: print "nvf attach warm [1-9][0-9]*"', label = "real third-person recipient is published" },
   { re = 'script: print "nvf attach requested [01]"', count = 1, label = "submission return only; physical fields are checked independently" },
+  { re = 'nif attach probe: candidates .* matching_named=4 third_person=2 first_person=2 elsewhere=0', count = 1, label = "the model's two shapes once on each of the player's two models (#10886)" },
   { re = 'nif attach probe: present .* vertices=4 ', count = 2, label = "two actual mesh/material field rows" },
   { re = 'nif attach probe: captured .* count=2 distinct_entities=1 distinct_meshes=1', count = 1, label = "physical entity and mesh identity" },
-  { re = 'nif attach probe: retained .* captured_count=2 matching_named=2 same_handles=1 same_ancestry=1', count = 1, label = "stable captured ownership before mode2" },
+  { re = 'nif attach probe: retained .* captured_count=2 matching_named=4 same_handles=1 same_ancestry=1', count = 1, label = "stable captured ownership before mode2" },
   { re = 'script: print "nvf attach removal submitted [01]"', count = 1, label = "explicit authored removal submission before deferred producer execution" },
-  { re = 'nif attach probe: removed .* captured_count=2 gone=2 matching_named=0 host_live=1 selected_same=1', count = 1, label = "captured entities gone and recipient preserved" },
+  { re = 'nif attach probe: removed .* captured_count=2 gone=2 matching_named=0 host_live=1 selected_same=1', count = 1, label = "captured entities gone, the first-person pair too, and recipient preserved" },
 ]
 order = [[
   { text = "nif attach probe: preflight prepared shapes=2 " },

@@ -305,21 +305,33 @@ fn observe(
         return;
     }
     let Some(root) = selected.filter(|r| globals.get(*r).is_ok()) else { return };
-    let mut candidates = Vec::with_capacity(2);
-    let mut total = 0;
+    // AttachModel takes no view: the player's first-person model gets its own copy of the
+    // two pieces (nif-attachments.md, #10886). Those under the third-person model are
+    // followed; the others are counted.
+    let first_root = root_of(FormId::PLAYER_REF.0, ModelView::FirstPerson, &rigs, &visuals);
+    let parent = |e: Entity| parents.get(e).ok().map(|p| p.parent());
+    let (mut candidates, mut first_person, mut elsewhere) = (Vec::with_capacity(2), 0, 0);
     for (entity, name, ..) in &named {
-        if name.as_str() == LABEL {
-            total += 1;
-            if candidates.len() < 2 {
-                candidates.push(entity);
-            }
+        if name.as_str() != LABEL {
+            continue;
+        }
+        if ancestry(entity, root, parent).is_ok() {
+            candidates.push(entity);
+        } else if first_root.is_some_and(|r| ancestry(entity, r, parent).is_ok()) {
+            first_person += 1;
+        } else {
+            elsewhere += 1;
         }
     }
+    let total = candidates.len() + first_person + elsewhere;
     if total == 0 {
         return;
     }
-    info!("nif attach probe: candidates time={now:.6} root={} matching_named={total}", root.to_bits());
-    if total != 2 {
+    info!(
+        "nif attach probe: candidates time={now:.6} root={} matching_named={total} third_person={} first_person={first_person} elsewhere={elsewhere}",
+        root.to_bits(), candidates.len(),
+    );
+    if (candidates.len(), first_person, elsewhere) != (2, if first_root.is_some() { 2 } else { 0 }, 0) {
         terminal(&mut state, now, "authored_field_count");
         return;
     }

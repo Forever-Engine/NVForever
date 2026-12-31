@@ -82,6 +82,16 @@ Survey of the 76 files under `meshes\effects\` whose names hold "explosion", "im
   its flash and its hole after 0.05 s; without this neither is there then, and the hole comes
   between 0.13 and 0.18 s [observed: the issue queue's pictures of our own build, one run
   each]. It is not why the short column of dust on wood and concrete is missing.
+- **Ready before the first blast** (#11090) [design]: the same for explosions. A weapon in
+  use brings its projectile's explosion: the model, the particle systems in its file (each
+  drawn as a triangle of no size), its impacts and its scorch mark. For blasts no weapon
+  names (cars, barrels, scripts) the explosion of the model most EXPLs share stands in, as
+  explosions share their pipelines. It runs after the shots' things and never under a
+  loading screen, which would wait for the pipelines. Without it the first blast with an
+  empty pipeline cache asked for three pipelines, ready after 11, 181 and 744 ms, and the
+  fireball was missing until then; with a filled cache they took 26 ms; the frag grenade
+  5 s after the missile's explosion asked for none [observed in NVForever 2026-12-31, one
+  run each].
 - **Not played**: `NiGeomMorpherController` (`explosionsplash.nif`). Played since
   2026-10-20 (particles.md §6): `NiPSysGravityStrengthCtlr`, `NiPSysEmitterSpeedCtlr`,
   `NiPSysEmitterInitialRadiusCtlr` and the other emitter float controllers, keyed birth

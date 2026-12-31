@@ -63,8 +63,10 @@ def judge(text):
         # Public gloss_roughness is f32; tolerate rounding without exchanging
         # unequal material payloads. These two expected values differ by >0.06.
         require(abs(f['roughness'] - expected) <= 1e-6, 'actual bound material does not match its geometry')
+    counted, _ = one(r'nif attach probe: candidates time=\S+ root=\d+ matching_named=4 third_person=2 first_person=2 elsewhere=0\b')
+    require(counted < min(f['line'] for f in fields), 'both views are counted before the fields are read')
     captured, c = one(r'nif attach probe: captured time=(\S+) root=(\d+) count=2 distinct_entities=1 distinct_meshes=1')
-    retained, r = one(r'nif attach probe: retained time=(\S+) root=(\d+) captured_count=2 matching_named=2 same_handles=1 same_ancestry=1')
+    retained, r = one(r'nif attach probe: retained time=(\S+) root=(\d+) captured_count=2 matching_named=4 same_handles=1 same_ancestry=1')
     removed, d = one(r'nif attach probe: removed time=(\S+) root=(\d+) captured_entities=(\[[^\]]+\]) captured_count=2 gone=2 matching_named=0 host_live=1 selected_same=1')
     root = fields[0]['root']
     require(c[2] == r[2] == d[2] == root, 'capture/retention/removal root mismatch')

@@ -1119,6 +1119,17 @@ fn systems_of<'a>(
     p.systems.get_mut(key).and_then(Option::as_mut)
 }
 
+/// Draw each particle system of the model at `path` once under `holder` without a pixel of it
+/// on the screen, so its pipelines are ready before it first emits (`shot_fx::ready_shots`,
+/// #11090): the mesh an empty system starts with, a triangle of no size, in its material.
+pub(crate) fn spawn_unseen(commands: &mut Commands, models: &mut ModelCtx, holder: Entity, path: &str) {
+    let Some(pp) = models.particles(path).filter(|pp| !pp.systems.is_empty()) else { return };
+    let mesh = models.meshes.add(particle_mesh());
+    for def in &pp.systems {
+        commands.spawn((Mesh3d(mesh.clone()), MeshMaterial3d(def.material.clone()), Transform::IDENTITY, Visibility::Inherited, NotShadowCaster, NoFrustumCulling, crate::fsr::FsrReactive, ChildOf(holder)));
+    }
+}
+
 /// A number in −1..1.
 /// The uniform scale of an emitter's place in the world: the mean length of its axes
 /// (1 for a frame that does not scale). A placed reference at scale 0.5 (the Ultra-Luxe

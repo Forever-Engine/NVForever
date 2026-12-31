@@ -263,8 +263,12 @@ struct ShotFx {
     /// What to make ready ([`ready_shots`]), what was asked for so far, and what was made
     /// ready: impact models, muzzle flashes, marks.
     to_ready: VecDeque<ToReady>,
+    /// What a blast draws, made ready after all of that and never under a loading screen.
+    blasts: VecDeque<ToReady>,
     asked: HashSet<ToReady>,
     ready: (u32, u32, u32),
+    /// Explosion models made ready.
+    blasts_ready: u32,
     /// What putting them in the world cost the frame, ms: the most for one, and all.
     ready_ms: (f64, f64),
     projectiles: u32,
@@ -575,6 +579,8 @@ enum ToReady {
     Flash(String, bool),
     /// The mark an impact leaves on the world.
     Mark(FormId),
+    /// An explosion's model, with the particle systems in its file.
+    Blast(String),
 }
 
 /// Test aid `NVF_SHOTS_READY=0`: nothing is made ready ahead, as before #10406.
@@ -596,13 +602,42 @@ fn first_shot(forms: &fnv_combat::fx::FxForms, weapon: FormId, flash: Option<&st
         out.extend(own.then(|| ToReady::Flash(m.clone(), true)));
         out.push(ToReady::Flash(m, false));
     }
-    let set = forms.weapons.get(&weapon).and_then(|w| forms.impact_sets.get(&w.impact_dataset?));
+    out.extend(impacts_of(forms, forms.weapons.get(&weapon).and_then(|w| w.impact_dataset)));
+    out.retain(|x| asked.insert(x.clone()));
+    out
+}
+
+/// The models and the marks of an impact data set, one for each material it can hit.
+fn impacts_of(forms: &fnv_combat::fx::FxForms, set: Option<FormId>) -> Vec<ToReady> {
+    let mut out = Vec::new();
+    let set = set.and_then(|s| forms.impact_sets.get(&s));
     for (i, impact) in set.into_iter().flatten().flatten().filter_map(|i| Some((i, forms.impacts.get(i)?))) {
         out.extend(impact.model.as_deref().map(|m| ToReady::Impact(fnv_actor::resolve::mesh_path(m))));
         out.extend(forms.decal(impact).map(|_| ToReady::Mark(*i)));
     }
+    out
+}
+
+/// What the first blast of an explosion draws and has not been asked for yet (#11090).
+fn first_blast(forms: &fnv_combat::fx::FxForms, explosion: FormId, asked: &mut HashSet<ToReady>) -> Vec<ToReady> {
+    let Some(x) = forms.explosions.get(&explosion) else { return Vec::new() };
+    let mut out: Vec<ToReady> = x.model.as_deref().map(|m| ToReady::Blast(fnv_actor::resolve::mesh_path(m))).into_iter().collect();
+    out.extend(impacts_of(forms, x.impact_dataset));
     out.retain(|x| asked.insert(x.clone()));
     out
+}
+
+/// The explosion that stands for those no weapon in use names (a car's, a barrel's, a
+/// script's): of the model the most explosions share, the one with the lowest FormID.
+/// Explosions share their pipelines, so one of them makes most others ready (#11090) [design].
+fn common_blast(forms: &fnv_combat::fx::FxForms) -> Option<FormId> {
+    let mut by_model: HashMap<String, (u32, FormId)> = HashMap::new();
+    for (id, x) in &forms.explosions {
+        let Some(m) = x.model.as_deref() else { continue };
+        let e = by_model.entry(fnv_actor::resolve::mesh_path(m)).or_insert((0, *id));
+        *e = (e.0 + 1, e.1.min(*id));
+    }
+    by_model.into_values().max_by_key(|&(n, id)| (n, std::cmp::Reverse(id))).map(|(_, id)| id)
 }
 
 /// Have what the weapons in use draw at their first shot ready before it (module notes): the
@@ -623,7 +658,8 @@ fn ready_shots(
     mut unseen: Query<(Entity, &mut Unseen)>,
     children: Query<&Children>,
     culled: Query<(), (With<Mesh3d>, Without<NoFrustumCulling>)>,
-    on: Local<ReadyOn>,
+    (on, mut common_asked): (Local<ReadyOn>, Local<bool>),
+    loading: Option<Res<nvf_play::loading::Loading>>,
 ) {
     for (e, mut u) in &mut unseen {
         u.0 = u.0.saturating_sub(1);
@@ -646,23 +682,40 @@ fn ready_shots(
         *last = own;
     }
     for (w, own) in own.map(|w| (w, true)).into_iter().chain(drawn.iter().map(|h| (h.weapon, false))) {
-        let flash = combat.forms.chain(w, None).and_then(|c| combat.forms.projectiles.get(&c.projectile?)).filter(|p| p.has("Muzzle Flash")).and_then(|p| p.muzzle_flash_model.as_deref());
+        let projectile = combat.forms.chain(w, None).and_then(|c| combat.forms.projectiles.get(&c.projectile?));
+        let flash = projectile.filter(|p| p.has("Muzzle Flash")).and_then(|p| p.muzzle_flash_model.as_deref());
         fx.to_ready.extend(first_shot(&sfx.forms, w, flash, own, &mut fx.asked));
+        if let Some(x) = projectile.and_then(|p| p.explodes()) {
+            fx.blasts.extend(first_blast(&sfx.forms, x, &mut fx.asked));
+        }
     }
-    let Some(next) = fx.to_ready.front() else { return };
+    // Not under a loading screen, which would wait for their pipelines (`pipeline_gate`).
+    let blasts = fx.to_ready.is_empty() && !loading.is_some_and(|l| l.active());
+    if blasts && !std::mem::replace(&mut *common_asked, true) {
+        if let Some(x) = common_blast(&sfx.forms) {
+            fx.blasts.extend(first_blast(&sfx.forms, x, &mut fx.asked));
+        }
+    }
+    let queue = if blasts { &mut fx.blasts } else { &mut fx.to_ready };
+    let Some(next) = queue.front() else { return };
     let t0 = std::time::Instant::now();
-    if let ToReady::Impact(path) | ToReady::Flash(path, _) = next {
+    if let ToReady::Impact(path) | ToReady::Flash(path, _) | ToReady::Blast(path) = next {
         if !models.models_ready([(path.as_str(), &[][..])]) {
             return;
         }
     }
-    let Some(next) = fx.to_ready.pop_front() else { return };
+    let Some(next) = queue.pop_front() else { return };
     let place = Transform::from_scale(Vec3::splat(UNSEEN_SCALE));
     let holder = match &next {
         ToReady::Impact(path) => load(&mut models, fx, "impact", path).map(|pm| spawn_still(&mut commands, root, &pm, place, path)),
         ToReady::Flash(path, first) => load(&mut models, fx, "muzzle flash", path).map(|pm| {
             let pm = if *first { fx.first_person(path, &pm, &mut models.materials) } else { pm };
             spawn_still(&mut commands, root, &pm, place, path)
+        }),
+        ToReady::Blast(path) => load(&mut models, fx, "explosion", path).map(|pm| {
+            let holder = spawn_still(&mut commands, root, &pm, place, path);
+            crate::particles::spawn_unseen(&mut commands, &mut models, holder, path);
+            holder
         }),
         ToReady::Mark(i) => sfx.forms.impacts.get(i).and_then(|i| sfx.forms.decal(i)).and_then(|of| crate::decals::unseen_mark(&mut commands, &mut models, &mut marks, of, root, place)),
     };
@@ -673,6 +726,7 @@ fn ready_shots(
         ToReady::Impact(_) => fx.ready.0 += 1,
         ToReady::Flash(..) => fx.ready.1 += 1,
         ToReady::Mark(_) => fx.ready.2 += 1,
+        ToReady::Blast(_) => fx.blasts_ready += 1,
     }
     fx.ready_ms = (fx.ready_ms.0.max(spent), fx.ready_ms.1 + spent);
 }
@@ -1288,6 +1342,9 @@ fn report(mut exit: MessageReader<AppExit>, fx: Res<ShotFx>) {
                 fx.ready_ms.0, fx.ready_ms.1
             );
         }
+        if fx.blasts_ready > 0 {
+            info!("shot fx: {} explosion models made ready before a blast", fx.blasts_ready);
+        }
         if fx.explosions > 0 {
             info!("shot fx: {} explosions turned to the ground under them, {} upright", fx.explosions_aligned, fx.explosions - fx.explosions_aligned - fx.explosions_placed_turned);
             if fx.explosions_placed_turned > 0 {
@@ -1349,6 +1406,30 @@ mod tests {
         assert_eq!(first_shot(&forms, FormId(20), Some("effects\\flash.nif"), true, &mut asked), want);
         assert!(first_shot(&forms, FormId(21), Some("Effects\\Flash.nif"), false, &mut asked).is_empty());
         assert!(first_shot(&forms, FormId(99), None, true, &mut asked).is_empty());
+    }
+
+    /// #11090: a blast's model and what its own impacts leave are asked for once, and the
+    /// model most explosions share stands for those no weapon names.
+    #[test]
+    fn what_a_first_blast_draws_is_asked_for_once() {
+        use fnv_combat::fx::{ExplosionFx, FxForms, Impact};
+        let mut forms = FxForms::default();
+        forms.impacts.insert(FormId(1), Impact { model: Some("effects\\dirt.nif".into()), ..Default::default() });
+        let mut set = [None; 12];
+        set[1] = Some(FormId(1));
+        forms.impact_sets.insert(FormId(10), set);
+        let blast = |m: Option<&str>| ExplosionFx { model: m.map(str::to_string), impact_dataset: Some(FormId(10)), ..Default::default() };
+        assert_eq!(common_blast(&forms), None);
+        for (id, m) in [(30, Some("effects\\nuke.nif")), (31, Some("effects\\fire.nif")), (33, Some("Effects\\Fire.nif")), (32, None), (34, None), (35, None)] {
+            forms.explosions.insert(FormId(id), blast(m));
+        }
+        assert_eq!(common_blast(&forms), Some(FormId(31)));
+        let path = fnv_actor::resolve::mesh_path;
+        let mut asked = HashSet::new();
+        assert_eq!(first_blast(&forms, FormId(31), &mut asked), [ToReady::Blast(path("effects\\fire.nif")), ToReady::Impact(path("effects\\dirt.nif"))]);
+        assert!(first_blast(&forms, FormId(33), &mut asked).is_empty());
+        assert_eq!(first_blast(&forms, FormId(30), &mut asked), [ToReady::Blast(path("effects\\nuke.nif"))]);
+        assert!(first_blast(&forms, FormId(99), &mut asked).is_empty());
     }
 
     #[test]

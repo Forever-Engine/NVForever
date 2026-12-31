@@ -34,6 +34,8 @@ first-person and third-person models, `AttachModel` (which takes no `pcModel`
 selector) registers and detaches on both models (matching `InsertNode`), drawing
 first-person attachments on `ARMS_LAYER` with `arms_material` depth/shadow flags
 and keeping third-person attachments on `SHADOW_LAYER` while in first person.
+So a model of two shapes shows as four pieces on the player, two on each model, and
+mode 2 takes all four away (`nif-reference-attach-owned` counts them apart, #10886).
 
 [design] Rigged and static first-person attachments apply `keep_display_glow`
 to the arms material copy. Non-refractive additive cards skip near-eye soft
