@@ -162,8 +162,22 @@ java -cp <temporary-output> org.nvforever.android.CountdownFormatTest
 
 CI also runs host Java controls in `android/tests/` (`HandoffCoordinatorTest`,
 `GyroMotionTest`, `AndroidPerformanceTest`, `MarkdownParserTest`, `UpdatePolicyTest`,
+`ImportBudgetTest`, `ThumbnailBoundsTest`,
 and with `android.jar` on the classpath: `LoadingWindowTest` and `LoadingRevealTest`),
 plus `cargo test --manifest-path tools/android/skinning-check/Cargo.toml --target-dir target-android-cpu --locked --jobs 6`.
+
+Remaining Android import and thumbnail guardrails (`[design]`):
+
+- `ImportBudget` stops SAF game and mod imports when `File.getUsableSpace()` would drop
+  below a `256 MiB` safety reserve (`MIN_FREE_SPACE_RESERVE_BYTES`), rather than capping
+  imports at fixed 4 GiB / 32 GiB sizes. For mod archives, `OpenableColumns.SIZE` is
+  checked upfront when the provider reports a size, and low-space refusals report the
+  needed and available space. Entry count guards remain at `250,000` entries for game
+  folders, `100,000` entries for mod folders, and `1` entry for mod archives to guard
+  against broken document providers.
+- `ThumbnailBounds` bounds save-preview decoding to `8 MiB` Base64 characters
+  (`MAX_ENCODED_CHARS`), `4096` px per side (`MAX_DIMENSION`), `16,777,216` source pixels
+  (`MAX_SOURCE_PIXELS`), and `1,048,576` sampled pixels (`MAX_SAMPLED_PIXELS`).
 
 The existing desktop checks in CONTRIBUTING.md still apply to engine changes. A passing
 cross-check or Java compilation does not replace desktop regressions or device acceptance.

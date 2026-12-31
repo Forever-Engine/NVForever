@@ -158,7 +158,7 @@ public final class LauncherActivity extends Activity {
                 for (String required : InstallConfig.REQUIRED) {
                     if (findChild(tree, dataRoot, required) == null) throw new IOException("The selected game is incomplete: missing " + required);
                 }
-                ImportBudget budget = new ImportBudget(ImportBudget.GAME_MAX_BYTES, ImportBudget.GAME_MAX_ENTRIES);
+                ImportBudget budget = new ImportBudget(ImportBudget.GAME_MAX_ENTRIES, imported);
                 copyDirectory(tree, dataRoot, new File(imported, "Data"), new HashSet<>(), 0, budget);
                 launcher.validateImport(imported.getAbsolutePath());
                 if (child != null) {
@@ -199,7 +199,8 @@ public final class LauncherActivity extends Activity {
                 String displayName = InstallConfig.sanitizePickedName(queryOpenableName(uri), "mod.zip");
                 InstallConfig.checkName(displayName);
                 File stagedFile = new File(staging, displayName);
-                ImportBudget budget = new ImportBudget(ImportBudget.MOD_ARCHIVE_MAX_BYTES, ImportBudget.MOD_ARCHIVE_MAX_ENTRIES);
+                ImportBudget budget = new ImportBudget(ImportBudget.MOD_ARCHIVE_MAX_ENTRIES, staging);
+                budget.checkArchiveSize(queryOpenableSize(uri));
                 copyDocumentUri(uri, stagedFile, budget);
                 org.json.JSONObject imported = launcher.importMod(stagedFile.getAbsolutePath(), null);
                 String modName = imported.optString("name", displayName);
@@ -226,7 +227,7 @@ public final class LauncherActivity extends Activity {
                 String folderName = InstallConfig.sanitizePickedName(queryTreeDocumentName(tree, rootId), "Mod");
                 InstallConfig.checkName(folderName);
                 File stagedDir = new File(staging, folderName);
-                ImportBudget budget = new ImportBudget(ImportBudget.MOD_MAX_BYTES, ImportBudget.MOD_MAX_ENTRIES);
+                ImportBudget budget = new ImportBudget(ImportBudget.MOD_MAX_ENTRIES, staging);
                 copyDirectory(tree, rootId, stagedDir, new HashSet<>(), 0, budget);
                 org.json.JSONObject imported = launcher.importMod(stagedDir.getAbsolutePath(), folderName);
                 String modName = imported.optString("name", folderName);
@@ -247,6 +248,15 @@ public final class LauncherActivity extends Activity {
             if (c != null && c.moveToFirst() && !c.isNull(0)) return c.getString(0);
         } catch (RuntimeException ignored) {}
         return null;
+    }
+    private long queryOpenableSize(Uri uri) {
+        try (Cursor c = getContentResolver().query(uri, new String[]{android.provider.OpenableColumns.SIZE}, null, null, null)) {
+            if (c != null && c.moveToFirst() && !c.isNull(0)) {
+                long size = c.getLong(0);
+                if (size >= 0) return size;
+            }
+        } catch (RuntimeException ignored) {}
+        return -1L;
     }
     private String queryTreeDocumentName(Uri tree, String documentId) {
         Uri docUri = DocumentsContract.buildDocumentUriUsingTree(tree, documentId);
