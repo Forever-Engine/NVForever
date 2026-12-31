@@ -57,7 +57,8 @@ deathclaw every 1.63, a gecko 2.56, a mole rat 3.39.
 
 **Combos [observed: campaigns `creature_blows` and `creature_idles`, 2026-12-28, #9452]:** creatures do go on
 at their clips' `a:` keys, but seldom: 28 of the 204 blows that found the player still in
-reach there (combat-rules.md §10.2).
+reach there (combat-rules.md §10.2). That counts every blow, power attacks included: the
+recordings do not say which kind a blow was.
 
 **Still open:** what sets the length of the pauses, what decides whether a creature chains, and
 whether the two mutants differ by their weapons.
