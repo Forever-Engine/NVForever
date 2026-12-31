@@ -298,7 +298,7 @@ unsafe extern "system" fn device_proc_addr(device: vk::Device, name: *const std:
                 return Some(found);
             }
         }
-        // SAFETY (both): Vulkan's generic function pointer type; the library casts it to the
+        // SAFETY: Vulkan's generic function pointer type; the library casts it to the
         // command's own signature before calling.
         if DEBUG_ONLY.contains(&text.as_ref()) {
             return Some(unsafe { std::mem::transmute::<unsafe extern "system" fn() -> i32, unsafe extern "system" fn()>(debug_noop) });
