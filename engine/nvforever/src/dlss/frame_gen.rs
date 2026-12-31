@@ -1233,7 +1233,13 @@ fn ui_buffer(
             if !fg.ui_said {
                 fg.ui_said = true;
                 let what = if layer {
-                    format!("{:?} UI colour and alpha (the UI drawn alone over transparent black, premultiplied, encoded as the back buffer with the HUD-less copy)", encoded_format())
+                    let format = encoded_format();
+                    let encoding = match format {
+                        ENCODED_FORMAT => "sRGB",
+                        wgpu::TextureFormat::Rgb10a2Unorm => "PQ",
+                        _ => "scRGB",
+                    };
+                    format!("{format:?} UI colour and alpha (the UI drawn alone over transparent black, premultiplied, {encoding}-encoded as the back buffer with the HUD-less copy)")
                 } else {
                     "R16Float UI alpha (1 where the frame differs from its HUD-less copy, 0 elsewhere)".to_string()
                 };
