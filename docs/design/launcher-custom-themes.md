@@ -367,10 +367,10 @@ number, recorded in `NVForever.ini` (`[Launcher] ThemeUpdateSeen=<folder>@<forma
 `[design]` (#6949). The launcher says "style"; the code says `skin`, since egui has a `Style` type.
 
 - **What it is:** a look, worn over the theme in use. One theme and at most one style are on at
-  the same time; picking one never changes the other's setting. Three are built in, *Riveted Metal*, *Atomic Radio* and
-  *Desert Dusk*, drawn after three mockups by **Certified Unlucky**. Players cannot add styles: `theme.json`
+  the same time; picking one never changes the other's setting. Four are built in, *Riveted Metal*, *Atomic Radio*,
+  *Desert Dusk* and *Frontier Tan*, drawn after four mockups by **Certified Unlucky**. Players cannot add styles: `theme.json`
   has no key for one. Without a style the launcher draws as before.
-- **Setting:** `[Launcher] Style=<id>` (`riveted`, `atomic`, `dusk`). Missing, empty or unknown means none, the
+- **Setting:** `[Launcher] Style=<id>` (`riveted`, `atomic`, `dusk`, `frontier`). Missing, empty or unknown means none, the
   default. The dropdown lists the styles with a tick box each; clicking the ticked one turns it off. The hover
   text names the author and the theme the style was made to match.
 - **With a player-made theme:** its colours and window icon stay, its background and button pictures rest while
@@ -409,7 +409,8 @@ number, recorded in `NVForever.ini` (`[Launcher] ThemeUpdateSeen=<folder>@<forma
 - **Theme and style (`src/blend.rs`, `[design]`):** both go half of the way. While a style is worn, a light theme's
   surfaces lean to the style's paper and its accent to the style's; a dark theme leans, less far, to Mojave amber,
   and the style's pictures lean to the theme: lit lines and icons to its accent, metal a little to its ground.
-  On a light page the frames get lighter and the page darkens towards its edge; the bars stay dark. Words are then
+  On a light page the frames get lighter and the page darkens towards its edge; the bars stay as dark as they are
+  (Frontier Tan's are pale paper in every theme, with dark words of its own in `ink`). Words are then
   moved towards black or white until they read. The theme's own file and setting are never changed, and without a
   style its colours are exactly its own. Mojave amber, which the styles were made for, stays as it is, pictures
   and all. Lamps and neon shine in their own colours in every theme: Atomic Radio's tubes (`top_bar_centre`) and
@@ -465,7 +466,7 @@ may supply a heading font (TTF or OTF).
   `heading-font.ttf` or `.otf` with `copied: true`; replaced/removed launcher copies move to the bin via
   `files_to_bin`), and **Remove**. Simple mode shows a hint when a custom theme already carries a heading
   font.
-- **Bundled fonts (follow-up):** none are bundled with the three built-in styles yet. Any font later bundled
+- **Bundled fonts (follow-up):** none are bundled with the four built-in styles yet. Any font later bundled
   with a built-in style must be open-licensed (OFL or similar), sit beside its licence text, be registered in
   `tools/release/third_party_licenses.py` `NOTICES`, and credit its author in `CREDITS` and `LEGAL.md`.
 

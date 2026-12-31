@@ -161,6 +161,44 @@ jobs:
             ':(exclude)crates/nvf-launcher/skins/dusk/top_bar_centre.webp' \
             ':(exclude)crates/nvf-launcher/skins/dusk/top_bar_readout.webp' \
             ':(exclude)crates/nvf-launcher/skins/dusk/warning_plate.webp' \
+            ':(exclude)crates/nvf-launcher/skins/frontier/bottom_bar.webp' \
+            ':(exclude)crates/nvf-launcher/skins/frontier/button.webp' \
+            ':(exclude)crates/nvf-launcher/skins/frontier/card_frame.webp' \
+            ':(exclude)crates/nvf-launcher/skins/frontier/content_frame.webp' \
+            ':(exclude)crates/nvf-launcher/skins/frontier/heading_ornament.webp' \
+            ':(exclude)crates/nvf-launcher/skins/frontier/heading_ornament_light.webp' \
+            ':(exclude)crates/nvf-launcher/skins/frontier/icon_benchmark.webp' \
+            ':(exclude)crates/nvf-launcher/skins/frontier/icon_benchmark_open.webp' \
+            ':(exclude)crates/nvf-launcher/skins/frontier/icon_code_mods.webp' \
+            ':(exclude)crates/nvf-launcher/skins/frontier/icon_code_mods_open.webp' \
+            ':(exclude)crates/nvf-launcher/skins/frontier/icon_coop.webp' \
+            ':(exclude)crates/nvf-launcher/skins/frontier/icon_coop_open.webp' \
+            ':(exclude)crates/nvf-launcher/skins/frontier/icon_game.webp' \
+            ':(exclude)crates/nvf-launcher/skins/frontier/icon_game_open.webp' \
+            ':(exclude)crates/nvf-launcher/skins/frontier/icon_github.webp' \
+            ':(exclude)crates/nvf-launcher/skins/frontier/icon_home.webp' \
+            ':(exclude)crates/nvf-launcher/skins/frontier/icon_home_open.webp' \
+            ':(exclude)crates/nvf-launcher/skins/frontier/icon_introduction.webp' \
+            ':(exclude)crates/nvf-launcher/skins/frontier/icon_introduction_open.webp' \
+            ':(exclude)crates/nvf-launcher/skins/frontier/icon_mods.webp' \
+            ':(exclude)crates/nvf-launcher/skins/frontier/icon_mods_open.webp' \
+            ':(exclude)crates/nvf-launcher/skins/frontier/icon_settings.webp' \
+            ':(exclude)crates/nvf-launcher/skins/frontier/icon_settings_open.webp' \
+            ':(exclude)crates/nvf-launcher/skins/frontier/icon_website.webp' \
+            ':(exclude)crates/nvf-launcher/skins/frontier/main_button.webp' \
+            ':(exclude)crates/nvf-launcher/skins/frontier/message_frame.webp' \
+            ':(exclude)crates/nvf-launcher/skins/frontier/page_button.webp' \
+            ':(exclude)crates/nvf-launcher/skins/frontier/page_button_open.webp' \
+            ':(exclude)crates/nvf-launcher/skins/frontier/page_scene.webp' \
+            ':(exclude)crates/nvf-launcher/skins/frontier/page_scene_light.webp' \
+            ':(exclude)crates/nvf-launcher/skins/frontier/section_ornament.webp' \
+            ':(exclude)crates/nvf-launcher/skins/frontier/section_ornament_light.webp' \
+            ':(exclude)crates/nvf-launcher/skins/frontier/side_bar.webp' \
+            ':(exclude)crates/nvf-launcher/skins/frontier/text_box_frame.webp' \
+            ':(exclude)crates/nvf-launcher/skins/frontier/top_bar.webp' \
+            ':(exclude)crates/nvf-launcher/skins/frontier/top_bar_centre.webp' \
+            ':(exclude)crates/nvf-launcher/skins/frontier/top_bar_readout.webp' \
+            ':(exclude)crates/nvf-launcher/skins/frontier/warning_plate.webp' \
             ':(exclude)crates/nvf-launcher/skins/riveted/bottom_bar.webp' \
             ':(exclude)crates/nvf-launcher/skins/riveted/button.webp' \
             ':(exclude)crates/nvf-launcher/skins/riveted/card_frame.webp' \

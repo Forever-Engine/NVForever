@@ -1872,6 +1872,35 @@ pub(crate) mod tests {
         }
     }
 
+    #[test]
+    fn frontier_is_there() {
+        let s = skin::STYLES.iter().find(|s| s.id == "frontier").expect("Frontier Tan is in the list");
+        assert_eq!((s.name, s.made_for, s.author().as_deref()), ("Frontier Tan", "mojave", Some("Certified Unlucky")));
+        let w = built_in("frontier");
+        for key in [
+            "top_bar", "top_bar_centre", "top_bar_readout", "side_bar", "bottom_bar", "message_frame", "content_frame", "page_scene",
+            "card_frame", "text_box_frame", "heading_ornament", "section_ornament", "warning_plate",
+        ] {
+            assert!(w.art(key).is_some(), "{key}");
+        }
+        for key in crate::skin_geometry::ICON_KEYS {
+            assert!(w.icon(key, false).is_some(), "the icon {key}");
+        }
+        assert_ne!(w.icon("game", true).unwrap().texture.id(), w.icon("game", false).unwrap().texture.id(), "the open page's icon is gold");
+        assert!(w.looks.iter().all(|l| l.is_some()));
+        assert!(w.looks[2].unwrap().selected.is_some(), "the open page has a picture of its own");
+        assert!(w.play_mark, "Play keeps its triangle");
+        // Words end before the hills and the windpump, which are no ground for them.
+        assert!(w.art("top_bar").unwrap().cut.text.right > w.art("top_bar").unwrap().cut.insets.right);
+        // Its bars and labels are pale paper: in a dark theme too the style's own dark words stand on them, bare.
+        let p = theme::builtin("mojave").palette;
+        theme::set_palette(p);
+        for (key, fill, wish, other) in bare_words(&w, &p) {
+            let ([ink], _, alpha) = stand(w.art(key).unwrap(), fill, [wish], other);
+            assert!(alpha == 0 && theme::luminance(ink) < 0.1, "{key}: {ink:?} over a backing of {alpha}");
+        }
+    }
+
     /// Over a light theme the style has to look good, not only readable: no pale boxes behind its words
     /// (the style's own words stand on its dark parts), the desert by day behind the page, and cards that
     /// let it through.

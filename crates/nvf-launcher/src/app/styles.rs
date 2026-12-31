@@ -406,10 +406,12 @@ mod tests {
         BuiltIn { id: "riveted", name: "Riveted Metal", made_for: "mojave", json: r#"{"format":1,"author":"Certified Unlucky"}"#, pictures: &[], fonts: &[] },
         BuiltIn { id: "atomic", name: "Atomic Radio", made_for: "mojave", json: r#"{"format":1,"author":"Certified Unlucky"}"#, pictures: &[], fonts: &[] },
     ];
-    static THREE: [BuiltIn; 3] = [
+    /// As many as there are built in ([`STYLES`]).
+    static FOUR: [BuiltIn; 4] = [
         BuiltIn { id: "a", name: "Riveted Metal", made_for: "mojave", json: "{}", pictures: &[], fonts: &[] },
         BuiltIn { id: "b", name: "Atomic Radio", made_for: "mojave", json: "{}", pictures: &[], fonts: &[] },
         BuiltIn { id: "c", name: "Desert Dusk", made_for: "mojave", json: "{}", pictures: &[], fonts: &[] },
+        BuiltIn { id: "d", name: "Frontier Tan", made_for: "mojave", json: "{}", pictures: &[], fonts: &[] },
     ];
 
     /// What a frame drew: its words with their places, and how many ticks.
@@ -526,7 +528,7 @@ mod tests {
             let height = theme::scoped(&egui::Context::default(), t.palette, || {
                 let ctx = egui::Context::default();
                 theme::apply(&ctx);
-                let view = Dropdown { styles: &THREE, style: Some("a"), trouble: None, editing: false, in_use: "custom:1", customs: &customs, editable: Some(("Theme 1", t)) };
+                let view = Dropdown { styles: &FOUR, style: Some("a"), trouble: None, editing: false, in_use: "custom:1", customs: &customs, editable: Some(("Theme 1", t)) };
                 let draw = |ui: &mut egui::Ui| {
                     ui.scope(|ui| {
                         ui.set_max_width(160.0);
@@ -552,7 +554,7 @@ mod tests {
             let drawn = theme::scoped(&egui::Context::default(), t.palette, || {
                 let ctx = egui::Context::default();
                 theme::apply(&ctx);
-                let view = Dropdown { styles: &THREE, style: None, trouble: None, editing: false, in_use: "custom:1", customs: &customs, editable: Some(("Theme 1", t)) };
+                let view = Dropdown { styles: &FOUR, style: None, trouble: None, editing: false, in_use: "custom:1", customs: &customs, editable: Some(("Theme 1", t)) };
                 let draw = |ui: &mut egui::Ui| {
                     let mut lines = theme::Scanlines::Strong;
                     theme_box("Theme 1", 130.0).show_ui(ui, |ui| dropdown(ui, &view, &mut lines)).response.rect.center()
