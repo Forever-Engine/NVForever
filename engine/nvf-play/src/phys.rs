@@ -125,6 +125,10 @@ pub struct PhysState {
     /// drawn again after they had fallen): they enter no trigger by it
     /// ([`crate::script_trigger::objects_on_traps`], #10116).
     pub let_go_again: HashSet<u32>,
+    /// A co-op host's: guests' drops that came to rest where this game has no collision
+    /// loaded, for the traps there ([`crate::script_trigger::objects_on_traps`], #10933).
+    /// Taken by it.
+    pub fell_far: Vec<FellFar>,
     /// Loaded cells.
     pub cells: BTreeMap<PhysCell, LoadedCell>,
     /// The cell of every reference of the loaded cells, in the world or not (so a
@@ -224,7 +228,7 @@ pub struct PhysState {
     under_landscape: HashSet<u32>,
     pub stats: PhysStats,
     /// Feet before the last fixed step (the camera interpolates from it).
-    pub(crate) prev_feet: [f32; 3],
+    pub prev_feet: [f32; 3],
     /// The worldspace's persistent references by the grid square they stand in (shared
     /// with a staged place's state in the same worldspace, [`PhysState::staged_like`]).
     persistent_by_grid: Arc<HashMap<(i32, i32), Vec<u32>>>,
@@ -318,6 +322,7 @@ impl PhysState {
             worldspace: 0,
             space: Space::Exterior,
             let_go_again: HashSet::new(),
+            fell_far: Vec::new(),
             cells: BTreeMap::new(),
             ref_cell: HashMap::new(),
             created: BTreeMap::new(),
@@ -632,6 +637,13 @@ pub struct LoadedCell {
     /// The landscape surface its terrain collides as (exterior squares with terrain):
     /// the LAND grid as stored or smoothed (`crate::smooth_terrain`).
     pub surface: Option<fnv_world::land_surface::Surface>,
+}
+
+/// A guest's drop lying where this game has no collision loaded ([`PhysState::fell_far`]).
+pub struct FellFar {
+    pub pose: RefPose,
+    /// Its model's collision objects, as its body would be built of them.
+    pub objects: Arc<Vec<fnv_collide::CollisionObject>>,
 }
 
 /// The collision of a reference created at run time (a dropped item).
@@ -1523,8 +1535,8 @@ impl PhysState {
         game: &mut fnv_game::Game<'_>,
         target_ref: fnv_sim::FormId,
         enabled: bool,
-    ) -> Result<bool, crate::codemod_p2b::RagdollError> {
-        crate::codemod_p2b::set_ragdoll(sim, self, game, target_ref, enabled)
+    ) -> Result<bool, crate::codemod_hooks::RagdollError> {
+        crate::codemod_hooks::set_ragdoll(sim, self, game, target_ref, enabled)
     }
 
     /// Sweep a vertical capsule from feet `from` to feet `to` with optional excluded actor/ref.
@@ -2390,6 +2402,32 @@ impl PhysState {
                 }
             }
         }
+        // A guest's drop that got no body here (far from the host) does not set off the
+        // trap it lies on when its cell loads later (`PhysWorld::will_have_fallen`): it does
+        // now, by its shapes alone (#10933).
+        if self.world.not_fallen(id) && cell.is_none() {
+            if let Some((s, (_, _, objects))) = s.and_then(|s| Some((s, self.created_objects(ctx, id, s).ok()?))) {
+                let objects = one_dynamic_body(&objects).map_or(objects, |o| Arc::new(vec![o]));
+                self.fell_far.push(FellFar { pose: RefPose { form_id: id, position: s.pos, rotation: ref_rotation(s.rot), scale: 1.0 }, objects });
+            }
+        }
+    }
+
+    /// The model a created reference is drawn with, its base without the model mods'
+    /// stand-in, and the model's collision objects; or what counts it as one without.
+    fn created_objects(&mut self, ctx: &LoadCtx, id: u32, s: &fnv_sim::world::RefState) -> Result<(String, FormId, prepare::Objects), &'static str> {
+        // The model it is drawn with: a missing mod-combination model leaves the plain one (#6087).
+        let original = ctx.sim.world.temporary_scene_base(s.base).map_or(s.base, |b| b.original);
+        let mods = ctx.data.map_or(s.extra.mods, |data| dropped::drawn_mods(ctx.d, original, s.extra.mods, |p| data.vfs.exists(p)));
+        let path = dropped::created_model_path(ctx.d, &ctx.sim.world, s.base, Some(FormId(id)), mods).ok_or("created_no_model")?;
+        let data = ctx.data.ok_or("awaiting_collision")?;
+        let mut times = LoadTimes::default();
+        let read = self.models.objects(data, &path, &mut times);
+        self.stats.times.add(&times);
+        match read {
+            Ok(o) if !o.is_empty() => Ok((path, original, o)),
+            _ => Err("created_without_collision"),
+        }
     }
 
     /// Created reference `id` is gone and its number may be another's by now (a co-op host
@@ -2460,24 +2498,10 @@ impl PhysState {
             }
             return false;
         }
-        // The model it is drawn with: a missing mod-combination model leaves the plain one (#6087).
-        let original = ctx.sim.world.temporary_scene_base(s.base).map_or(s.base, |b| b.original);
-        let mods = ctx.data.map_or(s.extra.mods, |data| dropped::drawn_mods(ctx.d, original, s.extra.mods, |p| data.vfs.exists(p)));
-        let Some(path) = dropped::created_model_path(ctx.d, &ctx.sim.world, s.base, Some(FormId(id)), mods) else {
-            *counts.entry("created_no_model").or_default() += 1;
-            return false;
-        };
-        let Some(data) = ctx.data else {
-            *counts.entry("awaiting_collision").or_default() += 1;
-            return false;
-        };
-        let mut times = LoadTimes::default();
-        let read = self.models.objects(data, &path, &mut times);
-        self.stats.times.add(&times);
-        let objects = match read {
-            Ok(o) if !o.is_empty() => o,
-            _ => {
-                *self.stats.counts.entry("created_without_collision").or_default() += 1;
+        let (path, original, objects) = match self.created_objects(ctx, id, s) {
+            Ok(m) => m,
+            Err(why) => {
+                *self.stats.counts.entry(why).or_default() += 1;
                 return false;
             }
         };
@@ -3663,7 +3687,7 @@ fn travel(
     mut player: ResMut<Player>,
     mut location: ResMut<Location>,
     mut seat: ResMut<crate::furniture::PlayerSeat>,
-    p3b: Option<Res<crate::codemod_p3b::Phase3bBridge>>,
+    p3b: Option<Res<crate::codemod_hooks::CodemodWorldHooks>>,
     mut beside: Option<ResMut<crate::player::beside::BesideHost>>,
 ) {
     let Some(t) = msgs.read().last().copied() else { return };
@@ -3696,16 +3720,16 @@ fn travel(
     let mut installed_shell_trimesh = false;
     let mut shell_default_spawn: Option<[f32; 3]> = None;
     if let Some(ref bridge3b) = p3b {
-        bridge3b.on_travel(to);
+        bridge3b.0.on_phys_travel(to);
         if let Some(int_id) = to.interior {
-            if let Some(cell) = bridge3b.interior_cell_by_form(int_id) {
-                shell_default_spawn = Some(cell.spec.default_spawn.pos);
-                if let Some(ref shell) = cell.spec.shell_asset {
-                    match bridge3b.get_prepared_shell_collision(&cell.owner.mod_id, shell) {
+            if let Some(cell) = bridge3b.0.interior_cell_by_form(int_id) {
+                shell_default_spawn = Some(cell.default_spawn_pos);
+                if let Some(ref shell) = cell.shell_asset {
+                    match bridge3b.0.prepared_shell_collision(&cell.owner_mod_id, shell) {
                         Ok(Some(coll)) => {
                             if !coll.indices.is_empty()
                                 && phys.world.add_static_trimesh(
-                                    crate::codemod_p3b::INTERIOR_SHELL_COLLIDER_FORM_ID,
+                                    crate::codemod_hooks::consts::INTERIOR_SHELL_COLLIDER_FORM_ID,
                                     &coll.verts,
                                     &coll.indices,
                                 )
@@ -3716,20 +3740,17 @@ fn travel(
                         Ok(None) => {}
                         Err(err) => {
                             warn!("world-builder: shell collision prep failed on travel to {int_id:08X} ({shell}): {err}");
-                            bridge3b.fail_travel_for_cell(
-                                int_id,
-                                crate::codemod_p3b::FailureReason::InvalidAsset,
-                            );
+                            bridge3b.0.fail_travel_invalid_asset(int_id);
                         }
                     }
                 }
                 // Only synthesize a legacy groundless floor slab when no valid shell trimesh was installed.
                 if !installed_shell_trimesh {
-                    let cx = (cell.spec.bounds_min[0] + cell.spec.bounds_max[0]) * 0.5;
-                    let cy = (cell.spec.bounds_min[1] + cell.spec.bounds_max[1]) * 0.5;
-                    let hx = ((cell.spec.bounds_max[0] - cell.spec.bounds_min[0]) * 0.5).max(128.0);
-                    let hy = ((cell.spec.bounds_max[1] - cell.spec.bounds_min[1]) * 0.5).max(128.0);
-                    let floor_top = cell.spec.default_spawn.pos[2].min(t.feet[2]);
+                    let cx = (cell.bounds_min[0] + cell.bounds_max[0]) * 0.5;
+                    let cy = (cell.bounds_min[1] + cell.bounds_max[1]) * 0.5;
+                    let hx = ((cell.bounds_max[0] - cell.bounds_min[0]) * 0.5).max(128.0);
+                    let hy = ((cell.bounds_max[1] - cell.bounds_min[1]) * 0.5).max(128.0);
+                    let floor_top = cell.default_spawn_pos[2].min(t.feet[2]);
                     phys.world.add_static_box(
                         int_id,
                         [cx, cy, floor_top - 16.0],
@@ -3751,7 +3772,7 @@ fn travel(
     let hit = arrival.support;
     let feet = phys.player.as_ref().map_or(t.feet, |c| c.feet);
     if let Some(ref bridge3b) = p3b {
-        bridge3b.confirm_travel_committed(to, feet, t.heading_deg);
+        bridge3b.0.confirm_phys_travel(to, feet, t.heading_deg);
     }
     player.feet = feet;
     player.placed = Some(feet);

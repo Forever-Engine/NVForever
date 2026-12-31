@@ -176,7 +176,7 @@ pub struct ConsoleCall {
 }
 
 impl ConsoleCall {
-    pub(crate) fn programmatic(line: String, selected: Option<u32>) -> Self {
+    pub fn programmatic(line: String, selected: Option<u32>) -> Self {
         Self { line, selected, active_quest: None, origin: CommandOrigin::Programmatic, repl_mode: false }
     }
 }
@@ -2338,6 +2338,14 @@ fn replies(
                     info!("console: travelling to {label}{}", interior.map_or(String::new(), |i| format!(" (interior {:08X})", i.0)));
                     travel.write(crate::loading::TravelRequest(Travel { world: world.map(|w| w.0), interior: interior.map(|i| i.0), feet, heading_deg, pitch_deg: None }));
                 }
+                ConsoleRequest::CenterOnCell { cell, name } => match resolve_center_on_cell(&sim, &play.0, cell, &name) {
+                    Ok((t, resolved)) => {
+                        info!("console: CenterOnCellAlt travelling to {resolved} ({cell})");
+                        console_cell_move(Some(&mut st));
+                        travel.write(crate::loading::TravelRequest(t));
+                    }
+                    Err(e) => c.print(e),
+                },
                 ConsoleRequest::Quit => {
                     info!("console: quit");
                     exit.write(AppExit::Success);
@@ -2535,6 +2543,19 @@ pub fn coc(sim: &SimState, d: &PlayData, name: &str) -> Result<(Travel, String),
     };
     let t = Travel { world, interior: if world.is_some() { None } else { Some(cell.0) }, feet, heading_deg, pitch_deg: None };
     Ok((t, name.to_string()))
+}
+
+/// Resolve a scripted `CenterOnCellAlt` / `coca` request into the engine's real `Travel`
+/// destination using [`coc`], falling back to the resolved cell's hex FormID if the raw
+/// name was not an Editor ID [design].
+pub(crate) fn resolve_center_on_cell(sim: &SimState, d: &PlayData, cell: FormId, name: &str) -> Result<(Travel, String), String> {
+    let trimmed = name.trim();
+    if !trimmed.is_empty() {
+        if let Ok(found) = coc(sim, d, trimmed) {
+            return Ok(found);
+        }
+    }
+    coc(sim, d, &format!("{:08X}", cell.0))
 }
 
 /// `feet`, a cell's own spot in `world`, taken straight up to the land or water there when
@@ -3401,7 +3422,7 @@ fn form(rt: &Runtime, s: &str) -> Result<FormId, String> {
 }
 
 /// Run one console line in the script frame.
-pub(crate) fn run_call(rt: &mut Runtime, call: &ConsoleCall) -> ConsoleReply {
+pub fn run_call(rt: &mut Runtime, call: &ConsoleCall) -> ConsoleReply {
     if call.origin.submitted() {
         fnv_game::functions::console::itr_console_command(&mut rt.game, &call.line, call.selected.map(FormId), true);
     }
@@ -3450,7 +3471,7 @@ fn run_line(rt: &mut Runtime, call: &ConsoleCall) -> Result<ConsoleReply, String
         return compiled(&mut rt.game, call, selected);
     }
     if on_name.is_none() {
-        if let Some(lines) = crate::codemods::console_command(rt, &func, args) {
+        if let Some(lines) = crate::codemod_hooks::console_command(rt, &func, args) {
             return Ok(ConsoleReply { lines, ..Default::default() });
         }
     }
@@ -3529,7 +3550,7 @@ fn run_line(rt: &mut Runtime, call: &ConsoleCall) -> Result<ConsoleReply, String
     if call.repl_mode && !tai_alias {
         return compiled(g, call, on);
     }
-    if let Some(result) = rt.codemods.as_deref().and_then(|mods| mods.call(g, &func, args, on)) {
+    if let Some(result) = rt.codemods.as_deref().and_then(|mods| mods.call_script(g, &func, args, on)) {
         return result.map(|line| ConsoleReply { lines: vec![line], ..Default::default() });
     }
     // Decide before calling any host function so a runtime failure never retries a side effect.
@@ -3864,6 +3885,14 @@ mod tests {
         // The fallback is the same spot `cow` picks.
         assert_eq!(center_on(&play, WORLD, "5", "-9").unwrap().0.feet, t.feet);
         assert_eq!(coc(&sim, &play, "room").unwrap_err(), "room has no marker or door to arrive at");
+
+        // CenterOnCellAlt / coca consumer resolves via Editor ID or FormID fallback.
+        let (t_edid, label) = resolve_center_on_cell(&sim, &play, FormId(NOVAC), "Novac").unwrap();
+        assert_eq!(label, "Novac");
+        assert_eq!(t_edid.feet, t.feet);
+        let (t_id, _) = resolve_center_on_cell(&sim, &play, FormId(BURIED), "").unwrap();
+        assert_eq!(t_id.world, Some(WORLD));
+        assert!(resolve_center_on_cell(&sim, &play, FormId(0xDEAD), "NoSuchCell").is_err());
 
         // #9615: a marker far under the land: on the land straight above it, where the
         // fall-through rule leaves the player alone; one near the land or over it, and one

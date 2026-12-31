@@ -97,6 +97,15 @@ pub const ASK_QUANTITY_ABOVE: i32 = 5;
 /// file's "jump size" is set by the original's code, not read].
 pub const QUANTITY_JUMP: i32 = 10;
 
+/// `percent` of the most a quantity prompt can be, what a controller's triggers and bumpers
+/// move it by (`crate::pad::MenuKeys::amount_percent`) [observed: #10070, the shares]; to
+/// the nearest unit and never less than one [hypothesis: observer check
+/// 10070-how-many-on-a-controller].
+pub fn quantity_share(most: i32, percent: i32) -> i32 {
+    let units = (i64::from(most.max(0)) * i64::from(percent.abs()) + 50) / 100;
+    percent.signum() * units.clamp(1, i64::from(i32::MAX)) as i32
+}
+
 /// The caps item, Bottle Cap [documented: FalloutNV.esm MISC 0x0000000F, the item the
 /// vendor caps lists hold].
 pub const CAPS: FormId = FormId(0x0000000F);
@@ -1721,8 +1730,8 @@ impl MenuModel {
         self.refresh(world)
     }
 
-    #[cfg(test)]
-    pub(crate) fn test_empty(mode: Mode) -> MenuModel {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn test_empty(mode: Mode) -> MenuModel {
         Self::empty(mode, String::new())
     }
 

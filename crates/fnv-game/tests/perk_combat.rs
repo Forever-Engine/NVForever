@@ -572,6 +572,39 @@ fn nth_perk_entry_value2_reads_and_mutates_two_value_entries_live() {
     assert!((num(&mut g, "Player.GetPerkModifier 42 1.0") - 3.0).abs() < 1e-5);
 }
 
+/// Value 1 of a two-value entry is what the entry point reads (#10565): the lower bound of a
+/// range, the actor value of an actor value function. A single value stays as it was.
+#[test]
+fn nth_perk_entry_value1_is_the_first_of_a_two_value_entry() {
+    let f = fixture();
+    let mut g = game(&f);
+    let num = |g: &mut Game, expr: &str| match g.run_query(&format!("Begin Function {{ }}\nSetFunctionValue ({expr})\nEnd\n"), Default::default()).unwrap() {
+        fnv_script::vm::XVal::Num(x) => x,
+        v => panic!("{expr}: {v:?}"),
+    };
+    let speed = |g: &mut Game| g.entry_point(P, perks::MODIFY_RUN_SPEED, 1.0).0;
+
+    // The range 2 to 10 becomes 7 to 7, so nothing is left to the roll.
+    g.player.perks.insert(FormId(0x7B1), 1);
+    assert_eq!(num(&mut g, "GetNthPerkEntryValue1 SynRangePerk 0"), 2.0);
+    assert_eq!(num(&mut g, "SetNthPerkEntryValue1 SynRangePerk 0 7.0"), 0.0);
+    assert_eq!(num(&mut g, "GetNthPerkEntryValue2 SynRangePerk 0"), 10.0, "the other one stays");
+    assert_eq!(num(&mut g, "SetNthPerkEntryValue2 SynRangePerk 0 7.0"), 0.0);
+    assert_eq!(num(&mut g, "GetNthPerkEntryValue1 SynRangePerk 0"), 7.0);
+    assert!((speed(&mut g) - 8.0).abs() < 1e-5, "{}", speed(&mut g));
+    assert!((num(&mut g, "Player.GetPerkModifier 42 1.0") - 8.0).abs() < 1e-5);
+
+    // Actor value 5 (Strength) for 16 (Health), at a factor of 0.5.
+    g.player.perks.clear();
+    g.player.perks.insert(FormId(0x7B0), 1);
+    assert_eq!(num(&mut g, "GetNthPerkEntryValue1 SynAvMultPerk 0"), 5.0);
+    assert_eq!(num(&mut g, "SetNthPerkEntryValue1 SynAvMultPerk 0 16"), 0.0);
+    assert_eq!((num(&mut g, "GetNthPerkEntryValue1 SynAvMultPerk 0"), num(&mut g, "GetNthPerkEntryValue2 SynAvMultPerk 0")), (16.0, 0.5));
+    let health = num(&mut g, "Player.GetAV Health");
+    assert_ne!(health, num(&mut g, "Player.GetAV Strength"));
+    assert!((speed(&mut g) - (1.0 + health * 0.5)).abs() < 1e-4, "{}", speed(&mut g));
+}
+
 #[test]
 fn player_add_perk_caps_at_data_ranks() {
     let f = fixture();

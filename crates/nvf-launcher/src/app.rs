@@ -179,14 +179,21 @@ impl Upd {
     }
 }
 
-/// The AppImage started after its file was replaced, until it is known to run.
+/// A launcher started by this one, until it is known to run.
 struct Started {
     child: std::process::Child,
     at: std::time::Instant,
-    /// The version now in the file.
-    version: String,
+    what: Starting,
     /// What this window says when it has to ask before closing ([`App::close_self`]).
     why: &'static str,
+}
+
+/// What was started, and so what is undone when it does not run.
+enum Starting {
+    /// The AppImage after its file was replaced: the version now in the file.
+    Swapped(String),
+    /// The other build ([`App::switch_channel`]), from the AppImage or to it.
+    Switched(Channel),
 }
 
 /// Where Remove mod puts a mod folder, as the player knows it.
@@ -209,19 +216,24 @@ fn version() -> &'static str {
 /// is installed, start its launcher and say so; this one then exits (docs/design/
 /// nightly-channel.md §7). Not after the updater or the other launcher started this one.
 pub fn hand_over_to_wanted_channel() -> bool {
+    let Some(dir) = std::env::current_exe().ok().and_then(|e| e.parent().map(PathBuf::from)) else { return false };
+    let Ok(here) = chan::Here::new(dir, update::appimage().as_ref()) else { return false };
+    // The AppImage tells its nightly where it is now, before that one opens.
+    if here.image.is_some() {
+        let _ = here.remember();
+    }
     let started_by_us = |a: &str| [chan::HANDOFF_ARG, "--updated", "--rolled-back"].contains(&a);
     if std::env::args().skip(1).any(|a| started_by_us(&a)) {
         return false;
     }
     let Some(home) = EngineHome::user() else { return false };
     let text = std::fs::read_to_string(home.config_file()).unwrap_or_default();
-    let Some(here) = std::env::current_exe().ok().and_then(|e| e.parent().map(PathBuf::from)) else { return false };
-    let Some(dir) = chan::handoff(Channel::this(), chan::wanted(&text), &here, chan::installed) else { return false };
-    std::process::Command::new(dir.join(update::launcher_exe()))
-        .args(crate::protocol::channel_args(std::env::args_os().skip(1)))
-        .current_dir(dir)
-        .spawn()
-        .is_ok()
+    let Some(build) = here.handoff(chan::wanted(&text)) else { return false };
+    match update::start(&build.program(), crate::protocol::channel_args(std::env::args_os().skip(1))) {
+        // The AppImage and its nightly are built differently: one may run here and the other not.
+        Ok(child) => !here.with_appimage() || update::came_up(child).is_ok(),
+        Err(_) => false,
+    }
 }
 
 /// Whether the updater started this launcher, a moment after it replaced the files. The launcher
@@ -289,6 +301,9 @@ pub struct App {
     /// The style in use, and whether it was picked just now (src/app/styles.rs).
     skins: crate::skin::Skins,
     style_retry: bool,
+    /// Custom heading font loader and transition tracker (phase 5, src/app/styles.rs).
+    theme_fonts: styles::ThemeFonts,
+    heading_fonts: crate::fonts::HeadingFonts,
     words: HashMap<&'static str, &'static [&'static str]>,
     lists: HashMap<&'static str, &'static [&'static str]>,
     stored: BTreeMap<String, String>,
@@ -835,6 +850,8 @@ enum PathFor {
     /// The theme editor's Choose…: the background picture, or picture `part`, of the editor that
     /// asked. An answer after it closed is dropped.
     ThemePicture { editor: u64, part: Option<usize> },
+    /// The theme editor's Choose… for a heading font (phase 5).
+    ThemeFont { editor: u64 },
 }
 
 /// What a click on the Home folder row asked for (#6080). Applied after the card is drawn.
@@ -1092,6 +1109,8 @@ impl App {
             pictures: pictures::Pictures::default(),
             skins: crate::skin::Skins::new(crate::skin::STYLES),
             style_retry: false,
+            theme_fonts: styles::ThemeFonts::default(),
+            heading_fonts: crate::fonts::HeadingFonts::default(),
             words: catalog::step_words(),
             lists: catalog::list_choices(),
             stored: BTreeMap::new(),
@@ -1414,6 +1433,15 @@ impl App {
         if let Some(e) = no_ini {
             app.message = Some((format!("NVForever.ini could not be made: {e}"), true));
         }
+        // The AppImage and its nightly leave each other word of themselves; the one the INI does
+        // not ask for says why it opened (Here::handoff).
+        if let Ok(here) = app.here() {
+            let _ = here.remember();
+            let wanted = chan::wanted(&app.ini_text);
+            if app.message.is_none() && wanted != here.this && here.with_appimage() && here.other().is_some_and(|b| b.installed() || matches!(b, chan::Build::AppImage(_))) {
+                app.message = Some((format!("This is the {} build. {}", here.this.ini_value(), here.why_not(wanted)), true));
+            }
+        }
         // Downloads of releases no newer than this one are done with.
         if let Some(h) = &app.home {
             let cache = h.cache();
@@ -1460,14 +1488,14 @@ impl App {
         }
         match image.restart(reason) {
             Ok(child) => {
-                self.started = Some(Started { child, at: std::time::Instant::now(), version: version.to_string(), why });
+                self.started = Some(Started { child, at: std::time::Instant::now(), what: Starting::Swapped(version.to_string()), why });
                 self.upd = Upd::Starting;
             }
             Err(e) => self.start_failed(version, &e.to_string()),
         }
     }
 
-    /// Close this window once the AppImage just started is up, or put the version before back.
+    /// Close this window once the launcher just started is up, or undo what it was started for.
     fn watch_start(&mut self, ctx: &egui::Context) {
         let Some(s) = &mut self.started else { return };
         match update::start_of(s.child.try_wait(), s.at.elapsed()) {
@@ -1479,9 +1507,11 @@ impl App {
                 self.close_self(ctx, why, true);
             }
             update::Start::Failed(e) => {
-                let version = s.version.clone();
-                self.started = None;
-                self.start_failed(&version, &e);
+                match self.started.take().map(|s| s.what) {
+                    Some(Starting::Swapped(version)) => self.start_failed(&version, &e),
+                    Some(Starting::Switched(to)) => self.switch_failed(to, &e),
+                    None => {}
+                }
             }
         }
     }
@@ -2435,7 +2465,7 @@ fn take_links(ctx: &egui::Context) -> Vec<String> {
 
 impl App {
     fn test_shot(&mut self, ctx: &egui::Context) {
-        let loading = self.pictures.loading() || self.skins.loading();
+        let loading = self.pictures.loading() || self.skins.loading() || self.theme_fonts.loading();
         let sources = self.page == Page::CodeMods && self.code_mods.loading();
         let Some((path, frames)) = &mut self.shot else { return };
         // A background picture, a style, or a code-mod source/picture must settle before the
@@ -2487,7 +2517,7 @@ impl App {
                 ui.add(egui::Image::from_bytes("bytes://nvf-logo.png", LOGO).fit_to_exact_size(Vec2::splat(if styled { 42.0 } else { 36.0 })));
                 let title = |ui: &mut egui::Ui| {
                     let p = theme::p();
-                    let name = skin_paint::words(ui, "top_bar", p.panel, p.accent_text, p.text, |ui, ink| ui.label(RichText::new("NVForever").font(crate::fonts::title(22.0)).color(ink)));
+                    let name = skin_paint::words(ui, "top_bar", p.panel, p.accent_text, p.text, |ui, ink| ui.label(RichText::new("NVForever").font(crate::fonts::heading(ui, 22.0)).color(ink)));
                     skin_paint::title_ornament(ui, name.rect);
                 };
                 let mut picker = |ui: &mut egui::Ui| {
@@ -2510,9 +2540,6 @@ impl App {
                         picker(ui);
                     });
                 }
-                // A style's ground for it stands between the title and the buttons, so it waits for both.
-                let waits = skin_paint::has_readout(ui);
-                let shown = waits && self.countdown(ui, None);
                 let left = ui.min_rect().right().max(skin_paint::title_end(ui));
                 let buttons = ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if let Some(h) = &self.home {
@@ -2528,9 +2555,8 @@ impl App {
                     }
                 });
                 let right = buttons.response.rect.left();
-                if !shown && !self.countdown(ui, Some((left, right))) {
-                    skin_paint::centre(ui, left, right);
-                }
+                // The countdown (styled readout or plain pill) stands between the title and the buttons, so it waits for both.
+                top_bar_middle(ui, left, right, |ui, room| self.countdown(ui, room));
             });
         });
     }
@@ -2658,6 +2684,14 @@ impl App {
     }
 }
 
+/// Draws the middle of the top bar between `left` and `right`: the countdown (styled readout or
+/// plain pill) when it fits, otherwise the style's centre ornament.
+fn top_bar_middle(ui: &mut egui::Ui, left: f32, right: f32, show_countdown: impl FnOnce(&mut egui::Ui, Option<(f32, f32)>) -> bool) {
+    if !show_countdown(ui, Some((left, right))) {
+        skin_paint::centre(ui, left, right);
+    }
+}
+
 /// Horizontal centre for the top-bar countdown pill between `left` and `right` with an 8 pt
 /// margin on each side. Stays at `bar_center_x` when it fits, shifts into the remaining gap when
 /// tight, and returns `None` when it cannot fit without overlapping.
@@ -2752,10 +2786,7 @@ impl App {
             let status = self.message.clone();
             skin_paint::row(ui, style_h.is_some(), |ui| {
                 let p = theme::p();
-                skin_paint::words(ui, ground, p.panel, p.weak, p.text, |ui, ink| ui.label(RichText::new(shown_version(version())).size((bar_h * 0.42).clamp(10.0, 22.0)).strong().color(ink)));
-                if Channel::this() == Channel::Nightly {
-                    nightly_badge(ui, (bar_h * 0.26).clamp(10.0, 18.0));
-                }
+                bottom_version(ui, ground, bar_h, version(), Channel::this());
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     ui.add_enabled_ui(!running, |ui| {
                         theme::menu_button(ui, RichText::new("More").size((bar_h * 0.26).clamp(10.0, 28.0)), |ui| {
@@ -2990,6 +3021,51 @@ fn overwrite_files(dir: &Path) -> Vec<(String, u64)> {
     }
     out.sort_by_key(|(name, _)| name.to_ascii_lowercase());
     out
+}
+
+/// Whether a top-level entry in `<home>/overwrite` is `GameRoot` (case-insensitive), which
+/// stays in `overwrite` when turning the folder into a mod because mods under `<home>/mods/<name>`
+/// do not read `GameRoot`.
+fn is_overwrite_game_root_name(name: &std::ffi::OsStr) -> bool {
+    name.to_str().is_some_and(|s| s.eq_ignore_ascii_case("GameRoot"))
+}
+
+/// Whether a relative forward-slash path from `overwrite_files` sits under `GameRoot`.
+fn is_overwrite_game_root_rel(rel: &str) -> bool {
+    rel.split('/').next().is_some_and(|first| first.eq_ignore_ascii_case("GameRoot"))
+}
+
+/// Moves every top-level entry of `dir` (`<home>/overwrite`) except `GameRoot` into `dest`
+/// (`<home>/mods/<name>`), keeping `dir` and any `dir/GameRoot` in place. Returns `Ok(false)`
+/// without creating `dest` when there are no movable files outside `GameRoot`.
+fn move_overwrite_to_mod(dir: &Path, dest: &Path) -> std::io::Result<bool> {
+    if !dir.is_dir() || !overwrite_files(dir).iter().any(|(rel, _)| !is_overwrite_game_root_rel(rel)) {
+        return Ok(false);
+    }
+    let mut entries = Vec::new();
+    for entry in std::fs::read_dir(dir)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        if !is_overwrite_game_root_name(&name) {
+            entries.push((entry.path(), dest.join(name)));
+        }
+    }
+    if entries.is_empty() {
+        return Ok(false);
+    }
+    std::fs::create_dir_all(dest)?;
+    let mut moved: Vec<(PathBuf, PathBuf)> = Vec::with_capacity(entries.len());
+    for (src, dst) in entries {
+        if let Err(e) = std::fs::rename(&src, &dst) {
+            for (orig, placed) in moved.into_iter().rev() {
+                let _ = std::fs::rename(&placed, &orig);
+            }
+            let _ = std::fs::remove_dir(dest);
+            return Err(e);
+        }
+        moved.push((src, dst));
+    }
+    Ok(true)
 }
 
 /// One archive copy into the Downloads folder running off the UI thread (`keep_download`).
@@ -3404,7 +3480,7 @@ fn nav_button(ui: &mut egui::Ui, name: &str, on: bool) -> egui::Response {
     let pad = ui.spacing().button_padding;
     let pad = crate::button_look::look_for(ui, theme::Kind::Tab).and_then(|l| crate::button_look::room(&l, pad, false)).map_or(pad.x, |r| r.0.x);
     let room = ui.available_width() - pad - icon.map_or(pad, |(_, room)| room + 8.0);
-    let (words, font) = fit_button_line(ui.painter(), &theme::heading_text(name), crate::fonts::title(15.0), ink, room);
+    let (words, font) = fit_button_line(ui.painter(), &theme::heading_text(name), crate::fonts::heading(ui, 15.0), ink, room);
     let text = RichText::new(words).font(font).color(ink);
     let b = if icon.is_some() { theme::button(theme::Kind::Tab, (text, egui::Atom::grow())) } else { theme::button(theme::Kind::Tab, text) }
         .on(on)
@@ -5304,12 +5380,15 @@ impl App {
                 launch::open_folder(&dir);
             }
             let running = self.running();
-            let can_make = !running && !files.is_empty();
+            let has_movable = files.iter().any(|(rel, _)| !is_overwrite_game_root_rel(rel));
+            let can_make = !running && has_movable;
             let make = ui.add_enabled(can_make, theme::button(theme::Kind::Regular, "Make a mod from it"));
             let make = if can_make {
-                make.on_hover_text("Moves everything here into a new mod at the bottom of the list, where its files win.")
+                make.on_hover_text("Moves everything here except GameRoot into a new mod at the bottom of the list, where its files win.")
             } else if running {
                 make.on_disabled_hover_text("The game is running.")
+            } else if !files.is_empty() {
+                make.on_disabled_hover_text("Nothing to move yet: only GameRoot files are in Overwrite, which stay there.")
             } else {
                 make.on_disabled_hover_text("Nothing to move yet: Overwrite is empty.")
             };
@@ -6905,6 +6984,7 @@ impl App {
                 None => self.set_launcher_key("Exe", &path.display().to_string()),
             },
             PathFor::ThemePicture { editor, part } => self.picture_chosen(editor, part, path),
+            PathFor::ThemeFont { editor } => self.font_chosen(editor, path),
         }
     }
 
@@ -9376,8 +9456,14 @@ impl App {
             self.message = Some(("Overwrite is not available.".into(), true));
             return;
         };
-        if !dir.is_dir() || mod_file_keys(&dir).is_empty() {
-            self.message = Some(("Overwrite is empty.".into(), true));
+        let files = if dir.is_dir() { overwrite_files(&dir) } else { Vec::new() };
+        if !files.iter().any(|(rel, _)| !is_overwrite_game_root_rel(rel)) {
+            let msg = if files.is_empty() {
+                "Overwrite is empty."
+            } else {
+                "Only GameRoot files are in Overwrite; they stay there because mods do not read GameRoot."
+            };
+            self.message = Some((msg.into(), true));
             return;
         }
         let Some(home) = self.home.clone() else { return };
@@ -9392,9 +9478,8 @@ impl App {
             return;
         }
         let _ = std::fs::create_dir_all(home.mods());
-        match std::fs::rename(&dir, &dest) {
-            Ok(()) => {
-                let _ = std::fs::create_dir_all(&dir);
+        match move_overwrite_to_mod(&dir, &dest) {
+            Ok(true) => {
                 let at = crate::modlist::new_mod_position(self.mod_rows.len(), below);
                 let bottom = at == self.mod_rows.len();
                 self.mod_rows.insert(at, ModRow::module(name.clone(), true));
@@ -9404,6 +9489,7 @@ impl App {
                 let where_ = if bottom { "at the bottom of the list" } else { "under this row" };
                 self.message = Some((format!("Made {name} {where_}. The game folder was not used. Rename it from the menu if you want another name."), false));
             }
+            Ok(false) => self.message = Some(("Overwrite has no movable files outside GameRoot.".into(), true)),
             Err(e) => self.message = Some((format!("{}: {e}", dir.display()), true)),
         }
     }
@@ -10114,12 +10200,12 @@ impl App {
         skin_paint::section(ui, "VERSION");
         card(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.horizontal(|ui| {
-                ui.label(format!("NVForever {}", shown_version(version())));
-                if Channel::this() == Channel::Nightly {
-                    nightly_badge(ui, 12.0);
-                }
-            });
+            let ver_text = format!("NVForever {}", shown_version(version()));
+            if Channel::this() == Channel::Nightly {
+                ui.label(RichText::new(ver_text).strong().color(theme::p().accent_text)).on_hover_text(NIGHTLY_HOVER);
+            } else {
+                ui.label(ver_text);
+            }
             self.channel_row(ui);
             let install = self.place();
             let kept = install.as_ref().ok().and_then(|p| p.previous_version(version()));
@@ -10309,10 +10395,15 @@ impl App {
     }
 }
 
+/// The folder the launcher runs from.
+fn launcher_dir() -> Result<PathBuf, String> {
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    Ok(exe.parent().ok_or("the launcher's folder is unknown")?.to_path_buf())
+}
+
 /// The folder the launcher runs from, when the updater may change it ([`update::check_install`]).
 fn install_dir(game: Option<&GameInstall>) -> Result<PathBuf, String> {
-    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-    let dir = exe.parent().ok_or("the launcher's folder is unknown")?.to_path_buf();
+    let dir = launcher_dir()?;
     update::check_install(&dir, game)?;
     Ok(dir)
 }
@@ -10321,30 +10412,54 @@ fn megabytes(b: u64) -> String {
     format!("{:.1} MB", b as f64 / 1_048_576.0)
 }
 
-/// Why the Stable / Nightly switch is off in the AppImage (docs/linux-appimage.md).
-const APPIMAGE_NO_NIGHTLY: &str = "Nightly builds have no AppImage. The .tar.gz from the release page has the switch; both use the same settings and mods.";
+/// Why the Stable / Nightly switch is off in an unpacked AppImage (docs/linux-appimage.md).
+const EXTRACTED_NO_NIGHTLY: &str = "An unpacked AppImage cannot switch. The AppImage file and the .tar.gz from the release page can; all use the same settings and mods.";
 
-/// The NIGHTLY mark beside the version (docs/design/nightly-channel.md §7).
-fn nightly_badge(ui: &mut egui::Ui, size: f32) {
-    Frame::new().fill(theme::p().gold).corner_radius(theme::p().radius(3)).inner_margin(Margin::symmetric(5, 1)).show(ui, |ui| {
-        ui.label(RichText::new("NIGHTLY").size(size).strong().color(theme::p().on_gold));
-    }).response.on_hover_text("An experimental build of the newest code, made every day and checked only by the automatic tests.");
+/// Where the first nightly goes, in words for the switch's window.
+fn nightly_place(here: &chan::Here) -> String {
+    let place = match &here.image {
+        Some(_) => format!("The nightly is not an AppImage: it is unpacked into {}, and the AppImage stays as it is.", here.nightly().display()),
+        None => "The nightly is installed beside this one, in its own folder; Stable stays as it is.".into(),
+    };
+    format!("{place} You can switch back on this page at any time. Its saves are kept apart from Stable's. Settings and mods are shared.")
+}
+
+/// Hover text on the version label in a nightly build (docs/design/nightly-channel.md §7).
+const NIGHTLY_HOVER: &str = "An experimental build of the newest code, made every day and checked only by the automatic tests.";
+
+/// The version label at the left of the bottom bar: muted on Stable, accented with a hover
+/// explanation on Nightly (docs/design/nightly-channel.md §7).
+fn bottom_version(ui: &mut egui::Ui, ground: &str, bar_h: f32, ver: &str, channel: Channel) -> egui::Response {
+    let p = theme::p();
+    let wish = if channel == Channel::Nightly { p.accent_text } else { p.weak };
+    let resp = skin_paint::words(ui, ground, p.panel, wish, p.text, |ui, ink| {
+        ui.label(RichText::new(shown_version(ver)).size((bar_h * 0.42).clamp(10.0, 22.0)).strong().color(ink))
+    });
+    if channel == Channel::Nightly {
+        resp.on_hover_text(NIGHTLY_HOVER)
+    } else {
+        resp
+    }
 }
 
 // ---- The Stable / Nightly switch (crate::channel, docs/design/nightly-channel.md §5-§7) ----
 
 impl App {
-    /// The folder this launcher runs from, when it is a release the switch can work with.
-    fn here(&self) -> Result<PathBuf, String> {
-        install_dir(self.game().as_ref())
+    /// Where this launcher and the other build are, when it is a release the switch can work with.
+    fn here(&self) -> Result<chan::Here, String> {
+        let dir = match &self.appimage {
+            // Its programs are a read-only mount; the nightly goes elsewhere.
+            Some(update::AppImage::Mounted(_)) => launcher_dir()?,
+            _ => install_dir(self.game().as_ref())?,
+        };
+        chan::Here::new(dir, self.appimage.as_ref())
     }
 
     /// The Version card's Build row: Stable / Nightly (experimental), and Remove Nightly.
     fn channel_row(&mut self, ui: &mut egui::Ui) {
         let this = Channel::this();
         let here = self.here();
-        let nightly = here.as_ref().ok().and_then(|h| chan::dir_of(Channel::Nightly, this, h));
-        let nightly_installed = nightly.as_deref().is_some_and(chan::installed);
+        let nightly_installed = this == Channel::Stable && here.as_ref().is_ok_and(|h| chan::installed(&h.nightly()));
         let busy = !matches!(self.upd, Upd::Idle | Upd::Failed(_));
         ui.horizontal(|ui| {
             ui.label("Build:");
@@ -10363,13 +10478,14 @@ impl App {
             });
         });
         if let Err(e) = &here {
-            // The AppImage says why it does not switch; why it does not update stands below.
-            let why = self.appimage.as_ref().map_or_else(|| e.clone(), |_| APPIMAGE_NO_NIGHTLY.to_string());
+            // An unpacked AppImage says why it does not switch; why it does not update stands below.
+            let extracted = matches!(self.appimage, Some(update::AppImage::Extracted(_)));
+            let why = if extracted { EXTRACTED_NO_NIGHTLY } else { e.as_str() };
             ui.label(RichText::new(format!("Switching builds: {why}")).small().color(theme::p().weak));
         }
-        if this == Channel::Stable && nightly_installed {
+        if nightly_installed {
             let b = ui.add_enabled(!busy, theme::button(theme::Kind::Regular, "Remove Nightly"));
-            if b.on_hover_text("Delete the nightly build and its cache. Its saves stay in saves\\Nightly.").clicked() {
+            if b.on_hover_text(if cfg!(windows) { "Delete the nightly build and its cache. Its saves stay in saves\\Nightly." } else { "Delete the nightly build and its cache. Its saves stay in saves/Nightly." }).clicked() {
                 self.remove_nightly_ask = true;
             }
         }
@@ -10381,26 +10497,58 @@ impl App {
             self.message = Some(("Close the game first, then switch builds.".into(), true));
             return;
         }
-        let dir = match self.here().map(|h| chan::dir_of(to, Channel::this(), &h)) {
-            Ok(Some(d)) if chan::installed(&d) => d,
-            Ok(_) => {
-                self.message = Some((format!("The {} build is not installed beside this launcher.", to.ini_value()), true));
-                return;
-            }
+        let here = match self.here() {
+            Ok(h) => h,
             Err(e) => {
                 self.message = Some((e, true));
                 return;
             }
         };
-        let r = self.write_ini(|t| ini_set(&t, LAUNCHER, chan::KEY, to.ini_value()));
+        let Some(build) = here.other().filter(chan::Build::installed) else {
+            self.message = Some((here.why_not(to), true));
+            return;
+        };
+        // Without the note the nightly could not come back to the AppImage.
+        let r = here.remember().and_then(|()| self.write_ini(|t| ini_set(&t, LAUNCHER, chan::KEY, to.ini_value())));
         if let Err(e) = r {
             self.message = Some((format!("The switch could not be saved: {e}"), true));
             return;
         }
-        match self.restart_launcher(&dir, chan::HANDOFF_ARG) {
-            Ok(()) => self.close_self(ctx, "The other build's launcher is open, so this one closes.", true),
-            Err(e) => self.message = Some((format!("Switched; start the launcher in {} ({e}).", dir.display()), true)),
+        const WHY: &str = "The other build's launcher is open, so this one closes.";
+        match &build {
+            chan::Build::Folder(dir) if !here.with_appimage() => match self.restart_launcher(dir, chan::HANDOFF_ARG) {
+                Ok(()) => self.close_self(ctx, WHY, true),
+                Err(e) => self.message = Some((format!("Switched; start the launcher in {} ({e}).", dir.display()), true)),
+            },
+            // From the AppImage or to it: watched, as after the AppImage's own update.
+            _ => {
+                self.inbox = None;
+                match update::start(&build.program(), [chan::HANDOFF_ARG]) {
+                    Ok(child) => {
+                        self.started = Some(Started { child, at: std::time::Instant::now(), what: Starting::Switched(to), why: WHY });
+                        self.upd = Upd::Starting;
+                        ctx.request_repaint();
+                    }
+                    Err(e) => self.switch_failed(to, &e.to_string()),
+                }
+            }
         }
+    }
+
+    /// The other build does not start here: the INI asks for this one again, and this window
+    /// goes on.
+    fn switch_failed(&mut self, to: Channel, e: &str) {
+        self.inbox = self.home.as_ref().and_then(crate::protocol::reacquire);
+        self.upd = Upd::Idle;
+        let this = Channel::this().ini_value();
+        let back = self.write_ini(|t| ini_set(&t, LAUNCHER, chan::KEY, this));
+        self.message = Some((
+            match back {
+                Ok(()) => format!("The {} build did not start ({e}), so this is still {this}.", to.ini_value()),
+                Err(b) => format!("The {} build did not start ({e}), and the switch could not be undone ({b}).", to.ini_value()),
+            },
+            true,
+        ));
     }
 
     /// The first switch to Nightly: open its dialog and look up the newest nightly.
@@ -10420,7 +10568,7 @@ impl App {
     }
 
     /// The first switch's dialog: what nightlies are, the saves copy, the size, Install / Cancel,
-    /// then the download's progress (the updater's, into `<install>/nightly`).
+    /// then the download's progress (the updater's, into [`chan::Here::nightly`]).
     fn switch_window(&mut self, ctx: &egui::Context) {
         if !self.switch_open {
             return;
@@ -10434,7 +10582,9 @@ impl App {
                 ui.add_space(8.0);
                 ui.spacing_mut().item_spacing = Vec2::new(10.0, 8.0);
                 ui.label("Nightly builds are made every day from the newest code. They are checked only by the automatic tests, not played through, so they may crash or break saves.");
-                ui.label("The nightly is installed beside this one, in its own folder; Stable stays as it is, and you can switch back on this page at any time. Its saves are kept apart from Stable's. Settings and mods are shared.");
+                if let Ok(here) = self.here() {
+                    ui.label(nightly_place(&here));
+                }
                 let latest = self.nightly_latest.clone();
                 let size = latest.as_ref().and_then(|l| update::target().and_then(|t| update::choose_asset(&l.assets, &l.tag, t))).map(|(a, _)| a.size);
                 match (&latest, &self.nightly_error) {
@@ -10634,34 +10784,9 @@ impl App {
 
     fn remove_nightly(&mut self) {
         let game = self.game();
-        let dir = match self.here() {
-            Ok(h) => chan::nightly_dir(&h),
-            Err(e) => {
-                self.message = Some((e, true));
-                return;
-            }
-        };
-        if let Some(p) = update::busy_program(&dir) {
-            self.message = Some((format!("The nightly's {p} is running: close it, then remove Nightly."), true));
+        if let Err(e) = self.here().and_then(|h| h.remove_nightly(self.home.as_ref(), game.as_ref())) {
+            self.message = Some((e, true));
             return;
-        }
-        if let Err(e) = guard_write(&dir, game.as_ref()) {
-            self.message = Some((e.to_string(), true));
-            return;
-        }
-        // The DLSS files the stable game may use from the nightly's folder stay (#8793).
-        if let Some(stable) = dir.parent() {
-            if let Err(e) = nvf_dlss_files::keep_before_removing_nightly(stable) {
-                self.message = Some((format!("The nightly's DLSS files could not be moved to Stable's dlss folder ({e}); nothing removed."), true));
-                return;
-            }
-        }
-        if let Err(e) = std::fs::remove_dir_all(&dir) {
-            self.message = Some((format!("{}: {e}", dir.display()), true));
-            return;
-        }
-        if let Some(h) = &self.home {
-            let _ = std::fs::remove_dir_all(h.for_channel(nvf_build::Channel::Nightly).cache());
         }
         let r = self.write_ini(|t| ini_set(&t, LAUNCHER, chan::KEY, Channel::Stable.ini_value()));
         self.after_write(r, Some("Nightly removed. Its saves are still in the saves folder's Nightly folder."));
@@ -10687,7 +10812,9 @@ impl App {
         let latest = if self.upd_new_nightly { self.nightly_latest.clone() } else { self.upd_pick.clone().or_else(|| self.latest.clone()) };
         let home = self.home.as_ref().map(|h| if self.upd_new_nightly { h.for_channel(nvf_build::Channel::Nightly) } else { h.clone() });
         let (Some(latest), Some(home)) = (latest, home) else { return };
-        let place = match self.place() {
+        // The first nightly is an archive unpacked into a folder, for the AppImage too.
+        let place = if self.upd_new_nightly { self.here().map(|h| Place::Folder(h.nightly())) } else { self.place() };
+        let place = match place {
             Ok(p) => p,
             Err(e) => {
                 self.upd = Upd::Failed(e);
@@ -10712,7 +10839,8 @@ impl App {
 
     fn start_install(&mut self, ctx: &egui::Context, ready: update::Ready) {
         let game = self.game();
-        let place = match self.place() {
+        let place = if self.upd_new_nightly { self.here().map(|h| Place::Folder(h.nightly())) } else { self.place() };
+        let place = match place {
             Ok(p) => p,
             Err(e) => {
                 self.upd = Upd::Failed(e);
@@ -10723,10 +10851,10 @@ impl App {
         let c = ctx.clone();
         if let (true, Place::Folder(dir)) = (self.upd_new_nightly, &place) {
             let dir = dir.clone();
-            // The first nightly: into `<install>/nightly`, then the saves copied if asked (§5, §6).
+            // The first nightly: into its own folder, then the saves copied if asked (§5, §6).
             let copy = self.switch_copy_saves.then(|| self.home.as_ref().map(|h| (h.for_channel(nvf_build::Channel::Stable).saves(), h.for_channel(nvf_build::Channel::Nightly).saves()))).flatten();
             std::thread::spawn(move || {
-                let r = update::install_new(&chan::nightly_dir(&dir), &ready, game.as_ref()).and_then(|v| match &copy {
+                let r = update::install_new(&dir, &ready, game.as_ref()).and_then(|v| match &copy {
                     Some((from, to)) => chan::copy_saves(from, to).map(|_| v).map_err(|e| format!("the nightly is installed, but the saves could not be copied: {e}")),
                     None => Ok(v),
                 });
@@ -11236,7 +11364,7 @@ mod tests {
         assert!(size.contains('x') && BENCH_FIXED.contains(&size.replace('x', "×")), "{size}");
         assert!(BENCH_TIME.contains("{n}"));
         // The Quality choice names the game's own row, where it is, and the files the engine reads.
-        let quality = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../engine/nvforever/src/quality.rs")).unwrap();
+        let quality = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../engine/nvf-platform/src/quality.rs")).unwrap();
         assert!(quality.contains("label: \"Quality preset\",") && BENCH_QUALITY.contains("Quality preset row") && BENCH_QUALITY.contains("Settings › Graphics"));
         for t in [crate::bench::Tier::Low, crate::bench::Tier::VeryHigh] {
             assert!(BENCH_QUALITY.contains(t.file()) && BENCH_NO_QUALITY.contains(t.file()), "{}", t.file());
@@ -12715,6 +12843,113 @@ mod countdown_tests {
         let [egui::Shape::Rect(pill), egui::Shape::Text(_), egui::Shape::Text(_)] = &shapes[..] else { panic!("the pill and its words: {shapes:?}") };
         assert_eq!((pill.fill, pill.rect.height(), pill.rect.center()), (theme::p().selected, 34.0, egui::pos2(500.0, 30.0)));
     }
+
+    #[test]
+    fn top_bar_waits_for_buttons_before_drawing_readout_or_pill() {
+        theme::set_palette(theme::builtin("mojave").palette);
+        // With a readout style: receives Some((left, right)), draws mesh readout and no plain pill.
+        let (worn, ctx) = grille();
+        let saw_room = std::cell::Cell::new(None);
+        let shapes = frame(&ctx, Some(worn.clone()), |ui| {
+            top_bar_middle(ui, 100.0, 900.0, |ui, room| {
+                saw_room.set(room);
+                draw_countdown(ui, "0.11.0", time(), room)
+            });
+        });
+        assert_eq!(saw_room.get(), Some((100.0, 900.0)));
+        assert!(shapes.iter().any(|s| matches!(s, egui::Shape::Mesh(_))), "readout mesh must draw: {shapes:?}");
+        assert!(!shapes.iter().any(|s| matches!(s, egui::Shape::Rect(r) if r.fill == theme::p().selected)), "no plain pill on readout style: {shapes:?}");
+
+        // With a readout style and too little room: countdown returns false so centre ornament may draw.
+        let shown = std::cell::Cell::new(true);
+        frame(&ctx, Some(worn), |ui| {
+            top_bar_middle(ui, 300.0, 330.0, |ui, room| {
+                let ok = draw_countdown(ui, "0.11.0", time(), room);
+                shown.set(ok);
+                ok
+            });
+        });
+        assert!(!shown.get());
+
+        // Without a readout style (unstyled / Riveted Metal): plain pill stays inside [left, right].
+        let plain_ctx = egui::Context::default();
+        let saw_room_plain = std::cell::Cell::new(None);
+        let plain_shapes = frame(&plain_ctx, None, |ui| {
+            top_bar_middle(ui, 360.0, 700.0, |ui, room| {
+                saw_room_plain.set(room);
+                draw_countdown(ui, "0.11.0", time(), room)
+            });
+        });
+        assert_eq!(saw_room_plain.get(), Some((360.0, 700.0)));
+        let Some(egui::Shape::Rect(pill)) = plain_shapes.iter().find(|s| matches!(s, egui::Shape::Rect(r) if r.fill == theme::p().selected)) else {
+            panic!("expected plain pill: {plain_shapes:?}");
+        };
+        assert!(pill.rect.left() >= 360.0 && pill.rect.right() <= 700.0, "pill escaped room: {:?}", pill.rect);
+
+        // Without a readout style and too little room: returns false rather than overlapping.
+        let plain_shown = std::cell::Cell::new(true);
+        frame(&plain_ctx, None, |ui| {
+            top_bar_middle(ui, 360.0, 500.0, |ui, room| {
+                let ok = draw_countdown(ui, "0.11.0", time(), room);
+                plain_shown.set(ok);
+                ok
+            });
+        });
+        assert!(!plain_shown.get());
+    }
+}
+
+#[cfg(test)]
+mod bottom_version_tests {
+    use super::*;
+    use crate::skin_paint::tests::{frame, grille};
+
+    fn text_shapes(shapes: &[egui::Shape]) -> Vec<(String, Color32)> {
+        shapes.iter().filter_map(|s| {
+            if let egui::Shape::Text(t) = s {
+                let own = t.galley.job.sections.first().map_or(Color32::PLACEHOLDER, |sec| sec.format.color);
+                let ink = t.override_text_color.unwrap_or(if own == Color32::PLACEHOLDER { t.fallback_color } else { own });
+                Some((t.galley.text().to_string(), ink))
+            } else {
+                None
+            }
+        }).collect()
+    }
+
+    #[test]
+    fn nightly_bottom_version_has_no_badge_and_does_not_stretch() {
+        let p = theme::builtin("mojave").palette;
+        theme::set_palette(p);
+        let (worn, ctx) = grille();
+        let h = std::cell::Cell::new(0.0);
+        let shapes = frame(&ctx, Some(worn), |ui| {
+            skin_paint::row(ui, true, |ui| {
+                h.set(bottom_version(ui, "bottom_bar", 48.0, "20261229.1", Channel::Nightly).rect.height());
+            });
+        });
+        let said = text_shapes(&shapes);
+        assert_eq!(said.iter().map(|(t, _)| t.as_str()).collect::<Vec<_>>(), ["Nightly 29 Dec 2026"]);
+        assert!(!said.iter().any(|(t, _)| t == "NIGHTLY"), "no separate NIGHTLY badge: {said:?}");
+        assert!(!shapes.iter().any(|s| matches!(s, egui::Shape::Rect(r) if r.fill == p.gold)), "no gold badge fill: {shapes:?}");
+        assert!(h.get() > 0.0 && h.get() < 40.0, "label must hug text height, not stretch to bar height: {}", h.get());
+    }
+
+    #[test]
+    fn unstyled_bottom_version_accents_nightly_and_mutes_stable() {
+        let p = theme::builtin("mojave").palette;
+        theme::set_palette(p);
+        let ctx = egui::Context::default();
+        let nightly = frame(&ctx, None, |ui| {
+            bottom_version(ui, "bottom_bar", 48.0, "20261229.1", Channel::Nightly);
+        });
+        let stable = frame(&ctx, None, |ui| {
+            bottom_version(ui, "bottom_bar", 48.0, "0.9.2", Channel::Stable);
+        });
+        let nightly_text = text_shapes(&nightly);
+        let stable_text = text_shapes(&stable);
+        assert_eq!(nightly_text, [("Nightly 29 Dec 2026".to_string(), p.accent_text)]);
+        assert_eq!(stable_text, [("v0.9.2".to_string(), p.weak)]);
+    }
 }
 
 #[cfg(test)]
@@ -12727,5 +12962,42 @@ mod codemods_gate_tests {
         assert!(nav.contains(&(Page::CodeMods, "CODE MODS")), "no environment switch hides it (#8194)");
         let at = |p: Page| nav.iter().position(|(page, _)| *page == p).unwrap();
         assert_eq!(at(Page::CodeMods), at(Page::Mods) + 1, "CODE MODS follows MODS");
+    }
+}
+
+#[cfg(test)]
+mod overwrite_mod_tests {
+    use super::*;
+
+    #[test]
+    fn move_overwrite_to_mod_leaves_gameroot_in_place() {
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!("nvf-overwrite-mod-{}-{stamp}", std::process::id()));
+        let overwrite = root.join("overwrite");
+        let dest = root.join("mods/Overwrite");
+        std::fs::create_dir_all(overwrite.join("Config")).unwrap();
+        std::fs::create_dir_all(overwrite.join("GameRoot")).unwrap();
+        std::fs::write(overwrite.join("Config/a.ini"), b"cfg").unwrap();
+        std::fs::write(overwrite.join("Over.esp"), b"esp").unwrap();
+        std::fs::write(overwrite.join("GameRoot/settings.txt"), b"stay").unwrap();
+
+        assert!(move_overwrite_to_mod(&overwrite, &dest).unwrap());
+        assert_eq!(std::fs::read(dest.join("Config/a.ini")).unwrap(), b"cfg");
+        assert_eq!(std::fs::read(dest.join("Over.esp")).unwrap(), b"esp");
+        assert!(!dest.join("GameRoot").exists());
+        assert!(!overwrite.join("Config").exists());
+        assert!(!overwrite.join("Over.esp").exists());
+        assert_eq!(std::fs::read(overwrite.join("GameRoot/settings.txt")).unwrap(), b"stay");
+
+        // GameRoot-only overwrite is a no-op and does not create dest.
+        let dest2 = root.join("mods/Overwrite 2");
+        assert!(!move_overwrite_to_mod(&overwrite, &dest2).unwrap());
+        assert!(!dest2.exists());
+        assert_eq!(std::fs::read(overwrite.join("GameRoot/settings.txt")).unwrap(), b"stay");
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 }
