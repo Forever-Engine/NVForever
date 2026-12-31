@@ -1,0 +1,11 @@
+id = "pivot-target"
+name = "Pivot target (smoke test)"
+version = "0.1.0"
+api = "0.4"
+runtime = "luau"
+scripts = ["main.luau"]
+authors = ["NVForever"]
+license = "GPL-3.0-or-later"
+description = "Turns the arm of a made-up turntable with set_pivot_target and logs its angle."
+permissions = ["events", "vehicles.control"]
+function-prefix = "PivotTarget_"

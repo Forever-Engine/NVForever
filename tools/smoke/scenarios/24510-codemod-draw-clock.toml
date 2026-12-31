@@ -1,0 +1,23 @@
+[[scenario]]
+name = "codemod-draw-clock"
+source = "[design] `motion_types::draw_clock` in `on_pose_finalize` (docs/codemods/api-0.4.md, docs/spec-notes/codemod-part-drawing.md; #10797), read by a made-up compiled mod (tools/smoke/fixtures/codemod-draw-clock) that claims the player's pose and changes nothing"
+note = "Not run yet when it was written (no game there). Only compiled mods have the motion tier: build tools/smoke/fixtures/codemod-draw-clock (src/lib.rs says how) and copy draw_clock.wasm as mod.wasm next to its codemod.toml, then set NVF_SMOKE_CODEMOD_DRAW_CLOCK=1. The view goes to third person at 3 s, where the player's pose is finalized; three seconds of frames are measured from then. The physics takes 60 steps a second in a fresh install; frames longer than a quarter of a second drop steps, so down to 45 passes."
+requires = ["NVF_SMOKE_CODEMOD_DRAW_CLOCK"]
+areas = ["codemod", "animation"]
+paths = ["crates/fnv-codemod/src/phase4a.rs", "crates/fnv-codemod/src/runtime/v04.rs", "crates/fnv-codemod/src/runtime/motion.rs", "crates/nvforever-codemod/src/v04.rs", "engine/nvf-codemods/src/codemod_p4a.rs", "engine/nvforever/src/codemod_motion.rs", "engine/nvf-play/src/phys.rs", "schemas/codemod/wit-v04/**", "tools/smoke/fixtures/codemod-draw-clock/**"]
+env = { NVF_PLAY_TEST_CONTROL = "3:view" }
+args = ["--play", "--cell", "Goodsprings", "--pos=-68375,4800,8700", "--no-voice", "--no-messages", "--hour", "12", "--codemod", "{repo}/tools/smoke/fixtures/codemod-draw-clock"]
+run_seconds = 14
+expect = [
+  { text = "codemod[draw-clock]: outside the motion tier: 0.000", count = 1, label = "the gameplay instance reads zero" },
+  { re = 'codemod\[draw-clock\]: first reading (\d+\.\d+)', range = [1, 100000], all = true, label = "the pose callback reads a clock that runs" },
+  { re = 'codemod\[draw-clock\]: reading \d+\.\d+ after ', min = 8, label = "it is read for three seconds" },
+  { re = 'codemod\[draw-clock\]: reading (\d+\.\d+) after ', above = 'codemod\[draw-clock\]: reading \d+\.\d+ after (\d+\.\d+)', label = "each logged reading is past the one before" },
+  { re = 'codemod\[draw-clock\]: (\d+) forward, \d+ still, 0 back, ', range = [30, 100000], all = true, label = "it goes on from frame to frame and never back" },
+  { re = 'codemod\[draw-clock\]: .* back, (\d+) between steps, ', range = [10, 100000], all = true, label = "it reads between two steps, not only whole ones" },
+  { re = 'codemod\[draw-clock\]: .* between steps, (-?\d+\.\d+) steps a second', range = [45, 66], all = true, label = "it counts physics steps" },
+]
+forbid = [
+  { re = 'codemod\[draw-clock\]: .*?(stopped|init failed)', label = "the mod runs" },
+  { re = 'panicked', label = "nothing panics" },
+]

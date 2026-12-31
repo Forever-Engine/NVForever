@@ -19,3 +19,6 @@ zero before a measurement or outside motion. Prepare sees the previous measureme
 Finalize sees the current frame. Only playing frames with pose or movement claims
 publish the clock, even if no skeleton is loaded. Capture appends a clock answer
 only for a query, preserving the earlier answer order and tags.
+
+Smoke scenarios: `codemod-pivot-target` turns a made-up part to a target and to its
+stop. `codemod-draw-clock` reads the clock in Finalize. Its compiled mod is built first.
