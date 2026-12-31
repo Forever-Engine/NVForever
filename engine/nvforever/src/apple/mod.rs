@@ -8,6 +8,4 @@ pub(crate) mod metalfx;
 #[cfg(any(uikit, test))]
 pub(crate) mod gamepad;
 #[cfg(any(uikit, test))]
-pub(crate) mod input_queue;
-#[cfg(uikit)]
 pub(crate) mod ios_input;
