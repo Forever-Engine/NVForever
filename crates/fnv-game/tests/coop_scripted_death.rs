@@ -359,7 +359,7 @@ fn only_a_lasting_success_protects_against_a_later_failure_stage() {
         assert_eq!(q.stage(), 20);
         assert_eq!(q.failed, !already_complete);
         assert!(!g.set_stage(QUEST, 20));
-        let failures = g.events.iter().filter(|e| matches!(e.kind, EventKind::QuestFailed { quest: QUEST })).count();
+        let failures = g.events.iter().filter(|e| matches!(e.kind, EventKind::QuestFailed { quest: QUEST, .. })).count();
         assert_eq!(failures, usize::from(!already_complete));
         if already_complete {
             assert!(g.coop_rewards.ended.is_empty());
