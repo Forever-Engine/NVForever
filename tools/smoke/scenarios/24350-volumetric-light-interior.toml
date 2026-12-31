@@ -1,0 +1,19 @@
+[[scenario]]
+name = "volumetric-light-interior"
+source = "[design, #11100] docs/design/graphics-enhanced.md (the light local to lamps), engine/nvforever/src/medium_air_grid.rs `InteriorDwell`: with --graphics-only physical-pbr,volumetric-light in the Prospector Saloon, the glow around the lamps stays for as long as a lamp is in view, instead of going out 3 s after the entry. The log only shows that the passes compile and draw; whether the glow stays is checked in the pictures by hand"
+areas = ["renderer", "graphics"]
+paths = ["engine/nvforever/src/medium_air*"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_PIPELINE_LOG = "1", NVF_PLAY_TEST_LOOK = "1:270:5", NVF_PLAY_TEST_SHOTS = "2:lamp_glow_02.png,15:lamp_glow_15.png" }
+args = ["--cell", "GSProspectorSaloonInterior", "--play", "--no-voice", "--no-messages", "--hour", "23", "--graphics-only", "physical-pbr,volumetric-light"]
+run_seconds = 20
+expect = [
+  { text = "physical PBR: on", count = 1, label = "the run's switch is on (the saloon)" },
+  { text = "volumetric medium: light in the air wanted (the Volumetric light row)", label = "the row asks for the light (the saloon)" },
+  { re = 'pipeline \d+ ready after \d+ ms: medium_air_local_pipeline', label = "the lamps' pass compiles (the saloon)" },
+]
+forbid = [
+  { text = "volumetric medium: local lights compute pipeline failed", label = "the lamps' pipeline failed (the saloon)" },
+  { re = 'pipeline \d+ failed after \d+ ms: medium_air_', label = "a pipeline of the light failed (the saloon)" },
+  { text = "Caught rendering error", label = "a rendering (validation) error (the saloon)" },
+]
+manual = "lamp_glow_02 and lamp_glow_15: the same soft glow around the lamp down the corridor in both; before #11100 it was gone in the second"
