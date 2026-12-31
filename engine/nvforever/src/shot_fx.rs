@@ -267,8 +267,10 @@ struct ShotFx {
     blasts: VecDeque<ToReady>,
     asked: HashSet<ToReady>,
     ready: (u32, u32, u32),
-    /// Explosion models made ready.
-    blasts_ready: u32,
+    /// Explosion models made ready, and their impact models and marks.
+    blasts_ready: (u32, u32),
+    /// What those cost the frame, as `ready_ms`.
+    blasts_ms: (f64, f64),
     /// What putting them in the world cost the frame, ms: the most for one, and all.
     ready_ms: (f64, f64),
     projectiles: u32,
@@ -732,12 +734,14 @@ fn ready_shots(
     commands.entity(holder).insert(Unseen(UNSEEN_FRAMES));
     let spent = t0.elapsed().as_secs_f64() * 1000.0;
     match next {
+        ToReady::Blast(_) => fx.blasts_ready.0 += 1,
+        _ if blasts => fx.blasts_ready.1 += 1,
         ToReady::Impact(_) => fx.ready.0 += 1,
         ToReady::Flash(..) => fx.ready.1 += 1,
         ToReady::Mark(_) => fx.ready.2 += 1,
-        ToReady::Blast(_) => fx.blasts_ready += 1,
     }
-    fx.ready_ms = (fx.ready_ms.0.max(spent), fx.ready_ms.1 + spent);
+    let ms = if blasts { &mut fx.blasts_ms } else { &mut fx.ready_ms };
+    *ms = (ms.0.max(spent), ms.1 + spent);
 }
 
 /// The model `pm` playing its effect clip, if it has one, and emitting nothing.
@@ -1351,8 +1355,12 @@ fn report(mut exit: MessageReader<AppExit>, fx: Res<ShotFx>) {
                 fx.ready_ms.0, fx.ready_ms.1
             );
         }
-        if fx.blasts_ready > 0 {
-            info!("shot fx: {} explosion models made ready before a blast", fx.blasts_ready);
+        let (models, impacts) = fx.blasts_ready;
+        if models + impacts > 0 {
+            info!(
+                "shot fx: {models} explosion models made ready before a blast, {impacts} of their impact models and marks (in the frame {:.2} ms at most for one, {:.2} ms in all)",
+                fx.blasts_ms.0, fx.blasts_ms.1
+            );
         }
         if fx.explosions > 0 {
             info!("shot fx: {} explosions turned to the ground under them, {} upright", fx.explosions_aligned, fx.explosions - fx.explosions_aligned - fx.explosions_placed_turned);
