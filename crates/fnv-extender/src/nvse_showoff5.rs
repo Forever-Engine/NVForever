@@ -121,7 +121,7 @@ impl NvseShowoff5Own for Game<'_> {
         let distance = f64::from(fnv_game::rest::hostile_distance(&self.world, indoors));
         let near: Vec<FormId> = self.package_actors().into_iter().filter(|&a| distance_between(self, p, a).is_some_and(|d| d <= distance)).collect();
         let mut checks = fnv_game::fast_travel::Tweakable {
-            script_block: self.player.fast_travel.travel_disabled,
+            script_block: self.travel_blocked(),
             place: cell.is_some_and(|c| self.place_forbids_travel(Some(c), self.world.placed.world_of(c))),
             in_air: matches!(crate::nvse::call(self, ctx, "isinair", Some(p), &[]), Some(Ok(XVal::Num(x))) if x != 0.0),
             hostiles_near: near.into_iter().any(|a| !self.is_dead(a) && fnv_game::rest::hostile_to_player(self, a)),

@@ -374,7 +374,9 @@ pub fn answer(
         ),
     };
     let distance = fnv_game::rest::hostile_distance(&sim.world, indoors);
-    let script_block = script.as_ref().and_then(|s| s.rt.as_ref()).is_some_and(|rt| rt.game.player.fast_travel.travel_disabled);
+    let script_block = script.as_ref().and_then(|s| s.rt.as_ref()).is_some_and(|rt| rt.game.travel_blocked());
+    // A code mod's block has its own words (SetFastTravelBlocked).
+    let mod_text = script.as_ref().and_then(|s| s.rt.as_ref()).and_then(|rt| rt.game.gaps.travel_rules.blocked()).filter(|t| !t.is_empty()).map(str::to_string);
     let mut hostile = None;
     if let (Some(rt), Some(feet)) = (script.as_mut().and_then(|s| s.rt.as_mut()), feet) {
         let near = crate::wait::actors_within(&actors.living, feet, distance);
@@ -414,7 +416,11 @@ pub fn answer(
     }
     st.popup = Some(match refusal(&checks) {
         Some(r) => {
-            let named = if r == Refusal::NoBottle { bottle_refusal(&travel_bottle_names(&mut sim)) } else { None };
+            let named = match r {
+                Refusal::NoBottle => bottle_refusal(&travel_bottle_names(&mut sim)),
+                Refusal::Script => mod_text.map(|t| (t.clone(), t)),
+                _ => None,
+            };
             let (shown, says) = named.unwrap_or_else(|| match setting_str(&sim, r.setting()) {
                 Some(set) => (set.clone(), set),
                 None => (tr(r.own_text()).to_string(), r.own_text().to_string()),
