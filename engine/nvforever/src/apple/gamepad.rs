@@ -18,7 +18,17 @@ struct Sample {
 }
 
 impl Sample {
+    fn sanitized(self) -> Self {
+        let clean = |v: f32| if v.is_finite() { v } else { 0.0 };
+        Self {
+            buttons: self.buttons.map(clean),
+            axes: self.axes.map(clean),
+        }
+    }
+
     fn changes(self, previous: Self, entity: Entity) -> impl Iterator<Item = RawGamepadEvent> {
+        let current = self.sanitized();
+        let previous = previous.sanitized();
         use GamepadAxis::*;
         use GamepadButton::*;
         let buttons = [
@@ -42,14 +52,14 @@ impl Sample {
         let axes = [LeftStickX, LeftStickY, RightStickX, RightStickY];
         buttons
             .into_iter()
-            .zip(self.buttons.into_iter().zip(previous.buttons))
+            .zip(current.buttons.into_iter().zip(previous.buttons))
             .filter(|(_, (new, old))| new != old)
             .map(move |(button, (value, _))| {
                 RawGamepadEvent::Button(RawGamepadButtonChangedEvent::new(entity, button, value))
             })
             .chain(
                 axes.into_iter()
-                    .zip(self.axes.into_iter().zip(previous.axes))
+                    .zip(current.axes.into_iter().zip(previous.axes))
                     .filter(|(_, (new, old))| new != old)
                     .map(move |(axis, (value, _))| {
                         RawGamepadEvent::Axis(RawGamepadAxisChangedEvent::new(entity, axis, value))
@@ -97,7 +107,7 @@ mod native {
                     .to_string_lossy()
                     .into_owned()
             };
-            snapshot.insert(id, (name, unsafe { *sample }));
+            snapshot.insert(id, (name, unsafe { *sample }.sanitized()));
         }));
     }
 
@@ -238,5 +248,62 @@ mod tests {
             .get::<Gamepad>(entity)
             .unwrap()
             .just_released(GamepadButton::South));
+    }
+
+    #[test]
+    fn non_finite_samples_normalize_to_neutral_zero() {
+        let entity = Entity::from_bits(1);
+        let neutral = Sample::default();
+
+        for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            let mut invalid = Sample::default();
+            invalid.buttons[7] = bad;
+            invalid.axes[0] = bad;
+
+            // Neutral -> non-finite emits no events.
+            assert_eq!(invalid.changes(neutral, entity).count(), 0);
+
+            // Finite nonzero -> non-finite emits neutralizing 0.0 events.
+            let mut active = Sample::default();
+            active.buttons[7] = 0.85;
+            active.axes[0] = -0.6;
+            let events: Vec<_> = invalid.changes(active, entity).collect();
+            assert_eq!(events.len(), 2);
+            assert!(matches!(
+                events[0],
+                RawGamepadEvent::Button(ref e)
+                    if e.button == GamepadButton::RightTrigger2 && e.value == 0.0
+            ));
+            assert!(matches!(
+                events[1],
+                RawGamepadEvent::Axis(ref e)
+                    if e.axis == GamepadAxis::LeftStickX && e.value == 0.0
+            ));
+
+            // Repeated non-finite emits no events.
+            assert_eq!(invalid.changes(invalid, entity).count(), 0);
+
+            // Valid finite input resumes cleanly after non-finite input.
+            let resumed: Vec<_> = active.changes(invalid, entity).collect();
+            assert_eq!(resumed.len(), 2);
+            assert!(matches!(
+                resumed[0],
+                RawGamepadEvent::Button(ref e)
+                    if e.button == GamepadButton::RightTrigger2 && e.value == 0.85
+            ));
+            assert!(matches!(
+                resumed[1],
+                RawGamepadEvent::Axis(ref e)
+                    if e.axis == GamepadAxis::LeftStickX && e.value == -0.6
+            ));
+        }
+
+        // Finite values pass through sanitized() verbatim.
+        let mut finite = Sample::default();
+        finite.buttons[0] = 1.0;
+        finite.axes = [-0.5, 0.25, 0.75, -1.0];
+        let clean = finite.sanitized();
+        assert_eq!(clean.buttons, finite.buttons);
+        assert_eq!(clean.axes, finite.axes);
     }
 }

@@ -48,7 +48,7 @@ mod gpu_choice;
 mod gpu_occlusion;
 mod texture_size;
 // What macOS and iPadOS share (MetalFX) and iPad's UIKit input (apple/).
-#[cfg(apple_metal)]
+#[cfg(any(apple_metal, test))]
 mod apple;
 mod fos_start;
 mod reports;

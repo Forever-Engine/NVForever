@@ -2,6 +2,7 @@
 //! Feed the normal Bevy input messages so the game's existing bindings still apply.
 //! Built only for UIKit (`apple/mod.rs`, build.rs).
 
+use super::input_queue::EventQueue;
 use bevy::input::keyboard::{Key, KeyboardInput, NativeKey};
 use bevy::input::mouse::{MouseButtonInput, MouseMotion, MouseScrollUnit, MouseWheel};
 use bevy::input::touch::TouchPhase;
@@ -10,7 +11,7 @@ use bevy::prelude::*;
 use bevy::window::{CursorMoved, PrimaryWindow};
 use std::sync::Mutex;
 
-static EVENTS: Mutex<Vec<(u32, u32, f32, f32)>> = Mutex::new(Vec::new());
+static EVENTS: Mutex<EventQueue> = Mutex::new(EventQueue::new());
 
 unsafe extern "C" {
     fn nvf_ios_input_poll(callback: extern "C" fn(u32, u32, f32, f32), capture: bool, hide_pointer: bool);
@@ -18,9 +19,12 @@ unsafe extern "C" {
 }
 
 extern "C" fn receive(kind: u32, code: u32, x: f32, y: f32) {
-    if let Ok(mut events) = EVENTS.lock() {
-        events.push((kind, code, x, y));
-    }
+    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        EVENTS
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push((kind, code, x, y));
+    }));
 }
 
 #[derive(Default)]
@@ -73,7 +77,7 @@ fn poll(world: &mut World, mut held: Local<Held>) {
         }
     }
     held.focused = focused;
-    let events = std::mem::take(&mut *EVENTS.lock().expect("physical input event queue"));
+    let events = EVENTS.lock().unwrap_or_else(|e| e.into_inner()).drain();
     if !focused {
         release(world, entity, &mut held);
         return;

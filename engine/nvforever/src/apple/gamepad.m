@@ -13,6 +13,7 @@ typedef struct {
 
 bool nvf_apple_poll_pads(void *context,
                        void (*receive)(void *, uintptr_t, const char *, const Sample *)) {
+    if (!receive) return false;
     if (UIApplication.sharedApplication.applicationState != UIApplicationStateActive) {
         return false;
     }
