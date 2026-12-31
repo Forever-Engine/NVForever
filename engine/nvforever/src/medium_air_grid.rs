@@ -64,7 +64,7 @@ use bevy::render::diagnostic::RecordDiagnostics;
 use bevy::render::render_asset::RenderAssets;
 use bevy::render::render_resource::binding_types::{sampler, storage_buffer_sized, texture_2d, texture_2d_array, texture_3d, texture_storage_3d, uniform_buffer};
 use bevy::render::render_resource::{
-    AddressMode, BindGroup, BindGroupEntries, BindGroupLayoutDescriptor, BindGroupLayoutEntries, BindGroupLayoutId, Buffer, BufferDescriptor, BufferId,
+    AddressMode, BindGroup, BindGroupEntries, BindGroupLayout, BindGroupLayoutDescriptor, BindGroupLayoutEntries, BindGroupLayoutId, Buffer, BufferDescriptor, BufferId,
     BufferUsages, CachedComputePipelineId, CachedPipelineState, ComputePassDescriptor, ComputePipeline, ComputePipelineDescriptor, Extent3d, FilterMode,
     PipelineCache, Sampler, SamplerBindingType, SamplerDescriptor, SamplerId, ShaderStages, ShaderType, StorageTextureAccess, Texture, TextureDescriptor,
     TextureDimension, TextureFormat, TextureFormatFeatureFlags, TextureSampleType, TextureUsages, TextureView, TextureViewDescriptor, TextureViewId,
@@ -856,7 +856,7 @@ pub(crate) struct AirState {
     filter_pipeline: Option<CachedComputePipelineId>,
     /// Cached compute bind groups keyed by exact resource identity, cleared on disable/release/refusal.
     grid_group: Option<(AirGridBindGroupKey, BindGroup)>,
-    filter_group: Option<((BindGroupLayoutId, TextureViewId, TextureViewId), BindGroup)>,
+    filter_group: FilterGroup,
     /// The phase with its norm, made again when the tune's phase changes.
     normed: Option<NormedPhase>,
     /// Whether the adapter can store and sample the volume (the format, once per activation)
@@ -995,6 +995,23 @@ impl AirState {
     fn clear_bind_groups(&mut self) {
         self.grid_group = None;
         self.filter_group = None;
+    }
+
+    /// The filter pass's pipeline and layout once compiled (a failure is told once per
+    /// activation); none before that, and with `FILTER` never on.
+    pub(crate) fn filter_ready<'a>(&mut self, cache: &'a PipelineCache) -> Option<(&'a ComputePipeline, BindGroupLayout)> {
+        let (id, layout) = (self.filter_pipeline?, self.filter_layout.as_ref()?);
+        let layout = cache.get_bind_group_layout(layout);
+        match cache.get_compute_pipeline_state(id) {
+            CachedPipelineState::Ok(_) => cache.get_compute_pipeline(id).map(|p| (p, layout)),
+            CachedPipelineState::Err(ShaderCacheError::ShaderNotLoaded(_) | ShaderCacheError::ShaderImportNotYetAvailable) => None,
+            CachedPipelineState::Err(e) => {
+                let reason = format!("the filter pipeline failed: {e}");
+                self.tell(&reason);
+                None
+            }
+            _ => None,
+        }
     }
 
     /// Nothing held: forget the activation's state (the next one logs again).
@@ -1225,7 +1242,7 @@ fn grid_volume_layout() -> BindGroupLayoutDescriptor {
 }
 
 /// The volume for a grid.
-fn make_volume(device: &RenderDevice, grid: &AirGrid, label: &'static str) -> (Texture, TextureView) {
+pub(crate) fn make_volume(device: &RenderDevice, grid: &AirGrid, label: &'static str) -> (Texture, TextureView) {
     let texture = device.create_texture(&TextureDescriptor {
         label: Some(label),
         size: Extent3d { width: grid.nx, height: grid.ny, depth_or_array_layers: grid.nz },
@@ -1874,43 +1891,41 @@ pub(crate) fn air_filter_pass(view: ViewQuery<&AirViewGpu>, mut state: ResMut<Ai
         state.filter_group = None;
         return;
     }
-    let (Some(id), Some(layout)) = (state.filter_pipeline, state.filter_layout.clone()) else {
+    let Some((pipeline, layout)) = state.filter_ready(&cache) else {
         state.filter_group = None;
         state.drawn = false;
         return;
     };
-    let pipeline = match cache.get_compute_pipeline_state(id) {
-        CachedPipelineState::Ok(_) => cache.get_compute_pipeline(id),
-        CachedPipelineState::Err(ShaderCacheError::ShaderNotLoaded(_) | ShaderCacheError::ShaderImportNotYetAvailable) => None,
-        CachedPipelineState::Err(e) => {
-            let reason = format!("the filter pipeline failed: {e}");
-            state.tell(&reason);
-            None
-        }
-        _ => None,
-    };
-    let Some(pipeline) = pipeline else {
-        state.filter_group = None;
-        state.drawn = false;
-        return;
-    };
-    let layout = cache.get_bind_group_layout(&layout);
-    let filter_key = (layout.id(), gpu.grid_view.id(), target.id());
-    if state.filter_group.as_ref().is_none_or(|(cached, _)| *cached != filter_key) {
-        let built = device.create_bind_group("medium_air_filter_bind_group", &layout, &BindGroupEntries::sequential((&gpu.grid_view, target)));
-        state.filter_group = Some((filter_key, built));
+    let group = filter_group(&mut state.filter_group, &device, &layout, &gpu.grid_view, target);
+    dispatch_filter(&mut ctx, pipeline, group, &gpu.grid, "nvf_medium_air_filter");
+}
+
+/// A filter dispatch's bind group and what it was made of: the layout, the volume read and the
+/// one written.
+pub(crate) type FilterGroup = Option<((BindGroupLayoutId, TextureViewId, TextureViewId), BindGroup)>;
+
+/// The filter's bind group from `source` into `target`, made again only when one of them (or
+/// the layout) changed.
+pub(crate) fn filter_group<'a>(kept: &'a mut FilterGroup, device: &RenderDevice, layout: &BindGroupLayout, source: &TextureView, target: &TextureView) -> &'a BindGroup {
+    let key = (layout.id(), source.id(), target.id());
+    if kept.as_ref().is_none_or(|(cached, _)| *cached != key) {
+        *kept = None;
     }
-    let group = &state.filter_group.as_ref().unwrap().1;
+    let (_, group) = kept.get_or_insert_with(|| (key, device.create_bind_group("medium_air_filter_bind_group", layout, &BindGroupEntries::sequential((source, target)))));
+    group
+}
+
+/// One filter dispatch over every texel of `grid` (8 x 8 columns per group, one group layer per
+/// slice), timed as `span`.
+pub(crate) fn dispatch_filter(ctx: &mut RenderContext, pipeline: &ComputePipeline, group: &BindGroup, grid: &AirGrid, span: &'static str) {
     let diagnostics = ctx.diagnostic_recorder();
     let diagnostics = diagnostics.as_deref();
-    {
-        let mut pass = ctx.command_encoder().begin_compute_pass(&ComputePassDescriptor { label: Some("medium_air_filter"), timestamp_writes: None });
-        let span = diagnostics.time_span(&mut pass, "nvf_medium_air_filter");
-        pass.set_pipeline(pipeline);
-        pass.set_bind_group(0, group, &[]);
-        pass.dispatch_workgroups(gpu.grid.nx.div_ceil(WORKGROUP), gpu.grid.ny.div_ceil(WORKGROUP), gpu.grid.nz);
-        span.end(&mut pass);
-    }
+    let mut pass = ctx.command_encoder().begin_compute_pass(&ComputePassDescriptor { label: Some("medium_air_filter"), timestamp_writes: None });
+    let span = diagnostics.time_span(&mut pass, span);
+    pass.set_pipeline(pipeline);
+    pass.set_bind_group(0, group, &[]);
+    pass.dispatch_workgroups(grid.nx.div_ceil(WORKGROUP), grid.ny.div_ceil(WORKGROUP), grid.nz);
+    span.end(&mut pass);
 }
 
 #[cfg(test)]
@@ -2874,7 +2889,7 @@ pub(crate) mod tests {
 
     /// CPU mirror of medium_air_grid.wesl `air_ign` (the shader's literals rounded to the f32
     /// each one parses to: 52.9829189 is 52.982918 in f32, the others are exact as written).
-    fn ign_mirror(c: Vec2) -> f32 {
+    pub(crate) fn ign_mirror(c: Vec2) -> f32 {
         let f = |x: f32| x - x.floor();
         f(52.982_918 * f(c.dot(Vec2::new(0.067_110_56, 0.005_837_15))))
     }
@@ -4082,7 +4097,8 @@ pub(crate) mod tests {
             "@compute @workgroup_size(8, 8, 1)",
             "let w = f32((2 - abs(dx)) * (2 - abs(dy)));",
             "if p.x >= 0 && p.y >= 0 && p.x <= last.x && p.y <= last.y {",
-            "textureStore(filtered, id, vec4<f32>(sum / weight, 1.0));",
+            "sum += w * textureLoad(source, vec3<i32>(p, slice), 0);",
+            "textureStore(filtered, id, sum / weight);",
         ] {
             assert!(filter.contains(line), "{line}");
         }
@@ -4090,7 +4106,7 @@ pub(crate) mod tests {
 
     /// CPU mirror of medium_air_filter.wesl `air_filter` at texel (x, y) of an `nx` x `ny`
     /// slice, in the shader's order (dy outer, dx inner, f32 sums).
-    fn filter_mirror(field: &dyn Fn(i32, i32) -> Vec3, nx: i32, ny: i32, x: i32, y: i32) -> Vec3 {
+    pub(crate) fn filter_mirror(field: &dyn Fn(i32, i32) -> Vec3, nx: i32, ny: i32, x: i32, y: i32) -> Vec3 {
         let (mut sum, mut weight) = (Vec3::ZERO, 0.0f32);
         for dy in -1..=1i32 {
             for dx in -1..=1i32 {

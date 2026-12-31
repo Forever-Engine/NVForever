@@ -5849,12 +5849,20 @@ Code: `medium_air_compose.rs` and `.wesl` (shader def `AIR_PHYSICAL_HDR`),
     first 32 kept (`MAX_AIR_LOCAL_LIGHTS`, the width of the shader's per-column bit mask).
     On the GPU each column keeps the lights its ray passes within the halo radius of (plus
     max(0.018 x distance, 4) units).
-  - *The halo*: two dithered samples a slice; a windowed falloff (1 − u)² x 0.14 /
+  - *The halo*: dithered samples in pairs moved in opposite directions, so their mean is the
+    slice's middle as in the air grid: one pair a lamp and slice, up to four
+    (`AIR_LOCAL_MAX_PAIRS`) where the slice is thicker than the lamp is near [design, #11001:
+    one pair moved in one direction left dots close to a lamp even after the filter]; a
+    windowed falloff (1 − u)² x 0.14 /
     (max(u, 0.012) + 0.045), u the squared distance over the squared halo radius; the spot
     cone; a phase of 0.20 + 0.80 x min(HG(g = 0.68), 4.5) (`AIR_LOCAL_MIE_G`); the step
     over max(halo radius, 120); a scattering of 0.032 (`BASE_LOCAL_SIGMA`) x the strength x
     a fog factor of 0.75 to 1.45 (0.85 without fog). The sum is held to 60,000
     (`AIR_LOCAL_HDR_MAX`).
+  - *The filter* (#11001) [design]: the volume (lamps and both hazes) then goes through the
+    air grid's 3 x 3 filter (volumetric-medium.md, "The filter pass") into a second one, which
+    the composite reads. Without it the samples' dither showed as a fixed pattern of dots
+    around a lamp [observed: a player's screenshot, nightly 2026-12-30].
 - *Ground dust* (outdoors only; `compute_ground_haze_densities`): an extinction of 1.6e-5 a
   unit (`HAZE_BASE_DUST_SIGMA`) x the strength x the weather's wind (0.55 + 0.90 x the WTHR
   wind speed / 128, that ratio held to 0..1.6) x dryness (1 clear, 0.72 cloudy, 0.15 rainy,
@@ -5880,9 +5888,12 @@ Code: `medium_air_compose.rs` and `.wesl` (shader def `AIR_PHYSICAL_HDR`),
 
 Every value in these bullets is [design, #6079], tuned by eye in NVForever, none a fact
 about the original. Frame time: `--log-frame-times` times the local pass as
-`nvf_medium_air_local` beside `nvf_medium_air` (grid), `nvf_medium_air_filter` and
-`nvf_medium_air_compose`; not measured yet. Tests: `medium_air_local.rs` (the shader's
-validity, the radiance decode, the culling, the haze's answer to wind, rain and sun) and
+`nvf_medium_air_local`, its filter as `nvf_medium_air_local_filter`, beside `nvf_medium_air`
+(grid), `nvf_medium_air_filter` and `nvf_medium_air_compose`. Beside a lamp of the Novac motel
+at 23:00 (RTX 5070, 1920 x 1080) the local pass took 0.06 ms, before #11001 and after it, and
+its filter was not among the line's twelve longest passes. Tests: `medium_air_local.rs` (the
+shader's validity, the radiance decode, the culling, the haze's answer to wind, rain and sun,
+the glow without its dither) and
 `medium_air_compose.rs` `the_composite_is_valid_wgsl_with_either_depth` (both lighting
 modes).
 
