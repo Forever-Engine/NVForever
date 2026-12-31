@@ -7,6 +7,8 @@ import argparse,hashlib,json,os,uuid
 from pathlib import Path
 from make_nif import build_nif
 MODEL=Path('meshes/nvf_smoke/attach_model.nif')
+# Data in a folder of its own: NVForever refuses a HOME inside the folder that holds Data (#10886).
+GAME='game'
 def require(v,message):
     if not v:raise ValueError(message)
 def sha(path):
@@ -47,7 +49,7 @@ def create(new_root,inventory_path=None,inventory_sha=None):
     require((inventory_path is None)==(inventory_sha is None),'inventory path and SHA must be supplied together')
     inputs,source=(inventory(inventory_path,inventory_sha) if inventory_path else (None,None))
     if source is not None:require_disjoint_roots(root,source)  # before the first mkdir
-    root.mkdir();data=root/'Data';home=root/'home';model=data/MODEL;model.parent.mkdir(parents=True);home.mkdir()
+    root.mkdir();data=root/GAME/'Data';home=root/'home';model=data/MODEL;model.parent.mkdir(parents=True);home.mkdir()
     nonce=uuid.uuid4().hex;payload=build_nif()
     with model.open('xb') as f:f.write(payload)
     if inputs:
@@ -76,7 +78,7 @@ def admit(manifest_path,manifest_sha,data,home,for_game=False):
     require(type(for_game) is bool,'game admission selector must be a boolean')
     root=Path(m['root']).resolve(strict=True);require(manifest_path==root/'OWNED-ASSET-VIEW.json','manifest not at owned root')
     data=Path(data).resolve(strict=True);home=Path(home).resolve(strict=True)
-    require(data==root/'Data' and home==root/'home' and data!=home,'Data/HOME must be distinct exact owned children')
+    require(data==root/GAME/'Data' and home==root/'home' and data!=home,'Data/HOME must be distinct exact owned children')
     require(m['data']==str(data) and m['home']==str(home),'manifest Data/HOME mismatch')
     marker=read(home/'ATTACH-SMOKE-HOME.json');require(marker=={'nonce':m['nonce'],'root':str(root)},'owned HOME marker mismatch')
     model=data/MODEL;require(model.resolve(strict=True)==model and sha(model)==m['modelSHA256'] and model.stat().st_size==m['modelBytes'],'authored model changed/escaped')

@@ -1,6 +1,7 @@
 # Owned AttachModel smoke inputs
 
-This fixture generates an authored NIF into a new, separate Data view and HOME.
+This fixture generates an authored NIF into a new, separate Data view (`game/Data`)
+and HOME (`home`). NVForever refuses a HOME inside the folder that holds Data.
 It does not copy installed scripts or assets. The ordinary `ModelCtx` preflight
 must report actual prepared shapes and CPU geometry/material fields before
 AttachModel is called; file hashes and a Python recorder are insufficient.

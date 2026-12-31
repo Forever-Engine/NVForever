@@ -1,6 +1,6 @@
 [[scenario]]
 name = "nif-reference-attach-owned"
-source = "[design: docs/spec-notes/nif-attachments.md] Authored duplicate-name geometry and unequal bound materials through real AttachModel dispatch. UNRUN; no native or pixel comparison."
+source = "[design: docs/spec-notes/nif-attachments.md] Authored duplicate-name geometry and unequal bound materials through real AttachModel dispatch. Run in the game with the owned view on 2026-12-31 (#10886); no native or pixel comparison."
 areas = ["scripts", "actors"]
 paths = ["crates/fnv-game/src/nif_blocks.rs", "engine/nvf-assets/src/model/attachment.rs", "engine/nvforever/src/nif_attachments.rs", "engine/nvforever/src/nif_attach_model_probe.rs", "tools/smoke/fixtures/attach-model-owned/", "engine/nvf-play/src/script_error_log.rs"]
 requires = ["NVF_PLAY_TEST_ATTACH_MODEL_HOME", "NVF_PLAY_TEST_ATTACH_MODEL_ASSET_VIEW", "NVF_PLAY_TEST_ATTACH_MODEL_PROBE_PATH"]

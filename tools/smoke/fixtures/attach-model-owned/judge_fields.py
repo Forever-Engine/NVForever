@@ -1,6 +1,6 @@
 """Judge actual neutral-observer rows; never manufactures an engine witness.
 
-UNRUN source proposal. The canonical scenario verdict, input admission and this
+The canonical scenario verdict, input admission and this
 judge must all succeed on the same complete raw log. This is not a native oracle.
 """
 import argparse
