@@ -2513,6 +2513,7 @@ impl Ai {
     /// One update of one actor (see [`Ai::step`]); the game is told what it does now
     /// ([`Ai::publish_phase`]).
     pub(crate) fn step_actor(&mut self, game: &mut Game, nav: &NavGraph, actor: FormId, dt: f32, open: &mut dyn Mover, mode: StepMode) {
+        let _span = crate::part_span!("ai::step_actor");
         self.step_actor_inner(game, nav, actor, dt, open, mode);
         // A walk ended or set aside: the door it was coming up to is behind it too
         // ([`Ai::ask_door`]).
@@ -2937,6 +2938,7 @@ impl Ai {
     /// Except that with that flag off, in case 2 a player within the activate distance
     /// but outside the trigger location is walked into it first (issue #2453, below).
     fn talk_step(&mut self, game: &mut Game, nav: &NavGraph, actor: FormId, dt: f32) {
+        let _span = crate::part_span!("ai::talk_step");
         let a = &self.agents[&actor];
         let (Some(package), Some(Goal::Talk(talk)), Some(phase)) = (a.package, a.goal.clone(), a.talk) else { return };
         let feet = Place { space: a.walker.space, pos: a.walker.feet };
@@ -3184,6 +3186,7 @@ impl Ai {
     /// ([`Ai::follow_no_way`], #7047). Several actors following one target walk after it
     /// in a line, each after the one ahead of it ([`Ai::ahead_in_column`]).
     fn follow_step(&mut self, game: &mut Game, nav: &NavGraph, actor: FormId) {
+        let _span = crate::part_span!("ai::follow_step");
         let a = &self.agents[&actor];
         let (Some(package), Some(Goal::Follow(mut f))) = (a.package, a.goal.clone()) else { return };
         let feet = Place { space: a.walker.space, pos: a.walker.feet };
@@ -4074,6 +4077,7 @@ impl Ai {
     /// left out when it settles, so no refusal came any more and it stood beside the free
     /// chair for good (#8204).
     fn look_for_freed_seat(&mut self, game: &mut Game, nav: &NavGraph, actor: FormId) {
+        let _span = crate::part_span!("ai::freed_seat");
         let Some(&(package, at)) = self.seat_waits.get(&actor) else { return };
         let a = &self.agents[&actor];
         if a.package != Some(package) || a.using.is_some() || a.held_seat.is_some() || a.sandbox.is_some() || a.seat.is_some() {
@@ -4114,6 +4118,7 @@ impl Ai {
     /// Path parameters for `actor`: everything it carries may be a key [documented:
     /// locks name a key form].
     pub(crate) fn path_params(&self, game: &mut Game, actor: FormId) -> PathParams {
+        let _span = crate::part_span!("ai::path_params");
         let mut params = self.cfg.params.clone();
         // "Allow Swimming: Actors will not swim to reach destinations unless this flag is
         // set"; "Allow Falls: Actors will not jump off of an elevation that will cause
@@ -4250,6 +4255,7 @@ impl Ai {
     /// locked ([`Ai::apply_door_locks`]). `reach`: how near the door the actor is asked.
     /// Whether it may walk on.
     fn ask_door(&mut self, game: &mut Game, actor: FormId, reach: f32) -> bool {
+        let _span = crate::part_span!("ai::ask_door");
         let a = self.agents.get_mut(&actor).expect("listed");
         let follower = a.walker.follower.as_ref();
         // The next door of its way, however far, and that door when it is within reach.
@@ -4337,6 +4343,7 @@ impl Ai {
     /// the stop is ([`Ai::ask_door`] looks at a door only from near its stop)
     /// [design, #10153].
     fn hold_doors(&mut self, game: &Game, actor: FormId) {
+        let _span = crate::part_span!("ai::hold_doors");
         let only_open = game.cant_open_doors(actor).then(|| {
             let follower = self.agents[&actor].walker.follower.as_ref();
             let stops = follower.into_iter().flat_map(|f| &f.path.legs).flat_map(|l| &l.door_stops);
@@ -4368,6 +4375,7 @@ impl Ai {
     }
 
     fn sandbox_step_in(&mut self, game: &mut Game, nav: &NavGraph, actor: FormId, waiting: bool) {
+        let _span = crate::part_span!("ai::sandbox_step");
         let a = self.agents.get_mut(&actor).expect("listed");
         let Some(sb) = a.sandbox.as_mut() else { return };
         if sb.pending.is_some() {
@@ -5290,6 +5298,7 @@ impl Ai {
     }
 
     fn walk(&mut self, game: &mut Game, nav: &NavGraph, actor: FormId, dt: f32, mover: &mut dyn Mover) {
+        let _span = crate::part_span!("ai::walk");
         // Within this step's reach of the next door, and a margin [design].
         let reach = self.agents[&actor].walker.moving_speed() * dt + DOOR_ASK_MARGIN;
         if !self.ask_door(game, actor, reach) {
@@ -5300,10 +5309,13 @@ impl Ai {
         a.face_to = None;
         let waivers = a.walker.height_waivers;
         let left = a.walker.space;
+        // The body's move: the engine's character controller, or the walker's own step.
+        let moving = crate::part_span!("ai::move");
         let ev = match mover.walk(actor, &mut a.walker, nav, dt) {
             Some(ev) => ev,
             None => a.walker.update_with(nav, dt, &mut |door| mover.open(actor, door)),
         };
+        drop(moving);
         // The door asked last gone through on this step (`Walker::passed` for the walker's
         // own steps, `Follower::passed` for a mover's): its crossing is over here, before
         // an arrival can plan the way back through it (#2123).
@@ -5327,7 +5339,10 @@ impl Ai {
         let cell = goal::cell_of_place(game.world.placed, &feet);
         // An actor that cannot be put there (a reference the world does not know) is
         // left where the game has it.
-        let _ = game.set_actor_place(actor, cell, feet.pos, heading);
+        {
+            let _span = crate::part_span!("ai::set_place");
+            let _ = game.set_actor_place(actor, cell, feet.pos, heading);
+        }
         if waived {
             self.log(game, actor, AiEvent::HeightWaived { at: feet.pos });
         }

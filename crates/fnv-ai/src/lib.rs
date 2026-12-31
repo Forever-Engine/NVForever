@@ -18,6 +18,18 @@
 //! - [`social`]: actors who talk on their own: hellos to the player, random
 //!   conversations
 
+/// A timer round one part of the actors' update, for a profile of what a fight costs
+/// (#9598). At DEBUG level, so a game's INFO log filter leaves it out for the cost of one
+/// check; nvforever's `profile` build takes it with `NVF_PLAY_TEST_PROFILE_AI=1`
+/// (`engine/nvforever/src/profile.rs`). The parts lie inside each other: `ai::step_actor`
+/// holds all of one actor's.
+macro_rules! part_span {
+    ($name:literal) => {
+        tracing::debug_span!($name).entered()
+    };
+}
+pub(crate) use part_span;
+
 pub mod alert;
 pub mod apart;
 pub mod arrive;

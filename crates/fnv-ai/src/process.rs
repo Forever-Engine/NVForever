@@ -446,6 +446,7 @@ impl Ai {
     /// The low-process updates due after `dt` more seconds ([`Ai::update_moved`] calls
     /// this after the high-process update).
     pub(crate) fn update_low(&mut self, game: &mut Game, nav: &NavGraph, dt: f32) {
+        let _span = crate::part_span!("ai::update_low");
         let (high, low) = self.process_counts();
         self.process_stats.most_high = self.process_stats.most_high.max(high);
         self.process_stats.most_low = self.process_stats.most_low.max(low);

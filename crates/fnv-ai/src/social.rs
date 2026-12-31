@@ -709,6 +709,7 @@ impl Ai {
     /// One update of a spectator running from a fight (module notes), out of a combat
     /// state; whether it holds the actor (its package waits meanwhile).
     pub(crate) fn spectator_step(&mut self, game: &mut Game, nav: &NavGraph, actor: FormId, dt: f32) -> bool {
+        let _span = crate::part_span!("ai::spectator_step");
         let Some(&set_off) = self.social.fleeing.get(&actor) else { return false };
         let now = game.time;
         let a = &self.agents[&actor];

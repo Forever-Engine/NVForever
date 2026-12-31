@@ -140,6 +140,7 @@ impl Ai {
     /// One update of re-arming for an actor in a combat state. Returns whether a fetch
     /// moves it now (the fight's own moves wait).
     pub(crate) fn rearm_step(&mut self, game: &mut Game, nav: &NavGraph, actor: FormId, dt: f32) -> bool {
+        let _span = crate::part_span!("ai::rearm_step");
         // Who re-arms, and who only swaps between a hand weapon and a grenade by its
         // target's distance (`Game::take_up_thrown`: creatures, #8449).
         let rearms = game.rearms(actor);

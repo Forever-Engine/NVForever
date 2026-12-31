@@ -44,6 +44,13 @@ added (`engine/nvforever/src/profile.rs`):
   The span layer also takes one lock per span exit now instead of two, and allocates a
   span's key only the first time it is seen. [hypothesis] the remaining gap to release
   is the other spans' cost; not yet re-measured in game.
+- `NVF_PLAY_TEST_PROFILE_AI=1` (#9598) times the parts of the actors' update inside
+  `ai::update_moved` in a profile build: `ai::step_actor` (all of one actor's) and in it
+  `ai::alert_step` (the fight: `ai::close_in`, `ai::post_step`, `ai::rearm_step`, …),
+  `ai::walk` (`ai::move` the body's own step in it), `ai::path_params` and others. They are
+  DEBUG spans of `fnv-ai`, left out of every other run by the log filter. Each lies inside
+  another, so they do not add up to the update. `NVF_PLAY_TEST_PROFILE_ENCODERS=1` lists
+  enough spans to see the small ones.
 
 A span is entered and left on one thread; spans nested in one another all count (the
 `update` span holds `main app`, which holds `Update`, …), so the list is read from the
@@ -463,6 +470,7 @@ interiors and the player moving. `tools/profile/campaign.py` runs the scenarios 
 - 7 crowd scenes
 - 18 interiors
 - stress battles of 10, 25 and 50 a side, plus 25 a side with creatures
+- eight Fiends in the open: quiet, fighting the player, fighting a co-op guest (#9598)
 - 7 player-movement runs: running, walking, third person, turning in place, walking interiors
 - 3 streaming runs: a 2-minute run east across the desert and two free-camera fly-throughs
 

@@ -3634,6 +3634,7 @@ dependencies = [
  "fnv-world",
  "serde",
  "serde_json",
+ "tracing",
 ]
 
 [[package]]

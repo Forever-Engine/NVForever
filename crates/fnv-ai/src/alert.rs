@@ -550,6 +550,7 @@ impl Ai {
     /// One update of an actor in a combat state (module notes). Returns whether the state
     /// holds the actor: its package's own doings wait meanwhile.
     pub(crate) fn alert_step(&mut self, game: &mut Game, nav: &NavGraph, actor: FormId, dt: f32) -> bool {
+        let _span = crate::part_span!("ai::alert_step");
         self.sync_combat_reach_retry(game, actor);
         let state = game.awareness.state(actor);
         // On furniture with its target still to come, it gets up before anything else (#10064).
@@ -1021,6 +1022,7 @@ impl Ai {
     /// without a way there the actor looks about where it stands.
     #[allow(clippy::too_many_arguments)]
     fn search_at(&mut self, game: &mut Game, nav: &NavGraph, actor: FormId, to: [f32; 3], centre: [f32; 3], alarm: [f32; 3], points: u32, walked: bool, about: FormId) {
+        let _span = crate::part_span!("ai::search_at");
         let params = self.path_params(game, actor);
         let speed = self.alert_speeds(actor).walk;
         let now = game.time;
@@ -1057,6 +1059,7 @@ impl Ai {
     /// Without a way there the actor holds its ground.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn close_in(&mut self, game: &mut Game, nav: &NavGraph, actor: FormId, target: FormId, at: [f32; 3], away: f32, stop: f32) {
+        let _span = crate::part_span!("ai::close_in");
         let in_combat = game.awareness.state(actor).in_combat();
         let params = self.path_params(game, actor);
         let params = if in_combat { within(params, FIGHT_SEARCH_LIMIT) } else { params };
@@ -1086,7 +1089,12 @@ impl Ai {
         let goal = chase_goal(a.walker.feet, [ahead[0], ahead[1], at[2]], stop);
         // No way found to this target a moment ago: hold, without searching again.
         let retry_later = a.no_way_to.is_some_and(|(t, until, _)| t == target && now < until);
-        let point = if retry_later { None } else { nav.nearest(space, goal, 512.0).map(|(_, p)| p) };
+        let point = if retry_later {
+            None
+        } else {
+            let _span = crate::part_span!("ai::nearest");
+            nav.nearest(space, goal, 512.0).map(|(_, p)| p)
+        };
         (a.walker.speed, a.walk_pace) = (speed, None);
         let path = point.and_then(|p| {
             let (from, to) = (Place { space, pos: a.walker.feet }, Place { space, pos: p });
@@ -1175,6 +1183,7 @@ impl Ai {
     /// way its chase would take ([`chase_goal`], [`way_reaches`]), searched without
     /// walking it.
     fn reaches_again(&mut self, game: &mut Game, nav: &NavGraph, actor: FormId, target: FormId, at: [f32; 3]) -> bool {
+        let _span = crate::part_span!("ai::reaches_again");
         let Some((stop, _)) = game.awareness.engage.get(&actor).copied() else { return false };
         let params = within(self.path_params(game, actor), FIGHT_SEARCH_LIMIT);
         let (space, feet) = (self.agents[&actor].walker.space, self.agents[&actor].walker.feet);
@@ -1269,6 +1278,7 @@ impl Ai {
     /// retry here, the combat AI sees the post gone and chooses again.
     #[allow(clippy::too_many_arguments)]
     fn post_step(&mut self, game: &mut Game, nav: &NavGraph, actor: FormId, target: FormId, at: [f32; 3], post: Post, dt: f32) -> bool {
+        let _span = crate::part_span!("ai::post_step");
         let now = game.time;
         let a = &self.agents[&actor];
         let space = a.walker.space;
@@ -1368,6 +1378,7 @@ impl Ai {
 
     /// One update of a fleeing actor (module notes).
     fn flee_step(&mut self, game: &mut Game, nav: &NavGraph, actor: FormId, flight: Flight, dt: f32) {
+        let _span = crate::part_span!("ai::flee_step");
         let now = game.time;
         // Where the one it flees is now (else where it was when the flight began).
         let threat = game.awareness.get(actor).and_then(|a| a.targets.get(&flight.from)).map_or(flight.from_at, |t| t.at);

@@ -256,6 +256,33 @@ seconds = 90
 slow_ms = 40
 battle = { per_side = 25, third = 15 }
 
+# Fiends and their dogs in the open (#9598), at one place: nobody fighting, the eight of them
+# at the player, and at a co-op guest beside a player nobody sees. The first is what the two
+# fights are compared with, the second whether a fight round a guest costs more than one round
+# the player.
+[[scenario]]
+name = "fiends-quiet"
+group = "combat"
+seconds = 90
+slow_ms = 40
+args = ["--cell", "Goodsprings", "--pos=-45600,65000,7000", "--hour", "12"]
+
+[[scenario]]
+name = "fiends-player"
+group = "combat"
+seconds = 90
+slow_ms = 40
+args = ["--cell", "Goodsprings", "--pos=-45600,65000,7000", "--hour", "12"]
+aids = { NVF_PLAY_TEST_UNSEEN = "0" }
+
+[[scenario]]
+name = "fiends-guest"
+group = "combat"
+seconds = 90
+slow_ms = 40
+args = ["--cell", "Goodsprings", "--pos=-45600,65000,7000", "--hour", "12"]
+aids = { NVF_PLAY_TEST_COOP = "on", NVF_COOP_SIGNAL = "local", NVF_COOP_HOST = "28150", NVF_COOP_TEST_GUEST = "SmokeGuest", NVF_COOP_TEST_GUEST_AT = "000DA726:-45600:65250:4405", NVF_PLAY_TEST_LOBBY = "10:admit,13:admit,16:admit,19:admit,22:admit,25:admit" }
+
 # ---------------------------------------------------------------- the player moving
 
 [[scenario]]

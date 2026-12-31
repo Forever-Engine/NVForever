@@ -14,6 +14,9 @@
 //! profile`); without it the lines say no spans were seen. The layer is installed only
 //! when the variable is set. rapier's own inner spans are filtered out of that build
 //! ([`SOLVER_SPAN_DIRECTIVES`], #2871); `NVF_PLAY_TEST_PROFILE_SOLVER_SPANS=1` keeps them.
+//! `NVF_PLAY_TEST_PROFILE_AI=1` adds the parts of the actors' update inside
+//! `ai::update_moved` ([`AI_SPAN_DIRECTIVES`], #9598); they are small, so list more spans
+//! too (`NVF_PLAY_TEST_PROFILE_ENCODERS=1`).
 //!
 //! A frame of 100 ms or more ([`HITCH_MS`], real time from one frame's report to the
 //! next; `NVF_PLAY_TEST_PROFILE_HITCH_MS=<ms>` sets another threshold, to see what the
@@ -202,21 +205,32 @@ pub const SOLVER_SPAN_DIRECTIVES: &str = "rapier3d=warn,parry3d=warn";
 /// [`SOLVER_SPAN_DIRECTIVES`] when they apply: in a `profile` build, unless `keep`
 /// (`NVF_PLAY_TEST_PROFILE_SOLVER_SPANS`) asks for the spans.
 fn solver_span_directives(profile_build: bool, keep: Option<&str>) -> Option<&'static str> {
-    let keep = keep.is_some_and(|v| !v.trim().is_empty() && v.trim() != "0");
-    (profile_build && !keep).then_some(SOLVER_SPAN_DIRECTIVES)
+    (profile_build && !is_on(keep)).then_some(SOLVER_SPAN_DIRECTIVES)
+}
+
+/// The filter directive `NVF_PLAY_TEST_PROFILE_AI=1` adds in a `profile` build: `fnv-ai`'s
+/// DEBUG spans round the parts of an actor's update (`fnv_ai`'s `part_span!`), several per
+/// actor and frame. Not on by default there: they cost a little themselves.
+pub const AI_SPAN_DIRECTIVES: &str = "fnv_ai=debug";
+
+/// Whether an aid's value turns it on: set, not empty and not 0.
+fn is_on(aid: Option<&str>) -> bool {
+    aid.is_some_and(|v| !v.trim().is_empty() && v.trim() != "0")
 }
 
 /// The log filter with the profile build's directives added (`filter`: the one it starts from).
 pub fn log_filter(filter: String) -> String {
     let keep = std::env::var("NVF_PLAY_TEST_PROFILE_SOLVER_SPANS").ok();
-    log_filter_from(filter, cfg!(feature = "profile"), keep.as_deref())
+    let ai = std::env::var("NVF_PLAY_TEST_PROFILE_AI").ok();
+    log_filter_from(filter, cfg!(feature = "profile"), keep.as_deref(), ai.as_deref())
 }
 
-fn log_filter_from(filter: String, profile_build: bool, keep: Option<&str>) -> String {
-    match solver_span_directives(profile_build, keep) {
-        Some(d) => format!("{},{d}", filter.trim_end_matches(',')),
-        None => filter,
-    }
+fn log_filter_from(filter: String, profile_build: bool, keep: Option<&str>, ai: Option<&str>) -> String {
+    let ai = (profile_build && is_on(ai)).then_some(AI_SPAN_DIRECTIVES);
+    [solver_span_directives(profile_build, keep), ai]
+        .into_iter()
+        .flatten()
+        .fold(filter, |f, d| format!("{},{d}", f.trim_end_matches(',')))
 }
 
 /// NPC outfit work in this report window. Callers accumulate locally, then add once
@@ -1861,7 +1875,7 @@ mod tests {
         use bevy::log::tracing::{self, Level};
         use bevy::log::tracing_subscriber::{layer::SubscriberExt, EnvFilter, Registry};
         // As the LogPlugin builds it: its level (INFO), then the filter.
-        let filter = format!("info,{}", log_filter_from(bevy::log::DEFAULT_FILTER.to_string(), true, None));
+        let filter = format!("info,{}", log_filter_from(bevy::log::DEFAULT_FILTER.to_string(), true, None, None));
         let subscriber = Registry::default().with(EnvFilter::try_new(&filter).expect("the directives parse"));
         tracing::subscriber::with_default(subscriber, || {
             // rapier's `#[profiling::function]` spans: INFO, under the rapier3d target.
@@ -1871,6 +1885,26 @@ mod tests {
             // The engine's own spans around the step stay.
             assert!(!tracing::span!(target: "nvf_play::player", Level::INFO, "phys::world_step").is_disabled());
         });
+    }
+
+    #[test]
+    fn the_actors_update_parts_are_timed_only_when_asked_for_in_a_profile_build() {
+        use bevy::log::tracing::{self, Level};
+        use bevy::log::tracing_subscriber::{layer::SubscriberExt, EnvFilter, Registry};
+        let timed = |profile_build, ai: Option<&str>| {
+            let filter = format!("info,{}", log_filter_from(bevy::log::DEFAULT_FILTER.to_string(), profile_build, None, ai));
+            let subscriber = Registry::default().with(EnvFilter::try_new(&filter).expect("the directives parse"));
+            tracing::subscriber::with_default(subscriber, || {
+                // Its own spans go on whatever the aid says; other crates' DEBUG ones stay out.
+                assert!(!tracing::span!(target: "nvforever::residents", Level::INFO, "ai::update_moved").is_disabled());
+                assert!(tracing::span!(target: "fnv_game::awareness", Level::DEBUG, "other").is_disabled());
+                !tracing::span!(target: "fnv_ai::alert", Level::DEBUG, "ai::close_in").is_disabled()
+            })
+        };
+        assert!(timed(true, Some("1")));
+        assert!(!timed(true, None));
+        assert!(!timed(true, Some("0")));
+        assert!(!timed(false, Some("1")));
     }
 
     #[test]
