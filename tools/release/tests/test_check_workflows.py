@@ -142,6 +142,35 @@ class CheckWorkflows(unittest.TestCase):
         local = GOOD.replace("actions/checkout@v7", "./.github/actions/local")
         self.assertEqual(cw.problems_in("release.yml", local), [])
 
+    def test_gitlab_mirror_keeps_credentials_out_of_remote_config(self):
+        text = (ROOT / ".github" / "workflows" / "mirror-gitlab.yml").read_text(encoding="utf-8")
+        # Clone uses the runner env var rather than inline expression interpolation.
+        self.assertIn('git clone --bare "https://github.com/${GITHUB_REPOSITORY}.git" repo.git', text)
+        self.assertNotIn("https://github.com/${{ github.repository }}.git", text)
+        # The configured remote URL holds no credentials.
+        remote_lines = [line.strip() for line in text.splitlines() if "git remote add gitlab" in line]
+        self.assertEqual(remote_lines, ['git remote add gitlab "https://gitlab.com/LootJunkieAzza/NVForever.git"'])
+        self.assertNotIn("${GITLAB_TOKEN}@gitlab.com", text)
+        self.assertNotIn("GITHUB_ENV", text)
+        self.assertNotIn("GITHUB_OUTPUT", text)
+        # Auth header is masked before both force pushes and scoped per command.
+        mask_idx = text.index('echo "::add-mask::$auth"')
+        self.assertIn('auth=$(printf \'oauth2:%s\' "$GITLAB_TOKEN" | base64 -w 0)', text[:mask_idx])
+        prefix = (
+            'GIT_CONFIG_COUNT=1 '
+            'GIT_CONFIG_KEY_0=http.https://gitlab.com/LootJunkieAzza/NVForever.git.extraheader '
+            'GIT_CONFIG_VALUE_0="Authorization: Basic $auth" '
+            'git push --force gitlab '
+        )
+        for refspec in ("'refs/heads/main:refs/heads/main'", "'refs/tags/*:refs/tags/*'"):
+            push_cmd = prefix + refspec
+            self.assertIn(push_cmd, text)
+            self.assertLess(mask_idx, text.index(push_cmd))
+        push_lines = [line.strip() for line in text.splitlines() if "git push --force gitlab" in line]
+        self.assertEqual(len(push_lines), 2)
+        for line in push_lines:
+            self.assertTrue(line.startswith(prefix), line)
+
 
 if __name__ == "__main__":
     unittest.main()
