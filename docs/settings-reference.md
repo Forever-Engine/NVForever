@@ -45,6 +45,8 @@ Pip-Boy's hotkey panel and the weapon wheel take an item in slot 2; the ammo is 
 with Double-Tap Reload Changes Ammo or in the Pip-Boy); the flashlight's
 own rows, on that tab too, are listed here (Tweaks › Flashlight).
 
+- **Casino Speed** (`tweak-casino-speed`), under Tweaks › Quality of Life › Minigames and Machines. Choose 1x (default), 1.5x, 2x or 3x. Each time you open blackjack, roulette or slots, the game uses your local setting for its animations, timed sounds and results. Shared roulette and slots always run at 1x for players and spectators so everyone follows the host's pace. The choice is saved in `NVForever.ini` under `[Settings]`.
+
 The [Android settings supplement](settings-reference-android.md) covers the mobile performance presets, Android-specific rows and HUD compatibility.
 
 ## Gameplay › Game
@@ -1931,7 +1933,7 @@ The combat controls are the tab's own rows (above); after Block stands how aimin
   are drawn. High draws them into a buffer of two
   fifths of the render size, Normal a third, Performance a quarter; Normal and Performance
   also look for cloud along each ray at twice the spacing. A prototype. The water's
-  reflection, the scope's lens and a mod's extra cameras keep the weather's flat clouds while
+  reflection and a mod's extra cameras keep the weather's flat clouds while
   it is drawn. With Cloud shadows on, switching it rebuilds the world's material pipelines.
   Off in every preset; not in the original. Outdoors only.
 - Shown as a list since 2026-11-23; an INI written while it was an on/off switch (`1`/`0`,
@@ -3229,6 +3231,12 @@ Gameplay, Progression and Social tabs (the pause menu's Lobby entry, between Co-
 - On the page: Quick Loot lists each item's value divided by its weight.
 - Greyed while Quick Loot is off. Off by default.
 - Registered in `engine/nvf-play/src/quick_loot.rs`
+
+## Tweaks › Prompts and Subtitles
+
+[design] In the HUD group, **Subtitle Distance** (`tweak-subtitle-distance`) sets the
+range for general subtitles in game units. Zero keeps the default. Intercoms in the
+listener's interior or worldspace ignore this limit, including shared intercoms in co-op.
 
 ## Tweaks › Pip-Boy Items
 

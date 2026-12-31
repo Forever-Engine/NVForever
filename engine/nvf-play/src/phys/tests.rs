@@ -963,6 +963,38 @@ fn a_guests_drop_far_from_the_host_is_an_arrival_when_its_body_comes_later() {
     }
 }
 
+/// #10902: a made item a script moves in from a cell that is not loaded is given its
+/// collision in the cell it comes to, once (here its base has no model to read), and loses
+/// it when it is moved out again.
+#[test]
+fn a_made_item_moved_between_cells_gets_and_loses_its_collision() {
+    let (here, away) = (0x202, 0x203);
+    let mut ix = WorldIndex::default();
+    for id in [here, away] {
+        ix.cells.insert(id, fnv_world::Cell { form_id: id, ..Default::default() });
+    }
+    let d = PlayData { index: Box::leak(Box::new(ix)), ..play_data() };
+    let mut sim = sim_with_item();
+    let item = sim.world.place(FormId(0x0500_0000), Some(FormId(away)), [0.0; 3], [0.0; 3], 1).expect("made");
+    let mut p = state(true);
+    p.space = Space::Interior(here);
+    p.cells.insert(PhysCell::Interior(here), LoadedCell::default());
+    let looked = |p: &PhysState| p.stats.counts.get("created_no_model").copied().unwrap_or(0);
+    p.repose_ref(&LoadCtx { d: &d, sim: &sim, data: None }, item.0, 0.0);
+    assert_eq!((looked(&p), p.ref_cell.get(&item.0)), (0, None), "still away");
+    sim.world.get(item).unwrap().cell = Some(FormId(here));
+    p.repose_ref(&LoadCtx { d: &d, sim: &sim, data: None }, item.0, 0.0);
+    p.repose_ref(&LoadCtx { d: &d, sim: &sim, data: None }, item.0, 0.1);
+    assert_eq!(looked(&p), 1, "its collision is asked for when it comes in, not at every move after");
+    assert_eq!(p.ref_cell.get(&item.0), Some(&PhysCell::Interior(here)));
+    // Out again, with a body this time.
+    p.world.add_ref(&RefPose { form_id: item.0, position: [0.0; 3], rotation: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0], scale: 1.0 }, &[object(5.0, Motion::Dynamic)]);
+    assert!(p.has_collision(item.0));
+    sim.world.get(item).unwrap().cell = Some(FormId(away));
+    p.repose_ref(&LoadCtx { d: &d, sim: &sim, data: None }, item.0, 0.2);
+    assert!(!p.has_collision(item.0) && !p.ref_cell.contains_key(&item.0), "nothing of it is left here");
+}
+
 /// JIP's ClampToGround (#9198): a fixed box raised 200 units by a script is put back on
 /// the terrain below it, past its own collision; the queue is empty afterwards and the
 /// box's collision follows it down. A request for a reference outside the loaded cells

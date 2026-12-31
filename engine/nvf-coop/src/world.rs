@@ -315,7 +315,7 @@ pub fn check_impact(ctx: &Ctx, i: &Impact) -> Verdict {
 /// A guest's mine messages (module notes).
 pub fn check_trap(ctx: &Ctx, t: &Trap) -> Verdict {
     match *t {
-        Trap::Skills { .. } | Trap::Disarm { .. } => Verdict::Accept,
+        Trap::Skills { .. } | Trap::Disarm { .. } | Trap::Crossed { .. } => Verdict::Accept,
         Trap::Lay { proj, pos, heading, .. } => {
             if proj == 0 || !finite(&pos) || !heading.is_finite() {
                 return Verdict::Drop(Reason::Bounds);
@@ -722,6 +722,7 @@ mod tests {
         assert_eq!(check_trap(&c, &Trap::Lay { proj: 0, cell: 0, pos: [0.0; 3], heading: 0.0 }), Verdict::Drop(Reason::Bounds), "no projectile");
         assert_eq!(check_trap(&ctx(Kind::Item(kind::TRAP), None, now, None), &lay([0.0; 3])), refused(why::NO_STATE));
         assert_eq!(check_trap(&c, &Trap::Skills { explosives: 255, light_step: true }), Verdict::Accept, "clamped by the host's game side");
+        assert_eq!(check_trap(&c, &Trap::Crossed { trap: 17, item: 18 }), Verdict::Accept, "judged by the host's game side");
         // Only the host gives a mine back or counts a fuse down.
         assert_eq!(check_trap(&c, &Trap::Disarm { reference: 17, pick_up: true }), Verdict::Accept);
         assert_eq!(check_trap(&c, &Trap::Disarmed { reference: 17, item: 1, owner: 0 }), Verdict::Drop(Reason::HostOnly));

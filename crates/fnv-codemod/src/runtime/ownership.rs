@@ -2550,8 +2550,13 @@ impl ScopeState {
         if let Some(phase2d) = &self.phase2d {
             phase2d.apply_actions(&[Phase2dAction::Scope(event.clone())]);
         }
-        if let Some(phase3a) = &self.phase3a {
-            phase3a.apply_actions(&[Phase3aAction::Scope(event.clone())]);
+        // A visual store cannot use coop-net. Retiring it must neither tell
+        // the bridge to retire the whole mod nor refill its gameplay quota.
+        if owner.tier != TierKind::Visual {
+            if let Some(phase3a) = &self.phase3a {
+                phase3a.apply_actions(&[Phase3aAction::Scope(event.clone())]);
+            }
+            self.rate_limiter.remove_mod(&owner.mod_id);
         }
         if let Some(phase3b) = &self.phase3b {
             phase3b.apply_actions(&[Phase3bAction::Scope(event.clone())]);
@@ -2580,7 +2585,6 @@ impl ScopeState {
         if let Some(phase3h) = &self.phase3h {
             phase3h.apply_actions(&[Phase3hAction::Scope(event)]);
         }
-        self.rate_limiter.remove_mod(&owner.mod_id);
         if let Some(assets) = &self.phase3_1_assets {
             assets.retire_owner(owner);
         }
@@ -2929,6 +2933,12 @@ impl super::Host {
                 };
                 scope.rebind(owner, RetireReason::Restore);
             }
+            // Rig writes compare each motion store's epoch to gameplay's.
+            for tier in module.motion.iter_mut().chain(&mut module.motion_workers) {
+                let scope = &mut tier.store.data_mut().scope;
+                let owner = OwnerScope { session, ..scope.owner.clone() };
+                scope.rebind(owner, RetireReason::Restore);
+            }
         }
         Ok(())
     }
@@ -3131,6 +3141,25 @@ mod tests {
                 },
             ]
         );
+    }
+
+    #[test]
+    fn visual_fault_preserves_the_gameplay_network_budget() {
+        let mut state = ScopeState::default();
+        let gameplay = owner(1);
+        let visual = gameplay.with_tier(TierKind::Visual);
+        state.register(&gameplay);
+        state.register(&visual);
+
+        // Use one timestamp so the bucket cannot refill between checks.
+        let now = std::time::Instant::now();
+        let bytes = crate::phase3a::MAX_BYTES_PER_SEC as usize;
+        let id = gameplay.mod_id.as_ref();
+        assert!(state.rate_limiter.check_and_consume(id, now, bytes));
+        assert!(state.retire_owner(&visual, RetireReason::VisualFault));
+        assert!(!state.rate_limiter.check_and_consume(id, now, 1));
+        assert!(state.retire_owner(&gameplay, RetireReason::Shutdown));
+        assert!(state.rate_limiter.check_and_consume(id, now, bytes));
     }
 
     #[test]
