@@ -808,6 +808,14 @@ Fires the original's guns by script and reads, frame by frame, the player's aim 
 ahead is drawn (docs/spec-notes/combat-rules.md §3), and reads the same turn from the animation
 clips: [camera_recoil/README.md](camera_recoil/README.md).
 
+## Menu text: alignment, dimming and zoom (`menu_text_probe.py`)
+
+What the original does with a message box's `justify`, with a `brightness` or `alpha` whose
+operators begin without a `<copy>`, and with a text's `zoom`, with and without UIO. It puts
+texts of its own into a copy of the game, reads their traits with `GetUIFloat` and takes the
+files out again. How to run it is in its docstring; `menu_text/original.txt` holds what it
+printed for the original on 2026-12-30.
+
 ## NVSE / extender black-box probe harness (`nvse/`)
 
 `tools/capture/nvse/` contains a strictly read-only clean-room black-box

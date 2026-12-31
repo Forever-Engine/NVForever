@@ -2265,6 +2265,8 @@ fn open_picker(window: &PickerWindow, start: PathBuf) -> Option<std::thread::Joi
     std::thread::Builder::new()
         .name("nvf-photo-folder".into())
         .spawn(move || {
+            // SAFETY: Win32 accepts an owner HWND from another thread, and `window` (cloned into
+            // this closure) keeps Bevy's window handle alive until the modal dialog returns.
             let owner = unsafe { window.get_handle() };
             rfd::FileDialog::new().set_parent(&owner).set_title(title).set_directory(start).pick_folder()
         })
