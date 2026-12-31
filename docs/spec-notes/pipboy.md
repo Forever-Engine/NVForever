@@ -768,7 +768,30 @@ is the top left 85 × 92 of `head.dds`) [observed].
     with the actor values' short names (AVIF `ANAM`) [observed: the screenshot and the
     records], read from the game's active effects (aid-items.md §13): an effect whose
     conditions fail or that a Dispel took off is not listed [design: #2495]; then aid
-    items (ALCH) with active effects. A detrimental effect (MGEF flag)
+    items (ALCH) and actor effects (SPEL: Well Rested, diseases, addictions) with active
+    effects. Of a SPEL of type Ability only one with the SPIT flag "PC Start Effect" (0x04;
+    xEdit's name) is listed (#10476). The original lists none of nine abilities of perks,
+    traits and implants (`0x00079AE3` Bloody Mess, `0x001718B7`, `0x00031D85`, `0x00094EC0`,
+    `0x0006AA60`, `0x00135EC2`, `0x00137B01`, `0x0014C12B`, `0x0014CCE0`), though eight of
+    them change a value, and lists Well Rested as the ability `0x00062696` and as the actor
+    effect `0x00062697` [observed: `p163b_eff_list_abilities_10476`, one run]. Of the ten
+    abilities only `0x00062696` has the flag [observed: `fnvtool esm decode`, FalloutNV.esm].
+    Nor does it list `EDERadioBroadcast` (`0x0015F8DA`), an ability without the flag whose
+    effect is shown by its name (MGEF flag Display Name Only), so what the original goes by is
+    not whether an effect is shown by its name [observed: `p163c_eff_list_unflagged_10476`, one
+    run]. That it goes by the flag is a [hypothesis] that all eleven abilities fit: ten without
+    it not listed, one with it listed. `0x00062696` is the only ability with the flag in
+    FalloutNV.esm, its four story add-ons and Fallout3.esm [observed: `fnvtool esm decode`,
+    reported in #10476]. Not tried: an ability without the flag whose effect has a condition
+    that holds. `HeadCrippleEffect` (`0x00067572`) is not listed with a whole head, but its
+    condition failed there, which says nothing of the flag [observed: `p163c`]. A disease is
+    listed: `Radiation200` (`0x00032DEE`) by its name with the change to Endurance, and no text
+    for its other effect, Regeneration [observed: `p163c`], which is conditional on the perk
+    Rad Child (aid-items.md). Of what the
+    engine gives the player, radiation sickness and the Hardcore stages at 200 to 800 are of
+    type Disease and the withdrawals of type Addiction, so they are listed; the lethal 1000
+    stages (`0x00033597`, `0x0015FA20`, `0x0015FA25`, `0x0015FA2A`) are abilities without the
+    flag and are not [observed: the same]. A detrimental effect (MGEF flag)
     is written with a minus [hypothesis]. "No Effects" when there is none [hypothesis:
     the words].
 - **Lists** (S.P.E.C.I.A.L., Skills, Perks): 35, 110, 325 / 350 / 420 wide (25 / 50 more
@@ -1522,7 +1545,15 @@ with `page=data` and `tab=5` in a negotiated session.
   active (`ClearActiveQuest`): then no row has a square, also after a save and a load, until
   a quest starts or shows an objective, which makes it active [observed: the same and
   `p58e_no_active_quest_loaded_9935`]. In ours, until the player
-  picks one, the newest running quest is active [design]. When the page comes up the
+  picks one, the newest running quest is active [design]. **Ours differs on purpose**
+  [design, #10773]: the active quest used again (click, Enter, controller A) leaves no quest
+  active, the state `ClearActiveQuest` gives (`UiRequests::no_active_quest`), kept in the
+  save as `no_active_quest`. Nothing picks a quest then but the player, a script, a stage's
+  Next Quest or an objective that comes on show, which makes its quest active; the tweaks No
+  Active Quest From New Objectives / After Completing One stop that last one. A code mod's
+  quest does not end the state. On the active quest the controller's A hint is our own
+  "Unset Active". A co-op guest's list stays read only, and guests show no quest while the
+  host has none. When the page comes up the
   active quest is selected [hypothesis: the screenshot shows its objectives with the
   pointer elsewhere].
   - Objectives at the right: 400 wide at the menus' right edge, under the buttons' place

@@ -32,6 +32,11 @@ pub const SCRIPT_HOUR_JUMP: f32 = 1.0;
 /// `GetRandomPercent`'s index in a condition (schemas/script/functions.json).
 const GET_RANDOM_PERCENT: u16 = 77;
 
+/// Seconds an actor waits before it greets again after the world cut its talk short
+/// ([`Game::offer_cut_talk_again`]) [our choice: what cut it (a fight, the player down or
+/// away) would otherwise cut the next one on its first frame].
+pub const CUT_TALK_WAIT: f64 = 5.0;
+
 /// How long, in seconds of [`Game::time`] (the clock GetSecondsPassed reads), a script
 /// package whose goal was met stays the actor's current package (reading DONE) before a
 /// choice lets it go: 14.4 s, 0.12 game hours at TimeScale 30 [observed: packages.md §4,
@@ -448,7 +453,11 @@ impl<'a> Game<'a> {
             self.conversation_held.insert(actor, package);
             return;
         }
+        let now = self.world.calendar().ok().map(|c| c.days_passed);
         let e = self.extra.entry(actor).or_default();
+        // When it began: now for a change of package; for the first one of an actor enabled in
+        // play, no earlier than its enabling; not known for one there all along (#9505).
+        e.package_since = if package.is_none() { None } else if old.is_some() { now } else { e.enabled_at };
         e.current_package = package;
         e.package_invalidated = false;
         e.package_goal_met = false;
@@ -653,9 +662,7 @@ impl<'a> Game<'a> {
     /// Asked for by the end script of the last line of the talk its Dialogue package
     /// carries, that package is done first, its end script run (`crate::package_talk`).
     pub fn evaluate_package(&mut self, actor: FormId) -> Option<FormId> {
-        if self.last_line_ending {
-            self.finish_package_talks();
-        }
+        self.finish_talks_of_last_line();
         let (p, refused) = self.select_package_with_refusals(actor);
         self.note_no_package(actor, p.is_none().then_some(refused));
         self.set_package(actor, p);
@@ -708,6 +715,48 @@ impl<'a> Game<'a> {
         self.package_goal_met(actor);
         self.extra.entry(actor).or_default().talked_package = Some(p);
         self.evaluate_package(actor);
+    }
+
+    /// The world, not the player or a last line, ended the player's conversation with
+    /// `actor` ([`crate::dialogue::ended::BROKEN`], `COMBAT`, `ACTOR_GONE`): a Dialogue
+    /// package of its list that it runs for the player has not had its talk. While the
+    /// package's conditions pass it is begun afresh (its end script does not run, it is not
+    /// marked as talked), and the actor greets again once [`CUT_TALK_WAIT`] is over. When
+    /// they fail, because a line of the cut talk changed what they ask for, the data has
+    /// taken the talk back and nothing is offered. Returns whether it is offered again
+    /// [design, #10678: in the original the world stands still behind a conversation and
+    /// cannot cut one; before, a talk cut before its line's script ran was marked as had, and
+    /// its package was left out for as long as its conditions passed].
+    pub(crate) fn offer_cut_talk_again(&mut self, actor: FormId, through: Option<FormId>) -> bool {
+        if !self.runs_packages() || through.is_some() || self.is_dead(actor) {
+            return false;
+        }
+        let Some(p) = self.extra.get(&actor).and_then(|e| e.current_package.filter(|p| e.script_package != Some(*p))) else { return false };
+        let for_player = self.package_def(&p).is_some_and(|d| {
+            d.ty == crate::package::PackageType::Dialogue && d.target.map(|t| t.kind) == Some(crate::package::TargetKind::Reference(Some(FormId::PLAYER_REF)))
+        });
+        if !for_player || self.check_package(actor, p) != PackageCheck::Valid {
+            return false;
+        }
+        let now = self.time;
+        let e = self.extra.entry(actor).or_default();
+        (e.package_goal_met, e.package_goal_met_at, e.package_reached, e.ai_reset) = (false, None, false, true);
+        self.cut_talks.insert(actor, now);
+        tracing::info!("dialogue: {} {actor}'s talk was cut short: {} is offered again", self.data.name(actor), self.data.name(p));
+        true
+    }
+
+    /// Whether `actor`'s talk was cut short less than [`CUT_TALK_WAIT`] ago
+    /// ([`Game::offer_cut_talk_again`]): it does not greet the player yet.
+    pub fn talk_just_cut(&self, actor: FormId) -> bool {
+        self.cut_talks.get(&actor).is_some_and(|t| self.time - t < CUT_TALK_WAIT)
+    }
+
+    /// Whether `actor`'s cut talk ([`Game::offer_cut_talk_again`]) still waits for its package
+    /// to begin afresh: another player's talk with the same actor holds the reset back
+    /// ([`Game::take_ai_reset`]). The package has not had its talk meanwhile.
+    pub fn cut_talk_waits(&self, actor: FormId) -> bool {
+        self.cut_talks.contains_key(&actor) && self.extra.get(&actor).is_some_and(|e| e.ai_reset)
     }
 
     /// The actor's current package: the one last chosen, or chosen now when it never
@@ -1509,6 +1558,16 @@ impl<'a> Game<'a> {
         if due < self.package_scan_due {
             self.package_queue.insert((due.to_bits(), actor));
         }
+    }
+
+    /// Game hours since `actor`'s current package began, when known (`Extra::package_since`):
+    /// how long it has had for the package's walk, a fast travel's hours included (the
+    /// arrival takes those out, `fnv_ai::Ai::arrive_after`). `None`:
+    /// not known (its first package, chosen out of nowhere, or a save from before #9505).
+    pub fn package_age_hours(&self, actor: FormId) -> Option<f64> {
+        let since = self.extra.get(&actor)?.package_since?;
+        let now = self.world.calendar().ok()?.days_passed;
+        Some((f64::from(now) - f64::from(since)).max(0.0) * 24.0)
     }
 
     /// `actor` has just chosen its package: its next periodic choice counts from here. For

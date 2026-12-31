@@ -638,8 +638,9 @@ pub fn publish(ui: &mut Ui, view: &MenuView, list: &ListId, written: &mut Writte
         if old.is_none_or(|c| c.label != choice.label) {
             set(ui, row, "string", Value::Str(choice.label.trim().to_string()));
         }
-        if old.is_none_or(|c| c.darkened != choice.darkened) {
-            set(ui, row, "_line_alpha", Value::Num(if choice.darkened { DIM_ALPHA } else { 255.0 }));
+        if old.is_none_or(|c| c.darkened != choice.darkened || c.alpha != choice.alpha) {
+            let alpha = choice.alpha.map_or(if choice.darkened { DIM_ALPHA } else { 255.0 }, f64::from);
+            set(ui, row, "_line_alpha", Value::Num(alpha));
         }
     }
     written.published = Some(Published { menu, list: list.clone(), view: view.clone(), visible: true });
@@ -1295,6 +1296,7 @@ pub(crate) fn write_system(
     shared: Res<SharedWritten>,
     hint: Res<GoodbyeHint>,
     touch: Option<Res<crate::dialogue_touch::TouchDialogue>>,
+    listen: Option<Res<crate::coop_listen::Listen>>,
 ) {
     if !switch.dialog {
         return;
@@ -1307,7 +1309,9 @@ pub(crate) fn write_system(
         return;
     };
     let game = &mut rt.game;
-    if touch.is_some_and(|t| t.enabled) {
+    // The file's rows have no voter pictures or names. Keep one presenter
+    // throughout the vote, including when the last vote is withdrawn.
+    if touch.is_some_and(|t| t.enabled) || listen.is_some_and(|l| l.listeners().next().is_some()) {
         written.fall_back(&mut game.ui_tree);
         state.set_if_neq(DialogTiles::default());
         return;
@@ -2365,6 +2369,32 @@ mod tests {
         // A new screen writes all of it again.
         frame_on(&mut ui, &mut written, choosing(vec![row("C.")]), 3, 0);
         assert_eq!(num(&ui, rows(&ui)[0], "_line_alpha"), 255.0);
+    }
+
+    #[test]
+    fn itr_choice_alpha_writes_line_alpha_and_wins_over_darkened() {
+        let mut ui = menu();
+        let mut written = fresh();
+        let mut r0 = row("Native.");
+        r0.darkened = true;
+        r0.alpha = Some(64);
+        let mut r1 = row("Other.");
+        r1.darkened = true;
+        let view = choosing(vec![r0, r1]);
+        frame_on(&mut ui, &mut written, view.clone(), 1, 0);
+        assert_eq!(num(&ui, rows(&ui)[0], "_line_alpha"), 64.0, "explicit alpha wins over darkened");
+        assert_eq!(num(&ui, rows(&ui)[1], "_line_alpha"), DIM_ALPHA, "without explicit alpha, darkened uses DIM_ALPHA");
+
+        // Changing choice.alpha updates _line_alpha; clearing it restores darkened DIM_ALPHA.
+        let mut updated = view.clone();
+        updated.choices[0].alpha = Some(200);
+        frame_on(&mut ui, &mut written, updated, 1, 0);
+        assert_eq!(num(&ui, rows(&ui)[0], "_line_alpha"), 200.0);
+
+        let mut cleared = view;
+        cleared.choices[0].alpha = None;
+        frame_on(&mut ui, &mut written, cleared, 1, 0);
+        assert_eq!(num(&ui, rows(&ui)[0], "_line_alpha"), DIM_ALPHA);
     }
 
     #[test]

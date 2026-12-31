@@ -934,7 +934,8 @@ Not checked: comrades with no sight of the player, and a group indoors.
   attack its attacker turns on it (a grudge, its Assault line), as on the player's hit,
   except a stray hit by its own ally or friend, or between two actors both fighting
   someone else (the owner's exception of §10.1, for everyone). The wiki's friendly-fire
-  counts (§10.1) stay the player's.
+  counts (§10.1) stay the player's, and those between a teammate of the player's and an
+  actor that is not after the player, in either direction (followers.md §4).
 - **Kin**: `would_attack` keeps actors of one kind (the same base, or a faction in
   common) from fighting each other (alert.md §3). That rule had the NCR and the Fiends at
   peace: both are in GeneralIdleFaction, which names no reactions, and their own
@@ -960,7 +961,8 @@ Not checked: comrades with no sight of the player, and a group indoors.
 ### 12.5 Searching together [documented: GECK wiki Combat Search; design for the split]
 
 - A hostile only **noticed** (−20 to 0) is searched for midway between the actor and it
-  [documented]; anything else (an event, a lost target, an ally's alarm) where it happened.
+  [documented]; a player noticed now, in Alert, is walked at instead of searched for [observed:
+  #10426; alert.md §5]; anything else (an event, a lost target, an ally's alarm) where it happened.
 - The comrades searching for the same actor's alarm are a **search party**
   (`Game::search_party`): each takes its own sector of the circle round the search's
   centre (index i of n: angles 360°·i/n to 360°·(i+1)/n) [design: the wiki has the group
@@ -1634,9 +1636,31 @@ still get through, and a reaction slower than the blow comes too late.
   block is broken cannot block for `CombatTuning::guard_break` (1 s) [design].
 - The NPC whose blow was blocked **recoils**: it plays its stance's recoil clip
   (`1hmrecoil.kf`, `2hmrecoil.kf`, `h2hrecoil.kf` [observed: the archive]) and cannot
-  strike for 1.0 s [design]. While it recoils its opponent gets the Recoil/Stagger
-  Bonus [documented: "An actor is recoiling when their strike is blocked"]. The player
-  does not recoil yet (player body: not built).
+  strike for 1.39 s: every one of 16 blocked light blows recoiled, in the same reading as
+  the hit, and the next swing began 1.39 to 1.42 s later with a knife, a bat and fists
+  [observed: capture `p214d_npc_blow_on_blocking_npc_10777`, the original]. While it recoils its opponent gets the Recoil/Stagger
+  Bonus [documented: "An actor is recoiling when their strike is blocked"].
+- The **player** recoils too (#10777; `nvf_play::combat`, `PlayerRecoil`). An ordinary melee or
+  unarmed blow that is blocked ends the swing at once and plays the stance's recoil clip in
+  both rigs. The six clips (`1hmrecoil.kf`, `2hmrecoil.kf`, `h2hrecoil.kf` under
+  `_1stperson` and `_male`) are 1.17 s long [observed: `nif decode`, reported in #10777].
+  - No attack starts until the recoil is over: the clip and 0.19 s with a one-handed weapon,
+    0.07 s with the others. In the original it took 1.36 s with a knife in the mean (1.19 to
+    1.39), 1.25 s with a bat and 1.22 to 1.25 s with fists, and every blocked light blow
+    recoiled (172 of 172) [observed: captures `p214knife`, `p214bat`, `p214fists`, 2026-12-30,
+    the player's own blows on a blocking person]. A single press during it is dropped, and a
+    button still held makes a power attack about 0.3 s after it; the block stance comes only
+    when it is over; walking works at once; equipping another weapon ends it [observed: the
+    same captures]. So it is here.
+  - Its opponent gets the Recoil/Stagger Bonus and `GetAnimAction` reads 8, as for an NPC.
+  - A power attack never recoils here: it breaks the block, so nothing stopped it [design, the
+    owner's rule of 2026-10-16]. **In the original it does not differ from a light blow**: a
+    blocked power blow recoiled in 24 of 24 [observed: the same captures]. To have both, a blow
+    that opens the guard and staggers the blocker would also cost the player their next 1.2 to
+    1.4 s; which of the two holds is a question for the owner (#10777).
+  - A blade held in its loop (the Ripper, the Chainsaw, the Thermic Lance) does not recoil
+    either [design: not measured].
+  - VATS mode's next blow waits until the recoil is over.
 - The blocker plays its stance's block-hit clip (`1hmblockhit.kf`, `mtblockhit.kf` …)
   and, while blocking, holds `{prefix}blockidle.kf` (`mtblockidle.kf` for fists) in
   place of the level aim [observed: the clips exist for `mt`, `1hm`, `2hm` and their
@@ -1664,7 +1688,11 @@ rules hold for every player:
   Damage sent back to a guest is not reduced again on receipt;
 - a guest's melee or unarmed blow on one of the host's NPCs that blocks is reduced the
   same way on the host (the guest's own game knows no NPC's guard), a power attack
-  breaking through; the guest's hit message carries whether it was a power attack.
+  breaking through; the guest's hit message carries whether it was a power attack. The
+  guest recoils when the count of blows that NPC blocked goes up within 0.6 s of its own
+  ordinary blow on it (#10777). The count does not say whose blow it was, so another's blow
+  blocked in that moment is taken for the guest's. The host draws the guest's stand-in
+  recoiling; no message tells the guests of the host's or each other's recoil.
 
 ### 14.4 Closing in, cover to cover, and guarding gunmen
 
@@ -1716,12 +1744,12 @@ is not built: whom it fights is still the detection states' (§3).
 | Standing up to move | `fnv_ai::alert` |
 | `Game::sneaks` reads `crouching` in Combat | `fnv_game::functions::senses` |
 | Block fields of the style (CSAD, CSTD) | `fnv_game::data::CombatStyleDef` |
-| Blocked blows (NPC and player), the player's block | `nvf_play::combat` (`Combat::guarding`, `Combat::blocked_blows`) |
+| Blocked blows (NPC and player), the player's block and recoil | `nvf_play::combat` (`Combat::guarding`, `Combat::blocked_blows`) |
 | Crouched aim and attack clips, block idle, block hit, recoil | nvforever `attack_anims.rs` |
 
 Logs: `npc combat: … crouches to fire at … (… units away)`, `… stands up (…)`, `…
 shifts …`, `… blocks …'s blow (reacting|decided)`, `combat: … blocks …'s blow: … of …
-stopped`, `npc combat: … recoils: its blow was blocked`, `… bounds to cover …`, `…
+stopped`, `npc combat: … recoils: its blow was blocked` (a guest's too, as `a guest's stand-in …`), `… bounds to cover …`, `…
 charges … across open ground: no cover on the way`, `… guards … against …`, `… leaves
 … to go for …`; the summary line `npc stance summary: …` at exit.
 
@@ -1734,7 +1762,8 @@ charges … across open ground: no cover on the way`, `… guards … against �
   guard post and its release, a bound's rules (gain, lane).
 - Smoke scenarios (`tools/smoke/scenarios/`): `combat-crouch` (the NCR troopers and
   the Fiends of §12.9 crouch to fire, and stand up), `combat-block` (the same two groups
-  with `--actor-weapons none`: fists against fists, blocks and recoils), and
+  with `--actor-weapons none`: fists against fists, blocks and recoils), `player-recoil`
+  (a trooper blocks the player's taps), and
   `combat-bound` (melee fighters against gunmen at a distance: bounds or a charge, no
   block).
 
@@ -2247,20 +2276,25 @@ its blows), `crippled-torso-arms` (the player is held).
   if the target is within reach at the `Hit` key, as every blow. Before, a creature
   attacked only once it stood within reach, and a failed attack roll made it hold for the
   style's hold timer (0.5–1.5 s): the "awkward delay". Log `npc combat: … attacks … on the
-  run from … units (a lunge, closing at …)`; style summary counts. Smoke
-  `combat-ghoul-lunge`.
+  run from … units (a lunge, closing at …)`; style summary counts. Since the measured
+  attack timing of #10161 most approaches have no such blow (four of six runs had none,
+  #10588) [observed in NVForever], so smoke `combat-ghoul-lunge` checks what the owner asked
+  for instead: the first blow comes as the ghoul arrives. Log `npc combat: … ran up to …:
+  its first blow came … s after it was within reach`, or `began on the run`.
 - **No lunge at a target backing out of reach** (`npc_combat::lunge_reaches`, #6101)
   [design]: a lunge's clip carries the creature no nearer than its target's body
   (`attack_anims::clamp_lunge`) and its legs wait for the clip, so a target moving away
   gains `speed away × hit time` on it before the `Hit` key. A creature lunges (on the run
-  or within reach) only when that stays within the room between the bodies touching and
-  its strike distance; otherwise it keeps running and strikes with ordinary blows, whose
+  or within reach) only when that stays within the room between where its lunge ends (the
+  bodies touching, or a long creature's length, `npc_combat::lunge_end`, #10552; at a
+  standing target a measured creature's usual stop, `npc_combat::lunge_stop`) and its
+  strike distance; otherwise it keeps running and strikes with ordinary blows, whose
   clips do not stop its legs. Before, a feral ghoul lunged from 223 units at a player
   running backwards (273 units/s), stopped at the body in the clip's first frames, missed,
   and needed about 3 s to catch up [observed in NVForever: smoke
   `melee-chases-backing-player`, 5 of 8 blows landed, 2026-12-10]. A standing target, or
   one coming at it or moving across, is lunged at as before.
-- **A target backing away is chased to its body** (`npc_combat::chase_stop`, #6101)
+- **A target backing away is chased to its body** (`npc_combat::chase`, #6101)
   [design]: a creature whose target moves away from it at 40 units/s or more
   (`fnv_ai::alert::CHASE_LEAD_MIN_SPEED`) closes in to `MELEE_STOP_GAP` from the target's
   body, not to its strike distance, so a blow begun within reach still finds the target
@@ -2268,7 +2302,22 @@ its blows), `crippled-torso-arms` (the player is held).
   the feral ghoul stopped about 120-138 units behind a player running backwards, began its
   combo blows from 125-141 units (reach 138) and 4 of 9 missed [observed in NVForever:
   smoke `melee-chases-backing-player`, 2026-12-11]; with the change 0 of 9 missed, the
-  player hit 8 times. An ordinary blow's hit time (`attack_anims::AttackTimes::hit`) is no longer taken
+  player hit 8 times. **A long creature keeps its length off** [design, #10552]: a dog
+  (reach 110) that chased a player who stepped back came to 52 units, its head and
+  shoulders inside the player. A creature now comes no nearer in a chase than its drawn
+  length ahead of its centre and the target's radius (`npc_combat::drawn_ahead`)
+  [hypothesis: the length is `creature_body_reach`'s, fitted to the original's swing
+  starts]: 84 units for that dog. Within its chase distance it goes no faster than its
+  target (`fnv_ai::alert::chase_speed`), so it does not run on into a target that stops, and
+  no step takes it past that distance (`fnv_nav::Walker::keep_from`): the check that ends
+  the chase sees where it stood a frame before, and a mole rat ended 9 units too near in 2
+  of 12 runs [observed in NVForever: smoke `molerat-stands-off-after-a-chase`, 2026-12-29]. A
+  ghoul is drawn no longer than its body and chases as before. **The chase over** [design,
+  #10552], the target not backing away for 0.3 s (`CHASE_OVER_SECONDS`), a creature nearer
+  than its usual way in ends steps back once to 95 % of its usual distance, facing its
+  target, for 1.5 s at most (`npc_combat::step_back`); its blows go on meanwhile. Log
+  `npc combat: … steps back from … after a chase`. Smoke `dog-stands-off-after-a-chase`,
+  `molerat-stands-off-after-a-chase`. An ordinary blow's hit time (`attack_anims::AttackTimes::hit`) is no longer taken
   from a power attack's clip: after the ghoul's lunge (hit at 0.67 s) its blow on the run
   had begun 232 units out by the lunge's time and missed.
 
@@ -2698,6 +2747,11 @@ Combat is not a parity target; the rules are **[design]** unless tagged. Rules:
   not fleeing, not on furniture, whose package does not continue during combat: an NPC,
   or a Super Mutant creature (CREA type 4, the creatures whose skeleton has the people's
   weapon stances, `outfits.rs`). Animals, insects, robots and ghouls do not.
+  A companion is an NPC here like any other: the owner's request made no exception. That
+  an actor in the original looks for a better weapon in the middle of a fight is
+  [documented: GECK wiki, SetNoWeaponSearch]; whether its companions do, and whether they
+  take ammunition from bodies (#10132), is not known (observer check
+  10132-companion-weapon-pickup).
 - **The rank of a weapon** for an actor (`Game::weapon_rank`), compared in this order:
   1. its class is the actor's: ranged (Guns, Energy Weapons, Big Guns, Explosives) for an
      NPC whose best ranged skill is at least its best melee skill (Melee Weapons,

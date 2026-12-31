@@ -330,6 +330,16 @@ to `"RAD/SEC"` in `fnv_ui::strings::BUILT_IN` is [hypothesis] because no `GMST` 
 that Editor ID appears in the vanilla masters or MAPMO plugins. Load-order `GMST` overrides
 still take precedence.
 
+**Mod-derived `BUILT_IN` addition (`sKBColon`)** [hypothesis]: also outside the vanilla menu
+census. The mod Sleep Wait Hardcore Needs (Nexus `#85148`, version 3.0.1.0,
+`menus/prefabs/stentorious/sleepwaithardcoreneeds/sleepwaitmenu/swm_hardcoreneeds.xml`)
+writes each label of its Wait menu row as two unprefixed names side by side,
+`&sStatsFODAbbrev;&sKBColon;`, and places the number after it from the label's width. With
+no text for `sKBColon` the name itself was drawn, and the longer labels pushed the numbers
+into the next label and the Wait button. NVForever's text is `":"`, read from the setting's
+name and from its place between a word and its value; the original's own text for it has not
+been looked at.
+
 ## 3. Traits
 
 - A trait holds a number or a string; in the original it is both at once [documented:
@@ -1529,7 +1539,21 @@ What the original can settle (copied to docs/handoff/observer-checks.md):
 10. **The pointer functions with no menu, and on a tile without an id.**
     GetActiveUIComponentName, GetActiveUIComponentFullName and GetActiveUIComponentID in
     game mode with no menu open (ours: "", "" and -1), and over a target with no `<id>`
-    (ours: its name and -1); ClickMenuTile's return value.
+    (ours: its name and -1); `ClickMenuTile` return value and target-tile restriction
+    [observed 2026-12-28, Fallout: New Vegas 1.4.0.525 (`040020D0`) + `xNVSE 6.4.9` +
+    `JIP LN NVSE 57.30 (5730)` + `JohnnyGuitarNVSE 5.28 (528)` + `ShowOffNVSE 1.84 (184)` +
+    `SUP NVSE 8.55 (855)` + `ClimateControl 1.0`, 10 official base masters,
+    `GSDocMitchellHouse` (`0x00103DF9`), isolated clean-room staging (`harness.py emit`),
+    catalog `tools/capture/nvse/catalogs/review_grad_top15_real_mods_20261228.json`; no DLL,
+    PDB, or third-party source consulted, probe `t15_11_showskillmenu_and_clickmenutile`:
+    `PROBE|t15_11_showskillmenu_and_clickmenutile|sm(z0=0/m=0,z1=1/m=1027,busy=1,aft=0)|clk(miss=0,hud=0,non=0,tgt=1)`]:
+    returns `0` on missing paths, non-target HUD rects (`HUDMainMenu/HUDMainRect`), and
+    non-target menu text tiles (`LUM_Headline_Title`), and `1` on a direct target `<hotrect>`
+    (`LUM_ResetButton`), matching NVForever (`crates/fnv-game/src/ui_functions.rs`). However,
+    `t15_11` only verified return values `0`/`1`, not that the click caused a menu effect,
+    and hidden-target activation and child-of-target-`<hotrect>` resolution supported by
+    `ui_functions.rs` remain [hypothesis] (not exercised by `t15_11`), so `ClickMenuTile`
+    stays `review`.
 11. **Where MCM's shorthands point** (#976). With MCM installed and a mod's page open,
     GetUIFloat on `StartMenu/MCM/*:1/*:1/_optionID` and on
     `StartMenu/MCM/MCM_Options/Option1/_optionID`, and `GetMCMFloat 1 1 "_optionID"`,

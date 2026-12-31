@@ -713,6 +713,7 @@ pub(crate) fn gameplay_call(g: &mut Game, name: &str, subject: Option<FormId>, a
         .or_else(|| crate::nvse_faction_modifiers::call(g, name, args))
         .or_else(|| crate::nvse_refs::call(g, name, subject, args))
         .or_else(|| crate::nvse_leveled::call(g, name, args))
+        .or_else(|| crate::nvse_traits::codemod_sound_call(g, name, args))
 }
 
 pub(crate) fn actor_receiver(g: &Game, r: FormId) -> bool {
@@ -1025,13 +1026,18 @@ pub fn call(g: &mut Game, ctx: &RunCtx, name: &str, on: Option<FormId>, args: &[
         "getrace" => {
             // The argument first: `GetRace rF` on a base form [observed: nvse-forms].
             let a = as_form(args.first()).or(subject).unwrap_or(FormId(0));
-            // A base form: its Traits template's through NPC records; a chain ending at a
-            // list keeps the record's own (actors.md §2.2).
+            // A base form: its BaseCopyFaceGenFrom source if set [observed:
+            // fix_bcfg_01_basecopyfacegenfrom], else its Traits template through NPC records;
+            // a chain ending at a list keeps the record's own (actors.md §2.2).
             let own = fnv_game::functions::base_of(g, a)
                 .is_none()
-                .then(|| match record_value(g, g.data.base_template_source(a, |d| d.template_traits), "RNAM", "") {
-                    Some(XVal::Ref(r)) if r != 0 => Some(FormId(r)),
-                    _ => None,
+                .then(|| {
+                    let face = g.face_from_base.get(&a).copied().unwrap_or(a);
+                    let src = g.data.base_template_source(g.unclone(face), |d| d.template_traits);
+                    match record_value(g, if src == g.unclone(face) { face } else { src }, "RNAM", "") {
+                        Some(XVal::Ref(r)) if r != 0 => Some(FormId(r)),
+                        _ => None,
+                    }
                 })
                 .flatten();
             XVal::Ref(own.or_else(|| g.actor_race(a)).map_or(0, |r| r.0))
@@ -1054,6 +1060,13 @@ pub fn call(g: &mut Game, ctx: &RunCtx, name: &str, on: Option<FormId>, args: &[
         // GetTexturePath: the icon (ICON) [observed: nvse-misc, pistol, stimpak, caps, the
         // Action Boy perk].
         "getmodelpath" | "geticonpath" | "gettexturepath" => {
+            if name == "getmodelpath" {
+                if let Some(target) = as_form(args.first()).or(subject) {
+                    if let Some(raw) = g.other.jip14.ref_model_raw.get(&target) {
+                        return Some(Ok(XVal::Str(raw.clone())));
+                    }
+                }
+            }
             let f = item(g, 0).unwrap_or(FormId(0));
             let sub = if name == "getmodelpath" { "MODL" } else { "ICON" };
             match record_value(g, f, sub, "").or_else(|| record_value(g, f, sub, "model")) {
@@ -1080,7 +1093,11 @@ pub fn call(g: &mut Game, ctx: &RunCtx, name: &str, on: Option<FormId>, args: &[
                 _ => XVal::Num(nth.map_or(0.0, |x| f64::from(x.1))),
             }
         }
-        "gethair" | "geteyes" => form_of(record_value(g, item(g, 0).unwrap_or(FormId(0)), if name == "gethair" { "HNAM" } else { "ENAM" }, "")),
+        "gethair" | "geteyes" => {
+            let a = item(g, 0).unwrap_or(FormId(0));
+            let face = g.face_from_base.get(&a).copied().unwrap_or(a);
+            form_of(record_value(g, face, if name == "gethair" { "HNAM" } else { "ENAM" }, ""))
+        }
         "gethairlength" | "getnpcheight" | "getnpcweight" => {
             let sub = match name {
                 "gethairlength" => "LNAM",
@@ -1241,18 +1258,16 @@ pub fn call(g: &mut Game, ctx: &RunCtx, name: &str, on: Option<FormId>, args: &[
                 None => XVal::Num(-1.0),
             }
         }
-        // Negative indices (-1, -2) remove an entry and return a non-zero form on
-        // non-empty lists (and 0 on empty/OOB) [observed:
-        // `w6d11_03_listremove_and_listremoventh_edges`,
-        // `nth(n1=1,c2=2,m1=1,c3=1,m2=1,c4=2)|big=1,clr=0,emp=1,bad=0`]. Removing the
-        // last element (for both omitted and negative indices) is [hypothesis]
-        // (`w6d11_03` checks non-zero return and decremented counts, not position).
+        // Negative indices (-1, -2) and omitted index remove index 0 (the first entry)
+        // on non-empty lists and return 0 on empty/OOB [observed:
+        // `w6d11_03_listremove_and_listremoventh_edges` and `fix_qf_02_listremoventhform`:
+        // `ord=15|m2=1(c=3)|m1=2(c=2)|om=3(c=1)|z0=4(c=0)|emp=1|oob=1`].
         "listremoventhform" => {
             let l = as_form(args.first()).unwrap_or(FormId(0));
             let list = g.edited_list(l);
-            let n = int_of(args.get(1), -1);
+            let n = int_of(args.get(1), 0);
             let idx = if n < 0 {
-                list.len().checked_sub(1)
+                (!list.is_empty()).then_some(0)
             } else {
                 usize::try_from(n).ok().filter(|&n| n < list.len())
             };

@@ -254,9 +254,9 @@ engine if needed, and delete the item here.
    given a sound with no sight line at all (npc-behaviour-compare.md §11): its
    GetIsAlerted, procedure, package and combat target.
 7. **Casino payouts.**
-   - Slots: ours pays back about 1.35 per chip, so max winnings come fast. Check the
-     reading of "= BET × N", the cherry rule and the middle row.
-   - Blackjack: the dealer doesn't peek, split aces play on, one split only, surrender
+   - Slots: answered 2026-12-29 (#10499, slots.md §3): a win comes on top of the bet, a cherry
+     pays on any reel, the payline is the middle row.
+   - Blackjack: split aces play on, one split only, surrender
      returns half rounded up, comps come at ¼ / ½ / ¾ of max winnings.
    To check: drive many hands and spins by key taps and read caps and chips.
    ([slots](../spec-notes/slots.md), [blackjack](../spec-notes/blackjack.md))
@@ -398,13 +398,9 @@ engine if needed, and delete the item here.
     ground and a cleared area: the `nvfairport` save (campaign `creature_runs`).
     ([actors §8.9–§8.10](../spec-notes/actors.md), [physics §6.4.2](../spec-notes/physics.md))
 14. **Script rules that differ from the wiki.**
-    - A call on an empty ref is skipped — partly answered 2026-10-31 (o5_00): in a
-      function script run through xNVSE's CallFunction, `rE.GetDisabled` on an unset
-      `ref`, alone or as an `if` condition, let the script go on (the next line ran). Ours
-      stopped the script (scripts.md §4.2). An object script run by the game goes on too:
-      the Nellis artillery trigger's script makes such a call every frame and the
-      original's barrage fires (issue #1600). Ours goes on since 2026-11-05. Still open:
-      a quest script.
+    - A call on an empty ref: answered (o5_00, p169 to p172, p180, p196, p197; #10551, #10586). On a
+      line of its own it stops a quest script and not an object's; ours follows
+      ([scripts §4.2](../spec-notes/scripts.md)).
     - Return ends one block only.
     - Scripted items in other inventories don't run.
     - Message boxes don't freeze the player, and MenuMode 1002 is our guess.
@@ -1510,6 +1506,11 @@ north-north-west until they rest; wind.md §2). Open:
     §4.) Force HVDustStorm (127) and then load the save (or `coc` away and back) so the
     tumbleweeds wake under it; compare their speeds with o27_tumble's 150–210 units a
     second under 50. Then watch one at rest for an hour of game time at TimeScale 30.
+    Answered [observed, 2026-11-25, job o32_tumble]: a dust storm's 127 rolls them no
+    faster than the usual 50 (wind.md §2.1), so NVForever rolls them at 200 units a second
+    in any windy weather (#4924). They do start again without a load, rarely: one wake in
+    an hour, three at once, no actor near. What woke them is observer check
+    1401-what-wakes-a-tumbleweed.
 95. **Holotapes: subtitles and the radio.** (P2; holotapes.md §3, #986.) Tried
     2026-11-06 (o27_holotape, `nvfairport`): the job gives VMQ01BeagleJournalNote and
     waits; the Pip-Boy was to be driven by hand (computer use) with the game's sound
@@ -4468,4 +4469,3 @@ capture setup, so every part of a check that needs an interior is still open.
      10 % health (`SetEquippedCurrentHealth <points> 5`): the card's DAM and DPS. Ours
      moves the card to the heading's figure if (a) shows the card falling below half
      condition [hypothesis: the issue's "done when"].
-

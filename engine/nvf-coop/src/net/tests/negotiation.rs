@@ -238,6 +238,29 @@ fn mixed_builds_share_state_and_negotiate_optional_chat() {
     }
 }
 
+/// A build with Listen to Conversation and one without it play together, whichever hosts, and
+/// a lobby with both kinds tells them apart (#5218).
+#[test]
+fn a_game_without_listen_to_conversation_joins_and_goes_without_it() {
+    for host_has in [true, false] {
+        let hub = Hub::new();
+        let mut host = Session::host_on(Box::new(hub.endpoint(addr(1))), Box::new(secret()));
+        let (mut new, mut old) = (guest(&hub, 2), guest(&hub, 3));
+        old.offer.without_feature(features::LISTEN);
+        if !host_has {
+            host.offer.without_feature(features::LISTEN);
+        }
+        let welcomed = |events: &[Event]| events.iter().any(|e| matches!(e, Event::Welcomed(_)));
+        run(&mut [&mut host, &mut new, &mut old], &mut Instant::now(), Duration::from_millis(10), |seen| seen[1..].iter().all(|s| welcomed(s)));
+        let [new_id, old_id] = [&new, &old].map(|g| g.id().expect("let in"));
+        assert_eq!(host.supports_peer(0, LISTEN_FEATURE), host_has);
+        assert_eq!(host.supports_peer(new_id, LISTEN_FEATURE), host_has);
+        assert_eq!(new.supports_peer(0, LISTEN_FEATURE), host_has);
+        assert!(!host.supports_peer(old_id, LISTEN_FEATURE));
+        assert!(!old.supports_peer(0, LISTEN_FEATURE));
+    }
+}
+
 /// A power attack of the host's NPC reaches the guest that agreed to the lane and not the one
 /// that did not; both hear the pose that counts it. A guest's own swing goes through the host
 /// to the others, and never back to it.
@@ -1529,4 +1552,64 @@ fn an_unagreed_numbered_reward_is_dropped_and_the_stream_goes_on() {
     guest.tick(now);
     let got: Vec<_> = guest.take_events().into_iter().filter_map(|e| if let Event::Reliable { item, .. } = e { Some(item) } else { None }).collect();
     assert_eq!(got, vec![after]);
+}
+
+/// #10905: a guest's cloak reaches the host and the other guests, the host's reaches every
+/// guest, and a build without the lane neither hears nor tells one.
+#[test]
+fn a_cloak_goes_to_every_player_with_the_lane() {
+    let cloaks = |s: &mut Session| s.take_events().into_iter().filter_map(|e| match e {
+        Event::Cloak(c) => Some((c.player, c.chameleon, c.invisibility)),
+        _ => None,
+    }).collect::<Vec<_>>();
+    let hub = Hub::new();
+    let mut host = Session::host_on(Box::new(hub.endpoint(addr(1))), Box::new(secret()));
+    let (mut a, mut b, mut old) = (guest(&hub, 2), guest(&hub, 3), guest(&hub, 4));
+    old.offer.without_feature(features::CLOAK);
+    assert!(!a.send_cloak(75, 0, true), "not let in yet");
+    let now = Instant::now();
+    for g in [&mut a, &mut b, &mut old] {
+        g.tick(now);
+        host.tick(now);
+        g.tick(now);
+    }
+    assert_eq!([a.id(), b.id(), old.id()], [Some(1), Some(2), Some(3)]);
+    let turn = |host: &mut Session, a: &mut Session, b: &mut Session, old: &mut Session| {
+        host.tick(now);
+        for g in [&mut *a, &mut *b, &mut *old] {
+            g.tick(now);
+        }
+        [cloaks(host), cloaks(a), cloaks(b), cloaks(old)]
+    };
+    turn(&mut host, &mut a, &mut b, &mut old);
+    assert!(a.send_cloak(75, 0, true));
+    assert_eq!(turn(&mut host, &mut a, &mut b, &mut old), [vec![(1, 75, 0)], vec![], vec![(1, 75, 0)], vec![]], "once across its copies");
+    assert!(host.send_cloak(0, 1, false));
+    assert_eq!(turn(&mut host, &mut a, &mut b, &mut old), [vec![], vec![(0, 0, 1)], vec![(0, 0, 1)], vec![]]);
+    a.send_cloak(75, 0, true);
+    a.send_cloak(0, 0, true);
+    assert_eq!(turn(&mut host, &mut a, &mut b, &mut old), [vec![(1, 0, 0)], vec![], vec![(1, 0, 0)], vec![]], "the newest only");
+    old.send_cloak(75, 0, true);
+    assert_eq!(turn(&mut host, &mut a, &mut b, &mut old), [vec![], vec![], vec![], vec![]]);
+}
+
+/// A guest tells its own cloak only: one naming another player is dropped.
+#[test]
+fn a_guest_cannot_cloak_another_player() {
+    let hub = Hub::new();
+    let mut host = Session::host_on(Box::new(hub.endpoint(addr(1))), Box::new(secret()));
+    let mut a = guest(&hub, 2);
+    let now = Instant::now();
+    a.tick(now);
+    host.tick(now);
+    a.tick(now);
+    assert_eq!(a.id(), Some(1));
+    host.take_events();
+    let mut taken = |player| {
+        a.sock_send(&Msg::Cloak(crate::cloak::Cloak { player, seq: 1, chameleon: 75, invisibility: 0 }), addr(1));
+        host.tick(now);
+        host.take_events().iter().any(|e| matches!(e, Event::Cloak(_)))
+    };
+    assert!(!taken(0) && !taken(2));
+    assert!(taken(1), "its own");
 }
