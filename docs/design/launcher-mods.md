@@ -81,11 +81,11 @@ come from MO2; its code does not. Only this page changes.
     folder is stored relative to it; a path that is gone says "not found" and **Locate…**
     sets it again. **Run** starts the program beside the launcher. Programs see the game
     folder's `Data` as it is: the mod list's layers are not visible to them yet. Nothing is
-    downloaded, bundled or looked for online. Such a program (xEdit, for one) may write into
+    downloaded, bundled or looked for online. Such a program may write into
     `Data`: that is the player's choice of program, as the maintainer decided on #5315
     (2026-12-07); NVForever itself still writes nothing into the game folder. So the first
     **Run** of each program shows a notice saying it may change files in `Data`, with **Run
-    it** and **Cancel**; once a program has started it is not asked about again, unless its
+    it** and **Cancel** (not xEdit, which gets copies, below); once a program has started it is not asked about again, unless its
     path changes (`tools-ack.txt`).
     **Edit…** opens the tool editor as its own window, centred over the page `[design]`:
     Name, Program (**Locate…**), Arguments, Start in (the folder the program starts in;
@@ -110,7 +110,17 @@ come from MO2; its code does not. Only this page changes.
     move up, and put back when it is saved. When xEdit closes, a box lists the copies that differ
     from what they were (by their content) and the files that are new. Ticked: a mod's plugin goes
     back into its mod, with the old one kept in `xedit/backups`; a changed plugin of the game's or a
-    new one becomes a mod. Unticked: copied to `xedit/not saved`. The game's folder is never written.
+    new one becomes a mod. Unticked: copied to `xedit/not saved`. The launcher never
+    writes to the game's folder; an xEdit that is installed in it may write its own files, such as its
+    log, beside itself. A save that xEdit began and did not finish (`.save.` in its name) goes to
+    `not saved` too, and the box says so. While a program has the copies open (their folder can't be
+    renamed) nothing is asked or thrown away, and what was saved or put aside is noted in
+    `started.txt`, so a file is asked about again only when xEdit wrote it once more. `-C:` moves
+    xEdit's cache `[observed: xEdit 4.1.5p, 2026-12-30: its log's "Using Cache Path" line, and the
+    cache files in that folder]`. The player's own arguments follow, without the switches for folders,
+    lists and other games. `plugins.txt` is in the system's code page; a plugin whose name has a
+    letter that is not in it is left out, by name. The copies and what is kept are in the home, so
+    in Documents by default, where OneDrive may take them along; nothing there is cleaned up by itself.
     Meshes, textures and archives are not in the copies.
   - Profile: the name box and Add profile, then the profiles as a list: a left click picks
     one, a double click loads it, and Load, Open folder, Duplicate, Rename and Delete act on
