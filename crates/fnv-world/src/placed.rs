@@ -296,15 +296,21 @@ pub struct TreeRecord {
     pub model: String,
     /// Combined leaf texture, `textures\trees\leaves\<ICON>` lower case [observed].
     pub leaf_texture: Option<String>,
-    /// Size of the finished tree: the larger of its width and height, taken from the
-    /// billboard size (BNAM; the billboard is a square side view fitted to the tree
-    /// [observed: the opaque part of WastelandShrub01's billboard spans 0.89 of its
-    /// width and 0.62 of its height, WhiteOak01's 0.61 and 0.99]), else OBND max z.
+    /// Fallback size of the finished tree when `.spt` tag `2006` is absent: the larger
+    /// of its billboard width and height (BNAM), else OBND max z.
     pub size: Option<f32>,
-    /// CNAM leaf and branch dimming [documented: xEdit field names; meaning
-    /// speedtree.md §6, hypothesis].
+    /// SNAM SpeedTree seed list [documented: xEdit wbDefinitionsFNV.pas TREE].
+    pub seeds: Vec<u32>,
+    /// CNAM leaf curvature normal bend gain [documented: xEdit field names].
+    pub leaf_curvature: Option<f32>,
+    /// CNAM per-card rotation range in degrees (`min_leaf_angle..=max_leaf_angle`).
+    pub min_leaf_angle: Option<f32>,
+    pub max_leaf_angle: Option<f32>,
+    /// CNAM leaf and branch dimming [documented: xEdit field names; speedtree.md §6].
     pub leaf_dimming: Option<f32>,
     pub branch_dimming: Option<f32>,
+    /// CNAM directional shadow cutoff radius in world units (`shadow_radius`).
+    pub shadow_radius: Option<i32>,
     /// CNAM rock and rustle speeds [documented: xEdit field names; use: tree.rs, by eye].
     pub rock_speed: Option<f32>,
     pub rustle_speed: Option<f32>,
@@ -320,8 +326,24 @@ pub fn tree_record(lo: &LoadOrder, schema: &Schema, fid: u32) -> Option<TreeReco
     let bnam = f.get(b"BNAM").and_then(|b| Some(num(&b, "width")?.max(num(&b, "height")?) as f32)).filter(|&s| s > 0.0);
     let cnam = f.get(b"CNAM");
     let dim = |k: &str| cnam.as_ref().and_then(|c| num(c, k)).map(|v| v as f32);
-    Some(TreeRecord { model, leaf_texture, size: bnam.or(obnd), leaf_dimming: dim("leaf_dimming"), branch_dimming: dim("branch_dimming"),
-        rock_speed: dim("rock_speed"), rustle_speed: dim("rustle_speed") })
+    let seeds = f
+        .get(b"SNAM")
+        .and_then(|v| v.as_array()?.iter().map(|n| u32::try_from(n.as_u64()?).ok()).collect())
+        .unwrap_or_default();
+    Some(TreeRecord {
+        model,
+        leaf_texture,
+        size: bnam.or(obnd),
+        seeds,
+        leaf_curvature: dim("leaf_curvature"),
+        min_leaf_angle: dim("min_leaf_angle"),
+        max_leaf_angle: dim("max_leaf_angle"),
+        leaf_dimming: dim("leaf_dimming"),
+        branch_dimming: dim("branch_dimming"),
+        shadow_radius: cnam.as_ref().and_then(|c| i32::try_from(c.get("shadow_radius")?.as_i64()?).ok()),
+        rock_speed: dim("rock_speed"),
+        rustle_speed: dim("rustle_speed"),
+    })
 }
 
 /// DOOR FNAM flag bits [documented: xEdit wbDefinitionsFNV.pas DOOR; schemas/fnv

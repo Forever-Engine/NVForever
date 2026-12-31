@@ -297,3 +297,144 @@ fn stub_reading_with_a_spread_matches_the_mirrored_curve() {
     still.levels[1].curves[7].variance = 0.0;
     assert!(!same(&g, &generate(&still)));
 }
+
+#[test]
+fn speedtree4_generates_deterministic_wood_leaves_flares_lod_and_fronds() {
+    let mut f = File::default();
+    f.str(1000, "__IdvSpt_02_")
+        .tag(1002)
+        .str(2000, "C:\\Synthetic\\\\OakBark.tga")
+        .f32(2001, 1100.0)
+        .u8(2002, 0)
+        .f32(2003, 100.0)
+        .u32(2005, 5555)
+        .f32(2006, 150.0)
+        .f32(2007, 10.0)
+        .u32(1014, 3)
+        .level([0.5, 0.5], 0.04, [-90.0, -90.0], 24.0)
+        .level([0.2, 0.25], 0.012, [20.0, 55.0], 40.0)
+        .level([0.0, 0.0], 0.001, [90.0, 90.0], 0.0)
+        .tag(1015)
+        .u32(3001, 1)
+        .f32(3007, 0.05)
+        .u32(3008, 1)
+        .u8(3009, 1)
+        .f32(3010, 0.4)
+        .u32(1006, 1)
+        .tag(1007)
+        .u8(4000, 0)
+        .floats(4001, &[0.9, 1.0, 0.85])
+        .f32(4002, 0.2)
+        .str(4003, "C:\\Synthetic\\\\Leaf.dds")
+        .floats(4004, &[0.5, 0.25, 0.0])
+        .floats(4005, &[0.08, 0.08, 0.0])
+        .floats(4006, &[5.0, 5.0, 0.0])
+        .f32(4007, 1.0)
+        .tag(1008)
+        .tag(9000)
+        .f32(9008, 0.0)
+        .f32(9012, 1.0)
+        .tag(9001)
+        .tag(10000)
+        .tag(10002);
+    f.0.extend(1u32.to_le_bytes());
+    for v in [1.0f32, 0.5, 0.0, 0.5, 0.0, 0.0, 1.0, 0.0] {
+        f.0.extend(v.to_le_bytes());
+    }
+    f.tag(10003);
+    f.0.extend(1u32.to_le_bytes());
+    for v in [0.5f32, 0.5, 0.0, 0.5, 0.0, 0.0, 0.5, 0.0] {
+        f.0.extend(v.to_le_bytes());
+    }
+    f.tag(10001)
+        .tag(13000)
+        .u32(13002, 1)
+        .u32(13003, 0)
+        .u32(13004, 2)
+        .u32(13006, 4)
+        .u8(13007, 1)
+        .tag(14000)
+        .str(14002, "Frond.dds")
+        .f32(14003, 0.12)
+        .f32(14004, 0.22)
+        .tag(14001)
+        .tag(13001)
+        .tag(16000)
+        .f32(16002, 1.2)
+        .u32(16003, 5)
+        .f32(16004, 0.8)
+        .f32(16005, 35.0)
+        .f32(16006, 5.0)
+        .f32(16007, 1.2)
+        .f32(16008, 0.45)
+        .f32(16009, 0.05)
+        .f32(16010, 0.25)
+        .f32(16011, 0.05)
+        .f32(16012, 1.5)
+        .u32(16013, 99)
+        .tag(16001)
+        .u8(22000, 1);
+
+    let mut t = Tree::parse(&f.0).unwrap();
+    assert_eq!(t.size, 150.0);
+    assert_eq!(t.lod_min_volume, Some(0.0));
+    assert_eq!(t.levels[0].flare.count, 5);
+    assert!(t.fronds.enabled && t.fronds.has_valid_uvs());
+
+    t.align_leaf_rows();
+    assert_eq!(t.leaf_uvs[0], [1.0, 1.0, 0.0, 1.0, 0.0, 0.5, 1.0, 0.5]);
+
+    let (g1, fr1) = generate_speedtree4_with_fronds(&t);
+    let (g2, fr2) = generate_speedtree4_with_fronds(&t);
+    assert_eq!(g1, g2, "speedtree4 must be deterministic");
+    assert_eq!(fr1, fr2);
+    assert!(!g1.positions.is_empty() && !g1.leaves.is_empty());
+    assert_eq!(g1.wind_weights.len(), g1.positions.len());
+    assert!(!fr1.indices.is_empty(), "enabled fronds emit triangles");
+
+    // Root flares widen the base ring relative to an identical tree with flare.count == 0.
+    let mut no_flare = t.clone();
+    no_flare.levels[0].flare.count = 0;
+    let g_nf = generate_speedtree4(&no_flare);
+    let base_r = |g: &Geometry| {
+        g.positions
+            .iter()
+            .filter(|p| p[2] < 0.02)
+            .map(|p| p[0].hypot(p[1]))
+            .fold(0.0f32, f32::max)
+    };
+    assert!(base_r(&g1) > base_r(&g_nf) * 1.1, "flares widen trunk base: {} vs {}", base_r(&g1), base_r(&g_nf));
+
+    // Explicit branch-volume LOD 1 pruning reduces index count while keeping the trunk intact.
+    let coarse = crate::speedtree4::generate_lod(&t, 0.0, None);
+    assert!(!coarse.indices.is_empty() && coarse.indices.len() < g1.indices.len());
+
+    // Changing seed produces distinct branch geometry (SNAM variant override control).
+    let mut other_seed = t.clone();
+    other_seed.seed = 88888;
+    let g_other = generate_speedtree4(&other_seed);
+    assert_ne!(g1.positions, g_other.positions);
+}
+
+#[test]
+fn align_leaf_rows_fit_card_and_atlas_uv_validation() {
+    let split = 300.0 / 512.0;
+    let mut tree = Tree {
+        leaf_uvs: vec![
+            [1.0, split, 0.0, split, 0.0, 0.0, 1.0, 0.0],
+            [0.5, 1.0, 0.0, 1.0, 0.0, split, 0.5, split],
+            [f32::NAN, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+        ],
+        ..Tree::default()
+    };
+    tree.align_leaf_rows();
+    assert_eq!(tree.leaf_uvs[0], [1.0, 1.0, 0.0, 1.0, 0.0, 1.0 - split, 1.0, 1.0 - split]);
+    assert_eq!(tree.leaf_uvs[1], [0.5, 1.0 - split, 0.0, 1.0 - split, 0.0, 0.0, 0.5, 0.0]);
+    assert_eq!(tree.leaf_uvs[2], [1.0, 1.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0]);
+
+    assert_eq!(fit_card([2.0, 1.0], 1.0), [1.0, 0.5]);
+    assert_eq!(fit_card([0.4, 0.2], 1.0), [0.4, 0.2]);
+    assert!(atlas_uv_quad_valid(&[1.0, 1.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0]));
+    assert!(!atlas_uv_quad_valid(&[1.0e9, 1.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0]));
+    assert!(!atlas_uv_quad_valid(&[f32::INFINITY, 1.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0]));
+}

@@ -18,6 +18,8 @@ pub struct Leaf {
     /// Lighting normal: horizontally away from the middle of the crown, tilted up 45°
     /// (a rule chosen by eye; speedtree.md §6).
     pub normal: [f32; 3],
+    /// Inherited trunk wind flexibility weight (`6002`/`6003`).
+    pub wind_weight: f32,
 }
 
 /// Branch triangles (Z up) and leaf cards.
@@ -31,6 +33,8 @@ pub struct Geometry {
     pub leaves: Vec<Leaf>,
     /// Lowest and highest leaf attachment point (z): the crown, for dimming.
     pub crown: [f32; 2],
+    /// Per-vertex SpeedTree 4.x wind flexibility weight (`6002`/`6003`).
+    pub wind_weights: Vec<f32>,
 }
 
 impl Geometry {
@@ -109,8 +113,20 @@ pub fn generate_with(tree: &Tree, from_axis: &[bool]) -> Geometry {
     g
 }
 
+/// SpeedTree 4.x procedural tree generator (docs/spec-notes/speedtree.md).
+pub fn generate_speedtree4(tree: &Tree) -> Geometry {
+    crate::speedtree4::generate_tree(tree, None)
+}
+
+/// Return wood/leaf cards plus optional separate frond atlas triangles when enabled (`13007 != 0`).
+pub fn generate_speedtree4_with_fronds(tree: &Tree) -> (Geometry, Geometry) {
+    let mut blades = Geometry::default();
+    let wood = crate::speedtree4::generate_tree(tree, Some(&mut blades));
+    (wood, blades)
+}
+
 /// Guard against runaway counts from odd parameters.
-const MAX_CHILDREN: f32 = 4096.0;
+pub(crate) const MAX_CHILDREN: f32 = 4096.0;
 
 /// Limits on the whole tree, so a broken file's frequencies (4096 children a level,
 /// level after level) cannot grow it without end: past them the tree stops growing
@@ -185,7 +201,7 @@ fn grow(tree: &Tree, from_axis: &[bool], b: Branch, rng: &mut Rng, g: &mut Geome
             let map = ((rng.f() * tree.leaf_maps.len() as f32) as usize).min(tree.leaf_maps.len() - 1);
             let m = &tree.leaf_maps[map];
             let s = 0.85 + 0.3 * rng.f();
-            g.leaves.push(Leaf { position: at, map, size: [m.size[0] * s, m.size[1] * s], pivot: m.pivot, normal: [0.0, 0.0, 1.0] });
+            g.leaves.push(Leaf { position: at, map, size: [m.size[0] * s, m.size[1] * s], pivot: m.pivot, normal: [0.0, 0.0, 1.0], wind_weight: 0.0 });
             continue;
         }
         let clen = cl.length().sample(t, rng.f()).max(1e-4);
@@ -391,7 +407,7 @@ mod tests {
 
     #[test]
     fn canopy_normals_point_up_and_out_from_the_lowered_core() {
-        let leaf = |p: [f32; 3]| Leaf { position: p, map: 0, size: [1.0, 1.0], pivot: [0.5, 0.5], normal: [0.0; 3] };
+        let leaf = |p: [f32; 3]| Leaf { position: p, map: 0, size: [1.0, 1.0], pivot: [0.5, 0.5], normal: [0.0; 3], wind_weight: 0.0 };
         let mut leaves = vec![leaf([-10.0, 0.0, 0.0]), leaf([10.0, 0.0, 0.0]), leaf([0.0, 0.0, 20.0]), leaf([0.0, 0.0, 0.0])];
         canopy_normals(&mut leaves);
         for l in &leaves {
