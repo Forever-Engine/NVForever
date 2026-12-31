@@ -114,6 +114,10 @@ struct VertexOutput {
     @location(6) @interpolate(flat) instance_index: u32,
     @if(VISIBILITY_RANGE_DITHER)
     @location(7) @interpolate(flat) visibility_range_dither: i32,
+    // NVForever (engine/vendor/README.md, #10920): `uv` taken inside the triangle where it covers
+    // only part of a pixel; `uv` itself runs past the triangle's edge there under MSAA.
+    @if(VERTEX_UVS_A)
+    @location(8) @interpolate(perspective, centroid) nvf_uv_inside: vec2<f32>,
 }
 
 struct FragmentOutput {

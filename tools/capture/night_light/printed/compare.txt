@@ -1,6 +1,6 @@
 gomorrah_21              median ( 61, 55, 63)  p99   224
   main                   median ( 58, 49, 59)  p99   167  difference  15.9  brighter by  -4.1
-  this                   median ( 58, 51, 58)  p99   164  difference  15.1  brighter by  -4.4
+  this                   median ( 57, 51, 58)  p99   158  difference  15.4  brighter by  -4.9
 hoover_12                median ( 26, 20, 11)  p99    80
   main                   median ( 31, 25, 14)  p99    65  difference   6.9  brighter by  +2.8
   this                   median ( 31, 25, 14)  p99    65  difference   6.9  brighter by  +2.8
@@ -9,64 +9,64 @@ primm_east_05            median ( 31, 31, 37)  p99   129
   this                   median ( 32, 31, 36)  p99   114  difference   5.0  brighter by  -0.7
 primm_east_12            median ( 89, 78, 53)  p99   195
   main                   median ( 91, 78, 50)  p99   204  difference  11.0  brighter by  -0.6
-  this                   median ( 91, 78, 50)  p99   204  difference  11.0  brighter by  -0.6
+  this                   median ( 91, 78, 50)  p99   204  difference  10.9  brighter by  -0.6
 primm_east_1950          median ( 60, 47, 41)  p99   159
   main                   median ( 40, 32, 31)  p99    88  difference  20.6  brighter by -19.7
-  this                   median ( 40, 32, 30)  p99    87  difference  20.7  brighter by -19.9
+  this                   median ( 40, 32, 30)  p99    85  difference  20.7  brighter by -20.0
 primm_east_21            median ( 43, 43, 50)  p99   141
   main                   median ( 32, 31, 36)  p99   115  difference  20.4  brighter by -15.1
-  this                   median ( 41, 41, 47)  p99   123  difference   9.6  brighter by  -3.3
+  this                   median ( 41, 41, 47)  p99   123  difference   9.5  brighter by  -3.4
 primm_north_21           median ( 32, 32, 40)  p99    72
   main                   median ( 30, 30, 37)  p99    93  difference   8.8  brighter by  +0.8
   this                   median ( 29, 30, 36)  p99    67  difference   4.8  brighter by  -3.1
 saloon_05                median ( 21, 20, 24)  p99   161
   main                   median ( 20, 19, 23)  p99    91  difference   8.7  brighter by  -3.0
-  this                   median ( 19, 18, 22)  p99   160  difference   6.2  brighter by  -1.2
-  window: original (209,222,149)  main ( 63, 65, 53)  this (180,183,126)
-  OPEN sign: original (189,232,240)  main (118,128,144)  this (168,178,175)
+  this                   median ( 19, 18, 22)  p99   160  difference   6.3  brighter by  -1.4
+  window: original (209,222,149)  main ( 63, 65, 53)  this (179,183,123)
+  OPEN sign: original (189,232,240)  main (118,128,144)  this (166,175,173)
 saloon_12                median (103, 83, 49)  p99   214
   main                   median (109, 90, 50)  p99   220  difference  15.7  brighter by  +6.6
-  this                   median (110, 91, 51)  p99   221  difference  15.3  brighter by  +7.2
-  window: original ( 90, 83, 49)  main ( 92, 78, 41)  this ( 92, 78, 41)
-  OPEN sign: original (200,254,250)  main (193,195,152)  this (213,244,206)
+  this                   median (109, 91, 51)  p99   221  difference  15.3  brighter by  +7.1
+  window: original ( 90, 83, 49)  main ( 92, 78, 41)  this ( 91, 77, 41)
+  OPEN sign: original (200,254,250)  main (193,195,152)  this (220,240,177)
 saloon_1950              median ( 62, 47, 38)  p99   159
   main                   median ( 43, 35, 34)  p99    93  difference  21.7  brighter by -16.1
-  this                   median ( 44, 35, 34)  p99    98  difference  21.7  brighter by -15.6
+  this                   median ( 44, 35, 34)  p99    95  difference  21.7  brighter by -15.7
   window: original (104, 75, 45)  main ( 53, 44, 36)  this ( 53, 44, 36)
-  OPEN sign: original (210,209,207)  main (142,127,115)  this (205,185,142)
+  OPEN sign: original (210,209,207)  main (142,127,115)  this (204,181,141)
 saloon_21                median ( 24, 23, 27)  p99   161
   main                   median ( 19, 18, 22)  p99    90  difference  10.5  brighter by  -7.3
-  this                   median ( 22, 21, 24)  p99   160  difference   6.7  brighter by  -2.6
-  window: original (207,219,147)  main ( 63, 65, 53)  this (180,183,126)
-  OPEN sign: original (195,206,231)  main (113,119,130)  this (169,182,176)
+  this                   median ( 22, 20, 24)  p99   160  difference   6.7  brighter by  -2.7
+  window: original (207,219,147)  main ( 63, 65, 53)  this (179,183,123)
+  OPEN sign: original (195,206,231)  main (113,119,130)  this (165,181,175)
 sign_12                  median (114,111, 91)  p99   182
   main                   median (113,105, 85)  p99   185  difference  12.7  brighter by  -3.7
   this                   median (113,105, 85)  p99   185  difference  12.7  brighter by  -3.7
   Vault 21 sign: original (198,182,149)  main (206,189,146)  this (206,189,146)
 sign_1950                median ( 94, 74, 85)  p99   159
   main                   median ( 78, 59, 71)  p99   128  difference  18.8  brighter by -18.2
-  this                   median ( 78, 59, 72)  p99   131  difference  18.7  brighter by -18.0
+  this                   median ( 78, 59, 72)  p99   131  difference  18.7  brighter by -17.9
   Vault 21 sign: original (169,134,156)  main (141,106,106)  this (144,109,107)
 sign_21                  median ( 78, 60, 65)  p99   255
   main                   median ( 65, 51, 55)  p99   255  difference  14.6  brighter by  -7.7
-  this                   median ( 65, 50, 54)  p99   255  difference  12.2  brighter by  -7.6
-  Vault 21 sign: original (255,255,254)  main (255,252,229)  this (255,255,249)
+  this                   median ( 68, 51, 55)  p99   255  difference  11.1  brighter by  -6.3
+  Vault 21 sign: original (255,255,254)  main (255,252,229)  this (255,255,245)
 strip_05                 median ( 53, 43, 46)  p99   250
   main                   median ( 42, 33, 37)  p99   239  difference  14.5  brighter by -10.9
-  this                   median ( 47, 38, 42)  p99   247  difference  10.6  brighter by  -6.2
-  the Tops' windows: original (255,255,252)  main (255,255,238)  this (255,255,246)
+  this                   median ( 48, 38, 42)  p99   244  difference  10.3  brighter by  -6.3
+  the Tops' windows: original (255,255,252)  main (255,255,238)  this (255,255,245)
 strip_12                 median (103, 99, 85)  p99   174
   main                   median (108,102, 84)  p99   180  difference  11.9  brighter by  +1.1
-  this                   median (108,103, 84)  p99   180  difference  11.9  brighter by  +1.1
+  this                   median (108,102, 84)  p99   180  difference  11.9  brighter by  +1.1
   the Tops' windows: original (165,145,109)  main (124,121,126)  this (124,121,126)
 strip_1950               median ( 77, 63, 80)  p99   148
   main                   median ( 62, 51, 62)  p99   109  difference  14.3  brighter by -12.7
-  this                   median ( 62, 51, 62)  p99   110  difference  14.4  brighter by -12.6
+  this                   median ( 62, 51, 62)  p99   110  difference  14.3  brighter by -12.6
   the Tops' windows: original (139,112,111)  main (119, 94, 91)  this (143,117,103)
 strip_21                 median ( 41, 32, 36)  p99   247
   main                   median ( 45, 36, 39)  p99   236  difference   8.0  brighter by  +0.7
-  this                   median ( 41, 32, 36)  p99   247  difference   5.5  brighter by  -0.2
+  this                   median ( 41, 32, 36)  p99   244  difference   5.2  brighter by  -0.2
   the Tops' windows: original (255,255,251)  main (255,255,234)  this (255,255,246)
 vault19_12               median ( 12,  8,  3)  p99   153
   main                   median ( 15, 10,  4)  p99    72  difference   5.5  brighter by  -0.6
-  this                   median ( 15, 10,  4)  p99    77  difference   5.7  brighter by  -0.4
+  this                   median ( 15, 10,  4)  p99    77  difference   5.6  brighter by  -0.5

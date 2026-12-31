@@ -1684,6 +1684,12 @@ of `fog.wesl` and `pbr_functions.wesl` (fog.rs, haze.rs, aerial.rs, at run time)
 Upstream has no way for an application to hand its own values to the fog shader (the
 uniform's free fields were used up by the desert haze, §3.16).
 
+Another (texture coordinates inside the triangle, #10920), in `src/render/forward_io.wesl` and
+`src/render/mesh.wesl`: `VertexOutput::nvf_uv_inside` at location 8, the same coordinates as `uv`
+with centroid interpolation. Under MSAA `uv` runs past a triangle's edge in a pixel the triangle
+covers only part of. nvf-assets's `nif_material.wesl` reads it for driven glow maps; upstream's
+own shaders do not. Drop it when upstream offers a centroid coordinate.
+
 The third (graphics pass 2026-11-23), marked `NVForever small casters`, in
 `src/lib.rs` `check_dir_light_mesh_visibility`: a caster whose bounding radius (box half
 diagonal times the largest scale) is below `nvf_small_caster_texels()` texels of a

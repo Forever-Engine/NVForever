@@ -10,6 +10,8 @@ The numbers behind [world.md](../../../docs/spec-notes/world.md) §6 "The night 
 | `printed/solve.txt` | what it printed for the table in the note |
 | `compare.py` | how far NVForever's picture of a place is from the original's |
 | `printed/compare.txt` | what it printed for the pictures by night, by day, at dusk and before dawn |
+| `halo.py` | how lit signs and the glow round them compare with the original's |
+| `printed/halo.txt` | what it printed for the signs at 21:00 |
 
 The pictures are not in the repository.
 
@@ -51,4 +53,5 @@ six sides in turn, the Sunlight Dimmer at 2.2, and once more at 0.
 python tools/capture/night_light/jobs.py <folder>
 python tools/capture/night_light/solve.py <the original's pictures> <NVForever's pictures>
 python tools/capture/night_light/compare.py <folder with the pictures> main <build>
+python tools/capture/night_light/halo.py <folder with the pictures> main <build>
 ```

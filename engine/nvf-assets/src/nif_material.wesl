@@ -518,22 +518,37 @@ fn hot_light(lit: vec3<f32>, e: vec3<f32>) -> vec3<f32> {
 // world.md §8 "External emittance"], then passed through the tonemapper's inverse as a hot source is.
 // Where the map is black, or its source is (by day), the lit colour is unchanged.
 //
-// The result is held to GLOW_MAP_MAX. White on the screen is about 18 at the tonemapper's
-// input, so without the hold a pane that only reaches white counts, for the light glow's
-// bright pass (nvforever post.rs `BrightPass`), as a tube far over it, and throws a tube's
-// halo. Like the cut-out signs it stays under that pass's threshold [engineering choice].
-// The number is the threshold less its knee; a test in post.rs keeps the two together. A
-// channel at white shows about 0.955 instead of 0.977 in display values.
-const GLOW_MAP_MAX: f32 = 6.75;
+// The original clips the sum on the screen, and its glow is thrown by the light above white, in
+// that light's own colour: a red tube is white in the middle with a red halo [observed: the
+// Vault 21 sign; world.md §8 "The halo of lit signs"]. White on the screen is about 18 at the
+// tonemapper's input, so a clipped sum passed on as it is would glow white, however little it is
+// over. Instead [engineering choice, fitted to the original's pictures, #10920]:
+// - a channel is held to GLOW_MAP_MAX, just under the light glow's bright pass (nvforever
+//   post.rs `BrightPass`; a test there keeps the two together): a pane that only reaches white
+//   throws no halo;
+// - what is over white is added times GLOW_MAP_OVER, and the pass takes that;
+// - the further over white the brightest channel is, the more the held part takes the light's own
+//   hue. A thin tube is averaged with the dark round it before the tonemapper, which brings its
+//   weaker channels out almost as strongly as the strongest: held alike, a red one turned cream.
+// `a` is the alpha of a blended shape, 1 for any other: the original blends the light before it
+// clips [hypothesis], so a half-clear bulb far over white is still white.
+const GLOW_MAP_MAX: f32 = 2.5;
+const GLOW_MAP_OVER: f32 = 3.0;
+// The most a driven glow map adds under Physical lighting, and shows on an HDR display.
+const GLOW_MAP_PEAK: f32 = 6.75;
 
-fn glow_map_light(lit: vec3<f32>, e: vec3<f32>) -> vec3<f32> {
+fn glow_map_light(lit: vec3<f32>, e: vec3<f32>, a: f32) -> vec3<f32> {
     let share = smoothstep(0.0, 0.05, max(e.r, max(e.g, e.b)));
     var out = lit;
     if share > 0.0 {
-        let shown = pow(max(lit, vec3(0.0)), vec3(1.0 / 2.2)) + pow(max(e, vec3(0.0)), vec3(1.0 / 2.2));
+        let shown = (pow(max(lit, vec3(0.0)), vec3(1.0 / 2.2)) + pow(max(e, vec3(0.0)), vec3(1.0 / 2.2))) * a;
         let sum = pow(shown, vec3(2.2));
-        out = mix(lit + e, min(tony_inverse_each(min(sum, vec3(HOT_MAX))), vec3(GLOW_MAP_MAX)), share);
-        @if(NVF_HDR) out = min(out, vec3(1.0)) + max(min(sum, vec3(GLOW_MAP_MAX)) - vec3(1.0), vec3(0.0));
+        let brightest = max(shown.r, max(shown.g, shown.b));
+        let hue = mix(vec3(1.0), pow(shown / max(brightest, 1e-4), vec3(2.2)), saturate(brightest - 1.0));
+        let held = min(tony_inverse_each(min(sum, vec3(HOT_MAX))), vec3(GLOW_MAP_MAX)) * hue;
+        let over = max(shown - vec3(1.0), vec3(0.0)) * GLOW_MAP_OVER;
+        out = mix(lit + e, (held + over) / a, share);
+        @if(NVF_HDR) out = (min(out * a, vec3(1.0)) + max(min(sum, vec3(GLOW_MAP_PEAK)) - vec3(1.0), vec3(0.0))) / a;
     }
     return out;
 }
@@ -1283,6 +1298,10 @@ fn nif_fragment(
     // black bright almost to the black edge: a glow card's soft wash became a board.
     var vin = in;
     @if(NVF_EYE && VERTEX_UVS_A && !PREPASS_PIPELINE) vin.uv = in.uv + eye_shift;
+    // A driven glow map is read inside its triangle where it covers only part of a pixel: past
+    // the edge lies another colour of the same texture (the yellow half beside the Vault 21
+    // sign's red one), which its brightness then drew as a line round every tube (#10920).
+    @if(!NVF_EYE && VERTEX_UVS_A && !PREPASS_PIPELINE && !TERRAIN_LAYER) if surface.emissive_rule.y > 0.0 { vin.uv = in.nvf_uv_inside; }
     // An additive shape's (z 2) by the power add_display takes back, so the stored value is
     // what the display-value sum adds: the sRGB curve's straight foot near black came back as
     // several grey levels, and a glow card ended in a step at its black outline (#9699).
@@ -1987,8 +2006,9 @@ fn nif_fragment(
         // The lit colour without the hot light, for the environment map's received-light
         // debug switch below.
         @if(!NIF_SURFACE_BLEND) let lit_rgb = out.color.rgb;
-        @if(!PREPASS_PIPELINE && !TONEMAP_IN_SHADER && !BLEND_MULTIPLY && !NVF_PHYSICAL_PBR) if glow_driven { out.color = vec4(glow_map_light(out.color.rgb, hot_e), out.color.a); } else { out.color = vec4(hot_light(out.color.rgb, hot_e), out.color.a); }
-        @if(!PREPASS_PIPELINE && !TONEMAP_IN_SHADER && !BLEND_MULTIPLY && NVF_PHYSICAL_PBR) out.color = vec4(out.color.rgb + select(hot_e, min(hot_e, vec3(GLOW_MAP_MAX)), glow_driven), out.color.a);
+        @if(!PREPASS_PIPELINE && !TONEMAP_IN_SHADER && !BLEND_MULTIPLY && !NVF_PHYSICAL_PBR) let glow_alpha = select(1.0, max(out.color.a, 0.01), (pbr_input.material.flags & STANDARD_MATERIAL_FLAGS_ALPHA_MODE_RESERVED_BITS) == STANDARD_MATERIAL_FLAGS_ALPHA_MODE_BLEND);
+        @if(!PREPASS_PIPELINE && !TONEMAP_IN_SHADER && !BLEND_MULTIPLY && !NVF_PHYSICAL_PBR) if glow_driven { out.color = vec4(glow_map_light(out.color.rgb, hot_e, glow_alpha), out.color.a); } else { out.color = vec4(hot_light(out.color.rgb, hot_e), out.color.a); }
+        @if(!PREPASS_PIPELINE && !TONEMAP_IN_SHADER && !BLEND_MULTIPLY && NVF_PHYSICAL_PBR) out.color = vec4(out.color.rgb + select(hot_e, min(hot_e, vec3(GLOW_MAP_PEAK)), glow_driven), out.color.a);
         // Environment map (nif_material.rs NifSurface::env, env_how; docs/spec-notes/nif.md
         // §6 "Window glass and environment maps", "Environment maps on other shapes"): the
         // cube read in the view direction reflected about the normal (`env_lookup`), × the scale × the

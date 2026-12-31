@@ -70,6 +70,8 @@ fn vertex(vertex_no_morph: Vertex) -> VertexOutput {
 
 @if(VERTEX_UVS_A)
     out.uv = vertex.uv;
+@if(VERTEX_UVS_A)
+    out.nvf_uv_inside = vertex.uv;
 @if(VERTEX_UVS_B)
     out.uv_b = vertex.uv_b;
 

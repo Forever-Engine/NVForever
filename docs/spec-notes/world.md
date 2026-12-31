@@ -1330,6 +1330,11 @@ byte, not needed yet) and 8 WATR records whose DATA holds an older 186-byte layo
   merges them into one white-cored line with an orange halo. The enhanced Bloom adds to the
   light glow instead of replacing it (and with it the HDR view and eye adaptation).
 
+  Since 2026-12-31 (#10920) the bright pass has a lower threshold, taken from every sample and
+  channel, a lower strength and a wider blur, so that a tube one pixel wide throws a halo in its
+  own colour: §8 "The halo of lit signs" has the pictures it is fitted to. What follows about the
+  bright pass is the history before that; a modifier's lower Bright Clamp still works as below.
+
   Settings since 2026-11-07 (#1540), fitted to the original's frames at 1280×720 with the
   street lights settled [engineering choice]: the light glow at 0.09 and no boost of its
   widest blur levels; the bright pass over 7, not 1, at 0.4 per unit of Bright Scale over 2
@@ -2563,7 +2568,7 @@ Textures2.bsa`, `Fallout - Misc.bsa`, DLC archives]:
   [tools/capture/driven_glow](../../tools/capture/driven_glow/README.md). Mean colour on the
   same pixels, from the same place at the same hour, unmodded [observed]:
 
-  | On the lamps | original | this rule |
+  | On the lamps | original | this rule, 2026-12-28 |
   |---|---|---|
   | Vault 21 gift shop's neon (`nv_giftshoplights.nif`, black × 2), 21:00 | (255, 175, 223) | (248, 155, 208) |
   | The Tops' panes (white × 0.7), 21:00 | (246, 235, 209) | (192, 171, 138) |
@@ -2574,9 +2579,9 @@ Textures2.bsa`, `Fallout - Misc.bsa`, DLC archives]:
   few pixels off between the two games, which lowers their mean here; in the middle of a pane
   both show white.
 
-  What such a shape hands to the light glow is held just under the bright pass's threshold
-  (6.75 against 7, `GLOW_MAP_MAX` in nif_material.wesl), as cut-out signs stay under it
-  [design]. White on the screen is about 18 at the tonemapper's input, so before the hold a
+  From 2026-12-28 to 2026-12-31 what such a shape hands to the light glow was held just under the
+  bright pass's threshold, whatever its colour [design]; since then only its part up to white is
+  ("The halo of lit signs", below). White on the screen is about 18 at the tonemapper's input, so before the hold a
   pane that only reached white threw the halo of a tube far over it. Around the gift shop's
   neon, main without the rule, before the hold, with it, and the original: 1-3 pixels out
   (51, 37, 43), (214, 101, 136), (161, 83, 111) and (103, 68, 72); 4-8 pixels out
@@ -2607,8 +2612,8 @@ Textures2.bsa`, `Fallout - Misc.bsa`, DLC archives]:
 
   The rule holds at every hour [observed, 2026-12-30: jobs of tools/capture/night_light, its
   `printed/compare.txt`]. Brightest 5 % of the saloon's "OPEN" sign, original / before / with it:
-  (200, 254, 250) / (193, 195, 152) / (213, 244, 206) at 12:00 and (210, 209, 207) /
-  (142, 127, 115) / (205, 185, 142) at 19:50. The saloon's windows, the Tops' and the Vault 21
+  (200, 254, 250) / (193, 195, 152) / (220, 240, 177) at 12:00 and (210, 209, 207) /
+  (142, 127, 115) / (204, 181, 141) at 19:50. The saloon's windows, the Tops' and the Vault 21
   sign, whose lights are out at noon, are the same with and without it there.
 
   Indoors [observed, 2026-12-30: job `indoors` of tools/capture/night_light, noon]: Vault 19's
@@ -2625,8 +2630,51 @@ Textures2.bsa`, `Fallout - Misc.bsa`, DLC archives]:
   xEdit's layout]. The original's picture of the Vault 21 sign at 21:00 is the same with the
   worldspace's own value set to 0, 0.75, 1.5 and 2.5, so the modifier's is the one in force
   [observed, 2026-12-30: job `sign` of tools/capture/night_light]. The sign's tubes have white
-  cores there, as with this rule, but also a strong red and yellow halo, which NVForever's glow
-  maps cannot throw while they are held under the light glow's threshold (`GLOW_MAP_MAX`): open.
+  cores there, as with this rule, and a strong red and yellow halo.
+
+  **The halo of lit signs** (#10920, 2026-12-31). In the original the tubes of the Vault 21 sign
+  are white in the middle; the halo round "Vault" is red, round "21" yellow, and round the edge of
+  the casino roof behind it orange [observed: job `sign` of tools/capture/night_light]. The tubes'
+  own texture times their light goes over white mostly in red (for "Vault") and in red and green
+  (for "21"), so the original seems to throw the halo from the light over white, in that light's
+  colour, and to clip only what it shows [hypothesis]. NVForever does the same for the glow maps
+  above (`glow_map_light`) [design]:
+
+  - A channel is held just under the bright pass up to white; what is over white is added to it and
+    feeds the pass. A pane that only reaches white throws no halo.
+  - The further over white a light is, the more the held part takes the light's own hue. A tube one
+    or two pixels wide is averaged with the dark round it before the tonemapper, which brought its
+    weaker channels out nearly as strong as the strongest: "Vault" was cream from across the Strip.
+  - The alpha of a blended shape is taken before the clipping. The sign's bulbs are half clear and
+    far over white; clipped first, they were yellow rings, where the original shows white dots.
+  - The glow map is read inside its triangle where that covers only part of a pixel (centroid
+    interpolation). The sign's texture has yellow beside the red, and anti-aliasing read past the
+    edge of the tube into it; without anti-aliasing the yellow line was gone [observed].
+
+  The numbers of the pass and of the rule are fitted to these signs together [design]. Mean
+  difference from the original over a sign and the dark round it, of 255 (lower is closer), at
+  21:00 [observed: `halo.py` of tools/capture/night_light, its `printed/halo.txt`]:
+
+  | Sign | main | with the rule |
+  |---|---|---|
+  | Vault, close up | 30.2 | 22.2 |
+  | 21, close up | 31.9 | 15.9 |
+  | casino roof edge, close up | 22.1 | 17.1 |
+  | The Tops sign, close up | 15.4 | 13.8 |
+  | Vault, from across the Strip | 18.8 | 16.1 |
+  | 21, from across the Strip | 21.9 | 19.8 |
+  | casino roof edge, from across the Strip | 18.3 | 15.0 |
+  | Lucky 38, from across the Strip | 6.7 | 5.4 |
+  | gift shop neon, from across the Strip | 14.1 | 9.5 |
+  | OPEN sign, the Prospector Saloon | 27.8 | 16.9 |
+  | window, the Prospector Saloon | 58.4 | 11.5 |
+
+  Left over: the bulbs of "Vault" are orange-yellow instead of white, the tubes a little thicker
+  than the original's from across the Strip, as anti-aliasing averages them before the tonemapper,
+  and the saloon's "OPEN" sign a little dimmer than with the rule before (still well ahead of
+  main). Under Physical lighting the sum itself is as before, but it now lies over the bright pass's
+  lower threshold, so the sign throws a coloured halo there too, where it had none; that was looked
+  at close up against main, not measured against the original. An HDR display was not tried.
 
   A controller that only holds a stored black emissive colour black counts as none (#3035,
   2026-12-30) [hypothesis]. Germantown's office ceiling lamp (`offrmlight02b.nif`, reference
