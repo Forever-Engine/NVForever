@@ -2776,14 +2776,28 @@ impl Game<'_> {
     /// alike; a Sorrow in it alone took up a White Leg's fight against the player
     /// (observed: fnvtool esm decode, a run of 2026-12-18)].
     pub fn kin_takes_no_side(&self, a: FormId, b: FormId) -> bool {
-        if !self.kin(a, b) {
+        // `Game::kin`'s own exceptions, then each actor's facts once, as the round keeps them
+        // while it keeps its hostility (`Game::kin_in_round`), else worked out here.
+        if a == b || self.as_player(a) == FormId::PLAYER_REF || self.as_player(b) == FormId::PLAYER_REF {
             return false;
         }
-        let (fa, fb) = (self.kin_facts(a), self.kin_facts(b));
-        if (fa.base.is_some() && fa.base == fb.base) || fa.fights == fb.fights {
-            return false;
+        let kept = self.detection_round.as_ref().filter(|r| r.hostile.is_some()).map(|r| (r.kin.get(&a), r.kin.get(&b)));
+        match kept {
+            Some((Some(fa), Some(fb))) => self.no_side_with(a, b, fa, fb),
+            _ => self.no_side_with(a, b, &self.kin_facts(a), &self.kin_facts(b)),
         }
-        fa.factions.iter().filter(|f| fb.factions.contains(f)).all(|f| self.data.divided_faction(*f))
+    }
+
+    /// [`Game::kin_takes_no_side`] from both actors' facts. All of it only reads, so the
+    /// order of the questions is free: whether just one of the two has a faction that names
+    /// reactions costs nothing and says no for most pairs (allies in a battle are usually
+    /// both of a faction with enemies); whether they are kin at all compares every faction
+    /// of the one with every faction of the other, both ways, and comes last.
+    fn no_side_with(&self, a: FormId, b: FormId, fa: &KinFacts, fb: &KinFacts) -> bool {
+        fa.fights != fb.fights
+            && !(fa.base.is_some() && fa.base == fb.base)
+            && fa.factions.iter().filter(|f| fb.factions.contains(f)).all(|f| self.data.divided_faction(*f))
+            && self.kin_with(a, b, fa, fb)
     }
 
     fn kin_with(&self, a: FormId, b: FormId, fa: &KinFacts, fb: &KinFacts) -> bool {
