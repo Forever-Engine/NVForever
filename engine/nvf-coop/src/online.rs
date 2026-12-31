@@ -1240,7 +1240,8 @@ impl Online {
     }
 
     /// Leaving: the service is told (a host's lobby ends) and the router's port is closed:
-    /// the packet that closes it, to send from the game's IPv4 socket.
+    /// the PCP/NAT-PMP packet that closes it, to send from the game's IPv4 socket (UPnP is
+    /// removed asynchronously on a best-effort basis; its finite lease expires it).
     pub fn bye(&mut self) -> Option<(SocketAddr, Vec<u8>)> {
         match &mut self.side {
             Side::Host { client: Some(c), .. } => c.bye(),
