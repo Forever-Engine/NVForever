@@ -404,7 +404,7 @@ pub struct App {
     row_plugins: HashMap<String, Vec<String>>,
     /// Plugins loose at the top of the mods folder, from the last folder scan.
     loose_plugins: HashSet<String>,
-    overwrite_plugins: HashSet<String>,
+    overwrite_plugins: HashMap<String, PathBuf>,
     /// The plugin list's view: load order, or sorted by the Origin column.
     plugin_sort: PluginSort,
     /// How many plugins each mod contains.
@@ -997,9 +997,9 @@ fn loose_plugins(mods: &Path) -> HashSet<String> {
 /// and has it (`Origin::Off`). `Data` comes after the layers and before a folder that is off;
 /// `origin_of` adds it. No file is read here, so a folder turned on or off, or moved, costs
 /// nothing.
-fn plugin_origins(rows: &[ModRow], row_plugins: &HashMap<String, Vec<String>>, loose: &HashSet<String>, overwrite: &HashSet<String>) -> HashMap<String, Origin> {
+fn plugin_origins(rows: &[ModRow], row_plugins: &HashMap<String, Vec<String>>, loose: &HashSet<String>, overwrite: &HashMap<String, PathBuf>) -> HashMap<String, Origin> {
     let mut found: HashMap<String, Origin> = HashMap::new();
-    found.extend(overwrite.iter().cloned().map(|name| (name, Origin::Overwrite)));
+    found.extend(overwrite.keys().cloned().map(|name| (name, Origin::Overwrite)));
     let folders = |on: bool| rows.iter().rev().filter(move |r| r.on == on && !r.separator);
     for row in folders(true) {
         for key in row_plugins.get(&row.name).into_iter().flatten() {
@@ -1153,7 +1153,7 @@ impl App {
             origins: HashMap::new(),
             row_plugins: HashMap::new(),
             loose_plugins: HashSet::new(),
-            overwrite_plugins: HashSet::new(),
+            overwrite_plugins: HashMap::new(),
             plugin_sort: PluginSort::Load,
             folder_counts: HashMap::new(),
             folder_files: HashMap::new(),
@@ -5054,6 +5054,9 @@ impl App {
     }
 
     fn plugin_file(&self, name: &str) -> Option<PathBuf> {
+        if let Some(path) = self.overwrite_plugins.get(&name.to_ascii_lowercase()) {
+            return Some(path.clone());
+        }
         if let Some(folder) = self.plugin_home.get(&name.to_ascii_lowercase()) {
             if let Some(home) = &self.home {
                 let root = home.mods().join(folder);
@@ -7695,7 +7698,7 @@ mod tests {
         assert_eq!(loose, HashSet::from(["loose.esp".to_string()]));
         // The game's own lookup opens every plugin from where the column says, and no other.
         let same_as_the_game = |rows: &[ModRow]| {
-            let found = plugin_origins(rows, &listed, &loose, &HashSet::new());
+            let found = plugin_origins(rows, &listed, &loose, &HashMap::new());
             let mut layers: Vec<PathBuf> = rows.iter().filter(|r| r.on && !r.separator).map(|r| plugins::mod_content_root(&mods.join(&r.name))).collect();
             if let Some(root) = mods.parent() {
                 layers.push(root.join("overwrite"));

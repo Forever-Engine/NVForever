@@ -233,7 +233,9 @@ impl App {
         let mods = self.home.as_ref().map(|h| h.mods());
         let game = self.game();
         let elsewhere = |plugin: &str| {
-            mods.as_ref().and_then(|m| fnv_install::child_ci(m, plugin)).is_some_and(|p| p.is_file()) || game.as_ref().is_some_and(|g| g.data_file(plugin).is_some())
+            self.overwrite_plugins.contains_key(plugin)
+                || mods.as_ref().and_then(|m| fnv_install::child_ci(m, plugin)).is_some_and(|p| p.is_file())
+                || game.as_ref().is_some_and(|g| g.data_file(plugin).is_some())
         };
         let owned = only_in_off_folders(&self.plugin_home, &off, &self.plugin_folders, elsewhere);
         let Some(list) = self.mods.as_mut() else { return };

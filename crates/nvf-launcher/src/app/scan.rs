@@ -103,7 +103,7 @@ pub(crate) struct Scan {
     /// Rows whose folder is not there (name in lower case), with the plugins last recorded.
     pub gone: HashMap<String, Vec<String>>,
     pub loose: HashSet<String>,
-    pub overwrite: HashSet<String>,
+    pub overwrite: HashMap<String, PathBuf>,
     pub data_plugins: HashMap<String, PathBuf>,
     /// Every plugin in the mods folder or `Data`. Only a full scan reads it.
     pub present: Option<Vec<String>>,
@@ -226,7 +226,9 @@ pub(crate) fn scan_with_progress_and_rows(
     add(&|h| loose.hash(h));
     let mut overwrite = plugins::plugins_in_tree(&home.overwrite());
     overwrite.sort_by_key(|(_, path)| path.components().count());
-    out.overwrite = overwrite.iter().map(|(name, _)| name.to_ascii_lowercase()).collect();
+    for (name, path) in &overwrite {
+        out.overwrite.entry(name.to_ascii_lowercase()).or_insert_with(|| path.clone());
+    }
     let mut stamps: Vec<_> = overwrite.iter().map(|(_, path)| (path, file_stamp(path))).collect();
     stamps.sort();
     add(&|h| stamps.hash(h));
@@ -260,7 +262,7 @@ pub(crate) fn scan_with_progress_and_rows(
             return out;
         }
         out.precomputed_rows_key = Some(mod_rows_key(mod_rows));
-        let sources = resolve_precomputed_sources(mod_rows, &folder_plugin_paths, &overwrite, &loose_files, &out.data_plugins);
+        let sources = resolve_precomputed_sources(mod_rows, &folder_plugin_paths, &out.overwrite, &loose_files, &out.data_plugins);
         if let Some(p) = progress {
             p.total.store(sources.len(), Ordering::Relaxed);
             p.done.store(0, Ordering::Relaxed);
@@ -310,14 +312,11 @@ pub(crate) fn scan_with_progress_and_rows(
 fn resolve_precomputed_sources(
     mod_rows: &[ModRow],
     folder_plugin_paths: &HashMap<String, Vec<(String, PathBuf)>>,
-    overwrite: &[(String, PathBuf)],
+    overwrite: &HashMap<String, PathBuf>,
     loose_files: &[(String, PathBuf)],
     data_plugins: &HashMap<String, PathBuf>,
 ) -> HashMap<String, PathBuf> {
-    let mut sources: HashMap<String, PathBuf> = HashMap::new();
-    for (name, path) in overwrite {
-        sources.entry(name.to_ascii_lowercase()).or_insert_with(|| path.clone());
-    }
+    let mut sources = overwrite.clone();
     for row in mod_rows.iter().rev().filter(|r| r.on && !r.separator) {
         if let Some(listed) = folder_plugin_paths.get(&row.name.to_ascii_lowercase()) {
             for (name, path) in listed {
@@ -865,6 +864,7 @@ mod tests {
         let s = scan_with_progress_and_rows(&home, None, &[], Some(&[]), true, None);
         assert_ne!(s.print, before.print);
         assert_eq!(s.present.unwrap(), ["New.esp"]);
+        assert_eq!(s.overwrite["new.esp"], path);
         assert!(s.precomputed_masters.unwrap().0.contains("new.esp"));
         assert_eq!(super::super::master_sources(Some(&home.mods()), &[], &HashMap::new())["new.esp"], path);
         let _ = std::fs::remove_dir_all(root);
@@ -909,7 +909,7 @@ mod tests {
         data.insert("falloutnv.esm".into(), PathBuf::from("Data/FalloutNV.esm"));
         data.insert("loose.esp".into(), PathBuf::from("Data/Loose.esp"));
 
-        let got = resolve_precomputed_sources(&rows, &by_folder, &[], &loose, &data);
+        let got = resolve_precomputed_sources(&rows, &by_folder, &HashMap::new(), &loose, &data);
         assert_eq!(got.get("shared.esp"), Some(&PathBuf::from("high/Shared.esp")));
         assert_eq!(got.get("onlylow.esp"), Some(&PathBuf::from("low/OnlyLow.esp")));
         assert_eq!(got.get("loose.esp"), Some(&PathBuf::from("mods/Loose.esp")));
