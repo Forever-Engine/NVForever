@@ -11,9 +11,9 @@ timeout = 300
 expect = [
   { text = "combat: explosion MissileExplosion at", count = 1 },
   { re = 'shot fx: explosion meshes.effects.explosiongenericl01.nif: ', label = "its model is the one made ready" },
-  { re = 'shot fx: (?P<n>\d+) explosion models made ready before a blast', range = [1, 3], label = "made ready with no weapon in hand that names it" },
+  { re = 'shot fx: (?P<n>\d+) explosion models made ready before a blast', range = [5, 5], label = "made ready with no weapon in hand that names it" },
 ]
 forbid = [
   { re = 'pipeline \d+ asked: pbr_(opaque|alpha_blend)_mesh_pipeline', after = 'combat: explosion MissileExplosion at', label = "neither blast needs a pipeline nothing asked for before (three before #11090)" },
 ]
-note = "Placed by script, so no weapon in use brings the explosion: the common one stands in. The start's screen waits for every pipeline and stands long on the salted cache; the aids' clock starts when it comes down."
+note = "Placed by script, so no weapon in use brings the explosion: the five most shared models stand in, the missile's fifth. The start's screen waits for every pipeline and stands long on the salted cache; the aids' clock starts when it comes down."

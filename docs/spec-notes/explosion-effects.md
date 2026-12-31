@@ -85,8 +85,10 @@ Survey of the 76 files under `meshes\effects\` whose names hold "explosion", "im
 - **Ready before the first blast** (#11090) [design]: the same for explosions. A weapon in
   use brings its projectile's explosion: the model, the particle systems in its file (each
   drawn as a triangle of no size), its impacts and its scorch mark. For blasts no weapon
-  names (cars, barrels, scripts) the explosion of the model most EXPLs share stands in, as
-  explosions share their pipelines. It runs after the shots' things and never under a
+  names (cars, barrels, scripts) one explosion each of the five models most EXPLs share
+  stand in, as explosions share their pipelines. One is not enough: the most shared is the
+  frag grenade's, particles alone, and the next is empty; the missile's comes fifth [observed:
+  the EXPL records' MODL, counted]. It runs after the shots' things and never under a
   loading screen, which would wait for the pipelines. Without it the first blast with an
   empty pipeline cache asked for three pipelines, ready after 11, 181 and 744 ms, and the
   fireball was missing until then; with a filled cache they took 26 ms; the frag grenade

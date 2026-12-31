@@ -627,18 +627,27 @@ fn first_blast(forms: &fnv_combat::fx::FxForms, explosion: FormId, asked: &mut H
     out
 }
 
-/// The explosion that stands for those no weapon in use names (a car's, a barrel's, a
-/// script's): of the model the most explosions share, the one with the lowest FormID.
-/// Explosions share their pipelines, so one of them makes most others ready (#11090) [design].
-fn common_blast(forms: &fnv_combat::fx::FxForms) -> Option<FormId> {
+/// The explosions that stand for those no weapon in use names (a car's, a barrel's, a
+/// script's): one, the lowest FormID, for each of the [`COMMON_BLASTS`] models the most
+/// explosions share. Explosions share their pipelines, so these make most others ready
+/// (#11090) [design].
+fn common_blasts(forms: &fnv_combat::fx::FxForms) -> Vec<FormId> {
     let mut by_model: HashMap<String, (u32, FormId)> = HashMap::new();
     for (id, x) in &forms.explosions {
         let Some(m) = x.model.as_deref() else { continue };
         let e = by_model.entry(fnv_actor::resolve::mesh_path(m)).or_insert((0, *id));
         *e = (e.0 + 1, e.1.min(*id));
     }
-    by_model.into_values().max_by_key(|&(n, id)| (n, std::cmp::Reverse(id))).map(|(_, id)| id)
+    let mut most: Vec<(u32, FormId)> = by_model.into_values().collect();
+    most.sort_by_key(|&(n, id)| (std::cmp::Reverse(n), id));
+    most.into_iter().take(COMMON_BLASTS).map(|(_, id)| id).collect()
 }
+
+/// How many explosion models [`common_blasts`] names. The base game's two most shared have no
+/// sheet of their own (the frag grenade's is particles alone, the next is empty); the three
+/// after them have the fireballs. Five stand for 130 of its and its add-ons' 225 explosions
+/// with a model [observed: the EXPL records' MODL, counted].
+const COMMON_BLASTS: usize = 5;
 
 /// Have what the weapons in use draw at their first shot ready before it (module notes): the
 /// player's when it comes to hand, another actor's when it is drawn. One thing at a time, a
@@ -692,7 +701,7 @@ fn ready_shots(
     // Not under a loading screen, which would wait for their pipelines (`pipeline_gate`).
     let blasts = fx.to_ready.is_empty() && !loading.is_some_and(|l| l.active());
     if blasts && !std::mem::replace(&mut *common_asked, true) {
-        if let Some(x) = common_blast(&sfx.forms) {
+        for x in common_blasts(&sfx.forms) {
             fx.blasts.extend(first_blast(&sfx.forms, x, &mut fx.asked));
         }
     }
@@ -1326,7 +1335,7 @@ pub fn explosion_rotation(world_up: bool, turn: Option<[f32; 3]>, normal: Option
 }
 
 fn report(mut exit: MessageReader<AppExit>, fx: Res<ShotFx>) {
-    if exit.read().last().is_some() && fx.flashes + fx.projectiles + fx.no_model > 0 {
+    if exit.read().last().is_some() && fx.flashes + fx.projectiles + fx.no_model + fx.explosions > 0 {
         info!(
             "shot fx: {} muzzle flashes ({} with a light), {} projectile models drawn, {} projectiles without a model, {} shell casings, {} impact effects, {} explosions, {} casing knocks heard",
             fx.flashes, fx.lights, fx.projectiles, fx.no_model, fx.casings, fx.impacts, fx.explosions, fx.casing_knocks
@@ -1419,11 +1428,15 @@ mod tests {
         set[1] = Some(FormId(1));
         forms.impact_sets.insert(FormId(10), set);
         let blast = |m: Option<&str>| ExplosionFx { model: m.map(str::to_string), impact_dataset: Some(FormId(10)), ..Default::default() };
-        assert_eq!(common_blast(&forms), None);
+        assert!(common_blasts(&forms).is_empty());
         for (id, m) in [(30, Some("effects\\nuke.nif")), (31, Some("effects\\fire.nif")), (33, Some("Effects\\Fire.nif")), (32, None), (34, None), (35, None)] {
             forms.explosions.insert(FormId(id), blast(m));
         }
-        assert_eq!(common_blast(&forms), Some(FormId(31)));
+        assert_eq!(common_blasts(&forms), [FormId(31), FormId(30)]);
+        for id in 40..50 {
+            forms.explosions.insert(FormId(id), blast(Some(&format!("effects\\{id}.nif"))));
+        }
+        assert_eq!(common_blasts(&forms).len(), COMMON_BLASTS);
         let path = fnv_actor::resolve::mesh_path;
         let mut asked = HashSet::new();
         assert_eq!(first_blast(&forms, FormId(31), &mut asked), [ToReady::Blast(path("effects\\fire.nif")), ToReady::Impact(path("effects\\dirt.nif"))]);
