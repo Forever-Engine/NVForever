@@ -96,6 +96,10 @@ fn passes(world: &World, r: &SaveRequest) -> bool {
 /// Before the saves asked for are made: those a mod's rules refuse are taken out, and the
 /// mod's own goes in.
 pub(super) fn apply_rules(world: &mut World) {
+    // Nothing of this without the save plugin's own state.
+    if !world.contains_resource::<ExitSaves>() || !world.contains_resource::<SaveConfig>() {
+        return;
+    }
     let Some(blocked) = rules(world, |r| r.blocked().map(str::to_string)) else { return };
     if let Some(text) = blocked {
         let all = std::mem::take(&mut world.resource_mut::<SaveQueue>().0);
@@ -262,8 +266,11 @@ pub fn before_quitting(world: &mut World) {
 
 /// A save is back in the game: remembered when it is an exit save.
 pub(super) fn loaded(world: &mut World, path: &Path) {
+    if !world.contains_resource::<ExitSaves>() {
+        return;
+    }
     let file = path.file_name().and_then(|n| n.to_str()).map(str::to_string);
-    if let (Some(dir), Some(file)) = (world.resource::<SaveConfig>().dir.as_deref(), file.as_deref()) {
+    if let (Some(dir), Some(file)) = (world.get_resource::<SaveConfig>().and_then(|c| c.dir.as_deref()), file.as_deref()) {
         fnv_save::exit_save::arrived(dir, file);
     }
     let Ok(header) = fnv_save::read_header(path).map(|f| f.header) else { return };
@@ -378,6 +385,7 @@ mod tests {
             .init_resource::<SaveLog>()
             .init_resource::<SaveWrites>()
             .init_resource::<ExitSaves>()
+            .init_resource::<crate::loading::Loading>()
             .add_message::<LoadRequest>()
             .add_message::<super::super::LoadRefused>()
             .add_message::<MainMenuRequest>()
