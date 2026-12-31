@@ -1069,7 +1069,20 @@ pub struct MenuKeys {
     sideways: bool,
     /// This frame's Esc is a controller's B (its back button in a menu), not Start.
     back: bool,
+    /// What the triggers and bumpers pressed this frame move an open "How many?" by
+    /// ([`Self::amount_percent`]).
+    amount: i32,
 }
+
+/// What a controller's bumpers and triggers move "How many?" by, in percent of the most it
+/// can be: the right ones raise it, the left ones lower it [observed: #10070, the reporter's
+/// play of the original, in the crafting, selling and transferring boxes].
+const AMOUNT_BUTTONS: [(GamepadButton, i32); 4] = [
+    (GamepadButton::RightTrigger2, 25),
+    (GamepadButton::LeftTrigger2, -25),
+    (GamepadButton::RightTrigger, 10),
+    (GamepadButton::LeftTrigger, -10),
+];
 
 impl MenuKeys {
     /// Whether a controller's button or stick holds `k` down now.
@@ -1098,10 +1111,25 @@ impl MenuKeys {
         self.back
     }
 
+    /// What the controller's triggers and bumpers pressed this frame move an open "How
+    /// many?" by, in percent of the most it can be ([`AMOUNT_BUTTONS`]; 0: none pressed).
+    /// The keys they stand in for (Page Up, Page Down) are not the box's then
+    /// (`crate::menu::quantity_jump`).
+    pub fn amount_percent(&self) -> i32 {
+        self.amount
+    }
+
+    /// The menu keys of a frame in which a controller holds `held` and its bumpers and
+    /// triggers ask for `amount` percent, for tests.
+    #[cfg(test)]
+    pub(crate) fn with_amount(held: &[KeyCode], amount: i32) -> MenuKeys {
+        MenuKeys { held: held.to_vec(), amount, ..Default::default() }
+    }
+
     /// Menu keys whose Esc is (or is not) a controller's B, for tests.
     #[cfg(any(test, feature = "test-support"))]
     pub fn with_back(back: bool) -> MenuKeys {
-        MenuKeys { held: Vec::new(), back, sideways: false }
+        MenuKeys { back, ..Default::default() }
     }
 }
 
@@ -1176,7 +1204,8 @@ impl MenuPages<'_> {
         }
         let help = self.minigames.as_ref().is_some_and(|m| m.casino_help_open)
             || self.lockpick.as_ref().is_some_and(|b| b.0.as_ref().is_some_and(|s| s.help.is_some()))
-            // "How many?" over an item menu: the D-pad steps the amount, LT and RT by ten, A
+            // "How many?" over an item menu: the D-pad steps the amount, the triggers
+            // and bumpers by a share of the most (`AMOUNT_BUTTONS`), A
             // is Ok and B Cancel, its keys through the shared buttons, not the menu's own
             // (the container's D-pad changes the category) [design, #1827].
             || self.items.as_ref().is_some_and(|a| a.0.as_ref().is_some_and(|m| m.quantity.is_some()));
@@ -1367,6 +1396,7 @@ pub(crate) fn menu_keys(
     let in_menu = open.is_some();
     let mut want: Vec<KeyCode> = Vec::new();
     let mut sideways = false;
+    let mut amount = 0;
     if on {
         let at = open.unwrap_or_else(|| pages.at(top));
         // What `crate::key_repeat` needs of the menu, while `at` is in hand: whether a held
@@ -1386,6 +1416,7 @@ pub(crate) fn menu_keys(
                 }
             }
             if in_menu {
+                amount = AMOUNT_BUTTONS.iter().filter(|(b, _)| pads.iter().any(|g| g.just_pressed(*b))).map(|(_, p)| p).sum();
                 if let Some(s) = sticks.as_ref() {
                     stick_keys(stick_menu_keys(at, pages.wasd()), &pads.filter_sticks(s), &mk.held, &mut want);
                 }
@@ -1411,6 +1442,7 @@ pub(crate) fn menu_keys(
     }
     mk.held = want;
     mk.sideways = sideways;
+    mk.amount = amount;
 }
 
 /// The left stick's directions and the D-pad buttons they stand for in the menus that take

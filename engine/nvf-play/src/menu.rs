@@ -43,7 +43,9 @@
 //!   no `RefChanged`.
 //! - "How many?" (`model::Quantity`, drawn by `look::spawn_quantity` over any of these
 //!   menus, the Pip-Boy's inventory included): Left/Right (and the wheel) change the
-//!   amount by one, Page Up/Page Down by ten, Home/End go to 1 and the whole stack; A,
+//!   amount by one, Page Up/Page Down by ten, a controller's triggers by a quarter of the
+//!   most and its bumpers by a tenth, right up and left down ([`quantity_jump`]) [observed:
+//!   #10070], Home/End go to 1 and the whole stack; A,
 //!   Enter or Space is Ok, E or Esc Cancel [documented: the interface file's "A)" and
 //!   "E)"; the other keys are ours]. The meter takes a press and a drag, its arrows and
 //!   the two buttons a click. While it is open no other key of the menus or the Pip-Boy
@@ -1113,6 +1115,11 @@ impl PauseOver<'_> {
         self.paused.as_ref().is_some_and(|p| p.0) || self.resumed.as_ref().is_some_and(|t| t.taken())
     }
 
+    /// What the frame's keys and buttons jump the prompt by ([`quantity_jump`]).
+    fn quantity_jump(&self, keys: &ButtonInput<KeyCode>, most: i32) -> i32 {
+        quantity_jump(keys, self.pad.as_deref(), most)
+    }
+
     fn esc_is_back(&self) -> bool {
         self.pad.as_ref().is_some_and(|p| p.esc_is_back())
     }
@@ -1159,6 +1166,19 @@ impl QuantityInput<'_> {
     }
 }
 
+/// What this frame's keys and buttons jump an open "How many?" of up to `most` by, in every
+/// menu that asks it: Page Up and Page Down ten [design: `model::QUANTITY_JUMP`], and a
+/// controller's triggers and bumpers their share of the most (`model::quantity_share`), not
+/// the ten of the Page Up or Page Down they hold down in a menu [observed: #10070, the shares
+/// and which side raises]. A button held on jumps once [hypothesis: observer check
+/// 10070-how-many-on-a-controller].
+pub(crate) fn quantity_jump(keys: &ButtonInput<KeyCode>, pad: Option<&crate::pad::MenuKeys>, most: i32) -> i32 {
+    let typed = |k: KeyCode| keys.just_pressed(k) && !pad.is_some_and(|p| p.holds(k));
+    let ten = |k: KeyCode| if typed(k) { model::QUANTITY_JUMP } else { 0 };
+    let share = pad.map(|p| p.amount_percent()).filter(|&p| p != 0).map_or(0, |p| model::quantity_share(most, p));
+    share.saturating_add(ten(KeyCode::PageUp) - ten(KeyCode::PageDown))
+}
+
 /// The "How many?" prompt's keys, while it is open (see the module's notes).
 pub(crate) fn quantity_keys(
     keys: crate::pad::PageKeys,
@@ -1188,8 +1208,6 @@ pub(crate) fn quantity_keys(
         (cancel, Command::AmountCancel),
         (left, Command::AmountStep(-1)),
         (right, Command::AmountStep(1)),
-        (&[PageDown][..], Command::AmountStep(-model::QUANTITY_JUMP)),
-        (&[PageUp][..], Command::AmountStep(model::QUANTITY_JUMP)),
         (&[Home][..], Command::Amount(1)),
         (&[End][..], Command::Amount(i32::MAX)),
     ];
@@ -1197,6 +1215,11 @@ pub(crate) fn quantity_keys(
         if keys.any_just_pressed(k.iter().copied()) {
             out.write(MenuInput(c));
         }
+    }
+    let most = active.0.as_ref().and_then(|m| m.quantity.as_ref()).map_or(1, |q| q.max);
+    match input.under.quantity_jump(&keys, most) {
+        0 => {}
+        by => _ = out.write(MenuInput(Command::AmountStep(by))),
     }
 }
 
@@ -1478,7 +1501,8 @@ fn pipboy_sub_menu_picks(
     let item_mod = modding
         .and_then(|r| r.0.as_ref())
         .map(|s| {
-            let chosen = s.selected.checked_sub(1).and_then(|i| s.offer.choices.get(i)).map_or(s.offer.item, |c| c.item);
+            // The weapon with no mod to list [design: as when it had a row of its own].
+            let chosen = crate::pipboy::item_mod::chosen(s).map_or(s.offer.item, |c| c.item);
             MenuPicks { target: item(s.offer.item), selected: item(chosen) }
         })
         .unwrap_or_default();
@@ -2389,6 +2413,8 @@ mod wheel_hold_tests {
         assert_eq!(run_qty_key(false, KeyCode::ArrowLeft), vec![Command::AmountStep(-1)]);
         assert_eq!(run_qty_key(false, KeyCode::ArrowRight), vec![Command::AmountStep(1)]);
         assert_eq!(run_qty_key(false, KeyCode::KeyA), vec![Command::AmountOk]);
+        assert_eq!(run_qty_key(false, KeyCode::PageUp), vec![Command::AmountStep(model::QUANTITY_JUMP)]);
+        assert_eq!(run_qty_key(false, KeyCode::PageDown), vec![Command::AmountStep(-model::QUANTITY_JUMP)]);
         assert!(run_qty_key(false, KeyCode::KeyD).is_empty());
 
         // Enabled (bUseWASDAsArrowKeys): arrows still step -1/+1, KeyA/KeyD also step -1/+1, and Enter/Space confirm.

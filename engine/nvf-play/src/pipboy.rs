@@ -1358,7 +1358,7 @@ pub(crate) fn close_keys(
     prompt: Res<crate::menu::PromptKeys>,
     active: Res<crate::menu::ActiveMenu>,
     (pip, repair, modding): (Res<PipBoy>, Res<repair::PipRepair>, Res<item_mod::PipItemMod>),
-    (taken, pad): (Res<KeysTaken>, Option<Res<crate::pad::MenuKeys>>),
+    (taken, pad, stats): (Res<KeysTaken>, Option<Res<crate::pad::MenuKeys>>, Option<Res<stats::StatsView>>),
     mut menu: MessageWriter<crate::menu::MenuInput>,
 ) {
     let keys = keys.snapshot();
@@ -1373,9 +1373,16 @@ pub(crate) fn close_keys(
     // Esc elsewhere opens the pause menu over the Pip-Boy (`crate::pause`, [`esc_pauses`]);
     // a controller's B, which presses Esc in menus, still puts it away (#8986) [design].
     let back = keys.just_pressed(Escape) && pad.is_some_and(|p| p.esc_is_back());
+    // In STATS' limb mode B goes back to the body first (#10068, `stats::prepare`).
+    let back = back && !choosing_limb(&pip, stats.as_deref());
     if (keys.just_pressed(Tab) && !pip.live) || (back && !repair.is_open() && !modding.is_open()) {
         menu.write(crate::menu::MenuInput(crate::menu::model::Command::Close));
     }
+}
+
+/// Whether a controller is choosing among the limbs on the page shown ([`stats::StatsView`]).
+fn choosing_limb(pip: &PipBoy, stats: Option<&stats::StatsView>) -> bool {
+    pip.page == Page::Stats && pip.tab() == 0 && stats.is_some_and(|s| s.choosing_limb())
 }
 
 /// What [`esc_pauses`] reads.
@@ -1415,6 +1422,11 @@ pub(crate) fn keys(keys: crate::pad::PageKeys, prompt: Res<crate::menu::PromptKe
     let keys = keys.snapshot();
     use KeyCode::*;
     if taken.taken() || prompt.held(&active) || keys.any_just_pressed([Tab, Escape]) {
+        return;
+    }
+    // The tabs are dim and the stick is the limbs' [observed: #10068]; the triggers' pages wait
+    // too [hypothesis].
+    if choosing_limb(&pip, stats.as_deref()) {
         return;
     }
     for (k, p) in [(F1, Page::Stats), (F2, Page::Items), (F3, Page::Data)] {
