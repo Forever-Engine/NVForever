@@ -180,7 +180,7 @@ pub fn halves(pos: IVec2, size: UVec2, layout: Layout) -> [(IVec2, UVec2); 2] {
 
 /// Set in player 2's game (and kept by its restarts, `crate::handoff`): its window never
 /// takes the focus.
-pub const P2_ENV: &str = "NVF_SPLIT_P2";
+pub use nvf_platform::seams::P2_ENV;
 /// Set in player 1's game while split screen is on (kept by a load's restart): the secret of
 /// the lobby opened for player 2, so the new run opens it with the same one.
 const SECRET_ENV: &str = "NVF_SPLIT_SECRET";
@@ -1668,15 +1668,15 @@ struct PremadeData {
 fn start_p2(dir: &Path, (at, size): (IVec2, UVec2), game: Option<&PremadeData>) -> Result<std::process::Child, NotStarted> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let home = dir.join("p2-home");
-    std::fs::create_dir_all(home.join("saves")).map_err(|e| NotStarted::io(&home.join("saves"), e))?;
     let mine = fnv_install::EngineHome::user().ok_or_else(|| NotStarted::from("no home folder".to_string()))?;
     let theirs = fnv_install::EngineHome::new(&home);
+    std::fs::create_dir_all(theirs.saves()).map_err(|e| NotStarted::io(&theirs.saves(), e))?;
     // Player 2 plays with player 1's settings (the game's folder among them) and load order.
     let _ = std::fs::copy(mine.config_file(), theirs.config_file());
     if mine.plugins_file().is_file() {
         let _ = std::fs::copy(mine.plugins_file(), theirs.plugins_file());
     }
-    let made = premade_saves(&mine.saves(), &home, game)?;
+    let made = premade_saves(&mine.saves(), &theirs, game)?;
     let args = p2_args(&crate::command_line(), dir, (at, size));
     // What player 2's game writes before its log is up (a refused command line, a game
     // folder it cannot use) and its console after, where player 1's game can read it
@@ -1909,11 +1909,15 @@ struct Generated {
     body: Vec<u8>,
 }
 
-/// Writes `saves` into `dir` (each over its own last session's file), takes away those of
-/// the last session that are not among them ([`remove_stale`]), and touches nothing else:
-/// player 2's own saves in `dir` stay where they are. Errors if a stem is not a name a
-/// save may be written under, or does not carry [`GENERATED_PREFIX`].
-fn write_generated(dir: &Path, saves: &[Generated]) -> Result<(), NotStarted> {
+/// Writes `saves` into the saves folder of player 2's home `theirs` (each over its own last
+/// session's file), takes away those of the last session that are not among them
+/// ([`remove_stale`]), and touches nothing else: player 2's own saves there stay where they
+/// are. The folder is [`fnv_install::EngineHome::saves`], the one player 2's Load Game page
+/// lists: a nightly's is `saves\Nightly`, and characters written to plain `saves` never
+/// showed there. Errors if a stem is not a name a save may be written under, or does not
+/// carry [`GENERATED_PREFIX`].
+fn write_generated(theirs: &fnv_install::EngineHome, saves: &[Generated]) -> Result<(), NotStarted> {
+    let dir = &theirs.saves();
     if let Some(g) = saves.iter().find(|g| !g.stem.starts_with(GENERATED_PREFIX)) {
         return Err(format!("{}: not a reserved name", g.stem).into());
     }
@@ -1963,8 +1967,8 @@ fn remove_stale(dir: &Path, saves: &[Generated]) {
     }
 }
 
-/// Player 2's generated saves, in `<p2 home>\saves`: one per premade (`Premade - <Name>`:
-/// the premade's defaults on top of this game's newest save,
+/// Player 2's generated saves, in the saves folder of its home `theirs`: one per premade
+/// (`Premade - <Name>`: the premade's defaults on top of this game's newest save,
 /// `fnv_game::split_premade::premade_snapshot`) and a copy of player 1's current character
 /// (`Premade - Current character`: this game's newest save as it is; joining takes only
 /// the character, the world is the host's). They are fresh templates, rewritten each
@@ -1973,9 +1977,8 @@ fn remove_stale(dir: &Path, saves: &[Generated]) {
 /// Player 2's own saves in that folder (those its game made, including any made from these)
 /// are not touched: they show on the Load Game page beside the generated ones. Returns what
 /// was made, for the log.
-fn premade_saves(host_saves: &Path, p2_home: &Path, game: Option<&PremadeData>) -> Result<String, NotStarted> {
+fn premade_saves(host_saves: &Path, theirs: &fnv_install::EngineHome, game: Option<&PremadeData>) -> Result<String, NotStarted> {
     use fnv_game::split_premade::{premade_snapshot, resolve};
-    let saves = p2_home.join("saves");
     let Some(game) = game else { return Err("the game's data is not loaded yet".to_string().into()) };
     // The base of them all: this game's newest save, read once.
     let b = read_base(host_saves, &game.plugins)?;
@@ -2019,7 +2022,7 @@ fn premade_saves(host_saves: &Path, p2_home: &Path, game: Option<&PremadeData>) 
     let bytes = fnv_game::snapshot_serde::save_body_to_vec(&body).map_err(|e| e.to_string())?;
     made.push(format!("{} ({})", continue_stem(), h.player_name));
     out.push(Generated { stem: continue_stem(), header: h, shot: b.shot.clone(), body: bytes });
-    write_generated(&saves, &out)?;
+    write_generated(theirs, &out)?;
     Ok(made.join(", "))
 }
 
@@ -3519,10 +3522,10 @@ four
         Generated { stem: stem.into(), header, shot: Vec::new(), body: body.as_bytes().to_vec() }
     }
 
-    fn session(dir: &Path, tag: &str) {
+    fn session(home: &fnv_install::EngineHome, tag: &str) {
         let mut all: Vec<Generated> = ["Ranger", "Bruiser", "Talker", "Scout"].iter().map(|n| generated(&premade_stem(n), n, tag)).collect();
         all.push(generated(&continue_stem(), "Courier", tag));
-        write_generated(dir, &all).unwrap();
+        write_generated(home, &all).unwrap();
     }
 
     fn body_of(dir: &Path, stem: &str) -> Vec<u8> {
@@ -3531,9 +3534,11 @@ four
 
     #[test]
     fn generated_saves_are_written_and_player_2s_own_stay_across_sessions() {
-        let dir = std::env::temp_dir().join(format!("nvf-p2-saves-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        session(&dir, "one");
+        let root = std::env::temp_dir().join(format!("nvf-p2-saves-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let home = fnv_install::EngineHome::new(&root);
+        let dir = home.saves();
+        session(&home, "one");
         for n in ["Ranger", "Bruiser", "Talker", "Scout"] {
             assert_eq!(body_of(&dir, &premade_stem(n)), b"one", "{n}");
         }
@@ -3548,22 +3553,49 @@ four
             fnv_save::write(&to, &g.header, &g.shot, &g.body, false).unwrap();
         }
         // The next session rewrites the generated ones and leaves player 2's alone.
-        session(&dir, "two");
+        session(&home, "two");
         for n in own {
             assert_eq!(body_of(&dir, n), format!("mine {n}").as_bytes(), "{n} untouched");
         }
         assert_eq!(body_of(&dir, &premade_stem("Ranger")), b"two", "a fresh template");
         assert_eq!(body_of(&dir, &continue_stem()), b"two");
         assert!(!dir.join("old-saves").exists() && !dir.parent().unwrap().join("old-saves").exists());
-        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Each channel's build finds the characters in the folder its own Load Game page lists,
+    /// and leaves the other channels' files in the shared home alone.
+    #[test]
+    fn generated_saves_go_where_each_channels_load_page_lists_them() {
+        use nvf_build::Channel;
+        let root = std::env::temp_dir().join(format!("nvf-p2-channels-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let channels = [(Channel::Stable, "saves"), (Channel::Nightly, "saves/Nightly"), (Channel::Profiler, "saves/Profiler")];
+        let mut want: Vec<String> = ["Ranger", "Bruiser", "Talker", "Scout"].map(premade_stem).to_vec();
+        want.push(continue_stem());
+        want.sort();
+        for (channel, folder) in channels {
+            let home = fnv_install::EngineHome::new(&root).for_channel(channel);
+            session(&home, channel.as_str());
+            // The Load Game page's own list (`fnv_save::list` of the home's saves).
+            let mut listed: Vec<String> = fnv_save::list(&root.join(folder)).into_iter().map(|(p, _)| p.file_stem().unwrap().to_string_lossy().into_owned()).collect();
+            listed.sort();
+            assert_eq!(listed, want, "{channel:?}");
+        }
+        for (channel, folder) in channels {
+            assert_eq!(body_of(&root.join(folder), &continue_stem()), channel.as_str().as_bytes(), "{channel:?}: no other channel wrote over it");
+        }
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     /// A premade no longer offered goes from player 2's list; a save a player made under
     /// such a name, or over a generated one, stays.
     #[test]
     fn a_premade_no_longer_offered_loses_its_generated_save() {
-        let dir = std::env::temp_dir().join(format!("nvf-p2-stale-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let root = std::env::temp_dir().join(format!("nvf-p2-stale-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let home = fnv_install::EngineHome::new(&root);
+        let dir = home.saves();
         let there = |n: &str| fnv_save::path_of(&dir, &premade_stem(n)).unwrap().exists();
         let own = |n: &str| {
             let g = generated(&premade_stem(n), "Mine", "mine");
@@ -3571,7 +3603,7 @@ four
         };
         let with = |names: &[&str]| {
             let all: Vec<Generated> = names.iter().map(|n| generated(&premade_stem(n), n, "x")).collect();
-            write_generated(&dir, &all).unwrap();
+            write_generated(&home, &all).unwrap();
         };
         with(&["Ranger", "Medic", "Cook"]);
         own("Typed");
@@ -3579,7 +3611,7 @@ four
         with(&["Ranger"]);
         assert!(there("Ranger") && !there("Medic"), "the mod's premade is gone");
         assert!(there("Typed") && there("Cook"), "player 2's own saves stay");
-        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
@@ -3603,7 +3635,7 @@ four
         assert_eq!(sorted.len(), stems.len(), "no two generated saves share a name");
         // Never writes under a name outside the reserved prefix.
         let dir = std::env::temp_dir().join(format!("nvf-p2-reserved-{}", std::process::id()));
-        assert!(write_generated(&dir, &[generated("Save 1", "x", "")]).is_err());
+        assert!(write_generated(&fnv_install::EngineHome::new(&dir), &[generated("Save 1", "x", "")]).is_err());
         assert!(!dir.exists());
     }
 }

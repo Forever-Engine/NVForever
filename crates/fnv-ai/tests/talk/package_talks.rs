@@ -546,3 +546,92 @@ fn a_reset_ai_after_a_door_has_the_talk_again() {
     through_a_door(&mut s);
     assert!(run_until(&mut s, 10.0, |s| s.talks() == 2), "{:?}", s.events());
 }
+
+/// The end script of the one line of the elder's talk calls ResetAI on her, as each line of
+/// Honest Hearts' arrival does (#9673), and the periodic choice comes before the AI's next
+/// update: the talk that is over does not count as the talk of the package begun afresh, so
+/// she talks again. Before, the choice met the goal the script had just forgotten, and she
+/// said nothing more: the scene stood still, the player's controls held.
+#[test]
+fn a_reset_ai_by_the_talks_line_has_the_talk_again_whenever_the_choice_comes() {
+    let f = fixture();
+    let lines_over = |s: &Sim| s.game.events.iter().any(|e| matches!(e.kind, EventKind::LineEnded { info, .. } if info.0 == I_ELDER[0]));
+    let frame = |s: &mut Sim| {
+        s.game.tick();
+        s.game.update_package(ELDER);
+        s.ai.update(&mut s.game, &s.nav, 0.25);
+    };
+    // The frame the line ends in; the same game again has it in the same one.
+    let mut s = elder_sim(&f);
+    let last = (0..800).find(|_| {
+        frame(&mut s);
+        lines_over(&s)
+    });
+    let last = last.expect("the line ends");
+    let mut s = elder_sim(&f);
+    (0..last).for_each(|_| frame(&mut s));
+    assert!(s.game.in_actor_conversation(ELDER) && !lines_over(&s));
+    // As in the line's end script: the reset, then the talk is over, then the choice, then
+    // the AI.
+    call(&mut s, "ResetAI", ELDER, &[]);
+    frame(&mut s);
+    assert!(lines_over(&s));
+    (0..400).for_each(|_| frame(&mut s));
+    let said_first = said(&s).iter().filter(|l| **l == (ELDER, I_ELDER[0])).count();
+    // Once more, and no more than that.
+    assert_eq!((said_first, s.agent(R_ELDER).talk), (2, Some(Talking::Done)), "{:?} {:?}", said(&s), s.events());
+}
+
+// ---- a talk through a talking activator (#10301) ------------------------------------------
+
+/// The player's conversation with the doctor, held through `through`, is over.
+fn player_talk_ends(s: &mut Sim, through: Option<FormId>) {
+    use fnv_game::dialogue::Conversation;
+    s.game.dialogue = Some(Conversation { actor: DOCTOR, through, line: None, choices: Vec::new(), topic_list: false, lines: 1, then: None, ending: false });
+    assert!(s.game.end_dialogue());
+}
+
+/// The doctor out of the player's reach in another cell, in his Dialogue package at the
+/// player: one without conditions or a trigger location, a package to stand below it.
+fn doctor_elsewhere(f: &Fixture) -> Sim<'_> {
+    const ELSEWHERE: u32 = 0x9999;
+    let mut s = sim(f, R_DOCTOR, [300.0, 100.0, 0.0]);
+    s.game.set_actor_place(FormId(PLAYER), Some(FormId(ELSEWHERE)), [0.0; 3], 0.0).unwrap();
+    s.run(1.0);
+    assert_eq!((s.talks(), current(&s, DOCTOR)), (0, Some(P_DOCTOR_GREET)));
+    s
+}
+
+/// #10301: the player talks to him through an intercom, twice, then comes in: he is still in
+/// his package and opens the conversation himself. Chris Haversam of the REPCONN test site
+/// did [observed: p146_chris_after_both_intercoms_10301].
+#[test]
+fn a_talk_through_an_activator_leaves_the_actors_dialogue_package_to_come() {
+    let f = fixture();
+    let mut s = doctor_elsewhere(&f);
+    for _ in 0..2 {
+        player_talk_ends(&mut s, Some(FormId(R_STOOL)));
+        assert_eq!(current(&s, DOCTOR), Some(P_DOCTOR_GREET));
+        assert_eq!(s.game.extra[&DOCTOR].talked_package, None);
+        assert!(!s.game.extra[&DOCTOR].package_goal_met);
+        s.run(2.0);
+    }
+    s.player_to([300.0, 100.0, 0.0]);
+    assert!(run_until(&mut s, 10.0, |s| s.talks() == 1), "{:?}", s.events());
+    assert_eq!(s.game.dialogue.as_ref().map(|c| (c.actor, c.through)), Some((DOCTOR, None)));
+    // That talk, in person, is the package's: it is done, and does not come again.
+    s.run(60.0);
+    assert_eq!((s.talks(), s.game.extra[&DOCTOR].talked_package), (1, Some(FormId(P_DOCTOR_GREET))), "{:?}", s.events());
+}
+
+/// Talked to in person first, he has had his talk.
+#[test]
+fn a_talk_in_person_is_the_actors_dialogue_packages_talk() {
+    let f = fixture();
+    let mut s = doctor_elsewhere(&f);
+    player_talk_ends(&mut s, None);
+    assert_ne!(current(&s, DOCTOR), Some(P_DOCTOR_GREET));
+    s.player_to([300.0, 100.0, 0.0]);
+    s.run(30.0);
+    assert_eq!(s.talks(), 0, "{:?}", s.events());
+}

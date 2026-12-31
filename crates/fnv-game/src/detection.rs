@@ -304,7 +304,7 @@ impl Settings {
 
         let value = self.base_value + sound + visual + self.skill_mult * (detector_skill - target_skill);
         let cloaked = p.target_invisible;
-        Detection { cloaked, loud: s.action_sound > 0.0, target_sneaking: s.sneaking, value, band: self.band(value), attenuation: a, sound, visual, detector_skill, target_skill, seen: s.camera_sight.unwrap_or(seen), clear: s.line_of_sight, ambush_sighting: None }
+        Detection { cloaked, target_sneaking: s.sneaking, value, band: self.band(value), attenuation: a, sound, visual, detector_skill, target_skill, seen: s.camera_sight.unwrap_or(seen), clear: s.line_of_sight, ambush_sighting: None }
     }
 }
 
@@ -503,12 +503,9 @@ pub struct Detection {
     /// it ([`Game::greet_sight`]).
     pub clear: bool,
     /// The target's cloak takes its whole visual term away: all there is to it is its
-    /// noise and the detector's own skill. A hostile starts no fight over that
-    /// ([`Game::fights_cloaked`], #9149, #9881), and no search either unless it knows of
-    /// the target ([`Game::knows_of`]) or the target was [`Self::loud`].
+    /// noise and the detector's own skill. In plain view and not sneaking, being noticed is
+    /// enough for a fight with it (`crate::awareness`, `cloaked_in_the_open`, #10085).
     pub cloaked: bool,
-    /// The target made an action sound (a shot) in this measurement.
-    pub loud: bool,
     /// The target was sneaking ([`crate::joining`]).
     pub target_sneaking: bool,
     /// Where the target and trigger were when a waiting ambusher detected the target.
@@ -647,6 +644,12 @@ impl Game<'_> {
         self.player_sneak_seen().state()
     }
 
+    /// Whether `r` is cloaked: Invisibility or Chameleon at least 1, or another player whose
+    /// own game says so ([`Game::coop_cloaked`]). V.A.T.S. and the crosshair ask it (#10926).
+    pub fn is_cloaked(&mut self, r: FormId) -> bool {
+        self.coop_cloaked.contains(&r) || [INVISIBILITY, CHAMELEON].into_iter().any(|v| crate::functions::actor_value_capped(self, r, v) >= 1.0)
+    }
+
     /// Whether `actor` detects `target`, a player, that is cloaked: its search is then no
     /// `Caution` ([`Game::player_sneak_state`], [`Game::sneak_seen`]).
     pub(crate) fn detects_cloaked(&self, actor: FormId, target: FormId) -> bool {
@@ -741,7 +744,7 @@ impl Game<'_> {
             perception: capped(PERCEPTION, av(self, PERCEPTION)),
             night_eye: av(self, NIGHT_EYE) != 0.0,
             sneak: capped(SNEAK, av(self, SNEAK)),
-            invisible: av(self, INVISIBILITY) >= 1.0 || av(self, CHAMELEON) >= 1.0,
+            invisible: av(self, INVISIBILITY) >= 1.0 || av(self, CHAMELEON) >= 1.0 || self.coop_cloaked.contains(&r),
             armor_weight,
             armor_class,
             level: self.actor_level(r),
@@ -1138,17 +1141,17 @@ mod tests {
     }
 
     /// #9149: a cloak that takes the whole visual term away leaves the steps and the
-    /// detector's own skill, and a shot, which is marked.
+    /// detector's own skill.
     #[test]
     fn a_cloaked_target_is_marked_and_keeps_the_formulas_value() {
         let s = Settings::default();
         let boy = Pair { target_invisible: true, ..Pair::default() };
         let near_by = Situation { distance: 170.0, ..outdoors(100.0) };
         let still = s.evaluate(&boy, &near_by);
-        assert!(still.cloaked && !still.loud && still.band == Band::Noticed, "{still:?}");
+        assert!(still.cloaked && still.band == Band::Noticed, "{still:?}");
         assert!(s.evaluate(&boy, &Situation { running: true, moving: true, ..near_by }).cloaked);
         let shot = s.evaluate(&boy, &Situation { action_sound: 10.0, ..near_by });
-        assert!(shot.cloaked && shot.loud);
+        assert!(shot.cloaked && shot.value > still.value);
         assert!(!s.evaluate(&Pair::default(), &near_by).cloaked);
     }
 

@@ -89,6 +89,12 @@ mod bindings {
             "nvforever:api/events-v031@0.3.1": nvforever_codemod::v031::events_v031,
             "nvforever:api/audio-3d-ext@0.3.1": nvforever_codemod::v031::audio_3d_ext,
             "nvforever:api/spatial-query-ext@0.3.1": nvforever_codemod::v031::spatial_query_ext,
+            "nvforever:api/game-controls@0.3.1": nvforever_codemod::v031::game_controls,
+            "nvforever:api/player-melee@0.3.1": nvforever_codemod::v031::player_melee,
+            "nvforever:api/viewmodel@0.3.1": nvforever_codemod::v031::viewmodel,
+            "nvforever:api/ai-pursuit@0.3.1": nvforever_codemod::v031::ai_pursuit,
+            "nvforever:api/player-barrier@0.3.1": nvforever_codemod::v031::player_barrier,
+            "nvforever:api/player-weapons@0.3.1": nvforever_codemod::v031::player_weapons,
             "nvforever:api/world-sim-ext@0.3.1": nvforever_codemod::v031::world_sim_ext,
             "nvforever:api/actor-query@0.3.1": nvforever_codemod::v031::actor_query,
             "nvforever:api/render-ext@0.3.1": nvforever_codemod::v031::render_ext,
@@ -153,7 +159,7 @@ thread_local! {
 
 /// The manifest's API version as a comparable `(major, minor, patch)` tuple, so a
 /// check is "this version or newer" rather than a list a newer version falls
-/// through (#8471). Spellings are `0.1`, `0.2`, `0.3`, `0.3.1`, `0.4`.
+/// through (#8471). Spellings include `0.3.1`, `0.4` and `0.4.1`.
 fn api_version_tuple() -> (u32, u32, u32) {
     let v = nvforever_codemod::codemod::api_version();
     let mut parts = v.split('.');
@@ -178,7 +184,7 @@ fn is_v031_or_newer() -> bool {
 }
 
 fn is_v04() -> bool {
-    nvforever_codemod::codemod::api_version() == "0.4"
+    api_version_tuple() >= (0, 4, 0)
 }
 
 impl ScriptHost {

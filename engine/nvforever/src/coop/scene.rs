@@ -54,7 +54,9 @@
 //!
 //! - **Bodies hidden.** While a scene holds a player's movement and looking, an idle's
 //!   camera node drives its view or a script drives its camera, the other players' bodies
-//!   are not drawn on its screen ([`hide_players_in_scene`]).
+//!   are not drawn on its screen ([`hide_players_in_scene`]). While it listens in to another
+//!   player's conversation, that player's body is not drawn on its screen: the camera
+//!   stands at its eye ([`hide_speaker_while_listening`], `nvf_play::coop_listen`).
 //!
 //! Not shared: what the host's scripts put on or take from the host's player (story gear
 //! and checkpoints are the progress side's; [`SceneView::worn`] goes empty), and the
@@ -77,6 +79,7 @@ use nvf_coop::net::{self, Place, SceneView};
 use nvf_play::player::beside::{self, Beside, BesideHost};
 use nvf_play::loading::{Loading, TravelRequest};
 use nvf_play::player::Player;
+use fnv_extender::nvse_other::NvseOtherGame as _;
 use nvf_play::{Location, Travel};
 use std::collections::HashMap;
 
@@ -189,7 +192,9 @@ fn shared_modifiers(held: bool, active: &[(FormId, f64)], script: &std::collecti
 pub(super) fn scene_view(g: &fnv_game::Game, waiting: Option<(u32, Vec<u8>)>) -> SceneView {
     // Its scripts' locks only [design]: the host's own menus and the things it uses hold
     // the host alone. (On a host `coop_host_locks` is clear, so these are its own.)
-    let locks = lock_bits(g.controls_locked());
+    // Not an in-world mini-game's: every drinker at a contest holds its own controls and
+    // keeps its own mark.
+    let locks = lock_bits(g.scene_locks());
     // Held: every modifier on its screen; else those its scripts put there that end by
     // themselves (the REPCONN launch's RepconLaunch, RepRocketLaunch and RepconSwoop
     // flashes, with the players free), which the guests in the host's place show.
@@ -396,7 +401,10 @@ pub(super) fn step_beside(phys: &mut nvf_play::phys::PhysState, beside: &Beside)
     }
     let to = beside::choose(phys, beside).feet();
     phys.place_player(to, 60.0, 200.0);
-    Some(phys.player.as_ref().map_or(to, |c| c.feet))
+    let at = phys.player.as_ref().map_or(to, |c| c.feet);
+    // Where the host's script has the host is no fall for the guest either (#9615).
+    phys.put_by_game(at);
+    Some(at)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -550,6 +558,7 @@ pub(super) fn share_scene(
         if let Some(phys) = phys.as_deref_mut().filter(|p| p.player.is_some() && p.ready_at(host.feet)) {
             phys.place_player(host.feet, 60.0, 200.0);
             let feet = phys.player.as_ref().map_or(host.feet, |c| c.feet);
+            phys.put_by_game(feet);
             player.feet = feet;
             player.placed = Some(feet);
             player.heading = host.yaw;
@@ -646,7 +655,7 @@ pub(super) fn hide_players_in_scene(
     let why = (coop.is_host() || coop.is_guest())
         .then(|| {
             hidden_because(
-                game.map_or([false; 7], |g| g.controls_locked()),
+                game.map_or([false; 7], |g| g.scene_locks()),
                 in_slideshow(loc.as_deref(), sim.as_deref()),
                 driven.as_deref().is_some_and(|d| d.0),
                 game.is_some_and(|g| script_camera(&g.ui.camera)),
@@ -677,6 +686,35 @@ pub(super) fn hide_players_in_scene(
     let want = if why.is_some() { Visibility::Hidden } else { Visibility::Inherited };
     for mut v in &mut bodies {
         v.set_if_neq(want);
+    }
+}
+
+/// Hides the body of the player this one listens to, on this screen, while the listener's
+/// camera stands at that player's eye (`nvf_play::coop_listen::ListenCamera::last`, held while
+/// the zoom eases out; none without a zoom); after [`hide_players_in_scene`], which draws the others.
+pub(super) fn hide_speaker_while_listening(
+    cam: Option<Res<nvf_play::coop_listen::ListenCamera>>,
+    mates: Option<Res<nvf_play::coop_mates::SocialMates>>,
+    script: Option<Res<nvf_play::script::ScriptState>>,
+    mut bodies: Query<(&nvf_play::RefVisual, &mut Visibility), With<super::Puppet>>,
+    mut was: Local<Option<u32>>,
+) {
+    // A conversation of this player's own: its camera is its own, so nobody is hidden.
+    let own_talk = script.as_deref().and_then(|s| s.rt.as_ref()).is_some_and(|rt| rt.game.dialogue.is_some());
+    let speaker = cam.filter(|_| !own_talk).and_then(|c| c.last).map(|e| e.speaker);
+    let reference = speaker.zip(mates.as_deref()).and_then(|(id, m)| nvf_play::coop_social::mate(m, id)).map(|m| m.reference);
+    if *was != reference {
+        match reference {
+            Some(r) => info!("co-op listen: the speaker's body ({r:#010X}) hidden on this screen while listening"),
+            None => info!("co-op listen: the speaker's body drawn again"),
+        }
+        *was = reference;
+    }
+    let Some(r) = reference else { return };
+    for (v, mut vis) in &mut bodies {
+        if v.0 == r {
+            vis.set_if_neq(Visibility::Hidden);
+        }
     }
 }
 
@@ -1028,6 +1066,21 @@ mod tests {
         assert_eq!(summon_to(Place::Exterior(0x000D_A726), [10.0, 20.0, 30.0], 1.5), (0, 0x000D_A726, [10.0, 20.0, 30.0], 1.5));
     }
 
+    /// A drinking contest holds each drinker's own controls. It is no scene: the guest keeps
+    /// its own mark and the other drinkers stay drawn, unless a script holds the view too.
+    #[test]
+    fn a_drinking_contest_is_not_a_scene() {
+        let mut script = nvf_play::script::ScriptState::over_plugins(&[]);
+        let g = &mut script.rt.as_mut().unwrap().game;
+        g.other.alt_locks.insert(nvf_minigames::drink_contest::LOCK_KEY.into(), [true, true, true, false, true, true, true]);
+        assert!(scene_holds_view(g.controls_locked()), "the drinker itself is held");
+        assert_eq!(scene_view(g, None).locks, 0, "nothing is sent to the guests");
+        assert_eq!(hidden_because(g.scene_locks(), false, false, false), None, "the drinkers see each other");
+        g.player.controls_disabled = [true; 7];
+        assert_eq!(scene_view(g, None).locks, 0b111_1111);
+        assert_eq!(hidden_because(g.scene_locks(), false, false, false), Some("the scene holds the view"));
+    }
+
     #[test]
     fn lock_bits_round_trip() {
         let l = [true, false, true, false, false, false, true];
@@ -1071,6 +1124,19 @@ mod tests {
         // Facing east, the right is south (-Y).
         let f = beside_slot([0.0, 0.0, 0.0], std::f32::consts::FRAC_PI_2, 1);
         assert!(f[0].abs() < 1e-3 && (f[1] + BESIDE).abs() < 1e-3);
+    }
+
+    /// #9615: a guest brought to a host whom a script put far under the land is where the
+    /// game put it: the fall-through rule reads `placed_at`, the place it is put at.
+    #[test]
+    fn a_guest_put_beside_a_host_under_the_land_is_placed_there() {
+        let mut phys = nvf_play::phys::PhysState::default();
+        phys.space = nvf_play::phys::cells::Space::Interior(7);
+        phys.cells.insert(nvf_play::phys::cells::PhysCell::Interior(7), Default::default());
+        phys.place_player([0.0; 3], 60.0, 200.0);
+        let at = step_beside(&mut phys, &beside_host([1000.0, 2000.0, -31_000.0], 0.0, 1, &[])).expect("put there");
+        assert_eq!(at[2], -31_000.0);
+        assert_eq!(phys.placed_at, Some(at));
     }
 
     /// #9549: a host in a corridor narrower than the step, with a room behind each wall or
@@ -1149,5 +1215,41 @@ mod tests {
                 assert!((a[0] - b[0]).hypot(a[1] - b[1]) >= BESIDE - 1e-3);
             }
         }
+    }
+
+    #[test]
+    fn a_listener_does_not_see_the_speakers_body() {
+        use nvf_play::coop_listen::{Eye, ListenCamera};
+        use nvf_play::coop_mates::{Mate, SocialMates};
+        let mut app = App::new();
+        app.add_systems(Update, hide_speaker_while_listening);
+        let mate = |id: u8, reference: u32| Mate { id, name: format!("P{id}"), reference, here: true, ..Default::default() };
+        app.insert_resource(SocialMates { me: Some(0), interior: true, mates: vec![mate(1, 0xFF00_0001), mate(2, 0xFF00_0002)] });
+        app.init_resource::<ListenCamera>();
+        let speaker = app.world_mut().spawn((super::super::Puppet, nvf_play::RefVisual(0xFF00_0001), Visibility::Inherited)).id();
+        let other = app.world_mut().spawn((super::super::Puppet, nvf_play::RefVisual(0xFF00_0002), Visibility::Inherited)).id();
+        let vis = |app: &App, e: Entity| *app.world().get::<Visibility>(e).unwrap();
+        // Not listening: both drawn.
+        app.update();
+        assert_eq!((vis(&app, speaker), vis(&app, other)), (Visibility::Inherited, Visibility::Inherited));
+        // The camera at player 1's eye: its body hidden, the other's not.
+        let eye = Eye { speaker: 1, actor: FormId(0x0010_4C79), through: false, eye: [0.0; 3] };
+        app.world_mut().resource_mut::<ListenCamera>().now = Some(eye);
+        app.update();
+        assert_eq!(vis(&app, speaker), Visibility::Inherited, "listening without the zoom: this player's own camera, so the speaker is drawn");
+        app.world_mut().resource_mut::<ListenCamera>().last = Some(eye);
+        app.update();
+        assert_eq!((vis(&app, speaker), vis(&app, other)), (Visibility::Hidden, Visibility::Inherited));
+        // Held while the zoom eases out (the last eye only).
+        let mut cam = app.world_mut().resource_mut::<ListenCamera>();
+        cam.now = None;
+        cam.last = Some(eye);
+        app.update();
+        assert_eq!(vis(&app, speaker), Visibility::Hidden);
+        // Over: nothing hides it any more (the body itself is drawn by `hide_players_in_scene`).
+        app.world_mut().entity_mut(speaker).insert(Visibility::Inherited);
+        app.world_mut().resource_mut::<ListenCamera>().last = None;
+        app.update();
+        assert_eq!(vis(&app, speaker), Visibility::Inherited);
     }
 }

@@ -411,11 +411,16 @@ impl<'a> Game<'a> {
     /// function's `is_ok`, so the editor's debugger ([`Game::explain_topic`]) can never
     /// disagree with the game (docs/design/editor.md §14.3).
     pub(crate) fn line_verdict(&mut self, speaker: FormId, listener: Option<FormId>, info: FormId, says: Says) -> Result<Vec<CondResult>, Blocked> {
+        self.line_verdict_after(speaker, listener, info, says, false)
+    }
+
+    /// [`Game::line_verdict`]; with `spent`, as if a Say Once line had not been said yet.
+    fn line_verdict_after(&mut self, speaker: FormId, listener: Option<FormId>, info: FormId, says: Says, spent: bool) -> Result<Vec<CondResult>, Blocked> {
         let data = self.data;
         let dv = self.dialogue_view();
         let Some(def) = dv.info(&info) else { return Err(Blocked::NotALine) };
         let listener = listener.map(|l| self.conditions_target(l));
-        if def.say_once && self.said_once(info) {
+        if !spent && def.say_once && self.said_once(info) {
             return Err(Blocked::SaidOnce);
         }
         // Low / High Intelligence lines: for a dim player, and for one who is not
@@ -436,7 +441,9 @@ impl<'a> Game<'a> {
             return Err(Blocked::Speaker(s));
         }
         if let Some(q) = def.quest {
-            if !self.quests.get(&q).is_some_and(|s| s.running) {
+            // A save can hold a running quest that no plugin defines any more (deleted, or its
+            // plugin gone): its conditions, which said whose the line is, are gone too.
+            if !data.quests.contains_key(&q) || !self.quests.get(&q).is_some_and(|s| s.running) {
                 return Err(Blocked::QuestNotRunning(q));
             }
             // A list a script changed (One111's SetConditionFormThree… with −1, `crate::nvse_one111`).
@@ -464,7 +471,13 @@ impl<'a> Game<'a> {
         }
         // A list a script changed (One111's SetConditionFormOne…, `crate::nvse_one111`).
         let conds = self.condition_list(crate::ext_state::nvse_one111::ListKey::One(info), &def.conditions);
-        let r = self.eval_conditions(&conds, Some(speaker), listener, &format!("INFO {info}"));
+        let label = format!("INFO {info}");
+        // Co-op: listeners' skills count in this player's lines (`crate::coop_listen`).
+        let r = if listener == Some(FormId::PLAYER_REF) {
+            self.with_listen_boost(|g| g.eval_conditions(&conds, Some(speaker), listener, &label))
+        } else {
+            self.eval_conditions(&conds, Some(speaker), listener, &label)
+        };
         if crate::cond::combine_results(&r) {
             Ok(r)
         } else {
@@ -635,6 +648,71 @@ impl<'a> Game<'a> {
         }
     }
 
+    /// The topics the player could pick after the line `def` said under `topic`, as
+    /// [`Game::build_choices`] lists them (unsorted, no Goodbye added): the line's choices
+    /// and links, or, for a line without choices, those and the top-level topics and the
+    /// topics in `known` (the topics the player knows by then).
+    pub(crate) fn player_links_known(&self, topic: FormId, def: &InfoDef, known: &[FormId]) -> Vec<Link> {
+        let mut links = self.player_links(topic, def);
+        if def.choices.is_empty() {
+            let dv = self.dialogue_view();
+            // A topic the list has anyway is answered as the list answers it, not by its
+            // Link From lines alone.
+            links.retain(|l| !dv.top_level().contains(&l.topic) && !known.contains(&l.topic));
+            for &t in dv.top_level().iter().chain(known) {
+                if !links.iter().any(|l| l.topic == t) {
+                    links.push(Link { topic: t, from: None });
+                }
+            }
+        }
+        links
+    }
+
+    /// The lines `speaker` may answer the player with for `link` now, with no random
+    /// draw: every line of the group [`Game::select_choice_line`] picks among (`choice`;
+    /// for a greeting, [`Game::select_line`]'s), then each line of the topic `speaker`
+    /// said before that is held back only by Say Once, every other rule passing still (a
+    /// conversation already walked to there, `mark_said`).
+    pub(crate) fn player_link_lines(&mut self, speaker: FormId, link: Link, choice: bool) -> Vec<FormId> {
+        let data = self.data;
+        let dv = self.dialogue_view();
+        let listener = Some(FormId::PLAYER_REF);
+        let lines = data.lines_tried(link.topic);
+        let kept = |i: &FormId| dv.info(i).is_some_and(|d| link.takes_for_player(d));
+        let continues = |i: &FormId| dv.continues_chain_in(link.topic, i);
+        let lead = choice && link.from.is_none() && lines.iter().any(continues);
+        let mut out: Vec<FormId> = Vec::new();
+        'passes: for lead_only in [true, false] {
+            if lead_only && !lead {
+                continue;
+            }
+            let mut at = 0;
+            while at < lines.len() {
+                let end = group_end(&dv, &lines, at);
+                let group: Vec<FormId> = lines[at..end]
+                    .iter()
+                    .copied()
+                    .filter(|i| kept(i) && !(lead_only && continues(i)) && self.can_say_as(speaker, listener, *i, Says::Actor))
+                    .collect();
+                if !group.is_empty() {
+                    out = group;
+                    break 'passes;
+                }
+                at = end;
+            }
+        }
+        for &i in &lines {
+            if out.contains(&i) || !kept(&i) || !self.said.contains(&(speaker, i)) {
+                continue;
+            }
+            let spent = dv.info(&i).is_some_and(|d| d.say_once) && self.said_once(i);
+            if spent && self.line_verdict_after(speaker, listener, i, Says::Actor, true).is_ok() {
+                out.push(i);
+            }
+        }
+        out
+    }
+
     /// The speaker said the line: Say Once and Say Once a Day remember it per actor
     /// [documented: Category:Dialogue]; [`Game::can_say_as`] holds a Say Once line back
     /// from every actor once any has said it. `always` remembers every line
@@ -666,14 +744,25 @@ impl<'a> Game<'a> {
         self.response_seconds_voiced(crate::functions::base_of(self, speaker), self.speaker_voice_base(speaker), info, response)
     }
 
-    /// Seconds a whole line lasts: its responses one after another; a line without
-    /// responses lasts as long as an empty response.
+    /// Seconds a whole line lasts: its responses one after another, with a pause between
+    /// each two ([`Game::response_pause`], #9017); a line without responses lasts as long
+    /// as an empty response.
     pub fn line_seconds(&self, speaker: FormId, info: FormId) -> f64 {
         let n = self.dialogue_view().info(&info).map_or(0, |d| d.responses.len());
         if n == 0 {
             return self.response_seconds(speaker, info, 0);
         }
-        (0..n).map(|r| self.response_seconds(speaker, info, r)).sum()
+        let lengths: Vec<f64> = (0..n).map(|r| self.response_seconds(speaker, info, r)).collect();
+        crate::voice::said_seconds(&lengths, self.response_pause())
+    }
+
+    /// How long the response at `position` (in the order said) of a line holds the line:
+    /// its own length, and the pause after it when another response follows
+    /// ([`Game::response_pause`], #9017).
+    fn response_slot(&self, speaker: FormId, info: FormId, order: &[usize], position: usize) -> f64 {
+        let Some(&r) = order.get(position) else { return 0.0 };
+        let pause = if position + 1 < order.len() { self.response_pause() } else { 0.0 };
+        self.response_seconds(speaker, info, r) + pause
     }
 
     // ---- conversations -------------------------------------------------------------
@@ -840,6 +929,9 @@ impl<'a> Game<'a> {
             let first = choices[0].info;
             self.dialogue_serial = self.dialogue_serial.wrapping_add(1);
             let serial = self.dialogue_serial;
+            // This guest opens on services, before any line has offered choices.
+            // A listener change must not replay a line from an earlier visit.
+            self.listen_offered = None;
             self.dialogue = Some(Conversation { actor, through, line: None, choices, topic_list: true, lines: 0, then: None, ending: false });
             self.force_greeter = None;
             self.consume_wake_talk(actor);
@@ -944,11 +1036,8 @@ impl<'a> Game<'a> {
         self.mark_said(actor, info, true);
         let order = def.response_order();
         let seconds = self.line_seconds(actor, info);
-        let first = if skip == 0 {
-            order.first().map_or(seconds, |&r| self.response_seconds(actor, info, r))
-        } else {
-            order.get(skip).map_or(0.0, |&r| self.response_seconds(actor, info, r))
-        };
+        // The response's own time and the pause after it, when another follows (#9017).
+        let first = if skip == 0 && order.is_empty() { seconds } else { self.response_slot(actor, info, &order, skip) };
         self.emit(EventKind::LineStarted { speaker: actor, target: Some(FormId::PLAYER_REF), topic, info, seconds });
         self.cover_info(info);
         self.last_line_said = Some(info);
@@ -993,8 +1082,10 @@ impl<'a> Game<'a> {
         // A response's SOUN substitutes for recorded dialogue. Otherwise mirror
         // playback's own-then-fixed-speaker lookup, including the voice override.
         let voice_path = self.voice.as_ref().filter(|_| line.sound.is_none()).and_then(|voice| {
-            let placed = crate::functions::base_of(self, speaker);
-            let base = self.speaker_voice_base(speaker);
+            let (placed, base) = match self.speech.iter().find(|s| s.speaker == speaker && s.info == info) {
+                Some(s) => self.speech_bases(s),
+                None => (crate::functions::base_of(self, speaker), self.speaker_voice_base(speaker)),
+            };
             let own = match self.voice_override(base) {
                 Some(vt) => voice.response_path_in_voice(info, response, vt),
                 None => voice.response_path(info, response, base),
@@ -1003,6 +1094,7 @@ impl<'a> Game<'a> {
                 let fixed = def.speaker.filter(|f| Some(*f) != placed && Some(*f) != base)?;
                 voice.response_path(info, response, Some(fixed))
             })
+            .or_else(|| voice.response_path_in_voice(info, response, self.record_voice(placed, base, info)?))
         }).unwrap_or_default();
         use fnv_script::vm::XVal;
         self.dispatch_event("ITR:OnDialogueText", vec![
@@ -1147,8 +1239,8 @@ impl<'a> Game<'a> {
         while line.remaining <= 1e-9 {
             line.response += 1;
             match order.get(line.response) {
-                Some(&r) => {
-                    line.remaining += self.response_seconds(actor, line.info, r);
+                Some(_) => {
+                    line.remaining += self.response_slot(actor, line.info, &order, line.response);
                     // Response callbacks can query or change the active line.
                     if let Some(c) = self.dialogue.as_mut() {
                         c.line = Some(line.clone());
@@ -1297,6 +1389,10 @@ impl<'a> Game<'a> {
         let dv = self.dialogue_view();
         let Some(def) = dv.info(&info) else { return };
         if let Some(f) = self.next_follow_up(actor, def) {
+            // A guest's talk on the host: a companion's own line is that guest's to run.
+            if self.party_hold_companion_line(f) {
+                return;
+            }
             self.drop_held_greet();
             let skip = dv.info(&f).map_or(0, |fd| repeated_responses(def, fd));
             self.speak_from(actor, dv.info(&f).and_then(|d| d.topic).unwrap_or(FormId(0)), f, skip);
@@ -1313,6 +1409,9 @@ impl<'a> Game<'a> {
             c.choices = choices;
             c.topic_list = def.choices.is_empty();
         }
+        // Co-op: kept so the list can be built again when a listener comes or goes
+        // (`crate::coop_listen`).
+        self.listen_offered = Some((actor, topic, info));
         self.dialogue_transition();
     }
 
@@ -1360,11 +1459,12 @@ impl<'a> Game<'a> {
 
     /// The follow-up of `def` the actor says next in the player's conversation: the first
     /// it can say now, passing over Goodbye lines when `def` has choices
-    /// ([`Game::finish_line`], #964).
-    fn next_follow_up(&mut self, actor: FormId, def: &InfoDef) -> Option<FormId> {
+    /// ([`Game::finish_line`], #964). In a guest's talk on the host, a companion's own line
+    /// is one it can say when that guest may be given it ([`Game::party_line_sayable`]).
+    pub(crate) fn next_follow_up(&mut self, actor: FormId, def: &InfoDef) -> Option<FormId> {
         let dv = self.dialogue_view();
         let listener = Some(FormId::PLAYER_REF);
-        def.follow_ups.iter().copied().find(|&f| dv.info(&f).is_some_and(|fd| !fd.goodbye || def.choices.is_empty()) && self.can_say(actor, listener, f))
+        def.follow_ups.iter().copied().find(|&f| dv.info(&f).is_some_and(|fd| !fd.goodbye || def.choices.is_empty()) && self.party_line_sayable(actor, f).unwrap_or_else(|| self.can_say(actor, listener, f)))
     }
 
     /// Whether `def`, said by `actor` as a line of `topic`, ends the player's conversation
@@ -1695,7 +1795,7 @@ impl<'a> Game<'a> {
             Operand::Value(x) => Some(x),
             Operand::Global(g) => g.and_then(|g| self.world.global(FormId(g)).ok()).map(|v| v as f64),
         };
-        let have = self.condition_value(c, Some(FormId::PLAYER_REF), "dialogue challenge");
+        let have = self.with_listen_boost(|g| g.condition_value(c, Some(FormId::PLAYER_REF), "dialogue challenge"));
         (needed, Some(have), skill)
     }
 
@@ -1912,7 +2012,9 @@ impl<'a> Game<'a> {
         let diff_setting = crate::combat::setting(self, diff_gmst, diff_default);
         let difficulty_value = ((100.0 - diff_setting) / 100.0).max(0.0);
 
+        // Co-op: a listener's higher Speech and Charisma count (`crate::coop_listen`).
         let speech = crate::functions::actor::actor_value_capped(self, FormId::PLAYER_REF, crate::actor_values::SPEECH);
+        let speech = self.player_value_in_talk(crate::actor_values::SPEECH, speech);
         let speech_base = crate::combat::setting(self, "fSpeechChallengeSpeechBase", 50.0);
         let speech_mult = crate::combat::setting(self, "fSpeechChallengeMultiplier", 2.0);
         let speech_value = (((speech - speech_base) * speech_mult) / 100.0 + 1.0).max(0.0);
@@ -1926,6 +2028,7 @@ impl<'a> Game<'a> {
                 crate::actor_values::CHARISMA,
                 crate::functions::actor::actor_value(self, FormId::PLAYER_REF, crate::actor_values::CHARISMA).unwrap_or(5.0),
             );
+            let cha = self.player_value_in_talk(crate::actor_values::CHARISMA, cha);
             let char_offset = crate::combat::setting(self, "fDispTargetCharOffset", 5.0);
             let char_mult = crate::combat::setting(self, "fDispTargetCharMult", 10.0);
             let char_base = crate::combat::setting(self, "fDispTargetCharBase", 0.0);
@@ -2048,8 +2151,7 @@ impl<'a> Game<'a> {
             return;
         }
         let Some(line) = c.line.take() else { return };
-        let lengths = self.response_lengths(actor, info);
-        let later: f64 = def.response_order().iter().skip(line.response + 1).map(|&r| lengths.get(r).copied().unwrap_or(0.0)).sum();
+        let later = self.seconds_after_response(actor, info, line.response);
         self.speech.push(Speech {
             speaker: actor,
             target: Some(FormId::PLAYER_REF),
@@ -2067,7 +2169,10 @@ impl<'a> Game<'a> {
             look: LineLook::Both,
             response: line.response,
             force_subtitles: false,
+            local_subtitles: false,
+            remote_source: None,
             two_d: false,
+            speaks_as: None,
             end_ran: def.has(info_flag::RUN_IMMEDIATELY),
             remote: false,
             leads_on: false,
@@ -2103,7 +2208,8 @@ impl<'a> Game<'a> {
     }
 
     /// The player leaves the conversation. A line being said is cut off without its end
-    /// result script [hypothesis, as for a SayTo line that is cut]. Whether the game
+    /// result script [hypothesis, as for a SayTo line that is cut] and teaches none of its
+    /// Add Topics ([`Game::end_dialogue_as`]). Whether the game
     /// lets the player leave at any point is not modelled: the engine decides when to
     /// call this.
     pub fn end_dialogue(&mut self) -> bool {
@@ -2166,8 +2272,44 @@ impl<'a> Game<'a> {
         }
     }
 
+    /// The line being said is about to be cut by an end that is ours alone
+    /// ([`Game::end_dialogue_as`]): its Add Topics are learned all the same.
+    pub(crate) fn teach_cut_line(&mut self) {
+        if self.party.guest.is_some() {
+            return;
+        }
+        let Some(info) = self.dialogue.as_ref().and_then(|c| c.line.as_ref()).map(|l| l.info) else { return };
+        let adds = self.dialogue_view().info(&info).map(|d| d.add_topics.clone()).unwrap_or_default();
+        for t in self.player.topics.learn(&adds) {
+            tracing::info!("dialogue: {info}, cut off by the world, teaches its topic {t} all the same (#10550)");
+            self.emit(EventKind::TopicAdded { topic: t, by: Some(info) });
+        }
+    }
+
+    /// The conversation ends for `reason`. A line being said is cut: its end script does not
+    /// run, and its Add Topics are not learned [observed: the original, captures p213,
+    /// 2026-12-30: a talk with Veronica closed by CloseAllMenus during INFO 0x001467AB did not
+    /// offer its topic 0x0014679D in later talks, 2 of 2; #10550]. That a script's ForceFlee
+    /// closes one the same way is a [hypothesis].
+    ///
+    /// Where this game's world ends the talk ([`ended::BROKEN`]: a co-op player down or on a
+    /// loading screen, a seamless door that leaves the speaker behind), the line's Add Topics
+    /// are learned all the same: those ends are ours, so the player is not to lose the way
+    /// back by them [design; in the original's single player, moving 1,500 units off, a fight
+    /// and Tab did not end the talk, and the topic was learned, observed: the same captures].
+    /// Not in a co-op guest's talk the host runs, whose lines teach nothing here even when
+    /// they finish ([`Game::party_line_over`]).
     pub(crate) fn end_dialogue_as(&mut self, reason: &'static str) -> bool {
+        if reason == ended::BROKEN {
+            self.teach_cut_line();
+        }
         let Some(c) = self.dialogue.take() else { return false };
+        // Co-op: this game's own talk holds its actor no longer. Left to the engine's next
+        // telling, the actor counted as in another player's talk for a frame, and a talk cut
+        // short was taken for one it had had (#10678).
+        if !self.coop_talking_others.contains(&c.actor) {
+            self.coop_talking.remove(&c.actor);
+        }
         self.break_after_line = None;
         if reason == ended::BROKEN || reason == ended::COMBAT {
             self.keep_unanswered_line(c.actor);
@@ -2186,8 +2328,13 @@ impl<'a> Game<'a> {
         }
         self.emit(EventKind::DialogueEnded { actor: c.actor, reason, lines: c.lines });
         self.jip_menu_event("menuclose", crate::game::menus::DIALOGUE);
-        // Its Dialogue package is done with the conversation (#6807).
-        self.let_go_talked_package(c.actor);
+        // Its Dialogue package is done with the conversation (#6807), unless that went
+        // through a talking activator (#10301) or the world cut it short (#10678).
+        let cut = matches!(reason, ended::BROKEN | ended::COMBAT | ended::ACTOR_GONE);
+        if !(cut && self.offer_cut_talk_again(c.actor, c.through)) {
+            self.cut_talks.remove(&c.actor);
+            self.let_go_talked_package(c.actor, c.through);
+        }
         // A force greet held by the last line's end script ([`Game::hold_force_greet`]),
         // only when that line closed the conversation: not when the end script itself ended
         // it some other way (a ForceFlee after the StartConversation) [design]. Refusals (the
@@ -2289,11 +2436,15 @@ impl<'a> Game<'a> {
     /// The conversation between `speaker` and `target` is over (`reason`, after `lines`
     /// lines): said, and neither side is an AI conversation's talker any more
     /// ([`Game::ai_talkers`]), so a later talk the player has with either one cuts nothing
-    /// and the set does not grow with every chat that ended on its own (#9090).
+    /// and the set does not grow with every chat that ended on its own (#9090). Both choose
+    /// their packages now ([`Game::choose_package_next`], #10481).
     pub(crate) fn actor_conversation_ended(&mut self, speaker: FormId, target: FormId, reason: &'static str, lines: u32) {
         self.ai_talkers.remove(&speaker);
         self.ai_talkers.remove(&target);
         self.emit(EventKind::ActorConversationEnded { speaker, target, reason, lines });
+        for a in [speaker, target] {
+            self.choose_package_next(a);
+        }
     }
 
     /// The HELLO line `speaker` would open a conversation with `target` with now (Link

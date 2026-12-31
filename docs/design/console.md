@@ -67,6 +67,11 @@ A statement is one script function call, spelled as script source spells it:
     design: `<line> >> <value>` / `<line> >> ran` reply format]. Bare declarations with
     no initializer (`int x`) reply `<line> >> ran`. Compile-mode selection happens before
     execution so a failing host call is never retried.
+  - A FormID in front of a dot (`104f0a.SetActorTiltAngle y 20`, `0x104f0a.…`,
+    `00104f0a.…`, a reference made during play too) names that reference here as it does
+    for the commands above; a console local or an Editor ID of the same spelling wins. A
+    name that is neither replies `unresolved name: <name>` (#10629) [design]. Scripts in
+    mods keep the compiler's own rules.
   - `eval <expression>` remains supported and shares the same persistent console locals
     and formatting: numbers, forms, quoted strings, and a bounded preview of up to 16
     array entries (nested arrays by ID) [design: 16-entry preview cap and non-recursive
@@ -186,8 +191,11 @@ the named ordinary lateral-clearance source handlers, or the engine's own words 
 `AdvLevel`, `bat`) and that no
 master script calls are counted by `console::unhandled_unused`. The test
 `registered_names_are_catalogue_console_commands` pins the two numbers: **33** in the
-wiki's "Console Functions" category, **90** others. Implementing one lowers a number
+wiki's "Console Functions" category, **53** others. Implementing one lowers a number
 there; a catalogue update that adds one raises it. Sorted (2026-10-31):
+
+A selected actor's LoopGroup uses the same numbered script dispatch as PlayGroup.
+The count and optional flag follow the group (activators.md §5, hypothesis).
 
 **Console functions players use**: all built (`cow`, `coe`, `saq`, `rdf`, `rat`, `zap`,
 `slpm`, `bat`, `tfow`, `temo`, `tlik`, `MFG`, `plm`, `clm`, `s1st`, `SetVel`; in the
@@ -207,7 +215,10 @@ menu words `delete`, `depth`, `front`, `iso`, `reload`, `stack`,
 `use`, `usz`, `visible` [hypothesis for each: from its catalogue summary; revisit one
 when a player or a capture campaign asks for it].
 
-**The other 75 before #5258** are script functions no master calls, many listed by the wiki as
+`TriggerHUDShudder` is accepted by name as a no-op in both scripts and the console,
+matching original FNV 1.4.0.525 ([HUD spec](../spec-notes/hud.md#triggerhudshudder)).
+
+**The other functions** are script functions no master calls, many listed by the wiki as
 unused in New Vegas (`ModPCSkill`, `GetFactionReaction`, …) or as conditions with an opcode
 (`GetGold`, …). `GetCurrentWeatherPercent`, `IsSnowing`,
 `IsPleasant` and `IsCloudy` now read the reported weather sample and are no longer
@@ -217,14 +228,18 @@ engine word. The expected source census was 33/90, then 33/85; 33/77 since #3615
 (2026-11-23) registered eight base-game functions players' games call (SameFaction,
 SameSex, HasFriendDisposition, GetFatiguePercentage, GetTimeDead, GetLastHitCritical,
 GetIsObjectType, GetVampire); 33/76 since #3787 registered SameSexAsPC; 33/75 since
-`ModScale` was wired through `functions::objects::handles_source` and `console::registry`. All four console controls,
+`ModScale` was wired through `functions::objects::handles_source` and `console::registry`, and 33/73 before #5258 since `DuplicateAllItems` was wired through `functions::items::handles_source` and `console::registry`. All four console controls,
 including that census, passed in hosted checkout `098f6d07` (parents `72b385a5`,
 `c7aa2c76`; [run](https://github.com/LootJunkieAzza/NVForever/actions/runs/44168232041)).
 The two independent #5258 registrations, GetWindSpeed and GetIsPlayableRace, each
 lower the other-functions count by one, as do GetArmorRatingUpperBody (#5444),
 GetWalkSpeed (#6306), ChallengeLocked (#5605), and IsContinuingPackagePCNear (#7376).
 IsActorEvil (#6397) and SameFactionAsPC (#8788) lower it by one too, and SameRace,
-SameRaceAsPC and GetPCIsClass (#9047) by three.
+SameRaceAsPC and GetPCIsClass (#9047) by three. `SetRigidBodyMass` lowers it
+by one through the named object and console handlers. Its command-map opcode
+0x1156 resolves to the same named call (see [physics](../spec-notes/physics.md#scripted-reference-mass)).
+`DuplicateNPCStats` (0x114F) and `LoopGroup` (0x1014) each lower the other-functions count by one more.
+`TriggerHUDShudder` (#10321) lowers it by one as a script and console no-op.
 Earlier partial results remain recorded in PR #2772. Native
 encoding remains unmeasured: [player source commands](../spec-notes/player-source-commands.md). Thirteen that Fallout 3's scripts call came
 off the list on 2026-11-03 (`functions::fo3`, Tale of Two Wastelands), and fourteen more

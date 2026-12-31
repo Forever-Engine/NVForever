@@ -71,7 +71,7 @@ struct WaterParams {
     // x = Bevy y of the plane the reflection texture shows, y = 1 when it is in use,
     // z = 1 when screen-space reflections stand in where it is not (enhanced graphics),
     // w = 1 when the texture is looked up by reflection_clip_from_world (another camera
-    // than the one the mirror follows draws water: a scope's lens, a picture-in-picture)
+    // than the one the mirror follows draws water: a code mod's, a picture-in-picture)
     reflection_plane: vec4<f32>,
     // ripple grid: game x, y of its corner, units per cell, height scale (0: none)
     ripple: vec4<f32>,
@@ -456,57 +456,66 @@ fn ssr(pos: vec3<f32>, R: vec3<f32>) -> SsrHit {
     @if(DEPTH_PREPASS) var t0 = 0.0;
     @if(DEPTH_PREPASS) var t = SSR_FIRST;
     @if(DEPTH_PREPASS) var stride = SSR_FIRST;
-    @if(DEPTH_PREPASS) for (var i = 0; i < SSR_STEPS; i++) {
+    @if(DEPTH_PREPASS) let near = view.clip_from_view[3][2];
+    // The march only finds the step that passes behind something; the rest of the work is
+    // after it. FXC (DX12 without dxcompiler.dll) unrolls a march that returns from inside
+    // the hit's block, for minutes, and then gives up with error X3511 (#10203).
+    @if(DEPTH_PREPASS) var i = 0;
+    @if(DEPTH_PREPASS) var found = false;
+    @if(DEPTH_PREPASS) for (; i < SSR_STEPS; i++) {
         let p = o + d * t;
         if p.z >= -1.0 {
-            return SsrHit(vec3(0.0), 0.0, 0.0);
+            break;
         }
         let clip = view.clip_from_view * vec4(p, 1.0);
         let uv = ndc_to_uv(clip.xy / clip.w);
         if any(uv < vec2(0.0)) || any(uv > vec2(1.0)) {
-            return SsrHit(vec3(0.0), 0.0, 0.0);
+            break;
         }
         let scene = prepass_utils::prepass_depth(vec4(view.main_pass_viewport.xy + uv * size, 0.0, 1.0), 0u);
         // Distance along the view axis of the ray's point and of the scene there
         // (reverse infinite z: distance = near / depth; the sky, depth 0, and the
         // first-person shapes are never hit: the ray passes on).
         let ray_z = -p.z;
-        let near = view.clip_from_view[3][2];
         let scene_z = select(1.0e9, near / scene, is_world_depth(scene));
         // Behind the scene, by less than a step's length (else it passed behind an object
         // it does not touch).
         if ray_z > scene_z && ray_z - scene_z < stride * 2.0 + 20.0 {
-            // Halve the last step four times.
-            var lo = t0;
-            var hi = t;
-            for (var k = 0; k < 4; k++) {
-                let m = 0.5 * (lo + hi);
-                let pm = o + d * m;
-                let cm = view.clip_from_view * vec4(pm, 1.0);
-                let um = ndc_to_uv(cm.xy / cm.w);
-                let sm = prepass_utils::prepass_depth(vec4(view.main_pass_viewport.xy + um * size, 0.0, 1.0), 0u);
-                if is_world_depth(sm) && -pm.z > near / sm {
-                    hi = m;
-                } else {
-                    lo = m;
-                }
-            }
-            let ph = o + d * hi;
-            let ch = view.clip_from_view * vec4(ph, 1.0);
-            if ch.w <= 0.0 {
-                return SsrHit(vec3(0.0), 0.0, 0.0);
-            }
-            let uh = ndc_to_uv(ch.xy / ch.w);
-            let c = textureSampleLevel(view_transmission_texture, view_transmission_sampler, transmission_uv(uh), 0.0).rgb;
-            // Smoothly feather near the picture's edges, toward the end of the march, and for
-            // rays turning back toward the camera.
-            let edge = min(min(uh.x, 1.0 - uh.x), min(uh.y, 1.0 - uh.y));
-            let trust = smoothstep(0.0, SSR_EDGE_FADE, edge) * (1.0 - smoothstep(0.6, 1.0, f32(i) / f32(SSR_STEPS))) * back_fade;
-            return SsrHit(c, trust, length(ph));
+            found = true;
+            break;
         }
         t0 = t;
         stride *= SSR_GROWTH;
         t += stride;
+    }
+    @if(DEPTH_PREPASS) if found {
+        // Halve the last step four times.
+        var lo = t0;
+        var hi = t;
+        for (var k = 0; k < 4; k++) {
+            let m = 0.5 * (lo + hi);
+            let pm = o + d * m;
+            let cm = view.clip_from_view * vec4(pm, 1.0);
+            let um = ndc_to_uv(cm.xy / cm.w);
+            let sm = prepass_utils::prepass_depth(vec4(view.main_pass_viewport.xy + um * size, 0.0, 1.0), 0u);
+            if is_world_depth(sm) && -pm.z > near / sm {
+                hi = m;
+            } else {
+                lo = m;
+            }
+        }
+        let ph = o + d * hi;
+        let ch = view.clip_from_view * vec4(ph, 1.0);
+        if ch.w <= 0.0 {
+            return SsrHit(vec3(0.0), 0.0, 0.0);
+        }
+        let uh = ndc_to_uv(ch.xy / ch.w);
+        let c = textureSampleLevel(view_transmission_texture, view_transmission_sampler, transmission_uv(uh), 0.0).rgb;
+        // Smoothly feather near the picture's edges, toward the end of the march, and for
+        // rays turning back toward the camera.
+        let edge = min(min(uh.x, 1.0 - uh.x), min(uh.y, 1.0 - uh.y));
+        let trust = smoothstep(0.0, SSR_EDGE_FADE, edge) * (1.0 - smoothstep(0.6, 1.0, f32(i) / f32(SSR_STEPS))) * back_fade;
+        return SsrHit(c, trust, length(ph));
     }
     return SsrHit(vec3(0.0), 0.0, 0.0);
 }
@@ -881,7 +890,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let R_level = normalize(vec3(R.x, max(R.y, 1.0e-3), R.z));
     let mirrored = pos + vec3(R_level.x, -R_level.y, R_level.z) * REFLECTION_SAMPLE_DISTANCE;
     // The texture holds the view of the camera the mirror follows (the main view). A
-    // camera with another projection or place (the 3D scope's lens, a picture in
+    // camera with another projection or place (a code mod's, a picture in
     // picture) looks it up by that view's matrix, passed in the material while one is
     // on (#5071); a point outside that view is not in the texture, and the sky or
     // the screen-space trace stands in.

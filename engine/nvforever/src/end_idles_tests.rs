@@ -411,11 +411,14 @@ fn talked_to_he_gets_up_but_his_own_line_does_not_raise_him() {
         look: fnv_game::game::LineLook::Both,
         response: 0,
         force_subtitles: false,
+        local_subtitles: false,
+        remote_source: None,
         two_d: false,
         end_ran: false,
         remote: false,
         leads_on: false,
         through: None,
+        speaks_as: None,
     };
     let mut s = Scene::lying();
     s.game().speech.push(line(None));

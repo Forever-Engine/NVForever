@@ -182,7 +182,15 @@ conditions are run on.
   starts at once, heard or not, and interrupts the line on the air, whose end script
   then does not run [design]. A call while the station is still saying a conversation's
   line is not taken [design: the NCR quest asks every ten seconds and its first line
-  lasts 12 s]. Afterwards a broadcasting station starts again from RadioHello, a silent
+  lasts 12 s]. Nor is a call on a station whose every transmitter is disabled, and it is
+  not kept for later: none of its lines' result scripts run (#10215) [hypothesis: the
+  station talks "like normal dialogue conversations", a disabled actor starts none
+  (documented: StartConversation), and a disabled station cannot be tuned to (documented:
+  PipBoyRadio); observer check 10215-disabled-station-conversation]. Before, Anchorage's Outcast signal, placed
+  Initially Disabled, talked within a minute of a new TTW game and its last line started
+  Aiding the Outcasts [observed: NVForever's log, #10215]. Not changed: the continuous
+  programme of a disabled station heard from a receiver (§8), and a conversation begun
+  before the station was disabled. Afterwards a broadcasting station starts again from RadioHello, a silent
   one falls silent [documented: "return to generating looping broadcasts as before"].
   A station that stops broadcasting finishes the line it is saying [design: some lines
   stop their own station in their begin script].
@@ -283,6 +291,29 @@ conditions are run on.
   (Tabitha's `CreatureUniqueTabitha` for her Black Mountain lines; the station has no
   voice type), else the station's [observed: `fnvtool voice line`]; a line with neither lasts its
   fitted text length in silence. Length from the Ogg headers (voice.md §5).
+- MP3 length [design, #10087]. After the Ogg and WAV header check, open a
+  `.mp3` (case insensitive) as non-seekable for the length check alone. Use a
+  nonzero duration from the decoder. Count decoded samples if it has none, if
+  the file is too small to last that long (more than one second for each 1,000
+  bytes), or for any other extension. This keeps playback seekable and leaves
+  the path cache and the choice of mono sidecar alone.
+  [documented: [Rodio 0.22.2](https://docs.rs/rodio/0.22.2/src/rodio/decoder/symphonia.rs.html#107-112)
+  uses the time base and frame count. The
+  [builder](https://docs.rs/rodio/0.22.2/src/rodio/decoder/builder.rs.html#192-195)
+  turns seeking on when given a byte length.
+  [Symphonia 0.5.5](https://docs.rs/symphonia-bundle-mp3/0.5.5/src/symphonia_bundle_mp3/demuxer.rs.html#108-156)
+  can read a frame count from Xing, Info or VBRI even without seeking.
+  Without a tag it [estimates from early frame sizes](https://docs.rs/symphonia-bundle-mp3/0.5.5/src/symphonia_bundle_mp3/demuxer.rs.html#560-610)
+  only on a seekable source. A variable bitrate can skew that estimate.
+  Symphonia [subtracts the encoder delay and padding](https://docs.rs/symphonia-bundle-mp3/0.5.5/src/symphonia_bundle_mp3/demuxer.rs.html#120-133)
+  from the tag's count without a check, so a count of 0 can wrap round to an
+  enormous length. The lowest Layer III bitrate in `header.rs` below is 8 kbit/s,
+  or 1,000 bytes a second.]
+  [documented: the silent test frames use the MPEG-1 Layer III rates and sizes in
+  [header.rs](https://docs.rs/symphonia-bundle-mp3/0.5.5/src/symphonia_bundle_mp3/header.rs.html#110-219),
+  the sample and side information lengths in
+  [common.rs](https://docs.rs/symphonia-bundle-mp3/0.5.5/src/symphonia_bundle_mp3/common.rs.html#147-190)
+  and the tag fields in `demuxer.rs` above, `try_read_info_tag_inner` and `try_read_vbri_tag_inner`.]
 - Loudness [design]: the song SOUN's static attenuation (12.33 dB for the RNV songs
   looked at); DJ voice files at full level. By distance: the station's radio template,
   else the receiver's, else 150 / 1800 units (AMLRadio's), as `sfx::distance_gain`
@@ -310,7 +341,7 @@ conditions are run on.
   tuned to <station> playing <file> [from <s> s]`, `radio: <receiver> (<station>)
   switched on|off`, `radio: <receiver> (<station>) is destroyed: silent`,
   `radio: <station> starts a conversation (StartRadioConversation)`, `… ends its
-  conversation[: silent]`, `pipboy radio: …`, and at the end `radio summary: N receivers
+  conversation[: silent]`, `radio: <station> is disabled: StartRadioConversation not taken`, `pipboy radio: …`, and at the end `radio summary: N receivers
   heard, N songs started, N DJ lines, …; receivers switched N times, N on at exit (N
   more start on)` and `pipboy radio summary: …`.
 - Smoke test (CLAUDE.md): the Prospector Saloon with the jukebox switched off at 20 s
@@ -384,12 +415,15 @@ No texts are printed.
   attenuation, DJ lines at full level, as for receivers. The station's programme is the
   one its receivers play (§6).
 - **The music** (#3311): while the Pip-Boy plays its station (received here, the
-  Radio volume above 0, not held by the Esc menu, a line or song of the station tuned
-  heard above zero level now or within 8 s), the place's music
-  is turned down to silence and fades back in, where it has got to, when it stops;
-  static alone leaves the music alone, battle music still plays over the radio, and
-  world receivers do not turn the music down [hypothesis: observer check 266; design:
-  the 8 s hold; audio.md §13.2 item 9]. With Play Music off the Pip-Boy's songs are
+  Radio volume above 0, a line or song of the station tuned heard above zero level now
+  or within 8 s; also while the Esc menu has paused it), the place's music and battle
+  music are turned down to silence and fade back in, where they have got to, when it
+  stops; static alone leaves the music alone, and
+  world receivers do not turn the music down. The silence, in fights and the Esc menu
+  too, is the original's [observed: p320]; there the place's track then starts again from
+  its beginning, and the station goes on in the Esc menu, which pauses ours [observed:
+  p320]. The rest [hypothesis: observer check 266; design: the 8 s hold; audio.md §13.2
+  item 9]. With Play Music off the Pip-Boy's songs are
   silent (§6), so they do not count as heard here; the music is silent then anyway.
 - **Through a loading screen** (#8039): behind the screen of a travel (a door, fast
   travel, a script moving the player, a seamless door's black) the Pip-Boy goes on with
@@ -424,6 +458,13 @@ No texts are printed.
   only while on [documented: PipBoyRadio notes]. The masters call PipBoyRadio three
   times (Repcon's launch: 1, tune, 0) and PipBoyRadioOff once (before the ending
   slides) [observed].
+- **A co-op guest** (#6188, `nvf-play` `coop_audio.rs`, feature 5462) [design]: which
+  placed stations are enabled is the host's world's to say. The host sends the references
+  of up to 128 enabled transmitters, wherever they stand, on change and every 5 s. A
+  guest lists and tunes by that set and by its own position, by the range rules above.
+  Other references reach a guest by area, so a station placed in a cell no player enters
+  would never be told of otherwise. Until the host has said, or with a host without the
+  feature, a guest uses its own world's states as before.
 - Test aid `NVF_PLAY_TEST_RADIO` (`nvf-play` `radio.rs`) and smoke test (CLAUDE.md):
   at Goodsprings with Radio New Vegas and the NCR Emergency Radio enabled and its quest
   started, the Pip-Boy steps through Mojave Music Radio, a DLC station and back, then

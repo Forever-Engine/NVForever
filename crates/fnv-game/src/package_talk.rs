@@ -13,12 +13,25 @@
 //! What a script asks for outright is obeyed at once, as before: EvaluatePackage drops
 //! even a Must Complete package [documented: GECK wiki, EvaluatePackage].
 //!
+//! The end script of the talk's last line may ask for it too. The talk is over then, so the
+//! package is done first and its end script runs, as after a talk with the player
+//! ([`Game::let_go_talked_package`]) [hypothesis; before, the package was dropped with its
+//! end script never run; observer check 9508-package-talk-outlasts-its-condition].
+//!
+//! A line's end script may instead have the talk again (ResetAI, which forgets the met goal):
+//! the talk that ends with that line then says nothing of the package begun afresh
+//! ([`Game::finish_package_talks`]), which talks once more. Honest Hearts' arrival is told
+//! that way, one Say Once line for each time the package is taken up [observed:
+//! HonestHearts.esm, the end scripts of INFO 0x0101118A and 0x01011187, `fnvtool script
+//! decompile`] (#9673).
+//!
 //! Nobody is held for longer than the lines are said: whether the talk goes on is read
 //! from the lines themselves ([`Game::speech`]), so whatever ends or cuts them (a side
 //! dead or disabled, the player's talk with either) ends the hold too. A side that fights
 //! or that a script moved is not held at all.
 
-use crate::game::Game;
+use crate::data::InfoDef;
+use crate::game::{Game, Speech};
 use fnv_sim::FormId;
 
 /// A talk an actor's Dialogue package carries ([`Game::begin_package_talk`]).
@@ -29,6 +42,13 @@ pub(crate) struct PackageTalk {
     pub(crate) target: FormId,
     /// The topic of a Say To package's one line, which opens the talk.
     pub(crate) say_to: Option<FormId>,
+}
+
+/// Whether the talk between two actors that `s`'s line belongs to is over with it: a Goodbye
+/// line that leads nowhere ([`Game::next_conversation_line`]). What other lines lead to is
+/// known only once their end script has run.
+pub(crate) fn ends_the_talk(s: &Speech, line: &InfoDef) -> bool {
+    (s.conversation.is_some() || s.leads_on) && line.goodbye && line.choices.is_empty() && line.follow_ups.is_empty()
 }
 
 impl Game<'_> {
@@ -71,7 +91,10 @@ impl Game<'_> {
     /// between would leave a package whose condition the talk failed without its end, and
     /// an actor out of the loaded area is not told of at all. One that is dead, gone or
     /// whose AI is off, or that has another package by now, is left as it is; one a co-op
-    /// conversation holds waits for that to close ([`Game::in_player_conversation`]).
+    /// conversation holds waits for that to close ([`Game::in_player_conversation`]). One
+    /// that is to be taken up afresh (ResetAI in the last line's end script,
+    /// `RefExtra::ai_reset`) keeps the goal that forgot: met again here, before the AI had
+    /// begun it, it never talked again, or did, by which of the two came first (#9673).
     pub(crate) fn finish_package_talks(&mut self) {
         if self.package_talks.is_empty() {
             return;
@@ -79,10 +102,19 @@ impl Game<'_> {
         let over: Vec<FormId> = self.package_talks.keys().copied().filter(|a| !self.package_talks_on(*a) && !self.in_player_conversation(*a)).collect();
         for a in over {
             let Some(t) = self.package_talks.remove(&a) else { continue };
-            if self.extra.get(&a).and_then(|e| e.current_package) == Some(t.package) && self.present(a) && !self.is_dead(a) && !self.ai_off(a) {
+            let own = self.extra.get(&a).is_some_and(|e| e.current_package == Some(t.package) && !e.ai_reset);
+            if own && self.present(a) && !self.is_dead(a) && !self.ai_off(a) {
                 self.package_goal_met(a);
                 self.no_hold_after_talk(a);
             }
+        }
+    }
+
+    /// [`Game::finish_package_talks`] when the end script of a talk's last line is what runs
+    /// (EvaluatePackage, ResetAI).
+    pub(crate) fn finish_talks_of_last_line(&mut self) {
+        if self.last_line_ending {
+            self.finish_package_talks();
         }
     }
 

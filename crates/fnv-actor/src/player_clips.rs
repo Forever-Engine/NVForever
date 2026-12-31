@@ -343,6 +343,10 @@ pub fn attack_stem(attack: Option<&str>) -> String {
     }
 }
 
+/// The clip stem of a blocked blow's recoil (`1hmrecoil.kf`, `2hmrecoil.kf`, `h2hrecoil.kf`)
+/// [observed: the `_1stperson` and `_male` file lists, #10777].
+pub const RECOIL: &str = "recoil";
+
 /// Attacking with weapon `prefix` (`1hpattackright.kf`; `…is.kf` down the sights; melee
 /// and fists have `_a`/`_b` variants, `1hmattackright_a.kf`) [observed: the
 /// `_1stperson` and `_male` file lists]: sneaking first when crouched, then the sights
@@ -350,8 +354,16 @@ pub fn attack_stem(attack: Option<&str>) -> String {
 /// `attack` is [`attack_stem`]'s result, or a melee swing's stem with its variant
 /// (`attackleft_b`, `fnv_combat::melee`): that form first, then the group's as above
 /// (`h2hattack5_b` falls back to `h2hattack5_a.kf`, `h2hattack6_a` to `h2hattack6.kf`).
+/// [`RECOIL`] is the stance's recoil clip or none: no attack stands in for it.
 pub fn attack_clips(stance: Stance, prefix: &str, attack: &str, sights: bool) -> Vec<String> {
     let mut out = Vec::new();
+    if attack == RECOIL {
+        if stance == Stance::Sneak {
+            out.push(format!("sneak{prefix}{attack}.kf"));
+        }
+        out.push(format!("{prefix}{attack}.kf"));
+        return out;
+    }
     let group = match attack.rsplit_once('_') {
         Some((g, "a" | "b")) => {
             if stance == Stance::Sneak {
@@ -377,6 +389,37 @@ pub fn attack_clips(stance: Stance, prefix: &str, attack: &str, sights: bool) ->
     let mut seen = std::collections::HashSet::new();
     out.retain(|c| seen.insert(c.clone()));
     out
+}
+
+/// The animation group of a weapon's clip, from its sequence's name (`AttackRightIS`,
+/// `ReloadA`; a melee form's ending off: `AttackLeft_B` is `AttackLeft`), else from its
+/// file's (`1hpattackright.kf`); `None` when neither names a weapon's group [observed: the
+/// sequence names of the base game's attack, reload, jam and block clips are the groups'
+/// names, fnvtool nif anim].
+pub fn weapon_group<'a>(sequence: &'a str, path: &'a str) -> Option<&'a str> {
+    let plain = |n: &'a str| n.split('_').next().unwrap_or(n);
+    if is_weapon_group(plain(sequence)) {
+        return Some(plain(sequence));
+    }
+    let file = path.rsplit(['\\', '/']).next().unwrap_or(path);
+    let stem = file.rsplit_once('.').map_or(file, |(s, _)| s);
+    (0..stem.len()).filter(|&i| stem.is_char_boundary(i)).map(|i| plain(&stem[i..])).find(|n| is_weapon_group(n))
+}
+
+/// Whether `name` is spelt as a weapon's animation group [documented: GECK wiki
+/// AnimGroups]: a file name may have the same words elsewhere (`1hp_jammer_attackleft.kf`,
+/// `roadblock`).
+fn is_weapon_group(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    let letter = |r: &str| r.len() == 1 && r.as_bytes()[0].is_ascii_lowercase();
+    let after = |w: &str| name.strip_prefix(w);
+    if let Some(r) = after("attack") {
+        return ["left", "right", "loop", "spin", "throw"].iter().any(|w| r.starts_with(w)) || r.starts_with(|c| ('3'..='9').contains(&c)) || r.ends_with("power");
+    }
+    after("reload").is_some_and(|r| letter(r.strip_suffix("start").unwrap_or(r)))
+        || after("jam").is_some_and(letter)
+        || after("placemine").is_some_and(|r| r.is_empty() || ["2", "is", "up", "down"].iter().any(|w| r.starts_with(w)))
+        || matches!(&*name, "blockidle" | "blockhit" | "recoil")
 }
 
 /// Reloading weapon `prefix` with WEAP reload animation `reload` (`ReloadA` →
@@ -625,10 +668,31 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_weapon_clip_names_its_group() {
+        let g = weapon_group;
+        assert_eq!(g("AttackRightIS", "x.kf"), Some("AttackRightIS"));
+        assert_eq!(g("AttackLeft_B", r"meshes\characters\_male\1hmattackleft_b.kf"), Some("AttackLeft"));
+        assert_eq!(g("ReloadXStart", ""), Some("ReloadXStart"));
+        // A mod's clip whose sequence has a name of its own: its file's.
+        assert_eq!(g("MyShot", r"meshes\x\1hpAttackRight_fast.kf"), Some("AttackRight"));
+        assert_eq!(g("", "h2hblockhit.kf"), Some("blockhit"));
+        assert_eq!(g("Equip", "1hpequip.kf"), None);
+        // The same words elsewhere in the names.
+        assert_eq!(g("Roadblock", r"meshes\x\1hp_roadblock_reloada.kf"), Some("reloada"));
+        assert_eq!(g("", "1hp_jammer_attackleft.kf"), Some("attackleft"));
+        assert_eq!(g("Jammer Shot", "2hrattackrightis.kf"), Some("attackrightis"));
+        assert_eq!(g("PlaceMine2IS", ""), Some("PlaceMine2IS"));
+        assert_eq!(g("AttackCustom1Power", ""), Some("AttackCustom1Power"));
+        assert_eq!(g("\u{e9}", "\u{e9}\u{e9}.kf"), None);
+    }
+
+    #[test]
     fn attack_and_reload_clips() {
         assert_eq!(attack_stem(Some("AttackLoop")), "attackloop");
         assert_eq!(attack_stem(Some("DEFAULT")), "attackright");
         assert_eq!(attack_stem(None), "attackright");
+        assert_eq!(attack_clips(Stance::Stand, "1hm", RECOIL, false), ["1hmrecoil.kf"], "never an attack in its place");
+        assert_eq!(attack_clips(Stance::Sneak, "h2h", RECOIL, false), ["sneakh2hrecoil.kf", "h2hrecoil.kf"]);
         let c = attack_clips(Stance::Stand, "1hp", "attackright", true);
         assert_eq!(c[..3], ["1hpattackrightis.kf".to_string(), "1hpattackright.kf".to_string(), "1hpattackright_a.kf".to_string()]);
         let c = attack_clips(Stance::Stand, "h2h", "attack5_b", false);

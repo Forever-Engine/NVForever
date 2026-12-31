@@ -9,6 +9,7 @@ mod ai_choice;
 mod ai_cmd;
 mod ai_packages;
 mod ai_run;
+mod ai_ways;
 mod actor_furniture;
 mod actor_locomotion;
 mod actor_tri;
@@ -21,6 +22,7 @@ mod actor_values;
 mod actor_aid;
 mod actor_chargen;
 mod actor_creator;
+mod actor_facegen_maps;
 mod actor_weapons;
 mod actor_cmd;
 mod bsa_cmd;
@@ -51,6 +53,7 @@ mod phys_cmd;
 mod quest_sweep;
 mod save_cmd;
 mod script_cmd;
+mod script_empty_refs;
 mod sim_cmd;
 mod source;
 mod ui_cmd;
@@ -397,6 +400,24 @@ pub enum ActorCmd {
         lo: LoadOrderArgs,
         #[arg(long)]
         schema: PathBuf,
+    },
+    /// The FaceGen colour offsets computed from the `.egt` files against the game's own
+    /// ready-made colour maps per NPC (docs/spec-notes/actors.md §4.5): the error for each
+    /// count of modes added and each mode's share in the maps (fnv.actor.facegen_maps/1).
+    FacegenMaps {
+        #[command(flatten)]
+        lo: LoadOrderArgs,
+        #[arg(long)]
+        schema: PathBuf,
+        /// Compare the body maps instead of the face maps.
+        #[arg(long)]
+        body: bool,
+        /// Compare every n-th texel each way.
+        #[arg(long, default_value_t = 4)]
+        stride: usize,
+        /// List every NPC, not the 20 worst.
+        #[arg(long)]
+        per_npc: bool,
     },
     /// What the appearance loaders read, with observational statistics on templates,
     /// skeletons, races and FaceGen data (fnv.actor.forms/1).
