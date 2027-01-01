@@ -41,6 +41,8 @@ pub mod deck;
 pub mod deferred;
 pub mod drawn;
 mod loader;
+mod ground;
+pub use ground::{keep_ground, FEW_SQUARES};
 pub mod prepare;
 pub mod sinking;
 pub mod step_lift;
@@ -1015,6 +1017,14 @@ pub struct LoadCtx<'a> {
     pub data: Option<&'a GameData>,
 }
 
+/// The model a created reference collides with, the one it is drawn with: a missing
+/// mod-combination model leaves the plain one (#6087).
+fn created_collision_model(ctx: &LoadCtx, id: u32, s: &fnv_sim::world::RefState) -> Option<String> {
+    let original = ctx.sim.world.temporary_scene_base(s.base).map_or(s.base, |b| b.original);
+    let mods = ctx.data.map_or(s.extra.mods, |data| dropped::drawn_mods(ctx.d, original, s.extra.mods, |p| data.vfs.exists(p)));
+    dropped::created_model_path(ctx.d, &ctx.sim.world, s.base, Some(FormId(id)), mods)
+}
+
 /// Whether a placed reference is in the world now: not deleted in the plugins, and
 /// present for the simulation, whether or not it holds state for the reference (under an
 /// enable parent `World::is_enabled` ignores the reference's own Initially Disabled flag;
@@ -1852,12 +1862,32 @@ impl PhysState {
         Job { cell, refs, land, lands, surface: crate::smooth_terrain::spec(), poses: Vec::new(), scales: Vec::new(), models }
     }
 
+    /// The simulation's created references (dropped items) standing in `cell`, by FormID.
+    fn created_in(&self, ctx: &LoadCtx, cell: PhysCell) -> Vec<u32> {
+        let (space, world) = (self.space, self.worldspace);
+        ctx.sim
+            .world
+            .created()
+            // [design] The square first: every created reference of the save is asked for each
+            // cell put in, and nearly all stand elsewhere (the three tests only read).
+            .filter(|(_, s)| !matches!(cell, PhysCell::Exterior(x, y) if fnv_world::cell_of(s.pos[0], s.pos[1]) != (x, y)))
+            .filter(|(_, s)| dropped::present(s) && dropped::phys_cell(ctx.d.index, world, space, s) == Some(cell) && !fnv_game::ai::is_actor_base(ctx.sim.world.forms, s.base))
+            .map(|(id, _)| id.0)
+            .collect()
+    }
+
+    /// The models whose collision [`Self::add_created`] will ask for when `cell` goes in, each
+    /// once. Read these with the cell, before inserting its dropped items.
+    fn created_models(&self, ctx: &LoadCtx, cell: PhysCell) -> BTreeSet<String> {
+        self.created_in(ctx, cell).into_iter().filter_map(|id| ctx.sim.world.peek(FormId(id)).and_then(|s| created_collision_model(ctx, id, s))).collect()
+    }
+
     fn source(&self, ctx: &LoadCtx) -> Source {
         Source { d: *ctx.d, data: ctx.data.cloned(), models: self.models.clone(), params: self.world.params }
     }
 
     /// The work of preparing `cell`, to run on any thread.
-    fn work(&self, ctx: &LoadCtx, cell: PhysCell) -> loader::Work {
+    fn work(&self, ctx: &LoadCtx, cell: PhysCell, own: bool) -> loader::Work {
         let job = with_poses(self.job(ctx.d, cell), ctx.sim);
         #[cfg(test)]
         if let Some(fake) = self.fake {
@@ -1865,7 +1895,17 @@ impl PhysState {
             return Box::new(move || prepare::guarded_cell(cell, || fake(&job)));
         }
         let src = self.source(ctx);
-        Box::new(move || prepare::guarded_cell(cell, || prepare::cell(&src, &job)))
+        let at = ground::Wanted { world: self.worldspace, own };
+        let created = self.created_models(ctx, cell);
+        Box::new(move || {
+            if let Some(data) = &src.data {
+                for path in &created {
+                    // One that fails says so when its reference goes in.
+                    let _ = nvf_assets::guard::guarded(|| src.models.objects(data, path, &mut LoadTimes::default()));
+                }
+            }
+            prepare::guarded_cell(cell, || prepare::cell_with_ground(&src, &job, Some(at)))
+        })
     }
 
     /// Load one cell now, on this thread: terrain, then its references' collision by
@@ -1875,7 +1915,7 @@ impl PhysState {
             return;
         }
         self.loader.cancel(cell);
-        let p = self.work(ctx, cell)();
+        let p = self.work(ctx, cell, true)();
         self.insert(ctx, p);
     }
 
@@ -1888,12 +1928,12 @@ impl PhysState {
             return;
         };
         let start = Instant::now();
-        let work = cells::wanted((cx, cy)).into_iter().map(|(x, y)| self.work(ctx, PhysCell::Exterior(x, y))).collect();
+        let work = cells::wanted((cx, cy)).into_iter().map(|(x, y)| self.work(ctx, PhysCell::Exterior(x, y), (x, y) == (cx, cy))).collect();
         let ready = prepare::arrival(work);
         for cell in ready {
             self.insert(ctx, cell);
         }
-        debug!("physics: prepared and installed arrival collision in {:.1} ms", ms_since(start));
+        debug!("physics: prepared and installed arrival collision in {:.1} ms ({})", ms_since(start), ground::said());
     }
 
     /// Put a prepared cell into the world: water, terrain, then its references in the
@@ -1937,15 +1977,7 @@ impl PhysState {
         }
         // Dropped items: the simulation's created references standing in this cell
         // (FormIDs above every placed one, so the order stays by FormID).
-        let (space, world) = (self.space, self.worldspace);
-        let created: Vec<u32> = ctx
-            .sim
-            .world
-            .created()
-            .filter(|(_, s)| dropped::present(s) && !fnv_game::ai::is_actor_base(ctx.sim.world.forms, s.base) && dropped::phys_cell(d.index, world, space, s) == Some(cell))
-            .map(|(id, _)| id.0)
-            .collect();
-        for r in created {
+        for r in self.created_in(ctx, cell) {
             self.ref_cell.insert(r, cell);
             self.bump_ref_cell_or_created();
             with_collision += self.add_created(ctx, r) as usize;
@@ -2552,10 +2584,8 @@ impl PhysState {
     /// The model a created reference is drawn with, its base without the model mods'
     /// stand-in, and the model's collision objects; or what counts it as one without.
     fn created_objects(&mut self, ctx: &LoadCtx, id: u32, s: &fnv_sim::world::RefState) -> Result<(String, FormId, prepare::Objects), &'static str> {
-        // The model it is drawn with: a missing mod-combination model leaves the plain one (#6087).
         let original = ctx.sim.world.temporary_scene_base(s.base).map_or(s.base, |b| b.original);
-        let mods = ctx.data.map_or(s.extra.mods, |data| dropped::drawn_mods(ctx.d, original, s.extra.mods, |p| data.vfs.exists(p)));
-        let path = dropped::created_model_path(ctx.d, &ctx.sim.world, s.base, Some(FormId(id)), mods).ok_or("created_no_model")?;
+        let path = created_collision_model(ctx, id, s).ok_or("created_no_model")?;
         let data = ctx.data.ok_or("awaiting_collision")?;
         let mut times = LoadTimes::default();
         let read = self.models.objects(data, &path, &mut times);
@@ -3370,7 +3400,7 @@ impl PhysState {
         let own = self.cell_at(feet);
         for c in plan.load {
             if c != own || !underfoot_now {
-                let work = self.work(ctx, c);
+                let work = self.work(ctx, c, c == own);
                 if !self.loader.request(c, work) {
                     self.load(ctx, c);
                 }
