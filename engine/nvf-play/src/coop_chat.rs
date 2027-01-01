@@ -1220,7 +1220,7 @@ fn draw_line(
     // Each row wrapped to the band's width; the typed line's end (the cursor) stays in view.
     let mut drawn: Vec<fnv_font::Line> = Vec::new();
     for (i, r) in rows.iter().enumerate() {
-        let mut ls = face.font.lines(r, Some(width - 2.0 * BUBBLE_PAD));
+        let mut ls = fnv_util::shown_words::as_typed(|| face.font.lines(r, Some(width - 2.0 * BUBBLE_PAD)));
         if i + 1 == rows.len() && ls.len() > 3 {
             ls.drain(..ls.len() - 3);
         }

@@ -234,7 +234,13 @@ pub fn follow_code_page(page: CodePage) -> Option<&'static str> {
     set_language(id).then(language)
 }
 
-/// Counts the changes of language: text drawn under an older count is out of date.
+/// Text drawn before is out of date (`crate::shown_words::set`).
+pub(crate) fn changed() {
+    GENERATION.fetch_add(1, Ordering::Relaxed);
+}
+
+/// Counts the changes of language and of the shown words: text drawn under an older count
+/// is out of date.
 pub fn generation() -> u32 {
     GENERATION.load(Ordering::Relaxed)
 }

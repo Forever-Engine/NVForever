@@ -711,3 +711,25 @@ is not reported. Both files must be game sound paths under
 when it ends. Omit it to follow the game programme. Sources are local,
 expire on travel or unload and are never saved. The host returns `nil, err`
 for rejected requests. Malformed Luau arguments can raise a script error.
+
+## Shown words
+
+`script.call("SetShownWords", nil, { text })` (`game.write`) has words shown in place of others
+wherever the player reads them, for a mod that makes one of the game's modes its own. Each running
+mod holds its own replacements on its own machine. They end when the mod is disabled, unloaded or
+fails, and no save has them. With no mod asking, nothing changes. [design]
+
+```luau
+script.call("SetShownWords", nil, { "en|Old name|new name\nde|Alter Name|neuer Name" }) -- "" ends it
+```
+
+- The text gives all the mod's replacements at once, one a line as `language|from|to`: up to 128,
+  each side up to 80 characters. `language` is that of the player's NVForever (`en`, `de`, `es`,
+  `fr`, `it`, `ko`, `pt-br`, `ru`, `zh`) or `*` for every one. At each place the first line that
+  fits counts, so longer phrases go first.
+- Whole words only, whatever their case, and the new ones take the case found: `OLD NAME` shows as
+  `NEW NAME`, `Old name` as `New name`. Chinese and Korean words may have endings joined on.
+- It changes the letters drawn in the game's fonts: menus, messages, hints on loading screens, the
+  Pip-Boy and NVForever's own settings, whose search finds both names. Records, setting keys,
+  scripts, saves, the log and what players type in the chat stay as they are. Loading screens and
+  the main menu keep the words until the next game has run for a second without the mod.

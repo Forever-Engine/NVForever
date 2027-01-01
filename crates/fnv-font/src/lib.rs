@@ -645,8 +645,13 @@ impl Font {
         Some((first.x + g0.before, last.x + g1.before + g1.width))
     }
 
-    /// The width of a text set in one line.
+    /// The width of a text set in one line, in the words it is shown with
+    /// (`fnv_util::shown_words`).
     pub fn width(&self, text: &str) -> f32 {
+        self.width_of(&fnv_util::shown_words::shown(text))
+    }
+
+    fn width_of(&self, text: &str) -> f32 {
         let caps_only = text.chars().any(char::is_lowercase) && self.caps_only();
         if text.is_ascii() {
             return text.chars().map(|c| self.glyph_of_in(caps_only, c).advance()).sum();
@@ -664,8 +669,9 @@ impl Font {
     /// Set a text in lines (§3): a line ends at a line break, or before a word or CJK
     /// character that would reach past `wrap` (with CJK enabled). The spaces a line is
     /// broken at are not set. A run with no break wider than `wrap` gets a line of its own.
+    /// The text is set in the words it is shown with (`fnv_util::shown_words`).
     pub fn lines(&self, text: &str, wrap: Option<f32>) -> Vec<Line> {
-        self.lines_with_cjk_wrap(text, wrap, wrap.is_some() && cjk_enabled())
+        self.lines_with_cjk_wrap(&fnv_util::shown_words::shown(text), wrap, wrap.is_some() && cjk_enabled())
     }
 
     fn lines_with_cjk_wrap(&self, text: &str, wrap: Option<f32>, cjk_wrap: bool) -> Vec<Line> {
@@ -683,7 +689,7 @@ impl Font {
                 for run in word_runs(word, cjk_wrap) {
                     if wrap.is_some_and(|max| {
                         let join = run.chars().next().map_or(0.0, |c| self.mixed_script_gap(previous, c));
-                        !line.glyphs.is_empty() && line.width + gap + join + self.width(run) > max
+                        !line.glyphs.is_empty() && line.width + gap + join + self.width_of(run) > max
                     }) {
                         out.push(std::mem::take(&mut line));
                         gap = 0.0;
@@ -761,6 +767,20 @@ mod tests {
         let line = &f.lines("Ж a", None)[0];
         assert_eq!((line.glyphs[1].x, line.text_spaced(&f)), (25.0, "Ж a".to_string()));
         assert_eq!(f.bitmap_glyph(&line.glyphs[0]), *f.glyph(b'?'));
+    }
+
+    /// The rules are the whole program's: words no other test sets.
+    #[test]
+    fn a_text_is_measured_and_set_in_the_words_shown() {
+        use fnv_util::shown_words::{as_typed, parse, set};
+        let f = Font::parse(&file()).unwrap();
+        assert!(set(parse("*|zyxwv|abc").unwrap()));
+        assert_eq!((f.width("Zyxwv"), f.width("Zyxwvs")), (33.0, 66.0));
+        let lines = f.lines("Zyxwv ZYXWV", Some(40.0));
+        assert_eq!(lines.iter().map(Line::text).collect::<Vec<_>>(), ["Abc", "ABC"]);
+        assert_eq!(as_typed(|| (f.width("Zyxwv"), f.lines("Zyxwv", None)[0].text())), (55.0, "Zyxwv".to_string()));
+        assert!(set(Vec::new()));
+        assert_eq!(f.width("Zyxwv"), 55.0);
     }
 
     #[test]

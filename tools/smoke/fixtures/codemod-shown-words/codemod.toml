@@ -1,0 +1,11 @@
+id = "shown-words"
+name = "Shown words (smoke test)"
+version = "0.1.0"
+api = "0.4"
+runtime = "luau"
+scripts = ["main.luau"]
+authors = ["NVForever"]
+license = "GPL-3.0-or-later"
+description = "Has a made-up word shown in place of another."
+permissions = ["events", "game.write"]
+function-prefix = "ShownWords_"

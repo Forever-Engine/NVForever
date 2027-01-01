@@ -240,6 +240,7 @@ pub mod sound_cover;
 pub mod sound_grid;
 pub mod ui_colour;
 pub mod language;
+pub mod shown_words;
 pub mod ui_sounds;
 pub mod stress;
 pub mod vats_classic;
@@ -631,7 +632,7 @@ impl Plugin for PlayPlugin {
             .add_plugins(difficulty::DifficultyPlugin)
             .add_plugins(tweaks::TweaksPlugin)
             .add_plugins(hardcore::HardcorePlugin)
-            .add_plugins((ui_colour::UiColourPlugin, language::LanguagePlugin))
+            .add_plugins((ui_colour::UiColourPlugin, language::LanguagePlugin, shown_words::ShownWordsPlugin))
             .add_plugins(vehicle_prompt::VehiclePromptPlugin);
         test_aid::setup(app);
         stress::setup(app);

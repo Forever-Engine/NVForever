@@ -5,7 +5,9 @@
 //! - SHA-256 for corpus fingerprints, via `sha2`
 //! - `Cursor`, a bounds-checked little-endian byte reader
 //! - [`words`]: translations of NVForever's own words (#1443)
+//! - [`shown_words`]: words a code mod has shown in place of others
 
+pub mod shown_words;
 pub mod sound_falloff;
 pub mod words;
 

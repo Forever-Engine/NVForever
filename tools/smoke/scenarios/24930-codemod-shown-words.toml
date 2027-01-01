@@ -1,0 +1,12 @@
+[[scenario]]
+name = "codemod-shown-words"
+source = "[design] A code mod's words reach the fonts once its game runs (docs/codemods/api-0.4.md, Shown words)."
+areas = ["codemod", "hud"]
+paths = ["crates/fnv-util/src/shown_words.rs", "crates/fnv-game/src/shown_words.rs", "engine/nvf-play/src/shown_words.rs", "tools/smoke/fixtures/codemod-shown-words/**"]
+args = ["--cell", "GSHouseInterior03", "--play", "--no-voice", "--codemod", "{repo}/tools/smoke/fixtures/codemod-shown-words"]
+run_seconds = 45
+expect = [
+  { text = "codemod[shown-words]: asked, a bad text refused: true", count = 1 },
+  { text = "shown words: 2 replacements from code mods", count = 1 },
+]
+forbid = ["codemod[shown-words]: init failed", "codemod[shown-words]: gameplay stopped", "shown words: 0 replacements"]
