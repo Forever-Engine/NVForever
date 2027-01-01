@@ -3379,6 +3379,9 @@ pub struct Game<'a> {
     /// The dialogue line whose result script is running, for the stage offers
     /// (`crate::coop_joint::Line`).
     pub coop_line: Option<crate::coop_joint::Line>,
+    /// The lessons that had been given before when they were last said (`crate::lessons`).
+    /// Not saved.
+    pub(crate) lessons_again: BTreeSet<FormId>,
     /// The innermost stage or line whose result script is running, for what it changes in a
     /// guest's character (`crate::coop_joint::Source`). Not saved.
     pub coop_source: Option<crate::coop_joint::Source>,
@@ -5524,6 +5527,7 @@ impl<'a> Game<'a> {
             coop_joint_away: false,
             coop_joint_out: Vec::new(),
             coop_line: None,
+            lessons_again: BTreeSet::new(),
             coop_source: None,
             coop_replaying: false,
             coop_replay_hold: BTreeSet::new(),
@@ -9962,6 +9966,16 @@ impl<'a> Game<'a> {
     /// Identity of the open entry for callers that close it after running a script frame.
     pub fn front_box_identity(&self) -> Option<BoxIdentity> {
         self.boxes.first().map(|&id| (id, self.front_box().map(|q| q.serial)))
+    }
+
+    /// A message's text: the one a script gave it for the session (SetFormDescription, which
+    /// GetFormDescription reads back), else the record's DESC [hypothesis: the boxes show
+    /// what the getter reads].
+    pub fn message_text(&self, message: FormId) -> Option<std::borrow::Cow<'_, str>> {
+        match self.field_overrides.get(&(message, "DESC/".into())) {
+            Some(fnv_script::vm::XVal::Str(s)) => Some(s.as_str().into()),
+            _ => self.data.messages.get(&message)?.text.as_deref().map(Into::into),
+        }
     }
 
     /// `ShowTutorialMenu message`: the tutorial menu shows the message, a page of the

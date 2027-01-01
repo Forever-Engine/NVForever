@@ -7551,7 +7551,9 @@ fn hit_actor_inner(
     }
     // The hit's effects go on before its damage (`hit_effects`).
     let span = info_span!("combat::hit_effects").entered();
-    with_world(rt, sim, |rt| hit_effects::apply(&mut rt.game, &mut stats.hit_effects, target, effects, info.attacker));
+    if !effects.is_empty() {
+        with_world(rt, sim, |rt| rt.game.hit_to_come(target, f64::from(dealt), &info, |g| hit_effects::apply(g, &mut stats.hit_effects, target, effects, info.attacker)));
+    }
     drop(span);
     let span = info_span!("combat::game_hit").entered();
     let mut r = with_world(rt, sim, |rt| rt.game.hit(target, dealt as f64, info));
@@ -7730,7 +7732,9 @@ fn hit_player(rt: &mut crate::script::Runtime, sim: &mut SimState, dealt: f32, i
         let health = with_world(rt, sim, |rt| fnv_game::functions::actor_value(&mut rt.game, FormId::PLAYER_REF, fnv_game::actor_values::HEALTH).unwrap_or(0.0));
         return Some(HitResult { health, immune: true, ..HitResult::default() });
     }
-    with_world(rt, sim, |rt| hit_effects::apply(&mut rt.game, &mut stats.hit_effects, FormId::PLAYER_REF, effects, info.attacker));
+    if !effects.is_empty() {
+        with_world(rt, sim, |rt| rt.game.hit_to_come(FormId::PLAYER_REF, f64::from(dealt), &info, |g| hit_effects::apply(g, &mut stats.hit_effects, FormId::PLAYER_REF, effects, info.attacker)));
+    }
     let limb_before = info.limb.and_then(|l| with_world(rt, sim, |rt| fnv_game::functions::actor_value(&mut rt.game, FormId::PLAYER_REF, l.condition).ok()));
     let mut r = with_world(rt, sim, |rt| rt.game.hit(FormId::PLAYER_REF, dealt as f64, info));
     if r.corpse {
@@ -13842,6 +13846,31 @@ mod tests {
             let stats = app.world().resource::<CombatStats>();
             assert_eq!(stats.swings, 1);
             assert_eq!(stats.melee_hits, 0);
+        }
+
+        #[test]
+        fn code_mod_is_aiming_includes_an_unarmed_block_without_sights() {
+            use fnv_script::vm::XVal;
+
+            let mut app = make_app(false, false);
+            app.add_systems(PostUpdate, crate::script_input::tell_player_state);
+            let ctx = fnv_game::functions::Ctx {
+                unit: "mod".into(), opcode: 0, on: None, self_ref: None,
+                action_ref: None, quest: None, inst: None, in_condition: false,
+            };
+            for (held, expected) in [(true, 1.0), (false, 0.0)] {
+                let mut mouse = app.world_mut().resource_mut::<ButtonInput<MouseButton>>();
+                if held {
+                    mouse.press(MouseButton::Right);
+                } else {
+                    mouse.release(MouseButton::Right);
+                }
+                step(&mut app, 0.05);
+                let mut script = app.world_mut().resource_mut::<ScriptState>();
+                let game = &mut script.rt.as_mut().unwrap().game;
+                assert!(!game.jip2.told.sights_up);
+                assert_eq!(game.invoke_gameplay_extender("IsAiming", &ctx, &[]), Some(Ok(XVal::Num(expected))));
+            }
         }
 
         #[test]

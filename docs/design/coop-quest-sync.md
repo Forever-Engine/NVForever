@@ -467,6 +467,15 @@ makes it (`Game::party_apply_traits`). With Shared faction standing on, a reputa
 standing instead. A companion perk goes to the host (`coop-shared-progress.md` §4.1). A perk counts as the host's story
 and is taken back when the guest leaves, unless its claimed stages keep it.
 
+**Lessons: a perk an NPC teaches** [design] (`fnv_game::lessons`). A line whose scripts only give the
+player unplayable perks, with a message, a screen tint or variables, is over for the whole world once
+one player had it, by Say Once (INFO 0x0008F070) or by a quest variable it sets itself (0x0015CA8E)
+[observed: FalloutNV.esm, `fnvtool dialogue lines` and `fnvtool script decompile`], while the perk is
+that one player's. In a co-op game neither holds such a
+line back from a player without its perk; the line's other conditions do. Unchanged: a player who has
+the perk, a game alone, a line that also gives an item, sets a stage or takes a payment, and a
+companion's perk. A player who lost such a perk to a script can ask again in co-op.
+
 **Never twice** [design]: karma and perks from a quest stage's script, or from the line that set a stage, are sent
 with that source (`coop_joint::Source`). The guest marks them in its claim ledger (`ClaimLedger::live`, saved with the
 character), and the replay of that source in its own world leaves them out, once. An award that arrives after the replay

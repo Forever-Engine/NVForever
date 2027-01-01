@@ -1053,7 +1053,7 @@ fn report(mut exit: MessageReader<AppExit>, stats: Res<RouletteStats>) {
 }
 
 /// [design, #2403] Synthetic logical/ineffective states for detector regressions.
-#[cfg(feature = "report-test-support")]
+#[cfg(any(test, feature = "report-test-support"))]
 #[doc(hidden)]
 pub fn report_progress_fixture(step: usize) -> RouletteScreen {
     let mut table = Table::default();

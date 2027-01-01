@@ -1775,7 +1775,7 @@ impl Game<'_> {
         if !def.buttons.is_empty() || self.message_flags(m) & 1 != 0 || self.message_disabled(m) {
             return false;
         }
-        let Some(text) = def.text.as_deref().and_then(|t| crate::functions::misc::format_message(t, &[])) else { return false };
+        let Some(text) = self.message_text(m).and_then(|t| crate::functions::misc::format_message(&t, &[])) else { return false };
         let (icon, seconds) = (def.icon, def.display_seconds);
         let text = self.expand_codes(&text);
         self.emit(crate::trace::EventKind::MessageShown { message: m, text: Some(text.clone()), buttons: Vec::new(), hidden: Vec::new() });

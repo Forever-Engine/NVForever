@@ -236,6 +236,7 @@ matching `KNOWN` in `engine/nvf-play/src/settings_layout.rs` and the per-row ent
 `settings_layout.rs::the_table_names_each_key_once_in_one_of_the_tabs`). The default-off
 `child-world-door-handoff` switch (#4286) is on Debug since #9746.
 The default-off `menu-list-virtualization` row is included in `KNOWN` and shown under Tweaks › Menus › Pip-Boy Items.
+The default-off `native-mcm` row is included in `KNOWN`, shown under Display › Interface in both the pause menu and the launcher, persisted as `[UI] NativeMCM` (preserving existing INI files), and takes effect at the next start.
 Beyond the #1953
 table above, added rows include #1966's `quality`, the overhaul's `menu-font` (#1966's `enhanced` is gone),
 #2014's nine `fps-counter-*` rows, #2242's `fps-counter-upscaling`, #5092's `fps-counter-version` (after it, not greyed: the text overlay follows it too), #2317's
@@ -251,7 +252,8 @@ row), #3569's `difficulty-player-damage`, `difficulty-npc-damage` and `difficult
 rows (Tweaks › Quality of Life › Flashlight), #3348's `hdr-output` (Display › Screen,
 after `resolution`: a list, so before the switch `borderless`), #3783's `occlusion-culling`
 (Detail and Distance, after `mesh-terrain-blend`; read at the next start), #3776's
-`decal-limit` (Graphics › Detail and Distance, after `smooth-terrain`), #3780's
+`decal-limit` (Graphics › Detail and Distance, after `smooth-terrain`), #9463's `near-dust`
+(Lighting and Effects, after `cloud-height`; a list, High by default), #3780's
 `texture-size` (Detail and Distance, before `anisotropic`; read at the next start),
 `texture-streaming` (right after `texture-size`; a switch, read at the next start, on by
 default since #8266; not a benchmark's), #3843's

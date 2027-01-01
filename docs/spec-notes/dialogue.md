@@ -724,7 +724,8 @@ A speaker **can say** a line when:
   to hold across actors: the Yes Man mainframe skipped the greeting 0x001164F1 the Tops
   Yes Man had said [observed 2026-10-31, observer check 31; one case, and the two may
   count as one speaker]. Ours holds a Say Once line back from every actor once any has
-  said it (#1113); Say Once a Day stays per actor. The clock is GameDaysPassed × 24
+  said it (#1113), but not a perk lesson from a co-op player who has not had it (docs/design/
+  coop-quest-sync.md §8, "Lessons") [design]; Say Once a Day stays per actor. The clock is GameDaysPassed × 24
   [design: `Game::game_hours`], which moves one per game hour as GameDaysPassed already
   grows by the fraction of the day (simulation.md §5b); that the timer runs on game time
   at all is [hypothesis]. A Say Once line with choices that the world cut off before the
