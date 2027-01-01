@@ -594,10 +594,8 @@ impl App {
         let folder = row.name.clone();
         self.mod_rows[index].on = on;
         self.bump_mod_mutation();
-        let keys: HashSet<String> = self.plugin_home.iter().filter(|(_, owned)| *owned == &folder).map(|(key, _)| key.clone()).collect();
-        // A plugin already in the game Data folder stays on when this folder is turned off.
-        let in_data: HashSet<String> = self.game().map(|g| keys.iter().filter(|name| g.data_file(name).is_some()).cloned().collect()).unwrap_or_default();
         if on {
+            let keys: HashSet<String> = self.plugin_home.iter().filter(|(_, owned)| *owned == &folder).map(|(key, _)| key.clone()).collect();
             let remembered = self.plugin_ticks.get(&folder).cloned();
             if let Some(home) = self.home.clone() {
                 let mut names: Vec<String> = plugins::plugins_in_tree(&home.mods().join(&folder)).into_iter().map(|(n, _)| n).collect();
@@ -620,24 +618,43 @@ impl App {
                     }
                 }
             }
-        } else if let Some(list) = &mut self.mods {
-            // Unticking a mod unticks its plugins and leaves them in the load order.
-            let mut remembered = HashSet::new();
-            for entry in &mut list.entries {
-                if entry.name.eq_ignore_ascii_case("FalloutNV.esm") {
-                    continue;
-                }
-                let key = entry.name.to_ascii_lowercase();
-                if keys.contains(&key) && !in_data.contains(&key) {
-                    if entry.active {
-                        remembered.insert(entry.name.clone());
-                    }
-                    entry.active = false;
-                }
-            }
-            self.plugin_ticks.insert(folder.clone(), remembered);
         } else {
-            self.plugin_ticks.insert(folder.clone(), HashSet::new());
+            let game = self.game();
+            let folder_scanned = self.notes_gen > 0
+                && (self.row_plugins.contains_key(&folder)
+                    || self.mod_missing.contains(&folder.to_ascii_lowercase()));
+            let keys: HashSet<String> = if folder_scanned {
+                let mut owned: HashSet<String> = self
+                    .plugin_home
+                    .iter()
+                    .filter(|(_, owner)| *owner == &folder)
+                    .map(|(key, _)| key.clone())
+                    .collect();
+                owned.retain(|key| {
+                    !game.as_ref().is_some_and(|g| g.data_file(key).is_some())
+                        && !self.overwrite_plugins.contains_key(key)
+                        && !self.loose_plugins.contains(key)
+                        && !self.mod_rows.iter().any(|r| {
+                            r.on
+                                && !r.separator
+                                && !r.name.eq_ignore_ascii_case(&folder)
+                                && self.row_plugins.get(&r.name).is_some_and(|ps| ps.iter().any(|p| p == key))
+                        })
+                });
+                owned
+            } else {
+                self.home
+                    .as_ref()
+                    .map(|h| untick_plugin_keys_from_disk(h, game.as_ref(), &self.mod_rows, &folder))
+                    .unwrap_or_default()
+            };
+            if let Some(list) = &mut self.mods {
+                // Unticking a mod unticks its plugins and leaves them in the load order.
+                let remembered = apply_untick_to_plugin_list(list, &keys);
+                self.plugin_ticks.insert(folder.clone(), remembered);
+            } else {
+                self.plugin_ticks.insert(folder.clone(), HashSet::new());
+            }
         }
         self.mods_dirty = true;
         self.recompute_clashes();
@@ -1032,4 +1049,180 @@ impl App {
     }
 
 
+}
+
+/// Finds the lowercase plugin names owned by `folder` that should be unticked when
+/// the folder is turned off before the first full scan has populated `plugin_home`.
+/// Plugins still provided by the game `Data` folder, a loose file at the top of
+/// `mods/`, `overwrite/`, or another enabled mod row are left out.
+pub(in crate::app) fn untick_plugin_keys_from_disk(
+    home: &EngineHome,
+    game: Option<&GameInstall>,
+    rows: &[ModRow],
+    folder: &str,
+) -> HashSet<String> {
+    let mods_dir = home.mods();
+    let mod_dir = fnv_install::child_ci(&mods_dir, folder).unwrap_or_else(|| mods_dir.join(folder));
+    let mut keys: HashSet<String> = plugins::plugins_in_tree(&mod_dir)
+        .into_iter()
+        .map(|(n, _)| n.to_ascii_lowercase())
+        .collect();
+    if keys.is_empty() {
+        return keys;
+    }
+    let overwrite_plugins: HashSet<String> = plugins::plugins_in_tree(&home.overwrite())
+        .into_iter()
+        .map(|(n, _)| n.to_ascii_lowercase())
+        .collect();
+    keys.retain(|name| {
+        !game.is_some_and(|g| g.data_file(name).is_some())
+            && !fnv_install::child_ci(&mods_dir, name).is_some_and(|p| p.is_file())
+            && !overwrite_plugins.contains(name)
+    });
+    if keys.is_empty() {
+        return keys;
+    }
+    for row in rows {
+        if !row.on || row.separator || row.name.eq_ignore_ascii_case(folder) {
+            continue;
+        }
+        let other_dir = fnv_install::child_ci(&mods_dir, &row.name).unwrap_or_else(|| mods_dir.join(&row.name));
+        for (name, _) in plugins::plugins_in_tree(&other_dir) {
+            keys.remove(&name.to_ascii_lowercase());
+        }
+        if keys.is_empty() {
+            break;
+        }
+    }
+    keys
+}
+
+/// Unticks every non-`FalloutNV.esm` plugin in `list` whose lowercase name is in `keys`
+/// and returns the names that were previously active (for later restore on re-tick).
+fn apply_untick_to_plugin_list(list: &mut plugins::PluginList, keys: &HashSet<String>) -> HashSet<String> {
+    let mut remembered = HashSet::new();
+    for entry in &mut list.entries {
+        if entry.name.eq_ignore_ascii_case("FalloutNV.esm") {
+            continue;
+        }
+        let key = entry.name.to_ascii_lowercase();
+        if keys.contains(&key) {
+            if entry.active {
+                remembered.insert(entry.name.clone());
+            }
+            entry.active = false;
+        }
+    }
+    remembered
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn untick_before_first_scan_reads_disk_and_respects_other_providers() {
+        let root = std::env::temp_dir().join(format!(
+            "nvf-untick-prescan-{}-{}",
+            std::process::id(),
+            uuid::Uuid::new_v4()
+        ));
+        let home = EngineHome::new(root.join("home"));
+        let mods = home.mods();
+        let data = root.join("game").join("Data");
+        let overwrite = home.overwrite();
+        std::fs::create_dir_all(&data).unwrap();
+        std::fs::create_dir_all(&overwrite).unwrap();
+        std::fs::write(data.join("FalloutNV.esm"), b"esm").unwrap();
+        std::fs::write(data.join("InData.esp"), b"esp").unwrap();
+        let game = GameInstall::open(&data).unwrap();
+
+        let target = mods.join("TargetMod");
+        std::fs::create_dir_all(&target).unwrap();
+        for p in [
+            "Unique.esp",
+            "SharedOn.esp",
+            "SharedOff.esp",
+            "InOverwrite.esp",
+            "LooseTop.esp",
+            "InData.esp",
+            "FalloutNV.esm",
+        ] {
+            std::fs::write(target.join(p), b"esp").unwrap();
+        }
+        let other_on = mods.join("OtherOnMod");
+        std::fs::create_dir_all(&other_on).unwrap();
+        std::fs::write(other_on.join("SharedOn.esp"), b"esp").unwrap();
+        let other_off = mods.join("OtherOffMod");
+        std::fs::create_dir_all(&other_off).unwrap();
+        std::fs::write(other_off.join("SharedOff.esp"), b"esp").unwrap();
+        std::fs::write(mods.join("LooseTop.esp"), b"esp").unwrap();
+        std::fs::write(overwrite.join("InOverwrite.esp"), b"esp").unwrap();
+
+        let row = |name: &str, on: bool| ModRow {
+            name: name.into(),
+            on,
+            separator: false,
+            locked: false,
+            colour: None,
+            collapsed: false,
+        };
+        let rows = vec![
+            row("TargetMod", false),
+            row("OtherOnMod", true),
+            row("OtherOffMod", false),
+        ];
+        // No scan has run (plugin_home / row_plugins are empty): disk fallback handles
+        // Cancel, Play, and deferred-scan completion alike.
+        let keys = untick_plugin_keys_from_disk(&home, Some(&game), &rows, "TargetMod");
+        assert_eq!(
+            keys,
+            HashSet::from(["unique.esp".to_string(), "sharedoff.esp".to_string()])
+        );
+
+        let mut list = plugins::PluginList {
+            entries: [
+                "FalloutNV.esm",
+                "InData.esp",
+                "LooseTop.esp",
+                "InOverwrite.esp",
+                "SharedOn.esp",
+                "SharedOff.esp",
+                "Unique.esp",
+            ]
+            .into_iter()
+            .map(|n| plugins::PluginEntry {
+                name: n.into(),
+                active: true,
+            })
+            .collect(),
+        };
+        let remembered = apply_untick_to_plugin_list(&mut list, &keys);
+        assert_eq!(
+            remembered,
+            HashSet::from(["Unique.esp".to_string(), "SharedOff.esp".to_string()])
+        );
+        let text = list.to_text();
+        assert!(text.contains("*FalloutNV.esm"), "{text}");
+        assert!(text.contains("*InData.esp"), "{text}");
+        assert!(text.contains("*LooseTop.esp"), "{text}");
+        assert!(text.contains("*InOverwrite.esp"), "{text}");
+        assert!(text.contains("*SharedOn.esp"), "{text}");
+        assert!(!text.contains("*SharedOff.esp"), "{text}");
+        assert!(!text.contains("*Unique.esp"), "{text}");
+
+        // Without GameInstall, FalloutNV.esm is still protected by apply_untick_to_plugin_list.
+        let no_game_keys = untick_plugin_keys_from_disk(&home, None, &rows, "TargetMod");
+        assert!(no_game_keys.contains("falloutnv.esm"));
+        let mut base = plugins::PluginList {
+            entries: vec![plugins::PluginEntry {
+                name: "FalloutNV.esm".into(),
+                active: true,
+            }],
+        };
+        assert!(apply_untick_to_plugin_list(&mut base, &no_game_keys).is_empty());
+        assert!(base.entries[0].active);
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }

@@ -735,7 +735,8 @@ impl App {
                 select_new_case(&mut self.mod_selected, &self.mod_rows, &s.found);
                 let new = add_found_rows(&mut self.mod_rows, &s.found, first);
                 let was_missing = self.mod_missing.clone();
-                if new > 0 || s.print != self.scan_print {
+                let applied = new > 0 || s.print != self.scan_print;
+                if applied {
                     self.apply_scan(s);
                     let newly = self.mod_missing.difference(&was_missing).count();
                     if new > 0 {
@@ -749,6 +750,9 @@ impl App {
                     }
                 }
                 let added = self.adopt_present(present);
+                if applied {
+                    self.drop_inactive_mod_plugins();
+                }
                 if added > 0 {
                     said.push(format!("{added} new plugin{}", if added == 1 { "" } else { "s" }));
                 }
