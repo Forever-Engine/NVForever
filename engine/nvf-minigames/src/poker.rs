@@ -8,7 +8,10 @@
 //! - The player's stack is the buy-in ([`BUY_IN`] or the caps carried, the smaller); no caps
 //!   change hands until the player leaves, when the difference is added or taken
 //!   ([`settle`]). Leaving in the middle of a hand forfeits what is in the pot.
-//! - It is a `PlayState::Menu`: the world and the game clock stand still.
+//! - It is a `PlayState::Menu`: the world and the game clock stand still. The runtime holds
+//!   them only while a menu's code is open (`fnv_game::Game::time_held`), and the game has
+//!   none for poker: it is given the blackjack table's ([`crate::blackjack::MENU_BLACKJACK`]),
+//!   which the table is to the game's scripts [design].
 //! - The casino's floor is heard and its radio station plays (`sound`); the world's music,
 //!   loops and radios are quiet meanwhile.
 //!
@@ -24,6 +27,7 @@
 pub mod screen;
 pub mod sound;
 
+use crate::blackjack::MENU_BLACKJACK;
 use crate::coop_tables::poker::{self as shared, Intent, Move, PokerNet};
 use crate::coop_tables::Tables;
 use nvf_play::pause::{AidTime, Paused};
@@ -360,7 +364,7 @@ fn open(
     mut sim: ResMut<SimState>,
     mut aid: ResMut<PokerAid>,
     time: AidTime,
-    (mut stats, mut corner): (ResMut<PokerStats>, Option<ResMut<nvf_play::corner_messages::CornerMessages>>),
+    (mut stats, mut corner, mut script): (ResMut<PokerStats>, Option<ResMut<nvf_play::corner_messages::CornerMessages>>, Option<ResMut<nvf_play::script::ScriptState>>),
     (tables, mut net, extra): (Option<Res<Tables>>, ResMut<PokerNet>, Option<Res<nvf_play::extra_games::ExtraGames>>),
 ) {
     let now = time.elapsed_secs();
@@ -418,6 +422,11 @@ fn open(
         info!("poker: at the shared table {id:08X}: the host deals");
     }
     screen.0 = Some(s);
+    // Without a code the effects, the needs and the residents' AI went on behind the table
+    // while the bodies stood still: who was on the way somewhere hung in the air.
+    if let Some(rt) = script.as_mut().and_then(|s| s.rt.as_mut()) {
+        rt.game.open_menu(MENU_BLACKJACK);
+    }
     next.set(PlayState::Menu);
 }
 
@@ -863,7 +872,7 @@ fn settle(sim: &mut SimState, delta: i64) -> Result<(), String> {
     }
 }
 
-fn close(mut screen: ResMut<PokerScreen>, mut sim: ResMut<SimState>, mut stats: ResMut<PokerStats>, mut net: ResMut<PokerNet>) {
+fn close(mut screen: ResMut<PokerScreen>, mut sim: ResMut<SimState>, mut stats: ResMut<PokerStats>, mut net: ResMut<PokerNet>, script: Option<ResMut<nvf_play::script::ScriptState>>) {
     let Some(s) = screen.0.take() else { return };
     if s.coop.is_some() {
         net.leave();
@@ -876,6 +885,10 @@ fn close(mut screen: ResMut<PokerScreen>, mut sim: ResMut<SimState>, mut stats: 
         Err(e) => warn!("poker: could not settle {delta:+} caps: {e}"),
     }
     stats.closed(&s, delta);
+    if let Some(rt) = script.and_then(|s| s.into_inner().rt.as_mut()) {
+        // Also from under a message box or the tutorial menu.
+        rt.game.engine_menu_closed(MENU_BLACKJACK);
+    }
 }
 
 fn report(mut exit: MessageReader<AppExit>, stats: Res<PokerStats>) {
@@ -1112,6 +1125,77 @@ mod tests {
             r.until("the next hand", 10, |s| s.table.hand == before.0 + 1 && s.table.street != Street::Over);
             assert_eq!(r.s().player().hole.len(), 2, "{who}: dealt in");
         }
+    }
+
+    /// The player with `caps` in the world, the game's scripts and the poker table.
+    fn at_the_table(caps: i32) -> App {
+        use nvf_play::sim::test_world;
+        let script = nvf_play::script::ScriptState::over_plugins_with(&[], |_| ());
+        let mut sim = test_world::sim(vec![test_world::item_base(CAPS.0)], Vec::new());
+        sim.world.add_item(FormId::PLAYER_REF, CAPS, caps).unwrap();
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, bevy::state::app::StatesPlugin))
+            .insert_state(PlayState::Playing)
+            .init_resource::<nvf_play::pause::PlayClock>()
+            .init_resource::<Paused>()
+            .init_resource::<PokerScreen>()
+            .init_resource::<PokerAid>()
+            .init_resource::<PokerStats>()
+            .init_resource::<PokerNet>()
+            .insert_resource(sim)
+            .insert_resource(script)
+            .add_message::<OpenPoker>()
+            .add_systems(Update, open)
+            .add_systems(OnExit(PlayState::Menu), close);
+        app.world_mut().write_message(OpenPoker { casino: Casino::Tops, table: None });
+        app.update();
+        app.update();
+        app
+    }
+
+    fn game(app: &mut App) -> &mut fnv_game::Game<'static> {
+        &mut app.world_mut().resource_mut::<nvf_play::script::ScriptState>().into_inner().rt.as_mut().unwrap().game
+    }
+
+    fn leave(app: &mut App) {
+        app.world_mut().resource_mut::<NextState<PlayState>>().set(PlayState::Playing);
+        app.update();
+        assert!(app.world().resource::<PokerScreen>().0.is_none());
+    }
+
+    #[test]
+    fn the_games_time_stands_still_at_the_table() {
+        let mut app = at_the_table(300);
+        assert!(app.world().resource::<PokerScreen>().0.is_some());
+        assert_eq!(*app.world().resource::<State<PlayState>>().get(), PlayState::Menu);
+        assert_eq!(game(&mut app).menu, Some(MENU_BLACKJACK));
+        assert!(game(&mut app).time_held(), "effects, needs and the residents' AI wait");
+        // Another player in play keeps the shared world going.
+        game(&mut app).world_runs_in_menu = true;
+        assert!(!game(&mut app).time_held());
+        game(&mut app).world_runs_in_menu = false;
+        leave(&mut app);
+        assert_eq!(game(&mut app).menu, None);
+        assert!(!game(&mut app).time_held(), "everything goes on");
+    }
+
+    #[test]
+    fn a_table_that_refuses_holds_nothing() {
+        let mut app = at_the_table(MIN_CAPS as i32 - 1);
+        assert!(app.world().resource::<PokerScreen>().0.is_none());
+        assert!(!game(&mut app).time_held());
+    }
+
+    #[test]
+    fn leaving_the_table_closes_no_other_menu() {
+        use fnv_game::game::menus;
+        // The tutorial menu over the table: only the table under it goes.
+        let mut app = at_the_table(300);
+        let g = game(&mut app);
+        g.menu_under = g.menu.replace(menus::TUTORIAL);
+        leave(&mut app);
+        let g = game(&mut app);
+        assert_eq!((g.menu, g.menu_under), (Some(menus::TUTORIAL), None));
     }
 
     fn press_key_a(session: Session) -> Session {
