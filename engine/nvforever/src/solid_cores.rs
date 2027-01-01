@@ -76,7 +76,8 @@
 //!   blended draw over it covers.
 //!
 //! Left out whole: skinned and morphing meshes, a mesh under a `MaterialOverride`, everything under an actor's rig or a body fading at a door
-//! (an actor's blended shapes get a core of their own when they are put on: actors.rs `worn_cores`). Under the
+//! (an actor's blended shapes get a core of their own when they are put on: actors.rs `worn_cores`,
+//! a held weapon's `weapons::spawn_core`). Under the
 //! mesh terrain blend a shape is drawn by a clone with the landscape's colours near the ground and
 //! the same alpha: its core is the plain material's, under the clone's draw, and it has none while
 //! the clone is another source's ([`drawn_source`]).
@@ -133,7 +134,7 @@ impl Aid {
     }
 }
 
-/// Whether the aid asks for no cores, an actor's own (actors.rs `worn_cores`) included.
+/// Whether the aid asks for no cores, an actor's own (actors.rs `worn_cores`, `held_core`) included.
 pub fn aid_off() -> bool {
     Aid::parse(crate::dev_aids::var(AID).as_deref()) == Aid::Off
 }

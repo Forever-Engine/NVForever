@@ -696,8 +696,9 @@ pub struct ActorCtx<'a, 'w> {
     pub models: &'a mut ModelCtx<'w>,
 }
 
-/// Log each base texture whose worn shapes have a solid core ([`ActorCtx::worn_cores`]) once a
-/// run (the smoke scenario `worn-blend-solid-core` reads the line).
+/// Log each base texture whose worn or held shapes have a solid core ([`ActorCtx::core_of`])
+/// once a run (the smoke scenarios `worn-blend-solid-core` and `held-weapon-solid-core` read the
+/// line).
 fn note_worn_core(texture: &str) {
     static SEEN: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
     let t = texture.to_ascii_lowercase();
@@ -1048,14 +1049,22 @@ impl ActorCtx<'_, '_> {
             if part.shapes.get(i).is_none_or(|s| s.cap) {
                 continue;
             }
-            let Some(texture) = self.models.materials.get(&*handle).and_then(|m| m.extension.solid_core.as_ref()).map(|s| s.texture.clone()) else { continue };
-            let solid = self.models.textures.worker_textures().solid_texels(&texture, &self.models.data);
-            let Some(core) = shared_core(&mut self.cache.cores, &mut self.models.materials, handle, solid) else { continue };
-            note_worn_core(&texture);
+            let Some(core) = self.core_of(handle) else { continue };
             layers.resize(part.shapes.len(), None);
             layers[i] = Some(std::mem::replace(handle, core));
         }
         layers
+    }
+
+    /// The solid core of the blended material `source` of a shape an actor wears or holds
+    /// (`nif_spawn::worn_core`); `None` when it has none. The texture's alpha is read the first
+    /// time it is asked for.
+    pub fn core_of(&mut self, source: &Handle<NifMaterial>) -> Option<Handle<NifMaterial>> {
+        let texture = self.models.materials.get(source)?.extension.solid_core.as_ref()?.texture.clone();
+        let solid = self.models.textures.worker_textures().solid_texels(&texture, &self.models.data);
+        let core = shared_core(&mut self.cache.cores, &mut self.models.materials, source, solid)?;
+        note_worn_core(&texture);
+        Some(core)
     }
 
     /// The part at `path` with a record's alternate textures on the shapes they name

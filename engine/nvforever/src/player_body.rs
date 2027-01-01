@@ -3912,7 +3912,8 @@ fn ensure_body(
         rig.sight_relief = None;
         rig.sights_line = SightsLine::default();
         for p in rig.weapon_parts.drain(..).filter(|p| p.on_bone) {
-            commands.entity(p.entity).despawn();
+            // A solid core went with its shape.
+            commands.entity(p.entity).try_despawn();
         }
         // A weapon whose model is one of its own addons, worn by the arms in first person
         // and by the body in third, is not drawn in the hand a second time (the boxing
@@ -4030,6 +4031,7 @@ fn ensure_body(
                         Some(b) => (rig.animator.nodes[b], local(&s.transform)),
                         None => (s.node.map_or(holder, |n| part_nodes[n]), local(&s.own)),
                     };
+                    let core = crate::actors::held_core(&mut ActorCtx { cache: &mut parts, models: &mut models }, &s.material);
                     // The shadow on the world is the third-person body's, weapon
                     // included: the arms rig's weapon casts none there, and takes none
                     // from that body.
@@ -4052,6 +4054,20 @@ fn ensure_body(
                     }
                     shapes += 1;
                     rig.weapon_parts.push(WeaponPart { entity: e, tags, on_bone: bone.is_some(), never, shown: Some(shown) });
+                    // Its solid core (`weapons::spawn_core`), a part as well: it is seen by the
+                    // cameras its shape is seen by. What hides the shape hides it.
+                    if let Some(mut core) = core {
+                        let first = rig.view == View::First;
+                        if first {
+                            core = arms_material(&mut models.materials, &core);
+                        }
+                        let named = s.name.as_ref().map(|n| (nvf_assets::actor::ShapeName(n.to_ascii_lowercase()), StoredLook(s.look)));
+                        let c = crate::weapons::spawn_core(&mut commands, e, s.mesh.clone(), core, named);
+                        if first {
+                            commands.entity(c).insert(RenderLayers::layer(ARMS_LAYER));
+                        }
+                        rig.weapon_parts.push(WeaponPart { entity: c, tags: Vec::new(), on_bone: bone.is_some(), never: false, shown: Some(true) });
+                    }
                 }
                 rig.weapon_model = Some(holder);
                 rig.weapon_hidden = false;
@@ -11065,7 +11081,7 @@ mod tests {
         player_refresh_fixture_with(|_| {})
     }
 
-    fn player_refresh_fixture_with(more: impl FnOnce(&std::path::Path)) -> (App, crate::outfits::tests::TestFiles) {
+    pub(super) fn player_refresh_fixture_with(more: impl FnOnce(&std::path::Path)) -> (App, crate::outfits::tests::TestFiles) {
         let (mut app, files) = crate::outfits::tests::asset_fixture_with(more);
         {
             let mut world = app.world_mut().resource_mut::<ActorWorld>();
@@ -12515,6 +12531,9 @@ mod movement_camera_tests;
 
 #[cfg(test)]
 mod sequence_consumer_tests;
+
+#[cfg(test)]
+mod held_core_tests;
 
 #[cfg(test)]
 #[path="player_body/arm_gesture_tests.rs"]

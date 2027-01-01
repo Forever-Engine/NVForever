@@ -615,11 +615,21 @@ pub fn skin_textures<'a>(part: &nvf_assets::actor::PreparedPart, given: Option<&
 /// The solid cores of a part's blended shapes ([`ActorCtx::worn_cores`]); none with the debug
 /// aid of the placed shapes' cores off (`NVF_PLAY_DEBUG_SOLID_CORES=off`, solid_cores.rs).
 fn worn_cores(ctx: &mut ActorCtx, part: &nvf_assets::actor::PreparedPart, materials: &mut [Handle<nvf_assets::NifMaterial>]) -> Vec<Option<Handle<nvf_assets::NifMaterial>>> {
-    static OFF: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    if *OFF.get_or_init(crate::solid_cores::aid_off) {
+    if cores_off() {
         return Vec::new();
     }
     ctx.worn_cores(part, materials)
+}
+
+/// The solid core of a held weapon's shape drawn with `material` ([`ActorCtx::core_of`]), for
+/// [`crate::weapons::spawn_core`]; none with the same debug aid.
+pub(crate) fn held_core(ctx: &mut ActorCtx, material: &Handle<nvf_assets::NifMaterial>) -> Option<Handle<nvf_assets::NifMaterial>> {
+    if cores_off() { None } else { ctx.core_of(material) }
+}
+
+fn cores_off() -> bool {
+    static OFF: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *OFF.get_or_init(crate::solid_cores::aid_off)
 }
 
 /// The parts of a resolved actor ready to assemble, each with its index in `a.parts`:
@@ -1248,13 +1258,18 @@ pub(crate) fn arm_weapon(
     // The bones its parts hang from, read with the part on its worker thread (#3057).
     let bones = part.upb.clone();
     let held: Vec<&nvf_assets::anim_play::Clip> = [fnv_actor::weapon::EquipClip::Aim, fnv_actor::weapon::EquipClip::Equip].iter().filter_map(|c| stance.clips.get(c)).map(|c| &*c.clip).collect();
-    let shapes = crate::weapons::spawn_model(commands, spawned, skel, stance.weapon_node, &part, &bones, &stance.holstered_off, &held);
+    let cores: Vec<_> = part.shapes.iter().map(|s| if s.cap { None } else { held_core(ctx, &s.material) }).collect();
+    let shapes = crate::weapons::spawn_model(commands, spawned, skel, stance.weapon_node, &part, &cores, &bones, &stance.holstered_off, &held);
     // `try_`: with the body gone the shapes went with it (`weapons::attach`, #10440).
     for &e in &shapes.all {
         commands.entity(e).try_insert(RefVisual(reference));
         if let Some(weapon) = weapon {
             commands.entity(e).try_insert(crate::weapons::HeldWeapon { reference, weapon });
         }
+    }
+    // Not `HeldWeapon`: a core goes with its shape, which is what is taken off and hit.
+    for &e in &shapes.cores {
+        commands.entity(e).try_insert(RefVisual(reference));
     }
     // Where its shots leave (`npc_combat`): the part's `ProjectileNode`.
     crate::weapons::spawn_muzzle(commands, spawned, stance.weapon_node, &part, reference);

@@ -476,7 +476,7 @@ quaternions [documented: nif.xml hkQuaternion vs Quaternion].
   `MQ04TranquilityPodGlass.dds` solid) drew its far ribs over its near ones [observed: `fnvtool nif decode`, the pods of
   NellisHangar2 in NVForever, 2026-12-30, #10908] [engineering choice; the original not looked at].
   The same kind of shape with a plain environment map (not a window's) writes its depth in the main pass
-  while it blends, as hair does, wherever it is drawn, an actor's hands and first person included, where no core is made
+  while it blends, as hair does, wherever it is drawn, an actor's hands and first person included
   (`nif_spawn::blend_writes_depth`, #6174): fragments below alpha 0.05 are dropped (`BLEND_DEPTH_CUT`), the rest
   are drawn as before and write depth [engineering choice]. The AER14 Prototype (`weapons\2handrifle\laserrifleUnique.nif`,
   `LaserRifle:0`: flags 4333, ZBuffer_Write, `shinybright_e.dds` with a mask, `laserrifleUnique.dds` with about 0.7 % of its
@@ -499,6 +499,13 @@ quaternions [documented: nif.xml hkQuaternion vs Quaternion].
   environment map [observed 2026-12-27: a survey with `blend_opaque_survey`'s rules]. An optimised mesh pack stores the same
   property (flags 4845, threshold 0) on many more outfits [observed]. Not the Pip-Boy, whose screen layers have an
   order of their own.
+
+  A weapon in the hands has the same core, in the player's first and third person and on characters and creatures
+  (nvforever `weapons::spawn_core`, #11294). The depth its blend writes in the main pass is not in the depth prepass,
+  which the light in the air and the interior light beams read, so these were drawn over the weapon as far as the wall
+  behind it: the laser rifle's Focus Optics (`weapons\2handrifle\laserrifleshifteroptics.nif`, `ShifterOptics:0`,
+  flags 4845, threshold 0) looked see-through in a beam, and solid with the beams off or the plain rifle in hand
+  [observed: player report and NVForever's central sewers, 2026-12-31; fnvtool nif decode].
 
   One kind of shape is cut by alpha without a NiAlphaProperty: object LOD blocks, whose
   shader sets BSShaderFlags2 bit 2 "LOD_Building" [documented: nif.xml]. The renderers

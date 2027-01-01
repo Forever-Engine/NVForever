@@ -1,0 +1,15 @@
+[[scenario]]
+name = "held-weapon-solid-core"
+source = "#11294 (player report): the tip of the laser rifle with the Focus Optics (WeapLaserRifle 00004336, mod 3; laserrifleshifteroptics.nif, ShifterOptics:0, NiAlphaProperty 4845, threshold 0) looked see-through in an interior light beam: the blended shape is not in the depth prepass, so the beam was drawn over it as far as the wall behind"
+note = "weapons::spawn_core: a held weapon's blended shape is drawn over a cut-out core of its solid texels, as a worn shape is. The rifle is given and its mod put on in the Saloon, Interior light beams go to High in the pause menu and the rifle is drawn; the picture (held_core_focus_optics.png) shows its tip solid in front of the shafts"
+areas = ["render", "player-body"]
+paths = ["engine/nvforever/src/weapons.rs", "engine/nvforever/src/player_body.rs", "engine/nvforever/src/actors.rs", "engine/nvf-assets/src/actor.rs", "engine/nvf-assets/src/nif_spawn.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_GIVE = "00004336:1", NVF_PLAY_TEST_CONSOLE = "3:player.equipitem 00004336;3.5:player.SetEquippedWeaponModFlags 4;4:close", NVF_PLAY_TEST_LOOK = "12:51:0", NVF_PLAY_TEST_PAUSE = "6:8", NVF_PLAY_TEST_SETTINGS = "7:interior-beams=High", NVF_PLAY_TEST_CONTROL = "9:weapon", NVF_PLAY_TEST_SHOTS = "15:held_core_focus_optics.png" }
+args = ["--cell", "GSProspectorSaloonInterior", "--play", "--hour", "12", "--pos=100,-480,3456", "--heading", "90", "--no-voice", "--no-messages", "--size", "1280x720"]
+run_seconds = 17
+expect = [
+  { re = 'player weapon: mods 4 on, ', label = "the Focus Optics are on the rifle" },
+  { re = 'worn blended shape drawn over its solid core: \S*1stpersonlaserriflemods\.dds', label = "its tip has a solid core in first person" },
+  { re = 'worn blended shape drawn over its solid core: \S*[\\/]laserriflemods\.dds', label = "and in third person" },
+  { re = 'room beam: both passes drawn', label = "the light beams are drawn" },
+]
