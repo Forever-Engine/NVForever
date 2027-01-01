@@ -323,6 +323,8 @@ struct Fixture {
 }
 
 fn fixture() -> Fixture {
+    // For the tests that use the script runner, which installs nothing (#11259).
+    fnv_extender::install();
     let plugins = vec![Plugin::parse(&plugin_bytes(), "Packages.esm".into()).unwrap()];
     let lo = LoadOrder::new(&plugins).unwrap();
     let schema = Schema::load_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../../schemas/fnv")).unwrap();

@@ -81,6 +81,7 @@ pub(super) fn fire_shot(a: &mut App, actor: FormId, part: Option<u8>) {
             due: 0.0, actor: Some(TARGET.0 as ActorId), part, object: None,
             point: [0.0, 80.0, 94.0], dir: [0.0, 1.0, 0.0], normal: [0.0, -1.0, 0.0],
             material: None, projectiles: 1, force: 0.0, by, rref: None, since: 0.0, speed_mult: 1.0, flown: false,
+            vehicle: None, local_vehicle: false,
         });
     }
     a.update();

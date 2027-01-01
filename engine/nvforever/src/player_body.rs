@@ -6386,6 +6386,18 @@ const SCRIPT_HELD_BONES: [&str; 6] = ["Bip01 Spine", "Bip01 Spine1", "Bip01 Spin
 /// turn or place a script holds ([`script_moves_body`]).
 type ScriptNodes<'w, 's> = (Query<'w, 's, (), With<crate::nif_mirror::InsertedNode>>, Query<'w, 's, (), With<crate::nif_mirror::ScriptHeldNode>>);
 
+/// How far a node a script put may stand off its rest and still move nothing one can see,
+/// skeleton units and radians (about a tenth of a degree) [design].
+const SCRIPT_NODE_REST: (f32, f32) = (0.01, 0.002);
+
+/// Whether a node a script put (InsertNode) stands at its rest, no turn and no place of its
+/// own: what hangs from it is where the skeleton has it, whether or not the script holds the
+/// node there.
+fn script_node_rests(t: &Transform) -> bool {
+    let (place, turn) = SCRIPT_NODE_REST;
+    t.translation.length() <= place && t.rotation.angle_between(Quat::IDENTITY) <= turn
+}
+
 /// Whether a script moves the upper body of the third-person rig posed by `a` by nodes, and
 /// so does the third-person body motion's work itself: the motion stands down rather than
 /// stack on it [design]. Either a node the script put above `Bip01 Spine` or `Bip01 Neck1`
@@ -6394,7 +6406,14 @@ type ScriptNodes<'w, 's> = (Query<'w, 's, (), With<crate::nif_mirror::InsertedNo
 /// bone of [`SCRIPT_HELD_BONES`] or a node of the rig above one (a custom skeleton's
 /// spine- and head-tracking nodes between the root and the spine or the head). Only the
 /// nodes from those bones up are looked at.
-fn script_moves_body(a: &Animator, parents: &Query<&ChildOf>, (inserted, held): &ScriptNodes) -> bool {
+///
+/// A node the script put that stands at its rest ([`script_node_rests`]) moves nothing and
+/// does not count, held or not: a mod that tilts or leans the body puts its node once, turns
+/// it now and then and leaves it level in between, so one above the spine switched the
+/// motion off for the whole session [observed 2027-01-01: InsertNode above `Bip01 Spine`,
+/// never turned: the head no longer followed the camera].
+fn script_moves_body(a: &Animator, parents: &Query<&ChildOf>, (inserted, held): &ScriptNodes, transforms: &Query<&mut Transform>) -> bool {
+    let rests = |e: Entity| inserted.contains(e) && transforms.get(e).is_ok_and(script_node_rests);
     let bone = |n: &str| a.nodes.get(*a.skel.by_name.get(n)?).copied();
     let root = a.nodes.first().copied();
     // A node of the script's own above the spine or the neck: up through the skeleton,
@@ -6404,7 +6423,7 @@ fn script_moves_body(a: &Animator, parents: &Query<&ChildOf>, (inserted, held): 
         for _ in 0..256 {
             let Ok(p) = parents.get(e) else { return false };
             e = p.parent();
-            if inserted.contains(e) {
+            if inserted.contains(e) && !rests(e) {
                 return true;
             }
         }
@@ -6414,7 +6433,7 @@ fn script_moves_body(a: &Animator, parents: &Query<&ChildOf>, (inserted, held): 
     let held_on = |from: Entity| {
         let mut e = from;
         for _ in 0..256 {
-            if held.contains(e) {
+            if held.contains(e) && !rests(e) {
                 return true;
             }
             let Some(p) = parents.get(e).ok().filter(|_| Some(e) != root) else { return false };
@@ -6454,7 +6473,7 @@ mod script_moves_body_tests {
         let a = Arc::new(Animator::new(Arc::new(skel), vec![root, tracking, spine, neck, head, arm], None));
         let moves = |world: &mut World| {
             let a = a.clone();
-            world.run_system_once(move |parents: Query<&ChildOf>, nodes: ScriptNodes| script_moves_body(&a, &parents, &nodes)).unwrap()
+            world.run_system_once(move |parents: Query<&ChildOf>, nodes: ScriptNodes, transforms: Query<&mut Transform>| script_moves_body(&a, &parents, &nodes, &transforms)).unwrap()
         };
         assert!(!moves(&mut world));
         for (node, stands_down) in [(head, true), (neck, true), (spine, true), (tracking, true), (root, true), (arm, false), (outside, false)] {
@@ -6462,10 +6481,23 @@ mod script_moves_body_tests {
             assert_eq!(moves(&mut world), stands_down, "a turn held on node {node:?}");
             world.entity_mut(node).remove::<ScriptHeldNode>();
         }
-        // A node of the script's own put above the neck, as before.
-        let put = world.spawn((InsertedNode, ChildOf(spine))).id();
+        // A node of the script's own put above the neck: it counts while it moves the neck.
+        let put = world.spawn((InsertedNode, Transform::from_rotation(Quat::from_rotation_y(0.2)), ChildOf(spine))).id();
         world.entity_mut(neck).insert(ChildOf(put));
-        assert!(moves(&mut world));
+        assert!(moves(&mut world), "a turned node above the neck");
+        world.entity_mut(put).insert(Transform::from_xyz(3.0, 0.0, 0.0));
+        assert!(moves(&mut world), "a moved node above the neck");
+        world.entity_mut(put).insert(Transform::IDENTITY);
+        assert!(!moves(&mut world), "at its rest");
+        // Held at its rest, as a leaning mod holds its nodes between two leans: still nothing.
+        world.entity_mut(put).insert(ScriptHeldNode);
+        assert!(!moves(&mut world), "held at its rest");
+        world.entity_mut(put).insert(Transform::from_rotation(Quat::from_rotation_y(0.2)));
+        assert!(moves(&mut world), "held turned");
+        world.entity_mut(put).insert(Transform::IDENTITY);
+        // One of the skeleton's own bones held, at any turn, takes it from the clips.
+        world.entity_mut(head).insert((ScriptHeldNode, Transform::IDENTITY));
+        assert!(moves(&mut world), "a bone of the skeleton held");
     }
 }
 
@@ -7965,7 +7997,7 @@ fn drive_body(
     // into starts, stops and turns stands aside (`nvf_codemods::codemod_p4a::PlayerPosedByMod`).
     let mut settings = state.third_motion;
     settings.accel_lean &= !posed_by_mod.as_deref().is_some_and(|m| m.0);
-    let scripted = (settings.on || settings.accel_lean) && script_moves_body(&body.third.animator, &parents, &script_nodes);
+    let scripted = (settings.on || settings.accel_lean) && script_moves_body(&body.third.animator, &parents, &script_nodes, &transforms);
     let stood_down = settings.on && scripted;
     if stood_down != m.third_stood_down {
         m.third_stood_down = stood_down;

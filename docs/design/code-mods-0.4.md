@@ -646,7 +646,9 @@ implements all `0.1`–`0.3.1` modules (including `coop_net`) plus all non-motio
 `split_premades_v04`, `actor_control_v04`, `screen_v04`, `events_v04`). The following
 0.4 interfaces extend existing Luau tables.
 
+- `container-rules` (`game.write`) exposes `inventory.set_rules`.
 - `water` (`game.read`) exposes `spatial.water_height`.
 - `coop-players` (`net.sync`) exposes `coop_net.friendly_fire`.
+- `crosshair` (`ui.overlay`) exposes `nvf.hud_overlay.prompt`.
 
 Motion-tier interfaces remain Wasm-only.
