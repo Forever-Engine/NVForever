@@ -428,6 +428,8 @@ pub struct App {
     fnvtool_available: Option<(Option<PathBuf>, bool)>,
     /// Active status filter pill inside the right-pane `Compat` tab.
     compat_tab_filter: Option<nvf_settings_layout::mod_runtime::CompatStatus>,
+    /// When true, the `Compat` tab counts, cards, and copied report include only enabled mods.
+    compat_tab_enabled_only: bool,
     /// What each mod folder holds: data, game-root or both (`modlist::folder_type`), or
     /// `linked` when the folder in `mods` is a link to where it really sits.
     folder_types: HashMap<String, &'static str>,
@@ -1168,6 +1170,7 @@ impl App {
             script_scan_fp: None,
             fnvtool_available: None,
             compat_tab_filter: None,
+            compat_tab_enabled_only: false,
             folder_types: HashMap::new(),
             mod_notes: HashMap::new(),
             mod_sources: HashMap::new(),
@@ -1326,6 +1329,10 @@ impl App {
         app.page = match std::env::var("NVF_LAUNCHER_PAGE").as_deref() {
             Ok("settings") => Page::Settings,
             Ok("mods") => Page::Mods,
+            Ok("mods:compat") => {
+                app.right_tab = TAB_COMPAT;
+                Page::Mods
+            }
             // `codemods:installed` and `codemods:details:<id>`: that tab, or that mod.
             Ok(p) if p == "codemods" || p.starts_with("codemods:") => {
                 app.code_mods.aid(p.strip_prefix("codemods:").unwrap_or_default());
@@ -2455,18 +2462,21 @@ impl App {
     fn test_shot(&mut self, ctx: &egui::Context) {
         let loading = self.pictures.loading() || self.skins.loading() || self.theme_fonts.loading();
         let sources = self.page == Page::CodeMods && self.code_mods.loading();
+        let mod_scan = self.page == Page::Mods && self.jobs.is_scanning();
         let Some((path, frames)) = &mut self.shot else { return };
-        // A background picture, a style, or a code-mod source/picture must settle before the
-        // shot; one that never loads fails it once both the frame cap and wall-clock deadline
-        // have elapsed.
-        if loading || sources {
+        // A background picture, a style, a code-mod source/picture, or the Mods folder scan must
+        // settle before the shot; one that never loads fails it once both the frame cap and
+        // wall-clock deadline have elapsed.
+        if loading || sources || mod_scan {
             let started = *self.shot_started.get_or_insert_with(std::time::Instant::now);
             self.shot_wait += 1;
             if self.shot_wait > 1200 && started.elapsed() > std::time::Duration::from_secs(45) {
                 let reason = if loading {
                     "the background picture or the style did not load"
-                } else {
+                } else if sources {
                     "the code-mod sources or pictures did not load"
+                } else {
+                    "the mod folder scan did not finish"
                 };
                 eprintln!("launcher: screenshot {}: {reason}", path.display());
                 std::process::exit(3);
@@ -4981,6 +4991,7 @@ impl App {
         self.separator_edit = None;
         self.mod_jump_target = None;
         self.compat_tab_filter = None;
+        self.compat_tab_enabled_only = false;
         self.bump_mod_mutation();
         self.mods_dirty = true;
         self.start_mod_scan(false);

@@ -33,6 +33,7 @@ pub(in crate::app) struct ModScanJob {
 pub(in crate::app) struct ScriptScanJob {
     pub rx: Receiver<Result<ScriptScanOutcome, String>>,
     pub progress: Arc<ScanProgress>,
+    pub started: Instant,
     pub started_fingerprint: u64,
     pub merge_into_existing: bool,
 }
@@ -72,17 +73,18 @@ impl ModsJobs {
     /// Renders compact progress bars with `Cancel` buttons while jobs are active.
     pub(in crate::app) fn render_progress_strip(&self, ui: &mut egui::Ui) {
         if let Some(job) = &self.mod_scan {
-            draw_progress_row(ui, &job.progress, Some(&job.user_cancelled), "Cancelling mod scan…");
+            draw_progress_row(ui, &job.progress, job.started, Some(&job.user_cancelled), "Cancelling mod scan…");
         }
         if let Some(job) = &self.script_scan {
-            draw_progress_row(ui, &job.progress, None, "Cancelling script check…");
+            draw_progress_row(ui, &job.progress, job.started, None, "Cancelling script check…");
         }
     }
 }
 
-fn draw_progress_row(ui: &mut egui::Ui, progress: &ScanProgress, user_cancelled: Option<&AtomicBool>, cancel_text: &str) {
+fn draw_progress_row(ui: &mut egui::Ui, progress: &ScanProgress, started: Instant, user_cancelled: Option<&AtomicBool>, cancel_text: &str) {
     let (done, total, phase, current) = progress.snapshot();
     let cancelled = progress.is_cancelled();
+    let elapsed = started.elapsed().as_secs_f32();
     let frac = if total > 0 { (done as f32 / total as f32).clamp(0.0, 1.0) } else { 0.0 };
     let label = if cancelled {
         if user_cancelled.is_some_and(|flag| !flag.load(Ordering::Relaxed)) {
@@ -92,19 +94,24 @@ fn draw_progress_row(ui: &mut egui::Ui, progress: &ScanProgress, user_cancelled:
         }
     } else if total > 0 {
         if current.is_empty() {
-            format!("{phase} ({done}/{total})")
+            format!("{phase} ({done}/{total}) ({elapsed:.1}s)")
         } else {
-            format!("{phase} ({done}/{total}) — {current}")
+            format!("{phase} ({done}/{total}) ({elapsed:.1}s) — {current}")
         }
     } else if !current.is_empty() {
-        format!("{phase} — {current}")
+        format!("{phase} ({elapsed:.1}s) — {current}")
     } else {
-        phase
+        format!("{phase} ({elapsed:.1}s)")
     };
 
     ui.horizontal(|ui| {
         let bar_w = (ui.available_width() - 96.0).clamp(80.0, 260.0);
-        ui.add(egui::ProgressBar::new(frac).desired_width(bar_w));
+        let bar = if total == 0 {
+            egui::ProgressBar::new(0.0).animate(true).desired_width(bar_w)
+        } else {
+            egui::ProgressBar::new(frac).desired_width(bar_w)
+        };
+        ui.add(bar);
         ui.add(egui::Label::new(RichText::new(label).small().color(theme::p().weak)).truncate());
         if !cancelled && ui.add(theme::button(theme::Kind::Regular, "Cancel")).clicked() {
             if let Some(flag) = user_cancelled {
@@ -113,4 +120,7 @@ fn draw_progress_row(ui: &mut egui::Ui, progress: &ScanProgress, user_cancelled:
             progress.cancel();
         }
     });
+    if total == 0 || !cancelled {
+        ui.ctx().request_repaint_after(std::time::Duration::from_millis(120));
+    }
 }

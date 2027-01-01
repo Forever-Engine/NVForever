@@ -77,7 +77,10 @@ impl App {
             None => "Mods".into(),
         };
         let running = self.running();
+        let tool_available = self.fnvtool_is_available();
+        let scanning_scripts = self.jobs.is_script_scanning();
         let mut switch_to: Option<String> = None;
+        let mut run_script_check = false;
         ui.horizontal(|ui| {
             ui.add(egui::Label::new(RichText::new(theme::heading_text(&heading)).heading()).truncate()).on_hover_text(help);
             // Left out where it would run under the buttons; the page's name shows the whole hint.
@@ -92,6 +95,20 @@ impl App {
                             launch::open_folder(&h.mods());
                             ui.close();
                         }
+                    }
+                    let check_label = if scanning_scripts { "Checking scripts…" } else { "Check scripts" };
+                    let check_tip = if tool_available {
+                        "Runs sibling `fnvtool ext connections` across active mod plugins off the UI thread and opens the Compat tab."
+                    } else {
+                        "Sibling `fnvtool` binary was not found beside the launcher or game."
+                    };
+                    if ui
+                        .add_enabled(tool_available && !scanning_scripts && !running, theme::button(theme::Kind::Regular, check_label))
+                        .on_hover_text(check_tip)
+                        .clicked()
+                    {
+                        run_script_check = true;
+                        ui.close();
                     }
                     if ui.add(theme::button(theme::Kind::Regular, "Profiles…")).on_hover_text("Add, load, duplicate, rename or delete a profile: opens the Profile tab.").clicked() {
                         self.right_tab = TAB_PROFILE;
@@ -141,6 +158,10 @@ impl App {
                     .on_hover_text("Switch profile: puts its mod list and load order on the page. The Profile tab has the rest.");
             });
         });
+        if run_script_check {
+            self.start_script_scan(ui.ctx(), None);
+            self.right_tab = TAB_COMPAT;
+        }
         if let Some(name) = switch_to {
             self.profile_pick = Some(name.clone());
             self.profile_name = name;

@@ -475,6 +475,7 @@ impl App {
         self.jobs.script_scan = Some(ScriptScanJob {
             rx,
             progress,
+            started: std::time::Instant::now(),
             started_fingerprint,
             merge_into_existing,
         });

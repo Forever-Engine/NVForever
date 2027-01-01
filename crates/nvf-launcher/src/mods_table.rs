@@ -20,6 +20,8 @@ pub const MOD_COL_GAP: f32 = 6.0;
 pub const MOD_COL_MARGIN: f32 = 6.0;
 /// Default width for the `Compat` column in points (matches `#10194`).
 pub const MOD_COL_COMPAT: f32 = 104.0;
+/// Minimum auto-sized `Mod` column width when the user has not explicitly pinned its width.
+const AUTO_NAME_MIN_W: f32 = 120.0;
 /// Uniform vertical stride of one virtualized row in points (`[design]`, compact spacing #9956).
 pub const ROW_STRIDE: f32 = 24.0;
 /// Sticky header height in points.
@@ -81,7 +83,7 @@ pub const COL_SPECS: [ColSpec; 7] = [
         label: "Type",
         default_visible: true,
         required: false,
-        default_w: 72.0,
+        default_w: 64.0,
         min_w: 56.0,
         max_w: 360.0,
         sortable: true,
@@ -92,8 +94,8 @@ pub const COL_SPECS: [ColSpec; 7] = [
         label: "Tags",
         default_visible: true,
         required: false,
-        default_w: 64.0,
-        min_w: 56.0,
+        default_w: 56.0,
+        min_w: 48.0,
         max_w: 360.0,
         sortable: true,
     },
@@ -103,7 +105,7 @@ pub const COL_SPECS: [ColSpec; 7] = [
         label: "Conflicts",
         default_visible: true,
         required: false,
-        default_w: 124.0,
+        default_w: 96.0,
         min_w: 64.0,
         max_w: 360.0,
         sortable: true,
@@ -123,7 +125,7 @@ pub const COL_SPECS: [ColSpec; 7] = [
         col: ModCol::Priority,
         id: "priority",
         label: "Priority",
-        default_visible: false,
+        default_visible: true,
         required: false,
         default_w: 48.0,
         min_w: 42.0,
@@ -134,7 +136,7 @@ pub const COL_SPECS: [ColSpec; 7] = [
         col: ModCol::Plugins,
         id: "plugins",
         label: "Plugins",
-        default_visible: false,
+        default_visible: true,
         required: false,
         default_w: 52.0,
         min_w: 44.0,
@@ -394,7 +396,6 @@ impl ModTableState {
     }
 
     /// Full column order (always contains all known columns exactly once).
-    #[cfg(test)]
     pub fn order(&self) -> &[ModCol] {
         &self.order
     }
@@ -444,7 +445,6 @@ impl ModTableState {
     }
 
     /// Moves `col` to `to_index` within the known column order.
-    #[cfg(test)]
     pub fn move_column(&mut self, col: ModCol, to_index: usize) -> bool {
         let Some(from) = self.order.iter().position(|&c| c == col) else { return false };
         let target = to_index.min(self.order.len().saturating_sub(1));
@@ -473,7 +473,6 @@ impl ModTableState {
 
     /// Width of the `Name` column for a table viewport of `available_width` points.
     pub fn name_width(&self, available_width: f32) -> f32 {
-        let min_w = ModCol::Name.spec().min_w;
         if self.name_pinned {
             return self.width(ModCol::Name);
         }
@@ -483,7 +482,7 @@ impl ModTableState {
             .filter(|&c| c != ModCol::Name)
             .map(|c| self.width(c) + MOD_COL_GAP)
             .sum();
-        (available_width - Self::leading_width() - others).max(min_w)
+        (available_width - Self::leading_width() - others).max(AUTO_NAME_MIN_W)
     }
 
     /// Visible `(ModCol, width)` pairs in display order for a viewport of `available_width` points.
@@ -743,59 +742,66 @@ pub fn render_virtual_table(
     ui.painter().rect_filled(header_rect, 0.0, header_fill);
 
     // Draw header cells shifted by `-scroll_x`, clipped left of the pinned picker button.
-    ui.scope_builder(UiBuilder::new().max_rect(header_cols_rect), |ui| {
-        ui.set_clip_rect(header_cols_rect.intersect(ui.clip_rect()));
-        ui.spacing_mut().item_spacing.x = 0.0;
+    {
+        let mut cols_ui = ui.new_child(UiBuilder::new().max_rect(header_cols_rect));
+        cols_ui.set_clip_rect(header_cols_rect.intersect(cols_ui.clip_rect()));
+        cols_ui.spacing_mut().item_spacing.x = 0.0;
         let mut x = header_cols_rect.left() - scroll_x + MOD_COL_MARGIN + MOD_COL_GRIP + MOD_COL_BOX + 2.0 * MOD_COL_GAP;
 
         for &(col, w) in &col_widths {
             let cell_rect = Rect::from_min_size(egui::pos2(x, header_cols_rect.top()), Vec2::new(w, HEADER_HEIGHT));
-            let spec = col.spec();
-            let arrow = match state.sort {
-                Some(s) if s.col == col && s.desc => " v",
-                Some(s) if s.col == col => " ^",
-                _ => "",
-            };
-            let title = format!("{}{arrow}", spec.label);
-            let cell_resp = ui.interact(cell_rect, ui.scope_id().with(("mod-hdr", spec.id)), Sense::click());
-            cell_resp.context_menu(|ui| {
-                column_picker_contents(ui, state, &mut actions);
-            });
-            if cell_resp.clicked() {
-                let next = cycle_sort(state.sort, col);
-                if next != state.sort {
-                    state.sort = next;
-                    actions.push(TableAction::SortChanged(next));
+            let visible_cell = cell_rect.intersect(header_cols_rect);
+            if visible_cell.is_positive() {
+                let spec = col.spec();
+                let arrow = match state.sort {
+                    Some(s) if s.col == col && s.desc => " v",
+                    Some(s) if s.col == col => " ^",
+                    _ => "",
+                };
+                let title = format!("{}{arrow}", spec.label);
+                let cell_resp = cols_ui.interact(visible_cell, cols_ui.scope_id().with(("mod-hdr", spec.id)), Sense::click());
+                cell_resp.context_menu(|ui| {
+                    column_picker_contents(ui, state, &mut actions);
+                });
+                if cell_resp.clicked() {
+                    let next = cycle_sort(state.sort, col);
+                    if next != state.sort {
+                        state.sort = next;
+                        actions.push(TableAction::SortChanged(next));
+                    }
                 }
-            }
-            ui.scope_builder(
-                UiBuilder::new()
-                    .max_rect(cell_rect)
-                    .layout(Layout::left_to_right(Align::Center)),
-                |ui| {
-                    ui.set_clip_rect(cell_rect.intersect(header_cols_rect).intersect(ui.clip_rect()));
-                    ui.add(egui::Label::new(RichText::new(title).small().strong()).truncate());
-                },
-            );
+                {
+                    let mut cell_ui = cols_ui.new_child(
+                        UiBuilder::new()
+                            .max_rect(cell_rect)
+                            .layout(Layout::left_to_right(Align::Center)),
+                    );
+                    cell_ui.set_clip_rect(visible_cell.intersect(cell_ui.clip_rect()));
+                    cell_ui.add(egui::Label::new(RichText::new(title).small().strong()).truncate());
+                }
 
-            // Right-edge resize handle: updates live width; persists only on drag_stopped().
-            let grip_rect = Rect::from_min_size(egui::pos2(cell_rect.right() - 3.0, cell_rect.top()), Vec2::new(6.0, HEADER_HEIGHT));
-            let grip_resp = ui.interact(grip_rect, ui.scope_id().with(("mod-hdr-resize", spec.id)), Sense::drag());
-            if grip_resp.hovered() || grip_resp.dragged() {
-                ui.ctx().set_cursor_icon(CursorIcon::ResizeHorizontal);
-                ui.painter().vline(cell_rect.right(), cell_rect.y_range(), Stroke::new(1.0, crate::theme::p().weak));
-            }
-            if grip_resp.dragged() {
-                let next_w = w + grip_resp.drag_delta().x;
-                state.set_width(col, next_w);
-            }
-            if grip_resp.drag_stopped() {
-                actions.push(TableAction::Persist);
+                // Right-edge resize handle: updates live width; persists only on drag_stopped().
+                let grip_rect = Rect::from_min_size(egui::pos2(cell_rect.right() - 3.0, cell_rect.top()), Vec2::new(6.0, HEADER_HEIGHT))
+                    .intersect(header_cols_rect);
+                if grip_rect.is_positive() {
+                    let grip_resp = cols_ui.interact(grip_rect, cols_ui.scope_id().with(("mod-hdr-resize", spec.id)), Sense::drag());
+                    if grip_resp.hovered() || grip_resp.dragged() {
+                        cols_ui.ctx().set_cursor_icon(CursorIcon::ResizeHorizontal);
+                        cols_ui.painter().vline(cell_rect.right(), cell_rect.y_range(), Stroke::new(1.0, crate::theme::p().weak));
+                    }
+                    if grip_resp.dragged() {
+                        let next_w = w + grip_resp.drag_delta().x;
+                        state.set_width(col, next_w);
+                    }
+                    if grip_resp.drag_stopped() {
+                        actions.push(TableAction::Persist);
+                    }
+                }
             }
 
             x += w + MOD_COL_GAP;
         }
-    });
+    }
 
     // Right-click header context menu mirrors the pinned picker button.
     header_resp.context_menu(|ui| {
@@ -803,21 +809,24 @@ pub fn render_virtual_table(
     });
 
     // Always-visible viewport-pinned column picker button at the right edge.
-    ui.scope_builder(
-        UiBuilder::new()
-            .max_rect(picker_rect)
-            .layout(Layout::centered_and_justified(Layout::left_to_right(Align::Center).main_dir())),
-        |ui| {
-            crate::theme::menu_button(ui, "…", |ui| {
-                column_picker_contents(ui, state, &mut actions);
-            });
-        },
-    );
+    {
+        let mut picker_ui = ui.new_child(
+            UiBuilder::new()
+                .max_rect(picker_rect)
+                .layout(Layout::centered_and_justified(egui::Direction::LeftToRight)),
+        );
+        picker_ui.set_clip_rect(picker_rect.intersect(picker_ui.clip_rect()));
+        picker_ui.spacing_mut().button_padding = Vec2::new(2.0, 1.0);
+        picker_ui.spacing_mut().interact_size = Vec2::new(PICKER_WIDTH, HEADER_HEIGHT);
+        crate::theme::menu_button(&mut picker_ui, RichText::new("…").small(), |ui| {
+            column_picker_contents(ui, state, &mut actions);
+        });
+    }
 
     ui.separator();
 
     let viewport_h = ui.available_height().max(ROW_STRIDE);
-    let mut scroll = egui::ScrollArea::both().id_salt(id_salt).auto_shrink([false, false]);
+    let mut scroll = egui::ScrollArea::both().id_salt(id_salt).max_width(available_w).auto_shrink([false, false]);
     if let Some(target_pos) = jump_to_visible_pos {
         scroll = scroll.vertical_scroll_offset(jump_scroll_y(target_pos, ROW_STRIDE, viewport_h));
     }
@@ -828,20 +837,22 @@ pub fn render_virtual_table(
         // Set zero vertical spacing *before* `show_rows` so egui's row_height_with_spacing matches
         // `ROW_STRIDE` exactly (otherwise `jump_scroll_y` drifts by `row * item_spacing.y`).
         ui.spacing_mut().item_spacing.y = 0.0;
+        let scroll_style = &mut ui.spacing_mut().scroll;
+        scroll_style.dormant_handle_opacity = scroll_style.dormant_handle_opacity.max(0.45);
+        scroll_style.dormant_background_opacity = scroll_style.dormant_background_opacity.max(0.15);
+        scroll_style.floating_width = scroll_style.floating_width.max(4.0);
         let out = scroll.show_rows(ui, ROW_STRIDE, display_indices.len(), |ui, row_range| {
             rendered_range = row_range.clone();
             for display_pos in row_range {
                 let canonical_idx = display_indices[display_pos];
                 let (row_rect, _) = ui.allocate_exact_size(Vec2::new(content_w, ROW_STRIDE), Sense::hover());
-                ui.scope_builder(
+                let mut row_ui = ui.new_child(
                     UiBuilder::new()
                         .max_rect(row_rect)
                         .layout(Layout::left_to_right(Align::Center)),
-                    |ui| {
-                        ui.set_clip_rect(row_rect.intersect(ui.clip_rect()));
-                        draw_row(ui, display_pos, canonical_idx, &col_widths);
-                    },
                 );
+                row_ui.set_clip_rect(row_rect.intersect(row_ui.clip_rect()));
+                draw_row(&mut row_ui, display_pos, canonical_idx, &col_widths);
             }
         });
         body_rect = out.inner_rect;
@@ -861,14 +872,44 @@ pub fn render_virtual_table(
 }
 
 fn column_picker_contents(ui: &mut egui::Ui, state: &mut ModTableState, actions: &mut Vec<TableAction>) {
-    for spec in &COL_SPECS {
-        if spec.required {
-            continue;
-        }
-        let mut on = state.is_visible(spec.col);
-        if ui.checkbox(&mut on, spec.label).changed() && state.set_visible(spec.col, on) {
-            actions.push(TableAction::Persist);
-        }
+    ui.set_min_width(176.0);
+    let order = state.order().to_vec();
+    let total = order.len();
+    for (idx, col) in order.into_iter().enumerate() {
+        let spec = col.spec();
+        ui.horizontal(|ui| {
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.spacing_mut().item_spacing.x = 2.0;
+                if ui
+                    .add_enabled(idx + 1 < total, crate::theme::button(crate::theme::Kind::Regular, ">"))
+                    .on_hover_text("Move column right")
+                    .clicked()
+                    && state.move_column(col, idx + 1)
+                {
+                    actions.push(TableAction::Persist);
+                }
+                if ui
+                    .add_enabled(idx > 0, crate::theme::button(crate::theme::Kind::Regular, "<"))
+                    .on_hover_text("Move column left")
+                    .clicked()
+                    && state.move_column(col, idx - 1)
+                {
+                    actions.push(TableAction::Persist);
+                }
+                ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                    if spec.required {
+                        let mut locked_on = true;
+                        ui.add_enabled(false, egui::Checkbox::new(&mut locked_on, spec.label))
+                            .on_disabled_hover_text("Required column.");
+                    } else {
+                        let mut on = state.is_visible(col);
+                        if ui.checkbox(&mut on, spec.label).changed() && state.set_visible(col, on) {
+                            actions.push(TableAction::Persist);
+                        }
+                    }
+                });
+            });
+        });
     }
     ui.separator();
     if ui.add(crate::theme::button(crate::theme::Kind::Regular, "Reset columns")).clicked() {
@@ -922,12 +963,40 @@ mod tests {
     }
 
     #[test]
+    fn default_visible_columns_include_all_seven_with_priority_at_right_and_reorder_persists() {
+        let mut st = ModTableState::default();
+        assert_eq!(
+            st.visible_columns(),
+            vec![
+                ModCol::Name,
+                ModCol::Type,
+                ModCol::Tags,
+                ModCol::Conflicts,
+                ModCol::Compat,
+                ModCol::Priority,
+                ModCol::Plugins,
+            ]
+        );
+        assert!(st.move_column(ModCol::Priority, 1));
+        assert_eq!(st.order()[1], ModCol::Priority);
+        let owned = st.to_ini_pairs();
+        let borrowed: Vec<(&str, &str)> = owned.iter().map(|(k, v)| (*k, v.as_str())).collect();
+        let saved = apply_launcher_keys("[Launcher]\n", &borrowed);
+        let reloaded = ModTableState::from_ini(&saved);
+        assert_eq!(reloaded.order()[1], ModCol::Priority);
+        assert!(reloaded.is_visible(ModCol::Priority));
+        assert!(reloaded.is_visible(ModCol::Plugins));
+    }
+
+    #[test]
     fn ini_roundtrip_preserves_order_visibility_widths_and_comments() {
         let base = "; keep comment\n[Other]\nFoo=bar\n\n[Launcher]\nModsSplit=55\n";
         let mut st = ModTableState::default();
         assert!(st.move_column(ModCol::Compat, 1));
+        assert!(st.set_visible(ModCol::Priority, false));
         assert!(st.set_visible(ModCol::Priority, true));
         assert!(st.set_visible(ModCol::Tags, false));
+        assert!(st.set_visible(ModCol::Plugins, false));
         assert!(st.set_width(ModCol::Compat, 148.0));
         assert!(st.set_width(ModCol::Priority, 64.0));
 
@@ -945,6 +1014,7 @@ mod tests {
         assert_eq!(loaded.width(ModCol::Compat), 148.0);
         assert_eq!(loaded.width(ModCol::Priority), 64.0);
         assert!(!loaded.is_visible(ModCol::Tags));
+        assert!(!loaded.is_visible(ModCol::Plugins));
         assert!(loaded.is_visible(ModCol::Priority));
         assert_eq!(loaded.sort, None);
     }
@@ -1268,5 +1338,76 @@ mod tests {
             cache.rows[0].compat_rank,
             nvf_settings_layout::mod_runtime::CompatStatus::Untested.severity_rank()
         );
+    }
+
+    #[test]
+    fn headless_table_keeps_pane_width_header_picker_fit_and_row_stride() {
+        let ctx = egui::Context::default();
+        let mut st = ModTableState::default();
+        let disp: Vec<usize> = (0..10).collect();
+        let pane_rect = Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(536.0, 420.0));
+        let mut outer_min_rect = Rect::NOTHING;
+        let mut picker_rect = Rect::NOTHING;
+        let mut body_rect = Rect::NOTHING;
+        let mut row_tops = Vec::new();
+
+        let out = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1180.0, 760.0))),
+                focused: true,
+                ..Default::default()
+            },
+            |ui| {
+                let outer = ui.scope_builder(UiBuilder::new().max_rect(pane_rect), |ui| {
+                    let res = render_virtual_table(ui, "test-pane-fit", &mut st, &disp, None, |ui, _dp, idx, _cols| {
+                        row_tops.push(ui.max_rect().top());
+                        ui.label(format!("Mod_{idx:04}"));
+                    });
+                    picker_rect = res.picker_rect;
+                    body_rect = res.body_rect;
+                });
+                outer_min_rect = outer.response.rect;
+            },
+        );
+        out.drop_without_applying_deltas();
+
+        assert!(
+            outer_min_rect.width() <= pane_rect.width() + 0.5,
+            "outer width {} > pane width {}",
+            outer_min_rect.width(),
+            pane_rect.width()
+        );
+        assert!(
+            body_rect.width() <= pane_rect.width() + 0.5,
+            "body width {} > pane width {}",
+            body_rect.width(),
+            pane_rect.width()
+        );
+        assert!(
+            picker_rect.top() >= pane_rect.top() - 0.5,
+            "picker top {} < pane top {}",
+            picker_rect.top(),
+            pane_rect.top()
+        );
+        assert!(
+            picker_rect.bottom() <= pane_rect.top() + HEADER_HEIGHT + 0.5,
+            "picker bottom {} > header bottom {}",
+            picker_rect.bottom(),
+            pane_rect.top() + HEADER_HEIGHT
+        );
+        assert!(
+            picker_rect.right() <= pane_rect.right() + 0.5,
+            "picker right {} > pane right {}",
+            picker_rect.right(),
+            pane_rect.right()
+        );
+        assert!(row_tops.len() >= 2, "expected at least 2 rows drawn, got {}", row_tops.len());
+        for pair in row_tops.windows(2) {
+            let delta = pair[1] - pair[0];
+            assert!(
+                (delta - ROW_STRIDE).abs() <= 0.5,
+                "row stride {delta} != {ROW_STRIDE} (tops {pair:?})"
+            );
+        }
     }
 }

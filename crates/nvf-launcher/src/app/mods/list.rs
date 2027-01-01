@@ -51,15 +51,13 @@ pub(in crate::app) fn fold_mark(ui: &mut egui::Ui, folded: bool) -> egui::Respon
 /// One fixed-width, clipped cell of the mod table.
 pub(in crate::app) fn mod_cell(ui: &mut egui::Ui, width: f32, add: impl FnOnce(&mut egui::Ui)) {
     let (cell_rect, _) = ui.allocate_exact_size(Vec2::new(width, 18.0), Sense::hover());
-    ui.scope_builder(
+    let mut child = ui.new_child(
         egui::UiBuilder::new()
             .max_rect(cell_rect)
             .layout(Layout::left_to_right(Align::Center)),
-        |ui| {
-            ui.set_clip_rect(cell_rect.intersect(ui.clip_rect()));
-            add(ui);
-        },
     );
+    child.set_clip_rect(cell_rect.intersect(child.clip_rect()));
+    add(&mut child);
 }
 
 
@@ -263,7 +261,7 @@ impl App {
 
         // The mod the picked plugin's origin names (the Origin column), on or off.
         let marked = self.picked_plugin.clone().and_then(|key| {
-            let in_data = self.game().is_some_and(|g| g.data_file(&key).is_some());
+            let in_data = self.data_plugins.contains_key(&key);
             match self.plugin_origin(&key, in_data) {
                 Some(Origin::Mod(name) | Origin::Off(name)) => Some(name),
                 _ => None,
@@ -330,11 +328,12 @@ impl App {
                 let row_resp = ui.scope_builder(
                     egui::UiBuilder::new().id_salt(("mod-folder", i)).sense(Sense::click_and_drag()),
                     |ui| {
+                        let stroke_px = if stroke == Stroke::NONE { 0 } else { 1 };
                         Frame::new()
                             .fill(theme::box_fill(ui, fill))
                             .stroke(stroke)
                             .corner_radius(theme::p().radius(4))
-                            .inner_margin(Margin::symmetric(MOD_COL_MARGIN as i8, 1))
+                            .inner_margin(Margin::symmetric((MOD_COL_MARGIN as i8) - stroke_px, 1))
                             .show(ui, |ui| {
                                 ui.set_width(ui.available_width());
                                 ui.spacing_mut().item_spacing.x = MOD_COL_GAP;
@@ -435,13 +434,21 @@ impl App {
                                                 crate::mods_table::ModCol::Compat => {
                                                     if !summary.compat_badge.is_empty() {
                                                         let colour = super::compat_tab::status_color_for_rank(summary.compat_rank);
-                                                        let tip = if summary.compat_search_text.is_empty() {
-                                                            summary.compat_badge.clone()
-                                                        } else {
-                                                            summary.compat_search_text.clone()
-                                                        };
+                                                        let comp = self.mod_compat.get(&name);
                                                         ui.add(egui::Label::new(RichText::new(&summary.compat_badge).small().color(colour)).truncate())
-                                                            .on_hover_text(tip);
+                                                            .on_hover_ui(|ui| {
+                                                                if let Some(comp) = comp {
+                                                                    ui.label(RichText::new(&comp.summary).strong());
+                                                                    if !comp.details.is_empty() {
+                                                                        ui.add_space(4.0);
+                                                                        for line in &comp.details {
+                                                                            ui.label(RichText::new(line).small().color(theme::p().weak));
+                                                                        }
+                                                                    }
+                                                                } else {
+                                                                    ui.label(RichText::new(&summary.compat_badge).strong());
+                                                                }
+                                                            });
                                                     }
                                                 }
                                                 crate::mods_table::ModCol::Priority => {
@@ -1730,5 +1737,113 @@ mod tests {
         assert!(empty_out.iter().all(|(owned, to_untick)| owned.is_empty() && to_untick.is_empty()));
 
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn mod_cell_preserves_exact_column_x_across_empty_short_and_badged_cells() {
+        let ctx = egui::Context::default();
+        let st = crate::mods_table::ModTableState::default();
+        let col_widths = st.column_widths(700.0);
+        assert_eq!(col_widths.len(), 7);
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 200.0));
+        let mut row0_rects: Vec<egui::Rect> = Vec::new();
+        let mut row1_rects: Vec<egui::Rect> = Vec::new();
+        let mut row_lefts = [0.0f32; 2];
+
+        let out = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(screen),
+                focused: true,
+                ..Default::default()
+            },
+            |ui| {
+                for (row_idx, row_left) in row_lefts.iter_mut().enumerate() {
+                    let frame_resp = Frame::new()
+                        .inner_margin(Margin::symmetric(MOD_COL_MARGIN as i8, 1))
+                        .show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            ui.spacing_mut().item_spacing.x = MOD_COL_GAP;
+                            ui.horizontal(|ui| {
+                                let _ = ui.allocate_exact_size(Vec2::new(MOD_COL_GRIP, 18.0), Sense::hover());
+                                mod_cell(ui, MOD_COL_BOX, |ui| {
+                                    let mut on = true;
+                                    ui.checkbox(&mut on, "");
+                                });
+                                let dst = if row_idx == 0 { &mut row0_rects } else { &mut row1_rects };
+                                for &(col, w) in &col_widths {
+                                    mod_cell(ui, w, |ui| {
+                                        dst.push(ui.max_rect());
+                                        match (row_idx, col) {
+                                            (0, crate::mods_table::ModCol::Name) => {
+                                                ui.add(egui::Label::new(RichText::new("Short").strong()).truncate());
+                                            }
+                                            (0, crate::mods_table::ModCol::Type) => {
+                                                ui.label("data");
+                                            }
+                                            (0, crate::mods_table::ModCol::Tags | crate::mods_table::ModCol::Conflicts) => {}
+                                            (1, crate::mods_table::ModCol::Name) => {
+                                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                                    ui.label("missing");
+                                                    ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                                                        ui.add(egui::Label::new(RichText::new("A Very Long Badged Mod Name").strong()).truncate());
+                                                    });
+                                                });
+                                            }
+                                            (1, crate::mods_table::ModCol::Type) => {
+                                                ui.label("game-root");
+                                            }
+                                            (1, crate::mods_table::ModCol::Tags) => {
+                                                ui.label("ui, core");
+                                            }
+                                            (1, crate::mods_table::ModCol::Conflicts) => {
+                                                ui.label("wins 2 · loses 1");
+                                            }
+                                            (_, crate::mods_table::ModCol::Compat) => {
+                                                ui.label("Untested");
+                                            }
+                                            (_, crate::mods_table::ModCol::Priority) => {
+                                                ui.label(row_idx.to_string());
+                                            }
+                                            (_, crate::mods_table::ModCol::Plugins) => {
+                                                ui.label("1");
+                                            }
+                                            _ => {}
+                                        }
+                                    });
+                                }
+                            });
+                        });
+                    *row_left = frame_resp.response.rect.left();
+                }
+            },
+        );
+        out.drop_without_applying_deltas();
+
+        assert_eq!(row0_rects.len(), 7);
+        assert_eq!(row1_rects.len(), 7);
+        let mut expected_offset = MOD_COL_MARGIN + MOD_COL_GRIP + MOD_COL_BOX + 2.0 * MOD_COL_GAP;
+        for (k, &(_, w)) in col_widths.iter().enumerate() {
+            let r0 = row0_rects[k];
+            let r1 = row1_rects[k];
+            assert!(
+                (r0.left() - r1.left()).abs() <= 0.5,
+                "col {k}: row0 left {} != row1 left {}",
+                r0.left(),
+                r1.left()
+            );
+            let exp0 = row_lefts[0] + expected_offset;
+            assert!(
+                (r0.left() - exp0).abs() <= 0.5,
+                "col {k}: row0 left {} != expected {exp0}",
+                r0.left()
+            );
+            assert!(
+                (r0.width() - w).abs() <= 0.5 && (r1.width() - w).abs() <= 0.5,
+                "col {k}: width ({}, {}) != expected {w}",
+                r0.width(),
+                r1.width()
+            );
+            expected_offset += w + MOD_COL_GAP;
+        }
     }
 }

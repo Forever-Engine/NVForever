@@ -23,23 +23,22 @@ pub(in crate::app) fn status_color(status: CompatStatus) -> Color32 {
 }
 
 impl App {
-    pub(in crate::app) fn compat_tab(&mut self, ui: &mut egui::Ui) {
-        let tool_available = match &self.fnvtool_available {
+    pub(in crate::app) fn fnvtool_is_available(&mut self) -> bool {
+        match &self.fnvtool_available {
             Some((cached_exe, avail)) if cached_exe == &self.exe => *avail,
             _ => {
                 let avail = super::compat::find_fnvtool(self.exe.as_deref()).is_some();
                 self.fnvtool_available = Some((self.exe.clone(), avail));
                 avail
             }
-        };
+        }
+    }
+
+    pub(in crate::app) fn compat_tab(&mut self, ui: &mut egui::Ui) {
+        let tool_available = self.fnvtool_is_available();
         let scanning_scripts = self.jobs.is_script_scanning();
 
-        let entries: Vec<(String, ModAssessment)> = self
-            .mod_rows
-            .iter()
-            .filter(|r| !r.separator)
-            .map(|r| (r.name.clone(), self.mod_compat.get(&r.name).cloned().unwrap_or_else(untested_placeholder)))
-            .collect();
+        let entries = compat_tab_entries(&self.mod_rows, &self.mod_compat, self.compat_tab_enabled_only);
 
         ui.horizontal_wrapped(|ui| {
             let check_btn = theme::button(theme::Kind::Regular, if scanning_scripts { "Checking…" } else { "Check scripts" });
@@ -55,14 +54,16 @@ impl App {
                 self.jobs.cancel_script_scan();
             }
             if ui.add(theme::button(theme::Kind::Regular, "Copy report")).on_hover_text("Copies a sanitized Markdown summary (counts, issues, and overlaps) with no local paths.").clicked() {
-                let refs: Vec<(String, &ModAssessment)> = entries.iter().map(|(n, a)| (n.clone(), a)).collect();
+                let refs: Vec<(String, &ModAssessment)> = entries.iter().map(|(n, _, a)| (n.clone(), a)).collect();
                 ui.ctx().copy_text(format_compat_report(&refs));
                 self.message = Some(("Compatibility summary copied to clipboard.".into(), false));
             }
+            ui.checkbox(&mut self.compat_tab_enabled_only, "Enabled only")
+                .on_hover_text("Show only enabled mods in counts, cards, and copied report.");
         });
 
         // Severity summary pills (click to filter tab list).
-        let counts = status_counts(entries.iter().map(|(_, a)| a.status));
+        let counts = status_counts(entries.iter().map(|(_, _, a)| a.status));
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = egui::vec2(4.0, 2.0);
             for (status, label) in STATUS_PILLS {
@@ -82,14 +83,14 @@ impl App {
         });
         ui.separator();
 
-        let mut shown: Vec<(String, ModAssessment)> = entries
+        let mut shown: Vec<(String, bool, ModAssessment)> = entries
             .into_iter()
-            .filter(|(_, a)| self.compat_tab_filter.is_none_or(|f| a.status == f))
+            .filter(|(_, _, a)| self.compat_tab_filter.is_none_or(|f| a.status == f))
             .collect();
         shown.sort_by(|a, b| {
-            a.1.status
+            a.2.status
                 .severity_rank()
-                .cmp(&b.1.status.severity_rank())
+                .cmp(&b.2.status.severity_rank())
                 .then_with(|| a.0.to_ascii_lowercase().cmp(&b.0.to_ascii_lowercase()))
         });
 
@@ -101,7 +102,7 @@ impl App {
                 ui.label(RichText::new("No mods match the selected compatibility filter.").small().color(theme::p().weak));
                 return;
             }
-            for (name, assessment) in &shown {
+            for (name, row_on, assessment) in &shown {
                 let missing = self
                     .row_plugins
                     .get(name)
@@ -130,9 +131,13 @@ impl App {
                                 }
                                 ui.label(RichText::new(&assessment.badge).small().color(status_color(assessment.status)));
                                 ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                                    let name_color = if *row_on { theme::p().text } else { theme::p().weak };
                                     let name_resp = ui
-                                        .add(egui::Label::new(RichText::new(name).strong().color(theme::p().text)).sense(Sense::click()).truncate())
+                                        .add(egui::Label::new(RichText::new(name).strong().color(name_color)).sense(Sense::click()).truncate())
                                         .on_hover_text("Click to locate this mod in the left list.");
+                                    if !row_on {
+                                        ui.label(RichText::new("(off)").small().color(theme::p().weak));
+                                    }
                                     if name_resp.clicked() {
                                         jump_target = Some(name.clone());
                                     }
@@ -156,6 +161,17 @@ impl App {
             self.message = Some((format!("Copied missing script functions for {name}."), false));
         }
     }
+}
+
+fn compat_tab_entries(
+    rows: &[ModRow],
+    assessments: &HashMap<String, ModAssessment>,
+    enabled_only: bool,
+) -> Vec<(String, bool, ModAssessment)> {
+    rows.iter()
+        .filter(|r| !r.separator && (!enabled_only || r.on))
+        .map(|r| (r.name.clone(), r.on, assessments.get(&r.name).cloned().unwrap_or_else(untested_placeholder)))
+        .collect()
 }
 
 fn untested_placeholder() -> ModAssessment {
@@ -183,5 +199,37 @@ mod tests {
                 status.severity_rank()
             );
         }
+    }
+
+    #[test]
+    fn compat_tab_entries_respects_enabled_only_and_skips_separators() {
+        let rows = vec![
+            ModRow::divider("Core"),
+            ModRow::module("EnabledMod", true),
+            ModRow::module("DisabledMod", false),
+        ];
+        let mut assessments = HashMap::new();
+        assessments.insert(
+            "DisabledMod".to_string(),
+            ModAssessment {
+                status: CompatStatus::OutOfScope,
+                badge: "Out of scope".into(),
+                summary: "DLL injector".into(),
+                details: Vec::new(),
+                binaries: Vec::new(),
+            },
+        );
+        let all = compat_tab_entries(&rows, &assessments, false);
+        assert_eq!(all.len(), 2);
+        assert_eq!(all[0].0, "EnabledMod");
+        assert!(all[0].1);
+        assert_eq!(all[1].0, "DisabledMod");
+        assert!(!all[1].1);
+        assert_eq!(all[1].2.status, CompatStatus::OutOfScope);
+
+        let only_on = compat_tab_entries(&rows, &assessments, true);
+        assert_eq!(only_on.len(), 1);
+        assert_eq!(only_on[0].0, "EnabledMod");
+        assert!(only_on[0].1);
     }
 }
