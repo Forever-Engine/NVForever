@@ -1354,6 +1354,8 @@ impl Runtime {
         // calling `GetCursorPos` / `SetCursorPos` (`nvse_jip9::window`) see the current
         // window bounds immediately before the next frame's refresh [design].
         restored.other.jip9.window = self.game.other.jip9.window;
+        // And the words of the key codes, for a corner message those scripts show.
+        restored.input.key_words = self.game.input.key_words.clone();
         restored.set_plugin_version_overrides(self.game.plugin_version_overrides.clone());
         self.game = restored;
         self.pause_message_input = false;
@@ -3643,6 +3645,8 @@ pub fn run_scripts(
                     crate::mod_log::keep_questions(&mut rt.game);
                 }
                 tiles.install_measure(&mut rt.game);
+                // For the start's and the load's scripts, which can run before `script_input`.
+                rt.game.input.key_words = bindings.as_deref().map(crate::script_input::key_words);
                 let mut restored = false;
                 if let Some(PendingGame(snap, path, saved_code_mods)) = st.pending_game.take() {
                     // The original's main menu is its start menu, and a save is loaded

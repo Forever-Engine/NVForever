@@ -776,9 +776,10 @@ pub(super) fn pump(
         if !host && g == game::PARTY && !tables.mechanism_peers.contains(&0) && matches!(PartyMsg::decode(&blob), Some(PartyMsg::Mechanism { .. })) {
             continue;
         }
+        let action = Action { game: g, from, table, blob };
         // Listen to Conversation's messages go to the guests that agreed to it.
         if host && g == game::LISTEN {
-            let Some(item) = (Action { game: g, from, table, blob }).encode() else {
+            let Some(item) = action.encode() else {
                 warn!("co-op actions: an action of game {g} is too long to send");
                 continue;
             };
@@ -794,8 +795,25 @@ pub(super) fn pump(
         if host && g == game::CHAT && !to.is_some_and(|target| link.supports_peer(target, nvf_coop::net::CHAT_FEATURE)) {
             continue;
         }
-        let reply_to = to.filter(|_| pack_reply(g, &blob));
-        send_action(&mut tables, Action { game: g, from, table, blob }, |item| match reply_to {
+        if host && g == game::PARTY && nvf_play::coop_party::is_blast(&action.blob) {
+            let Some(id) = to else { continue };
+            let Some(item) = action.encode() else {
+                warn!("co-op actions: an action of game {g} is too long to send");
+                continue;
+            };
+            match link.send_to_current_guest(id, item) {
+                Some(true) => {}
+                // A known token's first pose or ping will settle this. Leave the
+                // reply where forget_quest_blast can still retire it on restart.
+                None if tables.actions_out.len() < nvf_coop::rel::MAX_UNACKED => {
+                    tables.actions_out.push((table, g, action.blob));
+                }
+                Some(false) | None => warn!("co-op actions: the stream refused an action of game {g} (full)"),
+            }
+            continue;
+        }
+        let reply_to = to.filter(|_| pack_reply(g, &action.blob));
+        send_action(&mut tables, action, |item| match reply_to {
             Some(id) => link.send_pack_reply(id, item),
             None => link.send_reliable(to, item),
         });
@@ -2037,6 +2055,65 @@ mod tests {
         let overheard = Part { kind: Kind::Overheard, other: 2, sender: 1, id: 4, index: 0, count: 1, text: b"hi".to_vec() }.encode();
         assert_eq!(check(&acts, 1, game::CHAT, 0, overheard, now), Verdict::Drop(Reason::HostOnly));
         assert_eq!(check(&acts, 1, game::CHAT, game::EVERYONE, vec![0, 1], now), Verdict::Drop(Reason::Rule("chat: unreadable")));
+    }
+
+    #[test]
+    fn pump_never_returns_a_strike_to_a_restarted_guest() {
+        use nvf_coop::net::{Event, Link, Session};
+        use nvf_coop::seam::{SharedSecret, Transport};
+        use std::net::SocketAddr;
+
+        // Pass only the Hellos to the host. No acknowledgements can change pending().
+        type Packet = (Vec<u8>, SocketAddr);
+        struct Hellos {
+            here: SocketAddr,
+            host: SocketAddr,
+            queue: Arc<Mutex<VecDeque<Packet>>>,
+        }
+        impl Transport for Hellos {
+            fn send_to(&self, bytes: &[u8], to: SocketAddr) -> std::io::Result<usize> {
+                if to == self.host {
+                    self.queue.lock().unwrap().push_back((bytes.to_vec(), self.here));
+                }
+                Ok(bytes.len())
+            }
+            fn recv_from(&mut self, buf: &mut [u8]) -> std::io::Result<Option<(usize, SocketAddr)>> {
+                if self.here != self.host {
+                    return Ok(None);
+                }
+                Ok(self.queue.lock().unwrap().pop_front().map(|(bytes, from)| {
+                    buf[..bytes.len()].copy_from_slice(&bytes);
+                    (bytes.len(), from)
+                }))
+            }
+            fn local_addr(&self) -> std::io::Result<SocketAddr> { Ok(self.here) }
+        }
+        let host = SocketAddr::from(([127, 0, 0, 1], 1));
+        let guest = SocketAddr::from(([127, 0, 0, 1], 2));
+        let queue = Arc::new(Mutex::new(VecDeque::new()));
+        let endpoint = |here| Box::new(Hellos { here, host, queue: queue.clone() });
+        let secret = || Box::new(SharedSecret::new(7).unwrap());
+        let mut session = Session::host_on(endpoint(host), secret());
+        let hello = |token| Session::join_on(endpoint(guest), secret(), &[host], 0, "A", token).tick(Instant::now());
+        hello(1);
+        session.tick(Instant::now());
+        assert!(session.take_events().iter().any(|e| matches!(e, Event::Joined { id: 1, .. })));
+        hello(2);
+        session.tick(Instant::now());
+
+        let mut coop = Coop::new("Host".into());
+        coop.link = Some(Link::new(session).unwrap());
+        let mut app = App::new();
+        app.insert_resource(coop).init_resource::<Tables>().add_systems(Update, pump);
+        let strike = nvf_play::coop_party::Msg::Blast { explosion: 7, at: [1.0; 3] }.encode();
+        let send = |app: &mut App| {
+            app.world_mut().resource_mut::<Tables>().actions_out.push((1, game::PARTY, strike.clone()));
+            app.update();
+            app.world().resource::<Coop>().link.as_ref().unwrap().traffic()[0].pending
+        };
+        assert_eq!(send(&mut app), 0);
+        assert!(app.world().resource::<Coop>().link.as_ref().unwrap().events().contains(&Event::Restarted { id: 1 }));
+        assert_eq!(send(&mut app), 1);
     }
 
     #[test]
