@@ -488,8 +488,8 @@ pub struct App {
     profile_choices: Vec<(String, PathBuf)>,
     /// The profile chosen in the list.
     profile_pick: Option<String>,
-    /// Delete is asking before it removes that profile. Mod folders stay.
-    profile_delete_ask: bool,
+    /// Delete is asking before moving that profile (with its cached save count) to [`BIN`]. Mod folders stay.
+    profile_delete_ask: Option<usize>,
     /// A mod waiting for a new folder name.
     mod_rename: Option<usize>,
     mod_rename_text: String,
@@ -1199,7 +1199,7 @@ impl App {
             profile_name: String::new(),
             profile_choices: Vec::new(),
             profile_pick: None,
-            profile_delete_ask: false,
+            profile_delete_ask: None,
             mod_rename: None,
             mod_rename_text: String::new(),
             mod_recycle: None,
@@ -5205,7 +5205,7 @@ impl App {
         if let Some(name) = switch_to {
             self.profile_pick = Some(name.clone());
             self.profile_name = name;
-            self.profile_delete_ask = false;
+            self.profile_delete_ask = None;
             self.load_chosen_profile();
         }
     }
@@ -8298,7 +8298,7 @@ impl App {
             *act = Some(ProfileAct::Rename);
             ui.close();
         }
-        if ui.add_enabled(owned, theme::button(theme::Kind::Regular, "Delete…")).on_hover_text("Removes this profile folder. Mod folders stay.").clicked() {
+        if ui.add_enabled(owned, theme::button(theme::Kind::Regular, "Delete…")).on_hover_text(format!("Moves this profile folder (and any saves in it) to {BIN}. Mod folders stay.")).clicked() {
             *act = Some(ProfileAct::DeleteAsk);
             ui.close();
         }
@@ -8315,8 +8315,8 @@ impl App {
             ProfileAct::Duplicate => self.duplicate_picked_profile(),
             ProfileAct::Rename => self.rename_picked_profile(),
             ProfileAct::DeleteAsk => {
-                if self.profile_pick.is_some() {
-                    self.profile_delete_ask = true;
+                if let Some(dir) = self.picked_profile_dir() {
+                    self.profile_delete_ask = Some(Self::count_profile_saves(&dir));
                 }
             }
         }
@@ -8421,22 +8421,36 @@ impl App {
 
     fn delete_picked_profile(&mut self) {
         let Some(dir) = self.picked_profile_dir() else {
-            self.profile_delete_ask = false;
+            self.profile_delete_ask = None;
             self.message = Some(("Choose a profile.".into(), true));
             return;
         };
         let Some(home) = self.home.clone() else { return };
-        self.profile_delete_ask = false;
+        self.profile_delete_ask = None;
         if !self.profile_owned(&dir) {
             self.message = Some(("That profile is only read. It was not deleted.".into(), true));
             return;
         }
-        match Self::remove_profile_dir(&dir) {
-            Ok(()) => {
-                let parent = home.root.join("profiles");
-               self.profile_choices = Self::profile_folders(&parent);
+        if self.game().as_ref().is_some_and(|g| self.dir_is_under(&home.root, &g.root))
+            || Self::under_original_documents(&home.root)
+            || self.dir_is_under(&home.root, &home.mods())
+        {
+            self.message = Some(("Recycle was not used. The home is in the game folder, the original game's documents, or the mods folder.".into(), true));
+            return;
+        }
+        let name = self.profile_pick.clone().unwrap_or_default();
+        let profiles_root = home.root.join("profiles");
+        let recycle = home.root.join("recycle").join("profiles");
+        let moved = match Self::trash_profile_dir(&dir, &profiles_root) {
+            Ok(()) => Ok(format!("Moved profile {name} to {BIN}. Mod folders were left.")),
+            Err(bin) => Self::move_profile_aside(&dir, &profiles_root, &recycle)
+                .map(|dest| format!("Could not move profile {name} to {BIN} ({bin}). Moved it to {} instead.", dest.display())),
+        };
+        match moved {
+            Ok(said) => {
+                self.profile_choices = Self::profile_folders(&profiles_root);
                 self.profile_pick = None;
-                self.message = Some(("Deleted that profile. Mod folders were left.".into(), false));
+                self.message = Some((said, false));
             }
             Err(e) => self.message = Some((e, true)),
         }
@@ -8484,7 +8498,7 @@ impl App {
                 if resp.clicked() {
                     self.profile_pick = Some(name.clone());
                     self.profile_name = name.clone();
-                    self.profile_delete_ask = false;
+                    self.profile_delete_ask = None;
                 }
                 if resp.double_clicked() {
                     load = true;
@@ -8511,7 +8525,7 @@ impl App {
                 if ui.add_enabled(pick_owned, theme::button(theme::Kind::Regular, "Rename to the typed name")).on_hover_text("Uses the name in the box. A dropped folder is left as it was.").clicked() {
                     act = Some(ProfileAct::Rename);
                 }
-                if ui.add_enabled(pick_owned, theme::button(theme::Kind::Regular, "Delete…")).on_hover_text("Removes this profile folder. Mod folders stay.").clicked() {
+                if ui.add_enabled(pick_owned, theme::button(theme::Kind::Regular, "Delete…")).on_hover_text(format!("Moves this profile folder (and any saves in it) to {BIN}. Mod folders stay.")).clicked() {
                     act = Some(ProfileAct::DeleteAsk);
                 }
             });
@@ -8524,15 +8538,15 @@ impl App {
             if let Some(act) = act.take() {
                 self.run_profile_act(act);
             }
-            if self.profile_delete_ask {
+            if let Some(saves) = self.profile_delete_ask {
                 let name = self.profile_pick.clone().unwrap_or_default();
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new(format!("Delete profile {name}?")).small().color(theme::p().bad));
-                    if ui.add(theme::button(theme::Kind::Regular, "Delete")).clicked() {
+                    ui.label(RichText::new(Self::profile_delete_prompt(&name, saves)).small().color(theme::p().bad));
+                    if ui.add(theme::button(theme::Kind::Regular, "Move")).clicked() {
                         self.delete_picked_profile();
                     }
                     if ui.add(theme::button(theme::Kind::Regular, "Cancel")).clicked() {
-                        self.profile_delete_ask = false;
+                        self.profile_delete_ask = None;
                     }
                 });
             }
@@ -8945,7 +8959,7 @@ impl App {
         if dir?.join("modlist.txt").is_file() {
             return None;
         }
-        self.profile_delete_ask = false;
+        self.profile_delete_ask = None;
         self.profile_replace = None;
         self.profile_pick.take()
     }
@@ -9665,13 +9679,98 @@ impl App {
         Ok(())
     }
 
-    /// Removes a profile folder. A link is not followed.
-    fn remove_profile_dir(dir: &Path) -> Result<(), String> {
+    /// Counts `.nvfsave` files in `<profile>/saves` and its `Nightly`/`Profiler` subfolders,
+    /// without following symlinks.
+    fn count_profile_saves(dir: &Path) -> usize {
+        let Ok(meta) = std::fs::symlink_metadata(dir) else { return 0 };
+        if !meta.file_type().is_dir() {
+            return 0;
+        }
+        let saves = dir.join("saves");
+        let Ok(saves_meta) = std::fs::symlink_metadata(&saves) else { return 0 };
+        if !saves_meta.file_type().is_dir() {
+            return 0;
+        }
+        let count_dir = |folder: &Path| -> usize {
+            std::fs::read_dir(folder)
+                .into_iter()
+                .flatten()
+                .flatten()
+                .filter(|entry| {
+                    entry.file_type().is_ok_and(|t| t.is_file())
+                        && entry
+                            .path()
+                            .extension()
+                            .is_some_and(|ext| ext.eq_ignore_ascii_case(fnv_save::EXTENSION))
+                })
+                .count()
+        };
+        let mut total = count_dir(&saves);
+        for entry in std::fs::read_dir(&saves).into_iter().flatten().flatten() {
+            if !entry.file_type().is_ok_and(|t| t.is_dir()) {
+                continue;
+            }
+            let name = entry.file_name();
+            if name.eq_ignore_ascii_case(fnv_install::NIGHTLY_SAVES)
+                || name.eq_ignore_ascii_case(fnv_install::PROFILER_SAVES)
+            {
+                total += count_dir(&entry.path());
+            }
+        }
+        total
+    }
+
+    fn profile_delete_prompt(name: &str, saves: usize) -> String {
+        match saves {
+            0 => format!("Move profile {name} to {BIN}?"),
+            1 => format!("Move profile {name} to {BIN}? It holds 1 save."),
+            n => format!("Move profile {name} to {BIN}? It holds {n} saves."),
+        }
+    }
+
+    fn profile_dir_safe_to_remove(dir: &Path, profiles_root: &Path) -> Result<(), String> {
         let meta = std::fs::symlink_metadata(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
         if meta.file_type().is_symlink() {
             return Err("That profile is a link. It was not deleted.".into());
         }
-        std::fs::remove_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))
+        if !meta.file_type().is_dir() {
+            return Err("That profile is not a folder. It was not deleted.".into());
+        }
+        if !Self::profile_is_under(dir, profiles_root) {
+            return Err("That profile is not in the profiles folder. It was not deleted.".into());
+        }
+        Ok(())
+    }
+
+    /// Moves a profile folder to the system's bin ([`BIN`]). Links and paths outside
+    /// `profiles_root` are refused before asking the bin.
+    fn trash_profile_dir(dir: &Path, profiles_root: &Path) -> Result<(), String> {
+        Self::profile_dir_safe_to_remove(dir, profiles_root)?;
+        trash::delete(dir).map_err(|e| e.to_string())
+    }
+
+    /// Fallback when the system bin refuses: moves a profile folder into `recycle`.
+    fn move_profile_aside(dir: &Path, profiles_root: &Path, recycle: &Path) -> Result<PathBuf, String> {
+        Self::profile_dir_safe_to_remove(dir, profiles_root)?;
+        let name = dir
+            .file_name()
+            .ok_or_else(|| "That profile has no folder name.".to_string())?
+            .to_string_lossy()
+            .into_owned();
+        std::fs::create_dir_all(recycle).map_err(|e| format!("{}: {e}", recycle.display()))?;
+        let mut dest = recycle.join(&name);
+        if dest.exists() {
+            let stamp = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_secs())
+                .unwrap_or(0);
+            dest = recycle.join(format!("{name} {stamp}"));
+        }
+        if dest.exists() {
+            return Err("That folder is already in recycle.".into());
+        }
+        std::fs::rename(dir, &dest).map_err(|e| format!("{}: {e}", dir.display()))?;
+        Ok(dest)
     }
 
     /// Renames a mod folder inside `mods`. A link outside that folder is left alone.
@@ -12112,12 +12211,42 @@ mod tests {
             assert!(super::App::trash_mod(&mods, "Linked").is_err());
             assert!(mods.join("Linked").exists());
             std::os::unix::fs::symlink(&saved, profiles.join("LinkedProfile")).unwrap();
-            assert!(super::App::remove_profile_dir(&profiles.join("LinkedProfile")).is_err());
+            assert!(super::App::trash_profile_dir(&profiles.join("LinkedProfile"), &profiles).is_err());
         }
-        super::App::remove_profile_dir(&copy).unwrap();
+        // Outside-profiles and root paths are refused before asking the system bin.
+        assert!(super::App::trash_profile_dir(&profiles, &profiles).is_err());
+        assert!(super::App::trash_profile_dir(&outside_check(&root), &profiles).is_err());
+        std::fs::create_dir_all(copy.join("saves").join(fnv_install::NIGHTLY_SAVES)).unwrap();
+        std::fs::create_dir_all(copy.join("saves").join(fnv_install::PROFILER_SAVES)).unwrap();
+        std::fs::write(copy.join("saves").join("one.nvfsave"), b"1").unwrap();
+        std::fs::write(copy.join("saves").join("ignore.txt"), b"x").unwrap();
+        std::fs::write(copy.join("saves").join(fnv_install::NIGHTLY_SAVES).join("TWO.NVFSAVE"), b"2").unwrap();
+        std::fs::write(copy.join("saves").join(fnv_install::PROFILER_SAVES).join("three.nvfsave"), b"3").unwrap();
+        assert_eq!(super::App::count_profile_saves(&copy), 3);
+        assert_eq!(super::App::count_profile_saves(&saved), 0);
+        assert_eq!(super::App::profile_delete_prompt("Road", 0), format!("Move profile Road to {}?", super::BIN));
+        assert_eq!(super::App::profile_delete_prompt("Road", 1), format!("Move profile Road to {}? It holds 1 save.", super::BIN));
+        assert_eq!(super::App::profile_delete_prompt("Road", 3), format!("Move profile Road to {}? It holds 3 saves.", super::BIN));
+        #[cfg(unix)]
+        {
+            let link_saves = profiles.join("LinkSaves");
+            std::fs::create_dir_all(&link_saves).unwrap();
+            std::os::unix::fs::symlink(copy.join("saves"), link_saves.join("saves")).unwrap();
+            assert_eq!(super::App::count_profile_saves(&link_saves), 0);
+        }
+        let moved = super::App::move_profile_aside(&copy, &profiles, &recycle.join("profiles")).unwrap();
         assert!(!copy.exists());
+        assert!(moved.join("saves").join("one.nvfsave").is_file());
+        assert!(moved.join("saves").join(fnv_install::NIGHTLY_SAVES).join("TWO.NVFSAVE").is_file());
+        assert!(moved.join("saves").join(fnv_install::PROFILER_SAVES).join("three.nvfsave").is_file());
         assert!(saved.join("notes.txt").is_file());
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    fn outside_check(root: &Path) -> PathBuf {
+        let p = root.join("not-a-profile");
+        std::fs::create_dir_all(&p).unwrap();
+        p
     }
 
     #[test]

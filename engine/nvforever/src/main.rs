@@ -1041,7 +1041,10 @@ fn run_with_args(line: Vec<String>) -> AppExit {
     let mut launcher_profile_saves = None;
     if !benchmarking {
         if let Some((home, profile_dir)) = &launcher_profile {
-            let overrides = home.launcher_profile_overrides(profile_dir);
+            let overrides = match home.launcher_profile_overrides(profile_dir) {
+                Ok(overrides) => overrides,
+                Err(e) => return fail(e.to_string()),
+            };
             for w in &overrides.warnings {
                 eprintln!("warning: {w}");
             }

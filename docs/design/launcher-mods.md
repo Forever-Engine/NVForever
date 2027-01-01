@@ -272,9 +272,13 @@ Optional `<home>/profiles/<name>/settings.ini` (`[General]` `LocalSaves=true`,
 `LocalSettings=true`) enables opt-in channel-scoped local saves
 (`<profile>/saves[/Nightly|/Profiler]`, created lazily on first save) and
 game/script INI overrides (`Fallout.ini` → `FalloutPrefs.ini` →
-`FalloutCustom.ini` → `initweaks.ini`) on non-`--mo2` `--profile <name>` runs;
-`NVForever.ini` stays shared (`[design]`, see
-[launcher-profile.md](../spec-notes/launcher-profile.md)).
+`FalloutCustom.ini` → `initweaks.ini`, with any leading UTF-8 BOM stripped) on
+non-`--mo2` `--profile <name>` runs; `NVForever.ini` stays shared. A refused or
+unreadable `settings.ini` or refused `saves`/`saves/<Channel>` folder when
+`LocalSaves=true` stops startup instead of falling back to shared saves.
+Deleting a profile moves its folder to the Recycle Bin / Trash (or
+`<home>/recycle/profiles` if the bin refuses) and reports any saves in it
+(`[design]`, see [launcher-profile.md](../spec-notes/launcher-profile.md)).
 
 A dropped folder is only for reading an older list. The drop fills the path
 line. The path cannot be typed. **Read** lists profiles in that folder, and

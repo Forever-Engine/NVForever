@@ -72,13 +72,19 @@ decision on #7235, 2026-12-29):
 - When `LocalSettings=true`, the engine reads game/script INIs from the profile
   folder in lowest-to-highest precedence order: `Fallout.ini`,
   `FalloutPrefs.ini`, `FalloutCustom.ini`, `initweaks.ini` (via
-  `nvf_play::script::set_ini_texts`). All four files (including
-  `initweaks.ini`) require `LocalSettings=true`. `NVForever.ini` stays shared
-  until launcher Settings is profile-aware.
+  `nvf_play::script::set_ini_texts`), stripping a leading UTF-8 BOM from each.
+  All four files (including `initweaks.ini`) require `LocalSettings=true`.
+  `NVForever.ini` stays shared until launcher Settings is profile-aware.
 - Missing `<home>/profiles/<name>` is not created by the engine; it logs a
   warning on stderr and runs with NVForever's own saves and settings.
 - Top-level `<home>/profiles/<name>` validation stays fail-closed (`#10795`).
-  Child entries (`settings.ini`, `saves`, `saves/<Channel>`, and each INI file)
-  that escape `<profile>` via symlink (including dangling symlinks) or fail
-  `fnv_install::guard_write` warn on stderr and fall back (global saves, skip
-  the escaped INI, or treat opt-ins as off if `settings.ini` escapes).
+  A refused or unreadable `settings.ini`, or a refused `saves` /
+  `saves/<Channel>` folder when `LocalSaves=true` (for example a symlink
+  escape, dangling symlink, regular file at `saves`, or `guard_write` refusal),
+  stops startup with the reason instead of silently falling back to shared
+  saves. Individual game INIs that escape `<profile>` or cannot be read still
+  warn on stderr and are skipped.
+- Deleting a profile in the launcher moves the folder (including any local saves)
+  to the Recycle Bin / Trash (falling back to `<home>/recycle/profiles` if the
+  bin refuses) and reports the count of saves under `saves/`, `saves/Nightly/`,
+  and `saves/Profiler/`.

@@ -144,9 +144,11 @@ archives its `SArchiveList` names. NVForever mounts them the same way (#1526 pha
 - [design] Without `--mo2` or benchmarking, `--profile <name>` also honors explicit opt-ins in
   `<home>/profiles/<name>/settings.ini` (`[General]` `LocalSaves=true` for channel-scoped lazy
   `<profile>/saves[/Nightly|/Profiler]`, `LocalSettings=true` for `Fallout.ini`,
-  `FalloutPrefs.ini`, `FalloutCustom.ini`, and `initweaks.ini` via `set_ini_texts`;
-  `NVForever.ini` stays shared). Child symlink escapes or `guard_write` refusals warn and fall
-  back; missing profile folders warn without being created (see
+  `FalloutPrefs.ini`, `FalloutCustom.ini`, and `initweaks.ini` via `set_ini_texts`, with any
+  leading UTF-8 BOM stripped; `NVForever.ini` stays shared). A refused or unreadable
+  `settings.ini`, or a refused `saves`/`saves/<Channel>` folder when `LocalSaves=true`, stops
+  startup with an error instead of falling back to shared saves; individual escaped/unreadable
+  game INIs warn and are skipped, and missing profile folders warn without being created (see
   `docs/spec-notes/launcher-profile.md`).
 - A name is opened from the highest layer that has it: the overwrite folder, then the mods
   from the highest priority down, then `Data`. A mod's copy of `Fallout - Meshes.bsa` thus
