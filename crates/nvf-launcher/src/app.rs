@@ -375,6 +375,8 @@ pub struct App {
     /// What the header of each plugin the game would open says about its masters, by
     /// lowercase name.
     plugin_masters: HashMap<String, plugins::Masters>,
+    /// Full TES4 header metadata for each plugin file, read alongside `plugin_masters`.
+    plugin_headers: HashMap<String, plugins::PluginHeader>,
     /// Lowercase names of the plugins with a file the game opens: the mod folders that are
     /// on, the top of the mods folder, or Data (`plugins::layered_plugin_files`).
     plugin_files: HashSet<String>,
@@ -390,6 +392,8 @@ pub struct App {
     /// What each plugin file's header said, by path, so a folder switched on or off does not
     /// read every header again. Emptied by each folder scan.
     master_cache: HashMap<PathBuf, plugins::Masters>,
+    /// Cached `PluginHeader` by path, emptied alongside `master_cache`.
+    header_cache: HashMap<PathBuf, plugins::PluginHeader>,
     /// Counts [`App::refresh_plugin_notes`] runs: the folders and files behind the checks.
     notes_gen: u64,
     /// A start waiting for "Play anyway" while plugins would be left out for their masters.
@@ -420,6 +424,10 @@ pub struct App {
     cached_overlaps: Vec<nvf_settings_layout::mod_overlap::Found>,
     /// Offline compatibility assessments keyed by mod folder name (`#6923`).
     mod_compat: HashMap<String, nvf_settings_layout::mod_runtime::ModAssessment>,
+    /// Read-only `meta.ini` `[General]` metadata captured during the last scan (`#7235` M2).
+    folder_meta: HashMap<String, scan::ModMetaIni>,
+    /// Precomputed `(display_date, sort_key)` for the Installed column (`#7235` M2).
+    folder_installed: HashMap<String, (String, String)>,
     /// Per-plugin `fnvtool ext connections` results keyed by lowercase plugin name.
     script_scan_results: HashMap<String, nvf_settings_layout::mod_runtime::ScriptScanRow>,
     /// Fingerprint for which `script_scan_results` was computed.
@@ -466,6 +474,12 @@ pub struct App {
     picked_plugin: Option<String>,
     /// Target mod name to scroll into view on the next virtualized Mods table frame.
     mod_jump_target: Option<String>,
+    /// Whether the docked Plugin details pane on the Plugins tab is expanded.
+    plugin_details_open: bool,
+    /// Test aid: select this mod after the initial Mods scan completes (`NVF_LAUNCHER_PAGE=mods:select:<name>`).
+    shot_select_mod: Option<String>,
+    /// Test aid: select this plugin after the initial Mods scan completes (`NVF_LAUNCHER_PAGE=mods:plugin:<name>`).
+    shot_select_plugin: Option<String>,
     /// The Conflicts tab shows only the selected mods' conflicts.
     conflicts_selected_only: bool,
     /// The share of the page's width the mod list takes (`[Launcher] ModsSplit`).
@@ -1145,12 +1159,14 @@ impl App {
             scan_print: 0,
             plugin_folders: HashMap::new(),
             plugin_masters: HashMap::new(),
+            plugin_headers: HashMap::new(),
             plugin_files: HashSet::new(),
             master_checks: HashMap::new(),
             master_key: None,
             master_files_key: None,
             data_plugins: HashMap::new(),
             master_cache: HashMap::new(),
+            header_cache: HashMap::new(),
             notes_gen: 0,
             master_ask: None,
             masters_waved: false,
@@ -1166,6 +1182,8 @@ impl App {
             folder_warnings: HashMap::new(),
             cached_overlaps: Vec::new(),
             mod_compat: HashMap::new(),
+            folder_meta: HashMap::new(),
+            folder_installed: HashMap::new(),
             script_scan_results: HashMap::new(),
             script_scan_fp: None,
             fnvtool_available: None,
@@ -1188,6 +1206,9 @@ impl App {
             mod_find: String::new(),
             picked_plugin: None,
             mod_jump_target: None,
+            plugin_details_open: true,
+            shot_select_mod: None,
+            shot_select_plugin: None,
             conflicts_selected_only: false,
             mods_split: MODS_SPLIT_DEFAULT,
             warning: Default::default(),
@@ -1331,6 +1352,15 @@ impl App {
             Ok("mods") => Page::Mods,
             Ok("mods:compat") => {
                 app.right_tab = TAB_COMPAT;
+                Page::Mods
+            }
+            Ok(p) if p.starts_with("mods:select:") => {
+                app.shot_select_mod = Some(p["mods:select:".len()..].to_string());
+                Page::Mods
+            }
+            Ok(p) if p.starts_with("mods:plugin:") => {
+                app.shot_select_plugin = Some(p["mods:plugin:".len()..].to_string());
+                app.right_tab = TAB_PLUGINS;
                 Page::Mods
             }
             // `codemods:installed` and `codemods:details:<id>`: that tab, or that mod.
@@ -1874,6 +1904,7 @@ impl App {
                     // cached headers for a plugin replaced in place.
                     self.data_plugins = self.game().map(|g| data_plugin_files(&g.data)).unwrap_or_default();
                     self.master_cache.clear();
+                    self.header_cache.clear();
                     self.master_files_key = None;
                     self.master_key = None;
                 }

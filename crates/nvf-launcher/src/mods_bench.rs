@@ -356,7 +356,15 @@ pub(crate) fn measure_virtualized_table(rows: &[ModLine], frames: usize) -> Cach
         let kind = if i % 4 == 0 { "Textures" } else { "Meshes" };
         let clash = (i % 5, i % 3);
         let compat = if i % 10 == 0 { (2u8, "Partial (DLL)") } else { (8u8, "Untested") };
-        (tag.to_string(), false, kind, clash, compat.0, compat.1.to_string(), String::new(), usize::from(i % 4 == 0))
+        mods_table::RowCacheInput {
+            joined_tags: tag.to_string(),
+            folder_kind: kind,
+            clash_counts: clash,
+            compat_rank: compat.0,
+            compat_badge: compat.1.to_string(),
+            plugin_count: usize::from(i % 4 == 0),
+            ..mods_table::RowCacheInput::default()
+        }
     });
     let cache_rebuild = t_cache.elapsed();
     black_box(&cache);

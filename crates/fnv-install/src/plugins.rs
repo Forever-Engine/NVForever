@@ -128,26 +128,141 @@ pub enum Masters {
     Unreadable,
 }
 
-/// The masters a plugin's header record lists (`MAST` subrecords, one per master, in order
-/// [documented: docs/spec-notes/esm.md, "TES4"]), reading only the header. The record
-/// header is 24 bytes [documented: docs/spec-notes/esm.md, "Record header, 24 bytes"].
-pub fn read_masters(path: &Path) -> Masters {
-    let Ok(mut file) = std::fs::File::open(path) else { return Masters::Unreadable };
+/// Read-only metadata extracted from a plugin's `TES4` header record (`docs/spec-notes/esm.md`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct PluginHeader {
+    pub masters: Masters,
+    /// TES4 record header flag `0x0000_0001` (master file).
+    pub is_master_flag: bool,
+    /// `HEDR` version float (e.g. 1.32–1.34) when present.
+    pub header_version: Option<f32>,
+    /// `HEDR` record count (`records + groups - 1`) when present.
+    pub record_count: Option<i32>,
+    /// `CNAM` author string (optional, sanitized single-line, max 256 chars).
+    pub author: String,
+    /// `SNAM` description string (optional, sanitized preserving `\n`, max 2048 chars).
+    pub description: String,
+    /// On-disk file size in bytes when readable.
+    pub file_size: Option<u64>,
+}
+
+impl Default for PluginHeader {
+    fn default() -> Self {
+        Self {
+            masters: Masters::Unreadable,
+            is_master_flag: false,
+            header_version: None,
+            record_count: None,
+            author: String::new(),
+            description: String::new(),
+            file_size: None,
+        }
+    }
+}
+
+/// Decodes a plugin zstring as UTF-8 with Windows-1252 / Latin-1 byte fallback.
+fn decode_plugin_text(raw: &[u8]) -> String {
+    let end = raw.iter().position(|b| *b == 0).unwrap_or(raw.len());
+    let slice = &raw[..end];
+    if let Ok(s) = std::str::from_utf8(slice) {
+        return s.to_string();
+    }
+    slice
+        .iter()
+        .map(|&b| match b {
+            0x80 => '\u{20AC}',
+            0x82 => '\u{201A}',
+            0x83 => '\u{0192}',
+            0x84 => '\u{201E}',
+            0x85 => '\u{2026}',
+            0x86 => '\u{2020}',
+            0x87 => '\u{2021}',
+            0x88 => '\u{02C6}',
+            0x89 => '\u{2030}',
+            0x8A => '\u{0160}',
+            0x8B => '\u{2039}',
+            0x8C => '\u{0152}',
+            0x8E => '\u{017D}',
+            0x91 => '\u{2018}',
+            0x92 => '\u{2019}',
+            0x93 => '\u{201C}',
+            0x94 => '\u{201D}',
+            0x95 => '\u{2022}',
+            0x96 => '\u{2013}',
+            0x97 => '\u{2014}',
+            0x98 => '\u{02DC}',
+            0x99 => '\u{2122}',
+            0x9A => '\u{0161}',
+            0x9B => '\u{203A}',
+            0x9C => '\u{0153}',
+            0x9E => '\u{017E}',
+            0x9F => '\u{0178}',
+            other => char::from(other),
+        })
+        .collect()
+}
+
+fn sanitize_plugin_text(raw: &[u8], multiline: bool, max_chars: usize) -> String {
+    let decoded = decode_plugin_text(raw).replace("\r\n", "\n").replace('\r', "\n");
+    let mut out = String::new();
+    for ch in decoded.chars() {
+        if ch == '\n' {
+            if multiline {
+                out.push('\n');
+            } else {
+                out.push(' ');
+            }
+        } else if ch == '\t' {
+            out.push(' ');
+        } else if !ch.is_control() {
+            out.push(ch);
+        }
+    }
+    let trimmed = out.trim();
+    if trimmed.chars().count() <= max_chars {
+        trimmed.to_string()
+    } else {
+        let mut cut: String = trimmed.chars().take(max_chars).collect();
+        cut.push('…');
+        cut
+    }
+}
+
+/// Reads the `TES4` header record once for masters, master flag, `HEDR`, `CNAM`, `SNAM`, and file size
+/// (`docs/spec-notes/esm.md`, "Record header, 24 bytes" and "TES4 header record").
+pub fn read_plugin_header(path: &Path) -> PluginHeader {
+    let Ok(mut file) = std::fs::File::open(path) else { return PluginHeader::default() };
+    let file_size = file.metadata().ok().map(|m| m.len());
     let mut head = [0u8; 24];
     if std::io::Read::read_exact(&mut file, &mut head).is_err() || &head[0..4] != b"TES4" {
-        return Masters::Unreadable;
+        return PluginHeader { file_size, ..PluginHeader::default() };
     }
     let size = u32::from_le_bytes([head[4], head[5], head[6], head[7]]) as usize;
     let flags = u32::from_le_bytes([head[8], head[9], head[10], head[11]]);
+    let is_master_flag = flags & 0x0000_0001 != 0;
     if flags & 0x0004_0000 != 0 {
-        return Masters::Compressed;
+        return PluginHeader {
+            masters: Masters::Compressed,
+            is_master_flag,
+            file_size,
+            ..PluginHeader::default()
+        };
     }
     let mut data = vec![0u8; size.min(1_048_576)];
     if std::io::Read::read_exact(&mut file, &mut data).is_err() {
-        return Masters::Unreadable;
+        return PluginHeader {
+            is_master_flag,
+            file_size,
+            ..PluginHeader::default()
+        };
     }
     let mut i = 0;
     let mut out = Vec::new();
+    let mut header_version = None;
+    let mut record_count = None;
+    let mut author = String::new();
+    let mut description = String::new();
+    let mut mast_unreadable = false;
     while i + 6 <= data.len() {
         let kind = [data[i], data[i + 1], data[i + 2], data[i + 3]];
         let n = u16::from_le_bytes([data[i + 4], data[i + 5]]) as usize;
@@ -155,18 +270,47 @@ pub fn read_masters(path: &Path) -> Masters {
         if i + n > data.len() {
             break;
         }
-        if &kind == b"MAST" {
-            let raw = &data[i..i + n];
-            let end = raw.iter().position(|b| *b == 0).unwrap_or(raw.len());
-            match std::str::from_utf8(&raw[..end]) {
-                Ok("") => {}
-                Ok(name) => out.push(name.to_string()),
-                Err(_) => return Masters::Unreadable,
+        let sub = &data[i..i + n];
+        match &kind {
+            b"HEDR" if n >= 8 => {
+                let ver = f32::from_le_bytes([sub[0], sub[1], sub[2], sub[3]]);
+                header_version = ver.is_finite().then_some(ver);
+                record_count = Some(i32::from_le_bytes([sub[4], sub[5], sub[6], sub[7]]));
             }
+            b"CNAM" => author = sanitize_plugin_text(sub, false, 256),
+            b"SNAM" => description = sanitize_plugin_text(sub, true, 2048),
+            b"MAST" => {
+                let end = sub.iter().position(|b| *b == 0).unwrap_or(sub.len());
+                match std::str::from_utf8(&sub[..end]) {
+                    Ok("") => {}
+                    Ok(name) => out.push(name.to_string()),
+                    Err(_) => {
+                        mast_unreadable = true;
+                        break;
+                    }
+                }
+            }
+            _ => {}
         }
         i += n;
     }
-    Masters::Listed(out)
+    let masters = if mast_unreadable { Masters::Unreadable } else { Masters::Listed(out) };
+    PluginHeader {
+        masters,
+        is_master_flag,
+        header_version,
+        record_count,
+        author,
+        description,
+        file_size,
+    }
+}
+
+/// The masters a plugin's header record lists (`MAST` subrecords, one per master, in order
+/// [documented: docs/spec-notes/esm.md, "TES4"]), reading only the header. The record
+/// header is 24 bytes [documented: docs/spec-notes/esm.md, "Record header, 24 bytes"].
+pub fn read_masters(path: &Path) -> Masters {
+    read_plugin_header(path).masters
 }
 
 fn is_esm(name: &str) -> bool {
@@ -1368,6 +1512,82 @@ mod layer_tests {
         std::fs::write(t.join("Sub.MOHIDDEN/Hidden2.esp"), b"").unwrap();
         let found: Vec<String> = super::plugins_in_tree(&t).into_iter().map(|(n, _)| n).collect();
         assert_eq!(found, ["Visible.esp"]);
+        let _ = std::fs::remove_dir_all(&t);
+    }
+
+    fn make_tes4(flags: u32, subs: &[(&[u8; 4], &[u8])]) -> Vec<u8> {
+        let mut payload = Vec::new();
+        for (kind, data) in subs {
+            payload.extend_from_slice(*kind);
+            payload.extend_from_slice(&(data.len() as u16).to_le_bytes());
+            payload.extend_from_slice(data);
+        }
+        let mut out = Vec::with_capacity(24 + payload.len());
+        out.extend_from_slice(b"TES4");
+        out.extend_from_slice(&(payload.len() as u32).to_le_bytes());
+        out.extend_from_slice(&flags.to_le_bytes());
+        out.extend_from_slice(&[0u8; 12]);
+        out.extend_from_slice(&payload);
+        out
+    }
+
+    #[test]
+    fn read_plugin_header_parses_master_flag_hedr_cnam_snam_and_masters() {
+        let t = std::env::temp_dir().join(format!("nvf-tes4-header-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&t);
+        std::fs::create_dir_all(&t).unwrap();
+        let path = t.join("Sample.esp");
+        let mut hedr = Vec::new();
+        hedr.extend_from_slice(&1.34f32.to_le_bytes());
+        hedr.extend_from_slice(&42i32.to_le_bytes());
+        hedr.extend_from_slice(&0x800u32.to_le_bytes());
+        let bytes = make_tes4(
+            0x0000_0001,
+            &[
+                (b"HEDR", &hedr),
+                (b"CNAM", b"Author \xA9\tOne\x07\0"),
+                (b"SNAM", b"Line 1\r\nLine 2\x00ignored"),
+                (b"MAST", b"FalloutNV.esm\0"),
+                (b"MAST", b"DeadMoney.esm\0"),
+            ],
+        );
+        std::fs::write(&path, &bytes).unwrap();
+        let hdr = super::read_plugin_header(&path);
+        assert!(hdr.is_master_flag);
+        assert_eq!(hdr.header_version.map(|v| (v * 100.0).round() as i32), Some(134));
+        assert_eq!(hdr.record_count, Some(42));
+        assert_eq!(hdr.author, "Author © One");
+        assert_eq!(hdr.description, "Line 1\nLine 2");
+        assert_eq!(hdr.masters, super::Masters::Listed(vec!["FalloutNV.esm".into(), "DeadMoney.esm".into()]));
+        assert_eq!(hdr.file_size, Some(bytes.len() as u64));
+        assert_eq!(super::read_masters(&path), hdr.masters);
+        let _ = std::fs::remove_dir_all(&t);
+    }
+
+    #[test]
+    fn read_plugin_header_handles_compressed_and_unreadable_files() {
+        let t = std::env::temp_dir().join(format!("nvf-tes4-bad-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&t);
+        std::fs::create_dir_all(&t).unwrap();
+
+        let comp = t.join("Comp.esp");
+        let comp_bytes = make_tes4(0x0004_0001, &[]);
+        std::fs::write(&comp, &comp_bytes).unwrap();
+        let ch = super::read_plugin_header(&comp);
+        assert!(ch.is_master_flag);
+        assert_eq!(ch.masters, super::Masters::Compressed);
+        assert_eq!(ch.file_size, Some(comp_bytes.len() as u64));
+
+        let bad_mast = t.join("BadMast.esp");
+        std::fs::write(&bad_mast, make_tes4(0, &[(b"CNAM", b"Ok\0"), (b"MAST", b"\xFF\xFE.esm\0")])).unwrap();
+        assert_eq!(super::read_masters(&bad_mast), super::Masters::Unreadable);
+        assert_eq!(super::read_plugin_header(&bad_mast).masters, super::Masters::Unreadable);
+
+        let missing = t.join("Missing.esp");
+        let mh = super::read_plugin_header(&missing);
+        assert_eq!(mh.masters, super::Masters::Unreadable);
+        assert_eq!(mh.file_size, None);
+
         let _ = std::fs::remove_dir_all(&t);
     }
 }

@@ -50,7 +50,7 @@ pub(in crate::app) fn fold_mark(ui: &mut egui::Ui, folded: bool) -> egui::Respon
 
 /// One fixed-width, clipped cell of the mod table.
 pub(in crate::app) fn mod_cell(ui: &mut egui::Ui, width: f32, add: impl FnOnce(&mut egui::Ui)) {
-    let (cell_rect, _) = ui.allocate_exact_size(Vec2::new(width, 18.0), Sense::hover());
+    let (cell_rect, _) = ui.allocate_exact_size(Vec2::new(width, 20.0), Sense::hover());
     let mut child = ui.new_child(
         egui::UiBuilder::new()
             .max_rect(cell_rect)
@@ -130,6 +130,117 @@ pub(in crate::app) fn move_target(from: usize, gap: usize) -> usize {
 }
 
 
+/// Computes compact flag tokens (`"Plug BSA DLL INI Hid Note Lock"`) and tooltip lines for a mod row.
+pub(in crate::app) fn compute_mod_flags(
+    files: &[String],
+    top_level: &[String],
+    plugins: &[String],
+    note: &str,
+    meta: Option<&scan::ModMetaIni>,
+    locked: bool,
+) -> (String, Vec<String>) {
+    let mut tags = Vec::new();
+    let mut details = Vec::new();
+    if !plugins.is_empty() {
+        tags.push("Plug");
+        let preview = preview_list(plugins, 3);
+        details.push(format!("Plugins: {} ({preview})", plugins.len()));
+    }
+    let bsas = crate::modlist::bsa_names(files);
+    if !bsas.is_empty() {
+        tags.push("BSA");
+        let preview = preview_list(&bsas, 3);
+        details.push(format!("Archives: {} ({preview})", bsas.len()));
+    }
+    let mut dlls: Vec<String> = Vec::new();
+    let mut seen_dll: HashSet<String> = HashSet::new();
+    for entry in files.iter().chain(top_level.iter()) {
+        let base = entry.rsplit(['/', '\\']).next().unwrap_or(entry);
+        let lower = base.to_ascii_lowercase();
+        if lower.ends_with(".dll") && seen_dll.insert(lower) {
+            dlls.push(base.to_string());
+        }
+    }
+    if !dlls.is_empty() {
+        dlls.sort_by_key(|s| s.to_ascii_lowercase());
+        tags.push("DLL");
+        let preview = preview_list(&dlls, 3);
+        details.push(format!("DLLs: {} ({preview})", dlls.len()));
+    }
+    let mut ini_count = 0usize;
+    let mut seen_ini: HashSet<String> = HashSet::new();
+    for f in files {
+        let lower = f.to_ascii_lowercase();
+        if lower.ends_with(".ini") && !crate::modlist::is_mo2_meta(&lower) && seen_ini.insert(lower) {
+            ini_count += 1;
+        }
+    }
+    for name in top_level {
+        let lower = name.to_ascii_lowercase();
+        if lower.ends_with(".ini") && !crate::modlist::is_mo2_meta(&lower) && seen_ini.insert(lower) {
+            ini_count += 1;
+        }
+    }
+    if ini_count > 0 {
+        tags.push("INI");
+        details.push(format!("INI files: {ini_count}"));
+    }
+    let hidden_count = files
+        .iter()
+        .filter(|p| p.split(['/', '\\']).any(|seg| seg.to_ascii_lowercase().ends_with(".mohidden")))
+        .count();
+    if hidden_count > 0 {
+        tags.push("Hid");
+        details.push(format!("Hidden files: {hidden_count} (.mohidden)"));
+    }
+    if !note.trim().is_empty() || meta.is_some_and(|m| !m.comments.is_empty() || !m.notes.is_empty()) {
+        tags.push("Note");
+        details.push("Has note / meta comment".into());
+    }
+    if locked {
+        tags.push("Lock");
+        details.push("Locked: stays in place when dragging".into());
+    }
+    (tags.join(" "), details)
+}
+
+fn preview_list(items: &[String], max: usize) -> String {
+    if items.len() <= max {
+        items.join(", ")
+    } else {
+        format!("{}, +{} more", items[..max].join(", "), items.len() - max)
+    }
+}
+
+/// Maps mods that override (`beats_selected`) or are overridden by (`loses_to_selected`)
+/// any currently selected mod, excluding mods that are themselves selected.
+pub(in crate::app) fn selected_conflict_highlights(
+    selected: &HashSet<String>,
+    clashes: &HashMap<String, Vec<Clash>>,
+) -> (HashMap<String, Vec<String>>, HashMap<String, Vec<String>>) {
+    let mut beats_selected: HashMap<String, Vec<String>> = HashMap::new();
+    let mut loses_to_selected: HashMap<String, Vec<String>> = HashMap::new();
+    for sel in selected {
+        let Some(notes) = clashes.get(sel) else { continue };
+        for clash in notes {
+            if selected.contains(&clash.other) {
+                continue;
+            }
+            let target = if clash.wins {
+                loses_to_selected.entry(clash.other.clone()).or_default()
+            } else {
+                beats_selected.entry(clash.other.clone()).or_default()
+            };
+            target.push(sel.clone());
+        }
+    }
+    for list in beats_selected.values_mut().chain(loses_to_selected.values_mut()) {
+        list.sort_by_key(|s| s.to_ascii_lowercase());
+        list.dedup();
+    }
+    (beats_selected, loses_to_selected)
+}
+
 impl App {
     /// Rebuilds the O(N) [`ModRowCache`] whenever rows, scan results, tags, or compat data changed.
     pub(in crate::app) fn ensure_row_cache(&mut self) {
@@ -140,6 +251,12 @@ impl App {
         let types = &self.folder_types;
         let clash_counts = &self.clash_counts;
         let folder_counts = &self.folder_counts;
+        let folder_files = &self.folder_files;
+        let folder_top_level = &self.folder_top_level;
+        let row_plugins = &self.row_plugins;
+        let notes = &self.mod_notes;
+        let folder_meta = &self.folder_meta;
+        let folder_installed = &self.folder_installed;
         let tags = &self.mod_tags;
         let compat = &self.mod_compat;
         self.mod_row_cache = crate::mods_table::ModRowCache::rebuild(&self.mod_rows, |_, row| {
@@ -164,7 +281,33 @@ impl App {
                 }
                 None => (nvf_settings_layout::mod_runtime::CompatStatus::Untested.severity_rank(), "Untested".into(), String::new()),
             };
-            (joined_tags, missing_folder, kind, (wins, loses), rank, badge, search_text, plugins)
+            let files = folder_files.get(&row.name).map(Vec::as_slice).unwrap_or(&[]);
+            let top_level = folder_top_level.get(&row.name).map(Vec::as_slice).unwrap_or(&[]);
+            let plugs = row_plugins.get(&row.name).map(Vec::as_slice).unwrap_or(&[]);
+            let note = notes.get(&row.name).map(String::as_str).unwrap_or("");
+            let meta = folder_meta.get(&row.name);
+            let (flags_text, flags_detail) = compute_mod_flags(files, top_level, plugs, note, meta, row.locked);
+            let version_raw = meta.map(|m| m.version.clone()).unwrap_or_default();
+            let version = scan::format_mod_version(&version_raw);
+            let newest_version = meta.map(|m| m.newest_version.clone()).unwrap_or_default();
+            let (installed, installed_sort) = folder_installed.get(&row.name).cloned().unwrap_or_default();
+            crate::mods_table::RowCacheInput {
+                joined_tags,
+                missing_folder,
+                folder_kind: kind,
+                clash_counts: (wins, loses),
+                compat_rank: rank,
+                compat_badge: badge,
+                compat_search_text: search_text,
+                flags_text,
+                flags_detail,
+                version,
+                version_raw,
+                newest_version,
+                installed,
+                installed_sort,
+                plugin_count: plugins,
+            }
         });
         self.row_cache_dirty = false;
     }
@@ -283,6 +426,7 @@ impl App {
             self.mod_rows.iter().any(|r| r.separator && r.collapsed),
         );
         let can_undo = self.drag_undo.is_some();
+        let (beats_selected, loses_to_selected) = selected_conflict_highlights(&self.mod_selected.selected, &self.clashes);
 
         let mut mod_table = std::mem::take(&mut self.mod_table);
         let out = crate::mods_table::render_virtual_table(
@@ -308,16 +452,35 @@ impl App {
                 let dragged = self.mod_drag == Some(i);
                 let shown = marked.as_deref() == Some(name.as_str());
                 let selected = self.mod_selected.contains(&name);
-                let fill = if dragged || shown || selected { theme::p().selected } else { theme::p().card };
-                let stroke = if dragged || shown || selected {
-                    Stroke::new(1.0, if (shown || selected) && !dragged { theme::p().gold } else { theme::p().gold_dim })
+                let overrides_sel = (!separator && !dragged && !shown && !selected)
+                    .then(|| beats_selected.get(&name))
+                    .flatten();
+                let overridden_by_sel = (!separator && !dragged && !shown && !selected)
+                    .then(|| loses_to_selected.get(&name))
+                    .flatten();
+                let (fill, stroke) = if dragged || shown || selected {
+                    (
+                        theme::p().selected,
+                        Stroke::new(1.0, if (shown || selected) && !dragged { theme::p().gold } else { theme::p().gold_dim }),
+                    )
+                } else if overrides_sel.is_some() {
+                    (
+                        theme::p().card.lerp_to_gamma(theme::p().winner, 0.18),
+                        Stroke::new(1.0, theme::p().winner.gamma_multiply(0.75)),
+                    )
+                } else if overridden_by_sel.is_some() {
+                    (
+                        theme::p().card.lerp_to_gamma(theme::p().loser, 0.18),
+                        Stroke::new(1.0, theme::p().loser.gamma_multiply(0.75)),
+                    )
                 } else {
-                    Stroke::NONE
+                    (theme::p().card, Stroke::NONE)
                 };
                 let summary = self.mod_row_cache.rows.get(i).cloned().unwrap_or_default();
                 let warning = self.folder_warnings.get(&name).copied().unwrap_or("");
                 let (wins, loses, won_files, lost_files) = self.clash_counts.get(&name).copied().unwrap_or((0, 0, 0, 0));
                 let source = self.mod_sources.get(&name).cloned();
+                let meta_info = self.folder_meta.get(&name);
                 let shared = self.shared_paths(&name);
                 let folded = row_data.collapsed;
                 let plugin_only = self.plugin_only_folder.as_deref() == Some(name.as_str());
@@ -338,7 +501,7 @@ impl App {
                                 ui.set_width(ui.available_width());
                                 ui.spacing_mut().item_spacing.x = MOD_COL_GAP;
                                 ui.horizontal(|ui| {
-                                    let (grip, _) = ui.allocate_exact_size(Vec2::new(MOD_COL_GRIP, 18.0), Sense::hover());
+                                    let (grip, _) = ui.allocate_exact_size(Vec2::new(MOD_COL_GRIP, 20.0), Sense::hover());
                                     let c = if dragged { theme::p().gold } else { theme::p().weak };
                                     for k in [-4.0, 0.0, 4.0] {
                                         let y = grip.center().y + k;
@@ -425,10 +588,17 @@ impl App {
                                                     }
                                                 }
                                                 crate::mods_table::ModCol::Conflicts => {
-                                                    if wins + loses > 0 {
+                                                    if wins + loses > 0 || overrides_sel.is_some() || overridden_by_sel.is_some() {
                                                         let colour = if loses > 0 { theme::p().loser } else { theme::p().winner };
+                                                        let mut tip = format!("{wins} other mods whose copy of a shared file is skipped for this one, {loses} whose copy is used instead of it. {won_files} files won, {lost_files} lost. The paths are in the Conflicts tab.");
+                                                        if let Some(list) = overrides_sel {
+                                                            tip.push_str(&format!("\nOverrides selected: {}", list.join(", ")));
+                                                        }
+                                                        if let Some(list) = overridden_by_sel {
+                                                            tip.push_str(&format!("\nOverwritten by selected: {}", list.join(", ")));
+                                                        }
                                                         ui.add(egui::Label::new(RichText::new(format!("wins {wins} · loses {loses}")).small().color(colour)).truncate())
-                                                            .on_hover_text(format!("{wins} other mods whose copy of a shared file is skipped for this one, {loses} whose copy is used instead of it. {won_files} files won, {lost_files} lost. The paths are in the Conflicts tab."));
+                                                            .on_hover_text(tip);
                                                     }
                                                 }
                                                 crate::mods_table::ModCol::Compat => {
@@ -449,6 +619,62 @@ impl App {
                                                                     ui.label(RichText::new(&summary.compat_badge).strong());
                                                                 }
                                                             });
+                                                    }
+                                                }
+                                                crate::mods_table::ModCol::Flags => {
+                                                    if !summary.flags_text.is_empty() {
+                                                        let details = &summary.flags_detail;
+                                                        ui.add(egui::Label::new(RichText::new(&summary.flags_text).small().color(theme::p().weak)).truncate())
+                                                            .on_hover_ui(|ui| {
+                                                                ui.label(RichText::new("Flags").strong());
+                                                                for line in details {
+                                                                    ui.label(RichText::new(line).small().color(theme::p().weak));
+                                                                }
+                                                            });
+                                                    }
+                                                }
+                                                crate::mods_table::ModCol::Version => {
+                                                    if !summary.version.is_empty() {
+                                                        ui.add(egui::Label::new(RichText::new(&summary.version).small().color(theme::p().weak)).truncate())
+                                                            .on_hover_ui(|ui| {
+                                                                ui.label(RichText::new(&summary.version).strong());
+                                                                if !summary.version_raw.is_empty() && summary.version_raw != summary.version {
+                                                                    ui.label(RichText::new(format!("meta.ini version: {}", summary.version_raw)).small().color(theme::p().weak));
+                                                                }
+                                                                if !summary.newest_version.is_empty() && summary.newest_version != summary.version_raw {
+                                                                    ui.label(RichText::new(format!("Recorded newest in meta.ini: {}", summary.newest_version)).small().color(theme::p().weak));
+                                                                }
+                                                                if let Some(m) = meta_info {
+                                                                    if let Some(id) = m.mod_id {
+                                                                        ui.label(RichText::new(format!("Nexus mod ID: {id}")).small().color(theme::p().weak));
+                                                                    }
+                                                                    if !m.installation_file.is_empty() {
+                                                                        ui.label(RichText::new(format!("Archive: {}", m.installation_file)).small().color(theme::p().weak));
+                                                                    }
+                                                                }
+                                                            });
+                                                    }
+                                                }
+                                                crate::mods_table::ModCol::Installed => {
+                                                    if !summary.installed.is_empty() {
+                                                        let mut tip = String::new();
+                                                        if let Some(from) = &source {
+                                                            tip.push_str(from);
+                                                        } else if let Some(m) = meta_info {
+                                                            if !m.installation_file.is_empty() {
+                                                                tip.push_str(&format!("Archive: {}", m.installation_file));
+                                                            }
+                                                        }
+                                                        if !summary.installed_sort.is_empty() {
+                                                            if !tip.is_empty() {
+                                                                tip.push('\n');
+                                                            }
+                                                            tip.push_str(&summary.installed_sort);
+                                                        }
+                                                        let resp = ui.add(egui::Label::new(RichText::new(&summary.installed).small().monospace().color(theme::p().weak)).truncate());
+                                                        if !tip.is_empty() {
+                                                            resp.on_hover_text(tip);
+                                                        }
                                                     }
                                                 }
                                                 crate::mods_table::ModCol::Priority => {
@@ -1744,7 +1970,7 @@ mod tests {
         let ctx = egui::Context::default();
         let st = crate::mods_table::ModTableState::default();
         let col_widths = st.column_widths(700.0);
-        assert_eq!(col_widths.len(), 7);
+        assert_eq!(col_widths.len(), 10);
         let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 200.0));
         let mut row0_rects: Vec<egui::Rect> = Vec::new();
         let mut row1_rects: Vec<egui::Rect> = Vec::new();
@@ -1801,6 +2027,15 @@ mod tests {
                                             (_, crate::mods_table::ModCol::Compat) => {
                                                 ui.label("Untested");
                                             }
+                                            (_, crate::mods_table::ModCol::Flags) => {
+                                                ui.label(if row_idx == 0 { "" } else { "Plug BSA" });
+                                            }
+                                            (_, crate::mods_table::ModCol::Version) => {
+                                                ui.label(if row_idx == 0 { "" } else { "1.7" });
+                                            }
+                                            (_, crate::mods_table::ModCol::Installed) => {
+                                                ui.label("2026-12-20");
+                                            }
                                             (_, crate::mods_table::ModCol::Priority) => {
                                                 ui.label(row_idx.to_string());
                                             }
@@ -1819,8 +2054,8 @@ mod tests {
         );
         out.drop_without_applying_deltas();
 
-        assert_eq!(row0_rects.len(), 7);
-        assert_eq!(row1_rects.len(), 7);
+        assert_eq!(row0_rects.len(), 10);
+        assert_eq!(row1_rects.len(), 10);
         let mut expected_offset = MOD_COL_MARGIN + MOD_COL_GRIP + MOD_COL_BOX + 2.0 * MOD_COL_GAP;
         for (k, &(_, w)) in col_widths.iter().enumerate() {
             let r0 = row0_rects[k];
@@ -1845,5 +2080,49 @@ mod tests {
             );
             expected_offset += w + MOD_COL_GAP;
         }
+    }
+
+    #[test]
+    fn compute_mod_flags_detects_plugins_bsa_dll_ini_mohidden_note_and_lock() {
+        let files = vec![
+            "mod.esp".into(),
+            "mod - main.bsa".into(),
+            "nvse/plugins/foo.dll".into(),
+            "nvse/plugins/foo.ini".into(),
+            "meshes/a.nif.mohidden".into(),
+        ];
+        let top_level = vec!["meta.ini".into(), "extra.ini".into()];
+        let plugins = vec!["mod.esp".into()];
+        let meta = scan::ModMetaIni {
+            comments: "note here".into(),
+            ..scan::ModMetaIni::default()
+        };
+        let (text, details) = compute_mod_flags(&files, &top_level, &plugins, "", Some(&meta), true);
+        assert_eq!(text, "Plug BSA DLL INI Hid Note Lock");
+        assert_eq!(details.len(), 7);
+        assert!(details.iter().any(|d| d == "INI files: 2"), "meta.ini excluded, got {details:?}");
+
+        let (empty, empty_details) = compute_mod_flags(&[], &["meta.ini".into()], &[], "   ", None, false);
+        assert!(empty.is_empty());
+        assert!(empty_details.is_empty());
+    }
+
+    #[test]
+    fn selected_conflict_highlights_distinguishes_overriding_and_overwritten_mods() {
+        let mut clashes: HashMap<String, Vec<Clash>> = HashMap::new();
+        clashes.insert(
+            "Mid".into(),
+            vec![
+                Clash { other: "Low".into(), files: vec!["a.dds".into()], wins: true },
+                Clash { other: "High".into(), files: vec!["b.dds".into()], wins: false },
+                Clash { other: "OtherSel".into(), files: vec!["c.dds".into()], wins: true },
+            ],
+        );
+        let selected: HashSet<String> = ["Mid".into(), "OtherSel".into()].into_iter().collect();
+        let (beats, loses) = selected_conflict_highlights(&selected, &clashes);
+        assert_eq!(beats.get("High"), Some(&vec!["Mid".to_string()]));
+        assert_eq!(loses.get("Low"), Some(&vec!["Mid".to_string()]));
+        assert!(!beats.contains_key("OtherSel"));
+        assert!(!loses.contains_key("OtherSel"));
     }
 }

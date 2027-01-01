@@ -214,6 +214,8 @@ fn matches_query(query_lower: &str, row: &ModLine, summary: &ModRowSummary, note
         || note.to_ascii_lowercase().contains(query_lower)
         || summary.compat_badge.to_ascii_lowercase().contains(query_lower)
         || summary.compat_search_text.to_ascii_lowercase().contains(query_lower)
+        || summary.flags_text.to_ascii_lowercase().contains(query_lower)
+        || summary.version.to_ascii_lowercase().contains(query_lower)
 }
 
 /// Renders the compact search box + `Filters` popover button, plus a removable active-chips strip
@@ -363,6 +365,7 @@ mod tests {
             compat_badge: badge.into(),
             compat_search_text: search_text.into(),
             plugin_count: plugins,
+            ..ModRowSummary::default()
         }
     }
 

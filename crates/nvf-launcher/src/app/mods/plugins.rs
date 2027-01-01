@@ -137,6 +137,17 @@ impl App {
                     if !show_summary {
                         self.saved_lists = self.lists_text();
                     }
+                    if let Some(mod_name) = self.shot_select_mod.take() {
+                        self.jump_to_mod(&mod_name);
+                    }
+                    if let Some(plugin_name) = self.shot_select_plugin.take() {
+                        let key = plugin_name.to_ascii_lowercase();
+                        self.plugin_selected.clear();
+                        self.plugin_selected.insert(key.clone());
+                        self.picked_plugin = Some(key);
+                        self.plugin_details_open = true;
+                        self.right_tab = TAB_PLUGINS;
+                    }
                 }
                 self.log_mod(&format!("Mod scan finished in {elapsed_ms} ms"));
                 if show_summary {
@@ -555,7 +566,14 @@ impl App {
         let data = self.game().map(|g| data_plugin_files(&g.data)).unwrap_or_default();
         let mods = home.mods();
         let files = master_sources(Some(&mods), &rows, &data);
-        let masters: HashMap<String, plugins::Masters> = files.iter().map(|(key, path)| (key.clone(), plugins::read_masters(path))).collect();
+        let mut headers = HashMap::with_capacity(files.len());
+        let mut masters = HashMap::with_capacity(files.len());
+        for (key, path) in &files {
+            let hdr = plugins::read_plugin_header(path);
+            masters.insert(key.clone(), hdr.masters.clone());
+            headers.insert(key.clone(), hdr);
+        }
+        self.plugin_headers = headers;
         if self.mods.is_none() {
             let text = std::fs::read_to_string(home.plugins_file()).unwrap_or_default();
             self.mods = Some(plugins::PluginList::parse(&text));
@@ -584,7 +602,20 @@ impl App {
             let mods = self.home.as_ref().map(|h| h.mods());
             let files = master_sources(mods.as_deref(), &self.mod_rows, &self.data_plugins);
             self.plugin_files = files.keys().cloned().collect();
-            self.plugin_masters = files.into_iter().map(|(key, path)| (key, self.master_cache.entry(path.clone()).or_insert_with(|| plugins::read_masters(&path)).clone())).collect();
+            let mut headers = HashMap::with_capacity(files.len());
+            let mut masters = HashMap::with_capacity(files.len());
+            for (key, path) in files {
+                let hdr = self
+                    .header_cache
+                    .entry(path.clone())
+                    .or_insert_with(|| plugins::read_plugin_header(&path))
+                    .clone();
+                self.master_cache.insert(path, hdr.masters.clone());
+                masters.insert(key.clone(), hdr.masters.clone());
+                headers.insert(key, hdr);
+            }
+            self.plugin_headers = headers;
+            self.plugin_masters = masters;
         }
         let order: Vec<(String, bool)> = self.mods.iter().flat_map(|l| l.entries.iter()).map(|e| (e.name.clone(), e.active)).collect();
         self.master_checks = crate::modlist::check_masters(&order, &self.plugin_files, &self.plugin_masters);
@@ -663,6 +694,18 @@ impl App {
         let origin_w = (ui.available_width() * 0.28).clamp(64.0, 200.0);
         let mut open_at: Option<Origin> = None;
         let mut jump_to_plugin: Option<String> = None;
+        let order_snapshot: Vec<plugins::PluginEntry> = self.mods.as_ref().map(|l| l.entries.clone()).unwrap_or_default();
+        let active_sel: HashSet<String> = if !self.plugin_selected.is_empty() {
+            self.plugin_selected.clone()
+        } else {
+            self.picked_plugin.iter().cloned().collect()
+        };
+        let (masters_of_sel, deps_of_sel) = plugin_dependency_highlights(&active_sel, &order_snapshot, &self.plugin_masters);
+        let active_detail_key: Option<String> = self
+            .picked_plugin
+            .clone()
+            .filter(|k| order_snapshot.iter().any(|e| e.name.eq_ignore_ascii_case(k)))
+            .or_else(|| (self.plugin_selected.len() == 1).then(|| self.plugin_selected.iter().next().cloned()).flatten());
         let Some(list) = &mut self.mods else {
             ui.label("No plugin list yet: set the game folder first, or start the game once.");
             return;
@@ -716,7 +759,17 @@ impl App {
         let mut moved: Option<(usize, usize)> = None;
         let mut toggled = false;
         let mut menu: Option<PluginAct> = None;
-        egui::ScrollArea::both().id_salt("plugin-rows").auto_shrink([false, false]).show(ui, |ui| {
+        let details_h = if active_detail_key.is_some() {
+            if self.plugin_details_open { 136.0 } else { 28.0 }
+        } else {
+            0.0
+        };
+        let list_max_h = (ui.available_height() - details_h).max(110.0);
+        egui::ScrollArea::both()
+            .id_salt("plugin-rows")
+            .max_height(list_max_h)
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
             let mut rects = Vec::with_capacity(n);
             let mut last_esm = false;
             for &i in &view {
@@ -738,12 +791,29 @@ impl App {
                 }
                 last_esm = is_esm[i];
                 let base = is_base[i];
+                let row_key = e.name.to_ascii_lowercase();
                 let dragged = self.mods_drag == Some(i);
-                let picked = self.plugin_selected.contains(&e.name.to_ascii_lowercase());
-                let fill = if dragged || picked { theme::p().selected } else { theme::p().card };
-                // Over a picture the ground of a picked row may be thin, so it gets a line as well.
-                let thin = theme::box_fill(ui, fill) != fill;
-                let stroke = if dragged || (picked && thin) { Stroke::new(1.0, theme::p().gold_dim) } else { Stroke::NONE };
+                let picked = self.plugin_selected.contains(&row_key);
+                let is_master_hl = !picked && masters_of_sel.contains(&row_key);
+                let is_dep_hl = !picked && deps_of_sel.contains(&row_key);
+                let (fill, stroke) = if dragged || picked {
+                    let f = theme::p().selected;
+                    let thin = theme::box_fill(ui, f) != f;
+                    let s = if dragged || thin { Stroke::new(1.0, theme::p().gold_dim) } else { Stroke::NONE };
+                    (f, s)
+                } else if is_master_hl {
+                    (
+                        theme::p().card.lerp_to_gamma(theme::p().winner, 0.18),
+                        Stroke::new(1.0, theme::p().winner.gamma_multiply(0.75)),
+                    )
+                } else if is_dep_hl {
+                    (
+                        theme::p().card.lerp_to_gamma(theme::p().loser, 0.18),
+                        Stroke::new(1.0, theme::p().loser.gamma_multiply(0.75)),
+                    )
+                } else {
+                    (theme::p().card, Stroke::NONE)
+                };
                 let sense = if base { Sense::click() } else { Sense::click_and_drag() };
                 let mut name_rect = egui::Rect::NOTHING;
                 let row = ui.scope_builder(egui::UiBuilder::new().id_salt(("mod-row", i)).sense(sense), |ui| {
@@ -769,21 +839,107 @@ impl App {
                             if ui.add_enabled(!base, egui::Checkbox::without_text(&mut e.active)).changed() {
                                 self.mods_dirty = true;
                                 toggled = true;
-                                self.picked_plugin = Some(e.name.to_ascii_lowercase());
-                                jump_to_plugin = Some(e.name.to_ascii_lowercase());
+                                self.picked_plugin = Some(row_key.clone());
+                                jump_to_plugin = Some(row_key.clone());
                             }
                             let origin = origins_now[i].as_ref();
+                            let hdr = self.plugin_headers.get(&row_key);
+                            let check_for_row = checks.get(&row_key);
+                            let deps_for_tip = plugin_dependents_list(&row_key, &order_snapshot, &self.plugin_masters);
                             name_rect = {
                                 let grey = !base && !origin.is_some_and(Origin::read);
                                 let text = if grey { RichText::new(&e.name).color(theme::p().weak) } else { RichText::new(&e.name) };
                                 let rest = (ui.available_width() - origin_w - ui.spacing().item_spacing.x).max(48.0);
-                                ui.allocate_ui_with_layout(Vec2::new(rest, 18.0), Layout::top_down(Align::Min), |ui| {
-                                    ui.set_width(rest);
-                                    let lab = ui.add(egui::Label::new(text).wrap());
-                                    if grey {
-                                        lab.clone().on_hover_text("Not in a mod that is on, the mods folder, or Data.");
+                                let show_tooltip = |ui: &mut egui::Ui| {
+                                    ui.set_max_width(360.0);
+                                    let kind = plugin_kind_label(&e.name, hdr);
+                                    ui.label(RichText::new(format!("{}  ·  {kind}", e.name)).strong());
+                                    let mut meta_parts = Vec::new();
+                                    meta_parts.push(format!("Origin: {}", origin.map_or_else(|| "—".to_string(), Origin::label)));
+                                    if let Some(sz) = hdr.and_then(|h| h.file_size) {
+                                        meta_parts.push(super::byte_size(sz));
                                     }
-                                    lab.rect
+                                    if let Some(rc) = hdr.and_then(|h| h.record_count) {
+                                        meta_parts.push(format!("{rc} records"));
+                                    }
+                                    ui.label(RichText::new(meta_parts.join(" · ")).small().color(theme::p().weak));
+                                    if grey {
+                                        ui.label(RichText::new("Not in a mod that is on, the mods folder, or Data.").small().color(theme::p().bad));
+                                    }
+                                    if let Some(h) = hdr {
+                                        if !h.author.is_empty() {
+                                            ui.label(RichText::new(format!("Author: {}", h.author)).small().color(theme::p().weak));
+                                        }
+                                        if !h.description.is_empty() {
+                                            let desc = if h.description.chars().count() > 240 {
+                                                let mut d: String = h.description.chars().take(240).collect();
+                                                d.push('…');
+                                                d
+                                            } else {
+                                                h.description.clone()
+                                            };
+                                            ui.label(RichText::new(desc).small().color(theme::p().weak));
+                                        }
+                                    }
+                                    if let Some(plugins::Masters::Listed(masts)) = self.plugin_masters.get(&row_key) {
+                                        if !masts.is_empty() {
+                                            ui.add_space(3.0);
+                                            ui.label(RichText::new(format!("Masters ({}):", masts.len())).small().strong());
+                                            let bad_set: HashSet<String> = match check_for_row {
+                                                Some(crate::modlist::MasterCheck::Problems(ps)) => {
+                                                    ps.iter().map(|p| p.master().to_ascii_lowercase()).collect()
+                                                }
+                                                _ => HashSet::new(),
+                                            };
+                                            for m in masts.iter().take(8) {
+                                                let col = if bad_set.contains(&m.to_ascii_lowercase()) {
+                                                    theme::p().bad
+                                                } else {
+                                                    theme::p().weak
+                                                };
+                                                ui.label(RichText::new(format!("  • {m}")).small().color(col));
+                                            }
+                                            if masts.len() > 8 {
+                                                ui.label(RichText::new(format!("  +{} more", masts.len() - 8)).small().color(theme::p().weak));
+                                            }
+                                        }
+                                    }
+                                    if !deps_for_tip.is_empty() {
+                                        ui.add_space(3.0);
+                                        let preview = if deps_for_tip.len() <= 5 {
+                                            deps_for_tip.join(", ")
+                                        } else {
+                                            format!("{}, +{} more", deps_for_tip[..5].join(", "), deps_for_tip.len() - 5)
+                                        };
+                                        ui.label(RichText::new(format!("Dependents ({}): {preview}", deps_for_tip.len())).small().color(theme::p().weak));
+                                    }
+                                };
+                                ui.allocate_ui_with_layout(Vec2::new(rest, 18.0), Layout::left_to_right(Align::Center), |ui| {
+                                    ui.set_width(rest);
+                                    if is_master_hl || is_dep_hl {
+                                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                            if is_master_hl && is_dep_hl {
+                                                ui.label(RichText::new("master · dep").small().color(theme::p().winner));
+                                            } else if is_master_hl {
+                                                ui.label(RichText::new("master").small().color(theme::p().winner));
+                                            } else {
+                                                ui.label(RichText::new("dependent").small().color(theme::p().loser));
+                                            }
+                                            ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                                                let lab = ui.add(egui::Label::new(text).truncate());
+                                                let rect = lab.rect;
+                                                lab.on_hover_ui(show_tooltip);
+                                                rect
+                                            })
+                                            .inner
+                                        })
+                                        .inner
+                                    } else {
+                                        let lab = ui.add(egui::Label::new(text).wrap());
+                                        let rect = lab.rect;
+                                        lab.on_hover_ui(show_tooltip);
+                                        rect
+                                    }
                                 }).inner
                             };
                             ui.allocate_ui_with_layout(Vec2::new(origin_w, 18.0), Layout::left_to_right(Align::Center), |ui| {
@@ -850,6 +1006,12 @@ impl App {
                         self.plugin_selected.clear();
                         self.plugin_selected.insert(key);
                     }
+                }
+                if base && resp.clicked() {
+                    let key = e.name.to_ascii_lowercase();
+                    self.plugin_selected.clear();
+                    self.plugin_selected.insert(key.clone());
+                    self.picked_plugin = Some(key);
                 }
                 if !base {
                     if !sorted && resp.drag_started_by(egui::PointerButton::Primary) {
@@ -971,6 +1133,197 @@ impl App {
             if let Some(Origin::Mod(m) | Origin::Off(m)) = self.plugin_origin(&key, in_data) {
                 self.jump_to_mod(&m);
             }
+        }
+        if let Some(detail_key) = active_detail_key {
+            self.render_plugin_details_pane(ui, &detail_key, &order_snapshot, &origins_now, &load_index, &checks);
+        }
+    }
+
+    fn render_plugin_details_pane(
+        &mut self,
+        ui: &mut egui::Ui,
+        detail_key: &str,
+        order: &[plugins::PluginEntry],
+        origins: &[Option<Origin>],
+        load_index: &[Option<u8>],
+        checks: &HashMap<String, crate::modlist::MasterCheck>,
+    ) {
+        let Some(pos) = order.iter().position(|e| e.name.eq_ignore_ascii_case(detail_key)) else {
+            return;
+        };
+        let display_name = order[pos].name.clone();
+        let origin = origins.get(pos).and_then(Option::as_ref);
+        let idx_text = load_index
+            .get(pos)
+            .copied()
+            .flatten()
+            .map_or_else(|| "—".to_string(), |idx| format!("{idx:02X}"));
+        let hdr = self.plugin_headers.get(detail_key);
+        let kind = plugin_kind_label(&display_name, hdr);
+        let check = checks.get(detail_key);
+        let deps = plugin_dependents_list(detail_key, order, &self.plugin_masters);
+        let mut select_plugin: Option<String> = None;
+        let mut jump_mod: Option<String> = None;
+
+        Frame::new()
+            .fill(theme::box_fill(ui, theme::p().card))
+            .stroke(Stroke::new(1.0, theme::p().line))
+            .corner_radius(theme::p().radius(4))
+            .inner_margin(Margin::symmetric(8, 4))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.spacing_mut().item_spacing.y = 2.0;
+                ui.horizontal(|ui| {
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(format!("Plugin details — {display_name}"))
+                                .small()
+                                .strong()
+                                .color(theme::p().accent_text),
+                        )
+                        .truncate(),
+                    );
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        let toggle_label = if self.plugin_details_open { "Hide" } else { "Show" };
+                        if ui.add(theme::button(theme::Kind::Regular, toggle_label).small()).clicked() {
+                            self.plugin_details_open = !self.plugin_details_open;
+                        }
+                        if let Some(Origin::Mod(m) | Origin::Off(m)) = origin {
+                            if ui.add(theme::button(theme::Kind::Regular, "Jump to mod").small()).clicked() {
+                                jump_mod = Some(m.clone());
+                            }
+                        }
+                    });
+                });
+                if !self.plugin_details_open {
+                    return;
+                }
+                egui::ScrollArea::vertical()
+                    .id_salt("plugin-details-scroll")
+                    .max_height((ui.available_height() - 2.0).max(40.0))
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        ui.spacing_mut().item_spacing.y = 2.0;
+                        ui.spacing_mut().interact_size.y = 14.0;
+                        let mut summary_parts = vec![kind.to_string(), format!("Index {idx_text}")];
+                        let mut tip_parts = vec![kind.to_string(), format!("Index: {idx_text}")];
+                        if let Some(sz) = hdr.and_then(|h| h.file_size) {
+                            let s = super::byte_size(sz);
+                            summary_parts.push(s.clone());
+                            tip_parts.push(s);
+                        }
+                        if let Some(rc) = hdr.and_then(|h| h.record_count) {
+                            summary_parts.push(format!("{rc} rec"));
+                            tip_parts.push(format!("{rc} records"));
+                        }
+                        if let Some(hv) = hdr.and_then(|h| h.header_version) {
+                            tip_parts.push(format!("HEDR {hv:.2}"));
+                        }
+                        let origin_label = origin.map_or_else(|| "—".to_string(), Origin::label);
+                        tip_parts.push(format!("Origin: {origin_label}"));
+                        if let Some(h) = hdr {
+                            if !h.author.is_empty() {
+                                summary_parts.push(format!("by {}", h.author));
+                                tip_parts.push(format!("Author: {}", h.author));
+                            }
+                        }
+                        let summary_line = summary_parts.join(" · ");
+                        let summary_tip = tip_parts.join(" · ");
+                        ui.add(
+                            egui::Label::new(RichText::new(summary_line).small().color(theme::p().weak))
+                                .truncate(),
+                        )
+                        .on_hover_text(summary_tip);
+
+                        if let Some(h) = hdr {
+                            if !h.description.is_empty() {
+                                ui.add(
+                                    egui::Label::new(RichText::new(&h.description).small().color(theme::p().weak))
+                                        .truncate(),
+                                )
+                                .on_hover_text(&h.description);
+                            }
+                        }
+
+                        // Masters list with click-to-select and inline problem reasons.
+                        match self.plugin_masters.get(detail_key) {
+                            Some(plugins::Masters::Listed(masts)) => {
+                                let problem_map: HashMap<String, String> = match check {
+                                    Some(crate::modlist::MasterCheck::Problems(ps)) => {
+                                        ps.iter().map(|p| (p.master().to_ascii_lowercase(), p.line())).collect()
+                                    }
+                                    _ => HashMap::new(),
+                                };
+                                ui.horizontal_wrapped(|ui| {
+                                    ui.spacing_mut().item_spacing.x = 6.0;
+                                    ui.label(RichText::new(format!("Masters ({}):", masts.len())).small().strong());
+                                    for m in masts {
+                                        let mk = m.to_ascii_lowercase();
+                                        let prob = problem_map.get(&mk);
+                                        let color = if prob.is_some() { theme::p().bad } else { theme::p().winner };
+                                        let mut resp = ui
+                                            .add(egui::Label::new(RichText::new(m).small().color(color)).sense(Sense::click()))
+                                            .on_hover_cursor(egui::CursorIcon::PointingHand);
+                                        if let Some(reason) = prob {
+                                            resp = resp.on_hover_text(reason);
+                                        }
+                                        if resp.clicked() {
+                                            select_plugin = Some(mk);
+                                        }
+                                    }
+                                });
+                            }
+                            Some(plugins::Masters::Compressed) => {
+                                ui.label(RichText::new("Masters: header is compressed").small().color(theme::p().weak));
+                            }
+                            Some(plugins::Masters::Unreadable) | None => {
+                                ui.label(RichText::new("Masters: header unreadable").small().color(theme::p().bad));
+                            }
+                        }
+
+                        // Dependents list with click-to-select.
+                        ui.horizontal_wrapped(|ui| {
+                            ui.spacing_mut().item_spacing.x = 6.0;
+                            ui.label(RichText::new(format!("Dependents ({}):", deps.len())).small().strong());
+                            for dep in &deps {
+                                let dk = dep.to_ascii_lowercase();
+                                let resp = ui
+                                    .add(egui::Label::new(RichText::new(dep).small().color(theme::p().loser)).sense(Sense::click()))
+                                    .on_hover_cursor(egui::CursorIcon::PointingHand);
+                                if resp.clicked() {
+                                    select_plugin = Some(dk);
+                                }
+                            }
+                        });
+
+                        // Matching BSA/BA2 archives in the owning mod folder (prefix match on plugin stem).
+                        if let Some(Origin::Mod(mod_name) | Origin::Off(mod_name)) = origin {
+                            let stem = display_name
+                                .rsplit_once('.')
+                                .map_or(display_name.as_str(), |(s, _)| s)
+                                .to_ascii_lowercase();
+                            if let Some(files) = self.folder_files.get(mod_name) {
+                                let matching: Vec<String> = crate::modlist::bsa_names(files)
+                                    .into_iter()
+                                    .filter(|b| b.to_ascii_lowercase().starts_with(&stem))
+                                    .collect();
+                                if !matching.is_empty() {
+                                    let arch_text = format!("Archives: {}", matching.join(", "));
+                                    ui.add(egui::Label::new(RichText::new(&arch_text).small().color(theme::p().weak)).truncate())
+                                        .on_hover_text(arch_text);
+                                }
+                            }
+                        }
+                    });
+            });
+
+        if let Some(key) = select_plugin {
+            self.plugin_selected.clear();
+            self.plugin_selected.insert(key.clone());
+            self.picked_plugin = Some(key);
+        }
+        if let Some(m) = jump_mod {
+            self.jump_to_mod(&m);
         }
     }
 
@@ -1237,9 +1590,82 @@ fn script_scan_invalidation(current_fp: u64, cached_fp: Option<u64>, running_fp:
     (clear_cached, cancel_job)
 }
 
+fn plugin_kind_label(name: &str, hdr: Option<&plugins::PluginHeader>) -> &'static str {
+    let is_esm_ext = name.to_ascii_lowercase().ends_with(".esm");
+    let master_flag = hdr.is_some_and(|h| h.is_master_flag);
+    match (is_esm_ext, master_flag) {
+        (true, _) => "Master (ESM)",
+        (false, true) => "ESM-flagged ESP",
+        (false, false) => "Plugin (ESP)",
+    }
+}
+
+/// Computes `(masters_of_selected, dependents_of_selected)` lowercase plugin keys, excluding
+/// plugins that are themselves selected.
+pub(in crate::app) fn plugin_dependency_highlights(
+    selected: &HashSet<String>,
+    order: &[plugins::PluginEntry],
+    masters: &HashMap<String, plugins::Masters>,
+) -> (HashSet<String>, HashSet<String>) {
+    let mut masters_of_selected = HashSet::new();
+    let mut dependents_of_selected = HashSet::new();
+    if selected.is_empty() {
+        return (masters_of_selected, dependents_of_selected);
+    }
+    for sel in selected {
+        if let Some(plugins::Masters::Listed(masts)) = masters.get(sel) {
+            for m in masts {
+                let mk = m.to_ascii_lowercase();
+                if !selected.contains(&mk) {
+                    masters_of_selected.insert(mk);
+                }
+            }
+        }
+    }
+    for entry in order {
+        let key = entry.name.to_ascii_lowercase();
+        if selected.contains(&key) {
+            continue;
+        }
+        if let Some(plugins::Masters::Listed(masts)) = masters.get(&key) {
+            if masts.iter().any(|m| selected.contains(&m.to_ascii_lowercase())) {
+                dependents_of_selected.insert(key);
+            }
+        }
+    }
+    (masters_of_selected, dependents_of_selected)
+}
+
+/// Returns display names (in load order) of all plugins that list `target_key` in their `MAST`.
+pub(in crate::app) fn plugin_dependents_list(
+    target_key: &str,
+    order: &[plugins::PluginEntry],
+    masters: &HashMap<String, plugins::Masters>,
+) -> Vec<String> {
+    let target = target_key.to_ascii_lowercase();
+    let mut out = Vec::new();
+    for entry in order {
+        let key = entry.name.to_ascii_lowercase();
+        if key == target {
+            continue;
+        }
+        if let Some(plugins::Masters::Listed(masts)) = masters.get(&key) {
+            if masts.iter().any(|m| m.eq_ignore_ascii_case(&target)) {
+                out.push(entry.name.clone());
+            }
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{mod_scan_disposition, script_scan_invalidation, ModScanDisposition};
+    use super::{
+        mod_scan_disposition, plugin_dependency_highlights, plugin_dependents_list,
+        script_scan_invalidation, ModScanDisposition,
+    };
+    use fnv_install::plugins::{Masters, PluginEntry};
+    use std::collections::{HashMap, HashSet};
 
     #[test]
     fn mod_scan_restarts_on_mutation_and_stops_on_user_cancel() {
@@ -1283,5 +1709,44 @@ mod tests {
         assert_eq!(script_scan_invalidation(1, None, Some(1)), (false, false));
         assert_eq!(script_scan_invalidation(2, Some(1), Some(1)), (true, true));
         assert_eq!(script_scan_invalidation(1, Some(1), None), (false, false));
+    }
+
+    #[test]
+    fn plugin_dependency_highlights_identifies_masters_and_dependents() {
+        let order = vec![
+            PluginEntry { name: "FalloutNV.esm".into(), active: true },
+            PluginEntry { name: "Base.esp".into(), active: true },
+            PluginEntry { name: "Mid.esp".into(), active: true },
+            PluginEntry { name: "Child.esp".into(), active: true },
+        ];
+        let mut masters = HashMap::new();
+        masters.insert("falloutnv.esm".into(), Masters::Listed(vec![]));
+        masters.insert("base.esp".into(), Masters::Listed(vec!["FalloutNV.esm".into()]));
+        masters.insert("mid.esp".into(), Masters::Listed(vec!["FalloutNV.esm".into(), "Base.esp".into()]));
+        masters.insert("child.esp".into(), Masters::Listed(vec!["MID.ESP".into()]));
+
+        let sel: HashSet<String> = ["mid.esp".to_string()].into_iter().collect();
+        let (masts, deps) = plugin_dependency_highlights(&sel, &order, &masters);
+        assert_eq!(masts, ["falloutnv.esm".to_string(), "base.esp".to_string()].into_iter().collect());
+        assert_eq!(deps, ["child.esp".to_string()].into_iter().collect());
+    }
+
+    #[test]
+    fn plugin_dependents_list_preserves_load_order_and_case_insensitivity() {
+        let order = vec![
+            PluginEntry { name: "FalloutNV.esm".into(), active: true },
+            PluginEntry { name: "First.esp".into(), active: true },
+            PluginEntry { name: "Second.esp".into(), active: false },
+            PluginEntry { name: "Unrelated.esp".into(), active: true },
+        ];
+        let mut masters = HashMap::new();
+        masters.insert("first.esp".into(), Masters::Listed(vec!["falloutnv.ESM".into()]));
+        masters.insert("second.esp".into(), Masters::Listed(vec!["FALLOUTNV.ESM".into()]));
+        masters.insert("unrelated.esp".into(), Masters::Listed(vec!["Other.esm".into()]));
+
+        assert_eq!(
+            plugin_dependents_list("FalloutNV.esm", &order, &masters),
+            vec!["First.esp".to_string(), "Second.esp".to_string()]
+        );
     }
 }

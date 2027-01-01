@@ -38,7 +38,7 @@ pub const MODS_COL_WIDTHS_KEY: &str = "ModsColWidths";
 /// Comma-separated column IDs defining display order in `[Launcher]`.
 pub const MODS_COL_ORDER_KEY: &str = "ModsColOrder";
 
-/// Known columns of the launcher's Mods table (including `#10194`'s `Compat` column).
+/// Known columns of the launcher's Mods table (including `#10194`'s `Compat` and M2 columns).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ModCol {
     Name,
@@ -46,6 +46,9 @@ pub enum ModCol {
     Tags,
     Conflicts,
     Compat,
+    Flags,
+    Version,
+    Installed,
     Priority,
     Plugins,
 }
@@ -65,7 +68,7 @@ pub struct ColSpec {
 }
 
 /// Canonical column specifications in default display order.
-pub const COL_SPECS: [ColSpec; 7] = [
+pub const COL_SPECS: [ColSpec; 10] = [
     ColSpec {
         col: ModCol::Name,
         id: "name",
@@ -119,6 +122,39 @@ pub const COL_SPECS: [ColSpec; 7] = [
         default_w: MOD_COL_COMPAT,
         min_w: 64.0,
         max_w: 360.0,
+        sortable: true,
+    },
+    ColSpec {
+        col: ModCol::Flags,
+        id: "flags",
+        label: "Flags",
+        default_visible: true,
+        required: false,
+        default_w: 76.0,
+        min_w: 52.0,
+        max_w: 240.0,
+        sortable: true,
+    },
+    ColSpec {
+        col: ModCol::Version,
+        id: "version",
+        label: "Version",
+        default_visible: true,
+        required: false,
+        default_w: 72.0,
+        min_w: 52.0,
+        max_w: 200.0,
+        sortable: true,
+    },
+    ColSpec {
+        col: ModCol::Installed,
+        id: "installed",
+        label: "Installed",
+        default_visible: true,
+        required: false,
+        default_w: 84.0,
+        min_w: 68.0,
+        max_w: 180.0,
         sortable: true,
     },
     ColSpec {
@@ -526,6 +562,20 @@ pub struct ModRowSummary {
     pub compat_badge: String,
     /// Extra Compat text searchable from the filter bar (summary + DLL names + missing functions).
     pub compat_search_text: String,
+    /// Compact space-separated flag tokens (`"Plug BSA DLL"`).
+    pub flags_text: String,
+    /// Tooltip lines detailing each active flag token.
+    pub flags_detail: Vec<String>,
+    /// Normalized version string for display and sorting.
+    pub version: String,
+    /// Unmodified version string from `meta.ini`.
+    pub version_raw: String,
+    /// Recorded `newestVersion` from `meta.ini` (offline only).
+    pub newest_version: String,
+    /// Short install date (`"YYYY-MM-DD"`).
+    pub installed: String,
+    /// Sortable install timestamp string (`"YYYY-MM-DD-HHMMSS"`).
+    pub installed_sort: String,
     /// Plugin count inside this mod folder.
     pub plugin_count: usize,
 }
@@ -536,12 +586,29 @@ pub struct ModRowCache {
     pub rows: Vec<ModRowSummary>,
 }
 
-/// Input tuple returned by [`ModRowCache::rebuild`]'s lookup callback.
-pub type RowLookup = (String, bool, &'static str, (usize, usize), u8, String, String, usize);
+/// Input record returned by [`ModRowCache::rebuild`]'s lookup callback.
+#[derive(Clone, Debug, Default)]
+pub struct RowCacheInput {
+    pub joined_tags: String,
+    pub missing_folder: bool,
+    pub folder_kind: &'static str,
+    pub clash_counts: (usize, usize),
+    pub compat_rank: u8,
+    pub compat_badge: String,
+    pub compat_search_text: String,
+    pub flags_text: String,
+    pub flags_detail: Vec<String>,
+    pub version: String,
+    pub version_raw: String,
+    pub newest_version: String,
+    pub installed: String,
+    pub installed_sort: String,
+    pub plugin_count: usize,
+}
 
 impl ModRowCache {
     /// Rebuilds the cache in a single O(N) pass over `rows`.
-    pub fn rebuild(rows: &[ModLine], mut lookup: impl FnMut(usize, &ModLine) -> RowLookup) -> Self {
+    pub fn rebuild(rows: &[ModLine], mut lookup: impl FnMut(usize, &ModLine) -> RowCacheInput) -> Self {
         let mut summaries = Vec::with_capacity(rows.len());
         let mut next_priority = 0usize;
         let mut active_sep: Option<usize> = None;
@@ -554,21 +621,28 @@ impl ModRowCache {
                     ..ModRowSummary::default()
                 });
             } else {
-                let (joined_tags, missing_folder, folder_kind, clash_counts, compat_rank, compat_badge, compat_search_text, plugin_count) = lookup(i, row);
+                let input = lookup(i, row);
                 if let Some(sep_idx) = active_sep {
                     summaries[sep_idx].separator_group_count += 1;
                 }
                 summaries.push(ModRowSummary {
                     priority: Some(next_priority),
                     separator_group_count: 0,
-                    joined_tags,
-                    missing_folder,
-                    folder_kind,
-                    clash_counts,
-                    compat_rank,
-                    compat_badge,
-                    compat_search_text,
-                    plugin_count,
+                    joined_tags: input.joined_tags,
+                    missing_folder: input.missing_folder,
+                    folder_kind: input.folder_kind,
+                    clash_counts: input.clash_counts,
+                    compat_rank: input.compat_rank,
+                    compat_badge: input.compat_badge,
+                    compat_search_text: input.compat_search_text,
+                    flags_text: input.flags_text,
+                    flags_detail: input.flags_detail,
+                    version: input.version,
+                    version_raw: input.version_raw,
+                    newest_version: input.newest_version,
+                    installed: input.installed,
+                    installed_sort: input.installed_sort,
+                    plugin_count: input.plugin_count,
                 });
                 next_priority += 1;
             }
@@ -614,6 +688,35 @@ fn cmp_ascii_ci(a: &str, b: &str) -> Ordering {
     }
 }
 
+/// Compares version strings with natural numeric segment order (`"1.2" < "1.10"`,
+/// `"2.0" < "13.04"`). Empty strings sort after non-empty values in ascending order.
+fn cmp_version(a: &str, b: &str) -> Ordering {
+    match (a.is_empty(), b.is_empty()) {
+        (true, true) => return Ordering::Equal,
+        (true, false) => return Ordering::Greater,
+        (false, true) => return Ordering::Less,
+        (false, false) => {}
+    }
+    let mut ia = a.split(['.', '-', '_']);
+    let mut ib = b.split(['.', '-', '_']);
+    loop {
+        match (ia.next(), ib.next()) {
+            (Some(sa), Some(sb)) => {
+                let ord = match (sa.parse::<u64>(), sb.parse::<u64>()) {
+                    (Ok(na), Ok(nb)) => na.cmp(&nb),
+                    _ => cmp_ascii_ci(sa, sb),
+                };
+                if ord != Ordering::Equal {
+                    return ord;
+                }
+            }
+            (None, Some(_)) => return Ordering::Less,
+            (Some(_), None) => return Ordering::Greater,
+            (None, None) => return cmp_ascii_ci(a, b),
+        }
+    }
+}
+
 fn compare_rows(a: usize, b: usize, rows: &[ModLine], cache: &ModRowCache, sort: ModSort) -> Ordering {
     let sa = cache.rows.get(a);
     let sb = cache.rows.get(b);
@@ -632,6 +735,9 @@ fn compare_rows(a: usize, b: usize, rows: &[ModLine], cache: &ModRowCache, sort:
             let rb = sb.map_or(untested, |s| s.compat_rank);
             ra.cmp(&rb).then_with(|| cmp_ascii_ci(sa.map_or("", |s| s.compat_badge.as_str()), sb.map_or("", |s| s.compat_badge.as_str())))
         }
+        ModCol::Flags => cmp_ascii_ci(sa.map_or("", |s| s.flags_text.as_str()), sb.map_or("", |s| s.flags_text.as_str())),
+        ModCol::Version => cmp_version(sa.map_or("", |s| s.version.as_str()), sb.map_or("", |s| s.version.as_str())),
+        ModCol::Installed => cmp_ascii_ci(sa.map_or("", |s| s.installed_sort.as_str()), sb.map_or("", |s| s.installed_sort.as_str())),
         ModCol::Priority => sa.and_then(|s| s.priority).cmp(&sb.and_then(|s| s.priority)),
         ModCol::Plugins => sa.map_or(0, |s| s.plugin_count).cmp(&sb.map_or(0, |s| s.plugin_count)),
     };
@@ -942,11 +1048,66 @@ mod tests {
     fn sample_cache(rows: &[ModLine]) -> ModRowCache {
         use nvf_settings_layout::mod_runtime::CompatStatus;
         ModRowCache::rebuild(rows, |_, row| match row.name.as_str() {
-            "Zeta" => ("ui, core".into(), false, "Textures", (2, 1), CompatStatus::Verified.severity_rank(), "Verified".into(), "ok".into(), 1),
-            "Alpha" => ("patch".into(), true, "Meshes", (0, 3), CompatStatus::Partial.severity_rank(), "Partial (DLL)".into(), "warn".into(), 0),
-            "Beta" => ("enb".into(), false, "Audio", (1, 0), CompatStatus::OutOfScope.severity_rank(), "Out of scope".into(), "d3d9".into(), 2),
-            "Gamma" => ("ui".into(), false, "Meshes", (0, 0), CompatStatus::Untested.severity_rank(), "Untested".into(), String::new(), 1),
-            _ => (String::new(), false, "", (0, 0), CompatStatus::Untested.severity_rank(), String::new(), String::new(), 0),
+            "Zeta" => RowCacheInput {
+                joined_tags: "ui, core".into(),
+                folder_kind: "Textures",
+                clash_counts: (2, 1),
+                compat_rank: CompatStatus::Verified.severity_rank(),
+                compat_badge: "Verified".into(),
+                compat_search_text: "ok".into(),
+                flags_text: "Plug BSA".into(),
+                version: "1.10".into(),
+                installed: "2026-12-20".into(),
+                installed_sort: "2026-12-20-120000".into(),
+                plugin_count: 1,
+                ..RowCacheInput::default()
+            },
+            "Alpha" => RowCacheInput {
+                joined_tags: "patch".into(),
+                missing_folder: true,
+                folder_kind: "Meshes",
+                clash_counts: (0, 3),
+                compat_rank: CompatStatus::Partial.severity_rank(),
+                compat_badge: "Partial (DLL)".into(),
+                compat_search_text: "warn".into(),
+                flags_text: "DLL".into(),
+                version: "1.2".into(),
+                installed: "2026-12-10".into(),
+                installed_sort: "2026-12-10-080000".into(),
+                plugin_count: 0,
+                ..RowCacheInput::default()
+            },
+            "Beta" => RowCacheInput {
+                joined_tags: "enb".into(),
+                folder_kind: "Audio",
+                clash_counts: (1, 0),
+                compat_rank: CompatStatus::OutOfScope.severity_rank(),
+                compat_badge: "Out of scope".into(),
+                compat_search_text: "d3d9".into(),
+                flags_text: "Plug INI".into(),
+                version: "13.04".into(),
+                installed: "2026-12-30".into(),
+                installed_sort: "2026-12-30-235959".into(),
+                plugin_count: 2,
+                ..RowCacheInput::default()
+            },
+            "Gamma" => RowCacheInput {
+                joined_tags: "ui".into(),
+                folder_kind: "Meshes",
+                clash_counts: (0, 0),
+                compat_rank: CompatStatus::Untested.severity_rank(),
+                compat_badge: "Untested".into(),
+                flags_text: "BSA".into(),
+                version: "2.0".into(),
+                installed: "2026-12-01".into(),
+                installed_sort: "2026-12-01-010000".into(),
+                plugin_count: 1,
+                ..RowCacheInput::default()
+            },
+            _ => RowCacheInput {
+                compat_rank: CompatStatus::Untested.severity_rank(),
+                ..RowCacheInput::default()
+            },
         })
     }
 
@@ -963,7 +1124,7 @@ mod tests {
     }
 
     #[test]
-    fn default_visible_columns_include_all_seven_with_priority_at_right_and_reorder_persists() {
+    fn default_visible_columns_include_all_ten_with_priority_at_right_and_reorder_persists() {
         let mut st = ModTableState::default();
         assert_eq!(
             st.visible_columns(),
@@ -973,6 +1134,9 @@ mod tests {
                 ModCol::Tags,
                 ModCol::Conflicts,
                 ModCol::Compat,
+                ModCol::Flags,
+                ModCol::Version,
+                ModCol::Installed,
                 ModCol::Priority,
                 ModCol::Plugins,
             ]
@@ -1070,9 +1234,9 @@ mod tests {
     fn unknown_future_columns_preserved_across_roundtrip_and_ignored_on_render() {
         let ini = concat!(
             "[Launcher]\n",
-            "ModsColOrder=name,version,type,category,tags,conflicts,compat,priority,plugins\n",
-            "ModsCols=name,version,type,conflicts,compat\n",
-            "ModsColWidths=version:112,category:95,compat:110\n",
+            "ModsColOrder=name,author,type,category,tags,conflicts,compat,flags,version,installed,priority,plugins\n",
+            "ModsCols=name,author,type,conflicts,compat\n",
+            "ModsColWidths=author:112,category:95,compat:110\n",
         );
         let st = ModTableState::from_ini(ini);
         // Only known columns are returned for rendering.
@@ -1084,33 +1248,55 @@ mod tests {
         let pairs = st.to_ini_pairs();
         let borrowed: Vec<(&str, &str)> = pairs.iter().map(|(k, v)| (*k, v.as_str())).collect();
         let saved = apply_launcher_keys("", &borrowed);
-        assert!(ini_get(&saved, LAUNCHER_SECTION, MODS_COL_ORDER_KEY).unwrap().contains("version"));
+        assert!(ini_get(&saved, LAUNCHER_SECTION, MODS_COL_ORDER_KEY).unwrap().contains("author"));
         assert!(ini_get(&saved, LAUNCHER_SECTION, MODS_COL_ORDER_KEY).unwrap().contains("category"));
-        assert!(ini_get(&saved, LAUNCHER_SECTION, MODS_COLS_KEY).unwrap().contains("version"));
-        assert!(ini_get(&saved, LAUNCHER_SECTION, MODS_COL_WIDTHS_KEY).unwrap().contains("version:112"));
+        assert!(ini_get(&saved, LAUNCHER_SECTION, MODS_COLS_KEY).unwrap().contains("author"));
+        assert!(ini_get(&saved, LAUNCHER_SECTION, MODS_COL_WIDTHS_KEY).unwrap().contains("author:112"));
         assert!(ini_get(&saved, LAUNCHER_SECTION, MODS_COL_WIDTHS_KEY).unwrap().contains("category:95"));
     }
 
     #[test]
     fn new_default_visible_column_appended_on_upgrade_but_explicit_hide_respected() {
-        // Older INI written before `compat` existed: `compat` absent from ModsColOrder -> appended & shown.
+        // Older INI written before `compat`/`flags`/`version`/`installed` existed: appended & shown.
         let older_ini = concat!(
             "[Launcher]\n",
             "ModsColOrder=name,type,tags,conflicts,priority,plugins\n",
             "ModsCols=name,type,tags,conflicts\n",
         );
         let upgraded = ModTableState::from_ini(older_ini);
-        assert_eq!(upgraded.order().last(), Some(&ModCol::Compat));
         assert!(upgraded.is_visible(ModCol::Compat));
+        assert!(upgraded.is_visible(ModCol::Flags));
+        assert!(upgraded.is_visible(ModCol::Version));
+        assert!(upgraded.is_visible(ModCol::Installed));
+        assert_eq!(
+            &upgraded.order()[upgraded.order().len() - 4..],
+            &[ModCol::Compat, ModCol::Flags, ModCol::Version, ModCol::Installed]
+        );
 
         // Newer INI where user explicitly hid `compat`: present in ModsColOrder, absent from ModsCols.
         let hidden_ini = concat!(
             "[Launcher]\n",
-            "ModsColOrder=name,type,tags,conflicts,compat,priority,plugins\n",
+            "ModsColOrder=name,type,tags,conflicts,compat,flags,version,installed,priority,plugins\n",
             "ModsCols=name,type,tags,conflicts\n",
         );
         let hidden = ModTableState::from_ini(hidden_ini);
         assert!(!hidden.is_visible(ModCol::Compat));
+        assert!(!hidden.is_visible(ModCol::Flags));
+        assert!(!hidden.is_visible(ModCol::Version));
+        assert!(!hidden.is_visible(ModCol::Installed));
+    }
+
+    #[test]
+    fn version_flags_and_installed_columns_sort_naturally() {
+        let rows = sample_rows();
+        let cache = sample_cache(&rows);
+        let vis = visible_indices(&rows, true, |_, _| true);
+        // Alpha (1.2), Zeta (1.10), Gamma (2.0), Beta (13.04)
+        assert_eq!(display_order(&rows, &cache, &vis, Some(ModSort { col: ModCol::Version, desc: false })), vec![2, 1, 5, 4]);
+        // Gamma (BSA), Alpha (DLL), Zeta (Plug BSA), Beta (Plug INI)
+        assert_eq!(display_order(&rows, &cache, &vis, Some(ModSort { col: ModCol::Flags, desc: false })), vec![5, 2, 1, 4]);
+        // Gamma (12-01), Alpha (12-10), Zeta (12-20), Beta (12-30)
+        assert_eq!(display_order(&rows, &cache, &vis, Some(ModSort { col: ModCol::Installed, desc: false })), vec![5, 2, 1, 4]);
     }
 
     #[test]
@@ -1198,7 +1384,10 @@ mod tests {
                 v
             })
             .collect();
-        let cache = ModRowCache::rebuild(&rows, |_, _| (String::new(), false, "", (0, 0), 8, String::new(), String::new(), 0));
+        let cache = ModRowCache::rebuild(&rows, |_, _| RowCacheInput {
+            compat_rank: 8,
+            ..RowCacheInput::default()
+        });
         let vis = visible_indices(&rows, false, |_, _| true);
         let disp = display_order(&rows, &cache, &vis, None);
         let names = visible_mod_names(&rows, &disp);
