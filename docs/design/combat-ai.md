@@ -290,6 +290,10 @@ does not hold yields off [documented: GECK wiki SetYieldTimer] (#7066).
 
 ### 10.3 Assistance
 
+[design] With at least 16 foes, both the hostility requests and the local
+foes of a helper walk its grudges in FormID order. Each walk starts afresh,
+including after an ally joins. `NVF_ASSIST_GRUDGES=0` asks the tree per pair.
+
 An actor in a combat state that another detects (band Detected: seen or heard) makes
 that other take up its fight against each actor on its target list (and whoever hurt
 it) when the other's Assistance helps it: 1 Helps Allies for an ally, 2 Helps Friends and
@@ -468,6 +472,10 @@ NPC is no murder, so no witness turns (spec-notes/crime-karma.md). Karma is unch
 person stays good karma). Smoke `fiends-area-alert`.
 
 ### 10.4 Combat styles (`fnv_game::combat_style`, schema `ai.json` CSTY)
+
+[design] The style check borrows the equipped list. When the weapon
+stays in hand, it skips the second Traits lookup for re-arming eligibility.
+`NVF_STYLE_HELD_FIRST=0` checks eligibility first and copies the list.
 
 CSTY is read (CSTD, CSAD, CSSD) [documented: layout xEdit wbDefinitionsFNV.pas CSTY;
 meanings GECK wiki Combat Style]; FalloutNV.esm has 84 [observed]. An actor's style is
@@ -3085,3 +3093,9 @@ fighter or a creature had no answer at all.
   store: a gecko finds the player out of reach, hides, and attacks once the player is back
   on the ground) and `combat-out-of-reach-roof-gunman` (a nightkin's rifle reaches the roof:
   it keeps shooting and never hides).
+
+[design] With NVF_FIGHT_INDEX enabled, each target has a chain of gunmen in
+fighter table order. Changing arms or targets rebuilds those links. Flight
+and the first shot are checked on the current turn. The lookup tables keep
+their storage, except for places whose iteration order breaks ties. Each
+line of fire needs only one direction. Set NVF_FIGHT_INDEX=0 for the scans.
