@@ -180,6 +180,27 @@ A refused action is dropped and counted (`Session::guard_stats`). A guest's stat
   character (at most 12 s), wrapped and at most 6 lines, ending in "..."; the name tag
   stands above it while it shows. The sender has no stand-in on their own screen, so
   their copy appears above the crosshair once the host returns the accepted text [design].
+- [design] **Whisper** (X) on the Social tab addresses the selected player. The host sends
+  the whisper to both participants. Other chat peers overhear it once if the host places them
+  within 210 units (about 3 m) of either participant in the same cell or worldspace.
+- [design] Optional feature 6648 adds addresses for whispers over chat actions. The host
+  reliably sends a roster (tag 255, one-byte count, then a slot byte, nonzero random
+  little-endian u64 address and byte-length-prefixed wire name per chat player).
+  Rotate the address on slot reuse or a new game run and resend on stream reset.
+  A guest prefixes every whisper part with 254 and the selected address. The host
+  checks both slot and address. Public deliveries to updated guests carry 253, the
+  author's address (zero for a retired sender), and the same name format before
+  the part. A delayed goodbye keeps its author. Links with 8124 alone retain public
+  chat and host deliveries in their original format. Guest requests for whispers
+  require both features. On Social, X and left click belong to the page even when
+  rebound to Chat. The public Chat button remains clickable.
+- [design] Each game logs every message its player receives, including whispers and overheard
+  lines, under `logs/chat-YYYY-MM-DD.txt` in its own home, by local date. Controls and line
+  separators cannot start another entry. Append each line with its newline, without a file
+  size limit or a lock. Keep earlier days. Only the in-memory history stops at 1,000 lines.
+- [design] The reliable stream delivers parts once and in order. A sender can reuse a number
+  after a message is complete. When a player leaves, keep queued public lines and discard
+  unfinished or queued whispers and overheard copies involving that slot.
 - Negotiated per link as optional feature `8124` (`engine/nvf-coop/features/coop-chat.wire`):
   unpatched peers still join and play normally; `game::CHAT` is gated per peer on agreement.
 
@@ -259,10 +280,13 @@ A refused action is dropped and counted (`Session::guard_stats`). A guest's stat
 
 - [design] A guest's game decides its player's hits and sends each to the host, which applies
   it to the one world's actor. A hit carries what it was beyond its damage (required
-  feature 7765 revision 1): a flag byte (a sneak attack; with
-  required feature 5574, a gas cloud and whether it is set alight), the ammunition of a shot, the
-  explosion a blast's hit is, the weapon poison the hit gave, and where it struck with the way
-  it was going. Nothing is carried that the host can read from its own records.
+  feature 7765 revision 1). The flag byte marks a sneak attack and, with required feature
+  5574, a gas cloud and whether it is set alight. The hit also names the ammunition of a
+  shot or its blast on an actor, the explosion, the weapon poison the hit gave, and where
+  it struck with the way it was going. The host reads the rest from its own records.
+- [design] The host rolls [Knockdown Chance](../spec-notes/coop-guest-knockdown.md)
+  for a guest's qualifying direct hits on surviving NPCs, using the guest's
+  reported perks at rank one and the weapon that made the hit.
 - What the host does with it, as its own hit would: the weapon's object effect (or, for a blow
   with no weapon, the attacker's unarmed attack effect), the weapon's critical effect on a
   critical hit, a blast's object effect, the ammunition's fatigue damage (a bean bag takes
@@ -275,21 +299,41 @@ A refused action is dropped and counted (`Session::guard_stats`). A guest's stat
   the target as it is there and its own roll (`blast_knockdown`, `blast_limb_hits`). A
   guest's blast has them only with a weapon that can set that explosion off. A blast's hit
   fills the message's place with the blast's centre and its way with the push on that target,
-  for the way the body is thrown. The message's layout is the same, and a game from before
-  this drops both for a blast; without them the body is thrown level away from the shooter.
+  for the way the body is thrown. The layout is unchanged. A game that lacks the push
+  direction throws a living target away from the shooter.
+- [design] For blast effects on an actor, the host checks that the named round produces
+  the explosion. Without a round any possible load counts. A kill or corpse gets
+  [one shove](../spec-notes/coop-blast-shove.md) from an accepted centre within the
+  host's explosion radius, with the force falling to zero at the edge.
 - As before, the scripts' hit blocks read no place for a blast.
 - The host's checks (guard rules): the ammunition must be one the weapon loads; the blast
   form must be an explosion and the poison form an item a player can carry; a point must lie within
   `BLAST_REACH` (30000 units) of the guest's feet, and is only used within `HIT_POINT_REACH`
   (768 units, [design]: a large creature's reach and about a second of a fast one's run) of the
-  target, as the guest's copy of a moving actor is a little behind. A hit that fails a check
-  is dropped; a point that is too far off is dropped and the hit still lands.
+  target, as the guest's copy of a moving actor is a little behind. The host first checks
+  a blast's damage and centre against its explosion record, allowing for perks and target
+  size. A missing centre or a failed check drops the blast hit. If only the tighter
+  `HIT_POINT_REACH` limit fails, the damage still lands without a body shove.
+  For an actor blast, both distance checks and the point limit use the host's
+  ragdoll part nearest the centre when available. An unresolved weapon still
+  uses unarmed reach and damage bounds for direct hits and the explosion's bounds
+  for blasts [design].
 - An effect is only given by a weapon that can give it: a blast's effect only for a weapon
   that can set that explosion off (`blast_effect`), a poison only on a weapon that takes one
   (melee and unarmed, not a gun).
 - Not carried [design]: the hit's projectile, the base weapon damage the scripts' getter
   reads, and an unarmed effect that needs a power attack. Those hits still land with their
   damage and their other effects.
+- [design] A guest's hit on the weapon an NPC holds (#11002, `HitView::WEAPON`) goes to the
+  host the same way, with the damage that comes off the weapon, and the guest's own game wears
+  and drops nothing. The host checks it as any hit (the target an actor in reach, the damage
+  within what the guest's weapon can do), wears the weapon its NPC holds, and drops it once
+  when it breaks. For an NPC the host does not draw it is the weapon its simulation has
+  equipped. A weapon that falls out of a living hand on the host, broken by anyone or let go
+  with a crippled arm, is then every player's, as a death drop is (`RefState::player_drop`),
+  and the guests near the NPC are told whose hand it left (coop-anim-sync.md, "A weapon out of
+  the hand"). Another player's weapon is that player's own: a hit on it, a guest's,
+  the host's player's or an NPC's in the host's world, does nothing, with Friendly Fire on or off.
 - [design] The host tells a guest who hit it: a player by its puppet's reference (its id,
   the host's 0, added to 0xFE00C000; `attacker_out`), since the host's own number for a player, or for a
   stand-in, means another or nobody in the guest's game; anyone else by reference; 0 for
@@ -389,8 +433,9 @@ The host's **Shared loot** row on the Lobby menu's Gameplay tab (`shared-loot`, 
 (`Effect::Lobby`), so a guest sees it greyed ("Set by the host.") and follows it until the session
 ends. Issue #7762 (superseding #6567).
 
-- **Off** (the default): each player loots their own copy of the world, as before. Nothing below
-  runs, and the host ignores a guest's shared-loot messages.
+- **Off** (the default) gives each player their own copy. The host ignores shared
+  opens and refuses outstanding container moves with the existing `Loot::Result`.
+  The guest closes shared views and applies late answers only to the player's inventory.
 - **On**: loot is no longer per player, for three kinds of thing, and what one player takes is gone
   for everyone while what one player puts in is there for everyone:
   1. **Items lying in the world** (placed items, a player's drops as before): a guest's pickup is

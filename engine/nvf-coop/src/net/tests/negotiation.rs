@@ -297,6 +297,34 @@ fn mixed_builds_share_state_and_negotiate_optional_chat() {
     }
 }
 
+/// Party mode's unasked talks (#9950): agreed per guest, never a reason to refuse a join.
+#[test]
+fn party_talks_from_objects_are_agreed_only_when_both_have_the_same_revision() {
+    assert_eq!((PARTY_USE_FEATURE, features::feature_name(9950)), (9950, Some("Party Talks From Objects")));
+    for (host_has, guest_has, rev_mismatch) in [(true, true, false), (false, true, false), (true, false, false), (true, true, true)] {
+        let hub = Hub::new();
+        let mut host = Session::host_on(Box::new(hub.endpoint(addr(1))), Box::new(secret()));
+        let mut guest = guest(&hub, 2);
+        if !host_has {
+            host.offer.without_feature(PARTY_USE_FEATURE);
+        }
+        if !guest_has {
+            guest.offer.without_feature(PARTY_USE_FEATURE);
+        }
+        if rev_mismatch {
+            guest.offer.bump_revision(PARTY_USE_FEATURE);
+        }
+        host.set_state(state(1.0));
+        guest.set_state(state(2.0));
+        let mut clock = Instant::now();
+        let has_state = |events: &[Event]| events.iter().any(|e| matches!(e, Event::State { .. }));
+        run(&mut [&mut host, &mut guest], &mut clock, Duration::from_millis(10), |seen| has_state(&seen[0]) && has_state(&seen[1]));
+        let both = host_has && guest_has && !rev_mismatch;
+        assert_eq!(host.supports_peer(1, PARTY_USE_FEATURE), both);
+        assert_eq!(guest.supports_peer(0, PARTY_USE_FEATURE), both);
+    }
+}
+
 /// A build with Listen to Conversation and one without it play together, whichever hosts, and
 /// a lobby with both kinds tells them apart (#5218).
 #[test]
@@ -519,6 +547,113 @@ fn a_lobby_does_not_admit_a_mixed_pair_for_ash_piles() {
         assert_eq!(guest.take_events(), [Event::Incompatible(Mismatch::Required(6000))]);
         assert_eq!(guest.id(), None);
         assert!(host.peers.is_empty());
+    }
+}
+
+#[test]
+fn terminal_choices_are_optional_and_need_both_sides() {
+    for (on_host, on_guest) in [(true, true), (false, true), (true, false)] {
+        let hub = Hub::new();
+        let mut host = Session::host_on(Box::new(hub.endpoint(addr(1))), Box::new(secret()));
+        let mut guest = guest(&hub, 2);
+        if !on_host {
+            host.offer.without_feature(features::TERMINAL_CHOICE);
+        }
+        if !on_guest {
+            guest.offer.without_feature(features::TERMINAL_CHOICE);
+        }
+        let now = Instant::now();
+        guest.tick(now);
+        host.tick(now);
+        guest.tick(now);
+        assert_eq!(guest.id(), Some(1), "an older build still joins");
+        assert_eq!(guest.supports_peer(0, TERMINAL_CHOICE_FEATURE), on_host && on_guest);
+    }
+}
+
+#[test]
+fn host_paid_terminal_choices_require_matching_revisions_on_each_link() {
+    for (old_host, revision) in [(false, 1), (true, 1), (false, 2), (true, 2), (false, 3), (true, 3)] {
+        let hub = Hub::new();
+        let mut host = Session::host_on(Box::new(hub.endpoint(addr(1))), Box::new(secret()));
+        let mut current = guest(&hub, 2);
+        let mut old = guest(&hub, 3);
+        old.offer.terminal_revision(revision);
+        if old_host {
+            host.offer.terminal_revision(revision);
+        }
+        let now = Instant::now();
+        current.tick(now);
+        old.tick(now);
+        host.tick(now);
+        current.tick(now);
+        old.tick(now);
+        assert_eq!((current.id(), old.id()), (Some(1), Some(2)));
+        assert_eq!(host.supports_peer(1, 9684), !old_host);
+        assert_eq!(current.supports_peer(0, 9684), !old_host);
+        assert_eq!(host.supports_peer(2, 9684), old_host);
+        assert_eq!(old.supports_peer(0, 9684), old_host);
+        assert!(current.supports_peer(0, REWARD_EARLY_FEATURE));
+    }
+}
+
+#[test]
+fn a_terminal_snapshot_cannot_cross_a_same_slot_welcome() {
+    use crate::action::{Action, ANYONE, PARTY, TERMINAL_CHOICE};
+    let hub = Hub::new();
+    let mut g = guest(&hub, 2);
+    let now = Instant::now();
+    let welcome = |agreed| Msg::Welcome { id: 1, proof: secret().answer(2, Some(1)), agreed };
+    let start = || Msg::Rel { epoch: 17, frame: Frame { ack: 0, first: 0, items: vec![] } };
+    let request = || [4, 0, TERMINAL_CHOICE].map(|tag| Action { game: PARTY, from: ANYONE, table: 0, blob: vec![tag] }.encode().unwrap()).to_vec();
+    let agreed = g.offer.clone();
+    g.guest_handle(welcome(agreed.clone()), addr(1), now);
+    assert_eq!(g.id(), Some(1));
+    assert!(g.terminal_stream().is_none());
+    assert!(g.send_reliable(None, request().pop().unwrap()));
+    assert_eq!(g.rel.pending(), 0, "no pre-stream pick");
+
+    g.guest_handle(start(), addr(1), now);
+    let first = g.terminal_stream().unwrap();
+    assert!(g.send_terminal(first, request()));
+    assert_eq!(g.rel.pending(), 3);
+    for _ in 3..crate::rel::MAX_UNACKED - 1 {
+        assert!(g.rel.push(vec![1]));
+    }
+    assert!(!g.send_terminal(first, request()));
+    assert_eq!(g.rel.pending(), crate::rel::MAX_UNACKED - 1, "no partial snapshot");
+    g.guest_handle(welcome(agreed.clone()), addr(1), now);
+    g.guest_handle(start(), addr(1), now);
+    let second = g.terminal_stream().unwrap();
+    assert_ne!(first, second);
+    assert!(g.send_terminal(first, request()));
+    assert_eq!(g.rel.pending(), 0, "neither the old queue nor a late snapshot survives");
+    let mut older = agreed;
+    older.without_feature(features::TERMINAL_CHOICE);
+    g.guest_handle(welcome(older), addr(1), now);
+    g.guest_handle(start(), addr(1), now);
+    assert!(g.terminal_stream().is_none());
+    assert!(g.send_terminal(second, request()));
+    assert!(g.send_reliable(None, request().pop().unwrap()));
+    assert_eq!(g.rel.pending(), 0);
+}
+
+#[test]
+fn terminal_choices_can_be_negotiated_without_numbered_rewards() {
+    for old_host in [false, true] {
+        let hub = Hub::new();
+        let mut host = Session::host_on(Box::new(hub.endpoint(addr(1))), Box::new(secret()));
+        let mut g = guest(&hub, 2);
+        let offer = if old_host { &mut host.offer } else { &mut g.offer };
+        offer.without_reward_early();
+        let now = Instant::now();
+        g.tick(now);
+        host.tick(now);
+        g.tick(now);
+        assert!(host.supports_peer(1, TERMINAL_CHOICE_FEATURE));
+        assert!(g.supports_peer(0, TERMINAL_CHOICE_FEATURE));
+        assert!(!host.supports_peer(1, REWARD_EARLY_FEATURE));
+        assert!(!g.supports_peer(0, REWARD_EARLY_FEATURE));
     }
 }
 
@@ -1672,6 +1807,41 @@ fn a_reward_names_its_award_only_to_a_guest_that_agreed() {
         assert_eq!(g.id(), Some(to));
         let got: Vec<_> = g.take_events().into_iter().filter_map(|e| if let Event::Reliable { item, .. } = e { Some(item) } else { None }).collect();
         assert_eq!(got, vec![reward(award).encode(), caught_up(to, award).encode()], "guest {to}");
+    }
+}
+
+/// A quest's loans go only to the guests that agreed to them, live and in a catch-up; one
+/// that comes on a link that did not is dropped, and what follows is not.
+#[test]
+fn quest_loans_go_only_to_a_guest_that_agreed() {
+    use crate::progress::Progress;
+    let hub = Hub::new();
+    let mut host = Session::host_on(Box::new(hub.endpoint(addr(1))), Box::new(secret()));
+    let mut guests = [guest(&hub, 2), guest(&hub, 3), guest(&hub, 4)];
+    guests[1].offer.without_feature(features::QUEST_LOANS);
+    guests[2].offer.bump_revision(features::QUEST_LOANS);
+    let mut now = Instant::now();
+    guests.iter_mut().for_each(|g| g.tick(now));
+    host.tick(now);
+    guests.iter_mut().for_each(|g| g.tick(now));
+    let loan = Progress::Loan { id: 9, item: 0x0012_0001, count: 1, quest: 0x0010_4C1D, who: 0, lent: false };
+    let after = Progress::Reload { stamp: 1 }.encode();
+    assert!(host.send_reliable(None, loan.encode()));
+    for to in 1..=3 {
+        assert!(host.send_reliable(Some(to), Progress::For { to, what: Box::new(loan.clone()) }.encode()));
+    }
+    // Past the host's own check.
+    assert!(host.peers[1].rel.push(loan.encode()));
+    assert!(host.send_reliable(None, after.clone()));
+    assert!(!guests[0].send_reliable(None, loan.encode()), "a guest sends none");
+    now += Duration::from_millis(10);
+    host.tick(now);
+    for g in &mut guests {
+        g.tick(now);
+        let to = g.id().unwrap();
+        let got: Vec<_> = g.take_events().into_iter().filter_map(|e| if let Event::Reliable { item, .. } = e { Some(item) } else { None }).collect();
+        let all = vec![loan.encode(), Progress::For { to, what: Box::new(loan.clone()) }.encode(), after.clone()];
+        assert_eq!(got, if to == 1 { all } else { vec![after.clone()] }, "guest {to}");
     }
 }
 

@@ -42,6 +42,8 @@ mod mod_select;
 mod modlist;
 #[cfg(all(test, feature = "desktop"))]
 mod mods_bench;
+#[cfg(feature = "desktop")]
+mod motion;
 #[cfg(any(feature = "mobile", test))]
 pub mod mobile;
 pub mod news;

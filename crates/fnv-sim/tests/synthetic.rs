@@ -1083,6 +1083,7 @@ fn enable_parent_chains() {
     assert!(!w.is_enabled(id(CHILD_SAME)).unwrap());
     assert!(w.is_enabled(id(CHILD_OPPOSITE)).unwrap());
     assert!(w.is_enabled(id(GRANDCHILD)).unwrap());
+    assert_eq!(w.enable_source(id(GRANDCHILD)), Some(id(KEY_REF)));
     // Item activation ignores the enabled state (observed in game), the state stays.
     assert!(matches!(w.activate(p, id(CHILD_SAME)).unwrap().outcome, Outcome::PickedUp { .. }));
     assert!(!w.is_enabled(id(CHILD_SAME)).unwrap());
@@ -1097,6 +1098,21 @@ fn enable_parent_chains() {
     let fresh = World::new(&f.forms, &f.refs, SimConfig::default());
     fresh.is_enabled(id(GRANDCHILD)).unwrap();
     assert_eq!(fresh.changed().count(), 0);
+}
+
+#[test]
+fn only_a_resolved_parent_chain_controls_the_child() {
+    let f = fixture();
+    let mut w = World::new(&f.forms, &f.refs, SimConfig::default());
+    let (child, parent) = (id(CHILD_SAME), id(KEY_REF));
+    w.keep_own_enable(child);
+    assert_eq!(w.enable_source(child), None);
+    w.set_enable_parent(child, Some(parent));
+    assert_eq!(w.enable_source(child), Some(parent));
+    w.set_enable_parent(parent, Some(child));
+    assert_eq!(w.enable_source(child), None, "a cycle uses the child's flag");
+    w.set_enable_parent(parent, Some(FormId(0xdead)));
+    assert_eq!(w.enable_source(child), None, "a missing ancestor does too");
 }
 
 /// `World::presence_serial` moves with every change that can change whether a reference
@@ -2070,6 +2086,22 @@ fn merchant_restock_days_are_0_and_3_modulo_7() {
         assert!(!is_merchant_restock_day(d, [0, 3]), "{d}");
     }
     assert!(is_merchant_restock_day(0, [0, 3]) && is_merchant_restock_day(-4, [0, 3]));
+}
+
+#[test]
+fn guest_sees_a_merchant_refill_only_at_the_restock_midnight() {
+    let f = fixture();
+    let mut w = World::new(&f.forms, &f.refs, SimConfig::default());
+    let safe = id(SAFE_REF);
+    w.guest_refills(true);
+    w.unlock(safe).unwrap();
+    w.transfer_all(safe, FormId::PLAYER_REF).unwrap();
+    w.advance_hours(47.0).unwrap();
+    assert!(w.guest_refills(true).is_empty());
+    w.advance_hours(1.0).unwrap();
+    assert_eq!(w.item_count(safe, id(CAPS)).unwrap(), 3);
+    assert_eq!(w.guest_refills(true).len(), 1);
+    assert!(w.guest_refills(true).is_empty());
 }
 
 #[test]

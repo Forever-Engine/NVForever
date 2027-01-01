@@ -1154,9 +1154,8 @@ fn spawn(commands: &mut Commands, look: &mut RepairLook, presentation:(&View,cra
             }
             });
             if v.rows.is_empty() && v.notice.is_none() {
-                // [observed: none; the words are ours, the original's `sNoItemsToRepair` is
-                // not in the masters].
-                text(m, &look.row, "No items to repair.", 45.0, 75.0, bright);
+                // [observed: screen-strings-observed.md, `menus7` repair_none]
+                text(m, &look.row, crate::pipboy::labels::built_in_label("sNoItemsToRepair"), 45.0, 75.0, bright);
             }
             // The chosen item: its picture and figures.
             if let Some(r) = chosen {

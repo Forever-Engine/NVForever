@@ -38,6 +38,8 @@ pub(super) struct NpcActs {
     reacted: u16,
     /// Its deaths of a blow.
     died: u16,
+    /// The weapons that fell out of its hand.
+    disarmed: u16,
     /// Its throws.
     thrown: u16,
     /// The places its knocked-down body was told at ([`super::lies`]).
@@ -243,7 +245,7 @@ impl CopyActs {
             }
             What::Reload { round } => self.waiting.push_back(Waiting { count: 0, since: now, did: Did::Reload(round) }),
             // States ([`CopyMoves`], [`remote_limps`]), and what is not its combat's to play.
-            What::Moves { .. } | What::Limps { .. } | What::Reacts { .. } | What::Dies { .. } => {}
+            What::Moves { .. } | What::Limps { .. } | What::Reacts { .. } | What::Dies { .. } | What::Disarmed { .. } => {}
             What::Thrown { velocity } => self.throw = Some((velocity.map(f32::from), now)),
             What::Lies(lie) => self.lies.told(&lie, a.count, now),
         }
@@ -495,8 +497,18 @@ const KILL_AGAIN: f32 = 0.15;
 
 /// The host's: each of its NPCs a blow killed goes to the guests, with the shove the body took
 /// this frame. A player's stand-in does not: its own game says how that player is.
-pub(super) fn kills_out(time: Res<Time>, mut coop: ResMut<Coop>, mut hits: MessageReader<nvf_play::combat::ActorHit>, mut pushes: MessageReader<nvf_play::combat::ActorPush>) {
-    if !coop.is_host() || coop.peers.is_empty() {
+pub(super) fn kills_out(
+    time: Res<Time>,
+    mut coop: ResMut<Coop>,
+    mut hits: MessageReader<nvf_play::combat::ActorHit>,
+    mut pushes: MessageReader<nvf_play::combat::ActorPush>,
+    stats: Option<ResMut<nvf_play::combat::CombatStats>>,
+) {
+    // On a guest the same set belongs to own_shoves. On the host it
+    // describes this batch of pushes, including hits on existing corpses.
+    let host = coop.is_host();
+    let blasts = stats.filter(|s| host && !s.local_blast_shoves.is_empty()).map(|mut s| std::mem::take(&mut s.local_blast_shoves)).unwrap_or_default();
+    if !host || coop.peers.is_empty() {
         hits.clear();
         pushes.clear();
         if !coop.kills_again.is_empty() {
@@ -528,6 +540,7 @@ pub(super) fn kills_out(time: Res<Time>, mut coop: ResMut<Coop>, mut hits: Messa
         let n = coop.npc_attacks.entry(h.form_id).or_default();
         n.died = n.died.wrapping_add(1);
         let what = What::Dies {
+            blast: blasts.contains(&h.form_id),
             location: u8::try_from(h.location).ok().filter(|l| *l <= nvf_coop::acts::LOCATION_LAST),
             // Whole units; a shove past the wire's range is as good as at its end.
             point: point.map(|v| v.round() as i32),
@@ -539,14 +552,66 @@ pub(super) fn kills_out(time: Res<Time>, mut coop: ResMut<Coop>, mut hits: Messa
     }
 }
 
+/// The host's: a weapon that fell out of a living hand (it broke, or an arm was crippled) is
+/// one for every player, as a death drop is (`RefState::player_drop`), and the guests are told
+/// whose hand let it go (#11002) [design]. The dead's need no word: each game empties their
+/// hands (`nvf_play::combat`'s `death_drops`).
+pub(super) fn disarms_out(time: Res<Time>, mut coop: ResMut<Coop>, mut broken: MessageReader<nvf_play::combat::WeaponBroken>, sim: Option<ResMut<nvf_play::sim::SimState>>, script: Option<Res<nvf_play::script::ScriptState>>) {
+    let Some(mut sim) = sim.filter(|_| coop.is_host() && !broken.is_empty()) else {
+        broken.clear();
+        return;
+    };
+    let coop = &mut *coop;
+    for b in broken.read() {
+        let Some(dropped) = b.dropped else { continue };
+        // Another player's weapon is that player's own game's to drop.
+        if coop.peers.values().any(|p| p.actor == Some(FormId(b.form_id))) {
+            continue;
+        }
+        if let Ok(s) = sim.world.get(dropped) {
+            s.player_drop = true;
+        }
+        let actor = FormId(b.form_id);
+        let dead = script.as_deref().and_then(|s| s.rt.as_ref()).is_some_and(|rt| rt.game.is_dead(actor));
+        if dead || actor == FormId::PLAYER_REF || coop.peers.is_empty() {
+            continue;
+        }
+        let n = coop.npc_attacks.entry(b.form_id).or_default();
+        n.disarmed = n.disarmed.wrapping_add(1);
+        let act = Act { who: Who::Npc(b.form_id), count: n.disarmed, what: What::Disarmed { weapon: b.weapon.0 } };
+        coop.repl.npc_acts.push(act);
+        coop.kills_again.push((act, time.elapsed_secs()));
+    }
+}
+
+/// A guest's: the weapon one of the host's NPCs lost leaves its copy here, with nothing
+/// placed: the one on the ground is the host's (#11002).
+pub(super) fn disarms_in(mut coop: ResMut<Coop>, sim: Option<ResMut<nvf_play::sim::SimState>>, mut out: MessageWriter<nvf_play::combat::WeaponBroken>) {
+    if coop.disarmed.is_empty() {
+        return;
+    }
+    let told = std::mem::take(&mut coop.disarmed);
+    let Some(mut sim) = sim else { return };
+    for (form_id, weapon) in told {
+        match sim.world.take_death_weapon(FormId(form_id), weapon) {
+            Ok(taken) => info!("co-op: the host's {form_id:08X} lost its weapon {weapon}{}", if taken { "" } else { " (its copy here carries none)" }),
+            Err(e) => warn!("co-op: the host's {form_id:08X} lost its weapon {weapon}: {e}"),
+        }
+        out.write(nvf_play::combat::WeaponBroken { form_id, weapon, dropped: None });
+    }
+}
+
 /// A guest's: which bodies its own shots shove as they lie here (knocked down). The host's
 /// word of the kill has that same shove in it.
-pub(super) fn own_shoves(time: Res<Time>, mut coop: ResMut<Coop>, phys: Option<Res<nvf_play::phys::PhysState>>, mut pushes: MessageReader<nvf_play::combat::ActorPush>) {
+pub(super) fn own_shoves(time: Res<Time>, mut coop: ResMut<Coop>, phys: Option<Res<nvf_play::phys::PhysState>>, mut pushes: MessageReader<nvf_play::combat::ActorPush>, stats: Option<ResMut<nvf_play::combat::CombatStats>>) {
     if coop.is_host() {
         pushes.clear();
         return;
     }
     let now = time.elapsed_secs();
+    if let Some(mut stats) = stats {
+        coop.shoved.extend(std::mem::take(&mut stats.local_blast_shoves).into_iter().map(|id| (id, now)));
+    }
     for p in pushes.read() {
         if phys.as_deref().is_some_and(|w| w.world.ragdoll_nodes(p.form_id).is_some()) {
             coop.shoved.insert(p.form_id, now);
@@ -578,7 +643,7 @@ pub(super) fn kill_shoves(time: Res<Time>, mut coop: ResMut<Coop>, script: Optio
         }
         // Not a second time by the shot that shoved it here.
         if k.dv != [0.0; 3] && !shoved.contains_key(&form_id) {
-            out.write(nvf_play::combat::ActorPush { form_id, point: k.point, dv: k.dv });
+            out.write(nvf_play::combat::ActorPush { form_id, point: k.point, dv: k.dv, blast: None });
         }
         false
     });
@@ -1086,20 +1151,44 @@ mod tests {
             app.world_mut().write_message(h);
         }
         for dv in [[100.4, 0.0, 50.0], [99.8, 0.0, 1.0e9]] {
-            app.world_mut().write_message(ActorPush { form_id: 7, point: [1.2, -2.0, 3.0], dv });
+            app.world_mut().write_message(ActorPush { form_id: 7, point: [1.2, -2.0, 3.0], dv, blast: None });
         }
         // Two pellets, one three times as hard: a quarter of the way to the weaker one's place.
-        app.world_mut().write_message(ActorPush { form_id: 10, point: [0.0; 3], dv: [30.0, 0.0, 0.0] });
-        app.world_mut().write_message(ActorPush { form_id: 10, point: [40.0, 0.0, 0.0], dv: [10.0, 0.0, 0.0] });
+        app.world_mut().write_message(ActorPush { form_id: 10, point: [0.0; 3], dv: [30.0, 0.0, 0.0], blast: None });
+        app.world_mut().write_message(ActorPush { form_id: 10, point: [40.0, 0.0, 0.0], dv: [10.0, 0.0, 0.0], blast: None });
         app.update();
         let told: Vec<_> = app.world().resource::<Coop>().repl.npc_acts.iter().map(|a| (a.who, a.count, a.what)).collect();
         assert_eq!(
             told,
             [
-                (Who::Npc(7), 1, What::Dies { location: Some(1), point: [1, -2, 3], dv: [200, 0, i16::MAX] }),
-                (Who::Npc(10), 1, What::Dies { location: None, point: [10, 0, 0], dv: [40, 0, 0] }),
+                (Who::Npc(7), 1, What::Dies { blast: false, location: Some(1), point: [1, -2, 3], dv: [200, 0, i16::MAX] }),
+                (Who::Npc(10), 1, What::Dies { blast: false, location: None, point: [10, 0, 0], dv: [40, 0, 0] }),
             ]
         );
+    }
+
+    #[test]
+    fn only_a_shove_including_a_blast_needs_the_new_death_tag() {
+        use nvf_play::combat::{ActorHit, ActorPush, CombatStats};
+        let mut app = App::new();
+        let mut coop = Coop::new("Host".into());
+        coop.host_local(None).expect("a loopback lobby");
+        coop.peers.insert(2, Peer::default());
+        app.insert_resource(coop).init_resource::<Time>().init_resource::<CombatStats>()
+            .add_message::<ActorHit>().add_message::<ActorPush>().add_systems(Update, kills_out);
+        app.world_mut().resource_mut::<CombatStats>().local_blast_shoves.insert(7);
+        for form_id in [7, 8] {
+            app.world_mut().write_message(ActorHit {
+                form_id, died: true, knocked_out: false, location: -1, crippled: false, part_crippled: false,
+                torso_crippled: false, by: None, share: 1.0, guard_broken: false, weapon: None,
+            });
+            app.world_mut().write_message(ActorPush { form_id, point: [0.0; 3], dv: [0.0, 0.0, 50.0], blast: None });
+        }
+        app.update();
+        let coop = app.world().resource::<Coop>();
+        assert_eq!(coop.repl.npc_acts.iter().map(|a| a.what.tag()).collect::<Vec<_>>(), [9, 6]);
+        assert_eq!(coop.kills_again[0].0, coop.repl.npc_acts[0]);
+        assert!(app.world().resource::<CombatStats>().local_blast_shoves.is_empty());
     }
 
     /// A kill is told once more a moment later, the same act, and then no more.
@@ -1111,7 +1200,7 @@ mod tests {
         let mut coop = Coop::new("Host".into());
         coop.host_local(None).expect("a loopback lobby");
         coop.peers.insert(2, Peer::default());
-        let act = Act { who: Who::Npc(7), count: 1, what: What::Dies { location: Some(1), point: [0; 3], dv: [9, 0, 0] } };
+        let act = Act { who: Who::Npc(7), count: 1, what: What::Dies { blast: false, location: Some(1), point: [0; 3], dv: [9, 0, 0] } };
         coop.kills_again = vec![(act, 0.0)];
         app.insert_resource(coop);
         app.update();
@@ -1120,6 +1209,103 @@ mod tests {
         app.update();
         app.update();
         assert_eq!(app.world().resource::<Coop>().repl.npc_acts, [act]);
+    }
+
+    #[test]
+    fn a_kill_only_shoves_a_body_the_guests_blast_did_not_move() {
+        use nvf_play::combat::{ActorPush, CombatStats};
+        for force in [100.0, 0.0] {
+            let mut phys = crate::ragdoll::tests::fallen(7);
+            let mut stats = CombatStats { relay: Some(Vec::new()), ..Default::default() };
+            let blast = fnv_combat::data::ExplosionStats { radius: 160.0, force, ..Default::default() };
+            stats.push_blast(&mut phys, [0.0; 3], &blast, true, &|_| false);
+
+            let mut script = nvf_play::script::ScriptState::over_plugins(&[]);
+            script.rt.as_mut().unwrap().game.extra.entry(FormId(7)).or_default().dead = true;
+            let mut coop = Coop::new(String::new());
+            coop.killed.insert(7, Killed { at: 0.0, location: -1, point: [0.0; 3], dv: [0.0, 0.0, 100.0] });
+            let mut app = App::new();
+            app.init_resource::<Time>().add_message::<ActorPush>()
+                .insert_resource(phys).insert_resource(stats).insert_resource(script).insert_resource(coop)
+                .add_systems(Update, (own_shoves, kill_shoves).chain());
+            app.update();
+            assert!(app.world().resource::<Coop>().killed.is_empty());
+            assert_eq!(app.world().resource::<Messages<ActorPush>>().len(), usize::from(force == 0.0));
+            assert!(app.world().resource::<CombatStats>().local_blast_shoves.is_empty());
+        }
+    }
+
+    const GUN: FormId = FormId(0x0001_3DEA);
+    const HOLDER: FormId = FormId(0xFF00_0001);
+
+    /// A world with one actor's reference, carrying `count` of a weapon with one in use.
+    fn armed(count: i32) -> nvf_play::sim::SimState {
+        use fnv_sim::forms::{BaseData, BaseForm, Item, ItemKind};
+        let item = Item { kind: ItemKind::Weapon, value: None, money: None, auto_worth: None, weight: None, slots: None, projectile: None, health: None, non_playable: false, cant_drop: false, armor_class: Default::default(), power_armor: false, armor_dr: None, armor_dt: None, weapon_damage: None, weight_mods: [0.0; 3], drawable: false, not_for_npcs: false, thrown: false, quest_item: false, icon: None, placed_count: None, teaches: None, cant_be_taken: false, modulates_voice: false, weapon_traits: None };
+        let mut forms = fnv_sim::forms::FormStore::default();
+        forms.bases.insert(GUN, BaseForm { id: GUN, sig: *b"WEAP", edid: None, name: None, script: None, prompt: None, voice_filter: false, data: BaseData::Item(item) });
+        forms.sigs.insert(GUN, *b"WEAP");
+        let (forms, refs) = (Box::leak(Box::new(forms)), Box::leak(Box::<fnv_sim::RefTable>::default()));
+        let mut sim = nvf_play::sim::SimState { forms, refs, world: fnv_sim::World::new(forms, refs, fnv_sim::SimConfig::default()) };
+        sim.world.place_as(HOLDER, GUN, None, [0.0; 3], [0.0; 3]).unwrap();
+        sim.world.get(HOLDER).unwrap().inventory = Some(fnv_sim::inventory::Inventory::new());
+        sim.world.add_item(HOLDER, GUN, count).unwrap();
+        sim.world.equip(HOLDER, GUN).unwrap();
+        sim
+    }
+
+    fn carried(app: &App) -> i32 {
+        app.world().resource::<nvf_play::sim::SimState>().world.peek(HOLDER).unwrap().inventory.as_ref().unwrap().count(GUN)
+    }
+
+    /// #11002: a weapon that fell out of an NPC's hand on the host is every player's, and the
+    /// guests are told whose hand it left, twice for a lost packet and as one act. A player's
+    /// stand-in, and a weapon that left nothing on the ground, are told nothing of.
+    #[test]
+    fn the_host_tells_who_lost_the_weapon_in_its_hand() {
+        use nvf_play::combat::WeaponBroken;
+        let mut app = App::new();
+        app.init_resource::<Time>().add_message::<WeaponBroken>().add_systems(Update, disarms_out);
+        let mut sim = armed(2);
+        let lying = sim.world.drop_equipped(HOLDER, GUN).unwrap()[0];
+        sim.world.equip(HOLDER, GUN).unwrap();
+        let players = sim.world.drop_equipped(HOLDER, GUN).unwrap()[0];
+        assert!(!sim.world.peek(lying).unwrap().player_drop && !sim.world.peek(players).unwrap().player_drop);
+        app.insert_resource(sim);
+        let mut coop = Coop::new("Host".into());
+        coop.host_local(None).expect("a loopback lobby");
+        coop.peers.insert(2, Peer { actor: Some(FormId(0x00AB_0001)), ..Default::default() });
+        app.insert_resource(coop);
+        for (form_id, dropped) in [(HOLDER.0, Some(lying)), (9, None), (0x00AB_0001, Some(players))] {
+            app.world_mut().write_message(WeaponBroken { form_id, weapon: GUN, dropped });
+        }
+        app.update();
+        let act = Act { who: Who::Npc(HOLDER.0), count: 1, what: What::Disarmed { weapon: GUN.0 } };
+        let coop = app.world().resource::<Coop>();
+        assert_eq!(coop.repl.npc_acts, [act]);
+        assert_eq!(coop.kills_again.iter().map(|(a, _)| *a).collect::<Vec<_>>(), [act]);
+        assert!(app.world().resource::<nvf_play::sim::SimState>().world.peek(lying).unwrap().player_drop, "the guests get it as they get a death drop");
+        assert!(!app.world().resource::<nvf_play::sim::SimState>().world.peek(players).unwrap().player_drop, "a player's is that player's own game's");
+    }
+
+    /// The guest's side: the weapon leaves its copy of the NPC, a spare stays, nothing falls
+    /// here, and the drawn hand lets go.
+    #[test]
+    fn a_guest_empties_the_hand_the_host_told_of_and_drops_nothing() {
+        use nvf_play::combat::WeaponBroken;
+        let mut app = App::new();
+        app.add_message::<WeaponBroken>().add_systems(Update, disarms_in);
+        app.insert_resource(armed(2));
+        let mut coop = Coop::new("Guest".into());
+        coop.disarmed.push((HOLDER.0, GUN));
+        app.insert_resource(coop);
+        let refs = |app: &App| app.world().resource::<nvf_play::sim::SimState>().world.created().count();
+        let before = refs(&app);
+        app.update();
+        app.update();
+        assert_eq!((carried(&app), refs(&app)), (1, before), "one unit gone, once, and no reference made");
+        let let_go: Vec<_> = app.world_mut().resource_mut::<Messages<WeaponBroken>>().drain().map(|b| (b.form_id, b.weapon, b.dropped)).collect();
+        assert_eq!(let_go, [(HOLDER.0, GUN, None)]);
     }
 
     /// A shove whose body never falls here is let go.
