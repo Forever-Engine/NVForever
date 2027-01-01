@@ -1051,6 +1051,9 @@ pub struct Character {
     /// What it was paid of its hosts' awards (`crate::coop_rewards::CoopAwards`): with its XP.
     #[serde(skip_serializing_if = "crate::coop_rewards::CoopAwards::is_empty", default)]
     pub coop_awards: crate::coop_rewards::CoopAwards,
+    /// What its hosts' quests lent it (`crate::coop_loans`): with its items.
+    #[serde(skip_serializing_if = "crate::coop_loans::CoopLoans::is_empty", default)]
+    pub coop_loans: crate::coop_loans::CoopLoans,
 }
 
 impl Character {
@@ -1079,6 +1082,7 @@ impl Character {
             claims: p.claims.clone(),
             quest_sync: p.quest_sync.clone(),
             coop_awards: p.coop_awards.clone(),
+            coop_loans: p.coop_loans.clone(),
         }
     }
 }
@@ -1110,6 +1114,7 @@ impl Character {
         p.claims = self.claims.clone();
         p.quest_sync = self.quest_sync.clone();
         p.coop_awards = self.coop_awards.clone();
+        p.coop_loans = self.coop_loans.clone();
     }
 }
 

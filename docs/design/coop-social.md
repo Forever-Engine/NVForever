@@ -218,6 +218,9 @@ A refused action is dropped and counted (`Session::guard_stats`). A guest's stat
   5574, a gas cloud and whether it is set alight. The hit also names the ammunition of a
   shot or its blast on an actor, the explosion, the weapon poison the hit gave, and where
   it struck with the way it was going. The host reads the rest from its own records.
+- [design] The host rolls [Knockdown Chance](../spec-notes/coop-guest-knockdown.md)
+  for a guest's qualifying direct hits on surviving NPCs, using the guest's
+  reported perks at rank one and the weapon that made the hit.
 - What the host does with it, as its own hit would: the weapon's object effect (or, for a blow
   with no weapon, the attacker's unarmed attack effect), the weapon's critical effect on a
   critical hit, a blast's object effect, the ammunition's fatigue damage (a bean bag takes
@@ -247,7 +250,8 @@ A refused action is dropped and counted (`Session::guard_stats`). A guest's stat
   `HIT_POINT_REACH` limit fails, the damage still lands without a body shove.
   For an actor blast, both distance checks and the point limit use the host's
   ragdoll part nearest the centre when available. An unresolved weapon still
-  uses unarmed bounds for direct hits and the explosion's bounds for blasts [design].
+  uses unarmed reach and damage bounds for direct hits and the explosion's bounds
+  for blasts [design].
 - An effect is only given by a weapon that can give it: a blast's effect only for a weapon
   that can set that explosion off (`blast_effect`), a poison only on a weapon that takes one
   (melee and unarmed, not a gun).
@@ -353,8 +357,9 @@ The host's **Shared loot** row on the Lobby menu's Gameplay tab (`shared-loot`, 
 (`Effect::Lobby`), so a guest sees it greyed ("Set by the host.") and follows it until the session
 ends. Issue #7762 (superseding #6567).
 
-- **Off** (the default): each player loots their own copy of the world, as before. Nothing below
-  runs, and the host ignores a guest's shared-loot messages.
+- **Off** (the default) gives each player their own copy. The host ignores shared
+  opens and refuses outstanding container moves with the existing `Loot::Result`.
+  The guest closes shared views and applies late answers only to the player's inventory.
 - **On**: loot is no longer per player, for three kinds of thing, and what one player takes is gone
   for everyone while what one player puts in is there for everyone:
   1. **Items lying in the world** (placed items, a player's drops as before): a guest's pickup is

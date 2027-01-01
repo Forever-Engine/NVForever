@@ -114,13 +114,14 @@ For one projectile (or one swing) that hits [documented unless marked]:
      defender's DT perk hooks. A weapon with "Ignores Normal Weapon Resistance" skips
      DT and DR [design: the page says the flag did not work in the original].
    - DR (after ammo DR Mod effects, capped at `fMaxArmorRating`) takes its percentage
-     of what DT leaves, for every damage type; a weapon's own resistance (§ the damage
-     type, weapon-data-fields.md §3) cuts it as well.
+     first and DT comes off what it leaves, for every damage type; a weapon's own
+     resistance (§ the damage type, weapon-data-fields.md §3) cuts it as well.
    - The hit never deals less than `dt_floor` of its damage and critical bonus before
      the ammunition's Damage Mod, whatever DT and DR took.
    - The body part's multiplier comes last, on what armour let through.
-   - These four in this order are the original's [observed 2026-11-21:
-     damage-armour.md §1, §2 and §4].
+   - DR, DT, the floor and the part in this order are the original's without JIP LN's
+     patches [observed 2026-12-29: damage-armour.md §2, the player with DR 20 to 70 as the target;
+     the floor and the part also 2026-11-21, §1 and §2]. Explosions take DT first [design].
    - A teammate's DT and DR are × (1 + Companion Nerve) before the ammo effects and
      perks [hypothesis: as step 3; that it raises both, and the order] (`Target::nerve`). Its energy and fire resistances are not changed.
 8. **Child flag.** A target whose race has the Child flag takes nothing.
@@ -544,7 +545,9 @@ between them in the original [observed: owner playtest, #2739].
   - **A thrown grenade rolls** (issue #1785; owner 2026-11-06: only thrown grenades
     roll, launcher rounds go off where they first land). At a contact the speed into the
     surface keeps `fGrenadeRestitution` of itself, out of it (0.01 in FalloutNV.esm
-    [observed]; its meaning [hypothesis: from its name]), the speed along it keeps
+    [observed]; its meaning [hypothesis: from its name]; held between none and all of the
+    speed, as is every share a contact keeps, so one never adds speed: a mod may set it far
+    below 0 [design; what the original does with such a value is not checked]), the speed along it keeps
     `grenade_roll_keep` (0.6) at the first landing, and the grenade goes on along the
     surface; on ground (a normal at least 0.7 up) it rolls, losing 140 units/s every
     second (`grenade_roll_friction`), until it is slower than 40 units/s or its fuse
@@ -1389,10 +1392,10 @@ with the critical's damage added (a creature's own attack: its damage again). Wh
 - **DR 30** [observed: radscorpion]: 42 at DT 0, **22** at DT 20 (a critical on Hard 96), 12 at
   DT 200. So DR came off before DT, and it did not cut the 20 % minimum. With 40 DR and armor on:
   31 at DT 5, 21 at DT 15, 12 at DT 25 and 40, the same rule. Both
-  NVForever versions took **28** at DT 20 (Hard 42, critical 105), the rest the same: they follow
-  damage-armour.md §2, whose rows with both do not state JIP's settings. A branch with DR first
-  (a5c59519ec, the same scripts, 2026-12-30) took 22, on Hard 33 and 96, a 10mm Pistol's 6.24 and a
-  Laser Rifle's 5.86. Which order is the target is open in #10893.
+  NVForever versions took **28** at DT 20 (Hard 42, critical 105), the rest the same: they still took
+  DT first. Since #10929 NVForever takes DR first (damage-armour.md; owner decision 2026-12-31: the
+  game without JIP's patches is the target). With that change it took 22, on Hard 33 and 96
+  (a5c59519ec, the same scripts, 2026-12-30).
 - **With JIP's defaults** (no settings file) the original took 28 at DR 30 and DT 20, on seven of
   seven hits in two runs: DT first [observed]. Its rows without DR were the same as with the patches off. The defaults
   switch several patches together. A 10mm Pistol on 40 DR and armor: 6.64 at DT 5 with the
@@ -1401,13 +1404,14 @@ with the critical's damage added (a creature's own attack: its damage again). Wh
   first with the defaults. That `bIgnoreDTDRFix` is the one is a [hypothesis].
 - **Guns** [observed: an NCR trooper with a 10mm Pistol and with a Laser Rifle, Normal; body hits]:
 
-  | DR, DT | 10mm, original | 10mm, NVForever | Laser, original | Laser, NVForever |
+  | DR, DT | 10mm, original | 10mm, NVForever before #10929 | Laser, original | Laser, NVForever before #10929 |
   |---|---|---|---|---|
   | 0, 0 | 16.06 | 16.06 | 12.65 | 12.65 |
   | 0, 5 | 11.06 | 11.06 | 9.65 | 9.65 |
   | 30, 0 | 11.24 | 11.24 | 8.86 | 8.86 |
   | 30, 5 | **6.24** | **7.74** | **5.86** | **6.75** |
 
+  Since #10929 NVForever's last row is the original's, 6.24 and 5.86 (a5c59519ec and 11bb7890c, 2026-12-30).
   At DT 5 the laser lost 3, not 5: its Microfusion Cell takes DT down (damage-armour.md §5). A head hit was twice the
   body's, after armor (12.48 and 11.71 at DR 30, DT 5). A second run on the 30th gave the same. A deathclaw's blow that landed
   on the head was not doubled (three hits in the wear runs below). The original's gun criticals added
@@ -1453,8 +1457,8 @@ with the critical's damage added (a creature's own attack: its damage again). Wh
   the defaults, and each run followed its own rule (two hits show extra wear from hits before the
   log began: README.md). Without DR the second is the rule NVForever has. So §17's 1.75, 1.12, 6.30 and 1.50 are what
   the original gives with JIP's defaults, measured again; its 2.116 fits too, but the game crashed before that case.
-  With the patches off the same five hits wore 1.75, 0, 4.36, 2.75 and 7.08. Which is the target is open,
-  as in #10893. Not covered: blasts, energy weapons, other armor, NPCs' armor.
+  With the patches off the same five hits wore 1.75, 0, 4.36, 2.75 and 7.08. NVForever's wear
+  rule is not changed yet (#6157). Not covered: blasts, energy weapons, other armor, NPCs' armor.
 - **GetAV and SetAV DamageThreshold** [observed]: in the original GetAV counts the worn armor (25), in
   NVForever it read 0. SetAV to 0 before the armor went on left the original's player with no DT
   from it (60 a hit, no wear); NVForever's kept it (35).
@@ -2453,13 +2457,19 @@ Owner's request, 2026-10-11. Code: `fnv_combat::condition`, `fnv_sim::inventory`
   - **Armour with DR** (the rule was found later: §10.2, 2026-12-29) [observed: batch o44, 2026-12-13, #7739, observer check
     6157-armour-wear-rate rerun, posted on #7947]. Settler outfit and combat helmet
     (total DT 5) with `player.ModAV DamageResist 40`, the same NCR trooper's 10mm
-    Pistol, 38 hits: body hits took 6.64 Health (= (16.06 − 5) × 0.6) and **1.50** body
+    Pistol, 38 hits: body hits took 6.64 Health (= (16.06 − 5) × 0.6, so DT before DR:
+    damage-armour.md §2, JIP LN's patches not stated) and **1.50** body
     condition in 29 of 29 plain hits; head hits took 13.27 Health and 1.50 off the
     helmet; a larger hit (19.84 Health) took 2.116. So DR lowers the wear, and with DR
-    the larger hit was not held to a ceiling of 0.35 × DT as in o41. The rule is not
-    found. Ruled out against these figures: 0.35 × min(D, DT) (1.75), 0.35 × D (2.32),
+    the larger hit was not held to a ceiling of 0.35 × DT as in o41. The run
+    did not give the rule; one was measured on 2026-12-29, for the plain game and for JIP
+    LN's defaults, whose figures these are (#6157, comment of that day; not built). Ruled
+    out against these figures: 0.35 × min(D, DT) (1.75), 0.35 × D (2.32),
     0.35 × min(D before DR, DT) (1.75), 0.35 × min(D, DT) × (1 − DR) (1.05); and any
-    rule capped at 0.35 × DT, which the 2.116 exceeds. Ours takes 1.75.
+    rule capped at 0.35 × DT, which the 2.116 exceeds. Ours took 1.75, and since #10893
+    takes 1.62 (0.35 × (16.06 × 0.6 − 5)), as DR now comes off first. The same hit wore 1.50
+    again with JIP LN's defaults, and 2.75 with its patches off [observed 2026-12-29,
+    damage-armour.md's second capture].
   - **Open: blasts** [observed: batch o44, same run; `player.PlaceAtMe` of an explosion
     on the player, Health raised by 3000 and healed between]. Body condition lost; the
     helmet lost nothing in any blast (ours shares a blast's wear between head and body,
@@ -2640,8 +2650,7 @@ npc-behaviour-compare.md §9.
 - **The rule is the player's rule, §2.**
   - Weapon damage × `fDamageWeaponMult` × the condition multiplier × the skill bonus.
   - Plus the weapon's Crit Damage on a critical, before armour.
-  - Then the target's DT. At least 20 % of the hit is left after DT.
-  - Then its DR.
+  - Then the target's DR, then its DT. At least 20 % of the hit is left after both.
   - [documented: Weapon Damage Formula; observed: Cook-Cook's hits were exactly 0.2 ×
     10.9375, a critical added the full Crit Damage, npc-behaviour-compare.md §9.]
 - **The attacker's values** are its own, read when it attacks:

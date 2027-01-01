@@ -1647,6 +1647,41 @@ fn a_reward_names_its_award_only_to_a_guest_that_agreed() {
     }
 }
 
+/// A quest's loans go only to the guests that agreed to them, live and in a catch-up; one
+/// that comes on a link that did not is dropped, and what follows is not.
+#[test]
+fn quest_loans_go_only_to_a_guest_that_agreed() {
+    use crate::progress::Progress;
+    let hub = Hub::new();
+    let mut host = Session::host_on(Box::new(hub.endpoint(addr(1))), Box::new(secret()));
+    let mut guests = [guest(&hub, 2), guest(&hub, 3), guest(&hub, 4)];
+    guests[1].offer.without_feature(features::QUEST_LOANS);
+    guests[2].offer.bump_revision(features::QUEST_LOANS);
+    let mut now = Instant::now();
+    guests.iter_mut().for_each(|g| g.tick(now));
+    host.tick(now);
+    guests.iter_mut().for_each(|g| g.tick(now));
+    let loan = Progress::Loan { id: 9, item: 0x0012_0001, count: 1, quest: 0x0010_4C1D, who: 0, lent: false };
+    let after = Progress::Reload { stamp: 1 }.encode();
+    assert!(host.send_reliable(None, loan.encode()));
+    for to in 1..=3 {
+        assert!(host.send_reliable(Some(to), Progress::For { to, what: Box::new(loan.clone()) }.encode()));
+    }
+    // Past the host's own check.
+    assert!(host.peers[1].rel.push(loan.encode()));
+    assert!(host.send_reliable(None, after.clone()));
+    assert!(!guests[0].send_reliable(None, loan.encode()), "a guest sends none");
+    now += Duration::from_millis(10);
+    host.tick(now);
+    for g in &mut guests {
+        g.tick(now);
+        let to = g.id().unwrap();
+        let got: Vec<_> = g.take_events().into_iter().filter_map(|e| if let Event::Reliable { item, .. } = e { Some(item) } else { None }).collect();
+        let all = vec![loan.encode(), Progress::For { to, what: Box::new(loan.clone()) }.encode(), after.clone()];
+        assert_eq!(got, if to == 1 { all } else { vec![after.clone()] }, "guest {to}");
+    }
+}
+
 /// A numbered reward on a link that did not agree to it is dropped, and what follows is not.
 #[test]
 fn an_unagreed_numbered_reward_is_dropped_and_the_stream_goes_on() {
