@@ -673,9 +673,15 @@ The engine (`engine/nvforever/src/dismember.rs`) [design]:
 - **Lootable**: a piece belongs to its actor. Its collider is owned by the actor
   (`Owner::Actor`, layer of the corpse), so the crosshair names the dead actor and
   activating a piece opens its inventory (Search) [observed: owner].
-- Pieces stay while their actor is loaded. At most 64 gore pieces exist at once
-  [hypothesis: `iDebrisMaxCount` is not in the masters]; the oldest go first [documented:
-  GECK wiki Debris, for debris].
+- Pieces stay while their actor is loaded, also while it is only drawn anew: a travel takes
+  every body away, and draws those near its arrival again some frames later. At most 64 gore
+  pieces have physics bodies at once [hypothesis: `iDebrisMaxCount` is not in the masters]; the
+  oldest go first [documented: GECK wiki Debris, for debris].
+- Where no physics is loaded (outdoors past the player's square and one ring; actors are drawn,
+  and shot, farther out) a piece has no body: it falls by itself, down to the land or to the
+  height its actor stood at, and lies there while its square is drawn. It has a body once the
+  physics has its square, and lies on without one when the physics lets go of it. At most 128
+  such pieces lie about, besides the 64.
 - The pieces of a replacement model are the nodes right below its root, each with the shapes
   under it. Each box is the bounds of its shapes. Debris models are picked in proportion to
   their percentages [hypothesis].
@@ -685,7 +691,10 @@ The engine (`engine/nvforever/src/dismember.rs`) [design]:
   that falls within 30 frames of a blow gets 60 units/s along it and 30 up; any other, as one cut
   while its place loads, starts still. It does not bend. A part within another (a forearm of an arm)
   falls by itself if it went before or with that, else with it. It is searched and goes with its
-  actor like the rest, and is the last to go past the 64.
+  actor like the rest, and is the last to go past the 64. It lies on, or waits on, while its corpse
+  is only drawn anew, and is left out on the new body too. If that one's ragdoll starts, the part
+  is drawn on it and falls away with it, as in §5; if it is given up as well, the part stays where
+  it lies, and one that still waited falls from the new body.
 - Exploding the **torso** draws none of the body. The invisible ragdoll stays, so the corpse is
   still searched where it lies. The head and limbs are gone with it (§4.2 step 6, #7231),
   and only the torso's gore is thrown.
