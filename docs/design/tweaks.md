@@ -224,7 +224,7 @@ saves load, and the frame's sync sets them from the settings again.
 | Grabbing Is Stealing (+ Min Value, 0–500 caps) | `bGrabbingItemsIsCrime` (`fMinValue`) | `grab::grab` (`Game::grab_triggers_theft`, `Game::player_stole`) |
 | Merchants Keep to Their Lists | `bBarterCheckActorBuySellFlags` | `MenuModel::refresh_trade` (`vendor_lists_both`) |
 | Name the Key | `bLockNeedsKeyShowName` | `lockpick::open` refusal line |
-| No Skill Tags | `bNoSkillTags` | `dialogue` topic tags |
+| Skill Check Tags (Skill and number, Skill only, Hidden; a switch, No Skill Tags, until 2026-12-31) | `bNoSkillTags` (1: Hidden; Skill only is NVForever's own) | `dialogue::choice_check`: "[Speech 35/50]", "[Speech]" or no tag. With Skill only and Hidden a check the player falls short of keeps the plain frame, as the red one would give the result away [design]. The words of a choice stay the data's in every state. The INI key stays `tweak-no-skill-tags`; its older 1 and 0 load as Hidden and Skill and number. A co-op listener sees the tag and frame the speaker's game shows |
 | No NPC Addiction | `bPreventNPCAddiction` | `Game` aid addiction chance |
 | Pickpocket the Fleeing | `bPickpocketFleeingActors` | `Game::pickpocket_refusal` |
 | Full Reload Swaps Ammo | `bReloadingWithFullClipSwitchesAmmoType` | `combat::fire` |
@@ -790,7 +790,7 @@ may override NVForever tweak settings and load-order GMSTs at startup beneath
 | `bNoLockEncounterZoneLevels` | done |  |  | No Encounter Zone Level Lock: encounter zones recompute their level from the player's current level instead of freezing on first visit (`fnv_sim::zones`, `fnv_game::zones`, `GetZoneLevel`; [documented: lStewieAl's Tweaks 10.05 (`https://www.nexusmods.com/newvegas/mods/66347`) `nvse_stewie_tweaks.ini` `[Tweaks]`: `; don't freeze the level of encounter zones when they are first visited` / `bNoLockEncounterZoneLevels = 0`; no DLL or source consulted]; [design: respects zone `min_level` and `Match PC Below Minimum Level` including session overrides, while already-fixed references keep their fixed levels until cell reset]) |
 | `bNoLockFailedTerminals` | done |  |  | No Terminal Lockout |
 | `bNoPlayerStaggerAnims` | done |  |  | No Player Stagger |
-| `bNoSkillTags` | done |  | 6 | No Skill Tags (the outline, percent and XP options not built) |
+| `bNoSkillTags` | done |  | 6 | Skill Check Tags: Hidden (the percent and XP options not built; the frame is never red with it, no option of its own) |
 | `bNPCsDetectMineExplosions` | done |  |  | Mine Blasts Are Heard |
 | `bNPCsDropLiveGrenades` | done |  |  | NPCs Drop Live Grenades: an NPC that dies holding a grenade (the only ones that throw, `npc_grenades`) lets one fall live from its hand, a throw at 5 % of its speed downwards, in place of the dead weapon dropped |
 | `bNPCsEarnAmmoCasings` | done |  |  | NPCs Keep Spent Cases (the ammo's own chance, no perks) |

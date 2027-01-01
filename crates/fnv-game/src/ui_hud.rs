@@ -511,6 +511,7 @@ pub fn write_text_widths(ui: &mut Ui, measure: &dyn Fn(f64, &str) -> f64) {
         let t = ui.tile(tile);
         let Some(string) = t.get("string").map(Value::text) else { continue };
         let font = t.get("font").map_or(0.0, Value::num);
-        ui.set_trait(tile, "width", Value::Num(measure(font, &string)));
+        let width = measure(font, &string) * ui.text_zoom_scale(tile);
+        ui.set_trait(tile, "width", Value::Num(width));
     }
 }

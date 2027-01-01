@@ -1273,9 +1273,23 @@ pub fn parse_switch(v: &str) -> Option<bool> {
     nvf_settings_layout::parse_switch(v)
 }
 
-/// `text` (an INI, or empty) with every row's state, as kept there, in `[Settings]`.
+/// `text` (an INI, or empty) with every row's state, as kept there, in `[Settings]` or its
+/// configured external section (`nvf_settings_layout::ini_location`).
 fn with_switches(text: &str, states: &[(&str, String)]) -> String {
-    let text = ini_set_all(text, SECTION, states);
+    let mut settings_states = Vec::new();
+    let mut external_states = Vec::new();
+    for (key, value) in states {
+        let (section, ini_key) = nvf_settings_layout::ini_location(key);
+        if section == SECTION {
+            settings_states.push((ini_key, value.clone()));
+        } else {
+            external_states.push((section, ini_key, value.as_str()));
+        }
+    }
+    let mut text = ini_set_all(text, SECTION, &settings_states);
+    for (section, ini_key, value) in external_states {
+        text = ini_set(&text, section, ini_key, value);
+    }
     // Every row is written as it is now, so the two freed rows' own values count from here on.
     if states.iter().any(|(key, _)| *key == crate::settings_layout::GLOBAL_TOGGLE_KEY) {
         return ini_set(&text, SECTION, crate::settings_layout::FREED_MARK, "1");
@@ -1301,10 +1315,12 @@ fn stored(text: &str, list: &[Setting], lists: &[&str], bad: &mut Vec<String>) -
         if lists.contains(&s.key) {
             continue;
         }
-        let Some(v) = ini_get(text, SECTION, s.key) else { continue };
+        let (section, ini_key) = nvf_settings_layout::ini_location(s.key);
+        let Some(v) = ini_get(text, section, ini_key) else { continue };
         match s.parse(&v) {
             Some(x) => out.push((i, x)),
-            None => bad.push(format!("{}={v}", s.key)),
+            None if section == SECTION => bad.push(format!("{ini_key}={v}")),
+            None => bad.push(format!("[{section}] {ini_key}={v}")),
         }
     }
     out
@@ -1776,6 +1792,33 @@ mod tests {
         assert_eq!(stored(&text, &list, &[], &mut bad), [(1, 1.0), (2, 1.0)]);
         assert_eq!(bad, ["lamp=maybe"]);
         assert_eq!(parse_switch(" Off "), Some(false));
+    }
+
+    #[test]
+    fn external_ini_key_round_trips_without_duplicating_in_settings() {
+        let ini = "[UI]\nOtherKey=keep\n\n[Settings]\ngrass=1\n";
+        let st = |a: &[(&'static str, &str)]| a.iter().map(|(k, v)| (*k, v.to_string())).collect::<Vec<_>>();
+        let text = with_switches(ini, &st(&[("grass", "1"), ("native-mcm", "1")]));
+        assert_eq!(ini_get(&text, "UI", "NativeMCM").as_deref(), Some("1"));
+        assert_eq!(ini_get(&text, "UI", "OtherKey").as_deref(), Some("keep"));
+        assert_eq!(ini_get(&text, SECTION, "native-mcm"), None, "must not duplicate under [Settings]");
+        assert_eq!(ini_get(&text, SECTION, "grass").as_deref(), Some("1"));
+
+        let list = [setting("grass", "Test"), setting("native-mcm", "Test")];
+        let mut bad = Vec::new();
+        assert_eq!(stored(&text, &list, &[], &mut bad), [(0, 1.0), (1, 1.0)]);
+        assert!(bad.is_empty());
+
+        // Alternate boolean spellings read cleanly from [UI] NativeMCM.
+        let mut bad = Vec::new();
+        assert_eq!(stored("[UI]\nNativeMCM=true\n", &list, &[], &mut bad), [(1, 1.0)]);
+        assert_eq!(stored("[UI]\nNativeMCM=Off\n", &list, &[], &mut bad), [(1, 0.0)]);
+        assert!(bad.is_empty());
+
+        // Flipping off writes [UI] NativeMCM=0.
+        let off = with_switches(&text, &st(&[("grass", "1"), ("native-mcm", "0")]));
+        assert_eq!(ini_get(&off, "UI", "NativeMCM").as_deref(), Some("0"));
+        assert_eq!(ini_get(&off, SECTION, "native-mcm"), None);
     }
 
     /// #9744: a Global Toggle saved off from before it left Advanced Recoil and Weapon Inertia

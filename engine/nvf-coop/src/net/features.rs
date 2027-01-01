@@ -78,6 +78,9 @@ pub(super) const WEAPON_HITS: u32 = 11002;
 /// host only. Neither side sends it without the feature: a guest's item then sets off no
 /// tripwire, as before.
 pub(super) const CROSSINGS: u32 = 10904;
+/// The body parts an actor has lost, as state ([`crate::repl::Value::Gone`], #11126), host to
+/// guest. A guest without it hears of a part only as it comes off, as before.
+pub(super) const PARTS_GONE: u32 = 11126;
 const LIMIT: usize = 128;
 const LOCAL: &[Feature] = include!(concat!(env!("OUT_DIR"), "/features.rs"));
 const _: () = assert!(LOCAL.len() <= LIMIT);
@@ -140,6 +143,7 @@ pub fn feature_name(id: u32) -> Option<&'static str> {
         LINE_SOURCES => Some("Spatial Subtitles"),
         VENDOR_TERMS => Some("Vendor Price Settings"),
         CLOAK => Some("Player Cloaks"),
+        PARTS_GONE => Some("Lost Body Parts"),
         CROSSINGS => Some("Items Through Traps"),
         LISTEN => Some("Listen to Conversation"),
         _ => None,

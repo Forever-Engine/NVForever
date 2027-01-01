@@ -1744,6 +1744,23 @@ fn shared_only_quests_follow_qsti_order_before_index_order() {
     assert_eq!(f.data.lines_tried(FormId(0xB80)), [0xB90, 0xB91, 0xB92, 0xB93].map(FormId));
 }
 
+/// A quest with no own line in the topic: its shared lines are put in one after another as
+/// the record stores them, so indices at or past the end of the list so far leave them in
+/// stored order (dialogue.md §1.2; the numbers are made up).
+#[test]
+fn shared_lines_keep_their_stored_order_when_their_indices_pass_the_list() {
+    for (indices, order) in [
+        ([7, 8, 3, 12], [0xB90, 0xB91, 0xB92, 0xB93]),
+        ([5, 6, 5, 6], [0xB90, 0xB91, 0xB92, 0xB93]),
+        ([1, 0, 1, 0], [0xB93, 0xB91, 0xB92, 0xB90]), // A place inside the list still counts.
+    ] {
+        let pairs: Vec<_> = indices.into_iter().zip(0xB90..).map(|(index, id)| (QA, id, index)).collect();
+        let listing = topic_sharing(0xB80, "SharedOrder", "Listing", topic_type::TOPIC, 0, 50.0, &pairs, vec![]);
+        let f = shared_order_fixture(listing, (0xB90..0xB94).map(|id| L { id, quest: QA, ..L::default() }).collect());
+        assert_eq!(f.data.lines_tried(FormId(0xB80)), order.map(FormId), "{indices:?}");
+    }
+}
+
 #[test]
 fn an_empty_first_qsti_group_still_sets_shared_only_quest_order() {
     let listing = record(b"DIAL", 0, 0xB80, &[

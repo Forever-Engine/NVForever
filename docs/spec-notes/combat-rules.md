@@ -571,8 +571,11 @@ between them in the original [observed: owner playtest, #2739].
     fit over the nine throws' figures, rms 124 units against 157 for the 0.9 and e^(−0.66 t)
     fitted before to o26 frag0, whose speeds were misread]; the taps, which kept only a
     third, roll about 150 units too far, and the 60-loop throw, which skimmed on at its
-    full speed, about 400 short (smoke `frag-grenade-roll`, `frag-grenade-tap`). `fGrenadeFriction` (5.0 in FalloutNV.esm) is
-    not used [hypothesis: a Havok friction; our grenade is no rigid body]. The grenade
+    full speed, about 400 short (smoke `frag-grenade-roll`, `frag-grenade-tap`). `fGrenadeFriction`: the 140 is
+    for FalloutNV.esm's 5.0 [observed], and the roll loses its speed as many times faster or
+    slower as a load order's value is above or below that [design: a Havok friction in the
+    original, our grenade is no rigid body; Vanilla SWEEP.esp sets 2000 with its -1000, meant
+    to keep it where it lands [hypothesis]]. The grenade
     model's own body (`GrenadeFrag.NIF` bhkRigidBody: mass 5, friction 0.5, restitution
     0.4, linear damping 0.1, angular damping 0.05) is not used either [observed values].
   - **Throw speed: by how long attack is held** (issue #1785). In the original a thrown

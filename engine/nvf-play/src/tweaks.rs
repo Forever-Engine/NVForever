@@ -16,7 +16,7 @@ use fnv_extender::traits::*;
 use crate::script::ScriptState;
 use crate::settings::{add_choice_list, add_setting, choice_index, choice_of, choice_part, ChoiceList, Setting, Slider};
 use bevy::prelude::*;
-use fnv_game::tweaks::Tweaks;
+use fnv_game::tweaks::{SkillTags, Tweaks};
 
 /// The settings page's group (its tab) for the tweaks.
 pub const GROUP: &str = "Tweaks";
@@ -845,6 +845,23 @@ fn take_date_style(world: &mut World, text: &str) -> bool {
     let Some(i) = choice_of(text, &names, |v| choice_index(v, crate::wait::model::DATE_STYLES.len())) else { return false };
     if let Some(mut t) = world.get_resource_mut::<TweakSettings>() {
         t.date_style = i;
+        true
+    } else {
+        false
+    }
+}
+
+fn skill_tags_name(world: &World) -> String {
+    world.get_resource::<TweakSettings>().map_or(SkillTags::Full, |t| t.game.skill_tags).name().to_string()
+}
+
+/// A choice of Skill Check Tags by its name, or the switch's 1 or 0 of an older INI
+/// ([`SkillTags::from_switch`]).
+fn take_skill_tags(world: &mut World, text: &str) -> bool {
+    let names: Vec<String> = SkillTags::ALL.iter().map(|s| s.name().to_string()).collect();
+    let Some(i) = choice_of(text, &names, |v| SkillTags::from_switch(v > 0.0) as usize) else { return false };
+    if let Some(mut t) = world.get_resource_mut::<TweakSettings>() {
+        t.game.skill_tags = SkillTags::ALL[i];
         true
     } else {
         false
@@ -1732,7 +1749,28 @@ impl Plugin for TweaksPlugin {
         amount!(app, "grabbing-is-theft-min-value", "Grabbing Is Stealing: Min Value", "Lowest item value (caps) that makes grabbing an owned item a crime; 0 counts any item. (Stewie's Tweaks bGrabbingItemsIsCrime, fMinValue)", 500.0, f32, game.grabbing_is_theft_min_value);
         switch!(app, "vendor-lists", "Merchants Keep to Their Lists", "A merchant buys from the player only what its list says it deals in. (Stewie's Tweaks bBarterCheckActorBuySellFlags)", game.vendor_lists_both);
         switch!(app, "key-name", "Name the Key", "A lock that needs a key names it. (Stewie's Tweaks bLockNeedsKeyShowName)", game.lock_needs_key_name);
-        switch!(app, "no-skill-tags", "No Skill Tags", "Dialogue topics show no skill or perk tag. (Stewie's Tweaks bNoSkillTags)", game.no_skill_tags);
+        // The key is the switch's the row was before, so what a player chose then still loads.
+        add_choice_list(
+            app,
+            Setting {
+                key: "tweak-no-skill-tags",
+                group: GROUP,
+                label: "Skill Check Tags",
+                note: "What a dialogue choice shows of its skill or perk check. Skill only and Hidden do not show whether you would fail it. (Stewie's Tweaks bNoSkillTags)",
+                switches: "",
+                get: |_| false,
+                set: |_, _| {},
+                slider: None,
+            },
+            ChoiceList {
+                names: |_| SkillTags::ALL.iter().map(|s| s.name().to_string()).collect(),
+                chosen: skill_tags_name,
+                pick: take_skill_tags,
+                save: skill_tags_name,
+                load: take_skill_tags,
+                ask_keep: false,
+            },
+        );
         switch!(app, "no-npc-addiction", "No NPC Addiction", "Only the player becomes addicted to chems. (Stewie's Tweaks bPreventNPCAddiction)", game.no_npc_addiction);
         switch!(app, "pickpocket-fleeing", "Pickpocket the Fleeing", "An actor running away can be pickpocketed. (Stewie's Tweaks bPickpocketFleeingActors)", game.pickpocket_fleeing);
         switch!(app, "full-reload-swaps", "Full Reload Swaps Ammo", "Reloading a full magazine changes to the next ammo. (Stewie's Tweaks bReloadingWithFullClipSwitchesAmmoType)", game.full_reload_swaps_ammo);
@@ -3737,6 +3775,23 @@ mod tests {
         for s in settings.list() {
             assert_eq!(crate::settings::note_over_budget(s.note), None, "{}: {}", s.key, s.note);
         }
+    }
+
+    #[test]
+    fn skill_check_tags_take_their_names_and_the_older_switch() {
+        let mut world = World::new();
+        world.init_resource::<TweakSettings>();
+        assert_eq!(skill_tags_name(&world), "Skill and number");
+        for (text, now) in [("Skill only", SkillTags::NameOnly), ("1", SkillTags::Hidden), ("0", SkillTags::Full), ("hidden", SkillTags::Hidden), ("Skill and number", SkillTags::Full)] {
+            assert!(take_skill_tags(&mut world, text), "{text}");
+            assert_eq!(world.resource::<TweakSettings>().game.skill_tags, now, "{text}");
+            // What the INI keeps reads back as the same choice.
+            let kept = skill_tags_name(&world);
+            assert!(take_skill_tags(&mut world, &kept));
+            assert_eq!(world.resource::<TweakSettings>().game.skill_tags, now, "{kept}");
+        }
+        assert!(!take_skill_tags(&mut world, "some"));
+        assert_eq!(world.resource::<TweakSettings>().game.skill_tags, SkillTags::Full);
     }
 
     #[test]

@@ -1059,6 +1059,16 @@ The [Android settings supplement](settings-reference-android.md) covers the mobi
   (`docs/spec-notes/location-load-screens.md`, #3844).
 - Registered in `engine/nvf-play/src/loading.rs`
 
+### `native-mcm`: Native MCM
+
+- On the page: On: NVForever's own Mods page for MCM, JSON and code mod settings. Off: MCM's menu and scripts. Takes effect at the next start.
+- In full: Default Off (`0`, vanilla unchanged). Persisted in `NVForever.ini` under `[UI] NativeMCM`
+  (not `[Settings]`) so existing `.ini` files keep working seamlessly; `true`/`yes`/`on` and
+  `false`/`no`/`off` are accepted too. The environment variable `NVF_PLAY_NATIVE_MCM` overrides
+  this key for a single run. Unifies legacy MCM mods, MCM Extender `Data/MCM/*.json` configs, and
+  Code Mod settings in one pause-menu screen (`docs/spec-notes/mcm.md` §7).
+- Registered in `engine/nvf-play/src/pause.rs`
+
 ### `ui-scale`: HUD scale
 
 - On the page: Size of the in-game HUD, independent of menu scale. Takes effect at the next start.
@@ -3193,8 +3203,8 @@ Gameplay, Progression and Social tabs (the pause menu's Lobby entry, between Co-
 
 ### `quick-loot`: Enabled
 
-- On the page: On: a container, body or (sneaking) pocket under the crosshair lists its items
-  without pausing. Activate takes, Ready Item takes all, Wait opens the menu.
+- On the page: Look at a container, body or (sneaking) pocket to list its items. Activate takes,
+  Ready Item takes all, Wait opens the menu. Off while Hide HUD hides a part.
 - In full: a Fallout 4 style list beside the crosshair for whatever the crosshair is on that
   holds items. Activate (E by default) takes the selected stack, Ready Item (R) takes everything
   (not from a pocket), Wait (T) opens the usual container or pickpocket menu, the mouse wheel
@@ -3600,11 +3610,11 @@ when the embedded IPv4 is non-public, IPv4-translated `::ffff:0:0:0/96`, 6to4
 
 ## [UI]
 
-INI-only keys under `[UI]` in `NVForever.ini` have no row on the settings page and are not
-part of the `KNOWN` registry.
+INI keys under `[UI]` in `NVForever.ini`:
 
 - **`NativeMCM`**: `1` (or `true`, `yes`, `on`) turns on the opt-in native Bevy Mods page
   ([`docs/spec-notes/mcm.md`](spec-notes/mcm.md) §7), unifying legacy MCM mods, MCM Extender
   `Data/MCM/*.json` configs, and Code Mod settings in one pause-menu screen. Off by default
-  (`0`): MCM's own XML files and scripts run as before. The environment variable
-  `NVF_PLAY_NATIVE_MCM` overrides this key for a single run.
+  (`0`): MCM's own XML files and scripts run as before. Exposed in both the in-game settings menu
+  and the launcher as `native-mcm` under **Display › Interface** (persisted here rather than in
+  `[Settings]`). The environment variable `NVF_PLAY_NATIVE_MCM` overrides this key for a single run.

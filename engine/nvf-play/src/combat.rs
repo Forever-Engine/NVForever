@@ -2144,6 +2144,7 @@ impl Combat {
         if grenade_restitution != restitution {
             info!("combat: fGrenadeRestitution {restitution} is no share of a speed: read as {grenade_restitution}");
         }
+        let grenade_friction = forms.setting(live_settings::GRENADE_FRICTION).unwrap_or(CombatTuning::default().grenade_friction);
         let fists = forms.by_edid("Fists");
         Combat {
             forms,
@@ -2152,6 +2153,7 @@ impl Combat {
             settings_revision: 0,
             tuning: CombatTuning {
                 grenade_restitution,
+                grenade_friction,
                 ..CombatTuning::default()
             },
             weapon: None,
@@ -2711,6 +2713,11 @@ impl Combat {
     pub fn magazine_for_save(&self) -> Option<(u32, u32)> {
         let cy = self.cycle.as_ref().filter(|c| !c.no_ammo)?;
         Some((self.weapon?.0, cy.magazine))
+    }
+
+    /// The weapon in hand and the type of ammo it is loaded with (`Game::player_loaded`).
+    pub fn loaded_ammo(&self) -> Option<(FormId, FormId)> {
+        self.weapon.zip(self.ammo)
     }
 
     /// Write the rounds in the weapon in hand onto its equipped unit in the player's
@@ -10920,6 +10927,16 @@ fn throw_casing(casings: &mut MessageWriter<CasingFx>, anim: &WeaponAnim, fx: Op
     }
 }
 
+#[cfg(test)]
+pub(crate) fn test_casing_events(id: FormId, fx: &fnv_combat::fx::WeaponFx) -> Vec<CasingFx> {
+    let mut world = bevy::prelude::World::new();
+    world.init_resource::<Messages<CasingFx>>();
+    let mut state = bevy::ecs::system::SystemState::<MessageWriter<CasingFx>>::new(&mut world);
+    let anim = WeaponAnim { casing: Some(([0.0; 3], [0.0, 0.0, 1.0])), ..Default::default() };
+    throw_casing(&mut state.get_mut(&mut world).unwrap(), &anim, Some(fx), id, &Rules::defaults());
+    world.resource_mut::<Messages<CasingFx>>().drain().collect()
+}
+
 pub fn clip_timing(attack: Option<(f32, Option<f32>, Option<f32>)>, reload: Option<(f32, Option<f32>)>, reload_open: Option<f32>, next_attack: Option<(f32, &str)>, attach: Option<f32>) -> ClipTiming {
     ClipTiming {
         attach_time: attach,
@@ -11094,6 +11111,19 @@ mod tests {
         assert!(!take_mine_mark(&mut c.mine_blasts, e, at));
         // A destructible's stage blast (a shot mine's) stays in its game.
         assert!(!blast_is_shared(true));
+    }
+
+    /// The load order's `fGrenadeFriction` reaches the roll.
+    #[test]
+    fn a_grenades_friction_is_the_load_orders() {
+        use super::*;
+        for (set, read) in [(None, 5.0), (Some(2000.0), 2000.0)] {
+            let mut forms = CombatForms::default();
+            if let Some(v) = set {
+                forms.settings.insert("fgrenadefriction".into(), fnv_sim::settings::Setting::Float(v));
+            }
+            assert_eq!(Combat::from_forms(forms).tuning.grenade_friction, read, "{set:?}");
+        }
     }
 
     #[test]
