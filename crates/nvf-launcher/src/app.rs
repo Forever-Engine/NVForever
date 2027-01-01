@@ -23,6 +23,7 @@ mod post_head;
 mod styles;
 pub(crate) mod scan;
 mod themes;
+mod xediting;
 pub use parts::default_icon;
 use nvf_settings_layout::menu;
 use eframe::egui::{self, load::Bytes, Align, Color32, CornerRadius, Frame, Layout, Margin, RichText, Sense, Stroke, Vec2};
@@ -382,6 +383,7 @@ pub struct App {
     /// What each plugin file's header said, by path, so a folder switched on or off does not
     /// read every header again. Emptied by each folder scan.
     master_cache: HashMap<PathBuf, plugins::Masters>,
+    xediting: xediting::XEditing,
     /// Counts [`App::refresh_plugin_notes`] runs: the folders and files behind the checks.
     notes_gen: u64,
     /// A start waiting for "Play anyway" while plugins would be left out for their masters.
@@ -1154,6 +1156,7 @@ impl App {
             master_files_key: None,
             data_plugins: HashMap::new(),
             master_cache: HashMap::new(),
+            xediting: Default::default(),
             notes_gen: 0,
             master_ask: None,
             masters_waved: false,
@@ -2397,6 +2400,7 @@ impl eframe::App for App {
             self.backup_cut_window(ctx);
         }
         self.master_ask_window(ctx);
+        self.xedit_window(ctx);
         if !pending || self.warning.waiting_for(mods_warning::Dialog::Tool) {
             self.tool_edit_window(ctx);
         }
@@ -5428,9 +5432,9 @@ impl App {
 
     /// The Tools tab: outside programs the player sets (plan item 33), each with its own
     /// arguments and folder. A tool sees the game folder's Data as it is; the mod list's
-    /// layers are not visible to it.
+    /// layers are not visible to it. xEdit gets copies of the list's plugins (`xediting.rs`).
     fn tools_tab(&mut self, ui: &mut egui::Ui) {
-        ui.label(RichText::new("Programs started here see the game folder's Data as it is: files a mod adds are not visible to them yet.").small().color(theme::p().weak)).on_hover_text("Nothing is downloaded or bundled: every path is one the player picked.");
+        ui.label(RichText::new("xEdit opens with the plugins of your list. Other programs see the game folder's Data as it is: files a mod adds are not visible to them yet.").small().color(theme::p().weak)).on_hover_text("Nothing is downloaded or bundled: every path is one the player picked.");
         ui.add_space(6.0);
         ui.horizontal(|ui| {
             let width = (ui.available_width() - 190.0).max(80.0);
@@ -5580,6 +5584,9 @@ impl App {
                     ui.end_row();
                 });
                 ui.add_space(4.0);
+                if cfg!(windows) && crate::xedit::is_xedit(Path::new(self.tool_edit_path.trim())) {
+                    ui.add(egui::Label::new(RichText::new("xEdit always starts in its own folder, and the launcher stays open to save what you change. The launcher sets xEdit's folders and the game itself.").small().color(theme::p().weak)).wrap());
+                }
                 ui.checkbox(&mut self.tool_edit_close, "Close the launcher when it starts");
                 if let Some(error) = &self.tool_edit_error {
                     ui.label(RichText::new(error).small().color(theme::p().bad));
@@ -5695,7 +5702,13 @@ impl App {
     fn ask_or_run_tool(&mut self, ctx: &egui::Context, index: usize) {
         let Some(tool) = self.tools.get(index) else { return };
         let game_root = self.game().map(|g| g.root);
-        let found = tools::resolved_path(&tool.path, game_root.as_deref()).is_file();
+        let path = tools::resolved_path(&tool.path, game_root.as_deref());
+        let found = path.is_file();
+        // It gets copies, so there is nothing to warn about.
+        if cfg!(windows) && found && crate::xedit::is_xedit(&path) {
+            self.open_xedit(ctx, Some(index));
+            return;
+        }
         if !found || self.tool_acks.contains(tool.path.trim()) {
             self.run_tool(ctx, index);
         } else {
@@ -6536,6 +6549,7 @@ impl App {
         ui.horizontal(|ui| {
             ui.label(RichText::new("Load order").small().color(theme::p().accent_text)).on_hover_text("Right-click a plugin. An ESM is a master and should sit above the plugins that need it.");
             ui.label(RichText::new(active.to_string()).small().color(theme::p().weak)).on_hover_text("Plugins that are enabled.");
+            self.xedit_button(ui);
             if left_out > 0 {
                 warn_mark(ui, theme::p().bad);
                 ui.label(RichText::new(format!("{left_out} left out for their masters")).small().color(theme::p().bad))
