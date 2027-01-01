@@ -601,24 +601,16 @@ impl App {
         let keys: HashSet<String> = self.plugin_home.iter().filter(|(_, owned)| *owned == &folder).map(|(key, _)| key.clone()).collect();
         let remembered = self.plugin_ticks.get(&folder).cloned();
         if let Some(home) = self.home.clone() {
-            let mut names: Vec<String> = plugins::plugins_in_tree(&home.mods().join(&folder)).into_iter().map(|(n, _)| n).collect();
+            let mods_dir = home.mods();
+            let mod_dir = fnv_install::child_ci(&mods_dir, &folder).unwrap_or_else(|| mods_dir.join(&folder));
+            let mut names: Vec<String> = plugins::plugins_in_tree(&mod_dir).into_iter().map(|(n, _)| n).collect();
             let gone = self.mod_missing.contains(&folder.to_ascii_lowercase());
             if gone {
                 names = keys.iter().cloned().collect();
             }
             if let Some(list) = &mut self.mods {
                 // A missing mod's plugins have no file: only lines already there are ticked.
-                if !gone {
-                    list.add_new(&names);
-                }
-                for entry in &mut list.entries {
-                    let key = entry.name.to_ascii_lowercase();
-                    if !names.iter().any(|n| n.eq_ignore_ascii_case(&key)) {
-                        continue;
-                    }
-                    let restore = remembered.as_ref().is_none_or(|set| set.is_empty() || set.iter().any(|n| n.eq_ignore_ascii_case(&entry.name)));
-                    entry.active = restore;
-                }
+                apply_tick_to_plugin_list(list, &names, gone, remembered.as_ref());
             }
         }
         self.mods_dirty = true;
@@ -640,7 +632,7 @@ impl App {
         }
         self.bump_mod_mutation();
         let game = self.game();
-        let mut keys_per_target: Vec<Option<HashSet<String>>> = vec![None; targets.len()];
+        let mut sets_per_target: Vec<Option<(HashSet<String>, HashSet<String>)>> = vec![None; targets.len()];
         let mut unscanned_positions = Vec::new();
         let mut unscanned_folders = Vec::new();
         for (pos, folder) in targets.iter().enumerate() {
@@ -648,7 +640,7 @@ impl App {
                 && (self.row_plugins.contains_key(folder)
                     || self.mod_missing.contains(&folder.to_ascii_lowercase()));
             if folder_scanned {
-                keys_per_target[pos] = Some(untick_plugin_keys_scanned(
+                sets_per_target[pos] = Some(untick_plugin_keys_scanned(
                     folder,
                     &self.row_plugins,
                     &self.mod_missing,
@@ -664,22 +656,31 @@ impl App {
             }
         }
         if !unscanned_folders.is_empty() {
-            let batch_keys = if let Some(home) = self.home.as_ref() {
+            let batch_sets = if let Some(home) = self.home.as_ref() {
                 untick_batch_keys_from_disk_with(home, game.as_ref(), &self.mod_rows, &unscanned_folders, |_| {})
             } else {
-                vec![HashSet::new(); unscanned_folders.len()]
+                vec![(HashSet::new(), HashSet::new()); unscanned_folders.len()]
             };
-            for (pos, keys) in unscanned_positions.into_iter().zip(batch_keys) {
-                keys_per_target[pos] = Some(keys);
+            for (pos, pair) in unscanned_positions.into_iter().zip(batch_sets) {
+                sets_per_target[pos] = Some(pair);
             }
         }
-        for (folder, keys) in targets.into_iter().zip(keys_per_target) {
-            let keys = keys.unwrap_or_default();
-            if let Some(list) = &mut self.mods {
-                // Unticking a mod unticks its plugins and leaves them in the load order.
-                let remembered = apply_untick_to_plugin_list(list, &keys);
+        let target_sets: Vec<(String, HashSet<String>, HashSet<String>)> = targets
+            .into_iter()
+            .zip(sets_per_target)
+            .map(|(folder, pair)| {
+                let (owned, to_untick) = pair.unwrap_or_default();
+                (folder, owned, to_untick)
+            })
+            .collect();
+        if let Some(list) = &mut self.mods {
+            // Remember all currently-active owned plugins (including shared ones) before
+            // unticking anything so re-enabling later never turns a shared plugin off.
+            for (folder, remembered) in apply_batch_disable_to_plugin_list(list, &target_sets) {
                 self.plugin_ticks.insert(folder, remembered);
-            } else {
+            }
+        } else {
+            for (folder, _, _) in target_sets {
                 self.plugin_ticks.insert(folder, HashSet::new());
             }
         }
@@ -1082,10 +1083,10 @@ impl App {
 
 }
 
-/// Finds the lowercase plugin names owned by a scanned mod `folder` that should be
-/// unticked when it is turned off. Starts from `row_plugins` (falling back to
-/// `plugin_home` only for a missing mod) so turning off two mods sharing a plugin
-/// always unticks it once neither remains enabled.
+/// Returns `(owned, to_untick)` lowercase plugin names for a scanned mod `folder`.
+/// `owned` starts from `row_plugins` (falling back to `plugin_home` only for a missing mod),
+/// and `to_untick` drops plugins still provided by `Data`, `overwrite/`, loose top-level files,
+/// or another enabled mod row.
 #[allow(clippy::too_many_arguments)]
 fn untick_plugin_keys_scanned(
     folder: &str,
@@ -1096,8 +1097,8 @@ fn untick_plugin_keys_scanned(
     overwrite_plugins: &HashMap<String, PathBuf>,
     loose_plugins: &HashSet<String>,
     game: Option<&GameInstall>,
-) -> HashSet<String> {
-    let mut owned: HashSet<String> = if let Some(list) = row_plugins.get(folder) {
+) -> (HashSet<String>, HashSet<String>) {
+    let owned: HashSet<String> = if let Some(list) = row_plugins.get(folder) {
         list.iter().cloned().collect()
     } else if mod_missing.contains(&folder.to_ascii_lowercase()) {
         plugin_home
@@ -1108,7 +1109,8 @@ fn untick_plugin_keys_scanned(
     } else {
         HashSet::new()
     };
-    owned.retain(|key| {
+    let mut to_untick = owned.clone();
+    to_untick.retain(|key| {
         !game.is_some_and(|g| g.data_file(key).is_some())
             && !overwrite_plugins.contains_key(key)
             && !loose_plugins.contains(key)
@@ -1119,7 +1121,7 @@ fn untick_plugin_keys_scanned(
                     && row_plugins.get(&r.name).is_some_and(|ps| ps.iter().any(|p| p == key))
             })
     });
-    owned
+    (owned, to_untick)
 }
 
 /// Reads `overwrite/`, loose top-level files in `mods/`, and every enabled non-separator
@@ -1156,8 +1158,8 @@ fn collect_active_disk_providers(
     providers
 }
 
-/// Finds the lowercase plugin names to untick for a batch of unscanned `folders` whose
-/// rows have already been switched off in `rows`, walking remaining enabled mods and
+/// Returns `(owned, to_untick)` lowercase plugin names for a batch of unscanned `folders`
+/// whose rows have already been switched off in `rows`, walking remaining enabled mods and
 /// `overwrite/` at most once for the whole batch.
 fn untick_batch_keys_from_disk_with(
     home: &EngineHome,
@@ -1165,9 +1167,9 @@ fn untick_batch_keys_from_disk_with(
     rows: &[ModRow],
     folders: &[&str],
     on_mod_visit: impl FnMut(&str),
-) -> Vec<HashSet<String>> {
+) -> Vec<(HashSet<String>, HashSet<String>)> {
     let mods_dir = home.mods();
-    let mut per_folder: Vec<HashSet<String>> = folders
+    let owned_per_folder: Vec<HashSet<String>> = folders
         .iter()
         .map(|folder| {
             let mod_dir = fnv_install::child_ci(&mods_dir, folder).unwrap_or_else(|| mods_dir.join(folder));
@@ -1177,17 +1179,21 @@ fn untick_batch_keys_from_disk_with(
                 .collect()
         })
         .collect();
-    if per_folder.iter().all(HashSet::is_empty) {
-        return per_folder;
+    if owned_per_folder.iter().all(HashSet::is_empty) {
+        return vec![(HashSet::new(), HashSet::new()); folders.len()];
     }
     let active_providers = collect_active_disk_providers(home, rows, on_mod_visit);
-    for keys in &mut per_folder {
-        keys.retain(|name| {
-            !active_providers.contains(name)
-                && !game.is_some_and(|g| g.data_file(name).is_some())
-        });
-    }
-    per_folder
+    owned_per_folder
+        .into_iter()
+        .map(|owned| {
+            let mut to_untick = owned.clone();
+            to_untick.retain(|name| {
+                !active_providers.contains(name)
+                    && !game.is_some_and(|g| g.data_file(name).is_some())
+            });
+            (owned, to_untick)
+        })
+        .collect()
 }
 
 /// Finds the lowercase plugin names owned by `folder` that should be unticked when
@@ -1204,26 +1210,72 @@ pub(in crate::app) fn untick_plugin_keys_from_disk(
     untick_batch_keys_from_disk_with(home, game, rows, &[folder], |_| {})
         .into_iter()
         .next()
+        .map(|(_, to_untick)| to_untick)
         .unwrap_or_default()
 }
 
-/// Unticks every non-`FalloutNV.esm` plugin in `list` whose lowercase name is in `keys`
-/// and returns the names that were previously active (for later restore on re-tick).
-fn apply_untick_to_plugin_list(list: &mut plugins::PluginList, keys: &HashSet<String>) -> HashSet<String> {
-    let mut remembered = HashSet::new();
+/// Remembers every currently-active owned plugin of each target (including plugins kept
+/// active by another mod, `overwrite/`, loose files, or another mod in the same batch)
+/// before unticking the union of `to_untick` sets (never touching `FalloutNV.esm`).
+fn apply_batch_disable_to_plugin_list(
+    list: &mut plugins::PluginList,
+    targets: &[(String, HashSet<String>, HashSet<String>)],
+) -> Vec<(String, HashSet<String>)> {
+    let remembered: Vec<(String, HashSet<String>)> = targets
+        .iter()
+        .map(|(folder, owned, _)| {
+            let kept: HashSet<String> = list
+                .entries
+                .iter()
+                .filter(|entry| {
+                    entry.active
+                        && !entry.name.eq_ignore_ascii_case("FalloutNV.esm")
+                        && owned.contains(&entry.name.to_ascii_lowercase())
+                })
+                .map(|entry| entry.name.clone())
+                .collect();
+            (folder.clone(), kept)
+        })
+        .collect();
+    let mut untick_union = HashSet::new();
+    for (_, _, to_untick) in targets {
+        untick_union.extend(to_untick.iter().map(String::as_str));
+    }
     for entry in &mut list.entries {
         if entry.name.eq_ignore_ascii_case("FalloutNV.esm") {
             continue;
         }
         let key = entry.name.to_ascii_lowercase();
-        if keys.contains(&key) {
-            if entry.active {
-                remembered.insert(entry.name.clone());
-            }
+        if untick_union.contains(key.as_str()) {
             entry.active = false;
         }
     }
     remembered
+}
+
+/// Adds a mod's plugins (unless missing) and re-enables remembered plugins (or all of
+/// them when nothing was remembered), never turning off a plugin that is already active.
+fn apply_tick_to_plugin_list(
+    list: &mut plugins::PluginList,
+    names: &[String],
+    gone: bool,
+    remembered: Option<&HashSet<String>>,
+) {
+    if !gone {
+        list.add_new(names);
+    }
+    for entry in &mut list.entries {
+        let key = entry.name.to_ascii_lowercase();
+        if !names.iter().any(|n| n.eq_ignore_ascii_case(&key)) {
+            continue;
+        }
+        let restore = remembered.as_ref().is_none_or(|set| {
+            set.is_empty() || set.iter().any(|n| n.eq_ignore_ascii_case(&entry.name))
+        });
+        if restore {
+            entry.active = true;
+        }
+    }
 }
 
 #[cfg(test)]
@@ -1307,7 +1359,14 @@ mod tests {
             })
             .collect(),
         };
-        let remembered = apply_untick_to_plugin_list(&mut list, &keys);
+        let remembered = apply_batch_disable_to_plugin_list(
+            &mut list,
+            &[("TargetMod".to_string(), keys.clone(), keys)],
+        )
+        .into_iter()
+        .next()
+        .unwrap()
+        .1;
         assert_eq!(
             remembered,
             HashSet::from(["Unique.esp".to_string(), "SharedOff.esp".to_string()])
@@ -1321,7 +1380,7 @@ mod tests {
         assert!(!text.contains("*SharedOff.esp"), "{text}");
         assert!(!text.contains("*Unique.esp"), "{text}");
 
-        // Without GameInstall, FalloutNV.esm is still protected by apply_untick_to_plugin_list.
+        // Without GameInstall, FalloutNV.esm is still protected by apply_batch_disable_to_plugin_list.
         let no_game_keys = untick_plugin_keys_from_disk(&home, None, &rows, "TargetMod");
         assert!(no_game_keys.contains("falloutnv.esm"));
         let mut base = plugins::PluginList {
@@ -1330,7 +1389,15 @@ mod tests {
                 active: true,
             }],
         };
-        assert!(apply_untick_to_plugin_list(&mut base, &no_game_keys).is_empty());
+        let base_rem = apply_batch_disable_to_plugin_list(
+            &mut base,
+            &[("TargetMod".to_string(), no_game_keys.clone(), no_game_keys)],
+        )
+        .into_iter()
+        .next()
+        .unwrap()
+        .1;
+        assert!(base_rem.is_empty());
         assert!(base.entries[0].active);
 
         let _ = std::fs::remove_dir_all(&root);
@@ -1368,14 +1435,14 @@ mod tests {
             }],
         };
         rows[1].on = false;
-        let keys_b = untick_plugin_keys_scanned("B", &row_plugins, &mod_missing, &plugin_home, &rows, &empty_overwrite, &empty_loose, None);
-        apply_untick_to_plugin_list(&mut list, &keys_b);
+        let (owned_b, untick_b) = untick_plugin_keys_scanned("B", &row_plugins, &mod_missing, &plugin_home, &rows, &empty_overwrite, &empty_loose, None);
+        apply_batch_disable_to_plugin_list(&mut list, &[("B".to_string(), owned_b, untick_b)]);
         assert!(list.entries[0].active, "Shared.esp must stay on while A is still on");
 
         // Turn off A (upper) next: Shared.esp must now untick even though plugin_home names B.
         rows[0].on = false;
-        let keys_a = untick_plugin_keys_scanned("A", &row_plugins, &mod_missing, &plugin_home, &rows, &empty_overwrite, &empty_loose, None);
-        apply_untick_to_plugin_list(&mut list, &keys_a);
+        let (owned_a, untick_a) = untick_plugin_keys_scanned("A", &row_plugins, &mod_missing, &plugin_home, &rows, &empty_overwrite, &empty_loose, None);
+        apply_batch_disable_to_plugin_list(&mut list, &[("A".to_string(), owned_a, untick_a)]);
         assert!(!list.entries[0].active, "Shared.esp must untick once both A and B are off");
 
         // Reverse order (A then B) also leaves Shared.esp on after A and unticks it after B.
@@ -1387,18 +1454,210 @@ mod tests {
             }],
         };
         rows2[0].on = false;
-        let keys_a2 = untick_plugin_keys_scanned("A", &row_plugins, &mod_missing, &plugin_home, &rows2, &empty_overwrite, &empty_loose, None);
-        apply_untick_to_plugin_list(&mut list2, &keys_a2);
+        let (owned_a2, untick_a2) = untick_plugin_keys_scanned("A", &row_plugins, &mod_missing, &plugin_home, &rows2, &empty_overwrite, &empty_loose, None);
+        apply_batch_disable_to_plugin_list(&mut list2, &[("A".to_string(), owned_a2, untick_a2)]);
         assert!(list2.entries[0].active, "Shared.esp must stay on while B is still on");
         rows2[1].on = false;
-        let keys_b2 = untick_plugin_keys_scanned("B", &row_plugins, &mod_missing, &plugin_home, &rows2, &empty_overwrite, &empty_loose, None);
-        apply_untick_to_plugin_list(&mut list2, &keys_b2);
+        let (owned_b2, untick_b2) = untick_plugin_keys_scanned("B", &row_plugins, &mod_missing, &plugin_home, &rows2, &empty_overwrite, &empty_loose, None);
+        apply_batch_disable_to_plugin_list(&mut list2, &[("B".to_string(), owned_b2, untick_b2)]);
         assert!(!list2.entries[0].active, "Shared.esp must untick once both A and B are off");
 
         // Missing mod absent from row_plugins still falls back to plugin_home.
         let gone_rows = vec![row("Gone", false)];
-        let gone_keys = untick_plugin_keys_scanned("Gone", &row_plugins, &mod_missing, &plugin_home, &gone_rows, &empty_overwrite, &empty_loose, None);
+        let (_, gone_keys) = untick_plugin_keys_scanned("Gone", &row_plugins, &mod_missing, &plugin_home, &gone_rows, &empty_overwrite, &empty_loose, None);
         assert_eq!(gone_keys, HashSet::from(["missing.esp".to_string()]));
+    }
+
+    #[test]
+    fn shared_plugin_stays_on_when_b_toggles_off_and_on_with_a_still_on() {
+        let root = std::env::temp_dir().join(format!(
+            "nvf-untick-shared-single-{}-{}",
+            std::process::id(),
+            uuid::Uuid::new_v4()
+        ));
+        let home = EngineHome::new(root.join("home"));
+        let mods = home.mods();
+        std::fs::create_dir_all(mods.join("A")).unwrap();
+        std::fs::write(mods.join("A").join("X.esp"), b"esp").unwrap();
+        std::fs::create_dir_all(mods.join("B")).unwrap();
+        for p in ["X.esp", "Y.esp", "Z.esp"] {
+            std::fs::write(mods.join("B").join(p), b"esp").unwrap();
+        }
+        let row = |name: &str, on: bool| ModRow {
+            name: name.into(),
+            on,
+            separator: false,
+            locked: false,
+            colour: None,
+            collapsed: false,
+        };
+        let b_names = vec!["X.esp".to_string(), "Y.esp".to_string(), "Z.esp".to_string()];
+        let is_active = |list: &plugins::PluginList, name: &str| {
+            list.entries.iter().find(|e| e.name == name).unwrap().active
+        };
+        let mk_list = || plugins::PluginList {
+            entries: [
+                ("X.esp", true),
+                ("Y.esp", true),
+                ("Z.esp", false),
+            ]
+            .into_iter()
+            .map(|(n, active)| plugins::PluginEntry { name: n.into(), active })
+            .collect(),
+        };
+
+        // 1. Scanned path: B off then on while A stays on.
+        let row_plugins = HashMap::from([
+            ("A".to_string(), vec!["x.esp".to_string()]),
+            ("B".to_string(), vec!["x.esp".to_string(), "y.esp".to_string(), "z.esp".to_string()]),
+        ]);
+        let plugin_home = HashMap::from([
+            ("x.esp".to_string(), "B".to_string()),
+            ("y.esp".to_string(), "B".to_string()),
+            ("z.esp".to_string(), "B".to_string()),
+        ]);
+        let rows = vec![row("A", true), row("B", false)];
+        let (owned_s, untick_s) = untick_plugin_keys_scanned("B", &row_plugins, &HashSet::new(), &plugin_home, &rows, &HashMap::new(), &HashSet::new(), None);
+        let mut list_s = mk_list();
+        let rem_s = apply_batch_disable_to_plugin_list(&mut list_s, &[("B".to_string(), owned_s, untick_s)])
+            .into_iter()
+            .next()
+            .unwrap()
+            .1;
+        assert!(is_active(&list_s, "X.esp"));
+        assert!(!is_active(&list_s, "Y.esp"));
+        assert!(!is_active(&list_s, "Z.esp"));
+        assert_eq!(rem_s, HashSet::from(["X.esp".to_string(), "Y.esp".to_string()]));
+        apply_tick_to_plugin_list(&mut list_s, &b_names, false, Some(&rem_s));
+        assert!(is_active(&list_s, "X.esp"));
+        assert!(is_active(&list_s, "Y.esp"));
+        assert!(!is_active(&list_s, "Z.esp"));
+
+        // 2. Pre-scan disk path: B off then on while A stays on.
+        let (owned_d, untick_d) = untick_batch_keys_from_disk_with(&home, None, &rows, &["B"], |_| {})
+            .into_iter()
+            .next()
+            .unwrap();
+        let mut list_d = mk_list();
+        let rem_d = apply_batch_disable_to_plugin_list(&mut list_d, &[("B".to_string(), owned_d, untick_d)])
+            .into_iter()
+            .next()
+            .unwrap()
+            .1;
+        assert!(is_active(&list_d, "X.esp"));
+        assert!(!is_active(&list_d, "Y.esp"));
+        assert!(!is_active(&list_d, "Z.esp"));
+        assert_eq!(rem_d, HashSet::from(["X.esp".to_string(), "Y.esp".to_string()]));
+        apply_tick_to_plugin_list(&mut list_d, &b_names, false, Some(&rem_d));
+        assert!(is_active(&list_d, "X.esp"));
+        assert!(is_active(&list_d, "Y.esp"));
+        assert!(!is_active(&list_d, "Z.esp"));
+
+        // 3. Shared with overwrite/ (no mod A): B off then on keeps X.esp and restores Y.esp.
+        std::fs::create_dir_all(home.overwrite()).unwrap();
+        std::fs::write(home.overwrite().join("X.esp"), b"esp").unwrap();
+        let rows_ovr = vec![row("B", false)];
+        let (owned_o, untick_o) = untick_batch_keys_from_disk_with(&home, None, &rows_ovr, &["B"], |_| {})
+            .into_iter()
+            .next()
+            .unwrap();
+        let mut list_o = mk_list();
+        let rem_o = apply_batch_disable_to_plugin_list(&mut list_o, &[("B".to_string(), owned_o, untick_o)])
+            .into_iter()
+            .next()
+            .unwrap()
+            .1;
+        assert!(is_active(&list_o, "X.esp"));
+        assert!(!is_active(&list_o, "Y.esp"));
+        assert!(!is_active(&list_o, "Z.esp"));
+        assert_eq!(rem_o, HashSet::from(["X.esp".to_string(), "Y.esp".to_string()]));
+        apply_tick_to_plugin_list(&mut list_o, &b_names, false, Some(&rem_o));
+        assert!(is_active(&list_o, "X.esp"));
+        assert!(is_active(&list_o, "Y.esp"));
+        assert!(!is_active(&list_o, "Z.esp"));
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn shared_plugin_restores_when_a_and_b_toggle_off_and_on_together() {
+        let root = std::env::temp_dir().join(format!(
+            "nvf-untick-shared-bulk-{}-{}",
+            std::process::id(),
+            uuid::Uuid::new_v4()
+        ));
+        let home = EngineHome::new(root.join("home"));
+        let mods = home.mods();
+        std::fs::create_dir_all(mods.join("A")).unwrap();
+        std::fs::write(mods.join("A").join("X.esp"), b"esp").unwrap();
+        std::fs::create_dir_all(mods.join("B")).unwrap();
+        std::fs::write(mods.join("B").join("X.esp"), b"esp").unwrap();
+        std::fs::write(mods.join("B").join("Y.esp"), b"esp").unwrap();
+        let row = |name: &str, on: bool| ModRow {
+            name: name.into(),
+            on,
+            separator: false,
+            locked: false,
+            colour: None,
+            collapsed: false,
+        };
+        let a_names = vec!["X.esp".to_string()];
+        let b_names = vec!["X.esp".to_string(), "Y.esp".to_string()];
+        let is_active = |list: &plugins::PluginList, name: &str| {
+            list.entries.iter().find(|e| e.name == name).unwrap().active
+        };
+        let mk_list = || plugins::PluginList {
+            entries: vec![
+                plugins::PluginEntry { name: "X.esp".into(), active: true },
+                plugins::PluginEntry { name: "Y.esp".into(), active: true },
+            ],
+        };
+        let rows = vec![row("A", false), row("B", false)];
+
+        // Scanned path.
+        let row_plugins = HashMap::from([
+            ("A".to_string(), vec!["x.esp".to_string()]),
+            ("B".to_string(), vec!["x.esp".to_string(), "y.esp".to_string()]),
+        ]);
+        let (oa, ua) = untick_plugin_keys_scanned("A", &row_plugins, &HashSet::new(), &HashMap::new(), &rows, &HashMap::new(), &HashSet::new(), None);
+        let (ob, ub) = untick_plugin_keys_scanned("B", &row_plugins, &HashSet::new(), &HashMap::new(), &rows, &HashMap::new(), &HashSet::new(), None);
+        let scanned_targets = vec![
+            ("A".to_string(), oa, ua),
+            ("B".to_string(), ob, ub),
+        ];
+
+        // Pre-scan disk path.
+        let disk_pairs = untick_batch_keys_from_disk_with(&home, None, &rows, &["A", "B"], |_| {});
+        let disk_targets = vec![
+            ("A".to_string(), disk_pairs[0].0.clone(), disk_pairs[0].1.clone()),
+            ("B".to_string(), disk_pairs[1].0.clone(), disk_pairs[1].1.clone()),
+        ];
+
+        for (label, targets) in [("scanned", scanned_targets), ("disk", disk_targets)] {
+            let mut list = mk_list();
+            let remembered: HashMap<String, HashSet<String>> =
+                apply_batch_disable_to_plugin_list(&mut list, &targets).into_iter().collect();
+            assert!(!is_active(&list, "X.esp"), "{label}");
+            assert!(!is_active(&list, "Y.esp"), "{label}");
+            assert_eq!(remembered.get("A"), Some(&HashSet::from(["X.esp".to_string()])), "{label}");
+            assert_eq!(remembered.get("B"), Some(&HashSet::from(["X.esp".to_string(), "Y.esp".to_string()])), "{label}");
+
+            // Re-enable A then B.
+            let mut ab = list.clone();
+            apply_tick_to_plugin_list(&mut ab, &a_names, false, remembered.get("A"));
+            apply_tick_to_plugin_list(&mut ab, &b_names, false, remembered.get("B"));
+            assert!(is_active(&ab, "X.esp"), "{label} A->B");
+            assert!(is_active(&ab, "Y.esp"), "{label} A->B");
+
+            // Re-enable B then A.
+            let mut ba = list;
+            apply_tick_to_plugin_list(&mut ba, &b_names, false, remembered.get("B"));
+            apply_tick_to_plugin_list(&mut ba, &a_names, false, remembered.get("A"));
+            assert!(is_active(&ba, "X.esp"), "{label} B->A");
+            assert!(is_active(&ba, "Y.esp"), "{label} B->A");
+        }
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
@@ -1454,9 +1713,9 @@ mod tests {
             |name| visits.push(name.to_string()),
         );
         assert_eq!(visits, vec!["Keep1", "Keep2"], "must walk each remaining enabled mod only once");
-        assert_eq!(out[0], HashSet::from(["p1.esp".to_string(), "shared_sel.esp".to_string()]));
-        assert_eq!(out[1], HashSet::from(["p2.esp".to_string(), "shared_sel.esp".to_string()]));
-        assert!(out[2].is_empty(), "shared_keep.esp stays active via Keep1");
+        assert_eq!(out[0].1, HashSet::from(["p1.esp".to_string(), "shared_sel.esp".to_string()]));
+        assert_eq!(out[1].1, HashSet::from(["p2.esp".to_string(), "shared_sel.esp".to_string()]));
+        assert!(out[2].1.is_empty(), "shared_keep.esp stays active via Keep1");
 
         // Disabling empty target mods performs zero remaining-mod walks.
         let mut empty_visits = 0usize;
@@ -1468,7 +1727,7 @@ mod tests {
             |_| empty_visits += 1,
         );
         assert_eq!(empty_visits, 0);
-        assert!(empty_out.iter().all(HashSet::is_empty));
+        assert!(empty_out.iter().all(|(owned, to_untick)| owned.is_empty() && to_untick.is_empty()));
 
         let _ = std::fs::remove_dir_all(&root);
     }
