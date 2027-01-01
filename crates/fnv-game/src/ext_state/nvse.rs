@@ -21,6 +21,8 @@ pub struct FieldOverrides {
     /// [`next_revision`] taken when one last changed value; 0 before any.
     pub(crate) weapon_stat_keys: std::collections::BTreeSet<(FormId, String)>,
     pub(crate) weapon_stat_rev: u64,
+    pub(crate) ammo_stat_keys: std::collections::BTreeSet<(FormId, String)>,
+    pub(crate) ammo_stat_rev: u64,
     /// The icon keys (`ICON/`, `ICO2/`) set, for [`Game::sync_world_icons`] (#9643).
     pub icon_keys: std::collections::HashSet<(FormId, String)>,
     /// [`next_revision`] at the last change of an icon key; 0 before any.
@@ -152,6 +154,9 @@ impl Game<'_> {
 
     /// Sets the session's name of `form` (SetName and its family).
     pub fn set_name_override(&mut self, form: FormId, name: String) {
+        if self.name_overrides.get(&form) != Some(&name) {
+            self.note_ammo_change(form);
+        }
         self.name_overrides.insert(form, name);
         self.names_changed();
     }
@@ -193,10 +198,19 @@ impl Default for FieldOverrides {
             weapon_model_rev: 0,
             weapon_stat_keys: std::collections::BTreeSet::new(),
             weapon_stat_rev: 0,
+            ammo_stat_keys: Default::default(),
+            ammo_stat_rev: 0,
             icon_keys: std::collections::HashSet::new(),
             icon_rev: 0,
         }
     }
+}
+
+fn is_ammo_stat_key(key: &str) -> bool {
+    matches!(key,
+        "DATA/flags" | "DATA/value" | "DATA/clip_rounds"
+        | "DAT2/projectiles_per_shot" | "DAT2/projectile" | "DAT2/weight"
+        | "DAT2/consumed_ammo" | "DAT2/consumed_percentage" | "FULL/" | "ONAM/" | "QNAM/")
 }
 
 impl FieldOverrides {
@@ -225,6 +239,10 @@ impl FieldOverrides {
         if is_wm {
             self.weapon_model_keys.insert(k.clone());
         }
+        if is_ammo_stat_key(&k.1) && self.map.get(&k) != Some(&v) {
+            self.ammo_stat_keys.insert(k.clone());
+            self.ammo_stat_rev = next_revision();
+        }
         if crate::weapon_stats::is_weapon_stat_key(&k.1) && self.map.get(&k) != Some(&v) {
             self.weapon_stat_keys.insert(k.clone());
             self.weapon_stat_rev = next_revision();
@@ -245,6 +263,9 @@ impl FieldOverrides {
 
     pub fn remove(&mut self, k: &(FormId, String)) -> Option<XVal> {
         let prev = self.map.remove(k);
+        if self.ammo_stat_keys.remove(k) {
+            self.ammo_stat_rev = next_revision();
+        }
         if self.weapon_stat_keys.remove(k) {
             self.weapon_stat_rev = next_revision();
         }

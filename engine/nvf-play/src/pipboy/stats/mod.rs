@@ -1184,7 +1184,7 @@ fn condition(p: &mut ChildSpawnerCommands, c: &mut Ctx, v: &StatsView, s: &Snaps
         spots.push((r, Spot::Limb(i)));
         if crippled(i) {
             // The bracket gives way to the word [documented: the text shows when the bar
-            // does not; hypothesis: the word, `sStatsCrippled` is not in the masters].
+            // does not; the word: observed, screen-strings-observed.md, `screens`].
             c.text(p, 2, built_in_label("sStatsCrippled"), b.x + text_x, b.y + if text_down { BAR_Y } else { 0.0 }, Align::Left, ink(i));
             continue;
         }
@@ -1286,8 +1286,8 @@ fn effects(p: &mut ChildSpawnerCommands, c: &mut Ctx, v: &mut StatsView, s: &Sna
     let first = v.top[0].min(s.effects.len());
     let th = c.line_height(2);
     if s.effects.is_empty() {
-        // [hypothesis: the words; `sStatsNoEffects` is not in the masters.]
-        c.text(p, 2, word("sStatsNoEffects", "No Effects"), STATUS.min.x + STATUS.width() / 2.0, STATUS.min.y + (STATUS.height() - th) / 2.0, Align::Centre, c.bright());
+        // [observed: screen-strings-observed.md, `screens2` noeff]
+        c.text(p, 2, built_in_label("sStatsNoEffects"), STATUS.min.x + STATUS.width() / 2.0, STATUS.min.y + (STATUS.height() - th) / 2.0, Align::Centre, c.bright());
         return;
     }
     // The list is as high as its lines [hypothesis: fitted to the owner's screenshot,

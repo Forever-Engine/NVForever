@@ -213,6 +213,19 @@ these go in one.
 - **A peer without the tag** skips it. One without the lane is sent no acts. The falling copy
   gets no steering from this tag. Whole resting poses still travel on the reliable stream.
 
+## A weapon out of the hand (#11002)
+
+| Tag | Act | What it says |
+|---|---|---|
+| 10 | disarmed | The weapon that fell out of the living NPC's hand |
+
+- The weapon on the ground is the host's and goes as any shared drop does. This act takes the
+  one in the hand off the copy: one unit leaves the copy's inventory, with nothing placed, and
+  the hand lets go. A spare stays, and what the NPC draws next is its pose's to say.
+- Told once more 0.15 s later, as a kill is; a guest takes one of the two. Lost both times, or
+  by a guest not near the NPC, the copy keeps the weapon until its pose names another.
+- Not told for the dead, whose hands each game empties itself.
+
 ## Not covered
 
 An NPC that fights a guest away from the host (`far_combat.rs`) is not drawn on

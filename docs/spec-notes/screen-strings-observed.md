@@ -1,4 +1,4 @@
-# On-screen strings seen in the running original (o39, 2026-12-03; o40, 2026-12-12; o50, 2026-12-23)
+# On-screen strings seen in the running original (o39, 2026-12-03; o40, 2026-12-12; o50, 2026-12-23; the screens still missing, 2026-12-31)
 
 Under the rule of #5560 (LEGAL.md), a word the original shows that is not in the data files
 may be used when it was seen on the original's screen in the running game. This page lists
@@ -54,6 +54,10 @@ under the title while the pointer is over that segment (placed with JIP `SetCurs
 | "Keep Distance" | `.046.wheel_11` |
 | "Open Inventory", with "Wg 17/145" under the centre | `.049.wheel_12` |
 | "Use Melee", with the weapon's name under the centre | `.052.wheel_13` |
+
+The words of the other states, seen in the bar right after pressing the button (run `cwords`,
+2026-12-31, Arcade's wheel; `tools/capture/companion_wheel`): "Be Passive", "Follow Me", "Stay
+Close" and "Use Ranged".
 
 ## Crosshair: the activation prompt and Living Anatomy
 
@@ -169,15 +173,56 @@ still write "Wg" (`menu::look::sharp_card_title`) [design].
 WG and VAL are the whole stack's: five Nuka-Colas read WG 5.00 and VAL 100, five Stimpaks
 VAL 375 (`o50b.070.aid_r2`, `.076.aid_r4`).
 
+## The screens still missing (2026-12-31, #8362)
+
+Jobs `menus7`, `screens`, `screens2`, `screens3` and `screens4`
+([the script that writes them](../../tools/capture/menu_words/README.md)), from the private
+save `nvfgsout`, English, 1280 × 720. `ShowNameMenu` and the like open a menu without its own
+occasion. **Bold** marks a word that differed from ours; ours are now the words seen,
+wherever the load order has no GMST for them.
+
+| Setting's place | The original shows | Ours was |
+|---|---|---|
+| Name box | **`Enter character name.`**, the button **`Ok`** without a key (`menus7.025.name`) | Type a name, OK |
+| Quantity box | `How many?`, **`Ok A)`**, `Cancel E)` (`screens2.017.quantity`) | OK |
+| Repair by a trader, nothing to repair | **`No items to repair`**, `Repair All (0) A)`, `Done E)` (`menus7.091.repair_none`) | Nothing to repair. |
+| Terminal, locked out | **`TERMINAL LOCKED`** over **`PLEASE CONTACT AN ADMINISTRATOR`** (`screens2`, the `hk` shots) | LOCKED OUT, Too many failed attempts |
+| Status, a limb at nothing | **`CRIPPLED`** in place of its bar (`screens.083.stats_cnd`) | Crippled |
+| Status, EFF with no effect | **`NO STATUS EFFECTS`** (`screens2.352.noeff`) | No effects |
+| Caravan, the stakes | **`Current Ante:`**, **`Total Funds:`**; **`Auto Match W)`**, `Raise A)`, `Accept F)`, `Exit R)` (`screens3.385.dar2`) | Your Bet, Funds, Match Bet |
+| Caravan, the deck | **`Caravan Deck`** without a colon, `Total Cards:`, `All Cards`, `Randomize Caravan Deck S)`, `Add W)`, `Remove A)`, **`Play Caravan F)`** (`screens3.392.dar3`) | Cards in Deck, Play |
+| Caravan, the game | **`Ante Pot:`**, `Net Total:`, **`Win/Loss:`**; `Select Card W)`, `Discard Card Q)`, **`Discard Track E)`**, **`Cancel R)`** where the setting is named for the forfeit (`screens4.051.ear4_b`) | Pot, Win / Loss, Discard Caravan, Forfeit |
+
+The prompt under the crosshair, the object placed in front of the player (`screens3`, shots
+`q_<object>_<angle>`):
+
+| Over | Line 1 | Under the name | Ours was |
+|---|---|---|---|
+| a safe, a container, a door | `E) Open` | | the same |
+| the same, locked | `E) Open` | **`[Locked - Average]`**, **`[Locked - Very Hard]`** | Locked (Average) as line 1 |
+| a door only its key opens | `E) Open` | **`[Requires Key]`** | Locked (Requires Key) |
+| a terminal still to hack | **`E) Activate`** | **`[Locked - Easy]`** | Locked (Easy) |
+| an empty container | `E) Open` | `[EMPTY]` | `[Empty]`, the owner's choice (hud.md §7), left as it is |
+| a stool | **`E) Sit`** | | Activate |
+| a sink | **`E) Activate`** | a row like an item's: `HP 2`, `Rads 0` | Drink, no row |
+| a pistol, a stimpak | `E) Take` | an item's row: `WG 3.0`, `VAL 749` for the pistol | the same words; the weight as `3` |
+| a pistol someone owns | `E) Steal`, all in red | its row, red | the same |
+| a container someone owns | `E) Open`, all in red | | the same |
+| a dead gecko | `E) Search` | | the same |
+
 **Left open, and why:**
-- The hacking screen's own words: its help box covered the terminal in both shots (`hack`,
-  `hack2`), and the job did not close it.
-- Quantity box, text entry, `sNoItemsToRepair`, Travel, Tune, the audio notes' Play and Stop:
-  not opened, or not shown with the mouse (the last four are likely a controller's hints
-  [hypothesis]).
-- Crippled limbs and "no effects" on STATS, Caravan, the Doctor's bag screen, the start menu
-  and the loading screen: not reached. A capture job runs in game loops, and the loading
-  screen has none.
+- Not in the original's PC game at all, by the menu files' own `visible` rules [documented:
+  vats_menu.xml, start_menu.xml, map_menu.xml]: `sVatsBodyPart`, `sVatsTarget`, `sVatsSelect`,
+  `sPressStart`, `sDevice` and the map page's gamepad buttons (shown only on a console or with
+  its gamepad), `sVatsAiming` (never shown). Ours stay ours.
+- The Doctor's bag screen: used from the Status page the bag healed at once, and no screen
+  came. Caravan's results (`sCaravan*Text`): no game was played to its end.
+- The loading screen's `sCurrentObjective`, `sLevelProgress` and `sVDSGPlate`: only the wheel
+  showed.
+- `Unlock (key)`, our prompt for a lock whose key the player carries: not tried.
+- The sink's `HP` and `Rads` row and the weight's one decimal are not words; not built.
+- Travel, Tune, the audio notes' Play and Stop: not shown with the mouse (likely a
+  controller's hints [hypothesis]).
 
 ## Not seen yet
 
