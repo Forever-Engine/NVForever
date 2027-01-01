@@ -591,69 +591,96 @@ impl App {
         if row.separator || row.on == on {
             return;
         }
+        if !on {
+            self.disable_mod_rows(&[index]);
+            return;
+        }
         let folder = row.name.clone();
-        self.mod_rows[index].on = on;
+        self.mod_rows[index].on = true;
         self.bump_mod_mutation();
-        if on {
-            let keys: HashSet<String> = self.plugin_home.iter().filter(|(_, owned)| *owned == &folder).map(|(key, _)| key.clone()).collect();
-            let remembered = self.plugin_ticks.get(&folder).cloned();
-            if let Some(home) = self.home.clone() {
-                let mut names: Vec<String> = plugins::plugins_in_tree(&home.mods().join(&folder)).into_iter().map(|(n, _)| n).collect();
-                let gone = self.mod_missing.contains(&folder.to_ascii_lowercase());
-                if gone {
-                    names = keys.iter().cloned().collect();
+        let keys: HashSet<String> = self.plugin_home.iter().filter(|(_, owned)| *owned == &folder).map(|(key, _)| key.clone()).collect();
+        let remembered = self.plugin_ticks.get(&folder).cloned();
+        if let Some(home) = self.home.clone() {
+            let mut names: Vec<String> = plugins::plugins_in_tree(&home.mods().join(&folder)).into_iter().map(|(n, _)| n).collect();
+            let gone = self.mod_missing.contains(&folder.to_ascii_lowercase());
+            if gone {
+                names = keys.iter().cloned().collect();
+            }
+            if let Some(list) = &mut self.mods {
+                // A missing mod's plugins have no file: only lines already there are ticked.
+                if !gone {
+                    list.add_new(&names);
                 }
-                if let Some(list) = &mut self.mods {
-                    // A missing mod's plugins have no file: only lines already there are ticked.
-                    if !gone {
-                        list.add_new(&names);
+                for entry in &mut list.entries {
+                    let key = entry.name.to_ascii_lowercase();
+                    if !names.iter().any(|n| n.eq_ignore_ascii_case(&key)) {
+                        continue;
                     }
-                    for entry in &mut list.entries {
-                        let key = entry.name.to_ascii_lowercase();
-                        if !names.iter().any(|n| n.eq_ignore_ascii_case(&key)) {
-                            continue;
-                        }
-                        let restore = remembered.as_ref().is_none_or(|set| set.is_empty() || set.iter().any(|n| n.eq_ignore_ascii_case(&entry.name)));
-                        entry.active = restore;
-                    }
+                    let restore = remembered.as_ref().is_none_or(|set| set.is_empty() || set.iter().any(|n| n.eq_ignore_ascii_case(&entry.name)));
+                    entry.active = restore;
                 }
             }
-        } else {
-            let game = self.game();
+        }
+        self.mods_dirty = true;
+        self.recompute_clashes();
+    }
+
+    fn disable_mod_rows(&mut self, indexes: &[usize]) {
+        let mut targets = Vec::new();
+        for &index in indexes {
+            if let Some(row) = self.mod_rows.get_mut(index) {
+                if !row.separator && row.on {
+                    row.on = false;
+                    targets.push(row.name.clone());
+                }
+            }
+        }
+        if targets.is_empty() {
+            return;
+        }
+        self.bump_mod_mutation();
+        let game = self.game();
+        let mut keys_per_target: Vec<Option<HashSet<String>>> = vec![None; targets.len()];
+        let mut unscanned_positions = Vec::new();
+        let mut unscanned_folders = Vec::new();
+        for (pos, folder) in targets.iter().enumerate() {
             let folder_scanned = self.notes_gen > 0
-                && (self.row_plugins.contains_key(&folder)
+                && (self.row_plugins.contains_key(folder)
                     || self.mod_missing.contains(&folder.to_ascii_lowercase()));
-            let keys: HashSet<String> = if folder_scanned {
-                let mut owned: HashSet<String> = self
-                    .plugin_home
-                    .iter()
-                    .filter(|(_, owner)| *owner == &folder)
-                    .map(|(key, _)| key.clone())
-                    .collect();
-                owned.retain(|key| {
-                    !game.as_ref().is_some_and(|g| g.data_file(key).is_some())
-                        && !self.overwrite_plugins.contains_key(key)
-                        && !self.loose_plugins.contains(key)
-                        && !self.mod_rows.iter().any(|r| {
-                            r.on
-                                && !r.separator
-                                && !r.name.eq_ignore_ascii_case(&folder)
-                                && self.row_plugins.get(&r.name).is_some_and(|ps| ps.iter().any(|p| p == key))
-                        })
-                });
-                owned
+            if folder_scanned {
+                keys_per_target[pos] = Some(untick_plugin_keys_scanned(
+                    folder,
+                    &self.row_plugins,
+                    &self.mod_missing,
+                    &self.plugin_home,
+                    &self.mod_rows,
+                    &self.overwrite_plugins,
+                    &self.loose_plugins,
+                    game.as_ref(),
+                ));
             } else {
-                self.home
-                    .as_ref()
-                    .map(|h| untick_plugin_keys_from_disk(h, game.as_ref(), &self.mod_rows, &folder))
-                    .unwrap_or_default()
+                unscanned_positions.push(pos);
+                unscanned_folders.push(folder.as_str());
+            }
+        }
+        if !unscanned_folders.is_empty() {
+            let batch_keys = if let Some(home) = self.home.as_ref() {
+                untick_batch_keys_from_disk_with(home, game.as_ref(), &self.mod_rows, &unscanned_folders, |_| {})
+            } else {
+                vec![HashSet::new(); unscanned_folders.len()]
             };
+            for (pos, keys) in unscanned_positions.into_iter().zip(batch_keys) {
+                keys_per_target[pos] = Some(keys);
+            }
+        }
+        for (folder, keys) in targets.into_iter().zip(keys_per_target) {
+            let keys = keys.unwrap_or_default();
             if let Some(list) = &mut self.mods {
                 // Unticking a mod unticks its plugins and leaves them in the load order.
                 let remembered = apply_untick_to_plugin_list(list, &keys);
-                self.plugin_ticks.insert(folder.clone(), remembered);
+                self.plugin_ticks.insert(folder, remembered);
             } else {
-                self.plugin_ticks.insert(folder.clone(), HashSet::new());
+                self.plugin_ticks.insert(folder, HashSet::new());
             }
         }
         self.mods_dirty = true;
@@ -1032,8 +1059,12 @@ impl App {
     /// ends the same way (#4589).
     pub(in crate::app) fn set_selected_mods(&mut self, on: bool) {
         let indexes: Vec<usize> = self.mod_rows.iter().enumerate().filter(|(_, r)| !r.separator && self.mod_selected.contains(&r.name)).map(|(i, _)| i).collect();
+        if !on {
+            self.disable_mod_rows(&indexes);
+            return;
+        }
         for index in indexes {
-            self.set_mod_on(index, on);
+            self.set_mod_on(index, true);
         }
     }
 
@@ -1051,50 +1082,129 @@ impl App {
 
 }
 
+/// Finds the lowercase plugin names owned by a scanned mod `folder` that should be
+/// unticked when it is turned off. Starts from `row_plugins` (falling back to
+/// `plugin_home` only for a missing mod) so turning off two mods sharing a plugin
+/// always unticks it once neither remains enabled.
+#[allow(clippy::too_many_arguments)]
+fn untick_plugin_keys_scanned(
+    folder: &str,
+    row_plugins: &HashMap<String, Vec<String>>,
+    mod_missing: &HashSet<String>,
+    plugin_home: &HashMap<String, String>,
+    rows: &[ModRow],
+    overwrite_plugins: &HashMap<String, PathBuf>,
+    loose_plugins: &HashSet<String>,
+    game: Option<&GameInstall>,
+) -> HashSet<String> {
+    let mut owned: HashSet<String> = if let Some(list) = row_plugins.get(folder) {
+        list.iter().cloned().collect()
+    } else if mod_missing.contains(&folder.to_ascii_lowercase()) {
+        plugin_home
+            .iter()
+            .filter(|(_, owner)| *owner == folder)
+            .map(|(key, _)| key.clone())
+            .collect()
+    } else {
+        HashSet::new()
+    };
+    owned.retain(|key| {
+        !game.is_some_and(|g| g.data_file(key).is_some())
+            && !overwrite_plugins.contains_key(key)
+            && !loose_plugins.contains(key)
+            && !rows.iter().any(|r| {
+                r.on
+                    && !r.separator
+                    && !r.name.eq_ignore_ascii_case(folder)
+                    && row_plugins.get(&r.name).is_some_and(|ps| ps.iter().any(|p| p == key))
+            })
+    });
+    owned
+}
+
+/// Reads `overwrite/`, loose top-level files in `mods/`, and every enabled non-separator
+/// mod folder once, returning all lowercase plugin names still served on disk.
+fn collect_active_disk_providers(
+    home: &EngineHome,
+    rows: &[ModRow],
+    mut on_mod_visit: impl FnMut(&str),
+) -> HashSet<String> {
+    let mut providers = HashSet::new();
+    for (name, _) in plugins::plugins_in_tree(&home.overwrite()) {
+        providers.insert(name.to_ascii_lowercase());
+    }
+    let mods_dir = home.mods();
+    if let Ok(entries) = std::fs::read_dir(&mods_dir) {
+        for entry in entries.flatten() {
+            if entry.path().is_file() {
+                if let Some(name) = entry.file_name().to_str() {
+                    providers.insert(name.to_ascii_lowercase());
+                }
+            }
+        }
+    }
+    for row in rows {
+        if !row.on || row.separator {
+            continue;
+        }
+        on_mod_visit(&row.name);
+        let mod_dir = fnv_install::child_ci(&mods_dir, &row.name).unwrap_or_else(|| mods_dir.join(&row.name));
+        for (name, _) in plugins::plugins_in_tree(&mod_dir) {
+            providers.insert(name.to_ascii_lowercase());
+        }
+    }
+    providers
+}
+
+/// Finds the lowercase plugin names to untick for a batch of unscanned `folders` whose
+/// rows have already been switched off in `rows`, walking remaining enabled mods and
+/// `overwrite/` at most once for the whole batch.
+fn untick_batch_keys_from_disk_with(
+    home: &EngineHome,
+    game: Option<&GameInstall>,
+    rows: &[ModRow],
+    folders: &[&str],
+    on_mod_visit: impl FnMut(&str),
+) -> Vec<HashSet<String>> {
+    let mods_dir = home.mods();
+    let mut per_folder: Vec<HashSet<String>> = folders
+        .iter()
+        .map(|folder| {
+            let mod_dir = fnv_install::child_ci(&mods_dir, folder).unwrap_or_else(|| mods_dir.join(folder));
+            plugins::plugins_in_tree(&mod_dir)
+                .into_iter()
+                .map(|(n, _)| n.to_ascii_lowercase())
+                .collect()
+        })
+        .collect();
+    if per_folder.iter().all(HashSet::is_empty) {
+        return per_folder;
+    }
+    let active_providers = collect_active_disk_providers(home, rows, on_mod_visit);
+    for keys in &mut per_folder {
+        keys.retain(|name| {
+            !active_providers.contains(name)
+                && !game.is_some_and(|g| g.data_file(name).is_some())
+        });
+    }
+    per_folder
+}
+
 /// Finds the lowercase plugin names owned by `folder` that should be unticked when
 /// the folder is turned off before the first full scan has populated `plugin_home`.
 /// Plugins still provided by the game `Data` folder, a loose file at the top of
 /// `mods/`, `overwrite/`, or another enabled mod row are left out.
+#[cfg(test)]
 pub(in crate::app) fn untick_plugin_keys_from_disk(
     home: &EngineHome,
     game: Option<&GameInstall>,
     rows: &[ModRow],
     folder: &str,
 ) -> HashSet<String> {
-    let mods_dir = home.mods();
-    let mod_dir = fnv_install::child_ci(&mods_dir, folder).unwrap_or_else(|| mods_dir.join(folder));
-    let mut keys: HashSet<String> = plugins::plugins_in_tree(&mod_dir)
+    untick_batch_keys_from_disk_with(home, game, rows, &[folder], |_| {})
         .into_iter()
-        .map(|(n, _)| n.to_ascii_lowercase())
-        .collect();
-    if keys.is_empty() {
-        return keys;
-    }
-    let overwrite_plugins: HashSet<String> = plugins::plugins_in_tree(&home.overwrite())
-        .into_iter()
-        .map(|(n, _)| n.to_ascii_lowercase())
-        .collect();
-    keys.retain(|name| {
-        !game.is_some_and(|g| g.data_file(name).is_some())
-            && !fnv_install::child_ci(&mods_dir, name).is_some_and(|p| p.is_file())
-            && !overwrite_plugins.contains(name)
-    });
-    if keys.is_empty() {
-        return keys;
-    }
-    for row in rows {
-        if !row.on || row.separator || row.name.eq_ignore_ascii_case(folder) {
-            continue;
-        }
-        let other_dir = fnv_install::child_ci(&mods_dir, &row.name).unwrap_or_else(|| mods_dir.join(&row.name));
-        for (name, _) in plugins::plugins_in_tree(&other_dir) {
-            keys.remove(&name.to_ascii_lowercase());
-        }
-        if keys.is_empty() {
-            break;
-        }
-    }
-    keys
+        .next()
+        .unwrap_or_default()
 }
 
 /// Unticks every non-`FalloutNV.esm` plugin in `list` whose lowercase name is in `keys`
@@ -1222,6 +1332,143 @@ mod tests {
         };
         assert!(apply_untick_to_plugin_list(&mut base, &no_game_keys).is_empty());
         assert!(base.entries[0].active);
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn shared_plugin_unticks_when_both_owning_mods_turn_off_in_either_order() {
+        let row = |name: &str, on: bool| ModRow {
+            name: name.into(),
+            on,
+            separator: false,
+            locked: false,
+            colour: None,
+            collapsed: false,
+        };
+        let row_plugins = HashMap::from([
+            ("A".to_string(), vec!["shared.esp".to_string()]),
+            ("B".to_string(), vec!["shared.esp".to_string()]),
+        ]);
+        // `plugin_home` names only the lowest row (`B`).
+        let plugin_home = HashMap::from([
+            ("shared.esp".to_string(), "B".to_string()),
+            ("missing.esp".to_string(), "Gone".to_string()),
+        ]);
+        let mod_missing = HashSet::from(["gone".to_string()]);
+        let empty_overwrite = HashMap::new();
+        let empty_loose = HashSet::new();
+
+        // Turn off B (lower) first: Shared.esp stays on because A is still on.
+        let mut rows = vec![row("A", true), row("B", true)];
+        let mut list = plugins::PluginList {
+            entries: vec![plugins::PluginEntry {
+                name: "Shared.esp".into(),
+                active: true,
+            }],
+        };
+        rows[1].on = false;
+        let keys_b = untick_plugin_keys_scanned("B", &row_plugins, &mod_missing, &plugin_home, &rows, &empty_overwrite, &empty_loose, None);
+        apply_untick_to_plugin_list(&mut list, &keys_b);
+        assert!(list.entries[0].active, "Shared.esp must stay on while A is still on");
+
+        // Turn off A (upper) next: Shared.esp must now untick even though plugin_home names B.
+        rows[0].on = false;
+        let keys_a = untick_plugin_keys_scanned("A", &row_plugins, &mod_missing, &plugin_home, &rows, &empty_overwrite, &empty_loose, None);
+        apply_untick_to_plugin_list(&mut list, &keys_a);
+        assert!(!list.entries[0].active, "Shared.esp must untick once both A and B are off");
+
+        // Reverse order (A then B) also leaves Shared.esp on after A and unticks it after B.
+        let mut rows2 = vec![row("A", true), row("B", true)];
+        let mut list2 = plugins::PluginList {
+            entries: vec![plugins::PluginEntry {
+                name: "Shared.esp".into(),
+                active: true,
+            }],
+        };
+        rows2[0].on = false;
+        let keys_a2 = untick_plugin_keys_scanned("A", &row_plugins, &mod_missing, &plugin_home, &rows2, &empty_overwrite, &empty_loose, None);
+        apply_untick_to_plugin_list(&mut list2, &keys_a2);
+        assert!(list2.entries[0].active, "Shared.esp must stay on while B is still on");
+        rows2[1].on = false;
+        let keys_b2 = untick_plugin_keys_scanned("B", &row_plugins, &mod_missing, &plugin_home, &rows2, &empty_overwrite, &empty_loose, None);
+        apply_untick_to_plugin_list(&mut list2, &keys_b2);
+        assert!(!list2.entries[0].active, "Shared.esp must untick once both A and B are off");
+
+        // Missing mod absent from row_plugins still falls back to plugin_home.
+        let gone_rows = vec![row("Gone", false)];
+        let gone_keys = untick_plugin_keys_scanned("Gone", &row_plugins, &mod_missing, &plugin_home, &gone_rows, &empty_overwrite, &empty_loose, None);
+        assert_eq!(gone_keys, HashSet::from(["missing.esp".to_string()]));
+    }
+
+    #[test]
+    fn bulk_untick_before_first_scan_walks_remaining_enabled_mods_once() {
+        let root = std::env::temp_dir().join(format!(
+            "nvf-untick-batch-{}-{}",
+            std::process::id(),
+            uuid::Uuid::new_v4()
+        ));
+        let home = EngineHome::new(root.join("home"));
+        let mods = home.mods();
+        let overwrite = home.overwrite();
+        std::fs::create_dir_all(&overwrite).unwrap();
+        std::fs::write(overwrite.join("ovr.esp"), b"esp").unwrap();
+        for (folder, files) in [
+            ("Sel1", &["p1.esp", "shared_sel.esp", "ovr.esp"][..]),
+            ("Sel2", &["p2.esp", "shared_sel.esp"][..]),
+            ("Sel3", &["shared_keep.esp"][..]),
+            ("Empty1", &[][..]),
+            ("Empty2", &[][..]),
+            ("Keep1", &["shared_keep.esp"][..]),
+            ("Keep2", &["other.esp"][..]),
+        ] {
+            let dir = mods.join(folder);
+            std::fs::create_dir_all(&dir).unwrap();
+            for f in files {
+                std::fs::write(dir.join(f), b"esp").unwrap();
+            }
+        }
+        let row = |name: &str, on: bool| ModRow {
+            name: name.into(),
+            on,
+            separator: false,
+            locked: false,
+            colour: None,
+            collapsed: false,
+        };
+        let rows = vec![
+            row("Sel1", false),
+            row("Sel2", false),
+            row("Sel3", false),
+            row("Empty1", false),
+            row("Empty2", false),
+            row("Keep1", true),
+            row("Keep2", true),
+        ];
+        let mut visits = Vec::new();
+        let out = untick_batch_keys_from_disk_with(
+            &home,
+            None,
+            &rows,
+            &["Sel1", "Sel2", "Sel3"],
+            |name| visits.push(name.to_string()),
+        );
+        assert_eq!(visits, vec!["Keep1", "Keep2"], "must walk each remaining enabled mod only once");
+        assert_eq!(out[0], HashSet::from(["p1.esp".to_string(), "shared_sel.esp".to_string()]));
+        assert_eq!(out[1], HashSet::from(["p2.esp".to_string(), "shared_sel.esp".to_string()]));
+        assert!(out[2].is_empty(), "shared_keep.esp stays active via Keep1");
+
+        // Disabling empty target mods performs zero remaining-mod walks.
+        let mut empty_visits = 0usize;
+        let empty_out = untick_batch_keys_from_disk_with(
+            &home,
+            None,
+            &rows,
+            &["Empty1", "Empty2"],
+            |_| empty_visits += 1,
+        );
+        assert_eq!(empty_visits, 0);
+        assert!(empty_out.iter().all(HashSet::is_empty));
 
         let _ = std::fs::remove_dir_all(&root);
     }
