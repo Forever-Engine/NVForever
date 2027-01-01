@@ -338,7 +338,10 @@ fn guest_checkpoint_return(g: &mut Game, ctx: &Ctx, from: FormId) -> bool {
         return false;
     }
     if g.coop_checked.contains_key(&from) {
-        g.coop_check_out_at_way_out(from);
+        let n = g.coop_check_out_at_way_out(from);
+        if n > 0 {
+            tracing::info!("co-op: the checkpoint {from} gives this player's own back by its own script: {n} item(s)");
+        }
         return true;
     }
     g.is_strip_container(from) || ctx.self_ref.and_then(|r| g.ref_script(r)).is_some_and(|s| g.coop_services().checkpoints.contains(&s))
