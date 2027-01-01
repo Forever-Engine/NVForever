@@ -428,10 +428,10 @@ impl ModTableState {
         self.widths.get(&col).copied().filter(|w| w.is_finite() && *w > 0.0).unwrap_or(spec.default_w).clamp(spec.min_w, spec.max_w)
     }
 
-    /// Updates `col`'s width, rejecting non-finite/non-positive values and clamping to
-    /// `[spec.min_w, spec.max_w]`. Returns whether the width changed.
+    /// Updates `col`'s width, rejecting non-finite values and clamping to `[spec.min_w, spec.max_w]`.
+    /// Returns whether the width changed.
     pub fn set_width(&mut self, col: ModCol, w: f32) -> bool {
-        if !w.is_finite() || w <= 0.0 {
+        if !w.is_finite() {
             return false;
         }
         let spec = col.spec();
@@ -550,7 +550,10 @@ impl ModRowCache {
         for (i, row) in rows.iter().enumerate() {
             if row.separator {
                 active_sep = Some(i);
-                summaries.push(ModRowSummary { compat_rank: 8, ..ModRowSummary::default() });
+                summaries.push(ModRowSummary {
+                    compat_rank: nvf_settings_layout::mod_runtime::CompatStatus::Untested.severity_rank(),
+                    ..ModRowSummary::default()
+                });
             } else {
                 let (joined_tags, missing_folder, folder_kind, clash_counts, compat_rank, compat_badge, compat_search_text, plugin_count) = lookup(i, row);
                 if let Some(sep_idx) = active_sep {
@@ -625,8 +628,9 @@ fn compare_rows(a: usize, b: usize, rows: &[ModLine], cache: &ModRowCache, sort:
             (ca.0 + ca.1, ca.1, ca.0).cmp(&(cb.0 + cb.1, cb.1, cb.0))
         }
         ModCol::Compat => {
-            let ra = sa.map_or(8, |s| s.compat_rank);
-            let rb = sb.map_or(8, |s| s.compat_rank);
+            let untested = nvf_settings_layout::mod_runtime::CompatStatus::Untested.severity_rank();
+            let ra = sa.map_or(untested, |s| s.compat_rank);
+            let rb = sb.map_or(untested, |s| s.compat_rank);
             ra.cmp(&rb).then_with(|| cmp_ascii_ci(sa.map_or("", |s| s.compat_badge.as_str()), sb.map_or("", |s| s.compat_badge.as_str())))
         }
         ModCol::Priority => sa.and_then(|s| s.priority).cmp(&sb.and_then(|s| s.priority)),
@@ -703,6 +707,8 @@ pub struct TableRenderOut {
     pub rendered_range: Range<usize>,
     #[cfg_attr(not(test), allow(dead_code))]
     pub picker_rect: Rect,
+    /// Viewport rect of the scrollable body, used to clip drag-and-drop insertion indicators.
+    pub body_rect: Rect,
 }
 
 /// Renders a sticky header with clickable sort titles, drag-to-resize edges (persisting only on
@@ -752,6 +758,9 @@ pub fn render_virtual_table(
             };
             let title = format!("{}{arrow}", spec.label);
             let cell_resp = ui.interact(cell_rect, ui.scope_id().with(("mod-hdr", spec.id)), Sense::click());
+            cell_resp.context_menu(|ui| {
+                column_picker_contents(ui, state, &mut actions);
+            });
             if cell_resp.clicked() {
                 let next = cycle_sort(state.sort, col);
                 if next != state.sort {
@@ -814,6 +823,7 @@ pub fn render_virtual_table(
     }
 
     let mut rendered_range = 0..0;
+    let mut body_rect = Rect::NOTHING;
     ui.scope(|ui| {
         // Set zero vertical spacing *before* `show_rows` so egui's row_height_with_spacing matches
         // `ROW_STRIDE` exactly (otherwise `jump_scroll_y` drifts by `row * item_spacing.y`).
@@ -834,13 +844,19 @@ pub fn render_virtual_table(
                 );
             }
         });
-        state.scroll_x = out.state.clamped_offset().x;
+        body_rect = out.inner_rect;
+        let next_scroll_x = out.state.clamped_offset().x;
+        if (next_scroll_x - scroll_x).abs() > 0.5 {
+            ui.ctx().request_repaint();
+        }
+        state.scroll_x = next_scroll_x;
     });
 
     TableRenderOut {
         actions,
         rendered_range,
         picker_rect,
+        body_rect,
     }
 }
 
@@ -883,12 +899,13 @@ mod tests {
     }
 
     fn sample_cache(rows: &[ModLine]) -> ModRowCache {
+        use nvf_settings_layout::mod_runtime::CompatStatus;
         ModRowCache::rebuild(rows, |_, row| match row.name.as_str() {
-            "Zeta" => ("ui, core".into(), false, "Textures", (2, 1), 7, "Verified".into(), "ok".into(), 1),
-            "Alpha" => ("patch".into(), true, "Meshes", (0, 3), 2, "Partial (DLL)".into(), "warn".into(), 0),
-            "Beta" => ("enb".into(), false, "Audio", (1, 0), 0, "Out of scope".into(), "d3d9".into(), 2),
-            "Gamma" => ("ui".into(), false, "Meshes", (0, 0), 8, "Untested".into(), String::new(), 1),
-            _ => (String::new(), false, "", (0, 0), 8, String::new(), String::new(), 0),
+            "Zeta" => ("ui, core".into(), false, "Textures", (2, 1), CompatStatus::Verified.severity_rank(), "Verified".into(), "ok".into(), 1),
+            "Alpha" => ("patch".into(), true, "Meshes", (0, 3), CompatStatus::Partial.severity_rank(), "Partial (DLL)".into(), "warn".into(), 0),
+            "Beta" => ("enb".into(), false, "Audio", (1, 0), CompatStatus::OutOfScope.severity_rank(), "Out of scope".into(), "d3d9".into(), 2),
+            "Gamma" => ("ui".into(), false, "Meshes", (0, 0), CompatStatus::Untested.severity_rank(), "Untested".into(), String::new(), 1),
+            _ => (String::new(), false, "", (0, 0), CompatStatus::Untested.severity_rank(), String::new(), String::new(), 0),
         })
     }
 
@@ -898,7 +915,7 @@ mod tests {
         let cache = sample_cache(&rows);
         let vis = visible_indices(&rows, true, |_, _| true);
         let order = display_order(&rows, &cache, &vis, Some(ModSort { col: ModCol::Compat, desc: false }));
-        // Beta (0 Out of scope), Alpha (2 Partial), Zeta (7 Verified), Gamma (8 Untested)
+        // Beta (0 Out of scope), Alpha (2 Partial), Zeta (8 Verified), Gamma (9 Untested)
         assert_eq!(order, vec![4, 2, 1, 5]);
         let rev = display_order(&rows, &cache, &vis, Some(ModSort { col: ModCol::Compat, desc: true }));
         assert_eq!(rev, vec![5, 1, 2, 4]);
@@ -955,8 +972,10 @@ mod tests {
 
         assert!(!st.set_width(ModCol::Tags, f32::NAN));
         assert!(!st.set_width(ModCol::Tags, f32::INFINITY));
-        assert!(!st.set_width(ModCol::Tags, -5.0));
+        assert!(st.set_width(ModCol::Tags, -5.0));
+        assert_eq!(st.width(ModCol::Tags), ModCol::Tags.spec().min_w);
         assert!(!st.set_width(ModCol::Tags, 0.0));
+        assert_eq!(st.width(ModCol::Tags), ModCol::Tags.spec().min_w);
 
         assert_eq!(sanitize_ini_value("a\r\nb\0c"), "abc");
         let injected = apply_launcher_keys("[Launcher]\nModsSplit=55\n", &[(MODS_COLS_KEY, "name\n[Evil]\nX=1")]);
@@ -1233,5 +1252,21 @@ mod tests {
         out.drop_without_applying_deltas();
         let range = res_jump2.unwrap().rendered_range;
         assert!(range.contains(&1500), "expected jump range {range:?} to contain row 1500");
+    }
+
+    #[test]
+    fn set_width_clamps_non_positive_finite_values_and_defaults_compat_rank_to_untested() {
+        let mut st = ModTableState::default();
+        assert!(st.set_width(ModCol::Compat, -50.0));
+        assert_eq!(st.width(ModCol::Compat), ModCol::Compat.spec().min_w);
+        assert!(!st.set_width(ModCol::Compat, f32::NAN));
+        assert_eq!(st.width(ModCol::Compat), ModCol::Compat.spec().min_w);
+
+        let rows = vec![ModLine::divider("Group")];
+        let cache = ModRowCache::rebuild(&rows, |_, _| unreachable!());
+        assert_eq!(
+            cache.rows[0].compat_rank,
+            nvf_settings_layout::mod_runtime::CompatStatus::Untested.severity_rank()
+        );
     }
 }

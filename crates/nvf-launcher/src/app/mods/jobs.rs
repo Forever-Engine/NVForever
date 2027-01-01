@@ -1,6 +1,7 @@
 //! Unified cancellable background job state and progress strip for the Mods page
 //! (`#7235`, `#6923`; scan/script-check architecture co-authored with `@jojokengly`, `#10194`).
 
+use std::path::PathBuf;
 use std::sync::mpsc::Receiver;
 use std::sync::Arc;
 use std::time::Instant;
@@ -20,6 +21,8 @@ pub(in crate::app) struct ModScanJob {
     pub started: Instant,
     pub started_gen: u64,
     pub started_rows_key: u64,
+    pub home_root: PathBuf,
+    pub game_data: Option<PathBuf>,
 }
 
 /// Active off-thread `fnvtool ext connections` script check job.

@@ -42,6 +42,7 @@ impl App {
 
     pub(in crate::app) fn start_mod_scan(&mut self, show_summary: bool) {
         let Some(home) = self.home.clone() else { return };
+        self.fnvtool_available = None;
         self.jobs.cancel_mod_scan();
         self.auto_scan = None;
         self.auto_wanted = false;
@@ -50,6 +51,8 @@ impl App {
         let started_gen = self.mod_mutation_gen;
         let started_rows_key = scan::mod_rows_key(&rows);
         let game = self.game();
+        let home_root = home.root.clone();
+        let game_data = game.as_ref().map(|g| g.data.clone());
         let progress = Arc::new(scan::ScanProgress::default());
         progress.total.store(names.len(), std::sync::atomic::Ordering::Relaxed);
         progress.set_phase("Listing mod folders…");
@@ -66,6 +69,8 @@ impl App {
             started: std::time::Instant::now(),
             started_gen,
             started_rows_key,
+            home_root,
+            game_data,
         });
     }
 
@@ -76,14 +81,29 @@ impl App {
                 let show_summary = job.show_summary;
                 let started_gen = job.started_gen;
                 let started_rows_key = job.started_rows_key;
+                let job_home_root = job.home_root.clone();
+                let job_game_data = job.game_data.clone();
                 let elapsed_ms = job.started.elapsed().as_millis();
                 self.jobs.mod_scan = None;
-                if self.scan_is_obsolete(started_gen, started_rows_key) {
-                    self.start_mod_scan(show_summary);
-                    return;
-                }
+                // Check explicit user cancellation first so a cancelled scan is never restarted
+                // just because the user clicked a row afterwards.
                 if scanned.cancelled {
                     self.message = Some(("Mod folder scan cancelled.".into(), false));
+                    return;
+                }
+                // Discard silently if the user switched home or game folder mid-scan.
+                if self.home.as_ref().map(|h| &h.root) != Some(&job_home_root)
+                    || self.game().map(|g| g.data) != job_game_data
+                {
+                    return;
+                }
+                // Do not mutate `mod_rows` underneath active index-based UI state.
+                if self.auto_refresh_blocked() {
+                    self.auto_wanted = true;
+                    return;
+                }
+                if self.scan_is_obsolete(started_gen, started_rows_key) {
+                    self.start_mod_scan(show_summary);
                     return;
                 }
                 let present = scanned.present.take();
@@ -335,9 +355,13 @@ impl App {
 
     pub(in crate::app) fn invalidate_stale_script_scan(&mut self) {
         let fp = self.script_scan_fingerprint();
-        if self.script_scan_fp.is_some_and(|prev| prev != fp) {
+        let running_fp = self.jobs.script_scan.as_ref().map(|j| j.started_fingerprint);
+        let (clear_cached, cancel_job) = script_scan_invalidation(fp, self.script_scan_fp, running_fp);
+        if clear_cached {
             self.script_scan_results.clear();
             self.script_scan_fp = None;
+        }
+        if cancel_job {
             self.jobs.cancel_script_scan();
         }
     }
@@ -407,6 +431,12 @@ impl App {
             .as_ref()
             .map(|l| l.entries.iter().filter(|e| e.active).map(|e| e.name.to_ascii_lowercase()).collect())
             .unwrap_or_default();
+        if let Some(only) = &only_plugins {
+            if !active_order.is_empty() && only.iter().all(|p| !active_order.iter().any(|a| a == p)) {
+                self.message = Some(("The selected mod(s) have no active plugins to check.".into(), false));
+                return;
+            }
+        }
 
         self.jobs.cancel_script_scan();
         let started_fingerprint = self.script_scan_fingerprint();
@@ -418,7 +448,12 @@ impl App {
         std::thread::spawn(move || {
             let sources = master_sources(mods_dir.as_deref(), &rows_snapshot, &data_snapshot);
             let plugin_paths: Vec<PathBuf> = if active_order.is_empty() {
-                sources.into_values().collect()
+                let mut names: Vec<String> = sources
+                    .values()
+                    .filter_map(|p| p.file_name().and_then(|n| n.to_str()).map(str::to_string))
+                    .collect();
+                plugins::sort_plugins(&mut names);
+                names.iter().filter_map(|n| sources.get(&n.to_ascii_lowercase()).cloned()).collect()
             } else {
                 active_order.iter().filter_map(|k| sources.get(k).cloned()).collect()
             };
@@ -675,11 +710,11 @@ impl App {
         let is_base: Vec<bool> = list.entries.iter().map(|e| e.name.eq_ignore_ascii_case("FalloutNV.esm")).collect();
         let fixed = is_base.iter().take_while(|b| **b).count();
         let mut moved: Option<(usize, usize)> = None;
+        let mut toggled = false;
         let mut menu: Option<PluginAct> = None;
         egui::ScrollArea::both().id_salt("plugin-rows").auto_shrink([false, false]).show(ui, |ui| {
             let mut rects = Vec::with_capacity(n);
             let mut last_esm = false;
-            let mut toggled = false;
             for &i in &view {
                 let e = &mut list.entries[i];
                 if !find.is_empty() && !e.name.to_ascii_lowercase().contains(&find) {
@@ -757,7 +792,18 @@ impl App {
                             if !present.is_empty() && !present.contains(&key) {
                                 ui.label(RichText::new("missing").small().color(theme::p().bad));
                             }
-                            if let Some(have) = folders.get(&key).filter(|v| v.len() > 1) {
+                            if self.overwrite_plugins.contains_key(&key) {
+                                if let Some(have) = folders.get(&key).filter(|v| !v.is_empty()) {
+                                    let lost: Vec<&str> = have.iter().map(String::as_str).collect();
+                                    let skipped = if lost.len() == 1 {
+                                        format!("The copy in {} is skipped.", lost[0])
+                                    } else {
+                                        format!("The copies in these mods are skipped: {}.", lost.join(", "))
+                                    };
+                                    ui.label(RichText::new("The copy in Overwrite is used.").small().color(theme::p().good));
+                                    ui.label(RichText::new(skipped).small().color(theme::p().bad)).on_hover_text(lost.iter().map(|loser| note_files(&self.folder_files, loser, &e.name)).collect::<Vec<_>>().join("\n"));
+                                }
+                            } else if let Some(have) = folders.get(&key).filter(|v| v.len() > 1) {
                                 if let Some(win) = have.last() {
                                     let lost: Vec<&str> = have[..have.len() - 1].iter().map(String::as_str).collect();
                                     let skipped = if lost.len() == 1 {
@@ -871,8 +917,6 @@ impl App {
                     }
                     row.on = homes.iter().any(|(plugin, folder)| folder == &row.name && active_now.contains(plugin));
                 }
-                let rows: Vec<(String, bool)> = self.mod_rows.iter().map(|r| (r.name.clone(), r.on)).collect();
-                self.clashes = clash_notes(&rows, &self.folder_files);
             }
             if !find.is_empty() || only_folder.is_some() || sorted {
                 return;
@@ -903,10 +947,17 @@ impl App {
                 }
             }
         });
+        let did_move = moved.is_some();
         if let Some((from, to)) = moved {
             let e = list.entries.remove(from);
             list.entries.insert(to, e);
             self.mods_dirty = true;
+        }
+        if toggled || did_move {
+            self.bump_mod_mutation();
+            self.recompute_clashes();
+            self.recompute_compat();
+            self.invalidate_stale_script_scan();
         }
         if let Some(origin) = open_at {
             self.open_origin(&origin);
@@ -1143,4 +1194,24 @@ impl App {
         self.refresh_plugin_notes();
     }
 
+}
+
+/// Returns `(clear_cached_results, cancel_running_job)` when the script-scan fingerprint changes.
+fn script_scan_invalidation(current_fp: u64, cached_fp: Option<u64>, running_fp: Option<u64>) -> (bool, bool) {
+    let clear_cached = cached_fp.is_some_and(|prev| prev != current_fp);
+    let cancel_job = clear_cached || running_fp.is_some_and(|started| started != current_fp);
+    (clear_cached, cancel_job)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::script_scan_invalidation;
+
+    #[test]
+    fn script_scan_invalidation_cancels_first_run_in_flight_job() {
+        assert_eq!(script_scan_invalidation(2, None, Some(1)), (false, true));
+        assert_eq!(script_scan_invalidation(1, None, Some(1)), (false, false));
+        assert_eq!(script_scan_invalidation(2, Some(1), Some(1)), (true, true));
+        assert_eq!(script_scan_invalidation(1, Some(1), None), (false, false));
+    }
 }

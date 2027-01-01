@@ -51,8 +51,9 @@ come from MO2; its code does not. Only this page changes.
   also collapse or expand every separator at once, the ones a filter hides too; whether
   each one is collapsed is kept in the lock file beside the list (`mod-locks.txt`, or a
   profile's `locks.txt`), not in the list itself.
-- **Search.** The search box matches name, type, tag and note. A filter list beside it
-  picks All, On, Off, Conflicts or Has plugin.
+- **Search.** The search box matches name, type, tag, note and compatibility summary/details.
+  A **Filters (N)** popover beside it combines state, content, compatibility and tag filters
+  (AND across groups, OR within a group) with removable active filter chips above the list.
 - **Tabs.**
   - Plugins: the load order and backups. Each row shows its mod index in hex, counted only
     over the plugins that load (on, found, readable and not left out for their masters), as the form IDs in a

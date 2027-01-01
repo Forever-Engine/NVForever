@@ -584,7 +584,10 @@ fn lock_mods(mods: &Path, wait: std::time::Duration) -> Result<Option<ModsLock>,
 /// (`fnv_install::plugins::not_a_mod_folder`, #7235 M0 follow-up).
 pub fn install_name(raw: &str) -> Result<String, String> {
     let name = clean_name(raw)?;
-    if fnv_install::plugins::not_a_mod_folder(&name) {
+    if name.to_ascii_lowercase().ends_with("_separator") {
+        return Err(format!("{name} ends with _separator, which is reserved for mod list separators. Pick another name."));
+    }
+    if fnv_install::plugins::not_a_mod_folder(&name) || fnv_install::plugins::skip_plugin_dir(&name) {
         return Err(format!("{name} is a name the game uses for its own folders in the mods folder. Pick another name."));
     }
     Ok(name)
@@ -592,7 +595,7 @@ pub fn install_name(raw: &str) -> Result<String, String> {
 
 fn default_install_name(raw: &str) -> Option<String> {
     let name = clean_name(raw).ok()?;
-    if !fnv_install::plugins::not_a_mod_folder(&name) {
+    if !fnv_install::plugins::not_a_mod_folder(&name) && !fnv_install::plugins::skip_plugin_dir(&name) {
         return Some(name);
     }
     install_name(&format!("{name} Mod")).ok()
@@ -4727,10 +4730,12 @@ mod tests {
 
     #[test]
     fn install_name_refuses_reserved_and_separator_folders() {
-        for bad in ["Config", "config", "Sound", "GameRoot", "NVSE", "fomod", "Meshes", "Textures", "Foo_separator"] {
+        for bad in ["Config", "config", "Sound", "GameRoot", "NVSE", "fomod", "Meshes", "Textures"] {
             let err = install_name(bad).unwrap_err();
             assert!(err.contains("game uses for its own folders"), "{bad}: {err}");
         }
+        let sep_err = install_name("Foo_separator").unwrap_err();
+        assert!(sep_err.contains("reserved for mod list separators"), "Foo_separator: {sep_err}");
         assert_eq!(install_name("My Mod"), Ok("My Mod".to_string()));
         assert_eq!(install_name("Config Mod"), Ok("Config Mod".to_string()));
     }
@@ -4742,15 +4747,16 @@ mod tests {
         std::fs::create_dir_all(&src).unwrap();
         std::fs::create_dir_all(&mods).unwrap();
         std::fs::write(src.join("a.esp"), b"").unwrap();
-        for bad in ["Config", "Sound", "Foo_separator"] {
-            assert!(place_tree(&mods, bad, &src).unwrap_err().contains("game uses for its own folders"));
-            assert!(replace_tree(&mods, bad, &src, &recycle).unwrap_err().contains("game uses for its own folders"));
+        for bad in ["Config", "Sound", "target", "foo.mohidden", "Textures.", "CON", "NUL.txt", "COM1"] {
+            assert!(place_tree(&mods, bad, &src).is_err(), "{bad} must be refused by place_tree");
+            assert!(replace_tree(&mods, bad, &src, &recycle).is_err(), "{bad} must be refused by replace_tree");
             let plan = Plan { name: bad.into(), root: src.clone(), items: Vec::new(), temp: None };
-            assert!(place_plan(&mods, &plan).unwrap_err().contains("game uses for its own folders"));
+            assert!(place_plan(&mods, &plan).is_err(), "{bad} must be refused by place_plan");
             let tree = ManFile { name: "src".into(), dir: true, checked: true, children: Vec::new() };
-            assert!(place_manual(&mods, bad, &src, &tree).unwrap_err().contains("game uses for its own folders"));
+            assert!(place_manual(&mods, bad, &src, &tree).is_err(), "{bad} must be refused by place_manual");
             assert!(!mods.join(bad).exists(), "{bad} must not be created");
         }
+        assert!(install_name("Foo_separator").unwrap_err().contains("reserved for mod list separators"));
         // Auto-derived default names avoid reserved names.
         let xml = r#"<config><moduleName>Config</moduleName><installSteps><installStep name="S"><optionalFileGroups><group name="G" type="SelectAny"><plugins><plugin name="P"><description>d</description><typeDescriptor><type name="Optional"/></typeDescriptor></plugin></plugins></group></optionalFileGroups></installStep></installSteps></config>"#;
         let empty = || FactsInput { active: HashSet::new(), present: HashSet::new(), paths: HashSet::new() };

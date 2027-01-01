@@ -2,7 +2,7 @@
 //! launcher window gets focus back (#8196). The scan reads files and changes nothing; the page
 //! takes its result on the UI thread, so the list on screen stays until the new one is ready.
 
-use super::{clash_notes, conflict_counts, data_plugin_files, loose_plugin_files, mod_file_keys, top_level_names, App, Clash, ModRow, Page};
+use super::{clash_notes, conflict_counts, data_plugin_files, loose_plugin_files, mod_file_keys_cancellable, top_level_names, App, Clash, ModRow, Page};
 use crate::mod_select::ModSelection;
 use fnv_install::{guard_write, plugins, write_whole, EngineHome, GameInstall};
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -200,12 +200,37 @@ pub(crate) fn scan_with_progress_and_rows(
     }
     for (name, read) in all.into_iter().zip(reads) {
         let key = name.to_ascii_lowercase();
-        let Some(Read { files, top_level, kind, note, source, listed, stamps, plugin_paths }) = read else {
-            let kept: Vec<String> = recorded.get(&key).into_iter().flatten().cloned().collect();
-            add(&|h| (&key, &kept).hash(h));
-            out.gone.insert(key, kept);
-            continue;
+        let read = match read {
+            FolderRead::Ok(r) => r,
+            FolderRead::Missing => {
+                let kept: Vec<String> = recorded.get(&key).into_iter().flatten().cloned().collect();
+                add(&|h| (&key, &kept).hash(h));
+                out.gone.insert(key, kept);
+                continue;
+            }
+            FolderRead::Unreadable => {
+                // Keep unreadable on-disk folders out of `out.gone` so they are not falsely
+                // reported as missing; record an empty file list instead.
+                let kept: Vec<String> = recorded.get(&key).into_iter().flatten().cloned().collect();
+                for plug in &kept {
+                    seen_present.insert(plug.clone());
+                }
+                add(&|h| (&key, "unreadable", &kept).hash(h));
+                out.folders.insert(
+                    name,
+                    Folder {
+                        files: Vec::new(),
+                        top_level: Vec::new(),
+                        kind: "",
+                        note: String::new(),
+                        source: None,
+                        plugins: kept,
+                    },
+                );
+                continue;
+            }
         };
+        let Read { files, top_level, kind, note, source, listed, stamps, plugin_paths } = read;
         for plug in &listed {
             seen_present.insert(plug.clone());
         }
@@ -346,11 +371,39 @@ struct Read {
     plugin_paths: Vec<(String, PathBuf)>,
 }
 
-/// Reads one folder: `None` when it cannot be listed (the row's folder is gone).
-fn read_folder(home: &EngineHome, mods: &std::path::Path, name: &str) -> Option<Read> {
+/// Outcome of reading a single mod folder. Distinguishes a folder that is truly absent on disk
+/// (`Missing`) from one that exists but cannot be opened (`Unreadable`, e.g. `PermissionDenied`).
+#[derive(Debug, PartialEq)]
+enum FolderRead {
+    Ok(Read),
+    Unreadable,
+    Missing,
+}
+
+impl FolderRead {
+    #[cfg(test)]
+    fn ok(self) -> Option<Read> {
+        match self {
+            Self::Ok(r) => Some(r),
+            Self::Unreadable | Self::Missing => None,
+        }
+    }
+}
+
+/// Reads one folder, distinguishing `NotFound` from permission/IO errors.
+fn read_folder_cancellable(home: &EngineHome, mods: &std::path::Path, name: &str, cancel: Option<&AtomicBool>) -> FolderRead {
     let folder = mods.join(name);
-    std::fs::read_dir(&folder).ok()?;
-    let files = mod_file_keys(&folder);
+    if let Err(e) = std::fs::read_dir(&folder) {
+        return if e.kind() == std::io::ErrorKind::NotFound {
+            FolderRead::Missing
+        } else {
+            FolderRead::Unreadable
+        };
+    }
+    let files = mod_file_keys_cancellable(&folder, cancel);
+    if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
+        return FolderRead::Unreadable;
+    }
     let top_level = top_level_names(&folder);
     let kind = if folder.is_symlink() { "linked" } else { crate::modlist::folder_type(&files, &top_level) };
     let note = std::fs::read_to_string(home.root.join("mod-meta").join(name).join("note.txt")).unwrap_or_default();
@@ -360,18 +413,24 @@ fn read_folder(home: &EngineHome, mods: &std::path::Path, name: &str) -> Option<
     stamped.sort();
     let (listed, stamps) = stamped.into_iter().unzip();
     plugin_paths.sort_by_key(|(_, path)| path.components().count());
-    Some(Read { files, top_level, kind, note, source, listed, stamps, plugin_paths })
+    FolderRead::Ok(Read { files, top_level, kind, note, source, listed, stamps, plugin_paths })
+}
+
+#[cfg(test)]
+fn read_folder(home: &EngineHome, mods: &std::path::Path, name: &str) -> Option<Read> {
+    read_folder_cancellable(home, mods, name, None).ok()
 }
 
 #[cfg(test)]
 fn read_folders(home: &EngineHome, mods: &std::path::Path, names: &[String]) -> Vec<Option<Read>> {
-    read_folders_with_progress(home, mods, names, None)
+    read_folders_with_progress(home, mods, names, None).into_iter().map(FolderRead::ok).collect()
 }
 
-fn read_folders_with_progress(home: &EngineHome, mods: &std::path::Path, names: &[String], progress: Option<&ScanProgress>) -> Vec<Option<Read>> {
+fn read_folders_with_progress(home: &EngineHome, mods: &std::path::Path, names: &[String], progress: Option<&ScanProgress>) -> Vec<FolderRead> {
+    let cancel = progress.map(|p| &p.cancel);
     let workers = std::thread::available_parallelism().map_or(4, |n| n.get()).clamp(2, 8).min(names.len().max(1));
     let next = AtomicUsize::new(0);
-    let slots: Vec<Mutex<Option<Option<Read>>>> = names.iter().map(|_| Mutex::new(None)).collect();
+    let slots: Vec<Mutex<Option<FolderRead>>> = names.iter().map(|_| Mutex::new(None)).collect();
     std::thread::scope(|scope| {
         for _ in 0..workers {
             scope.spawn(|| loop {
@@ -383,7 +442,7 @@ fn read_folders_with_progress(home: &EngineHome, mods: &std::path::Path, names: 
                 if let Some(p) = progress {
                     p.set_current(name);
                 }
-                let read = read_folder(home, mods, name);
+                let read = read_folder_cancellable(home, mods, name, cancel);
                 if let Ok(mut slot) = slots[i].lock() {
                     *slot = Some(read);
                 }
@@ -396,7 +455,7 @@ fn read_folders_with_progress(home: &EngineHome, mods: &std::path::Path, names: 
     if progress.is_some_and(ScanProgress::is_cancelled) {
         return Vec::new();
     }
-    slots.into_iter().zip(names).map(|(slot, name)| slot.into_inner().ok().flatten().unwrap_or_else(|| read_folder(home, mods, name))).collect()
+    slots.into_iter().zip(names).map(|(slot, name)| slot.into_inner().ok().flatten().unwrap_or_else(|| read_folder_cancellable(home, mods, name, cancel))).collect()
 }
 
 /// A mod's install source as the table's tooltip shows it.
@@ -559,7 +618,7 @@ impl App {
     /// Why a refresh by itself waits: the game or an install runs, or the player is in the
     /// middle of something that points at a row by its place (a drag, a rename, a removal, a
     /// separator, a profile deletion), or the home folder is being copied.
-    fn auto_refresh_blocked(&self) -> bool {
+    pub(in crate::app) fn auto_refresh_blocked(&self) -> bool {
         self.child.is_some()
             || self.bench.is_some()
             || self.install_job.is_some()
@@ -1000,6 +1059,39 @@ mod tests {
         assert!(!s.gone.contains_key("foo"), "the folder is there, in another case");
         assert_eq!(s.folders["Foo"].plugins, ["Foo.esp"]);
         assert!(s.covers("foo"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn mod_file_keys_cancellable_stops_when_cancelled() {
+        let (home, root) = home("cancel-walk");
+        let dir = home.mods().join("ModA");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("a.esp"), b"TES4").unwrap();
+        let flag = AtomicBool::new(true);
+        assert!(super::mod_file_keys_cancellable(&dir, Some(&flag)).is_empty());
+        flag.store(false, Ordering::Relaxed);
+        assert_eq!(super::mod_file_keys_cancellable(&dir, Some(&flag)), vec!["a.esp"]);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn unreadable_mod_folder_is_not_classified_as_missing() {
+        use std::os::unix::fs::PermissionsExt;
+        // Skip when running as root (euid 0 ignores chmod 000).
+        if std::fs::read_to_string("/proc/self/status").is_ok_and(|s| s.lines().any(|l| l.starts_with("Uid:\t0\t"))) {
+            return;
+        }
+        let (home, root) = home("unreadable");
+        let dir = home.mods().join("LockedMod");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("locked.esp"), b"TES4").unwrap();
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o000)).unwrap();
+        let s = scan(&home, None, &["LockedMod".to_string()], false);
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(!s.gone.contains_key("lockedmod"), "existing unreadable folder must not be marked missing");
+        assert!(s.folders.contains_key("LockedMod"));
         let _ = std::fs::remove_dir_all(&root);
     }
 }

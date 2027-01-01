@@ -51,12 +51,18 @@ pub(in crate::app) fn fold_mark(ui: &mut egui::Ui, folded: bool) -> egui::Respon
     resp
 }
 
-/// One fixed-width cell of the mod table.
+/// One fixed-width, clipped cell of the mod table.
 pub(in crate::app) fn mod_cell(ui: &mut egui::Ui, width: f32, add: impl FnOnce(&mut egui::Ui)) {
-    ui.allocate_ui_with_layout(Vec2::new(width, 18.0), Layout::left_to_right(Align::Center), |ui| {
-        ui.set_width(width);
-        add(ui);
-    });
+    let (cell_rect, _) = ui.allocate_exact_size(Vec2::new(width, 18.0), Sense::hover());
+    ui.scope_builder(
+        egui::UiBuilder::new()
+            .max_rect(cell_rect)
+            .layout(Layout::left_to_right(Align::Center)),
+        |ui| {
+            ui.set_clip_rect(cell_rect.intersect(ui.clip_rect()));
+            add(ui);
+        },
+    );
 }
 
 
@@ -161,7 +167,7 @@ impl App {
                     }
                     (a.status.severity_rank(), a.badge.clone(), extra)
                 }
-                None => (8, "Untested".into(), String::new()),
+                None => (nvf_settings_layout::mod_runtime::CompatStatus::Untested.severity_rank(), "Untested".into(), String::new()),
             };
             (joined_tags, missing_folder, kind, (wins, loses), rank, badge, search_text, plugins)
         });
@@ -370,23 +376,37 @@ impl App {
                                         for &(col, w) in col_widths {
                                             mod_cell(ui, w, |ui| match col {
                                                 crate::mods_table::ModCol::Name => {
-                                                    let label = ui.add(egui::Label::new(RichText::new(&name).strong()).truncate());
-                                                    if let Some(from) = &source {
-                                                        label.on_hover_text(from.clone());
-                                                    }
-                                                    if locked {
-                                                        lock_mark(ui, theme::p().weak).on_hover_text("Locked: a drag leaves this row where it is.");
-                                                    }
-                                                    if summary.missing_folder {
-                                                        ui.label(RichText::new("missing").small().color(theme::p().bad))
-                                                            .on_hover_text("This mod's folder is not in the mods folder. It keeps its place and its plugins' places until you remove it.");
-                                                    } else if !warning.is_empty() {
-                                                        let why = if warning == "empty" { "This folder is empty." } else { "This folder has no game files." };
-                                                        warn_mark(ui, theme::p().bad).on_hover_text(why);
-                                                    }
-                                                    if shown {
-                                                        ui.label(RichText::new("clicked plugin").small().color(theme::p().accent_text))
-                                                            .on_hover_text("The plugin you clicked is in this mod.");
+                                                    // Keep compact status badges anchored on the right so long names truncate
+                                                    // into the remaining width without overflowing into adjacent columns.
+                                                    let has_badge = locked || summary.missing_folder || !warning.is_empty() || shown;
+                                                    if has_badge {
+                                                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                                            if shown {
+                                                                ui.label(RichText::new("clicked plugin").small().color(theme::p().accent_text))
+                                                                    .on_hover_text("The plugin you clicked is in this mod.");
+                                                            }
+                                                            if summary.missing_folder {
+                                                                ui.label(RichText::new("missing").small().color(theme::p().bad))
+                                                                    .on_hover_text("This mod's folder is not in the mods folder. It keeps its place and its plugins' places until you remove it.");
+                                                            } else if !warning.is_empty() {
+                                                                let why = if warning == "empty" { "This folder is empty." } else { "This folder has no game files." };
+                                                                warn_mark(ui, theme::p().bad).on_hover_text(why);
+                                                            }
+                                                            if locked {
+                                                                lock_mark(ui, theme::p().weak).on_hover_text("Locked: a drag leaves this row where it is.");
+                                                            }
+                                                            ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                                                                let label = ui.add(egui::Label::new(RichText::new(&name).strong()).truncate());
+                                                                if let Some(from) = &source {
+                                                                    label.on_hover_text(from.clone());
+                                                                }
+                                                            });
+                                                        });
+                                                    } else {
+                                                        let label = ui.add(egui::Label::new(RichText::new(&name).strong()).truncate());
+                                                        if let Some(from) = &source {
+                                                            label.on_hover_text(from.clone());
+                                                        }
                                                     }
                                                 }
                                                 crate::mods_table::ModCol::Type => {
@@ -399,7 +419,7 @@ impl App {
                                                             _ => "",
                                                         };
                                                         let colour = if summary.folder_kind == "linked" { theme::p().gold } else { theme::p().weak };
-                                                        ui.label(RichText::new(summary.folder_kind).small().color(colour)).on_hover_text(why);
+                                                        ui.add(egui::Label::new(RichText::new(summary.folder_kind).small().color(colour)).truncate()).on_hover_text(why);
                                                     }
                                                 }
                                                 crate::mods_table::ModCol::Tags => {
@@ -417,13 +437,7 @@ impl App {
                                                 }
                                                 crate::mods_table::ModCol::Compat => {
                                                     if !summary.compat_badge.is_empty() {
-                                                        let colour = match summary.compat_rank {
-                                                            0 | 1 => theme::p().bad,
-                                                            2 | 3 => theme::p().gold,
-                                                            4 => theme::p().accent_text,
-                                                            5 | 7 => theme::p().winner,
-                                                            _ => theme::p().weak,
-                                                        };
+                                                        let colour = super::compat_tab::status_color_for_rank(summary.compat_rank);
                                                         let tip = if summary.compat_search_text.is_empty() {
                                                             summary.compat_badge.clone()
                                                         } else {
@@ -520,10 +534,17 @@ impl App {
                     let gap = crate::mods_table::drag_gap_to_canonical(&display_indices, n, pos.y, origin_y, crate::mods_table::ROW_STRIDE);
                     let slot = display_indices.iter().position(|&idx| idx == gap).unwrap_or(display_indices.len());
                     let indicator_y = origin_y + slot as f32 * crate::mods_table::ROW_STRIDE;
-                    ui.painter().line_segment(
-                        [egui::pos2(list_left_x, indicator_y), egui::pos2(list_right_x, indicator_y)],
-                        Stroke::new(2.0, theme::p().gold),
-                    );
+                    let body_clip = out.body_rect.intersect(ui.clip_rect());
+                    if indicator_y >= body_clip.top() - 1.0 && indicator_y <= body_clip.bottom() + 1.0 {
+                        let x0 = list_left_x.max(body_clip.left());
+                        let x1 = list_right_x.min(body_clip.right());
+                        if x1 > x0 {
+                            ui.painter().with_clip_rect(body_clip).line_segment(
+                                [egui::pos2(x0, indicator_y), egui::pos2(x1, indicator_y)],
+                                Stroke::new(2.0, theme::p().gold),
+                            );
+                        }
+                    }
                     ctx.request_repaint();
                     if !ctx.input(|inp| inp.pointer.any_down()) {
                         self.mod_drag = None;
@@ -864,8 +885,10 @@ impl App {
         self.drag_undo = Some(prior);
         self.mod_rows = next;
         self.mod_drag = None;
+        self.bump_mod_mutation();
         self.mods_dirty = true;
         self.recompute_clashes();
+        self.recompute_compat();
     }
 
     pub(in crate::app) fn open_mod_folder(&mut self, index: usize) {
@@ -984,8 +1007,10 @@ impl App {
     pub(in crate::app) fn undo_last_drag(&mut self) {
         if let Some(rows) = self.drag_undo.take() {
             self.mod_rows = rows;
+            self.bump_mod_mutation();
             self.mods_dirty = true;
             self.recompute_clashes();
+            self.recompute_compat();
         }
     }
 

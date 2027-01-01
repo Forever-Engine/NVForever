@@ -196,7 +196,7 @@ fn run_script_scan_batch(
         .arg("--schema")
         .arg(schema_fnv);
     for name in selected_plugins {
-        cmd.arg("--plugin").arg(name);
+        cmd.arg(format!("--plugin={name}"));
     }
     cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
     #[cfg(windows)]
@@ -205,9 +205,51 @@ fn run_script_scan_batch(
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         cmd.creation_flags(CREATE_NO_WINDOW);
     }
-    let output = cmd.output().map_err(|e| format!("failed to run {}: {e}", fnvtool.display()))?;
-    if !output.status.success() {
-        let err = String::from_utf8_lossy(&output.stderr).trim().to_string();
+    let mut child = cmd.spawn().map_err(|e| format!("failed to run {}: {e}", fnvtool.display()))?;
+    // Drain stdout and stderr on helper threads so large JSON output cannot fill the OS pipe
+    // buffer and deadlock while we poll `try_wait()` for cancellation.
+    let stdout_pipe = child.stdout.take();
+    let stderr_pipe = child.stderr.take();
+    let stdout_reader = std::thread::spawn(move || {
+        use std::io::Read;
+        let mut buf = Vec::new();
+        if let Some(mut pipe) = stdout_pipe {
+            let _ = pipe.read_to_end(&mut buf);
+        }
+        buf
+    });
+    let stderr_reader = std::thread::spawn(move || {
+        use std::io::Read;
+        let mut buf = Vec::new();
+        if let Some(mut pipe) = stderr_pipe {
+            let _ = pipe.read_to_end(&mut buf);
+        }
+        buf
+    });
+    let status = loop {
+        if cancel.load(Ordering::Relaxed) {
+            let _ = child.kill();
+            let _ = child.wait();
+            let _ = stdout_reader.join();
+            let _ = stderr_reader.join();
+            return Ok(HashMap::new());
+        }
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) => std::thread::sleep(std::time::Duration::from_millis(25)),
+            Err(e) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                let _ = stdout_reader.join();
+                let _ = stderr_reader.join();
+                return Err(format!("failed waiting for {}: {e}", fnvtool.display()));
+            }
+        }
+    };
+    let stdout = stdout_reader.join().unwrap_or_default();
+    let stderr = stderr_reader.join().unwrap_or_default();
+    if !status.success() {
+        let err = String::from_utf8_lossy(&stderr).trim().to_string();
         if selected_plugins.len() > 1 && err.contains("limit exceeded") {
             let mid = selected_plugins.len() / 2;
             let mut merged = run_script_scan_batch(fnvtool, schema_fnv, data_dir, list_path, &selected_plugins[..mid], cancel)?;
@@ -217,10 +259,10 @@ fn run_script_scan_batch(
             }
             return Ok(merged);
         }
-        let detail = if err.is_empty() { format!("exit code {:?}", output.status.code()) } else { err };
+        let detail = if err.is_empty() { format!("exit code {:?}", status.code()) } else { err };
         return Err(format!("fnvtool ext connections failed: {detail}"));
     }
-    parse_connections_json(&output.stdout)
+    parse_connections_json(&stdout)
 }
 
 fn create_temp_load_order_file(plugin_paths: &[PathBuf]) -> Result<(PathBuf, TempFileGuard), String> {
@@ -388,6 +430,12 @@ fn summary_counts_each_status_separately() {
     assert_eq!(counts, [1; STATUS_PILLS.len()]);
 }
 
+/// Replaces control characters (including `\r`, `\n`, `\0`) with spaces and trims the field so
+/// report lines cannot be injected or broken by unusual mod names or messages.
+fn sanitize_report_field(s: &str) -> String {
+    s.chars().map(|c| if c.is_control() { ' ' } else { c }).collect::<String>().trim().to_string()
+}
+
 /// Formats a sanitized plain-text/Markdown compatibility summary for `Copy report` (zero personal
 /// filesystem paths or game content).
 pub(crate) fn format_compat_report(entries: &[(String, &ModAssessment)]) -> String {
@@ -401,7 +449,12 @@ pub(crate) fn format_compat_report(entries: &[(String, &ModAssessment)]) -> Stri
     if !sorted.is_empty() {
         out.push_str("\n## Issues & Overlaps\n\n");
         for (name, a) in sorted {
-            out.push_str(&format!("- **{name}** [{}]: {}\n", a.badge, a.summary));
+            out.push_str(&format!(
+                "- **{}** [{}]: {}\n",
+                sanitize_report_field(name),
+                sanitize_report_field(&a.badge),
+                sanitize_report_field(&a.summary),
+            ));
         }
     }
     out
@@ -518,5 +571,23 @@ mod tests {
         assert!(report.contains("- Verified: 1"));
         assert!(report.contains("**BadInjector** [Out of scope]"));
         assert!(!report.contains("**GoodMod**"));
+    }
+
+    #[test]
+    fn format_compat_report_strips_control_characters() {
+        let bad = ModAssessment {
+            status: CompatStatus::ScriptIssues,
+            badge: "Missing\n(2)".into(),
+            summary: "Bad\r\nline\0tail".into(),
+            details: Vec::new(),
+            binaries: Vec::new(),
+        };
+        let report = format_compat_report(&[("Evil\n- **Fake**".into(), &bad)]);
+        assert!(!report.contains('\r'));
+        assert!(!report.contains('\0'));
+        let issue_lines: Vec<&str> = report.lines().filter(|l| l.starts_with("- **")).collect();
+        assert_eq!(issue_lines.len(), 1, "report must not allow newline injection: {report:?}");
+        assert!(issue_lines[0].contains("Missing (2)"));
+        assert!(issue_lines[0].contains("Bad  line tail"));
     }
 }

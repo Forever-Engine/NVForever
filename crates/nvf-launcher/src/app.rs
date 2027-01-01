@@ -423,6 +423,8 @@ pub struct App {
     script_scan_results: HashMap<String, nvf_settings_layout::mod_runtime::ScriptScanRow>,
     /// Fingerprint for which `script_scan_results` was computed.
     script_scan_fp: Option<u64>,
+    /// Cached result of checking whether sibling `fnvtool` exists for the current `exe` path.
+    fnvtool_available: Option<(Option<PathBuf>, bool)>,
     /// Active status filter pill inside the right-pane `Compat` tab.
     compat_tab_filter: Option<nvf_settings_layout::mod_runtime::CompatStatus>,
     /// What each mod folder holds: data, game-root or both (`modlist::folder_type`), or
@@ -1163,6 +1165,7 @@ impl App {
             mod_compat: HashMap::new(),
             script_scan_results: HashMap::new(),
             script_scan_fp: None,
+            fnvtool_available: None,
             compat_tab_filter: None,
             folder_types: HashMap::new(),
             mod_notes: HashMap::new(),
@@ -2948,13 +2951,35 @@ pub(crate) fn shared_paths_text(clashes: &HashMap<String, Vec<Clash>>, name: &st
     lines.join("\n")
 }
 
+/// Hard limits for recursive mod-folder walks so huge or deeply nested trees cannot hang or OOM.
+const MAX_MOD_WALK_DEPTH: usize = 32;
+const MAX_MOD_WALK_ENTRIES: usize = 100_000;
+
 pub(crate) fn mod_file_keys(folder: &Path) -> Vec<String> {
+    mod_file_keys_cancellable(folder, None)
+}
+
+pub(crate) fn mod_file_keys_cancellable(folder: &Path, cancel: Option<&std::sync::atomic::AtomicBool>) -> Vec<String> {
     let root = if folder.join("Data").is_dir() { folder.join("Data") } else { folder.to_path_buf() };
     let mut out = Vec::new();
-    let mut stack = vec![root.clone()];
-    while let Some(dir) = stack.pop() {
+    let mut stack = vec![(root.clone(), 0usize)];
+    let mut visited = 0usize;
+    while let Some((dir, depth)) = stack.pop() {
+        if depth > MAX_MOD_WALK_DEPTH || visited >= MAX_MOD_WALK_ENTRIES {
+            continue;
+        }
+        if cancel.is_some_and(|c| c.load(std::sync::atomic::Ordering::Relaxed)) {
+            return Vec::new();
+        }
         let Ok(rd) = std::fs::read_dir(&dir) else { continue };
         for entry in rd.flatten() {
+            visited += 1;
+            if visited.is_multiple_of(256) && cancel.is_some_and(|c| c.load(std::sync::atomic::Ordering::Relaxed)) {
+                return Vec::new();
+            }
+            if visited > MAX_MOD_WALK_ENTRIES {
+                break;
+            }
             // The type comes with the listing: one question to the disk per entry, not two.
             let Ok(kind) = entry.file_type() else { continue };
             if kind.is_symlink() {
@@ -2962,7 +2987,9 @@ pub(crate) fn mod_file_keys(folder: &Path) -> Vec<String> {
             }
             let path = entry.path();
             if kind.is_dir() {
-                stack.push(path);
+                if depth < MAX_MOD_WALK_DEPTH {
+                    stack.push((path, depth + 1));
+                }
                 continue;
             }
             let Ok(rel) = path.strip_prefix(&root) else { continue };
@@ -4928,6 +4955,22 @@ impl App {
             }
             self.mods = Some(plugins::PluginList { entries });
         }
+        // Clear index-based and cross-profile UI state so dialogs, undo, and filters never leak
+        // across profiles.
+        self.mod_rename = None;
+        self.mod_recycle = None;
+        self.drag_undo = None;
+        self.mod_drag = None;
+        self.mods_drag = None;
+        self.mod_selected.clear();
+        self.plugin_only_folder = None;
+        self.mod_note_for = None;
+        self.tags_for = None;
+        self.sep_colour_for = None;
+        self.separator_at = None;
+        self.separator_edit = None;
+        self.mod_jump_target = None;
+        self.compat_tab_filter = None;
         self.bump_mod_mutation();
         self.mods_dirty = true;
         self.start_mod_scan(false);
@@ -5224,6 +5267,7 @@ impl App {
             || name.starts_with('.')
             || name.ends_with('.')
             || name == ".."
+            || crate::mod_archive::is_windows_reserved_name(name)
             || name.chars().any(|c| c.is_control() || matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|'));
         if bad {
             Err("That name cannot be used.".into())
@@ -5238,6 +5282,12 @@ impl App {
     fn rename_mod_dir(mods: &Path, from: &str, to: &str) -> Result<(), String> {
         let from = Self::one_name(from)?;
         let to = Self::one_name(to)?;
+        if to.to_ascii_lowercase().ends_with("_separator") {
+            return Err(format!("{to} ends with _separator, which is reserved for mod list separators. Pick another name."));
+        }
+        if plugins::not_a_mod_folder(&to) || plugins::skip_plugin_dir(&to) {
+            return Err(format!("{to} is a name the game uses for its own folders in the mods folder. Pick another name."));
+        }
         if from.eq_ignore_ascii_case(&to) {
             return Err("That is already the name.".into());
         }
@@ -8578,6 +8628,21 @@ mod overwrite_mod_tests {
         assert!(!dest2.exists());
         assert_eq!(std::fs::read(overwrite.join("GameRoot/settings.txt")).unwrap(), b"stay");
 
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn rename_and_one_name_refuse_reserved_and_non_mod_names() {
+        let root = std::env::temp_dir().join(format!("nvf-rename-m0-{}", std::process::id()));
+        let mods = root.join("mods");
+        std::fs::create_dir_all(mods.join("ValidMod")).unwrap();
+        for bad in ["CON", "NUL.txt", "COM1", "Textures.", "foo."] {
+            assert!(App::one_name(bad).is_err(), "one_name must reject {bad}");
+        }
+        for bad in ["Textures", "GameRoot", "Config", "Foo_separator", "target", "mod.mohidden", "CON"] {
+            assert!(App::rename_mod_dir(&mods, "ValidMod", bad).is_err(), "rename_mod_dir must reject {bad}");
+        }
+        assert!(mods.join("ValidMod").is_dir());
         let _ = std::fs::remove_dir_all(&root);
     }
 }

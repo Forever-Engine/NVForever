@@ -245,20 +245,25 @@ pub fn data_plugins(game: &GameInstall) -> Result<Vec<String>, InstallError> {
 /// A folder a plugin search does not enter: a hidden one, a `.mohidden` folder
 /// (case-insensitive, #7235), the game's asset folders (`meshes`, `textures` and the like),
 /// and an installer's (`fomod`, `optional`, `docs`).
-fn skip_plugin_dir(name: &str) -> bool {
+pub fn skip_plugin_dir(name: &str) -> bool {
     let n = name.to_ascii_lowercase();
     n.starts_with('.') || n.ends_with(".mohidden") || matches!(n.as_str(), "meshes" | "textures" | "sound" | "music" | "video" | "menus" | "interface" | "scripts" | "facegen" | "shaders" | "lodsettings" | "trees" | "materials" | "distantlod" | "lsdata" | "fomod" | "meta" | "optional" | "docs" | "source" | "__macosx" | "target")
 }
+
+/// Hard cap on visited directory entries during plugin discovery so huge or
+/// branching-cycle mod folders cannot hang or exhaust memory.
+const MAX_PLUGIN_WALK_ENTRIES: usize = 100_000;
 
 /// Collect plugin files under `dir`. `depth` is how many folders are left to enter.
 /// A link is followed. A folder already seen is not entered again.
 fn walk_plugins(dir: &Path, depth: u8, out: &mut Vec<(String, PathBuf)>) {
     let mut seen = std::collections::HashSet::new();
-    walk_plugins_seen(dir, depth, out, &mut seen);
+    let mut visited = 0usize;
+    walk_plugins_seen(dir, depth, out, &mut seen, &mut visited);
 }
 
-fn walk_plugins_seen(dir: &Path, depth: u8, out: &mut Vec<(String, PathBuf)>, seen: &mut std::collections::HashSet<PathBuf>) {
-    if depth == 0 {
+fn walk_plugins_seen(dir: &Path, depth: u8, out: &mut Vec<(String, PathBuf)>, seen: &mut std::collections::HashSet<PathBuf>, visited: &mut usize) {
+    if depth == 0 || *visited >= MAX_PLUGIN_WALK_ENTRIES {
         return;
     }
     let key = std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
@@ -268,6 +273,10 @@ fn walk_plugins_seen(dir: &Path, depth: u8, out: &mut Vec<(String, PathBuf)>, se
     let Ok(rd) = std::fs::read_dir(dir) else { return };
     let mut dirs = Vec::new();
     for entry in rd.flatten() {
+        *visited += 1;
+        if *visited > MAX_PLUGIN_WALK_ENTRIES {
+            break;
+        }
         let path = entry.path();
         let Some(name) = path.file_name().and_then(|n| n.to_str()) else { continue };
         if path.is_dir() {
@@ -279,7 +288,10 @@ fn walk_plugins_seen(dir: &Path, depth: u8, out: &mut Vec<(String, PathBuf)>, se
         }
     }
     for child in dirs {
-        walk_plugins_seen(&child, depth - 1, out, seen);
+        if *visited >= MAX_PLUGIN_WALK_ENTRIES {
+            break;
+        }
+        walk_plugins_seen(&child, depth - 1, out, seen, visited);
     }
 }
 
@@ -316,7 +328,8 @@ fn walk_plugins_side_by_side(dir: &Path, depth: u8, out: &mut Vec<(String, PathB
                 let i = next.fetch_add(1, Ordering::Relaxed);
                 let Some(child) = dirs.get(i) else { break };
                 let mut local = Vec::new();
-                walk_plugins_seen(child, depth - 1, &mut local, &mut seen.clone());
+                let mut visited = 0usize;
+                walk_plugins_seen(child, depth - 1, &mut local, &mut seen.clone(), &mut visited);
                 *found[i].lock().unwrap_or_else(|e| e.into_inner()) = local;
             });
         }

@@ -8,19 +8,30 @@ use nvf_settings_layout::mod_runtime::{CompatStatus, ModAssessment};
 use super::super::*;
 use super::compat::{format_compat_report, status_counts, STATUS_PILLS};
 
-pub(in crate::app) fn status_color(status: CompatStatus) -> Color32 {
-    match status {
-        CompatStatus::OutOfScope | CompatStatus::ScriptIssues => theme::p().bad,
-        CompatStatus::Partial | CompatStatus::Overlaps => theme::p().gold,
-        CompatStatus::BuiltIn | CompatStatus::StaticScanned => theme::p().accent_text,
-        CompatStatus::Emulated | CompatStatus::Verified => theme::p().winner,
-        CompatStatus::LoadsOnly | CompatStatus::Untested => theme::p().weak,
+pub(in crate::app) fn status_color_for_rank(rank: u8) -> Color32 {
+    match rank {
+        0 | 1 => theme::p().bad,
+        2 | 3 => theme::p().gold,
+        4 | 7 => theme::p().accent_text,
+        5 | 8 => theme::p().winner,
+        _ => theme::p().weak,
     }
+}
+
+pub(in crate::app) fn status_color(status: CompatStatus) -> Color32 {
+    status_color_for_rank(status.severity_rank())
 }
 
 impl App {
     pub(in crate::app) fn compat_tab(&mut self, ui: &mut egui::Ui) {
-        let tool_available = super::compat::find_fnvtool(self.exe.as_deref()).is_some();
+        let tool_available = match &self.fnvtool_available {
+            Some((cached_exe, avail)) if cached_exe == &self.exe => *avail,
+            _ => {
+                let avail = super::compat::find_fnvtool(self.exe.as_deref()).is_some();
+                self.fnvtool_available = Some((self.exe.clone(), avail));
+                avail
+            }
+        };
         let scanning_scripts = self.jobs.is_script_scanning();
 
         let entries: Vec<(String, ModAssessment)> = self
@@ -105,22 +116,28 @@ impl App {
                     .show(ui, |ui| {
                         ui.set_width(ui.available_width());
                         ui.horizontal(|ui| {
-                            let name_resp = ui
-                                .add(egui::Label::new(RichText::new(name).strong().color(theme::p().text)).sense(Sense::click()).truncate())
-                                .on_hover_text("Click to locate this mod in the left list.");
-                            if name_resp.clicked() {
-                                jump_target = Some(name.clone());
-                            }
-                            ui.label(RichText::new(&assessment.badge).small().color(status_color(assessment.status)));
-                            if !missing.is_empty()
-                                && ui
-                                    .add(theme::button(theme::Kind::Regular, RichText::new("Copy functions").small()))
-                                    .clicked()
-                            {
-                                let text = missing.join(", ");
-                                ui.ctx().copy_text(text);
-                                copied_funcs = Some(name.clone());
-                            }
+                            // Keep badge and "Copy functions" visible on the right so long mod
+                            // names truncate into the remaining space at narrow widths.
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                if !missing.is_empty()
+                                    && ui
+                                        .add(theme::button(theme::Kind::Regular, RichText::new("Copy functions").small()))
+                                        .clicked()
+                                {
+                                    let text = missing.join(", ");
+                                    ui.ctx().copy_text(text);
+                                    copied_funcs = Some(name.clone());
+                                }
+                                ui.label(RichText::new(&assessment.badge).small().color(status_color(assessment.status)));
+                                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                                    let name_resp = ui
+                                        .add(egui::Label::new(RichText::new(name).strong().color(theme::p().text)).sense(Sense::click()).truncate())
+                                        .on_hover_text("Click to locate this mod in the left list.");
+                                    if name_resp.clicked() {
+                                        jump_target = Some(name.clone());
+                                    }
+                                });
+                            });
                         });
                         ui.add(egui::Label::new(RichText::new(&assessment.summary).small().color(theme::p().weak)).wrap());
                         for bullet in &assessment.details {
@@ -133,6 +150,7 @@ impl App {
 
         if let Some(target) = jump_target {
             self.jump_to_mod(&target);
+            ui.ctx().request_repaint();
         }
         if let Some(name) = copied_funcs {
             self.message = Some((format!("Copied missing script functions for {name}."), false));
@@ -147,5 +165,23 @@ fn untested_placeholder() -> ModAssessment {
         summary: "No unsupported DLLs or active feature overlaps detected offline.".into(),
         details: Vec::new(),
         binaries: Vec::new(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::mods::compat::STATUS_PILLS;
+
+    #[test]
+    fn status_color_for_rank_matches_all_ten_statuses() {
+        for &(status, _) in &STATUS_PILLS {
+            assert_eq!(
+                status_color_for_rank(status.severity_rank()),
+                status_color(status),
+                "color mismatch for {status:?} (rank {})",
+                status.severity_rank()
+            );
+        }
     }
 }
