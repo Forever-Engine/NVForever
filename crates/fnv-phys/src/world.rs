@@ -477,6 +477,8 @@ pub struct PhysWorld {
     /// Ragdolls by actor reference FormID, and the ragdoll body each of their rigid
     /// bodies is (`crate::ragdoll`).
     pub(crate) ragdolls: BTreeMap<u32, crate::ragdoll::RagdollBodies>,
+    /// Ragdolls with a target or a completed steering interval.
+    pub(crate) steering: BTreeMap<u32, crate::ragdoll::Steering>,
     pub(crate) ragdoll_of: HashMap<RigidBodyHandle, (u32, u16)>,
     /// The cut joints of ragdolls set aside to be built again
     /// ([`PhysWorld::set_ragdoll_aside`]), by actor reference FormID.
@@ -608,6 +610,7 @@ impl PhysWorld {
             wind: BTreeMap::new(),
             actors: BTreeMap::new(),
             ragdolls: BTreeMap::new(),
+            steering: BTreeMap::new(),
             ragdoll_of: HashMap::new(),
             kept_cuts: HashMap::new(),
             pass_through: HashMap::new(),
@@ -1823,6 +1826,7 @@ impl PhysWorld {
         {
             let _span = tracing::info_span!("phys::grip_buoy").entered();
             self.drive_grip();
+            self.drive_steering();
             self.drive_mod_grabs();
             self.drive_vehicles();
             self.drive_vehicle_joints();
@@ -2205,6 +2209,7 @@ impl PhysWorld {
             wind: self.wind.clone(),
             actors: self.actors.clone(),
             ragdolls: self.ragdolls.clone(),
+            steering: self.steering.clone(),
             ragdoll_of: self.ragdoll_of.clone(),
             kept_cuts: self.kept_cuts.clone(),
             pass_through: self.pass_through.clone(),

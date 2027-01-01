@@ -85,6 +85,8 @@ pub enum CombatRequest {
     /// `turn`: the angles of the reference it was placed at, which its model takes; `None`
     /// where there are none to take (no such reference, or one that is not turned).
     Explode { explosion: FormId, at: [f32; 3], source: Option<FormId>, placed: FormId, turn: Option<[f32; 3]> },
+    /// A guest shows and hears a returned quest strike without setting off a live explosion.
+    ShowBlast { explosion: FormId, at: [f32; 3] },
     /// A creature with a destruction stage (a turret) was killed by a hit (`by` its
     /// killer): its stage goes off (docs/spec-notes/turret-death.md, `crate::turret_death`).
     /// The engine calls [`Game::blow_up`], sets off the explosions and throws the debris.
@@ -203,6 +205,17 @@ pub const LEAST_LIVING_HEALTH: f64 = 1.0;
 /// of a point is let pass [design].
 pub fn out_of_health(health: f64) -> bool {
     health < LEAST_LIVING_HEALTH - 1e-4
+}
+
+/// What [`Game::held_damage`] did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HeldDamage {
+    /// It came off the health.
+    Taken,
+    /// Not applied: it would bring the target down.
+    Fells,
+    /// The target takes none.
+    Nothing,
 }
 
 /// Whether damage that left `health` brings its actor down: out of Health, or at the
@@ -660,16 +673,23 @@ impl Game<'_> {
     /// The actor dies, of no hit: dead flag, killer, GetDeadCount, OnDeath (KillActor's
     /// effect). False when it was already dead.
     pub fn kill(&mut self, r: FormId, killer: Option<FormId>) -> bool {
-        self.die(r, killer, None, None)
+        self.die(r, killer, None, None, None)
     }
 
     /// A scripted kill with a limb argument still delivers pre-death observers.
-    pub(crate) fn kill_scripted(&mut self, r: FormId, killer: Option<FormId>, limb: Option<i32>, cause: Option<i32>) -> bool {
+    pub(crate) fn kill_scripted(
+        &mut self,
+        r: FormId,
+        killer: Option<FormId>,
+        limb: Option<i32>,
+        cause: Option<i32>,
+        death: Option<crate::resurrect::ScriptedDeath>,
+    ) -> bool {
         if self.pending_scripted_kills.iter().any(|kill| kill.actor == r) {
             return false;
         }
         let request = limb.map(|location| PendingScriptedKill { actor: r, location, by: killer, cause });
-        self.die(r, killer, None, request)
+        self.die(r, killer, None, request, death)
     }
 
     /// [`Game::kill`], with the hit that killed if one did (`RefExtra::killing_hit`, set
@@ -681,6 +701,7 @@ impl Game<'_> {
         killer: Option<FormId>,
         fatal: Option<crate::game::LastHit>,
         scripted: Option<PendingScriptedKill>,
+        player_script: Option<crate::resurrect::ScriptedDeath>,
     ) -> bool {
         if self.is_dead(r) || self.itr_death_callbacks.contains(&r) {
             return false;
@@ -704,6 +725,9 @@ impl Game<'_> {
                 }
                 return false;
             }
+        }
+        if r == FormId::PLAYER_REF {
+            self.scripted_death = player_script;
         }
         self.record_death(r, killer, fatal);
         true
@@ -751,14 +775,10 @@ impl Game<'_> {
         if killer == Some(FormId::PLAYER_REF) && r != FormId::PLAYER_REF {
             match raw_killer.filter(|&k| self.is_coop_actor(k)) {
                 Some(guest) => {
-                    let from = self.crimes.notes.len();
-                    let karma = self.player_kills_karma(r, false);
-                    let infamy = self.crimes.notes[from.min(self.crimes.notes.len())..]
-                        .iter()
-                        .filter_map(|n| match n {
-                            crate::crime::Note::Infamy { reputation, before, after } if after != before => Some((*reputation, after - before)),
-                            _ => None,
-                        })
+                    let (karma, changes) = self.player_kills_karma(r, guest);
+                    let infamy = changes.into_iter()
+                        .filter(|&(_, before, after)| after != before)
+                        .map(|(rep, before, after)| (rep, after - before))
                         .collect();
                     self.coop_guest_killed(r, guest, karma, infamy);
                 }
@@ -784,6 +804,7 @@ impl Game<'_> {
             e.furniture = None;
         }
         self.deaths.push(r);
+        self.note_killed_by_line(r);
         // A creature with a destruction stage (a turret) killed by a hit blows up
         // (`crate::turret_death`, #8149, #9129).
         self.blow_up_if_destructible(r, killer, fatal.is_some());
@@ -1162,6 +1183,33 @@ impl Game<'_> {
         self.instances.remove(&key);
     }
 
+    /// Takes `dealt` off `target`'s health for a held blade's contact between two of its
+    /// blows (#10479): the damage and who did it, nothing else a hit does ([`Self::hit`],
+    /// which the blows run). `dealt` is as it comes off, the difficulty and the mods already
+    /// in it. What would bring the target down is left to a blow ([`HeldDamage::Fells`]).
+    pub fn held_damage(&mut self, target: FormId, attacker: FormId, weapon: Option<FormId>, dealt: f64) -> HeldDamage {
+        if !dealt.is_finite() || dealt <= 0.0 || self.is_dead(target) || self.is_immune(target) || self.coop_talking.contains(&target) {
+            return HeldDamage::Nothing;
+        }
+        let Ok(before) = actor::actor_value(self, target, HEALTH) else { return HeldDamage::Nothing };
+        if brought_down(before - dealt, self.is_essential(target)) {
+            return HeldDamage::Fells;
+        }
+        actor::add_damage(self, target, HEALTH, dealt);
+        self.note_player_hit(target, attacker, dealt);
+        let players_side = self.kill_earns_xp(attacker) || self.is_coop_actor(attacker);
+        let e = self.extra.entry(target).or_default();
+        if players_side {
+            e.player_damage += dealt;
+        }
+        e.total_damage += dealt;
+        if attacker == FormId::PLAYER_REF {
+            let part = e.last_hit.map(|h| h.location).and_then(|at| crate::challenges::body_part(None, at));
+            self.challenge_damage(weapon, part, dealt);
+        }
+        HeldDamage::Taken
+    }
+
     /// Apply `damage` health damage to `target` (see the module notes).
     pub fn hit(&mut self, target: FormId, damage: f64, mut info: HitInfo) -> HitResult {
         // The difficulty scales the player's hits and the hits on the player, limb damage
@@ -1235,10 +1283,18 @@ impl Game<'_> {
         // SetOnHitEventHandler; observed: jip-hits, Health in the handler is the value
         // before the hit] (jip-hit-info.md).
         let fatal = brought_down(before - dealt, kept);
+        // The handlers are told of a limb this hit is about to cripple, as they are of a death
+        // [documented: GECK wiki GetHitExtendedFlag: 5 is "limb crippled", read in the hit handlers].
+        let cripples = info.limb.is_some_and(|l| {
+            let l = self.power_armored_limb_hit(target, l);
+            let (condition, loss) = self.limb_loss(target, l, max_health);
+            loss > 0.0 && condition - loss <= 0.0
+        });
         self.hits_running.push(target);
         let flags = u16::from(info.blocking)
             | (u16::from(info.critical) << 1)
             | (u16::from(fatal) << 2)
+            | (u16::from(cripples) << 5)
             | (u16::from(info.sneak_attack) << 7)
             | (u16::from(info.explosion) << 8);
         let limb_damage = info.limb.map_or(0.0, |l| l.damage);
@@ -1355,7 +1411,7 @@ impl Game<'_> {
             } else {
                 // Also when an OnHit script or the hit's Script effect took the last of the
                 // Health ([`Game::health_lowered`]): this hit decides, so it is the killing one.
-                out.died = self.die(target, info.attacker, Some(this_hit), None);
+                out.died = self.die(target, info.attacker, Some(this_hit), None, None);
                 if !out.died && self.knockout(target).is_some_and(|down| down.cause == crate::unconscious::Cause::Essential) {
                     out.knocked_out = true;
                     out.health = actor::actor_value(self, target, HEALTH).unwrap_or(health);
@@ -1549,13 +1605,18 @@ impl Game<'_> {
         !unequipped && !fleeing && !child && (self.draws_weapon(actor) || drawn || held || self.active_weapon_use(actor).is_some())
     }
 
+    /// `l` as it lands on `target`: the player's tweak scales limb damage in power armour
+    /// [design: docs/design/tweaks.md].
+    fn power_armored_limb_hit(&mut self, target: FormId, l: LimbHit) -> LimbHit {
+        let scale = self.tweaks.power_armor_limb_damage;
+        if scale != 1.0 && self.wears_power_armor(target) { LimbHit { damage: l.damage * scale, ..l } } else { l }
+    }
+
     /// A hit's limb damage on one limb ([`Game::damage_limb`]) with what crippling it
     /// tells: the hit record's crippled flag, JIP's crippled-limb handlers and the
     /// player's Limbs Crippled statistic.
     fn hit_limb(&mut self, target: FormId, l: LimbHit, max_health: f64) -> (f64, bool) {
-        // The player's tweak scales limb damage in power armour [design: docs/design/tweaks.md].
-        let scale = self.tweaks.power_armor_limb_damage;
-        let l = if scale != 1.0 && self.wears_power_armor(target) { LimbHit { damage: l.damage * scale, ..l } } else { l };
+        let l = self.power_armored_limb_hit(target, l);
         let (condition, crippled) = self.damage_limb(target, l, max_health);
         if crippled {
             if let Some(h) = self.jip.hits.get_mut(&target) {
@@ -1610,6 +1671,17 @@ impl Game<'_> {
     /// Lower a limb's condition by a hit (see the module notes): its condition after, and
     /// whether this hit crippled it.
     pub fn damage_limb(&mut self, target: FormId, l: LimbHit, max_health: f64) -> (f64, bool) {
+        let (before, loss) = self.limb_loss(target, l, max_health);
+        if loss <= 0.0 {
+            return (before, false);
+        }
+        actor::add_damage(self, target, l.condition, loss);
+        let after = before - loss;
+        (after, after <= 0.0)
+    }
+
+    /// A limb's condition and how much of it this hit takes, at most what is left.
+    fn limb_loss(&mut self, target: FormId, l: LimbHit, max_health: f64) -> (f64, f64) {
         let before = actor::actor_value(self, target, l.condition).unwrap_or(100.0);
         let loss = if l.points {
             l.damage.max(0.0)
@@ -1622,13 +1694,7 @@ impl Game<'_> {
                 damage / pool * 100.0
             }
         };
-        if loss <= 0.0 || before <= 0.0 {
-            return (before, false);
-        }
-        let loss = loss.min(before);
-        actor::add_damage(self, target, l.condition, loss);
-        let after = before - loss;
-        (after, after <= 0.0)
+        (before, if before <= 0.0 { 0.0 } else { loss.max(0.0).min(before) })
     }
 
     /// The limb damage a hit does to `target`'s limb (docs/spec-notes/crippled-limbs.md
@@ -2240,6 +2306,31 @@ End
         let mut g = Game::new(&f.data, World::new(&f.forms, &f.refs, SimConfig::default()), GameConfig { strict: true, ..Default::default() });
         g.player_entered(Some(FormId(CELL)));
         g
+    }
+
+    /// #10479: a held blade's contact takes health between two blows and credits the player,
+    /// and leaves what would kill to a blow; the dead take none.
+    #[test]
+    fn a_held_blades_contact_wounds_and_leaves_the_death_to_a_blow() {
+        let f = fixture();
+        let mut g = game(&f);
+        g.extra.entry(TARGET_REF).or_default().actor_values.insert(HEALTH, 50.0);
+        let health = |g: &mut Game| actor::actor_value(g, TARGET_REF, HEALTH).unwrap();
+        let before = health(&mut g);
+        let touch = |g: &mut Game, d: f64| g.held_damage(TARGET_REF, FormId::PLAYER_REF, Some(WEAPON), d);
+        for _ in 0..10 {
+            assert_eq!(touch(&mut g, 0.5), HeldDamage::Taken);
+        }
+        assert!((health(&mut g) - (before - 5.0)).abs() < 1e-6);
+        assert!((g.extra[&TARGET_REF].player_damage - 5.0).abs() < 1e-6, "the player's, for the kill's experience");
+        assert!(g.extra[&TARGET_REF].last_hit.is_none(), "no hit of its own: no scripts, no reaction");
+        assert_eq!(touch(&mut g, before), HeldDamage::Fells);
+        assert!((health(&mut g) - (before - 5.0)).abs() < 1e-6, "left to the blow");
+        for d in [0.0, -1.0, f64::NAN] {
+            assert_eq!(touch(&mut g, d), HeldDamage::Nothing);
+        }
+        assert!(g.hit(TARGET_REF, before, HitInfo { attacker: Some(FormId::PLAYER_REF), ..HitInfo::default() }).died);
+        assert_eq!(touch(&mut g, 0.5), HeldDamage::Nothing, "dead");
     }
 
     #[test]
