@@ -274,6 +274,27 @@ fn a_figure_falls_and_comes_to_rest_on_the_ground() {
     assert!((n[0].translation[0] - 100.0).abs() < 80.0 && (n[0].translation[1] - 100.0).abs() < 120.0, "{:?}", n[0].translation);
 }
 
+/// References have shells for the loose things on them. A corpse falls on a platform with one
+/// just as on a platform without.
+#[test]
+fn a_corpse_lies_on_a_thing_itself_not_on_its_shell() {
+    let fall = |shell: f32| {
+        let mut w = ground();
+        let mut top = body("top", Shape::Box { half_extents: [150.0, 150.0, 10.0] }, 0.0, [0.0; 3]).object;
+        (top.motion, top.layer, top.shell) = (Motion::Static, layers::STATIC, shell);
+        w.add_ref(&RefPose { form_id: 1, position: [100.0, 100.0, 40.0], rotation: ID, scale: 1.0 }, &[top]);
+        let (_, _, slept) = drop_figure(&mut w, 0x10, [100.0, 100.0, 56.0], 20.0);
+        assert!(slept, "the figure comes to rest");
+        nodes(&w, 0x10).iter().map(|n| n.translation).collect::<Vec<_>>()
+    };
+    let (bare, shelled) = (fall(0.0), fall(3.0));
+    assert!(bare.iter().all(|p| p[2] > 50.0 && p[2] < 95.0), "{bare:?}");
+    // (Not to the last bit: the shell makes the pair known a little earlier.)
+    for (b, s) in bare.iter().zip(&shelled) {
+        assert!((0..3).all(|k| (b[k] - s[k]).abs() < 0.5), "{b:?} on the bare platform, {s:?} on the one with a shell");
+    }
+}
+
 #[test]
 fn falls_repeat_exactly() {
     let run = || {
@@ -385,6 +406,49 @@ fn a_pile_set_to_pass_its_corpse_drops_straight_to_the_ground() {
     let (start, end) = pile_in_corpse(false, 0.0, 3.0);
     let slid = ((end[0] - start[0]).powi(2) + (end[1] - start[1]).powi(2)).sqrt();
     assert!(end[2] > ground_z + 1.0 || slid > 1.0, "the corpse meets the pile: {start:?} to {end:?}");
+}
+
+/// Over each body of the figure lying at rest, a card that falls: where they lie after 5 s.
+/// `at_rest`: the corpse is held there by fixed bodies.
+fn cards_on_corpse(at_rest: bool, set: impl Fn(&mut PhysWorld, u32)) -> Vec<f32> {
+    let mut w = ground();
+    let (_, _, slept) = drop_figure(&mut w, 0x10, [100.0, 100.0, 6.0], 20.0);
+    assert!(slept && (!at_rest || w.set_ragdoll_at_rest(0x10)));
+    let card = CollisionObject {
+        node: None,
+        node_block: 0,
+        node_transform: Iso::IDENTITY,
+        body_transform: Iso::IDENTITY,
+        motion: Motion::Dynamic,
+        layer: layers::DEBRIS_SMALL,
+        mass: 5.0,
+        friction: 0.5,
+        restitution: 0.1,
+        shape: Shape::Box { half_extents: [3.0, 3.0, 1.0] }.into(),
+        shell: 0.0,
+        material: None,
+        wind: false,
+    };
+    let over: Vec<(u32, [f32; 3])> = (1..).zip(w.ragdoll_body_centers(0x10)).collect();
+    for &(form_id, [x, y, z]) in &over {
+        w.add_ref(&RefPose { form_id, position: [x, y, z + 20.0], rotation: ID, scale: 1.0 }, std::slice::from_ref(&card));
+        set(&mut w, form_id);
+    }
+    (0..300).for_each(|_| w.step());
+    over.iter().map(|&(id, _)| w.ref_bodies(id)[0].translation[2]).collect()
+}
+
+/// What is set to pass a corpse falls through it to the ground when that lies at rest, its
+/// bodies fixed, just as well: these are no surface to be kept on the side of.
+#[test]
+fn what_passes_its_corpse_passes_it_at_rest_too() {
+    for at_rest in [false, true] {
+        let on_it = cards_on_corpse(at_rest, |_, _| ());
+        let passed = cards_on_corpse(at_rest, |w, id| w.set_ref_passes_ragdoll(id, 0x10));
+        let ground = passed.iter().copied().fold(f32::INFINITY, f32::min);
+        assert!(passed.iter().all(|z| z - ground < 0.5), "on the ground: {passed:?}, at rest {at_rest}");
+        assert!(on_it.iter().any(|z| z - ground > 2.0), "the others lie on it: {on_it:?}");
+    }
 }
 
 #[test]
@@ -1943,14 +2007,16 @@ fn floor(w: &mut PhysWorld, z: f32) {
 }
 
 /// A person killed standing against or partly in a shelf that stands on a reference's
-/// floor, 200 ways: by [`Rule`], how many were calm within 8 s, how many lie with a part
-/// more than 1.5 units under the floor, and how many had a body freed of the floor.
-fn killed_at_a_shelf(rule: Rule) -> (usize, usize, usize) {
+/// floor, 200 ways, its limbs drawn back over what they are beyond or not: by [`Rule`], how
+/// many were calm within 8 s, how many lie with a part more than 1.5 units under the floor,
+/// and how many had a body freed of the floor and of anything.
+fn killed_at_a_shelf(drawn_back: bool, rule: Rule) -> (usize, usize, usize, usize) {
     let rag = person();
-    let (mut calm, mut under, mut freed) = (0, 0, 0);
+    let (mut calm, mut under, mut freed, mut any) = (0, 0, 0, 0);
     for (y, push) in [(50.0f32, 60.0f32), (60.0, 60.0), (66.0, 60.0), (72.0, 60.0), (80.0, 0.0)] {
         for k in 0..40 {
             let mut w = ground();
+            w.set_keep_sides(drawn_back);
             floor(&mut w, 200.0);
             shelf(&mut w, 200.0);
             let poses = placed(&rag, k as f32 * 1.4, 0.12 * (k % 5) as f32, [75.0 + 1.4 * k as f32, y, 202.0]);
@@ -1958,48 +2024,128 @@ fn killed_at_a_shelf(rule: Rule) -> (usize, usize, usize) {
             calm += usize::from(calm_by(rule, &mut w, 0x10, 60.0, 8.0).is_some());
             under += usize::from(lowest(&w, &rag) < 200.0 - 1.5);
             freed += usize::from(w.ragdoll_passes(0x10).iter().any(|p| p.1 == FLOOR));
+            any += usize::from(!w.ragdoll_passes(0x10).is_empty());
         }
     }
-    (calm, under, freed)
+    (calm, under, freed, any)
 }
 
 /// #8921: a corpse against a shelf comes to rest. Its arms and head start across the thin
 /// boards from the trunk; held apart by the board and drawn together by the joint they
-/// shook, up to a tenth of a radian and more a frame, for as long as the corpse moved. The
-/// floor, a reference as the shelf is, stays solid to it: no more corpses end under it
-/// than with no limb freed (the fall itself drives the odd one through its thin box).
+/// shook, up to a tenth of a radian and more a frame, for as long as the corpse moved. Freed
+/// of the board they come to rest, the floor, a reference as the shelf is, stays solid to it:
+/// no more corpses end under it than with no limb freed (the fall itself drives the odd one
+/// through its thin box). Drawn back over the board first, next to none has to be freed.
 #[test]
 fn a_corpse_against_a_shelf_comes_to_rest() {
-    let (before, now) = (killed_at_a_shelf(Rule::Limbs), killed_at_a_shelf(Rule::Game));
-    println!("of 200 (calm within 8 s, under the floor, freed of it): {before:?} with the limbs held, {now:?} with them freed");
-    assert!(before.0 < 185, "some shake on while a board holds their limbs off: {before:?}");
-    assert!(now.0 >= 192, "{now:?}");
-    assert!(now.1 <= before.1 && now.2 == 0, "{before:?} {now:?}");
+    let (held, freed, drawn) = (killed_at_a_shelf(false, Rule::Limbs), killed_at_a_shelf(false, Rule::Game), killed_at_a_shelf(true, Rule::Game));
+    println!("of 200 (calm within 8 s, under the floor, freed of it, of anything): {held:?} with the limbs held, {freed:?} with them freed, {drawn:?} drawn back");
+    assert!(held.0 < 185, "some shake on while a board holds their limbs off: {held:?}");
+    for now in [freed, drawn] {
+        assert!(now.0 >= 192, "{now:?}");
+        assert!(now.1 <= held.1 && now.2 == 0, "{held:?} {now:?}");
+    }
+    assert!(freed.3 > 20 && drawn.3 <= 2, "{freed:?} {drawn:?}");
 }
 
 /// A person lying on a reference's floor with an arm on the other side of a wall, on the
-/// floor too: the arm comes back through the wall and stays on the floor. Freed of all
-/// that touched either body, the arm and the chest sank into the floor by up to 10 units.
+/// floor too: the arm comes back through the wall and stays on the floor, drawn back over
+/// it or, without that, freed of the wall. Freed of all that touched either body, the arm
+/// and the chest sank into the floor by up to 10 units.
 #[test]
-fn an_arm_behind_a_wall_is_freed_of_the_wall_and_not_the_floor() {
+fn an_arm_behind_a_wall_comes_back_and_stays_on_the_floor() {
     let rag = person();
-    for half in [4.0f32, 5.0, 6.0, 7.0] {
-        for back in [1.0f32, -1.0] {
-            let mut w = ground();
-            floor(&mut w, 200.0);
-            slab(&mut w, 0x601, [100.0 - 9.5 - half, 100.0, 240.0], [half, 200.0, 40.0]);
-            let mut poses = placed(&rag, 0.0, std::f32::consts::FRAC_PI_2, [100.0, 200.0, 209.0]);
-            // The left arm along the wall's other side, toward the head or the feet.
-            let rotation = [0.0, back, 0.0, -back, 0.0, 0.0, 0.0, 0.0, 1.0];
-            poses[8] = Iso { translation: [100.0 - 9.5 - 2.0 * half - 4.0, poses[8].translation[1], 204.0], rotation };
-            poses[9] = Iso { translation: poses[8].apply([-26.0, 0.0, 0.0]), rotation };
-            w.add_ragdoll(&start(0x10, &rag, &poses));
-            let calm = calm_after(&mut w, 0x10, 60.0, 8.0);
-            let (low, passes) = (lowest(&w, &rag) - 200.0, w.ragdoll_passes(0x10).to_vec());
-            assert!(calm.is_some() && low > -0.5, "wall {half}, {back}: calm {calm:?}, {low} over the floor, {passes:?}");
-            assert!(!passes.is_empty() && passes.iter().all(|&(i, r)| i != 0 && r == 0x601), "wall {half}, {back}: {passes:?}");
+    for (half, back, drawn_back) in [4.0f32, 5.0, 6.0, 7.0].into_iter().flat_map(|h| [(h, 1.0f32, true), (h, -1.0, true), (h, 1.0, false), (h, -1.0, false)]) {
+        let mut w = ground();
+        w.set_keep_sides(drawn_back);
+        floor(&mut w, 200.0);
+        slab(&mut w, 0x601, [100.0 - 9.5 - half, 100.0, 240.0], [half, 200.0, 40.0]);
+        let mut poses = placed(&rag, 0.0, std::f32::consts::FRAC_PI_2, [100.0, 200.0, 209.0]);
+        // The left arm along the wall's other side, toward the head or the feet.
+        let rotation = [0.0, back, 0.0, -back, 0.0, 0.0, 0.0, 0.0, 1.0];
+        poses[8] = Iso { translation: [100.0 - 9.5 - 2.0 * half - 4.0, poses[8].translation[1], 204.0], rotation };
+        poses[9] = Iso { translation: poses[8].apply([-26.0, 0.0, 0.0]), rotation };
+        w.add_ragdoll(&start(0x10, &rag, &poses));
+        w.update_queries();
+        assert!(w.ragdoll_astray(0x10).iter().map(|a| a.0).eq([8, 9]), "{:?}", w.ragdoll_astray(0x10));
+        let calm = calm_after(&mut w, 0x10, 60.0, 8.0);
+        let (low, passes) = (lowest(&w, &rag) - 200.0, w.ragdoll_passes(0x10).to_vec());
+        let case = format!("wall {half}, {back}, drawn back {drawn_back}: calm {calm:?}, {low} over the floor, {passes:?}, {:?}", w.ragdoll_astray(0x10));
+        println!("{case}");
+        assert!(calm.is_some() && low > -0.5, "{case}");
+        assert!(passes.is_empty() == drawn_back && passes.iter().all(|&(i, r)| i != 0 && r == 0x601), "{case}");
+        assert!(!drawn_back || w.ragdoll_astray(0x10).is_empty(), "{case}");
+    }
+}
+
+/// A sheet without thickness, as rooms are made of, across `u` and `v` from `at`.
+fn sheet(w: &mut PhysWorld, id: u32, at: [f32; 3], u: [f32; 3], v: [f32; 3]) {
+    let to = |a: f32, b: f32| std::array::from_fn(|i| a * u[i] + b * v[i]);
+    let shape = Shape::TriMesh { vertices: vec![to(-1.0, -1.0), to(1.0, -1.0), to(1.0, 1.0), to(-1.0, 1.0)], triangles: vec![[0, 1, 2], [0, 2, 3]], materials: vec![] };
+    let o = CollisionObject {
+        node: None, node_block: 0, node_transform: Iso::IDENTITY, body_transform: Iso::IDENTITY,
+        motion: Motion::Static, layer: layers::STATIC, mass: 0.0, friction: 0.5, restitution: 0.1,
+        shape: shape.into(), shell: 0.0, material: None, wind: false,
+    };
+    w.add_ref(&RefPose { form_id: id, position: at, rotation: ID, scale: 1.0 }, &[o]);
+}
+
+/// Someone who dies with their hands through a wall and their feet through the floor of a
+/// room, both sheets of triangles, lies in the room. The sheets held hands and feet on the
+/// other side for good.
+#[test]
+fn hands_in_a_wall_and_feet_in_a_floor_come_back_into_the_room() {
+    let rag = person();
+    let (mut left, mut before) = (0, 0);
+    for (k, drawn_back) in (0..40).flat_map(|k| [(k, true), (k, false)]) {
+        let mut w = ground();
+        w.set_keep_sides(drawn_back);
+        sheet(&mut w, FLOOR, [100.0, 100.0, 200.0], [600.0, 0.0, 0.0], [0.0, 600.0, 0.0]);
+        sheet(&mut w, 0x601, [100.0, 100.0, 300.0], [0.0, 600.0, 0.0], [0.0, 0.0, 100.0]);
+        // Arms along x; the wall is at x 100, the floor at z 200.
+        let (x, turn, under) = (100.0 + 24.5 + (k % 8) as f32 * 3.0, 0.1 * (k / 8) as f32, 2.0 + 3.0 * (k % 5) as f32);
+        let poses = placed(&rag, turn, 0.0, [x, 100.0, 200.0 - 28.0 - under]);
+        w.add_ragdoll(&start(0x10, &rag, &poses));
+        w.update_queries();
+        let started = w.ragdoll_astray(0x10).len();
+        assert!(started > 0, "{k}: {started}");
+        calm_after(&mut w, 0x10, 60.0, 8.0);
+        let n = w.ragdoll_astray(0x10).len();
+        if drawn_back { left += usize::from(n > 0) } else { before += usize::from(n > 0) }
+    }
+    println!("of 40 with a limb beyond a sheet at the end: {before} before, {left} drawn back");
+    assert!(before > 20 && left == 0, "{before} {left}");
+}
+
+/// The gap of a joint is measured between its bodies' pivots, whatever way the bodies are
+/// turned against their bones: many creatures' are. Taken from the bones each joint of
+/// theirs looked parted, and their corpses passed through all they touched.
+#[test]
+fn a_creature_whose_bodies_are_turned_against_their_bones_is_freed_of_nothing() {
+    let mut rag = (*person()).clone();
+    let (s, c) = 1.1f32.sin_cos();
+    for b in &mut rag.bodies {
+        // The same body in the room, its bone elsewhere.
+        let turn = Iso { translation: [6.0, -9.0, 14.0], rotation: [c, -s, 0.0, s, c, 0.0, 0.0, 0.0, 1.0] };
+        b.object.node_transform = b.object.node_transform.compose(&turn.inverse());
+        b.object.body_transform = turn;
+    }
+    let rag = Arc::new(rag);
+    let mut w = ground();
+    w.set_keep_sides(false);
+    floor(&mut w, 60.0);
+    slab(&mut w, 0x601, [100.0, 130.0, 100.0], [200.0, 4.0, 40.0]);
+    let place = at([100.0, 100.0, 62.0]);
+    let poses: Vec<Iso> = rag.bodies.iter().map(|b| place.compose(&b.object.node_transform)).collect();
+    w.add_ragdoll(&RagdollStart { velocity: [0.0, 200.0, 0.0], ..start(0x10, &rag, &poses) });
+    for i in 1..=480 {
+        w.step();
+        if i % 15 == 0 {
+            assert_eq!(w.free_parted_limbs(0x10), 0, "after {i} steps: {:?}", w.ragdoll_passes(0x10));
         }
     }
+    let (_, gap) = fnv_phys::ragdoll::widest_joint_gap(&rag, 1.0, &[], &nodes(&w, 0x10).into_iter().map(Some).collect::<Vec<_>>()).unwrap();
+    assert!(gap < 1.0, "{gap}");
 }
 
 /// A person dropped on a reference's floor has nothing to free, and lies on it.
