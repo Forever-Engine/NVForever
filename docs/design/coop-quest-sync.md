@@ -368,7 +368,12 @@ Off, the guest's conversation limits remain. Shared mechanisms below work in eit
    the Pip-Boy is closed for the host with its close event, so the arm lowers and the new menu
    takes input; a message box, tutorial or book waits over it as it does outside Party mode
    [design, #9274: closing is simpler than holding the guest's menu until the host leaves the
-   Pip-Boy, and the host can always leave the new menu]. Any other host menu (a container, barter, wait, message
+   Pip-Boy, and the host can always leave the new menu]. A message box that a line of the guest's
+   talk shows by script does not end that talk: the run sets it aside, says the rest (the line's end
+   script, its follow-up or its choices) and puts it back for the host to close
+   (`Game::party_run`) [design: a player alone closes the box and the talk goes on; known limit: the
+   box is on the host's screen, not the guest's, and the guest's next pick waits until it is
+   closed]. Any other host menu (a container, barter, wait, message
    box) or a loading screen holds the request: the host answers `HostBusy` (refusal code 8,
    declared as the required wire feature 8167 in `engine/nvf-coop/features/party-host-busy.wire`),
    which the guest shows as "The host is busy. Try again in a moment." and may ask again; a pick
@@ -399,9 +404,9 @@ Off, both are as they were: a guest's use changes only its own game.
 Before, the panel ran in the guest's game on the guest's quests: it said that the console is
 unresponsive while the host's satellites were configured [observed: two games on one build].
 
-**Quest weapons and what a quest supplies** [design, #10012] (`fnv_game::coop_quest_tools`), Party
-mode or not, found in the scripts and never by name; in FalloutNV.esm Euclid's C-Finder is the only
-one of each [observed]:
+**Quest weapons, what a quest supplies and held items' quests** [design, #10012]
+(`fnv_game::coop_quest_tools`), Party mode or not, found in the scripts and never by name; in
+FalloutNV.esm Euclid's C-Finder is the only one of the first two [observed]:
 
 - A weapon whose OnFire block starts a quest: that quest and the objects its scripts place run in the
   game of the player who fired, reading the other story quests as the host has them. The explosion
@@ -413,6 +418,23 @@ one of each [observed]:
   its own items and the host's quest variables, and the host's supply is no longer handed out to
   everyone. **One charge a day, and none while one is held, is the original's own rule** [observed:
   SCPT `0x000E282C`, single player too]: the day of a strike is each player's own.
+- A quest whose script is what makes an item work while the player has it: each player's game runs it
+  for its own player, at the quest's own delay and once per hour that player waits, and an item it
+  uses up is that player's own loss. The rule: GameMode blocks alone, without a variable; conditions
+  that ask only about the player, one of them how many of an item they have; and under that one only
+  calls that change the player (a cast on them, at least one; an item taken from them; a message; a
+  sound; a misc stat). Of the 490 quest scripts of the ten masters two fit: the Vault 13 canteen's
+  (ClassicPack.esm QUST `0x00174095`) and that of the auto-inject stimpaks and the Snakebit
+  Tourniquet (LonesomeRoad.esm QUST `0x0100CDCE`) [observed: FNV 1.4.0.525, every quest script read
+  with `fnvtool script decode --all`, 2027-01-01]. Tale of Two Wastelands 3.4 changes both scripts, and
+  they still fit [observed: the same way, same day].
+
+Not covered by the last: the auto-inject stimpaks still do nothing for a guest, because their part of
+the script also asks whether the player is in combat. `Game::player_in_combat` asks this game's own
+actors, and those in a guest's game notice nobody [hypothesis: read in the code, not run]. Hours only
+the host waits raise a guest's needs without a run of these quests [hypothesis: read at the engine's
+`guest_hours_passed`, not run]. Quests that keep variables (Old World Blues' stealth suit, the
+add-ons' perk quests) stay the host's.
 
 Known limits of the strike [observed: two games on one build]: it has no attacker, as any explosion a
 script places, so it hurts the host's player whatever Friendly fire is set to; and it does not hurt the
@@ -442,10 +464,11 @@ scripts on them, read and change the host's character. A story NPC's talk is not
 (`story_gate`), and the NPC does not turn to the guest. The result script of a line runs when the
 line is picked, not when it has been said.
 
-**Menu lines are left out for a guest** [design, a first step]: the repair, recipe, casino, barber and
-surgeon menus open on the screen of the game that runs the line, and the host runs a guest's lines. So
-they are not offered to a guest in Party mode (`Game::party_host_only`), and a pick of one is refused;
-Trade, Caravan and chips stay the guest's own. Running them on the guest's game is a follow-up.
+**Menu lines are left out for a guest** [design, a first step]: the casino, barber and surgeon menus open
+on the screen of the game that runs the line, and the host runs a guest's lines. So they are not offered
+to a guest in Party mode (`Game::party_host_only`), and a pick of one is refused. Trade, Caravan, chips
+and the repair and crafting menus stay the guest's own: such a line runs on the guest's game
+(`Game::guest_lines`), as without Party mode.
 
 **A doctor's services are the guest's own** [design, #9275]: a heal, a cure, a rad removal and a clinic
 doctor's implant (a line that gives the player a perk, `crate::coop_services`) are offered to a guest
@@ -465,6 +488,15 @@ the host's own come back with the swap and the change goes to the guest (`Msg::T
 makes it (`Game::party_apply_traits`). With Shared faction standing on, a reputation change is made on the host's
 standing instead. A companion perk goes to the host (`coop-shared-progress.md` §4.1). A perk counts as the host's story
 and is taken back when the guest leaves, unless its claimed stages keep it.
+
+**Lessons: a perk an NPC teaches** [design] (`fnv_game::lessons`). A line whose scripts only give the
+player unplayable perks, with a message, a screen tint or variables, is over for the whole world once
+one player had it, by Say Once (INFO 0x0008F070) or by a quest variable it sets itself (0x0015CA8E)
+[observed: FalloutNV.esm, `fnvtool dialogue lines` and `fnvtool script decompile`], while the perk is
+that one player's. In a co-op game neither holds such a
+line back from a player without its perk; the line's other conditions do. Unchanged: a player who has
+the perk, a game alone, a line that also gives an item, sets a stage or takes a payment, and a
+companion's perk. A player who lost such a perk to a script can ask again in co-op.
 
 **Never twice** [design]: karma and perks from a quest stage's script, or from the line that set a stage, are sent
 with that source (`coop_joint::Source`). The guest marks them in its claim ledger (`ClaimLedger::live`, saved with the

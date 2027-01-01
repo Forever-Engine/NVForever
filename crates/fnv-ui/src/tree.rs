@@ -1448,6 +1448,16 @@ impl Ui {
         crate::input::init_drag_traits(self, tile);
     }
 
+    /// What a text's `zoom` makes of its size: a percentage with UIO installed, whichever
+    /// file wrote it or a script over the file's, and nothing without UIO; 0 and less leave
+    /// the size as it is [observed: tools/capture/menu_text_probe.py, menu-xml.md "Text and
+    /// zoom"]. A zoom above 0 that the engine writes counts the same [hypothesis: none was
+    /// measured].
+    pub fn text_zoom_scale(&self, tile: TileId) -> f64 {
+        let zoom = self.tile(tile).get("zoom").map_or(0.0, Value::num);
+        if self.uio.installed && zoom > 0.0 && zoom.is_finite() { zoom / 100.0 } else { 1.0 }
+    }
+
     /// A template's content with its includes spliced in, so that tiles made from it
     /// later need no files.
     fn expand_includes(&mut self, src: &dyn Source, nodes: &[Node], depth: usize) -> Vec<Node> {

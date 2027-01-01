@@ -62,8 +62,10 @@
 //!   leave, for the host's story) is said and then those are offered
 //!   ([`Game::party_services_talk`]) instead of "nothing to say".
 //! - **Lines that would act on the host are left out** ([`Game::party_host_only`]): the
-//!   repair, recipe, casino, barber and surgeon menus open on the screen of the game that runs
-//!   the line, which here is the host's, so a guest is not offered them [design].
+//!   casino, barber and surgeon menus open on the screen of the game that runs the line, which
+//!   here is the host's, so a guest is not offered them [design]. The repair and crafting menus
+//!   are offered: such a line is the guest's own ([`Game::guest_lines`]) and runs on its game, as
+//!   without Party mode, and the host refuses to run one itself.
 //! - **A doctor's services are the guest's own** ([`Game::coop_services`], #9275): a heal, a
 //!   cure, a rad removal and an implant (a perk the line gives) are offered as the host's
 //!   world offers them (its conditions read the guest's items and perks), and picking one runs
@@ -728,18 +730,24 @@ pub(crate) fn opens_screen_menu(calls: &BTreeMap<u16, u64>) -> bool {
 /// KillActor ([`GuestTalk::kills_by_script`]).
 const KILL_ACTOR: u16 = 0x108B;
 
-/// [`Game::party_host_only`]: the lines whose scripts call one of [`SCREEN_MENUS`]. A
+/// [`Game::party_host_only`]: the lines whose scripts call one of [`SCREEN_MENUS`], but those
+/// a guest's own game runs ([`Game::guest_lines`]: the repair and crafting menus). A
 /// doctor's service lines (heal, cure, rad removal, an implant: [`Game::coop_services`]) are
 /// not here: a guest's own game runs them, as it does without Party mode ([`Game::party_choose`],
 /// #9275).
 fn host_only_lines(game: &Game) -> BTreeSet<FormId> {
-    let data = game.data;
-    let opens_menu = |u: crate::data::UnitId| {
+    let own = game.guest_lines();
+    game.data.infos.keys().copied().filter(|i| !own.contains(i) && line_opens_menu(game.data, *i)).collect()
+}
+
+/// Whether the scripts of line `info` call one of [`SCREEN_MENUS`].
+fn line_opens_menu(data: &crate::data::GameData, info: FormId) -> bool {
+    let opens = |u: crate::data::UnitId| {
         let mut n = BTreeMap::new();
         crate::intro::calls(&data.unit(u).program, &mut n);
         opens_screen_menu(&n)
     };
-    data.infos.iter().filter(|(_, d)| d.begin.into_iter().chain(d.end).any(opens_menu)).map(|(i, _)| *i).collect()
+    data.infos.get(&info).is_some_and(|d| d.begin.into_iter().chain(d.end).any(opens))
 }
 
 impl Game<'_> {
@@ -1027,11 +1035,27 @@ impl Game<'_> {
     /// response is skipped over as the player's click would. The lines said since the
     /// conversation had `before` lines are added to `lines`. Stops at the choices, at an end,
     /// or when a menu or loading screen holds the game or [`MAX_STEPS`] lines are said.
+    ///
+    /// A message box a line's script shows does not hold the run: it is set aside until the
+    /// run is over and is then the host's to close [design: alone, the player closes the box
+    /// and the talk goes on]. Held by it, the talk ended there: a box shown as a line begins
+    /// lost the line's end script (such lines are INFO 0x0015D3AB and 0x0013A293), and one
+    /// shown as it ends lost what follows the line (0x00163394) [observed: FalloutNV.esm,
+    /// `fnvtool dialogue lines` and `fnvtool script decompile`].
     fn party_run(&mut self, lines: &mut Vec<(FormId, FormId)>, before: u32) {
         let mut done = before;
+        let mut boxed = None;
         for _ in 0..MAX_STEPS * 4 {
-            let Some(c) = self.dialogue.as_ref() else { return };
-            let Some(l) = c.line.as_ref() else { return };
+            boxed = self.menu.take_if(|m| *m == crate::game::menus::MESSAGE).or(boxed);
+            let Some(c) = self.dialogue.as_ref() else { break };
+            let Some(l) = c.line.as_ref() else {
+                // What follows the line waited for the box alone ([`Game::finish_line`]).
+                if self.menu.is_none() && self.line_after_menu.as_ref().is_some_and(|(a, ..)| *a == c.actor) {
+                    self.update_dialogue(0.0);
+                    continue;
+                }
+                break;
+            };
             if c.lines > done {
                 lines.push((l.topic, l.info));
                 done = c.lines;
@@ -1043,11 +1067,14 @@ impl Game<'_> {
                 break;
             }
         }
-        // Held by a menu, or a chain that does not end: the talk ends here.
+        // Held by another menu, or a chain that does not end: the talk ends here.
         // The guest did not close it, so what its line teaches is not lost (#10550).
         if self.dialogue.as_ref().is_some_and(|c| c.line.is_some()) {
             self.teach_cut_line();
             self.end_dialogue_as(ended::LEFT);
+        }
+        if self.menu.is_none() {
+            self.menu = boxed;
         }
     }
 
@@ -1451,8 +1478,9 @@ impl Game<'_> {
             return r;
         }
         // A doctor's service is the guest's own game's to run (module notes): here it would heal
-        // the host and run an implant's procedure on the host's player (#9275).
-        if self.coop_services().lines.contains(&info) {
+        // the host and run an implant's procedure on the host's player (#9275). So is a repair
+        // or crafting line: its menu would open on the host's screen.
+        if self.coop_services().lines.contains(&info) || line_opens_menu(self.data, info) {
             tracing::info!("party mode: guest {guest} asked the host to run the service line {info}: refused, its own game runs it");
             return Reply::refused(Refusal::NotAvailable);
         }

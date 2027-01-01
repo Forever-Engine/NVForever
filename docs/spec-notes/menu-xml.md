@@ -754,8 +754,30 @@ stands unchanged: every picture stretched, the shared atlas only.
   kept as read (`layout::Text::zoom`). Note: the HUD's separate mod-width pass
   (`tiles::draw::FontKit::write_mod_widths`) retains its own `#5471`/`#5803` `[design]`
   zero-on-empty rule (hud.md §14.10).
-- [design] NVForever opts mod text into scaling with its
-  `_NVFZoomScaleText` marker. `layout::mark_zoom_scaled_texts` marks a text tile
+- **Text and zoom** [observed: the original, Steam's exe 1.4.0.525, xNVSE 6.4.8, JIP LN
+  57.30 (all its patches off), with and without UIO 2.30, 1280 x 720, 2026-12-30; texts of
+  our own added to `hud_main_menu.xml`, read by `GetUIFloat` and seen on the screen;
+  script `tools/capture/menu_text_probe.py`, its tables
+  `tools/capture/menu_text/original-zoom.txt`]. Without UIO a text's `zoom` changes nothing.
+  With UIO it is a percentage for every text, whether the menu's own file or an included
+  one wrote it: 200 made a text 168 x 64, 75 one 52 x 24, 50 one 35 x 16 (each 32 high at
+  100); 1 and 0.1 read 0 x 0 and show nothing; 0 and -1 (`&scale;`) leave the size. The text
+  shrinks about its place by its `justify`, and is wrapped after it is made smaller: 102 x
+  102 in three lines at 100 became 104 x 34 in two at 50. The HUD's needs words read `zoom`
+  75 without UIO and -1 with it, at the same size (`Dehydration` 45 x 42). `SetUIFloat`
+  50 on a text whose file says 100 made it 42 x 16 with UIO, and left it 83 x 32 without;
+  on a text without a `zoom` it did nothing in either, and the trait still read none
+  (2026-12-31, same versions). A zoom above 0 that the engine writes counts the same
+  [hypothesis: none was measured]. NVForever does give a text without a `zoom`
+  the one a script writes, as every standard number trait; there it still differs.
+  `Ui::text_zoom_scale` follows this in every tile menu and the HUD, its messages, reminders,
+  place names and subtitles too; sizes are not rounded
+  as the original's are [design]. UIO counts as installed when one of its lists
+  (`uio/supported.txt`, `uio/public/*.txt`) is there [design]. Pip-Boy UI Tweaks hides the
+  weapon skill number with zoom 0.1 and shows a card of its own; at full size the number
+  stood over the CHC card (#7024) [observed: NVForever 0.10.2, 2026-12-27].
+- [design] Without UIO, NVForever opts mod text into scaling with its
+  `_NVFZoomScaleText` marker: `layout::mark_zoom_scaled_texts` marks a text tile
   under a `ConditionInfo` with a live `ConditionLabel`, `ConditionLabelDiv`, or
   `ConditionLabelMax` child. For a marked tile, the base scale is positive
   finite zoom / 100, otherwise 1.0. An unmarked tile keeps scale 1.0, including
@@ -1883,6 +1905,10 @@ plugin's source text), their effects measured in the original with job `mcm976e`
   `22 1 6 5 caps`: "Bottle Cap", 1, 6, 5; `22 2 7 9`: 2, 7, 9 (still Mod22); `21 0 0 0`:
   the name and zeros. `3 2 7 9` left SubMenu3 as it was. MCM calls it with the row, 1,
   the mod's load index and its form's value.
+  The page's title for the row (`MCM_ModTitle/Title<row>`, shown while the row is the chosen
+  one) gets the name here too [hypothesis: MCM's file leaves it empty and none of its scripts
+  writes it, and the original shows the chosen page's title (§10.1); whether this call fills it
+  was not read].
 - **GetMCMListWidth list row**: the `width` of a mod-list row's text: list 1 Mod`row`
   (`1 1` 117, Mod1's "Just Mods"; 14 for an empty row), list 2 SubMenu`row` (`2 1` 14,
   empty); `1 0` and `3 1` give 0. Read in the frame a string was set, it gave the width

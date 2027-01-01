@@ -19,6 +19,7 @@ use crate::update::{self, Msg, Phase, Place};
 mod mods_warning;
 mod parts;
 pub(crate) mod pictures;
+mod post_head;
 mod styles;
 pub(crate) mod scan;
 mod themes;
@@ -3913,13 +3914,8 @@ impl App {
                         let w = ui.available_width();
                         ui.add(egui::Image::from_bytes(format!("bytes://news/{i}/{}", post.title), Bytes::Shared(bytes)).max_width(w).max_height(300.0).corner_radius(4));
                     }
-                    ui.horizontal(|ui| {
-                        ui.label(RichText::new(&post.title).font(crate::fonts::title(24.0)).color(theme::p().accent_text));
-                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            let by = [post.shown_date(), post.author.clone()].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · ");
-                            ui.label(RichText::new(by).small().color(theme::p().weak));
-                        });
-                    });
+                    let by = [post.shown_date(), post.author.clone()].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · ");
+                    post_head::post_head(ui, &post.title, &by);
                     let open = self.expanded.contains(&i);
                     let (text, cut) = preview(&post.body, open);
                     // Room between lines and paragraphs: a bigger body size (the font's own

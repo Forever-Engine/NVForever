@@ -440,7 +440,8 @@ impl<'a> Game<'a> {
             Some(n) => n.listener(self, listener),
             None => listener.map(|l| self.conditions_target(l)),
         };
-        if !spent && def.say_once && self.said_once(info) {
+        // A lesson a player has not had is not over because another had it (`crate::lessons`).
+        if !spent && def.say_once && self.said_once(info) && !self.lesson_open(info) {
             return Err(Blocked::SaidOnce);
         }
         // Low / High Intelligence lines: for a dim player, and for one who is not
@@ -528,15 +529,23 @@ impl<'a> Game<'a> {
             } else {
                 self.settle_conditions(&conds, Some(speaker), listener, &label, n).passed
             };
-            return if passed { Ok(Vec::new()) } else { Err(Blocked::Conditions(Vec::new())) };
+            if passed {
+                return Ok(Vec::new());
+            }
+            // An open lesson's conditions are gone through one by one below.
+            if !self.may_be_untaught(info, &conds) {
+                return Err(Blocked::Conditions(Vec::new()));
+            }
         }
         let label = label();
         // Co-op: listeners' skills count in this player's lines (`crate::coop_listen`).
-        let r = if listener == Some(FormId::PLAYER_REF) {
+        let mut r = if listener == Some(FormId::PLAYER_REF) {
             self.with_listen_boost(|g| g.eval_conditions(&conds, Some(speaker), listener, &label))
         } else {
             self.eval_conditions(&conds, Some(speaker), listener, &label)
         };
+        // Nor because the lesson's own variable says so.
+        self.pass_untaught(info, &conds, &mut r);
         if crate::cond::combine_results(&r) {
             Ok(r)
         } else {
@@ -783,6 +792,7 @@ impl<'a> Game<'a> {
     pub(crate) fn mark_said(&mut self, speaker: FormId, info: FormId, always: bool) {
         let dv = self.dialogue_view();
         let Some(def) = dv.info(&info) else { return };
+        self.note_lesson(info);
         // Said now: a value a script set for the session gives way [hypothesis: saying
         // the line sets the flag in the original].
         self.dialogue_edits.said_once.remove(&info);
@@ -2447,6 +2457,7 @@ impl<'a> Game<'a> {
         }
         self.force_greeter = None;
         if let Some(l) = c.line {
+            self.forget_cut_lesson(l.info);
             self.emit(EventKind::LineEnded { speaker: c.actor, info: l.info, cut: true });
         }
         self.emit(EventKind::DialogueEnded { actor: c.actor, reason, lines: c.lines });

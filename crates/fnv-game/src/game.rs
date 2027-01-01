@@ -663,6 +663,10 @@ pub struct RefExtra {
     /// after a load a finished script package goes at the next choice.
     #[serde(skip)]
     pub package_goal_met_at: Option<f64>,
+    /// [`Game::time`] when the "at location" door flags of a package last applied
+    /// (`Game::package_location_doors`); not saved, as the time above.
+    #[serde(skip)]
+    pub location_doors_at: Option<f64>,
     /// The AI finished an invalidated errand. If reevaluation selects the same package,
     /// take it up afresh.
     #[serde(skip_serializing_if = "std::ops::Not::not", default)]
@@ -2628,6 +2632,46 @@ pub(crate) struct PlacedScripted<'a> {
     refs: Vec<FormId>,
 }
 
+/// [design] Stamp mutable access at the map boundary so commands returning a
+/// mutable member vector and direct writers invalidate the same combat cache.
+#[derive(Default)]
+pub struct FormListMap<M> {
+    entries: M,
+    revision: u64,
+}
+
+impl<M> std::ops::Deref for FormListMap<M> {
+    type Target = M;
+
+    fn deref(&self) -> &M {
+        &self.entries
+    }
+}
+
+impl<M> std::ops::DerefMut for FormListMap<M> {
+    fn deref_mut(&mut self) -> &mut M {
+        self.revision = crate::ext_state::nvse::next_revision();
+        &mut self.entries
+    }
+}
+
+impl Game<'_> {
+    /// [design] Both maps draw from one increasing sequence, initially zero.
+    pub fn form_list_revision(&self) -> u64 {
+        self.form_lists.revision.max(self.list_edits.revision)
+    }
+
+    /// [design] Include empty replacements and clones, excluding non-list arguments.
+    pub fn form_list_changes(&self) -> std::collections::BTreeSet<FormId> {
+        self.list_edits.keys().chain(self.form_lists.keys()).copied().filter(|&id| self.is_form_list(id)).collect()
+    }
+
+    /// [design] Combat reads the same ordered members as scripts.
+    pub fn form_list_members(&self, list: FormId) -> Vec<FormId> {
+        crate::functions::list_members(self, list)
+    }
+}
+
 pub struct Game<'a> {
     pub data: &'a GameData,
     pub(crate) code_mod_events: Option<crate::code_mod::State>,
@@ -2713,7 +2757,7 @@ pub struct Game<'a> {
     /// them ([`Game::take_session`]), as the original keeps the edited form in memory
     /// until it quits [hypothesis: an MCM mod's item added under the main menu was in
     /// MCM's list on the first pause after a load, job mcm976e, menu-xml.md §10.1].
-    pub list_edits: std::collections::HashMap<FormId, Vec<FormId>>,
+    pub list_edits: FormListMap<std::collections::HashMap<FormId, Vec<FormId>>>,
     /// xNVSE's queued delayed calls (`crate::delayed`); not saved [documented].
     pub(crate) delayed: Vec<crate::delayed::Delayed>,
     /// The input the extender's input functions read (task D6); the engine fills it.
@@ -3344,6 +3388,9 @@ pub struct Game<'a> {
     /// The dialogue line whose result script is running, for the stage offers
     /// (`crate::coop_joint::Line`).
     pub coop_line: Option<crate::coop_joint::Line>,
+    /// The lessons that had been given before when they were last said (`crate::lessons`).
+    /// Not saved.
+    pub(crate) lessons_again: BTreeSet<FormId>,
     /// The innermost stage or line whose result script is running, for what it changes in a
     /// guest's character (`crate::coop_joint::Source`). Not saved.
     pub coop_source: Option<crate::coop_joint::Source>,
@@ -3433,8 +3480,9 @@ pub struct Game<'a> {
     /// going (a doctor's, `crate::coop_services`), with the seconds left that it runs
     /// here, as a world reference's script otherwise does not on a guest.
     pub guest_own_refs: BTreeMap<FormId, f32>,
-    /// A co-op guest's: inside a script of its own dialogue line or of a reference in
-    /// [`Game::guest_own_refs`], whose changes to the player are the guest's own, not the
+    /// A co-op guest's: inside a script of its own dialogue line, of a reference in
+    /// [`Game::guest_own_refs`] or of a quest that makes an item it holds work
+    /// (`crate::coop_quest_tools`), whose changes to the player are the guest's own, not the
     /// host's story (`crate::coop_story`).
     pub guest_service: u32,
     /// The doctors of the load order, found once (`crate::coop_services`).
@@ -3556,7 +3604,7 @@ pub struct Game<'a> {
     /// kills waiting for the engine (`crate::coop_kills`). Not saved.
     pub coop_kills: crate::coop_kills::CoopKills,
     /// Forms added to form lists at run time.
-    pub form_lists: BTreeMap<FormId, Vec<FormId>>,
+    pub form_lists: FormListMap<BTreeMap<FormId, Vec<FormId>>>,
     pub loaded_cells: BTreeSet<FormId>,
     /// References the engine draws as imposters (nvforever `imposters.rs`: listed by an
     /// imposter region the camera stands in, drawn at any distance). Their per-frame blocks
@@ -5292,7 +5340,7 @@ impl<'a> Game<'a> {
             jip: Default::default(),
             debug_plugins: BTreeSet::new(),
             temp_refs: Vec::new(),
-            list_edits: std::collections::HashMap::new(),
+            list_edits: FormListMap::default(),
             delayed: Vec::new(),
             ref_walk: Vec::new(),
             field_overrides: crate::ext_state::nvse::FieldOverrides::new(),
@@ -5531,6 +5579,7 @@ impl<'a> Game<'a> {
             coop_joint_away: false,
             coop_joint_out: Vec::new(),
             coop_line: None,
+            lessons_again: BTreeSet::new(),
             coop_source: None,
             coop_replaying: false,
             coop_replay_hold: BTreeSet::new(),
@@ -5582,7 +5631,7 @@ impl<'a> Game<'a> {
             killed_by_line: None,
             force_greeter: None,
             coop_kills: crate::coop_kills::CoopKills::default(),
-            form_lists: BTreeMap::new(),
+            form_lists: FormListMap::default(),
             loaded_cells: BTreeSet::new(),
             imposter_refs: BTreeSet::new(),
             kept: Default::default(),
@@ -8137,7 +8186,7 @@ impl<'a> Game<'a> {
             .into_iter()
             .filter(|(id, _)| self.data.sigs.contains_key(id))
             .collect();
-        let list_edits = std::mem::take(&mut self.list_edits)
+        let list_edits = std::mem::take(&mut *self.list_edits)
             .into_iter()
             .filter(|(id, _)| !crate::ext_state::nvse_data::is_clone_alias(*id) && !self.clones.contains_key(id))
             .collect();
@@ -8240,7 +8289,7 @@ impl<'a> Game<'a> {
         self.save_files = s.save_files;
         self.other.drivables.rides = s.drivables_rides.for_world(&self.world);
         self.put_kept_calls(s.kept_calls);
-        self.list_edits = s.list_edits;
+        *self.list_edits = s.list_edits;
         self.other.owner_ranks = s.owner_ranks;
         self.other.jip6.destruction = s.destruction;
         self.lu3.perk_edits = s.perk_edits;
@@ -9144,13 +9193,14 @@ impl<'a> Game<'a> {
         // ToggleScripts: no per-frame block runs (`functions::toggles`).
         let scripts = !self.toggles.scripts_off;
         // A replication guest leaves the story's quests to the host (`Game::story_plugins`),
-        // except those its own scripts started (`Game::guest_own_quests`).
+        // except those its own scripts started (`Game::guest_own_quests`) and those that only
+        // make an item its player holds work (`crate::coop_quest_tools`).
         let story: &[u8] = if self.world_logic_off { &self.story_plugins } else { &[] };
         let due: Vec<(FormId, FormId)> = self
             .quests
             .iter_mut()
             .filter(|(_, s)| scripts && s.running)
-            .filter(|(q, _)| !story.contains(&((q.0 >> 24) as u8)) || self.guest_own_quests.contains(q))
+            .filter(|(q, _)| !story.contains(&((q.0 >> 24) as u8)) || self.guest_own_quests.contains(q) || data.quest_tools().item_quests.contains(q))
             .filter_map(|(q, s)| {
                 let def = data.quests.get(q)?;
                 let script = def.script.filter(|s| data.enabled_script(*s).is_some())?;
@@ -9180,7 +9230,11 @@ impl<'a> Game<'a> {
             if !in_menu {
                 self.mark_run(key, Some(script));
             }
+            // A used-up item is the guest's own loss, not the host's story.
+            let own = self.guest_item_quest(q);
+            self.guest_service += u32::from(own);
             self.run_event(key, script, ev, subject, RunCtx { quest: Some(q), ..Default::default() });
+            self.guest_service -= u32::from(own);
         }
         let mut active = if scripts && world_logic { self.active_refs() } else { Vec::new() };
         // A guest's doctor runs here while it sees to the guest (`crate::coop_services`).
@@ -9329,7 +9383,7 @@ impl<'a> Game<'a> {
             .quests
             .iter()
             .filter(|(_, s)| s.running)
-            .filter(|(q, _)| !story.contains(&((q.0 >> 24) as u8)) || self.guest_own_quests.contains(q))
+            .filter(|(q, _)| !story.contains(&((q.0 >> 24) as u8)) || self.guest_own_quests.contains(q) || data.quest_tools().item_quests.contains(q))
             .filter_map(|(q, _)| Some((*q, data.quests.get(q)?.script?)))
             .filter(|(_, s)| data.enabled_script(*s).is_some_and(|u| u.has_block(event::GAME_MODE)))
             .collect();
@@ -9343,7 +9397,10 @@ impl<'a> Game<'a> {
             // GetSecondsPassed reads `run_last - run_prev` while `run_last` is now.
             inst.run_prev = inst.run_last.map(|_| now - seconds);
             inst.run_last = Some(now);
+            let own = self.guest_item_quest(q);
+            self.guest_service += u32::from(own);
             self.run_event(key, script, event::GAME_MODE, None, RunCtx { quest: Some(q), ..Default::default() });
+            self.guest_service -= u32::from(own);
         }
     }
 
@@ -9983,6 +10040,16 @@ impl<'a> Game<'a> {
     /// Identity of the open entry for callers that close it after running a script frame.
     pub fn front_box_identity(&self) -> Option<BoxIdentity> {
         self.boxes.first().map(|&id| (id, self.front_box().map(|q| q.serial)))
+    }
+
+    /// A message's text: the one a script gave it for the session (SetFormDescription, which
+    /// GetFormDescription reads back), else the record's DESC [hypothesis: the boxes show
+    /// what the getter reads].
+    pub fn message_text(&self, message: FormId) -> Option<std::borrow::Cow<'_, str>> {
+        match self.field_overrides.get(&(message, "DESC/".into())) {
+            Some(fnv_script::vm::XVal::Str(s)) => Some(s.as_str().into()),
+            _ => self.data.messages.get(&message)?.text.as_deref().map(Into::into),
+        }
     }
 
     /// `ShowTutorialMenu message`: the tutorial menu shows the message, a page of the
@@ -13551,7 +13618,7 @@ impl<'a> Game<'a> {
         g.story_locked = g.player.reconcile_restored_controls();
         // The world does not save the level it rolls at.
         g.sync_player_level();
-        g.form_lists = s.form_lists.clone();
+        *g.form_lists = s.form_lists.clone();
         g.loaded_cells = s.loaded_cells.clone();
         g.moved = s.moved.clone();
         g.menu = s.menu;
