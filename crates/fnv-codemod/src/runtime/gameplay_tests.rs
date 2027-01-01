@@ -200,6 +200,24 @@ impl WorldFixture {
         }
     }
 
+    pub(super) fn placing(id: u32, base: u32) -> Self {
+        let mut fixture = Self::new();
+        let mut form = fixture.forms.bases[&FormId(ITEM)].clone();
+        form.id = FormId(base);
+        form.sig = *b"CONT";
+        form.data = BaseData::Container(fnv_sim::forms::Container {
+            respawns: false,
+            entries: Vec::new(),
+        });
+        fixture.forms.upsert_runtime_base(form);
+        let mut reference = cold_actor();
+        reference.id = FormId(id);
+        reference.sig = *b"REFR";
+        reference.base = FormId(base);
+        fixture.placed.refs.insert(reference.id, reference);
+        fixture
+    }
+
     pub(super) fn combat() -> Self {
         let mut fixture = Self::new();
         fixture.data.actors.insert(
@@ -318,6 +336,86 @@ fn gameplay_imports_enforce_permissions_before_linking() {
 }
 
 #[test]
+fn spawn_equipment_reports_a_full_transaction() {
+    use super::v02::content;
+    use crate::owned_handles::{HandleKind, HandleToken};
+    use crate::phase2c::{
+        Phase2cCommand, Phase2cHost, RecordingPhase2cHost, SpawnRefSpec, SpawnTarget,
+    };
+
+    let mut host = host();
+    let spawns = RecordingPhase2cHost::new();
+    host.set_phase2c_host(spawns.clone()).unwrap();
+    let previous = spawns.allocate_world_ref(ACTOR).unwrap();
+    host.load(&allowed(), &fixture("", "", "", "", "")).unwrap();
+    let mut tier = host.mods[0].gameplay.take().unwrap();
+    let data = tier.store.data_mut();
+    let bridge = data.bridge.clone();
+    let owner = data.scope.owner.clone();
+    data.scope.begin();
+    {
+        let mut state = data.scope.state();
+        state.record_phase2c_command(
+            &owner,
+            Phase2cCommand::SpawnWorldRef {
+                owner: owner.clone(),
+                token: HandleToken::new(1).unwrap(),
+                ref_id: COLD_ACTOR,
+                spec: SpawnRefSpec {
+                    base: ACTOR,
+                    cell: None,
+                    position: [0.0; 3],
+                    rotation: [0.0; 3],
+                    scale: 1.0,
+                },
+            },
+        );
+        for _ in 1..4096 {
+            assert!(state.record_phase2c_command(
+                &owner,
+                Phase2cCommand::SetHeldDown {
+                    owner: owner.clone(),
+                    actor: PLAYER,
+                    held: true,
+                },
+            ));
+        }
+        let target = state.spawn_target(&owner, COLD_ACTOR);
+        assert_eq!(target, SpawnTarget::Pending(0));
+    }
+    let equip = actors::Host::equip(data, COLD_ACTOR, ITEM, true);
+    let error = bridge.drive(&mut host, None, equip).unwrap().unwrap_err();
+    assert!(error.message.ends_with("command queue full"), "{}", error.message);
+    assert_eq!(
+        data.scope.state().spawn_target(&owner, COLD_ACTOR),
+        SpawnTarget::Pending(0)
+    );
+
+    // A rejected spawn must consume neither an alias nor a handle.
+    data.api = crate::ApiVersion::V02;
+    data.permissions.insert("content.define".into());
+    let zero = || types::Vec3 { x: 0.0, y: 0.0, z: 0.0 };
+    let spawn = content::Host::spawn_world_ref(
+        data,
+        content::SpawnRefSpec {
+            base: ACTOR,
+            cell: None,
+            position: zero(),
+            rotation: zero(),
+            scale: 1.0,
+        },
+    );
+    let error = spawn.unwrap_err();
+    assert!(error.message.ends_with("command queue full"), "{}", error.message);
+    assert_eq!(spawns.allocate_world_ref(ACTOR).unwrap(), previous + 1);
+    assert_eq!(
+        data.scope.state().handles().owner_kind_len(&owner, HandleKind::WorldReference),
+        0
+    );
+    data.scope.rollback();
+}
+
+#[test]
 fn typed_imports_operate_on_a_real_game_and_enforce_stage_and_budget() {
     let fixture_game = WorldFixture::new();
     let mut game = fixture_game.game();
@@ -342,6 +440,13 @@ fn typed_imports_operate_on_a_real_game_and_enforce_stage_and_budget() {
     );
     assert_eq!(run!(forms::Host::form_type(data, ITEM)).unwrap(), "MISC");
     assert_eq!(run!(forms::Host::value(data, ITEM)), Some(12));
+    data.in_audio_decide = true;
+    let weight = Bridge::without_game(forms::Host::weight(data, ITEM)).unwrap_err();
+    assert!(weight.to_string().contains("no game access during audio callbacks"));
+    let flags = Bridge::without_game(forms::Host::keywords_or_flags(data, ITEM)).unwrap_err();
+    assert!(flags.to_string().contains("no game access during audio callbacks"));
+    data.in_audio_decide = false;
+    assert_eq!(run!(forms::Host::weight(data, ITEM)), Some(2.0));
     assert_eq!(run!(refs::Host::base(data, PLAYER)).unwrap(), ACTOR);
     run!(refs::Host::set_position(
         data,
@@ -1072,6 +1177,112 @@ pub(super) fn hello_vm_round_trip(bytes: &[u8], manifest: &Manifest) {
     );
 }
 
+fn item_facts_fixture(quest_item: bool) -> WorldFixture {
+    let mut fixture = WorldFixture::apparel();
+    let mut weapon = fixture.forms.bases[&FormId(ITEM)].clone();
+    weapon.id = FormId(0x120);
+    weapon.sig = *b"WEAP";
+    let BaseData::Item(item) = &mut weapon.data else {
+        unreachable!()
+    };
+    item.kind = ItemKind::Weapon;
+    item.quest_item = quest_item;
+    fixture.forms.sigs.insert(weapon.id, weapon.sig);
+    fixture.data.sigs.insert(weapon.id, weapon.sig);
+    fixture.forms.bases.insert(weapon.id, weapon);
+    fixture
+}
+
+#[test]
+fn legacy_wasm_flags_exclude_item_kinds_on_a_v03_manifest() {
+    // Import just the original function. Trap if either unflagged item's list is nonempty.
+    let wasm = wat::parse_str(r#"
+        (component
+          (import "nvforever:api/forms@0.1.0" (instance $forms
+            (export "keywords-or-flags" (func (param "f" u32) (result (list string))))))
+          (core module $mem
+            (memory (export "mem") 1)
+            (func (export "realloc") (param i32 i32 i32 i32) (result i32) i32.const 128))
+          (core instance $abi (instantiate $mem))
+          (alias core export $abi "mem" (core memory $memory))
+          (alias core export $abi "realloc" (core func $realloc))
+          (core func $lower (canon lower (func $forms "keywords-or-flags")
+            (memory $memory) (realloc $realloc)))
+          (core module $guest
+            (import "abi" "mem" (memory 1))
+            (import "abi" "flags" (func $flags (param i32 i32)))
+            (func $unflagged (param i32)
+              local.get 0 i32.const 32 call $flags
+              i32.const 36 i32.load if unreachable end)
+            (func (export "init") (result i32)
+              i32.const 0x120 call $unflagged
+              i32.const 0x110 call $unflagged
+              i32.const 0)
+            (func (export "shutdown")))
+          (core instance $host (export "mem" (memory $memory)) (export "flags" (func $lower)))
+          (core instance $inst (instantiate $guest (with "abi" (instance $host))))
+          (func (export "init") (result (result (error string)))
+            (canon lift (core func $inst "init") (memory $memory)))
+          (func (export "on-shutdown") (canon lift (core func $inst "shutdown"))))
+    "#).unwrap();
+    let manifest = MANIFEST.replace(r#"api = "0.1""#, r#"api = "0.3""#);
+    let manifest = Manifest::parse(&format!("{manifest}\npermissions = [\"game.read\"]")).unwrap();
+    let world = item_facts_fixture(false);
+    host().load_in_game(&manifest, &wasm, &mut world.game()).unwrap();
+}
+
+/// A Luau mod reads what an item is called, what one of it weighs and whether a quest needs it.
+#[test]
+fn a_luau_mod_asks_what_an_item_is() {
+    for quest_item in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let mod_dir = dir.path().join("CodeMods").join("item-facts");
+        std::fs::create_dir_all(&mod_dir).unwrap();
+        let flags = if quest_item { "Quest Item,Weapon" } else { "Weapon" };
+        std::fs::write(
+            mod_dir.join("mod.luau"),
+            format!(
+                r#"
+function on_init()
+    assert(forms.name({ITEM}) == "Synthetic item")
+    assert(table.concat(forms.keywords_or_flags(0x110), ",") == "Armor")
+    assert(forms.weight({ITEM}) == 2)
+    assert(#forms.keywords_or_flags({ITEM}) == 0)
+    assert(table.concat(forms.keywords_or_flags(0x120), ",") == "{flags}")
+    assert(forms.name(0x7FF) == nil and forms.weight(0x7FF) == nil)
+    assert(#forms.keywords_or_flags(0x7FF) == 0)
+end
+"#
+            ),
+        )
+        .unwrap();
+        std::fs::write(
+            mod_dir.join("codemod.toml"),
+            r#"
+id = "item-facts"
+name = "Item facts"
+version = "0.3.0"
+api = "0.4"
+runtime = "luau"
+scripts = ["mod.luau"]
+authors = ["Test"]
+license = "MIT"
+description = "Item facts test"
+permissions = ["game.read"]
+function-prefix = "Item_"
+"#,
+        )
+        .unwrap();
+        let pkg = Package::open(&mod_dir).unwrap();
+        let fixture_game = item_facts_fixture(quest_item);
+        let mut game = fixture_game.game();
+        Host::new(None, 7, Duration::ZERO)
+            .unwrap()
+            .load_package_in_game(&pkg, dir.path(), None, &mut game)
+            .unwrap();
+    }
+}
+
 /// Maps one `spawn-world-ref` id to a live reference, as the engine's bridge does once
 /// the spawn is made (#8461).
 struct AliasHost {
@@ -1106,8 +1317,9 @@ impl crate::phase2c::Phase2cHost for AliasHost {
 
 #[test]
 fn gameplay_calls_take_spawned_reference_ids() {
-    const ALIAS: u32 = 0xFF80_0001;
-    let fixture_game = WorldFixture::new();
+    const ALIAS: u32 = fnv_sim::world::WORLD_REF_ALIASES.start + 1;
+    const COAT: u32 = 0x110;
+    let fixture_game = WorldFixture::apparel();
     let mut game = fixture_game.game();
     // Something in the live reference's cell for `refs-near` to find.
     let cell = Some(FormId(0x00C0_0001));
@@ -1153,6 +1365,13 @@ fn gameplay_calls_take_spawned_reference_ids() {
     run!(inventory::Host::add(data, ALIAS, ITEM, 4, true)).unwrap();
     assert_eq!(run!(inventory::Host::count(data, PLAYER, ITEM)), 4);
     assert_eq!(run!(inventory::Host::count(data, ALIAS, ITEM)), 4);
+    // A host with only the live mapping still supports all three equipment calls.
+    run!(inventory::Host::add(data, ALIAS, COAT, 1, true)).unwrap();
+    run!(actors::Host::equip(data, ALIAS, COAT, true)).unwrap();
+    assert_eq!(run!(actors::Host::equipped(data, PLAYER)), [COAT]);
+    assert_eq!(run!(actors::Host::equipped(data, ALIAS)), [COAT]);
+    run!(actors::Host::unequip(data, ALIAS, COAT, true)).unwrap();
+    assert!(run!(actors::Host::equipped(data, PLAYER)).is_empty());
     // script.call: the reference it runs on and a form argument naming the alias.
     let x = run!(script::Host::call(
         data,
@@ -1178,4 +1397,39 @@ fn gameplay_calls_take_spawned_reference_ids() {
     assert!(run!(actor_control_v04::Host::set_held_down(data, ALIAS, true)).is_ok());
     let near = run!(world_read_v04::Host::refs_near(data, ALIAS, 1000.0, Vec::new(), 8)).unwrap();
     assert_eq!(near, [item.0]);
+
+    // Release an already live handle while the engine still maps the alias.
+    let (_, handle) = data
+        .mint_bounded_handle(
+            crate::owned_handles::HandleKind::WorldReference,
+            u64::from(ALIAS),
+            256,
+            "content world-reference",
+        )
+        .unwrap();
+    data.scope.begin();
+    super::v02::mod_scope::Host::release_handle(data, handle).unwrap();
+    assert_eq!(
+        run!(actor_query::Host::get_equipped_weapon(data, ALIAS)).unwrap_err().code,
+        ErrorCode::NotFound
+    );
+    for name in ["EquipItem", "eQuIpObJeCt", "UnequipItem", "GetEquipped"] {
+        let result = run!(script::Host::call(
+            data,
+            name.into(),
+            Some(ALIAS),
+            vec![types::Value::Form(COAT)]
+        ));
+        assert_eq!(result.unwrap_err().code, ErrorCode::NotFound, "{name}");
+    }
+    assert!(run!(actors::Host::equipped(data, PLAYER)).is_empty());
+    data.scope.rollback();
+    run!(script::Host::call(
+        data,
+        "EquipObject".into(),
+        Some(ALIAS),
+        vec![types::Value::Form(COAT)]
+    ))
+    .unwrap();
+    assert_eq!(run!(actors::Host::equipped(data, PLAYER)), [COAT]);
 }

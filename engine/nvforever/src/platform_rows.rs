@@ -1955,6 +1955,8 @@ fn register_graphics_rows(app: &mut App, frame_generation: bool) {
     crate::texture_size::add_row(app, GROUP_GRAPHICS);
     // World decal limit (#3776; decals.rs).
     crate::decals::add_row(app, GROUP_GRAPHICS);
+    // Dust and smoke near the camera (#9463; particles.rs).
+    crate::particles::add_near_dust_row(app, GROUP_GRAPHICS);
     // #5135: eye adaptation runs under the run's Physical lighting even with the light glow
     // off (graphics.rs `apply`), so the game's page greys the row by both. The launcher keeps
     // the shared NEEDS rule on the glow alone: its rules cannot say "or", and Physical
@@ -2400,7 +2402,7 @@ fn take_clouds(world: &mut World, text: &str) -> bool {
 const NO_INTERIOR_SUN_SHADOWS_NOTE: &str = "On: in a room with its own light the sun casts no shadows, which saves frame time. Off keeps them. Whether the original casts them indoors is not known yet.";
 
 /// The Cloud shadows row's note (#2670; docs/design/sun-visibility.md): the label says the
-/// feature is experimental (as 3D scopes' says "(test)"), the note that its look is still
+/// feature is experimental, the note that its look is still
 /// being tuned (the relative rule, §7a, and the calibration, §8).
 const CLOUD_SHADOWS_NOTE: &str = "On: the weather's clouds cast soft shadows that drift over the land, only where the cover is heavier than around it. Still being tuned. Not in the original.";
 
@@ -4918,6 +4920,7 @@ scene-reflections=1
             assert!(!changed_rows(world, &baseline).contains(&row));
         }
         std::fs::remove_file(&path).unwrap();
+        std::fs::remove_dir_all(dir.join(fnv_install::home_lock::LOCK_DIR)).unwrap();
         std::fs::remove_dir(&dir).unwrap();
     }
 

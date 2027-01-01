@@ -152,7 +152,7 @@ struct Fixture {
 }
 
 fn fixture() -> Fixture {
-    // The sweep makes its games inside fnv-game, which has no extender functions of its own.
+    // `sweep` makes its games without them (#11259).
     fnv_extender::install();
     let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../schemas/script/functions.json");
     let table = FunctionTable::load(&p).unwrap();

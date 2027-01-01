@@ -561,6 +561,39 @@ fn catch_up(from: [f32; 3], to: [f32; 3], run: f32, dt: f32) -> [f32; 3] {
     [from[0] + d[0] * k, from[1] + d[1] * k, from[2] + d[2] * k]
 }
 
+/// The heading a guest's copy is drawn with while it gets up: from the one it lay with
+/// (`laid`) to the host's (`host`), with `left` of the way to go. `turn` keeps how far the
+/// host's is turned from `laid` from frame to frame, so that the copy goes on turning the same
+/// way when the host's heading passes the opposite of `laid`; the short way round, taken anew
+/// each frame, would change sides there and turn it nearly half round in one frame.
+fn rise_heading(turn: &mut Option<f32>, laid: f32, host: f32, left: f32) -> f32 {
+    if left >= 1.0 {
+        *turn = None;
+        return laid;
+    }
+    let previous = turn.unwrap_or(0.0);
+    let delta = previous + heading_delta(laid + previous, host);
+    *turn = Some(delta);
+    laid + delta * (1.0 - left)
+}
+
+/// The farthest from the host's place a guest's copy gets up from where it lies here, game
+/// units [design: twice [`CATCH_UP_MAX`]; its rise would slide it faster than a run]. Farther,
+/// it is at the host's place once it rises.
+const RISE_MAX: f32 = 2.0 * CATCH_UP_MAX;
+
+/// Where a guest draws the host's actor while it gets up: from where it lay here (`laid`) to
+/// where the host has it (`host`), with `left` of the way to go
+/// ([`crate::knockouts::KnockedOut::rising`]). `None` when that is further than [`RISE_MAX`] or
+/// on another level, where the way there would go through a floor.
+/// Not judged while all of the way is left, the first 40 % of the clip: the host's place is
+/// where the NPC stood before it was thrown until the host has laid it over its body there and
+/// told so, which takes the trip, a pose's interval and the 0.1 s poses are drawn behind.
+fn rises_at(laid: [f32; 3], host: [f32; 3], left: f32) -> Option<[f32; 3]> {
+    let near = (laid[0] - host[0]).hypot(laid[1] - host[1]) <= RISE_MAX && !crate::knockouts::got_up_elsewhere(laid[2], host[2]);
+    (left >= 1.0 || near).then(|| std::array::from_fn(|i| host[i] + (laid[i] - host[i]) * left))
+}
+
 /// The length of one update of the walks of an hour passed in the Wait menu, seconds
 /// [our choice].
 const WAITED_STEP: f32 = 0.25;
@@ -833,11 +866,13 @@ impl Mover for PhysMover<'_> {
             return None;
         }
         // On a jump over an obstacle it keeps to its way until it is down (`Leap`).
-        let (mut leaping, mut along) = (false, None);
+        let (mut leaping, mut along, mut landing) = (false, None, false);
         if let Some(l) = self.leaps.get_mut(&id) {
             let b = &phys.npcs[&id];
+            let flying = l.until.is_some();
             let (on, climbed) = l.step(feet, (standing(&b.ch) && !b.jump) || b.ch.swimming, self.now);
             (leaping, along) = (on, l.along);
+            landing = flying && l.until.is_none();
             if let Some(u) = self.unstuck.get_mut(&id).filter(|_| climbed) {
                 u.reset();
             }
@@ -856,8 +891,10 @@ impl Mover for PhysMover<'_> {
                 f = new;
                 (WalkEvent::Moved, [0.0, 0.0])
             }
-            // Over its goal in the air: it comes down there first.
-            Steer::Arrived | Steer::OffPath if leaping => (WalkEvent::Moved, [0.0, 0.0]),
+            // Over its goal in the air: it comes down there first. A fall counts as landed up
+            // to about 3.4 units over the ground, and the step after puts the feet on it: a
+            // walk that ended on the landing itself left its actor that high (#7152).
+            Steer::Arrived | Steer::OffPath if leaping || landing => (WalkEvent::Moved, [0.0, 0.0]),
             Steer::Arrived | Steer::OffPath => {
                 phys.remove_npc(id);
                 walker.travelled += (feet[0] - walker.feet[0]).hypot(feet[1] - walker.feet[1]);
@@ -1460,6 +1497,9 @@ struct Resident {
     /// The heading it is drawn with while an idle holds it in place (`Core::posed`): the
     /// one it had when the idle began.
     posed_heading: Option<f32>,
+    /// On a co-op guest, getting up: how far the host's heading is turned from the one it lay
+    /// with ([`rise_heading`]).
+    rise_turn: Option<f32>,
     /// It has been drawn in the loaded area. Going from there through a door into an
     /// interior takes the interior into the cell buffer (`carries_cell`); an actor a
     /// script keeps in a holding cell (Malcolm Holmes in RandomEncounterNPCs) never was,
@@ -1780,6 +1820,12 @@ struct Core {
     /// How far their attack clips carry actors this frame (`attack_anims::AttackTravel`,
     /// game x, y): their characters move them ([`Core::carry`]).
     travel: HashMap<u32, [f32; 2]>,
+    /// Actors whose walkers a code mod's rig moved since the last update
+    /// ([`Residents::move_walker`]): the game is told where they stand ([`Core::go_on_from_body`]).
+    stood_up: Vec<FormId>,
+    /// The actors a code mod's rig has off their feet (`MotionFrame::stunned`), from the
+    /// frame before: they stand still until it lets them up.
+    limp: HashSet<u32>,
     /// Of those, the ones a code mod's root motion carries (its log's words),
     /// and those of the last update.
     mod_carried: HashSet<u32>,
@@ -2328,6 +2374,14 @@ impl Residents {
         true
     }
 
+    /// [`Residents::put_walker`], the actor facing as it did: a code mod's rig let it stand
+    /// up where its body lay (`codemod_rig.rs`). The game has it there from the next update.
+    pub fn move_walker(&mut self, actor: FormId, feet: [f32; 3]) -> bool {
+        let Some(heading) = self.core.ai.agents.get(&actor).map(|a| a.walker.heading) else { return false };
+        self.core.stood_up.push(actor);
+        self.put_walker(actor, feet, heading)
+    }
+
     /// `actor` got up on another level than the one it was knocked down on (it fell while
     /// it lay, `knockouts`): the game has it where it stands, its walker starts there, and
     /// it takes up its package afresh as after a script's move ([`Ai::relocate`]), so the
@@ -2482,6 +2536,8 @@ impl Residents {
             breaking: HashSet::new(),
             put_elsewhere: HashSet::new(),
             travel: HashMap::new(),
+            stood_up: Vec::new(),
+            limp: HashSet::new(),
             mod_carried: HashSet::new(),
             mod_carried_last: HashSet::new(),
             carried: HashMap::new(),
@@ -3106,7 +3162,9 @@ impl Core {
             let creature = matches!(game.world.forms.sig(base), Some(sig) if &sig == b"CREA" || &sig == b"LVLC");
             let label = format!("{} {id}", game.data.name(base));
             info!("ai [{}] {label}: created by a script (PlaceAtMe) at ({:.0}, {:.0}, {:.0}): a resident from there", self.clock_text, pos[0], pos[1], pos[2]);
-            let draw_base = game.data.runtime_template_base(base).unwrap_or(base.0);
+            let draw_base = game.extra.get(&id).and_then(|e| e.codemod_face).map(|f| f.0)
+                .or_else(|| game.data.runtime_template_base(base))
+                .unwrap_or(base.0);
             self.add_resident(id, draw_base, creature, 1.0, pos, label, true);
             if let Some(r) = self.list.last_mut().filter(|r| r.actor == id) {
                 r.first_steps = Some(FirstSteps::new("its creation by a script"));
@@ -3185,6 +3243,7 @@ impl Core {
             aim_heading: None,
             lock_held: None,
             posed_heading: None,
+            rise_turn: None,
             been_loaded: false,
             absent: false,
             first_steps: None,
@@ -4135,6 +4194,9 @@ impl Core {
     /// (`nvf_play::player::Lunge::knock`) nor an actor that is not a resident.
     fn begin_knock(&mut self, k: nvf_play::combat::Knockback, phys: Option<&PhysState>) {
         let Some(a) = self.ai.agents.get(&FormId(k.form_id)) else { return };
+        if knock_run::renew(&mut self.knocks, &k) {
+            return;
+        }
         let feet = phys.and_then(|p| p.npcs.get(&k.form_id)).map_or(a.walker.feet, |b| b.ch.feet);
         if let Some(old) = knock_run::begin(&mut self.knocks, k, feet, phys.map_or(0, |p| p.world.steps())) {
             if old.over() {
@@ -4377,6 +4439,38 @@ impl Core {
         }
     }
 
+    /// Whoever is on furniture, or getting off it, does not walk yet; nor do two actors
+    /// talking to each other (`fnv_ai::social`), unless the script that started their
+    /// conversation allowed movement (`Game::conversation_moves`); nor the two of a
+    /// SayTo line between actors (`Game::in_say_to_between_actors`, #8281); nor one
+    /// saying its Goodbye greeting at the player (`Game::greets_player`); nor one a code
+    /// mod's rig has off its feet.
+    fn who_stands(&self, game: &Game) -> HashSet<u32> {
+        let seated_or_busy = self.list.iter().filter(|r| {
+            matches!(r.seat, Seat::Ordered(..) | Seat::GettingUp(_))
+                || held_by_talk(game, &self.ai, r.actor)
+                || self.staggering.contains(&r.actor.0)
+                || self.drawing.contains(&r.actor.0)
+        });
+        seated_or_busy.map(|r| r.actor.0).chain(self.limp.iter().copied()).collect()
+    }
+
+    /// Those a code mod's rig let stand up away from where they fell go on from there: the
+    /// game has them there too, and on another level they take up their package afresh, as
+    /// after a knockout ([`Residents::got_up_elsewhere`]).
+    fn go_on_from_body(&mut self, game: &mut Game) {
+        for id in std::mem::take(&mut self.stood_up) {
+            let Some(w) = self.ai.agents.get(&id).map(|a| &a.walker) else { continue };
+            let fell = game.world.peek(id).map(|s| s.pos[2]);
+            let cell = fnv_ai::goal::cell_of_place(game.world.placed, &fnv_nav::path::Place { space: w.space, pos: w.feet });
+            let _ = game.set_actor_place(id, cell, w.feet, w.heading);
+            if fell.is_some_and(|z| crate::knockouts::got_up_elsewhere(w.feet[2], z)) {
+                info!("actor {:08X} stood up on another level than it fell on: takes up its package afresh", id.0);
+                self.ai.relocate(game, id);
+            }
+        }
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn think(&mut self, game: &mut Game, own: bool, restored: bool, nav: &NavState, world: &WorldData, streamer: &Streamer, doors: &mut nvf_play::doors::Doors, mut phys: Option<&mut PhysState>, mut blocks: Option<&mut ActorBlocks>, dt: f32, now: f32, waited: u32, picture: (&Time<Virtual>, nvf_play::pause::MenuPause, nvf_play::dialogue_look::LookSettings)) {
         crate::profile::ai_count(crate::profile::AiCount::Think, 1);
@@ -4386,22 +4480,8 @@ impl Core {
             b.standing.clear();
             b.take_pushes()
         });
-        // Whoever is on furniture, or getting off it, does not walk yet; nor do two actors
-        // talking to each other (`fnv_ai::social`), unless the script that started their
-        // conversation allowed movement (`Game::conversation_moves`); nor the two of a
-        // SayTo line between actors (`Game::in_say_to_between_actors`, #8281); nor one
-        // saying its Goodbye greeting at the player (`Game::greets_player`).
-        let mut held: HashSet<u32> = self
-            .list
-            .iter()
-            .filter(|r| {
-                matches!(r.seat, Seat::Ordered(..) | Seat::GettingUp(_))
-                    || held_by_talk(game, &self.ai, r.actor)
-                    || self.staggering.contains(&r.actor.0)
-                    || self.drawing.contains(&r.actor.0)
-            })
-            .map(|r| r.actor.0)
-            .collect();
+        self.go_on_from_body(game);
+        let mut held = self.who_stands(game);
         // One whose legs an idle poses (idles.md §15) stands while it shows; when its AI
         // has somewhere to go (nothing else holds it and it travels: its package walks on,
         // a patrol wait ended, it follows or flees, a conversation that moves) it breaks
@@ -5650,6 +5730,7 @@ type Moves<'w, 's> = (
     Option<MessageReader<'w, 's, nvf_play::Travel>>,
     Option<ResMut<'w, nvf_play::loading::Loading>>,
     Option<MessageReader<'w, 's, nvf_play::loading::TravelRequest>>,
+    Option<Res<'w, nvf_codemods::codemod_p4a::MotionFrame>>,
 );
 
 /// Who is on furniture, the hours passed in the Wait menu, who plays a hit reaction, and
@@ -5720,7 +5801,7 @@ pub fn drive(
     mut doors: ResMut<nvf_play::doors::Doors>,
     (script, mut sim, mut phys, mut blocks): PlayState,
     (seated, hours, flinches, fighters, idle_holds, mut refusals, stances, knocked_out): Held,
-    (mut door_fades, mut door_sounds, mut travel, mod_root, mut knocks, trips, mut screen, asked): Moves,
+    (mut door_fades, mut door_sounds, mut travel, mod_root, mut knocks, trips, mut screen, asked, motion): Moves,
 ) {
     let _timed = nvf_play::waits::ACTORS.enter();
     // Hours passed in the Wait menu since the last frame (`--play` only: without it
@@ -5805,6 +5886,9 @@ pub fn drive(
         info!("actor {id:08X} drew its stance: free to move");
     }
     res.core.drawing = drawing;
+    // And one a code mod's rig has off its feet, until it lets it up (`codemod_rig.rs`).
+    res.core.limp.clear();
+    res.core.limp.extend(motion.iter().flat_map(|m| m.stunned.iter().copied()).filter(|&id| id != FormId::PLAYER_REF.0));
     // How far attack clips carry actors (`attack_anims.rs`), from the frame before.
     if let Some(t) = travel.as_deref_mut() {
         res.core.travel = t.take();
@@ -5828,6 +5912,7 @@ pub fn drive(
         Some(mut h) => {
             h.breaking = std::mem::take(&mut res.core.breaking);
             h.moved = std::mem::take(&mut res.core.put_elsewhere);
+            h.limp.clone_from(&res.core.limp);
             res.core.posed = h.held.clone();
             res.core.carried_off = h.carried_off.clone();
         }
@@ -5967,6 +6052,8 @@ pub fn drive(
     // Getting up where the ground under the body is not as high as where it will stand:
     // drawn this far over its feet's ground, less and less ([`KnockedOut::lift`]).
     let lifts: HashMap<u32, f32> = knocked_out.iter().map(|(v, k)| (v.0, k.lift(now))).filter(|(_, lift)| *lift != 0.0).collect();
+    // A co-op guest's getting up: from where they lie here ([`rises_at`]).
+    let rising: HashMap<u32, ([f32; 3], f32, f32)> = if remote.is_some() { knocked_out.iter().filter_map(|(v, k)| Some((v.0, k.rising(now)?))).collect() } else { HashMap::new() };
     let _span = info_span!("ai::draw_and_place").entered();
     if let Some(p) = phys.as_deref_mut() {
         p.begin_standing_drawn();
@@ -6063,7 +6150,15 @@ pub fn drive(
         // A co-op guest's actor the host draws: where the host draws it, a short jump
         // caught up at a run's pace ([`catch_up`]), a long one (a script's move) at once.
         let host_pose = remote.and_then(|m| m.get(&r.actor.0));
-        let feet = if host_pose.is_some() {
+        // Getting up here: its feet, and the heading it lay with, with the share left of it.
+        let rise = host_pose.and_then(|_| rising.get(&r.actor.0)).and_then(|&(laid, heading, left)| Some((rises_at(laid, w.feet, left)?, heading, left)));
+        let feet = if let Some((feet, ..)) = rise {
+            feet
+        } else if host_pose.is_some() && rising.contains_key(&r.actor.0) {
+            // Too far off, or on another level ([`rises_at`]): there at once. A short level
+            // distance would else be caught up through the floor.
+            w.feet
+        } else if host_pose.is_some() {
             let top = if core.ai.agents.contains_key(&r.actor) { core.ai.alert_speeds(r.actor).run.max(core.ai.calm_speeds(r.actor).run) } else { CATCH_UP_SPEED };
             if r.spawned && visible && !on {
                 catch_up(r.drawn_feet, w.feet, top, dt)
@@ -6088,6 +6183,7 @@ pub fn drive(
         };
         let step = [feet[0] - r.drawn_feet[0], feet[1] - r.drawn_feet[1]];
         let moving = match host_pose {
+            Some(_) if rise.is_some() => false,
             Some(pose) => pose.walks(step[0].hypot(step[1]), dt),
             None => agent.activity == Activity::Travelling && step[0].hypot(step[1]) > 1e-4,
         };
@@ -6148,6 +6244,12 @@ pub fn drive(
             carried_off: core.carried_off.contains(&r.actor.0),
             instant: core.instant_speaker == Some(r.actor),
         }, dt);
+        let heading = if let Some((_, lay, left)) = rise {
+            rise_heading(&mut r.rise_turn, lay, heading, left)
+        } else {
+            r.rise_turn = None;
+            heading
+        };
         let strafe = r.aim_heading.is_some();
         // How a fighter facing its target moves (the fight summary): forward, sideways or
         // back, by the angle between its step and its heading.
@@ -6563,6 +6665,21 @@ pub(crate) mod tests {
         use super::{Clock, Residents};
         let mut residents = Residents::build(world, &[], Clock { hour: Some(12.0), days_passed: Some(1.0), rate: 0.0 }, 100.0, true).unwrap();
         residents.core.ai.add(game, actor).unwrap();
+        residents
+    }
+
+    /// The share of its speed `actor`'s walker moves at.
+    pub(crate) fn pace(residents: &super::Residents, actor: FormId) -> f32 {
+        residents.core.ai.agents[&actor].walker.pace
+    }
+
+    pub(crate) fn with_undrawn_walker(world: &crate::world::WorldData, game: &fnv_game::Game<'_>, actor: FormId) -> super::Residents {
+        let mut residents = with_test_walker(world, game, actor);
+        let p = game.world.placed.get(actor).unwrap();
+        residents.core.add_resident(actor, p.base.0, false, 1.0, p.pos, String::new(), false);
+        let r = residents.core.list.iter_mut().find(|r| r.actor == actor).unwrap();
+        r.joined = true;
+        r.present = true;
         residents
     }
 
@@ -7690,6 +7807,30 @@ pub(crate) mod tests {
         assert!(fastest_turn.0 > super::SNAP_TURN);
     }
 
+    #[test]
+    fn created_guest_copy_keeps_its_donor_until_resident_registration() {
+        use super::{Clock, Residents};
+        use crate::outfits::tests::{actor_forms, empty_world_data, game, OTHER};
+
+        let forms: &'static fnv_sim::FormStore = Box::leak(Box::new(actor_forms(vec![])));
+        let refs: &'static fnv_sim::RefTable = Box::leak(Box::new(fnv_sim::RefTable::default()));
+        let base = FormId(fnv_save::CODEMOD_RUNTIME_FORM_BASE);
+        let mut npc = forms.bases[&OTHER].clone();
+        npc.id = base;
+        forms.upsert_runtime_base(npc);
+        let mut g = game(fnv_sim::World::new(forms, refs, Default::default()));
+        g.data.set_runtime_face_donor(base, Some(OTHER.0));
+        let id = FormId(0xFF00_1234);
+        g.create_as(id, base, Some(FormId(0x500)), [0.0; 3], [0.0; 3], None).unwrap();
+        // The definition changes before the first resident pass.
+        g.data.set_runtime_face_donor(base, None);
+        let mut residents = Residents::build(&empty_world_data(), &[], Clock { hour: Some(12.0), days_passed: Some(1.0), rate: 0.0 }, 100.0, true).unwrap();
+        residents.core.take_created(&g);
+        let actor = residents.core.list.iter().find(|r| r.actor == id).unwrap();
+        assert_eq!(actor.base, OTHER.0);
+        assert_eq!(g.world.peek(id).unwrap().base, base);
+    }
+
     /// On a co-op host, another player's stand-in (a created actor of this world,
     /// `Game::coop_actors`) is co-op's to draw as its puppet: it is never a resident, so
     /// the world does not draw it a second body; an actor a script created still is
@@ -8280,6 +8421,42 @@ mod wait_door_tests;
 #[cfg(test)]
 #[path = "residents/moved_seat_tests.rs"]
 mod moved_seat_tests;
+
+#[cfg(test)]
+mod rising_tests {
+    use super::*;
+
+    #[test]
+    fn a_rising_copy_keeps_turning_across_the_opposite_heading() {
+        let mut turn = None;
+        let a = rise_heading(&mut turn, 0., 179_f32.to_radians(), 0.5);
+        let b = rise_heading(&mut turn, 0., (-179_f32).to_radians(), 0.49);
+        assert!(heading_delta(a, b).abs() < 4_f32.to_radians());
+        let end = rise_heading(&mut turn, 0., (-179_f32).to_radians(), 0.);
+        assert!(heading_delta(end, (-179_f32).to_radians()).abs() < 1e-5);
+        assert_eq!(rise_heading(&mut turn, 0., 0., 1.), 0.);
+        assert!(turn.is_none());
+    }
+
+    /// A guest's copy gets up from where it lies here and ends at the host's place; from too
+    /// far off, it is there as it rises.
+    #[test]
+    fn a_copy_rises_from_where_it_lies_to_the_hosts_place() {
+        let (laid, host) = ([100.0, 0.0, 10.0], [140.0, 30.0, 20.0]);
+        assert_eq!(rises_at(laid, host, 1.0), Some(laid));
+        assert_eq!(rises_at(laid, host, 0.5), Some([120.0, 15.0, 15.0]));
+        assert_eq!(rises_at(laid, host, 0.0), Some(host));
+        // Thrown far: the host's place is the old one yet as it begins, and is judged later.
+        let far = [host[0] + RISE_MAX + 1.0, host[1], host[2]];
+        assert_eq!(rises_at(far, host, 1.0), Some(far));
+        assert_eq!(rises_at(far, host, 0.99), None);
+        // It lies upstairs here and downstairs on the host, or the other way round.
+        let upstairs = [150.0, 30.0, 620.0];
+        assert_eq!(rises_at(upstairs, host, 1.0), Some(upstairs));
+        assert_eq!(rises_at(upstairs, host, 0.5), None);
+        assert_eq!(rises_at(host, upstairs, 0.5), None);
+    }
+}
 
 #[cfg(test)]
 #[path = "residents/arrival_seat_tests.rs"]

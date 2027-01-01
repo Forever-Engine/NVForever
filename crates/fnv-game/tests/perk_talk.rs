@@ -387,7 +387,7 @@ struct Fixture {
 }
 
 fn fixture() -> Fixture {
-    // The runner makes its games inside fnv-game, which has no extender functions of its own.
+    // For the tests that use the script runner, which installs nothing (#11259).
     fnv_extender::install();
     let plugins = vec![Plugin::parse(&plugin_bytes(), "PerkTalk.esm".into()).unwrap()];
     let lo = LoadOrder::new(&plugins).unwrap();

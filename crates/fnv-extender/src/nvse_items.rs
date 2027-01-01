@@ -36,11 +36,16 @@ pub(crate) trait NvseItemsOwn {
 }
 
 impl NvseItemsOwn for Game<'_> {
-    /// The ammo an actor's weapon uses: the first of its ammo the actor carries, else the
-    /// first (the engine's rule, fnv-combat `CombatForms::ammo_for`).
+    /// The ammo an actor's weapon uses: for the player's weapon in hand the type it is loaded
+    /// with, which the player may have selected (`Game::player_loaded`); else the first of
+    /// its ammo the actor carries, else the first (the engine's rule, fnv-combat
+    /// `CombatForms::ammo_for`).
     fn ammo_in_use(&mut self, actor: FormId) -> Option<FormId> {
         let w = fnv_game::functions::items::equipped_weapon(self, actor)?;
         let choices = self.weapon_ammo(w);
+        if let Some((_, loaded)) = self.player_loaded.filter(|&(held, a)| actor == FormId::PLAYER_REF && held == w && choices.contains(&a)) {
+            return Some(loaded);
+        }
         let carried = |g: &mut Game, a: FormId| g.world.inventory_mut(actor).is_ok_and(|inv| inv.count(a) > 0);
         let mut first = None;
         for a in choices {
@@ -227,7 +232,13 @@ pub(crate) fn call(g: &mut Game, ctx: &RunCtx, name: &str, subject: Option<FormI
             // (`wave6d4_remove_me_ir.json`): `ui(x=-999.0/-999.0,v=-999.0/-999.0)|copy(r=1,d=0->1,altV=1,d=2)|rm(r=1,d=2,p=8)|eq(0,0,del=1,g=1)`].
             let gone = g.world.remove_item(c, item, n).unwrap_or(0);
             match (form(args, 0), gone > 0) {
-                (Some(to), true) => XVal::Num(f64::from(u8::from(g.world.add_item(to, item, gone).is_ok()))),
+                (Some(to), true) => {
+                    let ok = g.world.add_item(to, item, gone).is_ok();
+                    if ok {
+                        g.note_script_move(c, to, item, gone);
+                    }
+                    XVal::Num(f64::from(u8::from(ok)))
+                }
                 (None, true) => XVal::Num(1.0),
                 _ => XVal::Num(0.0),
             }

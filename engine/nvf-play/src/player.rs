@@ -1521,8 +1521,9 @@ pub fn mouse_look(
         let dt = clock * assist.map_or(1.0, |a| a.look_scale) * bindings.stick_sensitivity * ads_scale;
         (Vec2::new(curve(v.x) * bindings.look_speed[0] * dt, -curve(v.y) * bindings.look_speed[1] * dt), STICK_LOOK_RADIANS)
     } else {
-        // The axes ToggleMouseMovement left on (`crate::script_switches`).
-        (switches.as_deref().map_or(mouse_delta, |s| s.look(mouse_delta)), bindings.mouse_sensitivity)
+        // The axes ToggleMouseMovement left on, at the speed a script's fMouseSensitivity
+        // leaves (`crate::script_switches`).
+        (switches.as_deref().map_or(mouse_delta, |s| s.look(mouse_delta)), bindings.mouse_sensitivity * switches.as_deref().map_or(1.0, |s| s.mouse_scale))
     };
     // The Controls tab's Vertical Sensitivity of the device in use (#2201).
     let delta = vertical_scaled(delta, bindings.vertical_sensitivity());
@@ -3496,6 +3497,31 @@ mod tests {
         assert!((player.heading - 1.12).abs() < 1e-6);
         assert_eq!(player.pitch, 0.0);
         assert_eq!(*app.world().resource::<crate::script_switches::ScriptSwitches>(), switches);
+    }
+    /// A script's fMouseSensitivity scales the mouse's look and nothing else: not the
+    /// gyro's turn, not a controller's stick.
+    #[test]
+    fn a_scripts_mouse_sensitivity_scales_the_mouse_look_only() {
+        let turned = |scale: f32, device, gyro: Vec2| {
+            let mut app = gyro_look_app();
+            app.world_mut().resource_mut::<Bindings>().mouse_sensitivity = 0.01;
+            app.world_mut().resource_mut::<Bindings>().device = device;
+            app.world_mut().resource_mut::<GyroLook>().radians = gyro;
+            app.world_mut().resource_mut::<AccumulatedMouseMotion>().delta = Vec2::new(10.0, 5.0);
+            app.insert_resource(crate::script_switches::ScriptSwitches { mouse_scale: scale, ..Default::default() });
+            app.update();
+            let p = app.world().resource::<Player>();
+            Vec2::new(p.heading - 1.0, p.pitch)
+        };
+        use crate::bindings::InputDevice::{Controller, KeyboardMouse};
+        let whole = turned(1.0, KeyboardMouse, Vec2::ZERO);
+        assert!(whole.x.abs() > 0.05 && whole.y.abs() > 0.02, "{whole}");
+        assert!((turned(0.5, KeyboardMouse, Vec2::ZERO) - whole * 0.5).length() < 1e-6);
+        assert_eq!(turned(0.0, KeyboardMouse, Vec2::ZERO), Vec2::ZERO);
+        let gyro = Vec2::new(0.02, 0.01);
+        let sensor = turned(1.0, KeyboardMouse, gyro) - whole;
+        assert!((turned(0.0, KeyboardMouse, gyro) - sensor).length() < 1e-6);
+        assert_eq!(turned(0.5, Controller, Vec2::ZERO), turned(1.0, Controller, Vec2::ZERO));
     }
     #[test]
     fn gyro_respects_modal_controller_script_and_camera_look_ownership() {

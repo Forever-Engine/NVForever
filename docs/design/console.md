@@ -191,7 +191,7 @@ the named ordinary lateral-clearance source handlers, or the engine's own words 
 `AdvLevel`, `bat`) and that no
 master script calls are counted by `console::unhandled_unused`. The test
 `registered_names_are_catalogue_console_commands` pins the two numbers: **33** in the
-wiki's "Console Functions" category, **54** others. Implementing one lowers a number
+wiki's "Console Functions" category, **53** others. Implementing one lowers a number
 there; a catalogue update that adds one raises it. Sorted (2026-10-31):
 
 A selected actor's LoopGroup uses the same numbered script dispatch as PlayGroup.
@@ -215,6 +215,9 @@ menu words `delete`, `depth`, `front`, `iso`, `reload`, `stack`,
 `use`, `usz`, `visible` [hypothesis for each: from its catalogue summary; revisit one
 when a player or a capture campaign asks for it].
 
+`TriggerHUDShudder` is accepted by name as a no-op in both scripts and the console,
+matching original FNV 1.4.0.525 ([HUD spec](../spec-notes/hud.md#triggerhudshudder)).
+
 **The other functions** are script functions no master calls, many listed by the wiki as
 unused in New Vegas (`ModPCSkill`, `GetFactionReaction`, …) or as conditions with an opcode
 (`GetGold`, …). `GetCurrentWeatherPercent`, `IsSnowing`,
@@ -236,6 +239,7 @@ SameRaceAsPC and GetPCIsClass (#9047) by three. `SetRigidBodyMass` lowers it
 by one through the named object and console handlers. Its command-map opcode
 0x1156 resolves to the same named call (see [physics](../spec-notes/physics.md#scripted-reference-mass)).
 `DuplicateNPCStats` (0x114F) and `LoopGroup` (0x1014) each lower the other-functions count by one more.
+`TriggerHUDShudder` (#10321) lowers it by one as a script and console no-op.
 Earlier partial results remain recorded in PR #2772. Native
 encoding remains unmeasured: [player source commands](../spec-notes/player-source-commands.md). Thirteen that Fallout 3's scripts call came
 off the list on 2026-11-03 (`functions::fo3`, Tale of Two Wastelands), and fourteen more
@@ -250,8 +254,23 @@ list is what the test prints (`cargo test -p fnv-game --lib registered_names --
 Each is a function of the table, typed by name or alias, and prints its new state
 (`Collision off`, `Grass on`, …) instead of a value. The game switches its own
 (`fnv_game::functions::toggles::Toggles`); the engine switches the rest
-(`console::replies`, nvforever's `console_toggles.rs`). They are not saved: a load
-starts with the game's toggles on [design].
+(`console::replies`, nvforever's `console_toggles.rs`). A toggle lasts until the game is
+closed, through loads and the main menu, and is not saved [observed: spec-notes/console-toggles.md]. Our
+load and our return to the main menu start the program again, so the toggles in force go to
+the new run on its command line (`--console-toggles`, `engine/nvf-play/src/console_carry.rs`) and are switched again
+once the save is restored, or when a new game begins [hypothesis: the original's New after
+the main menu was not measured for toggles]. Left out: `tscr` [design: the new run still has
+its scripts' start to do]. The God Mode Off on
+Load tweak still ends god mode at a load.
+
+Not saved holds for the toggles that are also rows
+of the settings page (`tgm`, `tg`, `ToggleLODLand`, `ToggleNavmesh`, `tlik`, `Con_TFIK`):
+changing another row writes every row to `NVForever.ini`, but such a row is written as it
+was before the console switched it, until the player changes it on the page or presses
+Defaults there
+(`settings::keep_saved`). One exception: `tgm` turning god mode off also takes a saved
+`god-mode=1` out of the file (`settings::save_off`), so the next start does not bring it back
+[design].
 
 | Command | What it does |
 |---|---|

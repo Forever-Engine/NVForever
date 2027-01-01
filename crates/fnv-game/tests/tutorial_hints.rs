@@ -30,6 +30,8 @@ fn worn_weapon_walkthrough_triggers_stage_218_with_either_pistol_stack() {
     let player = record(b"NPC_", 0, 7, &[sub(b"EDID", z("Player"))]);
     let bytes = [tes4(), top(b"NPC_", &player), top(b"WEAP", &weapon), top(b"SCPT", &script_record), top(b"QUST", &quest_record)].concat();
 
+    // For the tests that use the script runner, which installs nothing (#11259).
+    fnv_extender::install();
     let plugins = [Plugin::parse(&bytes, "SyntheticTutorial.esm".into()).unwrap()];
     let load_order = LoadOrder::new(&plugins).unwrap();
     let schema = Schema::load_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../../schemas/fnv")).unwrap();
@@ -61,8 +63,6 @@ fn worn_weapon_walkthrough_triggers_stage_218_with_either_pistol_stack() {
         steps.push(json!({"op": "call", "line": "player.GetWeaponHealthPerc", "label": "after condition"}));
         steps.extend_from_slice(&actions[setter + 1..=end]);
         let input = serde_json::from_value(json!({"format": "fnv.script.actions/1", "actions": steps})).unwrap();
-        // The runner makes its games inside fnv-game, which has no extender functions of its own.
-        fnv_extender::install();
         let trace = runner::run(&data, &forms, &refs, &input).unwrap();
         assert!(trace["steps"].as_array().unwrap().iter().all(|s| s.get("error").is_none()), "{}", trace["steps"]);
         let observation = |label| trace["observations"].as_array().unwrap().iter().find(|o| o["label"] == label).unwrap();

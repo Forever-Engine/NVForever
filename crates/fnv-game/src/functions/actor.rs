@@ -800,7 +800,12 @@ pub fn kill_actor(g: &mut Game, ctx: &Ctx, a: &Args) -> Result<Value, String> {
     // BodyPart::location and GECK KillActor use indices 0 (torso) through 14 (weapon).
     let limb = a.int(1).ok().filter(|location| (0..=14).contains(location) && r != FormId::PLAYER_REF);
     let cause = a.int(2).ok();
-    if g.kill_scripted(r, killer, limb, cause) {
+    let death = if r == FormId::PLAYER_REF && !g.is_dead(r) {
+        g.scripted_death_snapshot(ctx)
+    } else {
+        None
+    };
+    if g.kill_scripted(r, killer, limb, cause, death) {
         if let Some(cause) = cause {
             g.extra.entry(r).or_default().death_cause = Some(cause);
         }
@@ -931,8 +936,16 @@ pub fn get_dead_count(g: &mut Game, ctx: &Ctx, a: &Args) -> Result<Value, String
 
 /// The factions and ranks the records give an actor: its base's `SNAM` list, or its
 /// template's with the template flag "Factions" (docs/spec-notes/factions.md §2).
-pub fn base_factions<'d>(g: &'d Game, r: FormId) -> &'d [(FormId, i8)] {
-    base_of(g, r).and_then(|b| g.template_source(b, r, |d| d.template_factions)).map_or(&[], |(_, d)| &d.factions)
+pub fn base_factions<'d>(g: &'d Game, r: FormId) -> std::borrow::Cow<'d, [(FormId, i8)]> {
+    use std::borrow::Cow;
+    let Some(base) = base_of(g, r) else { return Cow::Borrowed(&[]) };
+    if let Some(factions) = g.data.runtime_face_factions(base) {
+        return Cow::Owned(factions);
+    }
+    match g.template_source(base, r, |d| d.template_factions) {
+        Some((_, d)) => Cow::Borrowed(&d.factions),
+        None => Cow::Borrowed(&[]),
+    }
 }
 
 /// Faction rank of an actor: a run-time change, else the records' ([`base_factions`]);
@@ -1076,6 +1089,17 @@ pub fn remove_from_faction(g: &mut Game, ctx: &Ctx, a: &Args) -> Result<Value, S
     g.extra.entry(r).or_default().factions.insert(a.form(0)?, -1);
     forget_factions(g, r);
     none()
+}
+
+/// Put `r`'s run-time rank in `f` back to `rank`; `None`: no script had changed it, so the
+/// records' counts again.
+pub(crate) fn restore_faction(g: &mut Game, r: FormId, f: FormId, rank: Option<i8>) {
+    let Some(e) = g.extra.get_mut(&r) else { return };
+    match rank {
+        Some(rank) => e.factions.insert(f, rank),
+        None => e.factions.remove(&f),
+    };
+    forget_factions(g, r);
 }
 
 /// A script changed `r`'s factions: the kept lists of them go ([`FactionKeep`]).
@@ -1618,6 +1642,10 @@ pub fn factions_relation(g: &Game, mine: &[FormId], o: FormId) -> i64 {
 ///
 /// A flagged faction's own reaction does not count: a crime among the player's friends
 /// stays a crime.
+///
+/// With co-op's shared faction standing on, a flag that only guests' crimes set
+/// (`SharedStanding::guest_flags`) is passed over when the actor is also in a disguise's
+/// armour faction that is the player's friend and not flagged, whatever the order [design].
 pub fn player_enemy_of_factions(g: &Game, mine: &[FormId], theirs: &[FormId]) -> bool {
     player_enemy_of_factions_by(g, mine, theirs, &|x, y| reaction(g, x, y))
 }
@@ -1633,8 +1661,13 @@ pub fn player_enemy_of_factions_by(g: &Game, mine: &[FormId], theirs: &[FormId],
     if mine.iter().any(|&x| !enemy_of.contains(&x) && towards(x, 2)) {
         return false;
     }
+    let by_guests = &g.coop_standing.guest_flags;
+    let covered = g.coop_standing.on && !by_guests.is_empty() && mine.iter().any(|&x| !enemy_of.contains(&x) && g.is_disguise_armor(x) && towards(x, 3));
     for &x in mine {
         if enemy_of.contains(&x) {
+            if covered && by_guests.contains(&x) {
+                continue;
+            }
             return true;
         }
         if towards(x, 3) {

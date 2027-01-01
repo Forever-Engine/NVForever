@@ -40,7 +40,11 @@ struct Yard {
     /// Creatures that only wander (`PhysMover::wandering`).
     wandering: HashSet<u32>,
     wander_ends: HashMap<u32, [f32; 3]>,
+    /// Who stands still (`PhysMover::held`).
+    held: HashSet<u32>,
     now: f32,
+    /// Seconds a frame, and a physics step.
+    dt: f32,
 }
 
 /// What a walk did.
@@ -104,13 +108,13 @@ fn yard(solid: &[Box3], gate: Option<Box3>, points: &[[f32; 3]], stop: Option<us
     let way = [points[1][0] - points[0][0], points[1][1] - points[0][1]];
     let mut walker = Walker::new(SPACE, points[0], fnv_nav::follow::heading_of(way), 100.0);
     walker.follower = Some(Follower::new(Path { legs: vec![leg], length: 0.0, expanded: 0, start_snap: 0.0, goal_snap: 0.0 }));
-    Yard { phys, doors, nav, walker, unstuck: HashMap::new(), rounds: Default::default(), refusals: Default::default(), leaps: HashMap::new(), wandering: HashSet::new(), wander_ends: HashMap::new(), now: 0.0 }
+    Yard { phys, doors, nav, walker, unstuck: HashMap::new(), rounds: Default::default(), refusals: Default::default(), leaps: HashMap::new(), wandering: HashSet::new(), wander_ends: HashMap::new(), held: HashSet::new(), now: 0.0, dt: DT }
 }
 
 impl Yard {
     fn frame(&mut self) -> Option<WalkEvent> {
         let (mut skip_until, mut hopped, mut barred, mut stats, mut coasting) = (HashMap::new(), HashMap::new(), HashMap::new(), [0; 6], HashMap::new());
-        let (held, searching, creatures, fighting) = (HashSet::new(), HashSet::new(), HashSet::new(), HashMap::new());
+        let (searching, creatures, fighting) = (HashSet::new(), HashSet::new(), HashMap::new());
         let mut mover = PhysMover {
             doors: &mut self.doors,
             phys: Some(&mut self.phys),
@@ -121,7 +125,7 @@ impl Yard {
             barred: &mut barred,
             now: self.now,
             stats: &mut stats,
-            held: &held,
+            held: &self.held,
             staggered: &HashMap::new(),
             refusals: &mut self.refusals,
             rounds: &mut self.rounds,
@@ -132,8 +136,8 @@ impl Yard {
             wandering: &self.wandering,
             wander_ends: &mut self.wander_ends,
         };
-        let event = mover.walk(NPC, &mut self.walker, &self.nav, DT);
-        self.now += DT;
+        let event = mover.walk(NPC, &mut self.walker, &self.nav, self.dt);
+        self.now += self.dt;
         if let Some(mut b) = self.phys.npcs.remove(&NPC.0) {
             b.prev_feet = b.ch.feet;
             self.phys.world.move_character(&mut b.ch, fnv_phys::CharacterInput { velocity: b.velocity, jump: std::mem::take(&mut b.jump), ..Default::default() });
@@ -459,6 +463,33 @@ fn an_actor_climbs_to_an_item_out_of_reach_without_coming_off_sideways() {
     }
 }
 
+/// #7152: a walk that ends where a jump comes down ends with the feet on the ground, at every
+/// physics rate. A fall counts as landed up to about 3.4 units over it, and the actor stood
+/// there, 2.4 units up at 60 Hz and 3.6 at 120, when its walk ended on the landing itself.
+#[test]
+fn a_walk_that_ends_on_a_landing_leaves_the_feet_on_the_ground() {
+    let rock: [Box3; 2] = [([0.0, -60.0, 29.0], [70.0, 60.0, 29.0]), ([0.0, -80.0, 58.0], [70.0, 40.0, 58.0])];
+    for hz in [60.0f32, 120.0] {
+        for start in [120.0, 121.3, 122.6, 123.9, 125.2] {
+            let mut y = yard(&rock, None, &[[0.0, start, 0.0], [0.0, -80.0, 0.0]], None);
+            y.dt = 1.0 / hz;
+            y.phys.world.params.dt = 1.0 / hz;
+            y.walker.speed = 300.0;
+            y.walker.reach_for = Some([0.0, -80.0, 140.0]);
+            // Some hops fall short: up within 8 s, not on the first try.
+            for _ in 0..(8.0 * hz) as usize {
+                y.frame();
+                if y.walker.follower.is_none() {
+                    break;
+                }
+            }
+            let case = format!("{hz} Hz, from {start}: at {:?}", y.walker.feet);
+            assert!(y.walker.follower.is_none(), "{case}: still on its way");
+            assert!((y.walker.feet[2] - 116.0).abs() < 1.0, "{case}");
+        }
+    }
+}
+
 /// #9899: a jump taken on a detour keeps its way until the actor is down, though the detour
 /// ends in the air, and a landing higher than any before is getting on.
 #[test]
@@ -487,4 +518,27 @@ fn a_line_passes_a_box_at_its_distance() {
     assert_eq!(to_box(p(40.0, -50.0), p(40.0, 150.0), b), 30.0);
     assert_eq!(to_box(p(5.0, 130.0), p(5.0, 130.0), b), 30.0);
     assert_eq!(corners_off(b, 5.0), [[-5.0, -5.0], [15.0, -5.0], [15.0, 105.0], [-5.0, 105.0]]);
+}
+
+/// A code mod's rig has a walking actor limp for ten seconds and pushes its body aside: it
+/// gets no further on its way meanwhile, and then goes on from its body.
+#[test]
+fn a_walk_waits_for_a_limp_actor_and_goes_on_from_its_body() {
+    let mut y = yard(&[], None, &[[0.0, 600.0, 0.0], [0.0, -600.0, 0.0]], None);
+    y.walk(2.0);
+    let fell = y.walker.feet;
+    assert!((300.0..500.0).contains(&fell[1]), "on its way: {fell:?}");
+    y.held.insert(NPC.0);
+    let w = y.walk(10.0);
+    assert!(!w.arrived && flat(y.walker.feet, fell) < 5.0, "{w:?}, {:?}", y.walker.feet);
+    // Up where its body lies (`codemod_rig::stand_up`).
+    y.held.clear();
+    let body = [400.0, fell[1], fell[2]];
+    assert!(y.phys.place_npc(NPC.0, body));
+    y.walker.feet = body;
+    y.walker.tri = fnv_nav::graph::NONE;
+    let w = y.walk(1.0);
+    assert!(w.jump < 5.0 && flat(y.walker.feet, body) < 150.0, "from its body: {w:?}, {:?}", y.walker.feet);
+    let w = y.walk(30.0);
+    assert!(w.arrived && w.jump < 5.0, "{w:?}");
 }

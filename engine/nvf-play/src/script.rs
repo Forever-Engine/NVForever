@@ -488,7 +488,7 @@ fn next_runtime_id() -> u64 {
 pub struct Runtime {
     pub game: Game<'static>,
     /// Monotonic identifier unique to this `Runtime` instance [design].
-    pub(crate) runtime_id: u64,
+    pub runtime_id: u64,
     pub codemods: Option<Box<dyn crate::codemod_hooks::CodemodSession>>,
     /// The cell last handed to `Game::player_entered`.
     player_cell: Option<FormId>,
@@ -1354,6 +1354,8 @@ impl Runtime {
         // calling `GetCursorPos` / `SetCursorPos` (`nvse_jip9::window`) see the current
         // window bounds immediately before the next frame's refresh [design].
         restored.other.jip9.window = self.game.other.jip9.window;
+        // And the words of the key codes, for a corner message those scripts show.
+        restored.input.key_words = self.game.input.key_words.clone();
         restored.set_plugin_version_overrides(self.game.plugin_version_overrides.clone());
         self.game = restored;
         self.pause_message_input = false;
@@ -3643,6 +3645,8 @@ pub fn run_scripts(
                     crate::mod_log::keep_questions(&mut rt.game);
                 }
                 tiles.install_measure(&mut rt.game);
+                // For the start's and the load's scripts, which can run before `script_input`.
+                rt.game.input.key_words = bindings.as_deref().map(crate::script_input::key_words);
                 let mut restored = false;
                 if let Some(PendingGame(snap, path, saved_code_mods)) = st.pending_game.take() {
                     // The original's main menu is its start menu, and a save is loaded
@@ -4122,6 +4126,7 @@ pub fn run_scripts(
         rt.snapshot_inventory();
         marked = rt.newly_marked();
         loading_menu = std::mem::take(&mut rt.game.ui.loading_menu);
+        rt.game.ui.suppress_quest_messages = false;
     });
     st.walks.extend(walks);
     st.console_out.extend(console_out);
@@ -4539,9 +4544,9 @@ fn log_event(data: &GameData, errors: &mut crate::script_error_log::ScriptErrorL
     match &e.kind {
         EventKind::StageSet { quest, stage, entries } => info!("script: {} stage {stage} set (entries {entries:?})", n(*quest)),
         EventKind::StageIgnored { quest, stage, reason } => debug!("script: {} stage {stage} ignored ({reason})", n(*quest)),
-        EventKind::QuestCompleted { quest } => info!("script: quest {} completed", n(*quest)),
+        EventKind::QuestCompleted { quest, .. } => info!("script: quest {} completed", n(*quest)),
         EventKind::QuestStopped { quest } => debug!("script: quest {} stopped", n(*quest)),
-        EventKind::ObjectiveDisplayed { quest, index, on } => info!("script: {} objective {index} displayed {on}", n(*quest)),
+        EventKind::ObjectiveDisplayed { quest, index, on, .. } => info!("script: {} objective {index} displayed {on}", n(*quest)),
         EventKind::ObjectiveCompleted { quest, index, on, .. } => info!("script: {} objective {index} completed {on}", n(*quest)),
         EventKind::MessageShown { message, text, buttons, hidden } => {
             let hidden = if hidden.is_empty() { String::new() } else { format!(" (hidden by their conditions: {hidden:?})") };
@@ -4839,7 +4844,7 @@ mod restore_tests {
             rt.game.world.get(MARKER).unwrap().pos = SAVED_AT;
             rt.game.snapshot()
         });
-        s.fade_moves.insert(ACTOR, fnv_game::functions::misc::FadeMove { marker: MARKER, offset: [1.0, 0.0, 0.0], at: s.time + 1.0 });
+        s.fade_moves.insert(ACTOR, fnv_game::functions::misc::FadeMove { marker: MARKER, offset: [1.0, 0.0, 0.0], at: s.time + 1.0, ended: None });
         sim.world = plugins();
         (rt, sim, s)
     }

@@ -123,7 +123,7 @@ changes. The engine's crafting menu (`engine/nvf-play/src/crafting.rs`) reads
 | CrosshairRefInList `list` | 1 the reference under the crosshair is in the list, 2 its base is, else 0 [documented] |
 | GetRadius, SetRadius `[radius] [light]` | a light base's DATA radius (whole, a negative one kept) [observed: lutana1 radius.set.base.frac, radius.set.base.neg]; else the calling reference's XRDS as given, -16.59 too [observed: lutana1 radius.ref.fire, radius.set.ref], else 0 — a placed Light reference without XRDS returns 0 and does NOT fall back to its base LIGH radius [documented: "a reference (any type) or Light BaseForm"; observed: Fallout: New Vegas 1.4.0.525 + xNVSE 6.4.9 + JIP LN 57.30 with the 10 official base masters, clean-room script probe jip_06_radius_ref_fallback_base (GetRadius): 200.000,0.000; no DLL or source consulted]; live reference radii reach radiation markers (`Game::radiation_markers_in`: player and Character Radiation exposure, `GetRadiationLevelAlt`, and AI avoidance) and are carried across same-run loads in `Game::Session` [hypothesis] |
 
-## 8. Not built yet (53)
+## 8. Not built yet (49)
 
 Left because NVForever lacks the system or the data, or the page does not say enough:
 
@@ -133,8 +133,6 @@ Left because NVForever lacks the system or the data, or the page does not say en
   `PlacedRef`.
 - Radio references (9: GetRadioBroadcastType, …PosRef, …Radius, …Static, IsRadioRef and
   the four setters): the talking activator reference's radio data (XRDO) is not decoded.
-- Hotkeys (4: ClearAllHotkeys, SetHotkey, SaveHotkeys, RestoreHotkeys): hotkeys keep an
-  item only, not its health and mod flags; Save/Restore are deprecated (JIP keeps hotkeys).
 - INI writing (3: SetINISection, RemoveINIKey, RemoveINISection): the pages write into
   `Data\config`, and NVForever never writes into the game folder (install-layout.md);
   needs a decision on where NVForever's copy lives.
@@ -149,7 +147,7 @@ Left because NVForever lacks the system or the data, or the page does not say en
 - Records not decoded (7): GetActivatorPrompt and SetActivatorPrompt (ACTI XATO is not in
   the schema), GetAnimObjectIdle and SetAnimObjectIdle (ANIO is not among the decoded
   types), GetLoadScreenTypeTextRGB and SetLoadScreenTypeTextRGB (LSCT is not among them),
-  SetLoadScreenTexture (the loading screen reads the record).
+  SetLoadScreenTexture (built since, §10).
 - IsSkillMagazine and SetIngestibleFlag: the magazine test needs the effects' HasPerk
   conditions; the ingestible flags feed `needs` and `services` from `GameData`.
 - GetShowQuestItems: SetShowQuestItems is not built.
@@ -205,7 +203,7 @@ Session edits are not saved [hypothesis: as batch 1's setters].
 | GetActivatorPrompt, SetActivatorPrompt `[activator]` | ACTI XATO, the form given or the calling reference's base; "" without one [observed: Fallout: New Vegas 1.4.0.525 + xNVSE 6.4.9 + JIP LN 57.30 with the 10 official base masters, clean-room script probe jip_08_activator_prompt_empty (GetActivatorPrompt): 0,; no DLL or source consulted]; set for the session (`Game::field_overrides`) [documented] |
 | GetAnimObjectIdle, SetAnimObjectIdle | ANIO DATA, the idle (ANIO decoded with the record fields now); the setter takes an IDLE only [hypothesis] |
 | GetLoadScreenTypeTextRGB, SetLoadScreenTypeTextRGB | LSCT DATA font 1's red, green, blue as a stringmap r g b [documented: the page's example 255 180 53, which are font 1's of StandardLoadingTip, loading-screens.md]; stores raw unclamped `f32` floats verbatim, including `NaN` [observed: Fallout: New Vegas 1.4.0.525 + xNVSE 6.4.9 + JIP LN 57.30, 2026-11-23/24, `GSDocMitchellHouse` (`0x00103DF9`), 10 official base masters, isolated clean-room staging copy (read-only probe; zero writes to game install or Saves), `jip_09_lsct_text_rgb_clamp` (`tools/capture/nvse/catalogs/wave4a_extenders.json`): `PROBE|jip_09_lsct_text_rgb_clamp|n0=3,init=(255.0,180.0,53.0),over=(59.3,181.0,300.0),neg=(-10.0,100.0,50.0)` and `w4d_25_lsct_rgb_nan_and_password_key` (`tools/capture/nvse/catalogs/wave4d_extenders.json`, #3679 / #3803): `PROBE|w4d_25_lsct_rgb_nan_and_password_key|lsct(0=255.0,180.0,53.0|nan=-nan(ind),123.5,45.0)|door(0->1)|termRef(0->1)`; zero DLL, PDB, or third-party source consulted] |
-| SetLoadScreenTexture | LSCR ICON for the session [documented]; the loading screen the engine draws reads the record [not built: engine follow-up] |
+| SetLoadScreenTexture | LSCR ICON for the session [documented]; a loading screen shows the path set last, read as it comes up (loading-screens.md §3.1) [design: the original's drawing is not captured] |
 | SetRace `npc race` | the NPC base's RNAM for the session, GetRace of the base reads it; never the player's [documented: "doesn't work on the Player"]; the drawn actor and GetIsRace of its references read the record [not built] |
 | LNSetActorTemplate `template [base]`, SetActorTemplateFlag `flag state [base]` | TPLT and ACBS template flags 1 … 512 (single bits or multi-bit masks) for the session [documented: the page's table]; `GetActorTemplate` and `GetActorTemplateFlag` read them (including explicit `baseForm` without an authored `TPLT`, returning `1` when any bit of the mask is set) [observed: Fallout: New Vegas 1.4.0.525 + xNVSE 6.4.9 + JIP LN 57.30, 2026-11-25, `GSDocMitchellHouse` (`0x00103DF9`), 10 official base masters, isolated clean-room staging copy (read-only probes; zero writes to game install or Saves), `w6d2_28_actor_template_setters_and_flags` and `w6d2p2_51_actor_template_flag_mask3` (`tools/capture/nvse/catalogs/wave6d2_actor_template_flag_base_and_mask.json`): `PROBE\|w6d2_28_actor_template_setters_and_flags\|tp0z=0\|fl(1,1->on:1,1->off:0,0)\|ln(set=1,nullZ=0,badZ=0)\|race=1` and `PROBE\|w6d2p2_51_actor_template_flag_mask3\|clr=0,0\|set3=1,1\|m3part=1\|docNoTplt=0->1`; zero DLL, PDB, or third-party source consulted]; clamping `SetActorTemplateFlag` masks to `1..=0x3FF` (ignoring `raw <= 0` or `(raw as u64) & !0x3FF != 0`) and returning `0` on `mask <= 0` in `GetActorTemplateFlag` are [design] / [hypothesis] (unprobed boundaries); the template resolution of stats, factions and the rest reads the record [not built: follow-up, a design of its own] |
 | CopyFaceGenFrom `[sourceNPC]` | the source NPC record's race and sex and its face geometry (FaceGen FGGS/FGGA, 100 %) through the appearance changes AgeRace, SexChange and MatchFaceGeometry use (`crate::appearance`), so the engine draws the actor again at once [documented: "Visual update is already performed"]; without a source the backup is put back [documented]. [decision: on the calling actor, not every reference of its base (the page changes the base); NVForever keeps a look per reference, saved with it.] The player's face geometry is not copied (its creator look is matched only to a face the game holds); hair, eyes and skin tone stay [not built: the drawn head reads them from the record] |

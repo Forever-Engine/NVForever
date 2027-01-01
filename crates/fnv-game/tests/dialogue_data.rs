@@ -36,7 +36,7 @@ struct Loaded {
 }
 
 fn load(dir: &Path) -> Loaded {
-    // The runner makes its games inside fnv-game, which has no extender functions of its own.
+    // For the tests that use the script runner, which installs nothing (#11259).
     fnv_extender::install();
     let plugins: Vec<Plugin> = MASTERS.iter().map(|m| Plugin::open(dir.join(m)).unwrap()).collect();
     let lo = LoadOrder::new(&plugins).unwrap();

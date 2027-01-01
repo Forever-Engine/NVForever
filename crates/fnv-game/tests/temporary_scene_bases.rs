@@ -14,7 +14,7 @@ struct Fixture {
     refs: RefTable,
 }
 fn fixture() -> Fixture {
-    // The runner makes its games inside fnv-game, which has no extender functions of its own.
+    // For the tests that use the script runner, which installs nothing (#11259).
     fnv_extender::install();
     let mut bytes = tes4();
     bytes.extend(top(b"NPC_", &record(b"NPC_", 0, 7, &[sub(b"EDID", z("Player"))])));
