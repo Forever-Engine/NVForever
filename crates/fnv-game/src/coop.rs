@@ -1257,6 +1257,7 @@ impl Game<'_> {
         self.coop_host_ended.clear();
         self.coop_host_objectives.clear();
         self.coop_rewards_taken.clear();
+        self.coop_rewards.choice = Default::default();
     }
 
     /// The host's: its story now, for the guests ([`HostStory`]): each quest with a state
@@ -1707,9 +1708,10 @@ impl Game<'_> {
     /// ([`Game::coop_perk_trigger`]), and one that only sets the world up, a random
     /// encounter's among them, for all ([`Game::coop_shared_trigger`]) unless its volume is
     /// its model's (`from_model`: a trap, which that player's own game springs). Every other
-    /// trigger waits for the host's own player.
+    /// trigger waits for the host's own player, but the fighter's in an arena
+    /// ([`Game::bout_admits`]).
     pub fn trigger_admits(&self, t: FormId, actor: FormId, from_model: bool) -> bool {
-        !self.is_coop_actor(actor) || self.coop_perk_trigger(t) || (!from_model && self.coop_shared_trigger(t))
+        !self.is_coop_actor(actor) || self.coop_perk_trigger(t) || (!from_model && (self.coop_shared_trigger(t) || self.bout_admits(t, actor)))
     }
 
     /// Whether a player other than `player` is among the (trigger, actor) pairs `inside`
@@ -1775,7 +1777,7 @@ impl Game<'_> {
         if !def.buttons.is_empty() || self.message_flags(m) & 1 != 0 || self.message_disabled(m) {
             return false;
         }
-        let Some(text) = def.text.as_deref().and_then(|t| crate::functions::misc::format_message(t, &[])) else { return false };
+        let Some(text) = self.message_text(m).and_then(|t| crate::functions::misc::format_message(&t, &[])) else { return false };
         let (icon, seconds) = (def.icon, def.display_seconds);
         let text = self.expand_codes(&text);
         self.emit(crate::trace::EventKind::MessageShown { message: m, text: Some(text.clone()), buttons: Vec::new(), hidden: Vec::new() });

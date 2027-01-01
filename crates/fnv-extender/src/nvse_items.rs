@@ -232,7 +232,13 @@ pub(crate) fn call(g: &mut Game, ctx: &RunCtx, name: &str, subject: Option<FormI
             // (`wave6d4_remove_me_ir.json`): `ui(x=-999.0/-999.0,v=-999.0/-999.0)|copy(r=1,d=0->1,altV=1,d=2)|rm(r=1,d=2,p=8)|eq(0,0,del=1,g=1)`].
             let gone = g.world.remove_item(c, item, n).unwrap_or(0);
             match (form(args, 0), gone > 0) {
-                (Some(to), true) => XVal::Num(f64::from(u8::from(g.world.add_item(to, item, gone).is_ok()))),
+                (Some(to), true) => {
+                    let ok = g.world.add_item(to, item, gone).is_ok();
+                    if ok {
+                        g.note_script_move(c, to, item, gone);
+                    }
+                    XVal::Num(f64::from(u8::from(ok)))
+                }
                 (None, true) => XVal::Num(1.0),
                 _ => XVal::Num(0.0),
             }

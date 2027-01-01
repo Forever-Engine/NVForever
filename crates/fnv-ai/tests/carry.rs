@@ -56,6 +56,8 @@ mod two_banks;
 mod shut_gate_creature;
 #[path = "carry/random_choice.rs"]
 mod random_choice;
+#[path = "carry/fade_move_end.rs"]
+mod fade_move_end;
 
 // ---- plugin builders ---------------------------------------------------------------
 
@@ -1472,6 +1474,9 @@ fn an_open_planned_door_closed_before_arrival_rechecks_live_permissions() {
             assert!(events.iter().any(|e| matches!(e, AiEvent::Arrived { .. })), "{permission}: {events:?}");
             assert!(!events.iter().any(|e| matches!(e, AiEvent::DoorRefused { .. })), "{permission}: {events:?}");
             assert_eq!(s.ai.agents[&actor].walker.space, B, "{permission}");
+            // Its key or its being the owner unlocks it for good (#11173); our own leave to
+            // pass a lock does not.
+            assert_eq!(s.game.world.lock_of(door).unwrap().locked, permission == "configured-locks", "{permission}");
         }
     }
 }
@@ -9914,25 +9919,11 @@ fn low_process_actor_from_unloaded_cell_picks_initial_package_and_walks_in() {
     assert_eq!(w.ai.agents[&FormId(R_TRAVEL)].walker.space, B);
 }
 
-/// #3224: combat tactical posts (flank, cover, etc.) must never route through a load door
-/// into another space (even when a two-door shortcut connects two disconnected islands of
-/// the same space), and excessive same-space detours are rejected while short steps stay allowed.
-#[test]
-fn combat_post_refuses_load_door_route_and_excessive_detours() {
-    use fnv_ai::alert::{post_route_allowed, POST_MAX_DETOUR, POST_MIN_DETOUR_ALLOWANCE};
-    use fnv_game::combat_group::{Post, PostKind};
+/// Two disconnected navmesh islands in space C joined only via load doors through interior
+/// space B (mirrors NCRCF door 000D7843): the fighter's at (10000, 10000), the other at
+/// (12000, 10000).
+fn islands_joined_by_doors() -> fnv_nav::NavGraph {
     use fnv_nav::{NavGraph, Place};
-
-    // Pure route policy checks: load-door paths (legs > 1) and long compound detours are refused;
-    // short steps around walls/corners stay allowed.
-    assert!(!post_route_allowed(1536.0, 4733.0, 2), "route crossing a load door is refused");
-    assert!(!post_route_allowed(905.0, 7953.0, 1), "8.8x same-space detour is refused");
-    assert!(post_route_allowed(100.0, 450.0, 1), "short step under floor allowance is permitted");
-    assert!(post_route_allowed(1000.0, 1000.0 * POST_MAX_DETOUR, 1));
-    assert!(post_route_allowed(50.0, POST_MIN_DETOUR_ALLOWANCE, 1));
-
-    // Two disconnected navmesh islands in space C joined ONLY via load doors through
-    // interior space B (mirrors NCRCF door 000D7843).
     let (d_out_1, d_in_1, d_in_2, d_out_2) = (0xD7843, 0xD7844, 0xD7845, 0xD7846);
     let mut island1 = grid_of(10, [10000.0, 10000.0], 10, 100.0, 0.0);
     let mut room = grid_of(11, [5000.0, 5000.0], 4, 100.0, 0.0);
@@ -9958,7 +9949,26 @@ fn combat_post_refuses_load_door_route_and_excessive_detours() {
     // Sanity check: with doors allowed, the pathfinder WOULD route through the load doors into B!
     let with_doors = nav.find_path(Place { space: C, pos: [10450.0, 10450.0, 0.0] }, Place { space: C, pos: [12200.0, 10200.0, 0.0] }, &fnv_nav::PathParams::default());
     assert!(with_doors.as_ref().is_ok_and(|p| p.legs.len() == 3), "baseline path crosses load doors into B: {with_doors:?}");
+    nav
+}
 
+/// #3224: combat tactical posts (flank, cover, etc.) must never route through a load door
+/// into another space (even when a two-door shortcut connects two disconnected islands of
+/// the same space), and excessive same-space detours are rejected while short steps stay allowed.
+#[test]
+fn combat_post_refuses_load_door_route_and_excessive_detours() {
+    use fnv_ai::alert::{post_route_allowed, POST_MAX_DETOUR, POST_MIN_DETOUR_ALLOWANCE};
+    use fnv_game::combat_group::{Post, PostKind};
+
+    // Pure route policy checks: load-door paths (legs > 1) and long compound detours are refused;
+    // short steps around walls/corners stay allowed.
+    assert!(!post_route_allowed(1536.0, 4733.0, 2), "route crossing a load door is refused");
+    assert!(!post_route_allowed(905.0, 7953.0, 1), "8.8x same-space detour is refused");
+    assert!(post_route_allowed(100.0, 450.0, 1), "short step under floor allowance is permitted");
+    assert!(post_route_allowed(1000.0, 1000.0 * POST_MAX_DETOUR, 1));
+    assert!(post_route_allowed(50.0, POST_MIN_DETOUR_ALLOWANCE, 1));
+
+    let nav = islands_joined_by_doors();
     let f = fixture();
     let mut s = sim(&f, &[R_SB_NOTHING]);
     s.nav = nav;
@@ -9972,6 +9982,30 @@ fn combat_post_refuses_load_door_route_and_excessive_detours() {
     assert!(ev.iter().any(|e| matches!(e, AiEvent::NoPost { post: PostKind::Flank })), "load-door flank must be refused: {ev:?}");
     assert!(!s.game.awareness.tactics.posts.contains_key(&FormId(R_SB_NOTHING)));
     assert_eq!(s.ai.agents[&FormId(R_SB_NOTHING)].walker.space, C, "fighter never left its space through the load door");
+}
+
+/// #11227: nor does the chase of an enemy it has no other way to. The fighter goes into no
+/// building on the way; the enemy is out of its reach, as with no door at all.
+#[test]
+fn a_chase_in_a_fight_goes_through_no_load_door() {
+    let f = fixture();
+    let mut s = sim(&f, &[R_SB_NOTHING]);
+    s.nav = islands_joined_by_doors();
+    // A body of its own size has a second, looser set of limits for where its own find no way
+    // (`PathParams::fallback`, #5547): no door by those either, for the chase as for a post.
+    s.ai.set_nav_body(FormId(R_SB_NOTHING), Some(fnv_ai::NavBody { radius: 30.0, max_slope_deg: Some(56.0) }));
+    let post = s.ai.post_params(&mut s.game, FormId(R_SB_NOTHING));
+    assert!(!post.doors && !post.fallback.as_deref().expect("a body's fallback").doors);
+    s.run(1.0);
+    s.game.awareness.engage.insert(FormId(R_SB_NOTHING), (300.0, 400.0));
+    for _ in 0..16 {
+        fighting(&mut s, R_SB_NOTHING, [12200.0, 10200.0, 0.0]);
+        s.run(0.5);
+        assert_eq!(s.ai.agents[&FormId(R_SB_NOTHING)].walker.space, C);
+    }
+    let ev = s.events(R_SB_NOTHING);
+    assert!(!ev.iter().any(|e| matches!(e, AiEvent::Close { .. })), "{ev:?}");
+    assert!(ev.iter().any(|e| matches!(e, AiEvent::OutOfReach { .. })), "{ev:?}");
 }
 
 #[test]

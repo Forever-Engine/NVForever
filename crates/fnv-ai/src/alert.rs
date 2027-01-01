@@ -84,7 +84,7 @@ use crate::goal;
 use crate::Ai;
 use fnv_game::awareness::{Alarm, Cause, State, PASSED_OVER_PROBE_SECONDS};
 use fnv_game::detection::Band;
-use crate::lost_way::{within, FIGHT_SEARCH_LIMIT, POST_SEARCH_LIMIT};
+use crate::lost_way::{no_load_doors, within, FIGHT_SEARCH_LIMIT, POST_SEARCH_LIMIT};
 use fnv_game::combat_group::{FleeBy, Flight, OutOfReach, Post, PostKind, POST_ARRIVAL, REACH_PROBE_SECONDS};
 use fnv_game::game::Game;
 use fnv_nav::{NavGraph, Place, Space};
@@ -318,6 +318,16 @@ pub fn chase_speed(speed: f32, away: f32, stop: f32, drift: [f32; 2]) -> f32 {
 pub fn reaches_unled(nav: &NavGraph, space: Space, feet: [f32; 3], at: [f32; 3], stop: f32, params: &fnv_nav::PathParams) -> bool {
     let Some((_, p)) = nav.nearest(space, chase_goal(feet, at, stop), 512.0) else { return false };
     way_reaches(p, at, stop) && find_way(nav, Place { space, pos: feet }, Place { space, pos: p }, params).is_ok()
+}
+
+/// What a chase in a fight may use: no load door, as its goal is always in the fighter's own
+/// space. A way out by one door and in by another cannot be walked to its end: through the
+/// first door the fighter is out of the loaded area, which ends its chase
+/// (`Ai::leave_loaded_area`), and its package leads it out again, to begin anew (#11227: a
+/// guard of the prison at NCRCF went in and out of the visitors' centre every 3 s) [design].
+/// Following the player through a door is `fnv_game::door_pursuit`'s.
+fn chase(params: fnv_nav::PathParams) -> fnv_nav::PathParams {
+    within(no_load_doors(params), FIGHT_SEARCH_LIMIT)
 }
 
 /// That a chase from `from` finds a way to `to`: the walkable areas first
@@ -910,7 +920,7 @@ impl Ai {
         if a.no_way_to.is_some_and(|(t, until, _)| t == target && now < until) {
             return false;
         }
-        let params = within(self.path_params(game, actor), FIGHT_SEARCH_LIMIT);
+        let params = self.chase_params(game, actor);
         let speed = self.alert_speeds(actor).walk;
         let a = self.agents.get_mut(&actor).expect("listed");
         a.wait_until = None;
@@ -1069,7 +1079,7 @@ impl Ai {
         } else {
             self.path_params(game, actor)
         };
-        let params = if in_combat { within(params, FIGHT_SEARCH_LIMIT) } else { params };
+        let params = if in_combat { chase(params) } else { params };
         let aiming = game.awareness.aiming.contains(&actor);
         let own = self.alert_speeds(actor);
         let speed = if aiming { own.walk } else { own.run * game.awareness.pace_of(actor) };
@@ -1183,7 +1193,7 @@ impl Ai {
     /// walking it.
     fn reaches_again(&mut self, game: &mut Game, nav: &NavGraph, actor: FormId, target: FormId, at: [f32; 3]) -> bool {
         let Some((stop, _)) = game.awareness.engage.get(&actor).copied() else { return false };
-        let params = within(self.path_params(game, actor), FIGHT_SEARCH_LIMIT);
+        let params = self.chase_params(game, actor);
         let (space, feet) = (self.agents[&actor].walker.space, self.agents[&actor].walker.feet);
         let Some((_, p)) = nav.nearest(space, chase_goal(feet, at, stop), 512.0) else { return false };
         // An actor the AI walks is out of reach only for want of any way ([`Ai::close_in`]):
@@ -1261,13 +1271,18 @@ impl Ai {
         if post.run && !game.awareness.aiming.contains(&actor) { own.run * game.awareness.pace_of(actor) } else { own.walk }
     }
 
+    /// What `actor`'s way to an enemy may use in a fight ([`chase`]).
+    fn chase_params(&self, game: &mut Game, actor: FormId) -> fnv_nav::PathParams {
+        chase(self.path_params(game, actor))
+    }
+
     /// What `actor`'s way to a combat post may use. Combat tactical posts (flank, cover,
     /// peek, sidestep, back-off, shift, guard, bound) are always in the fighter's current
     /// space; never route out through a load door into another space to reach them
     /// [design, #3224]. Public so that the combat AI can ask for a post it can reach
     /// (a run from a grenade, docs/design/combat-ai.md §17.7).
     pub fn post_params(&self, game: &mut Game, actor: FormId) -> fnv_nav::PathParams {
-        within(fnv_nav::PathParams { doors: false, ..self.path_params(game, actor) }, POST_SEARCH_LIMIT)
+        within(no_load_doors(self.path_params(game, actor)), POST_SEARCH_LIMIT)
     }
 
     /// Go to the combat AI's `post`, or stand there facing `target` (at `at`). Returns

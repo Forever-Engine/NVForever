@@ -180,6 +180,7 @@ pub(crate) fn call(g: &mut Game, ctx: &RunCtx, name: &str, subject: Option<FormI
             let gone = g.world.remove_item(c, item, n).unwrap_or(0);
             if let (Some(to), true) = (form(args, 2), gone > 0) {
                 let _ = g.world.add_item(to, item, gone);
+                g.note_script_move(c, to, item, gone);
             }
             zero
         }

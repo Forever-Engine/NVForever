@@ -286,6 +286,7 @@ saves load, and the frame's sync sets them from the settings again.
 | Row | INI key | Where |
 |---|---|---|
 | Keep Acting Notes | `bDialogueKeepVoiceActingNotes` | `dialogue` spoken line text |
+| Show Who Is Speaking (NVForever's own) | none | `Game::shown_speaker` (`fnv-game/src/line_speaker.rs`): a conversation's line said for somebody else in the room shows that one's name, view, voice and mouth; off by default (docs/spec-notes/dialogue.md §4.1) |
 | Hide Finished Quests | `bHideCompletedQuests` | `pipboy::data::lists` |
 | No Reputation on Map Markers | `bHideMapMarkerFactionReputation` | `pipboy::data::world_map` |
 | No Show Location | `bDisableShowQuestLocation` | `pipboy::data::build` |
@@ -305,7 +306,10 @@ saves load, and the frame's sync sets them from the settings again.
 
 The plugin's hotkeys are controls on the Controls page, not rows of the Tweaks tab:
 eight new `Control`s after Lower Weapon (`bindings::TWEAK_CONTROLS` on), none bound
-unless the player binds them, so nothing changes until then.
+unless the player binds them, so nothing changes until then. A key that switches what a row
+of the settings page also sets (Show/Hide Sneak Label: No Sneak Label; True Iron Sights) does
+so for the run: `NVForever.ini` keeps the row as the page left it
+(`settings::keep_saved`) [design].
 
 | Control | INI key | Where |
 |---|---|---|
