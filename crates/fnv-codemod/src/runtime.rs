@@ -28,7 +28,7 @@ use std::sync::{Arc, Mutex, OnceLock, RwLock, Weak};
 use std::time::{Duration, Instant};
 use wasmtime::component::types::{ComponentItem, Type};
 use wasmtime::component::{Component, HasSelf, Linker, TypedFunc};
-use wasmtime::{Config, Engine, ResourceLimiter, Store, Strategy};
+use wasmtime::{Config, Engine, ResourceLimiter, Store, Strategy, UpdateDeadline};
 
 mod bridge;
 mod epoch;
@@ -86,9 +86,7 @@ pub const EPOCH_PERIOD: Duration = Duration::from_micros(500);
 /// A visual tick's target (about 1 ms): the frame's visual budget starts a mod's
 /// tick only with this much left.
 const VISUAL_TARGET_EPOCHS: u64 = 2;
-/// Where a visual tick is stopped (about 8 ms of wall time). Wall time includes time
-/// the OS runs other work, so a tick past the target on a busy machine is not stopped:
-/// only a runaway one (#8093).
+/// One visual deadline window (about 8 ms of wall time), renewable once per tick.
 const VISUAL_EPOCHS: u64 = 16;
 /// Cooperative epoch budget (`4 * 500 us`, guaranteed `>= 1.5 ms`, max `2 ms`) in `AudioDecideSet`
 /// so a 50-sound batch completes even at phase boundary while infinite loops trap promptly.
@@ -274,6 +272,7 @@ struct Data {
     audio_hook_categories: std::collections::BTreeSet<String>,
     audio_clamp_warned: bool,
     api: ApiVersion,
+    has_explosion_callback: bool,
     scope: ownership::TierScope,
     /// `motion-kernels` matrices this instance uploaded.
     kernels: crate::motion_kernels::Matrices,
@@ -501,7 +500,7 @@ pub struct Host {
     interop_root_caller: Option<String>,
     saved: BTreeMap<String, CodeModSaveState>,
     visual_start: usize,
-    /// Epochs a visual tick may run ([`VISUAL_EPOCHS`]); a test that checks something
+    /// Epochs per visual deadline window ([`VISUAL_EPOCHS`]); a test that checks something
     /// other than time raises it, as the tests share one engine whose epoch every
     /// parallel test's frame advances (#7120).
     visual_epochs: u64,
@@ -665,7 +664,15 @@ impl Host {
         let linker_v02 = v02_linker(engine)?;
         let linker_v03 = v03_linker(engine)?;
         let script_engine = script_host_engine()?;
-        let script_linker_v04 = v04_linker(script_engine)?;
+        let mut script_linker_v04 = v04_linker(script_engine)?;
+        // The interpreter logs recoverable event errors and returns normally to Wasmtime.
+        script_linker_v04
+            .root()
+            .func_wrap("discard-failed-callback", |store, (): ()| {
+                let scope = &store.data().scope;
+                scope.state().discard_failed_callback(&scope.owner);
+                Ok(())
+            })?;
         let linker_v031 = v031_linker(engine)?;
         let linker_v04 = v04_linker(engine)?;
         let cache = cache_trust.and_then(|trust| match Cache::open(trust) {
@@ -728,10 +735,8 @@ impl Host {
         self.dev_mode
     }
 
-    /// Tests only: the visual tick's interrupt deadline, in epochs of
-    /// [`EPOCH_PERIOD`] (2 in play, about 1 ms of wall clock). A test that checks
-    /// scheduling rather than the deadline lifts it, so a loaded CI runner that
-    /// pauses the thread for a millisecond does not stop the tier mid-test (#7461).
+    /// Tests only: the visual tick's deadline window, in epochs of [`EPOCH_PERIOD`].
+    /// Scheduling tests lift it so a loaded CI runner does not stop the tier (#7461).
     #[doc(hidden)]
     pub fn set_visual_epochs(&mut self, epochs: u64) {
         self.visual_epochs = epochs;
@@ -1723,6 +1728,7 @@ impl Host {
             Data {
                 id: id.clone(),
                 api: manifest.api_version()?,
+                has_explosion_callback: false,
                 scope: ownership::TierScope::new(
                     Arc::clone(&self.scope),
                     OwnerScope::new(self.session, id.as_str(), start.generation, tier)
@@ -1760,6 +1766,18 @@ impl Host {
         );
         store.limiter(|data| &mut data.limits);
         store.set_epoch_deadline(u64::MAX / 2);
+        if visual {
+            // A single preemption can span many epochs. Renew from the first
+            // checkpoint back in Wasm, before a trap makes the instance unusable.
+            store.epoch_deadline_callback(|mut store| {
+                let grace = store
+                    .data_mut()
+                    .visual_state
+                    .as_mut()
+                    .and_then(|state| state.epoch_grace.take());
+                Ok(grace.map_or(UpdateDeadline::Interrupt, UpdateDeadline::Continue))
+            });
+        }
         store.set_hostcall_fuel(match tier {
             TierKind::Gameplay => GAMEPLAY_HOSTCALL_FUEL,
             TierKind::Motion => MOTION_HOSTCALL_FUEL,
@@ -1782,6 +1800,23 @@ impl Host {
             .transpose()?;
         let on_event = instance
             .get_func(&mut store, "on-event")
+            .map(|f| f.typed(&store))
+            .transpose()?;
+        // Older guests may already use this name for an unrelated function.
+        // Require a matching signature only when subscribing to explosions.
+        let on_explosion = if !side
+            && store.data().api >= ApiVersion::V02
+            && manifest.permissions.contains("events")
+        {
+            instance
+                .get_func(&mut store, "on-explosion")
+                .and_then(|f| f.typed(&store).ok())
+        } else {
+            None
+        };
+        store.data_mut().has_explosion_callback = on_explosion.is_some();
+        let on_vehicle_hit = instance
+            .get_func(&mut store, "on-vehicle-hit")
             .map(|f| f.typed(&store))
             .transpose()?;
         let on_event_v02 = instance
@@ -1915,6 +1950,8 @@ impl Host {
             on_visual_tick,
             call_function,
             on_event,
+            on_explosion,
+            on_vehicle_hit,
             on_event_v02,
             on_event_v03,
             on_pipboy_input,
@@ -2174,6 +2211,7 @@ impl Host {
             Data {
                 id: scratch_id.clone(),
                 api: ApiVersion::V04,
+                has_explosion_callback: false,
                 scope: ownership::TierScope::new(
                     Arc::new(Mutex::new(ScopeState::default())),
                     OwnerScope::new(
@@ -2394,7 +2432,11 @@ impl Host {
             let Some(tier) = self.mods[index].gameplay.as_ref() else {
                 continue;
             };
-            if tier.on_event_v02.is_none() {
+            if match &wit_event {
+                v02::EventCallback::Standard(_) => tier.on_event_v02.is_none(),
+                v02::EventCallback::Explosion(_) => tier.on_explosion.is_none(),
+                v02::EventCallback::VehicleHit(_) => tier.on_vehicle_hit.is_none(),
+            } {
                 continue;
             }
             let data = tier.store.data();
@@ -2408,6 +2450,21 @@ impl Host {
             }
             if (data.extensions.events_v02_mask & kind_bit) == 0 {
                 continue;
+            }
+            if let v02::EventCallback::VehicleHit(hit) = &wit_event {
+                use crate::owned_handles::{HandleKind, HandleToken};
+                let Some(token) = HandleToken::new(hit.vehicle) else {
+                    continue;
+                };
+                if data
+                    .scope
+                    .state()
+                    .handles()
+                    .get(&data.scope.owner, token, HandleKind::Vehicle)
+                    .is_err()
+                {
+                    continue;
+                }
             }
             let _ = self.run_gameplay(
                 index,
@@ -2700,6 +2757,7 @@ impl Host {
             return None;
         }
         let wit_event = v02::to_wit_pre_damage_event(event);
+        let origins = v02::to_wit_damage_origins(event);
         let mut decisions = Vec::new();
         for index in 0..self.mods.len() {
             let Some(tier) = self.mods[index].gameplay.as_ref() else {
@@ -2718,7 +2776,7 @@ impl Host {
             if let Ok((bridge::GuestOutput::PreDamage(decision), _)) = self.run_gameplay(
                 index,
                 game.as_deref_mut(),
-                GuestCall::PreDamage(wit_event),
+                GuestCall::PreDamage(wit_event, origins),
             ) {
                 decisions.push(v02::from_wit_damage_decision(decision));
             }
@@ -3044,6 +3102,7 @@ impl Host {
                 Some(game),
                 GuestCall::Function {
                     id,
+                    returns: signature.returns,
                     args: &args,
                     context: &context,
                 },
@@ -3052,14 +3111,7 @@ impl Host {
         let bridge::GuestOutput::Function(value) = returned else {
             unreachable!("function result");
         };
-        let value = bridge::from_wit(value.map_err(GuestError::from)?);
-        if !signature.returns.accepts(&value) {
-            return Err(GuestError::new(
-                types::ErrorCode::WrongType,
-                "code-mod return value does not match its signature",
-            ));
-        }
-        Ok(value)
+        value
     }
 
     fn purge_faulted_boxes(&mut self, game: Option<&mut Game<'_>>) {
@@ -3491,6 +3543,15 @@ impl Host {
                 tier.store.data().scope.begin();
                 let outcome = contain_host_panic(|| {
                     let mut edits = Vec::new();
+                    // Keep one outer transaction for traps, with a savepoint between
+                    // exports, so a Luau error undoes only its own callback.
+                    let mut ran_export = false;
+                    let mut begin_export = |tier: &Tier| {
+                        if ran_export {
+                            tier.store.data().scope.next_callback();
+                        }
+                        ran_export = true;
+                    };
                     if !started.is_empty() && tier.store.data().audio_hook_registered {
                         if let Some(func) = tier.on_sounds_start {
                             let cats = tier.store.data().audio_hook_categories.clone();
@@ -3503,6 +3564,7 @@ impl Host {
                                 }
                             }
                             if !batch.is_empty() {
+                                begin_export(tier);
                                 let (decisions,) = Bridge::without_game(
                                     func.call_async(&mut tier.store, (batch,)),
                                 )?;
@@ -3521,6 +3583,7 @@ impl Host {
                     }
                     if !stopped.is_empty() {
                         if let Some(func) = tier.on_sounds_stop {
+                            begin_export(tier);
                             Bridge::without_game(
                                 func.call_async(&mut tier.store, (stopped.to_vec(),)),
                             )?;
@@ -3528,6 +3591,7 @@ impl Host {
                     }
                     if dt > 0.0 && dt.is_finite() {
                         if let Some(func) = tier.on_audio_tick {
+                            begin_export(tier);
                             Bridge::without_game(func.call_async(&mut tier.store, (dt,)))?;
                         }
                     }
@@ -3598,6 +3662,8 @@ struct Tier {
     bindings: CodeModHost,
     on_visual_tick: Option<TypedFunc<(f32,), ()>>,
     on_event: Option<TypedFunc<(nvforever::api::events::Event,), ()>>,
+    on_explosion: Option<TypedFunc<(v02::events_v02::ExplosionInfo,), ()>>,
+    on_vehicle_hit: Option<TypedFunc<(v02::events_v02::VehicleHitInfo,), ()>>,
     on_event_v02: Option<TypedFunc<(v02::events_v02::EventV02,), ()>>,
     on_event_v03: Option<TypedFunc<(v03::events_v03::EventV03,), ()>>,
     on_pipboy_input: Option<TypedFunc<(String,), ()>>,
@@ -3648,6 +3714,8 @@ impl Tier {
             .expect("visual tier requires a tick export");
         if let Some(state) = &mut self.store.data_mut().visual_state {
             state.in_tick = true;
+            // Wasmtime requires a positive extension even for an immediate deadline.
+            state.epoch_grace = Some(epochs.max(1));
         }
         let result = Bridge::without_game(tick.call_async(&mut self.store, (dt,)));
         if let Some(state) = &mut self.store.data_mut().visual_state {

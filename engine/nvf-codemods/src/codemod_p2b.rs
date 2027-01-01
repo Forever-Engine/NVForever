@@ -10,11 +10,11 @@
 //!   running in [`PlaySet::Sync`] after `aim_zoom` and `dialogue_zoom` with an empty-layer
 //!   fast path and pre-frame base restoration so vanilla camera/aim/FOV never drift.
 //! - **Expanded gameplay hook capture queue** ([`Phase2bEventQueue`]) gated by a zero-overhead
-//!   subscription bitmask across all 11 audited commit boundaries.
+//!   subscription bitmask across the audited commit boundaries.
 //! - **Deterministic spatial batch queries** ([`actors_in_radius`], [`refs_in_radius`],
 //!   [`sample_terrain_height`], [`get_biome`]).
 
-use nvf_play::bindings::{Bindings, Control, ControlInput, InputDevice};
+use nvf_play::bindings::{Binding, Bindings, Control, ControlInput, InputDevice};
 use nvf_play::pad::{ActionPads, PadInput};
 use nvf_play::phys::PhysState;
 use nvf_play::player::MoveIntent;
@@ -28,7 +28,7 @@ use fnv_codemod::modifiers::{BlendMode, OwnerScope};
 use fnv_codemod::owned_handles::{HandleKind, HandleToken};
 use fnv_codemod::phase2b::{
     AxisKind, CameraLayerPatch, ControlState, EventKindV02, EventV02, FalloffMode, GroundInfo as HostGroundInfo,
-    LedgeHit as HostLedgeHit, PadSnapshot, Phase2bAction, Phase2bCommand, Phase2bHost, RayFilter,
+    LedgeHit as HostLedgeHit, PadSnapshot, Phase2bAction, Phase2bCommand, Phase2bHost, PlacedRefHit, RayFilter,
     RayHit as HostRayHit, RaySegment, SweepHit as HostSweepHit, SwingMode, MAX_RAYCAST_BATCH,
 };
 use fnv_codemod::ScopeEvent;
@@ -74,6 +74,23 @@ pub struct DynamicBind {
 }
 
 impl DynamicBind {
+    fn for_control(bindings: &Bindings, control: Control) -> Self {
+        let Binding { key, mouse } = bindings.get(control);
+        Self {
+            key,
+            mouse,
+            ..default()
+        }
+    }
+
+    // A shared key can match several controls. A followed default names the one to consume.
+    fn conflict(self, bindings: &Bindings, follows: Option<Control>) -> Option<Control> {
+        if self.is_empty() {
+            return None;
+        }
+        follows.or_else(|| vanilla_conflict(bindings, self))
+    }
+
     pub const fn key(key: KeyCode) -> Self {
         Self { wheel: 0, key: Some(key), mouse: None, pad: None }
     }
@@ -211,6 +228,8 @@ pub fn apply_held_facing(mut held: ResMut<HeldFacing>, mut player: ResMut<nvf_pl
 pub struct DynamicInputRegistry {
     /// Active registrations keyed by `"{owner}:{name}"`.
     actions: BTreeMap<String, RegisteredAction>,
+    /// Only actions that need refreshing when the player rebinds a game control.
+    followed: BTreeMap<String, Control>,
     /// Persisted user rebind overrides keyed by `"{owner}:{name}"` (survive mod reload).
     user_overrides: BTreeMap<String, DynamicBind>,
     /// Last per-frame axis snapshot.
@@ -282,13 +301,35 @@ impl DynamicInputRegistry {
         default_bind: DynamicBind,
         vanilla_bindings: &Bindings,
     ) -> Result<ActionRegistration, ActionRegError> {
+        self.register(owner, name, default_bind, None, vanilla_bindings)
+    }
+
+    fn register_following(
+        &mut self,
+        owner: &str,
+        name: &str,
+        control: Control,
+        bindings: &Bindings,
+    ) -> Result<ActionRegistration, ActionRegError> {
+        let bind = DynamicBind::for_control(bindings, control);
+        self.register(owner, name, bind, Some(control), bindings)
+    }
+
+    fn register(
+        &mut self,
+        owner: &str,
+        name: &str,
+        default_bind: DynamicBind,
+        follows: Option<Control>,
+        vanilla_bindings: &Bindings,
+    ) -> Result<ActionRegistration, ActionRegError> {
         if owner.is_empty() {
             return Err(ActionRegError::EmptyOwner);
         }
         if !valid_action_segment(name) {
             return Err(ActionRegError::InvalidName);
         }
-        if default_bind.is_empty() {
+        if follows.is_none() && default_bind.is_empty() {
             return Err(ActionRegError::EmptyBind);
         }
         let key = namespaced_action_key(owner, name);
@@ -296,27 +337,52 @@ impl DynamicInputRegistry {
             Some(ov) if !ov.is_empty() => (ov, true),
             _ => (default_bind, false),
         };
-        let conflict = vanilla_conflict(vanilla_bindings, active_bind);
-        let entry = self.actions.entry(key.clone()).or_insert_with(|| RegisteredAction {
-            consumed: false,
-            owner: owner.to_string(),
-            name: name.to_string(),
-            default_bind,
-            active_bind,
-            conflicts_with_vanilla: conflict,
-            pressed: false,
-            just_pressed: false,
-            just_released: false,
-        });
+        let conflict = active_bind.conflict(vanilla_bindings, follows.filter(|_| !used_user_override));
+        let entry = self
+            .actions
+            .entry(key.clone())
+            .or_insert_with(|| RegisteredAction {
+                consumed: false,
+                owner: owner.to_string(),
+                name: name.to_string(),
+                default_bind,
+                active_bind,
+                conflicts_with_vanilla: conflict,
+                pressed: false,
+                just_pressed: false,
+                just_released: false,
+            });
         entry.default_bind = default_bind;
         entry.active_bind = active_bind;
         entry.conflicts_with_vanilla = conflict;
+        if let Some(control) = follows {
+            self.followed.insert(key.clone(), control);
+        } else {
+            self.followed.remove(&key);
+        }
         Ok(ActionRegistration {
             namespaced_id: key,
             active_bind,
             used_user_override,
             conflicts_with_vanilla: conflict,
         })
+    }
+
+    /// Update the default even under an override so clearing it uses the latest binding.
+    fn refresh_followed(&mut self, bindings: &Bindings) {
+        for (key, &control) in &self.followed {
+            let Some(action) = self.actions.get_mut(key) else {
+                continue;
+            };
+            action.default_bind = DynamicBind::for_control(bindings, control);
+            let overridden = self.user_overrides.contains_key(key);
+            if !overridden {
+                action.active_bind = action.default_bind;
+            }
+            // Other controls can move onto or off the override even if the default did not change.
+            action.conflicts_with_vanilla = action.active_bind
+                .conflict(bindings, (!overridden).then_some(control));
+        }
     }
 
     /// Persist a user override for a namespaced action (e.g. from Settings UI).
@@ -344,8 +410,12 @@ impl DynamicInputRegistry {
         let key = namespaced_action_key(owner, name);
         let removed = self.user_overrides.remove(&key).is_some();
         if let Some(action) = self.actions.get_mut(&key) {
+            let follows = self.followed.get(&key).copied();
+            if let Some(control) = follows {
+                action.default_bind = DynamicBind::for_control(vanilla_bindings, control);
+            }
             action.active_bind = action.default_bind;
-            action.conflicts_with_vanilla = vanilla_conflict(vanilla_bindings, action.active_bind);
+            action.conflicts_with_vanilla = action.active_bind.conflict(vanilla_bindings, follows);
         }
         removed
     }
@@ -362,6 +432,7 @@ impl DynamicInputRegistry {
             .collect();
         for key in to_remove {
             if let Some(action) = self.actions.remove(&key) {
+                self.followed.remove(&key);
                 if action.pressed {
                     self.push_synthetic_event(DynamicInputEvent {
                         owner: action.owner,
@@ -461,6 +532,7 @@ impl DynamicInputRegistry {
         let Some(action) = self.actions.remove(&key) else {
             return false;
         };
+        self.followed.remove(&key);
         if action.pressed {
             self.push_synthetic_event(DynamicInputEvent {
                 owner: action.owner,
@@ -506,6 +578,17 @@ impl DynamicInputRegistry {
         axes: AxisSnapshot,
         mut sample_bind: impl FnMut(DynamicBind) -> bool,
     ) {
+        self.snapshot_edges(allowed, axes, |bind| (sample_bind(bind), None));
+    }
+
+    // Only Escape supplies an explicit press edge for taps that end before the snapshot.
+    // Other binds use changes in the sampled level.
+    fn snapshot_edges(
+        &mut self,
+        allowed: bool,
+        axes: AxisSnapshot,
+        mut sample_bind: impl FnMut(DynamicBind) -> (bool, Option<bool>),
+    ) {
         self.events.clear();
         let focused = self.window_focused();
         let active = allowed && focused;
@@ -513,24 +596,34 @@ impl DynamicInputRegistry {
 
         let mut pending_events = Vec::new();
         for (key, action) in &mut self.actions {
-            let now_pressed = active && sample_bind(action.active_bind);
-            action.just_pressed = now_pressed && (!action.pressed || action.active_bind.wheel != 0);
-            action.just_released = !now_pressed && action.pressed;
+            let (now_pressed, edge) = if active {
+                sample_bind(action.active_bind)
+            } else {
+                (false, None)
+            };
+            let repressed = action.pressed && edge == Some(true);
+            action.just_pressed = edge.unwrap_or(now_pressed && (!action.pressed || action.active_bind.wheel != 0));
+            let released = !now_pressed && (action.pressed || action.just_pressed);
+            action.just_released = repressed || released;
             action.pressed = now_pressed;
+
+            let mut emit = |edge| {
+                pending_events.push(DynamicInputEvent {
+                    owner: action.owner.clone(),
+                    name: action.name.clone(),
+                    namespaced_id: key.clone(),
+                    edge,
+                });
+            };
+            // Release the previous press first. A completed tap also needs a final release.
+            if repressed {
+                emit(InputEdge::Released);
+            }
             if action.just_pressed {
-                pending_events.push(DynamicInputEvent {
-                    owner: action.owner.clone(),
-                    name: action.name.clone(),
-                    namespaced_id: key.clone(),
-                    edge: InputEdge::Pressed,
-                });
-            } else if action.just_released {
-                pending_events.push(DynamicInputEvent {
-                    owner: action.owner.clone(),
-                    name: action.name.clone(),
-                    namespaced_id: key.clone(),
-                    edge: InputEdge::Released,
-                });
+                emit(InputEdge::Pressed);
+            }
+            if released {
+                emit(InputEdge::Released);
             }
         }
         for ev in pending_events {
@@ -564,6 +657,9 @@ fn snapshot_dynamic_input(
     }
     for ev in focus_events.read() {
         registry.set_window_focused(ev.focused);
+    }
+    if !registry.followed.is_empty() && bindings.is_changed() {
+        registry.refresh_followed(&bindings);
     }
     let allowed = *state.get() == PlayState::Playing && !control_input.suppressed();
     let (look_x, look_y) = if bindings.device == InputDevice::Controller {
@@ -604,7 +700,16 @@ fn snapshot_dynamic_input(
     };
     let is_pad = bindings.device == InputDevice::Controller;
     let allow_keys = !is_pad || nvf_play::bindings::keys_with_pad();
-    registry.snapshot_with(allowed, axes, |bind| {
+    registry.snapshot_edges(allowed, axes, |bind| {
+        // Start also produces Escape in pad::menu_keys. Use pause::open's
+        // filtered view, including the edge of a tap that has already ended.
+        if bind == DynamicBind::key(KeyCode::Escape) {
+            let keys = &control_input.keys;
+            return (
+                keys.pressed(KeyCode::Escape),
+                Some(keys.just_pressed(KeyCode::Escape)),
+            );
+        }
         let km = allow_keys
             && (bind.key.is_some_and(|k| keys.pressed(k))
                 || bind.mouse.is_some_and(|m| mouse.pressed(m))
@@ -616,7 +721,7 @@ fn snapshot_dynamic_input(
                     .iter()
                     .any(|g| d.amount(g.left_stick()) >= nvf_play::pad::STICK_PRESS),
             });
-        km || pad_hit
+        (km || pad_hit, None)
     });
     let samples = match raw_pad {
         Some(mut r) => raw_sticks.read(r.read()),
@@ -689,15 +794,17 @@ impl RawStickState {
 }
 
 // Pure engine-side Phase 2B state lives in `nvf_play::codemod_hooks::p2b_state` (#9334).
-use nvf_play::codemod_hooks::p2b_state::{query_loaded_spatial_on_world, SpatialQuery, SpatialRefHit};
+use nvf_play::codemod_hooks::p2b_state::{
+    camera_needs_restore, query_loaded_spatial_on_world, SpatialQuery, SpatialRefHit, MAX_FIND_REFS_CANDIDATES,
+};
 pub use nvf_play::codemod_hooks::p2b_state::{
     actors_in_radius, apply_camera_cosmetics, clear_consumed_controls,
     collect_loaded_candidates, collect_spatial_candidates, drain_reload_hooks,
     filter_and_sort_spatial, get_biome, observe_weapon_fire, parse_control_name, refs_in_radius,
-    restore_camera_cosmetics, sample_terrain_height, set_ragdoll, BodyVisibility,
+    restore_camera_cosmetics, sample_terrain_height, set_ragdoll, BlastContact, BodyVisibility,
     CameraLayerSpec, CameraLayerState, CameraPoseLayer, ControlConsumeState, Phase2bEvent,
     Phase2bEventQueue, Phase2bHook, RagdollError, ResolvedCameraPose, SpatialCandidate,
-    TimeScaleLayerState, TraumaShake, MAX_CAMERA_ROLL_RAD, MAX_EFFECTIVE_VFOV_DEG,
+    TimeScaleLayerState, TraumaShake, VehicleContact, MAX_CAMERA_ROLL_RAD, MAX_EFFECTIVE_VFOV_DEG,
     MAX_FOV_OFFSET_DEG, MAX_TIME_SCALE, MAX_TRAUMA_ENTRIES, MAX_TRAUMA_TURN_RAD,
     MIN_EFFECTIVE_VFOV_DEG, MIN_TIME_SCALE,
 };
@@ -745,6 +852,11 @@ fn restore_consumed(input: Res<DynamicInputRegistry>, mut consumed: ResMut<Contr
     publish_consumed(&input, &mut consumed);
 }
 
+fn clear_controls_on_exit(mut consumed: ResMut<ControlConsumeState>) {
+    // Menus suspend play without retiring the owners of persistent blocks.
+    consumed.clear_frame();
+    consumed.clear_menu_requests();
+}
 
 /// Retire all Phase 2B state (dynamic input, control intercepts, camera layers/trauma,
 /// time-scale layers, hook subscriptions, and physics modifiers/tethers/grabs) owned by `owner`.
@@ -771,6 +883,7 @@ pub struct CodemodPhase2bPlugin;
 impl Plugin for CodemodPhase2bPlugin {
     fn build(&self, app: &mut App) {
         nvf_play::ScriptStep::CodeModHooks.configure(app);
+        schedule_prompts(app);
         app.insert_resource(DynamicInputRegistry::new())
             .init_resource::<HeldFacing>()
             .add_systems(
@@ -784,14 +897,15 @@ impl Plugin for CodemodPhase2bPlugin {
             .init_resource::<CameraLayerState>()
             .init_resource::<TimeScaleLayerState>()
             .init_resource::<Phase2bEventQueue>()
+            .insert_resource(nvf_play::codemod_hooks::ResetVehicleContacts(reset_vehicle_bridge))
             .init_resource::<Phase2bBridge>()
             .init_resource::<Phase2bPlayRuntime>()
             .add_systems(
                 PreUpdate,
-                restore_camera_cosmetics.run_if(crate::codemods::host_active_or_standalone),
+                restore_camera_cosmetics.run_if(camera_needs_restore),
             )
             .add_systems(OnEnter(PlayState::Playing), restore_consumed)
-            .add_systems(OnExit(PlayState::Playing), clear_consumed_controls)
+            .add_systems(OnExit(PlayState::Playing), clear_controls_on_exit)
             .add_systems(
                 Update,
                 (
@@ -806,10 +920,12 @@ impl Plugin for CodemodPhase2bPlugin {
             )
             .add_systems(
                 Update,
-                (observe_weapon_fire, clear_consumed_controls)
+                (
+                    observe_weapon_fire.run_if(crate::codemods::host_active_or_standalone),
+                    clear_consumed_controls,
+                )
                     .after(PlaySet::Activation)
-                    .before(PlaySet::Scripts)
-                    .run_if(crate::codemods::host_active_or_standalone),
+                    .before(PlaySet::Scripts),
             )
             .add_systems(
                 Update,
@@ -836,10 +952,12 @@ impl Plugin for CodemodPhase2bPlugin {
 }
 
 fn clear_body_visibility_on_travel(
+    mut consumed: ResMut<ControlConsumeState>,
     travels: Option<MessageReader<nvf_play::Travel>>,
     mut camera: ResMut<CameraLayerState>,
 ) {
     if travels.is_some_and(|mut r| r.read().count() > 0) {
+        consumed.clear_menu_requests();
         camera.clear_body_visibility_overrides();
     }
 }
@@ -871,6 +989,8 @@ fn to_blend_op(mode: BlendMode) -> BlendOp {
 fn to_p2b_hook(kind: EventKindV02) -> Option<Phase2bHook> {
     Some(match kind {
         EventKindV02::WeaponFire => Phase2bHook::WeaponFire,
+        EventKindV02::Explosion => Phase2bHook::Explosion,
+        EventKindV02::VehicleHit => Phase2bHook::VehicleHit,
         EventKindV02::ProjectileHit => Phase2bHook::ProjectileHit,
         EventKindV02::Jump => Phase2bHook::Jump,
         EventKindV02::Reload => Phase2bHook::Reload,
@@ -911,6 +1031,25 @@ fn to_event_v02(ev: Phase2bEvent) -> EventV02 {
             mods,
             origin,
             dir,
+        },
+        Phase2bEvent::Explosion(blast) => EventV02::Explosion {
+            point: blast.point,
+            radius: blast.radius,
+            damage: blast.damage,
+            force: blast.force,
+            weapon: blast.weapon,
+            explosion: blast.explosion,
+            shooter: blast.shooter,
+        },
+        Phase2bEvent::VehicleHit(vehicle, hit) => EventV02::VehicleHit {
+            vehicle,
+            point: hit.point,
+            normal: hit.normal,
+            damage: hit.damage,
+            weapon: hit.weapon,
+            projectile: hit.projectile,
+            shooter: hit.shooter,
+            hitscan: hit.hitscan,
         },
         Phase2bEvent::ProjectileHit {
             shooter,
@@ -1033,6 +1172,14 @@ fn to_event_v02(ev: Phase2bEvent) -> EventV02 {
     }
 }
 
+fn followed_control(raw: &str) -> Option<Control> {
+    let (kind, name) = raw.split_once(':')?;
+    if !kind.trim().eq_ignore_ascii_case("control") {
+        return None;
+    }
+    parse_control_name(name)
+}
+
 /// Parse a string key/mouse/gamepad bind token (e.g. `"KeyE"`, `"Space"`, `"MouseRight"`, `"PadLB"`)
 /// into a [`DynamicBind`].
 pub fn parse_dynamic_bind(raw: &str) -> Option<DynamicBind> {
@@ -1087,6 +1234,7 @@ pub fn parse_dynamic_bind(raw: &str) -> Option<DynamicBind> {
         "9" | "digit9" => Some(KeyCode::Digit9),
         "space" => Some(KeyCode::Space),
         "tab" => Some(KeyCode::Tab),
+        "escape" | "esc" => Some(KeyCode::Escape),
         "enter" | "return" => Some(KeyCode::Enter),
         "shiftleft" | "lshift" | "leftshift" => Some(KeyCode::ShiftLeft),
         "shiftright" | "rshift" | "rightshift" => Some(KeyCode::ShiftRight),
@@ -1164,6 +1312,15 @@ pub trait LivePhase2bQueries {
         max_reach: f32,
     ) -> Option<HostLedgeHit>;
     fn ground_info(&self, r: u32) -> Option<HostGroundInfo>;
+    fn find_refs(
+        &self,
+        _bases: &[u32],
+        _pos: [f32; 3],
+        _radius: f32,
+        _max: u32,
+    ) -> Option<Vec<PlacedRefHit>> {
+        None
+    }
     fn actors_in_radius(&self, pos: [f32; 3], radius: f32, max_count: u32) -> Vec<u32>;
     fn refs_in_radius(
         &self,
@@ -1173,6 +1330,9 @@ pub trait LivePhase2bQueries {
         max_count: u32,
     ) -> Vec<u32>;
     fn sample_terrain_height(&self, x: f32, y: f32) -> Option<f32>;
+    fn water_surface_at(&self, _point: [f32; 3]) -> Result<Option<f32>, &'static str> {
+        Err("water query unavailable")
+    }
     fn get_biome(&self, pos: [f32; 3]) -> Option<String>;
     fn raycast(&self, from: [f32; 3], to: [f32; 3]) -> Option<HostRayHit>;
     fn raycast_batch(&self, rays: &[RaySegment], filter: RayFilter) -> Vec<Option<HostRayHit>> {
@@ -1220,6 +1380,24 @@ fn with_lent_queries<R>(f: impl FnOnce(&dyn LivePhase2bQueries) -> R) -> Option<
             f(unsafe { &*ptr })
         })
     })
+}
+
+fn placed_refs(
+    candidates: &[SpatialCandidate],
+    bases: &[u32],
+    pos: [f32; 3],
+    radius: f32,
+    max: u32,
+) -> Vec<PlacedRefHit> {
+    let matches = candidates.iter().take(MAX_FIND_REFS_CANDIDATES).copied().filter(|c| {
+        c.placed
+            && c.base_id
+                .is_some_and(|id| bases.binary_search(&id.0).is_ok())
+    });
+    filter_and_sort_spatial(matches, pos, radius, false, None, max as usize)
+        .into_iter()
+        .filter_map(|h| Some((h.form_id.0, h.base_id?.0, h.pos)))
+        .collect()
 }
 
 /// Live query implementation backed by a `Mutex<&mut PhysState>` and either pre-collected
@@ -1288,7 +1466,14 @@ impl<'a, 'b> ScriptTickPhase2bQueries<'a, 'b> {
                     world,
                     &phys,
                     None,
-                    SpatialQuery { origin, radius, actors_only, form_types, max_count },
+                    SpatialQuery {
+                        origin,
+                        radius,
+                        actors_only,
+                        form_types,
+                        placed_bases: None,
+                        max_count,
+                    },
                 )
             })
             .unwrap_or_default()
@@ -1411,6 +1596,10 @@ impl LivePhase2bQueries for AudioDecidePhase2bQueries<'_> {
         sample_terrain_height(&self.phys.borrow(), x, y)
     }
 
+    fn water_surface_at(&self, point: [f32; 3]) -> Result<Option<f32>, &'static str> {
+        Ok(self.phys.borrow().world.water_surface_for(point))
+    }
+
     fn get_biome(&self, _pos: [f32; 3]) -> Option<String> {
         None
     }
@@ -1505,6 +1694,36 @@ impl LivePhase2bQueries for ScriptTickPhase2bQueries<'_, '_> {
             .collect()
     }
 
+    fn find_refs(
+        &self,
+        bases: &[u32],
+        origin: [f32; 3],
+        radius: f32,
+        max: u32,
+    ) -> Option<Vec<PlacedRefHit>> {
+        if let Some(candidates) = self.candidates {
+            return Some(placed_refs(candidates, bases, origin, radius, max));
+        }
+        fnv_codemod::with_active_codemod_world(|world| {
+            query_loaded_spatial_on_world(
+                world,
+                &self.lock_phys(),
+                None,
+                SpatialQuery {
+                    origin,
+                    radius,
+                    actors_only: false,
+                    form_types: None,
+                    placed_bases: Some(bases),
+                    max_count: max as usize,
+                },
+            )
+            .into_iter()
+            .filter_map(|hit| Some((hit.form_id.0, hit.base_id?.0, hit.pos)))
+            .collect()
+        })
+    }
+
     fn refs_in_radius(
         &self,
         pos: [f32; 3],
@@ -1521,6 +1740,10 @@ impl LivePhase2bQueries for ScriptTickPhase2bQueries<'_, '_> {
 
     fn sample_terrain_height(&self, x: f32, y: f32) -> Option<f32> {
         sample_terrain_height(&self.lock_phys(), x, y)
+    }
+
+    fn water_surface_at(&self, point: [f32; 3]) -> Result<Option<f32>, &'static str> {
+        Ok(self.lock_phys().world.water_surface_for(point))
     }
 
     fn get_biome(&self, pos: [f32; 3]) -> Option<String> {
@@ -1551,6 +1774,8 @@ impl LivePhase2bQueries for ScriptTickPhase2bQueries<'_, '_> {
 #[derive(Default)]
 struct Phase2bBridgeQueues {
     play_actions: Vec<Phase2bAction>,
+    prompts_closed: bool,
+    prompts: BTreeMap<OwnerScope, (u32, Box<fnv_codemod::phase2b::PromptSpec>)>,
     anim_actions: Vec<Phase2bAction>,
     finished_handles: Vec<(OwnerScope, HandleToken)>,
     pending_events: Vec<EventV02>,
@@ -1773,6 +1998,18 @@ impl Phase2bHost for Phase2bBridge {
         Ok(with_lent_queries(|q| q.actors_in_radius(pos, radius, max_count)).unwrap_or_default())
     }
 
+    fn find_refs(
+        &self,
+        bases: &[u32],
+        pos: [f32; 3],
+        radius: f32,
+        max: u32,
+    ) -> Result<Vec<PlacedRefHit>, &'static str> {
+        with_lent_queries(|q| q.find_refs(bases, pos, radius, max))
+            .flatten()
+            .ok_or("no loaded reference query in this callback")
+    }
+
     fn refs_in_radius(
         &self,
         pos: [f32; 3],
@@ -1797,6 +2034,11 @@ impl Phase2bHost for Phase2bBridge {
             Some(f) => f(x, y, base_z),
             None => base_z,
         })
+    }
+
+    fn water_surface_at(&self, point: [f32; 3]) -> Result<Option<f32>, &'static str> {
+        with_lent_queries(|q| q.water_surface_at(point))
+            .unwrap_or(Err("no water query in this callback"))
     }
 
     fn get_biome(&self, pos: [f32; 3]) -> Option<String> {
@@ -1876,10 +2118,19 @@ impl Phase2bHost for Phase2bBridge {
         Ok(points)
     }
 
+    fn accepts_prompts(&self) -> bool {
+        !self.queues.lock().unwrap_or_else(PoisonError::into_inner).prompts_closed
+    }
+
     fn apply_action(&self, action: Phase2bAction) {
         let mut q = self.queues.lock().unwrap_or_else(PoisonError::into_inner);
         match action {
             Phase2bAction::Command(cmd) => match cmd {
+                Phase2bCommand::Prompt { owner, load_ordinal, spec } => {
+                    if !q.prompts_closed {
+                        q.prompts.insert(owner, (load_ordinal, spec));
+                    }
+                }
                 Phase2bCommand::PlayAnim { .. }
                 | Phase2bCommand::StopAnim { .. }
                 | Phase2bCommand::AttachPropToBone { .. } => {
@@ -1890,6 +2141,9 @@ impl Phase2bHost for Phase2bBridge {
                 }
             },
             Phase2bAction::Scope(event) => {
+                if let ScopeEvent::OwnerRetired { owner, .. } = &event {
+                    q.prompts.remove(owner);
+                }
                 q.play_actions.push(Phase2bAction::Scope(event.clone()));
                 q.anim_actions.push(Phase2bAction::Scope(event));
             }
@@ -1922,7 +2176,71 @@ impl Phase2bHost for Phase2bBridge {
 pub struct Phase2bPlayRuntime {
     tethers: BTreeMap<(OwnerScope, HandleToken), (u32, f32, f32, fnv_phys::TetherMode)>,
     grabs: BTreeMap<(OwnerScope, HandleToken), u64>,
-    actions: BTreeMap<(OwnerScope, HandleToken), String>,
+    // Registration order across tiers. The last live entry for a mod and name wins.
+    actions: Vec<LiveAction>,
+}
+
+struct LiveAction {
+    owner: OwnerScope,
+    token: HandleToken,
+    name: String,
+    default_bind: String,
+}
+
+impl LiveAction {
+    fn register(&self, input: &mut DynamicInputRegistry, bindings: &Bindings) -> bool {
+        let id = &self.owner.mod_id;
+        if let Some(control) = followed_control(&self.default_bind) {
+            return input.register_following(id, &self.name, control, bindings).is_ok();
+        }
+        parse_dynamic_bind(&self.default_bind)
+            .is_some_and(|bind| input.register_action(id, &self.name, bind, bindings).is_ok())
+    }
+}
+
+impl Phase2bPlayRuntime {
+    fn release_actions(
+        &mut self,
+        owner: &OwnerScope,
+        token: Option<HandleToken>,
+        input: &mut DynamicInputRegistry,
+        bindings: Option<&Bindings>,
+    ) {
+        // Remove oldest first so retiring a tier never restores another entry being retired.
+        let released = |a: &LiveAction| &a.owner == owner && token.is_none_or(|t| a.token == t);
+        while let Some(index) = self.actions.iter().position(released) {
+            let removed = self.actions.remove(index);
+            let (older, newer) = self.actions.split_at(index);
+            let same_action = |a: &LiveAction| a.owner.mod_id == owner.mod_id && a.name == removed.name;
+            if newer.iter().any(same_action) {
+                continue;
+            }
+            let Some(survivor) = older.iter().rfind(|a| same_action(a)) else {
+                input.unregister_action(&owner.mod_id, &removed.name);
+                continue;
+            };
+            // Re-resolve a followed control and keep the action's override and edge state.
+            let restored = match bindings {
+                Some(b) => survivor.register(input, b),
+                None => survivor.register(input, &Bindings::default()),
+            };
+            debug_assert!(restored, "a live action was already validated");
+        }
+    }
+}
+
+/// Clear bindings and contacts already transferred out of the play queue.
+fn reset_vehicle_bridge(world: &World) {
+    if let Some(vehicles) = world.get_resource::<crate::codemod_p4b::Phase4bBridge>() {
+        vehicles.clear_vehicle_bindings();
+    }
+    if let Some(bridge) = world.get_resource::<Phase2bBridge>() {
+        bridge.queues
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .pending_events
+            .retain(|ev| !matches!(ev, EventV02::VehicleHit { .. }));
+    }
 }
 
 fn sync_phase2b_inputs_and_events(
@@ -1931,7 +2249,12 @@ fn sync_phase2b_inputs_and_events(
     mut hooks: ResMut<Phase2bEventQueue>,
     mut phys: Option<ResMut<PhysState>>,
     mut footstep_tracking_enabled: Local<bool>,
+    mut consumed: ResMut<ControlConsumeState>,
 ) {
+    // The tile writer runs before activation and must not inherit the last draw's hold.
+    if consumed.holds_prompt_off() {
+        consumed.clear_prompt();
+    }
     bridge.publish_input_snapshot(input.snapshot_action_states(), input.axes(), input.pad().clone());
     bridge.publish_control_states(input.control_states());
     let mut out_events = Vec::new();
@@ -1985,6 +2308,118 @@ fn to_camera_spec(
         fov_offset_deg: patch.fov_offset,
         fov_multiplier: patch.fov_multiplier,
         body_visibility: crate::hooks_impl::to_hook_body_visibility(patch.body_visibility),
+    }
+}
+
+fn mod_prompt(
+    spec: fnv_codemod::phase2b::PromptSpec,
+    sim: Option<&SimState>,
+    bindings: Option<&Bindings>,
+    resolve: impl Fn(&str) -> Option<DynamicBind>,
+) -> nvf_play::reticle::Prompt {
+    use nvf_play::bindings::{key_name, mouse_name};
+    use nvf_play::reticle::{base_figures, weight_text, Prompt, KEY};
+    let key = |id: Option<&str>| {
+        let Some(id) = id else {
+            return bindings
+                .map(|b| b.prompt(Control::Activate))
+                .unwrap_or_default();
+        };
+        let bind = resolve(id).unwrap_or_default();
+        let pad = bind.pad.map(nvf_play::pad::pad_shown).map(String::from);
+        let keyboard = bind
+            .key
+            .and_then(key_name)
+            .map(String::from)
+            .or_else(|| bind.mouse.map(mouse_name))
+            .or_else(|| match bind.wheel {
+                1 => Some("Wheel Up".into()),
+                -1 => Some("Wheel Down".into()),
+                _ => None,
+            });
+        let label = if bindings.is_some_and(|b| b.device == InputDevice::Controller) {
+            pad
+        } else {
+            keyboard
+        };
+        format!("{})", label.as_deref().unwrap_or("?"))
+    };
+    let figures = spec
+        .form
+        .and_then(|id| base_figures(sim?, fnv_sim::FormId(id), 1))
+        .or_else(|| {
+            (spec.weight.is_some() || spec.value.is_some())
+                .then(|| [weight_text(spec.weight), weight_text(spec.value)])
+        });
+    let lines = spec
+        .lines
+        .into_iter()
+        .map(|line| {
+            let mut label = key(line.key.as_deref());
+            if label.is_empty() {
+                label = KEY.into();
+            }
+            if line.hold {
+                label = format!("{} {label}", fnv_util::words::tr("Hold"));
+            }
+            (label, line.action)
+        })
+        .collect();
+    Prompt {
+        action: spec.action,
+        name: spec.name,
+        key: key(spec.key.as_deref()),
+        figures,
+        note: spec.note,
+        grey: spec.grey,
+        lines,
+        ..Default::default()
+    }
+}
+
+fn schedule_prompts(app: &mut App) {
+    app.add_systems(First, begin_prompt_frame)
+        .add_systems(Update, publish_prompts.after(PlaySet::Scripts).before(PlaySet::Ui));
+}
+
+// Open before input callbacks. An init request before the first frame is already pending.
+fn begin_prompt_frame(bridge: Res<Phase2bBridge>) {
+    bridge.queues.lock().unwrap_or_else(PoisonError::into_inner).prompts_closed = false;
+}
+
+// Phase 4 events can still replace a tick's prompt after the play queue drains.
+// Resolve bindings once the play queue's registrations and releases have run.
+fn publish_prompts(
+    bridge: Res<Phase2bBridge>,
+    input: Res<DynamicInputRegistry>,
+    mut consumed: ResMut<ControlConsumeState>,
+    sim: Option<Res<SimState>>,
+    bindings: Option<Res<Bindings>>,
+    script: Option<Res<nvf_play::script::ScriptState>>,
+) {
+    let pending = {
+        let mut q = bridge.queues.lock().unwrap_or_else(PoisonError::into_inner);
+        q.prompts_closed = true;
+        std::mem::take(&mut q.prompts)
+    };
+    if pending.is_empty() || !crate::codemods::host_active_or_standalone(script) {
+        return;
+    }
+    for (owner, (load_ordinal, spec)) in pending {
+        let resolve = |name: &str| {
+            input
+                .actions
+                .get(&namespaced_action_key(&owner.mod_id, name))
+                .filter(|a| a.owner == owner.mod_id.as_ref() && a.name == name)
+                .map(|a| a.active_bind)
+        };
+        let prompt = mod_prompt(
+            *spec,
+            sim.as_deref(),
+            bindings.as_deref(),
+            resolve,
+        );
+        consumed.request_prompt(load_ordinal, owner_scope_key(&owner), prompt);
     }
 }
 
@@ -2311,21 +2746,15 @@ fn drive_phase2b_play(
                     name,
                     default_bind,
                 } => {
-                    let registered = matches!(
-                        (parse_dynamic_bind(&default_bind), bindings.as_deref()),
-                        (Some(bind), Some(vanilla))
-                            if input
-                                .register_action(&owner.mod_id, &name, bind, vanilla)
-                                .is_ok()
-                    );
-                    if registered {
-                        runtime.actions.insert((owner, token), name);
+                    let action = LiveAction { owner, token, name, default_bind };
+                    if bindings.as_deref().is_some_and(|b| action.register(&mut input, b)) {
+                        runtime.actions.push(action);
                     } else {
-                        bridge.report_finished_handle(owner, token);
+                        bridge.report_finished_handle(action.owner, token);
                     }
                 }
                 Phase2bCommand::ConsumeAction { owner, name, consumed } => {
-                    if runtime.actions.iter().any(|((o, _), n)| *o == owner && *n == name) {
+                    if runtime.actions.iter().any(|a| a.owner == owner && a.name == name) {
                         if let Some(action) = input.actions.get_mut(&namespaced_action_key(&owner.mod_id, &name)) {
                             action.consumed = consumed;
                         }
@@ -2379,7 +2808,8 @@ fn drive_phase2b_play(
                         hooks.unsubscribe(&okey, hook);
                     }
                 }
-                Phase2bCommand::PlayAnim { .. }
+                Phase2bCommand::Prompt { .. }
+                | Phase2bCommand::PlayAnim { .. }
                 | Phase2bCommand::StopAnim { .. }
                 | Phase2bCommand::AttachPropToBone { .. } => {}
             },
@@ -2412,16 +2842,7 @@ fn drive_phase2b_play(
                                 }
                             }
                             HandleKind::InputBinding => {
-                                if let Some(name) = runtime.actions.remove(&(owner.clone(), token))
-                                {
-                                    let still_owned_by_other_tier = runtime
-                                        .actions
-                                        .iter()
-                                        .any(|((o, _), n)| o.mod_id == owner.mod_id && n == &name);
-                                    if !still_owned_by_other_tier {
-                                        input.unregister_action(&owner.mod_id, &name);
-                                    }
-                                }
+                                runtime.release_actions(&owner, Some(token), &mut input, bindings.as_deref());
                             }
                             _ => {}
                         }
@@ -2431,24 +2852,7 @@ fn drive_phase2b_play(
                     let okey = owner_scope_key(&owner);
                     runtime.tethers.retain(|(o, _), _| o != &owner);
                     runtime.grabs.retain(|(o, _), _| o != &owner);
-                    let mut removed_actions = Vec::new();
-                    runtime.actions.retain(|(o, _), name| {
-                        if o == &owner {
-                            removed_actions.push(name.clone());
-                            false
-                        } else {
-                            true
-                        }
-                    });
-                    for name in removed_actions {
-                        let still_owned_by_other_tier = runtime
-                            .actions
-                            .iter()
-                            .any(|((o, _), n)| o.mod_id == owner.mod_id && n == &name);
-                        if !still_owned_by_other_tier {
-                            input.unregister_action(&owner.mod_id, &name);
-                        }
-                    }
+                    runtime.release_actions(&owner, None, &mut input, bindings.as_deref());
                     consumed.retire_owner(&okey);
                     camera.retire_owner(&okey);
                     time_scale.retire_owner(&okey);
@@ -2485,6 +2889,7 @@ fn drive_phase2b_play(
 mod tests {
     use super::*;
     use fnv_world::sky::RegionWeather;
+    use nvf_play::bindings::Input;
 
     /// `game-controls.state` (#8650): a game control's edges across frames, nothing
     /// pressed while mod input is not allowed or the window is unfocused, and the bridge
@@ -2572,6 +2977,240 @@ mod tests {
     }
 
     #[test]
+    fn preview_lens_overrides_zoom_and_restores_fov_and_near() {
+        let mut app = App::new();
+        app.init_resource::<CameraLayerState>()
+            .init_resource::<Time>()
+            .insert_resource(State::new(PlayState::Playing))
+            .add_systems(Update, apply_camera_cosmetics)
+            .add_systems(PreUpdate, restore_camera_cosmetics.run_if(camera_needs_restore));
+        let camera = app.world_mut().spawn((nvf_play::PlayerCamera, Transform::IDENTITY)).id();
+        for (base, requested) in [(60_f32, 10_f32), (35.0, 120.0), (38.0, 38.0)] {
+            app.world_mut().entity_mut(camera).insert(Projection::Perspective(PerspectiveProjection {
+                fov: base.to_radians(), near: 5.0, ..default()
+            }));
+            app.world_mut().resource_mut::<CameraLayerState>().set_preview_fov(Some(requested.to_radians()));
+            app.update();
+            let Projection::Perspective(p) = app.world().get::<Projection>(camera).unwrap() else { panic!() };
+            assert_eq!((p.fov, p.near), (requested.to_radians(), 0.1));
+            app.update();
+            let Projection::Perspective(p) = app.world().get::<Projection>(camera).unwrap() else { panic!() };
+            assert_eq!((p.fov, p.near), (base.to_radians(), 5.0));
+            assert!(app.world().resource::<CameraLayerState>().is_empty());
+        }
+    }
+
+    #[test]
+    fn an_action_on_a_control_follows_the_players_key() {
+        assert_eq!(
+            followed_control("control:Activate"),
+            Some(Control::Activate)
+        );
+        assert_eq!(
+            followed_control("Control: toggle-pov"),
+            Some(Control::TogglePov)
+        );
+        assert_eq!(followed_control("control:Nothing"), None);
+        assert_eq!(followed_control("KeyE"), None);
+        let mut vanilla = Bindings::game_defaults();
+        let mut reg = DynamicInputRegistry::new();
+        reg.refresh_followed(&vanilla);
+        assert!(reg.is_empty());
+        let control = Control::Activate;
+        let plain = DynamicBind::key(KeyCode::KeyG);
+        reg.register_action("demo", "use", plain, &vanilla).unwrap();
+        vanilla.set(control, Binding::default());
+        reg.refresh_followed(&vanilla);
+        let bind = |reg: &DynamicInputRegistry| reg.actions["demo:use"].active_bind;
+        assert_eq!(bind(&reg), plain);
+        reg.register_following("demo", "use", control, &vanilla)
+            .unwrap();
+        assert!(bind(&reg).is_empty());
+        vanilla.set(
+            control,
+            Binding {
+                key: Some(KeyCode::Slash),
+                mouse: Some(MouseButton::Middle),
+            },
+        );
+        reg.refresh_followed(&vanilla);
+        assert_eq!(bind(&reg).key, Some(KeyCode::Slash));
+        assert_eq!(bind(&reg).mouse, Some(MouseButton::Middle));
+        reg.snapshot_with(true, AxisSnapshot::default(), |b| {
+            b.mouse == Some(MouseButton::Middle)
+        });
+        assert!(reg.just_pressed("demo", "use"));
+        assert!(reg.set_user_override("demo", "use", plain, &vanilla));
+        vanilla.set(control, Binding::default());
+        reg.refresh_followed(&vanilla);
+        assert_eq!(bind(&reg), plain);
+        assert!(reg.clear_user_override("demo", "use", &vanilla));
+        assert!(bind(&reg).is_empty());
+        reg.register_action("demo", "use", plain, &vanilla).unwrap();
+        reg.refresh_followed(&Bindings::game_defaults());
+        assert_eq!(bind(&reg), plain);
+        assert!(reg.followed.is_empty());
+        reg.register_following("demo", "use", control, &vanilla)
+            .unwrap();
+        assert_eq!(reg.retire_owner("demo"), 1);
+        assert!(reg.followed.is_empty());
+    }
+
+    #[test]
+    fn consumed_followed_action_targets_the_named_control_on_shared_keys() {
+        use fnv_codemod::modifiers::{InstanceGeneration, SessionEpoch, TierKind};
+        use fnv_codemod::owned_handles::OwnedResource;
+
+        let mut vanilla = Bindings::game_defaults();
+        vanilla.allow_duplicates = true;
+        assert!(vanilla.rebind(Control::Activate, Input::Key(KeyCode::Space)).is_empty());
+        let mut app = App::new();
+        app.add_plugins(bevy::state::app::StatesPlugin)
+            .insert_state(PlayState::Playing)
+            .insert_resource(vanilla)
+            .init_resource::<ButtonInput<KeyCode>>()
+            .init_resource::<ButtonInput<MouseButton>>()
+            .init_resource::<AccumulatedMouseMotion>()
+            .init_resource::<MoveIntent>()
+            .init_resource::<Phase2bBridge>()
+            .init_resource::<Phase2bPlayRuntime>()
+            .init_resource::<DynamicInputRegistry>()
+            .init_resource::<ControlConsumeState>()
+            .init_resource::<CameraLayerState>()
+            .init_resource::<TimeScaleLayerState>()
+            .init_resource::<Phase2bEventQueue>()
+            .add_message::<WindowFocused>()
+            .add_systems(
+                Update,
+                (
+                    snapshot_dynamic_input,
+                    sync_phase2b_inputs_and_events,
+                    clear_consumed_controls,
+                    drive_phase2b_play,
+                )
+                    .chain(),
+            );
+
+        let owner = OwnerScope::new(SessionEpoch(1), "demo", InstanceGeneration(1), TierKind::Gameplay);
+        let bridge = app.world().resource::<Phase2bBridge>();
+        for (id, bind) in [(1, "KeyG"), (2, "control:Jump")] {
+            bridge.apply_action(Phase2bAction::Command(Phase2bCommand::RegisterAction {
+                owner: owner.clone(),
+                token: HandleToken::new(id).unwrap(),
+                name: "hop".into(),
+                default_bind: bind.into(),
+            }));
+        }
+        bridge.apply_action(Phase2bAction::Command(Phase2bCommand::ConsumeAction {
+            owner: owner.clone(),
+            name: "hop".into(),
+            consumed: true,
+        }));
+        app.update();
+        let consumed = app.world().resource::<ControlConsumeState>();
+        assert!(consumed.is_consumed(Control::Jump));
+        assert!(!consumed.is_consumed(Control::Activate));
+
+        // Move Jump onto another shared key. The mod still sees the new press.
+        assert!(app.world_mut().resource_mut::<Bindings>()
+            .rebind(Control::Jump, Input::Key(KeyCode::KeyW)).is_empty());
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::KeyW);
+        app.update();
+        assert!(app.world().resource::<Phase2bBridge>().just_pressed(&owner, "hop"));
+        let mut controls = bevy::ecs::system::SystemState::<ControlInput>::new(app.world_mut());
+        {
+            let input = controls.get(app.world()).unwrap();
+            assert!(!input.just_pressed(Control::Jump));
+            assert!(input.pressed(Control::Forward));
+        }
+
+        // The older KeyG registration now overlaps Activate. Releasing the newer
+        // handle must move consumption back to that key, even while W is held.
+        assert!(app.world_mut().resource_mut::<Bindings>()
+            .rebind(Control::Activate, Input::Key(KeyCode::KeyG)).is_empty());
+        let release = |id| Phase2bAction::Scope(ScopeEvent::HandlesReleased {
+            owner: owner.clone(),
+            released: vec![(
+                HandleToken::new(id).unwrap(),
+                OwnedResource::new(HandleKind::InputBinding, id),
+            )],
+        });
+        app.world().resource::<Phase2bBridge>().apply_action(release(2));
+        app.update();
+        let consumed = app.world().resource::<ControlConsumeState>();
+        assert!(!consumed.is_consumed(Control::Jump));
+        assert!(consumed.is_consumed(Control::Activate));
+
+        assert!(app.world_mut().resource_mut::<Bindings>()
+            .rebind(Control::Jump, Input::Key(KeyCode::KeyJ)).is_empty());
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::KeyJ);
+        app.update();
+        let bridge = app.world().resource::<Phase2bBridge>();
+        assert!(bridge.just_released(&owner, "hop"));
+        assert!(!bridge.is_action_pressed(&owner, "hop"));
+        assert!(controls.get(app.world()).unwrap().just_pressed(Control::Jump));
+
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::KeyG);
+        app.update();
+        let bridge = app.world().resource::<Phase2bBridge>();
+        assert!(bridge.just_pressed(&owner, "hop"));
+        assert!(!controls.get(app.world()).unwrap().pressed(Control::Activate));
+        bridge.apply_action(release(1));
+        app.update();
+        assert!(app.world().resource::<DynamicInputRegistry>().is_empty());
+        assert!(!app.world().resource::<ControlConsumeState>().is_consumed(Control::Activate));
+    }
+
+    #[test]
+    fn followed_override_tracks_the_control_on_the_override_key() {
+        let mut vanilla = Bindings::game_defaults();
+        let mut reg = DynamicInputRegistry::new();
+        reg.register_following("demo", "hop", Control::Jump, &vanilla).unwrap();
+        reg.actions.get_mut("demo:hop").unwrap().consumed = true;
+        let bind = DynamicBind::key(KeyCode::KeyS);
+        assert!(reg.set_user_override("demo", "hop", bind, &vanilla));
+
+        // Back and Slide Right swap keys while Jump itself stays unchanged.
+        assert_eq!(vanilla.rebind(Control::SlideRight, Input::Key(KeyCode::KeyS)), [Control::Back]);
+        reg.refresh_followed(&vanilla);
+        let mut consumed = ControlConsumeState::default();
+        publish_consumed(&reg, &mut consumed);
+        assert_eq!(reg.actions["demo:hop"].active_bind, bind);
+        assert!(consumed.is_consumed(Control::SlideRight));
+        assert!(!consumed.is_consumed(Control::Back));
+        assert!(!consumed.is_consumed(Control::Jump));
+    }
+
+    #[test]
+    fn clearing_a_followed_override_uses_the_current_binding_before_refresh() {
+        let mut vanilla = Bindings::game_defaults();
+        let mut reg = DynamicInputRegistry::new();
+        let bind = DynamicBind::key(KeyCode::KeyS);
+        assert!(reg.set_user_override("demo", "hop", bind, &vanilla));
+        let registered = reg.register_following("demo", "hop", Control::Jump, &vanilla).unwrap();
+        assert_eq!(registered.conflicts_with_vanilla, Some(Control::Back));
+        reg.actions.get_mut("demo:hop").unwrap().consumed = true;
+
+        // Add Use's mouse button to Jump, then clear before the next input snapshot.
+        vanilla.allow_duplicates = true;
+        assert!(vanilla.rebind(Control::Jump, Input::Mouse(MouseButton::Left)).is_empty());
+        assert!(reg.clear_user_override("demo", "hop", &vanilla));
+        let active = reg.actions["demo:hop"].active_bind;
+        assert_eq!(active.key, Some(KeyCode::Space));
+        assert_eq!(active.mouse, Some(MouseButton::Left));
+        let mut consumed = ControlConsumeState::default();
+        publish_consumed(&reg, &mut consumed);
+        assert!(consumed.is_consumed(Control::Jump));
+        assert!(!consumed.is_consumed(Control::Use));
+
+        vanilla.set(Control::Jump, Binding::default());
+        reg.refresh_followed(&vanilla);
+        consumed.clear_frame();
+        publish_consumed(&reg, &mut consumed);
+        assert!(consumed.is_empty());
+    }
+
+    #[test]
     fn camera_layers_fold_deterministically_and_restore_base_fov() {
         let mut cam = CameraLayerState::default();
         assert!(cam.is_empty());
@@ -2626,6 +3265,80 @@ mod tests {
     }
 
     #[test]
+    fn vehicle_hit_resolves_body_and_query_ref_only_while_bound_and_subscribed() {
+        let mut queue = Phase2bEventQueue::default();
+        let bridge = crate::codemod_p4b::Phase4bBridge::new();
+        let token = fnv_codemod::owned_handles::HandleToken::new(73).unwrap();
+        bridge.bind_vehicle_ref(token, 31);
+        bridge.bind_vehicle_body(32, 31);
+        let combat = crate::hooks_impl::combat_hooks_from_p4b(bridge.clone());
+        let hit = VehicleContact {
+            point: [0.0; 3],
+            normal: [0.0, 0.0, 1.0],
+            damage: 1.0,
+            weapon: 10,
+            projectile: 11,
+            shooter: 12,
+            hitscan: true,
+        };
+        queue.vehicle_hit(&combat, 31, hit.clone());
+        assert!(queue.is_empty());
+        queue.subscribe("observer", Phase2bHook::VehicleHit);
+        for object in [31, 32] {
+            queue.vehicle_hit(&combat, object, hit.clone());
+            assert_eq!(
+                queue.drain(),
+                vec![Phase2bEvent::VehicleHit(73, hit.clone())]
+            );
+        }
+        bridge.unbind_vehicle_ref(token);
+        queue.vehicle_hit(&combat, 32, hit);
+        assert!(queue.is_empty());
+    }
+
+    #[test]
+    fn pilot_reload_discards_vehicle_hits_on_both_sides_of_input_sync() {
+        let mut app = App::new();
+        let vehicles = crate::codemod_p4b::Phase4bBridge::new();
+        let token = HandleToken::new(73).unwrap();
+        vehicles.bind_vehicle_ref(token, 31);
+        vehicles.bind_vehicle_body(32, 31);
+        let combat = crate::hooks_impl::combat_hooks_from_p4b(vehicles.clone());
+        vehicles.update_bound_object_pose(31, [0.0; 3]);
+        let events = Phase2bBridge::default();
+        let mut queue = Phase2bEventQueue::default();
+        queue.subscribe("owner", Phase2bHook::VehicleHit);
+        queue.subscribe("owner", Phase2bHook::Jump);
+        let hit = VehicleContact {
+            point: [0.0; 3], normal: [0.0, 0.0, 1.0], damage: 1.0,
+            weapon: 10, projectile: 11, shooter: 12, hitscan: true,
+        };
+        assert!(queue.vehicle_hit(&combat, 32, hit.clone()));
+        queue.push(Phase2bEvent::Jump { actor: FormId(17), feet: [0.0; 3] });
+        app.insert_resource(queue)
+            .insert_resource(events.clone())
+            .insert_resource(DynamicInputRegistry::new())
+            // The plugin sets this up beside the registry.
+            .init_resource::<ControlConsumeState>()
+            .add_systems(Update, sync_phase2b_inputs_and_events);
+        app.update();
+        assert_eq!(events.queues.lock().unwrap().pending_events.len(), 2);
+        assert!(app.world_mut().resource_mut::<Phase2bEventQueue>().vehicle_hit(&combat, 31, hit.clone()));
+
+        app.insert_resource(vehicles.clone())
+            .insert_resource(nvf_play::codemod_hooks::ResetVehicleContacts(reset_vehicle_bridge));
+        nvf_play::codemod_hooks::reset_vehicle_contacts(app.world_mut());
+        assert_eq!(vehicles.vehicle_token_for_hit(32), None);
+        assert_eq!(vehicles.bound_object_pose(31), None);
+        vehicles.bind_vehicle_ref(token, 41);
+        app.update();
+        assert!(matches!(events.drain_events().as_slice(), [EventV02::Jump { .. }]));
+        assert!(app.world_mut().resource_mut::<Phase2bEventQueue>().vehicle_hit(&combat, 41, hit));
+        app.update();
+        assert!(matches!(events.drain_events().as_slice(), [EventV02::VehicleHit { vehicle: 73, .. }]));
+    }
+
+    #[test]
     fn hook_event_queue_gates_zero_overhead_when_unsubscribed_and_dedupes_crosshair_weather() {
         let mut q = Phase2bEventQueue::default();
         assert!(!q.wants(Phase2bHook::Jump));
@@ -2656,14 +3369,101 @@ mod tests {
     }
 
     #[test]
+    fn placed_ref_query_filters_before_limiting_and_skips_dynamic_refs() {
+        let row = SpatialCandidate {
+            placed: true,
+            form_id: FormId(10),
+            base_id: Some(FormId(7)),
+            form_type: None,
+            pos: [3., 4., 0.],
+            is_actor: false,
+            enabled: true,
+        };
+        let rows = [
+            SpatialCandidate {
+                form_id: FormId(1),
+                base_id: Some(FormId(8)),
+                pos: [0.; 3],
+                ..row
+            },
+            SpatialCandidate {
+                form_id: FormId(2),
+                placed: false,
+                pos: [0.; 3],
+                ..row
+            },
+            SpatialCandidate {
+                form_id: FormId(3),
+                enabled: false,
+                pos: [0.; 3],
+                ..row
+            },
+            row,
+        ];
+        assert_eq!(
+            placed_refs(&rows, &[7], [0.; 3], 5., 1),
+            vec![(10, 7, row.pos)]
+        );
+        assert!(placed_refs(&rows, &[7], [0.; 3], 4., 1).is_empty());
+    }
+
+    #[test]
     fn spatial_batch_query_dedupes_filters_and_sorts_deterministically_by_distance_then_form_id() {
         let candidates = vec![
-            SpatialCandidate { form_id: FormId(30), base_id: Some(FormId(1)), form_type: Some(*b"NPC_"), pos: [100.0, 0.0, 0.0], is_actor: true, enabled: true },
-            SpatialCandidate { form_id: FormId(10), base_id: Some(FormId(1)), form_type: Some(*b"NPC_"), pos: [100.0, 0.0, 0.0], is_actor: true, enabled: true },
-            SpatialCandidate { form_id: FormId(10), base_id: Some(FormId(1)), form_type: Some(*b"NPC_"), pos: [100.0, 0.0, 0.0], is_actor: true, enabled: true }, // dup
-            SpatialCandidate { form_id: FormId(20), base_id: Some(FormId(2)), form_type: Some(*b"STAT"), pos: [50.0, 0.0, 0.0], is_actor: false, enabled: true },
-            SpatialCandidate { form_id: FormId(40), base_id: Some(FormId(1)), form_type: Some(*b"NPC_"), pos: [10.0, 0.0, 0.0], is_actor: true, enabled: false }, // disabled
-            SpatialCandidate { form_id: FormId(50), base_id: Some(FormId(1)), form_type: Some(*b"NPC_"), pos: [500.0, 0.0, 0.0], is_actor: true, enabled: true }, // out of radius
+            SpatialCandidate {
+                placed: true,
+                form_id: FormId(30),
+                base_id: Some(FormId(1)),
+                form_type: Some(*b"NPC_"),
+                pos: [100.0, 0.0, 0.0],
+                is_actor: true,
+                enabled: true,
+            },
+            SpatialCandidate {
+                placed: true,
+                form_id: FormId(10),
+                base_id: Some(FormId(1)),
+                form_type: Some(*b"NPC_"),
+                pos: [100.0, 0.0, 0.0],
+                is_actor: true,
+                enabled: true,
+            },
+            SpatialCandidate {
+                placed: true,
+                form_id: FormId(10),
+                base_id: Some(FormId(1)),
+                form_type: Some(*b"NPC_"),
+                pos: [100.0, 0.0, 0.0],
+                is_actor: true,
+                enabled: true,
+            }, // dup
+            SpatialCandidate {
+                placed: true,
+                form_id: FormId(20),
+                base_id: Some(FormId(2)),
+                form_type: Some(*b"STAT"),
+                pos: [50.0, 0.0, 0.0],
+                is_actor: false,
+                enabled: true,
+            },
+            SpatialCandidate {
+                placed: true,
+                form_id: FormId(40),
+                base_id: Some(FormId(1)),
+                form_type: Some(*b"NPC_"),
+                pos: [10.0, 0.0, 0.0],
+                is_actor: true,
+                enabled: false,
+            }, // disabled
+            SpatialCandidate {
+                placed: true,
+                form_id: FormId(50),
+                base_id: Some(FormId(1)),
+                form_type: Some(*b"NPC_"),
+                pos: [500.0, 0.0, 0.0],
+                is_actor: true,
+                enabled: true,
+            }, // out of radius
         ];
 
         // Actors only: FormId(10) before FormId(30) on tied distance 100.
@@ -2854,6 +3654,224 @@ mod tests {
     }
 
     #[test]
+    fn a_mod_item_uses_the_native_layout_and_live_figures() {
+        use nvf_play::activate::{outcome::Action, pick::Source, Targeted};
+        use nvf_play::reticle::{layout, Prompt};
+        use nvf_play::sim::test_world::{item_base, placed, sim};
+        use fnv_codemod::phase2b::{PromptLine, PromptSpec};
+        let sim = sim(vec![item_base(42)], vec![placed(101, 42)]);
+        let target = Targeted {
+            form_id: 101,
+            name: "Pump".into(),
+            action: Action::Take { count: 1 },
+            distance: 60.0,
+            source: Source::Bounds,
+            crime: false,
+            empty: false,
+            through: None,
+        };
+        let font = nvf_play::interface::plain_font(36.0, 17.0);
+        let bindings = Bindings::game_defaults();
+        let native = Prompt::bound(&target, &sim, Some(&bindings));
+        let spec = PromptSpec {
+            action: native.action.clone(),
+            name: native.name.clone(),
+            form: Some(42),
+            weight: Some(99.0),
+            value: Some(77.0),
+            ..default()
+        };
+        let requested = mod_prompt(spec.clone(), Some(&sim), Some(&bindings), |_| None);
+        assert_eq!(requested.figures, Some(["0.5".into(), "1".into()]));
+        assert_eq!(requested, native);
+        assert_eq!(layout(&requested, &font), layout(&native, &font));
+
+        let extra = mod_prompt(
+            PromptSpec {
+                note: Some("Spare".into()),
+                grey: true,
+                lines: vec![PromptLine {
+                    key: Some("fly".into()),
+                    hold: true,
+                    action: "Fly".into(),
+                }],
+                ..spec
+            },
+            Some(&sim),
+            Some(&bindings),
+            |name| {
+                assert_eq!(name, "fly");
+                Some(DynamicBind::key(KeyCode::KeyG))
+            },
+        );
+        assert!(extra.grey && extra.lines[0].0.ends_with(" G)"));
+        let drawn = layout(&extra, &font);
+        assert!(drawn.divider.unwrap().y > drawn.texts[5].base);
+    }
+
+    #[test]
+    fn mod_hints_only_use_the_active_device() {
+        use fnv_codemod::phase2b::{PromptLine, PromptSpec};
+
+        let spec = PromptSpec {
+            action: "Use".into(),
+            key: Some("use".into()),
+            lines: vec![PromptLine {
+                action: "Inspect".into(),
+                key: Some("inspect".into()),
+                hold: false,
+            }],
+            ..default()
+        };
+        let pad = PadInput::Button(GamepadButton::South);
+        let draw = |device| {
+            let mut bindings = Bindings::game_defaults();
+            bindings.device = device;
+            mod_prompt(spec.clone(), None, Some(&bindings), |id| match id {
+                "use" => Some(DynamicBind::key(KeyCode::KeyG)),
+                "inspect" => Some(DynamicBind::pad(pad)),
+                _ => None,
+            })
+        };
+        let keyboard = draw(InputDevice::KeyboardMouse);
+        assert_eq!(keyboard.key, "G)");
+        assert_eq!(keyboard.lines[0].0, "?)");
+        let controller = draw(InputDevice::Controller);
+        assert_eq!(controller.key, "?)");
+        assert_eq!(controller.lines[0].0, format!("{})", nvf_play::pad::pad_shown(pad)));
+    }
+
+    #[test]
+    fn prompt_order_retirement_and_expiry_follow_the_control_frame() {
+        use bevy::ecs::system::RunSystemOnce;
+        use fnv_codemod::modifiers::{InstanceGeneration, SessionEpoch, TierKind};
+        use fnv_codemod::phase2b::PromptSpec;
+        let mut app = App::new();
+        app.init_resource::<Phase2bBridge>()
+            .init_resource::<Phase2bPlayRuntime>()
+            .init_resource::<DynamicInputRegistry>()
+            .init_resource::<ControlConsumeState>()
+            .init_resource::<CameraLayerState>()
+            .init_resource::<TimeScaleLayerState>()
+            .init_resource::<Phase2bEventQueue>()
+            .insert_resource(Bindings::game_defaults())
+            .add_systems(Update, (drive_phase2b_play, publish_prompts).chain());
+        let owner = |id: &str| {
+            OwnerScope::new(
+                SessionEpoch(1),
+                id.to_owned(),
+                InstanceGeneration(1),
+                TierKind::Gameplay,
+            )
+        };
+        let first = owner("z-first");
+        let later = owner("a-later");
+        let bridge = app.world().resource::<Phase2bBridge>().clone();
+        let submit = |owner: &OwnerScope, load_ordinal, action: &str| {
+            bridge.apply_action(Phase2bAction::Command(Phase2bCommand::Prompt {
+                owner: owner.clone(),
+                load_ordinal,
+                spec: Box::new(PromptSpec {
+                    action: action.into(),
+                    ..default()
+                }),
+            }));
+        };
+        submit(&later, 2, "Later");
+        submit(&first, 0, "Old");
+        submit(&first, 0, "First");
+        app.update();
+        let held = app.world().resource::<ControlConsumeState>();
+        assert!(!held.is_consumed(Control::Activate));
+        assert_eq!(held.requested_prompt().unwrap().action, "First");
+        app.world_mut()
+            .resource_mut::<ControlConsumeState>()
+            .set_blocked(&owner_scope_key(&first), Control::MenuMode, true);
+        app.world_mut().run_system_once(begin_prompt_frame).unwrap();
+        submit(&first, 0, "Pending at unload");
+        bridge.apply_action(Phase2bAction::Scope(ScopeEvent::OwnerRetired {
+            owner: first,
+            reason: fnv_codemod::RetireReason::Unload,
+            targets: vec![],
+            released: vec![],
+        }));
+        app.update();
+        let held = app.world().resource::<ControlConsumeState>();
+        assert!(!held.is_blocked(Control::MenuMode));
+        assert_eq!(held.requested_prompt().unwrap().action, "Later");
+        app.add_systems(Update, clear_consumed_controls.before(drive_phase2b_play));
+        app.update();
+        let held = app.world().resource::<ControlConsumeState>();
+        assert!(held.is_empty());
+        assert!(held.requested_prompt().is_none());
+    }
+
+    #[test]
+    fn prompt_uses_the_last_script_request_and_current_binding_before_ui() {
+        use fnv_codemod::modifiers::{InstanceGeneration, SessionEpoch, TierKind};
+        use fnv_codemod::phase2b::PromptSpec;
+        let owner = OwnerScope::new(SessionEpoch(1), "late", InstanceGeneration(1), TierKind::Gameplay);
+        let mut app = App::new();
+        app.init_resource::<Phase2bBridge>()
+            .init_resource::<Phase2bPlayRuntime>()
+            .init_resource::<DynamicInputRegistry>()
+            .init_resource::<ControlConsumeState>()
+            .init_resource::<CameraLayerState>()
+            .init_resource::<TimeScaleLayerState>()
+            .init_resource::<Phase2bEventQueue>()
+            .insert_resource(Bindings::game_defaults());
+        let bridge = app.world().resource::<Phase2bBridge>().clone();
+        let request = |action: &str| Phase2bAction::Command(Phase2bCommand::Prompt {
+            owner: owner.clone(),
+            load_ordinal: 0,
+            spec: Box::new(PromptSpec {
+                action: action.into(),
+                key: Some("inspect".into()),
+                ..default()
+            }),
+        });
+        bridge.apply_action(request("Tick"));
+        bridge.apply_action(Phase2bAction::Command(Phase2bCommand::RegisterAction {
+            owner: owner.clone(),
+            token: HandleToken::new(1).unwrap(),
+            name: "inspect".into(),
+            default_bind: "KeyG".into(),
+        }));
+        let mut ticks = [None, Some(request("Tick"))].into_iter();
+        let mut late = [None, Some(request("Event"))].into_iter();
+        schedule_prompts(&mut app);
+        app.configure_sets(Update, (PlaySet::Scripts, PlaySet::Ui).chain());
+        app.add_systems(Update, (
+            clear_consumed_controls,
+            move |bridge: Res<Phase2bBridge>| {
+                assert!(bridge.accepts_prompts());
+                if let Some(Some(tick)) = ticks.next() {
+                    bridge.apply_action(tick);
+                }
+            },
+            drive_phase2b_play,
+            move |bridge: Res<Phase2bBridge>| {
+                if let Some(Some(event)) = late.next() {
+                    bridge.apply_action(event);
+                }
+            },
+        ).chain().in_set(PlaySet::Scripts));
+        app.add_systems(Update, (|bridge: Res<Phase2bBridge>| {
+            assert!(!bridge.accepts_prompts());
+        }).in_set(PlaySet::Ui));
+        app.update();
+        let shown = app.world().resource::<ControlConsumeState>().requested_prompt().unwrap();
+        assert_eq!(shown.key, "G)");
+        app.update();
+        let shown = app.world().resource::<ControlConsumeState>().requested_prompt().unwrap();
+        assert_eq!(shown.action, "Event");
+        assert!(!bridge.accepts_prompts());
+        bridge.apply_action(request("After UI"));
+        app.update();
+        assert!(app.world().resource::<ControlConsumeState>().requested_prompt().is_none());
+    }
+
+    #[test]
     fn consume_control_intercepts_for_one_frame_and_clears_on_frame_or_retire() {
         let mut c = ControlConsumeState::default();
         assert_eq!(parse_control_name("Jump"), Some(Control::Jump));
@@ -2877,6 +3895,81 @@ mod tests {
         c.clear_frame();
         assert!(c.is_empty());
         assert!(!c.is_consumed(Control::Block));
+    }
+
+    #[test]
+    fn retiring_an_owner_clears_both_kinds_of_control_request() {
+        let mut c = ControlConsumeState::default();
+        c.set_blocked("menu", Control::MenuMode, true);
+        c.set_blocked("other", Control::Use, true);
+        c.consume_control("menu", "pause");
+        c.clear_frame();
+        for name in ["Jump", "prompt", "pause"] {
+            assert!(c.consume_control("menu", name));
+        }
+        c.request_prompt(0, "menu".into(), Default::default());
+        assert!(!c.is_empty());
+        assert_eq!(c.retire_owner("menu"), 6);
+        assert!(c.requested_prompt().is_none());
+        assert!(c.is_empty() && !c.is_blocked(Control::MenuMode));
+        assert!(c.is_blocked(Control::Use));
+    }
+
+    #[test]
+    fn prompt_holds_expire_without_taking_activate() {
+        let mut c = ControlConsumeState::default();
+        assert!(!c.holds_prompt_off() && !c.consume_control("", "prompt"));
+        assert!(c.consume_control("one", " Prompt "));
+        assert!(c.consume_control("one", "prompt"));
+        assert!(c.consume_control("two", "prompt"));
+        assert_eq!(c.retire_owner("one"), 1);
+        assert!(c.holds_prompt_off() && !c.is_consumed(Control::Activate));
+        c.clear_frame();
+        assert!(!c.holds_prompt_off() && c.is_empty());
+        assert!(c.consume_control("two", "prompt"));
+        c.retire_owner("two");
+        assert!(c.is_empty());
+    }
+
+    #[test]
+    fn pause_belongs_to_the_menu_that_asked_before_the_press() {
+        for key in ["Escape", "Esc"] {
+            assert_eq!(
+                parse_dynamic_bind(key).and_then(|b| b.key),
+                Some(KeyCode::Escape)
+            );
+        }
+        let mut c = ControlConsumeState::default();
+        assert!(!c.takes_pause_press(0.0) && !c.consume_control("", "pause"));
+        assert!(c.consume_control("one", " PAUSE "));
+        assert!(!c.takes_pause_press(0.0));
+        c.clear_frame();
+        assert!(c.takes_pause_press(1.0));
+        c.clear_frame();
+        assert!(!c.takes_pause_press(1.1) && c.is_empty());
+
+        c.consume_control("one", "pause");
+        c.consume_control("two", "pause");
+        c.clear_frame();
+        c.consume_control("one", "pause");
+        assert_eq!(c.retire_owner("one"), 2);
+        assert!(c.takes_pause_press(10.0));
+        c.retire_owner("two");
+        assert!(!c.takes_pause_press(10.1) && c.is_empty());
+        assert!(!c.is_consumed(Control::MenuMode));
+    }
+
+    #[test]
+    fn a_stuck_menu_cannot_keep_the_third_pause_press() {
+        let mut c = ControlConsumeState::default();
+        let mut press = |now| {
+            c.consume_control("stuck", "pause");
+            c.clear_frame();
+            c.takes_pause_press(now)
+        };
+        assert!(press(0.0) && press(0.5) && !press(1.0));
+        assert!(press(10.0) && press(12.0) && !press(14.0));
+        assert!(press(20.0) && press(24.0) && press(28.0));
     }
 
     #[test]
@@ -2949,6 +4042,169 @@ mod tests {
         assert_eq!(app.world().resource::<Seen>().0, vec![(true, true), (false, true), (false, true)]);
     }
 
+    fn dismissal_app() -> App {
+        let mut app = App::new();
+        app.insert_resource(State::new(PlayState::Playing))
+            .init_resource::<Bindings>()
+            .init_resource::<ButtonInput<KeyCode>>()
+            .init_resource::<ButtonInput<MouseButton>>()
+            .init_resource::<AccumulatedMouseMotion>()
+            .init_resource::<MoveIntent>()
+            .add_message::<WindowFocused>()
+            .init_resource::<DynamicInputRegistry>()
+            .add_systems(Update, snapshot_dynamic_input);
+        nvf_play::pad::add_menu_keys_for_test(&mut app);
+        app
+    }
+
+    #[test]
+    fn luau_menu_takes_the_dismissal_press_and_releases_the_next_frame() {
+        use bevy::ecs::system::RunSystemOnce;
+        use std::fs;
+
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("codemod.toml"), r#"
+id = "dismiss-test"
+name = "Dismiss test"
+version = "1.0.0"
+api = "0.3.1"
+runtime = "luau"
+scripts = ["main.luau"]
+authors = ["Test"]
+license = "MIT"
+description = "Menu input"
+function-prefix = "Dismiss_"
+permissions = ["events", "input.bind"]
+script-permissions = ["events", "input.bind"]
+"#).unwrap();
+        fs::write(dir.path().join("main.luau"), r#"
+local menu_open = true
+function on_init()
+    assert(input.register_action("dismiss", "Esc"))
+    events.subscribe("tick")
+end
+function on_event(kind, data)
+    if kind ~= "tick" then return end
+    if input.just_pressed("dismiss") then menu_open = false end
+    if menu_open then
+        assert(input.consume_control("prompt"))
+        assert(input.consume_control("pause"))
+    end
+end
+"#).unwrap();
+        let package = fnv_codemod::Package::open(dir.path()).unwrap();
+        let mut script = nvf_play::script::ScriptState::over_no_plugins();
+        let game = &mut script.rt.as_mut().unwrap().game;
+        let mut host = fnv_codemod::Host::new(None, 42, std::time::Duration::ZERO).unwrap();
+        let bridge = Phase2bBridge::default();
+        host.set_phase2b_host(Arc::new(bridge.clone())).unwrap();
+        host.load_package_in_game(&package, dir.path(), None, game).unwrap();
+
+        let mut app = dismissal_app();
+        app.insert_resource(bridge)
+            .init_resource::<ControlConsumeState>()
+            .init_resource::<Phase2bPlayRuntime>()
+            .init_resource::<Phase2bEventQueue>()
+            .init_resource::<CameraLayerState>()
+            .init_resource::<TimeScaleLayerState>()
+            .add_systems(Update, (
+                sync_phase2b_inputs_and_events.after(snapshot_dynamic_input),
+                clear_consumed_controls,
+            ).chain());
+        app.world_mut().run_system_once(drive_phase2b_play).unwrap();
+        let mut tick = |app: &mut App| {
+            app.update();
+            game.frame += 1;
+            host.gameplay_stage(game, Some(0.016));
+            app.world_mut().run_system_once(drive_phase2b_play).unwrap();
+        };
+        tick(&mut app);
+        assert!(app.world().resource::<ControlConsumeState>().holds_prompt_off());
+        assert!(!app.world_mut().resource_mut::<ControlConsumeState>().takes_pause_press(0.0));
+
+        // Both edges arrived before input. Pause still sees just_pressed.
+        {
+            let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+            keys.press(KeyCode::Escape);
+            keys.release(KeyCode::Escape);
+        }
+        tick(&mut app);
+        let input = app.world().resource::<DynamicInputRegistry>();
+        assert!(input.just_pressed("dismiss-test", "dismiss"));
+        assert!(input.just_released("dismiss-test", "dismiss"));
+        assert!(!input.is_pressed("dismiss-test", "dismiss"));
+        {
+            let mut held = app.world_mut().resource_mut::<ControlConsumeState>();
+            assert!(!held.holds_prompt_off() && held.takes_pause_press(1.0));
+        }
+
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().clear();
+        tick(&mut app);
+        let mut held = app.world_mut().resource_mut::<ControlConsumeState>();
+        assert!(!held.holds_prompt_off() && !held.takes_pause_press(1.1));
+    }
+
+    #[test]
+    fn start_tap_reaches_escape_but_pad_start_only_tracks_sampled_levels() {
+        let mut app = dismissal_app();
+        let mut bindings = Bindings::game_defaults();
+        bindings.device = InputDevice::Controller;
+        let mut input = app.world_mut().resource_mut::<DynamicInputRegistry>();
+        input.register_action("menu", "dismiss", parse_dynamic_bind("Escape").unwrap(), &bindings).unwrap();
+        input.register_action("legacy", "start", parse_dynamic_bind("PadStart").unwrap(), &bindings).unwrap();
+        app.insert_resource(bindings);
+        let mut pad = Gamepad::default();
+        pad.digital_mut().press(GamepadButton::Start);
+        pad.digital_mut().release(GamepadButton::Start);
+        let first = app.world_mut().spawn(pad).id();
+        app.update();
+        let input = app.world().resource::<DynamicInputRegistry>();
+        assert!(input.just_pressed("menu", "dismiss"));
+        assert!(!input.is_pressed("legacy", "start"));
+        assert!(!input.just_pressed("legacy", "start"));
+        assert!(!input.just_released("legacy", "start"));
+        assert!(!input.peek_events().iter().any(|e| e.owner == "legacy"));
+
+        // The first pad is already held at sampling time, with no fresh edge.
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().clear();
+        {
+            let mut pad = app.world_mut().get_mut::<Gamepad>(first).unwrap();
+            pad.digital_mut().press(GamepadButton::Start);
+            pad.digital_mut().clear();
+        }
+        app.update();
+        assert!(app.world().resource::<DynamicInputRegistry>().just_pressed("legacy", "start"));
+        let mut second = Gamepad::default();
+        second.digital_mut().press(GamepadButton::Start);
+        app.world_mut().spawn(second);
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().clear();
+        app.update();
+        let input = app.world().resource::<DynamicInputRegistry>();
+        assert!(input.is_pressed("legacy", "start") && !input.just_pressed("legacy", "start"));
+    }
+
+    #[test]
+    fn escape_repressed_between_snapshots_releases_before_the_new_press() {
+        let mut app = dismissal_app();
+        app.world_mut().resource_mut::<DynamicInputRegistry>()
+            .register_action("menu", "dismiss", DynamicBind::key(KeyCode::Escape), &Bindings::game_defaults())
+            .unwrap();
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::Escape);
+        app.update();
+        {
+            let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+            keys.clear();
+            keys.release(KeyCode::Escape);
+            keys.press(KeyCode::Escape);
+        }
+        app.update();
+        let input = app.world().resource::<DynamicInputRegistry>();
+        assert!(input.is_pressed("menu", "dismiss"));
+        assert!(input.just_pressed("menu", "dismiss") && input.just_released("menu", "dismiss"));
+        let edges: Vec<_> = input.peek_events().iter().map(|e| e.edge).collect();
+        assert_eq!(edges, [InputEdge::Released, InputEdge::Pressed]);
+    }
+
     #[test]
     fn consume_control_schedule_survives_scripts_to_next_frame_input_and_clears_after() {
         #[derive(Resource, Default)]
@@ -2973,8 +4229,13 @@ mod tests {
             harness.frame += 1;
             // Frame 1: suppress Jump for Frame 2's Input; Frame 2: do NOT re-assert;
             // Frame 4: assert again before leaving PlayState::Playing.
+            if harness.frame == 1 {
+                consumed.set_blocked("other_mod", Control::MenuMode, true);
+            }
             if harness.frame == 1 || harness.frame == 4 {
                 assert!(consumed.consume_control("dodge_mod", "Jump"));
+                assert!(consumed.consume_control("dodge_mod", "prompt"));
+                assert!(consumed.consume_control("dodge_mod", "pause"));
             }
         }
 
@@ -3021,8 +4282,9 @@ mod tests {
         app.update();
         assert!(
             app.world().resource::<ControlConsumeState>().is_empty(),
-            "leaving PlayState::Playing must clear any active control suppressions"
+            "leaving PlayState::Playing must clear one-shot requests"
         );
+        assert!(app.world().resource::<ControlConsumeState>().is_blocked(Control::MenuMode));
         assert_eq!(
             app.world().resource::<TestHarness>().jump_seen_in_input,
             vec![true, false, true, true, true],
@@ -3146,6 +4408,13 @@ mod tests {
                 name: "toggle_visor".to_string(),
                 default_bind: "KeyH".to_string(),
             }));
+            // The visual tier also shadows a gameplay action with a followed control.
+            bridge.apply_action(Phase2bAction::Command(Phase2bCommand::RegisterAction {
+                owner: visual.clone(),
+                token: HandleToken::new(6).unwrap(),
+                name: "shoot_web".into(),
+                default_bind: "control:Jump".into(),
+            }));
             // Unloaded targets / invalid bind must report finished handles immediately.
             bridge.apply_action(Phase2bAction::Command(Phase2bCommand::AttachTether {
                 owner: gameplay.clone(),
@@ -3188,9 +4457,10 @@ mod tests {
             let reg = app.world().resource::<DynamicInputRegistry>();
             assert!(reg.snapshot_action_states().contains_key("dual_mod:shoot_web"));
             assert!(reg.snapshot_action_states().contains_key("dual_mod:toggle_visor"));
+            assert_eq!(reg.followed["dual_mod:shoot_web"], Control::Jump);
         }
 
-        // Retiring Visual tier must remove ONLY `toggle_visor` and keep `shoot_web` alive!
+        // Retiring Visual removes its own action and restores Gameplay's binding.
         app.world().resource::<Phase2bBridge>().apply_action(Phase2bAction::Scope(
             ScopeEvent::OwnerRetired {
                 owner: visual.clone(),
@@ -3206,6 +4476,8 @@ mod tests {
                 reg.snapshot_action_states().contains_key("dual_mod:shoot_web"),
                 "retiring Visual tier must preserve Gameplay tier's dynamic input actions"
             );
+            assert_eq!(reg.actions["dual_mod:shoot_web"].active_bind, DynamicBind::key(KeyCode::KeyG));
+            assert!(!reg.followed.contains_key("dual_mod:shoot_web"));
             assert!(
                 !reg.snapshot_action_states().contains_key("dual_mod:toggle_visor"),
                 "retiring Visual tier must remove Visual tier's own actions"
@@ -3523,6 +4795,41 @@ mod tests {
     }
 
     #[test]
+    fn missing_spatial_context_is_distinct_from_dry_or_empty() {
+        let bridge = Phase2bBridge::default();
+        let pos = [0.0; 3];
+        assert!(bridge.find_refs(&[7], pos, 10.0, 1).is_err());
+        assert!(bridge.water_surface_at(pos).is_err());
+        let mut phys = PhysState::default();
+        {
+            let cell = std::cell::RefCell::new(&mut phys);
+            let audio = AudioDecidePhase2bQueries::new(&cell);
+            with_live_phase2b_queries(&audio, || {
+                assert!(bridge.find_refs(&[7], pos, 10.0, 1).is_err());
+                assert_eq!(bridge.water_surface_at(pos), Ok(None));
+            });
+        }
+        let phys = std::sync::Mutex::new(&mut phys);
+        let queries = ScriptTickPhase2bQueries::new(&phys, &[], 0, None);
+        with_live_phase2b_queries(&queries, || {
+            assert_eq!(bridge.find_refs(&[7], pos, 10.0, 1), Ok(Vec::new()));
+            assert_eq!(bridge.water_surface_at(pos), Ok(None));
+        });
+    }
+
+    #[test]
+    fn the_water_surface_is_the_one_characters_swim_at() {
+        let mut phys = PhysState::default();
+        phys.world
+            .set_water(fnv_phys::WaterArea::Exterior(0, 0), Some(64.0));
+        let phys = std::sync::Mutex::new(&mut phys);
+        let queries = ScriptTickPhase2bQueries::new(&phys, &[], 0, None);
+        assert_eq!(queries.water_surface_at([512.0, 512.0, -300.0]), Ok(Some(64.0)));
+        assert_eq!(queries.water_surface_at([512.0, 512.0, 900.0]), Ok(Some(64.0)));
+        assert_eq!(queries.water_surface_at([-512.0, 512.0, 0.0]), Ok(None));
+    }
+
+    #[test]
     fn ray_filter_sight_matches_single_raycast_and_skips_actor_zone() {
         let expected_filter = fnv_phys::world::Filter {
             exclude_layers: fnv_phys::layers::object_ignores()
@@ -3738,11 +5045,43 @@ mod tests {
     #[test]
     fn lazy_spatial_query_without_a_lent_world_is_empty() {
         let mut phys = PhysState::default();
-        // Lazy ScriptTickPhase2bQueries returns empty cleanly when no code-mod world is lent.
+        // A placement search distinguishes a missing world from a successful empty query.
         let phys_cell = std::sync::Mutex::new(&mut phys);
         let lazy = ScriptTickPhase2bQueries::new_lazy(&phys_cell, 0, None);
+        with_live_phase2b_queries(&lazy, || {
+            assert!(Phase2bBridge::default().find_refs(&[0x10], [0.0; 3], 200.0, 10).is_err());
+        });
         assert!(lazy.actors_in_radius([0.0; 3], 200.0, 10).is_empty());
         assert!(lazy.refs_in_radius([0.0; 3], 200.0, &[], 10).is_empty());
         assert_eq!(lazy.estimate_radial_count([0.0; 3], 200.0, true), 0);
+    }
+
+    #[test]
+    fn an_explosion_is_queued_only_for_a_listener() {
+        let blast = BlastContact {
+            point: [1.0, 2.0, 3.0],
+            radius: 900.0,
+            damage: 125.0,
+            force: 40.0,
+            weapon: 10,
+            explosion: 20,
+            shooter: 30,
+        };
+        let mut queue = Phase2bEventQueue::default();
+        queue.push(Phase2bEvent::Explosion(blast));
+        assert!(queue.drain().is_empty(), "nobody listens");
+        let hook = to_p2b_hook(EventKindV02::Explosion).unwrap();
+        assert_eq!(hook, Phase2bHook::Explosion);
+        queue.subscribe("listener", hook);
+        queue.push(Phase2bEvent::Explosion(blast));
+        let events = queue.drain();
+        assert_eq!(events, vec![Phase2bEvent::Explosion(blast)]);
+        assert!(matches!(
+            to_event_v02(events[0].clone()),
+            EventV02::Explosion { radius, shooter: 30, explosion: 20, .. } if radius == 900.0
+        ));
+        queue.unsubscribe("listener", Phase2bHook::Explosion);
+        queue.push(Phase2bEvent::Explosion(blast));
+        assert!(queue.drain().is_empty());
     }
 }

@@ -346,7 +346,7 @@ impl GameRule for Party {
                 Some(forms) if !forms.actor(actor) && actor >> 24 != 0xFF => Verdict::Drop(Reason::Rule("party: not a placed actor")),
                 _ => Verdict::Accept,
             },
-            Some(Msg::Activate { reference, .. } | Msg::Terminal { reference, .. }) => {
+            Some(Msg::Activate { reference, .. } | Msg::Terminal { reference, .. } | Msg::Mechanism { reference, .. }) => {
                 if reference == 0 {
                     Verdict::Drop(Reason::Bounds)
                 } else {
@@ -359,6 +359,8 @@ impl GameRule for Party {
                 Some(forms) if !forms.explosion(explosion) => Verdict::Drop(Reason::Rule("party: not an explosion")),
                 _ => Verdict::Accept,
             },
+            Some(Msg::TerminalChoice { reference: 0, .. } | Msg::TerminalChoice { menu: 0, .. }) => Verdict::Drop(Reason::Bounds),
+            Some(Msg::TerminalChoice { .. }) => Verdict::Accept,
             Some(Msg::Listeners { lent, .. }) if !lent_in_bounds(&lent) => Verdict::Drop(Reason::Bounds),
             Some(Msg::Items { .. } | Msg::Stats { .. } | Msg::Pick { .. } | Msg::Leave { .. } | Msg::Button { .. } | Msg::Listeners { .. }) => Verdict::Accept,
             Some(Msg::Reply { .. } | Msg::MenuReply { .. } | Msg::Traits { .. }) => Verdict::Drop(Reason::HostOnly),
@@ -366,6 +368,93 @@ impl GameRule for Party {
         }
     }
 }
+
+// Feature 6648. These tags cannot begin a legacy Part. The address is public and
+// changes on slot reuse. Never send a session's join token.
+const ROSTER: u8 = 255;
+const ADDRESSED: u8 = 254;
+
+pub(super) fn request_body(blob: &[u8]) -> (Option<u64>, &[u8]) {
+    if blob.first() == Some(&ADDRESSED) && blob.len() >= 9 {
+        (Some(u64::from_le_bytes(blob[1..9].try_into().unwrap())), &blob[9..])
+    } else {
+        (None, blob)
+    }
+}
+
+pub(super) fn address_request(t: &Tables, blob: &[u8]) -> Option<Vec<u8>> {
+    let id = nvf_play::coop_chat::Part::decode(blob)?.other;
+    if !t.can_whisper(id) {
+        return None;
+    }
+    let mut out = vec![ADDRESSED];
+    out.extend_from_slice(&t.whisper_keys.get(&id)?.0.to_le_bytes());
+    out.extend_from_slice(blob);
+    Some(out)
+}
+
+fn guest_part<'a>(t: &Tables, extended: bool, blob: &'a [u8]) -> Option<&'a [u8]> {
+    use nvf_play::coop_chat::{Kind, Part};
+    let (key, body) = request_body(blob);
+    let part = Part::decode(body)?;
+    match part.kind {
+        Kind::Public if key.is_none() => Some(body),
+        Kind::Whisper if extended && key.is_some() && key == t.whisper_keys.get(&part.other).map(|p| p.0) => Some(body),
+        _ => None,
+    }
+}
+
+fn roster_blob(t: &Tables) -> Vec<u8> {
+    let mut w = nvf_play::coop_tables::W(vec![ROSTER, t.chat_peers.len() as u8]);
+    for &id in &t.chat_peers {
+        let (key, name) = &t.whisper_keys[&id];
+        w.u8(id).0.extend_from_slice(&key.to_le_bytes());
+        w.str(name);
+    }
+    w.0
+}
+
+pub(super) fn take_roster(t: &mut Tables, blob: &[u8]) -> Option<()> {
+    let mut r = R(blob.strip_prefix(&[ROSTER])?);
+    let me = t.me?;
+    let count = usize::from(r.u8()?);
+    let mut keys = nvf_coop::net::ChatRoster::new();
+    for _ in 0..count {
+        let id = r.u8()?;
+        let key = u64::from(r.u32()?) | (u64::from(r.u32()?) << 32);
+        let name = std::str::from_utf8(r.bytes()?).ok()?;
+        if !a_player(id.into()) || key == 0 || nvf_coop::guard::clean_name(name) != name || keys.insert(id, (key, label(id, name))).is_some() {
+            return None;
+        }
+    }
+    if !r.done() || !keys.contains_key(&0) || !keys.contains_key(&me) {
+        return None;
+    }
+    nvf_play::coop_chat::install_roster(t, keys);
+    Some(())
+}
+
+fn sync_whispers(t: &mut Tables, link: &nvf_coop::net::Link) {
+    if std::mem::take(&mut t.whisper_sync) {
+        t.whisper_pending.clear();
+        for &id in &t.chat_peers {
+            if id != 0 && link.supports_peer(id, nvf_coop::net::WHISPER_FEATURE) {
+                t.whisper_pending.push(id);
+            }
+        }
+    }
+    if t.whisper_pending.is_empty() {
+        return;
+    }
+    let blob = roster_blob(t);
+    let keys = &t.whisper_keys;
+    t.whisper_pending.retain(|&id| {
+        let a = Action { game: game::CHAT, from: 0, table: id.into(), blob: blob.clone() };
+        !link.send_chat(id, keys[&id].0, true, a.encode().expect("six bounded names and addresses"))
+    });
+}
+
+const _: () = assert!(game::CHAT == action::CHAT);
 
 /// A guest's chat message part (`nvf_play::coop_chat`): one that parses, of a kind a guest
 /// sends (an overheard whisper is the host's to make), a public one for everyone and a
@@ -377,9 +466,11 @@ struct ChatPart;
 impl GameRule for ChatPart {
     fn check(&self, _: &Ctx, from: u8, table: u32, blob: &[u8]) -> Verdict {
         use nvf_play::coop_chat::{Kind, Part};
-        let Some(p) = Part::decode(blob) else { return Verdict::Drop(Reason::Rule("chat: unreadable")) };
+        let (key, body) = request_body(blob);
+        let Some(p) = Part::decode(body) else { return Verdict::Drop(Reason::Rule("chat: unreadable")) };
         match p.kind {
             Kind::Overheard => Verdict::Drop(Reason::HostOnly),
+            Kind::Public if key.is_some() => Verdict::Drop(Reason::Rule("chat: addressed public message")),
             Kind::Public if table != game::EVERYONE => Verdict::Drop(Reason::Rule("chat: a public message for one player")),
             Kind::Whisper if table != u32::from(p.other) || !a_player(table) || table == u32::from(from) => Verdict::Drop(Reason::Rule("chat: a whisper for no other player")),
             _ => Verdict::Accept,
@@ -589,6 +680,17 @@ pub(super) fn host_rules(open: Open) -> Actions {
     a
 }
 
+// The Party system can be absent for several pumps while a world loads.
+fn retire_party_actions(tables: &mut Tables, started_over: &[u8]) {
+    tables.actions_in.retain(|(from, _, game_id, _)| *game_id != game::PARTY || !started_over.contains(from));
+    tables.actions_out.retain(|(to, game_id, _)| *game_id != game::PARTY || !started_over.iter().any(|&id| u32::from(id) == *to));
+    for &id in started_over {
+        if !tables.started_over.contains(&id) {
+            tables.started_over.push(id);
+        }
+    }
+}
+
 /// The optional co-op feature an action of game `g` belongs to: it goes only to, and is taken
 /// only from, a game that agreed to it.
 fn feature_of(g: u8) -> Option<u32> {
@@ -618,11 +720,20 @@ fn restarts_to_tell(restarts: &std::collections::BTreeMap<u8, u8>, new: &[u8], r
 }
 
 /// The actions out and in (module notes), and the session [`Tables`] shows.
-pub(super) fn pump(mut coop: ResMut<Coop>, mut tables: ResMut<Tables>, mut heard: Local<Vec<u8>>, arm: Option<Res<nvf_minigames::armwrestle_coop::ArmBodies>>) {
+pub(super) fn pump(
+    mut coop: ResMut<Coop>,
+    mut tables: ResMut<Tables>,
+    mut heard: Local<Vec<u8>>,
+    arm: Option<Res<nvf_minigames::armwrestle_coop::ArmBodies>>,
+    rigs: Query<&crate::object_anims::GroupRig>,
+) {
+    use nvf_coop::net::MECHANISMS_FEATURE;
+    use nvf_play::coop_party::Msg as PartyMsg;
     let coop = &mut *coop;
     coop.social_open.set_extra(coop.extra_games);
     coop.social_open.set_arm_table(arm.and_then(|a| a.table));
     let inbox = std::mem::take(&mut coop.actions_in);
+    let started_over = std::mem::take(&mut coop.started_over);
     let new_runs = std::mem::take(&mut coop.new_runs);
     let told_again = std::mem::take(&mut coop.told_again);
     let Some(link) = coop.link.as_ref() else {
@@ -642,8 +753,22 @@ pub(super) fn pump(mut coop: ResMut<Coop>, mut tables: ResMut<Tables>, mut heard
     }
     let me = link.id();
     let host = link.is_host();
-    let names = coop.peers.iter().map(|(&id, p)| (id, label(id, &p.name))).chain(me.map(|id| (id, coop.name.clone()))).collect();
+    let names: std::collections::HashMap<u8, String> = coop.peers.iter().map(|(&id, p)| (id, label(id, &p.name))).chain(me.map(|id| (id, coop.name.clone()))).collect();
     let on = me.is_some();
+    let mechanism_peers: Vec<_> = if host {
+        coop.peers.keys().copied().filter(|&id| id != 0 && link.supports_peer(id, MECHANISMS_FEATURE)).collect()
+    } else if on && link.supports_peer(0, MECHANISMS_FEATURE) {
+        vec![0]
+    } else {
+        Vec::new()
+    };
+    if !started_over.is_empty() {
+        // Retire both directions before appending the new run's inbox.
+        retire_party_actions(&mut tables, &started_over);
+    }
+    if tables.mechanism_peers != mechanism_peers {
+        tables.mechanism_peers = mechanism_peers;
+    }
     let radio_sync = on && link.radio_sync();
     if tables.radio_sync != radio_sync {
         tables.radio_sync = radio_sync;
@@ -655,17 +780,54 @@ pub(super) fn pump(mut coop: ResMut<Coop>, mut tables: ResMut<Tables>, mut heard
         if !host || !has {
             return Vec::new();
         }
-        let mut ids: Vec<u8> = std::iter::once(0).chain(coop.peers.keys().copied().filter(|&id| link.supports_peer(id, feature))).collect();
+        // Keep chat membership and addresses from the same event drain.
+        let supports = |id: &u8| match feature {
+            nvf_coop::net::CHAT_FEATURE => tables.whisper_keys.contains_key(id),
+            _ => link.supports_peer(*id, feature),
+        };
+        let mut ids: Vec<u8> = std::iter::once(0).chain(coop.peers.keys().copied().filter(supports)).collect();
         ids.sort_unstable();
         ids.dedup();
         ids
     };
     let chat_peers = agreed(chat, nvf_coop::net::CHAT_FEATURE);
     let listen_peers = agreed(listen, nvf_coop::net::LISTEN_FEATURE);
+    let queued_stream = tables.terminal_stream;
+    let stream = if on && !host { link.terminal_stream() } else { None };
+    if queued_stream != stream {
+        tables.terminal_stream = stream;
+    }
+    // The last place seen before a loading screen or a lost link is no proof of reach.
+    let mut terminal_peers: Vec<u8> = coop.peers.iter().filter_map(|(&id, peer)| {
+        (host && !peer.lost && !peer.newest()?.loading() && link.supports_peer(id, nvf_coop::net::TERMINAL_CHOICE_FEATURE)).then_some(id)
+    }).collect();
+    terminal_peers.sort_unstable();
+    if tables.terminal_peers != terminal_peers {
+        tables.terminal_peers = terminal_peers;
+    }
     // The guests a Party-mode box's numbers go to (#8621, optional feature 8621).
     let mut box_vars_peers: Vec<u8> = if host { coop.peers.keys().copied().filter(|&id| link.supports_peer(id, nvf_coop::net::PARTY_BOX_VARS_FEATURE)).collect() } else { Vec::new() };
     box_vars_peers.sort_unstable();
     if tables.on != on || tables.me != me || tables.host != host || tables.names != names || tables.chat != chat || tables.chat_peers != chat_peers {
+        tables.whisper_sync = host && chat;
+        if !host && (tables.host || tables.me != me) {
+            tables.whisper_keys.clear();
+        }
+        if !chat {
+            tables.whisper_keys.clear();
+            tables.whisper_pending.clear();
+            tables.chat_departures.clear();
+        }
+        // Chat queued before the roster refresh still addresses the previous occupants.
+        if tables.names != names {
+            let tables = &mut *tables;
+            let previous = &tables.names;
+            tables.actions_out.retain(|&(table, g, _)| {
+                g != game::CHAT || table == game::EVERYONE || u8::try_from(table).is_ok_and(|id| {
+                    previous.get(&id).is_some_and(|old| names.get(&id) == Some(old))
+                })
+            });
+        }
         (tables.on, tables.me, tables.host, tables.names, tables.chat, tables.chat_peers) = (on, me, host, names, chat, chat_peers);
     }
     if tables.listen != listen || tables.listen_peers != listen_peers {
@@ -680,8 +842,23 @@ pub(super) fn pump(mut coop: ResMut<Coop>, mut tables: ResMut<Tables>, mut heard
         tables.actors = actors;
     }
     let spots: std::collections::HashMap<u8, (u32, [f32; 3])> = if host { coop.peers.iter().filter_map(|(&id, p)| p.newest().map(|s| (id, (super::space_of(s.place), s.feet)))).collect() } else { Default::default() };
+    // A player behind a loading screen, or whose link is lost, hears nothing where it was last seen.
+    let chat_spots: std::collections::HashMap<u8, (u32, [f32; 3])> = if host && chat {
+        spots.iter().filter_map(|(&id, &spot)| {
+            let peer = coop.peers.get(&id)?;
+            (!peer.stale_chat_position && !peer.lost && !peer.newest()?.loading()).then_some((id, spot))
+        }).collect()
+    } else {
+        Default::default()
+    };
+    if tables.chat_spots != chat_spots {
+        tables.chat_spots = chat_spots;
+    }
     if tables.spots != spots {
         tables.spots = spots;
+    }
+    if host && chat && (tables.whisper_sync || !tables.whisper_pending.is_empty()) {
+        sync_whispers(&mut tables, link);
     }
     if !on {
         tables.actions_out.clear();
@@ -705,7 +882,25 @@ pub(super) fn pump(mut coop: ResMut<Coop>, mut tables: ResMut<Tables>, mut heard
     }
     // The host's own drinking contest messages, noted for its checks before they go.
     super::drink::note_own(&tables);
-    for (table, g, blob) in std::mem::take(&mut tables.actions_out) {
+    let mut actions = std::mem::take(&mut tables.actions_out).into_iter();
+    while !actions.as_slice().is_empty() {
+        if let Some(n) = nvf_play::coop_party::terminal_batch_len(actions.as_slice()) {
+            let batch = actions.by_ref().take(n);
+            if let Some(stream) = queued_stream.filter(|s| Some(*s) == stream) {
+                let items: Option<Vec<_>> = batch.map(|(table, game, blob)| Action { game, from: ANYONE, table, blob }.encode()).collect();
+                if !items.is_some_and(|items| link.send_terminal(stream, items)) {
+                    warn!("co-op terminal: could not queue the complete choice");
+                }
+            } else {
+                batch.for_each(drop);
+            }
+            continue;
+        }
+        let Some((table, g, blob)) = actions.next() else { break };
+        // A choice without its snapshot cannot be attached to a new stream.
+        if g == game::PARTY && blob.first() == Some(&action::TERMINAL_CHOICE) {
+            continue;
+        }
         // A guest's sender byte is never read: the host stamps it.
         let from = if host { me.unwrap_or(0) } else { ANYONE };
         // The host's own invitations open a duel or trade its checks know of.
@@ -717,7 +912,26 @@ pub(super) fn pump(mut coop: ResMut<Coop>, mut tables: ResMut<Tables>, mut heard
         if (g == game::CHAT && !chat) || (g == game::LISTEN && !listen) {
             continue;
         }
-        let Some(item) = (Action { game: g, from, table, blob }).encode() else {
+        if !host && g == game::PARTY && !tables.mechanism_peers.contains(&0) && matches!(PartyMsg::decode(&blob), Some(PartyMsg::Mechanism { .. })) {
+            continue;
+        }
+        let (blob, extended) = if g == game::CHAT && host {
+            let Ok(id) = u8::try_from(table) else { continue };
+            let (name, body) = nvf_play::coop_chat::public_body(&blob);
+            if name.is_some() && !link.supports_peer(id, nvf_coop::net::WHISPER_FEATURE) {
+                (body.to_vec(), false)
+            } else {
+                let named = name.is_some();
+                (blob, named)
+            }
+        } else if g == game::CHAT && blob.first() == Some(&(nvf_play::coop_chat::Kind::Whisper as u8)) {
+            let Some(request) = address_request(&tables, &blob) else { continue };
+            (request, true)
+        } else {
+            (blob, false)
+        };
+        let outgoing = Action { game: g, from, table, blob };
+        let Some(item) = outgoing.encode() else {
             warn!("co-op actions: an action of game {g} is too long to send");
             continue;
         };
@@ -733,21 +947,43 @@ pub(super) fn pump(mut coop: ResMut<Coop>, mut tables: ResMut<Tables>, mut heard
         // A party-mode answer is for the one guest it names (its items are its own), and so
         // is a chat part: the host sends each negotiated player its own copy (`nvf_play::coop_chat`).
         let to = (host && (g == game::PARTY || g == game::CHAT)).then(|| u8::try_from(table).ok()).flatten();
-        if host && g == game::CHAT && !to.is_some_and(|target| link.supports_peer(target, nvf_coop::net::CHAT_FEATURE)) {
-            continue;
-        }
-        if !link.send_reliable(to, item) {
-            warn!("co-op actions: the stream refused an action of game {g} (full)");
+        let sent = if g == game::CHAT {
+            let id = to.unwrap_or(0);
+            let address = tables.whisper_keys.get(&id).map_or(0, |p| p.0);
+            link.send_chat(id, address, extended, item)
+        } else if host && g == game::PARTY && nvf_play::coop_party::is_blast(&outgoing.blob) {
+            let Some(id) = to else { continue };
+            match link.send_to_current_guest(id, item) {
+                Some(sent) => sent,
+                // A known token's first pose or ping will settle this. Leave the
+                // reply where forget_quest_blast can still retire it on restart.
+                None if tables.actions_out.len() < nvf_coop::rel::MAX_UNACKED => {
+                    tables.actions_out.push((table, g, outgoing.blob));
+                    continue;
+                }
+                None => false,
+            }
+        } else {
+            link.send_reliable(to, item)
+        };
+        if !sent {
+            warn!("co-op actions: the stream refused an action of game {g} (full or destination changed)");
         }
     }
     for (id, item) in inbox {
         let Some(a) = Action::decode(&item) else { continue };
         let feature = feature_of(a.game);
         let sender = if host { id } else { 0 };
-        if feature.is_some_and(|f| !link.supports_peer(sender, f)) {
+        // A later departure on the link thread must not erase an admitted public goodbye.
+        let accepted = match feature {
+            Some(nvf_coop::net::CHAT_FEATURE) => chat && (!host || tables.chat_peers.contains(&id)),
+            Some(f) => link.supports_peer(sender, f),
+            None => true,
+        };
+        if !accepted {
             continue;
         }
-        let a = if host {
+        let mut a = if host {
             // Admitted by the guard already; to the other guests, the sender stamped.
             let a = action::relay(id, a);
             // A guest's party-mode request and chat parts are the host's alone to take.
@@ -762,12 +998,81 @@ pub(super) fn pump(mut coop: ResMut<Coop>, mut tables: ResMut<Tables>, mut heard
         } else {
             a
         };
+        if a.game == game::CHAT {
+            let extended = link.supports_peer(sender, nvf_coop::net::WHISPER_FEATURE);
+            if host {
+                let Some(body) = guest_part(&tables, extended, &a.blob) else { continue };
+                if body.len() != a.blob.len() {
+                    a.blob = body.to_vec();
+                }
+            } else if a.from != 0 || Some(a.table) != me.map(u32::from) {
+                continue;
+            } else if a.blob.first() == Some(&ROSTER) {
+                if extended {
+                    let _ = take_roster(&mut tables, &a.blob);
+                }
+                continue;
+            } else if extended && tables.whisper_keys.is_empty() {
+                // An addressed stream cannot identify private deliveries before its first roster.
+                if nvf_play::coop_chat::Part::decode(&a.blob).is_some_and(|p| p.kind != nvf_play::coop_chat::Kind::Public) {
+                    continue;
+                }
+            } else if !extended && nvf_play::coop_chat::public_body(&a.blob).0.is_some() {
+                continue;
+            }
+        }
         if !heard.contains(&a.game) {
             heard.push(a.game);
             info!("co-op actions: the first of game {} heard, from player {}", a.game, a.from + 1);
         }
         tables.actions_in.push((a.from, a.table, a.game, a.blob));
     }
+    // Only inspect rigs while a press is queued. A guest's area can be loaded
+    // for simulation without any model on the host to advance the animation.
+    if host {
+        find_drawn_mechanisms(&mut tables, |from| mechanism_sender(coop, from), || rigs.iter().map(|r| r.form_id));
+    }
+}
+
+fn find_drawn_mechanisms<I: Iterator<Item = u32>>(tables: &mut Tables, live: impl Fn(u8) -> bool, rigs: impl Fn() -> I) {
+    use nvf_play::coop_party::Msg as PartyMsg;
+    let mut wanted = std::collections::HashSet::new();
+    let agreed = &tables.mechanism_peers;
+    tables.actions_in.retain(|(from, _, game_id, blob)| {
+        if *game_id != game::PARTY {
+            return true;
+        }
+        let Some(PartyMsg::Mechanism { reference, .. }) = PartyMsg::decode(blob) else { return true };
+        // A stand-in can outlive its last pose. Only a live sender may use a rig.
+        if !agreed.contains(from) || !live(*from) {
+            return false;
+        }
+        wanted.insert(reference);
+        true
+    });
+    tables.mechanisms_drawn.clear();
+    let Some(&first) = wanted.iter().next() else { return };
+    // Keep the common single-target scan a direct comparison per rig.
+    if wanted.len() == 1 {
+        if rigs().any(|id| id == first) {
+            tables.mechanisms_drawn.insert(first);
+        }
+        return;
+    }
+    for id in rigs() {
+        if wanted.remove(&id) {
+            tables.mechanisms_drawn.insert(id);
+            if wanted.is_empty() {
+                break;
+            }
+        }
+    }
+}
+
+fn mechanism_sender(coop: &Coop, from: u8) -> bool {
+    from != 0 && coop.peers.get(&from).is_some_and(|p| {
+        !p.lost && p.newest().is_some_and(|s| !s.loading() && !s.has(nvf_coop::net::flag::DOWN))
+    })
 }
 
 /// Whether the host passes a guest's action on to the other guests: not a party-mode request or
@@ -779,6 +1084,45 @@ fn relays_to_guests(a: &Action) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn repeated_restarts_retire_newly_queued_actions_but_need_one_reset_per_slot() {
+        let mut tables = Tables::default();
+        retire_party_actions(&mut tables, &[2, 1]);
+        tables.actions_in.push((2, 0, game::PARTY, vec![]));
+        tables.actions_in.push((1, 0, game::PARTY, vec![]));
+        tables.actions_out.push((2, game::PARTY, vec![]));
+        tables.actions_out.push((2, game::CHAT, vec![]));
+        retire_party_actions(&mut tables, &[2, 2]);
+        assert_eq!(tables.started_over, [2, 1]);
+        assert_eq!(tables.actions_in, [(1, 0, game::PARTY, Vec::<u8>::new())]);
+        assert_eq!(tables.actions_out, [(2, game::CHAT, Vec::<u8>::new())]);
+    }
+
+    #[test]
+    fn a_batch_of_presses_checks_each_rig_at_most_once() {
+        use nvf_play::coop_party::Msg as PartyMsg;
+        let mut tables = Tables::default();
+        tables.mechanism_peers.extend([1, 2]);
+        let press = |from: u8, reference| (from, 0u32, game::PARTY, PartyMsg::Mechanism { seq: 1, reference }.encode());
+        let other = (2u8, 0u32, game::CHAT, Vec::<u8>::new());
+        tables.actions_in.extend([press(1, 7), press(1, 7), press(1, 9), press(2, 8), press(3, 8), other.clone()]);
+        let seen = std::cell::Cell::new(0);
+        let rigs = || [7, 8].into_iter().inspect(|_| seen.set(seen.get() + 1));
+        find_drawn_mechanisms(&mut tables, |id| id == 1 || id == 3, rigs);
+        assert_eq!(seen.get(), 2);
+        assert_eq!(tables.actions_in, [press(1, 7), press(1, 7), press(1, 9), other]);
+        assert_eq!(tables.mechanisms_drawn, std::collections::HashSet::from([7]));
+
+        tables.actions_in = vec![press(1, 7), press(1, 7)];
+        seen.set(0);
+        find_drawn_mechanisms(&mut tables, |_| true, rigs);
+        assert_eq!(seen.get(), 1);
+        tables.actions_in.clear();
+        find_drawn_mechanisms(&mut tables, |_| true, rigs);
+        assert_eq!(seen.get(), 1);
+        assert!(tables.mechanisms_drawn.is_empty());
+    }
 
     #[test]
     fn the_host_keeps_a_guests_heard_list_from_the_other_guests() {
@@ -1668,6 +2012,10 @@ mod tests {
         let now = Instant::now();
         let activate = Msg::Activate { seq: 1, reference: 0x000A_CDA3 }.encode();
         let zero_ref = Msg::Activate { seq: 1, reference: 0 }.encode();
+        let mechanism = Msg::Mechanism { seq: 3, reference: 0x345 }.encode();
+        assert_eq!(check(&acts, 1, game::PARTY, 0, mechanism.clone(), now), Verdict::Accept);
+        assert_eq!(check(&acts, 1, game::PARTY, 1, mechanism, now), Verdict::Drop(Reason::Rule("party: not for the host")));
+        assert_eq!(check(&acts, 1, game::PARTY, 0, Msg::Mechanism { seq: 4, reference: 0 }.encode(), now), Verdict::Drop(Reason::Bounds));
         let button = Msg::Button { seq: 2, index: 2 }.encode();
         let reply = Msg::MenuReply { seq: 1, reply: MenuReply::refused(Refusal::Busy) }.encode();
         assert_eq!(check(&acts, 1, game::PARTY, 0, activate.clone(), now), Verdict::Accept);
@@ -1682,6 +2030,11 @@ mod tests {
         let blast = |x| Msg::Blast { explosion: 5, at: [x, 0.0, 0.0] }.encode();
         assert_eq!(check(&acts, 1, game::PARTY, 0, blast(1.0), now), Verdict::Accept);
         assert_eq!(check(&acts, 1, game::PARTY, 0, blast(f32::NAN), now), Verdict::Drop(Reason::Rule("party: unreadable")));
+        let terminal = |reference, menu| Msg::TerminalChoice { seq: 3, reference, menu, item: 0, password: false }.encode();
+        assert_eq!(check(&acts, 1, game::PARTY, 0, terminal(0xB10, 0x911), now), Verdict::Accept);
+        assert_eq!(check(&acts, 1, game::PARTY, 1, terminal(0xB10, 0x911), now), Verdict::Drop(Reason::Rule("party: not for the host")));
+        assert_eq!(check(&acts, 1, game::PARTY, 0, terminal(0, 0x911), now), Verdict::Drop(Reason::Bounds));
+        assert_eq!(check(&acts, 1, game::PARTY, 0, terminal(0xB10, 0), now), Verdict::Drop(Reason::Bounds));
         // A guest cannot give itself karma, perks or reputation: the report is the host's to send (#8660).
         let traits = Msg::Traits { karma: 500.0, perks: vec![(1, 1)], reps: vec![(2, 0.0, 9.0)], source: None }.encode();
         assert_eq!(check(&acts, 1, game::PARTY, 0, traits, now), Verdict::Drop(Reason::HostOnly));
@@ -1705,6 +2058,45 @@ mod tests {
     }
 
     #[test]
+    fn a_delayed_whisper_is_bound_to_the_occupant_even_with_the_same_name() {
+        use nvf_play::coop_chat::{split, Kind, NO_ONE};
+        let mut host = Tables::default();
+        host.chat_peers.extend([0, 1, 2]);
+        host.whisper_keys.insert(1, (9, "Ann".into()));
+        host.whisper_keys.insert(0, (10, "Host".into()));
+        host.whisper_keys.insert(2, (11, "Bo".into()));
+        let mut guest = Tables::default();
+        guest.names.insert(2, "Bo".into());
+        guest.me = Some(1);
+        guest.chat = true;
+        let blob = split("private", Kind::Whisper, 2, NO_ONE, 1).remove(0);
+        assert!(address_request(&guest, &blob).is_none());
+        take_roster(&mut guest, &roster_blob(&host)).unwrap();
+        let pending = address_request(&guest, &blob).unwrap();
+        assert_eq!(check(&host_rules(Open::default()), 1, game::CHAT, 2, pending.clone(), Instant::now()), Verdict::Accept);
+        assert_eq!(guest_part(&host, true, &pending), Some(blob.as_slice()));
+        assert!(guest_part(&host, false, &pending).is_none());
+        assert!(guest_part(&host, true, &blob).is_none());
+        host.whisper_keys.get_mut(&2).unwrap().0 = 12;
+        assert!(guest_part(&host, true, &pending).is_none());
+        let roster = roster_blob(&host);
+        let unrelated = split("current", Kind::Whisper, 1, 0, 2).remove(0);
+        guest.actions_in.push((0, 1, game::CHAT, unrelated.clone()));
+        guest.actions_in.push((0, 1, game::CHAT, split("old", Kind::Whisper, 1, 2, 3).remove(0)));
+        for end in 0..roster.len() {
+            assert!(take_roster(&mut guest, &roster[..end]).is_none());
+        }
+        assert_eq!(guest.whisper_keys[&2].0, 11);
+        assert_eq!(guest.actions_in.len(), 2);
+        take_roster(&mut guest, &roster).unwrap();
+        assert_eq!(guest.actions_in, [(0, 1, game::CHAT, unrelated)]);
+        assert!(guest.chat_resets.contains(&2));
+        assert!(guest_part(&host, true, &address_request(&guest, &blob).unwrap()).is_some());
+        let public = split("hello", Kind::Public, NO_ONE, NO_ONE, 1).remove(0);
+        assert_eq!(guest_part(&host, false, &public), Some(public.as_slice()));
+    }
+
+    #[test]
     fn chat_parts_are_checked_at_the_host_and_overheard_from_a_guest_is_refused() {
         use nvf_play::coop_chat::{split, Kind, Part, NO_ONE};
         let acts = host_rules(Open::default());
@@ -1720,6 +2112,65 @@ mod tests {
         let overheard = Part { kind: Kind::Overheard, other: 2, sender: 1, id: 4, index: 0, count: 1, text: b"hi".to_vec() }.encode();
         assert_eq!(check(&acts, 1, game::CHAT, 0, overheard, now), Verdict::Drop(Reason::HostOnly));
         assert_eq!(check(&acts, 1, game::CHAT, game::EVERYONE, vec![0, 1], now), Verdict::Drop(Reason::Rule("chat: unreadable")));
+    }
+
+    #[test]
+    fn pump_never_returns_a_strike_to_a_restarted_guest() {
+        use nvf_coop::net::{Event, Link, Session};
+        use nvf_coop::seam::{SharedSecret, Transport};
+        use std::net::SocketAddr;
+
+        // Pass only the Hellos to the host. No acknowledgements can change pending().
+        type Packet = (Vec<u8>, SocketAddr);
+        struct Hellos {
+            here: SocketAddr,
+            host: SocketAddr,
+            queue: Arc<Mutex<VecDeque<Packet>>>,
+        }
+        impl Transport for Hellos {
+            fn send_to(&self, bytes: &[u8], to: SocketAddr) -> std::io::Result<usize> {
+                if to == self.host {
+                    self.queue.lock().unwrap().push_back((bytes.to_vec(), self.here));
+                }
+                Ok(bytes.len())
+            }
+            fn recv_from(&mut self, buf: &mut [u8]) -> std::io::Result<Option<(usize, SocketAddr)>> {
+                if self.here != self.host {
+                    return Ok(None);
+                }
+                Ok(self.queue.lock().unwrap().pop_front().map(|(bytes, from)| {
+                    buf[..bytes.len()].copy_from_slice(&bytes);
+                    (bytes.len(), from)
+                }))
+            }
+            fn local_addr(&self) -> std::io::Result<SocketAddr> { Ok(self.here) }
+        }
+        let host = SocketAddr::from(([127, 0, 0, 1], 1));
+        let guest = SocketAddr::from(([127, 0, 0, 1], 2));
+        let queue = Arc::new(Mutex::new(VecDeque::new()));
+        let endpoint = |here| Box::new(Hellos { here, host, queue: queue.clone() });
+        let secret = || Box::new(SharedSecret::new(7).unwrap());
+        let mut session = Session::host_on(endpoint(host), secret());
+        let hello = |token| Session::join_on(endpoint(guest), secret(), &[host], 0, "A", token).tick(Instant::now());
+        hello(1);
+        session.tick(Instant::now());
+        assert!(session.take_events().iter().any(|e| matches!(e, Event::Joined { id: 1, .. })));
+        hello(2);
+        session.tick(Instant::now());
+
+        let mut coop = Coop::new("Host".into());
+        coop.link = Some(Link::new(session).unwrap());
+        let mut app = App::new();
+        app.insert_resource(coop).init_resource::<Tables>().add_systems(Update, pump);
+        let strike = nvf_play::coop_party::Msg::Blast { explosion: 7, at: [1.0; 3] }.encode();
+        let send = |app: &mut App| {
+            app.world_mut().resource_mut::<Tables>().actions_out.push((1, game::PARTY, strike.clone()));
+            app.update();
+            app.world().resource::<Coop>().link.as_ref().unwrap().traffic()[0].pending
+        };
+        assert_eq!(send(&mut app), 0);
+        assert!(app.world().resource::<Coop>().link.as_ref().unwrap().events().contains(&Event::Restarted { id: 1 }));
+        assert_eq!(send(&mut app), 1);
     }
 
     #[test]
@@ -1757,6 +2208,22 @@ mod tests {
         assert_eq!(tables.listen_peers, vec![0]);
         assert!(tables.actions_in.is_empty(), "unsolicited CHAT and LISTEN from unnegotiated peer 1 dropped");
 
+        // Peer 1 agreed to chat at the event drain and left the link before pump.
+        // Its goodbye survives, but that chat roster grants no listening rights.
+        let bye = split("bye", Kind::Public, NO_ONE, NO_ONE, 2).remove(0);
+        let item = Action { game: game::CHAT, from: ANYONE, table: game::EVERYONE, blob: bye.clone() }.encode().unwrap();
+        {
+            let mut coop = app.world_mut().resource_mut::<Coop>();
+            coop.peers.entry(1).or_default().name = "Ann".into();
+            coop.actions_in.extend([(1, item), (1, leave.clone())]);
+        }
+        app.world_mut().resource_mut::<Tables>().whisper_keys = [(0, (10, "Host".into())), (1, (11, "Ann".into()))].into();
+        app.update();
+        let tables = app.world().resource::<Tables>();
+        assert_eq!(tables.chat_peers, [0, 1]);
+        assert_eq!(tables.listen_peers, [0]);
+        assert_eq!(tables.actions_in, [(1, game::EVERYONE, game::CHAT, bye)]);
+
         // Unnegotiated guest (no Welcome agreement yet): tables.chat is false, CHAT actions skipped.
         let guest_session = nvf_coop::net::Session::join_on(
             Box::new(NullTransport),
@@ -1775,6 +2242,7 @@ mod tests {
         g_app.update();
         let tables = g_app.world().resource::<Tables>();
         assert!(!tables.chat && !tables.listen);
+        assert!(tables.terminal_stream.is_none(), "no terminal choices to a host that has not agreed");
         assert!(tables.chat_peers.is_empty() && tables.listen_peers.is_empty());
         assert!(tables.actions_in.is_empty());
     }

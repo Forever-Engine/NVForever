@@ -931,8 +931,10 @@ pub(crate) fn call(g: &mut Game, ctx: &RunCtx, name: &str, subject: Option<FormI
         // weap(750:750->888:888)|armo(160:160->444:444)|misc(1:1)|stim(0:75->0:123)].
         "setvaluealt" => {
             if let Some(f) = form(args, 0) {
-                let key = if g.data.sig(g.unclone(f)) == Some(*b"ALCH") { "ENIT/value" } else { "DATA/value" };
-                g.field_overrides.insert((f, key.into()), XVal::Num(num(args, 1, 0.0)));
+                let sub = if g.data.sig(g.unclone(f)) == Some(*b"ALCH") { "ENIT" } else { "DATA" };
+                let v = XVal::Num(num(args, 1, 0.0));
+                g.field_overrides.insert((f, format!("{sub}/value")), v.clone());
+                g.sync_item_field_override(f, sub, "value", &v);
             }
             zero
         }
@@ -1423,10 +1425,13 @@ pub(crate) fn call(g: &mut Game, ctx: &RunCtx, name: &str, subject: Option<FormI
             }
             zero
         }
-        // The player's worldspace's climate; none indoors [observed: gaps4 and gaps8,
-        // 0008809B in the Mojave, unchanged by RefreshCurrentClimate]. ForceClimate's
-        // or SetCurrentClimate's when a script set one (`crate::nvse_jip12`).
-        "getcurrentclimate" => XVal::Ref(crate::nvse_jip12::current_climate(g).map_or(0, |c| c.0)),
+        // The sky's climate: outdoors the player's worldspace's [observed: gaps4 and gaps8,
+        // 0008809B in the Mojave, unchanged by RefreshCurrentClimate], ForceClimate's or
+        // SetCurrentClimate's when a script set one, and one indoors too (`climate_read_back`,
+        // `crate::nvse_jip12`) [observed: 0000015F in GSDocMitchellHouse]. Without one there
+        // a script that lights a room by the hour from the climate's sunrise and sunset
+        // took every hour for night.
+        "getcurrentclimate" => XVal::Ref(g.climate_read_back().map_or(0, |c| c.0)),
         // Requests an immediate outdoor sky rebuild of the active climate with its
         // current session edits (traits, sun/glare textures, night-sky model, weather
         // table); returns 0 [documented: RefreshCurrentClimate; observed: w6d10_20,
@@ -1869,9 +1874,9 @@ pub(crate) fn call(g: &mut Game, ctx: &RunCtx, name: &str, subject: Option<FormI
         }
         // Night outside the climate's sunrise begin to sunset end (TNAM, ten-minute steps)
         // [observed: gaps4, the Strip's climate at 10 reads 0; hypothesis: the edges, and
-        // an omitted climate falls back to the current climate].
+        // an omitted climate falls back to the sky's, indoors too (`sky_climate`)].
         "isnight" => {
-            let c = form(args, 0).or_else(|| crate::nvse_jip12::current_climate(g)).unwrap_or(FormId(0));
+            let c = form(args, 0).or_else(|| g.sky_climate()).unwrap_or(FormId(0));
             let c = g.unclone(c);
             let hour = g.world.global(FormId(0x38)).map_or(12.0, f64::from);
             let t = |k: &str| json_num(g.data.record_field(c, "TNAM", k)) / 6.0;

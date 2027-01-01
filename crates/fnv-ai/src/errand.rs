@@ -135,14 +135,14 @@ const WEAPON_MELEE: u32 = 22;
 const BUY_BASE: f32 = 1.55;
 const BUY_MULT: f32 = -0.45;
 
-/// What `buyer` pays a vendor for one `item`, whole caps: the item's value (SetItemValue's,
-/// else the record's) times `fBarterBuyBase + Barter × fBarterBuyMult / 100` at the
+/// What `buyer` pays a vendor for one `item`, whole caps: the item's value (a script's,
+/// else the record's, `World::effective_worth`) times `fBarterBuyBase + Barter × fBarterBuyMult / 100` at the
 /// buyer's Barter skill, never under the value, rounded to the nearest cap, halves up
 /// [documented: the player's buying price, GECK wiki "Barter System Formula",
 /// barter-menu.md §4; hypothesis: an actor buying on its package pays as the player
 /// would, at its own skill, and condition is not counted].
 pub fn buying_price(game: &mut Game, buyer: FormId, item: FormId) -> u32 {
-    let value = game.forms.item_values.get(&item).copied().or_else(|| game.world.forms.item(item).and_then(|i| i.value)).unwrap_or(0).max(0);
+    let value = game.world.effective_worth(item).unwrap_or(0).max(0);
     let skill = fnv_game::functions::actor_value(game, buyer, fnv_game::actor_values::BARTER).unwrap_or(0.0) as f32;
     let base = game.world.setting_f32("fBarterBuyBase").unwrap_or(BUY_BASE);
     let mult = game.world.setting_f32("fBarterBuyMult").unwrap_or(BUY_MULT);

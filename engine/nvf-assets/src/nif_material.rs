@@ -296,6 +296,8 @@ fn first_person_depth(descriptor: &mut RenderPipelineDescriptor, mesh_key: MeshP
         }
         depth_prepass_fragment(descriptor, NIF_PREPASS_SHADER);
     }
+    // Placed from the eye, not through world coordinates (module notes; #5055, #8388).
+    descriptor.vertex.shader_defs.push(EYE_RELATIVE_DEF.into());
     if let Some(fragment) = descriptor.fragment.as_mut() {
         fragment.shader_defs.push("FIRST_PERSON_DEPTH".into());
     }
@@ -303,6 +305,10 @@ fn first_person_depth(descriptor: &mut RenderPipelineDescriptor, mesh_key: MeshP
     // which has the buffer's outputs under its def and writes zero there ("no data", nif_material
     // .wesl `FirstPersonOutput`), so the arms and weapon mask what the world wrote under them.
 }
+
+/// The vertex shader def of the vendored bevy_pbr that takes a vertex's place from the view's eye
+/// (mesh.wesl, prepass.wesl; engine/vendor/README.md "Eye-relative vertices").
+const EYE_RELATIVE_DEF: &str = "NVF_EYE_RELATIVE";
 
 /// The share of the depth range the depth of first-person shapes is squeezed into
 /// (module notes, "First-person depth"; first_person_depth.wesl, the same value). Reverse
@@ -2507,6 +2513,9 @@ mod tests {
         };
         first_person_depth(&mut shadow, MeshPipelineKey::VIEW_PROJECTION_ORTHOGRAPHIC);
         assert!(shadow.fragment.is_none());
+        // The view's own passes place the shape from the eye; the cascade, whose camera is no eye, does not.
+        assert!(descriptor.vertex.shader_defs.contains(&EYE_RELATIVE_DEF.into()));
+        assert!(!shadow.vertex.shader_defs.contains(&EYE_RELATIVE_DEF.into()));
     }
 
     /// [design] The ordinary interface (with #2551's `terrain` row and #2462's window

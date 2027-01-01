@@ -118,7 +118,9 @@ impl Game<'_> {
             let next = if playable { cur & !bmdt::NON_PLAYABLE } else { cur | bmdt::NON_PLAYABLE };
             self.set_armo_general_flags(f, next);
         } else {
-            self.playable_overrides.insert(f, playable);
+            if self.playable_overrides.insert(f, playable) != Some(playable) {
+                self.note_ammo_change(f);
+            }
             self.world.mutate_item_override(f, |ov| {
                 ov.non_playable = Some(!playable);
             });
@@ -126,8 +128,9 @@ impl Game<'_> {
     }
 
     /// Mirror a generic `nvse.rs` `field_overrides` write (`DNAM/dt`, `DNAM/dr`,
-    /// `DATA/weight`, `DAT2/weight`, `DATA/`, `DATA/health`) into `World::item_overrides`
-    /// so equip/outfitting/weight/rating consumers see the updated value immediately.
+    /// `DATA/weight`, `DAT2/weight`, `DATA/`, `DATA/health`, `DATA/value`, `ENIT/value`) into
+    /// `World::item_overrides` so equip/outfitting/weight/rating/price consumers see the
+    /// updated value immediately.
     pub fn sync_item_field_override(&mut self, f: FormId, sub: &str, path: &str, v: &XVal) {
         let Ok(x) = v.num() else { return };
         if !x.is_finite() {
@@ -146,6 +149,13 @@ impl Game<'_> {
             }
             ("DATA", "") if sig == Some(*b"ALCH") => {
                 self.world.mutate_item_override(f, |ov| ov.weight = Some(x.max(0.0) as f32));
+            }
+            // An ingestible's value is ENIT's; its DATA is the weight.
+            ("DATA", "value") if sig != Some(*b"ALCH") => {
+                self.world.mutate_item_override(f, |ov| ov.value = Some(x.max(0.0).trunc() as i32));
+            }
+            ("ENIT", "value") if sig == Some(*b"ALCH") => {
+                self.world.mutate_item_override(f, |ov| ov.value = Some(x.max(0.0).trunc() as i32));
             }
             ("DATA", "health") if matches!(sig.as_ref(), Some(b"ARMO" | b"WEAP")) => {
                 self.world.mutate_item_override(f, |ov| ov.health = Some(x.max(0.0).trunc() as i32));
@@ -185,6 +195,7 @@ impl Game<'_> {
             Some(XVal::Num(x)) => Some(x),
             _ => self.world.effective_health(source).map(f64::from),
         };
+        let value = self.world.effective_worth(source);
         let repair_list = self.effective_repair_list_form(source);
 
         self.field_overrides.insert((clone, "BMDT/biped_flags".into()), XVal::Num(f64::from(slots)));
@@ -200,6 +211,9 @@ impl Game<'_> {
         }
         if let Some(v) = health {
             self.field_overrides.insert((clone, "DATA/health".into()), XVal::Num(v));
+        }
+        if let Some(v) = value {
+            self.field_overrides.insert((clone, "DATA/value".into()), XVal::Num(f64::from(v)));
         }
         self.field_overrides.insert((clone, "REPL/".into()), XVal::Ref(repair_list.map_or(0, |l| l.0)));
 
@@ -218,6 +232,7 @@ impl Game<'_> {
                 armor_dr: dr_raw.map(|v| v as f32 / 100.0),
                 weight: weight.map(|v| v.max(0.0) as f32),
                 health: health.map(|v| v.max(0.0).trunc() as i32),
+                value,
                 weapon_damage: None,
             },
         );
