@@ -2,7 +2,8 @@
 //! the bars' art, the frame round the bottom bar's message, and words that stand on art. Without a
 //! style each of these draws what the launcher draws by itself.
 
-use crate::button_look::{cut_alpha, veil, CUT_RATIO, TEXT_RATIO};
+use crate::button_look::{cut_alpha, veil, CUT_RATIO, HOVER_LIGHT, TEXT_RATIO};
+use crate::motion::Motion;
 use crate::readable::{over, panel_fill, scanlined};
 use crate::skin::{worn, Art};
 use crate::skin_geometry::{crossed, joints, nine_slice, Anchor, Insets, Metrics};
@@ -673,10 +674,10 @@ pub fn section(ui: &mut Ui, text: &str) -> egui::Response {
     r
 }
 
-/// Draws the style's mark over the open page's button `tab`: across all of it, and past both its sides
-/// by as much as the picture's text area says.
-pub fn marker(ui: &Ui, tab: Rect) {
-    let Some(art) = art(ui, "selected_marker") else { return };
+/// Draws the style's mark over the open page's button `tab`, as far as it is `open` (0 to 1): across all of it, and
+/// past both its sides by as much as the picture's text area says.
+pub fn marker(ui: &Ui, tab: Rect, open: f32) {
+    let Some(art) = art(ui, "selected_marker").filter(|_| open > 0.0) else { return };
     let (half, past) = (art.cut.natural().y / 2.0, art.cut.margin());
     let (left, right) = (tab.left() - past.left, tab.right() + past.right);
     let at = Rect::from_min_max(egui::pos2(left, tab.center().y - half), egui::pos2(right, tab.center().y + half));
@@ -685,7 +686,7 @@ pub fn marker(ui: &Ui, tab: Rect) {
     (clip.min.x, clip.max.x) = (clip.min.x.min(left), clip.max.x.max(right));
     let mut over = ui.painter().clone();
     over.set_clip_rect(clip);
-    over.add(picture(ui, &art, at));
+    over.add(tinted(ui, &art, at, Color32::WHITE.gamma_multiply(open)));
 }
 
 /// How much of a page button the picture of `key` takes at its right, if the style in use has one.
@@ -694,12 +695,28 @@ pub fn icon_room(ui: &Ui, key: &'static str, open: bool) -> Option<f32> {
     Some(worn(ui)?.icon(key, open)?.cut.natural().x + ICON_EDGE)
 }
 
-/// Draws the picture of the page button `key` at the right of the button `tab`.
-pub fn icon(ui: &Ui, key: &'static str, tab: Rect, open: bool) {
-    if let Some(art) = worn(ui).as_ref().and_then(|w| w.icon(key, open)) {
+/// Draws the picture of the page button `key` at the right of the button `tab`, which `m` says the motion of: a
+/// little larger and lighter under the mouse, smaller while it is pressed, and with the open page's fading in over it.
+pub fn icon(ui: &Ui, key: &'static str, tab: Rect, m: Motion) {
+    let Some(worn) = worn(ui) else { return };
+    let (Some(closed), Some(open)) = (worn.icon(key, false), worn.icon(key, true)) else { return };
+    let lay = |art: &Art, tint: Color32| {
         let size = art.cut.natural();
         let middle = egui::pos2(tab.right() - ICON_EDGE - size.x / 2.0, tab.center().y);
-        part(ui, art, Rect::from_center_size(middle, size));
+        ui.painter().add(tinted(ui, art, Rect::from_center_size(middle, size * (1.0 + 0.10 * m.lit - 0.14 * m.sunk)), tint));
+    };
+    // A style may have one picture for both.
+    let opens = !Rc::ptr_eq(closed, open);
+    if !opens || m.on < 1.0 {
+        lay(closed, Color32::WHITE);
+    }
+    let light = (f32::from(HOVER_LIGHT) * m.lit * (1.0 - m.sunk)).round() as u8;
+    if light > 0 {
+        // No alpha: the picture's own colours are added to what is there.
+        lay(closed, Color32::from_rgba_premultiplied(light, light, light, 0));
+    }
+    if opens && m.on > 0.0 {
+        lay(open, Color32::WHITE.gamma_multiply(m.on));
     }
 }
 
@@ -1248,7 +1265,7 @@ pub(crate) mod tests {
             section(ui, "PROGRAM");
             card(ui, |ui| ui.label("in it"));
             let r = ui.add(theme::text_line(text));
-            icon(ui, "mods", r.rect, false);
+            icon(ui, "mods", r.rect, Motion::default());
             warning(ui, "not there");
         }
     }
@@ -1529,7 +1546,7 @@ pub(crate) mod tests {
         let out = ctx.run_ui(egui::RawInput::default(), |ui| {
             // As in the side bar: what scrolls is clipped at the buttons' sides, and here below them.
             ui.set_clip_rect(Rect::from_min_max(pos2(20.0, 0.0), pos2(200.0, 40.0)));
-            marker(ui, tab);
+            marker(ui, tab, 1.0);
         });
         skin::set(None);
         let drawn: Vec<_> = out.shapes.iter().filter(|c| matches!(c.shape, Shape::Mesh(_))).map(|c| (c.shape.visual_bounding_rect(), c.clip_rect)).collect();
@@ -1537,12 +1554,12 @@ pub(crate) mod tests {
         let at = Rect::from_min_max(pos2(12.0, 24.0), pos2(206.0, 36.0));
         assert_eq!(drawn, [(at, Rect::from_min_max(pos2(12.0, 0.0), pos2(206.0, 40.0)))], "seen at both sides, still scrolled away below");
         let (other, ctx) = page_style();
-        assert!(meshes(&frame(&ctx, Some(other), |ui| marker(ui, tab))).is_empty(), "a style without one");
+        assert!(meshes(&frame(&ctx, Some(other), |ui| marker(ui, tab, 1.0))).is_empty(), "a style without one");
         // The open page's button has the picture made for it.
         let (_, ctx) = page_style();
         let wide = |open: bool| meshes(&frame(&ctx, s.worn(), |ui| {
             assert_eq!(icon_room(ui, "game", open), Some(if open { 30.0 } else { 20.0 } + ICON_EDGE));
-            icon(ui, "game", tab, open);
+            icon(ui, "game", tab, Motion { on: f32::from(u8::from(open)), ..Motion::default() });
         }))[0].width();
         assert_eq!((wide(false), wide(true)), (20.0, 30.0));
     }
@@ -1554,7 +1571,7 @@ pub(crate) mod tests {
         let draw = |key: &'static str| meshes(&frame(&ctx, Some(worn.clone()), |ui| {
             // 26 wide, and as far from the button's end as it stands.
             assert_eq!(icon_room(ui, key, false), (key == "mods").then_some(26.0 + ICON_EDGE));
-            icon(ui, key, tab, false);
+            icon(ui, key, tab, Motion::default());
         }));
         let [one] = draw("mods")[..] else { panic!("one icon") };
         assert_eq!((one.size(), one.center().y), (vec2(26.0, 22.0), 26.0));
@@ -1870,6 +1887,30 @@ pub(crate) mod tests {
         for key in ["top_bar", "bottom_bar_strip"] {
             assert!(w.art(key).unwrap().cut.text.right > 0, "{key}");
         }
+    }
+
+    #[test]
+    fn roman_is_there() {
+        let s = skin::STYLES.iter().find(|s| s.id == "roman").expect("Roman Crimson is in the list");
+        assert_eq!((s.name, s.made_for, s.author().as_deref()), ("Roman Crimson", "mojave", Some("Certified Unlucky")));
+        let w = built_in("roman");
+        for key in [
+            "top_bar", "top_bar_readout", "side_bar", "selected_marker", "bottom_bar", "message_frame", "content_frame", "page_scene",
+            "card_frame", "text_box_frame", "heading_ornament", "section_ornament", "warning_plate",
+        ] {
+            assert!(w.art(key).is_some(), "{key}");
+        }
+        for key in crate::skin_geometry::ICON_KEYS {
+            assert!(w.icon(key, false).is_some(), "the icon {key}");
+        }
+        assert_ne!(w.icon("game", true).unwrap().texture.id(), w.icon("game", false).unwrap().texture.id(), "the open page's icon is lit");
+        assert!(w.looks.iter().all(|l| l.is_some()));
+        assert!(w.looks[2].unwrap().selected.is_some(), "the open page has a picture of its own");
+        assert!(w.play_mark, "Play keeps its triangle");
+        // A row of keys that repeats would lie over itself where its last one is cut.
+        assert_eq!(w.art("section_ornament").unwrap().cut.edge, EdgeMode::Stretch, "the Greek key keeps its length");
+        // Words end before the winged wreath, which is no ground for them.
+        assert!(w.art("top_bar").unwrap().cut.text.right > w.art("top_bar").unwrap().cut.insets.right);
     }
 
     /// Over a light theme the style has to look good, not only readable: no pale boxes behind its words

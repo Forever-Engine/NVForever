@@ -451,6 +451,7 @@ round it: clippy, the compiler or a test [design: #6949].
 | Page heading | `skin_paint::heading`; `skin_paint::name` for one that is a name, such as a mod's | `clippy.toml` |
 | Colour on a page | `theme::p()` | test `the_pages_have_no_colours_of_their_own` |
 | Colour of the palette | a field of `Palette`, in `fields!` (`src/theme.rs`) and in a group in `blend.rs` | the compiler |
+| Something to click that draws itself | `motion::of`: how far it is lit, pressed and on ("Under the mouse") | none, see below |
 | Entry of the side bar | `nav_pages` or `NAV_LINKS` (`src/app.rs`) | test `nav_icons_have_a_key_each` |
 | Part of a style | `PARTS` (`src/skin.rs`) and a picture in every built-in style | tests in `src/skin.rs` |
 | Theme or style | `THEMES`, `STYLES` | the tests run over all of them |
@@ -462,10 +463,33 @@ round it: clippy, the compiler or a test [design: #6949].
   has none for a regular button that is on, so the one that is made is the bright one.
 - No guard watches these, so look for them in a review: a card is `skin_paint::card`, the small title
   over a group `skin_paint::section`, a warning on a page `skin_paint::warning`, and words on a bar go
-  through `skin_paint::words`, which picks a colour that can be read on the bar's picture.
+  through `skin_paint::words`, which picks a colour that can be read on the bar's picture. What draws
+  itself and can be clicked asks `src/motion.rs` how it looks this frame, not only whether the mouse is on it.
 - A style dresses the pages and the bars only. The same wrappers draw plain in dialogs, menus, popups
   and the theme editor, so they can be used everywhere.
 - Look at a change without a style and in every style, at the usual window size and at the smallest.
+
+### Under the mouse
+
+What can be clicked answers the mouse in the same way in every theme, in every style and without one
+(`src/motion.rs`) [design: #11005]:
+
+- **Under the mouse** it lights up and its frame grows by a point at each side (0.10 s; 0.26 s to go dark).
+  **Pressed** it sinks in, to a point less than its place (0.05 s; 0.16 s to come up). **On**, the open page's
+  tab and a choice that is made, it fades over (0.16 s; 0.26 s to fade back). The triangle on Play leans
+  towards its words, the picture beside a page's name grows with its button, a switch's knob swells, and the
+  triangle of a group in the mod list turns.
+- How it looks at those ends is what it was: the theme's colours for a hovered and a pressed button, or a
+  picture's own `hover`, `pressed` and `selected` ones, or the light and the shade a picture gets without them.
+  At rest it is drawn as before, and tests compare it with egui's own button.
+- egui leaves a button that brings its own colours alone. Here a gold one goes to `gold_hover`, a red one a
+  little away from the colour of its words, and a closed tab lights up like any other button. The open tab
+  stays as it is, since a click on it does nothing.
+- Words stay where they are and no button takes more room. A label on a picture keeps 4.5:1 on the way too.
+- A new frame is asked for only while something is on its way, so a launcher that nobody touches draws no more
+  often than before. With egui's `animation_time` at 0 everything is there at once: a switch for the launcher's
+  animations (#9517) sets that.
+- The tick boxes, round choices, dropdowns, sliders and links are egui's own and light up at once, as before.
 
 ## Rules it keeps
 

@@ -30,6 +30,9 @@ pub(super) const REWARD_EARLY: u32 = 8652;
 const VATS_STYLE_LOCK: u32 = 5257;
 /// What an attack or a reload was (#6398, [`crate::acts`]). A peer without it plays plain ones.
 pub(super) const ACTS: u32 = 6398;
+/// What the host's quests lend and take back ([`crate::progress::Progress::Loan`],
+/// #10934). A guest without it keeps what it was lent, as before.
+pub(super) const QUEST_LOANS: u32 = 10934;
 /// The host's actors' stealth fields and script shaders (#9147, [`crate::stealth`]): host to
 /// guest only. A guest without it draws them from its own game, as before.
 pub(super) const STEALTH: u32 = 9147;
@@ -111,6 +114,7 @@ pub fn feature_name(id: u32) -> Option<&'static str> {
         10012 => Some("Guest Quest Tools"),
         REWARD_EARLY => Some("Early Quest Rewards"),
         VATS_STYLE_LOCK => Some("V.A.T.S. Style Lock"),
+        QUEST_LOANS => Some("Quest Loans"),
         SNEAK => Some("Guest Sneak"),
         STEALTH => Some("Stealth Fields"),
         LOCKOUT => Some("Terminal Lockout"),

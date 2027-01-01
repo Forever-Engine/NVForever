@@ -797,6 +797,12 @@ Plays slots, blackjack and roulette in the original by script and counts the win
 (docs/spec-notes/casino-luck.md §2), with a small run anyone with the game can repeat:
 [casino_luck/README.md](casino_luck/README.md).
 
+## The companion wheel's buttons (`companion_wheel/`)
+
+Presses the wheel's buttons on three companions in the original and reads their variables after
+each press (docs/spec-notes/companion-wheel.md §4):
+[companion_wheel/README.md](companion_wheel/README.md).
+
 ## Creatures' hits, guns and armor (`creature_dt/`)
 
 Lets creatures and an armed NCR trooper hit a player who stands still, at set DT, DR and difficulty
@@ -817,6 +823,16 @@ operators begin without a `<copy>`, and with a text's `zoom`, with and without U
 texts of its own into a copy of the game, reads their traits with `GetUIFloat` and takes the
 files out again. How to run it is in its docstring; `menu_text/original.txt` holds what it
 printed for the original on 2026-12-30.
+
+## The menus' own words (`menu_words/`)
+
+The menus and crosshair prompts whose words `docs/spec-notes/screen-strings-observed.md` still
+lacked, one screenshot each: [menu_words/README.md](menu_words/README.md).
+
+## End scripts of radio lines (`radio_end_scripts/`)
+
+Whether the original runs them, tried on two stations without a clear answer (#11136):
+[radio_end_scripts/README.md](radio_end_scripts/README.md).
 
 ## NVSE / extender black-box probe harness (`nvse/`)
 

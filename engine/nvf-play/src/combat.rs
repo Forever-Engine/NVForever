@@ -162,9 +162,11 @@ use crate::sim::SimState;
 use crate::{space, PlaySet, PlayState, PlayWorld};
 
 pub(crate) mod hit_effects;
+mod held_blade;
 mod live_settings;
 pub mod held_grenade_probe;
 mod projectile_launch;
+mod script_ammo_stats;
 mod script_weapon_stats;
 mod session_effects;
 mod turret_death;
@@ -1892,6 +1894,8 @@ pub struct Combat {
     melee: bool,
     /// The melee swings (step C6).
     swings: Melee,
+    /// An automatic weapon held against something ([`held_blade`]).
+    held_blade: held_blade::HeldBlade,
     /// Blows that have knocked someone back so far ([`Knockback::blow`]).
     blows: u32,
     /// Explosions to set off this frame (impacts, detonations, destruction stages), with
@@ -2090,7 +2094,11 @@ impl Combat {
     pub fn from_forms(forms: CombatForms) -> Self {
         let rules = Rules::from_forms(&forms);
         // A thrown grenade's restitution (combat-rules.md §5).
-        let grenade_restitution = forms.setting(live_settings::GRENADE_RESTITUTION).unwrap_or(CombatTuning::default().grenade_restitution);
+        let restitution = forms.setting(live_settings::GRENADE_RESTITUTION).unwrap_or(CombatTuning::default().grenade_restitution);
+        let grenade_restitution = fnv_combat::projectile::speed_share(restitution);
+        if grenade_restitution != restitution {
+            info!("combat: fGrenadeRestitution {restitution} is no share of a speed: read as {grenade_restitution}");
+        }
         let fists = forms.by_edid("Fists");
         Combat {
             forms,
@@ -2112,6 +2120,7 @@ impl Combat {
             self_ammo: false,
             melee: false,
             swings: Melee::default(),
+            held_blade: held_blade::HeldBlade::default(),
             blows: 0,
             boom: Vec::new(),
             set_burning: HashMap::new(),
@@ -3158,6 +3167,10 @@ pub enum TakeScriptChanges {
 
 pub struct CombatPlugin;
 
+fn script_stat_sync() -> bevy::ecs::schedule::ScheduleConfigs<bevy::ecs::system::ScheduleSystem> {
+    (script_ammo_stats::sync, script_weapon_stats::sync).chain()
+}
+
 impl Plugin for CombatPlugin {
     fn build(&self, app: &mut App) {
         if std::env::var_os("NVF_PLAY_TEST_GOD").is_some_and(|v| v != "0") {
@@ -3217,8 +3230,8 @@ impl Plugin for CombatPlugin {
             .add_systems(Startup, init_combat)
             // Before Activation, so the attacks see what the console, a load or the last
             // frame's scripts set; after Scripts, so the Pip-Boy shows this frame's.
-            .add_systems(Update, script_weapon_stats::sync.in_set(TakeScriptChanges::BeforeAttacks(Taken::Weapons)).run_if(resource_exists::<Combat>))
-            .add_systems(Update, script_weapon_stats::sync.in_set(TakeScriptChanges::BeforeMenus(Taken::Weapons)).run_if(resource_exists::<Combat>))
+            .add_systems(Update, script_stat_sync().in_set(TakeScriptChanges::BeforeAttacks(Taken::Weapons)).run_if(resource_exists::<Combat>))
+            .add_systems(Update, script_stat_sync().in_set(TakeScriptChanges::BeforeMenus(Taken::Weapons)).run_if(resource_exists::<Combat>))
             .add_systems(Update, sync_localized_dt_dr.before(PlaySet::Input).run_if(resource_exists::<Combat>))
             // Before Activation, so the hits see what the console, a load or the last frame's
             // scripts set; after Scripts, so the menus show this frame's.
@@ -3447,9 +3460,16 @@ fn scribe_counter(script: Option<&mut ScriptState>, sim: &mut SimState) -> Optio
 }
 
 /// Knock `target` down away along `dir`, as a blast's knockdown does; logged with `why`.
-fn knock_down(script: Option<&mut ScriptState>, by: FormId, target: FormId, dir: V3, why: &str) -> bool {
+fn knock_down(script: Option<&mut ScriptState>, sim: &mut SimState, by: FormId, target: FormId, dir: V3, why: &str) -> bool {
     let shove = [dir[0] * BLAST_KNOCKDOWN_SPEED, dir[1] * BLAST_KNOCKDOWN_SPEED, BLAST_KNOCKDOWN_SPEED * fnv_game::unconscious::PUSH_LIFT];
-    let down = script.and_then(|s| s.rt.as_mut()).is_some_and(|rt| rt.game.knock_down(target, Some(by), shove));
+    let down = script.and_then(|s| s.rt.as_mut()).is_some_and(|rt| {
+        if rt.game.is_coop_actor(by) {
+            // The host needs the live base and flags for a guest's hit on a spawned actor.
+            with_world(rt, sim, |rt| rt.game.knock_down(target, Some(by), shove))
+        } else {
+            rt.game.knock_down(target, Some(by), shove)
+        }
+    });
     if down {
         info!("combat: {why} knocks {target} down");
     } else {
@@ -3461,17 +3481,17 @@ fn knock_down(script: Option<&mut ScriptState>, by: FormId, target: FormId, dir:
 /// The Knockdown Chance perks of `attacker`'s hit with `weapon` on `target` (Super Slam
 /// 0.15 / 0.30, And Stay Back 0.1, Elijah's Last Words 0.25; perk-entry-points.md §11):
 /// from 0, rolled once a hit.
-fn perk_knockdown(c: &mut Combat, mut script: Option<&mut ScriptState>, sim: &mut SimState, attacker: FormId, weapon: FormId, target: FormId, dir: V3) {
+fn perk_knockdown(c: &mut Combat, mut script: Option<&mut ScriptState>, sim: &mut SimState, attacker: FormId, weapon: FormId, target: FormId, dir: V3) -> bool {
     let (chance, by) = owner_weapon_perk(script.as_deref_mut(), sim, attacker, fnv_game::perks::KNOCKDOWN_CHANCE, weapon, 0.0);
     if chance <= 0.0 || by.is_empty() {
-        return;
+        return false;
     }
     let roll = c.rng.next_f32();
     if roll >= chance {
         info!("combat: Knockdown Chance {chance:.2} ({}): rolled {roll:.2}, {target} stays up", by.join(", "));
-        return;
+        return false;
     }
-    knock_down(script, attacker, target, dir, &format!("Knockdown Chance {chance:.2} ({}, rolled {roll:.2})", by.join(", ")));
+    knock_down(script, sim, attacker, target, dir, &format!("Knockdown Chance {chance:.2} ({}, rolled {roll:.2})", by.join(", ")))
 }
 
 /// Meltdown (Has Meltdown, perk-entry-points.md §9): a foe the player (or a teammate with
@@ -5128,11 +5148,12 @@ pub(crate) fn player_weapon_perk(script: Option<&mut ScriptState>, sim: &mut Sim
 }
 
 /// [`player_weapon_perk`] for any owner: the player, or a teammate with the teammate
-/// perks (`fnv_game::Game::held_perks`); others hold none.
+/// perks (`fnv_game::Game::held_perks`), or a guest's reported Knockdown Chance perks.
 pub(crate) fn owner_weapon_perk(script: Option<&mut ScriptState>, sim: &mut SimState, owner: FormId, point: u8, weapon: FormId, v: f32) -> (f32, Vec<String>) {
     use damage::PerkHooks;
     let Some(rt) = script.and_then(|s| s.rt.as_mut()) else { return (v, Vec::new()) };
-    if owner != FormId::PLAYER_REF && !rt.game.is_teammate(owner) {
+    let guest_hit = point == fnv_game::perks::KNOCKDOWN_CHANCE && rt.game.is_coop_actor(owner);
+    if owner != FormId::PLAYER_REF && !guest_hit && !rt.game.is_teammate(owner) {
         return (v, Vec::new());
     }
     let ops = with_world(rt, sim, |rt| entry_ops(&mut rt.game, owner, &[point], &[Some(weapon)], None));
@@ -6895,7 +6916,7 @@ fn remote_hits(
             info.blast = None;
             info.explosion = false;
         }
-        let push = remote_blast_push(&sim, by, &hit);
+        let push = remote_push_dir(&sim, by, &hit);
         // On another player's actor it goes on to that player's game, with its push.
         stats.relay_push = blast.as_ref().map(|_| (more.hit_pos.or_else(|| sim.world.peek(hit.target).map(|s| s.pos)).unwrap_or_default(), push));
         let mut reflected = Vec::new();
@@ -6926,6 +6947,25 @@ fn remote_hits(
                 with_world(rt, &mut sim, |rt| rt.game.damage_fatigue(target, f64::from(fatigue)));
                 info!("combat: {target} loses {fatigue:.0} fatigue to {by}'s ammo (another game's hit)");
             }
+        }
+        // The guest's local hit returned before the roll. The host alone knows
+        // whether the NPC survived, and rolls once per direct hit (including pellets).
+        if !from_guest || more.blast.is_some() || hit.target == FormId::PLAYER_REF || r.as_ref().is_none_or(|r| r.died || r.immune || r.corpse) {
+            continue;
+        }
+        let (Some(c), Some(w), Some(s)) = (combat.as_deref_mut(), hit.weapon, script.as_deref_mut()) else { continue };
+        // OnHit can kill the target or make it immune after the initial damage check.
+        let Some(rt) = s.rt.as_mut() else { continue };
+        if !c.forms.weapons.contains_key(&w) || !rt.game.is_coop_actor(by)
+            || with_world(rt, &mut sim, |rt| rt.game.is_dead(hit.target) || rt.game.is_immune(hit.target))
+        {
+            continue;
+        }
+        if !perk_knockdown(c, Some(&mut *s), &mut sim, by, w, hit.target, push) {
+            continue;
+        }
+        if let Some(rt) = s.rt.as_mut() {
+            rt.game.coop_kills.hits_out.push(fnv_game::coop_kills::HitCredit::knockdown(by, hit.target, w));
         }
     }
 }
@@ -7016,10 +7056,10 @@ fn remote_blast(forms: &CombatForms, hit: &RelayedHit, from_guest: bool) -> Opti
     forms.explosions.get(&blast).filter(|_| !from_guest || sets_off(forms, hit.weapon, blast)).cloned()
 }
 
-/// The way a blast from another game pushes its target here: as the hit says, else (a game
+/// The way a hit from another game pushes its target here: as the hit says, else (a game
 /// that does not say) level away from `by`, else straight up, as a blast right under a body
 /// does [design].
-fn remote_blast_push(sim: &SimState, by: FormId, hit: &RelayedHit) -> V3 {
+fn remote_push_dir(sim: &SimState, by: FormId, hit: &RelayedHit) -> V3 {
     let away = || {
         let (from, to) = (sim.world.peek(by)?.pos, sim.world.peek(hit.target)?.pos);
         fnv_game::combat::unit_hit_dir([to[0] - from[0], to[1] - from[1], 0.0])
@@ -7851,6 +7891,7 @@ fn melee(
     let was_held = std::mem::take(&mut anim.attack_held);
     let relayed_blocked = std::mem::take(&mut stats.own_blow_blocked);
     let Some(id) = c.weapon.filter(|_| c.melee) else {
+        c.held_blade.end();
         c.recoil = None;
         melee_loop_sound(&mut c.melee_loop, None, &mut loops);
         return;
@@ -7859,6 +7900,7 @@ fn melee(
         c.swings.reset();
         c.recoil = None;
         anim.swing = None;
+        c.held_blade.end();
         melee_loop_sound(&mut c.melee_loop, None, &mut loops);
         return;
     }
@@ -7912,6 +7954,8 @@ fn melee(
     let own_dt = dt * vats.as_deref().map_or(1.0, |v| v.player_rate());
     let input = MeleeInput { trigger: (control.trigger || vats_tap) && !broken_in_hand(&sim, id), dt: own_dt, forward, right, first: &first, rolls: [c.swing_rng.next_f32(), c.swing_rng.next_f32()], power_override: w.power_attack_override.as_deref(), blocking, instant_power, automatic: w.automatic.then(|| automatic_blow_interval(&w)) };
     let mut strike = None;
+    // The step's time with an automatic weapon's blade held out.
+    let mut contact = None;
     // A script moved the blow's clip (its frequency, a set time): the blow goes with it.
     let beyond = anim.script.take_beyond(Some(fnv_combat::attack::ClipPart::Attack), own_dt);
     if let Some(s) = c.swings.swing.as_mut().filter(|_| beyond != 0.0) {
@@ -7981,6 +8025,7 @@ fn melee(
                 anim.attacks += 1;
             }
             MeleeEvent::Strike { power } => strike = Some(power),
+            MeleeEvent::Contact { secs } => contact = Some(secs),
             MeleeEvent::Ended => {}
         }
     }
@@ -7999,6 +8044,64 @@ fn melee(
             info!("combat: {name} let go: the swing plays out");
         }
     }
+    // A held automatic weapon hurts what it touches by the time it touches it
+    // ([`held_blade`]). `parts`: this step's share for a target that gets a whole blow with
+    // it; `only`: the targets a blow out of turn is for. V.A.T.S. mode's swings are taps.
+    let mut parts_now: HashMap<FormId, f32> = HashMap::new();
+    let mut only: Option<Vec<FormId>> = None;
+    // VATS mode's swing lands on its mark when the mark is still close and the first
+    // thing on the line from the eye to it (100 % accuracy, vats-mode.md §16.2).
+    let vats_mark = vats.as_deref().filter(|v| !v.real_time_active() || v.rt_weapon_matches(id)).and_then(|v| v.melee_mark());
+    match contact {
+        None => c.held_blade.end(),
+        Some(secs) => {
+            let reach_mult = script.as_ref().and_then(|s| s.rt.as_ref()).map_or(1.0, |rt| rt.game.tweaks.melee_reach_mult);
+            let reach = player_melee_reach(phys.player.as_ref().map_or(0.0, |p| p.params.radius), damage::melee_reach(&c.rules, &w, 1.0), reach_mult);
+            let (eye, dir) = (player.eye(), player.look_dir());
+            let touched = {
+                let mut world = view(&mut phys, script.as_deref(), Some(&sim)).for_melee();
+                world.protect(script.as_deref(), FormId::PLAYER_REF);
+                fnv_combat::projectile::swing_reaching(&world, &c.tuning, eye, player.feet[2], dir, reach, PLAYER)
+            };
+            let touched: Vec<FormId> = touched.iter().map(|(actor, _)| FormId(*actor as u32)).collect();
+            let aimed = vats_mark.is_some();
+            if !touched.is_empty() && !aimed {
+                c.held_blade.secs += secs;
+                c.held_blade.steps += 1;
+            }
+            let mut due = c.held_blade.first_touched(&touched, aimed);
+            for target in touched {
+                if aimed || due.contains(&target) {
+                    continue;
+                }
+                let rate = c.held_blade.touch(target);
+                rate.since += secs;
+                let part = rate.blow.part(secs, &mut rate.owed, || c.rng.next_f32());
+                let (scale, push) = (rate.scale, rate.push);
+                if strike.is_some() {
+                    parts_now.insert(target, part);
+                } else if part * scale > 0.0 {
+                    let fells = script.as_deref_mut().and_then(|s| s.rt.as_mut()).is_some_and(|rt| {
+                        with_world(rt, &mut sim, |rt| rt.game.held_damage(target, FormId::PLAYER_REF, Some(id), f64::from(part * scale)) == fnv_game::combat::HeldDamage::Fells)
+                    });
+                    if fells {
+                        parts_now.insert(target, part);
+                        due.push(target);
+                    } else {
+                        stats.damage += part * scale;
+                        c.held_blade.dealt += part * scale;
+                        if let Some(k) = push.and_then(|k| Knockback::of(k.form_id, dir, k.speed, k.secs).map(|now| now.by(FormId::PLAYER_REF, k.blow, false))) {
+                            knocks.write(k);
+                        }
+                    }
+                }
+            }
+            if strike.is_none() && !due.is_empty() {
+                strike = Some(None);
+                only = Some(due);
+            }
+        }
+    }
     if let Some(power) = strike {
         // The special move chosen as the swing started (its clip is playing).
         let special = c.special_swing.take();
@@ -8011,9 +8114,6 @@ fn melee(
         // A blow that meets no one but strikes the world within reach (a wall, the
         // ground ahead) shows its impact there.
         let mut struck_world: Option<WorldHit> = None;
-        // VATS mode's swing lands on its mark when the mark is still close and the first
-        // thing on the line from the eye to it (100 % accuracy, vats-mode.md §16.2).
-        let vats_mark = vats.as_deref().filter(|v| !v.real_time_active() || v.rt_weapon_matches(id)).and_then(|v| v.melee_mark());
         // The blow is a queued special attack of the classic style: its damage multiplier
         // and the effect it puts on the target (docs/design/vats-classic.md §9).
         let vats_special = vats.as_deref().and_then(|v| v.swing_special());
@@ -8076,6 +8176,10 @@ fn melee(
                 }
                 hits
             }
+        };
+        let hits = match &only {
+            Some(only) => hits.into_iter().filter(|(a, _)| only.contains(&FormId(*a as u32))).collect(),
+            None => hits,
         };
         // A blow that lands wears the weapon, once however many it strikes (§17); the
         // blow itself is dealt at the condition the weapon had.
@@ -8183,6 +8287,11 @@ fn melee(
         for (actor, hit) in hits {
             let target = FormId(actor as u32);
             stats.melee_hits += 1;
+            if contact.is_some() {
+                c.held_blade.touch(target);
+            }
+            // The blow's damage is spread over the contact ([`held_blade`]).
+            let held = contact.filter(|_| vats_mark.is_none() && vats_special.is_none() && special.is_none());
             let mut a = attacker(script.as_deref_mut(), &mut sim, &c.rules, FormId::PLAYER_REF, &w, vats_mark.is_some());
             a.sneaking = sneak_attack(script.as_deref(), FormId::PLAYER_REF, control.sneak, target);
             let bp = body_part(c, &parts, actor, hit.part);
@@ -8193,7 +8302,8 @@ fn melee(
                 a.sneaking = false;
             }
             let h = HitInput { weapon: &w, projectiles: 1, condition: weapon_condition, ammo_effects: &[], part, power: power_mult };
-            let roll = vats.as_deref_mut().and_then(|v| v.take_melee_crit_roll(target)).unwrap_or_else(|| c.rng.next_f32());
+            // A held blade's criticals come with its parts ([`HeldBlow::part`]).
+            let roll = vats.as_deref_mut().and_then(|v| v.take_melee_crit_roll(target)).unwrap_or_else(|| if held.is_some() { 1.0 } else { c.rng.next_f32() });
             let (ap, tp) = hit_perks(script.as_deref_mut(), &mut sim, FormId::PLAYER_REF, id, Some(target));
             if hit.part == Some(WEAPON_PART) {
                 let d = damage::hit(&c.rules, &c.tuning, &h, &a, &Target::default(), &ap, &NoPerks, roll);
@@ -8214,6 +8324,14 @@ fn melee(
             let mut events = one111_damage::Events::of(script.as_deref(), about);
             let mut d = damage::hit_with_steps(&c.rules, &c.tuning, &h, &a, &Target { dt: dt_v, dr, resist, nerve, ..Target::default() }, &ap, &tp, roll, &mut events.steps(script.as_deref_mut(), &mut sim));
             log_hit_perks(FormId::PLAYER_REF, Some(target), &ap, &tp, &d);
+            // What the blow is worth as it is, without a sneak attack, and with a critical:
+            // what a held blade's parts are made of.
+            let worth = held.map(|_| {
+                let t = Target { dt: dt_v, dr, resist, nerve, ..Target::default() };
+                let of = |sneaking: bool, roll: f32| damage::hit(&c.rules, &c.tuning, &h, &Attacker { sneaking, ..a }, &t, &ap, &tp, roll);
+                let (own, plain, critical) = (of(a.sneaking, roll), of(false, 1.0), of(false, -1.0));
+                (own.dealt, plain.dealt, if critical.critical { (critical.dealt - plain.dealt).max(0.0) } else { 0.0 })
+            });
             // A person blocking it from the front stops part of it (combat-ai.md §14.3); a
             // power attack breaks through and staggers it (combat-rules.md §12).
             let mut guard_broken = false;
@@ -8239,11 +8357,11 @@ fn melee(
             let agility = actor_av(script.as_deref_mut(), &mut sim, target, fnv_game::actor_values::AGILITY).unwrap_or(5.0);
             let armour_wear;
             (d.dealt, armour_wear) = events.dealt(script.as_deref_mut(), &mut sim, d.dealt, || condition::armor_wear(&c.rules, d.through_armour(), dt_v));
-            let push = damage::knockback_force(&c.rules, d.dealt, agility);
+            let mut push = damage::knockback_force(&c.rules, d.dealt, agility);
             let location = bp.as_ref().map_or(0, BodyPart::location);
             let mut limb = limb_hit(bp.as_ref(), &d, &w);
             events.limb(script.as_deref_mut(), &mut sim, &mut limb, w.limb_dmg_mult);
-            let info = HitInfo {
+            let mut info = HitInfo {
                 attacker: Some(FormId::PLAYER_REF),
                 weapon: Some(id),
                 location,
@@ -8287,8 +8405,29 @@ fn melee(
             // A co-op guest's power attack goes to the host with the blow: the host's NPC's block
             // does not stop it (`remote_hits`).
             stats.relay_power = stats.relay.is_some() && power.is_some();
+            // Only the contact's part of a held blade's blow comes off now; the rest follows
+            // step by step. A co-op guest's, and one on another player, go to the game that
+            // applies them as whole blows, at the blows' rate [design].
+            if let (Some(secs), Some((own, plain, critical))) = (held, worth) {
+                let changed = if own > 0.0 { dealt / own } else { 1.0 };
+                let every = automatic_blow_interval(&w);
+                let blow = fnv_combat::melee::HeldBlow { per_second: plain * changed / every, critical: critical * changed, chance: d.crit_chance };
+                let away = stats.relay.is_some() || script.as_deref().and_then(|s| s.rt.as_ref()).is_some_and(|rt| rt.game.is_coop_actor(target));
+                push = held_blade::held_push(&c.rules, &blow, agility);
+                let (part, crit) = c.held_blade.touch(target).struck(blow, secs, away.then_some(every), parts_now.remove(&target), || c.rng.next_f32());
+                dealt = part + (dealt - plain * changed).max(0.0);
+                d.critical |= crit;
+                info.critical |= crit;
+            }
             let r = apply_hit_in_vats(script.as_deref_mut(), &mut sim, target, dealt, info, &mut stats, &mut feedback, hud.as_deref_mut(), &mut messages, &items, guard_broken, crit_effect(c, Some(id)), vats_mark.is_some());
             stats.relay_power = false;
+            if held.is_some() {
+                c.held_blade.dealt += r.as_ref().map_or(0.0, |r| r.dealt as f32);
+                c.held_blade.touch(target).scale = match &r {
+                    Some(r) if !r.immune => if dealt > 0.0 { r.dealt as f32 / dealt } else { 1.0 },
+                    _ => 0.0,
+                };
+            }
             armour_lines(script.as_deref_mut(), Some(FormId::PLAYER_REF), target, &d, c.tuning.dt_floor);
             spread_hit_areas(script.as_deref_mut(), &mut sim, &mut stats, target, &items, info.attacker);
             if r.as_ref().is_some_and(|r| !r.died && !r.immune && !r.knocked_out) {
@@ -8300,15 +8439,23 @@ fn melee(
             // A living actor struck is pushed back by the knockback (module notes).
             if r.as_ref().is_some_and(|r| !r.died && !r.immune && !r.knocked_out) {
                 if let Some(k) = Knockback::of(target.0, player.look_dir(), push, c.rules.knockback_time) {
-                    knocks.write(k.by(FormId::PLAYER_REF, c.next_blow(), power.is_some()));
+                    // A held blade's push is one for the hold.
+                    let going = held.and_then(|_| c.held_blade.touch(target).push).map(|k| k.blow);
+                    let k = k.by(FormId::PLAYER_REF, going.unwrap_or_else(|| c.next_blow()), power.is_some());
+                    if held.is_some() {
+                        c.held_blade.touch(target).push = Some(k);
+                    }
+                    knocks.write(k);
                 }
+            } else if held.is_some() {
+                c.held_blade.touch(target).push = None;
             }
             if r.as_ref().is_some_and(|r| !r.died && !r.immune) {
                 // Legion Assault knocks back (no DOBJ spell); the Knockdown Chance perks
                 // (Super Slam, Elijah's Last Words) may knock the target down.
                 let away = player.look_dir();
                 if special.is_some_and(|m| m.knock_back) {
-                    knock_down(script.as_deref_mut(), FormId::PLAYER_REF, target, away, "Legion Assault");
+                    knock_down(script.as_deref_mut(), &mut sim, FormId::PLAYER_REF, target, away, "Legion Assault");
                 } else {
                     perk_knockdown(c, script.as_deref_mut(), &mut sim, FormId::PLAYER_REF, id, target, away);
                 }
@@ -12182,6 +12329,7 @@ mod tests {
                 self_ammo: false,
                 melee: false,
                 swings: Melee::default(),
+                held_blade: held_blade::HeldBlade::default(),
                 blows: 0,
                 boom: Vec::new(),
                 set_burning: HashMap::new(),
@@ -12478,6 +12626,7 @@ mod tests {
                 self_ammo: false,
                 melee: false,
                 swings: Melee::default(),
+                held_blade: held_blade::HeldBlade::default(),
                 blows: 0,
                 boom: Vec::new(),
                 set_burning: HashMap::new(),
@@ -12928,6 +13077,7 @@ mod tests {
                 self_ammo: false,
                 melee: false,
                 swings: Melee::default(),
+                held_blade: held_blade::HeldBlade::default(),
                 blows: 0,
                 boom: Vec::new(),
                 set_burning: HashMap::new(),
@@ -13285,6 +13435,7 @@ mod tests {
                 self_ammo: false,
                 melee: true,
                 swings: Melee::default(),
+                held_blade: held_blade::HeldBlade::default(),
                 blows: 0,
                 boom: Vec::new(),
                 set_burning: HashMap::new(),

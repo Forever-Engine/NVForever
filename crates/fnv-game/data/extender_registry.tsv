@@ -10,7 +10,7 @@ actorhasbaseflag	nvse_plugins	implemented	Tests a base flag by bit index, follow
 actorhaseffect	nvse_lutana	implemented	Returns 1 when the calling actor has an active effect of the given base effect after its effects are synced, else 0.
 actorvaluetostring	nvse_misc	implemented	Resolves a numeric actor-value code (or script name) to the AVIF record's FULL display name, with Guns/Survival mapped to SmallGuns/Throwing editor IDs, else empty text. Tested via the identical ActorValueToStringC handler.
 actorvaluetostringc	nvse_misc	implemented	Resolves an actor value code to its localized display name or empty text.
-addammoeffect	nvse_jip7	partial	Script list getters and ApplyAmmoEffects read the change. Engine shots still use ESM ammo effects (ammo_traits not read at shot creation)
+addammoeffect	nvse_jip7	implemented	Adds an RCIL entry once. Script getters, ApplyAmmoEffects and combat shot chains read the list.
 addanimation	nvse_lists	partial	Appends the animation name to the base actor session KFFZ list unless already present ignoring case, storing it for GetNthAnimation. Animation playback still uses the record KFFZ lists.
 addanimtextkey	nvse_knvse	partial	Adds a time-sorted key for every actor when the sequence file exists, returning 1, or 0 for a missing file as observed. The key reads back through GetAnimationAttributes and fires in the engine's own movement and weapon clips, tested in smoke anim-setters-weapon-clip. Special idles, furniture and jump clips are not reached. The success return is a hypothesis.
 addarraytoformlist	script	partial	Inserts array forms into a list. An untouched temporary list clone loses the original members.
@@ -1793,7 +1793,7 @@ getvector3ddistance	nvse_plugins	implemented	Returns the Euclidean distance betw
 getviewmodelclipdistance	nvse_jg7	implemented	Returns the stored viewmodel clip distance. 0 is the default.
 getvisiblecontainerinventorycount	nvse_itr2	partial	Counts distinct item kinds in the subject inventory with no container type check (actors counted too). Leveled contents rest on rolled-at-fill [hypothesis]
 getwaterformeffect	nvse_lutana	review	Reads the water record's actor effect including SetWaterFormEffect session edits. Live probe w2_09_getwaterformeffect confirmed explicit WATR read/edit round-trip, 0 on non-WATR and null 0, and that 0-arg calls fail to compile, while nvse_lutana.rs maps explicit 0 to None and falls back to the player's cell water (untested in a water-effect cell).
-getwaterimmersionperc	nvse_jip2	partial	Returns only the swimming flag (0 or 1), without measuring partial immersion.
+getwaterimmersionperc	nvse_jip2	partial	The share of the actor's height under the surface, from the feet. The original's measure is not observed.
 getwaternoisetexture	nvse_jip4	partial	Returns WATR NNAM session override or authored string, but no WATR check on arg 0.
 getwatersound	nvse_jip4	partial	Returns WATR SNAM session override or authored SOUN form, but no WATR check on arg 0.
 getwatertrait	nvse_jip8	partial	Reads WATR traits 0-50 including session changes, but trait 15 returns the record's 0 instead of the original's runtime value.
@@ -2097,7 +2097,7 @@ isindialoguewithplayer	nvse_jg6	implemented	Returns 1 only when the calling refe
 isinkillcam	nvse_jip2	implemented	Reads the player's published kill camera state.
 isinvehicle	script	partial	Returns 1 when the player or following actor subject rides in the named vehicle, from source and CTDA. Native bytecode decoding of the vehicle argument is deferred.
 isinventoryref	nvse_data	implemented	Returns 1 when the calling reference is a live temporary inventory reference for a container item, else 0.
-isinwater	nvse_jip2	partial	Checks swimming only. Standing in shallow water is missed.
+isinwater	nvse_jip2	partial	Swimming, or the feet under the surface. The original's threshold is not observed.
 isitembarterhiddenex	nvse_jg7	stub	Always returns 0 without consulting the item and vendor flags set by HideItemBarterEx. Original probes only covered calls outside the barter menu.
 isitemunique	nvse_plugins	implemented	Returns 1 when ToggleItemUnique marked the base weapon or armor, which repair-part selection then excludes. Tested including form-list toggles and non-equipment forms staying 0.
 isjumping	nvse_showoff3	implemented	Delegates to IsInAir. Kept compiling in NVForever though the original's runtime compiler refused the bare spelling.
@@ -2543,7 +2543,7 @@ removealladdedvariables	nvse_jip10	implemented	Removes every added variable name
 removeallitemsshowoff	nvse_showoff5	implemented	Removes items of the given type code (all types by default) from the calling container to the optional target, honoring flags 1 keep ownership, 2 hide messages, 4 include the player's quest items and 8 include non-playable biped items, skipping exception-list forms and returning 1 on success.
 removeallpackages	nvse_other	implemented	Clears the actor base's session package list (tested). AI package readers use it.
 removeallperks	nvse_jip10	implemented	Removes all of the player's perks firing the perk-off event for each or all teammate perks when asked. On another actor it removes that actor's runtime perks.
-removeammoeffect	nvse_jip7	partial	Script list getters and ApplyAmmoEffects read the change. Engine shots still use ESM ammo effects (ammo_traits not read at shot creation)
+removeammoeffect	nvse_jip7	implemented	Removes an RCIL entry. Script getters, ApplyAmmoEffects and combat shot chains read the list.
 removeanimtextkey	nvse_unlisted2	stub	Returns 0 without applying the requested animation action.
 removebaseeffectlisteffect	nvse_jip8	partial	Removes a SPEL from the base actor effect list for the session getters and the xNVSE spell list view. Spawned actors still take abilities from the record SPLO.
 removedestructionstage	nvse_jip6	implemented	Removes the stage from the session copy, returns its index or -1 when nothing was removed, and renumbers DSTD indices. Tested.
@@ -2651,13 +2651,13 @@ setalphapropertyvalue	nvse_jg_nif	partial	Writes items 0-5 to the mirror and que
 setaltcontrol	nvse_rest	intentional	Rebinds the control's mouse button for the session and tells the engine, as SetControl with mouse. The documented save to the game's INI is deliberately not done because NVForever never writes the game's INI files.
 setalwaysrun	nvse_plugins	implemented	Sets the player's always-run switch and returns 1. With a nonzero second argument the running state also updates immediately.
 setammo	script	partial	Changes the ammo form read by script queries. Live combat uses its own loaded weapon ammo choices.
-setammocasing	nvse_jip7	partial	GetAmmoCasing reads DAT2 consumed_ammo (omit clears, explicit null no-op, any form accepted). Engine spent-casing still uses ESM ammo
-setammoconsumedpercent	call	partial	Stores the consumed percentage only on AMMO records for this session, clamped to the f32 range, and non AMMO forms are ignored. The getter and ammo traits read it back, but the chance of spent casings in combat uses the authored percentage.
+setammocasing	nvse_jip7	implemented	Sets DAT2 consumed_ammo for getters and spent-item rolls. Omission clears it and explicit null leaves it unchanged.
+setammoconsumedpercent	call	implemented	Sets the AMMO recovery percentage for getters and live spent-item rolls in percentage points.
 setammoeffecttraitnumeric	nvse_jip7	partial	GetAmmoEffectTraitNumeric and ApplyAmmoEffects read the DATA traits. Engine shot damage, spread and wear still use ESM AMEF
 setammoeffecttraitnumericalt	nvse_one111	partial	Writes AMEF DATA overrides read by GetAmmoEffectTraitNumeric/ApplyAmmoEffects. Engine combat loaded effects and types6-9 semantics unapplied
 setammoname	nvse_showoff2	partial	Stores the session FULL, ONAM or QNAM name read by GetAmmoName and ammo traits, but a string_var argument stores its value where the original stored the variable's name (the one differing showoff2 row).
 setammoprojectile	nvse_jip7	implemented	DAT2 projectile with omit clearing and null or non-PROJ no-op. Shot launch follows the override
-setammotraitnumeric	nvse_jip7	partial	Script getters read speed, projectiles per shot, consumed percent and clip rounds. Engine shots and reload still use ESM AMMO
+setammotraitnumeric	nvse_jip7	partial	Combat reads projectile count and recovery percentage; clip_rounds updates AmmoStats (no combat consumer yet) and speed remains getter-only for live shots.
 setammouse	script	partial	Alias of SetWeaponAmmoUse resolved through the catalogue. Stores DNAM ammo_use for this session so the getter reads it back. Rounds spent per shot in combat keep using the authored value.
 setangleex	nvse_jip13	partial	Supports methods 0–4, including local and world rotations and facing a point. Only heading reaches the player camera, so pitch changes are lost there.
 setangularvelocity	nvse_jip13	partial	Sets one world axis of the moving body's angular velocity via the engine. With no engine view yet the set is silently dropped.

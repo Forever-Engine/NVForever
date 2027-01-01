@@ -34,20 +34,17 @@ pub(in crate::app) fn lock_mark(ui: &mut egui::Ui, colour: Color32) -> egui::Res
 }
 
 /// A separator's fold triangle: pointing right while the group is folded, down while it is
-/// open. A click on it toggles the fold.
+/// open. A click on it toggles the fold, and it turns there.
 pub(in crate::app) fn fold_mark(ui: &mut egui::Ui, folded: bool) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(12.0, 12.0), Sense::click());
     if resp.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
-    let c = rect.center();
-    let colour = if resp.hovered() { theme::p().gold } else { theme::p().weak };
-    let points = if folded {
-        vec![egui::pos2(c.x - 2.0, c.y - 4.0), egui::pos2(c.x + 3.5, c.y), egui::pos2(c.x - 2.0, c.y + 4.0)]
-    } else {
-        vec![egui::pos2(c.x - 4.0, c.y - 2.0), egui::pos2(c.x + 4.0, c.y - 2.0), egui::pos2(c.x, c.y + 3.5)]
-    };
-    ui.painter().add(egui::Shape::convex_polygon(points, colour, Stroke::NONE));
+    let m = motion::of(ui, &resp, !folded);
+    let colour = theme::p().weak.lerp_to_gamma(theme::p().gold, m.lit);
+    let turned = egui::emath::Rot2::from_angle(std::f32::consts::FRAC_PI_2 * m.on);
+    let points = [Vec2::new(-2.0, -4.0), Vec2::new(3.5, 0.0), Vec2::new(-2.0, 4.0)].map(|v| rect.center() + turned * v);
+    ui.painter().add(egui::Shape::convex_polygon(points.to_vec(), colour, Stroke::NONE));
     resp
 }
 

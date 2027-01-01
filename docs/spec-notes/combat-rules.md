@@ -545,7 +545,9 @@ between them in the original [observed: owner playtest, #2739].
   - **A thrown grenade rolls** (issue #1785; owner 2026-11-06: only thrown grenades
     roll, launcher rounds go off where they first land). At a contact the speed into the
     surface keeps `fGrenadeRestitution` of itself, out of it (0.01 in FalloutNV.esm
-    [observed]; its meaning [hypothesis: from its name]), the speed along it keeps
+    [observed]; its meaning [hypothesis: from its name]; held between none and all of the
+    speed, as is every share a contact keeps, so one never adds speed: a mod may set it far
+    below 0 [design; what the original does with such a value is not checked]), the speed along it keeps
     `grenade_roll_keep` (0.6) at the first landing, and the grenade goes on along the
     surface; on ground (a normal at least 0.7 up) it rolls, losing 140 units/s every
     second (`grenade_roll_friction`), until it is slower than 40 units/s or its fuse
@@ -958,6 +960,50 @@ Examples [observed: `fnvtool combat sim`, 2026-12-29, FalloutNV.esm alone, seed 
     allows (its clip's next-attack key, else its end) (#5684). Its hold is never a power
     attack [hypothesis, issue #5684: the hold is taken by the sustained attack; Power
     Attack If Blocking still gives one].
+  - **Held against someone** (#10479). The original hits on every frame, each hit with the
+    frame's share of a second's damage [observed: p205_held_melee_hits_10479, p207]:
+
+    | frames a second | Ripper: hits a second, Health a hit | Chainsaw |
+    |---|---|---|
+    | 62.5 | 63.5, 0.568 | 64.0, 0.890 |
+    | 21.3 | 22.1, 1.669 | 22.0, 2.613 |
+    | 12.8 | 13.6, 2.769 | not run |
+
+    That is the same Health a second at every rate, and near what one blow of the damage
+    formula gives. The Thermic Lance hits once a frame as well (p205); that its damage goes
+    by the frame's time is [hypothesis]. A critical adds its whole damage to the one hit, so
+    the original's criticals come faster at a higher frame rate, and so does the wear.
+    - NVForever deals a blow's damage per 1 ÷ Fire Rate, spread over the time the blade
+      touches the target (`fnv_combat::melee::HeldBlow`), and rolls for a critical 60 times a
+      second at every frame rate: the original's pace at about 60 frames [design].
+    - Everything else a blow does keeps the blows' rate, one a second [design]: impact sound
+      and mark, hit reaction, limb damage, wear of weapon and armour, crime and
+      detection, the target's and the mods' hit scripts, the weapon's effects, and co-op
+      messages. A target touched for the first time in a hold, and one the next part would
+      bring down, get a blow at once.
+    - **The push** is a hit's, not a blow's. The original's target goes back from 91 units to
+      about 130 in the first second and the hits stop once it is out of reach, at 115 to 175
+      units [observed: p164c, p205]. The Melee Knockback Formula for one frame's share of the
+      damage gives about 30 units a second, most of it its part for no damage; for a whole
+      blow it gives 186 and more, which throws the target out of reach at once. So the
+      contact pushes with the force of one of 60 hits a second, renewed every frame
+      (`held_blade::held_push`) [hypothesis: that the original renews it so].
+    - The impact's effect (blood and dust) is one short burst a blow, not one that lasts
+      (particles.md §2 "A held blade's effect").
+    - Not spread: a tap of Use (one whole blow), V.A.T.S., NPCs' attacks, a co-op guest's
+      hits and those on another player (whole blows, one a second). Such a blow is worth the
+      time touched since the last one, and the first half a second's, so a hold pays what the
+      host's would to within half a blow, over as often as under [design]. Before, each was
+      worth a full second, the first too: 3.07 s paid as 4 [observed in NVForever, #10818].
+    - **Let go early:** before the clip's `Fire` key it is a tap, one whole blow; just after
+      it, a hold that pays only the few hundredths of a second it touched [design].
+    - **Whether a blow counts as a critical** (scripts, challenges, the weapon's critical
+      effect, Fatal Crits Always Gib) is rolled once a blow, at the weapon's chance, for a
+      guest's blow of a whole second too [design]. Apart from it, the criticals' damage comes
+      with the time touched, as above.
+    - **Real-time V.A.T.S.** (vats-mode.md §22): with a part lit within reach the blows come
+      whole, at the weapon's rate, each with its roll and its Action Points; nothing is taken
+      between them and nobody gets a blow out of turn [design].
   - **Combos.** An attack clip's `a:` text key names the attack group to play next,
     and its time is when the clip may be interrupted for it [documented: GECK wiki
     NiTextKeyExtraData: `a:R` plays AttackRight, `a:7` Attack7, a blank key a random
@@ -1390,10 +1436,10 @@ with the critical's damage added (a creature's own attack: its damage again). Wh
 - **DR 30** [observed: radscorpion]: 42 at DT 0, **22** at DT 20 (a critical on Hard 96), 12 at
   DT 200. So DR came off before DT, and it did not cut the 20 % minimum. With 40 DR and armor on:
   31 at DT 5, 21 at DT 15, 12 at DT 25 and 40, the same rule. Both
-  NVForever versions took **28** at DT 20 (Hard 42, critical 105), the rest the same: they follow
-  damage-armour.md §2, whose rows with both do not state JIP's settings. A branch with DR first
-  (a5c59519ec, the same scripts, 2026-12-30) took 22, on Hard 33 and 96, a 10mm Pistol's 6.24 and a
-  Laser Rifle's 5.86. Which order is the target is open in #10893.
+  NVForever versions took **28** at DT 20 (Hard 42, critical 105), the rest the same: they still took
+  DT first. Since #10929 NVForever takes DR first (damage-armour.md; owner decision 2026-12-31: the
+  game without JIP's patches is the target). With that change it took 22, on Hard 33 and 96
+  (a5c59519ec, the same scripts, 2026-12-30).
 - **With JIP's defaults** (no settings file) the original took 28 at DR 30 and DT 20, on seven of
   seven hits in two runs: DT first [observed]. Its rows without DR were the same as with the patches off. The defaults
   switch several patches together. A 10mm Pistol on 40 DR and armor: 6.64 at DT 5 with the
@@ -1402,13 +1448,14 @@ with the critical's damage added (a creature's own attack: its damage again). Wh
   first with the defaults. That `bIgnoreDTDRFix` is the one is a [hypothesis].
 - **Guns** [observed: an NCR trooper with a 10mm Pistol and with a Laser Rifle, Normal; body hits]:
 
-  | DR, DT | 10mm, original | 10mm, NVForever | Laser, original | Laser, NVForever |
+  | DR, DT | 10mm, original | 10mm, NVForever before #10929 | Laser, original | Laser, NVForever before #10929 |
   |---|---|---|---|---|
   | 0, 0 | 16.06 | 16.06 | 12.65 | 12.65 |
   | 0, 5 | 11.06 | 11.06 | 9.65 | 9.65 |
   | 30, 0 | 11.24 | 11.24 | 8.86 | 8.86 |
   | 30, 5 | **6.24** | **7.74** | **5.86** | **6.75** |
 
+  Since #10929 NVForever's last row is the original's, 6.24 and 5.86 (a5c59519ec and 11bb7890c, 2026-12-30).
   At DT 5 the laser lost 3, not 5: its Microfusion Cell takes DT down (damage-armour.md §5). A head hit was twice the
   body's, after armor (12.48 and 11.71 at DR 30, DT 5). A second run on the 30th gave the same. A deathclaw's blow that landed
   on the head was not doubled (three hits in the wear runs below). The original's gun criticals added
@@ -1454,8 +1501,8 @@ with the critical's damage added (a creature's own attack: its damage again). Wh
   the defaults, and each run followed its own rule (two hits show extra wear from hits before the
   log began: README.md). Without DR the second is the rule NVForever has. So §17's 1.75, 1.12, 6.30 and 1.50 are what
   the original gives with JIP's defaults, measured again; its 2.116 fits too, but the game crashed before that case.
-  With the patches off the same five hits wore 1.75, 0, 4.36, 2.75 and 7.08. Which is the target is open,
-  as in #10893. Not covered: blasts, energy weapons, other armor, NPCs' armor.
+  With the patches off the same five hits wore 1.75, 0, 4.36, 2.75 and 7.08. NVForever's wear
+  rule is not changed yet (#6157). Not covered: blasts, energy weapons, other armor, NPCs' armor.
 - **GetAV and SetAV DamageThreshold** [observed]: in the original GetAV counts the worn armor (25), in
   NVForever it read 0. SetAV to 0 before the armor went on left the original's player with no DT
   from it (60 a hit, no wear); NVForever's kept it (35).

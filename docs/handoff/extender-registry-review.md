@@ -102,7 +102,7 @@ The registry marks 29 commands implemented and nine partial.
 | --- | --- |
 | IsRefInList, ListGetFormIndex | Both use the [list reader](../../crates/fnv-game/src/functions/refs.rs) with the [temporary clone limitation](#temporary-form-lists). On an authored list, [reference lookup tests](../../crates/fnv-game/tests/jip8.rs) distinguish an exact match from a base-form fallback. |
 | IsReference | The [VM](../../crates/fnv-script/src/vm.rs) always checks the form signature. The [forms spec](../spec-notes/ext-forms.md#1-validity-and-kind) documents a constant true result in compiler-override blocks. The exception still needs a native comparison. |
-| GetWaterImmersionPerc | [Motion tests](../../crates/fnv-game/tests/critical_player_state.rs) cover the two results. The [handler](../../crates/fnv-extender/src/nvse_jip2.rs) reads only a swimming flag, so scripts cannot distinguish depths. |
+| GetWaterImmersionPerc | [Motion tests](../../crates/fnv-game/tests/critical_player_state.rs) cover the two results. The [handler](../../crates/fnv-extender/src/nvse_jip2.rs) answers the share of the actor's height under the surface, measured from the feet; the original's own measure is not observed. |
 | SetImageSpaceModTrait | [Script writes](../../crates/fnv-game/tests/functions.rs) reach the override table. The [renderer](../../engine/nvforever/src/imagespace.rs) applies traits 1–63 only to nonanimated modifiers. [Renderer tests](../../engine/nvforever/src/imagespace_live_trait_tests.rs) cover the animated case. |
 | GetINIFloatOrCreate_Cached | [Cache tests](../../crates/fnv-game/tests/small_libs.rs) check the first value survives later calls. The [handler](../../crates/fnv-game/src/mod_files.rs) never reads the comment argument. |
 | SetActorVoiceType | [Script readback](../../crates/fnv-game/tests/voice_gate.rs) sees the override. [Dialogue voice selection](../../crates/fnv-game/src/voice.rs) still reads actor data and player defaults. |
@@ -173,7 +173,7 @@ The remaining 603 commands in the scan account for 4,578 references.
 
 | Command | What a mod can observe |
 | --- | --- |
-| IsInWater | The [motion query](../../crates/fnv-extender/src/nvse_jip2.rs) uses the swimming flag. The [motion test](../../crates/fnv-game/tests/is_in_air.rs) covers swimming, but shallow water can go undetected. |
+| IsInWater | The [motion query](../../crates/fnv-extender/src/nvse_jip2.rs) answers for a swimmer and for feet under the surface. The [motion test](../../crates/fnv-game/tests/critical_player_state.rs) covers both; the original's threshold is not observed. |
 | IsAnimPlayingAlt | The [group check](../../crates/fnv-extender/src/nvse_anim.rs) sees one locomotion group and the [player's Pip-Boy sequence](../../crates/fnv-game/tests/first_person_menu_clock.rs). Concurrent groups can be missed. |
 | RemoveMeIRAlt | The [inventory handler](../../crates/fnv-extender/src/nvse_jip3.rs) removes a base item count and optionally adds that count to a target. It ignores the ownership argument and loses per-stack data. |
 | SetAttackDamage | The [field override](../../crates/fnv-extender/src/nvse.rs) reaches [calculated damage](../../crates/fnv-extender/src/nvse_gaps.rs). The [simulation override path](../../crates/fnv-game/src/armor_overrides.rs) does not update the [loaded base damage](../../crates/fnv-sim/src/forms.rs). |

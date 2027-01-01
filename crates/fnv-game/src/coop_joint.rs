@@ -588,6 +588,7 @@ impl Game<'_> {
         }
         self.coop_replaying = false;
         self.player.claims.live.clear();
+        self.player.coop_loans.back.clear();
         lines
     }
 

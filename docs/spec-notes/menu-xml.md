@@ -222,7 +222,9 @@ spellings, 142 without case [observed: the archive's menu files, 2026-10-30].
 Four more uses lack the closing `;` (`&-sChallengeToggle` in `map_menu.xml`, `&-sStats`
 and one `&-sStatsGeneral` in `stats_menu.xml`, `&-sNetTotalText` in
 `prefabs\caravan_game_menu.xml`) [observed: same files]; the reader keeps them as plain
-text, not names [design: `fnv_ui::xml`; what the original does with them is not known].
+text, not names [design: `fnv_ui::xml`]. The original finds the last one all the same: Caravan's game page
+reads "Net Total:" [observed: screen-strings-observed.md, `screens4`]; the others were not
+looked at.
 
 Which names the original fills in [observed: private capture `t10_gmst`,
 `GetStringGameSetting`, 2026-10-29, the 10 official masters and fo_proof.esp loaded, 146

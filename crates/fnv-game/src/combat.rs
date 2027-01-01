@@ -207,6 +207,17 @@ pub fn out_of_health(health: f64) -> bool {
     health < LEAST_LIVING_HEALTH - 1e-4
 }
 
+/// What [`Game::held_damage`] did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HeldDamage {
+    /// It came off the health.
+    Taken,
+    /// Not applied: it would bring the target down.
+    Fells,
+    /// The target takes none.
+    Nothing,
+}
+
 /// Whether damage that left `health` brings its actor down: out of Health, or at the
 /// [`LEAST_LIVING_HEALTH`] damage stops at for one that may not die of it (`kept`: an
 /// essential actor, who is knocked out, and the player in immortal mode 1).
@@ -793,6 +804,7 @@ impl Game<'_> {
             e.furniture = None;
         }
         self.deaths.push(r);
+        self.note_killed_by_line(r);
         // A creature with a destruction stage (a turret) killed by a hit blows up
         // (`crate::turret_death`, #8149, #9129).
         self.blow_up_if_destructible(r, killer, fatal.is_some());
@@ -1169,6 +1181,33 @@ impl Game<'_> {
         let ctx = crate::game::RunCtx { self_ref: Some(target), action_ref: info.attacker, quest: None };
         self.run_event(key, script, event::SCRIPT_EFFECT_START, None, ctx);
         self.instances.remove(&key);
+    }
+
+    /// Takes `dealt` off `target`'s health for a held blade's contact between two of its
+    /// blows (#10479): the damage and who did it, nothing else a hit does ([`Self::hit`],
+    /// which the blows run). `dealt` is as it comes off, the difficulty and the mods already
+    /// in it. What would bring the target down is left to a blow ([`HeldDamage::Fells`]).
+    pub fn held_damage(&mut self, target: FormId, attacker: FormId, weapon: Option<FormId>, dealt: f64) -> HeldDamage {
+        if !dealt.is_finite() || dealt <= 0.0 || self.is_dead(target) || self.is_immune(target) || self.coop_talking.contains(&target) {
+            return HeldDamage::Nothing;
+        }
+        let Ok(before) = actor::actor_value(self, target, HEALTH) else { return HeldDamage::Nothing };
+        if brought_down(before - dealt, self.is_essential(target)) {
+            return HeldDamage::Fells;
+        }
+        actor::add_damage(self, target, HEALTH, dealt);
+        self.note_player_hit(target, attacker, dealt);
+        let players_side = self.kill_earns_xp(attacker) || self.is_coop_actor(attacker);
+        let e = self.extra.entry(target).or_default();
+        if players_side {
+            e.player_damage += dealt;
+        }
+        e.total_damage += dealt;
+        if attacker == FormId::PLAYER_REF {
+            let part = e.last_hit.map(|h| h.location).and_then(|at| crate::challenges::body_part(None, at));
+            self.challenge_damage(weapon, part, dealt);
+        }
+        HeldDamage::Taken
     }
 
     /// Apply `damage` health damage to `target` (see the module notes).
@@ -2249,6 +2288,31 @@ End
         let mut g = Game::new(&f.data, World::new(&f.forms, &f.refs, SimConfig::default()), GameConfig { strict: true, ..Default::default() });
         g.player_entered(Some(FormId(CELL)));
         g
+    }
+
+    /// #10479: a held blade's contact takes health between two blows and credits the player,
+    /// and leaves what would kill to a blow; the dead take none.
+    #[test]
+    fn a_held_blades_contact_wounds_and_leaves_the_death_to_a_blow() {
+        let f = fixture();
+        let mut g = game(&f);
+        g.extra.entry(TARGET_REF).or_default().actor_values.insert(HEALTH, 50.0);
+        let health = |g: &mut Game| actor::actor_value(g, TARGET_REF, HEALTH).unwrap();
+        let before = health(&mut g);
+        let touch = |g: &mut Game, d: f64| g.held_damage(TARGET_REF, FormId::PLAYER_REF, Some(WEAPON), d);
+        for _ in 0..10 {
+            assert_eq!(touch(&mut g, 0.5), HeldDamage::Taken);
+        }
+        assert!((health(&mut g) - (before - 5.0)).abs() < 1e-6);
+        assert!((g.extra[&TARGET_REF].player_damage - 5.0).abs() < 1e-6, "the player's, for the kill's experience");
+        assert!(g.extra[&TARGET_REF].last_hit.is_none(), "no hit of its own: no scripts, no reaction");
+        assert_eq!(touch(&mut g, before), HeldDamage::Fells);
+        assert!((health(&mut g) - (before - 5.0)).abs() < 1e-6, "left to the blow");
+        for d in [0.0, -1.0, f64::NAN] {
+            assert_eq!(touch(&mut g, d), HeldDamage::Nothing);
+        }
+        assert!(g.hit(TARGET_REF, before, HitInfo { attacker: Some(FormId::PLAYER_REF), ..HitInfo::default() }).died);
+        assert_eq!(touch(&mut g, 0.5), HeldDamage::Nothing, "dead");
     }
 
     #[test]

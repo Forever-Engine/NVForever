@@ -7,6 +7,7 @@ use crate::channel::{self as chan, shown_version, Channel};
 use crate::home_folder;
 use crate::intro;
 use crate::launch::{self, Start};
+use crate::motion;
 use crate::news::{self, Post, Source};
 use crate::path_box::{self, PathBox, PathKind};
 use crate::skin_paint::{self, card as skin_card};
@@ -2837,6 +2838,10 @@ impl App {
                             if let Some(shot) = s.shot.clone() {
                                 let uri = format!("bytes://{}", s.path.file_name().and_then(|n| n.to_str()).unwrap_or("save"));
                                 let resp = ui.add(egui::Image::from_bytes(uri, Bytes::Shared(shot)).fit_to_exact_size(Vec2::new(bar_h * 1.7, bar_h * 0.95)).corner_radius(3).sense(Sense::click())).on_hover_text("Load this save");
+                                let lit = motion::of(ui, &resp, false).lit;
+                                if lit > 0.0 {
+                                    ui.painter().rect_stroke(resp.rect, CornerRadius::same(3), Stroke::new(1.0, theme::p().gold.gamma_multiply(lit)), egui::StrokeKind::Outside);
+                                }
                                 if resp.clicked() {
                                     self.start(ctx, Start::Load(s.path));
                                 }
@@ -3236,9 +3241,12 @@ const NAV_LINE: f32 = 10.0;
 /// A button of the left bar, as high as `interact_size` says.
 fn nav_button(ui: &mut egui::Ui, name: &str, on: bool) -> egui::Response {
     let p = theme::p();
-    let (plate, own, line) = if on { (p.selected, p.gold, p.gold_dim) } else { (p.button, p.text, p.line) };
+    let m = motion::next(ui, on).of_tab();
+    // While it opens or closes its words are those of the end it is nearer to.
+    let seems = m.is_on();
+    let (plate, own, line) = if seems { (p.selected, p.gold, p.gold_dim) } else { (p.button, p.text, p.line) };
     // The backing goes with the words: a style's pale words on the theme's pale one cannot be read.
-    let (plate, ink) = theme::label_on(ui, theme::Kind::Tab, on, [(plate, own), (plate, p.text)]);
+    let (plate, ink) = theme::label_on(ui, theme::Kind::Tab, seems, [(plate, own), (plate, p.text)]);
     // Beside a style's picture the words stand at the left, and keep clear of it. They shrink where they
     // would not fit in one line, with a picture or without.
     let icon = nav_icon(name).and_then(|key| Some((key, skin_paint::icon_room(ui, key, on)?)));
@@ -3252,17 +3260,17 @@ fn nav_button(ui: &mut egui::Ui, name: &str, on: bool) -> egui::Response {
         .ink(ink)
         .min_size(Vec2::new(ui.available_width(), ui.spacing().interact_size.y))
         .fill(plate)
-        .stroke(Stroke::new(1.0, line));
+        .stroke(Stroke::new(1.0, line))
+        .open(p.selected, Stroke::new(1.0, p.gold_dim));
     let r = ui.add(b);
     if let Some((key, _)) = icon {
-        skin_paint::icon(ui, key, r.rect, on);
+        skin_paint::icon(ui, key, r.rect, m);
     }
-    if on {
-        skin_paint::marker(ui, r.rect);
-    }
-    if on && !shows_open(ui) {
-        theme::glow(ui.painter(), r.rect);
-        let bar = egui::Rect::from_min_size(r.rect.left_top() + Vec2::new(0.0, 8.0), Vec2::new(3.0, r.rect.height() - 16.0));
+    skin_paint::marker(ui, r.rect, m.on);
+    if m.on > 0.0 && !shows_open(ui) {
+        theme::glow(ui.painter(), r.rect, m.on);
+        // The mark at its edge opens from the middle.
+        let bar = egui::Rect::from_center_size(egui::pos2(r.rect.left() + 1.5, r.rect.center().y), Vec2::new(3.0, (r.rect.height() - 16.0) * m.on));
         ui.painter().rect_filled(bar, CornerRadius::same(1), theme::p().gold);
     }
     r
@@ -3277,7 +3285,8 @@ fn shows_open(ui: &egui::Ui) -> bool {
 /// A tab of the Settings page.
 fn settings_tab(ui: &mut egui::Ui, name: &str, on: bool) -> egui::Response {
     let p = theme::p();
-    let (plate, ink) = match on {
+    let m = motion::next(ui, on);
+    let (plate, ink) = match m.is_on() {
         true => theme::label_on(ui, theme::Kind::Tab, true, [(p.gold, p.on_gold), (p.selected, p.text)]),
         false => match theme::label_on(ui, theme::Kind::Tab, false, [(p.button, p.text); 2]) {
             (plate, ink) if plate == p.button => (Color32::TRANSPARENT, ink),
@@ -3285,10 +3294,10 @@ fn settings_tab(ui: &mut egui::Ui, name: &str, on: bool) -> egui::Response {
             own => own,
         },
     };
-    let b = theme::button(theme::Kind::Tab, RichText::new(name).strong().color(ink)).on(on).ink(ink).fill(plate).stroke(Stroke::NONE);
+    let b = theme::button(theme::Kind::Tab, RichText::new(name).strong().color(ink)).on(on).ink(ink).fill(plate).stroke(Stroke::NONE).open(p.gold, Stroke::NONE);
     let r = ui.add(b);
-    if on && !shows_open(ui) {
-        theme::glow(ui.painter(), r.rect);
+    if m.on > 0.0 && !shows_open(ui) {
+        theme::glow(ui.painter(), r.rect, m.on);
     }
     r
 }
@@ -3362,12 +3371,11 @@ fn big_button(ui: &mut egui::Ui, title: &str, sub: &str, primary: bool, height: 
     let size = Vec2::new(height * if primary { play_ratio(ui) } else { 3.3 }, height);
     let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
     let enabled = ui.is_enabled();
-    let fill = match (primary, resp.hovered() && enabled) {
-        (true, true) => theme::p().gold_hover,
-        (true, false) => theme::p().gold,
-        (false, true) => theme::p().button_hover,
-        (false, false) => theme::p().button,
-    };
+    let (m, p) = (motion::of(ui, &resp, false), theme::p());
+    // Its fill and its line at rest, under the mouse and pressed.
+    let (fills, lines) = if primary { ([p.gold, p.gold_hover, p.gold], [p.gold; 3]) } else { ([p.button, p.button_hover, p.button_active], [p.line, p.gold_dim, p.gold]) };
+    let [fill, line] = [fills, lines].map(|[rest, lit, down]| rest.lerp_to_gamma(lit, m.lit).lerp_to_gamma(down, m.sunk));
+    let frame = rect.expand(m.reach(ui.pixels_per_point()));
     // Over a picture a switched-off one keeps its ground (`theme::backed` undoes egui's dimming).
     let thin = if primary { fill } else { theme::button_fill(ui, fill) };
     let ground = if enabled || thin != fill { thin } else { fill.gamma_multiply(0.5) };
@@ -3375,15 +3383,16 @@ fn big_button(ui: &mut egui::Ui, title: &str, sub: &str, primary: bool, height: 
     let plain = (theme::p().button, theme::p().text);
     let (kind, own) = if primary { (theme::Kind::Play, (theme::p().gold, theme::p().on_gold)) } else { (theme::Kind::Regular, plain) };
     let (plate, ink) = theme::label_on(ui, kind, false, [own, plain]);
-    let pictured = theme::paint_look(ui, kind, rect, &resp, plate, ink);
+    let pictured = theme::paint_look(ui, kind, frame, &resp, m, plate, ink);
     let p = ui.painter();
     if !pictured {
-        p.rect(rect, CornerRadius::same(theme::p().radius(4)), ground, Stroke::new(1.0, if primary { theme::p().gold } else { theme::p().line }), egui::StrokeKind::Inside);
+        p.rect(frame, CornerRadius::same(theme::p().radius(4)), ground, Stroke::new(1.0, line), egui::StrokeKind::Inside);
     }
     let icon = (height * 0.15).clamp(5.0, 13.0);
     let gap = (height * 0.06).clamp(3.0, 8.0);
     let triangle = |left: f32| {
-        let c = egui::pos2(left + icon, rect.center().y);
+        // It leans towards the words under the mouse, and back when pressed.
+        let c = egui::pos2(left + icon + 2.0 * (m.lit - m.sunk).max(0.0), rect.center().y);
         let points = vec![c + Vec2::new(-icon * 0.78, -icon), c + Vec2::new(icon, 0.0), c + Vec2::new(-icon * 0.78, icon)];
         p.add(egui::Shape::convex_polygon(points, ink, Stroke::NONE));
         left + icon * 2.1 + gap
@@ -3454,11 +3463,12 @@ fn toggle(ui: &mut egui::Ui, on: &mut bool) -> egui::Response {
         resp.mark_changed();
     }
     let t = ui.ctx().animate_bool_responsive(resp.id, *on);
-    let bg = theme::p().button_active.lerp_to_gamma(theme::p().gold, t);
+    let (m, q) = (motion::of(ui, &resp, *on), theme::p());
+    let [off, on] = [(q.button_active, q.button_active.lerp_to_gamma(q.gold_dim, 0.4)), (q.gold, q.gold_hover)].map(|(rest, lit)| rest.lerp_to_gamma(lit, m.lit));
     let p = ui.painter();
-    p.rect_filled(rect, CornerRadius::same(theme::p().radius(11)), bg);
+    p.rect_filled(rect, CornerRadius::same(q.radius(11)), off.lerp_to_gamma(on, t));
     let x = egui::lerp(rect.left() + 11.0..=rect.right() - 11.0, t);
-    p.circle_filled(egui::pos2(x, rect.center().y), 8.0, theme::p().text);
+    p.circle_filled(egui::pos2(x, rect.center().y), 8.0 + m.lit - 2.0 * m.sunk, q.text);
     resp
 }
 
@@ -8255,13 +8265,77 @@ mod nav_tests {
                 shapes
             };
             frame(vec![]);
-            frame(vec![egui::Event::PointerMoved(at.get().center())]);
-            let shapes = frame(vec![]);
+            let mut shapes = frame(vec![egui::Event::PointerMoved(at.get().center())]);
+            // The light comes up in a moment.
+            for _ in 0..30 {
+                shapes = frame(vec![]);
+            }
             button_look::set([None; 3]);
             let fills: Vec<_> = shapes.iter().flat_map(|c| fills_of(&c.shape)).collect();
             assert!(!fills.is_empty(), "the lit picture needs a backing");
             assert!(fills.iter().all(|f| theme::luminance(*f) < 0.05), "{fills:?}");
         }
+    }
+
+    /// The boxes to be seen that `add` draws without a style, one frame after the other: the mouse is where `mouse` says.
+    fn frames(count: usize, mouse: Option<egui::Pos2>, add: impl Fn(usize, &mut egui::Ui)) -> Vec<Vec<egui::epaint::RectShape>> {
+        let ctx = egui::Context::default();
+        theme::apply(&ctx);
+        let boxes = |i: usize| {
+            let events = mouse.map(egui::Event::PointerMoved).into_iter().collect();
+            let screen_rect = Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(180.0, 34.0)));
+            let mut out = ctx.run_ui(egui::RawInput { screen_rect, events, ..Default::default() }, |ui| {
+                egui::CentralPanel::default().frame(Frame::new()).show(ui, |ui| {
+                    ui.spacing_mut().interact_size.y = NAV_BUTTON;
+                    add(i, ui);
+                });
+            });
+            out.textures_delta.clear();
+            let shapes = std::mem::take(&mut out.shapes);
+            let boxes = shapes.into_iter().filter_map(|c| if let egui::Shape::Rect(r) = c.shape { Some(r) } else { None });
+            boxes.filter(|r| r.fill.a() > 0 || !r.stroke.is_empty()).collect()
+        };
+        (0..count).map(boxes).collect()
+    }
+
+    /// egui leaves a tab alone under the mouse, since it brings its own colours: the launcher does not.
+    #[test]
+    fn a_closed_tab_lights_up_and_the_open_one_stays() {
+        let p = theme::builtin("mojave").palette;
+        theme::set_palette(p);
+        let mouse = Some(egui::pos2(60.0, 17.0));
+        let ground = |boxes: &[egui::epaint::RectShape]| boxes.iter().rev().find(|r| r.rect.width() > 100.0 && r.fill.a() > 0).unwrap().fill;
+        let closed = frames(30, mouse, |_, ui| drop(nav_button(ui, "MODS", false)));
+        assert_eq!((ground(&closed[0]), ground(&closed[29])), (p.button, p.button_hover));
+        let open = |mouse| frames(30, mouse, |_, ui| drop(nav_button(ui, "MODS", true))).pop();
+        assert_eq!(open(None), open(mouse));
+        let settings = frames(30, mouse, |_, ui| drop(settings_tab(ui, "Graphics", false)));
+        assert!(settings[29].iter().any(|r| r.fill == p.button_hover), "{:?}", settings[29]);
+    }
+
+    #[test]
+    fn a_tab_fades_open() {
+        let p = theme::builtin("mojave").palette;
+        theme::set_palette(p);
+        // Its mark at the edge, which opens from the middle.
+        let mark = |boxes: &[egui::epaint::RectShape]| boxes.iter().find(|r| r.fill == p.gold && r.rect.width() == 3.0).map_or(0.0, |r| r.rect.height());
+        let opening = frames(30, None, |i, ui| drop(nav_button(ui, "MODS", i > 0)));
+        let marks: Vec<f32> = opening.iter().map(|b| mark(b)).collect();
+        assert!(marks[0] == 0.0 && marks[1] < 9.0 && marks[29] == NAV_BUTTON - 16.0 && marks.is_sorted(), "{marks:?}");
+        assert!(opening[29].iter().any(|r| r.fill == p.selected) && !opening[4].iter().any(|r| r.fill == p.selected), "{:?}", opening[4]);
+        // And back.
+        let closing = frames(40, None, |i, ui| drop(nav_button(ui, "MODS", i == 0)));
+        assert!(mark(&closing[1]) > 9.0 && mark(&closing[39]) == 0.0);
+        assert_eq!(closing[39], opening[0]);
+    }
+
+    #[test]
+    fn play_lights_up_and_grows() {
+        let p = theme::builtin("classic").palette;
+        theme::set_palette(p);
+        let draw = |mouse| frames(30, mouse, |_, ui| drop(big_button(ui, "Play", "new game", true, 30.0))).pop().unwrap();
+        let (rest, lit) = (draw(None).pop().unwrap(), draw(Some(egui::pos2(60.0, 17.0))).pop().unwrap());
+        assert_eq!((rest.fill, lit.fill, lit.rect), (p.gold, p.gold_hover, rest.rect.expand(1.0)));
     }
 
     fn fills_of(shape: &egui::Shape) -> Vec<Color32> {

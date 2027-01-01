@@ -1863,6 +1863,81 @@ fn thrown_grenades_roll_launcher_rounds_do_not() {
     assert!(!Projectile::spawn(&mine, Some(BOOM), [0.0; 3], [1.0, 0.0, 0.0], Some(1), G, &t).rolls);
 }
 
+/// Flat surfaces, each a point on it and its unit normal: a line meets one from the side
+/// its normal points to.
+struct Planes(Vec<(V3, V3)>);
+
+impl CombatWorld for Planes {
+    fn ray(&self, from: V3, to: V3, _ignore: &[ActorId]) -> Option<WorldHit> {
+        let d = vec::sub(to, from);
+        self.0
+            .iter()
+            .filter_map(|&(p, n)| {
+                let (a, b) = (vec::dot(vec::sub(from, p), n), vec::dot(vec::sub(to, p), n));
+                (a >= 0.0 && b < 0.0).then_some((a / (a - b), n))
+            })
+            .min_by(|x, y| x.0.total_cmp(&y.0))
+            .map(|(s, normal)| WorldHit { point: vec::add(from, vec::scale(d, s)), normal, distance: s * vec::len(d), actor: None, small_transparent: false, material: None, object: None, part: None })
+    }
+
+    fn actors_near(&self, _point: V3, _radius: f32) -> Vec<(ActorId, V3)> {
+        Vec::new()
+    }
+}
+
+/// A thrown grenade never gains energy from what it touches, whatever `fGrenadeRestitution`
+/// the load order gives.
+#[test]
+fn a_thrown_grenade_loses_energy_on_every_surface_whatever_the_restitution() {
+    let floor = ([0.0; 3], [0.0, 0.0, 1.0]);
+    let wall = ([600.0, 0.0, 0.0], [-1.0, 0.0, 0.0]);
+    let side = ([0.0, 150.0, 0.0], [0.0, -1.0, 0.0]);
+    let slope = |x: f32| ([0.0; 3], vec::normalize([x, 0.0, 1.0]));
+    let ahead = [1.0, 0.0, 0.0];
+    let grounds = [
+        ("flat", vec![floor], ahead),
+        ("downhill", vec![slope(0.36)], ahead),
+        ("uphill", vec![slope(-0.36)], ahead),
+        ("floor and wall", vec![floor, wall], ahead),
+        ("corner of a room", vec![floor, wall, side], [0.9, 0.42, 0.0]),
+    ];
+    let frag = ProjectileStats { alt_trigger_timer: 2.5, ..proj("Lobber", &["Explosion", "Alt. Trigger"], 1890.0, 1.0) };
+    for (name, planes, dir) in grounds {
+        for restitution in [0.01, 0.0, -50.0, 5.0, f32::NAN, f32::INFINITY] {
+            for rate in [60.0, 120.0] {
+                let what = format!("{name}, restitution {restitution}, {rate} steps a second");
+                let t = CombatTuning { grenade_restitution: restitution, ..CombatTuning::default() };
+                let world = Planes(planes.clone());
+                let mut g = Projectile::spawn(&frag, Some(BOOM), [0.0, 0.0, 120.0], dir, Some(1), G, &t);
+                // Per unit of mass. A contact lifts it clear of the surface by half a unit and
+                // may move it by a part of a step, hence the slack: a small part of the
+                // 1.8 million it leaves the hand with.
+                let energy = |p: &Projectile| vec::dot(p.vel, p.vel) / 2.0 + G * p.pos[2];
+                let start = energy(&g);
+                let mut last = start;
+                let mut end = None;
+                for _ in 0..(3.0 * rate) as usize {
+                    let ev = g.step(&world, 1.0 / rate);
+                    assert!(g.pos.iter().chain(&g.vel).all(|v| v.is_finite()), "{what}: {:?} {:?}", g.pos, g.vel);
+                    let now = energy(&g);
+                    assert!(now <= last + 4000.0, "{what}: gains energy, {last} to {now} at {:?}", g.pos);
+                    last = now;
+                    for &(p, n) in &world.0 {
+                        assert!(vec::dot(vec::sub(g.pos, p), n) > -0.1, "{what}: through a surface at {:?}", g.pos);
+                    }
+                    if let Some(ProjEvent::Explode { point, .. }) = ev.last() {
+                        end = Some(*point);
+                        break;
+                    }
+                }
+                assert!(g.rolling && last < 0.5 * start, "{what}: {start} to {last}");
+                let end = end.unwrap_or_else(|| panic!("{what}: its fuse sets it off"));
+                assert!(vec::len(end) < 6000.0, "{what}: went off at {end:?}");
+            }
+        }
+    }
+}
+
 /// A pond on the toy floor: water 50 deep (its surface at z = 50) from x = 300 on.
 struct Pond(Toy);
 

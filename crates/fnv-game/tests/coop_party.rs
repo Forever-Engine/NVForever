@@ -65,6 +65,7 @@ const SET_STAGE: u16 = 0x1039;
 const SHOW_REPAIR_MENU: u16 = 0x117A;
 const SHOW_BARTER_MENU: u16 = 0x1173;
 const SET_PLAYER_TEAMMATE: u16 = 0x11C5;
+const KILL_ACTOR: u16 = 0x108B;
 const GET_ITEM_COUNT: u16 = 47;
 const GET_ACTOR_VALUE: u16 = 14;
 const GET_STAGE: u16 = 58;
@@ -202,6 +203,8 @@ struct Opts {
     /// script names the clerk), one whatever the clerk does.
     boxes: bool,
     delivery_rewards: bool,
+    /// The greeting's result kills the clerk (`ClerkREF.KillActor`).
+    hello_kills: bool,
 }
 
 /// A script compiled from its source at load (it declares a string variable, which makes
@@ -213,7 +216,7 @@ fn source_script(fid: u32, edid: &str, source: &str) -> Vec<u8> {
 }
 
 fn plugin_bytes(o: Opts, hello_end: Vec<Subrecord>, farewell_end: Vec<Subrecord>) -> Vec<u8> {
-    let Opts { hello_flags, trade, goodbye_trade, trade_is_goodbye_topic, submenu, hello_needs_key, intercom, no_repair, farewell, companion, intro_hire, intro_needs_key, intro_before_stage, intro_follow_up, hello_story, boxes, delivery_rewards, speech_in_cell } = o;
+    let Opts { hello_flags, trade, goodbye_trade, trade_is_goodbye_topic, submenu, hello_needs_key, intercom, no_repair, farewell, companion, intro_hire, intro_needs_key, intro_before_stage, intro_follow_up, hello_story, boxes, delivery_rewards, speech_in_cell, hello_kills } = o;
     let misc = |id: u32, edid: &str| record(b"MISC", 0, id, &[sub(b"EDID", z(edid)), sub(b"DATA", [1i32.to_le_bytes(), 0f32.to_le_bytes()].concat())]);
     let reward = |value: i32| st(0x1204, &[le16(1), vec![b'n'], value.to_le_bytes().to_vec()].concat());
     let mut quest = vec![sub(b"EDID", z("QClerk")), sub(b"DATA", [vec![1u8, 50, 0, 0], 0f32.to_le_bytes().to_vec()].concat()), sub(b"INDX", 10i16.to_le_bytes().to_vec()), sub(b"QSDT", vec![0])];
@@ -272,6 +275,7 @@ fn plugin_bytes(o: Opts, hello_end: Vec<Subrecord>, farewell_end: Vec<Subrecord>
     } else {
         Vec::new()
     };
+    let hello_result = if hello_kills { unit(0, &[le16(0x1C), le16(1), st(KILL_ACTOR, &le16(0))].concat(), &[], &[CLERK_REF]) } else { hello_end };
     let top_level = 2u8;
     let farewell = if farewell { topic(T_FAREWELL, "TestFarewell", topic_type::TOPIC, top_level, info(I_FAREWELL, info_flag::GOODBYE, "See you", vec![], farewell_end)) } else { Vec::new() };
     let mut speech_conds = vec![speaks_well()];
@@ -279,7 +283,7 @@ fn plugin_bytes(o: Opts, hello_end: Vec<Subrecord>, farewell_end: Vec<Subrecord>
         speech_conds.push(on_speaker(0x00, 1.0, GET_IN_SAME_CELL, FormId::PLAYER_REF.0));
     }
     let dial = [
-        topic(GREETING, "GREETING", topic_type::TOPIC, 0, [intro, info(I_HELLO, hello_flags, "Welcome", hello_conds(hello_needs_key, hello_story), hello_end)].concat()),
+        topic(GREETING, "GREETING", topic_type::TOPIC, 0, [intro, info(I_HELLO, hello_flags, "Welcome", hello_conds(hello_needs_key, hello_story), hello_result)].concat()),
         topic(GOODBYE, "GOODBYE", topic_type::CONVERSATION, 0, goodbye_line),
         topic(T_DELIVER, "TestDeliver", topic_type::TOPIC, top_level, info(I_DELIVER, 0, "Here is the key", vec![carries(KEY)], deliver)),
         topic(T_CHAT, "TestChat", topic_type::TOPIC, top_level, info(I_CHAT, 0, "Nice weather", vec![], unit(0, &[], &[], &[]))),
@@ -751,6 +755,48 @@ fn a_key_item_is_taken_from_the_guest_that_holds_it_and_the_host_keeps_its_own()
     assert!(host.events.iter().any(|e| matches!(e.kind, EventKind::StageSet { stage: 10, .. })), "the stage is told as any stage is");
 }
 
+/// A guest gives a lent item back in its talk: the host's copy goes too, with the ordinary
+/// line, and the other guests are asked for theirs. What the talk gives for it is lent to
+/// that guest alone.
+#[test]
+fn a_lent_item_a_guest_gives_back_goes_from_the_host_too() {
+    use fnv_game::coop_loans::{Loan, LoanNote};
+    use fnv_game::coop_rewards::Outgoing;
+    let f = fixture();
+    let (mut host, guest) = host_with_guest(&f, 100.0);
+    host.coop_rewards.on = true;
+    let key = Loan { item: FormId(KEY), count: 1, quest: Some(FormId(QC)) };
+    // The host's own key beside the lent one.
+    host.world.add_item(FormId::PLAYER_REF, FormId(KEY), 2).unwrap();
+    host.player.coop_loans.lent = vec![key];
+    host.player.coop_lent = vec![key];
+    let r = open(&mut host, guest, &[(KEY, 1)]);
+    let at = choices(&r).iter().position(|i| *i == FormId(I_DELIVER)).unwrap();
+    let r = host.party_pick(1, Some(guest), &items(&[(KEY, 1)]), at, FormId(I_DELIVER));
+    let mut change = r.items.clone();
+    change.sort();
+    assert_eq!(change, vec![(FormId(KEY), -1), (FormId(CASH), 50)], "the guest's own change comes with its answer");
+    assert_eq!(count(&mut host, FormId::PLAYER_REF, KEY), 1, "the lent key goes, the host's own stays");
+    assert!(host.events.iter().any(|e| matches!(e.kind, EventKind::ItemRemoved { from: FormId::PLAYER_REF, item: FormId(KEY), count: 1, silent: false })));
+    assert!(host.player.coop_loans.lent.is_empty());
+    let cash = Loan { item: FormId(CASH), count: 50, quest: Some(FormId(QC)) };
+    assert_eq!(host.player.coop_lent, vec![cash]);
+    let told: Vec<LoanNote> = host.coop_rewards.outgoing().into_iter().map(|o| if let Outgoing::Loan(l) = o { l } else { panic!("no hand-out: {o:?}") }).collect();
+    assert_eq!(told.iter().map(|l| (l.loan, l.lent, l.who)).collect::<Vec<_>>(), vec![(key, false, 1), (cash, true, 1)]);
+    assert!(told[0].id != 0 && told[0].id != told[1].id);
+
+    // The guest: its change settles its own loan, and the note is taken once.
+    let mut mine = game(&f, true);
+    mine.world.add_item(FormId::PLAYER_REF, FormId(KEY), 1).unwrap();
+    mine.player.coop_loans.lent = vec![key];
+    mine.party_reply_late(&r);
+    assert!(mine.player.coop_loans.lent.is_empty());
+    assert_eq!(mine.player.coop_loans.back, vec![key], "its own world's replay leaves that one out");
+    assert!(mine.coop_note_loan(told[1].id, cash) && !mine.coop_note_loan(told[1].id, cash));
+    assert_eq!(mine.player.coop_loans.lent, vec![cash]);
+    assert_eq!(mine.coop_take_back(900, Loan { count: 60, ..cash }), Ok(50));
+}
+
 #[test]
 fn a_guest_without_the_key_is_not_offered_the_line_though_the_host_holds_one() {
     let f = fixture();
@@ -939,6 +985,68 @@ fn the_guests_game_says_the_hosts_lines_asks_for_its_picks_and_takes_the_items()
     guest.party.out.clear();
     guest.end_dialogue();
     assert_eq!(guest.party.out, vec![Request::Leave]);
+}
+
+/// Issue #10854: someone kills the NPC while this guest's game says the host's line. The rest
+/// of the line and the host's choices are not shown, and the host is told the talk is over.
+#[test]
+fn a_guests_talk_closes_when_its_speaker_is_killed_mid_line() {
+    let f = fixture();
+    let (mut host, stand_in) = host_with_guest(&f, 100.0);
+    let mut guest = game(&f, true);
+    guest.coop_game = true;
+    guest.party.remote = true;
+    guest.start_dialogue(clerk(), None).unwrap();
+    guest.party_reply(open(&mut host, stand_in, &[]));
+    guest.party.out.clear();
+    assert!(guest.dialogue.as_ref().is_some_and(|c| c.line.is_some()));
+    guest.extra.entry(clerk()).or_default().dead = true;
+    guest.tick();
+    assert!(guest.dialogue.is_none(), "closed at once");
+    assert_eq!(guest.party.out, vec![Request::Leave]);
+    assert!(!guest.events.iter().any(|e| matches!(e.kind, EventKind::ChoicesOffered { .. })), "nothing offered by a dead speaker");
+    assert!(!guest.events.iter().any(|e| matches!(e.kind, EventKind::ResultScript { on: Some(a), .. } if a == clerk())), "the host ran the line's scripts");
+}
+
+/// A line of this guest's own game (a trade) in such a talk: its end script runs once and the
+/// host's choices do not come back.
+#[test]
+fn a_guests_own_trade_line_ends_once_when_its_speaker_is_killed() {
+    let f = fixture_with(0, true);
+    let (mut host, stand_in) = host_with_guest(&f, 100.0);
+    let mut guest = talking(&f, &mut host, stand_in);
+    guest.coop_game = true;
+    let at = shown(&guest).iter().position(|i| *i == FormId(I_TRADE)).unwrap();
+    guest.choose(at).unwrap();
+    assert!(guest.dialogue.as_ref().is_some_and(|c| c.line.is_some()));
+    let ends = |g: &Game| g.barter_requests.len();
+    assert_eq!(ends(&guest), 0);
+    guest.extra.entry(clerk()).or_default().dead = true;
+    guest.tick();
+    assert!(guest.dialogue.is_none());
+    guest.frames(60);
+    assert_eq!(ends(&guest), 1, "the end script ran once");
+}
+
+/// The host runs a talk's scripts before the guest hears its lines: one whose script killed
+/// the speaker is still said here to its end.
+#[test]
+fn a_guest_hears_out_a_line_whose_script_killed_the_speaker_on_the_host() {
+    let f = fixture_opts(Opts { hello_kills: true, no_repair: true, ..Opts::default() });
+    let (mut host, stand_in) = host_with_guest(&f, 100.0);
+    let mut guest = game(&f, true);
+    guest.coop_game = true;
+    guest.party.remote = true;
+    guest.start_dialogue(clerk(), None).unwrap();
+    let r = open(&mut host, stand_in, &[]);
+    assert!(host.is_dead(clerk()));
+    assert_eq!(r.lines, vec![(FormId(GREETING), FormId(I_HELLO))]);
+    guest.party_reply(r);
+    guest.extra.entry(clerk()).or_default().dead = true;
+    guest.tick();
+    assert!(guest.dialogue.as_ref().is_some_and(|c| c.line.is_some()), "the line goes on");
+    guest.skip_response();
+    assert!(guest.dialogue.is_none());
 }
 
 #[test]

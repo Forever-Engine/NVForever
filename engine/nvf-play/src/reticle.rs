@@ -250,6 +250,18 @@ impl Prompt {
         if t.crime && matches!(t.action, Action::Take { .. }) {
             action = crate::pipboy::labels::verb("sSteal", "Steal").into();
         }
+        // A terminal still to hack and a sink say "Activate" [observed:
+        // screen-strings-observed.md, `screens3`]; so do a tap and a valve to drink from
+        // [hypothesis]. Open water has no shot of its own yet (observer check
+        // 8372-open-water-drink).
+        let activator = sim.base_of(t.form_id).and_then(|b| sim.forms.get(b)).filter(|b| matches!(b.data, BaseData::Activator));
+        if activator.is_some_and(|b| match t.action {
+            Action::Locked { .. } => &b.sig == b"TERM",
+            Action::Drink => t.source != crate::activate::pick::Source::Water && fnv_game::drink_table::piece_of(fnv_sim::FormId(t.form_id)).is_none(),
+            _ => false,
+        }) {
+            action = Action::Activate.label();
+        }
         // Quick Use (`bQuickUse` / `bRealtimeQuickUse`): holding Shift on a quick-usable
         // world item previews Equip / Use in the crosshair prompt [design].
         if matches!(t.action, Action::Take { .. }) && crate::activate::quick_use_held() {
@@ -272,7 +284,7 @@ impl Prompt {
         let figures = item_figures(sim, t.form_id, &t.action);
         // A localized install's language plugin names it (`sEmpty`) [observed: a Russian
         // install, 2026-12-05, #5956]; else ours in the language shown.
-        let mut note = t.empty.then(|| crate::pipboy::labels::word("sEmpty", EMPTY).to_string());
+        let mut note = t.empty.then(|| crate::pipboy::labels::word("sEmpty", EMPTY).to_string()).or_else(|| outcome::lock_line(&t.action));
         // A co-op revive with nothing to revive with says so, greyed [design: as the game
         // shows a missing key].
         let grey = matches!(t.action, Action::Revive { with: None });

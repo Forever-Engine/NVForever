@@ -165,6 +165,35 @@ pub(super) fn solo_perf() -> bool {
 }
 
 impl Repl {
+    /// Install the last valid list in this batch before any of its hits reach combat.
+    /// A list received before the stand-in exists waits for the next event pass.
+    pub(super) fn take_guest_perks(&mut self, events: &mut Vec<Event>, peers: &BTreeMap<u8, Peer>, game: Option<&mut fnv_game::Game>) {
+        events.retain(|e| match e {
+            Event::Reliable { id, item } if item.first() == Some(&repl::kind::PERKS) => {
+                if let Some(perks) = repl::unpack_perks(item) {
+                    self.perks_in.insert(*id, perks);
+                }
+                false
+            }
+            Event::Left(id) => {
+                self.perks_in.remove(id);
+                true
+            }
+            _ => true,
+        });
+        let Some(g) = game else { return };
+        self.perks_in.retain(|id, list| {
+            let Some(actor) = peers.get(id).and_then(|p| p.actor) else { return true };
+            // A new player in a vacated slot must wait for its own stand-in.
+            if events.contains(&Event::Left(*id)) || !g.is_coop_actor(actor) {
+                return true;
+            }
+            let n = g.set_coop_perks(actor, list);
+            info!("replication: player {} holds {n} perks and traits the host knows", id + 1);
+            false
+        });
+    }
+
     /// A guest: the objects that came into a trap's volume in this game (trap, object). Its
     /// own drop goes to the host at once and is told of when it has the host's number
     /// ([`guest_made`]); what it carries or has just let go of is told of now. Everything
@@ -332,6 +361,8 @@ struct OwnBlast {
 
 #[derive(Default)]
 pub(super) struct Repl {
+    /// Replication ran with a link. A stream reset can empty all NPC tracks before disconnect.
+    linked: bool,
     /// A guest's: where the host's script moved the host's player (interior cell or 0,
     /// worldspace, feet, yaw): this guest goes there too (`coop::leash`).
     pub summon: Option<(u32, u32, [f32; 3], f32)>,
@@ -418,6 +449,8 @@ pub(super) struct Repl {
     scene_since: Option<f32>,
     /// A guest's: the serial of the host's last answer to its `Effect::Sync`.
     pub sync_done: Option<u32>,
+    /// A guest's: when the current stream began, even if the host stayed put.
+    pub(super) npc_stream_since: f32,
     /// A guest's: when the stream last set each reference's enabled flag. The host's
     /// presence list, made up to two seconds before and paged, does not undo it
     /// (`coop::STREAM_WINS`: references enabled by the stream at a join were disabled
@@ -596,6 +629,8 @@ impl SentActor {
 #[derive(Default)]
 struct Slow {
     base: u32,
+    /// Entry can force Enabled before Look identifies a hidden created actor.
+    pending_enable: bool,
     level: u16,
     all_levels: bool,
     rolls: u8,
@@ -609,6 +644,12 @@ struct Slow {
     /// makes an actor the host created from this very look, a little later, and the host
     /// says a look again only when it changes (#11014). Put on by [`dress_made`].
     worn_waiting: Option<Vec<FormId>>,
+}
+
+impl Slow {
+    fn matches_actor(&self, world: &fnv_sim::World, id: FormId) -> bool {
+        self.base != 0 && world.peek(id).is_some_and(|s| s.base.0 == self.base)
+    }
 }
 
 #[derive(Default)]
@@ -1099,7 +1140,7 @@ fn in_guest_area(world: &fnv_sim::World, children: &HashMap<FormId, Vec<FormId>>
 }
 
 /// The walker may be in a different cell than its stored placement.
-fn actor_in_area(space: u32, pos: [f32; 3], place: Place, feet: [f32; 3]) -> bool {
+pub(super) fn actor_in_area(space: u32, pos: [f32; 3], place: Place, feet: [f32; 3]) -> bool {
     space == super::space_of(place)
         && (matches!(place, Place::Interior(_)) || (pos[0] - feet[0]).hypot(pos[1] - feet[1]) <= REACH)
 }
@@ -1310,7 +1351,7 @@ pub(super) fn replicate(
         if let Some(s) = sim.as_deref_mut().filter(|_| !coop.repl.held.is_empty()) {
             return_held(s, &mut coop.repl);
         }
-        if !coop.repl.shadows.is_empty() || !coop.repl.slow.is_empty() || !coop.repl.held.is_empty() {
+        if coop.repl.linked || !coop.repl.shadows.is_empty() || !coop.repl.slow.is_empty() || !coop.repl.held.is_empty() {
             coop.repl = Repl::default();
         }
         if let Some(p) = phys.as_deref_mut().filter(|p| !p.follow_only.is_empty()) {
@@ -1321,6 +1362,7 @@ pub(super) fn replicate(
         }
         return;
     };
+    coop.repl.linked = true;
     let host = link.is_host();
     let Some(sim) = sim.as_deref_mut() else { return };
     // What this game's physics carries goes to the other players: a guest's to the host,
@@ -1395,7 +1437,7 @@ pub(super) fn replicate(
     }
     let refreshed = std::mem::take(&mut coop.repl.refreshed);
     if !refreshed.is_empty() {
-        for r in super::with_enable_children(sim.refs, refreshed.into_iter().map(FormId).collect()) {
+        for r in super::with_enable_children(&sim.world, refreshed.into_iter().map(FormId).collect()) {
             changed.write(nvf_play::RefChanged::new(r.0));
         }
     }
@@ -1505,8 +1547,7 @@ fn host_side(coop: &mut Coop, sim: &mut nvf_play::sim::SimState, mut script: Opt
         return moved;
     }
     sim.world.set_tracking(true);
-    // Each guest's actor in this world, for the perks it told and the messages and sounds
-    // that are its alone.
+    // Each guest's actor in this world, for messages and sounds that are its alone.
     let actors_of: HashMap<u8, FormId> = coop.peers.iter().filter_map(|(&id, p)| Some((id, p.actor?))).collect();
     // The script effects the host's scripts asked for go to every guest (§7, phase 4).
     let mut summons: Vec<(Effect, Vec<u8>)> = Vec::new();
@@ -1697,16 +1738,6 @@ fn host_side(coop: &mut Coop, sim: &mut nvf_play::sim::SimState, mut script: Opt
                 let _ = link.send_reliable(Some(id), item);
             }
         }
-        // The perks each guest's game told, once its actor is in this world.
-        let told: Vec<u8> = r.perks_in.keys().copied().filter(|id| actors_of.contains_key(id)).collect();
-        for id in told {
-            if let Some(list) = r.perks_in.remove(&id) {
-                let n = g.set_coop_perks(actors_of[&id], &list);
-                info!("replication: player {} holds {n} perks and traits the host knows", id + 1);
-            }
-        }
-        // A guest that left before its actor was made takes its perks with it.
-        r.perks_in.retain(|id, _| coop.peers.contains_key(id));
         for (summon, to) in summons {
             r.effects_sent += 1;
             for &id in &to {
@@ -1833,10 +1864,6 @@ fn host_side(coop: &mut Coop, sim: &mut nvf_play::sim::SimState, mut script: Opt
                         r.impacts_in.push(i);
                     }
                     r.impacts.push((Some(id), i));
-                } else if let Some(perks) = repl::unpack_perks(&item) {
-                    // The perks and traits of a guest's character: the newest list is the
-                    // guest's (its actor takes them once it is in this world).
-                    r.perks_in.insert(id, perks);
                 } else if let Some(effects) = repl::unpack_effects(&item) {
                     // A guest behind its syncing screen: its whole area again,
                     // at a sweep now, and then the answer.
@@ -2298,13 +2325,17 @@ fn guest_side(commands: &mut Commands, coop: &mut Coop, sim: &mut nvf_play::sim:
                 // A host that loaded a save numbers what it creates from there again.
                 r.untold = sim.world.created().map(|(k, _)| k.0).take_while(|k| *k < GUEST_CREATED).collect();
                 r.early_acts.clear();
+                // A pose from the old world must not undo a hide in the new one.
+                // Wait for the new stream's Anim before accepting poses again.
+                coop.npcs.clear();
+                r.slow.clear();
+                r.npc_stream_since = now;
+                coop.streamed_since = None;
+                coop.unheard.clear();
+                r.enabled_heard.clear();
                 r.restart_rests();
                 // Before what it says next, in this same inbox.
                 destruction_restarts(r, sim, script.as_deref_mut());
-                // Its NPCs' attack counts may start again with it.
-                for t in coop.npcs.values_mut() {
-                    t.acts = acts::CopyActs::default();
-                }
                 // Its new run says which bodies are ash or goo now, not which no longer are.
                 let waiting = std::mem::take(&mut r.stages_in);
                 r.piles_in.clear();
@@ -2373,8 +2404,21 @@ fn guest_side(commands: &mut Commands, coop: &mut Coop, sim: &mut nvf_play::sim:
                         // [observed: buckallobill, in game, FNV 1.4.0.525]).
                         if let Value::Enabled { enabled, deleted } = c.value {
                             r.enabled_heard.insert(c.reference, now);
-                            if coop.host_disabled.hear(&mut coop.npcs, c.reference, !super::host_hides(&sim.world, FormId(c.reference), enabled, deleted)) {
+                            let id = FormId(c.reference);
+                            if coop.host_disabled.hear(&mut coop.npcs, c.reference, !super::host_hides(&sim.world, id, enabled, deleted)) {
                                 info!("replication: the host disabled {:#010X}: not followed here any more", c.reference);
+                            }
+                            // A created number can belong to a different actor here. Wait
+                            // for this stream's Look before changing even the world's flag.
+                            if id.is_dynamic() && coop.hidden.contains(&id) {
+                                let s = r.slow.entry(c.reference).or_default();
+                                s.pending_enable = enabled && !deleted && !s.matches_actor(&sim.world, id);
+                                if s.pending_enable {
+                                    continue;
+                                }
+                            }
+                            if enabled && !deleted && super::release_hide(&mut coop.hidden, &mut coop.unheard, id) {
+                                r.refreshed.push(c.reference);
                             }
                         }
                         if let Value::Pose { bones } = &c.value {
@@ -2426,6 +2470,16 @@ fn guest_side(commands: &mut Commands, coop: &mut Coop, sim: &mut nvf_play::sim:
                         let applied = apply_heard(sim, r, &c, residents.as_deref_mut(), commands, locks);
                         if dressing {
                             super::loot::resync(&mut r.loot, sim, c.reference);
+                        }
+                        if matches!(c.value, Value::Look { .. }) {
+                            let id = FormId(c.reference);
+                            let ready = coop.hidden.contains(&id) && r.identifies_actor(&sim.world, id)
+                                && r.slow.get_mut(&c.reference).is_some_and(|s| std::mem::take(&mut s.pending_enable));
+                            if ready && super::release_hide(&mut coop.hidden, &mut coop.unheard, id) {
+                                let enable = Change { reference: c.reference, value: Value::Enabled { enabled: true, deleted: false } };
+                                apply_heard(sim, r, &enable, None, commands, locks);
+                                r.refreshed.push(c.reference);
+                            }
                         }
                         // Nothing was made in its place: what was drawn there goes.
                         if freed && !applied {
@@ -2610,6 +2664,10 @@ fn guest_side(commands: &mut Commands, coop: &mut Coop, sim: &mut nvf_play::sim:
                         continue;
                     }
                     let Some(s) = r.slow.get(&p.reference).filter(|s| s.space != 0) else { continue };
+                    let id = FormId(p.reference);
+                    if id.is_dynamic() && coop.hidden.contains(&id) && !s.matches_actor(&sim.world, id) {
+                        continue;
+                    }
                     let flags = p.flags | if s.dead { npc_flag::DEAD } else { 0 };
                     let n = NpcState {
                         reference: p.reference,
@@ -2704,6 +2762,11 @@ impl Repl {
     /// until then).
     pub(super) fn knows_place_of(&self, r: u32) -> bool {
         self.slow.get(&r).is_some_and(|s| s.space != 0)
+    }
+
+    /// A placed number identifies its actor. A created number needs this stream's Look.
+    pub(super) fn identifies_actor(&self, world: &fnv_sim::World, id: FormId) -> bool {
+        !id.is_dynamic() || self.slow.get(&id.0).is_some_and(|s| s.matches_actor(world, id))
     }
 
     /// A guest: ask the host to send `rf`, and the enable parents that show or hide it,
@@ -2836,7 +2899,7 @@ fn apply_heard(sim: &mut nvf_play::sim::SimState, r: &mut Repl, c: &Change, resi
 /// Whether `reference` is a live temporary clone of this game's own: another game's
 /// reference of the same number is not it (#9436). A retired clone's number is free
 /// (`World::place_as`).
-fn local_clone_ref(world: &fnv_sim::World, reference: u32) -> bool {
+pub(super) fn local_clone_ref(world: &fnv_sim::World, reference: u32) -> bool {
     world.peek(FormId(reference)).is_some_and(|state| is_clone_alias(state.base))
 }
 
@@ -4492,11 +4555,224 @@ fn set_vitals(g: &mut fnv_game::Game, actor: FormId, (health, full, dt, dr, figh
 }
 
 #[cfg(test)]
+#[path = "../../../test-fixtures/remote_hit_records.rs"]
+mod hit_records;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
     fn npc(reference: u32, flags: u8, attacks: u8) -> NpcState {
         NpcState { reference, feet: [0.0; 3], heading: 0.0, pitch: 0.0, flags, weapon: 0, attacks, blocks: 0, furniture: 0, base: 0, level: 0, all_levels: false, rolls: 0, hostile: false, space: 7 }
+    }
+
+    #[test]
+    fn a_hidden_created_actor_needs_a_fresh_live_match() {
+        let mut sim = gun_world();
+        let id = sim.world.place(FormId(PLAYER_BASE), None, [5.0; 3], [0.0; 3], 1).unwrap();
+        sim.world.set_enabled(id, false).unwrap();
+        let mut coop = Coop::new(String::new());
+        coop.hidden.insert(id);
+        coop.unheard.insert(id.0, 1.0);
+        let live = NpcState { base: PLAYER_BASE, feet: [5.0; 3], ..npc(id.0, 0, 0) };
+        for (at, sample) in [
+            (8.0, live),
+            (9.8, NpcState { base: GUN, ..live }),
+            (9.8, NpcState { flags: npc_flag::DEAD, ..live }),
+            (9.8, NpcState { feet: [0.0; 3], ..live }),
+        ] {
+            coop.npcs.entry(id.0).or_default().samples.push_back((at, sample));
+            assert!(restore_hidden(&mut coop, &mut sim.world, vec![], 2.0, 10.0).is_empty());
+            assert!(!sim.world.present(id));
+        }
+        coop.npcs.get_mut(&id.0).unwrap().samples.push_back((9.8, live));
+        assert!(restore_hidden(&mut coop, &mut sim.world, vec![], 9.9, 10.0).is_empty());
+        coop.npcs.get_mut(&id.0).unwrap().samples.push_back((10.0, live));
+        assert_eq!(restore_hidden(&mut coop, &mut sim.world, vec![], 2.0, 10.0), [id]);
+        assert!(sim.world.present(id) && coop.hidden.is_empty() && coop.unheard.is_empty());
+        assert!(restore_hidden(&mut coop, &mut sim.world, vec![], 2.0, 10.1).is_empty());
+    }
+
+    fn linked_coop() -> Coop {
+        let mut coop = Coop::new(String::new());
+        let session = net::Session::host_on(Box::new(crate::coop::tests::NoTransport), Box::new(nvf_coop::seam::SharedSecret::new(7).unwrap()));
+        coop.link = Some(Link::new(session).unwrap());
+        coop
+    }
+
+    fn guest_link() -> Link {
+        let session = Session::join_on(Box::new(crate::coop::tests::NoTransport), Box::new(SharedSecret::new(7).unwrap()), &[], 0, "", 1);
+        Link::new(session).unwrap()
+    }
+
+    #[test]
+    fn a_stream_reset_discards_only_the_old_queued_body_pose() {
+        let mut sim = gun_world();
+        let mut coop = Coop::new(String::new());
+        coop.link = Some(guest_link());
+        let bone = PoseBone::new([5.0; 3], [0.0, 0.0, 0.0, 1.0]);
+        let pose = |reference| {
+            let change = Change { reference, value: Value::Pose { bones: vec![Some(bone)] } };
+            Event::Reliable { id: 0, item: repl::pack_changes(&[change], ITEM).remove(0) }
+        };
+        coop.repl.inbox.extend([pose(11), Event::RelReset { id: 0 }, pose(12)]);
+        let (mut queue, world) = (bevy::ecs::world::CommandQueue::default(), bevy::ecs::world::World::default());
+        guest_side(&mut Commands::new(&mut queue, &world), &mut coop, &mut sim, None, None, (None, None, None), 2.0);
+        let heard: Vec<_> = coop.repl.poses_in.iter().map(|(&id, p)| (id, p.bones.clone())).collect();
+        assert_eq!(heard, [(12, vec![Some(bone)])]);
+    }
+
+    #[test]
+    fn a_restarted_stream_can_release_a_hide_without_a_pose() {
+        let mut sim = gun_world();
+        let id = sim.world.place(FormId(PLAYER_BASE), None, [5.0; 3], [0.0; 3], 1).unwrap();
+        sim.world.set_enabled(id, false).unwrap();
+        let mut coop = linked_coop();
+        coop.hidden.insert(id);
+        coop.streamed_since = Some((7, 0.0));
+        coop.unheard.insert(id.0, 0.0);
+        coop.npcs.entry(id.0).or_default().samples.push_back((0.9, npc(id.0, 0, 0)));
+        coop.repl.slow.insert(id.0, Slow { space: 7, base: PLAYER_BASE, ..Default::default() });
+        coop.repl.inbox.push(Event::RelReset { id: 0 });
+        let (mut queue, world) = (bevy::ecs::world::CommandQueue::default(), bevy::ecs::world::World::default());
+        let mut commands = Commands::new(&mut queue, &world);
+        coop.repl.inbox.extend(says(id, &[THERE, THERE]).into_iter().map(|item| Event::Reliable { id: 0, item }));
+        guest_side(&mut commands, &mut coop, &mut sim, None, None, (None, None, None), 1.0);
+        assert!(coop.npcs.is_empty() && coop.streamed_since.is_none() && coop.unheard.is_empty());
+        assert!(!sim.world.present(id) && coop.hidden.contains(&id) && coop.repl.refreshed.is_empty(), "the old Look cannot identify it");
+        coop.repl.inbox.extend(says(id, &[actor_look(PLAYER_BASE)]).into_iter().map(|item| Event::Reliable { id: 0, item }));
+        guest_side(&mut commands, &mut coop, &mut sim, None, None, (None, None, None), 1.1);
+        assert!(sim.world.present(id) && coop.hidden.is_empty());
+        assert_eq!(coop.repl.refreshed, [id.0]);
+    }
+
+    fn actor_look(base: u32) -> Value {
+        Value::Look { base, level: 1, all_levels: false, rolls: 0, worn: vec![] }
+    }
+
+    #[test]
+    fn a_forced_enable_cannot_reveal_a_different_created_actor() {
+        let mut guest = guest_of_an_older_run(&[(TWICE, PERSON)]);
+        guest.resource_mut::<nvf_play::sim::SimState>().world.set_enabled(TWICE, false).unwrap();
+        guest.resource_mut::<Coop>().hidden.insert(TWICE);
+        let mut host = gun_world();
+        let feet = [5.0; 3];
+        host.world.place_as(TWICE, FormId(PLAYER_BASE), None, feet, [0.0; 3]).unwrap();
+        // As on entry: the forced world values precede Life, Anim and Look.
+        let forced = guest_changes(&mut Shadow::default(), &[TWICE], &BTreeSet::from([TWICE.0]),
+            |id| world_values(&host.world, id, false, LockRule::Own), |id, value| is_authored(&host.world, id, value, LockRule::Own));
+        let pose = ActorPose { reference: TWICE.0, feet, heading: 0.0, pitch: 0.0, flags: 0, attacks: 0, blocks: 0 };
+        for base in [PLAYER_BASE, PERSON] {
+            hear(&mut guest, false, repl::pack_changes(&forced, ITEM));
+            assert!(!state(&guest, TWICE).unwrap().enabled());
+            let anim = Value::Anim { furniture: 0, weapon: 0, hostile: false, space: 7 };
+            hear(&mut guest, false, says(TWICE, &[Value::Life { dead: false }, anim, actor_look(base)]));
+            guest.resource_mut::<Coop>().repl.inbox.push(Event::Actors { ms: 10, here_ms: 20, poses: vec![pose] });
+            hear(&mut guest, false, vec![]);
+            let coop = guest.resource::<Coop>();
+            let same = base == PERSON;
+            assert_eq!(state(&guest, TWICE).unwrap().enabled(), same);
+            assert_eq!(coop.hidden.contains(&TWICE), !same);
+            assert_eq!(coop.repl.identifies_actor(&guest.resource::<nvf_play::sim::SimState>().world, TWICE), same);
+            assert_eq!(coop.npcs.contains_key(&TWICE.0), same);
+            assert_eq!(coop.repl.refreshed.len(), usize::from(same));
+        }
+    }
+
+    #[test]
+    fn a_placed_actor_needs_no_look_for_an_enable() {
+        let id = FormId(101);
+        let mut actor = placed_in(id.0, 7, true, None);
+        actor.sig = *b"ACHR";
+        actor.base = FormId(PLAYER_BASE);
+        let mut table = fnv_sim::RefTable::default();
+        table.refs.insert(id, actor);
+        let forms = gun_world().forms;
+        let refs = Box::leak(Box::new(table));
+        let mut sim = nvf_play::sim::SimState { forms, refs, world: fnv_sim::World::new(forms, refs, Default::default()) };
+        let mut coop = linked_coop();
+        coop.hidden.insert(id);
+        coop.repl.inbox.extend(says(id, &[THERE]).into_iter().map(|item| Event::Reliable { id: 0, item }));
+        let (mut queue, world) = (bevy::ecs::world::CommandQueue::default(), bevy::ecs::world::World::default());
+        guest_side(&mut Commands::new(&mut queue, &world), &mut coop, &mut sim, None, None, (None, None, None), 1.0);
+        assert!(sim.world.present(id) && coop.hidden.is_empty());
+        assert_eq!(coop.repl.refreshed, [id.0]);
+    }
+
+    #[test]
+    fn a_newer_disable_or_restart_cancels_a_waiting_enable() {
+        for restart in [false, true] {
+            let mut guest = guest_of_an_older_run(&[(TWICE, PERSON)]);
+            guest.resource_mut::<nvf_play::sim::SimState>().world.set_enabled(TWICE, false).unwrap();
+            guest.resource_mut::<Coop>().hidden.insert(TWICE);
+            hear(&mut guest, false, says(TWICE, &[THERE]));
+            if !restart {
+                hear(&mut guest, false, says(TWICE, &[Value::Enabled { enabled: false, deleted: false }]));
+            }
+            hear(&mut guest, restart, says(TWICE, &[actor_look(PERSON)]));
+            assert!(!state(&guest, TWICE).unwrap().enabled() && guest.resource::<Coop>().hidden.contains(&TWICE));
+            hear(&mut guest, false, says(TWICE, &[THERE]));
+            assert!(state(&guest, TWICE).unwrap().enabled(), "already identified on this stream");
+            assert_eq!(guest.resource::<Coop>().repl.refreshed, [TWICE.0]);
+        }
+    }
+
+    #[test]
+    fn disconnect_after_a_reset_forgets_the_old_stream_start() {
+        let mut coop = Coop::new(String::new());
+        coop.link = Some(guest_link());
+        coop.repl.slow.insert(57, Slow { space: 7, ..default() });
+        coop.repl.inbox.push(Event::RelReset { id: 0 });
+        let mut app = App::new();
+        app.insert_resource(coop).insert_resource(gun_world()).init_resource::<Time>()
+            .insert_resource(nvf_play::save::SoloBase(None))
+            .add_message::<nvf_play::RefRepose>().add_message::<nvf_play::RefChanged>()
+            .add_systems(Update, replicate);
+        app.world_mut().resource_mut::<Time>().advance_by(std::time::Duration::from_secs(10));
+        app.update();
+        let r = &app.world().resource::<Coop>().repl;
+        assert!(r.slow.is_empty() && r.npc_stream_since == 10.0);
+        app.world_mut().resource_mut::<Coop>().stop_joining();
+        app.update();
+        assert_eq!(app.world().resource::<Coop>().repl.npc_stream_since, 0.0);
+    }
+
+    #[test]
+    fn a_same_place_stream_restart_waits_for_the_host_then_each_missing_actor() {
+        let mut sim = gun_world();
+        let feet = [5.0; 3];
+        let late = sim.world.place(FormId(PLAYER_BASE), None, feet, [0.0; 3], 1).unwrap();
+        let absent = sim.world.place(FormId(PLAYER_BASE), None, feet, [0.0; 3], 1).unwrap();
+        let drawn = [(late.0, feet), (absent.0, feet)];
+        let mut coop = linked_coop();
+        let here = Place::Exterior(7);
+        coop.host = Some(PlayerState::at(here, feet, 0.0));
+        coop.host_place = Some((here, 0.0));
+        coop.unheard.insert(absent.0, 9.0);
+        coop.repl.inbox.push(Event::RelReset { id: 0 });
+        let (mut queue, world) = (bevy::ecs::world::CommandQueue::default(), bevy::ecs::world::World::default());
+        guest_side(&mut Commands::new(&mut queue, &world), &mut coop, &mut sim, None, None, (None, None, None), 10.0);
+        assert_eq!(coop.host_place, Some((here, 0.0)));
+        assert!(coop.unheard.is_empty());
+
+        // Another NPC arrives at once. Only the host radius covers these two.
+        let mut tick = |coop: &mut Coop, now| {
+            coop.npcs.entry(1).or_default().heard(now, NpcState { feet, ..npc(1, 0, 0) });
+            let host = host_hide_centre(coop, coop.host_place.map(|(_, since)| since), now);
+            let heard = coop.npcs.keys().copied().collect();
+            let missing = not_in_hosts_world(&drawn, &heard, [host, None], Some((here, feet)), |_| false);
+            hide_unheard(coop, &mut sim.world, missing, now)
+        };
+        assert!(tick(&mut coop, 10.0).is_empty());
+        assert!(tick(&mut coop, 12.99).is_empty() && coop.unheard.is_empty());
+        assert!(tick(&mut coop, 13.0).is_empty());
+        assert_eq!(coop.unheard, HashMap::from([(late.0, 13.0), (absent.0, 13.0)]));
+        coop.npcs.entry(late.0).or_default().heard(14.0, NpcState { feet, base: PLAYER_BASE, ..npc(late.0, 0, 0) });
+        assert!(tick(&mut coop, 14.0).is_empty() && !coop.unheard.contains_key(&late.0));
+        assert!(tick(&mut coop, 15.99).is_empty());
+        assert_eq!(tick(&mut coop, 16.0), [absent]);
+        assert!(sim.world.present(late) && !sim.world.present(absent));
+        assert!(host_hide_centre(&coop, Some(15.0), 16.0).is_none(), "a later place change also restarts the wait");
     }
 
     /// A fighter standing still is told as often as one on the move, so the guest does not
@@ -6483,17 +6759,37 @@ mod tests {
     const PLATE: u32 = 0x0010_0010;
     const SHELF_BOX: u32 = 0x0010_0011;
     const CRATE_REF: u32 = 0x0010_0012;
+    const SAFE: u32 = 0x0010_0013;
 
     fn shared_world() -> nvf_play::sim::SimState {
+        loot_world(false)
+    }
+
+    const NEIGHBOUR: u32 = SAFE + 1;
+
+    /// An item with a script and no quest flag.
+    const SCRIPTED: u32 = 0x34;
+
+    fn loot_world(respawns: bool) -> nvf_play::sim::SimState {
+        use fnv_sim::clock::{GAME_DAY, GAME_DAYS_PASSED, GAME_HOUR, GAME_MONTH, GAME_YEAR};
         let mut forms = fnv_sim::forms::FormStore::default();
         let item = fnv_sim::forms::BaseData::Item(fnv_sim::forms::Item { kind: fnv_sim::forms::ItemKind::Misc, value: Some(1), money: None, auto_worth: None, weight: Some(0.5), slots: None, projectile: None, health: None, non_playable: false, cant_drop: false, armor_class: Default::default(), power_armor: false, armor_dr: None, armor_dt: None, weapon_damage: None, weight_mods: [0.0; 3], drawable: false, not_for_npcs: false, thrown: false, quest_item: false, icon: None, placed_count: None, teaches: None, cant_be_taken: false, modulates_voice: false, weapon_traits: None });
+        forms.zones.insert(FormId(0x350), default());
+        let calendar = [(GAME_YEAR, 2281.0), (GAME_MONTH, 9.0), (GAME_DAY, 18.0), (GAME_HOUR, 12.0), (GAME_DAYS_PASSED, 10.0)];
+        for (id, (name, value)) in (0x200u32..).zip(calendar) {
+            forms.edids.insert(name.to_ascii_lowercase(), FormId(id));
+            forms.globals.insert(FormId(id), value);
+        }
+        let entries = if respawns { vec![fnv_sim::forms::Entry::new(FormId(0x30), 3)] } else { Vec::new() };
+        let safe = fnv_sim::forms::BaseData::Container(fnv_sim::forms::Container { respawns, entries });
         let player = fnv_sim::forms::BaseData::Actor(fnv_sim::forms::ActorBase { entries: Vec::new(), attributes: None });
-        for (id, sig, data) in [(0x30u32, *b"MISC", item), (0x31, *b"ACTI", fnv_sim::forms::BaseData::Activator), (PLAYER_BASE, *b"NPC_", player)] {
-            forms.bases.insert(FormId(id), fnv_sim::forms::BaseForm { id: FormId(id), sig, edid: None, name: None, script: None, prompt: None, voice_filter: false, data });
+        for (id, sig, data) in [(0x30u32, *b"MISC", item.clone()), (0x33, *b"MISC", item.clone()), (SCRIPTED, *b"MISC", item), (0x31, *b"ACTI", fnv_sim::forms::BaseData::Activator), (0x32, *b"CONT", safe), (PLAYER_BASE, *b"NPC_", player)] {
+            forms.bases.insert(FormId(id), fnv_sim::forms::BaseForm { id: FormId(id), sig, edid: None, name: Some(format!("Item {id}")), script: (id == SCRIPTED).then_some(FormId(0x360)), prompt: None, voice_filter: false, data });
             forms.sigs.insert(FormId(id), sig);
         }
         let mut refs = fnv_sim::RefTable::default();
-        for (id, base, x) in [(PLATE, 0x30, 100.0), (SHELF_BOX, 0x30, 120.0), (CRATE_REF, 0x31, 100.0)] {
+        refs.cell_zones.insert(FormId(WORLD_CELL), FormId(0x350));
+        for (id, base, x) in [(PLATE, 0x30, 100.0), (SHELF_BOX, 0x30, 120.0), (CRATE_REF, 0x31, 100.0), (SAFE, 0x32, 80.0)] {
             refs.refs.insert(
                 FormId(id),
                 fnv_sim::refs::PlacedRef {
@@ -6505,6 +6801,12 @@ mod tests {
                     prompt: None, radiation: None, radius: None, encounter_zone: None, level_modifier: None, map_marker: None, radio: None,
                 },
             );
+        }
+        if respawns {
+            let mut other = refs.get(FormId(SAFE)).unwrap().clone();
+            other.id = FormId(NEIGHBOUR);
+            refs.refs.insert(other.id, other);
+            refs.by_cell.insert(FormId(WORLD_CELL), vec![FormId(SAFE), FormId(NEIGHBOUR)]);
         }
         let (forms, refs) = (Box::leak(Box::new(forms)), Box::leak(Box::new(refs)));
         nvf_play::sim::SimState { forms, refs, world: fnv_sim::World::new(forms, refs, fnv_sim::SimConfig::default()) }
@@ -6522,6 +6824,768 @@ mod tests {
         }
         queue.apply(&mut bevy_world);
         guest.world.peek(FormId(reference)).is_some_and(|s| s.deleted())
+    }
+
+    fn private_visit(record: serde_json::Value, stable: bool, quest: bool, carried: bool, shared: bool) -> App {
+        visit_world(record, stable, quest, carried, Some(shared), false)
+    }
+
+    fn visit_world(record: serde_json::Value, stable: bool, quest: bool, carried: bool, shared: Option<bool>, respawns: bool) -> App {
+        visit_stocked(record, stable, quest, carried, shared, respawns, [0, 0])
+    }
+
+    /// `scripted`: how many of [`SCRIPTED`] the safe holds in the guest's own game, and how many
+    /// when the guest arrives.
+    fn visit_stocked(record: serde_json::Value, stable: bool, quest: bool, carried: bool, shared: Option<bool>, respawns: bool, scripted: [i32; 2]) -> App {
+        use nvf_play::save::Solo;
+
+        let mut sim = loot_world(respawns);
+        let safe = FormId(SAFE);
+        let item = FormId(0x30);
+        sim.world.set_quest_object(item, quest);
+        sim.world.set_cell_detached_at(FormId(WORLD_CELL), 0.25);
+        if carried {
+            sim.world.get(FormId::PLAYER_REF).unwrap().inventory = Some(fnv_sim::inventory::Inventory::new());
+            sim.world.add_item(FormId::PLAYER_REF, item, 1).unwrap();
+            sim.world.add_item(FormId::PLAYER_REF, FormId(SCRIPTED), 1).unwrap();
+        }
+        if respawns {
+            assert_eq!(sim.world.item_count(safe, item).unwrap(), 3);
+            sim.world.remove_item(FormId(NEIGHBOUR), item, 3).unwrap();
+        } else if stable {
+            sim.world.add_item(safe, item, 3).unwrap();
+        }
+        if scripted[0] > 0 {
+            sim.world.add_item(safe, FormId(SCRIPTED), scripted[0]).unwrap();
+        }
+        let frozen = fnv_sim::World::restore(sim.forms, sim.refs, &sim.world.snapshot()).unwrap();
+        let game = crate::outfits::tests::game(frozen).snapshot();
+        assert_eq!(game.sim.refs.contains_key(&safe), stable);
+        let solo = Solo { game, engine: default(), header: fnv_save::SaveHeader::new(fnv_save::SaveKind::Auto) };
+        // The stream materializes the safe before the first private restore.
+        let mut host = shared_world();
+        host.world.get(safe).unwrap();
+        taken_there(&mut host, &mut sim, SAFE, false);
+        assert!(sim.world.peek(safe).is_some());
+        sim.world.add_item(safe, FormId(0x33), 2).unwrap();
+        match scripted[1] - scripted[0] {
+            0 => {}
+            n @ 1.. => {
+                sim.world.add_item(safe, FormId(SCRIPTED), n).unwrap();
+            }
+            n => assert_eq!(sim.world.remove_item(safe, FormId(SCRIPTED), -n).unwrap(), -n),
+        }
+        join_visit(sim, solo, record, shared, respawns)
+    }
+
+    fn join_visit(sim: nvf_play::sim::SimState, solo: nvf_play::save::Solo, record: serde_json::Value, shared: Option<bool>, respawns: bool) -> App {
+        use nvf_play::coop_progress::{CoopProgress, Role};
+        use nvf_play::lobby_settings::LobbySettings;
+        use nvf_play::save::{remember_guest_loot, GuestLoot, SoloBase};
+
+        let mut lobby = LobbySettings::default();
+        lobby.set_host(shared.map(|on| vec![("shared-loot".into(), (if on { "1" } else { "0" }).into())]));
+        let mut app = App::new();
+        app.insert_resource(sim)
+            .insert_resource(serde_json::from_value::<GuestLoot>(record).unwrap())
+            .insert_resource(lobby)
+            .insert_resource(SoloBase(Some(Box::new(solo))))
+            .insert_resource(CoopProgress { role: Role::Guest, loot_peer: Some("peer".into()), host_clock: respawns, ..default() })
+            .add_message::<nvf_play::RefChanged>()
+            .add_message::<nvf_play::crime::ItemsTaken>()
+            .add_systems(Update, remember_guest_loot);
+        app.update();
+        assert_eq!(app.world().resource::<nvf_play::sim::SimState>().world.detached_since(FormId(WORLD_CELL)), Some(0.25));
+        app
+    }
+
+    fn return_to_safe(record: serde_json::Value) -> App {
+        visit_world(record, true, false, false, Some(false), true)
+    }
+
+    fn save_visit(app: &App) -> serde_json::Value {
+        serde_json::to_value(app.world().resource::<nvf_play::save::GuestLoot>()).unwrap()
+    }
+
+    fn take_from_safe(app: &mut App, item: FormId, count: i32) {
+        let w = app.world_mut();
+        let safe = FormId(SAFE);
+        assert_eq!(w.resource_mut::<nvf_play::sim::SimState>().world.remove_item(safe, item, count).unwrap(), count);
+        w.write_message(nvf_play::crime::ItemsTaken { container: safe, items: vec![(item, count)] });
+        app.update();
+    }
+
+    #[test]
+    fn two_returns_keep_only_the_looted_safe_until_a_real_absence() {
+        use nvf_play::sim::SimState;
+        let (safe, other, cell, item) = (FormId(SAFE), FormId(NEIGHBOUR), FormId(WORLD_CELL), FormId(0x30));
+        let mut app = return_to_safe(serde_json::json!({"visits": {}}));
+        app.world_mut().resource_mut::<SimState>().world.attach_cell(cell).unwrap();
+        // Arriving and looting are different frames: a take in the frame of a refill counts
+        // only when it comes through the menu.
+        app.update();
+        take_from_safe(&mut app, item, 3);
+        for _ in 0..2 {
+            app = return_to_safe(save_visit(&app));
+            {
+                let mut sim = app.world_mut().resource_mut::<SimState>();
+                assert_eq!(sim.world.item_count(other, item).unwrap(), 0);
+                assert_eq!(sim.world.attach_cell(cell).unwrap(), vec![other]);
+                assert_eq!(sim.world.item_count(safe, item).unwrap(), 0);
+                assert_eq!(sim.world.item_count(other, item).unwrap(), 3);
+            }
+            app.update();
+        }
+        {
+            let mut sim = app.world_mut().resource_mut::<SimState>();
+            sim.world.detach_cell(cell).unwrap();
+            sim.world.advance_hours(72.0).unwrap();
+            assert!(sim.world.attach_cell(cell).unwrap().contains(&safe));
+            assert_eq!(sim.world.item_count(safe, item).unwrap(), 3);
+        }
+        app.update();
+        assert!(save_visit(&app)["visits"].get("peer").is_none());
+        take_from_safe(&mut app, item, 1);
+        assert_eq!(save_visit(&app)["visits"]["peer"]["containers"][safe.to_string()]["least"][item.to_string()], 2);
+    }
+
+    #[test]
+    fn time_in_a_loaded_cell_does_not_erase_the_first_take() {
+        use nvf_play::sim::SimState;
+        let (safe, cell, item) = (FormId(SAFE), FormId(WORLD_CELL), FormId(0x30));
+        let mut app = return_to_safe(serde_json::json!({"visits": {}}));
+        // Start with no reset due so the second stack stays in the safe.
+        {
+            let mut sim = app.world_mut().resource_mut::<SimState>();
+            sim.world.set_cell_detached_at(cell, 9.0);
+            assert!(sim.world.attach_cell(cell).unwrap().is_empty());
+        }
+        take_from_safe(&mut app, item, 3);
+        app.world_mut().resource_mut::<SimState>().world.advance_hours(96.0).unwrap();
+        take_from_safe(&mut app, FormId(0x33), 1);
+        let saved = save_visit(&app);
+        let entry = &saved["visits"]["peer"]["containers"][safe.to_string()];
+        assert_eq!(entry["day"], 14.0);
+        assert_eq!(entry["least"][item.to_string()], 0);
+        assert_eq!(entry["least"]["0x00000033"], 1);
+        app = return_to_safe(saved);
+        let mut sim = app.world_mut().resource_mut::<SimState>();
+        sim.world.advance_hours(96.0).unwrap();
+        sim.world.attach_cell(cell).unwrap();
+        assert_eq!(sim.world.item_count(safe, item).unwrap(), 0);
+        assert_eq!(sim.world.item_count(safe, FormId(0x33)).unwrap(), 1);
+    }
+
+    #[test]
+    fn scripted_reset_and_expired_first_entry_can_refill_guest_loot() {
+        use nvf_play::sim::SimState;
+        for scripted in [false, true] {
+            let mut record = empty_safe(0, serde_json::json!({}));
+            record["visits"]["peer"]["containers"][FormId(SAFE).to_string()]["day"] = 10.0.into();
+            let mut app = return_to_safe(record);
+            let mut sim = app.world_mut().resource_mut::<SimState>();
+            let cell = FormId(WORLD_CELL);
+            assert_eq!(sim.world.item_count(FormId(SAFE), FormId(0x30)).unwrap(), 0);
+            let reset = if scripted {
+                sim.world.reset_containers(cell)
+            } else {
+                sim.world.advance_hours(72.0).unwrap();
+                sim.world.attach_cell(cell).unwrap()
+            };
+            assert!(reset.contains(&FormId(SAFE)));
+        }
+    }
+
+    fn empty_safe(limit: i32, left: serde_json::Value) -> serde_json::Value {
+        serde_json::json!({"visits": {"peer": {
+            "loose": [FormId(PLATE)],
+            "containers": {(FormId(SAFE).to_string()): {"day": 1.0, "left": left, "least": {"0x00000030": limit}}}
+        }}})
+    }
+
+    #[test]
+    fn frozen_roll_decides_whether_to_replace_a_streamed_safe() {
+        for stable in [false, true] {
+            let mut app = private_visit(empty_safe(0, serde_json::json!({})), stable, false, false, false);
+            let mut sim = app.world_mut().resource_mut::<nvf_play::sim::SimState>();
+            let mut host = shared_world();
+            let mut other = shared_world();
+            assert!(taken_there(&mut host, &mut sim, PLATE, false));
+            assert!(!taken_there(&mut host, &mut other, PLATE, false));
+            assert_eq!(sim.world.item_count(FormId(SAFE), FormId(0x30)).unwrap(), 0);
+            assert_eq!(sim.world.item_count(FormId(SAFE), FormId(0x33)).unwrap(), if stable { 2 } else { 0 });
+        }
+    }
+
+    #[test]
+    fn private_refills_survive_a_switch_or_disconnect_in_the_same_frame() {
+        use nvf_play::coop_progress::{CoopProgress, Role};
+        use nvf_play::lobby_settings::LobbySettings;
+        use nvf_play::sim::SimState;
+        for disconnect in [false, true] {
+            let mut app = private_visit(empty_safe(0, serde_json::json!({})), true, false, false, false);
+            let w = app.world_mut();
+            assert!(w.resource_mut::<SimState>().world.reset_inventory(FormId(SAFE)).unwrap());
+            if disconnect {
+                w.resource_mut::<CoopProgress>().role = Role::Solo;
+            } else {
+                w.resource_mut::<LobbySettings>().set_host(Some(vec![("shared-loot".into(), "1".into())]));
+            }
+            app.update();
+            let saved = save_visit(&app);
+            assert_eq!(saved["visits"]["peer"]["containers"], serde_json::json!({}));
+            assert_eq!(saved["visits"]["peer"]["loose"], serde_json::json!([FormId(PLATE)]));
+        }
+    }
+
+    #[test]
+    fn guest_expiry_respects_the_session_never_resets_flag() {
+        use nvf_play::lobby_settings::LobbySettings;
+        use nvf_play::sim::SimState;
+        for never in [false, true] {
+            let mut app = visit_world(empty_safe(0, serde_json::json!({})), true, false, false, None, true);
+            let mut scripts = nvf_play::script::ScriptState::over_plugins(&[]);
+            scripts.rt.as_mut().unwrap().game.other.zone_changes.entry(FormId(0x350)).or_default().never_resets = Some(never);
+            app.insert_resource(scripts);
+            app.world_mut().resource_mut::<LobbySettings>().set_host(Some(vec![(loot::KEY.into(), "0".into())]));
+            app.update();
+            let mut sim = app.world_mut().resource_mut::<SimState>();
+            assert_eq!(sim.world.item_count(FormId(SAFE), FormId(0x30)), Ok(if never { 0 } else { 3 }));
+        }
+    }
+
+    #[test]
+    fn a_refill_separates_takes_on_opposite_sides_of_it_in_one_frame() {
+        use nvf_play::crime::ItemsTaken;
+        use nvf_play::sim::SimState;
+        let (safe, item, old) = (FormId(SAFE), FormId(0x30), FormId(0x33));
+        for take_again in [false, true] {
+            let mut app = return_to_safe(serde_json::json!({"visits": {}}));
+            let w = app.world_mut();
+            let mut sim = w.resource_mut::<SimState>();
+            assert_eq!(sim.world.remove_item(safe, old, 2), Ok(2));
+            let before = ItemsTaken { container: safe, items: vec![(old, 2)] };
+            assert!(sim.world.reset_inventory(safe).unwrap());
+            let after = take_again.then(|| {
+                use nvf_play::menu::model::{Command, MenuModel};
+                sim.world.get(FormId::PLAYER_REF).unwrap().inventory = Some(fnv_sim::inventory::Inventory::new());
+                let mut menu = MenuModel::open_container(&mut sim.world, safe).unwrap();
+                let result = menu.apply(&mut sim.world, Command::One);
+                assert_eq!(result.taken, vec![(item, 1)]);
+                ItemsTaken { container: safe, items: result.taken }
+            });
+            w.write_message(before);
+            if let Some(t) = after {
+                w.write_message(t);
+            }
+            app.update();
+            let saved = save_visit(&app);
+            if take_again {
+                assert_eq!(saved["visits"]["peer"]["containers"][safe.to_string()]["least"], serde_json::json!({"0x00000030": 2}));
+            } else {
+                assert!(saved["visits"].get("peer").is_none());
+            }
+        }
+    }
+
+    #[test]
+    fn reset_inventory_cancels_only_its_own_first_attachment_guard() {
+        use nvf_play::sim::SimState;
+        let (safe, cell) = (FormId(SAFE), FormId(WORLD_CELL));
+        let mut app = return_to_safe(serde_json::json!({"visits": {}}));
+        take_from_safe(&mut app, FormId(0x30), 1);
+        let mut sim = app.world_mut().resource_mut::<SimState>();
+        let other = FormId(NEIGHBOUR);
+        sim.world.keep_guest_container(cell, other);
+        assert!(sim.world.reset_inventory(safe).unwrap());
+        sim.world.add_item(safe, FormId(0x33), 1).unwrap();
+        assert_eq!(sim.world.attach_cell(cell).unwrap(), vec![safe]);
+        assert_eq!(sim.world.item_count(safe, FormId(0x33)), Ok(0));
+        assert_eq!(sim.world.item_count(other, FormId(0x30)), Ok(0));
+    }
+
+    #[test]
+    fn a_take_before_first_attachment_survives_and_a_repeat_does_not_redate_it() {
+        use nvf_play::sim::SimState;
+        let (safe, cell, item) = (FormId(SAFE), FormId(WORLD_CELL), FormId(0x30));
+        let mut app = return_to_safe(serde_json::json!({"visits": {}}));
+        take_from_safe(&mut app, item, 2);
+        let saved = save_visit(&app);
+        {
+            let mut sim = app.world_mut().resource_mut::<SimState>();
+            assert_eq!(sim.world.attach_cell(cell).unwrap(), vec![FormId(NEIGHBOUR)]);
+            assert_eq!(sim.world.item_count(safe, item), Ok(1));
+            sim.world.advance_hours(24.0).unwrap();
+        }
+        app.world_mut().write_message(nvf_play::crime::ItemsTaken { container: safe, items: vec![(item, 2)] });
+        app.update();
+        assert_eq!(save_visit(&app), saved);
+    }
+
+    #[test]
+    fn resetting_one_inventory_forgets_only_that_take() {
+        let mut app = private_visit(empty_safe(0, serde_json::json!({})), true, false, false, false);
+        assert!(app.world_mut().resource_mut::<nvf_play::sim::SimState>().world.reset_inventory(FormId(SAFE)).unwrap());
+        app.update();
+        let saved = save_visit(&app);
+        assert_eq!(saved["visits"]["peer"]["containers"], serde_json::json!({}));
+        assert_eq!(saved["visits"]["peer"]["loose"], serde_json::json!([FormId(PLATE)]));
+    }
+
+    #[test]
+    fn address_visits_do_not_borrow_another_peers_history() {
+        let mut record = empty_safe(0, serde_json::json!({}));
+        let other = record["visits"]["peer"].take();
+        record["visits"] = serde_json::json!({"other": other});
+        let mut app = private_visit(record, false, false, false, false);
+        let mut sim = app.world_mut().resource_mut::<nvf_play::sim::SimState>();
+        assert!(!sim.world.peek(FormId(PLATE)).is_some_and(|s| s.deleted()));
+        assert_eq!(sim.world.item_count(FormId(SAFE), FormId(0x33)).unwrap(), 2);
+    }
+
+    #[test]
+    fn guest_stack_limit_accepts_exactly_a_million() {
+        for (count, expected) in [(1_000_000, 1_000_000), (1_000_001, 2)] {
+            let record = empty_safe(0, serde_json::json!({"0x00000033": count}));
+            let mut app = private_visit(record, false, false, false, false);
+            let mut sim = app.world_mut().resource_mut::<nvf_play::sim::SimState>();
+            assert_eq!(sim.world.item_count(FormId(SAFE), FormId(0x33)).unwrap(), expected);
+        }
+    }
+
+    #[test]
+    fn corrupt_history_never_partly_clears_a_safe() {
+        for (stable, limit, left) in [
+            (true, i32::MIN, serde_json::json!({})),
+            (false, 0, serde_json::json!({"0x00000030": -1})),
+            (false, 0, serde_json::json!({"0x00000030": i32::MAX})),
+            (false, 0, serde_json::json!({"0x00000031": 1})),
+            (false, 0, serde_json::json!({"0x00009999": 1})),
+        ] {
+            let mut app = private_visit(empty_safe(limit, left), stable, false, false, false);
+            let mut sim = app.world_mut().resource_mut::<nvf_play::sim::SimState>();
+            assert_eq!(sim.world.item_count(FormId(SAFE), FormId(0x33)).unwrap(), 2);
+            assert_eq!(sim.world.item_count(FormId(SAFE), FormId(0x30)).unwrap(), if stable { 3 } else { 0 });
+        }
+    }
+
+    #[test]
+    fn uncarried_quest_gear_remains_reachable_at_both_kinds_of_source() {
+        for (stable, carried, count) in [(true, false, 3), (false, false, 1), (true, true, 0), (false, true, 0)] {
+            let mut app = private_visit(empty_safe(0, serde_json::json!({})), stable, true, carried, false);
+            let mut sim = app.world_mut().resource_mut::<nvf_play::sim::SimState>();
+            assert_eq!(sim.world.peek(FormId(PLATE)).is_some_and(|s| s.deleted()), carried);
+            assert_eq!(sim.world.item_count(FormId(SAFE), FormId(0x30)).unwrap(), count);
+        }
+    }
+
+    /// Put into the safe, taken out and sold: no visit after that finds a copy.
+    #[test]
+    fn a_scripted_item_put_in_and_taken_out_never_comes_back() {
+        use nvf_play::sim::SimState;
+        let (safe, scripted) = (FormId(SAFE), FormId(SCRIPTED));
+        for stable in [false, true] {
+            let mut app = private_visit(serde_json::json!({"visits": {}}), stable, false, false, false);
+            app.world_mut().resource_mut::<SimState>().world.add_item(safe, scripted, 1).unwrap();
+            take_from_safe(&mut app, scripted, 1);
+            assert_eq!(save_visit(&app)["visits"]["peer"]["containers"][safe.to_string()]["least"][scripted.to_string()], 0);
+            for visit in 0..3 {
+                app = private_visit(save_visit(&app), stable, false, false, false);
+                let held = app.world_mut().resource_mut::<SimState>().world.item_count(safe, scripted).unwrap();
+                assert_eq!(held, 0, "stable {stable}, visit {visit}");
+            }
+        }
+    }
+
+    /// A quest item is recovered from the same steps, on each visit without it.
+    #[test]
+    fn a_quest_item_comes_back_to_a_container_that_never_had_one() {
+        use nvf_play::sim::SimState;
+        let (safe, item) = (FormId(SAFE), FormId(0x30));
+        let mut app = private_visit(serde_json::json!({"visits": {}}), false, true, false, false);
+        app.world_mut().resource_mut::<SimState>().world.add_item(safe, item, 1).unwrap();
+        take_from_safe(&mut app, item, 1);
+        for _ in 0..2 {
+            app = private_visit(save_visit(&app), false, true, false, false);
+            assert_eq!(app.world_mut().resource_mut::<SimState>().world.item_count(safe, item).unwrap(), 1);
+        }
+    }
+
+    /// One comes back where the guest's own game or the new roll had it, however many were
+    /// taken, and none while the guest still carries it.
+    #[test]
+    fn a_scripted_item_the_container_had_comes_back_once() {
+        use nvf_play::sim::SimState;
+        let (safe, scripted) = (FormId(SAFE), FormId(SCRIPTED));
+        for (stable, stock, back) in [
+            (true, [1, 1], 1),
+            (true, [3, 3], 1),
+            (true, [1, 0], 1),
+            (false, [0, 1], 1),
+            (false, [0, 3], 1),
+            (false, [0, 0], 0),
+        ] {
+            let mut record = empty_safe(0, serde_json::json!({}));
+            record["visits"]["peer"]["containers"][safe.to_string()]["least"][scripted.to_string()] = 0.into();
+            for carried in [false, true] {
+                let mut app = visit_stocked(record.clone(), stable, false, carried, Some(false), false, stock);
+                let mut sim = app.world_mut().resource_mut::<SimState>();
+                let expected = if carried { 0 } else { back };
+                assert_eq!(sim.world.item_count(safe, scripted).unwrap(), expected, "stable {stable}, stock {stock:?}, carried {carried}");
+                // The plain item taken beside it stays taken.
+                assert_eq!(sim.world.item_count(safe, FormId(0x30)).unwrap(), 0);
+            }
+        }
+    }
+
+    #[test]
+    fn turning_sharing_on_keeps_the_last_private_pickups() {
+        use nvf_play::sim::SimState;
+        let mut app = private_visit(serde_json::json!({"visits": {}}), true, false, false, false);
+        let mut coop = Coop::new(String::new());
+        let at = std::net::SocketAddr::from((std::net::Ipv4Addr::LOCALHOST, 1));
+        let session = Session::join_on(Box::new(crate::coop::tests::NoTransport), Box::new(SharedSecret::new(7).unwrap()), &[at], 0, "", 9);
+        coop.link = Some(Link::new(session).unwrap());
+        coop.host_lobby = Some(vec![(loot::KEY.into(), "1".into())]);
+        app.insert_resource(coop)
+            .insert_resource(Time::<()>::default())
+            .add_systems(Update, (loot::tick, games::sync_lobby_settings).chain().before(nvf_play::save::remember_guest_loot));
+        let w = app.world_mut();
+        w.resource_mut::<SimState>().world.set_deleted(FormId(PLATE), true).unwrap();
+        w.write_message(nvf_play::RefChanged::picked_up(PLATE, FormId::PLAYER_REF.0));
+        let item = FormId(0x30);
+        take_from_safe(&mut app, item, 1);
+        assert!(loot::is_on(Some(app.world().resource::<nvf_play::lobby_settings::LobbySettings>())));
+        assert!(!app.world().resource::<Coop>().repl.shared_items);
+        let mut back = private_visit(save_visit(&app), true, false, false, false);
+        let mut sim = back.world_mut().resource_mut::<SimState>();
+        assert!(sim.world.peek(FormId(PLATE)).is_some_and(|s| s.deleted()));
+        assert_eq!(sim.world.item_count(FormId(SAFE), item).unwrap(), 2);
+    }
+
+    #[test]
+    fn take_all_when_sharing_turns_off_keeps_only_private_takes() {
+        use nvf_coop::loot::Loot;
+        use nvf_play::save::SoloBase;
+        use nvf_play::menu::{model::{Command, MenuModel}, ActiveMenu};
+        use nvf_play::sim::SimState;
+        let safe = FormId(SAFE);
+        let item = FormId(0x30);
+        let mut app = private_visit(serde_json::json!({"visits": {}}), true, false, false, true);
+        let menu = {
+            let mut sim = app.world_mut().resource_mut::<SimState>();
+            sim.world.get(FormId::PLAYER_REF).unwrap().inventory = Some(fnv_sim::inventory::Inventory::new());
+            MenuModel::open_container(&mut sim.world, safe).unwrap()
+        };
+        let mut coop = Coop::new(String::new());
+        let at = std::net::SocketAddr::from((std::net::Ipv4Addr::LOCALHOST, 1));
+        let session = Session::join_on(Box::new(crate::coop::tests::NoTransport), Box::new(SharedSecret::new(7).unwrap()), &[at], 0, "", 9);
+        coop.link = Some(Link::new(session).unwrap());
+        coop.host_lobby = Some(vec![(loot::KEY.into(), "1".into())]);
+        app.insert_resource(coop)
+            .insert_resource(Time::<()>::default())
+            .insert_resource(ActiveMenu(Some(menu)))
+            .add_systems(Update, (loot::tick, games::sync_lobby_settings).chain().before(nvf_play::save::remember_guest_loot));
+        app.update();
+        let w = app.world_mut();
+        assert!(w.resource::<Coop>().repl.loot.watching(SAFE));
+        // An earlier request for a different stack in this same safe is
+        // still in flight. Keep the actual request for the host to decide.
+        let other = FormId(0x33);
+        let me = FormId::PLAYER_REF;
+        let mut menu = w.resource_mut::<ActiveMenu>().0.take().unwrap();
+        let local = {
+            let mut sim = w.resource_mut::<SimState>();
+            assert_eq!(sim.world.transfer(safe, me, other, 1), Ok(1));
+            menu.refresh(&mut sim.world).unwrap();
+            sim.world.inventory_mut(safe).unwrap().free_iter().map(|(b, n)| (b.0, n)).collect()
+        };
+        let prior = w.resource_mut::<Coop>().repl.loot.guest.frame(SAFE, &local);
+        assert_eq!(prior, vec![Loot::Request { reference: SAFE, moves: vec![(other.0, -1)] }]);
+        let result = menu.apply(&mut w.resource_mut::<SimState>().world, Command::TakeAll);
+        assert!(result.close && result.taken.contains(&(item, 3)));
+        w.write_message(nvf_play::crime::ItemsTaken { container: safe, items: result.taken });
+        w.resource_mut::<Coop>().host_lobby = Some(vec![(loot::KEY.into(), "0".into())]);
+        app.update();
+        let lobby = app.world().resource::<nvf_play::lobby_settings::LobbySettings>();
+        assert_eq!(lobby.host().and_then(|rows| rows.get(loot::KEY)).map(String::as_str), Some("0"));
+        let state = &app.world().resource::<Coop>().repl.loot;
+        assert!(!state.watching(SAFE) && state.guest.knows(SAFE));
+        let mut host = shared_world();
+        host.world.add_item(safe, item, 3).unwrap();
+        host.world.add_item(safe, other, 2).unwrap();
+        let replies = loot::host_decide(
+            &mut loot::State::default(), &mut checks::HostChecks::default(), &[], &mut host, None,
+            &|_| false, false, prior.into_iter().map(|l| (0, l)).collect(), 0.0,
+        );
+        assert_eq!(replies, vec![(0, Loot::Result { reference: SAFE, moves: vec![(other.0, -1, 0)] })]);
+        app.world_mut().resource_mut::<Coop>().repl.loot_in = replies;
+        app.update();
+        assert!(!app.world().resource::<Coop>().repl.loot.guest.knows(SAFE));
+
+        // The same character overlay as save_now, with the frozen safe.
+        let history = save_visit(&app);
+        let mut solo = *app.world_mut().remove_resource::<SoloBase>().unwrap().0.unwrap();
+        let mut sim = app.world_mut().remove_resource::<SimState>().unwrap();
+        let mut now = solo.game.clone();
+        now.sim = sim.world.snapshot();
+        solo.game = solo.game.with_character_of(&now);
+        sim.world = fnv_sim::World::restore(sim.forms, sim.refs, &solo.game.sim).unwrap();
+        assert_eq!(sim.world.item_count(safe, item), Ok(3));
+        let mut back = join_visit(sim, solo, history, Some(false), false);
+        let mut sim = back.world_mut().resource_mut::<SimState>();
+        assert_eq!(sim.world.item_count(me, other), Ok(1), "only the earlier take was refused");
+        assert_eq!(sim.world.item_count(me, item), Ok(3));
+        assert_eq!(host.world.item_count(safe, item), Ok(3));
+        assert_eq!(sim.world.item_count(safe, item), Ok(0));
+    }
+
+    /// A take can go to the host before the guest's usual read of the container: ahead of the
+    /// host's words, or while a look is applied. With "off" in the same frame it is still the
+    /// host's to answer, and never a private take.
+    #[test]
+    fn a_take_reported_early_as_sharing_turns_off_is_not_a_private_one() {
+        use nvf_coop::loot::Loot;
+        use nvf_play::menu::{model::MenuModel, ActiveMenu};
+        use nvf_play::sim::SimState;
+        #[derive(Resource)]
+        struct OffAfterTheRead(bool);
+        let (safe, item, other, me) = (FormId(SAFE), FormId(0x30), FormId(0x33), FormId::PLAYER_REF);
+        let off = || Some(vec![(loot::KEY.to_string(), "0".to_string())]);
+        for dressing in [false, true] {
+            let mut app = private_visit(serde_json::json!({"visits": {}}), true, false, false, true);
+            let menu = {
+                let mut sim = app.world_mut().resource_mut::<SimState>();
+                sim.world.get(me).unwrap().inventory = Some(fnv_sim::inventory::Inventory::new());
+                MenuModel::open_container(&mut sim.world, safe).unwrap()
+            };
+            let mut coop = Coop::new(String::new());
+            let at = std::net::SocketAddr::from((std::net::Ipv4Addr::LOCALHOST, 1));
+            let session = Session::join_on(Box::new(crate::coop::tests::NoTransport), Box::new(SharedSecret::new(7).unwrap()), &[at], 0, "", 9);
+            coop.link = Some(Link::new(session).unwrap());
+            coop.host_lobby = Some(vec![(loot::KEY.into(), "1".into())]);
+            let word = move |mut coop: ResMut<Coop>, mut late: ResMut<OffAfterTheRead>| {
+                if std::mem::take(&mut late.0) {
+                    coop.host_lobby = off();
+                }
+            };
+            app.insert_resource(coop)
+                .insert_resource(OffAfterTheRead(false))
+                .insert_resource(Time::<()>::default())
+                .insert_resource(ActiveMenu(Some(menu)))
+                .add_systems(Update, (loot::tick, word, games::sync_lobby_settings).chain().before(nvf_play::save::remember_guest_loot));
+            app.update();
+            let w = app.world_mut();
+            assert!(w.resource::<Coop>().repl.loot.watching(SAFE));
+            assert_eq!(w.resource_mut::<SimState>().world.transfer(safe, me, item, 1), Ok(1));
+            w.write_message(nvf_play::crime::ItemsTaken { container: safe, items: vec![(item, 1)] });
+            if dressing {
+                w.resource_scope(|w, mut sim: Mut<SimState>| {
+                    let mut coop = w.resource_mut::<Coop>();
+                    let coop = &mut *coop;
+                    loot::flush(coop.link.as_ref().unwrap(), &mut coop.repl.loot, &mut sim, SAFE);
+                    coop.host_lobby = off();
+                });
+            } else {
+                // The host's contents arrive with the take still unread.
+                w.resource_mut::<Coop>().repl.loot_in = vec![(0, Loot::Stock { reference: SAFE, last: true, items: vec![(item.0, 3), (other.0, 2)] })];
+                w.resource_mut::<OffAfterTheRead>().0 = true;
+            }
+            app.update();
+            assert!(!loot::is_on(Some(app.world().resource::<nvf_play::lobby_settings::LobbySettings>())));
+            assert!(app.world().resource::<Coop>().repl.loot.guest.knows(SAFE), "dressing {dressing}: the host still has to answer");
+            assert!(save_visit(&app)["visits"].get("peer").is_none(), "dressing {dressing}: not a private take");
+            // The host refuses it: the item goes back, and still nothing is noted.
+            app.world_mut().resource_mut::<Coop>().repl.loot_in = vec![(0, Loot::Result { reference: SAFE, moves: vec![(item.0, -1, 0)] })];
+            app.update();
+            assert_eq!(app.world_mut().resource_mut::<SimState>().world.item_count(me, item), Ok(0));
+            assert!(!app.world().resource::<Coop>().repl.loot.guest.knows(SAFE));
+            assert!(save_visit(&app)["visits"].get("peer").is_none());
+            // A take after that is the guest's own.
+            take_from_safe(&mut app, other, 1);
+            assert_eq!(save_visit(&app)["visits"]["peer"]["containers"][safe.to_string()]["least"][other.to_string()], 1);
+        }
+    }
+
+    #[test]
+    fn a_shared_request_is_not_a_private_take_on_the_switch_frame() {
+        use nvf_play::save::GuestLoot;
+        let mut app = private_visit(serde_json::json!({"visits": {}}), true, false, false, true);
+        let w = app.world_mut();
+        w.resource_mut::<nvf_play::sim::SimState>().world.set_deleted(FormId(PLATE), true).unwrap();
+        w.write_message(nvf_play::RefChanged::picked_up(PLATE, FormId::PLAYER_REF.0));
+        w.resource_mut::<GuestLoot>().submitted_pickup(PLATE);
+        w.resource_mut::<nvf_play::lobby_settings::LobbySettings>().set_host(Some(vec![("shared-loot".into(), "0".into())]));
+        app.update();
+        assert!(save_visit(&app)["visits"].get("peer").is_none());
+        // A later private pickup of the same reference still counts.
+        app.world_mut().write_message(nvf_play::RefChanged::picked_up(PLATE, FormId::PLAYER_REF.0));
+        app.update();
+        assert_eq!(save_visit(&app)["visits"]["peer"]["loose"], serde_json::json!([FormId(PLATE)]));
+    }
+
+    #[test]
+    fn switching_off_sharing_keeps_the_current_copy() {
+        let mut app = private_visit(empty_safe(0, serde_json::json!({})), false, false, false, true);
+        app.world_mut().resource_mut::<nvf_play::lobby_settings::LobbySettings>().set_host(Some(vec![("shared-loot".into(), "0".into())]));
+        app.update();
+        let mut sim = app.world_mut().resource_mut::<nvf_play::sim::SimState>();
+        assert!(!sim.world.peek(FormId(PLATE)).is_some_and(|s| s.deleted()));
+        assert_eq!(sim.world.item_count(FormId(SAFE), FormId(0x33)).unwrap(), 2);
+    }
+
+    #[test]
+    fn pre_clock_takes_save_immediately_and_a_late_clock_does_not_replay() {
+        use nvf_play::save::GuestLoot;
+        use nvf_play::sim::SimState;
+        for stable in [true, false] {
+            let mut app = private_visit(serde_json::json!({"visits": {}}), stable, false, false, false);
+            let w = app.world_mut();
+            let safe = FormId(SAFE);
+            let item = FormId(0x33);
+            w.resource_mut::<SimState>().world.set_deleted(FormId(PLATE), true).unwrap();
+            w.resource_mut::<SimState>().world.remove_item(safe, item, 1).unwrap();
+            w.write_message(nvf_play::RefChanged::picked_up(PLATE, FormId::PLAYER_REF.0));
+            w.write_message(nvf_play::crime::ItemsTaken { container: safe, items: vec![(item, 1)] });
+            app.update();
+            let saved = serde_json::to_value(app.world().resource::<GuestLoot>()).unwrap();
+            let visit = &saved["visits"]["peer"];
+            assert_eq!(visit["loose"], serde_json::json!([FormId(PLATE)]));
+            let entry = &visit["containers"][safe.to_string()];
+            assert_eq!(entry["least"]["0x00000033"], 1);
+            assert_eq!(entry.get("day"), Some(&serde_json::Value::Null));
+            assert_eq!(entry.get("left").is_none(), stable);
+            app.world_mut().resource_mut::<SimState>().world.add_item(safe, item, 2).unwrap();
+            app.world_mut().resource_mut::<nvf_play::coop_progress::CoopProgress>().host_clock = true;
+            app.update();
+            assert_eq!(app.world_mut().resource_mut::<SimState>().world.item_count(safe, item).unwrap(), 3);
+            let dated = serde_json::to_value(app.world().resource::<GuestLoot>()).unwrap();
+            assert_eq!(dated["visits"]["peer"]["containers"][safe.to_string()]["day"], 10.0);
+        }
+    }
+
+    #[test]
+    fn receipts_before_the_first_lobby_row_wait_for_a_private_decision() {
+        use nvf_play::lobby_settings::LobbySettings;
+        use nvf_play::sim::SimState;
+        let (safe, item) = (FormId(SAFE), FormId(0x33));
+        for shared in [false, true] {
+            let mut app = visit_world(serde_json::json!({"visits": {}}), false, false, false, None, false);
+            let w = app.world_mut();
+            w.resource_mut::<SimState>().world.set_deleted(FormId(PLATE), true).unwrap();
+            w.write_message(nvf_play::RefChanged::picked_up(PLATE, FormId::PLAYER_REF.0));
+            take_from_safe(&mut app, item, 1);
+            app.update();
+            app.update();
+            assert!(save_visit(&app)["visits"].get("peer").is_none());
+            let row = if shared { "1" } else { "0" };
+            app.world_mut().resource_mut::<LobbySettings>().set_host(Some(vec![(loot::KEY.into(), row.into())]));
+            app.update();
+            let mut back = private_visit(save_visit(&app), false, false, false, false);
+            let mut sim = back.world_mut().resource_mut::<SimState>();
+            assert_eq!(sim.world.item_count(safe, item), Ok(if shared { 2 } else { 1 }));
+            assert_eq!(sim.world.peek(FormId(PLATE)).is_some_and(|s| s.deleted()), !shared);
+        }
+    }
+
+    #[test]
+    fn a_late_shared_row_releases_tracked_sources_without_private_replay() {
+        use nvf_play::lobby_settings::LobbySettings;
+        use nvf_play::menu::model::{Command, MenuModel};
+        use nvf_play::sim::SimState;
+
+        let mut app = visit_world(empty_safe(0, serde_json::json!({})), true, false, false, None, false);
+        let me = FormId::PLAYER_REF;
+        let item = FormId(0x30);
+        {
+            let mut sim = app.world_mut().resource_mut::<SimState>();
+            sim.world.get(me).unwrap().inventory = Some(fnv_sim::inventory::Inventory::new());
+            sim.world.activate(me, FormId(SHELF_BOX)).unwrap();
+            assert_eq!(sim.world.item_count(me, item), Ok(1), "an untracked placement remains available");
+            sim.world.activate(me, FormId(PLATE)).unwrap();
+            assert_eq!(sim.world.item_count(me, item), Ok(1), "this placement is tracked");
+        }
+        app.world_mut().resource_mut::<LobbySettings>().set_host(Some(vec![(loot::KEY.into(), "1".into())]));
+        app.update();
+        let mut sim = app.world_mut().resource_mut::<SimState>();
+        sim.world.activate(me, FormId(PLATE)).unwrap();
+        let mut menu = MenuModel::open_container(&mut sim.world, FormId(SAFE)).unwrap();
+        assert!(menu.apply(&mut sim.world, Command::TakeAll).taken.contains(&(item, 3)));
+        assert_eq!(sim.world.item_count(me, item), Ok(5));
+    }
+
+    #[test]
+    fn a_late_lobby_row_cannot_restore_an_already_taken_remainder() {
+        use nvf_play::lobby_settings::LobbySettings;
+        use nvf_play::sim::SimState;
+        let (safe, item) = (FormId(SAFE), FormId(0x33));
+        let mut app = visit_world(empty_safe(0, serde_json::json!({"0x00000033": 2})), false, false, false, None, false);
+        take_from_safe(&mut app, item, 1);
+        app.world_mut().resource_mut::<LobbySettings>().set_host(Some(vec![(loot::KEY.into(), "0".into())]));
+        app.update();
+        assert_eq!(app.world_mut().resource_mut::<SimState>().world.item_count(safe, item), Ok(1));
+        assert_eq!(save_visit(&app)["visits"]["peer"]["containers"][safe.to_string()]["least"][item.to_string()], 1);
+    }
+
+    #[test]
+    fn a_delayed_private_cap_accounts_for_a_stable_take_only_once() {
+        use nvf_play::lobby_settings::LobbySettings;
+        use nvf_play::sim::SimState;
+        let (safe, item) = (FormId(SAFE), FormId(0x30));
+        for deposit in [false, true] {
+            let mut app = visit_world(empty_safe(2, serde_json::json!({})), true, false, false, None, false);
+            if deposit {
+                app.world_mut().resource_mut::<SimState>().world.add_item(safe, item, 1).unwrap();
+            }
+            take_from_safe(&mut app, item, 1);
+            app.world_mut().resource_mut::<LobbySettings>().set_host(Some(vec![(loot::KEY.into(), "0".into())]));
+            app.update();
+            let expected = if deposit { 2 } else { 1 };
+            assert_eq!(app.world_mut().resource_mut::<SimState>().world.item_count(safe, item), Ok(expected));
+            assert_eq!(save_visit(&app)["visits"]["peer"]["containers"][safe.to_string()]["least"][item.to_string()], expected);
+        }
+    }
+
+    #[test]
+    fn an_overdue_solo_cell_does_not_cancel_recent_history_while_waiting() {
+        use nvf_play::lobby_settings::LobbySettings;
+        use nvf_play::sim::SimState;
+        let (safe, item) = (FormId(SAFE), FormId(0x30));
+        for action in ["timed", "scripted", "inventory"] {
+            let mut record = empty_safe(0, serde_json::json!({}));
+            record["visits"]["peer"]["containers"][safe.to_string()]["day"] = 10.0.into();
+            let mut app = visit_world(record, true, false, false, None, true);
+            let w = app.world_mut();
+            let mut sim = w.resource_mut::<SimState>();
+            if action == "inventory" {
+                assert!(sim.world.reset_inventory(safe).unwrap());
+            } else {
+                let reset = sim.world.attach_cell_for_entry(FormId(WORLD_CELL), false, action == "scripted").unwrap();
+                assert!(reset.contains(&safe));
+            }
+            app.update();
+            app.world_mut().resource_mut::<LobbySettings>().set_host(Some(vec![(loot::KEY.into(), "0".into())]));
+            app.update();
+            assert_eq!(app.world_mut().resource_mut::<SimState>().world.item_count(safe, item), Ok(if action == "timed" { 0 } else { 3 }));
+        }
+    }
+
+    #[test]
+    fn a_late_private_row_replays_once_and_deposits_cannot_raise_the_limit() {
+        use nvf_play::lobby_settings::LobbySettings;
+        use nvf_play::sim::SimState;
+        let (safe, item) = (FormId(SAFE), FormId(0x30));
+        let mut app = visit_world(empty_safe(1, serde_json::json!({})), true, false, false, None, false);
+        let count = |app: &mut App| app.world_mut().resource_mut::<SimState>().world.item_count(safe, item).unwrap();
+        assert_eq!(count(&mut app), 3);
+        app.world_mut().resource_mut::<LobbySettings>().set_host(Some(vec![("shared-loot".into(), "0".into())]));
+        app.update();
+        assert_eq!(count(&mut app), 1);
+        app.world_mut().resource_mut::<SimState>().world.add_item(safe, item, 5).unwrap();
+        take_from_safe(&mut app, item, 1);
+        assert_eq!(count(&mut app), 5);
+        let mut next = private_visit(save_visit(&app), true, false, false, false);
+        assert_eq!(count(&mut next), 1);
     }
 
     /// Items lying in the world, shared loot on: what one player took is gone for every other
@@ -8590,6 +9654,34 @@ mod tests {
         // Destroyed again: it goes again.
         now.insert(0x0013_3881);
         assert_eq!(destroyed_changes(&mut early, &now), vec![Change { reference: 0x0013_3881, value: Value::Destroyed(true) }]);
+    }
+
+    #[test]
+    fn a_guest_hit_uses_the_last_valid_perk_list_in_its_batch() {
+        use hit_records::{plugin, CLUB, KNOCK, SHOOTER, TARGET};
+        let mut script = nvf_play::script::ScriptState::over_plugins(&[plugin()]);
+        let g = &mut script.rt.as_mut().unwrap().game;
+        let mut r = Repl::default();
+        let mut peers = BTreeMap::from([(1, Peer::default())]);
+        let list = |ids: &[u32]| Event::Reliable { id: 1, item: repl::pack_perks(ids) };
+        let hit = HitView { target: TARGET.0, dealt: 1.0, weapon: CLUB.0, location: 1, critical: false, power: false, limb: None, flags: 0, ammo: 0, blast: 0, poison: 0, at: None };
+        let blow = Event::Hit { id: 1, by: 0, hit };
+        r.take_guest_perks(&mut vec![list(&[KNOCK.0])], &peers, Some(g));
+        assert!(r.perks_in.contains_key(&1));
+        peers.get_mut(&1).unwrap().actor = Some(SHOOTER);
+        g.coop_actors.insert(SHOOTER, String::new());
+        for (mut batch, chance) in [
+            (vec![blow.clone()], 1.0),
+            (vec![list(&[KNOCK.0]), blow.clone(), list(&[])], 0.0),
+            (vec![blow.clone(), list(&[KNOCK.0]), list(&[0])], 1.0),
+        ] {
+            r.take_guest_perks(&mut batch, &peers, Some(g));
+            assert!(r.perks_in.is_empty());
+            assert_eq!(batch.as_slice(), std::slice::from_ref(&blow));
+            let Event::Hit { hit, .. } = &batch[0] else { unreachable!() };
+            let weapon = relayed_hit(hit).weapon;
+            assert_eq!(g.entry_point_with(SHOOTER, fnv_game::perks::KNOCKDOWN_CHANCE, &[weapon], 0.0).0, chance);
+        }
     }
 
     #[test]
