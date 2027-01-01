@@ -10,8 +10,8 @@
 //!     number's token (`frame_token.rs`); DLSS's evaluate then sets none of its own.
 //!   - [`tag`] (after the post passes, before the UI, where FSR's frame generation copies its
 //!     frame without the HUD, `crate::frame_gen` `capture_hudless`): on a frame that may be
-//!     generated ([`may_generate`]) the frame without the HUD is written, sRGB-encoded, into a
-//!     display-sized `Rgba8Unorm` texture of its own (two used in turn; [`ENCODED_FORMAT`]: the
+//!     generated ([`may_generate`]) the frame without the HUD is written into a
+//!     display-sized texture of its own (two used in turn; [`encoded_format`]: the
 //!     back buffer's colour space, as the guide asks), the upscaler's depth (`PreparedUpscale::depth`,
 //!     render size), the prepass motion (its render rectangle) and that copy are moved to
 //!     `RESOURCE` on Bevy's encoder and tagged `eValidUntilPresent` with `slSetTagForFrame`,
@@ -65,7 +65,7 @@
 //!   time, alone, over transparent black (`fg_ui_layer.rs`, the main texture's format), which
 //!   gives the UI's coverage (its alpha); a full-screen pass ([`UI_COLOUR_WGSL`]) turns it, the
 //!   frame and the HUD-less copy into the UI colour and alpha in the back buffer's encoded values
-//!   (`Rgba8Unorm`, two used in turn), its colour premultiplied and chosen so DLSS-G's blend gives
+//!   (8-bit SDR or fp16 HDR, two used in turn), its colour premultiplied and chosen so DLSS-G's blend gives
 //!   back the real frame, and tags it `kBufferTypeUIColorAndAlpha` `eValidUntilPresent`
 //!   [documented: `ProgrammingGuideDLSS_G.md` §5.1: "the RGB channels must be pre-multiplied by
 //!   alpha", `Final_Color.RGB = UI.RGB + (1 - UI.Alpha) x Hudless.RGB`]: see-through HUD pixels
@@ -235,7 +235,7 @@ struct Decision {
 }
 
 /// The frame without the HUD, or the UI colour and alpha: two textures used in turn, at the
-/// output size, in [`ENCODED_FORMAT`].
+/// output size, in the format of the corresponding pass.
 struct Hudless {
     textures: [wgpu::Texture; 2],
     views: [wgpu::TextureView; 2],
@@ -243,7 +243,7 @@ struct Hudless {
 }
 
 impl Hudless {
-    fn new(device: &wgpu::Device, size: wgpu::Extent3d, label: &'static str) -> Self {
+    fn new(device: &wgpu::Device, size: wgpu::Extent3d, label: &'static str, format: wgpu::TextureFormat) -> Self {
         let textures: [wgpu::Texture; 2] = std::array::from_fn(|_| {
             device.create_texture(&wgpu::TextureDescriptor {
                 label: Some(label),
@@ -251,7 +251,7 @@ impl Hudless {
                 mip_level_count: 1,
                 sample_count: 1,
                 dimension: wgpu::TextureDimension::D2,
-                format: encoded_format(),
+                format,
                 usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
                 view_formats: &[],
             })
@@ -326,7 +326,7 @@ struct FrameGen {
     ui: Option<UiPass>,
     /// The UI drawn alone (`fg_ui_layer.rs`, the main texture's format), read in the same frame.
     ui_layer: Option<(wgpu::Texture, wgpu::TextureView)>,
-    /// The UI colour and alpha tagged ([`ENCODED_FORMAT`], two used in turn) and its pass
+    /// The UI colour and alpha tagged ([`ui_colour_format`], two used in turn) and its pass
     /// (the module comment's "UI buffer").
     ui_colour: Option<Hudless>,
     ui_colour_pass: Option<Fullscreen>,
@@ -469,7 +469,7 @@ fn encode(c: vec3<f32>) -> vec3<f32> {
 }
 ";
 
-/// HDR output (10-bit PQ for DLSS-G, fp16 scRGB during fallback): [`ENCODED_FORMAT`] becomes `Rgba16Float` and `encode`
+/// HDR output (10-bit PQ for DLSS-G, fp16 scRGB during fallback): the shader's `encode`
 /// is the window blit's own map (vendored `blit.wesl`: 0..1 encoded with sRGB's curve and decoded
 /// with gamma 2.2, above 1 kept, times the HUD's white nits over scRGB's 80), so the HUD-less
 /// copy and the UI colour hold what the back buffer holds: DLSS-G wants them "same color space
@@ -498,7 +498,16 @@ fn encoded_format() -> wgpu::TextureFormat {
     }
 }
 
-/// [`COMMON_WGSL`], or its HDR form while the back buffer is scRGB.
+/// Keep PQ colour but store the UI in fp16. Two alpha bits in the HDR10 window
+/// format would round the coverage used for premultiplication (Streamline guide §11).
+fn ui_colour_format(window: wgpu::TextureFormat) -> wgpu::TextureFormat {
+    match window {
+        wgpu::TextureFormat::Rgb10a2Unorm => wgpu::TextureFormat::Rgba16Float,
+        other => other,
+    }
+}
+
+/// The SDR, scRGB or PQ shader matching the window.
 fn common_wgsl() -> String {
     shader_encoding(encoding_key())
 }
@@ -540,7 +549,7 @@ fn encode(c: vec3<f32>) -> vec3<f32> {{
     )
 }
 
-/// The HUD-less copy: the frame before the UI, sRGB-encoded ([`ENCODED_FORMAT`]).
+/// The HUD-less copy: the frame before the UI in the window's encoding.
 const HUDLESS_WGSL: &str = "
 @group(0) @binding(0) var frame: texture_2d<f32>;
 
@@ -552,7 +561,7 @@ fn fragment(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
 
 /// The UI colour and alpha from the frame with the UI (linear), its HUD-less copy (encoded) and
 /// the UI drawn alone (`fg_ui_layer.rs`, linear, premultiplied): the alpha is the layer's, as the
-/// 8-bit target will hold it; the colour is what makes DLSS-G's blend in the encoded values give
+/// 8-bit SDR target would hold it (fp16 in HDR); the colour is what makes DLSS-G's blend in the encoded values give
 /// back the real frame exactly, `UI.RGB = encode(Final) - (1 - UI.A) x Hudless`. A blend in
 /// encoded values cannot equal the frame's linear blend over every background; this one is
 /// exact over the real frame's own and close over the nearby ones a generated frame shows.
@@ -818,7 +827,7 @@ fn options_for(applied: Applied) -> DlssgOptions {
         let format = applied.hdr_format;
         options.color_buffer_format = format;
         options.hud_less_buffer_format = format;
-        options.ui_buffer_format = format;
+        options.ui_buffer_format = VK_FORMAT_RGBA16F;
     }
     options
 }
@@ -961,13 +970,14 @@ fn tag_inputs(
     // copies and passes are built again for it.
     if fg.encoding != encoding_key() {
         fg.encoding = encoding_key();
+        fg.ui_said = false;
         fg.hudless = None;
         fg.ui_colour = None;
         fg.hudless_pass = None;
         fg.ui_colour_pass = None;
     }
     if fg.hudless.as_ref().is_none_or(|h| h.textures[0].size() != main.size()) {
-        fg.hudless = Some(Hudless::new(&device, main.size(), "dlssg_hudless"));
+        fg.hudless = Some(Hudless::new(&device, main.size(), "dlssg_hudless", encoded_format()));
     }
     let Some(hudless) = fg.hudless.as_mut() else { return false };
     let at = hudless.next;
@@ -1233,8 +1243,9 @@ fn ui_buffer(
             if !fg.ui_said {
                 fg.ui_said = true;
                 let what = if layer {
-                    let format = encoded_format();
-                    let encoding = match format {
+                    let window = encoded_format();
+                    let format = ui_colour_format(window);
+                    let encoding = match window {
                         ENCODED_FORMAT => "sRGB",
                         wgpu::TextureFormat::Rgb10a2Unorm => "PQ",
                         _ => "scRGB",
@@ -1264,7 +1275,7 @@ fn ui_buffer(
 }
 
 /// The UI drawn alone (`fg_ui_layer.rs`), the UI colour and alpha made from it with the frame
-/// and its HUD-less copy ([`UI_COLOUR_WGSL`], [`ENCODED_FORMAT`]), its transition and its tag
+/// and its HUD-less copy ([`UI_COLOUR_WGSL`], [`ui_colour_format`]), its transition and its tag
 /// for frame number `index`: `Final = UI.RGB + (1 - UI.A) * Hudless` with the colour
 /// premultiplied, as DLSS-G asks [documented: `ProgrammingGuideDLSS_G.md` §5.1].
 #[allow(clippy::too_many_arguments)]
@@ -1292,7 +1303,7 @@ fn draw_ui_layer(
         }
     }
     if fg.ui_colour.as_ref().is_none_or(|c| c.textures[0].size() != main.size()) {
-        fg.ui_colour = Some(Hudless::new(&device, main.size(), "dlssg_ui_color_alpha"));
+        fg.ui_colour = Some(Hudless::new(&device, main.size(), "dlssg_ui_color_alpha", ui_colour_format(encoded_format())));
     }
     let (Some((_, layer_view)), Some(colour)) = (fg.ui_layer.as_ref(), fg.ui_colour.as_mut()) else { return Err("no UI layer texture".to_string()) };
     let layer_view = layer_view.clone();
@@ -1306,7 +1317,7 @@ fn draw_ui_layer(
     };
     let Some(mut ui_res) = described else { return Err("the UI colour and alpha has no Vulkan handle".to_string()) };
     crate::fg_ui_layer::draw(world, ui, camera, target, ctx, &layer_view)?;
-    let pass = fg.ui_colour_pass.get_or_insert_with(|| Fullscreen::new(&device, "dlssg_ui_color_alpha", UI_COLOUR_WGSL, 3, encoded_format()));
+    let pass = fg.ui_colour_pass.get_or_insert_with(|| Fullscreen::new(&device, "dlssg_ui_color_alpha", UI_COLOUR_WGSL, 3, ui_texture.format()));
     let encoder = ctx.command_encoder();
     pass.draw(&device, encoder, &[main_view, hudless_view, &layer_view], &ui_view);
     encoder.transition_resources(std::iter::empty(), std::iter::once(wgpu::TextureTransition { texture: &ui_texture, selector: None, state: wgpu::TextureUses::RESOURCE }));
@@ -1809,7 +1820,9 @@ mod tests {
         let pq = Applied { hdr_format: VK_FORMAT_A2B10G10R10, ..applied };
         assert!(must_set(Some(applied), pq));
         let hdr = options_for(pq);
-        assert_eq!((hdr.color_buffer_format, hdr.hud_less_buffer_format, hdr.ui_buffer_format), (64, 64, 64));
+        assert_eq!((hdr.color_buffer_format, hdr.hud_less_buffer_format, hdr.ui_buffer_format), (64, 64, 97));
+        assert_eq!(ui_colour_format(wgpu::TextureFormat::Rgb10a2Unorm), wgpu::TextureFormat::Rgba16Float);
+        assert_eq!(ui_colour_format(ENCODED_FORMAT), ENCODED_FORMAT);
         let off = options_for(Applied { on: false, ..applied });
         assert_eq!((off.mode, off.flags), (0, 8));
     }

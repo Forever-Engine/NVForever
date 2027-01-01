@@ -221,10 +221,14 @@ fn chosen_dlss(world: &World) -> bool {
 
 /// The Frame generation row's note now: [`DLSSG_WAITS_NOTE`] while it is true.
 pub(crate) fn note_now(world: &World) -> Option<String> {
-    if chosen_dlss(world) && hdr_blocks_dlssg() {
-        return Some(fnv_util::words::tr(DLSSG_HDR_NOTE).to_string());
+    if dlssg_waits(world) {
+        return Some(fnv_util::words::tr(DLSSG_WAITS_NOTE).to_string());
     }
-    dlssg_waits(world).then(|| fnv_util::words::tr(DLSSG_WAITS_NOTE).to_string())
+    dlssg_held_for_hdr(world).then(|| fnv_util::words::tr(DLSSG_HDR_NOTE).to_string())
+}
+
+fn dlssg_held_for_hdr(world: &World) -> bool {
+    chosen_dlss(world) && crate::dlss::frame_generation_loaded() && hdr_blocks_dlssg()
 }
 
 const DLSSG_HDR_NOTE: &str = "DLSS frame generation needs HDR10. This screen is using 16-bit HDR. Turn off HDR output or use an HDR10 screen.";
@@ -533,7 +537,7 @@ fn log_switch(world: &World, mut said: Local<Option<SwitchState>>) {
     let reason = match kind {
         FrameGenKind::Off => None,
         FrameGenKind::Fsr => unavailable_reason(world),
-        FrameGenKind::Dlss => dlss_unavailable_reason(world).or_else(|| dlssg_waits(world).then_some(DLSSG_WAITS)).or_else(|| hdr_blocks_dlssg().then_some(DLSSG_HDR_NOTE)),
+        FrameGenKind::Dlss => dlss_unavailable_reason(world).or_else(|| dlssg_waits(world).then_some(DLSSG_WAITS)).or_else(|| dlssg_held_for_hdr(world).then_some(DLSSG_HDR_NOTE)),
     };
     let refresh = world.resource::<crate::frame_pace::Refresh>().millihertz;
     let now = (kind, reason, refresh);

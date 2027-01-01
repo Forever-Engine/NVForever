@@ -22,3 +22,15 @@ at 3440x1440 with DLSS Quality and 2x, logged 2.00 presented per real frame for 
 consecutive 10-second samples in HDR10. The previous scRGB run logged 1.00.
 See the dlssg-hdr10 smoke scenario for the reproduction. No original game behaviour
 or data format changes are involved.
+
+[documented] Streamline ProgrammingGuideDLSS_G.md §11.0 (linked above) advises against
+two-bit alpha for UI colour and alpha. [design] Keep the HDR10 window and HUD-less
+copy in format 64. Store the premultiplied PQ UI and its coverage in Rgba16Float
+(Vulkan VkFormat 97, VK_FORMAT_R16G16B16A16_SFLOAT), preserving all 256 alpha levels.
+Only show the HDR warning when DLSS-G has loaded. The restart note takes precedence.
+
+[design] For screenshots, photos and report pictures, invert the window shader's
+ST 2084 and Rec.709-to-Rec.2020 operations before the existing scRGB conversion.
+The 1024-entry table maps each ten-bit code to linear intensity in 80-nit units.
+The test vectors use the forward shader equations at 200 nits, rounded to the nearest
+code. The capture's own format identifies PQ even if the display switches meanwhile.

@@ -3,7 +3,7 @@
 //!
 //! - 8-bit surfaces (`Rgba8Unorm(Srgb)`, `Bgra8Unorm(Srgb)`): the bytes as they are, the
 //!   channels put in RGB order.
-//! - The HDR surface, `Rgba16Float` in scRGB (nvforever `hdr.rs`; vendored bevy_render
+//! - The fp16 surface, `Rgba16Float` in scRGB (nvforever `hdr.rs`; vendored bevy_render
 //!   `view/window/mod.rs` `nvf_color_space`): the window blit (vendored bevy_core_pipeline
 //!   `blit/blit.wesl`) multiplied the picture by the HUD's white in nits over scRGB's 80 and,
 //!   with gamma 2.2 on, decoded the 0..1 range with gamma 2.2 from sRGB's curve. This undoes
@@ -11,10 +11,9 @@
 //!   back (gamma 1/2.2, or sRGB's curve with gamma 2.2 off), so the shot looks as the game
 //!   does on an SDR screen. Light above the picture's white (the HDR highlights) is clipped
 //!   to white, as an SDR screen shows it; negative scRGB values to black.
-//! - `Rgb10a2Unorm` (10-bit output): every window surface but fp16 is configured in sRGB
-//!   (`nvf_color_space` gives `Auto`), so the 10-bit values are taken as sRGB-encoded and
-//!   rounded to 8 bits [hypothesis: the engine asks for no HDR10 surface today; a PQ one
-//!   would need its own curve].
+//! - HDR10 (Rgb10a2Unorm): the window configures this format only for BT.2100 PQ.
+//!   Decode ST 2084 and convert linear Rec.2020 to scRGB before the same white and gamma
+//!   correction as for fp16. Use the captured format even if the window has since changed.
 
 use bevy::render::render_resource::TextureFormat;
 use std::sync::atomic::Ordering::Relaxed;
@@ -30,7 +29,7 @@ pub struct HdrScale {
 }
 
 impl HdrScale {
-    /// The blit's scale now (`nvf_hdr_paper_white` is 0 while the window is not fp16 scRGB).
+    /// The blit's scale now (`nvf_hdr_paper_white` is 0 for SDR).
     pub fn now() -> Self {
         let nits = bevy::core_pipeline::upscaling::nvf_hdr_paper_white().max(80);
         Self { scale: nits as f32 / 80.0, gamma22: bevy::core_pipeline::upscaling::NVF_HDR_GAMMA22.load(Relaxed) }
@@ -62,10 +61,14 @@ pub fn rgb8(data: &[u8], w: u32, h: u32, format: TextureFormat, hdr: HdrScale) -
         // [documented: the WebGPU spec's rgb10a2unorm, wgpu's TextureFormat::Rgb10a2Unorm]
         // one little-endian 32-bit word a pixel: red in bits 0-9, green 10-19, blue 20-29,
         // alpha 30-31.
-        TextureFormat::Rgb10a2Unorm => out.extend(data.as_chunks::<4>().0.iter().flat_map(|p| {
-            let v = u32::from_le_bytes(*p);
-            [0, 10, 20].map(|s| ten_to_eight((v >> s) & 0x3FF))
-        })),
+        TextureFormat::Rgb10a2Unorm => {
+            let inv = 1.0 / hdr.scale.max(f32::MIN_POSITIVE);
+            out.extend(data.as_chunks::<4>().0.iter().flat_map(|p| {
+                let v = u32::from_le_bytes(*p);
+                let rgb = [0_u32, 10, 20].map(|s| PQ_TO_SCRGB[((v >> s) & 0x3ff) as usize]);
+                rec2020_to_rec709(rgb).map(|c| encode(c * inv, hdr.gamma22))
+            }));
+        }
         TextureFormat::Rgba16Float => {
             let inv = 1.0 / hdr.scale.max(f32::MIN_POSITIVE);
             out.extend(data.as_chunks::<8>().0.iter().flat_map(|p| {
@@ -77,9 +80,24 @@ pub fn rgb8(data: &[u8], w: u32, h: u32, format: TextureFormat, hdr: HdrScale) -
     Ok(out)
 }
 
-/// A 10-bit unorm value rounded to 8 bits.
-fn ten_to_eight(v: u32) -> u8 {
-    ((v * 255 + 511) / 1023) as u8
+/// ST 2084 EOTF in units of 80 nits, still in Rec.2020 primaries (see blit.wesl and
+/// docs/spec-notes/dlssg-hdr10.md). Only 1024 codes, so do the powers once per code.
+static PQ_TO_SCRGB: std::sync::LazyLock<[f32; 1024]> = std::sync::LazyLock::new(|| {
+    std::array::from_fn(|code| {
+        let p = (code as f64 / 1023.0).powf(32.0 / 2523.0);
+        let y = (p - 3424.0 / 4096.0).max(0.0) / (2413.0 / 128.0 - (2392.0 / 128.0) * p);
+        (y.powf(16384.0 / 2610.0) * (10000.0 / 80.0)) as f32
+    })
+});
+
+/// Inverse of the window blit's linear Rec.709 to Rec.2020 conversion. Clip only after
+/// the matrix so that highlights and saturated colours mix in linear light.
+fn rec2020_to_rec709([r, g, b]: [f32; 3]) -> [f32; 3] {
+    [
+        1.660491 * r - 0.587641 * g - 0.072850 * b,
+        -0.124550 * r + 1.132900 * g - 0.008349 * b,
+        -0.018151 * r - 0.100579 * g + 1.118730 * b,
+    ]
 }
 
 /// A display-referred linear value (1.0 the picture's white) as an 8-bit encoded one.
@@ -212,10 +230,17 @@ mod tests {
     }
 
     #[test]
-    fn ten_bit_rounds_to_eight() {
+    fn hdr10_undoes_pq_and_rec2020_before_white_and_gamma() {
         let word = |r: u32, g: u32, b: u32| (r | (g << 10) | (b << 20) | (3 << 30)).to_le_bytes();
-        let px: Vec<u8> = [word(1023, 512, 0), word(4, 2, 1)].concat();
-        let rgb = rgb8(&px, 2, 1, TextureFormat::Rgb10a2Unorm, HdrScale::default()).unwrap();
-        assert_eq!(rgb, vec![255, 128, 0, 1, 0, 0]);
+        // Black, 200-nit white, linear Rec.709 [0.5, 0.25, 0.125] at that white,
+        // and a highlight, encoded by the equations in blit.wesl and rounded to 10 bits.
+        let px = [word(0, 0, 0), word(592, 592, 592), word(497, 456, 397), word(1023, 1023, 1023)].concat();
+        for (gamma22, colour) in [(true, [186, 136, 99]), (false, [188, 137, 99])] {
+            let rgb = rgb8(&px, 4, 1, TextureFormat::Rgb10a2Unorm, HdrScale { scale: 2.5, gamma22 }).unwrap();
+            assert_eq!(&rgb[..3], &[0; 3]);
+            assert!(rgb[3..6].iter().all(|&c| c >= 254));
+            assert!(rgb[6..9].iter().zip(colour).all(|(&a, b)| a.abs_diff(b) <= 1), "{rgb:?}");
+            assert_eq!(&rgb[9..], &[255; 3]);
+        }
     }
 }
