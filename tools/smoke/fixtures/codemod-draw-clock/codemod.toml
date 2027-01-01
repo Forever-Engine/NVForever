@@ -1,0 +1,10 @@
+id = "draw-clock"
+name = "Draw clock (smoke test)"
+version = "0.1.0"
+api = "0.4"
+component = "mod.wasm"
+authors = ["NVForever"]
+license = "GPL-3.0-or-later"
+description = "Reads draw_clock in on_pose_finalize for three seconds and logs how it goes on. It moves nothing."
+permissions = ["anim.pose"]
+function-prefix = "DrawClock_"
