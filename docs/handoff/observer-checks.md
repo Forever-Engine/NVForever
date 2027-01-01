@@ -482,9 +482,10 @@ engine if needed, and delete the item here.
     ([animation §9.8](../spec-notes/animation.md), [ragdoll §4](../spec-notes/ragdoll.md),
     [physics §4.3.1, §6.8, §6.10–§6.11](../spec-notes/physics.md))
 18. **NPC odds and ends.**
-    - Doors stay open behind NPCs.
+    - Doors stay open behind NPCs. (Answered: they do, doors.md §3.1.)
     - No ledge links.
-    - Locked doors are closed to NPCs unless they carry the key.
+    - Locked doors are closed to NPCs unless they carry the key. (Answered: or own the door;
+      they unlock it for good, doors.md §3.1.)
     - Idle conditions ignored for PlayIdle.
     - Sitting is instant for the player and holsters the weapon.
     - Followers arrive 160 units to your left (captured) and every teammate follows
@@ -3121,36 +3122,6 @@ already talking takes over at once, same topic or another; nothing is queued or 
      barkers turn and shoot at this shelter from the fight markers, and compare an
      unrelated-worldspace object and a sibling-worldspace actor target (neither
      receives this projection). Pacer's cover pose is outside this check.
-
-## Added 2026-11-15 (old-head hair outside the race list, #2714)
-
-210. **Which hair does the original use when an NPC's HAIR is outside its race's
-     list?** (P3; #2714; actors.md section 4.4.) [documented: #2714, spooknik's
-     2026-11-15 record/archive audit at main 1790ab94a] Roy, VFSRoyREF
-     0x0011365D / base VFSLocalVictim03 0x00113649, is CaucasianOldAged
-     0x000987DF (`headold.nif`) with HairAfricanAmericanBase 0x000306BE
-     (`hairbase.nif`, `hairafricanamericanbase.dds`, HCLR 192,192,192, no hat).
-     This hair is outside the race's old-hair-only HNAM list; the default male
-     hair is HairBaldingOld. Old-head alternatives exist: HairBaseOld 0x00044528
-     (`hairbaseold.nif`, `hairbaseoldnohat.egm` / `hairbaseoldhat.egm`) and
-     HairAfricanAmericanBaseOld 0x000987D9 (`hairafricanamericanbaseold.nif`).
-     The second case, VNovacDoctorMerc2, uses `hairraiderspike.nif` on an old
-     head and has no old version [documented: the same audit]. In the original,
-     at Old Mormon Fort courtyard during VMS19 objective 60, capture Roy from
-     behind and from the side, close enough to compare the scalp/hair seam;
-     also capture VNovacDoctorMerc2 from those angles. Does Roy retain the
-     record's hair with the same gap, wear the old-head version, or wear the
-     race default? Does the second case retain its hair or use a default when
-     no old version exists? [hypothesis, #2714] NVForever provisionally keeps
-     the record's model and its own EGM; a young-head model on an old head
-     could explain the reported gap. Resolve this before changing hair selection.
-     [hypothesis, actors.md section 4.4: a one-off look at the model files, tool
-     not kept] Roy's head and hair follow Bip01 Head alike on the chair, and
-     `hairbase.nif` fits `headhuman.nif` while `hairbaseold.nif` fits `headold.nif`,
-     so the young hair on his old head sinks into the scalp in places. Smoke
-     `roy-hair-seated` frames him (and Arcade Gannon as a seated control) for a side by
-     side with the original's capture. In the original, look for scalp showing through
-     the buzz cut at the back and sides.
 
 ## Added 2026-11-15 (Mick secret door, #2716)
 

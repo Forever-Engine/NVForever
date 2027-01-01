@@ -267,6 +267,22 @@ every PACK and IDLM subrecord of the six masters decodes with nothing left over
   dropped it at once [observed: jobs `p152a_fixed_condition_beside_10408`,
   `p152b_fixed_condition_away_10408`]. `Game::package_held` does the same until the location
   is reached.
+- **At the end of a Travel package with Must Reach Location** an actor does not wait for its
+  turn [observed, #11069, jobs `p380` to `p384`, two guards of the Honest Hearts intro]:
+  standing at the end of PACK 0x0101000E or 0x0101000D they had their next package within
+  0.05 s of the script's change of state, after waits of 14 to 27 s, and again when put back.
+  At the end of 0x01010015, a Travel without the flag, the same guards changed 17.7 to 19.8 s
+  after taking it. Still walking 0x0101000E, one did not change at once (after 1.9 s and
+  25.2 s). That the flag is what decides is [hypothesis]: only these packages were tried, and
+  they differ in other flags too. NVForever: `FINISHED_REACH_INTERVAL`, five looks a second
+  in the loaded area, for list packages only [design].
+  - An actor with a random roll among its packages' conditions keeps its turn of 20 s
+    [design]: each look would roll again, and the trooper of the Silver Rush warehouse (NPC_
+    0x00173FB5), whose three packages are all such travels, would never stand still. What the
+    original does there was not measured.
+  - Lock and Unlock Doors At Location are done on arrival and then every 20 s as before, not
+    at each of these looks [design]: a lock the player picks is not back within 0.2 s
+    (Hoover Dam, PACK 0x00133EB6 and 0x00133EB7).
 - **How often, built** (`fnv_game::ai`):
   - `PACKAGE_INTERVAL` (20 s) for the loaded area, the game's and `fnvtool`'s: each
     actor's next choice counts from its last one, its choice at loading and
@@ -427,6 +443,29 @@ location, in cell (radius ignored), near reference; the radius is editable.
 - **Travel**: go to the destination, using navmesh preferred triangles "but not in
   interiors"; stop at the edge of the destination radius; the destination must be on the
   navmesh. Package idles play at the destination.
+  - **To a person or creature** (#9336) [hypothesis: the original is not measured, observer
+    check `9336-travel-to-someone-who-walks`]: a location that is an actor ("near
+    reference") is where that actor is now, through doors too, not where it stood when the
+    package began. The way is planned again when it has moved 64 units or a tenth of the
+    distance left, if that is more, at most every 0.5 s [design]. Within the package's
+    radius the walker has arrived (the distance `GetDistance` gives); when it chooses its
+    next package is the same as after any Travel (Must Reach Location, §3). While the package is
+    still the one chosen, it sets off again when that one is 64 units out of the radius
+    [design]. Where there is no way to that one for the moment (a locked door between, off
+    the navmesh; not for a creature that opens no doors with only a load door in the way:
+    its package is set aside at once) it stands, keeps the package and looks again after 2 s, then 4, 8 and 16,
+    for 3 minutes, as a Follow package does (#7047) [design]. Still open: a package that begins
+    with its walker already there measures flat, up to 256 units up or down, so one a floor
+    above that person counts as arrived while `GetDistance` is still over the radius.
+    What speaks for it: `MS08HarknessConfrontZimmerTravel` (TTW 0A063BEA) names `ZimmerRef`
+    himself and holds while `GetDistance ZimmerRef` is over its own radius
+    [observed: `fnvtool ai show --package`]; Zimmer walks between his cabin and the lab by
+    his schedule, so a walk to where he had stood ended in an empty cabin and the scene
+    never played.
+  - **Led and following at once** (#9336) [design]: one that follows the actor whose Escort
+    package leads it (Harkness and Zimmer) comes up as near as the escort asks for, 64 units
+    inside the escort distance, and is the first of that actor's followers. Behind the
+    bodyguard it stood 160 units off for good, with the escort waiting for it from 150.
   - **At an xMarkerHeading** (built 2026-11-08) [documented: GECK wiki, NPC population,
     level-design.md: the heading version "shows which way an actor standing there will
     face"]: an actor whose package location resolves to a placed xMarkerHeading (the
@@ -975,7 +1014,7 @@ normal package behavior"]:
     reached within three times the arrival distance), then buys one: the cheapest such
     item it can pay for (lowest form ID on a tie), among what the vendor sells by its
     services (vendor-services.md §4; 2026-10-21). The price is what the player would
-    pay at the actor's own Barter skill: the item's value (SetItemValue's, else the
+    pay at the actor's own Barter skill: the item's value (a script's, else the
     record's; condition not counted) times `fBarterBuyBase + Barter × fBarterBuyMult /
     100`, never under the value, rounded to the nearest cap, halves up. Its caps go into
     the merchant container, where the vendor's caps are, and the item comes out of it.
@@ -2148,6 +2187,21 @@ Five people of the Mojave read every 0.5 s with the player indoors far away [obs
     up to 36 s late, not up to 120 s. A `set GameHour` or an EvaluatePackage still makes them
     choose at once (§9).
   - Not modelled: the shorter delays at a fast clock (above). No rule is made for them.
+
+### 9.2 A package that sends its actor off with a fade (#11207)
+
+- The Strip's walkers between the casino doors run a travel package whose end script calls
+  ResetAI and then MoveToMarkerWithFade [documented: FalloutNV.esm PACK 0x0016BA46 and
+  0x0016BA4A, `fnvtool`]. In the original each kept its package all along and made 6 such
+  moves in 2 h [observed: npc-behaviour-compare.md].
+- The actor stands at the package's end until its fade out is over, 2 s (`FADE_OUT_HOLD`).
+  ResetAI has the package begun afresh, so it was done again at once: the end script ran and
+  the package was chosen in every frame of the wait [observed in NVForever, #11207].
+- **In NVForever** [design: what the original does during the fade is not measured]: a package
+  that ended while its actor waits for such a move does not end again before the move, and
+  the AI takes it up afresh only once the move is made, from the new place
+  (`Game::ended_before_its_move`). Another package given meanwhile runs as usual. The wait is
+  not saved: a load makes the move at once.
 
 ## 10. A Find package for the player: Cachino in Gomorrah (issue #2473)
 

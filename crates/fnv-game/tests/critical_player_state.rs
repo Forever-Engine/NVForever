@@ -149,6 +149,31 @@ fn button_masks_and_control_enablement_follow_script_input() {
     assert_eq!(source(&mut g, "IsControlDisabled 5"), XVal::Num(0.0));
 }
 
+/// Mods that slow the look for a while set a multiple of fMouseSensitivity and divide it
+/// again: the look's scale follows, also with no INI, and the files read again undo it.
+#[test]
+fn a_scripts_mouse_sensitivity_scales_the_look() {
+    for ini in [Some("[Controls]\nfMouseSensitivity=0.0040\n"), None] {
+        let mut f = fixture();
+        f.data.ini_texts.extend(ini.map(String::from));
+        let mut g = game(&f);
+        assert_eq!(g.ini.mouse_scale(), 1.0);
+        let times = |g: &mut _, by: &str| source(g, &format!("SetNumericINISetting \"fMouseSensitivity:Controls\" ({by} * GetNumericINISetting \"fMouseSensitivity:Controls\")"));
+        assert_eq!(times(&mut g, "0.5"), XVal::Num(1.0), "{ini:?}");
+        assert!((g.ini.mouse_scale() - 0.5).abs() < 1e-4, "{ini:?}");
+        times(&mut g, "0.5");
+        assert!((g.ini.mouse_scale() - 0.25).abs() < 1e-4, "{ini:?}");
+        times(&mut g, "4");
+        assert!((g.ini.mouse_scale() - 1.0).abs() < 1e-4, "{ini:?}");
+        source(&mut g, "SetNumericINISetting \"fMouseSensitivity:Controls\" 0");
+        assert_eq!(g.ini.mouse_scale(), 0.0);
+        source(&mut g, "SetNumericINISetting \"fMouseSensitivity:Controls\" 0.003");
+        assert!(g.ini.mouse_scale() > 0.0, "back from nothing");
+        g.ini.reload();
+        assert_eq!(g.ini.mouse_scale(), 1.0);
+    }
+}
+
 #[test]
 fn numeric_ini_settings_update_existing_keys_only() {
     let mut f = fixture();
@@ -166,13 +191,20 @@ fn player_swimming_source_tracks_player_motion_across_call_contexts() {
     let f = fixture();
     let mut g = game(&f);
     for (player, other) in [(false, true), (true, false), (false, false), (true, true)] {
-        g.set_motion(FormId::PLAYER_REF, Motion { swimming: player, ..Default::default() });
+        let immersion = if player { 0.75 } else { 0.0 };
+        g.set_motion(FormId::PLAYER_REF, Motion { swimming: player, immersion, ..Default::default() });
         g.set_motion(OTHER, Motion { swimming: other, ..Default::default() });
         assert_eq!(source(&mut g, "IsPlayerSwimming"), XVal::Num(f64::from(u8::from(player))));
         assert_eq!(source(&mut g, "OwnedOtherWeapon.IsPlayerSwimming"), XVal::Num(f64::from(u8::from(player))));
-        assert_eq!(source(&mut g, "PlayerREF.GetWaterImmersionPerc"), XVal::Num(f64::from(u8::from(player))));
+        assert_eq!(source(&mut g, "PlayerREF.GetWaterImmersionPerc"), XVal::Num(f64::from(immersion)));
+        assert_eq!(source(&mut g, "PlayerREF.IsInWater"), XVal::Num(f64::from(u8::from(player))));
         assert_eq!(source(&mut g, "PlayerREF.IsSwimming"), XVal::Num(0.0));
     }
+    // Wading: in water, not swimming.
+    g.set_motion(FormId::PLAYER_REF, Motion { immersion: 0.25, ..Default::default() });
+    assert_eq!(source(&mut g, "PlayerREF.IsInWater"), XVal::Num(1.0));
+    assert_eq!(source(&mut g, "PlayerREF.GetWaterImmersionPerc"), XVal::Num(0.25));
+    assert_eq!(source(&mut g, "IsPlayerSwimming"), XVal::Num(0.0));
     g.set_motion(FormId::PLAYER_REF, Motion { swimming: false, ..Default::default() });
     assert_eq!(query(&mut g, "if IsPlayerSwimming\nSetFunctionValue 9\nelse\nSetFunctionValue 4\nendif"), XVal::Num(4.0));
     g.set_motion(FormId::PLAYER_REF, Motion { swimming: true, ..Default::default() });

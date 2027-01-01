@@ -368,17 +368,19 @@ impl Ai {
     }
 }
 
+/// Whether `r` is the player, a person or a creature.
+pub(crate) fn is_actor(game: &Game, r: FormId) -> bool {
+    r == FormId::PLAYER_REF
+        || game.world.placed.get(r).is_some_and(|p| game.data.actors.contains_key(&p.base))
+        || game.world.peek(r).is_some_and(|s| game.data.actors.contains_key(&s.base))
+}
+
 /// Whether `def` has its actor stay near the player or another actor (its location
 /// names one, directly or as the actor's linked reference; a Guard package keeping near
 /// what it guards): its place moves with that actor, so [`Ai::arrive`] does not put it
 /// there (a hunter sent after the player would land beside them).
 fn placed_on_an_actor(game: &Game, actor: FormId, def: &PackageDef) -> bool {
-    let refs = game.world.placed;
-    let is_actor = |r: FormId| {
-        r == FormId::PLAYER_REF
-            || refs.get(r).is_some_and(|p| game.data.actors.contains_key(&p.base))
-            || game.world.peek(r).is_some_and(|s| game.data.actors.contains_key(&s.base))
-    };
+    let is_actor = |r: FormId| is_actor(game, r);
     if def.ty == PackageType::Guard && def.remain_near_reference() {
         return true;
     }

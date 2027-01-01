@@ -50,6 +50,18 @@ Third change (split screen on Linux), `src/window_system.rs` and two lines in `s
 screen, and under Wayland a program cannot place its own windows. Off by default; other
 systems ignore it.
 
+Fifth change (the game could hang on quitting on macOS), `src/winit_windows.rs`
+(`WinitWindows::nvf_to_drop`), `src/system.rs` (`despawn_windows`) and `src/state.rs`
+(`exiting`): closed windows wait in `WINIT_WINDOWS` instead of in a `Local` of
+`despawn_windows`, and `exiting` drops them, and any window still open, after
+`World::clear_all` instead of before it. `clear_all` frees the `Local` too, in no set order
+against `RenderAppChannels`, whose drop waits for the render thread. When the `Local` went
+first, the render thread dropped the last reference to the window, winit sent that drop to
+the main queue and waited for it, and the main thread was waiting for the render thread.
+Bevy's #25722 (in 0.20.1) does not cover this: it runs the tasks of Bevy's main thread
+executor while it waits, not the system's main queue. Bevy `main` has the same code
+(checked 2027-01-01).
+
 Source: crates.io `bevy_winit` 0.20.1, archive SHA-256
 `397c685e6ab6d4d87b89fb4ce11993c223d0e3c7b34c415cb4b9f69f213d85b6`.
 
@@ -1474,13 +1486,14 @@ extension's numbers start at 100, above `StandardMaterial`'s.
 |---|---|---|
 | 100 | `SkyLight` uniform | `light` |
 | 101 | the climate's sun texture | `sun_texture` |
-| 102 | its sampler | `sun_texture` |
-| 103 | the sun glare texture (read with 102's sampler, #7094) | `glare_texture` |
+| 102 | free since #7096 (the sky's textures are read with the view's binding 7 sampler) | |
+| 103 | the sun glare texture (#7094) | `glare_texture` |
 | 104 | free since #7094 (was the glare's sampler) | |
 | 105 | the packed atmosphere table, 256×96 `Rgba16Float` (transmittance and multiple scattering, #6125, `atmo_luts.rs`) | `atmo_lut` |
-| 106 | its sampler | `atmo_lut` |
+| 106 | free since #7096 | |
+| 107 | the live sun direction | `smooth_sun` |
 
-Declared in nvforever `sky.wesl`. The next free sky binding is 107.
+Declared in nvforever `sky.wesl`. The next free sky binding is 108.
 
 ### Texture budget
 

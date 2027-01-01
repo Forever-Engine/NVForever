@@ -557,6 +557,10 @@ original game.
 unmodded gameplay unchanged. No third-party mod DLL or extender source code was
 consulted.
 
+[design] The crosshair events run as the frame's scripts do (`script::with_script_world`):
+their handlers read and change the played world (a lock opened in play, a container's
+items), and their ray functions meet the physics world.
+
 ## Named key and gamepad button events (`OnKeyDown`, `OnKeyUp`, `OnButtonDown`, `OnButtonUp`)
 
 [documented: GECK wiki, [OnKeyDown](https://geckwiki.com/index.php?title=OnKeyDown),
