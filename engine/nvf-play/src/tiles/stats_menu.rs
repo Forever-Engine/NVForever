@@ -708,6 +708,8 @@ pub struct StatusShown {
     pub needs: [String; 3],
     pub hardcore: bool,
     pub no_effects: bool,
+    /// The limb hint is there: on CND with a controller (#11160).
+    pub limb_hint: bool,
     /// The limb hint's words and key; no key: the file's own stays.
     pub switch_limbs: String,
     pub limb_key: String,
@@ -749,6 +751,7 @@ impl StatusShown {
             needs: snap.needs.map(stats::model::meter_figure),
             hardcore: snap.hardcore,
             no_effects: at.status == 2 && snap.effects.is_empty(),
+            limb_hint: at.status == 0 && words.controller,
             switch_limbs: stats::limb_word(&snap.switch_limbs, at.choosing, words.controller),
             limb_key: words.limb_keys[usize::from(at.choosing)].clone(),
         }
@@ -1027,6 +1030,11 @@ fn write_status(ui: &mut Ui, menu: TileId, st: &StatusPaths, s: &StatusShown, su
     // [observed: run07, the bag's y 114, two boxes of 52 down]: with no words it would measure
     // nothing, and the bag would stand under the wrong point. When `sSwitchLimbs` is present,
     // writing it also gives the controller-visible tile its label (#3431).
+    // Whether it shows is written here: the file asks its console flag, which is off on a PC
+    // whatever the device [observed: the file's traits; #10068 for the original with a controller].
+    if let Some(button) = st.healing {
+        ui.write_changed(button, "visible", flag(s.limb_hint));
+    }
     if let Some(button) = st.healing.filter(|_| !s.limb_key.is_empty()) {
         ui.write_changed(button, "_PCButtonText", Value::Str(s.limb_key.clone()));
     }
@@ -2575,7 +2583,7 @@ pub(crate) fn feed(
     // What is under the pointer of what the hand-built page calls so (`Spot`): the limb a
     // Stimpak (or in Hardcore, a Doctor's Bag) goes on while there (`StatsView::aimed`); the
     // file's own `mouseover` boxes draw the buttons' look. An unmoved pointer on a limb does
-    // not reclaim a limb chosen by keyboard or controller (`cycle_limb` / `choose_limb`, #1898).
+    // not reclaim a limb chosen by keyboard or controller (`choose_limb`, #1898).
     let spot = under.and_then(what).and_then(|w| match w {
         StatsTile::Switch => Some(stats::Spot::Switch),
         StatsTile::Sub(i) => Some(stats::Spot::Sub(i)),
@@ -2736,6 +2744,20 @@ mod tests {
         run_tab(&mut ui, &s, &mut StatsView::default(), STATUS_TAB, &mut t).unwrap();
         assert_eq!(t.pieces.len(), before.len());
         assert_eq!(colour(&t, st.limbs[1].pct), was, "all as before after B");
+    }
+
+    /// #11160: the limb hint is a controller's, and only CND's; a change of device shows at once.
+    #[test]
+    fn the_limb_hint_shows_on_cnd_with_a_controller_only() {
+        let (mut ui, mut t) = (tree(), status_tiles());
+        let healing = status_paths(&ui).healing.unwrap();
+        for (controller, status, shows) in [(false, 0, 0.0), (true, 0, 1.0), (true, 1, 0.0), (true, 0, 1.0), (false, 0, 0.0)] {
+            t.words.controller = controller;
+            let mut v = StatsView::default();
+            v.status = status;
+            run_tab(&mut ui, &status_snap(), &mut v, STATUS_TAB, &mut t).unwrap();
+            assert_eq!(num(&ui, healing, "visible"), shows, "controller {controller}, sub-page {status}");
+        }
     }
 
     /// The tab the first slice drew, which most of these tests are on.
@@ -4740,8 +4762,8 @@ mod tests {
         // Frame 1: pointer moves onto limb 2 -> hover = Limb(2).
         app.update();
         assert_eq!(app.world().resource::<StatsView>().aimed(), Some(2));
-        // Player cycles limb with X (advances to 3 and clears hover).
-        app.world_mut().resource_mut::<StatsView>().cycle_limb();
+        // The player chooses limb 3 by its key, which clears the hover.
+        app.world_mut().resource_mut::<StatsView>().choose_limb(3);
         assert_eq!(app.world().resource::<StatsView>().aimed(), Some(3));
         // Frame 2: pointer has not moved -> feed must NOT reclaim hover back to limb 2.
         app.update();

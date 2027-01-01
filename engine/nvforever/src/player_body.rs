@@ -113,7 +113,7 @@ use fnv_sim::FormId;
 use nvf_assets::actor::{attach_held_nodes, dismember_mesh, rigid_local, spawn_actor, ActorCtx, ActorParts, LiveBone, PartShape, PartUse, Partition, PreparedSkeleton, SplitMesh};
 #[cfg(test)]
 use nvf_assets::actor::PreparedPart;
-use nvf_assets::anim_blend::{Animator, ExtraNode, Mode, DEFAULT_FADE};
+use nvf_assets::anim_blend::{Animator, ExtraNode, Mode, Under, DEFAULT_FADE};
 use nvf_assets::material_anim::StoredLook;
 use nvf_assets::anim_play::Clip;
 use nvf_assets::model::ModelCtx;
@@ -1382,6 +1382,8 @@ struct Rig {
     furniture_logged: Option<u32>,
     /// The special idle [`pose_rig`] last logged the holstered weapon's place for.
     idle_weapon_logged: Option<u32>,
+    /// The special idle [`pose_rig`] last logged the driven nodes of.
+    idle_share_logged: Option<u32>,
     attached: Option<usize>,
     weapon_model: Option<Entity>,
     /// The clips hide the `Weapon` node or scale it to nothing, and the weapon model is
@@ -2845,7 +2847,7 @@ impl PlayerBody {
             animator: Animator::new(skel.clone(), vec![root], None),
             clips: HashMap::new(), clip_info_by_path: HashMap::new(), variants: HashMap::new(), overrides: Arc::default(), power_armor: false, script: RigScript::default(), active_clip: None, pipboy_clip: None, head: None,
             eye_local: Vec3::ZERO, looking: None, camera: None, script_turn: None, clip_turn: None, posed_root: None,
-            script_used: None, translate: None, weapon_node: None, weapon_parent: None, holstered_weapon: None, furniture_logged: None, idle_weapon_logged: None, attached: None,
+            script_used: None, translate: None, weapon_node: None, weapon_parent: None, holstered_weapon: None, furniture_logged: None, idle_weapon_logged: None, idle_share_logged: None, attached: None,
             weapon_model: None, weapon_emitter: None, weapon_materials: None, weapon_parts: Vec::new(), idle_logged: false, crouch_kept: false, weapon_hidden: false,
             sights_turned: None, muzzle: None, muzzle_entity: None, casing: None, casing_entity: None,
             sighting: None, sighting_entity: None, scope_eye: None, use_lens: false, no_first_person_is: false, behind_scope: false, sight_relief: None, sights_line: SightsLine::default(), drawn: Vec::new(),
@@ -2979,7 +2981,7 @@ impl PlayerBody {
                 animator: Animator::new(actor.skel, actor.nodes, None),
                 clips: HashMap::new(), clip_info_by_path: HashMap::new(), variants: HashMap::new(), overrides: Arc::default(), power_armor: false, script: RigScript::default(), active_clip: None, pipboy_clip: None, head: None,
                 eye_local: Vec3::ZERO, looking: None, camera: None, script_turn: None, clip_turn: None, posed_root: None, script_used: None, translate: None,
-                weapon_node: None, weapon_parent: None, holstered_weapon: None, furniture_logged: None, idle_weapon_logged: None, attached: None,
+                weapon_node: None, weapon_parent: None, holstered_weapon: None, furniture_logged: None, idle_weapon_logged: None, idle_share_logged: None, attached: None,
                 weapon_model: None, weapon_emitter: None, weapon_materials: None, weapon_parts: Vec::new(),
                 idle_logged: false, crouch_kept: false, weapon_hidden: false, sights_turned: None, muzzle: None, muzzle_entity: None,
                 casing: None, casing_entity: None, sighting: None, sighting_entity: None, scope_eye: None, sight_relief: None, sights_line: SightsLine::default(),
@@ -4911,7 +4913,7 @@ fn build_rig(commands: &mut Commands, parent: Entity, world: &ActorWorld, ctx: &
         weapon_node,
         weapon_parent,
         holstered_weapon: None,
-        furniture_logged: None, idle_weapon_logged: None,
+        furniture_logged: None, idle_weapon_logged: None, idle_share_logged: None,
         attached: weapon_parent,
         weapon_model: None,
         weapon_emitter: None,
@@ -5248,16 +5250,54 @@ fn crouch_under_idle(a: &mut Animator, crouch: Option<&Arc<Clip>>, special: &Idl
     true
 }
 
+/// What the third-person rig's clip in role `tag` gives up to an idle over it. The standing
+/// clips give up all the idle drives, as they did when they stopped. Walking and a jump keep
+/// the nodes they have a higher priority on, so an idle that keys the legs low, for standing
+/// (B42 Inject: 25), does not slide a walking player ([`WALK_PRIORITY`]), as NPCs' cower
+/// gives its legs to their run (idles.md §13). A scene that holds the player takes everything.
+fn gives_up(tag: u32, holds: bool) -> Under {
+    let moves = (TAG_MOVE..TAG_MOVE + 4).contains(&tag) || matches!(tag, TAG_JUMP | TAG_LAND);
+    if !holds && moves { Under::ByPriority } else { Under::Outright }
+}
+
+/// The priority of the walk and run clips' tracks [observed: `mtforward.kf`,
+/// `mtfastforward.kf` and the sneaking ones key every bone at 30; idles.md §15].
+const WALK_PRIORITY: i32 = 30;
+
+/// Whether a third-person idle started while the player sneaks leaves node `name` to the
+/// crouch: the hips and the legs, keyed at `priority` below the walk's. Such an idle does not
+/// pose the legs (idles.md §15), and its standing ones, above the crouch's own 20
+/// (`sneakmtidle.kf`), stood the player up for as long as it played (B42 Inject) [design: the
+/// crouch is the player's stance, which no idle asked to change, as in first person,
+/// [`crouch_under_idle`]].
+fn crouch_keeps(name: &str, priority: i32) -> bool {
+    priority < WALK_PRIORITY && (matches!(name, "Bip01" | CROUCH_NODE | "Bip01 Pelvis" | "Bip01 Spine") || ["Thigh", "Calf", "Foot", "Toe"].iter().any(|part| name.contains(part)))
+}
+
+/// In third person the rig's own clips play on under an idle that covers them, on the nodes
+/// it does not drive or they keep ([`gives_up`]). An idle of one arm (a script's
+/// `ForcePlayIdle`: B42 Interact, Inject and Loot) no longer leaves the other arm, the legs
+/// and the height of the hips in the bind pose, nor stops the legs of a player who walks.
+/// NPCs' idles lie over their other clips in the same way [documented: GECK wiki, idle
+/// animations: only a Whole Body idle ends the other animations; idles.md §4]. Returns how
+/// many nodes the idles drive. Call once a frame, the idles' layers asked for.
+fn stance_under_idle(a: &mut Animator, special: &IdleSlot<Arc<Clip>>, dt: f32) -> usize {
+    let covered = special.covers();
+    let shown = |tag: u32| special.shown().any(|(p, _)| tag == TAG_SPECIAL + p.serial % 1000);
+    a.give_way(dt, |l| covered && shown(l.tag))
+}
+
 /// Pose `rig` for the frame, apply the weapon events, place it at its root; returns the
 /// eye (game space): the camera node in first person, between the eyes in third. With
 /// it, in first person while an idle drives the camera node, the node's rotation (game
 /// space): the view the animation gives.
 ///
-/// Once an idle covers the rig (it has faded in, or fades in over the idle before it)
-/// the rig's other clips are not played: a special idle takes the place of what the body
-/// would do by itself [hypothesis: the clips of the opening share track priorities with
-/// the standing idle, so both cannot play; idles.md §4]. Sneaking, the crouch stays
-/// under it ([`crouch_under_idle`]).
+/// Once an idle covers the rig (it has faded in, or fades in over the idle before it) it
+/// takes the place of what the body would do by itself [hypothesis: the clips of the
+/// opening share track priorities with the standing idle, so both cannot play; idles.md
+/// §4]: in first person the rig's other clips are not played, the crouch aside
+/// ([`crouch_under_idle`]); in third person they give up the nodes the idle drives and
+/// keep the others ([`stance_under_idle`]).
 fn pose_rig(rig: &mut Rig, f: &Frame, events: &[HandEvent], posed: Posed, ctx: &mut ActorCtx, (transforms, parents, script_edited): (&mut Query<&mut Transform>, &Query<&ChildOf>, &ScriptEditedQuery)) -> Option<(Vec3, Option<IdleView>)> {
     let Posed { root, look_pitch, special, sequences, sequence_dt, pipboy_dt, pipboy, glance, pipboy_seek, check, sway, sights, motion } = posed;
     let motion = motion.filter(|_| rig.view == View::Third);
@@ -5574,6 +5614,11 @@ fn pose_rig(rig: &mut Rig, f: &Frame, events: &[HandEvent], posed: Posed, ctx: &
     rig.active_clip = main_clip.map(|(c, ..)| (c.path.clone(), c.clip.clone()));
     rig.pipboy_clip = pipboy.as_ref().map(|(c, _)| (c.path.clone(), c.clip.clone()));
     let covered = special.covers();
+    // In third person the rig's clips play on under the idle ([`stance_under_idle`]).
+    let under_idle = rig.view == View::Third;
+    let holds = special.shown().any(|(p, _)| p.holds);
+    let under = |tag: u32| if under_idle { gives_up(tag, holds) } else { Under::Not };
+    let stopped = covered && !under_idle;
     // Once per idle that covers the rig with the weapon holstered: where the weapon hangs.
     let idle_serial = special.cur.as_ref().filter(|_| covered && !f.hands.in_hand).map(|c| c.serial);
     if let (Some(serial), Some(n)) = (idle_serial.filter(|s| rig.idle_weapon_logged != Some(*s)), rig.weapon_node) {
@@ -5611,9 +5656,10 @@ fn pose_rig(rig: &mut Rig, f: &Frame, events: &[HandEvent], posed: Posed, ctx: &
             _ => None,
         }
     };
-    for (c, tag, w, mode) in want.iter().filter(|_| !covered) {
+    for (c, tag, w, mode) in want.iter().filter(|_| !stopped) {
         let fade = if *tag == TAG_HOLSTER { 0.0 } else { fade_for(*tag).unwrap_or_else(|| c.fade()) };
         let l = a.want(&c.clip, *tag, *w, *mode, fade);
+        a.layers[l].under = under(*tag);
         if *tag == TAG_EQUIP {
             a.layers[l].rate = f.equip_rate;
         }
@@ -5691,8 +5737,9 @@ fn pose_rig(rig: &mut Rig, f: &Frame, events: &[HandEvent], posed: Posed, ctx: &
     }
     // Clips that play once to their end once started: landing, attack, reload.
     for (tag, w) in [(TAG_LAND, 1.0), (TAG_ATTACK, aim_w[0].1), (TAG_ATTACK + 1, aim_w[1].1), (TAG_ATTACK + 2, aim_w[2].1), (TAG_RELOAD, 1.0)] {
-        if let Some(c) = a.layers.iter().find(|l| l.tag == tag && !l.finished()).map(|l| l.clip.clone()).filter(|_| !covered) {
-            a.want(&c, tag, w, Mode::Once, 0.0);
+        if let Some(c) = a.layers.iter().find(|l| l.tag == tag && !l.finished()).map(|l| l.clip.clone()).filter(|_| !stopped) {
+            let l = a.want(&c, tag, w, Mode::Once, 0.0);
+            a.layers[l].under = under(tag);
         }
     }
     // A landing with movement inertia: the clip is played by its place along
@@ -5720,7 +5767,12 @@ fn pose_rig(rig: &mut Rig, f: &Frame, events: &[HandEvent], posed: Posed, ctx: &
     let mut preserve_look = true;
     for (p, w) in special.shown() {
         let newest = special.cur.as_ref().is_some_and(|c| c.serial == p.serial);
-        let i = a.want(&p.clip, TAG_SPECIAL + p.serial % 1000, if newest { 1.0 } else { w }, Mode::Once, p.play.keys.blend_in);
+        let tag = TAG_SPECIAL + p.serial % 1000;
+        let starts = a.layer(&p.clip, tag).is_none();
+        let i = a.want(&p.clip, tag, if newest { 1.0 } else { w }, Mode::Once, p.play.keys.blend_in);
+        if starts && under_idle && f.stance == Stance::Sneak && !p.holds {
+            a.leave_out(i, crouch_keeps);
+        }
         let l = &mut a.layers[i];
         (l.rate, l.time) = (0.0, p.play.time());
         if !newest {
@@ -5730,6 +5782,14 @@ fn pose_rig(rig: &mut Rig, f: &Frame, events: &[HandEvent], posed: Posed, ctx: &
         if rig.camera.is_some() && p.clip.tracks.iter().any(|(n, _)| n == crate::idles::CAMERA_NODE) {
             view_driven = true;
             preserve_look &= p.gameplay_overlay;
+        }
+    }
+    if under_idle {
+        let driven = stance_under_idle(a, special, f.dt);
+        let serial = special.cur.as_ref().filter(|_| covered).map(|c| c.serial);
+        if let Some(s) = serial.filter(|s| driven > 0 && rig.idle_share_logged != Some(*s)) {
+            rig.idle_share_logged = Some(s);
+            info!("player {:?} rig: an idle drives {driven} of {} nodes, the rig's own clips the others they have", rig.view, a.skel.names.len());
         }
     }
     let kept = crouch_under_idle(a, crouch.as_ref().map(|c| &c.clip), special);
@@ -8739,6 +8799,92 @@ mod tests {
         assert!(!crouch_under_idle(&mut a, Some(&crouch), &idles.first), "the holding scene places the view itself");
     }
 
+    /// A script's idle of one arm in third person (B42 Interact, Inject) leaves the rest of
+    /// the body to the stance from its start to its end; one of the whole body shows as it
+    /// did, also with tracks of a lower priority than the stance's. A crouched
+    /// player keeps the legs from an idle that keys them below the walk's priority.
+    #[test]
+    fn a_third_person_idle_of_some_nodes_leaves_the_others_to_the_stance() {
+        use crate::idles::PlayerIdles;
+        use fnv_actor::idle_play::{IdleKeys, IdlePlay};
+        use fnv_game::idles::IdleSource;
+        use fnv_nif::anim::{Channel, TransformTrack};
+
+        let mut world = World::new();
+        let names = ["Scene Root", "Bip01 L Hand", "Bip01 R Hand", "Bip01 L Foot"];
+        let nodes: Vec<Entity> = names.iter().map(|_| world.spawn(Transform::IDENTITY).id()).collect();
+        let skel = Arc::new(PreparedSkeleton {
+            names: names.iter().map(|n| Some(n.to_string())).collect(),
+            parents: vec![None, Some(0), Some(0), Some(0)],
+            locals: vec![Transform::IDENTITY; 4],
+            bind_world: vec![Affine3A::IDENTITY; 4],
+            by_name: names.iter().enumerate().map(|(i, n)| (n.to_string(), i)).collect(),
+            ..Default::default()
+        });
+        let clip = |stop: f32, cycle_type: i64, tracks: &[(usize, f32, i32)]| {
+            let at = |x: f32| TransformTrack { translation: Channel::Static(Some([x, 0.0, 0.0])), rotation: Channel::Static(None), euler: None, scale: Channel::Static(None), per_cycle: None };
+            Arc::new(Clip {
+                name: "c".into(), start: 0.0, stop, frequency: 1.0, cycle_type,
+                tracks: tracks.iter().map(|(n, x, _)| (names[*n].to_string(), Arc::new(at(*x)))).collect(),
+                priorities: tracks.iter().map(|t| t.2).collect(), skipped: 0, accum_root: None,
+                text_keys: vec![], visibility: vec![], emitters: vec![], materials: vec![], free: vec![], head_track: None, free_visibility: vec![], lights: vec![],
+            })
+        };
+        // The stance puts every node at 10; the bind pose has them at 0.
+        let stance = clip(2.0, 0, &[(1, 10.0, 20), (2, 10.0, 20), (3, 10.0, 20)]);
+        let arm = clip(1.2, 2, &[(1, 50.0, 60)]);
+        let body = clip(1.2, 2, &[(1, 50.0, 13), (2, 50.0, 13), (3, 50.0, 13)]);
+        // An arm, and the legs of one who stands: above the stance's priority, below the walk's.
+        let low_legs = clip(1.2, 2, &[(1, 50.0, 60), (3, 50.0, 25)]);
+        let mut a = Animator::new(skel, nodes, None);
+        let mut idles = PlayerIdles::default();
+        let dt = 1.0 / 60.0;
+        let frame = |a: &mut Animator, idles: &mut PlayerIdles, sneaking: bool| -> [f32; 3] {
+            a.begin();
+            let l = a.want(&stance, TAG_IDLE, 1.0, Mode::Loop, DEFAULT_FADE);
+            a.layers[l].under = gives_up(TAG_IDLE, false);
+            for (p, w) in idles.third.shown() {
+                let newest = idles.third.cur.as_ref().is_some_and(|c| c.serial == p.serial);
+                let tag = TAG_SPECIAL + p.serial % 1000;
+                let starts = a.layer(&p.clip, tag).is_none();
+                let i = a.want(&p.clip, tag, if newest { 1.0 } else { w }, Mode::Once, p.play.keys.blend_in);
+                if starts && sneaking {
+                    a.leave_out(i, crouch_keeps);
+                }
+                (a.layers[i].rate, a.layers[i].time) = (0.0, p.play.time());
+            }
+            stance_under_idle(a, &idles.third, dt);
+            a.end();
+            a.advance(dt, 1.0);
+            a.pose();
+            idles.third.advance(dt);
+            [1, 2, 3].map(|n| a.locals[n].translation.x)
+        };
+        let play = || IdlePlay::new(IdleKeys { length: 1.2, loop_range: None, blend_in: 0.2, blend_out: 0.2 }, Some(1));
+        for _ in 0..60 {
+            frame(&mut a, &mut idles, false);
+        }
+        for (idle, sneaking, whole) in [(&arm, false, false), (&body, false, true), (&low_legs, false, true), (&low_legs, true, false)] {
+            idles.third.start_clip(IdleSource::Script, idle.clone(), play());
+            let (mut top, mut frames) = ([0.0f32; 3], 0);
+            while !idles.third.is_empty() || frames < 150 {
+                let at = frame(&mut a, &mut idles, sneaking);
+                for (t, x) in top.iter_mut().zip(at) {
+                    *t = t.max(x);
+                    assert!(x > 9.99, "whole body {whole}, frame {frames}: no node nears the bind pose: {at:?}");
+                }
+                if !whole {
+                    assert!((at[1] - 10.0).abs() < 1e-3 && (at[2] - 10.0).abs() < 1e-3, "frame {frames}: the other arm and the legs stay the stance's: {at:?}");
+                }
+                frames += 1;
+                assert!(frames < 1000, "the idle ends");
+            }
+            assert!((top[0] - 50.0).abs() < 1e-3, "whole body {whole}: the idle takes its arm in full: {top:?}");
+            assert_eq!(whole, (top[2] - 50.0).abs() < 1e-3, "whole body {whole}: {top:?}");
+            assert_eq!(frame(&mut a, &mut idles, sneaking).map(f32::round), [10.0; 3], "the stance is back in full");
+        }
+    }
+
     /// #5443: a weapon's own hand grip is played in the first-person arms rig as on the
     /// body (the old rule kept it to the body, so the pre-order Grenade Rifle's left arm
     /// held its type's default pose in first person); the default grip plays none, save
@@ -10010,7 +10156,7 @@ mod tests {
             animator: Animator::new(skel, vec![third_root, bone], None),
             clips: HashMap::new(), clip_info_by_path: HashMap::new(), variants: HashMap::new(), overrides: Arc::default(), power_armor: false, script: RigScript::default(), active_clip: None, pipboy_clip: None, head: None,
             eye_local: Vec3::ZERO, looking: None, camera: None, script_turn: None, clip_turn: None, posed_root: None,
-            script_used: None, translate: None, weapon_node: None, weapon_parent: None, holstered_weapon: None, furniture_logged: None, idle_weapon_logged: None, attached: None,
+            script_used: None, translate: None, weapon_node: None, weapon_parent: None, holstered_weapon: None, furniture_logged: None, idle_weapon_logged: None, idle_share_logged: None, attached: None,
             weapon_model: None, weapon_emitter: None, weapon_materials: None, weapon_parts: Vec::new(), idle_logged: false, crouch_kept: false, weapon_hidden: false,
             sights_turned: None, muzzle: None, muzzle_entity: None, casing: None, casing_entity: None,
             sighting: None, sighting_entity: None, scope_eye: None, use_lens: false, no_first_person_is: false, behind_scope: false, sight_relief: None, sights_line: SightsLine::default(), drawn: Vec::new(),
@@ -10025,7 +10171,7 @@ mod tests {
             clip_info_by_path: HashMap::new(),
             variants: HashMap::new(), overrides: Arc::default(), power_armor: false, script: RigScript::default(), active_clip: None, pipboy_clip: None, head: None,
             eye_local: Vec3::ZERO, looking: None, camera: None, script_turn: None, clip_turn: None, posed_root: None,
-            script_used: None, translate: None, weapon_node: None, weapon_parent: None, holstered_weapon: None, furniture_logged: None, idle_weapon_logged: None, attached: None,
+            script_used: None, translate: None, weapon_node: None, weapon_parent: None, holstered_weapon: None, furniture_logged: None, idle_weapon_logged: None, idle_share_logged: None, attached: None,
             weapon_model: None, weapon_emitter: None, weapon_materials: None, weapon_parts: Vec::new(), idle_logged: false, crouch_kept: false, weapon_hidden: false,
             sights_turned: None, muzzle: None, muzzle_entity: None, casing: None, casing_entity: None,
             sighting: None, sighting_entity: None, scope_eye: None, use_lens: false, no_first_person_is: false, behind_scope: false, sight_relief: None, sights_line: SightsLine::default(), drawn: Vec::new(),
@@ -10123,7 +10269,7 @@ mod tests {
             animator: Animator::new(skel.clone(), vec![root], None),
             clips: HashMap::new(), clip_info_by_path: HashMap::new(), variants: HashMap::new(), overrides: Arc::default(), power_armor: false, script: RigScript::default(), active_clip: None, pipboy_clip: None, head: None,
             eye_local: Vec3::ZERO, looking: None, camera: None, script_turn: None, clip_turn: None, posed_root: None,
-            script_used: None, translate: None, weapon_node: None, weapon_parent: None, holstered_weapon: None, furniture_logged: None, idle_weapon_logged: None, attached: None,
+            script_used: None, translate: None, weapon_node: None, weapon_parent: None, holstered_weapon: None, furniture_logged: None, idle_weapon_logged: None, idle_share_logged: None, attached: None,
             weapon_model: None, weapon_emitter: None, weapon_materials: None, weapon_parts: Vec::new(), idle_logged: false, crouch_kept: false, weapon_hidden: false,
             sights_turned: None, muzzle: None, muzzle_entity: None, casing: None, casing_entity: None,
             sighting: None, sighting_entity: None, scope_eye: None, use_lens: false, no_first_person_is: false, behind_scope: false, sight_relief: None, sights_line: SightsLine::default(), drawn: Vec::new(),
@@ -11618,7 +11764,7 @@ mod tests {
             animator: Animator::new(skel.clone(), vec![root], None),
             clips: HashMap::new(), clip_info_by_path: HashMap::new(), variants: HashMap::new(), overrides: Arc::default(), power_armor: false, script: RigScript::default(), active_clip: None, pipboy_clip: None, head: None,
             eye_local: Vec3::ZERO, looking: None, camera: None, script_turn: None, clip_turn: None, posed_root: None,
-            script_used: None, translate: None, weapon_node: None, weapon_parent: None, holstered_weapon: None, furniture_logged: None, idle_weapon_logged: None, attached: None,
+            script_used: None, translate: None, weapon_node: None, weapon_parent: None, holstered_weapon: None, furniture_logged: None, idle_weapon_logged: None, idle_share_logged: None, attached: None,
             weapon_model: None, weapon_emitter: None, weapon_materials: None, weapon_parts: Vec::new(), idle_logged: false, crouch_kept: false, weapon_hidden: false,
             sights_turned: None, muzzle: None, muzzle_entity: None, casing: None, casing_entity: None,
             sighting: None, sighting_entity: None, scope_eye: None, use_lens: false, no_first_person_is: false, behind_scope: false, sight_relief: None, sights_line: SightsLine::default(), drawn: Vec::new(),

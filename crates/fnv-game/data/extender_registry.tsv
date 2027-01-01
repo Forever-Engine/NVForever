@@ -990,7 +990,7 @@ getcrosshairref	nvse_other	implemented	Returns the current crosshair reference o
 getcrosshairrefex	nvse_other	implemented	Returns the reference first met by the crosshair ray at any range as published by the engine, or a null form.
 getcrosshairwater	nvse_gaps	implemented	Checks whether the current crosshair target is water.
 getcurobjid	script	implemented	Returns the active quest's first displayed incomplete objective index, retaining the last one after completion or ClearActiveQuest.
-getcurrentammo	nvse_amata	partial	Picks the first carried compatible ammo or the first listed type. Can miss a manually selected ammo type.
+getcurrentammo	nvse_amata	partial	For the player's weapon in hand the ammo it is loaded with. For other actors the first carried compatible ammo or the first listed type.
 getcurrentammorounds	nvse_gaps	implemented	Reads the player magazine rounds for the player reference only by delegating to the player ammo round commands and other actors and inventory references read 0.
 getcurrentclimate	nvse_gaps	implemented	Returns the climate the sky is on including overrides, indoors too.
 getcurrentdialogue	nvse_itr2	implemented	Returns the active response text for the speaking actor in the player conversation and empty text otherwise matching what probes saw in the original game.
@@ -1324,7 +1324,7 @@ getmediasettraitsound	nvse_jg3	implemented	Returns trait 0 HNAM or 1 INAM SOUN f
 getmediasettraitstring	nvse_jg3	implemented	Returns NAM2-NAM7 path for traits 0-5 under Data\Music\ from the record or as set, empty if none. Bad trait on an MSET fails the call, tested.
 getmenuitemfilter	nvse_jip12	partial	Returns the open filter by menu and side, keeping the last closed value, with defaults 1 for inventory and -1 for other menus before first open. Barter keeps its retained value after close instead of the observed -1.
 getmenuitemlistrefs	nvse_jip12	partial	Returns the top item menu rows as inventory references keyed by shown row place. Folder rows are omitted, repair menus give none, and live lists mark every row shown so the all argument changes nothing.
-getmenutargetref	nvse_jip3	partial	Reports dialogue and supported inventory menu targets. Other targets such as VATS and map markers are missing.
+getmenutargetref	nvse_jip3	partial	Reports dialogue, item menu, perk, trait, companion wheel and Caravan targets. Others such as VATS and map markers are missing.
 getmerchantcontainer	nvse_amata	implemented	Returns the merchant container associated with the calling actor.
 getmessagedisabled	nvse_jip6	implemented	Returns 1 when SetMessageDisabled disabled the MESG, else 0, MESG-checked. Tested including form-list disabling.
 getmessagedisplaytime	nvse_lutana	source-text	Source query returns the spelling as text. Direct dispatch can read message time.
@@ -1542,7 +1542,7 @@ getplayercamfov	nvse_jg9	implemented	Reads world FOV for 0, first-person FOV for
 getplayercanpickpocketequippeditems	nvse_showoff4	implemented	Returns the pickpocket-worn-items switch (alias GetPCCanStealEqItems) consulted by Game::pickpocket_worn. Round-trip tested.
 getplayercontrolsdisabledalt	nvse_other	review	Checks disabled control groups for the current plugin, any plugin or vanilla controls by scope. Verify omitted flags, negative scopes and combined vanilla state.
 getplayercontrolsdisabledaltex	nvse_other	implemented	Returns 1 when any requested player-control group is AltEx-disabled for the chosen scope (own plugin, any plugin, or including DisablePlayerControls), otherwise 0.
-getplayercurrentammo	nvse_items	partial	Selects the first compatible ammo carried, falling back to the first listed type. Does not track manual ammo selection.
+getplayercurrentammo	nvse_items	partial	The ammo the weapon in hand is loaded with, the player's selection included. Without the engine the first compatible ammo carried.
 getplayercurrentammorounds	nvse_items	implemented	Reads the published player magazine count, falling back to clip capacity limited by carried ammo.
 getplayerkarmatitle	nvse_jg9	implemented	Returns the player's karma title by level for argument 0 or the alignment tier word for argument 1, as the Pip-Boy stats page shows them.
 getplayerperks	nvse_gaps	implemented	Returns a list array of the player's perk forms (one per perk held), or the null array when the player has none.
@@ -1927,7 +1927,7 @@ grl	script	implemented	Returns the repair list (REPL) form for an item, or 0 whe
 gsiv	script	partial	Session map supports readback only. No aiming code uses these values.
 hasactionref	nvse_unlisted2	partial	Returns 1 for an active action ref, furniture use, a non-player actor with an AI package, or a scripted DOOR base, else 0. Action refs are never cleared, so activated containers stay 1 after the menu closes (the original clears), and the package/scripted-door generalizations are hypothesis.
 hasakimboset	nvse_pp	stub	Always false. Devkit akimbo sets are not loaded.
-hasammoequipped	nvse_items	implemented	Returns 1 when ammo_in_use for the subject, the first carried NAM0 choice else the first choice, equals the ammo argument, matching the settled probes.
+hasammoequipped	nvse_items	implemented	Returns 1 when ammo_in_use for the subject equals the ammo argument, matching the settled probes: the ammo the player's weapon in hand is loaded with, else the first carried NAM0 choice, else the first choice.
 hascof	script	partial	Alias of HasConsoleOutputFileName: reports whether Con_SCOF set a console output file name, but the engine console scof command sets separate state and does not set it.
 hasconsoleoutputfilename	nvse_other	implemented	Returns 1 when Con_SCOF set an output filename (probed).
 haseffectshader	nvse_jip3	partial	Counts script-started shaders only. Active magic effects and perk shaders are excluded.
@@ -2739,7 +2739,7 @@ setcasinomaxwinnings	nvse_lutana	partial	Stores the limit for this session and r
 setcasinonumdecks	nvse_lutana	partial	Stores the deck count for this session and for its getter, but blackjack deals from the casino record count.
 setcasinoreelstops	nvse_lutana	partial	Stores one symbol stop count for this session and for its getter, but slots still spin using the casino record stops.
 setcasinoshufflepercent	nvse_lutana	partial	Stores the shuffle share for this session and for its getter, but blackjack builds its shoe from the casino record share.
-setcasinowinnings	nvse_jg3	implemented	Sets net player earnings (truncated, saturating) and recomputes winnings level and quest via casino::add_earnings, tested.
+setcasinowinnings	nvse_jg3	implemented	Sets net player earnings (truncated, saturating) and recomputes the winnings level via casino::add_earnings; starts no winnings quest (blackjack.md §4), tested.
 setcaughtpcpickpocketting	nvse_sup4	review	Sets and reads saved extra.caught_pickpocket on non-player subject (consumed by pickpocket refusal), tested on placed ref. Original probes returned 0,0,0 unresolved.
 setcellclimate	nvse_jip4	partial	CELL/CLMT-checked XCCM session override read back by GetCellClimate. Exterior climate/sky still uses authored XCCM. Omitted arg clears, explicit null/wrong type is a no-op [observed].
 setcellencounterzone	nvse_jg2	implemented	Sets or clears the cell's zone in the world session map and returns 1 (0 for a non-CELL cell or a non-zone argument). World::zone_of and level_at consume it, and set/read/clear was probed through GetCellEncounterZone.
@@ -3376,7 +3376,7 @@ setweaponrumblewavelength	call	partial	Stores DNAM rumble_wavelength for this se
 setweaponscopeeffectshader	nvse_one111	implemented	Validates WEAP+EFSH (non-shader refused probed), writes EFSD override read by getter. Original ignores EFSD visually
 setweaponscopeuimodel	nvse_jg10	partial	Stores the given path, or the weapon argument's MOD3 with the path ignored, in script_scope(). The scope view never reads that state, so the drawn scope picture is unchanged. An empty path stores nothing.
 setweaponsemiautofiredelay	nvse_jip8	partial	Sets the WEAP DNAM semi-automatic fire delay min or max as a raw finite float for the session, read by the fire delay getters. Engine fire timing keeps the authored delays.
-setweaponshellcasingmodel	nvse_gaps	partial	Sets the weapon's MOD2 shell-casing path for GetWeaponShellCasingModel to read, but ejected casings still use the authored model.
+setweaponshellcasingmodel	nvse_gaps	implemented	Sets the weapon's MOD2 path for script reads and live casing ejection. An empty path suppresses ejection.
 setweaponsightfov	call	implemented	Overrides a weapon's sight field of view, ignoring non-weapons.
 setweaponsightusage	call	partial	Stores DNAM sight_usage for this session so the getter reads it back. No play code reads sight usage, including the authored value.
 setweaponskill	call	implemented	Overrides the skill code on the specified base record for script queries.

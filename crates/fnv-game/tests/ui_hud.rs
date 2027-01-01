@@ -1007,6 +1007,25 @@ fn enemy_ticks_colour_and_engine_visibility() {
     assert_eq!(ui.get_float("HUDMainMenu/ReticleCenter/reticle_center/systemcolor"), Some(1.0));
 }
 
+#[test]
+fn with_uio_a_huds_text_is_as_wide_as_its_zoom_makes_it_and_the_needs_words_keep_their_size() {
+    for (uio, zoom, width) in [(false, 75.0, 30.0), (true, -1.0, 15.0)] {
+        let mut ui = fixture();
+        if uio {
+            ui.configure_uio(&MemSource::default().with("uio/supported.txt", ""), |_| false);
+        }
+        ui_hud::write(&mut ui, all_shown(), &texts());
+        let words = ui.find_tile("HUDMainMenu/HardcoreMode/Dehydration").unwrap();
+        assert_eq!(ui.tile(words).get("zoom").map(fnv_ui::Value::num), Some(zoom));
+        assert_eq!(ui.text_zoom_scale(words), 1.0);
+        // One of the texts the engine measures, with a mod's zoom.
+        let text = ui_hud::measured_texts(&ui).into_iter().find(|&t| ui.tile(t).get("string").is_some()).unwrap();
+        ui.set_trait(text, "zoom", fnv_ui::Value::Num(50.0));
+        ui_hud::write_text_widths(&mut ui, &|_, _| 30.0);
+        assert_eq!(ui.tile(text).get("width").map(fnv_ui::Value::num), Some(width));
+    }
+}
+
 fn animated_tree() -> Ui {
     let mut ui = fixture();
     let src = MemSource::default();

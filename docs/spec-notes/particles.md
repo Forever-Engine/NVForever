@@ -743,6 +743,14 @@ were any ten. Now the emitters nearest the camera are served first [hypothesis: 
 emitters the game serves when there are more is not known; nearest-first keeps the fires
 in view burning]. The particles of the system stay shared (its vertex count).
 
+- The systems of a master are drawn in the place their emitters stand in now. A seamless
+  door swaps the two places' roots, and the shared system stayed with the one it was made
+  in, on layers the place entered does not draw: Coyote Mine's fire pits, entered from a
+  Mojave with the same fire loaded, sounded and lit the room with no flame (player report
+  #10966; ours, not the original's). Now a system moves to the root it is next served in,
+  without the particles of the place left (`particles::Live::follow`); the particles of an
+  effect shader that plays on through the door do the same [design].
+
 ### 7.3 Spherical colliders (14 references; built)
 
 The seven snow globes (`clutter\snowglobes\snowglobes_*.nif`, a MISC and a STAT copy

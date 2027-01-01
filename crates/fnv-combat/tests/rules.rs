@@ -1938,6 +1938,35 @@ fn a_thrown_grenade_loses_energy_on_every_surface_whatever_the_restitution() {
     }
 }
 
+/// `fGrenadeFriction` slows a grenade's roll: at the base game's 5 as fitted, at a mod's 2000
+/// it stays where it lands, on a slope too, and it still goes off by its fuse.
+#[test]
+fn a_thrown_grenades_roll_follows_the_friction_setting() {
+    let frag = ProjectileStats { alt_trigger_timer: 2.5, ..proj("Lobber", &["Explosion", "Alt. Trigger"], 1900.0, 1.0) };
+    // How far it goes from where it first touches to where it goes off.
+    let slide = |friction: f32, normal: V3| {
+        let t = CombatTuning { grenade_restitution: -1000.0, grenade_friction: friction, ..CombatTuning::default() };
+        let world = Planes(vec![([0.0; 3], vec::normalize(normal))]);
+        let mut g = Projectile::spawn(&frag, Some(BOOM), [0.0, 0.0, 120.0], [1.0, 0.0, 0.0], Some(1), G, &t);
+        for _ in 0..180 {
+            if let Some(ProjEvent::Explode { point, .. }) = g.step(&world, 1.0 / 60.0).last() {
+                return vec::len(vec::sub(*point, g.first_contact.unwrap().0));
+            }
+        }
+        panic!("friction {friction}: its fuse sets it off");
+    };
+    let flat = [0.0, 0.0, 1.0];
+    let base = slide(5.0, flat);
+    assert!(base > 1000.0, "as before: {base}");
+    assert_eq!(slide(CombatTuning::default().grenade_friction, flat), base);
+    assert_eq!(slide(f32::NAN, flat), base, "no number: the base game's");
+    assert!(slide(50.0, flat) < 0.6 * base, "ten times the friction");
+    for ground in [flat, [0.36, 0.0, 1.0], [-0.36, 0.0, 1.0]] {
+        assert!(slide(2000.0, ground) < 60.0, "{ground:?}: {}", slide(2000.0, ground));
+    }
+    assert!(slide(0.0, flat) > base && slide(-3.0, flat) == slide(0.0, flat));
+}
+
 /// A pond on the toy floor: water 50 deep (its surface at z = 50) from x = 300 on.
 struct Pond(Toy);
 

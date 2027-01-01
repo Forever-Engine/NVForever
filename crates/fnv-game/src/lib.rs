@@ -194,6 +194,7 @@ mod xnvse_runtime_error;
 pub mod local_time;
 pub mod text_codes;
 pub mod script_input;
+mod lessons;
 pub mod levelup;
 pub mod lockpick;
 pub mod magic_archetypes;

@@ -227,8 +227,12 @@ fn the_wheel_opens_only_on_a_teammate_and_is_menu_1075() {
     assert!(g.open_companion_wheel(companion()));
     assert_eq!(g.menu, Some(MENU_CODE));
     assert_eq!(g.wheel_companion(), Some(companion()));
+    // Scripts read whose wheel it is.
+    let target = |g: &mut Game| g.run_query("Begin Function { }\nSetFunctionValue (GetMenuTargetRef 1075)\nEnd\n", Default::default());
+    assert_eq!(target(&mut g), Ok(fnv_script::vm::XVal::Ref(companion().0)));
     assert!(g.in_menu());
     assert!(g.close_companion_wheel());
+    assert_eq!(target(&mut g), Ok(fnv_script::vm::XVal::Ref(0)));
     assert_eq!(g.menu, None);
     assert_eq!(g.wheel_companion(), None);
 }
