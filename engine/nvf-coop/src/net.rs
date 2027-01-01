@@ -1289,10 +1289,46 @@ struct PendingWelcome {
     assembler: Option<join_diag::ProfileAssembler>,
 }
 
+/// One guest handshake. A plain probe can still be in flight after a numbered retry.
+#[derive(Default)]
+struct JoinExchange {
+    round: u64, // zero for a first join or an unnegotiated link
+    last_probe: Option<Instant>,
+}
+
+impl JoinExchange {
+    fn after(previous: Option<Offer>) -> Self {
+        let round = if previous.is_some_and(|a| a.has(features::REJOIN)) { new_token() } else { 0 };
+        Self { round, last_probe: None }
+    }
+
+    fn hello_round(&mut self, now: Instant, last_hello: Option<Instant>, silent: Duration) -> u64 {
+        // Both timestamps start empty. Always try the numbered Hello first,
+        // then alternate after sustained silence for an older replacement host.
+        if self.round != 0 && silent >= LOST_AFTER && last_hello != self.last_probe {
+            self.last_probe = Some(now);
+            return 0;
+        }
+        self.round
+    }
+
+    fn accepts(&self, msg: &Msg, round: u64) -> bool {
+        match msg {
+            // Never settle a numbered exchange with the capable host's old plain Welcome.
+            Msg::Welcome { agreed, .. } if self.round != 0 && agreed.has(features::REJOIN) != (round != 0) => false,
+            Msg::Welcome { .. } | Msg::PasswordRequest { .. } | Msg::WrongPassword { .. } | Msg::Full { .. } => {
+                round == self.round || (round == 0 && self.last_probe.is_some())
+            }
+            _ => round == 0,
+        }
+    }
+}
+
 /// One side of the link, ticked by [`Link`]'s thread (or by hand in tests).
 pub struct Session {
     offer: Offer,
     host_agreement: Option<Offer>,
+    exchange: JoinExchange,
     transport: Box<dyn Transport>,
     admission: Box<dyn Admission>,
     /// [design] Split screen has one local guest. Its token survives a load,
@@ -1401,6 +1437,7 @@ impl Session {
         Self {
             offer: Offer::default(),
             host_agreement: None,
+            exchange: JoinExchange::default(),
             transport,
             admission,
             local_kick: None,
@@ -1459,6 +1496,7 @@ impl Session {
             return false;
         }
         self.host_agreement = None;
+        self.exchange = JoinExchange::default();
         self.pending_welcome = None;
         self.host_build = None;
         self.item_use_in.clear();
@@ -2241,11 +2279,15 @@ impl Session {
             // The host may have stopped before sending the last profile page. Return to
             // Hello even on a first join, where there is no player id to lose yet.
             if silent >= LOST_AFTER && self.pending_welcome.take().is_some() {
-                self.host_agreement = None;
+                self.exchange = JoinExchange::after(self.host_agreement.take());
+                *last_hello = None;
             }
             if id.is_some() && !*host_lost && silent >= LOST_AFTER {
                 *host_lost = true;
-                self.host_agreement = None;
+                if self.host_agreement.is_some() {
+                    self.exchange = JoinExchange::after(self.host_agreement.take());
+                    *last_hello = None;
+                }
                 self.item_use_in.clear();
                 self.cloak_in.clear();
                 self.reward_early_in.clear();
@@ -2270,7 +2312,9 @@ impl Session {
                 && last_hello.is_none_or(|t| now.saturating_duration_since(t) >= HELLO_EVERY)
             {
                 *asked = false;
-                let hello = encode(&Msg::Hello { token: *token, lobby: *lobby, proof: self.admission.hello(), name: name.clone(), offer: self.offer.clone() });
+                let round = self.exchange.hello_round(now, *last_hello, silent);
+                let hello = Msg::Hello { token: *token, lobby: *lobby, proof: self.admission.hello(), name: name.clone(), offer: self.offer.clone() };
+                let hello = encode_join(&hello, round);
                 // Until one answers, every address the lobby gave; then that one.
                 for to in host.iter().chain(candidates.iter().filter(|_| host.is_none())) {
                     let _ = self.transport.send_to(&hello, *to);
@@ -2511,9 +2555,13 @@ impl Session {
         if matches!(msg, Msg::OutCold(_)) && !self.supports(to, features::OUT_COLD) {
             return;
         }
+        self.send_packet(msg, to, 0);
+    }
+
+    fn send_packet(&self, msg: &Msg, to: SocketAddr, round: u64) {
         let bytes = match msg {
             Msg::Lines { .. } if !self.supports(to, features::LINE_SOURCES) => encode_for_peer(msg, false),
-            _ => encode(msg),
+            _ => encode_join(msg, round),
         };
         let known = |a: SocketAddr| known_addr(&self.role, &self.peers, a);
         tally(&mut self.sent.borrow_mut(), to, bytes.len() as u64 + UDP_OVERHEAD, known);
@@ -2533,22 +2581,24 @@ impl Session {
         tally(&mut self.heard, from, bytes.len() as u64 + UDP_OVERHEAD, known);
         // Unknown optional lanes are inert. Malformed envelopes still count
         // as bad packets, just like malformed core messages.
-        if extension(bytes).is_some_and(|(id, _)| {
-            !self.supports(from, id)
-                && !(id == features::JOIN_DIAG && !self.is_host() && self.offer.has(features::JOIN_DIAG))
-        }) {
-            return;
-        }
-        let Some(msg) = decode(bytes) else {
+        let packet = match extension(bytes) {
+            // A returning guest may be unknown to the new host. Check the
+            // enclosed offer again before answering or allocating its slot.
+            Some((features::REJOIN, body)) if self.offer.has(features::REJOIN) => decode_rejoin(body),
+            Some((id, _)) if !self.supports(from, id)
+                && !(id == features::JOIN_DIAG && !self.is_host() && self.offer.has(features::JOIN_DIAG)) => return,
+            _ => decode(bytes).map(|msg| (0, msg)),
+        };
+        let Some((round, msg)) = packet else {
             if let (true, Some(id)) = (self.is_host(), self.peer_at(from)) {
                 self.guard.note_bad(id);
             }
             return;
         };
         if self.is_host() {
-            self.host_handle(msg, from, now);
-        } else {
-            self.guest_handle(msg, from, now);
+            self.host_handle(msg, from, now, round);
+        } else if self.exchange.accepts(&msg, round) {
+            self.guest_handle(msg, from, now, round);
         }
     }
 
@@ -2686,18 +2736,18 @@ impl Session {
         self.events.push(e);
     }
 
-    fn host_handle(&mut self, mut msg: Msg, from: SocketAddr, now: Instant) {
+    fn host_handle(&mut self, mut msg: Msg, from: SocketAddr, now: Instant, round: u64) {
         // The sender is the guest its address belongs to, whatever id the message names.
         let peer = self.peer_at(from);
         if self.guard.check(from, peer, &mut msg, now) == Verdict::Accept {
-            self.host_take(msg, peer, from, now);
+            self.host_take(msg, peer, from, now, round);
         }
     }
 
     // Older guests accept a non-ban kick only after an answer identifies the host.
     // Without a build to send, PasswordRequest carries the same proof. Never
     // challenge its automatic reply again, even if the first kick was lost.
-    fn kick_returning(&self, from: SocketAddr, token: u64, offer: &Offer, hello: bool) {
+    fn kick_returning(&self, from: SocketAddr, token: u64, offer: &Offer, hello: bool, round: u64) {
         if hello {
             let proof = self.admission.answer(token, None);
             let answer = match self.diag_pages.first() {
@@ -2706,13 +2756,17 @@ impl Session {
                 }
                 _ => Msg::PasswordRequest { proof },
             };
-            self.sock_send(&answer, from);
+            // The answer to this very Hello: a guest that rejoins drops one of another round.
+            match answer {
+                Msg::PasswordRequest { .. } => self.send_packet(&answer, from, round),
+                _ => self.sock_send(&answer, from),
+            }
         }
         self.sock_send(&Msg::Kicked { banned: false }, from);
     }
 
     /// A guest's message the guard accepted.
-    fn host_take(&mut self, msg: Msg, peer: Option<u8>, from: SocketAddr, now: Instant) {
+    fn host_take(&mut self, msg: Msg, peer: Option<u8>, from: SocketAddr, now: Instant, round: u64) {
         let response = match &msg {
             Msg::PasswordReply { pw_proof, .. } => Some(*pw_proof),
             _ => None,
@@ -2738,12 +2792,12 @@ impl Session {
                         return;
                     }
                     Admit::Kicked => {
-                        self.kick_returning(from, token, &offer, response.is_none());
+                        self.kick_returning(from, token, &offer, response.is_none(), round);
                         return;
                     }
                 };
                 if local && self.local_kick.is_some_and(|(held, until)| token == held && now < until) {
-                    self.kick_returning(from, token, &offer, response.is_none());
+                    self.kick_returning(from, token, &offer, response.is_none(), round);
                     return;
                 }
                 let agreed = match self.offer.select(&offer) {
@@ -2760,16 +2814,19 @@ impl Session {
                         return;
                     }
                 };
+                if round != 0 && !agreed.has(features::REJOIN) {
+                    return;
+                }
                 // Negotiate first so an older guest gets Incompatible. No slot or
                 // pending state is needed until the response passes the same checks.
                 if let Some(key) = self.pw_key.filter(|_| !local) {
                     let Some(answer) = response else {
-                        self.sock_send(&Msg::PasswordRequest { proof: self.admission.answer(token, None) }, from);
+                        self.send_packet(&Msg::PasswordRequest { proof: self.admission.answer(token, None) }, from, round);
                         return;
                     };
                     if crate::seam::proof_from_key(key, token) != answer {
                         self.guard.note(Kind::Hello, Reason::Secret, peer);
-                        self.sock_send(&Msg::WrongPassword { proof: self.admission.answer(token, None) }, from);
+                        self.send_packet(&Msg::WrongPassword { proof: self.admission.answer(token, None) }, from, round);
                         return;
                     }
                 }
@@ -2820,7 +2877,7 @@ impl Session {
                         self.push_event(Event::Back(id));
                     }
                     let send_diag = agreed.has(features::JOIN_DIAG);
-                    self.sock_send(&Msg::Welcome { id, proof: self.admission.answer(token, Some(id)), agreed }, from);
+                    self.send_packet(&Msg::Welcome { id, proof: self.admission.answer(token, Some(id)), agreed }, from, round);
                     if send_diag {
                         for pkt in self.diag_pages.clone() {
                             self.sock_send(&Msg::JoinDiag(pkt), from);
@@ -2829,7 +2886,7 @@ impl Session {
                     return;
                 }
                 let Some(id) = (1..=MAX_GUESTS as u8).find(|i| self.peers.iter().all(|p| p.id != *i)) else {
-                    self.sock_send(&Msg::Full { proof: self.admission.answer(token, None) }, from);
+                    self.send_packet(&Msg::Full { proof: self.admission.answer(token, None) }, from, round);
                     return;
                 };
                 // A stream number unlike a guest's last one in this slot, and unlike the
@@ -2840,7 +2897,7 @@ impl Session {
                 self.guard.drop_guest(id);
                 self.peers.push(Peer { agreed: Some(agreed.clone()), addr: Some(from), token, key, name: name.clone(), epoch, ..Peer::new(id, now) });
                 self.last_names = None;
-                self.sock_send(&Msg::Welcome { id, proof: self.admission.answer(token, Some(id)), agreed }, from);
+                self.send_packet(&Msg::Welcome { id, proof: self.admission.answer(token, Some(id)), agreed }, from, round);
                 if send_diag {
                     for pkt in self.diag_pages.clone() {
                         self.sock_send(&Msg::JoinDiag(pkt), from);
@@ -3145,8 +3202,8 @@ impl Session {
         self.reward_early_in.clear();
     }
 
-    fn guest_handle(&mut self, msg: Msg, from: SocketAddr, now: Instant) {
-        let Role::Guest { candidates, host, token, id, last_heard, host_lost, restarting, gone, lobby, name, pw_proof, .. } = &mut self.role else { return };
+    fn guest_handle(&mut self, mut msg: Msg, from: SocketAddr, now: Instant, round: u64) {
+        let Role::Guest { candidates, host, token, id, last_heard, last_hello, host_lost, restarting, asked, gone, lobby, name, pw_proof, .. } = &mut self.role else { return };
         if *gone {
             return;
         }
@@ -3199,6 +3256,10 @@ impl Session {
             None => return,
         }
         match &msg {
+            // A challenge can itself trigger a new admission via PasswordReply.
+            // Before the requested Hello, these belong to the previous exchange.
+            Msg::Welcome { .. } | Msg::PasswordRequest { .. } if *asked => return,
+            Msg::WrongPassword { .. } | Msg::Full { .. } if *asked || self.host_agreement.is_some() => return,
             Msg::PasswordRequest { .. } => {
                 if self.host_agreement.is_none() {
                     let reply = Msg::PasswordReply {
@@ -3206,7 +3267,7 @@ impl Session {
                         name: name.clone(), offer: self.offer.clone(), pw_proof: *pw_proof,
                     };
                     // Like Hello, this precedes the gameplay send gate.
-                    let _ = self.transport.send_to(&encode(&reply), from);
+                    let _ = self.transport.send_to(&encode_join(&reply, round), from);
                 }
                 return;
             }
@@ -3254,6 +3315,19 @@ impl Session {
                 self.host_build = Some(build.clone());
                 return;
             }
+            // A late repeat after we acknowledged part of the stream must not rewind
+            // it to an item the host has discarded (#10015). A fresh handshake clears
+            // the agreement, and a new Rel epoch resets the stream independently.
+            Msg::Welcome { id: given, .. } if self.host_agreement.is_some() => {
+                let slot = self.pending_welcome.as_ref().map(|p| p.given).or(*id);
+                if slot == Some(*given) {
+                    return;
+                }
+                // [design] Retries share a round. If the host reused a slot between
+                // them, either answer could be stale. Ask again before resuming.
+                *id = None;
+                msg = Msg::Who;
+            }
             Msg::Welcome { agreed, .. } => self.host_agreement = Some(agreed.clone()),
             Msg::Full { .. } | Msg::Kicked { .. } => {}
             Msg::Bye { id: 0 } if *restarting => {}
@@ -3266,9 +3340,11 @@ impl Session {
             // the game need a restart notice; first-time guests simply resume joining.
             if id.is_some() || self.pending_welcome.is_some() {
                 *restarting = true;
+                *asked = true;
+                *last_hello = None;
                 *last_heard = now;
                 self.pending_welcome = None;
-                self.host_agreement = None;
+                self.exchange = JoinExchange::after(self.host_agreement.take());
                 self.item_use_in.clear();
                 self.cloak_in.clear();
                 self.acts_in.clear();
@@ -3289,9 +3365,6 @@ impl Session {
             if (was_restarting || *host_lost || *id != Some(*given)) && self.verify_host_profile && agreed.has(features::JOIN_DIAG) {
                 // The old slot may now belong to another guest. Do not send its state or
                 // report HostBack while the new host's profile can still be rejected.
-                if self.pending_welcome.as_ref().is_some_and(|p| p.given == *given) {
-                    return;
-                }
                 let same_slot = id.take() == Some(*given);
                 self.pending_welcome = Some(PendingWelcome { given: *given, same_slot, requested: now, assembler: None });
                 self.hear_anew();
@@ -3317,9 +3390,6 @@ impl Session {
                     }
                     self.push_event(Event::Welcomed(given));
                 }
-                // A Welcome answers a Hello, and the host starts this guest's stream again
-                // for each one (a known token), or never had it (a host started again): so
-                // does this game.
                 self.hear_anew();
             }
             Msg::Full { .. } => {
@@ -3338,7 +3408,7 @@ impl Session {
             }
             Msg::Who => {
                 let Role::Guest { asked, last_hello, .. } = &mut self.role else { return };
-                self.host_agreement = None;
+                self.exchange = JoinExchange::after(self.host_agreement.take());
                 self.pending_welcome = None;
                 self.item_use_in.clear();
                 self.cloak_in.clear();
@@ -4609,6 +4679,37 @@ fn encode_for_peer(msg: &Msg, line_sources: bool) -> Vec<u8> {
     b
 }
 
+// A restart can reuse the guest token, slot and address. Bind its answer to
+// this exchange while leaving the original admission and offer checks intact.
+fn encode_join(msg: &Msg, round: u64) -> Vec<u8> {
+    let packet = encode(msg);
+    if round == 0 {
+        return packet;
+    }
+    let mut b = MAGIC.to_vec();
+    b.push(32);
+    b.extend_from_slice(&features::REJOIN.to_le_bytes());
+    b.extend_from_slice(&((8 + packet.len()) as u16).to_le_bytes());
+    b.extend_from_slice(&round.to_le_bytes());
+    b.extend_from_slice(&packet);
+    b
+}
+
+fn decode_rejoin(body: &[u8]) -> Option<(u64, Msg)> {
+    let mut r = Reader(body);
+    let round = r.u64()?;
+    if round == 0 {
+        return None;
+    }
+    // Decode just once. Never tunnel gameplay or another envelope through admission.
+    let msg = decode(r.0)?;
+    match msg {
+        Msg::Hello { .. } | Msg::PasswordReply { .. } | Msg::Welcome { .. }
+        | Msg::PasswordRequest { .. } | Msg::WrongPassword { .. } | Msg::Full { .. } => Some((round, msg)),
+        _ => None,
+    }
+}
+
 /// [design] One optional feature payload per datagram, with no trailing bytes.
 fn extension(bytes: &[u8]) -> Option<(u32, &[u8])> {
     let mut r = Reader(bytes.strip_prefix(&MAGIC)?.strip_prefix(&[32])?);
@@ -5717,11 +5818,11 @@ mod tests {
         let mut host = Session::host_on(Box::new(Together::new(Box::new(hub.endpoint(local(1))))), Box::new(TogetherAdmission::new(Box::new(secret()))));
         host.set_password("secret");
         let hello = || Msg::Hello { token: 7, lobby: 0, proof: secret().hello(), name: String::new(), offer: Default::default() };
-        host.host_take(hello(), None, local(2), Instant::now());
+        host.host_take(hello(), None, local(2), Instant::now(), 0);
         assert!(host.kick(1, false));
         let now = Instant::now();
         let mut next = hub.endpoint(local(3));
-        host.host_take(hello(), None, local(3), now);
+        host.host_take(hello(), None, local(3), now, 0);
         assert!(host.peers.is_empty());
         let mut buf = [0; 1500];
         // No build string yet, even though the guest offers diagnostics.
@@ -5731,23 +5832,23 @@ mod tests {
         assert!(matches!(decode(&buf[..n]), Some(Msg::Kicked { banned: false })));
         // The other path through admission cannot bypass the same hold.
         let reply = Msg::PasswordReply { token: 7, lobby: 0, proof: secret().hello(), name: String::new(), offer: Default::default(), pw_proof: 0 };
-        host.host_take(reply, None, local(3), now);
+        host.host_take(reply, None, local(3), now, 0);
         assert!(host.peers.is_empty());
         let (n, _) = next.recv_from(&mut buf).unwrap().unwrap();
         assert!(matches!(decode(&buf[..n]), Some(Msg::Kicked { banned: false })));
         // A pre-hold guest ignores Kicked(false) until it has identified its host.
         host.set_join_profile("0.10.1", &[]);
-        host.host_take(hello(), None, local(3), now);
+        host.host_take(hello(), None, local(3), now, 0);
         let (n, _) = next.recv_from(&mut buf).unwrap().unwrap();
         assert!(matches!(decode(&buf[..n]), Some(Msg::JoinDiag(DiagPacket::HostBuild { proof, build })) if build == "0.10.1" && secret().answered(7, None, proof)));
         let (n, _) = next.recv_from(&mut buf).unwrap().unwrap();
         assert!(matches!(decode(&buf[..n]), Some(Msg::Kicked { banned: false })));
 
-        host.host_take(hello(), None, local(3), now + crate::stack::KICK_HOLD);
+        host.host_take(hello(), None, local(3), now + crate::stack::KICK_HOLD, 0);
         assert_eq!(host.peers.len(), 1);
         // A shared secret cannot ban. The kick still holds.
         assert!(!host.kick(1, true));
-        host.host_take(hello(), None, local(4), Instant::now());
+        host.host_take(hello(), None, local(4), Instant::now(), 0);
         assert!(host.peers.is_empty());
     }
 
@@ -6831,16 +6932,16 @@ mod tests {
         let (_hub, mut host, _a, clock) = host_with_raw_guest();
         host.take_events();
         let hello = Msg::Hello { token: 1, lobby: 0, proof: secret().hello(), name: "A".into(), offer: Default::default() };
-        host.host_take(hello.clone(), Some(1), addr(2), clock);
+        host.host_take(hello.clone(), Some(1), addr(2), clock, 0);
         assert!(host.take_events().contains(&Event::RelReset { id: 1 }));
         assert_eq!(host.send_to_current_guest(1, vec![7]), None);
         assert_eq!(host.peers[0].rel.pending(), 0);
-        host.host_take(Msg::State { id: 1, seq: 5000, state: state(1.0) }, Some(1), addr(2), clock);
+        host.host_take(Msg::State { id: 1, seq: 5000, state: state(1.0) }, Some(1), addr(2), clock, 0);
         assert_eq!(host.send_to_current_guest(1, vec![7]), Some(true));
         assert_eq!(host.peers[0].rel.pending(), 1);
-        host.host_take(hello, Some(1), addr(2), clock);
+        host.host_take(hello, Some(1), addr(2), clock, 0);
         assert_eq!(host.send_to_current_guest(1, vec![8]), None);
-        host.host_take(Msg::Ping, Some(1), addr(2), clock);
+        host.host_take(Msg::Ping, Some(1), addr(2), clock, 0);
         assert_eq!(host.send_to_current_guest(1, vec![8]), Some(true));
         assert_eq!(host.peers[0].rel.pending(), 0);
         assert!(host.take_events().contains(&Event::Restarted { id: 1 }));
@@ -7006,9 +7107,9 @@ mod tests {
     #[test]
     fn a_sequence_gap_does_not_tell_an_observer_that_a_guest_restarted() {
         let (_, _, mut observer, now) = host_with_raw_guest();
-        observer.guest_handle(Msg::State { id: 2, seq: 5000, state: state(1.0) }, addr(1), now);
+        observer.guest_handle(Msg::State { id: 2, seq: 5000, state: state(1.0) }, addr(1), now, 0);
         observer.take_events();
-        observer.guest_handle(Msg::State { id: 2, seq: 1, state: state(2.0) }, addr(1), now);
+        observer.guest_handle(Msg::State { id: 2, seq: 1, state: state(2.0) }, addr(1), now, 0);
         assert_eq!(observer.take_events(), vec![Event::State { id: 2, seq: 1, state: state(2.0) }]);
     }
 
