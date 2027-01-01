@@ -872,7 +872,10 @@ impl Game<'_> {
             d.band = settings.band(d.value);
         }
         let out_cold = self.extra.get(&detector).is_some_and(|e| e.set_unconscious() || (detector != FormId::PLAYER_REF && e.knocked_out.is_some()));
-        if out_cold || self.ghost_hidden_from(detector, target) {
+        // A code mod's actor that holds its fire unseen (`crate::hold_fire`).
+        let fights = self.awareness.state(detector) == crate::awareness::State::Combat;
+        let unseen = self.gaps.hold_fire.unseen(detector, target, s.distance, fights);
+        if out_cold || unseen || self.ghost_hidden_from(detector, target) {
             d.hide(settings);
         }
         let before = self.detection.record(detector, target, d, self.time);

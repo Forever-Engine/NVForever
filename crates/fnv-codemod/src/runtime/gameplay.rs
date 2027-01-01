@@ -1043,6 +1043,10 @@ impl script::Host for Data {
                     };
                     ctx.on = Some(FormId(id));
                 }
+                // Held for this instance, so that it ends with it.
+                if name.eq_ignore_ascii_case("SetHoldFire") {
+                    return set_hold_fire(game, instance, ctx.on.map(|r| r.0), &args);
+                }
                 let args = args.into_iter().map(bridge::from_wit).collect();
                 let kind = match host.registry.by_name(&game.data.table, &name) {
                     Some(Kind::CodeMod { sig, .. }) => host
@@ -1063,6 +1067,55 @@ impl script::Host for Data {
             })
             .await)
     }
+}
+
+/// SetHoldFire: `{1, sneak, target?, unseen?}` holds the actor's fire, `{0}` lets it go.
+fn set_hold_fire(
+    game: &mut Game<'_>,
+    instance_id: u64,
+    on: Option<u32>,
+    args: &[types::Value],
+) -> GuestResult<types::Value> {
+    let invalid = |message: &str| error(ErrorCode::InvalidArg, message);
+    let actor = on
+        .filter(|&id| id != 0)
+        .ok_or_else(|| invalid("SetHoldFire needs an actor"))?;
+    let flag = |v: Option<&types::Value>| match v {
+        None => Some(false),
+        Some(types::Value::Int(n)) => Some(*n != 0),
+        Some(types::Value::Number(n)) if n.is_finite() => Some(*n != 0.0),
+        Some(_) => None,
+    };
+    let target = match args.get(2) {
+        None | Some(types::Value::None) => Some(None),
+        Some(types::Value::Form(id)) => Some(Some(FormId(*id)).filter(|id| id.0 != 0)),
+        Some(_) => None,
+    };
+    let unseen = match args.get(3) {
+        None => Some(0),
+        Some(types::Value::Int(n)) => u32::try_from(*n).ok(),
+        Some(types::Value::Number(n)) if n.is_finite() && *n >= 0.0 => Some(*n as u32),
+        Some(_) => None,
+    };
+    let (Some(held), Some(sneak), Some(target), Some(unseen), 1..=4) = (
+        flag(args.first()),
+        flag(args.get(1)),
+        target,
+        unseen,
+        args.len(),
+    ) else {
+        return Err(invalid(
+            "SetHoldFire takes 1 or 0, whether to sneak, a target, and a distance",
+        ));
+    };
+    let hold = held.then_some(fnv_game::hold_fire::Hold {
+        sneak,
+        target,
+        unseen,
+    });
+    game.code_mod_set_hold_fire(instance_id, FormId(actor), hold)
+        .map_err(|message| error(ErrorCode::InvalidArg, message))?;
+    Ok(types::Value::Number(1.0))
 }
 
 impl storage::Host for Data {

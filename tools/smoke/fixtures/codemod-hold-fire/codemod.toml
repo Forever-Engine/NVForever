@@ -1,0 +1,11 @@
+id = "hold-fire"
+name = "Hold fire (smoke test)"
+version = "0.1.0"
+api = "0.4"
+runtime = "luau"
+scripts = ["main.luau"]
+authors = ["NVForever"]
+license = "GPL-3.0-or-later"
+description = "Keeps a person out of a fight, then lets it go."
+permissions = ["events", "game.write", "content.define"]
+function-prefix = "HoldFire_"

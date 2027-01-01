@@ -563,6 +563,10 @@ impl Game<'_> {
         if self.extra.get(&actor).is_some_and(|e| e.force_sneak) {
             return true;
         }
+        // Holding its fire crouched, for a code mod (`crate::hold_fire`) [design].
+        if self.gaps.hold_fire.sneaks(actor) {
+            return true;
+        }
         // Crouched to reload in a weapon use (`crate::use_weapon`).
         if self.weapon_uses.get(&actor).is_some_and(|w| w.crouched) {
             return true;
