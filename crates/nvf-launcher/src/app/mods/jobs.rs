@@ -2,6 +2,7 @@
 //! (`#7235`, `#6923`; scan/script-check architecture co-authored with `@jojokengly`, `#10194`).
 
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Receiver;
 use std::sync::Arc;
 use std::time::Instant;
@@ -23,6 +24,9 @@ pub(in crate::app) struct ModScanJob {
     pub started_rows_key: u64,
     pub home_root: PathBuf,
     pub game_data: Option<PathBuf>,
+    /// True only when the player clicked the Cancel button (as opposed to a mid-scan row
+    /// mutation calling `cancel_mod_scan()` to restart the scan).
+    pub user_cancelled: AtomicBool,
 }
 
 /// Active off-thread `fnvtool ext connections` script check job.
@@ -68,20 +72,24 @@ impl ModsJobs {
     /// Renders compact progress bars with `Cancel` buttons while jobs are active.
     pub(in crate::app) fn render_progress_strip(&self, ui: &mut egui::Ui) {
         if let Some(job) = &self.mod_scan {
-            draw_progress_row(ui, &job.progress, "Cancelling mod scan…");
+            draw_progress_row(ui, &job.progress, Some(&job.user_cancelled), "Cancelling mod scan…");
         }
         if let Some(job) = &self.script_scan {
-            draw_progress_row(ui, &job.progress, "Cancelling script check…");
+            draw_progress_row(ui, &job.progress, None, "Cancelling script check…");
         }
     }
 }
 
-fn draw_progress_row(ui: &mut egui::Ui, progress: &ScanProgress, cancel_text: &str) {
+fn draw_progress_row(ui: &mut egui::Ui, progress: &ScanProgress, user_cancelled: Option<&AtomicBool>, cancel_text: &str) {
     let (done, total, phase, current) = progress.snapshot();
     let cancelled = progress.is_cancelled();
     let frac = if total > 0 { (done as f32 / total as f32).clamp(0.0, 1.0) } else { 0.0 };
     let label = if cancelled {
-        cancel_text.to_string()
+        if user_cancelled.is_some_and(|flag| !flag.load(Ordering::Relaxed)) {
+            "Restarting mod scan…".to_string()
+        } else {
+            cancel_text.to_string()
+        }
     } else if total > 0 {
         if current.is_empty() {
             format!("{phase} ({done}/{total})")
@@ -99,6 +107,9 @@ fn draw_progress_row(ui: &mut egui::Ui, progress: &ScanProgress, cancel_text: &s
         ui.add(egui::ProgressBar::new(frac).desired_width(bar_w));
         ui.add(egui::Label::new(RichText::new(label).small().color(theme::p().weak)).truncate());
         if !cancelled && ui.add(theme::button(theme::Kind::Regular, "Cancel")).clicked() {
+            if let Some(flag) = user_cancelled {
+                flag.store(true, Ordering::Relaxed);
+            }
             progress.cancel();
         }
     });

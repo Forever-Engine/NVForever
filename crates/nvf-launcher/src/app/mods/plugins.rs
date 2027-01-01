@@ -71,6 +71,7 @@ impl App {
             started_rows_key,
             home_root,
             game_data,
+            user_cancelled: std::sync::atomic::AtomicBool::new(false),
         });
     }
 
@@ -83,28 +84,30 @@ impl App {
                 let started_rows_key = job.started_rows_key;
                 let job_home_root = job.home_root.clone();
                 let job_game_data = job.game_data.clone();
+                let user_cancelled = job.user_cancelled.load(std::sync::atomic::Ordering::Relaxed);
                 let elapsed_ms = job.started.elapsed().as_millis();
                 self.jobs.mod_scan = None;
-                // Check explicit user cancellation first so a cancelled scan is never restarted
-                // just because the user clicked a row afterwards.
-                if scanned.cancelled {
-                    self.message = Some(("Mod folder scan cancelled.".into(), false));
-                    return;
-                }
-                // Discard silently if the user switched home or game folder mid-scan.
-                if self.home.as_ref().map(|h| &h.root) != Some(&job_home_root)
-                    || self.game().map(|g| g.data) != job_game_data
-                {
-                    return;
-                }
-                // Do not mutate `mod_rows` underneath active index-based UI state.
-                if self.auto_refresh_blocked() {
-                    self.auto_wanted = true;
-                    return;
-                }
-                if self.scan_is_obsolete(started_gen, started_rows_key) {
-                    self.start_mod_scan(show_summary);
-                    return;
+                let same_target = self.home.as_ref().map(|h| &h.root) == Some(&job_home_root)
+                    && self.game().map(|g| g.data) == job_game_data;
+                let blocked = self.auto_refresh_blocked();
+                let obsolete = self.scan_is_obsolete(started_gen, started_rows_key);
+                match mod_scan_disposition(user_cancelled, scanned.cancelled, same_target, blocked, obsolete) {
+                    ModScanDisposition::UserCancelled => {
+                        self.message = Some(("Mod folder scan cancelled.".into(), false));
+                        return;
+                    }
+                    ModScanDisposition::Discard => {
+                        return;
+                    }
+                    ModScanDisposition::Defer => {
+                        self.auto_wanted = true;
+                        return;
+                    }
+                    ModScanDisposition::Restart => {
+                        self.start_mod_scan(show_summary);
+                        return;
+                    }
+                    ModScanDisposition::Apply => {}
                 }
                 let present = scanned.present.take();
                 let before = self.mod_rows.len();
@@ -1196,6 +1199,36 @@ impl App {
 
 }
 
+/// Outcome decision for a finished background mod-folder scan.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ModScanDisposition {
+    UserCancelled,
+    Discard,
+    Defer,
+    Restart,
+    Apply,
+}
+
+fn mod_scan_disposition(
+    user_cancelled: bool,
+    scanned_cancelled: bool,
+    same_target: bool,
+    blocked: bool,
+    obsolete: bool,
+) -> ModScanDisposition {
+    if user_cancelled {
+        ModScanDisposition::UserCancelled
+    } else if !same_target {
+        ModScanDisposition::Discard
+    } else if blocked {
+        ModScanDisposition::Defer
+    } else if obsolete || scanned_cancelled {
+        ModScanDisposition::Restart
+    } else {
+        ModScanDisposition::Apply
+    }
+}
+
 /// Returns `(clear_cached_results, cancel_running_job)` when the script-scan fingerprint changes.
 fn script_scan_invalidation(current_fp: u64, cached_fp: Option<u64>, running_fp: Option<u64>) -> (bool, bool) {
     let clear_cached = cached_fp.is_some_and(|prev| prev != current_fp);
@@ -1205,7 +1238,43 @@ fn script_scan_invalidation(current_fp: u64, cached_fp: Option<u64>, running_fp:
 
 #[cfg(test)]
 mod tests {
-    use super::script_scan_invalidation;
+    use super::{mod_scan_disposition, script_scan_invalidation, ModScanDisposition};
+
+    #[test]
+    fn mod_scan_restarts_on_mutation_and_stops_on_user_cancel() {
+        // Row changed during scan: `bump_mod_mutation` sets `progress.cancel()` while
+        // `user_cancelled` stays false, so the worker returns `cancelled = true` and `obsolete = true`.
+        assert_eq!(
+            mod_scan_disposition(false, true, true, false, true),
+            ModScanDisposition::Restart
+        );
+        // Even if the scan finished cancelled without an obsolete rows key (e.g. gen bump only),
+        // it must restart when the player did not click Cancel.
+        assert_eq!(
+            mod_scan_disposition(false, true, true, false, false),
+            ModScanDisposition::Restart
+        );
+        // Explicit player Cancel always stops, even if a row is clicked afterwards.
+        assert_eq!(
+            mod_scan_disposition(true, true, true, false, true),
+            ModScanDisposition::UserCancelled
+        );
+        // Home or game changed mid-scan: discard silently.
+        assert_eq!(
+            mod_scan_disposition(false, false, false, false, true),
+            ModScanDisposition::Discard
+        );
+        // Active drag/dialog: defer until unblocked.
+        assert_eq!(
+            mod_scan_disposition(false, false, true, true, false),
+            ModScanDisposition::Defer
+        );
+        // Clean completion: apply results.
+        assert_eq!(
+            mod_scan_disposition(false, false, true, false, false),
+            ModScanDisposition::Apply
+        );
+    }
 
     #[test]
     fn script_scan_invalidation_cancels_first_run_in_flight_job() {
