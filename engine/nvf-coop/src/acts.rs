@@ -172,6 +172,9 @@ pub enum What {
     /// Where its knocked-down body is now, falling or at rest; told as it gets up too, where
     /// it got up from. Whether it lies is its pose's to say.
     Lies(Lie),
+    /// The weapon in its hand fell out of it, alive (it broke, or an arm was crippled, #11002).
+    /// The weapon on the ground is the host's, sent as any dropped item is.
+    Disarmed { weapon: u32 },
 }
 
 /// A knockdown's velocity as an act: whole units, held within what the wire carries (a
@@ -200,6 +203,7 @@ impl What {
             What::Thrown { .. } => 7,
             What::Lies(_) => 8,
             What::Dies { blast: true, .. } => 9,
+            What::Disarmed { .. } => 10,
         }
     }
 
@@ -211,6 +215,7 @@ impl What {
             What::Dies { .. } => 19,
             What::Thrown { .. } => 6,
             What::Lies(_) => Lie::LEN,
+            What::Disarmed { .. } => 4,
         }
     }
 }
@@ -291,6 +296,7 @@ pub fn encode(acts: &[Act]) -> Option<Vec<u8>> {
             What::Thrown { velocity } => b.extend(velocity.iter().flat_map(|v| v.to_le_bytes())),
             What::Lies(lie) if !lie.valid() => return None,
             What::Lies(lie) => lie.write(&mut b),
+            What::Disarmed { weapon } => b.extend_from_slice(&weapon.to_le_bytes()),
         }
         b[at + 1] = (b.len() - at - 2) as u8;
     }
@@ -310,7 +316,7 @@ pub fn decode(b: &[u8]) -> Option<Vec<Act>> {
         let (&[tag, len], rest) = b.split_first_chunk::<2>()?;
         let (body, rest) = rest.split_at_checked(usize::from(len))?;
         b = rest;
-        if !matches!(tag, 1..=9) {
+        if !matches!(tag, 1..=10) {
             continue;
         }
         let (&[class, i0, i1, i2, i3, c0, c1], what) = body.split_first_chunk::<7>()?;
@@ -338,6 +344,7 @@ pub fn decode(b: &[u8]) -> Option<Vec<Act>> {
             }
             (7, &[x0, x1, y0, y1, z0, z1]) => What::Thrown { velocity: [[x0, x1], [y0, y1], [z0, z1]].map(i16::from_le_bytes) },
             (8, lie) => What::Lies(Lie::read(lie.try_into().ok()?)?),
+            (10, &[w0, w1, w2, w3]) => What::Disarmed { weapon: u32::from_le_bytes([w0, w1, w2, w3]) },
             _ => return None,
         };
         acts.push(Act { who, count: u16::from_le_bytes([c0, c1]), what });
@@ -454,6 +461,7 @@ mod tests {
             lies(7, 1, lie()),
             lies(8, 65535, Lie { chest: None, at_rest: true, face_up: Some(false), left_up: Some(true), ..lie() }),
             lies(9, 3, Lie { face_up: None, left_up: Some(false), ..lie() }),
+            Act { who: Who::Npc(7), count: 1, what: What::Disarmed { weapon: 0x0001_2345 } },
         ]
     }
 

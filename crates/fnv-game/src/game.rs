@@ -4781,6 +4781,7 @@ struct LambdaCapture<'a> {
 /// What lasts for the session across a load ([`Game::take_session`]).
 #[derive(Default)]
 pub struct Session {
+    ammo_effects: std::collections::HashMap<FormId, Vec<FormId>>,
     climate_refresh_gen: u64,
     optional_patches: std::collections::HashMap<&'static str, bool>,
     handlers: Vec<Handler>,
@@ -5684,7 +5685,14 @@ impl<'a> Game<'a> {
         }
         if self.code_mod_events.is_some() {
             use crate::code_mod::Event as ModEvent;
+            // The host is borrowing a guest's inventory. A code mod must
+            // never see those temporary changes as the host player's.
+            let borrowed = self.party.terminal_unit.is_some() || self.party.terminal_staging;
             let event = match kind {
+                // The temporary inventory belongs to the acting guest. Its own
+                // game emits these events when it applies the reply.
+                EventKind::ItemAdded { to: FormId::PLAYER_REF, .. }
+                | EventKind::ItemRemoved { from: FormId::PLAYER_REF, .. } if borrowed || self.party.acting.is_some() => None,
                 EventKind::ItemAdded { to, item, count, .. } if count > 0 =>
                     Some(ModEvent::Item { holder: to, item, count, from: None }),
                 EventKind::ItemRemoved { from, item, count, .. } if count > 0 =>
@@ -5707,11 +5715,17 @@ impl<'a> Game<'a> {
             EventKind::StageSet { quest, stage, .. } => self.coop_rewards.quest_moved(quest, Some(stage)),
             // A co-op host's failed quest, for its guests.
             EventKind::QuestFailed { quest, .. } if self.coop_rewards.on && !self.scripted_teardown(quest) => self.coop_rewards.ended.push((quest, true)),
+            // A co-op guest's own terminal choice ended it: its line shows here already.
+            EventKind::QuestFailed { quest, .. } if !self.coop_rewards.on => self.coop_rewards.choice.quest_ended(self.frame, quest, true),
+            EventKind::QuestCompleted { quest, .. } => self.coop_rewards.choice.quest_ended(self.frame, quest, false),
             _ => {}
         }
         // Caps for the player: part of a completed quest's reward for co-op guests.
         match acquired {
-            Some((crate::coop_rewards::CAPS, count)) => self.coop_rewards.gain(self.frame, 0.0, count),
+            Some((crate::coop_rewards::CAPS, count)) => {
+                self.coop_rewards.gain(self.frame, 0.0, count);
+                self.coop_choice_caps(count);
+            }
             // Anything else a result script hands the player goes to the guests too,
             // quest items included (`crate::coop_rewards`) [design].
             Some((item, count)) if self.coop_rewards.on => self.coop_rewards.hand_out(item, count),
@@ -5754,7 +5768,8 @@ impl<'a> Game<'a> {
         }
         self.events.push(Event { frame: self.frame, kind });
         // Items coming to the player count towards the acquire challenges (`crate::challenges`).
-        if let Some((item, count)) = acquired {
+        // (not from a stage a guest's terminal choice set: those items are not the host's).
+        if let Some((item, count)) = acquired.filter(|_| !self.party.terminal_staging) {
             self.challenge_acquired(item, count);
         }
         if let Some((ev, keys, args)) = jg8 {
@@ -5986,6 +6001,7 @@ impl<'a> Game<'a> {
         }
         let qst = self.quest(q);
         let repeated = !qst.stages_done.insert(stage);
+        let already_done = repeated || qst.completed;
         let running = qst.running;
         if let Some(cur) = qst.current_stage {
             if stage >= qst.stages_done.iter().next_back().copied().unwrap_or(stage) {
@@ -6000,6 +6016,8 @@ impl<'a> Game<'a> {
         {
             self.coop_replay_hold.insert(q);
         }
+        // Record a shared local run even when no entry passes its conditions.
+        self.coop_rewards.choice.start_stage((q, stage), already_done);
         // Joint progression: the guests here claim it (`crate::coop_joint`).
         self.coop_joint_stage(q, stage);
         self.party_line_set_stage();
@@ -6497,8 +6515,14 @@ impl<'a> Game<'a> {
         self.cover_result(|| c.key());
         // What it gives the player is its quest's co-op reward (`crate::coop_rewards`).
         let before = self.coop_rewards.paying(ctx.quest);
-        let money_before = if self.coop_rewards.on { self.coop_money() } else { Vec::new() };
+        let guest_stage = self.coop_rewards.choice.unit.is_some() && self.coop_rewards.stage.is_some() && before.is_none();
+        let grants = self.coop_story.terminal_grants.len();
+        let money_before = if self.coop_rewards.on || guest_stage { self.coop_money() } else { Vec::new() };
         self.exec_at(c, &c.program.top, Locals::Temp(BTreeMap::new()), ctx, None);
+        if guest_stage && self.coop_paid(&money_before) {
+            // A purchase is not a hand-out. Undo both sides of the exchange.
+            self.coop_story.terminal_grants.truncate(grants);
+        }
         if self.coop_rewards.on && before.is_none() {
             let bought = self.coop_paid(&money_before);
             self.coop_rewards.handed_out(bought);
@@ -7959,6 +7983,10 @@ impl<'a> Game<'a> {
     /// GetGameRestarted.
     pub fn take_session(&mut self) -> Session {
         let mut session = Session {
+            ammo_effects: self.other.jip7.ammo_effects.iter()
+                .filter(|(id, _)| self.data.sig(**id) == Some(*b"AMMO"))
+                .map(|(&id, list)| (id, list.iter().copied().filter(|&e| self.data.sig(e) == Some(*b"AMEF")).collect()))
+                .collect(),
             climate_refresh_gen: std::mem::take(&mut self.other.jip12.climate_refresh_gen),
             optional_patches: std::mem::take(&mut self.gaps.optional_patches),
             ..Session::default()
@@ -8212,7 +8240,11 @@ impl<'a> Game<'a> {
                 }
             }
         }
+        for (id, list) in s.ammo_effects {
+            self.set_ammo_effects(id, list);
+        }
         for (form, playable) in s.playable_overrides {
+            self.note_ammo_change(form);
             self.playable_overrides.insert(form, playable);
             self.world.mutate_item_override(form, |ov| {
                 ov.non_playable = Some(!playable);
@@ -8398,7 +8430,7 @@ impl<'a> Game<'a> {
             // (script-language.md, Title-start MenuMode group 4).
             return (self.start_frames && want.num() == f64::from(menus::TITLE) && subject.num() == f64::from(menus::START))
                 || menus::answers(want.num() as u16, subject.num() as u16)
-                || (subject.num() == f64::from(menus::MESSAGE)
+                || (!self.party.menu.reading_button && subject.num() == f64::from(menus::MESSAGE)
                     && self.pipboy_under_message().is_some_and(|code| menus::answers(want.num() as u16, code)));
         }
         match (want.as_form(), subject.as_form()) {
@@ -9121,6 +9153,10 @@ impl<'a> Game<'a> {
             }
             // Not placed by the engine yet (`Game::scripts_held`).
             if self.scripts_held.contains(&r) {
+                continue;
+            }
+            // Its box or talk is up on a guest's screen (`crate::coop_party_use`).
+            if !in_menu && self.party_use_holds(r) {
                 continue;
             }
             let Some(script) = self.ref_script(r) else { continue };
@@ -9892,7 +9928,9 @@ impl<'a> Game<'a> {
         let serial = self.unread_box_replies.iter()
             .find(|(_, reply)| reply.owner.as_deref().is_none_or(|name| name == owner))
             .map(|(&serial, _)| serial);
-        if let Some(serial) = serial {
+        // Only the local player owns the queued replies. A guest's
+        // pressed button is in the temporary message_box below.
+        if let Some(serial) = serial.filter(|_| self.party.acting.is_none()) {
             return self.unread_box_replies.remove(&serial).map(|reply| reply.button);
         }
         let boxed = self.message_box.as_ref().filter(|b| b.owner.as_deref().is_none_or(|name| name == owner))?;
@@ -11437,6 +11475,9 @@ impl<'a> Game<'a> {
             if was_interior && !console && placed.world_of(c).is_some() && !self.player.fast_travel.keep {
                 self.player.fast_travel.travel_disabled = false;
             }
+            if self.other.jip12.room.is_some_and(|r| r.cell != c) {
+                self.other.jip12.room = None;
+            }
             if let Some(w) = placed.world_of(c) {
                 self.other.jg6.last_exterior_world = Some(w);
             } else if self.other.jg6.last_exterior_world.is_none() {
@@ -11577,6 +11618,10 @@ impl<'a> Game<'a> {
                 let by_guest = self.coop_guest && mode == ActMode::Hand && actor == FormId::PLAYER_REF;
                 let outer = std::mem::replace(&mut self.guest_hand_run, by_guest.then_some(target));
                 let ran = self.ref_event(target, event::ON_ACTIVATE, Some(Value::Ref(actor.0)), Some(actor));
+                // Only a block that actually ran can take over a guest's device.
+                if ran && actor == FormId::PLAYER_REF {
+                    self.party_host_used(target);
+                }
                 self.guest_hand_run = outer;
                 // A control panel's door opens from its GameMode block, which a guest's game
                 // does not run for a world reference (`crate::coop_services`).
@@ -13128,6 +13173,12 @@ impl<'a> Game<'a> {
 
     /// Trace each call and return this invocation's own result to its caller.
     pub(crate) fn dispatch_function(&mut self, ctx: &Ctx, args: &[ArgValue], seconds: Option<f64>) -> Result<Value, String> {
+        if self.terminal_users_own(ctx, args) {
+            return Ok(Value::ZERO);
+        }
+        if self.party.menu.reading_button && crate::coop_party_menu::affects_host_body(ctx) {
+            return Ok(Value::ZERO);
+        }
         let data = self.data;
         let name = || data.table.get(ctx.opcode).map(|f| f.name.clone()).unwrap_or_else(|| format!("0x{:04X}", ctx.opcode));
         // A console function (a number of ours, no opcode of the game's) by the function's catalogue name.

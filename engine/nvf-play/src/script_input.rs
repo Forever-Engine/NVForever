@@ -634,6 +634,40 @@ fn character_in_air(c: &fnv_phys::Character) -> bool {
     !c.grounded && !c.swimming
 }
 
+/// How much of a character's height is under the water it is in, 0 to 1 [design: measured
+/// from the feet; `Motion::immersion`].
+fn immersion(world: &fnv_phys::PhysWorld, c: &fnv_phys::Character) -> f32 {
+    let height = c.params.height;
+    match world.water_surface_for(c.feet) {
+        Some(surface) if height > 0.0 => ((surface - c.feet[2]) / height).clamp(0.0, 1.0),
+        _ => 0.0,
+    }
+}
+
+/// Tell the scripts how deep in water the player and the actors are (IsInWater,
+/// GetWaterImmersionPerc). Runs with [`sync_motion_in_air`], every frame.
+fn sync_motion_immersion(game: &mut fnv_game::game::Game, phys: Option<&crate::phys::PhysState>) {
+    let depth = |id: FormId| {
+        phys.and_then(|p| {
+            let ch = if id == FormId::PLAYER_REF { p.player.as_ref()? } else { &p.npcs.get(&id.0)?.ch };
+            Some(immersion(&p.world, ch))
+        })
+        .unwrap_or(0.0)
+    };
+    for (&id, motion) in &mut game.senses.motion {
+        motion.immersion = depth(id);
+    }
+    let Some(p) = phys else { return };
+    // Those in water the engine has measured no movement of yet.
+    let known = |id: &FormId| game.senses.motion.contains_key(id);
+    let new: Vec<(FormId, f32)> = p.player.iter().map(|_| FormId::PLAYER_REF).chain(p.npcs.keys().map(|&id| FormId(id))).filter(|id| !known(id)).map(|id| (id, depth(id))).filter(|&(_, d)| d > 0.0).collect();
+    for (id, immersion) in new {
+        // From here on `Game::is_sneaking` reads the motion: what it answered without one.
+        let sneaking = game.sneaks(id);
+        game.set_motion(id, fnv_game::functions::senses::Motion { immersion, sneaking, ..Default::default() });
+    }
+}
+
 /// Sync `Motion::in_air` for the player and every loaded physics NPC before scripts run,
 /// preserving other `Motion` fields and clearing stale `in_air` flags when `PhysState` or
 /// an actor's character is absent [design].
@@ -658,8 +692,8 @@ fn sync_motion_in_air(game: &mut fnv_game::game::Game, phys: Option<&crate::phys
         if character_in_air(&npc.ch) {
             let fid = FormId(id);
             if !game.motion(fid).in_air {
-                let mut motion = game.motion(fid);
-                motion.in_air = true;
+                let sneaking = game.senses.motion.get(&fid).map_or_else(|| game.sneaks(fid), |m| m.sneaking);
+                let motion = fnv_game::functions::senses::Motion { in_air: true, sneaking, ..game.motion(fid) };
                 game.set_motion(fid, motion);
             }
         }
@@ -740,6 +774,7 @@ fn tell_player_state(
 ) {
     let Some(rt) = script.as_deref_mut().and_then(|s| s.rt.as_mut()) else { return };
     sync_motion_in_air(&mut rt.game, phys.as_deref());
+    sync_motion_immersion(&mut rt.game, phys.as_deref());
     let classic_vats = vats.as_deref().is_some_and(crate::vats_mode::VatsMode::classic_holds_aim);
     let told = &mut rt.game.jip2.told;
     if let Some(c) = control {
@@ -923,6 +958,35 @@ mod kill_cam_state_tests {
         fnv_extender::nvse::call(game, &RunCtx::default(), "isinair", subject, &[])
             .expect("IsInAir handler")
             .expect("IsInAir result")
+    }
+
+    /// Bug report: a script heard of water only from a swimmer; one wading read dry.
+    #[test]
+    fn tell_player_state_tells_how_deep_in_water_an_actor_stands() {
+        let mut app = App::new();
+        app.insert_resource(ScriptState::over_no_plugins()).add_systems(Update, tell_player_state);
+        let npc = FormId(0x1234);
+        let mut phys = crate::phys::PhysState::default();
+        phys.world.set_water(fnv_phys::WaterArea::Interior, Some(0.0));
+        let params = fnv_phys::CharacterParams::default();
+        let height = params.height;
+        phys.player = Some(phys.world.add_character(FormId::PLAYER_REF.0, params, [0.0, 0.0, -height / 4.0]));
+        app.insert_resource(phys);
+        let read = |app: &mut App, name: &str, who: FormId| {
+            let mut state = app.world_mut().resource_mut::<ScriptState>();
+            let game = &mut state.rt.as_mut().unwrap().game;
+            fnv_extender::nvse::call(game, &RunCtx::default(), name, Some(who), &[]).unwrap().unwrap()
+        };
+        app.update();
+        assert_eq!(read(&mut app, "isinwater", FormId::PLAYER_REF), XVal::Num(1.0), "wading");
+        assert_eq!(read(&mut app, "getwaterimmersionperc", FormId::PLAYER_REF), XVal::Num(0.25));
+        assert_eq!(read(&mut app, "isinwater", npc), XVal::Num(0.0), "no such actor");
+        for (z, share) in [(-2.0 * height, 1.0), (1.0, 0.0)] {
+            app.world_mut().resource_mut::<crate::phys::PhysState>().player.as_mut().unwrap().feet[2] = z;
+            app.update();
+            assert_eq!(read(&mut app, "getwaterimmersionperc", FormId::PLAYER_REF), XVal::Num(share), "feet at {z}");
+            assert_eq!(read(&mut app, "isinwater", FormId::PLAYER_REF), XVal::Num(f64::from(u8::from(share > 0.0))));
+        }
     }
 
     #[test]

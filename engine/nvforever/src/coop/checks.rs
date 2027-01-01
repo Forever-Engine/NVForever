@@ -891,6 +891,13 @@ mod tests {
         let w = world();
         // An actor hit as an object, a static as an actor.
         assert_eq!(hit(&w, &guest(), &HitView { location: HitView::OBJECT, ..shot(NPC, PISTOL, 30.0) }), Err(why::HIT_KIND));
+        // The weapon an actor holds (#11002): an actor's only, in reach, and no more damage
+        // than the guest's own weapon can do.
+        let held = |target, weapon, dealt| HitView { location: HitView::WEAPON, ..shot(target, weapon, dealt) };
+        assert_eq!(hit(&w, &guest(), &held(NPC, PISTOL, 30.0)), Ok(()));
+        assert_eq!(hit(&w, &guest(), &held(DOOR, PISTOL, 30.0)), Err(why::HIT_KIND));
+        assert_eq!(hit(&w, &guest(), &held(NPC, PISTOL, 1.0e6)), Err(why::HIT_DEALT));
+        assert_eq!(hit(&w, &guest(), &held(NPC, KNIFE, 1.0)), Err(why::HIT_RANGE));
         assert_eq!(hit(&w, &guest(), &shot(ROCK, PISTOL, 30.0)), Err(why::HIT_KIND));
     }
 

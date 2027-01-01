@@ -960,6 +960,50 @@ Examples [observed: `fnvtool combat sim`, 2026-12-29, FalloutNV.esm alone, seed 
     allows (its clip's next-attack key, else its end) (#5684). Its hold is never a power
     attack [hypothesis, issue #5684: the hold is taken by the sustained attack; Power
     Attack If Blocking still gives one].
+  - **Held against someone** (#10479). The original hits on every frame, each hit with the
+    frame's share of a second's damage [observed: p205_held_melee_hits_10479, p207]:
+
+    | frames a second | Ripper: hits a second, Health a hit | Chainsaw |
+    |---|---|---|
+    | 62.5 | 63.5, 0.568 | 64.0, 0.890 |
+    | 21.3 | 22.1, 1.669 | 22.0, 2.613 |
+    | 12.8 | 13.6, 2.769 | not run |
+
+    That is the same Health a second at every rate, and near what one blow of the damage
+    formula gives. The Thermic Lance hits once a frame as well (p205); that its damage goes
+    by the frame's time is [hypothesis]. A critical adds its whole damage to the one hit, so
+    the original's criticals come faster at a higher frame rate, and so does the wear.
+    - NVForever deals a blow's damage per 1 ÷ Fire Rate, spread over the time the blade
+      touches the target (`fnv_combat::melee::HeldBlow`), and rolls for a critical 60 times a
+      second at every frame rate: the original's pace at about 60 frames [design].
+    - Everything else a blow does keeps the blows' rate, one a second [design]: impact sound
+      and mark, hit reaction, limb damage, wear of weapon and armour, crime and
+      detection, the target's and the mods' hit scripts, the weapon's effects, and co-op
+      messages. A target touched for the first time in a hold, and one the next part would
+      bring down, get a blow at once.
+    - **The push** is a hit's, not a blow's. The original's target goes back from 91 units to
+      about 130 in the first second and the hits stop once it is out of reach, at 115 to 175
+      units [observed: p164c, p205]. The Melee Knockback Formula for one frame's share of the
+      damage gives about 30 units a second, most of it its part for no damage; for a whole
+      blow it gives 186 and more, which throws the target out of reach at once. So the
+      contact pushes with the force of one of 60 hits a second, renewed every frame
+      (`held_blade::held_push`) [hypothesis: that the original renews it so].
+    - The impact's effect (blood and dust) is one short burst a blow, not one that lasts
+      (particles.md §2 "A held blade's effect").
+    - Not spread: a tap of Use (one whole blow), V.A.T.S., NPCs' attacks, a co-op guest's
+      hits and those on another player (whole blows, one a second). Such a blow is worth the
+      time touched since the last one, and the first half a second's, so a hold pays what the
+      host's would to within half a blow, over as often as under [design]. Before, each was
+      worth a full second, the first too: 3.07 s paid as 4 [observed in NVForever, #10818].
+    - **Let go early:** before the clip's `Fire` key it is a tap, one whole blow; just after
+      it, a hold that pays only the few hundredths of a second it touched [design].
+    - **Whether a blow counts as a critical** (scripts, challenges, the weapon's critical
+      effect, Fatal Crits Always Gib) is rolled once a blow, at the weapon's chance, for a
+      guest's blow of a whole second too [design]. Apart from it, the criticals' damage comes
+      with the time touched, as above.
+    - **Real-time V.A.T.S.** (vats-mode.md §22): with a part lit within reach the blows come
+      whole, at the weapon's rate, each with its roll and its Action Points; nothing is taken
+      between them and nobody gets a blow out of turn [design].
   - **Combos.** An attack clip's `a:` text key names the attack group to play next,
     and its time is when the clip may be interrupted for it [documented: GECK wiki
     NiTextKeyExtraData: `a:R` plays AttackRight, `a:7` Attack7, a blank key a random

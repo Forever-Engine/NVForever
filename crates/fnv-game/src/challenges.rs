@@ -220,6 +220,12 @@ impl Game<'_> {
                 self.challenge_step(c, 1.0);
             }
         }
+        self.challenge_damage(weapon, part, dealt);
+    }
+
+    /// The player dealt `dealt` damage with `weapon` to the body part `part`.
+    pub(crate) fn challenge_damage(&mut self, weapon: Option<FormId>, part: Option<u32>, dealt: f64) {
+        let data = self.data;
         if dealt <= 0.0 {
             return;
         }

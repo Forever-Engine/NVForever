@@ -42,7 +42,9 @@ fn fixture() -> Fixture {
     let header = record(b"TES4", 1, 0, &[sub(b"HEDR", [1.34f32.to_le_bytes(), 0u32.to_le_bytes(), 0x1000u32.to_le_bytes()].concat())]);
     let weapons = [gun(GUN, "SyncGun"), gun(OTHER, "OtherGun")].concat();
     let ammo = [record(b"AMMO", 0, AMMO.0, &[sub(b"EDID", z("SyncAmmo"))]), record(b"AMMO", 0, AMMO_B.0, &[sub(b"EDID", z("SyncAmmoB"))])].concat();
-    let body = [header, group(b"WEAP", &weapons), group(b"AMMO", &ammo)].concat();
+    let extra = |sig, id, name| group(sig, &record(sig, 0, id, &[sub(b"EDID", z(name))]));
+    let body = [header, group(b"WEAP", &weapons), group(b"AMMO", &ammo),
+        extra(b"NPC_", FormId::PLAYER_BASE.0, "SyncShooter"), extra(b"PROJ", 0x914, "SyncBolt"), extra(b"AMEF", 0x915, "SyncPulse")].concat();
     let plugins = Box::leak(vec![fnv_esm::Plugin::parse(&body, "WeaponStats.esm".into()).unwrap()].into_boxed_slice());
     let state = ScriptState::over_plugins(plugins);
     let lo = fnv_esm::LoadOrder::new(plugins).unwrap();
@@ -256,3 +258,6 @@ fn the_weapon_in_hand_plays_its_new_clips() {
     refresh_held(&mut c, &mut anim);
     assert_eq!(c.equipped, None);
 }
+
+#[path = "script_ammo_stats_tests.rs"]
+mod script_ammo_stats_tests;

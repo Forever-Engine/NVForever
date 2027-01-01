@@ -824,6 +824,16 @@ texts of its own into a copy of the game, reads their traits with `GetUIFloat` a
 files out again. How to run it is in its docstring; `menu_text/original.txt` holds what it
 printed for the original on 2026-12-30.
 
+## The menus' own words (`menu_words/`)
+
+The menus and crosshair prompts whose words `docs/spec-notes/screen-strings-observed.md` still
+lacked, one screenshot each: [menu_words/README.md](menu_words/README.md).
+
+## End scripts of radio lines (`radio_end_scripts/`)
+
+Whether the original runs them, tried on two stations without a clear answer (#11136):
+[radio_end_scripts/README.md](radio_end_scripts/README.md).
+
 ## NVSE / extender black-box probe harness (`nvse/`)
 
 `tools/capture/nvse/` contains a strictly read-only clean-room black-box

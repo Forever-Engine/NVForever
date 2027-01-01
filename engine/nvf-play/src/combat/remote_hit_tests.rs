@@ -52,6 +52,7 @@ fn app() -> App {
         .add_message::<ActorHit>()
         .add_message::<ActorPush>()
         .add_message::<RemoteHit>()
+        .add_message::<WeaponBroken>()
         .add_systems(Startup, init_combat)
         .add_systems(Update, remote_hits);
     a.update();

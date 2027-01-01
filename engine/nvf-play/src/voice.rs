@@ -861,8 +861,8 @@ fn play(
         // record's own voice, not the one the actor speaks with (issue #1051).
         let fixed = g.data.infos.get(&s.info).and_then(|d| d.speaker).filter(|f| Some(*f) != base && Some(*f) != placed);
         // The player speaks in the voice of the sex she or he is (`Game::voice_override`,
-        // issue #2088), not the player record's.
-        let own_voice = g.voice_override(base);
+        // issue #2088), not the player record's; an actor a script gave a voice in that one.
+        let own_voice = g.spoken_voice(placed, base);
         let own = match own_voice {
             Some(vt) => bank.file_for_voice(s.info.0, k, vt.0),
             None => base.and_then(|b| bank.file(s.info.0, k, b.0)),
@@ -1157,6 +1157,65 @@ fn report(mut exit: MessageReader<AppExit>, state: Res<VoiceState>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An actor whose Traits, the voice among them, come from a template speaks with the
+    /// voice a script gave it, itself or as another speaker (`Speech::speaks_as`); one the
+    /// script gave the template is the template's alone [observed: #11119].
+    #[test]
+    fn a_templated_actor_sounds_as_the_voice_a_script_gave() {
+        use fnv_esm::raw::{write_subrecords, Subrecord};
+        const OLD: FormId = FormId(0x910);
+        const NEW: FormId = FormId(0x911);
+        const MODEL: FormId = FormId(0x920);
+        const COPY: FormId = FormId(0x921);
+        const MODEL_REF: FormId = FormId(0x320);
+        const COPY_REF: FormId = FormId(0x321);
+        let sub = |sig: &[u8; 4], data: Vec<u8>| Subrecord { sig: *sig, data, extended: false };
+        let id = |f: FormId| f.0.to_le_bytes().to_vec();
+        let name = |s: &str| [s.as_bytes(), &[0]].concat();
+        let record = |sig: &[u8; 4], f: u32, subs: &[Subrecord]| {
+            let body = write_subrecords(subs);
+            [&sig[..], &(body.len() as u32).to_le_bytes(), &[0; 4], &f.to_le_bytes(), &[0; 4], &15u16.to_le_bytes(), &[0; 2], &body].concat()
+        };
+        let group = |label: [u8; 4], kind: i32, body: &[u8]| [&b"GRUP"[..], &((24 + body.len()) as u32).to_le_bytes(), &label, &kind.to_le_bytes(), &[0; 8], body].concat();
+        let health = || sub(b"DATA", [100i32.to_le_bytes().to_vec(), vec![5; 7]].concat());
+        let voices = [record(b"VTYP", OLD.0, &[sub(b"EDID", name("OldVoice"))]), record(b"VTYP", NEW.0, &[sub(b"EDID", name("NewVoice"))])].concat();
+        // ACBS of the copy: only the template flag for Traits (bit 0).
+        let people = [
+            record(b"NPC_", MODEL.0, &[sub(b"EDID", name("Model")), sub(b"VTCK", id(OLD)), health()]),
+            record(b"NPC_", COPY.0, &[sub(b"EDID", name("Copy")), sub(b"ACBS", [vec![0; 22], vec![1, 0]].concat()), sub(b"TPLT", id(MODEL)), health()]),
+        ]
+        .concat();
+        let placed = |r: FormId, edid: &str, base: FormId| record(b"ACHR", r.0, &[sub(b"EDID", name(edid)), sub(b"NAME", id(base)), sub(b"DATA", vec![0; 24])]);
+        let cell = 0x200u32.to_le_bytes();
+        let inside = group(cell, 6, &group(cell, 9, &[placed(MODEL_REF, "ModelREF", MODEL), placed(COPY_REF, "CopyREF", COPY)].concat()));
+        let cells = [record(b"CELL", 0x200, &[sub(b"EDID", name("Room"))]), inside].concat();
+        let header = record(b"TES4", 0, &[sub(b"HEDR", [1.34f32.to_le_bytes(), 0i32.to_le_bytes(), 0x800u32.to_le_bytes()].concat())]);
+        let bytes = [header, group(*b"VTYP", 0, &voices), group(*b"NPC_", 0, &people), group(*b"CELL", 0, &group([0; 4], 2, &group([0; 4], 3, &cells)))].concat();
+        let plugin = fnv_esm::Plugin::parse(&bytes, "Voices.esp".into()).unwrap();
+
+        // The voice the sound is looked up in, and the one the conditions read.
+        let heard = |script: &str, r: FormId, speaks_as: Option<FormId>| {
+            let mut state = crate::script::ScriptState::over_plugins(std::slice::from_ref(&plugin));
+            let g = &mut state.rt.as_mut().unwrap().game;
+            if !script.is_empty() {
+                g.run_query(&format!("Begin Function {{ }}\n{script}\nEnd\n"), Default::default()).unwrap();
+            }
+            let (forms, refs) = (g.world.forms, g.world.placed);
+            let sim = SimState { forms, refs, world: fnv_sim::World::new(forms, refs, Default::default()) };
+            let (placed, base) = voice_bases(g, &sim, r, speaks_as);
+            let sound = g.spoken_voice(placed, base).or_else(|| g.data.actors.get(&base.unwrap()).and_then(|a| a.voice));
+            (sound, g.voice_type_of(r))
+        };
+        assert_eq!(heard("", COPY_REF, None), (Some(OLD), Some(OLD)));
+        let given = "CopyREF.SetActorVoiceType NewVoice";
+        assert_eq!(heard(given, COPY_REF, None), (Some(NEW), Some(NEW)));
+        assert_eq!(heard(given, MODEL_REF, None), (Some(OLD), Some(OLD)), "the template keeps its own");
+        assert_eq!(heard(given, MODEL_REF, Some(COPY)).0, Some(NEW), "a line said as that actor");
+        let to_the_template = "ModelREF.SetActorVoiceType NewVoice";
+        assert_eq!(heard(to_the_template, MODEL_REF, None), (Some(NEW), Some(NEW)));
+        assert_eq!(heard(to_the_template, COPY_REF, None), (Some(OLD), Some(OLD)));
+    }
 
     #[test]
     fn lines_with_no_words_are_silent() {

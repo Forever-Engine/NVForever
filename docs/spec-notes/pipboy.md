@@ -760,7 +760,7 @@ is the top left 85 × 92 of `head.dds`) [observed].
     placed from it as the file gives; a bracket (`vats_*_divider.dds`, 38 high) with a
     solid bar (77 × 14 at 25 or 51, 24) at each of six body parts, the bar as long as the
     part's condition (actor values 25–30, current over permanent) [documented]. A part at
-    0 shows "Crippled" in place of its bracket [documented: the text's visibility;
+    0 shows "CRIPPLED" in place of its bracket [documented: the text's visibility;
     hypothesis: the word] and its `*_broken.dds` piece [hypothesis: the name]. The face
     is `face_00.dds` always [hypothesis; when 01–04 and 10 show is not known]. Under him
     "<name> - Level <n>" centred on the area's foot [observed: "Loot - Level 1"].
@@ -806,8 +806,8 @@ is the top left 85 × 92 of `head.dds`) [observed].
     type Disease and the withdrawals of type Addiction, so they are listed; the lethal 1000
     stages (`0x00033597`, `0x0015FA20`, `0x0015FA25`, `0x0015FA2A`) are abilities without the
     flag and are not [observed: the same]. A detrimental effect (MGEF flag)
-    is written with a minus [hypothesis]. "No Effects" when there is none [hypothesis:
-    the words].
+    is written with a minus [hypothesis]. "NO STATUS EFFECTS" when there is none [observed:
+    screen-strings-observed.md, `screens2`].
 - **Lists** (S.P.E.C.I.A.L., Skills, Perks): 35, 110, 325 / 350 / 420 wide (25 / 50 more
   when a row is marked), nine rows of 51; the row 52 in (scroll bar 32 and 20), its name
   15 in and 20 down, its number right-aligned 10 before a right buffer of 20 (55 when
@@ -1257,7 +1257,7 @@ Input: `StatsTile::Sub`, `Hint`, `SwitchLimbs`, `Limb`, and hover gives `StatsVi
 page's `keep_limb`).
 
 **Selection box and dim hints** [design: #3431]: when a limb is hovered or chosen on CND (`StatsView::aimed`),
-the tile page frames that limb's bar (`_pct`) or `"Crippled"` word (`_crippled`) with a four-edge `Look::Box`
+the tile page frames that limb's bar (`_pct`) or `"CRIPPLED"` word (`_crippled`) with a four-edge `Look::Box`
 appended to `pieces` after `usable` (no extra tile, zero pieces added when no limb is aimed); in the
 controller's limb mode no box, the part's painted pieces fade and the tabs' and buttons' dim (#10068). **Lost behind
 the switch**, for the maintainer to accept: a dim hint gives no click, so no refusal's sound or log line from it.
@@ -1266,7 +1266,7 @@ the switch**, for the maintainer to accept: a dim hint gives no click, so no ref
 and a column per effect at high rads and on the needs' pages [observed: the runs]: the hand-built page has
 none and the model no such list. The left bracket on the needs' pages has no label or figure
 [observed: the runs]; nothing is written there. Words the hand-built page's not carried over:
-"Crippled", "RAD RESIST", "No Effects", "RADS" (the file's by setting).
+"CRIPPLED", "RAD RESIST", "NO STATUS EFFECTS", "RADS" (the file's by setting).
 
 **Words written** on Status, by source: record data (the items' FULL, the effects' names); the
 settings `sPCMenuHint*`, `sStatsLVLAbbrev`; `model::changes_text` of AVIF short names; figures and

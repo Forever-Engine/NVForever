@@ -337,7 +337,8 @@ number, recorded in `NVForever.ini` (`[Launcher] ThemeUpdateSeen=<folder>@<forma
     button-picture plate" row) over the darkest and the brightest colour the picture can show, tint
     included, and on the plate's side of the label's brightness. If the picture is already easy to read on
     there is no plate. The same bounds as phase 2's floor (`theme_picture::Range`), worked out
-    over `bg`, `panel` and `card`, since a button also stands on a card.
+    over `bg`, `panel` and `card`, since a button also stands on a card. From one state to the next the
+    pictures and the tints fade over each other in a moment (launcher.md, "Under the mouse").
   - A theme with no button pictures draws exactly as before (a test compares the shapes with egui's own
     button).
 - **Window icon** (built, #7134): theme.json's `icon` is `{ "file", "copied" }` (file `icon.<ext>`,
@@ -367,10 +368,10 @@ number, recorded in `NVForever.ini` (`[Launcher] ThemeUpdateSeen=<folder>@<forma
 `[design]` (#6949). The launcher says "style"; the code says `skin`, since egui has a `Style` type.
 
 - **What it is:** a look, worn over the theme in use. One theme and at most one style are on at
-  the same time; picking one never changes the other's setting. Three are built in, *Riveted Metal*, *Atomic Radio* and
-  *Desert Dusk*, drawn after three mockups by **Certified Unlucky**. Players cannot add styles: `theme.json`
+  the same time; picking one never changes the other's setting. Four are built in, *Riveted Metal*, *Atomic Radio*,
+  *Desert Dusk* and *Roman Crimson*, drawn after four mockups by **Certified Unlucky**. Players cannot add styles: `theme.json`
   has no key for one. Without a style the launcher draws as before.
-- **Setting:** `[Launcher] Style=<id>` (`riveted`, `atomic`, `dusk`). Missing, empty or unknown means none, the
+- **Setting:** `[Launcher] Style=<id>` (`riveted`, `atomic`, `dusk`, `roman`). Missing, empty or unknown means none, the
   default. The dropdown lists the styles with a tick box each; clicking the ticked one turns it off. The hover
   text names the author and the theme the style was made to match.
 - **With a player-made theme:** its colours and window icon stay, its background and button pictures rest while
@@ -465,7 +466,7 @@ may supply a heading font (TTF or OTF).
   `heading-font.ttf` or `.otf` with `copied: true`; replaced/removed launcher copies move to the bin via
   `files_to_bin`), and **Remove**. Simple mode shows a hint when a custom theme already carries a heading
   font.
-- **Bundled fonts (follow-up):** none are bundled with the three built-in styles yet. Any font later bundled
+- **Bundled fonts (follow-up):** none are bundled with the four built-in styles yet. Any font later bundled
   with a built-in style must be open-licensed (OFL or similar), sit beside its licence text, be registered in
   `tools/release/third_party_licenses.py` `NOTICES`, and credit its author in `CREDITS` and `LEGAL.md`.
 
