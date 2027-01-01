@@ -722,10 +722,11 @@ is the top left 85 × 92 of `head.dds`) [observed].
     #1898] The middle hint uses `sSwitchLimbs` through `ui_loading::game_string`,
     with the repository's string table as fallback (NVForever's own label) [design:
     `crates/fnv-ui/src/strings.rs`, entry `sSwitchLimbs`]. Its labels follow the other
-    hints: keyboard X, Xbox X, PlayStation Square. Pressing it or clicking its hint
-    cycles body → head → torso → left arm → right arm → left leg → right leg → body
-    (with the keyboard and mouse; a controller has the limb mode below).
-    A pointer still on a limb is cleared when cycling so the chosen limb takes effect,
+    hints: keyboard X, Xbox X, PlayStation Square. It is a controller's only (the limb mode below): with
+    the keyboard and mouse there is no hint, the Doctor's Bag keeps its place under the gap
+    [observed: the original's CND, `tools/capture/menu_words`, 2026-12-31] and X does nothing
+    [hypothesis] (#11160).
+    A pointer still on a limb is cleared when a key chooses one, so the chosen limb takes effect,
     and a limb's bar redrawn under the unmoved pointer right after does not take it
     back; other redraws leave a limb under the unmoved pointer hovered.
     **The controller's limb mode** (#10068): the hint reads "Limbs X)"; X goes into the limbs
@@ -846,8 +847,8 @@ is the top left 85 × 92 of `head.dds`) [observed].
   The list 500 wide from 40, 100, nine rows [hypothesis: the file's height, 542 from
   100, would reach the tab line]. Reputations: those with fame or infamy [hypothesis],
   the selected one's picture (REPU ICON, zoom 150) and its title by the levels of fame
-  and infamy, in NVForever's own words (`crate::reputation::TITLES`) [design, #2982;
-  the data holds no title setting], and
+  and infamy, in the original's words as seen on its screen (`crate::reputation::TITLES`)
+  [observed: screen-strings-observed.md, #10912; the data holds no title setting], and
   "Fame n, Infamy n" [design]. Statistics: the 43 New Vegas names [documented: GECK wiki
   GetPCMiscStat] in the order of their codes [observed: the owner's screenshot of the
   original's list, 2026-10-14] with their counters (docs/spec-notes/misc-stats.md; "--"
@@ -1188,7 +1189,7 @@ settings `sKarmicTitle…`, `sStatsGeneral`, `sPCMenuHintR` or the pad's own nam
 "Reputation", the "(n)" of a rank; figures, and the "--" of §5.1.1. From the model and no data file,
 as on the hand-built page: the 43 statistics' names (`misc_stats::NAMES`) [documented: GECK wiki
 GetPCMiscStat, a script function's argument], reputation titles (`reputation::TITLES`)
-[design: NVForever's own words, #2982], the alignment's words spelled from
+[observed: the original's screen, #10912], the alignment's words spelled from
 the globals' Editor IDs (`model::karma_alignment`) [hypothesis], "(+)" and "(-)"
 (`model::modified_mark`, §5.1.1). They stay until the maintainer settles the words or a setting is
 found for them.
@@ -1232,7 +1233,8 @@ hold whole numbers, observer check 9273-meter-figure-rounding].
 | `stats_no_effects/visible` | true on EFF with no rows [observed: the runs] | words the file's |
 
 The arrow's place is the file's from the root's two values [observed: the runs: the zero-to-full span
-over `user2`]. `stats_healing_mode` is the file's, a controller's only [documented: the file]; hidden, it
+over `user2`]. `stats_healing_mode` is a controller's only: the file shows it by its console flag, which is off on a
+PC, so the page's code writes `visible`, 1 on CND with a controller (#11160) [design]; hidden, it
 keeps a box's height over the bag's hint [observed: the runs, the bag's y 114], so with no words of its own
 its text holds a space to be measured, or `sSwitchLimbs` when present so it displays and cycles limbs
 (`StatsTile::SwitchLimbs`) when shown with a controller [design: #3431]; on a controller it says

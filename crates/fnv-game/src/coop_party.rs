@@ -62,8 +62,10 @@
 //!   leave, for the host's story) is said and then those are offered
 //!   ([`Game::party_services_talk`]) instead of "nothing to say".
 //! - **Lines that would act on the host are left out** ([`Game::party_host_only`]): the
-//!   repair, recipe, casino, barber and surgeon menus open on the screen of the game that runs
-//!   the line, which here is the host's, so a guest is not offered them [design].
+//!   casino, barber and surgeon menus open on the screen of the game that runs the line, which
+//!   here is the host's, so a guest is not offered them [design]. The repair and crafting menus
+//!   are offered: such a line is the guest's own ([`Game::guest_lines`]) and runs on its game, as
+//!   without Party mode, and the host refuses to run one itself.
 //! - **A doctor's services are the guest's own** ([`Game::coop_services`], #9275): a heal, a
 //!   cure, a rad removal and an implant (a perk the line gives) are offered as the host's
 //!   world offers them (its conditions read the guest's items and perks), and picking one runs
@@ -759,18 +761,24 @@ pub(crate) fn opens_screen_menu(calls: &BTreeMap<u16, u64>) -> bool {
 /// KillActor ([`GuestTalk::kills_by_script`]).
 const KILL_ACTOR: u16 = 0x108B;
 
-/// [`Game::party_host_only`]: the lines whose scripts call one of [`SCREEN_MENUS`]. A
+/// [`Game::party_host_only`]: the lines whose scripts call one of [`SCREEN_MENUS`], but those
+/// a guest's own game runs ([`Game::guest_lines`]: the repair and crafting menus). A
 /// doctor's service lines (heal, cure, rad removal, an implant: [`Game::coop_services`]) are
 /// not here: a guest's own game runs them, as it does without Party mode ([`Game::party_choose`],
 /// #9275).
 fn host_only_lines(game: &Game) -> BTreeSet<FormId> {
-    let data = game.data;
-    let opens_menu = |u: crate::data::UnitId| {
+    let own = game.guest_lines();
+    game.data.infos.keys().copied().filter(|i| !own.contains(i) && line_opens_menu(game.data, *i)).collect()
+}
+
+/// Whether the scripts of line `info` call one of [`SCREEN_MENUS`].
+fn line_opens_menu(data: &crate::data::GameData, info: FormId) -> bool {
+    let opens = |u: crate::data::UnitId| {
         let mut n = BTreeMap::new();
         crate::intro::calls(&data.unit(u).program, &mut n);
         opens_screen_menu(&n)
     };
-    data.infos.iter().filter(|(_, d)| d.begin.into_iter().chain(d.end).any(opens_menu)).map(|(i, _)| *i).collect()
+    data.infos.get(&info).is_some_and(|d| d.begin.into_iter().chain(d.end).any(opens))
 }
 
 impl Game<'_> {
@@ -1494,8 +1502,9 @@ impl Game<'_> {
             return r;
         }
         // A doctor's service is the guest's own game's to run (module notes): here it would heal
-        // the host and run an implant's procedure on the host's player (#9275).
-        if self.coop_services().lines.contains(&info) {
+        // the host and run an implant's procedure on the host's player (#9275). So is a repair
+        // or crafting line: its menu would open on the host's screen.
+        if self.coop_services().lines.contains(&info) || line_opens_menu(self.data, info) {
             tracing::info!("party mode: guest {guest} asked the host to run the service line {info}: refused, its own game runs it");
             return Reply::refused(Refusal::NotAvailable);
         }

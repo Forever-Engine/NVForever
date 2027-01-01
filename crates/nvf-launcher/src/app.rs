@@ -19,6 +19,7 @@ use crate::update::{self, Msg, Phase, Place};
 mod mods_warning;
 mod parts;
 pub(crate) mod pictures;
+mod post_head;
 mod styles;
 pub(crate) mod scan;
 mod themes;
@@ -302,6 +303,9 @@ pub struct App {
     /// The style in use, and whether it was picked just now (src/app/styles.rs).
     skins: crate::skin::Skins,
     style_retry: bool,
+    anim_gov: crate::skin_anim::Governor,
+    anim_epoch: Option<std::time::Instant>,
+    anim_ticking: bool,
     /// Custom heading font loader and transition tracker (phase 5, src/app/styles.rs).
     theme_fonts: styles::ThemeFonts,
     heading_fonts: crate::fonts::HeadingFonts,
@@ -1110,6 +1114,9 @@ impl App {
             pictures: pictures::Pictures::default(),
             skins: crate::skin::Skins::new(crate::skin::STYLES),
             style_retry: false,
+            anim_gov: crate::skin_anim::Governor::default(),
+            anim_epoch: None,
+            anim_ticking: false,
             theme_fonts: styles::ThemeFonts::default(),
             heading_fonts: crate::fonts::HeadingFonts::default(),
             words: catalog::step_words(),
@@ -2250,7 +2257,9 @@ impl eframe::App for App {
         self.auto_refresh(ctx);
         #[cfg(windows)]
         self.poll_ffx();
+        let frame_start = std::time::Instant::now();
         let running = self.running();
+        self.tick_animations(ctx, running);
         self.poll_update(ctx, running);
         self.poll_home_move(ctx);
         if self.upd.refuses_close() && ctx.input(|i| i.viewport().close_requested()) {
@@ -2374,6 +2383,7 @@ impl eframe::App for App {
                     }
                 })
             });
+        self.record_animation_frame(frame_start);
         if !pending || self.warning.waiting_for(mods_warning::Dialog::Separator) {
             self.separator_window(ctx);
         }
@@ -3904,13 +3914,8 @@ impl App {
                         let w = ui.available_width();
                         ui.add(egui::Image::from_bytes(format!("bytes://news/{i}/{}", post.title), Bytes::Shared(bytes)).max_width(w).max_height(300.0).corner_radius(4));
                     }
-                    ui.horizontal(|ui| {
-                        ui.label(RichText::new(&post.title).font(crate::fonts::title(24.0)).color(theme::p().accent_text));
-                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            let by = [post.shown_date(), post.author.clone()].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · ");
-                            ui.label(RichText::new(by).small().color(theme::p().weak));
-                        });
-                    });
+                    let by = [post.shown_date(), post.author.clone()].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · ");
+                    post_head::post_head(ui, &post.title, &by);
                     let open = self.expanded.contains(&i);
                     let (text, cut) = preview(&post.body, open);
                     // Room between lines and paragraphs: a bigger body size (the font's own

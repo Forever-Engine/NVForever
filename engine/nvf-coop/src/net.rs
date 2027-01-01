@@ -157,6 +157,8 @@ pub const SCENE_CLONES_FEATURE: u32 = features::SCENE_CLONES;
 pub const WEAPON_HITS_FEATURE: u32 = features::WEAPON_HITS;
 /// Negotiated optional items through a trap's volume (`engine/nvf-coop/features/item-crossings.wire`, #10904).
 pub const CROSSINGS_FEATURE: u32 = features::CROSSINGS;
+/// Negotiated optional lost body parts as state (`engine/nvf-coop/features/parts-gone.wire`, #11126).
+pub const PARTS_GONE_FEATURE: u32 = features::PARTS_GONE;
 /// Lock changes and digests name the reference that owns the lock.
 pub const OWN_LOCKS_FEATURE: u32 = features::OWN_LOCKS;
 

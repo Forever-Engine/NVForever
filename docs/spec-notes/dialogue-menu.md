@@ -125,7 +125,8 @@ From these, all [hypothesis] fitted to the pictures:
   brackets, the choices, the frame on the selected one, the scroll bar when needed.
 - A choice reads as the runtime gives it, with a check's tag and two spaces before it;
   no numbers. A choice answered before is drawn at brightness 128; the frame of a check
-  the player falls short of is red.
+  the player falls short of is red (not with the Skill Check Tags tweak on Skill only or
+  Hidden, [tweaks.md](../design/tweaks.md) [design]).
 - The line and the choices are shown without the acting notes in braces
   (`dialogue::shown_text`: "{questioning}You know how to play Caravan?" reads "You know
   how to play Caravan?") [owner statement 2026-10-11: the original shows no `{…}`

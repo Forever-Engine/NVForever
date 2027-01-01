@@ -469,6 +469,7 @@ fn tell_magazine(mut combat: Option<ResMut<crate::combat::Combat>>, mut script: 
         }
     }
     rt.game.player_magazine = combat.as_deref().and_then(|c| c.magazine_for_save()).map(|m| m.1);
+    rt.game.player_loaded = combat.as_deref().and_then(|c| c.loaded_ammo());
     if let Some(c) = combat.as_deref() {
         rt.game.sync_stored_ammo_types(c.chosen_ammo());
     }
@@ -790,6 +791,7 @@ fn tell_player_state(
     // The rounds left after this frame's shots, as `tell_magazine` told them before combat.
     if let Some(c) = combat.as_deref() {
         rt.game.player_magazine = c.magazine_for_save().map(|m| m.1);
+        rt.game.player_loaded = c.loaded_ammo();
     }
 }
 

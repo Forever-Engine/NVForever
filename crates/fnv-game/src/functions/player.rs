@@ -11,6 +11,10 @@ pub fn reward_xp(g: &mut Game, ctx: &Ctx, a: &Args) -> Result<Value, String> {
     if g.coop_replaying {
         return none();
     }
+    // A lesson the other player had first: this XP went to every player there (`crate::lessons`).
+    if g.lesson_paid() {
+        return none();
+    }
     let n = a.num(0)?.trunc();
     // The revision's XP given back: the experience was never taken (`crate::revision`).
     if crate::revision::keeps(ctx, FormId::PLAYER_REF, || format!("the experience ({n} XP not given again)")) {
@@ -559,7 +563,7 @@ pub fn set_pc_can_use_power_armor(g: &mut Game, _ctx: &Ctx, a: &Args) -> Result<
 pub fn refuse_power_armor(g: &mut Game) -> Option<FormId> {
     // SetMessageDisabled keeps it from showing (`crate::nvse_jip6`).
     let m = g.data.by_edid("PowerArmorMessage").filter(|&m| !g.message_disabled(m))?;
-    let text = g.data.messages.get(&m).and_then(|d| d.text.clone());
+    let text = g.message_text(m).map(std::borrow::Cow::into_owned);
     g.emit(crate::trace::EventKind::MessageShown { message: m, text, buttons: Vec::new(), hidden: Vec::new() });
     g.show_box(m);
     Some(m)

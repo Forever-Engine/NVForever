@@ -797,6 +797,17 @@ Plays slots, blackjack and roulette in the original by script and counts the win
 (docs/spec-notes/casino-luck.md §2), with a small run anyone with the game can repeat:
 [casino_luck/README.md](casino_luck/README.md).
 
+## A radio station's conversations (`radio_conversations/`)
+
+Asks two of the original's stations for conversations and reads how far they get with nobody
+listening, on the Pip-Boy, beside a radio in the world, and with the station disabled in a line
+(docs/spec-notes/radio.md §5): [radio_conversations/README.md](radio_conversations/README.md).
+
+## Reputation titles on screen (`reputation_titles/`)
+
+Shows the original's box for each of the 16 pairs of fame and infamy level
+(docs/spec-notes/reputation.md §3): [reputation_titles/README.md](reputation_titles/README.md).
+
 ## The companion wheel's buttons (`companion_wheel/`)
 
 Presses the wheel's buttons on three companions in the original and reads their variables after

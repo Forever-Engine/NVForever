@@ -208,6 +208,19 @@ pub fn speed_share(v: f32) -> f32 {
     }
 }
 
+/// How many times faster than in the base game a roll loses its speed under the
+/// `fGrenadeFriction` the load order gives: 1 at its own 5, and for a value that is no number;
+/// none below 0. Vanilla SWEEP.esp sets 2000 beside a restitution of -1000 [observed: a direct
+/// read of the GMSTs], meant to keep a grenade where it lands [hypothesis]. That the loss
+/// grows in proportion is [design].
+pub fn friction_scale(v: f32) -> f32 {
+    if v.is_finite() {
+        v.max(0.0) / crate::tuning::GRENADE_FRICTION
+    } else {
+        1.0
+    }
+}
+
 impl Projectile {
     /// Its speed times `mult` (a mod's "Increase Projectile Speed"); a hitscan projectile is
     /// unaffected ("Requires a Projectile with the Hitscan box unticked" [documented: GECK
@@ -264,7 +277,7 @@ impl Projectile {
             rolling: false,
             restitution: speed_share(t.grenade_restitution),
             roll_keep: speed_share(t.grenade_roll_keep),
-            roll_friction: t.grenade_roll_friction,
+            roll_friction: t.grenade_roll_friction * friction_scale(t.grenade_friction),
         }
     }
 

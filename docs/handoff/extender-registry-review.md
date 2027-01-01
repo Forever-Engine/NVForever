@@ -208,7 +208,7 @@ remaining commands in the scan account for 3,628 references.
 | Command | Evidence |
 | --- | --- |
 | GetWeaponRefModFlags | [Tests](../../crates/fnv-game/tests/showoff5.rs) read back mod bits on a temporary reference. The [lookup](../../crates/fnv-extender/src/nvse_jip.rs) takes the first group matching the base item and returns zero outside temporary inventory references. |
-| GetPlayerCurrentAmmo | The [script query](../../crates/fnv-extender/src/nvse_items.rs) selects the first carried compatible type or the first listed type. [Combat](../../engine/nvf-play/src/combat.rs) can remember a different choice. |
+| GetPlayerCurrentAmmo | The [script query](../../crates/fnv-extender/src/nvse_items.rs) answers the type [combat](../../engine/nvf-play/src/combat.rs) has loaded, the player's selection included, and without it the first carried compatible type. |
 | PlayAnimSequence | The [animation handler](../../crates/fnv-game/src/anims.rs) requests an object sequence by name. It ignores the node parameter and cannot play actor KF paths or door sequences. |
 
 ### Other behavior checks
@@ -241,7 +241,7 @@ The scan still contains 526 unreviewed commands with 2,807 references.
 | --- | --- |
 | ClearArmorAltTexture | The [handler](../../crates/fnv-extender/src/nvse_plugins.rs) only tests for a form, a model selector from 1 to 4 and index -1. It can return success without changing any textures. |
 | SendStealingAlarm, GetInventoryWeight | The [handlers](../../crates/fnv-extender/src/nvse_gaps.rs) skip alarms in scan mode or for non-player thieves and ignore the playable-only weight filter. [Crime tests](../../crates/fnv-game/tests/itr_crime_events.rs) cover the player alarm. |
-| SetWeaponAmmo, GetCurrentAmmo | The [script lookup](../../crates/fnv-extender/src/nvse_items.rs) reads the NAM0 override and picks the first carried choice or the first listed one. [Combat](../../engine/nvf-play/src/combat.rs) has its own loaded choices and remembered selection. |
+| SetWeaponAmmo, GetCurrentAmmo | The [script lookup](../../crates/fnv-extender/src/nvse_items.rs) reads the NAM0 override. For the player's weapon in hand it answers the type [combat](../../engine/nvf-play/src/combat.rs) has loaded; for others the first carried choice or the first listed one. |
 | GetAllItemRefs, GetItemRefCurrentHealth, GetCurrentHealth | [Inventory references](../../crates/fnv-extender/src/nvse_amata.rs) group copies by base form. Both health queries can read the first matching group. Only [GetCurrentHealth](../../crates/fnv-game/tests/item_ref_health.rs) reads a placed item's condition. |
 | HasScriptCommand | The [opcode search](../../crates/fnv-extender/src/nvse_other.rs) reads the original base script directly, bypassing the runtime script override used by GetScript. |
 | ActivateAnim | The [animation handler](../../crates/fnv-extender/src/nvse_anim.rs) rejects a nonempty synchronization sequence. [Path tests](../../crates/fnv-game/tests/anim_folders.rs) cover ordinary activation. |

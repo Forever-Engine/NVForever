@@ -108,8 +108,11 @@ them, as short records on an optional kind 32 lane ([coop-net-core](coop-net-cor
   for half a second, and the body not being looted. One the guest carried stays where it was
   put down until the host's body moves: the host is not told of a carried body, so each game
   has it in its own place then. A piece shot off on the guest stays where it lies, and a body
-  in other pieces than the host's stays as it fell. One drawn dead, or drawn alive for less
-  than a second, can take the host's pose as soon as nobody is looting it.
+  in other pieces than the host's stays as it fell. A piece that has not come to rest on the
+  guest goes where the host's lies: one lost while the body was not drawn there (below), or one
+  of a body that left the guest's world in a fall. So does any piece when the host's trunk lies
+  more than 256 units from the guest's: the host has moved the body since (#10950). One drawn
+  dead, or drawn alive for less than a second, can take the host's pose as soon as nobody is looting it.
 - [design] The host's rest already includes the fall and its blow. The guest puts it back
   asleep without lifting or dropping it to fit local ground. A later hit, grab or scripted
   move can move it again. A new destination starts its own half second out of view.
@@ -117,6 +120,16 @@ them, as short records on an optional kind 32 lane ([coop-net-core](coop-net-cor
   of. A blast strikes no one part of the body, and this engine does not throw somebody the
   blast itself kills, on the host either, so the body drops where it stood in both games. An
   NPC that a blast knocks down and does not kill is #9904.
+
+- [design] A part that comes off is told once, as it happens (`Effect::Dismember`), with its
+  gore. For a guest that joins, comes back or walks up later the parts an actor has lost are
+  also part of its state (`Value::Gone`, #11126), told once they have been gone for a second and
+  before the pose the body lies in. That guest takes them off without the gore. They are told
+  again after each change of `Value::Life`: the guest makes a revived actor whole, the host may
+  not (ResurrectActor 1). The two can come in either order, so the guest keeps the host's word
+  for the actor's present life and takes the parts off again after its own revive. The state goes
+  only where both sides have the optional feature 11126 (`features/parts-gone.wire`); an older
+  guest still sees such a body whole.
 
 ## Knockdowns that throw
 

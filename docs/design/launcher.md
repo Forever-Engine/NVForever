@@ -26,7 +26,8 @@ Graphics, the launcher on High performance [design].
 - **Home**: news posts. First the site's `https://nv-forever.com/news.json`
   (`{"posts":[{"title","date","author","image","body" (Markdown),"url"}]}`, see
   `src/news.rs`), and while the site has none, this repository's GitHub releases (title, date,
-  notes). The last list is kept in the home's cache folder (`launcher-news.json`) for offline
+  notes; only those tagged as a game version, `v1.2.3`, since others just hold files for our
+  own builds). The last list is kept in the home's cache folder (`launcher-news.json`) for offline
   starts. "Fetch news" (`[Launcher] News=0/1`) turns every request off.
 - **Settings**: the game's own menu, never a copy that can drift [design: owner 2026-11-16]:
   the game's tabs **Gameplay, Display, Graphics, Co-op and Tweaks** (`src/catalog.rs`
@@ -559,7 +560,7 @@ on fixture folders and a fixture zip/tar.gz (no real release is downloaded by an
 
 - **Check.** Only while "Fetch news" is on (`[Launcher] News`): the release list is fetched
   with the news, so turning news off turns update checks off too. The newest release is the
-  highest version of the list, drafts left out (every release so far is a pre-release, so
+  highest version of the list, drafts and tags that are no game version left out (every release so far is a pre-release, so
   `releases/latest` answers 404); it counts when it is later than the launcher's own version
   (the workspace version, the same as the game's in a release archive).
 - **Which file.** The archive for this build's target, by the exact name the release workflow
