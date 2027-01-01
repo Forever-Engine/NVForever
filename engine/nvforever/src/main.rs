@@ -2961,7 +2961,7 @@ fn run_with_args(line: Vec<String>) -> AppExit {
     // their driver calls happen before `exit_now`'s `_exit`, which skips only the driver's own
     // exit code [observed: code]. It stays so (#8480, item 5): that drop is the teardown that
     // closes the frame capture (`Drop for Telemetry`) and the other resources' `Drop`s, and
-    // whether it can still crash is [hypothesis]; `exit-race-aid` shows it (its `known_failing`).
+    // whether it can still crash is [hypothesis]; `exit-race-aid` now fails if it does.
     // A pipeline-cache save still running makes driver calls (`get_data`): it is waited for,
     // with a limit, before the poll thread and Streamline stop (pipeline_disk_cache.rs).
     pipeline_disk_cache::wait_for_save();

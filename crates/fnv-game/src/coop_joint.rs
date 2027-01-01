@@ -756,6 +756,7 @@ impl Game<'_> {
         }
         self.coop_replaying = false;
         self.player.claims.live.clear();
+        self.player.coop_loans.back.clear();
         if arrives {
             self.coop_arrive_in_the_villa();
         }

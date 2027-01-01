@@ -39,9 +39,13 @@ highlighted. Code: `crates/fnv-extender/src/nvse_jip3.rs` (the functions),
   reads the menu on top (`Game::top_menu`: the menu given, else the one under it, else
   the conversation).
 - GetMenuTargetRef 1009 is the conversation's speaker, as before.
+- GetMenuTargetRef 1027 and 1084 are the perk and the trait whose row is selected: the
+  pointer selects the row it is on, and the keys' selection counts too [design]. 0 on the
+  level-up menu's skills page.
+- GetMenuTargetRef 1075 is the companion whose wheel is open (`Game::wheel_companion`), and
+  1083 the Caravan opponent, told before the menu opens so an OnMenuOpen handler reads it.
 - Not built [hypothesis: nothing keeps them yet]: the DATA and STATS pages' base forms,
-  1014, 1016, 1023, 1027/1084, 1055-1058, 1075, 1077, 1083 and the VATS target; they read
-  0.
+  1014, 1016, 1023, 1055-1058, 1077 and the VATS target; they read 0.
 
 ## 3. RefreshItemsList
 

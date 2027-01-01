@@ -482,6 +482,14 @@ pub fn took(w: &dyn HostWorld, g: &Guest, reference: u32, shared_loot: bool) -> 
     Ok(())
 }
 
+/// A vendor must be in talking range. Its service and stock are checked by the menu.
+pub fn vendor(w: &SimWorld<'_>, g: &Guest, reference: u32) -> bool {
+    let Some(t) = w.thing(reference) else { return false };
+    let talker = t.kind == ThingKind::Actor || (t.kind == ThingKind::Activator
+        && w.sim.refs.get(fnv_sim::FormId(reference)).and_then(|p| w.sim.forms.sig(p.base)) == Some(*b"TACT"));
+    talker && reference != fnv_sim::FormId::PLAYER_REF.0 && near(g, &t, ACTIVATE_REACH)
+}
+
 /// A guest's open of a container or a dead body, and each request on it (shared loot,
 /// `nvf_coop::loot`): a loaded container that is not locked, or an actor that is dead
 /// (`dead`, the host's script world's word), in the guest's space within [`LOOT_REACH`].
@@ -863,6 +871,13 @@ mod tests {
         let w = world();
         // An actor hit as an object, a static as an actor.
         assert_eq!(hit(&w, &guest(), &HitView { location: HitView::OBJECT, ..shot(NPC, PISTOL, 30.0) }), Err(why::HIT_KIND));
+        // The weapon an actor holds (#11002): an actor's only, in reach, and no more damage
+        // than the guest's own weapon can do.
+        let held = |target, weapon, dealt| HitView { location: HitView::WEAPON, ..shot(target, weapon, dealt) };
+        assert_eq!(hit(&w, &guest(), &held(NPC, PISTOL, 30.0)), Ok(()));
+        assert_eq!(hit(&w, &guest(), &held(DOOR, PISTOL, 30.0)), Err(why::HIT_KIND));
+        assert_eq!(hit(&w, &guest(), &held(NPC, PISTOL, 1.0e6)), Err(why::HIT_DEALT));
+        assert_eq!(hit(&w, &guest(), &held(NPC, KNIFE, 1.0)), Err(why::HIT_RANGE));
         assert_eq!(hit(&w, &guest(), &shot(ROCK, PISTOL, 30.0)), Err(why::HIT_KIND));
     }
 

@@ -46,7 +46,9 @@
 //!   host's own quest script grants is the host's alone: sharing it is the Shared faction
 //!   standing row's job (`crate::coop_standing`), as the guest's talk then reads the host's
 //!   and its result scripts change the host's. A companion perk is the host's alone
-//!   (`crate::coop_uniques`): one a guest's line gives goes to the host.
+//!   (`crate::coop_uniques`): one a guest's line gives goes to the host. An item a quest lent
+//!   the players and takes back in a guest's talk goes from the host and the other guests too
+//!   (`crate::coop_loans`).
 //! - **Trade, Caravan and chips stay on the guest's own game** ([`Game::guest_lines`]): the
 //!   barter menu is the player's own screen. Choosing such a line runs it there. A Goodbye
 //!   ends the talk (#8568); after any other the line's own choices follow (a cashier's
@@ -311,6 +313,8 @@ pub struct GuestTalk {
     /// The line the pending pick asked for, and whether it was a Goodbye (the talk closes on
     /// any answer, a refusal or [`GOODBYE_WAIT`]).
     picked: Option<(FormId, bool)>,
+    /// A script of the reply's lines, which ran on the host, calls KillActor.
+    kills: bool,
 }
 
 /// What a guest's game says on screen about a request the host did not run as asked
@@ -548,6 +552,9 @@ pub struct PartyState {
     /// The host: the line whose choices the last guest run offered ([`HostTalk::listen_offered`]),
     /// from [`Game::party_swap`] to [`HostTalk`].
     pub(crate) listen_offered: Option<(FormId, FormId, FormId)>,
+    /// The host: what the acting guest's scripts took back, to take from the host's own items
+    /// once they are in the player's place again (`crate::coop_loans`).
+    pub(crate) back: Vec<crate::coop_loans::Loan>,
     /// The host: the choices of each guest's (by its character) last talk that come to a hire
     /// line, each with that line (the choice's own, or one it goes on to), and who says them
     /// ([`Game::party_led_to`]). Kept when the guest leaves the talk: its pick comes over the
@@ -589,7 +596,8 @@ pub struct PartyState {
     pub menu: crate::coop_party_menu::MenuState,
     /// A guest: what else the engine says on screen about a request ([`Notice`]).
     pub notice: Option<Notice>,
-    /// A guest: real seconds, set by the engine each frame; the waits ([`WAIT`],
+    /// Real seconds, set by the engine each frame. The host times guests' quest weapon
+    /// blasts on this clock. A guest's waits ([`WAIT`],
     /// [`GOODBYE_WAIT`], [`MIN_GAP`]) count on it, so a world paused for every player's menu
     /// does not hold a request forever.
     pub clock: f64,
@@ -625,6 +633,13 @@ impl GuestTalk {
     /// The line being said is one this game runs itself.
     pub fn is_local(&self) -> bool {
         self.local.is_some()
+    }
+
+    /// The lines of the host's being said may have killed their own speaker: its scripts ran
+    /// before the lines are heard here, and they are said to the end all the same
+    /// (`Game::killed_mid_line`).
+    pub(crate) fn kills_by_script(&self) -> bool {
+        self.kills && !self.is_local()
     }
 }
 
@@ -709,6 +724,9 @@ const SCREEN_MENUS: [u16; 11] = [0x117A, 0x1250, 0x1254, 0x1256, 0x1252, 0x11F1,
 pub(crate) fn opens_screen_menu(calls: &BTreeMap<u16, u64>) -> bool {
     SCREEN_MENUS.iter().any(|o| calls.contains_key(o))
 }
+
+/// KillActor ([`GuestTalk::kills_by_script`]).
+const KILL_ACTOR: u16 = 0x108B;
 
 /// [`Game::party_host_only`]: the lines whose scripts call one of [`SCREEN_MENUS`]. A
 /// doctor's service lines (heal, cure, rad removal, an implant: [`Game::coop_services`]) are
@@ -957,6 +975,13 @@ impl Game<'_> {
         let conv = std::mem::replace(&mut self.dialogue, host_talk);
         self.ui_dialogue_hook = hook;
         self.party_restore_host_menu(host_menu);
+        for loan in std::mem::take(&mut self.party.back) {
+            match self.coop_take_back(0, loan) {
+                Ok(0) => {}
+                Ok(n) => tracing::info!("party mode: guest {guest} gave {} back: {n} taken from the host too", self.data.name(loan.item)),
+                Err(e) => tracing::warn!("party mode: {} could not be taken back from the host: {e}", self.data.name(loan.item)),
+            }
+        }
         (r, conv, delta(items, &after))
     }
 
@@ -1954,7 +1979,14 @@ impl Game<'_> {
             self.emit(EventKind::DialogueStarted { actor, topic });
             self.consume_wake_talk(actor);
         }
+        let data = self.data;
+        let kills = reply.lines.iter().filter_map(|(_, info)| data.infos.get(info)).flat_map(|d| d.begin.into_iter().chain(d.end)).any(|u| {
+            let mut calls = BTreeMap::new();
+            crate::intro::calls(&data.unit(u).program, &mut calls);
+            calls.contains_key(&KILL_ACTOR)
+        });
         let Some(talk) = self.party.guest.as_mut() else { return };
+        talk.kills = kills;
         talk.waiting = None;
         talk.held = None;
         talk.picked = None;
@@ -2043,6 +2075,12 @@ impl Game<'_> {
         if leaves {
             // The host still holds this guest's talk: ending it here tells the host (Leave).
             self.end_dialogue_as(ended::GOODBYE);
+            return;
+        }
+        // The speaker died or went while it said the line: nothing more is offered, as in
+        // [`Game::finish_line`].
+        if self.dialogue.as_ref().is_some_and(|c| self.speaker_gone(c)) {
+            self.end_dialogue_as(ended::ACTOR_GONE);
             return;
         }
         // The line's own choices, where it has any and no menu its script opened holds the
@@ -2196,6 +2234,7 @@ impl Game<'_> {
             if n > 0 {
                 self.emit(EventKind::ItemAdded { to: FormId::PLAYER_REF, item, count: n, silent: false });
             } else {
+                self.coop_gave_back(item, -n);
                 self.emit(EventKind::ItemRemoved { from: FormId::PLAYER_REF, item, count: -n, silent: false });
             }
         }
