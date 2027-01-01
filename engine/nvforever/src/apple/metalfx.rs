@@ -105,6 +105,13 @@ fn raw_texture(texture: &wgpu::Texture) -> Option<Retained<ProtocolObject<dyn MT
 impl Scaler {
     pub(crate) fn new(device: &wgpu::Device, mode: Mode, render: UVec2, output: UVec2) -> Result<Self, String> {
         let mtl = raw_device(device).ok_or("the render device is not Metal")?;
+        // SAFETY: `mtl` is a valid retained `MTLDevice` from `raw_device(device)`. Each branch
+        // checks `supportsDevice(&mtl)` before building a fresh descriptor through the typed
+        // `objc2_metal_fx` bindings (matching Objective-C selectors and signatures) with explicit
+        // pixel formats (`RGBA16Float` colour/output, plus `Depth32Float` depth and `RG16Float`
+        // motion for temporal), `render`/`output` dimensions, and mode flags (`autoExposureEnabled`
+        // / `HDR`). `newTemporalScalerWithDevice` / `newSpatialScalerWithDevice` return an owned
+        // `Option<Retained<_>>` scaler, and nil returns are rejected with `ok_or`.
         let raw = unsafe {
             match mode {
                 Mode::Temporal => {

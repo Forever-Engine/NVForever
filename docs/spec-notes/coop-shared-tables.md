@@ -150,6 +150,8 @@ mods' own scripts when those are installed, not by native code [design].
 
 ## 9. Roulette (shared wheel)
 
+[design] Shared roulette and slots (§10) run at 1x for players and spectators regardless of Casino Speed, so the host sets the pace for each round.
+
 NVForever's own addition, on the same layer. Code: nvf-minigames `coop_tables/roulette.rs` (the
 messages and the host's wheels), `roulette.rs` (the menu), nvforever `coop/casino_tables.rs`
 (the host's checks on guests). Game byte `ROULETTE` (2); the table is the wheel's reference in
@@ -196,6 +198,20 @@ is the placed machine.
 - **Everyone sees it.** The host tells every game each machine in use (player, spins, stops,
   bet); a game draws the others' reels turning on the machines in the world
   (`slots::machines::track`), so a passer-by sees every player's spin and result.
+- When someone joins or a reliable stream restarts, the host tells the occupied
+  machines again [design]. A guest clears old watcher views on a stream reset
+  and repeats its seat request or departure if needed. It never repeats a spin
+  automatically. An unchanged count does not charge the player again.
+- [design] A fresh menu waits for the host's zero before it can ask for a spin.
+  A menu that stayed open keeps its count across a stream reset. A changed
+  casino or bet limit starts a new visit even if the host missed the departure.
+  When reopening the same seat with identical settings, a guest still waiting
+  for zero repeats the departure before sitting again on a reset. The machine
+  keeps its spin gap when the seat changes.
+- [design] Keep the seated player's matching rolls in order through the win camera.
+  While results wait, do not ask for another spin. Keep at most 64 unanswered
+  bets (oldest retries expire first) and 64 results per visit. A snapshot can
+  recover only the last line if the stream lost several rolls.
 - **Asks.** 1 sit (casino, least bet, most bet), 2 spin (bet, chips carried), 3 get up.
 - **Host checks.** Numbers in bounds (bet 1 to 1 000 000 within the machine's limits and the
   chips the player says it carries, which only misleads its own spin), a machine the guest sat

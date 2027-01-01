@@ -351,6 +351,11 @@ jobs:
           ARCHIVE_NAME: ${{ inputs.archive_name }}
           BUNDLE_TRACY: ${{ inputs.bundle_tracy }}
         run: |
+          LC_ALL=C
+          if [[ ! "$ARCHIVE_NAME" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ || "$ARCHIVE_NAME" == *..* ]]; then
+            echo "::error file=.github/workflows/build.yml::Invalid archive_name '$ARCHIVE_NAME'"
+            exit 1
+          fi
           name="${ARCHIVE_NAME}-${{ matrix.target }}"
           mkdir -p "dist/$name"
           cp "target/release/fnvtool${{ matrix.exe }}" "dist/$name/"

@@ -955,6 +955,23 @@ All of it is in `GameSnapshot`.
   the stage reached [design: in co-op the world does not stop behind a conversation; the line keeps its end script]. Single player is unchanged. A chain of
   lines that never reaches a Goodbye keeps the conversation open as before [design: not special-cased;
   hypothesis: no stuck chain exists, none was seen in the NVForever playtest or the tests].
+- [design] Between replies in Party mode, the host checks a direct speaker again
+  when the guest picks a choice. Death or a combat state ends the stored talk
+  before the choice runs. Companion choices travel separately from Leave. The
+  host checks the direct speaker on either message and remembers an interruption
+  until the next talk. A living speaker in combat when the host closes an
+  unanswered talk keeps a valid, unfinished Dialogue package for the player.
+  When a script hands the conversation to another direct speaker, the actor
+  now offering the choices is the one checked, including for a companion hire.
+  A stored Say Once line with explicit choices has already run both results.
+  After combat the same guest can reopen that speaker's talk and the host
+  rebuilds the choices with the guest's current items, leaving the line spent.
+  A normal Leave puts no choices aside. Conversations through an activator
+  keep their own rules.
+  A trade or a service is said by the guest's own game, which is not told that
+  the host's NPC is in combat. It asks the host for its choices again first
+  (`Request::Refresh`), and the host makes the same check there. A host without
+  Listen to Conversation cannot be asked, and the line is said at once.
 - **A line.** The begin result script runs when the line starts, the end result script
   when its last response is over [documented: Category:Dialogue]. Responses follow each
   other in number order; each lasts `Game::response_seconds` of real time (the one place a response
@@ -987,6 +1004,10 @@ All of it is in `GameSnapshot`.
   `vBennySexTimer.bSexSceneDone`, which lifts the scene's MQ08AllBlackedOutISFX blackout
   (SCPT 0x001672AF) [documented: FalloutNV.esm via `fnvtool script decompile`]; whether the
   original says the line to its end is observer check 7220-speaker-killed-by-own-line].
+  In a co-op game the world goes on behind a conversation, so another player or an enemy can
+  kill the speaker: it then says no more of its line, whose end result runs at once, and the
+  conversation closes (`Game::killed_mid_line`) [design, issue #10854]. A line that kills its
+  own speaker is still said to its end there.
 - **A chosen line with the Goodbye flag holds the player until it is said**, like the
   lines before it, and ends the conversation when it is over (`Game::finish_line`)
   [owner statement 2026-11-11, issue #2157: the last line of a conversation must hold

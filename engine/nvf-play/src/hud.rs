@@ -934,6 +934,12 @@ pub struct HudHidden {
 }
 
 impl HudHidden {
+    /// Whether a part is hidden: with none chosen the key, or Hidden After Loading, hides
+    /// nothing, and Quick Loot goes on showing (#11172).
+    pub fn hides_a_part(&self) -> bool {
+        self.on && (self.compass || self.ammo || self.needs || self.sneak)
+    }
+
     /// The bottom-left and bottom-right pieces' visibility, which nothing else sets but
     /// the tiles' hiding (after this).
     fn corner(&self, part: bool) -> Visibility {
