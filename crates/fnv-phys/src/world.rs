@@ -1850,6 +1850,7 @@ impl PhysWorld {
             let _span = tracing::info_span!("phys::rapier_step").entered();
             let began = crate::step_cores::begin();
             self.step_world();
+            self.clamp_vehicle_velocities();
             self.cross_zones();
             self.collect_vehicle_impacts();
             crate::step_cores::end(began, &mut self.step_cores);
