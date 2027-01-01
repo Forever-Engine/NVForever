@@ -6184,9 +6184,7 @@ mod tests {
 
     #[test]
     fn a_restarted_stream_needs_a_fresh_actor_space() {
-        let refs: &'static fnv_sim::RefTable = Box::leak(Box::default());
-        let forms: &'static fnv_sim::FormStore = Box::leak(Box::default());
-        let mut sim = nvf_play::sim::SimState { forms, refs, world: fnv_sim::World::new(forms, refs, Default::default()) };
+        let mut sim = carrying(&[(Extra::default(), 1)]);
         let mut coop = Coop::new(String::new());
         let pose = ActorPose { reference: 7, feet: [1.0; 3], heading: 0.0, pitch: 0.0, flags: 0, attacks: 0, blocks: 0 };
         let anim = |space| Change { reference: 7, value: Value::Anim { furniture: 0, weapon: 0, hostile: false, space } };
@@ -6210,7 +6208,13 @@ mod tests {
         // queued old Anim must not supply space before the new RelReset.
         let item = repl::pack_changes(&[anim(2)], ITEM).remove(0);
         coop.repl.inbox.push(Event::Reliable { id: 0, item });
-        coop.repl.inbox.push(Event::Reliable { id: 0, item: repl::pack_loose(&Loose::Granted { reference: 8, count: 1 }) });
+        // The host's answer to a pickup this player asked for: its unit is held out meanwhile.
+        let held = hold_pickup(&mut sim, FormId(GUN), &Extra::default(), 1, 1.2).unwrap();
+        coop.repl.held.insert(8, held);
+        coop.repl.awaiting_take.insert(8);
+        assert!(gun_groups(&sim).is_empty());
+        let granted = repl::pack_loose(&Loose::Granted { reference: 8, count: 1 });
+        coop.repl.inbox.push(Event::Reliable { id: 0, item: granted.clone() });
         coop.repl.hear_pose(7, 1.2, Vec::new());
         coop.host_disabled.current.insert(9);
         coop.repl.enabled_heard.insert(9, 1.2);
@@ -6227,6 +6231,9 @@ mod tests {
         receive(&mut coop, &mut sim, None, &[], vec![pose], 1.3);
         assert!(coop.npcs.is_empty() && coop.repl.poses_in.is_empty());
         assert_eq!(coop.repl.loose, 1, "the pickup answer survives the load");
+        assert!(coop.repl.held.is_empty() && coop.repl.awaiting_take.is_empty());
+        assert_eq!(gun_groups(&sim), [(Extra::default(), 1)], "and gives the unit");
+        coop.repl.inbox.push(Event::Reliable { id: 0, item: granted });
         coop.queue_stream_reset(0, false);
         // Fresh movement in the same frame must survive the inbox drain.
         coop.npc_moves.entry(7).or_default().told(1.4, true, false);
@@ -6236,6 +6243,8 @@ mod tests {
         coop.npc_moves.get_mut(&7).unwrap().drawn_at(1.4);
         assert!(coop.npc_moves[&7].swimming);
         assert_eq!(coop.npc_limps[&7], (true, 1.4));
+        assert_eq!(coop.repl.loose, 1, "an answer to nothing asked is no news");
+        assert_eq!(gun_groups(&sim), [(Extra::default(), 1)], "the unit comes once");
     }
 
     #[test]
