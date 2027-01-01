@@ -3,8 +3,10 @@
 ## HDR output (#5513)
 
 [documented] Streamline does not support scRGB frame generation. See
-[the HDR10 format rule](../spec-notes/dlssg-hdr10.md). [design] On an HDR10
-display the window, HUD-less image and UI colour use 10-bit BT.2100 PQ.
+[the HDR10 format rule](../spec-notes/dlssg-hdr10.md). [design] In HDR10 mode,
+the window and HUD-less image use 10-bit BT.2100 PQ (`Rgb10a2Unorm`). The UI
+colour uses the same PQ encoding in `Rgba16Float` so that translucent HUD
+elements keep their alpha precision.
 If only 16-bit HDR is available, the settings note and log explain why generation
 is held. The display can change without unloading Streamline. A measured ratio
 of 1.00 still means one presented frame per render, regardless of the requested

@@ -204,15 +204,15 @@ expansion at 50 % the brightest clouds rose 25 to 50 % into the room.
 
 ## Screenshots
 
-- A capture of the window (`Screenshot::primary_window()`) comes in the window's own format:
-  with HDR output on, fp16 scRGB. The report form, photo mode and the Screenshot key read it
-  through `nvf_play::window_shot` (#8616): divided by the window blit's HUD scale (the
-  picture's white back at 1.0), 0..1 encoded back with gamma 1/2.2 (sRGB's curve with gamma
-  2.2 off), light above white clipped and negatives to black: the SDR picture, as an SDR screen
-  shows the game. Before it the form went without a screenshot, photo mode saved no photo, and
-  the key (Bevy's `save_to_disk`) clipped at scRGB's 80 nits, a washed-out picture.
-- `Rgb10a2Unorm` is read too, as sRGB-encoded. HDR10 screenshots still need a PQ-to-SDR
-  conversion and can differ from the picture on the monitor [design limitation].
+- The report form, photo mode and the Screenshot key use `nvf_play::window_shot` (#8616)
+  to convert a window capture (`Screenshot::primary_window()`) to 8-bit sRGB.
+  For HDR10 (`Rgb10a2Unorm`), it decodes the PQ curve (ST 2084) and converts linear
+  Rec.2020 to Rec.709 in units of 80 nits (#5513). An fp16 scRGB capture is already
+  in those units and primaries.
+- For both HDR formats, the converter divides by the window blit's HUD scale to bring
+  paper white back to 1.0. It clips values above white to white and negative values
+  to black, then encodes the result with gamma 1/2.2 or, with gamma 2.2 off, the sRGB
+  curve. The saved picture therefore shows the SDR range.
 - The test aids' and time-lapse captures still use Bevy's `save_to_disk` (not changed here).
 
 ## Linux
