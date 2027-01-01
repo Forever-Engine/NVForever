@@ -2576,8 +2576,8 @@ Textures2.bsa`, `Fallout - Misc.bsa`, DLC archives]:
 
   Other lit shapes, and a driven one without a
   glow map, keep the linear rule (nif.md §6 "Emissive light"). The driven material is
-  also given to the shapes of animated models, except those whose material a clip drives
-  (nvforever `emittance.rs` `rig_materials`): models with a controller manager also have shapes with
+  also given to the shapes of animated models, except lit ones whose material a clip drives
+  (nvforever `emittance.rs` `material`): models with a controller manager also have shapes with
   bit 29, among them the Silver Rush's windows and the cave fungus [observed]. So Gomorrah's roof
   lights (`gomorrahlights.nif`, reference 0x0013BA74, naming InvertedDaylightRegion) are lit at
   night only: all its unlit shapes set bit 29, while the light shape of its sibling
@@ -2588,6 +2588,67 @@ Textures2.bsa`, `Fallout - Misc.bsa`, DLC archives]:
   same driven material (2026-10-23): the Strip's 32 street lamp beams
   (`StripLightBeamAct`, enable parents 0x0013BAE1-3, switched on at night) name the light
   `stripStreetLight` (0x0012762B, colour (150, 198, 102), fade 4) and had drawn white.
+  They take it in the frame they are drawn, before a clip or a fade copies the shape's
+  material (`nvf_play::fade::DressDrawn`), so both copies carry the source's colour [design].
+
+  **On an unlit alpha-blended shape the source's colour takes the place of the shape's own**
+  (#10626, 2026-12-29) [hypothesis, fitted to the frames below]. The shape's emissive colour
+  is not multiplied in; its multiplier and its vertex colours still are. And **such a shape
+  on a reference outdoors that names no source takes the sky's**: the sunlight colour of the
+  weather on screen at the hour, faded with the weather. Evidence [observed: the original's
+  screenshots of 2026-12-29 (jobs p161, p165), NVForever's frames at the same eye points,
+  `fnvtool nif decode`]:
+  - Gomorrah's courtyard, 21:00, weather NVUrbanClear 0x00173564 (night sunlight
+    (145, 162, 255)). The lights 0x001730C7 (`gomorrahlightscourtyard.nif`) name no source.
+    Their shape `Object05:0` stores yellow (1, 0.80, 0.36), multiplier 4, white vertex
+    colours, bit 29; hidden in NVForever, the tower's wall goes dark, (51, 49, 58), so it is
+    what lights it. The wall is (142, 158, 208) in the original: red to green 0.90, as the
+    sunlight's (0.90). The sunlight times the shape's yellow would give 1.12. NVForever had
+    (152, 134, 109), and has (101, 109, 165) by the rule: the hue, still darker than the
+    original.
+  - Gomorrah from the Strip, 21:10. The same shape on `gomorrahlights.nif` stores the same
+    yellow, and its reference names InvertedDaylightRegion 0x000B362F, white at night. The
+    tower's wall between the windows is (154, 126, 127) in the original, as neutral as the
+    unlit concrete beside it; multiplied by the yellow it was (213, 157, 106) here. So a
+    named source replaces the colour too.
+  - The Lucky 38 from the south, 22:05, weather NVWastelandClear (night sunlight
+    (166, 191, 210)). Its lights 0x00152C8C and 0x001727E5 name no source and store red and
+    yellow bulbs. All are white in the original; NVForever drew them red and yellow. Weaker:
+    their multipliers of 50 would also clip a coloured light to white.
+
+  Against it, on an additive shape: Dead Money's wall lantern (`nvdlc01_sconceon.nif`,
+  `SconceON:4`, SRC_ALPHA / ONE, bit 29, warm (0.85, 0.65, 0.47); 126 outdoors, none with a
+  source). In the Villa at 22:08, whose one weather NVDLC01VillaWeather 0x010124C2 has a dark
+  sunlight (58, 47, 60) at every hour, the glow beside the glass is bright and warm in the
+  original (job dmb1, `dm_villa_sconces`): over the wall behind, (131, 84, 48) eight pixels
+  from the glass, of which about (69, 37, 16) is the picture's own bloom (read on the lamp's
+  housing, which hides the card). What is left, about (60, 45, 31), is the card's own colour
+  at the strength NVForever draws it, (69, 50, 32); by the sky it would be (23, 16, 15). So
+  additive shapes keep the older rule. Which property of the shape decides is not known: the
+  two also differ in other shader flags (bits 6, 19, 26, 27; observer check
+  [10626-outdoor-emittance](../handoff/observer-checks/10626-outdoor-emittance.md)).
+
+  The Hidden Valley storm is not reached: the 18 dust sheets of `nvsandstormnight.nif` and of
+  `nvsandstorm.nif` do not set bit 29 (shader flags 0x82080048) [observed: `fnvtool nif
+  decode`], so the black sunlight of HVDustStorm leaves them as they are.
+
+  Not reached by this rule [design]: opaque and additive unlit shapes, not measured either
+  way (a named source is multiplied into their colour); lit ones, which have the rule above;
+  a reference indoors without a source, one made at run time, an unlit shape whose emissive
+  colour is black, and a shape whose colour or multiplier a clip drives. An animated model's
+  other unlit shapes with bit 29 take their source like a still model's (`emittance.rs`
+  `follow_glow`: a clip that drives their alpha writes a copy of the material, which follows
+  the source). A lit shape keeps its stored look when a clip drives anything of its material:
+  what a source does to such a one is not measured.
+
+  What the two rules reach [observed, `crates/fnv-world/examples/emittance_survey.rs`,
+  FalloutNV.esm and the nine add-ons]: 58 models have an unlit alpha-blended shape with bit 29
+  and a non-black colour, on 280 references that name a source and 196 outdoors that name
+  none. 19 of them store a colour other than white, so change hue: the light sets of
+  Gomorrah, the Lucky 38, the Tops and the Ultra-Luxe (near and far versions), Hoover Dam's
+  `dppwindow` (16 references) and `nvdlc03_drivein-movie`. The white ones outdoors are smoke
+  wisps, mist and dust, now tinted by the sky as those that name a region were.
+
   The Prospector Saloon's window models `indfxlightrays01`, `indfxlightraysleft01` and
   `indfxlightraysnleftsm01` contain unlit additive shapes with bit 29 set. Their flat cards
   share a sweep direction. Vertex alpha rises from zero near the window, peaks around

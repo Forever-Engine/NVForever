@@ -487,6 +487,21 @@ impl Rig {
         self.groups.iter().find(|c| c.name.eq_ignore_ascii_case(name))
     }
 
+    /// Whether a sequence of the model drives the emissive colour or multiplier of the shape
+    /// `name`: such a shape's glow is the clip's to set.
+    pub fn drives_glow(&self, name: &str) -> bool {
+        let door = self.door.iter().flat_map(|d| [&d.open, &d.close]);
+        self.idle.iter().chain(&self.effect).chain(&self.groups).chain(door).flat_map(|c| c.materials.iter()).any(|t| {
+            matches!(t.target, MaterialTarget::SelfIllum | MaterialTarget::EmissiveMult) && t.shape.eq_ignore_ascii_case(name)
+        })
+    }
+
+    /// Whether an emittance source colours the shape: it has External Emittance and no clip
+    /// drives its glow [design].
+    pub fn takes_emittance(&self, s: &RigShape) -> bool {
+        s.external_emittance && !(s.animated && self.drives_glow(&s.look.0))
+    }
+
     /// Whether the model has a sequence besides those played by themselves or by doors
     /// (Idle, SpecialIdle, Open, Close): one only a script plays.
     pub fn has_script_groups(&self) -> bool {

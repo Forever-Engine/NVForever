@@ -14,7 +14,13 @@
 //! weather has warm sunlight by day and black at night, and in game they are warm yellow.
 //!
 //! Each (material, source) pair gets its own material copy, recoloured when the hour
-//! moves; references without XEMI keep the shared material.
+//! moves. On an unlit alpha-blended shape the source's colour takes the place of the
+//! shape's own emissive colour (its multiplier stays; every other shape's is multiplied by
+//! it), and such a shape on a reference outdoors without XEMI takes the sunlight of the
+//! weather on screen (`fnv_world::lighting::SKY`): Gomorrah's courtyard lights store yellow
+//! and light its tower blue-white at night [hypothesis, fitted to the original's frames,
+//! #10626; world.md §8]. Indoors a reference without XEMI keeps the shared material, as does
+//! a shape whose glow a clip drives.
 //!
 //! A source's colour is the same wherever its references stand: it follows the game hour
 //! and the region's weather, never which places are loaded. What is measured of *this*
@@ -25,9 +31,11 @@
 
 use fnv_extender::traits::*;
 use bevy::prelude::*;
-use fnv_world::lighting::{emittance, Emittance, RegionEmittance};
+use fnv_world::lighting::{emittance, Emittance, RegionEmittance, SKY};
 use fnv_world::sky::{srgb_to_linear, weather, ColorType, Weather};
-use nvf_assets::nif_material::{display_emissive, emissive_in_display};
+use nvf_assets::material_anim::RigMaterials;
+use nvf_assets::nif_material::{display_emissive, emissive_in_display, HoledCopy, MaterialOverride, ProjectedCopy};
+use nvf_assets::nif_spawn::outside_emission;
 use nvf_assets::NifMaterial;
 use std::collections::HashMap;
 
@@ -39,7 +47,11 @@ pub struct EmittancePlugin;
 impl Plugin for EmittancePlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<EmittanceState>()
-            .add_systems(Update, (script_drawn_emittance, update_emittance.after(crate::sky::update_sky).after(crate::lights::sync_script_lights)).chain())
+            .add_systems(
+                Update,
+                (script_drawn_emittance.in_set(nvf_play::fade::DressDrawn), update_emittance.after(crate::sky::update_sky).after(crate::lights::sync_script_lights)).chain(),
+            )
+            .add_systems(Update, follow_glow.after(update_emittance).after(nvf_assets::material_anim::bind_rig_materials))
             .add_systems(Last, release_copies);
     }
 }
@@ -53,6 +65,41 @@ struct Driven {
     unlit: bool,
 }
 
+impl Driven {
+    /// Give the copy its source's colour `e`; whether that changed it. Only a colour that
+    /// changes is written: taking the material mutably marks it changed, and its bindless slab
+    /// is sent to the GPU again whatever was written.
+    fn put_colour(&self, materials: &mut Assets<NifMaterial>, e: LinearRgba) -> bool {
+        let base = Color::LinearRgba(scale(self.base_color, e));
+        let emissive = scale(self.emissive, e);
+        let same = materials.get(&self.copy).is_none_or(|m| if self.unlit { m.base.base_color == base } else { m.base.emissive == emissive });
+        if same {
+            return false;
+        }
+        let Some(mut m) = materials.get_mut(&self.copy) else { return false };
+        if self.unlit {
+            m.base.base_color = base;
+        } else {
+            m.base.emissive = emissive;
+        }
+        true
+    }
+}
+
+/// On a shape of an animated model whose colour an emittance source drives: the driven
+/// material. A clip that drives the shape's material (its alpha, its texture's place)
+/// writes a copy of its own, which takes the glow from this one ([`follow_glow`]).
+#[derive(Component)]
+pub struct FollowsGlow(Handle<NifMaterial>);
+
+/// Shapes that began to follow a source, or whose clip copies were just made.
+type NewlyDriven = Or<(Added<FollowsGlow>, Added<RigMaterials>)>;
+
+/// Dress the shape `e` of an animated model in the driven material `copy`.
+pub fn wear(commands: &mut Commands, e: Entity, copy: Handle<NifMaterial>) {
+    commands.entity(e).insert((MeshMaterial3d(copy.clone()), FollowsGlow(copy)));
+}
+
 #[derive(Resource, Default)]
 pub struct EmittanceState {
     copies: HashMap<(AssetId<NifMaterial>, u32), Handle<NifMaterial>>,
@@ -62,6 +109,8 @@ pub struct EmittanceState {
     sources: HashMap<u32, Option<Source>>,
     /// Hour of the last update; `None` forces the next one.
     hour: Option<f32>,
+    /// Counts the updates that wrote a driven material ([`follow_glow`]).
+    revision: u64,
     /// The weather on screen (and the fade's progress) at the last update.
     shown: Option<(u32, Option<u32>, f32)>,
     /// Canonical light record revision used by cached light-backed sources.
@@ -95,6 +144,8 @@ enum Source {
     Weather(RegionEmittance, HashMap<u32, Weather>),
     /// A light's colour × fade, linear (for materials) and as display values (for lights).
     Color(LinearRgba, LinearRgba),
+    /// The sunlight of the weather on screen ([`SKY`]).
+    Sky,
 }
 
 /// A light whose colour (display values, lights.rs `display_color`) an emittance source
@@ -124,7 +175,9 @@ impl EmittanceState {
         if !self.sources.contains_key(&xemi) { self.light_revision = None; }
         self.sources
             .entry(xemi)
-            .or_insert_with(|| match emittance(world.lo, world.schema, xemi)? {
+            .or_insert_with(|| match (xemi != SKY).then(|| emittance(world.lo, world.schema, xemi)) {
+                None => Some(Source::Sky),
+                Some(e) => match e? {
                 Emittance::Weather(r) => {
                     let ws: HashMap<u32, Weather> =
                         r.listed.iter().filter_map(|&f| Some((f, weather(world.lo, world.schema, f)?))).collect();
@@ -135,6 +188,7 @@ impl EmittanceState {
                     let shown = c.map(|b| b as f32 / 255.0 * f);
                     Some(Source::Color(LinearRgba::rgb(srgb_to_linear(c[0]) * f, srgb_to_linear(c[1]) * f, srgb_to_linear(c[2]) * f), LinearRgba::rgb(shown[0], shown[1], shown[2])))
                 }
+                },
             })
             .is_some()
     }
@@ -157,16 +211,34 @@ impl EmittanceState {
         self.hour = None;
     }
 
-    /// The material for a shape with external emittance on a reference naming `xemi`:
-    /// a copy recoloured by the source, or `None` to keep the shared one.
-    pub fn material(&mut self, world: &WorldData, materials: &mut Assets<NifMaterial>, shared: &Handle<NifMaterial>, xemi: u32) -> Option<Handle<NifMaterial>> {
-        if !self.source(world, xemi) {
+    /// The material for a shape with external emittance on a reference whose source is
+    /// `xemi` ([`SKY`]: the sky): a copy recoloured by the source, or `None` to keep the
+    /// shared one. `emissive`: the shape's stored emissive colour and multiplier, whose
+    /// colour the source's takes the place of on a shape that [`takes_the_place`]; a black
+    /// unlit one stays black [design].
+    /// On any other shape a named source is multiplied in and the sky changes nothing, but a
+    /// lit one with a glow map takes the source's colour for a black one of its own
+    /// (`NifSurface::outside_glow`).
+    /// `clip`: a clip of an animated model drives the shape's material. A lit shape then
+    /// keeps the clip's look: what a source does to such a one is not measured [design].
+    pub fn material(&mut self, world: &WorldData, materials: &mut Assets<NifMaterial>, shared: &Handle<NifMaterial>, xemi: u32, emissive: ([f32; 3], f32), clip: bool) -> Option<Handle<NifMaterial>> {
+        if clip && !materials.get(shared).is_some_and(|m| m.base.unlit) {
             return None;
         }
+        if xemi == SKY && !materials.get(shared).is_some_and(|m| takes_the_place(m, emissive.0)) || !self.source(world, xemi) {
+            return None;
+        }
+        self.driven_copy(materials, shared, xemi, emissive)
+    }
+
+    fn driven_copy(&mut self, materials: &mut Assets<NifMaterial>, shared: &Handle<NifMaterial>, xemi: u32, (colour, mult): ([f32; 3], f32)) -> Option<Handle<NifMaterial>> {
         if let Some(h) = self.copies.get(&(shared.id(), xemi)) {
             return Some(h.clone());
         }
         let mut m = materials.get(shared)?.clone();
+        if takes_the_place(&m, colour) {
+            m.base.emissive = outside_emission(m.base.unlit, m.base.alpha_mode, mult);
+        }
         // A black emissive colour gives way to the source's: the copy starts from white at
         // the shape's multiplier, with its glow map, and is scaled like any other
         // [hypothesis, world.md §8].
@@ -183,15 +255,13 @@ impl EmittanceState {
         Some(copy)
     }
 
-    /// The driven materials of an animated model's shapes, each with the entity `drawn` for
-    /// it. A shape whose material a clip of the rig drives keeps the clip's colour.
-    pub fn rig_materials(&mut self, world: &WorldData, materials: &mut Assets<NifMaterial>, rig: &nvf_assets::model::Rig, drawn: &[Entity], xemi: u32) -> Vec<(Entity, Handle<NifMaterial>)> {
-        rig.shapes
-            .iter()
-            .zip(drawn)
-            .filter(|(s, _)| s.external_emittance && !s.animated)
-            .filter_map(|(s, &e)| Some((e, self.material(world, materials, &s.material, xemi)?)))
-            .collect()
+    /// Colour a copy just made as the sky stands now, for a fade that copies it before the
+    /// next [`update_emittance`].
+    fn colour_now(&self, materials: &mut Assets<NifMaterial>, copy: &Handle<NifMaterial>, sky: &SkyState) {
+        let Some(d) = self.driven.iter().rfind(|d| d.copy == *copy) else { return };
+        if let Some(Some(source)) = self.sources.get(&d.source) {
+            d.put_colour(materials, color(source, sky).0);
+        }
     }
 
     /// The copies held, for the stress census: each is held twice here (`copies`, `driven`).
@@ -216,6 +286,7 @@ impl EmittanceState {
                 })
             }
             Source::Color(..) => Some(RoomRayEmittance::Light),
+            Source::Sky => None,
         }
     }
 
@@ -252,21 +323,38 @@ fn release_copies(time: Res<Time<Real>>, mut state: ResMut<EmittanceState>, trim
 }
 
 /// Shapes drawn by scripts (`nvf_play::script_draw`) whose colour an emittance source
-/// drives get their driven material copy, as streamed references do (world.rs).
+/// drives get their driven material copy, as streamed references do (world.rs). It goes on in
+/// the frame they are drawn, beneath a fade's copy and before a clip's rig binds
+/// ([`nvf_play::fade::DressDrawn`]), so both are made from it.
+#[allow(clippy::type_complexity)]
 fn script_drawn_emittance(
     mut commands: Commands,
     world: Option<Res<WorldData>>,
+    sky: Option<Res<SkyState>>,
     mut state: ResMut<EmittanceState>,
     mut materials: ResMut<Assets<NifMaterial>>,
-    mut shapes: Query<(Entity, &mut MeshMaterial3d<NifMaterial>, &nvf_play::script_draw::WantsEmittance)>,
+    shapes: Query<(
+        Entity,
+        &MeshMaterial3d<NifMaterial>,
+        &nvf_play::script_draw::WantsEmittance,
+        Option<&MaterialOverride>,
+        Option<&nvf_play::fade::Fading>,
+        Option<&HoledCopy>,
+        Option<&ProjectedCopy>,
+    )>,
     mut logged: Local<std::collections::HashSet<u32>>,
 ) {
     let Some(world) = world else { return };
-    for (e, mut m, w) in &mut shapes {
-        if let Some(copy) = state.material(&world, &mut materials, &m.0, w.0) {
-            m.0 = copy;
-            if logged.insert(w.0) {
-                info!("emittance: shapes drawn by scripts take source {:#010x}", w.0);
+    for (e, m, w, drawing, fading, holed, projected) in &shapes {
+        let own = nvf_play::fade::persistent_material(&m.0, drawing, fading, holed, projected);
+        if let Some(copy) = state.material(&world, &mut materials, own, w.source, w.emissive, w.clip) {
+            if let Some(sky) = &sky {
+                state.colour_now(&mut materials, &copy, sky);
+            }
+            nvf_play::fade::put_own_material(&mut commands, e, copy.clone(), &m.0, drawing, fading, holed, projected);
+            commands.entity(e).insert(FollowsGlow(copy));
+            if logged.insert(w.source) {
+                info!("emittance: shapes drawn by scripts take source {:#010x}", w.source);
             }
         }
         commands.entity(e).remove::<nvf_play::script_draw::WantsEmittance>();
@@ -301,6 +389,58 @@ fn color(source: &Source, sky: &SkyState) -> (LinearRgba, LinearRgba) {
             (LinearRgba::rgb(c[0], c[1], c[2]), LinearRgba::rgb(d[0], d[1], d[2]))
         }
         Source::Color(c, d) => (*c, *d),
+        Source::Sky => {
+            let sun = |w: &Weather| w.color(&sky.climate, ColorType::Sunlight, sky.hour);
+            let now = sun(&sky.weather);
+            let c = match &sky.prev {
+                Some(p) => {
+                    let (before, t) = (sun(p), sky.fade.clamp(0.0, 1.0));
+                    [0, 1, 2].map(|i| before[i] + (now[i] - before[i]) * t)
+                }
+                None => now,
+            };
+            let d = c.map(crate::lights::linear_to_display);
+            (LinearRgba::rgb(c[0], c[1], c[2]), LinearRgba::rgb(d[0], d[1], d[2]))
+        }
+    }
+}
+
+/// Whether an emittance source's colour stands in for this shape's own emissive `colour`: on
+/// an unlit alpha-blended shape, the kind the original's frames show it for (#10626). Dead
+/// Money's wall lantern, an additive card outdoors without a source, keeps its own warm
+/// colour there under a dark sky; opaque and lit shapes are not measured [hypothesis;
+/// docs/spec-notes/world.md §8 "External emittance"].
+fn takes_the_place(m: &NifMaterial, colour: [f32; 3]) -> bool {
+    m.base.unlit && m.base.alpha_mode == AlphaMode::Blend && colour.iter().any(|&c| c > 0.0)
+}
+
+/// Give the copies that clips write ([`RigMaterials`]) the glow of the driven material
+/// their shape follows, when that changed or the shape is new. The clip's alpha and texture
+/// members stay as it wrote them.
+fn follow_glow(
+    state: Res<EmittanceState>,
+    mut seen: Local<u64>,
+    follows: Query<&FollowsGlow>,
+    new: Query<(), NewlyDriven>,
+    rigs: Query<&RigMaterials>,
+    mut materials: ResMut<Assets<NifMaterial>>,
+) {
+    if *seen == state.revision && new.is_empty() {
+        return;
+    }
+    *seen = state.revision;
+    // A rig switched off keeps its shapes black (`RigMaterials::dark`).
+    for slot in rigs.iter().filter(|r| !r.dark).flat_map(|r| &r.slots).filter(|s| s.own) {
+        let Ok(FollowsGlow(copy)) = follows.get(slot.entity) else { continue };
+        let Some((base, emissive)) = materials.get(copy).map(|m| (m.base.base_color.to_linear(), m.base.emissive)) else { continue };
+        let Some(own) = materials.get(&slot.handle) else { continue };
+        let base = Color::LinearRgba(LinearRgba { alpha: own.base.base_color.alpha(), ..base });
+        if own.base.base_color == base && own.base.emissive == emissive {
+            continue;
+        }
+        if let Some(mut own) = materials.get_mut(&slot.handle) {
+            (own.base.base_color, own.base.emissive) = (base, emissive);
+        }
     }
 }
 
@@ -308,20 +448,26 @@ fn color(source: &Source, sky: &SkyState) -> (LinearRgba, LinearRgba) {
 /// sunlight (r, g, b)` for each region-backed source: when it is first coloured, when the
 /// weather it follows changes and when its colour (display values, 0-255) has moved 16
 /// levels since the last line; so a log says what the windows of a room were given and
-/// from which weather [design, #8580].
+/// from which weather [design, #8580]. Source 0x00000000 is the sky ([`SKY`]).
 fn note_weather_sources(state: &mut EmittanceState, sky: &SkyState) {
     let s = &mut *state;
-    let mut ids: Vec<u32> = s.sources.iter().filter(|(_, v)| matches!(v, Some(Source::Weather(..)))).map(|(&k, _)| k).collect();
+    let mut ids: Vec<u32> = s.sources.iter().filter(|(_, v)| matches!(v, Some(Source::Weather(..) | Source::Sky))).map(|(&k, _)| k).collect();
     ids.sort_unstable();
     for id in ids {
-        let (Some(Some(Source::Weather(r, ws))), Some(d)) = (s.sources.get(&id), s.applied.get(&id)) else { continue };
-        let shown = r.shown(Some(sky.weather.form_id));
+        let (Some(Some(source)), Some(d)) = (s.sources.get(&id), s.applied.get(&id)) else { continue };
+        let (shown, w) = match source {
+            Source::Weather(r, ws) => {
+                let shown = r.shown(Some(sky.weather.form_id));
+                (shown, ws.get(&shown).or_else(|| ws.get(&r.best)))
+            }
+            _ => (sky.weather.form_id, Some(&sky.weather)),
+        };
         let bytes = d.map(|c| (c.clamp(0.0, 1.0) * 255.0).round() as u8);
         if s.noted.get(&id).is_some_and(|(w, b)| *w == shown && (0..3).all(|i| b[i].abs_diff(bytes[i]) < 16)) {
             continue;
         }
         s.noted.insert(id, (shown, bytes));
-        let name = ws.get(&shown).or_else(|| ws.get(&r.best)).and_then(|w| w.edid.clone()).unwrap_or_else(|| format!("{shown:08X}"));
+        let name = w.and_then(|w| w.edid.clone()).unwrap_or_else(|| format!("{shown:08X}"));
         let h = sky.hour.rem_euclid(24.0);
         info!(
             "emittance: source {id:#010x} follows {name} at {:02}:{:02} (the sky's weather: {}): sunlight ({}, {}, {})",
@@ -400,27 +546,12 @@ pub(crate) fn update_emittance(
         state.sources.iter().filter_map(|(&k, s)| Some((k, color(s.as_ref()?, &sky)))).collect();
     state.applied = colors.iter().map(|(&k, (_, d))| (k, [d.red, d.green, d.blue])).collect();
     note_weather_sources(&mut state, &sky);
+    let mut wrote = false;
     for d in &state.driven {
         let Some(&(e, _)) = colors.get(&d.source) else { continue };
-        // Only a colour that changes is written: taking the material mutably marks it
-        // changed, and its bindless slab is sent to the GPU again whatever was written.
-        let Some(m) = materials.get(&d.copy) else { continue };
-        if d.unlit {
-            let c = Color::LinearRgba(scale(d.base_color, e));
-            if m.base.base_color != c {
-                if let Some(mut m) = materials.get_mut(&d.copy) {
-                    m.base.base_color = c;
-                }
-            }
-        } else {
-            let c = scale(d.emissive, e);
-            if m.base.emissive != c {
-                if let Some(mut m) = materials.get_mut(&d.copy) {
-                    m.base.emissive = c;
-                }
-            }
-        }
+        wrote |= d.put_colour(&mut materials, e);
     }
+    state.revision += u64::from(wrote);
     let mut weather_luma = 0.0f32;
     for (entity, l, point, spot) in &mut lights {
         let Some(&(lin_e, disp_e)) = colors.get(&l.source) else { continue };
@@ -450,6 +581,202 @@ mod tests {
     fn scales_per_channel() {
         let s = scale(LinearRgba::new(1.0, 0.5, 0.25, 0.3), LinearRgba::rgb(0.5, 1.0, 0.0));
         assert_eq!((s.red, s.green, s.blue, s.alpha), (0.5, 0.5, 0.0, 0.3));
+    }
+
+    /// A sky at `hour` whose sunlight is (255, 128, 0) by day and (128, 128, 255) at night.
+    fn sky_at(hour: f32) -> SkyState {
+        let mut sky = SkyState::default();
+        (sky.climate.sunrise, sky.climate.sunset, sky.hour) = ((5.0, 7.0), (18.0, 20.0), hour);
+        sky.weather = Weather { form_id: 0x15e, colors: vec![vec![[0; 3]; 4]; 10], ..Default::default() };
+        let day = [255, 128, 0];
+        sky.weather.colors[ColorType::Sunlight as usize] = vec![day, day, day, [128, 128, 255]];
+        sky
+    }
+
+    fn glowing(unlit: bool, alpha_mode: AlphaMode, emissive: LinearRgba) -> NifMaterial {
+        let mut m = NifMaterial::default();
+        (m.base.unlit, m.base.alpha_mode, m.base.emissive) = (unlit, alpha_mode, emissive);
+        m
+    }
+
+    /// The linear light a material gives off, as the shader forms it: an unlit surface's base
+    /// colour times its emission, a lit one's emission.
+    fn light(m: &NifMaterial) -> [f32; 3] {
+        let (e, b) = (m.base.emissive, m.base.base_color.to_linear());
+        let c = if m.base.unlit { scale(e, b) } else { e };
+        [c.red, c.green, c.blue]
+    }
+
+    /// #10626: on an unlit alpha-blended shape the source's colour takes the place of the
+    /// shape's own, whose multiplier stays: a yellow light under a blue night sky is blue. On
+    /// the others (Dead Money's lantern card is additive) the shape's colour stays, and a
+    /// source is multiplied in.
+    #[test]
+    fn a_sources_colour_replaces_a_blended_shapes_own() {
+        const YELLOW: [f32; 3] = [1.0, 0.5, 0.0];
+        let shapes = [(true, AlphaMode::Blend), (true, AlphaMode::Add), (true, AlphaMode::Opaque), (false, AlphaMode::Blend), (false, AlphaMode::Opaque)];
+        let shape = |(unlit, mode)| glowing(unlit, mode, LinearRgba::rgb(4.0, 2.0, 0.0));
+        assert_eq!(shapes.map(|s| takes_the_place(&shape(s), YELLOW)), [true, false, false, false, false]);
+        assert!(!takes_the_place(&shape(shapes[0]), [0.0; 3]), "a black one stays black");
+
+        let mut world = World::new();
+        world.insert_resource(sky_at(0.0));
+        world.insert_resource(Assets::<NifMaterial>::default());
+        world.insert_resource(EmittanceState::default());
+        let copies = world.resource_scope(|world, mut state: Mut<EmittanceState>| {
+            state.sources.insert(7, Some(Source::Sky));
+            let mut materials = world.resource_mut::<Assets<NifMaterial>>();
+            shapes.map(|s| {
+                let shared = materials.add(shape(s));
+                state.driven_copy(&mut materials, &shared, 7, (YELLOW, 4.0)).unwrap()
+            })
+        });
+        let mut schedule = Schedule::default();
+        schedule.add_systems(update_emittance);
+        let half = fnv_world::sky::srgb_to_linear(128);
+        for (hour, source) in [(0.0, [half, half, 1.0]), (12.0, [1.0, half, 0.0])] {
+            world.resource_mut::<SkyState>().hour = hour;
+            schedule.run(&mut world);
+            for (i, copy) in copies.iter().enumerate() {
+                let own = if i == 0 { [1.0; 3] } else { YELLOW };
+                let got = light(world.resource::<Assets<NifMaterial>>().get(copy).unwrap());
+                assert!((0..3).all(|c| (got[c] - 4.0 * own[c] * source[c]).abs() < 1e-3), "{hour} {:?}: {got:?}", shapes[i]);
+            }
+        }
+    }
+
+    /// A clip that drives a shape's alpha writes a copy of its own: the glow follows the
+    /// source there too, and the clip's alpha stays.
+    #[test]
+    fn a_clips_copy_follows_the_source() {
+        use nvf_assets::material_anim::{bind_rig_materials, MaterialSlot};
+        let mut world = World::new();
+        world.insert_resource(sky_at(0.0));
+        world.insert_resource(Assets::<NifMaterial>::default());
+        let mut state = EmittanceState::default();
+        state.sources.insert(SKY, Some(Source::Sky));
+        let shared = world.resource_mut::<Assets<NifMaterial>>().add(glowing(true, AlphaMode::Blend, LinearRgba::rgb(4.0, 2.0, 0.0)));
+        let copy = state.driven_copy(&mut world.resource_mut::<Assets<NifMaterial>>(), &shared, SKY, ([1.0, 0.5, 0.0], 4.0)).unwrap();
+        world.insert_resource(state);
+        let shape = world.spawn((MeshMaterial3d(copy.clone()), FollowsGlow(copy.clone()))).id();
+        let slot = MaterialSlot::new("Lamp".into(), shape, shared, [1.0, 0.5, 0.0], 4.0, 1.0);
+        let rig = world.spawn(RigMaterials { slots: vec![slot], idle: default(), dark: false, fade: 1.0 }).id();
+        let mut schedule = Schedule::default();
+        schedule.add_systems((update_emittance, bind_rig_materials, follow_glow).chain());
+        schedule.run(&mut world);
+        let own = world.get::<RigMaterials>(rig).unwrap().slots[0].handle.clone();
+        assert_ne!(own.id(), copy.id());
+        let blue = light(world.resource::<Assets<NifMaterial>>().get(&own).unwrap());
+        assert!((blue[2] - 4.0).abs() < 1e-3 && blue[0] < 1.0, "{blue:?}");
+
+        world.resource_mut::<Assets<NifMaterial>>().get_mut(&own).unwrap().base.base_color.set_alpha(0.25);
+        world.resource_mut::<SkyState>().hour = 12.0;
+        schedule.run(&mut world);
+        let materials = world.resource::<Assets<NifMaterial>>();
+        let m = materials.get(&own).unwrap();
+        assert_eq!(light(m), light(materials.get(&copy).unwrap()));
+        assert!(light(m)[2] < 1e-3, "orange by day");
+        assert_eq!(m.base.base_color.alpha(), 0.25, "the clip's alpha stays");
+    }
+
+    /// What a source does to a shape of an animated model. A clip that drives only the
+    /// alpha of a lit shape with a glow map and a black emissive colour leaves it as it is
+    /// stored; without the clip it lights up. An unlit blended shape follows its source
+    /// under the same clip, by the same driven copy as without it.
+    #[test]
+    fn a_clip_keeps_a_lit_shapes_look_and_an_unlit_one_follows_its_source() {
+        let world = crate::outfits::tests::empty_world_data();
+        let mut materials = Assets::<NifMaterial>::default();
+        let mut state = EmittanceState::default();
+        state.sources.insert(1, Some(Source::Color(LinearRgba::WHITE, LinearRgba::WHITE)));
+        let mut pane = glowing(false, AlphaMode::Opaque, LinearRgba::BLACK);
+        pane.extension.outside_glow = Some(nvf_assets::nif_material::OutsideGlow { level: 6.0, mask: default() });
+        let (lit, black) = (materials.add(pane), ([0.0; 3], 6.0));
+        assert_eq!(state.material(&world, &mut materials, &lit, 1, black, true), None);
+        let m = materials.get(&lit).unwrap();
+        assert!(m.base.emissive == LinearRgba::BLACK && m.extension.outside_glow.is_some(), "as stored");
+        let copy = state.material(&world, &mut materials, &lit, 1, black, false).expect("no clip: driven");
+        assert!(materials.get(&copy).unwrap().base.emissive.red > 0.0);
+
+        let own = ([1.0, 0.5, 0.0], 4.0);
+        let unlit = materials.add(glowing(true, AlphaMode::Blend, LinearRgba::rgb(4.0, 2.0, 0.0)));
+        let copy = state.material(&world, &mut materials, &unlit, 1, own, true).expect("follows under the clip");
+        assert_eq!(state.material(&world, &mut materials, &unlit, 1, own, false), Some(copy.clone()));
+        let sky = sky_at(0.0);
+        state.colour_now(&mut materials, &copy, &sky);
+        let c = light(materials.get(&copy).unwrap());
+        assert!(c.iter().all(|c| (c - 4.0).abs() < 1e-3), "the source's white for the shape's yellow: {c:?}");
+    }
+
+    /// A shape drawn by a script gets its source's colour in the frame it is drawn, whatever
+    /// else takes hold of its material then: a clip writes a copy of the coloured one and the
+    /// mesh wears that copy; a fade shows the coloured one, and it is what stays after it.
+    #[test]
+    fn a_shape_drawn_by_a_script_keeps_its_glow_under_a_clip_and_a_fade() {
+        use nvf_assets::material_anim::{bind_rig_materials, MaterialSlot};
+        use nvf_play::fade::{DressDrawn, FadePlugin, Fading, RefFade, FADE_SECONDS};
+        use nvf_play::script_draw::WantsEmittance;
+        const ID: u32 = 0x0000_0D01;
+        const OWN: ([f32; 3], f32) = ([1.0, 0.5, 0.0], 4.0);
+        #[derive(Resource)]
+        struct Draw(Handle<NifMaterial>, bool);
+        // Stands in for `script_draw::sync`: the mesh, and its rig, spawned by commands.
+        fn draw(mut commands: Commands, draw: Option<Res<Draw>>) {
+            let Some(draw) = draw else { return };
+            let wants = WantsEmittance { source: SKY, emissive: OWN, clip: draw.1 };
+            let shape = commands.spawn((nvf_play::RefVisual(ID), MeshMaterial3d(draw.0.clone()), Visibility::Inherited, wants)).id();
+            if draw.1 {
+                let slot = MaterialSlot::new("Lamp".into(), shape, draw.0.clone(), OWN.0, OWN.1, 1.0);
+                commands.spawn(RigMaterials { slots: vec![slot], idle: default(), dark: false, fade: 1.0 });
+            }
+            commands.remove_resource::<Draw>();
+        }
+        for (clip, fades) in [(true, false), (false, true), (true, true)] {
+            let what = format!("clip {clip}, fade {fades}");
+            let mut app = App::new();
+            app.insert_resource(nvf_play::sim::SimState::over_placed([nvf_play::sim::placed_ref(ID)]))
+                .insert_resource(crate::outfits::tests::empty_world_data())
+                .insert_resource(sky_at(0.0))
+                .init_resource::<Assets<NifMaterial>>()
+                .init_resource::<Time<Virtual>>()
+                .init_resource::<Time<Real>>()
+                .add_plugins((FadePlugin, EmittancePlugin))
+                .add_systems(Update, (draw.before(DressDrawn), bind_rig_materials));
+            let shared = app.world_mut().resource_mut::<Assets<NifMaterial>>().add(glowing(true, AlphaMode::Blend, LinearRgba::rgb(4.0, 2.0, 0.0)));
+            app.insert_resource(Draw(shared, clip));
+            if fades {
+                app.world_mut().write_message(RefFade { form_id: ID, fade_in: true });
+            }
+            app.update();
+            let shape = app.world_mut().query_filtered::<Entity, With<FollowsGlow>>().single(app.world()).expect("dressed");
+            let look = |app: &App, h: &Handle<NifMaterial>| {
+                let m = app.world().resource::<Assets<NifMaterial>>().get(h).unwrap();
+                (light(m), m.base.base_color.alpha())
+            };
+            let worn = |app: &App| app.world().get::<MeshMaterial3d<NifMaterial>>(shape).unwrap().0.clone();
+            let blue = |c: [f32; 3]| (c[2] - 4.0).abs() < 1e-3 && c[0] < 1.0 && (c[0] - c[1]).abs() < 1e-3;
+
+            assert_eq!(app.world().get::<Fading>(shape).is_some(), fades, "{what}");
+            let (drawn, alpha) = look(&app, &worn(&app));
+            assert!(blue(drawn), "{what}, first frame: {drawn:?}");
+            assert_eq!(alpha, if fades { 0.0 } else { 1.0 }, "{what}");
+
+            app.world_mut().resource_mut::<Time<Virtual>>().advance_by(std::time::Duration::from_secs_f32(FADE_SECONDS + 0.1));
+            app.update();
+            assert!(app.world().get::<Fading>(shape).is_none(), "{what}");
+            let (drawn, alpha) = look(&app, &worn(&app));
+            assert!(blue(drawn) && alpha == 1.0, "{what}, after: {drawn:?} {alpha}");
+            let expected = match app.world_mut().query::<&RigMaterials>().iter(app.world()).next() {
+                Some(rig) => rig.slots[0].handle.clone(),
+                None => app.world().get::<FollowsGlow>(shape).unwrap().0.clone(),
+            };
+            assert_eq!(worn(&app), expected, "{what}: the copy the clip writes, else the driven one");
+
+            app.world_mut().resource_mut::<SkyState>().hour = 12.0;
+            app.update();
+            let day = look(&app, &worn(&app)).0;
+            assert!(day[0] > 3.9 && day[2] < 1e-3, "{what}, by day: {day:?}");
+        }
     }
 
     /// Only a lit shape with a glow map has its light formed in display values.
@@ -633,32 +960,13 @@ mod tests {
                 .run_system_once(move |world: Res<WorldData>, mut state: ResMut<EmittanceState>, mut models: nvf_assets::model::ModelCtx| {
                     let model = models.model(&path).expect("the synthetic model loads");
                     let [shape] = &model.shapes[..] else { panic!("one shape") };
-                    let copy = state.material(&world, &mut models.materials, &shape.material, 1).unwrap();
+                    let copy = state.material(&world, &mut models.materials, &shape.material, 1, (shape.look.colour, shape.look.mult), false).unwrap();
                     (shape.external_emittance, shape.material.clone(), copy)
                 })
                 .unwrap()
         };
         let (black, tinted, noflag, nomult, nomap) = (load("black"), load("tinted"), load("noflag"), load("nomult"), load("nomap"));
         assert!(black.0 && tinted.0 && nomult.0 && nomap.0 && !noflag.0, "world.rs drives the flagged shapes only");
-        // The same shape in an animated model takes the same driven copy; one without the flag,
-        // or whose colour a clip drives, keeps its own.
-        let entities: Vec<Entity> = (0..3).map(|_| app.world_mut().spawn_empty().id()).collect();
-        let shape = |external_emittance, animated| nvf_assets::model::RigShape {
-            node: 0, mesh: default(), material: black.1.clone(), skin: None, look: (String::new(), [0.0; 3], 6.0, 1.0),
-            refraction: 0.0, external_emittance, animated, morph: None, block: 0,
-        };
-        let rig = nvf_assets::model::Rig {
-            nodes: vec![], shapes: vec![shape(true, false), shape(false, false), shape(true, true)],
-            idle: None, door: None, groups: vec![], effect: None,
-        };
-        let drawn = entities.clone();
-        let driven = app
-            .world_mut()
-            .run_system_once(move |world: Res<WorldData>, mut state: ResMut<EmittanceState>, mut materials: ResMut<Assets<NifMaterial>>| {
-                state.rig_materials(&world, &mut materials, &rig, &drawn, 1)
-            })
-            .unwrap();
-        assert_eq!(driven, [(entities[0], black.2.clone())]);
         let mut schedule = Schedule::default();
         schedule.add_systems(update_emittance);
         let emissive = |app: &App, h: &Handle<NifMaterial>| {

@@ -61,12 +61,18 @@ struct Dormant {
 pub struct ScriptDrawnRoot(pub u32);
 
 /// A shape drawn here whose colour an external emittance source drives (its shader sets
-/// "External_Emittance" and its reference names an XEMI source): the renderer swaps in
+/// "External_Emittance" and its reference has a source, `fnv_world::lighting::emittance_source`): the renderer swaps in
 /// the driven material (nvforever `emittance.rs`), as render streaming does for
 /// references enabled from the start. Without it the Strip's street lamp beams, enabled
 /// by script at night, drew white instead of the stripStreetLight colour.
 #[derive(Component, Clone, Copy, Debug)]
-pub struct WantsEmittance(pub u32);
+pub struct WantsEmittance {
+    pub source: u32,
+    /// The shape's stored emissive colour and multiplier.
+    pub emissive: ([f32; 3], f32),
+    /// A clip of its model drives the shape's material.
+    pub clip: bool,
+}
 
 /// A shape drawn here of a placeable water (PWAT): the renderer draws it with the base's
 /// water type (nvforever `water::script_drawn_water`), as render streaming does for one
@@ -464,6 +470,7 @@ pub(crate) fn sync(
                     let loose = falls_loose(&d.sig, &model);
                     // Placeable water: its flat shapes, for the renderer to draw as water.
                     let wants_water = wants_water(d, cell);
+                    let source = fnv_world::lighting::emittance_source(play.0.index, &d.placement);
                     let shapes = match model.rig.as_ref().filter(|_| wants_water.is_none()).filter(|rig| rig.idle.is_some() || rig.door.is_some() || !rig.groups.is_empty() || loose) {
                         Some(rig) => {
                             let (r, drawn, nodes) = rig.spawn_nodes(&mut commands, root, Transform::IDENTITY, &d.path, 0.0);
@@ -485,8 +492,8 @@ pub(crate) fn sync(
                             commands.entity(r).insert(crate::RefNodes { reference: id, nodes });
                             for (e, s) in drawn.iter().zip(&rig.shapes) {
                                 commands.entity(*e).insert(RefVisual(id));
-                                if let Some(x) = d.placement.emittance.filter(|_| s.external_emittance && !s.animated) {
-                                    commands.entity(*e).insert(WantsEmittance(x));
+                                if let Some(source) = source.filter(|_| rig.takes_emittance(s)) {
+                                    commands.entity(*e).insert(WantsEmittance { source, emissive: (s.look.1, s.look.2), clip: s.animated });
                                 }
                             }
                             drawn.len()
@@ -509,8 +516,8 @@ pub(crate) fn sync(
                                 skins_posed += usize::from(mesh != s.mesh);
                                 let (parent, shape) = posed.is_none().then(|| boards.place(&mut commands, root, &model, Affine3A::IDENTITY, s, ())).flatten().unwrap_or((root, shape));
                                 let e = commands.spawn((Mesh3d(mesh), MeshMaterial3d(s.material.clone()), Transform::from_matrix(Mat4::from(shape)), RefVisual(id), ChildOf(parent))).id();
-                                if let Some(x) = d.placement.emittance.filter(|_| s.external_emittance) {
-                                    commands.entity(e).insert(WantsEmittance(x));
+                                if let Some(source) = source.filter(|_| s.external_emittance) {
+                                    commands.entity(e).insert(WantsEmittance { source, emissive: (s.look.colour, s.look.mult), clip: false });
                                 }
                                 if let Some(w) = wants_water {
                                     commands.entity(e).insert(w);

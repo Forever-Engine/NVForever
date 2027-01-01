@@ -1362,6 +1362,16 @@ pub(crate) fn shape_emissive(props: &Props, alpha_mode: AlphaMode) -> Option<Lin
     Some(LinearRgba::rgb(value(e[0]), value(e[1]), value(e[2])))
 }
 
+/// The emitted light of a shape with External Emittance before its source's colour is
+/// multiplied in: its multiplier `mult` alone, as [`shape_emissive`] gives it for a white
+/// emissive colour. The source's colour takes the place of the shape's own one
+/// [hypothesis, fitted to the original's frames; docs/spec-notes/world.md §8 "External
+/// emittance", #10626].
+pub fn outside_emission(unlit: bool, alpha_mode: AlphaMode, mult: f32) -> LinearRgba {
+    let props = Props { unlit, external_emittance: true, emissive: Some([1.0; 3]), emissive_mult: Some(mult), ..Default::default() };
+    shape_emissive(&props, alpha_mode).unwrap_or(LinearRgba::BLACK)
+}
+
 /// What a lit shape with External Emittance and a glow map emits per unit of its source's
 /// colour when its own emissive colour is black: the source's colour then stands in for it,
 /// at the shape's multiplier [hypothesis, docs/spec-notes/world.md §8 "External emittance"].
@@ -3828,6 +3838,12 @@ mod tests {
 
     #[test]
     fn lit_shapes_keep_their_emissive_rules() {
+        // A source's colour stands in for the shape's own: what is left is what a white one gives.
+        for (unlit, mode, mult) in [(true, AlphaMode::Blend, 4.0), (true, AlphaMode::Add, 4.0), (true, AlphaMode::Opaque, 0.1), (false, AlphaMode::Opaque, 0.5)] {
+            let white = Props { unlit, external_emittance: true, emissive: Some([1.0; 3]), emissive_mult: Some(mult), ..Default::default() };
+            assert_eq!(Some(outside_emission(unlit, mode, mult)), shape_emissive(&white, mode));
+        }
+        assert_eq!(outside_emission(true, AlphaMode::Blend, 4.0), LinearRgba::rgb(4.0, 4.0, 4.0));
         for external_emittance in [false, true] {
             let lit = Props { external_emittance, emissive: Some([1.0; 3]), emissive_mult: Some(30.0), ..Default::default() };
             for mode in [AlphaMode::Opaque, AlphaMode::Mask(0.5), AlphaMode::Blend, AlphaMode::Add] {

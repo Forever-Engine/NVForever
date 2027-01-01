@@ -207,6 +207,22 @@ impl RegionEmittance {
     }
 }
 
+/// The emittance source of a reference outdoors that names none: the sky, whose weather on
+/// screen gives its sunlight colour. No record has the FormID 0.
+pub const SKY: u32 = 0;
+
+/// What colours the shapes with External Emittance of the reference `p`: its XEMI, else
+/// [`SKY`] for one placed outdoors. `None` indoors, and for a reference made at run time
+/// (it is in no cell of the plugins): its shapes keep their own colours [design]
+/// [hypothesis, fitted to the original's frames of Gomorrah's courtyard, #10626;
+/// docs/spec-notes/world.md §8 "External emittance"].
+pub fn emittance_source(index: &crate::index::WorldIndex, p: &crate::placed::Placement) -> Option<u32> {
+    p.emittance.or_else(|| {
+        let cell = index.cells.get(&index.refs.get(&p.form_id)?.cell)?;
+        (!cell.is_interior()).then_some(SKY)
+    })
+}
+
 /// Resolve an XEMI target: a region with a weather, or a light.
 pub fn emittance(lo: &LoadOrder, schema: &Schema, fid: u32) -> Option<Emittance> {
     let (pi, r) = winner(lo, fid)?;
@@ -293,6 +309,40 @@ pub fn ref_xrds(lo: &LoadOrder, schema: &Schema, refr: u32) -> Option<f32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #10626: a reference that names no source has the sky's outdoors, and none in a room or
+    /// when no plugin placed it.
+    #[test]
+    fn a_reference_without_a_source_has_the_skys_outdoors() {
+        use crate::index::{Cell, RefEntry, WorldIndex};
+        let mut index = WorldIndex::default();
+        index.cells.insert(1, Cell { form_id: 1, ..Default::default() });
+        index.cells.insert(2, Cell { form_id: 2, data_flags: 1, ..Default::default() });
+        for (r, cell) in [(10, 1), (20, 2)] {
+            index.refs.insert(r, RefEntry { cell, sig: *b"REFR", persistent: false });
+        }
+        let placed = |form_id, emittance| crate::placed::Placement {
+            form_id,
+            sig: *b"REFR",
+            flags: 0,
+            base: None,
+            position: [0.0; 3],
+            rotation: [0.0; 3],
+            scale: 1.0,
+            enable_parent: None,
+            open_by_default: false,
+            teleport: false,
+            emittance,
+            imposter: false,
+            primitive: false,
+        };
+        assert_eq!(emittance_source(&index, &placed(10, None)), Some(SKY));
+        assert_eq!(emittance_source(&index, &placed(20, None)), None, "a room has no sky");
+        assert_eq!(emittance_source(&index, &placed(30, None)), None, "made at run time");
+        for r in [10, 20, 30] {
+            assert_eq!(emittance_source(&index, &placed(r, Some(7))), Some(7), "its own source");
+        }
+    }
 
     #[test]
     fn region_emittance_follows_the_shown_weather() {

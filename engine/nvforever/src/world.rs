@@ -3454,6 +3454,8 @@ pub fn spawn_model(
         false => (rig.idle.is_some() && idle.is_some()) || role.is_some() || scripted || jointed || wreck,
     };
     let rig = model.rig.as_ref().filter(rigged);
+    // What colours its shapes with External Emittance: its XEMI, else outdoors the sky.
+    let source = fnv_world::lighting::emittance_source(world.index, p);
     if mode == SpawnMode::Refresh && !refresh_drawable(&model, rig) {
         return false;
     }
@@ -3465,15 +3467,15 @@ pub fn spawn_model(
         stats.refs_random_start += usize::from(phase > 0.0 && rig.idle.is_some());
         let (root, drawn, nodes) = rig.spawn_nodes(commands, parent, Transform::from_matrix(Mat4::from(rt)), &path, phase);
         commands.entity(root).insert(RefVisual(r));
-        for e in &drawn {
+        for (e, s) in drawn.iter().zip(&rig.shapes) {
             commands.entity(*e).insert(RefVisual(r));
             if fixture {
                 commands.entity(*e).insert(crate::light_shadows::LightFixture);
             }
-        }
-        if let Some(x) = p.emittance {
-            for (e, material) in emittance.rig_materials(world, &mut models.materials, rig, &drawn, x) {
-                commands.entity(e).insert(MeshMaterial3d(material));
+            // External emittance, as a still shape's below; a clip's own copy follows it.
+            let glow = source.filter(|_| rig.takes_emittance(s)).and_then(|x| emittance.material(world, &mut models.materials, &s.material, x, (s.look.1, s.look.2), s.animated));
+            if let Some(copy) = glow {
+                crate::emittance::wear(commands, *e, copy);
             }
         }
         // Drawn only: its idle plays, and that is all (no door, group, emitter, light or
@@ -3612,11 +3614,10 @@ pub fn spawn_model(
                 false,
             ),
         };
-        // External emittance: the reference's XEMI source drives the colour.
-        let material = p
-            .emittance
+        // External emittance: the reference's source drives the colour.
+        let material = source
             .filter(|_| s.external_emittance)
-            .and_then(|x| emittance.material(world, &mut models.materials, &s.material, x))
+            .and_then(|x| emittance.material(world, &mut models.materials, &s.material, x, (s.look.colour, s.look.mult), false))
             .unwrap_or_else(|| s.material.clone());
         // A shape below a damage-stage node: under a holder of its own, shown at its stages
         // only (destroyed.rs); the holder's RefVisual follows the reference's presence.

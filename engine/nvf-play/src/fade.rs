@@ -65,6 +65,13 @@ pub struct RefFade {
     pub fade_in: bool,
 }
 
+/// Systems that give a mesh `script_draw::sync` just drew a material of its own (nvforever
+/// `emittance.rs`): after the drawing, before a fade makes its see-through copy and before the
+/// model's rig binds, which both copy the material the mesh wears. Put on later, the fade
+/// would show the mesh without it, and a clip would go on writing a copy nothing draws.
+#[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct DressDrawn;
+
 pub struct FadePlugin;
 
 impl Plugin for FadePlugin {
@@ -77,6 +84,7 @@ impl Plugin for FadePlugin {
         // own is put on over the copy and the fade gives back the model's material (#3919).
         app.add_message::<RefFade>()
             .init_resource::<Fades>()
+            .configure_sets(Update, DressDrawn.after(crate::script_draw::sync).before(start).before(nvf_assets::material_anim::bind_rig_materials))
             .add_systems(
                 Update,
                 (start, step)

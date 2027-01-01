@@ -1,0 +1,15 @@
+[[scenario]]
+name = "gomorrah-courtyard-glow"
+source = "#10626; docs/spec-notes/world.md §8 \"External emittance\": Gomorrah's courtyard lights (reference 0x001730C7, no XEMI) take the sunlight colour of the weather on screen, on an animated model whose script switches them on at night; a frame in target/smoke (gomorrah_courtyard_glow.png)"
+areas = ["renderer", "effects", "lights"]
+paths = [
+  "engine/nvforever/src/emittance.rs", "crates/fnv-world/src/lighting.rs", "engine/nvf-assets/src/nif_spawn.rs",
+  "engine/nvf-assets/src/material_anim.rs", "engine/nvf-play/src/script_draw.rs",
+]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_LOOK = "2:129.6:19.7", NVF_PLAY_TEST_SHOTS = "14:gomorrah_courtyard_glow.png" }
+args = ["--play", "--world", "GamorrahWorld", "--pos=2000,1900,1018", "--heading", "129.6", "--weather", "NVUrbanClear", "--hour", "21", "--no-voice", "--no-messages", "--size", "1280x720"]
+run_seconds = 16
+manual = "gomorrah_courtyard_glow.png: the tower's lit wall is blue-white, as its neighbours in the night light, not yellow; its neon stays orange."
+expect = [
+  { re = 'emittance: source 0x00000000 follows NVUrbanClear at 21:\d\d .*sunlight \(145, 162, 255\)', label = "a reference without a source takes the sky's sunlight" },
+]
