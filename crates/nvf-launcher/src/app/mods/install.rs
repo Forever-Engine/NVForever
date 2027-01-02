@@ -119,8 +119,8 @@ pub(in crate::app) enum PlaceFrom {
 pub(in crate::app) enum InstallDone {
     Staged(Result<crate::fomod::Staged, String>),
     Opened(Result<(Option<PathBuf>, PathBuf, crate::fomod::ManFile), String>),
-    /// The mod's folder name, or why not; and what removing the temporary folder left, if anything.
-    Placed(Result<String, String>, Option<String>),
+    /// Placement result, package version and optional temporary folder cleanup warning.
+    Placed(Result<String, String>, Option<String>, Option<String>),
 }
 
 /// How long Quit anyway waits for a stopped unpack to remove its temporary folder.
@@ -282,11 +282,12 @@ impl App {
                 let label = plan.name.clone();
                 let step = InstallStep::Place { from: PlaceFrom::Wizard, source };
                 self.spawn_install(label, step, move || {
+                    let version = mods::meta_ini::install_version(&mods, &plan.name, &plan.root);
                     let placed = match recycle {
                         Some(recycle) => crate::fomod::replace_plan(&mods, &plan, &recycle),
                         None => crate::fomod::place_plan(&mods, &plan),
                     };
-                    InstallDone::Placed(placed, None)
+                    InstallDone::Placed(placed, version, None)
                 });
             }
             None => {}
@@ -563,7 +564,7 @@ impl App {
             match done {
                 InstallDone::Staged(Ok(staged)) => crate::fomod::discard(&staged_temp(&staged)),
                 InstallDone::Opened(Ok((temp, ..))) => crate::fomod::discard(&temp),
-                InstallDone::Placed(result, left) => {
+                InstallDone::Placed(result, version, left) => {
                     if let Some(left) = left {
                         self.log_mod(&left);
                     }
@@ -571,7 +572,7 @@ impl App {
                         if let PlaceFrom::Manual(manual) = &from {
                             crate::fomod::discard(&manual.temp);
                         }
-                        self.placed(name, &source);
+                        self.placed(name, &source, version);
                     }
                 }
                 InstallDone::Staged(Err(_)) | InstallDone::Opened(Err(_)) => {}
@@ -590,11 +591,11 @@ impl App {
                     self.message = Some((e, true));
                 }
             },
-            (InstallStep::Place { from, source, .. }, InstallDone::Placed(result, left)) => {
+            (InstallStep::Place { from, source, .. }, InstallDone::Placed(result, version, left)) => {
                 if let Some(left) = left {
                     self.log_mod(&left);
                 }
-                self.after_place(ctx, from, source, result);
+                self.after_place(ctx, from, source, result, version);
             }
             _ => self.message = Some(("The install ended in a way the launcher did not expect. Nothing was added.".into(), true)),
         }
@@ -638,7 +639,7 @@ impl App {
     }
 
     /// A copy into the mods folder ended.
-    pub(in crate::app) fn after_place(&mut self, ctx: &egui::Context, from: PlaceFrom, source: PathBuf, result: Result<String, String>) {
+    pub(in crate::app) fn after_place(&mut self, ctx: &egui::Context, from: PlaceFrom, source: PathBuf, result: Result<String, String>, version: Option<String>) {
         match (from, result) {
             (PlaceFrom::Wizard, Ok(name)) => {
                 if let Some(w) = self.wizard.take() {
@@ -649,7 +650,7 @@ impl App {
                     w.discard();
                 }
                 self.install_source = None;
-                self.placed(&name, &source);
+                self.placed(&name, &source, version);
             }
             (PlaceFrom::Wizard, Err(e)) => match self.wizard.as_mut() {
                 Some(w) if crate::fomod::is_stopped(&e) => w.error = Some(stopped_text(&e)),
@@ -658,26 +659,33 @@ impl App {
             },
             (PlaceFrom::Manual(manual), Ok(name)) => {
                 crate::fomod::discard(&manual.temp);
-                self.placed(&name, &source);
+                self.placed(&name, &source, version);
             }
             (PlaceFrom::Manual(manual), Err(e)) => {
                 let stopped = crate::fomod::is_stopped(&e);
                 self.message = Some((if stopped { stopped_text(&e) } else { e }, !stopped));
                 self.manual = Some(*manual);
             }
-            (PlaceFrom::Quick, Ok(name)) => self.placed(&name, &source),
+            (PlaceFrom::Quick, Ok(name)) => self.placed(&name, &source, version),
             (PlaceFrom::Quick, Err(e)) if crate::fomod::is_stopped(&e) => self.message = Some((stopped_text(&e), false)),
             (PlaceFrom::Quick, Err(e)) => self.message = Some((e, true)),
         }
     }
 
     /// A mod is in the mods folder: what every installer does then.
-    pub(in crate::app) fn placed(&mut self, name: &str, source: &Path) {
-        if !source.as_os_str().is_empty() {
+    pub(in crate::app) fn placed(&mut self, name: &str, source: &Path, version: Option<String>) {
+        let mut warning = None;
+        if !source.as_os_str().is_empty() && !mods::meta_ini::read_only() {
             self.note_install(name, source);
+            if let Some(home) = &self.home {
+                warning = mods::meta_ini::record_install(home, self.game().as_ref(), name, source, version.as_deref()).err();
+            }
         }
         self.log_mod(&format!("installed {name}"));
         self.finish_import(Ok(name.to_string()));
+        if let Some(e) = warning {
+            self.message = Some((format!("Installed {name}. Could not update meta.ini: {e}"), true));
+        }
     }
 
     pub(in crate::app) fn manual_window(&mut self, ctx: &egui::Context) {
@@ -807,7 +815,8 @@ impl App {
         let step = InstallStep::Place { from: PlaceFrom::Manual(Box::new(manual)), source };
         self.spawn_install(name.clone(), step, move || {
             // place_manual checks again that the folder is free: something may have made it since.
-            InstallDone::Placed(crate::fomod::place_manual(&mods, &name, &data, &tree), None)
+            let version = crate::fomod::package_version(&data);
+            InstallDone::Placed(crate::fomod::place_manual(&mods, &name, &data, &tree), version, None)
         });
     }
 

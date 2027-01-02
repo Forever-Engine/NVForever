@@ -590,6 +590,8 @@ pub struct App {
     /// Which mod's note is open.
     mod_note_for: Option<String>,
     mod_note: String,
+    mod_version: String,
+    mod_category: String,
     /// An install held until the loose-file clash list has been read.
     held: Option<HeldInstall>,
     /// An archive with more than one folder that could be the mod.
@@ -1250,6 +1252,8 @@ impl App {
             install_ready: None,
             mod_note_for: None,
             mod_note: String::new(),
+            mod_version: String::new(),
+            mod_category: String::new(),
             held: None,
             root_ask: None,
             install_source: None,
@@ -5052,8 +5056,9 @@ impl App {
         let label = name.clone();
         let step = InstallStep::Place { from: PlaceFrom::Quick, source };
         self.spawn_install(label, step, move || {
+            let version = mods::meta_ini::install_version(&mods, &name, &from);
             let placed = crate::fomod::replace_tree(&mods, &name, &from, &recycle);
-            InstallDone::Placed(placed, crate::fomod::discard_checked(&temp).err())
+            InstallDone::Placed(placed, version, crate::fomod::discard_checked(&temp).err())
         });
         Ok(())
     }
@@ -5070,8 +5075,9 @@ impl App {
         let label = plan.name.clone();
         let step = InstallStep::Place { from: PlaceFrom::Quick, source };
         self.spawn_install(label, step, move || {
+            let version = mods::meta_ini::install_version(&mods, &plan.name, &plan.root);
             let placed = crate::fomod::replace_plan(&mods, &plan, &recycle);
-            InstallDone::Placed(placed, crate::fomod::discard_checked(&plan.temp).err())
+            InstallDone::Placed(placed, version, crate::fomod::discard_checked(&plan.temp).err())
         });
         Ok(())
     }

@@ -2,7 +2,7 @@
 //! launcher window gets focus back (#8196). The scan reads files and changes nothing; the page
 //! takes its result on the UI thread, so the list on screen stays until the new one is ready.
 
-use super::{clash_notes, conflict_counts, data_plugin_files, loose_plugin_files, mod_file_keys_cancellable, top_level_names, App, Clash, ModRow, Page};
+use super::{clash_notes, conflict_counts, data_plugin_files, loose_plugin_files, mod_file_keys_cancellable, mods, top_level_names, App, Clash, ModRow, Page};
 use crate::mod_select::ModSelection;
 use fnv_install::{guard_write, plugins, write_whole, EngineHome, GameInstall};
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -406,8 +406,9 @@ fn read_folder_cancellable(home: &EngineHome, mods: &std::path::Path, name: &str
     }
     let top_level = top_level_names(&folder);
     let kind = if folder.is_symlink() { "linked" } else { crate::modlist::folder_type(&files, &top_level) };
-    let note = std::fs::read_to_string(home.root.join("mod-meta").join(name).join("note.txt")).unwrap_or_default();
-    let source = source_line(home, name);
+    let metadata = mods::meta_ini::load(home, name).unwrap_or_default();
+    let note = mods::meta_ini::note(home, name, &metadata);
+    let source = source_line(home, name, &metadata);
     let mut plugin_paths = plugins::plugins_in_tree(&folder);
     let mut stamped: Vec<(String, (u64, Option<std::time::SystemTime>))> = plugin_paths.iter().map(|(n, p)| (n.clone(), file_stamp(p))).collect();
     stamped.sort();
@@ -459,16 +460,18 @@ fn read_folders_with_progress(home: &EngineHome, mods: &std::path::Path, names: 
 }
 
 /// A mod's install source as the table's tooltip shows it.
-pub(super) fn source_line(home: &EngineHome, name: &str) -> Option<String> {
+pub(super) fn source_line(home: &EngineHome, name: &str, metadata: &str) -> Option<String> {
     if App::one_name(name).is_err() {
         return None;
     }
-    let text = std::fs::read_to_string(home.root.join("mod-meta").join(name).join("source.txt")).ok()?;
+    let text = std::fs::read_to_string(home.root.join("mod-meta").join(name).join("source.txt")).unwrap_or_default();
     let mut lines = text.lines();
-    let file = lines.next()?;
+    let legacy = lines.next();
+    let installation = mods::meta_ini::value(metadata, "installationFile");
+    let file = installation.as_deref().or(legacy)?;
     let when = lines.next().unwrap_or("");
     let file = std::path::Path::new(file).file_name().and_then(|n| n.to_str()).unwrap_or(file);
-    Some(format!("from {file} · {when}"))
+    Some(if when.is_empty() { format!("from {file}") } else { format!("from {file} · {when}") })
 }
 
 /// Adds the folders `found` that no row names, at the bottom (`on` or off), and takes the

@@ -7,6 +7,7 @@ mod filters;
 mod install;
 mod jobs;
 mod list;
+pub(super) mod meta_ini;
 mod plugins;
 mod profiles;
 mod tabs;
@@ -303,10 +304,17 @@ impl App {
         let Some(name) = self.mod_note_for.clone() else { return };
         ui.horizontal(|ui| {
             ui.label(RichText::new(format!("Note for {name}")).small().color(theme::p().weak));
-            ui.add(theme::text_line(&mut self.mod_note).desired_width((ui.available_width() - 140.0).max(80.0)));
-            if ui.add(theme::button(theme::Kind::Regular, "Save note")).clicked() {
-                self.save_mod_note();
-            }
+            ui.add_enabled_ui(!meta_ini::read_only(), |ui| {
+                ui.label("Version");
+                ui.add(theme::text_line(&mut self.mod_version).desired_width(85.0));
+                ui.label("Category");
+                ui.add(theme::text_line(&mut self.mod_category).desired_width(70.0));
+                ui.label("Note");
+                ui.add(theme::text_line(&mut self.mod_note).desired_width((ui.available_width() - 140.0).max(80.0)));
+                if ui.add(theme::button(theme::Kind::Regular, "Save")).clicked() {
+                    self.save_mod_note();
+                }
+            });
             if ui.add(theme::button(theme::Kind::Regular, "Close")).clicked() {
                 self.mod_note_for = None;
             }
@@ -319,13 +327,6 @@ impl App {
 
 
 
-
-    pub(super) fn mod_note_path(&self, name: &str) -> Option<PathBuf> {
-        if Self::one_name(name).is_err() {
-            return None;
-        }
-        Some(self.home.as_ref()?.root.join("mod-meta").join(name).join("note.txt"))
-    }
 
     /// The Tags window of a mod: its tags as typed, and what its files suggest in grey.
     pub(super) fn mod_tags_row(&mut self, ui: &mut egui::Ui) {
@@ -404,18 +405,16 @@ impl App {
 
     pub(super) fn save_mod_note(&mut self) {
         let Some(name) = self.mod_note_for.clone() else { return };
-        let Some(path) = self.mod_note_path(&name) else { return };
-        if let Some(parent) = path.parent() {
-            let _ = std::fs::create_dir_all(parent);
-        }
-        match std::fs::write(&path, &self.mod_note) {
+        let Some(home) = &self.home else { return };
+        let updates = [("notes", self.mod_note.as_str()), ("version", &self.mod_version), ("category", &self.mod_category)];
+        match meta_ini::write_general_keys(home, self.game().as_ref(), &name, &updates, meta_ini::read_only()) {
             Ok(()) => {
                 // The search reads the cached note, so it sees this one without another scan.
                 self.mod_notes.insert(name.clone(), self.mod_note.clone());
                 self.row_cache_dirty = true;
-                self.message = Some((format!("Note saved for {name}. It is kept by the launcher, not inside the mod."), false));
+                self.message = Some((format!("Metadata saved for {name}."), false));
             }
-            Err(e) => self.message = Some((format!("{}: {e}", path.display()), true)),
+            Err(e) => self.message = Some((format!("Could not save meta.ini for {name}: {e}"), true)),
         }
     }
 

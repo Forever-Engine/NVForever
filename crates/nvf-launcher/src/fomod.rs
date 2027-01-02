@@ -1859,6 +1859,21 @@ fn fomod_script(dir: &Path) -> Option<PathBuf> {
     None
 }
 
+/// A module name is a display title. Use only explicit version fields.
+pub fn package_version(root: &Path) -> Option<String> {
+    let folder = ci_child(root, "fomod")?;
+    for file in ["info.xml", "ModuleConfig.xml"] {
+        let Some(path) = ci_child(&folder, file) else { continue };
+        bounded(root, &path).ok()?;
+        let Some(xml) = read_xml(&path).ok().and_then(|s| parse_xml(&s).ok()) else { continue };
+        let version = find_el(&xml, "Version").map(|el| el.text.as_str()).or_else(|| attr(find_el(&xml, "moduleName")?, "version"));
+        if let Some(v) = version.map(str::trim).filter(|v| !v.is_empty()) {
+            return Some(v.to_string());
+        }
+    }
+    None
+}
+
 fn find_config(dir: &Path) -> Option<PathBuf> {
     let mut roots = vec![dir.to_path_buf()];
     roots.extend(subdirs(dir));

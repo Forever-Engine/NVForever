@@ -1,5 +1,6 @@
 //! Mods page left-pane mod list, row actions, separators, drag-and-drop, and list helpers (`#7235` X1b).
 
+use super::meta_ini;
 use super::super::*;
 
 /// A small warning triangle, painted, so no font has to carry the sign.
@@ -864,7 +865,17 @@ impl App {
             }
             ModAct::Note(index) => {
                 if let Some(name) = self.mod_rows.get(index).filter(|r| !r.separator).map(|r| r.name.clone()) {
-                    self.mod_note = self.mod_note_path(&name).and_then(|p| std::fs::read_to_string(p).ok()).unwrap_or_default();
+                    let Some(home) = &self.home else { return };
+                    let text = match meta_ini::load(home, &name) {
+                        Ok(text) => text,
+                        Err(e) => {
+                            self.message = Some((format!("Could not read meta.ini for {name}: {e}"), true));
+                            return;
+                        }
+                    };
+                    self.mod_note = meta_ini::note(home, &name, &text);
+                    self.mod_version = meta_ini::value(&text, "version").unwrap_or_default();
+                    self.mod_category = meta_ini::value(&text, "category").unwrap_or_default();
                     self.mod_note_for = Some(name);
                 }
             }
