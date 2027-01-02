@@ -1902,7 +1902,7 @@ impl App {
         ui.label(RichText::new(COOP_ABOUT).color(theme::p().weak));
         ui.add_space(8.0);
         let running = self.child.is_some() || self.bench.is_some();
-        ui.add_enabled_ui(self.exe.is_some() && !running, |ui| {
+        ui.add_enabled_ui(self.exe.is_some() && !running && !self.install_running(), |ui| {
             if big_button(ui, "Play Co-Op", "the main menu: then host or join", true, 58.0).clicked() {
                 self.start_coop(ui.ctx());
             }
@@ -2068,7 +2068,7 @@ impl App {
         }
         let ttw = self.ttw_benchmark();
         let suites = crate::bench::suites(ttw);
-        let busy = self.child.is_some() || self.bench.is_some();
+        let busy = self.child.is_some() || self.bench.is_some() || self.install_running();
         skin_paint::heading(ui, "Benchmark");
         ui.label(RichText::new(BENCH_ABOUT).color(theme::p().weak));
         ui.add_space(8.0);
@@ -2254,6 +2254,13 @@ impl eframe::App for App {
         self.poll_news();
         self.poll_keeps(ctx);
         self.poll_install(ctx);
+        // Receive results even off the Code Mods page or while waiting to quit.
+        if self.code_mods.poll_background() {
+            ctx.request_repaint();
+        }
+        if self.code_mods.install_running() {
+            ctx.request_repaint_after(Duration::from_millis(100));
+        }
         self.auto_refresh(ctx);
         #[cfg(windows)]
         self.poll_ffx();
@@ -2352,6 +2359,7 @@ impl eframe::App for App {
             }
             Page::Mods => self.mods_page(ui),
             Page::CodeMods => {
+                self.code_mods.set_mod_install_running(self.install_job.is_some());
                 self.code_mods.page(ui, self.home.as_ref(), &self.ini_text);
                 // Read again for its text only: `reload_ini` would drop unsaved settings.
                 if self.code_mods.take_ini_changed() {
@@ -2822,11 +2830,11 @@ impl App {
                         let (title, sub, start) = match &self.newest {
                             _ if running && self.bench.is_some() => ("Benchmarking…".to_string(), "the benchmark window is open".to_string(), None),
                             _ if running => ("Running…".to_string(), "the game is open".to_string(), None),
-                            _ if self.install_job.is_some() => ("Installing…".to_string(), "play when the install ends".to_string(), None),
+                            _ if self.install_running() => ("Installing…".to_string(), "play when the install ends".to_string(), None),
                             Some(s) => ("Continue".to_string(), format!("{} · {}", s.name, s.detail), Some(Start::Load(s.path.clone()))),
                             None => ("Play".to_string(), "new game from the main menu".to_string(), Some(Start::MainMenu)),
                         };
-                        let ready = !running && self.install_job.is_none();
+                        let ready = !running && !self.install_running();
                         let (coop, menu) = (self.exe.is_some() && ready, self.newest.is_some() && ready);
                         // A style's higher bar would push the buttons out of a narrow window.
                         let bar_h = if style_h.is_some() {
@@ -2837,7 +2845,10 @@ impl App {
                         } else {
                             bar_h
                         };
-                        if big_button(ui, &title, &sub, true, bar_h).clicked() {
+                        let play = big_button(ui, &title, &sub, true, bar_h);
+                        if let Some(summary) = self.code_mods.install_summary() {
+                            play.on_hover_text(summary);
+                        } else if play.clicked() {
                             if let Some(s) = start {
                                 self.start(ctx, s);
                             }
@@ -6011,15 +6022,15 @@ impl App {
         }
     }
 
-    /// Asks before the window closes while a Downloads copy runs (`keep_download`). The install
-    /// itself is done; quitting only loses the kept copy. The player's question goes away by
-    /// itself when the copies end; a held own close (`close_self`) then closes the window.
+    /// Confirm an interrupted copy or install. Wait for install cleanup before closing.
     fn keep_quit_window(&mut self, ctx: &egui::Context) {
         // Quit anyway during an install: the window closes once the install has stopped (an
         // unpack waits at most QUIT_UNPACK_WAIT; a copy until its undo is done).
         if let Some(at) = self.install_quitting {
             let unpacking = self.install_job.as_ref().is_some_and(|job| !matches!(job.step, InstallStep::Place { .. }));
-            if self.install_job.is_none() || (unpacking && at.elapsed() >= QUIT_UNPACK_WAIT) {
+            // Only the ordinary archive unpacker can time out. The Code Mod worker
+            // owns staging and the home lock until its result arrives.
+            if !self.code_mods.install_running() && (self.install_job.is_none() || (unpacking && at.elapsed() >= QUIT_UNPACK_WAIT)) {
                 self.install_quitting = None;
                 self.drop_pending_install();
                 self.keep_quit_ok = true;
@@ -6047,7 +6058,11 @@ impl App {
             return;
         }
         let installing = self.install_running();
+        let code_summary = self.code_mods.install_summary();
         let progress = |ui: &mut egui::Ui, jobs: &[KeepJob], install: Option<&InstallJob>| {
+            if let Some(summary) = &code_summary {
+                ui.label(RichText::new(summary).small().color(theme::p().weak));
+            }
             if let Some(job) = install {
                 let (done, total) = (job.progress.done.load(Ordering::Relaxed), job.progress.total.load(Ordering::Relaxed));
                 let how = if total > 0 { format!("{:.0}%", done.min(total) as f64 * 100.0 / total as f64) } else { "under way".into() };
@@ -6062,7 +6077,9 @@ impl App {
             (true, false) => ("An install is still running", "An install is still running. A copy of an archive into Downloads is too."),
             _ => ("A copy is still running", "A copy into Downloads is still running."),
         };
-        let lost = if installing {
+        let lost = if code_summary.is_some() {
+            "The launcher asks the Code Mod installer to stop and waits for cleanup before closing."
+        } else if installing {
             "The install is stopped first: what it copied into the mods folder is removed, and a mod it was replacing is put back. A partly unpacked copy may stay in the system's temporary folder."
         } else {
             "The mod stays installed. Its archive is not kept in Downloads, and a partly copied file is left in the downloads folder."
@@ -6140,16 +6157,15 @@ impl App {
         if quit {
             self.keep_quit_ask = false;
             self.own_close = None;
-            match &self.install_job {
-                // The install is stopped first; the window closes once it has (see the top).
-                Some(job) => {
+            if installing {
+                if let Some(job) = &self.install_job {
                     job.progress.stop.store(true, Ordering::Relaxed);
-                    self.install_quitting = Some(std::time::Instant::now());
                 }
-                None => {
-                    self.keep_quit_ok = true;
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-                }
+                self.code_mods.stop_install();
+                self.install_quitting = Some(std::time::Instant::now());
+            } else {
+                self.keep_quit_ok = true;
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             }
         }
     }
@@ -7304,7 +7320,7 @@ impl App {
 
     /// An install step running off the UI thread.
     fn install_running(&self) -> bool {
-        self.install_job.is_some()
+        self.install_job.is_some() || self.code_mods.install_running()
     }
 
     /// An install is under way: running, or waiting for the player (Quick Install, the wizard,
@@ -7335,7 +7351,6 @@ impl App {
     fn poll_install(&mut self, ctx: &egui::Context) {
         use std::sync::mpsc::TryRecvError;
         let Some(job) = &self.install_job else {
-            self.install_quitting = None;
             return;
         };
         let done = match job.rx.try_recv() {

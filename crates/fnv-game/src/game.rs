@@ -5004,6 +5004,9 @@ pub struct Session {
     perk_edits: std::collections::HashMap<FormId, crate::data::PerkDef>,
     /// Session-only `SetRadius` reference overrides (`LutanaState::ref_radius`).
     ref_radius: std::collections::HashMap<FormId, f32>,
+    /// The recipes scripts changed (`LutanaState::recipes`, `LutanaState::recipe_levels`).
+    recipes: std::collections::HashMap<FormId, crate::crafting::RecipeDef>,
+    recipe_levels: std::collections::HashMap<FormId, u32>,
     /// Session-only `SetRadiationExtraData` overrides (`ShowOffState::radiation`).
     radiation: std::collections::HashMap<FormId, f32>,
     /// Session-only `SetPasswordNote` overrides by `TERM` base (`Terminals::password_notes`).
@@ -5867,7 +5870,10 @@ impl<'a> Game<'a> {
             // never see those temporary changes as the host player's.
             let borrowed = self.party.terminal_unit.is_some() || self.party.terminal_staging;
             let event = match kind {
-                EventKind::ItemAdded { to: FormId::PLAYER_REF, .. } | EventKind::ItemRemoved { from: FormId::PLAYER_REF, .. } if borrowed => None,
+                // The temporary inventory belongs to the acting guest. Its own
+                // game emits these events when it applies the reply.
+                EventKind::ItemAdded { to: FormId::PLAYER_REF, .. }
+                | EventKind::ItemRemoved { from: FormId::PLAYER_REF, .. } if borrowed || self.party.acting.is_some() => None,
                 EventKind::ItemAdded { to, item, count, .. } if count > 0 =>
                     Some(ModEvent::Item { holder: to, item, count, from: None }),
                 EventKind::ItemRemoved { from, item, count, .. } if count > 0 =>
@@ -8226,6 +8232,16 @@ impl<'a> Game<'a> {
             .cloned()
             .collect();
         let (jip_registrars, jip_seq) = self.jip.take_session_registrars(&jip_handlers, &main_loop);
+        // Changed recipes are kept at a load within one process [design]: a script that changes
+        // them once (GetGameRestarted, `restarted_seen`) does not run again there. A load during
+        // play starts a new process, which does not get them (`run_edits` has no recipes yet).
+        // One that names a form of the old game only (a runtime clone) goes with it.
+        let lasting = |id: &FormId| (id.0 >> 24) != 0xFF && !crate::ext_state::nvse_data::is_clone_alias(*id);
+        session.recipes = self.other.lutana.recipes.iter()
+            .filter(|(_, r)| r.ingredients.iter().chain(&r.outputs).all(|(i, _)| lasting(i)))
+            .map(|(&id, r)| (id, r.clone()))
+            .collect();
+        session.recipe_levels = self.other.lutana.recipe_levels.iter().filter(|(id, _)| session.recipes.contains_key(id)).map(|(&id, &l)| (id, l)).collect();
         let pp = self.pp_take_session();
         session.drivables_horses = std::mem::take(&mut self.other.drivables.horses);
         let sr_registered = self.sr.take_registered();
@@ -8355,6 +8371,8 @@ impl<'a> Game<'a> {
         self.other.jip6.destruction = s.destruction;
         self.lu3.perk_edits = s.perk_edits;
         self.other.lutana.ref_radius = s.ref_radius;
+        self.other.lutana.recipes = s.recipes;
+        self.other.lutana.recipe_levels = s.recipe_levels;
         self.showoff.radiation = s.radiation;
         self.terminals.password_notes = s.terminal_password_notes;
         self.other.drivables.encounters = s.drivables_encounters.for_world(&self.world);
@@ -8550,7 +8568,7 @@ impl<'a> Game<'a> {
             // (script-language.md, Title-start MenuMode group 4).
             return (self.start_frames && want.num() == f64::from(menus::TITLE) && subject.num() == f64::from(menus::START))
                 || menus::answers(want.num() as u16, subject.num() as u16)
-                || (subject.num() == f64::from(menus::MESSAGE)
+                || (!self.party.menu.reading_button && subject.num() == f64::from(menus::MESSAGE)
                     && self.pipboy_under_message().is_some_and(|code| menus::answers(want.num() as u16, code)));
         }
         match (want.as_form(), subject.as_form()) {
@@ -9306,6 +9324,10 @@ impl<'a> Game<'a> {
             }
             // Not placed by the engine yet (`Game::scripts_held`).
             if self.scripts_held.contains(&r) {
+                continue;
+            }
+            // Its box or talk is up on a guest's screen (`crate::coop_party_use`).
+            if !in_menu && self.party_use_holds(r) {
                 continue;
             }
             let Some(script) = self.ref_script(r) else { continue };
@@ -10090,7 +10112,9 @@ impl<'a> Game<'a> {
         let serial = self.unread_box_replies.iter()
             .find(|(_, reply)| reply.owner.as_deref().is_none_or(|name| name == owner))
             .map(|(&serial, _)| serial);
-        if let Some(serial) = serial {
+        // Only the local player owns the queued replies. A guest's
+        // pressed button is in the temporary message_box below.
+        if let Some(serial) = serial.filter(|_| self.party.acting.is_none()) {
             return self.unread_box_replies.remove(&serial).map(|reply| reply.button);
         }
         let boxed = self.message_box.as_ref().filter(|b| b.owner.as_deref().is_none_or(|name| name == owner))?;
@@ -11788,6 +11812,10 @@ impl<'a> Game<'a> {
                 let by_guest = self.coop_guest && mode == ActMode::Hand && actor == FormId::PLAYER_REF;
                 let outer = std::mem::replace(&mut self.guest_hand_run, by_guest.then_some(target));
                 let ran = self.ref_event(target, event::ON_ACTIVATE, Some(Value::Ref(actor.0)), Some(actor));
+                // Only a block that actually ran can take over a guest's device.
+                if ran && actor == FormId::PLAYER_REF {
+                    self.party_host_used(target);
+                }
                 self.guest_hand_run = outer;
                 // A control panel's door opens from its GameMode block, which a guest's game
                 // does not run for a world reference (`crate::coop_services`).
@@ -13340,6 +13368,9 @@ impl<'a> Game<'a> {
     /// Trace each call and return this invocation's own result to its caller.
     pub(crate) fn dispatch_function(&mut self, ctx: &Ctx, args: &[ArgValue], seconds: Option<f64>) -> Result<Value, String> {
         if self.terminal_users_own(ctx, args) {
+            return Ok(Value::ZERO);
+        }
+        if self.party.menu.reading_button && crate::coop_party_menu::affects_host_body(ctx) {
             return Ok(Value::ZERO);
         }
         let data = self.data;
