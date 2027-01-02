@@ -475,11 +475,10 @@ fn is_hand_edited(path: &Path) -> std::io::Result<bool> {
     let prefix = prefix.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(prefix);
     for line in prefix.split_inclusive(|&byte| byte == b'\n') {
         let line = match line.strip_suffix(b"\n") {
-            Some(line) => line,
+            Some(line) => line.strip_suffix(b"\r").unwrap_or(line),
             None if truncated => return Ok(true),
             None => line,
         };
-        let line = line.strip_suffix(b"\r").unwrap_or(line);
         let Ok(text) = std::str::from_utf8(line) else {
             return Ok(true);
         };
@@ -739,6 +738,25 @@ mod tests {
         fs::write(&path, &original).unwrap();
         assert_eq!(sync_profile_initweaks(&dir, &[], None, false, true), Ok(Skipped));
         assert_eq!(fs::read(path).unwrap(), original);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn sync_protects_lone_cr_but_accepts_crlf_and_eof_after_header() {
+        let dir = test_dir();
+        let path = dir.join("initweaks.ini");
+        let mods = [dir.join("mod")];
+        fs::create_dir_all(mods[0].join("INI Tweaks")).unwrap();
+        fs::write(mods[0].join("INI Tweaks/a.ini"), "[Display]\nx=3").unwrap();
+        write_enabled_tweaks(&mods[0], &["a.ini".into()], None, false).unwrap();
+        for ending in ["\r\n", ""] {
+            fs::write(&path, format!("{GENERATED_HEADER}{ending}")).unwrap();
+            assert_eq!(sync_profile_initweaks(&dir, &mods, None, false, false), Ok(Written));
+        }
+        let original = format!("{GENERATED_HEADER}\r");
+        fs::write(&path, &original).unwrap();
+        assert_eq!(sync_profile_initweaks(&dir, &mods, None, false, false), Ok(NeedsConfirmHandEdited));
+        assert_eq!(fs::read(path).unwrap(), original.as_bytes());
         fs::remove_dir_all(dir).unwrap();
     }
 
