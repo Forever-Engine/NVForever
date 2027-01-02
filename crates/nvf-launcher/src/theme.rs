@@ -2048,6 +2048,13 @@ pub fn selectable_value<'a, V: PartialEq>(ui: &mut egui::Ui, current: &mut V, va
     r
 }
 
+/// Multiline editor for profile INI files.
+#[cfg(feature = "desktop")]
+#[allow(clippy::disallowed_methods)]
+pub fn ini_text(text: &mut String) -> egui::TextEdit<'_> {
+    egui::TextEdit::multiline(text).font(egui::TextStyle::Monospace).desired_width(f32::INFINITY).desired_rows(18)
+}
+
 /// A text box of the launcher in one line, with the frame of the style in use. Every one is made here,
 /// never with `egui::TextEdit` directly (`clippy.toml` refuses that). Without a style it draws the same.
 #[cfg(feature = "desktop")]
