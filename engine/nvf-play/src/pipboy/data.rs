@@ -2360,7 +2360,7 @@ fn take_input(st: &mut DataState, tab: usize, l: &Lists, game: &mut Game, input:
                 }
             }
             Act::Button(ButtonKind::ShowLocation) => show_location(st, tab, l, input),
-            Act::Button(k) => button(st, k),
+            Act::Button(k) => button(st, k, remember),
             Act::Bar(b) if tab == QUESTS || tab == NOTES => bar_act(st, b, pointer, &mut pane),
             Act::PaneTo(v) if tab == QUESTS || tab == NOTES => pane.drag += v - st.text_first,
             _ => {}
@@ -2908,13 +2908,15 @@ fn show_location(st: &mut DataState, tab: usize, l: &Lists, input: &mut Input) {
     input.pip_out.write(PipBoyInput::Tab(WORLD));
 }
 
-fn button(st: &mut DataState, k: ButtonKind) {
+fn button(st: &mut DataState, k: ButtonKind, remember: bool) {
     match k {
         ButtonKind::NotesFilter => {
             st.notes_of_active = !st.notes_of_active;
             st.sel[NOTES] = 0;
             st.first[NOTES] = 0;
-            st.manual_list[NOTES] = None;
+            if remember {
+                st.manual_list[NOTES] = None;
+            }
         }
         // With the quest list, in the acts' loop ([`show_location`]).
         ButtonKind::ShowLocation => {}
@@ -2922,7 +2924,9 @@ fn button(st: &mut DataState, k: ButtonKind) {
             st.challenges = !st.challenges;
             st.sel[NOTES] = 0;
             st.first[NOTES] = 0;
-            st.manual_list[NOTES] = None;
+            if remember {
+                st.manual_list[NOTES] = None;
+            }
             st.text_first = 0.0;
             info!("pipboy data: {} shown", if st.challenges { "challenges" } else { "notes" });
         }
@@ -6126,6 +6130,22 @@ mod tests {
         w.resource_mut::<DataState>().acts.push(Act::Button(ButtonKind::NotesFilter));
         w.run_system_once(prepare).unwrap();
         assert_eq!(w.resource::<DataState>().acts.len(), 1);
+    }
+
+    #[test]
+    fn notes_buttons_only_clear_manual_scroll_when_remembering() {
+        let mut st = DataState::default();
+        st.manual_list[NOTES] = Some(2);
+        button(&mut st, ButtonKind::NotesFilter, false);
+        assert_eq!(st.manual_list[NOTES], Some(2));
+        button(&mut st, ButtonKind::Challenges, false);
+        assert_eq!(st.manual_list[NOTES], Some(2));
+
+        button(&mut st, ButtonKind::NotesFilter, true);
+        assert_eq!(st.manual_list[NOTES], None);
+        st.manual_list[NOTES] = Some(3);
+        button(&mut st, ButtonKind::Challenges, true);
+        assert_eq!(st.manual_list[NOTES], None);
     }
 
     /// An act of the page drawn from the file names its record: taken, it is the act on that

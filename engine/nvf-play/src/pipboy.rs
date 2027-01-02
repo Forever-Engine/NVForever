@@ -361,7 +361,7 @@ pub const SETTING_KEY: &str = "UsePipBoy";
 
 /// The Display › Interface setting Remember Pip-Boy scroll (`pipboy-remember-scroll`,
 /// off by default): on, keeps scroll positions across Items, Stats, Status and Data
-/// (including manual scrolls and Quests); off, keeps the original behaviour (with the
+/// (including manual scrolls and Quests); off, as without this setting (with the
 /// `tweak-remember-item-places` tweak still applying to Items) [design].
 #[derive(Resource, Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct RememberPipBoyScroll(pub bool);
@@ -963,7 +963,7 @@ impl Plugin for PipBoyPlugin {
                 key: REMEMBER_SCROLL_KEY,
                 group: crate::pause::GROUP_MENUS,
                 label: "Remember Pip-Boy scroll",
-                note: "On: keeps Status, Stats, Data (incl. Quests) and Items scroll places. Off: original behaviour; Remember Item List Places still applies to Items.",
+                note: "On: keeps Status, Stats, Data (incl. Quests) and Items scroll places. Off: as without this setting; Remember Item List Places still applies to Items.",
                 switches: "",
                 get: |w| w.resource::<RememberPipBoyScroll>().0,
                 set: |w, on| w.resource_mut::<RememberPipBoyScroll>().0 = on,

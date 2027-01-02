@@ -387,23 +387,33 @@ mod tests {
 
     #[test]
     fn pipboy_remember_scroll_restores_manual_weapons_scroll_and_resets_when_off() {
-        for (remember, stewie, expected) in [(false, false, 0), (true, false, 6), (false, true, 6)] {
+        for (remember, stewie, expected_closed, expected_model_scroll) in [
+            (false, false, Some(6), 0),
+            (true, false, None, 6),
+            (false, true, Some(6), 6),
+        ] {
             let mut app = weapons_app(18, remember, stewie);
             assert!(capture(&app, ScrollBy::Lines(6)).unwrap().apply(app.world_mut()));
             assert_eq!(app.world().resource::<ItemsScroll>().position(), Some(6));
             assert_eq!(app.world().resource::<ActiveMenu>().0.as_ref().unwrap().selected[Side::Player as usize], 0);
             app.update();
-            // Close Pip-Boy.
+            // Close Pip-Boy: only Remember Pip-Boy Scroll resets ItemsScroll on close;
+            // Off and legacy Remember Item List Places leave ItemsScroll untouched, matching main.
             app.world_mut().resource_mut::<ActiveMenu>().0 = None;
             app.world_mut().resource_mut::<PipBoy>().phase = super::super::Phase::Down;
             app.update();
-            assert_eq!(app.world().resource::<ItemsScroll>().position(), None);
+            assert_eq!(
+                app.world().resource::<ItemsScroll>().position(),
+                expected_closed,
+                "remember={remember} stewie={stewie}",
+            );
             // Reopen Pip-Boy on Weapons.
             reopen_weapons(&mut app);
             let active = app.world_mut().remove_resource::<ActiveMenu>().unwrap();
             let model = active.0.as_ref().unwrap();
+            assert_eq!(model.scroll[Side::Player as usize], expected_model_scroll, "remember={remember} stewie={stewie}");
             let first = app.world_mut().resource_mut::<ItemsScroll>().resolve(model, &[40.0; 18], 200.0);
-            assert_eq!(first, expected, "remember={remember} stewie={stewie}");
+            assert_eq!(first, 6, "remember={remember} stewie={stewie}");
             assert_eq!(model.selected[Side::Player as usize], 0);
             app.insert_resource(active);
         }

@@ -2972,10 +2972,10 @@ pub(crate) fn remember_item_places(
     // release then meet two rows; smoke pipboy-items-extras).
     let Some(m) = active.0.as_ref().filter(|m| m.mode == Mode::Inventory) else {
         *seen = None;
-        if let Some(mut scroll) = items_scroll.filter(|s| s.position().is_some()) {
+        if let Some(mut scroll) = items_scroll.filter(|s| scroll_memory.pages() && s.position().is_some()) {
             *scroll = crate::pipboy::scrollbar::ItemsScroll::default();
         }
-        if let Some(mut tiles) = inv_tiles.filter(|t| t.has_remembered_scroll()) {
+        if let Some(mut tiles) = inv_tiles.filter(|t| scroll_memory.items() && t.has_remembered_scroll()) {
             tiles.clear_remembered_scroll();
         }
         return;
@@ -3794,6 +3794,105 @@ mod tests {
         assert_eq!(p.place(Category::Weapons, 0), (0, 0));
         let v = serde_json::to_value(&p).expect("saved");
         assert_eq!(serde_json::from_value::<super::ItemPlaces>(v).expect("loaded"), p);
+    }
+
+    #[test]
+    fn remember_item_places_leaves_items_scroll_alone_when_off() {
+        use bevy::ecs::system::RunSystemOnce;
+        use crate::menu::model::{Category, Command, MenuModel, Side};
+        use crate::pipboy::scrollbar::ItemsScroll;
+        use fnv_sim::FormId;
+
+        let mut sim = crate::sim::test_world::sim(
+            (1..=12).map(|i| {
+                let mut base = crate::sim::test_world::item_base(0xF400 + i);
+                base.name = Some(format!("Item {i:02}"));
+                base
+            }).collect(),
+            vec![],
+        );
+        for i in 1..=12 {
+            sim.world.add_item(FormId::PLAYER_REF, FormId(0xF400 + i), 1).unwrap();
+        }
+        let mut model = MenuModel::open_inventory(&mut sim.world).unwrap();
+        model.apply(&mut sim.world, Command::SetCategory(Side::Player, Category::Aid));
+        let mut scroll = ItemsScroll::default();
+        scroll.resolve(&model, &[40.0; 12], 200.0);
+        assert_eq!(scroll.position(), Some(0));
+
+        let mut world = bevy::prelude::World::new();
+        world.insert_resource(crate::menu::ActiveMenu(None));
+        world.insert_resource(super::ItemPlaces::default());
+        world.insert_resource(scroll);
+        world.insert_resource(super::TweakSettings::default());
+        world.insert_resource(crate::pipboy::RememberPipBoyScroll(false));
+        world.run_system_once(super::remember_item_places).unwrap();
+        assert_eq!(world.resource::<ItemsScroll>().position(), Some(0));
+
+        // Legacy Remember Item List Places On with Remember Pip-Boy Scroll Off still
+        // leaves ItemsScroll alone on close, matching main.
+        world.resource_mut::<super::TweakSettings>().remember_item_places = true;
+        world.run_system_once(super::remember_item_places).unwrap();
+        assert_eq!(world.resource::<ItemsScroll>().position(), Some(0));
+
+        world.resource_mut::<crate::pipboy::RememberPipBoyScroll>().0 = true;
+        world.run_system_once(super::remember_item_places).unwrap();
+        assert_eq!(world.resource::<ItemsScroll>().position(), None);
+    }
+
+    #[test]
+    fn remember_item_places_legacy_tweak_preserves_items_scroll_across_close_open() {
+        use crate::menu::model::{Category, Command, MenuModel, Side};
+        use crate::pipboy::scrollbar::ItemsScroll;
+        use fnv_sim::FormId;
+
+        let mut sim = crate::sim::test_world::sim(
+            (1..=12).map(|i| {
+                let mut base = crate::sim::test_world::item_base(0xF420 + i);
+                base.name = Some(format!("Aid {i:02}"));
+                base
+            }).collect(),
+            vec![],
+        );
+        for i in 1..=12 {
+            sim.world.add_item(FormId::PLAYER_REF, FormId(0xF420 + i), 1).unwrap();
+        }
+        let mut model = MenuModel::open_inventory(&mut sim.world).unwrap();
+        model.apply(&mut sim.world, Command::SetCategory(Side::Player, Category::Aid));
+        model.scroll[Side::Player as usize] = 4;
+        let mut scroll = ItemsScroll::default();
+        assert_eq!(scroll.resolve(&model, &[40.0; 12], 200.0), 4);
+        assert_eq!(scroll.position(), Some(4));
+
+        let mut app = bevy::prelude::App::new();
+        app.insert_resource(crate::menu::ActiveMenu(Some(model)))
+            .insert_resource(super::ItemPlaces::default())
+            .insert_resource(scroll)
+            .insert_resource(super::TweakSettings { remember_item_places: true, ..Default::default() })
+            .insert_resource(crate::pipboy::RememberPipBoyScroll(false))
+            .add_systems(bevy::prelude::Update, super::remember_item_places);
+        // Open: first tick restores (0, 0), second tick records the manual scroll offset.
+        app.update();
+        app.update();
+        assert_eq!(app.world().resource::<ItemsScroll>().position(), Some(4));
+
+        // Close inventory: with Remember Pip-Boy Scroll Off and legacy Remember Item List
+        // Places On, ItemsScroll must remain untouched (matching main).
+        app.world_mut().resource_mut::<crate::menu::ActiveMenu>().0 = None;
+        app.update();
+        assert_eq!(app.world().resource::<ItemsScroll>().position(), Some(4));
+
+        // Reopen inventory: ItemsScroll stays intact and resolves the preserved offset.
+        let mut reopened = MenuModel::open_inventory(&mut sim.world).unwrap();
+        reopened.apply(&mut sim.world, Command::SetCategory(Side::Player, Category::Aid));
+        app.world_mut().resource_mut::<crate::menu::ActiveMenu>().0 = Some(reopened);
+        app.update();
+        assert_eq!(app.world().resource::<ItemsScroll>().position(), Some(4));
+        let active = app.world_mut().remove_resource::<crate::menu::ActiveMenu>().unwrap();
+        let reopened_model = active.0.as_ref().unwrap();
+        assert_eq!(reopened_model.scroll[Side::Player as usize], 4);
+        let first = app.world_mut().resource_mut::<ItemsScroll>().resolve(reopened_model, &[40.0; 12], 200.0);
+        assert_eq!(first, 4);
     }
 
     use super::*;

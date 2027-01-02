@@ -996,9 +996,9 @@ The [Android settings supplement](settings-reference-android.md) covers the mobi
 
 ### `pipboy-remember-scroll`: Remember Pip-Boy scroll
 
-- On the page: On: keeps Status, Stats, Data (incl. Quests) and Items scroll places. Off:
-  original behaviour; Remember Item List Places still applies to Items.
-- In full: Off by default (original Pip-Boy behaviour unchanged: Stats tabs other than
+- On the page: On: keeps Status, Stats, Data (incl. Quests) and Items scroll places. Off: as
+  without this setting; Remember Item List Places still applies to Items.
+- In full: Off by default (as without this setting: Stats tabs other than
   Status/EFF and Data lists already keep their place across closing and reopening, Status/EFF
   resets to the top, Quests jumps to the active quest on open, and Items follows the
   `Remember Item List Places` tweak, `tweak-remember-item-places`, when enabled). On: keeps

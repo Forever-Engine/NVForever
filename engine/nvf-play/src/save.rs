@@ -1814,23 +1814,25 @@ fn apply_engine(world: &mut World) {
     crate::pipboy::data::DataState::restore_quest_order(world, Vec::new());
     // Clear Pip-Boy scroll memory before save hooks run so older saves start cleanly at
     // the top while saves carrying `item_places` restore them via `ITEM_PLACES_SAVE_HOOK`.
-    if let Some(mut places) = world.get_resource_mut::<crate::tweaks::ItemPlaces>() {
-        *places = Default::default();
-    }
-    if let Some(mut scroll) = world.get_resource_mut::<crate::pipboy::scrollbar::ItemsScroll>() {
-        *scroll = Default::default();
-    }
-    if let Some(mut stats) = world.get_resource_mut::<crate::pipboy::stats::StatsView>() {
-        stats.reset_scroll();
-    }
-    if let Some(mut data) = world.get_resource_mut::<crate::pipboy::data::DataState>() {
-        data.reset_scroll();
-    }
-    if let Some(mut tiles) = world.get_resource_mut::<crate::tiles::inventory_menu::InventoryTiles>() {
-        tiles.reset_scroll();
-    }
-    if let Some(mut tiles) = world.get_resource_mut::<crate::tiles::map_menu::MapTiles>() {
-        tiles.reset_scroll();
+    if crate::pipboy::remember_page_scroll(world.get_resource::<crate::pipboy::RememberPipBoyScroll>()) {
+        if let Some(mut places) = world.get_resource_mut::<crate::tweaks::ItemPlaces>() {
+            *places = Default::default();
+        }
+        if let Some(mut scroll) = world.get_resource_mut::<crate::pipboy::scrollbar::ItemsScroll>() {
+            *scroll = Default::default();
+        }
+        if let Some(mut stats) = world.get_resource_mut::<crate::pipboy::stats::StatsView>() {
+            stats.reset_scroll();
+        }
+        if let Some(mut data) = world.get_resource_mut::<crate::pipboy::data::DataState>() {
+            data.reset_scroll();
+        }
+        if let Some(mut tiles) = world.get_resource_mut::<crate::tiles::inventory_menu::InventoryTiles>() {
+            tiles.reset_scroll();
+        }
+        if let Some(mut tiles) = world.get_resource_mut::<crate::tiles::map_menu::MapTiles>() {
+            tiles.reset_scroll();
+        }
     }
     let hooks = world.resource::<SaveHooks>().0.clone();
     for h in hooks {
@@ -2910,6 +2912,32 @@ mod tests {
         step.grounded = true;
         step.landed_speed = Some(100.0);
         assert_eq!(falls.step(character.id, start, &step, physics.params.dt), Some((900.0, 0.0)));
+    }
+
+    #[test]
+    fn pipboy_scroll_reset_on_load_respects_setting() {
+        use crate::menu::model::Category;
+        let mut places = crate::tweaks::ItemPlaces::default();
+        places.keep(Category::Aid, 5, 3);
+        let mut stats = crate::pipboy::stats::StatsView::default();
+        stats.top = [4, 2, 0, 0, 0];
+
+        // Off: preserves existing ItemPlaces (for ITEM_PLACES_SAVE_HOOK on saves lacking it)
+        // and leaves StatsView untouched, matching main.
+        let mut world = World::new();
+        world.insert_resource(ScriptState::over_no_plugins());
+        world.insert_resource(crate::pipboy::RememberPipBoyScroll(false));
+        world.insert_resource(places);
+        world.insert_resource(stats);
+        restore_engine_for_test(&mut world);
+        assert_eq!(world.resource::<crate::tweaks::ItemPlaces>().place(Category::Aid, 20), (5, 3));
+        assert_eq!(world.resource::<crate::pipboy::stats::StatsView>().top, [4, 2, 0, 0, 0]);
+
+        // On: clears scroll state before SaveHooks run.
+        world.resource_mut::<crate::pipboy::RememberPipBoyScroll>().0 = true;
+        restore_engine_for_test(&mut world);
+        assert_eq!(world.resource::<crate::tweaks::ItemPlaces>().place(Category::Aid, 20), (0, 0));
+        assert_eq!(world.resource::<crate::pipboy::stats::StatsView>().top, [0; 5]);
     }
 
     /// A restore refused late leaves no runtime: the engine part stays unapplied, its
