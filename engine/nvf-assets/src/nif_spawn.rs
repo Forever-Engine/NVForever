@@ -1773,9 +1773,9 @@ pub const BLEND_DEPTH_CUT: f32 = 0.05;
 /// shader asks for it). Such a shape without an environment map has its solid core at all
 /// times where it is placed (nvforever `solid_cores.rs`, #4290), which fixes the same order;
 /// one with an environment map has none for a texture this rule takes (its glass with thin solid
-/// parts does, #10908), and an actor's parts (a weapon in the hands,
-/// first-person ones) have none at all, so this rule holds for the environment-mapped ones
-/// wherever they are drawn. Survey: docs/spec-notes/nif.md "Solid shapes that blend".
+/// parts does, #10908), so this rule holds for the environment-mapped ones wherever they are
+/// drawn. An actor's parts and the weapons in the hands have a core besides ([`worn_core`]): the
+/// depth written here is not in the depth prepass (#11294). Survey: docs/spec-notes/nif.md "Solid shapes that blend".
 pub(crate) fn blend_writes_depth(props: &Props, cut: Option<f32>, alpha_mode: AlphaMode, solid: impl FnOnce() -> crate::texture::SolidTexels) -> bool {
     solid_core_rules(props, cut, alpha_mode) && props.env.is_some() && solid() == crate::texture::SolidTexels::Whole
 }

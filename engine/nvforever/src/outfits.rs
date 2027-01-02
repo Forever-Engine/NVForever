@@ -878,7 +878,7 @@ pub(crate) mod tests {
     }
 
     /// [`spawn_fixture_as`] with what the actor carries and files of the test's own.
-    fn spawn_fixture_with(dead: bool, inventory: Inventory, add_files: impl FnOnce(&std::path::Path), change: impl FnOnce(&mut ActorWorld)) -> (App, Entity, TestFiles) {
+    pub(crate) fn spawn_fixture_with(dead: bool, inventory: Inventory, add_files: impl FnOnce(&std::path::Path), change: impl FnOnce(&mut ActorWorld)) -> (App, Entity, TestFiles) {
         let (mut app, dir) = asset_fixture_with(add_files);
         change(&mut app.world_mut().resource_mut::<ActorWorld>());
         let forms: &'static fnv_sim::FormStore = Box::leak(Box::new(actor_forms(vec![])));

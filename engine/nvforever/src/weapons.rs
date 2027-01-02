@@ -9,6 +9,8 @@ use bevy::prelude::*;
 use fnv_actor::weapon::{clip_path, mount_bones, power_armor_clip, sneak_clip_path, EquipClip, StanceFacts, WeaponAnim};
 use nvf_assets::actor::{bind_clip, ClipSource, PreparedPart, PreparedSkeleton, SpawnedActor};
 use nvf_assets::anim_play::{BlendPlayer, BoundClip, Layer};
+use nvf_assets::material_anim::StoredLook;
+use nvf_assets::NifMaterial;
 use nvf_play::combat::WeaponBroken;
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
@@ -623,6 +625,8 @@ pub fn drop_broken(
 pub struct SpawnedWeapon {
     /// Every shape.
     pub all: Vec<Entity>,
+    /// The solid cores under them ([`spawn_core`]).
+    pub cores: Vec<Entity>,
     /// [design, #2512] Visibility bindings for targets present in the model.
     pub visibility: WeaponVisibility,
     /// [design] Holster-switched shapes retained for the existing spawn diagnostic.
@@ -648,7 +652,8 @@ pub struct OnBack;
 /// `Bip01 Spine2`), as the player body does [hypothesis: that is the string's meaning;
 /// animation.md §9.7]. Shapes under a node named in `gun_nodes` are listed apart, and so
 /// are those under a node the `held` clips move, with their place in the hand
-/// ([`drawn_place`]).
+/// ([`drawn_place`]). `cores`: per shape of the part, its solid core's material, if it has one
+/// ([`spawn_core`]).
 #[allow(clippy::too_many_arguments)]
 pub fn spawn_model(
     commands: &mut Commands,
@@ -656,12 +661,13 @@ pub fn spawn_model(
     skel: &PreparedSkeleton,
     weapon_node: usize,
     part: &PreparedPart,
+    cores: &[Option<Handle<NifMaterial>>],
     bones: &HashMap<String, String>,
     gun_nodes: &[String],
     held: &[&nvf_assets::anim_play::Clip],
 ) -> SpawnedWeapon {
     let mut out = SpawnedWeapon::default();
-    for s in part.shapes.iter().filter(|s| !s.cap) {
+    for (i, s) in part.shapes.iter().enumerate().filter(|(_, s)| !s.cap) {
         // No clip can reveal a block without a target name.
         let unnamed = |n: &Option<String>| n.as_deref().is_none_or(str::is_empty);
         if (s.initial_hidden && unnamed(&s.name)) || s.hidden_ancestors.iter().any(|a| unnamed(&a.name)) {
@@ -697,11 +703,37 @@ pub fn spawn_model(
         if let Some(drawn) = bone.is_none().then(|| drawn_place(held, s)).flatten() {
             out.posed.push((e, tr, Transform::from_matrix(Mat4::from(drawn))));
         }
+        if let Some(core) = cores.get(i).cloned().flatten() {
+            let named = s.name.as_ref().map(|n| (nvf_assets::actor::ShapeName(n.to_ascii_lowercase()), s.stored_look()));
+            let c = spawn_core(commands, e, s.mesh.clone(), core, named);
+            if let Some((_, names)) = &s.skin {
+                nvf_assets::actor::skin_in_place(commands, c, names.len());
+            }
+            out.cores.push(c);
+        }
         // Last, after the shape's own components: with the body gone it goes too.
         attach(commands, node, e);
         out.all.push(e);
     }
     out
+}
+
+/// The solid core of the held weapon's blended shape `shape`: the same `mesh` drawn as a
+/// cut-out with the material `core` (`nvf_assets::nif_spawn::worn_core`), the blended shape
+/// over it, as a worn shape's is ([`crate::actors::part_uses`]). No blended shape is in the
+/// depth prepass, so the passes that read distances there took what lies behind the weapon for
+/// its surface: the interior light beams were drawn over the laser rifle's Focus Optics, which
+/// looked see-through (#11294) [observed].
+///
+/// A child of the shape, at its very place: it moves, shows, hides and goes with it. `named`,
+/// the shape's own name and stored look: a clip that drives the shape's glow or alpha drives
+/// its core too, so no core stays solid under a shape that fades.
+pub fn spawn_core(commands: &mut Commands, shape: Entity, mesh: Handle<Mesh>, core: Handle<NifMaterial>, named: Option<(nvf_assets::actor::ShapeName, StoredLook)>) -> Entity {
+    let e = commands.spawn((Mesh3d(mesh), MeshMaterial3d(core), Transform::IDENTITY, ChildOf(shape))).id();
+    if let Some(named) = named {
+        commands.entity(e).insert(named);
+    }
+    e
 }
 
 /// `child` under `parent` when the command applies. A body can go in the frame it is armed
