@@ -5944,18 +5944,73 @@ mod tests {
     #[test]
     fn data_tab_switch_clears_manual_scroll_when_page_scroll_memory_is_off() {
         use bevy::ecs::system::RunSystemOnce;
+
+        struct NotesWorldHooks(Vec<crate::codemod_hooks::CodemodNoteView>);
+
+        impl crate::codemod_hooks::WorldHooks for NotesWorldHooks {
+            fn second_action_for(&self, _form_id: u32) -> Option<crate::codemod_hooks::ModSecondAction> { None }
+            fn dispatch_second_action(&self, _rt: &mut crate::script::Runtime, _sim: &mut SimState, _mod_id: &str, _target: u32) {}
+            fn revive_item_claim(&self) -> Option<FormId> { None }
+            fn find_targeted_portal(&self, _cur_interior: Option<u32>, _eye: [f32; 3], _dir: [f32; 3], _feet: [f32; 3], _picked_ref: Option<u32>, _picked_bridge_ref: Option<u32>) -> Option<(u32, String, f32)> { None }
+            fn pick_interaction(&self, _loc: nvf_base::Location, _eye: [f32; 3], _dir: [f32; 3], _reach: f32, _has_los: &mut dyn FnMut([f32; 3]) -> bool) -> Option<(u32, String, String, f32)> { None }
+            fn activate_interaction(&self, _form_id: u32, _loc: nvf_base::Location, _eye: [f32; 3], _reach: f32) -> bool { false }
+            fn activate_portal(&self, _form_id: u32, _loc: nvf_base::Location, _feet: [f32; 3], _heading_deg: f32) -> Option<nvf_base::Travel> { None }
+            fn on_phys_travel(&self, _to: nvf_base::Location) {}
+            fn interior_cell_by_form(&self, _form_id: u32) -> Option<crate::codemod_hooks::InteriorCellView> { None }
+            fn prepared_shell_collision(&self, _mod_id: &str, _shell_asset: &str) -> Result<Option<crate::codemod_hooks::PreparedShellCollisionView>, String> { Ok(None) }
+            fn fail_travel_invalid_asset(&self, _cell_id: u32) {}
+            fn confirm_phys_travel(&self, _to: nvf_base::Location, _feet: [f32; 3], _heading_deg: f32) {}
+            fn take_force_active_quest(&self) -> Option<u32> { None }
+            fn quests_snapshot(&self) -> Vec<crate::codemod_hooks::CodemodQuestView> { Vec::new() }
+            fn quest_by_form(&self, _form_id: u32) -> Option<crate::codemod_hooks::CodemodQuestView> { None }
+            fn notes_snapshot(&self) -> Vec<crate::codemod_hooks::CodemodNoteView> { self.0.clone() }
+            fn note_by_form(&self, form_id: u32) -> Option<crate::codemod_hooks::CodemodNoteView> {
+                self.0.iter().find(|n| n.form_id == form_id).cloned()
+            }
+            fn player_effect_lines(&self) -> Vec<crate::codemod_hooks::CodemodEffectLineView> { Vec::new() }
+            fn export_world_section(&self) -> Option<fnv_save::CodemodWorldSection> { None }
+            fn read_mod_asset(&self, _mod_id: &str, _path: &str, _allowed_exts: &[&str], _max_bytes: usize) -> Result<Vec<u8>, String> { Err(String::new()) }
+            fn apply_hit_to_rig_proxy(&self, _point: [f32; 3], _damage: f32) -> Option<(f32, String)> { None }
+        }
+
+        let notes_first = |w: &World| -> (usize, usize) {
+            let view = &w.resource::<DataState>().prepared.as_ref().unwrap().view;
+            assert_eq!(view.tab, NOTES);
+            match &view.body {
+                Body::List { rows, first, .. } => (rows.len(), *first),
+                _ => panic!("expected Body::List on NOTES"),
+            }
+        };
+
+        let hedr = [1.34f32.to_le_bytes(), 0u32.to_le_bytes(), 0x1000u32.to_le_bytes()].concat();
+        let body = [b"HEDR".to_vec(), 12u16.to_le_bytes().to_vec(), hedr].concat();
+        let bytes = [b"TES4".to_vec(), (body.len() as u32).to_le_bytes().to_vec(), vec![0; 4], vec![0; 8], 15u16.to_le_bytes().to_vec(), vec![0; 2], body].concat();
+        let notes: Vec<_> = (0u32..14)
+            .map(|i| crate::codemod_hooks::CodemodNoteView {
+                form_id: crate::codemod_hooks::consts::CODEMOD_NOTE_FORM_BASE + i,
+                owner_mod_id: "notes-test".into(),
+                title: format!("Note {i:02}"),
+                text: format!("Body {i:02}"),
+                audio_asset: None,
+            })
+            .collect();
+
         for (remember, stewie_tweak, expect_kept) in [(false, false, false), (false, true, false), (true, false, true)] {
             let mut w = page_world(true, data_open(NOTES));
+            w.insert_resource(ScriptState::over_plugins(&[fnv_esm::Plugin::parse(&bytes, "Notes.esm".into()).unwrap()]));
+            w.insert_resource(crate::codemod_hooks::CodemodWorldHooks(std::sync::Arc::new(NotesWorldHooks(notes.clone()))));
             w.insert_resource(super::super::RememberPipBoyScroll(remember));
             w.insert_resource(crate::tweaks::TweakSettings { remember_item_places: stewie_tweak, ..Default::default() });
+
+            // Populate NOTES list and manually scroll down via scroll_list_by.
             w.run_system_once(prepare).unwrap();
-            {
-                let mut st = w.resource_mut::<DataState>();
-                st.fit[NOTES] = 5;
-                st.first[NOTES] = 6;
-                st.sel[NOTES] = 0;
-                st.manual_list[NOTES] = Some(0);
-            }
+            assert_eq!(notes_first(&w), (14, 0));
+            w.resource_mut::<DataState>().fit[NOTES] = 5;
+            assert!(w.resource_mut::<DataState>().scroll_list_by(NOTES, super::super::scrollbar::ScrollBy::Lines(6)));
+            assert_eq!(w.resource::<DataState>().first[NOTES], 6);
+            w.run_system_once(prepare).unwrap();
+            assert_eq!(notes_first(&w), (14, 6), "manual scroll holds while staying on NOTES");
+
             // Switch away to RADIO: off (even with legacy Items-only tweak on) invalidates manual_list.
             w.resource_mut::<PipBoy>().tabs[Page::Data.index()] = RADIO;
             w.run_system_once(prepare).unwrap();
@@ -5964,13 +6019,20 @@ mod tests {
                 if expect_kept { Some(0) } else { None },
                 "after tab switch: remember={remember} stewie={stewie_tweak}"
             );
-            // Switch back to LOCAL (keeps manual_list[NOTES] untouched unless already invalidated).
-            w.resource_mut::<PipBoy>().tabs[Page::Data.index()] = LOCAL;
+
+            // Return to NOTES and verify the visible first row reflects the scroll memory policy.
+            w.resource_mut::<PipBoy>().tabs[Page::Data.index()] = NOTES;
             w.run_system_once(prepare).unwrap();
+            let want_first = if expect_kept { 6 } else { 0 };
             assert_eq!(
-                w.resource::<DataState>().manual_list[NOTES],
-                if expect_kept { Some(0) } else { None },
-                "on return: remember={remember} stewie={stewie_tweak}"
+                w.resource::<DataState>().first[NOTES],
+                want_first,
+                "first[NOTES] on return: remember={remember} stewie={stewie_tweak}"
+            );
+            assert_eq!(
+                notes_first(&w),
+                (14, want_first),
+                "visible first row on return: remember={remember} stewie={stewie_tweak}"
             );
         }
     }
