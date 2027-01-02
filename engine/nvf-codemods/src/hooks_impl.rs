@@ -459,6 +459,10 @@ impl WorldHooks for WorldHooksImpl {
         self.p2c.as_ref()?.revive_item_claim()
     }
 
+    fn owns_visual(&self, id: u32) -> bool {
+        self.p2c.as_ref().is_some_and(|b| b.owns_visual(id))
+    }
+
     fn has_interaction_provider(&self) -> bool {
         self.p3b.is_some()
     }

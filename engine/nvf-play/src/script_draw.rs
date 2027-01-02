@@ -381,7 +381,7 @@ fn enabled_at_start(play: &PlayWorld, p: &Placement, depth: usize) -> bool {
     }
 }
 
-pub(crate) fn is_marker(path: &str) -> bool {
+pub fn is_marker(path: &str) -> bool {
     let file = path.rsplit('\\').next().unwrap_or(path);
     file.starts_with("marker") || path.contains("\\markers\\")
 }
