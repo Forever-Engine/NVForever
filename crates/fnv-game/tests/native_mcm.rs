@@ -166,7 +166,7 @@ fn fixture() -> Fixture {
 fn a_legacy_mod_stays_listed_through_a_load() {
     let f = fixture();
     let cfg = GameConfig { native_mcm: true, ..GameConfig::default() };
-    let game = || fnv_extender::new_game(&f.data, World::new(&f.forms, &f.refs, SimConfig::default()), cfg.clone());
+    let game = || fnv_extender::new_game(&f.data, World::new(&f.forms, &f.refs, SimConfig::default()), cfg);
     let mut before = game();
     before.list_edits.insert(SYNTHETIC_MCM_MODS_LIST, vec![FormId(REG_ITEM)]);
     let mut after = game();
