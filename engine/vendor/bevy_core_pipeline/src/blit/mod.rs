@@ -140,6 +140,9 @@ impl SpecializedRenderPipeline for BlitPipeline {
             if key.hdr_gamma22 {
                 shader_defs.push("NVF_HDR_GAMMA22".into());
             }
+            if key.target_format == TextureFormat::Rgb10a2Unorm {
+                shader_defs.push("NVF_HDR_PQ".into());
+            }
         }
 
         RenderPipelineDescriptor {

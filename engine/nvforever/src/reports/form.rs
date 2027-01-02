@@ -1219,12 +1219,16 @@ mod tests {
         assert!(thumb.is_some());
     }
 
-    /// A 10-bit window (`Rgb10a2Unorm`) gives a PNG too.
+    /// HDR10 report capture (#5513). Encode the original SDR test colours [255, 0, 0]
+    /// and [0, 255, 128] with gamma 2.2 and 250-nit paper white, then the Rec.2020
+    /// matrix and ST 2084 from blit.wesl, rounded to 10 bits. The PNG must recover them.
     #[test]
     fn a_ten_bit_window_gives_a_screenshot() {
         let word = |r: u32, g: u32, b: u32| (r | (g << 10) | (b << 20) | (3 << 30)).to_le_bytes();
-        let px: Vec<u8> = [word(1023, 0, 0), word(0, 1023, 512)].concat();
-        let (png, size, _) = picture_of(&px, 2, 1, TextureFormat::Rgb10a2Unorm, HdrScale::default()).expect("a picture");
+        let px: Vec<u8> = [word(567, 352, 239), word(503, 608, 485)].concat();
+        let hdr = HdrScale { scale: 250.0 / 80.0, gamma22: true };
+        let (png, size, thumb) = picture_of(&px, 2, 1, TextureFormat::Rgb10a2Unorm, hdr).expect("a picture");
+        assert!(thumb.is_some());
         assert_eq!(size, (2, 1));
         assert_eq!(png_rgb(&png).2, vec![255, 0, 0, 0, 255, 128]);
     }

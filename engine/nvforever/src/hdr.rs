@@ -1,8 +1,8 @@
 //! HDR output on an HDR screen (docs/design/hdr-output.md): the Display page's HDR rows (switched
 //! live, with no restart; the calibration rows too), or `NVF_HDR=1` for a run.
 //!
-//! - The window's surface is `Rgba16Float` in scRGB (extended linear sRGB), asked for by name;
-//!   a surface that offers fp16 in no scRGB stays SDR, as one with no fp16 (vendored
+//! - The window uses HDR10 (10-bit BT.2100 PQ) when selected and available,
+//!   otherwise explicit scRGB (16-bit) or SDR (vendored
 //!   bevy_render `view/window/mod.rs` `nvf_hdr_color_space`, #6256).
 //! - The main view stays fp16 (graphics.rs) and keeps light above 1: the tonemapping pass
 //!   leaves out the SDR clip (lights.rs `GAME_HDR`) and the grade carries that light
@@ -125,17 +125,17 @@ fn log_window_system(windows: Query<&bevy::window::RawHandleWrapper, With<bevy::
 
 /// The corner message that says what the screen shows, each time it changes after the start:
 /// HDR with its peak and paper white, SDR, or HDR asked for on a screen that offers none.
-fn announce(mut last: Local<Option<(bool, bool)>>, messages: Option<ResMut<nvf_play::corner_messages::CornerMessages>>, windows: Query<&bevy::window::RawHandleWrapper, With<bevy::window::PrimaryWindow>>) {
-    let now = (on(), bevy::render::view::window::NVF_HDR_SURFACE_ACTIVE.load(Relaxed));
+fn announce(mut last: Local<Option<(bool, bool, bool)>>, messages: Option<ResMut<nvf_play::corner_messages::CornerMessages>>, windows: Query<&bevy::window::RawHandleWrapper, With<bevy::window::PrimaryWindow>>) {
+    let now = (on(), bevy::render::view::window::NVF_HDR_SURFACE_ACTIVE.load(Relaxed), bevy::render::view::window::NVF_HDR_PQ.load(Relaxed));
     if !bevy::render::view::window::NVF_HDR_SURFACE_DECIDED.load(Relaxed) || *last == Some(now) {
         return;
     }
     let first = last.is_none();
     *last = Some(now);
     let text = match now {
-        (_, true) => format!("HDR on: scRGB, peak {} nits, paper white {} nits", peak_nits(), paper_nits()),
-        (true, false) => no_hdr_text(windows.single().map(WindowSystem::of).unwrap_or(if cfg!(windows) { WindowSystem::Windows } else { WindowSystem::Other })).to_string(),
-        (false, false) => "HDR off: SDR output".to_string(),
+        (_, true, pq) => format!("HDR on: {}, peak {} nits, paper white {} nits", if pq { "HDR10 PQ" } else { "scRGB" }, peak_nits(), paper_nits()),
+        (true, false, _) => no_hdr_text(windows.single().map(WindowSystem::of).unwrap_or(if cfg!(windows) { WindowSystem::Windows } else { WindowSystem::Other })).to_string(),
+        (false, false, _) => "HDR off: SDR output".to_string(),
     };
     info!("hdr: {text}");
     if let Some(mut m) = messages {
@@ -328,7 +328,7 @@ fn mark_started(mut frames: Local<u32>) {
     *frames += 1;
     if bevy::render::view::window::NVF_HDR_SURFACE_ACTIVE.load(Relaxed) || !on() || *frames >= 300 {
         *frames = u32::MAX;
-        info!("hdr: output {}", if bevy::render::view::window::NVF_HDR_SURFACE_ACTIVE.load(Relaxed) { "on (scRGB)" } else if on() { "asked for, but the screen's surface has no fp16 scRGB" } else { "off" });
+        info!("hdr: output {}", if bevy::render::view::window::NVF_HDR_PQ.load(Relaxed) { "on (HDR10 PQ)" } else if bevy::render::view::window::NVF_HDR_SURFACE_ACTIVE.load(Relaxed) { "on (scRGB)" } else if on() { "asked for, but the screen's surface has no fp16 scRGB" } else { "off" });
     }
 }
 
@@ -767,6 +767,47 @@ mod tests {
         set_paper_nits(9000);
         assert_eq!(paper_nits(), PAPER_MAX);
         set_paper_nits(200);
+    }
+
+    /// The window blit's two outputs for an interface value `v` (1.0 = the HUD's white `hud`
+    /// nits): 16-bit scRGB (nits = value x 80) and HDR10 (PQ of the BT.2020 value), both after
+    /// the same gamma 2.2 step on 0..1 (`blit.wesl`); the PQ one decoded back to nits.
+    fn blit_nits(v: f32, hud: f32) -> (f32, f32) {
+        let enc = if v <= 0.003_130_8 { v * 12.92 } else { 1.055 * v.powf(1.0 / 2.4) - 0.055 };
+        let lin = if v <= 1.0 { enc.powf(2.2) } else { v };
+        let scrgb = lin * (hud / 80.0);
+        let (m1, m2, c1, c2, c3) = (0.159_301_76_f32, 78.84375_f32, 0.835_937_5_f32, 18.851_562_f32, 18.6875_f32);
+        let y = (scrgb * 80.0 / 10000.0).clamp(0.0, 1.0).powf(m1);
+        let pq = ((c1 + c2 * y) / (1.0 + c3 * y)).powf(m2);
+        let p = pq.powf(1.0 / m2);
+        let nits = 10000.0 * ((p - c1).max(0.0) / (c2 - c3 * p)).powf(1.0 / m1);
+        (scrgb * 80.0, nits)
+    }
+
+    #[test]
+    fn both_hdr_formats_give_the_calibration_the_same_nits() {
+        let paper = 200.0;
+        for nits in [10.0_f32, 200.0, 616.0, 10000.0, 0.01 * paper] {
+            let (scrgb, pq) = blit_nits(nits / paper, paper);
+            assert!((scrgb - pq).abs() <= scrgb * 0.01 + 1e-3, "{nits} nits: scRGB {scrgb}, PQ {pq}");
+            if nits >= paper {
+                assert!((scrgb - nits).abs() <= nits * 0.01, "{nits} nits: {scrgb}");
+            }
+        }
+        // 10,000 nits is scRGB 125.0 and PQ 1.0.
+        let (scrgb, _) = blit_nits(10000.0 / paper, paper);
+        assert!((scrgb / 80.0 - 125.0).abs() < 0.5);
+    }
+
+    #[test]
+    fn hdr10_needs_the_pair_and_both_choices() {
+        use bevy::render::view::window::{nvf_color_space, nvf_use_pq};
+        use wgpu::SurfaceColorSpaces as Set;
+        assert!(nvf_use_pq(true, true, Set::BT2100_PQ | Set::SRGB));
+        assert!(!nvf_use_pq(true, true, Set::SRGB));
+        assert!(!nvf_use_pq(true, false, Set::BT2100_PQ));
+        assert!(!nvf_use_pq(false, true, Set::BT2100_PQ));
+        assert_eq!(nvf_color_space(TextureFormat::Rgb10a2Unorm), wgpu::SurfaceColorSpace::Bt2100Pq);
     }
 
     #[test]

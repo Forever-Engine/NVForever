@@ -107,7 +107,7 @@ fn prepare_view_upscaling_pipelines(
 
         // NVForever HDR output: only a window blit can use the HDR transfer function.
         let hdr = nvf_hdr_paper_white() > 0
-            && target_format == TextureFormat::Rgba16Float
+            && matches!(target_format, TextureFormat::Rgba16Float | TextureFormat::Rgb10a2Unorm)
             && camera.is_some_and(|c| matches!(c.target, Some(bevy_camera::NormalizedRenderTarget::Window(_))));
         let key = nvf_upscaling_key(
             target_format,
