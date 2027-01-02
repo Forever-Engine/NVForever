@@ -1,6 +1,7 @@
 //! Mods page modules (`#7235` X1a + X1b): page shell here, submodules for tabs, install,
 //! profiles, virtualized list, and plugin/scan coordination.
 
+pub(super) mod archives;
 mod compat;
 mod compat_tab;
 mod filters;
@@ -208,12 +209,16 @@ impl App {
                         self.downloads_list = None;
                         self.library_remove = None;
                     }
+                    if id == TAB_ARCHIVES {
+                        self.data_archives_cache = None;
+                    }
                 }
             }
         });
         ui.separator();
         match self.right_tab {
             TAB_CONFLICTS => self.conflicts_tab(ui),
+            TAB_ARCHIVES => self.archives_tab(ui),
             TAB_COMPAT => self.compat_tab(ui),
             TAB_SAVES => self.saves_tab(ui),
             TAB_LOG => self.log_tab(ui),

@@ -544,8 +544,12 @@ pub struct App {
     plugin_only_folder: Option<String>,
     /// The note on the open profile.
     profile_note: String,
-    /// Archive names stored with the profile. The mod list does not show them.
+    /// Archive names stored with the profile (`archives.txt`), in explicit load order.
     profile_archives: Vec<String>,
+    /// Filter text for the Archives tab.
+    archives_find: String,
+    /// Cached `.bsa`/`.ba2` filenames scanned from `Data/`.
+    data_archives_cache: Option<Vec<String>>,
     /// Mod list and load order last saved or loaded, so the page can show unsaved changes.
     saved_lists: String,
     /// Plugins that were ticked before a mod was unticked, so ticking it again can put them back.
@@ -790,9 +794,11 @@ const TAB_FAQ: u8 = 7;
 const TAB_RESOURCES: u8 = 8;
 const TAB_LOG: u8 = 9;
 const TAB_COMPAT: u8 = 10;
+const TAB_ARCHIVES: u8 = 11;
 /// Each tab: its id, label and tooltip, in the order shown.
 const MOD_TABS: &[(u8, &str, &str)] = &[
     (TAB_PLUGINS, "Plugins", "Load order. An ESM should sit above the plugins that need it."),
+    (TAB_ARCHIVES, "Archives", "Profile BSA/BA2 load order (archives.txt)."),
     (TAB_CONFLICTS, "Conflicts", "Which mod wins each file two enabled mods both have."),
     (TAB_COMPAT, "Compat", "Compatibility status, feature overlaps, and script checks."),
     (TAB_OVERWRITE, "Overwrite", "Files written outside any mod."),
@@ -1227,6 +1233,8 @@ impl App {
             plugin_only_folder: None,
             profile_note: String::new(),
             profile_archives: Vec::new(),
+            archives_find: String::new(),
+            data_archives_cache: None,
             saved_lists: String::new(),
             plugin_ticks: HashMap::new(),
             drag_undo: None,
@@ -4883,9 +4891,7 @@ impl App {
     fn write_profile_side(&self, dir: &Path) -> Result<(), String> {
         std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
         std::fs::write(dir.join("note.txt"), &self.profile_note).map_err(|e| format!("{}: {e}", dir.display()))?;
-        let mut archives = self.profile_archives.clone();
-        archives.sort();
-        archives.dedup();
+        let archives = mods::archives::dedup_preserve_order(&self.profile_archives);
         let body = if archives.is_empty() { String::new() } else { format!("{}\n", archives.join("\n")) };
         std::fs::write(dir.join("archives.txt"), body).map_err(|e| format!("{}: {e}", dir.display()))?;
         Ok(())
