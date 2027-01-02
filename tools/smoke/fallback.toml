@@ -89,6 +89,26 @@ paths = ["crates/nvf-launcher/src/archive_tools.rs", "crates/nvf-launcher/src/fo
 scenarios = ["settings-launcher-menu"]
 
 [[rule]]
+name = "launcher-mods-page"
+always = true
+why = "#7235: the launcher's Mods page modules and virtualized table. No scenario starts the launcher's Mods page, so none tests these files: the launcher's own tests do. A change selects the crate's baseline, as it would without this rule."
+paths = [
+  "crates/nvf-launcher/src/mods_table.rs",
+  "crates/nvf-launcher/src/app/mods.rs",
+  "crates/nvf-launcher/src/app/mods/compat.rs",
+  "crates/nvf-launcher/src/app/mods/archives.rs",
+  "crates/nvf-launcher/src/app/mods/compat_tab.rs",
+  "crates/nvf-launcher/src/app/mods/filters.rs",
+  "crates/nvf-launcher/src/app/mods/install.rs",
+  "crates/nvf-launcher/src/app/mods/jobs.rs",
+  "crates/nvf-launcher/src/app/mods/list.rs",
+  "crates/nvf-launcher/src/app/mods/plugins.rs",
+  "crates/nvf-launcher/src/app/mods/profiles.rs",
+  "crates/nvf-launcher/src/app/mods/tabs.rs",
+]
+scenarios = ["settings-launcher-menu"]
+
+[[rule]]
 name = "launcher-update"
 always = true
 why = "#9864: the AppImage's updater. No scenario starts the launcher, so none tests this file: the launcher's own tests do (`update::appimage`). A change selects the crate's baseline, as it would without this rule."
