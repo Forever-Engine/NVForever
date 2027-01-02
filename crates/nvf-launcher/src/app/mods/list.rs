@@ -480,7 +480,7 @@ impl App {
                 }
                 let resp = row_resp.response;
                 resp.container_context_menu(|ui| {
-                    Self::mod_row_menu(ui, on, i, n, !shared.is_empty(), locked, separator, folded, fold_all_state, plugin_only, &shared, can_undo, &mut menu);
+                    Self::mod_row_menu(ui, !self.mo2_read_only, i, n, !shared.is_empty(), locked, separator, folded, fold_all_state, plugin_only, &shared, can_undo, &mut menu);
                 });
                 if resp.secondary_clicked() && !separator {
                     right_clicked = Some(i);
@@ -696,7 +696,7 @@ impl App {
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub(in crate::app) fn mod_row_menu(ui: &mut egui::Ui, _on: bool, index: usize, count: usize, shared: bool, locked: bool, separator: bool, folded: bool, fold_all: (bool, bool), filtering: bool, paths: &str, can_undo: bool, act: &mut Option<ModAct>) {
+    pub(in crate::app) fn mod_row_menu(ui: &mut egui::Ui, can_install: bool, index: usize, count: usize, shared: bool, locked: bool, separator: bool, folded: bool, fold_all: (bool, bool), filtering: bool, paths: &str, can_undo: bool, act: &mut Option<ModAct>) {
         if can_undo && ui.add(theme::button(theme::Kind::Regular, "Undo last drag")).clicked() {
             *act = Some(ModAct::Undo);
             ui.close();
@@ -743,6 +743,10 @@ impl App {
         }
         if ui.add(theme::button(theme::Kind::Regular, if filtering { "Show all plugins" } else { "Show only its plugins" })).on_hover_text("Limits the Plugins tab to the plugins in this mod's folder.").clicked() {
             *act = Some(ModAct::FilterPlugins(index));
+            ui.close();
+        }
+        if ui.add_enabled(can_install, theme::button(theme::Kind::Regular, "Reinstall…")).clicked() {
+            *act = Some(ModAct::Reinstall(index));
             ui.close();
         }
         if ui.add(theme::button(theme::Kind::Regular, "Rename mod…")).clicked() {
@@ -843,6 +847,7 @@ impl App {
                 self.conflicts_selected_only = true;
             }
             ModAct::Copied(n) => self.message = Some((format!("Copied {n} conflict paths."), false)),
+            ModAct::Reinstall(index) => self.reinstall_mod(index),
             ModAct::Rename(index) => {
                 if let Some(name) = self.mod_rows.get(index).map(|r| r.name.clone()) {
                     self.mod_rename_text = name;

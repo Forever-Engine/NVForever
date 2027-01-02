@@ -19,9 +19,9 @@ use crate::update::{self, Msg, Phase, Place};
 mod mods;
 mod mods_warning;
 use mods::{
-    byte_size, overwrite_files, resolve_existing, sweep_parts, warn_mark, DOWNLOADS, HeldInstall, InstallDone,
+    byte_size, overwrite_files, resolve_existing, sweep_parts, warn_mark, DOWNLOADS, HeldInstall,
     insertion_index, move_target,
-    InstallJob, InstallStep, KeepJob, ManualAsk, OwnClose, PlaceFrom, PROFILE_LOCKS, QuickAsk,
+    InstallJob, InstallStep, KeepJob, ManualAsk, OwnClose, PROFILE_LOCKS, QuickAsk,
     QUIT_UNPACK_WAIT, RootAsk, TOOL_ACKS, TOOLS,
 };
 #[cfg(test)]
@@ -600,6 +600,9 @@ pub struct App {
     profile_restored: bool,
     /// The tab open on the right of the Mods page (`TAB_*`).
     right_tab: u8,
+    /// Staged files waiting for Merge, Replace, Rename or Cancel.
+    collision: Option<Box<mods::Collision>>,
+    mo2_read_only: bool,
     /// Used once by the next install, when a dropped archive supplies a mod name.
     install_name: String,
     /// Quick Install is open. Nothing is copied yet.
@@ -826,6 +829,7 @@ const HOME_LOCKS: &str = "mod-locks.txt";
 
 /// What a right-click on a mod row asked for. Applied after the row is drawn.
 enum ModAct {
+    Reinstall(usize),
     Open(usize),
     Top(usize),
     Bottom(usize),
@@ -863,6 +867,7 @@ enum ModAct {
 /// What the file dialog's or the path box's answer is for: the action a picked file runs on Windows.
 enum PathFor {
     InstallMod,
+    Reinstall(String),
     AddTool,
     /// A tool row's Locate…: its row and its stored path, so a row removed or edited while the
     /// box is open drops the answer instead of moving another tool (as `tool_ask` does).
@@ -1255,6 +1260,8 @@ impl App {
             install_source: None,
             profile_restored: false,
             right_tab: 0,
+            collision: None,
+            mo2_read_only: false,
             install_name: String::new(),
             quick: None,
             manual: None,
@@ -1373,6 +1380,7 @@ impl App {
         app.reload_ini();
         app.mod_table = crate::mods_table::ModTableState::from_ini(&app.ini_text);
         let mo2 = mods_warning::mo2_start(fnv_install::mo2::usvfs_loaded(), std::env::args_os().skip(1));
+        app.mo2_read_only = mo2;
         app.warning = mods_warning::Warning::new(&app.ini_text, Channel::this(), version(), mo2, app.shot.is_some());
         app.theme_test_open();
         // Before anything reads the mods folder: finish what an install cut off by a crash left.
@@ -2410,6 +2418,7 @@ impl eframe::App for App {
         }
         if !pending || self.warning.waiting_for(mods_warning::Dialog::Quick) {
             self.quick_window(ctx);
+            self.collision_window(ctx);
         }
         if !pending || self.warning.waiting_for(mods_warning::Dialog::Manual) {
             self.manual_window(ctx);
@@ -5036,54 +5045,6 @@ impl App {
         let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
         let _ = crate::modlist::append_log(&home.logs().join("mods.log"), &format!("{stamp} {line}"));
     }
-
-    /// Copy an unpacked mod into the mods folder, off the UI thread. A folder of that name already
-    /// there is moved to recycle first and put back when the copy fails or is stopped. The
-    /// temporary folder goes either way.
-    fn commit_tree(&mut self, name: String, from: PathBuf, temp: Option<PathBuf>, source: PathBuf) -> Result<(), String> {
-        let (mods, recycle) = match self.place_dirs(&name) {
-            Ok(dirs) => dirs,
-            Err(e) => {
-                crate::fomod::discard(&temp);
-                return Err(e);
-            }
-        };
-        self.bump_mod_mutation();
-        let label = name.clone();
-        let step = InstallStep::Place { from: PlaceFrom::Quick, source };
-        self.spawn_install(label, step, move || {
-            let placed = crate::fomod::replace_tree(&mods, &name, &from, &recycle);
-            InstallDone::Placed(placed, crate::fomod::discard_checked(&temp).err())
-        });
-        Ok(())
-    }
-
-    /// [`commit_tree`] for an installer's plan.
-    fn commit_plan(&mut self, plan: crate::fomod::Plan, source: PathBuf) -> Result<(), String> {
-        let (mods, recycle) = match self.place_dirs(&plan.name) {
-            Ok(dirs) => dirs,
-            Err(e) => {
-                crate::fomod::discard(&plan.temp);
-                return Err(e);
-            }
-        };
-        let label = plan.name.clone();
-        let step = InstallStep::Place { from: PlaceFrom::Quick, source };
-        self.spawn_install(label, step, move || {
-            let placed = crate::fomod::replace_plan(&mods, &plan, &recycle);
-            InstallDone::Placed(placed, crate::fomod::discard_checked(&plan.temp).err())
-        });
-        Ok(())
-    }
-
-
-
-
-
-
-
-
-
 
     /// Unused from the page. The load-order button was removed. The rule stays for a later pass.
     #[allow(dead_code)]

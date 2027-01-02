@@ -1029,6 +1029,7 @@ impl App {
     /// Runs what a picked path is for, with the guards against a target that changed meanwhile.
     pub(in crate::app) fn path_answer(&mut self, purpose: PathFor, path: PathBuf) {
         match purpose {
+            PathFor::Reinstall(name) => self.begin_reinstall(name, path),
             PathFor::InstallMod => self.begin_install(path),
             PathFor::AddTool => self.add_tool(&path),
             PathFor::LocateTool(index, stored) => {
@@ -1142,9 +1143,9 @@ impl App {
         match result {
             Ok(name) => {
                 self.page = Page::Mods;
-                // Added by the launcher, so on. A mod already listed keeps its tick.
+                // Apply the installer preference only to new rows. A mod already listed keeps its tick.
                 if !self.mod_rows.iter().any(|r| !r.separator && r.name.eq_ignore_ascii_case(&name)) {
-                    self.mod_rows.push(ModRow::module(name.clone(), true));
+                    self.mod_rows.push(ModRow::module(name.clone(), super::enable_new_mods(&self.ini_text)));
                 }
                 self.adopt_new_plugins();
                 self.message = Some((format!("Added {name}. Its plugins are in the list. Save to keep that."), false));

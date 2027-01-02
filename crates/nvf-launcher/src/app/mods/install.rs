@@ -209,6 +209,7 @@ impl App {
     /// out dead installs' copies off the UI thread. True when something could not be put right:
     /// the message then says what and where.
     pub(in crate::app) fn recover_installs(&mut self) -> bool {
+        if self.mo2_read_only { return false; }
         let Some(home) = self.home.clone() else { return false };
         let mods = home.mods().to_path_buf();
         if !mods.join(crate::fomod::STAGING).is_dir() {
@@ -233,6 +234,7 @@ impl App {
     /// Drop an install that waits for the player (Quick Install, the wizard, Manual, the
     /// loose-file question, the folder pick) with its temporary files: the window is closing.
     pub(in crate::app) fn drop_pending_install(&mut self) {
+        self.cancel_collision();
         self.quick = None;
         self.clear_held();
         if let Some(ask) = self.root_ask.take() {
@@ -250,7 +252,7 @@ impl App {
     pub(in crate::app) fn installer_window(&mut self, ctx: &egui::Context) {
         // While the wizard's copy runs, the strip above the list shows it; the window comes back
         // if the copy fails.
-        if self.install_running() {
+        if self.install_running() || self.collision.is_some() {
             return;
         }
         let decision = {
@@ -265,9 +267,6 @@ impl App {
                 }
             }
             Some(crate::fomod::Decision::Install) => {
-                let Some(home) = self.home.clone() else { return };
-                let mods = home.mods().to_path_buf();
-                let recycle = self.recycle_dir().ok();
                 let Some(w) = self.wizard.as_mut() else { return };
                 let plan = match w.take_plan() {
                     Ok(plan) => plan,
@@ -279,15 +278,9 @@ impl App {
                 w.error = None;
                 // The wizard and its files stay until the copy has worked: a failed one can be tried again.
                 let source = self.install_source.clone().unwrap_or_default();
-                let label = plan.name.clone();
-                let step = InstallStep::Place { from: PlaceFrom::Wizard, source };
-                self.spawn_install(label, step, move || {
-                    let placed = match recycle {
-                        Some(recycle) => crate::fomod::replace_plan(&mods, &plan, &recycle),
-                        None => crate::fomod::place_plan(&mods, &plan),
-                    };
-                    InstallDone::Placed(placed, None)
-                });
+                if let Err(e) = self.queue_copy(plan.name.clone(), Payload::Plan(plan), PlaceFrom::Wizard, source, None) {
+                    self.message = Some((e, true));
+                }
             }
             None => {}
         }
@@ -425,6 +418,7 @@ impl App {
             .open(&mut open)
             .show(ctx, |ui| {
                 ui.set_min_width(420.0);
+                self.enable_new_checkbox(ui);
                 let quick = self.quick.as_mut().unwrap();
                 ui.horizontal(|ui| {
                     ui.label("Name");
@@ -509,7 +503,7 @@ impl App {
     /// An install is under way: running, or waiting for the player (Quick Install, the wizard,
     /// Manual, the loose-file question, the folder pick). A second one is not started meanwhile.
     pub(in crate::app) fn install_pending(&self) -> bool {
-        self.install_running() || self.quick.is_some() || self.manual.is_some() || self.wizard.is_some() || self.held.is_some() || self.root_ask.is_some()
+        self.install_running() || self.collision.is_some() || self.quick.is_some() || self.manual.is_some() || self.wizard.is_some() || self.held.is_some() || self.root_ask.is_some()
     }
 
     /// Work off the UI thread that closing the window would cut short: an install, a Downloads copy.
@@ -519,7 +513,9 @@ impl App {
 
     /// Why no install can start now, if one cannot.
     pub(in crate::app) fn install_refused(&self) -> Option<&'static str> {
-        if self.install_running() {
+        if self.mo2_read_only {
+            Some("MO2 instances are read-only.")
+        } else if self.install_running() {
             Some("An install is running. Wait for it to end.")
         } else if self.install_pending() {
             Some("Finish the open installer first.")
@@ -784,31 +780,11 @@ impl App {
                 return;
             }
         };
-        let Some(home) = self.home.clone() else {
-            self.message = Some(("No launcher home, so nothing was copied.".into(), true));
-            self.manual = Some(manual);
-            return;
-        };
-        let mods = home.mods().to_path_buf();
-        let dest = mods.join(&name);
-        if dest.exists() {
-            self.message = Some(("That folder is already in the mods folder.".into(), true));
-            self.manual = Some(manual);
-            return;
-        }
-        if let Err(e) = guard_write(&dest, None) {
-            self.message = Some((e.to_string(), true));
-            self.manual = Some(manual);
-            return;
-        }
-        let data = manual.top.join(&manual.data_rel);
-        let tree = manual.tree.clone();
+        let payload = Payload::Manual(manual.top.join(&manual.data_rel), manual.tree.clone());
         let source = manual.source.clone();
-        let step = InstallStep::Place { from: PlaceFrom::Manual(Box::new(manual)), source };
-        self.spawn_install(name.clone(), step, move || {
-            // place_manual checks again that the folder is free: something may have made it since.
-            InstallDone::Placed(crate::fomod::place_manual(&mods, &name, &data, &tree), None)
-        });
+        if let Err(e) = self.queue_copy(name, payload, PlaceFrom::Manual(Box::new(manual)), source, None) {
+            self.message = Some((e, true));
+        }
     }
 
     /// The checks before an archive is unpacked (on the UI thread): the name, the path, not the
@@ -973,14 +949,18 @@ impl App {
 
     /// The mods folder and recycle for a copy named `name`, checked before it starts.
     pub(in crate::app) fn place_dirs(&self, name: &str) -> Result<(PathBuf, PathBuf), String> {
-        crate::fomod::install_name(name)?;
+        if self.mo2_read_only { return Err("MO2 instances are read-only.".into()); }
+        crate::fomod::install_name(&Self::one_name(name)?)?;
         let home = self.home.clone().ok_or_else(|| "no home folder".to_string())?;
         let mods = home.mods();
         let dest = mods.join(name);
+        guard_write(&dest, self.game().as_ref()).map_err(|e| e.to_string())?;
         if dest.exists() {
             Self::mod_dir_is_inside(&dest, &mods)?;
         }
-        Ok((mods, self.recycle_dir()?))
+        let recycle = self.recycle_dir()?;
+        guard_write(&recycle, self.game().as_ref()).map_err(|e| e.to_string())?;
+        Ok((mods, recycle))
     }
 
     pub(in crate::app) fn recycle_dir(&self) -> Result<PathBuf, String> {
@@ -1045,5 +1025,258 @@ impl App {
             crate::fomod::discard(&ask.temp);
         }
         self.message = Some(("Install cancelled. Nothing was copied.".into(), false));
+    }
+}
+
+const ENABLE_NEW: &str = "enable_new_mods";
+
+pub(super) fn enable_new_mods(text: &str) -> bool {
+    ini_get(text, LAUNCHER, ENABLE_NEW).is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+}
+
+enum Payload {
+    Tree(PathBuf),
+    Plan(crate::fomod::Plan),
+    Manual(PathBuf, crate::fomod::ManFile),
+}
+
+pub(in crate::app) struct Collision {
+    name: String,
+    rename: String,
+    error: Option<String>,
+    mods: PathBuf,
+    recycle: PathBuf,
+    payload: Payload,
+    from: PlaceFrom,
+    source: PathBuf,
+    temp: Option<PathBuf>,
+}
+
+enum Choice { Merge, Replace, New }
+
+fn unused_name(mods: &Path, input: &str) -> Result<String, String> {
+    let name = crate::fomod::install_name(&App::one_name(input)?)?;
+    if crate::fomod::existing_target(mods, &name)?.is_some() {
+        return Err("That name is already taken.".into());
+    }
+    Ok(name)
+}
+
+impl App {
+    pub(in crate::app) fn enable_new_checkbox(&mut self, ui: &mut egui::Ui) {
+        let mut enabled = enable_new_mods(&self.ini_text);
+        if ui.add_enabled(!self.mo2_read_only, egui::Checkbox::new(&mut enabled, "Enable new mods")).changed() {
+            self.save_launcher_keys(&[(ENABLE_NEW, if enabled { "1" } else { "0" })]);
+        }
+    }
+
+    fn commit_tree(&mut self, name: String, from: PathBuf, temp: Option<PathBuf>, source: PathBuf) -> Result<(), String> {
+        self.queue_copy(name, Payload::Tree(from), PlaceFrom::Quick, source, temp)
+    }
+
+    fn commit_plan(&mut self, mut plan: crate::fomod::Plan, source: PathBuf) -> Result<(), String> {
+        let temp = plan.temp.take();
+        self.queue_copy(plan.name.clone(), Payload::Plan(plan), PlaceFrom::Quick, source, temp)
+    }
+
+    fn queue_copy(&mut self, name: String, payload: Payload, from: PlaceFrom, source: PathBuf, temp: Option<PathBuf>) -> Result<(), String> {
+        let target = self.place_dirs(name.trim()).and_then(|(mods, recycle)| {
+            let existing = crate::fomod::existing_target(&mods, name.trim())?;
+            Ok((mods, recycle, existing))
+        });
+        let (mods, recycle, existing) = match target {
+            Ok(dirs) => dirs,
+            Err(e) => {
+                crate::fomod::discard(&temp);
+                if let PlaceFrom::Manual(m) = from { self.manual = Some(*m); }
+                return Err(e);
+            }
+        };
+        let ask = existing.is_some();
+        let name = existing.unwrap_or_else(|| name.trim().to_owned());
+        let copy = Collision { rename: format!("{name} 2"), name, error: None, mods, recycle, payload, from, source, temp };
+        if ask {
+            self.collision = Some(Box::new(copy));
+        } else {
+            self.start_copy(copy, Choice::New);
+        }
+        Ok(())
+    }
+
+    fn cancel_collision(&mut self) {
+        if let Some(copy) = self.collision.take() {
+            crate::fomod::discard(&copy.temp);
+            if let PlaceFrom::Manual(m) = copy.from { self.manual = Some(*m); }
+        }
+    }
+
+    pub(in crate::app) fn collision_window(&mut self, ctx: &egui::Context) {
+        let Some(copy) = self.collision.as_mut() else { return };
+        let mut choice = None;
+        let mut cancel = false;
+        egui::Modal::new(egui::Id::unique("install-collision")).show(ctx, |ui| {
+            ui.set_max_width(420.0);
+            ui.label(RichText::new(format!("{} already exists", copy.name)).strong());
+            ui.label("Merge keeps other files. Replace recycles the entire old folder. Both keep a backup in recycle.");
+            ui.horizontal(|ui| {
+                if ui.add(theme::button(theme::Kind::Regular, "Merge")).clicked() { choice = Some(Choice::Merge); }
+                if ui.add(theme::button(theme::Kind::Regular, "Replace")).clicked() { choice = Some(Choice::Replace); }
+            });
+            ui.horizontal(|ui| {
+                if ui.add(theme::text_line(&mut copy.rename)).changed() { copy.error = None; }
+                if ui.add(theme::button(theme::Kind::Regular, "Rename")).clicked() {
+                    match unused_name(&copy.mods, &copy.rename) {
+                        Ok(name) => { copy.name = name; choice = Some(Choice::New); }
+                        Err(e) => copy.error = Some(e),
+                    }
+                }
+            });
+            if let Some(e) = &copy.error { ui.colored_label(theme::p().bad, e); }
+            cancel = ui.add(theme::button(theme::Kind::Regular, "Cancel")).clicked();
+        });
+        if cancel {
+            self.cancel_collision();
+        } else if let Some(mode) = choice {
+            let copy = self.collision.take().unwrap();
+            self.start_copy(*copy, mode);
+        }
+    }
+
+    fn start_copy(&mut self, copy: Collision, mode: Choice) {
+        use crate::fomod::{Fill, Placement};
+        let Collision { name, mods, recycle, payload, from, source, temp, .. } = copy;
+        if let (PlaceFrom::Wizard, Some(w)) = (&from, &mut self.wizard) {
+            w.folder_name.clone_from(&name);
+        }
+        self.bump_mod_mutation();
+        self.spawn_install(name.clone(), InstallStep::Place { from, source }, move || {
+            let fill = match &payload {
+                Payload::Tree(path) => Fill::Tree(path),
+                Payload::Plan(plan) => Fill::Plan(plan),
+                Payload::Manual(data, tree) => Fill::Checked(data, tree),
+            };
+            let placement = match mode {
+                Choice::New => Placement::New,
+                Choice::Merge => Placement::Merge(&recycle),
+                Choice::Replace => Placement::Replace(&recycle),
+            };
+            let result = crate::fomod::install_files(&mods, &name, fill, placement);
+            InstallDone::Placed(result, crate::fomod::discard_checked(&temp).err())
+        });
+    }
+
+    pub(super) fn begin_reinstall(&mut self, name: String, path: PathBuf) {
+        if let Some(why) = self.install_refused() {
+            self.message = Some((why.into(), true));
+            return;
+        }
+        self.begin_install(path);
+        if let Some(quick) = &mut self.quick {
+            if !quick.suggestions.contains(&name) {
+                quick.suggestions.insert(0, name.clone());
+            }
+            quick.name = name;
+        }
+    }
+
+    pub(super) fn reinstall_mod(&mut self, index: usize) {
+        let Some(row) = self.mod_rows.get(index).filter(|r| !r.separator) else { return };
+        let name = row.name.clone();
+        let Some(home) = &self.home else { return };
+        if let Some(why) = self.install_refused() {
+            self.message = Some((why.into(), true));
+            return;
+        }
+        match reinstall_archive(home, &name, self.mo2_read_only) {
+            Err(e) => self.message = Some((e, true)),
+            Ok(Some(path)) => self.begin_reinstall(name, path),
+            Ok(None) if cfg!(windows) => {
+                if let Some(path) = pick_file("Reinstall mod") { self.begin_reinstall(name, path); }
+            }
+            Ok(None) => self.ask_path(PathBox::new("Reinstall mod", PathKind::File, PathFor::Reinstall(name))),
+        }
+    }
+}
+
+fn read_record(path: &Path) -> Option<String> {
+    use std::io::Read;
+    if !std::fs::metadata(path).ok()?.is_file() { return None; }
+    let file = std::fs::File::open(path).ok()?;
+    if !file.metadata().ok()?.is_file() { return None; }
+    let mut text = String::new();
+    let limit = 256 * 1024;
+    file.take(limit + 1).read_to_string(&mut text).ok()?;
+    (text.len() <= limit as usize).then_some(text)
+}
+
+fn reinstall_archive(home: &EngineHome, name: &str, read_only: bool) -> Result<Option<PathBuf>, String> {
+    if read_only { return Err("MO2 instances are read-only.".into()); }
+    let name = crate::fomod::install_name(&App::one_name(name)?)?;
+    let source = read_record(&home.root.join("mod-meta").join(&name).join("source.txt"));
+    let meta = read_record(&home.mods().join(&name).join("meta.ini"));
+    let archive = meta.as_deref().and_then(|text| ini_get(text.trim_start_matches('\u{feff}'), "General", "installationFile"));
+    for record in [source.as_deref().and_then(|s| s.lines().next()), archive.as_deref()].into_iter().flatten() {
+        let record = record.trim().trim_matches('"');
+        let leaf = record.rsplit(['/', '\\']).next().unwrap_or_default();
+        let path = Path::new(record);
+        let downloaded = home.root.join(DOWNLOADS).join(leaf);
+        for candidate in [path, downloaded.as_path()] {
+            if candidate.is_absolute() && candidate.is_file() && crate::mod_archive::is_archive(candidate) {
+                return Ok(Some(candidate.to_owned()));
+            }
+        }
+    }
+    Ok(None)
+}
+
+#[cfg(test)]
+mod install_ux_tests {
+    use super::*;
+    use std::fs;
+
+    #[test]
+    fn enable_new_mods_is_opt_in_and_round_trips() {
+        let root = crate::fomod::make_temp().unwrap();
+        let path = root.join("NVForever.ini");
+        let mut text = "[Other]\nenable_new_mods=1\n".to_owned();
+        assert!(!enable_new_mods(&text));
+        for value in ["1", "0"] {
+            fs::write(&path, crate::mods_table::apply_launcher_keys(&text, &[(ENABLE_NEW, value)])).unwrap();
+            text = fs::read_to_string(&path).unwrap();
+            assert_eq!(ini_get(&text, "Launcher", "enable_new_mods").as_deref(), Some(value));
+            assert_eq!(enable_new_mods(&text), value == "1");
+        }
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn rename_requires_one_free_non_reserved_mod_folder() {
+        let mods = crate::fomod::make_temp().unwrap();
+        fs::create_dir(mods.join("Taken")).unwrap();
+        for bad in ["Config", "Sound", "Meshes", "..", "/", "\\", "../escape", "a\\b", "", "  ", "Taken", "taken", "CON", "a_separator"] {
+            assert!(unused_name(&mods, bad).is_err(), "{bad}");
+        }
+        assert_eq!(unused_name(&mods, " New ").unwrap(), "New");
+        fs::remove_dir_all(mods).unwrap();
+    }
+
+    #[test]
+    fn reinstall_checks_mode_then_record_downloads_and_picker() {
+        let root = crate::fomod::make_temp().unwrap();
+        let home = EngineHome::new(&root);
+        let folder = home.mods().join("Example");
+        let meta = root.join("mod-meta/Example");
+        let download = root.join(DOWNLOADS).join("Example.7z");
+        let original = root.join("original.zip");
+        for dir in [&folder, &meta, download.parent().unwrap()] { fs::create_dir_all(dir).unwrap(); }
+        fs::write(folder.join("meta.ini"), "\u{feff}[General]\r\ninstallationFile=Example.7z\r\n").unwrap();
+        fs::write(meta.join("source.txt"), format!("{}\nstamp\n", original.display())).unwrap();
+        assert_eq!(reinstall_archive(&home, "Example", false).unwrap(), None);
+        fs::write(&download, []).unwrap();
+        assert_eq!(reinstall_archive(&home, "Example", false).unwrap(), Some(download));
+        fs::write(&original, []).unwrap();
+        assert_eq!(reinstall_archive(&home, "Example", false).unwrap(), Some(original));
+        assert!(reinstall_archive(&home, "Example", true).is_err());
+        fs::remove_dir_all(root).unwrap();
     }
 }

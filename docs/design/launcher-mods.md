@@ -113,6 +113,15 @@ come from MO2; its code does not. Only this page changes.
   fails, a small box opens where a full path (an archive or a folder) is typed or pasted, and OK
   installs it as a pick would [design]. The zenity and yad options are [observed] from their own
   `--help`; kdialog's are [hypothesis] (`docs/design/launcher.md`).
+- **Install choices** [design] (#7235). **Enable new mods** in the toolbar or Quick Install
+  saves `[Launcher] enable_new_mods` in `NVForever.ini` (default off). Existing rows keep
+  their check state. **Reinstall…** starts Quick Install with the row name and the recorded
+  archive from `mod-meta/<name>/source.txt` or `[General] installationFile` in `meta.ini`.
+  If neither the recorded path nor a copy in Downloads exists, the launcher asks for a file.
+  Install actions and the preference are unavailable in read-only MO2 mode.
+  - After temporary unpacking and any Manual or FOMOD choices, a matching folder name
+    prompts for **Merge** (overlay incoming files), **Replace** (only incoming files), or
+    **Rename** (a free, valid mod folder name). Cancel leaves the old folder untouched.
 - **An install runs in the background** (#5396). Unpacking an archive (Quick Install's OK
   or Manual) and copying a mod into the mods folder (OK, the wizard's Install, Manual's
   OK, the loose-file question, the folder pick) run on a thread of their own. A strip
@@ -135,8 +144,8 @@ come from MO2; its code does not. Only this page changes.
     install and closes once it has: an unpack waits at most 3 s, a copy until its undo
     is done. A partly unpacked copy can stay in the system's temporary folder.
   - A copy is made in `mods/.nvf-installing/` and renamed into place, so a crash or a
-    kill never leaves a half-made mod folder. A mod being replaced moves into `recycle`
-    only once the new copy is complete, after a journal is written; a launcher start puts
+    kill never leaves a half-made mod folder. Merge and Replace journal the move
+    to `recycle` before copying. Merge first copies the old files into staging. A launcher start puts
     it back if the swap was cut off, and removes dead copies
     ([mod-folders.md](mod-folders.md), "Folders that are never mods").
 
