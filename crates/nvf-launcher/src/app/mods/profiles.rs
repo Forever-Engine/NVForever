@@ -151,37 +151,48 @@ impl App {
                 let owned = self.profile_owned(&dir);
                 let mo2_ro = super::profile_settings::mo2_read_only();
                 if self.profile_settings_cache.as_ref().map(|(p, _)| p) != Some(&dir) {
-                    let loaded = super::profile_settings::read_profile_settings(&dir).unwrap_or_default();
+                    let loaded = super::profile_settings::read_profile_settings(&dir);
                     self.profile_settings_cache = Some((dir.clone(), loaded));
                 }
-                if let Some((_, mut settings)) = self.profile_settings_cache.clone() {
+                if let Some((_, cached)) = self.profile_settings_cache.clone() {
                     ui.add_space(4.0);
-                    let editable = owned && !mo2_ro;
-                    let mut changed = false;
-                    ui.add_enabled_ui(editable, |ui| {
-                        if ui
-                            .checkbox(&mut settings.local_inis, "Use profile-specific Game INI Files")
-                            .on_hover_text("Opt-in per-profile INI overrides stored in this profile folder (never touches Documents or the game folder).")
-                            .changed()
-                        {
-                            changed = true;
+                    match cached {
+                        Err(err) => {
+                            ui.label(RichText::new(format!("Profile settings unreadable: {err}")).small().color(theme::p().bad));
                         }
-                        if ui
-                            .checkbox(&mut settings.local_saves, "Use profile-specific Save Games")
-                            .on_hover_text("Opt-in per-profile saves stored in this profile folder (never touches Documents or the game folder).")
-                            .changed()
-                        {
-                            changed = true;
-                        }
-                    });
-                    if changed {
-                        if let Some(home) = &self.home {
-                            match super::profile_settings::write_profile_settings(home, &dir, self.game().as_ref(), settings, mo2_ro) {
-                                Ok(()) => {
-                                    self.profile_settings_cache = Some((dir, settings));
-                                    self.message = Some(("Saved profile settings.".into(), false));
+                        Ok(mut settings) => {
+                            let editable = owned && !mo2_ro;
+                            let mut changed_key: Option<(&'static str, bool)> = None;
+                            ui.add_enabled_ui(editable, |ui| {
+                                if ui
+                                    .checkbox(&mut settings.local_settings, "Use profile-specific Game INI Files")
+                                    .on_hover_text("Opt-in per-profile INI overrides (LocalSettings in settings.ini; never touches Documents or the game folder).")
+                                    .changed()
+                                {
+                                    changed_key = Some((super::profile_settings::KEY_LOCAL_SETTINGS, settings.local_settings));
                                 }
-                                Err(e) => self.message = Some((e, true)),
+                                if ui
+                                    .checkbox(&mut settings.local_saves, "Use profile-specific Save Games")
+                                    .on_hover_text("Opt-in per-profile saves (LocalSaves in settings.ini; never touches Documents or the game folder).")
+                                    .changed()
+                                {
+                                    changed_key = Some((super::profile_settings::KEY_LOCAL_SAVES, settings.local_saves));
+                                }
+                            });
+                            if let Some((key, val)) = changed_key {
+                                if let Some(home) = &self.home {
+                                    match super::profile_settings::write_profile_setting_keys(home, &dir, self.game().as_ref(), &[(key, val)], mo2_ro) {
+                                        Ok(()) => {
+                                            let refreshed = super::profile_settings::read_profile_settings(&dir);
+                                            self.profile_settings_cache = Some((dir, refreshed));
+                                            self.message = Some(("Saved profile settings.".into(), false));
+                                        }
+                                        Err(e) => {
+                                            self.profile_settings_cache = None;
+                                            self.message = Some((e, true));
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -503,6 +514,10 @@ impl App {
         if !any {
             let _ = std::fs::remove_dir_all(to);
             return Err("That profile has no lists.".into());
+        }
+        if let Err(e) = super::profile_settings::copy_profile_settings(from, to) {
+            let _ = std::fs::remove_dir_all(to);
+            return Err(e);
         }
         Ok(())
     }

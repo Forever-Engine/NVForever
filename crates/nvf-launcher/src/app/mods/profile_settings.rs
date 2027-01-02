@@ -1,14 +1,19 @@
 //! MO2-compatible opt-in profile settings (`<home>/profiles/<profile>/settings.ini`, `#7235` Wave 11b).
+//!
+//! Uses MO2 / `fnv-install` exact keys: `LocalSettings` and `LocalSaves` under `[General]`,
+//! matching `fnv_install::mo2::Mo2Profile::{local_settings, local_saves}` absent-key defaults.
 
 use super::super::*;
 use std::fs::{self, OpenOptions};
 use std::io::{ErrorKind, Read, Write};
 
 const MAX_BYTES: usize = 64 * 1024;
+pub(in crate::app) const KEY_LOCAL_SETTINGS: &str = "LocalSettings";
+pub(in crate::app) const KEY_LOCAL_SAVES: &str = "LocalSaves";
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(in crate::app) struct ProfileSettings {
-    pub local_inis: bool,
+    pub local_settings: bool,
     pub local_saves: bool,
 }
 
@@ -16,9 +21,9 @@ pub(in crate::app) fn mo2_read_only() -> bool {
     mods_warning::mo2_start(fnv_install::mo2::usvfs_loaded(), std::env::args_os().skip(1))
 }
 
-fn check_not_link(path: &Path, must_exist: bool) -> Result<(), String> {
+fn check_node(path: &Path, expect_dir: bool, must_exist: bool) -> Result<bool, String> {
     let meta = match fs::symlink_metadata(path) {
-        Err(e) if !must_exist && e.kind() == ErrorKind::NotFound => return Ok(()),
+        Err(e) if !must_exist && e.kind() == ErrorKind::NotFound => return Ok(false),
         Err(e) => return Err(format!("{}: {e}", path.display())),
         Ok(m) => m,
     };
@@ -36,15 +41,28 @@ fn check_not_link(path: &Path, must_exist: bool) -> Result<(), String> {
             return Err(format!("Refusing linked profile path: {}", path.display()));
         }
     }
-    Ok(())
+    if expect_dir && !meta.is_dir() {
+        return Err(format!("Expected directory: {}", path.display()));
+    }
+    if !expect_dir && !meta.is_file() {
+        return Err(format!("Expected regular file: {}", path.display()));
+    }
+    Ok(true)
 }
 
 fn read_bounded(path: &Path) -> Result<String, String> {
+    if !check_node(path, false, false)? {
+        return Ok(String::new());
+    }
     let file = match fs::File::open(path) {
         Ok(f) => f,
         Err(e) if e.kind() == ErrorKind::NotFound => return Ok(String::new()),
         Err(e) => return Err(format!("{}: {e}", path.display())),
     };
+    let meta = file.metadata().map_err(|e| format!("{}: {e}", path.display()))?;
+    if !meta.is_file() {
+        return Err(format!("Expected regular file: {}", path.display()));
+    }
     let mut bytes = Vec::new();
     file.take((MAX_BYTES + 1) as u64)
         .read_to_end(&mut bytes)
@@ -55,7 +73,7 @@ fn read_bounded(path: &Path) -> Result<String, String> {
     String::from_utf8(bytes).map_err(|_| "Profile settings.ini is not valid UTF-8.".into())
 }
 
-fn parse_bool(text: &str, key: &str) -> bool {
+fn parse_bool_opt(text: &str, key: &str) -> Option<bool> {
     let body = text.strip_prefix('\u{feff}').unwrap_or(text);
     let mut in_general = false;
     for line in body.lines() {
@@ -66,36 +84,39 @@ fn parse_bool(text: &str, key: &str) -> bool {
             if let Some((k, v)) = s.split_once('=') {
                 if k.trim().eq_ignore_ascii_case(key) {
                     let v = v.trim();
-                    return v.eq_ignore_ascii_case("true") || v == "1";
+                    return Some(v.eq_ignore_ascii_case("true") || v == "1");
                 }
             }
         }
     }
-    false
+    None
 }
 
-/// Reads `<profile_dir>/settings.ini` safely (defaults both flags to `false` when absent).
+fn has_profile_fallout_ini(profile_dir: &Path) -> bool {
+    fnv_install::child_ci(profile_dir, "Fallout.ini").is_some_and(|p| check_node(&p, false, true).is_ok())
+}
+
+fn has_profile_saves_dir(profile_dir: &Path) -> bool {
+    check_node(&profile_dir.join("saves"), true, true).is_ok()
+}
+
+/// Reads `<profile_dir>/settings.ini` safely, matching `fnv_install::mo2::Mo2Profile` absent-key defaults.
 pub(in crate::app) fn read_profile_settings(profile_dir: &Path) -> Result<ProfileSettings, String> {
+    check_node(profile_dir, true, true)?;
     let target = profile_dir.join("settings.ini");
-    check_not_link(profile_dir, true)?;
-    check_not_link(&target, false)?;
     let text = read_bounded(&target)?;
     Ok(ProfileSettings {
-        local_inis: parse_bool(&text, "local_inis"),
-        local_saves: parse_bool(&text, "local_saves"),
+        local_settings: parse_bool_opt(&text, KEY_LOCAL_SETTINGS).unwrap_or_else(|| has_profile_fallout_ini(profile_dir)),
+        local_saves: parse_bool_opt(&text, KEY_LOCAL_SAVES).unwrap_or_else(|| has_profile_saves_dir(profile_dir)),
     })
 }
 
-/// Updates `[General]` `local_inis` and `local_saves` while preserving BOM, unrelated sections/keys,
+/// Updates specific `[General]` keys while preserving BOM, unrelated sections/keys,
 /// per-line CRLF/LF terminators, and final-newline state.
-fn update_ini(text: &str, s: ProfileSettings) -> String {
+fn update_ini_keys(text: &str, updates: &[(&str, &str)]) -> String {
     let bom = if text.starts_with('\u{feff}') { "\u{feff}" } else { "" };
     let body = text.strip_prefix('\u{feff}').unwrap_or(text);
     let nl = if body.contains("\r\n") { "\r\n" } else { "\n" };
-    let updates = [
-        ("local_inis", if s.local_inis { "true" } else { "false" }),
-        ("local_saves", if s.local_saves { "true" } else { "false" }),
-    ];
 
     let mut out = String::from(bom);
     let mut in_general = false;
@@ -148,14 +169,12 @@ fn update_ini(text: &str, s: ProfileSettings) -> String {
     out
 }
 
-/// Writes `settings.ini` inside `<home>/profiles/<profile>/` atomically.
-/// Refuses `--mo2` read-only mode, profiles outside `<home>/profiles`, symlinks/reparse points,
-/// invalid UTF-8, and oversized files.
-pub(in crate::app) fn write_profile_settings(
+/// Atomically updates one or both `[General]` keys in `<home>/profiles/<profile>/settings.ini`.
+pub(in crate::app) fn write_profile_setting_keys(
     home: &EngineHome,
     profile_dir: &Path,
     game: Option<&GameInstall>,
-    settings: ProfileSettings,
+    updates: &[(&str, bool)],
     mo2_ro: bool,
 ) -> Result<(), String> {
     if mo2_ro {
@@ -165,11 +184,11 @@ pub(in crate::app) fn write_profile_settings(
     if profile_dir.parent() != Some(profiles.as_path()) {
         return Err("Profile is outside the launcher's profiles folder.".into());
     }
-    check_not_link(&home.root, true)?;
-    check_not_link(&profiles, true)?;
-    check_not_link(profile_dir, true)?;
+    check_node(&home.root, true, true)?;
+    check_node(&profiles, true, true)?;
+    check_node(profile_dir, true, true)?;
     let target = profile_dir.join("settings.ini");
-    check_not_link(&target, false)?;
+    check_node(&target, false, false)?;
 
     let canon_profiles = profiles.canonicalize().map_err(|e| format!("{}: {e}", profiles.display()))?;
     let canon_dir = profile_dir.canonicalize().map_err(|e| format!("{}: {e}", profile_dir.display()))?;
@@ -179,7 +198,11 @@ pub(in crate::app) fn write_profile_settings(
     guard_write(&target, game).map_err(|e| e.to_string())?;
 
     let old = read_bounded(&target)?;
-    let body = update_ini(&old, settings);
+    let str_updates: Vec<(&str, &str)> = updates
+        .iter()
+        .map(|(k, v)| (*k, if *v { "true" } else { "false" }))
+        .collect();
+    let body = update_ini_keys(&old, &str_updates);
     if body.len() > MAX_BYTES {
         return Err("Updated settings.ini exceeds 64 KiB.".into());
     }
@@ -192,10 +215,30 @@ pub(in crate::app) fn write_profile_settings(
         .map_err(|e| format!("{}: {e}", temp.display()))?;
     let res = file.write_all(body.as_bytes()).and_then(|()| file.sync_all());
     drop(file);
+    // Re-verify profile dir and target before rename.
+    check_node(profile_dir, true, true)?;
+    check_node(&target, false, false)?;
     res.and_then(|()| fs::rename(&temp, &target)).map_err(|e| {
         let _ = fs::remove_file(&temp);
         format!("{}: {e}", target.display())
     })
+}
+
+/// Copies validated `LocalSettings` / `LocalSaves` preferences into a newly duplicated profile.
+pub(in crate::app) fn copy_profile_settings(from: &Path, to: &Path) -> Result<(), String> {
+    let src = from.join("settings.ini");
+    if !check_node(&src, false, false)? {
+        return Ok(());
+    }
+    let settings = read_profile_settings(from)?;
+    let body = update_ini_keys(
+        "",
+        &[
+            (KEY_LOCAL_SETTINGS, if settings.local_settings { "true" } else { "false" }),
+            (KEY_LOCAL_SAVES, if settings.local_saves { "true" } else { "false" }),
+        ],
+    );
+    fs::write(to.join("settings.ini"), body).map_err(|e| format!("{}: {e}", to.display()))
 }
 
 #[cfg(test)]
@@ -209,28 +252,29 @@ mod tests {
     }
 
     #[test]
-    fn defaults_round_trip_and_preserves_ini_shape() {
+    fn defaults_match_fnv_install_and_single_key_update_preserves_ini() {
         let home = scratch_home("roundtrip");
         let dir = home.root.join("profiles/Default");
         assert_eq!(read_profile_settings(&dir).unwrap(), ProfileSettings::default());
 
+        // Absent-key defaults match fnv-install: saves/ dir -> local_saves=true; Fallout.ini -> local_settings=true
+        fs::create_dir_all(dir.join("saves")).unwrap();
+        assert!(read_profile_settings(&dir).unwrap().local_saves);
+        fs::write(dir.join("Fallout.ini"), "[General]\n").unwrap();
+        assert!(read_profile_settings(&dir).unwrap().local_settings);
+
         let original = "\u{feff}[Other]\r\nx=y\n[General]\r\nfoo=bar\r\n";
         fs::write(dir.join("settings.ini"), original).unwrap();
-        let s = ProfileSettings {
-            local_inis: true,
-            local_saves: false,
-        };
-        write_profile_settings(&home, &dir, None, s, false).unwrap();
+        write_profile_setting_keys(&home, &dir, None, &[(KEY_LOCAL_SETTINGS, false)], false).unwrap();
         let written = fs::read_to_string(dir.join("settings.ini")).unwrap();
         assert!(written.starts_with("\u{feff}[Other]\r\nx=y\n[General]\r\nfoo=bar\r\n"));
-        assert_eq!(read_profile_settings(&dir).unwrap(), s);
+        assert!(written.contains("LocalSettings=false"));
+        assert!(!written.contains("LocalSaves="));
+        assert!(!read_profile_settings(&dir).unwrap().local_settings);
+        assert!(read_profile_settings(&dir).unwrap().local_saves);
 
-        let s2 = ProfileSettings {
-            local_inis: false,
-            local_saves: true,
-        };
-        write_profile_settings(&home, &dir, None, s2, false).unwrap();
-        assert_eq!(read_profile_settings(&dir).unwrap(), s2);
+        write_profile_setting_keys(&home, &dir, None, &[(KEY_LOCAL_SAVES, false)], false).unwrap();
+        assert!(!read_profile_settings(&dir).unwrap().local_saves);
         let _ = fs::remove_dir_all(&home.root);
     }
 
@@ -238,15 +282,15 @@ mod tests {
     fn refuses_mo2_outside_and_bad_input_without_truncating() {
         let home = scratch_home("guards");
         let dir = home.root.join("profiles/Default");
-        assert!(write_profile_settings(&home, &dir, None, ProfileSettings::default(), true).is_err());
+        assert!(write_profile_setting_keys(&home, &dir, None, &[(KEY_LOCAL_SETTINGS, true)], true).is_err());
         let outside = home.root.join("other");
         fs::create_dir_all(&outside).unwrap();
-        assert!(write_profile_settings(&home, &outside, None, ProfileSettings::default(), false).is_err());
+        assert!(write_profile_setting_keys(&home, &outside, None, &[(KEY_LOCAL_SETTINGS, true)], false).is_err());
 
         let target = dir.join("settings.ini");
         for bytes in [vec![0xff], vec![b'x'; MAX_BYTES + 1]] {
             fs::write(&target, &bytes).unwrap();
-            assert!(write_profile_settings(&home, &dir, None, ProfileSettings::default(), false).is_err());
+            assert!(write_profile_setting_keys(&home, &dir, None, &[(KEY_LOCAL_SETTINGS, true)], false).is_err());
             assert_eq!(fs::read(&target).unwrap(), bytes);
         }
         let _ = fs::remove_dir_all(&home.root);
@@ -259,13 +303,13 @@ mod tests {
         let home = scratch_home("links");
         let dir = home.root.join("profiles/Default");
         let target = dir.join("settings.ini");
-        fs::write(&target, "[General]\nlocal_inis=false\n").unwrap();
+        fs::write(&target, "[General]\nLocalSettings=false\n").unwrap();
 
         for node in [&target, &dir, &home.root.join("profiles"), &home.root] {
             let moved = node.with_extension("orig");
             fs::rename(node, &moved).unwrap();
             symlink(&moved, node).unwrap();
-            assert!(write_profile_settings(&home, &dir, None, ProfileSettings { local_inis: true, local_saves: false }, false).is_err());
+            assert!(write_profile_setting_keys(&home, &dir, None, &[(KEY_LOCAL_SETTINGS, true)], false).is_err());
             fs::remove_file(node).unwrap();
             fs::rename(moved, node).unwrap();
         }
