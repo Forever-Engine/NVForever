@@ -115,6 +115,10 @@ pub struct ImageSpaceGrade {
     pub split_highlights: Vec4,
     /// Visual preset split-toning parameters: x balance (-1..=1), y/z/w reserved [design, #7524].
     pub split_params: Vec4,
+    /// Visual preset lens and sensor effects (`[post]`): x sensor noise (0..=1),
+    /// y lens distortion (-1..=1; >0 barrel, <0 pincushion), z chromatic aberration (0..=1),
+    /// w reserved (all 0 when inactive) [design].
+    pub lens_fx: Vec4,
 }
 
 /// VATS mode's grade for the interface's colour `rgb` (the settings page's HUD colour):
@@ -159,6 +163,7 @@ impl Default for ImageSpaceGrade {
             split_shadows: Vec4::ZERO,
             split_highlights: Vec4::ZERO,
             split_params: Vec4::ZERO,
+            lens_fx: Vec4::ZERO,
         }
     }
 }
@@ -798,6 +803,56 @@ fn combine_post_look(preset: [f32; 3], photo: [f32; 4]) -> Vec4 {
     )
 }
 
+/// Packs a visual preset's `[post]` sensor noise, lens distortion, and chromatic aberration
+/// into `ImageSpaceGrade.lens_fx` (`[sensor_noise, lens_distortion, chromatic_aberration, 0]`)
+/// [design], clamping values for defense in depth against direct callers. Exact zeros when
+/// inactive so Default skips all three shader branches on the GPU.
+fn lens_fx_uniform(post: crate::tone_presets::PostPreset) -> Vec4 {
+    let clamp_unit = |v: f32| if v.is_finite() { v.clamp(0.0, 1.0) } else { 0.0 };
+    let clamp_signed = |v: f32| if v.is_finite() { v.clamp(-1.0, 1.0) } else { 0.0 };
+    let [noise, dist, ca] = post.lens_fx();
+    let noise = clamp_unit(noise);
+    let dist = clamp_signed(dist);
+    let ca = clamp_unit(ca);
+    if noise == 0.0 && dist == 0.0 && ca == 0.0 {
+        return Vec4::ZERO;
+    }
+    Vec4::new(noise, dist, ca, 0.0)
+}
+
+/// Layers resolved Code Mods 0.2 post-process overrides onto `g`, preserving preset
+/// `lens_fx` so preset and codemod chromatic aberration compose cleanly in `imagespace.wesl`.
+fn apply_codemod_post(mut g: ImageSpaceGrade, p: crate::codemod_vfx::ResolvedPostProcess) -> ImageSpaceGrade {
+    if let Some(vig) = p.vignette_intensity {
+        g.photo.y = (g.photo.y + vig).clamp(0.0, 1.0);
+    }
+    if let Some(ca) = p.chromatic_aberration {
+        g.codemod.x = ca.clamp(0.0, 1.0);
+    }
+    if let Some(rb) = p.radial_blur_intensity {
+        g.radial.x = g.radial.x.max(rb * 5.0);
+        if g.radial.y == 0.0 {
+            g.radial.y = 0.5;
+        }
+        if g.radial.z == 0.0 {
+            g.radial.z = 0.25;
+        }
+    }
+    if let Some(tint) = p.grade_tint {
+        g.tint = Vec4::new(tint[0], tint[1], tint[2], g.tint.w.max(0.35));
+    }
+    if let Some(sat) = p.saturation {
+        g.saturation *= sat;
+    }
+    if let Some(con) = p.contrast {
+        g.contrast *= con;
+    }
+    if let Some(nv) = p.night_vision_intensity {
+        g.codemod.y = nv.clamp(0.0, 1.0);
+    }
+    g
+}
+
 /// Copy the sky's grade, with the modifiers on the screen, onto every graded camera.
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub(crate) fn update_grade(
@@ -966,39 +1021,11 @@ pub(crate) fn update_grade(
         split_shadows,
         split_highlights,
         split_params,
+        lens_fx: lens_fx_uniform(preset_vals.post),
     };
-    let g = if let Some(p) = codemod_vfx.as_deref().and_then(|v| v.resolved_post) {
-        let mut g = g;
-        if let Some(vig) = p.vignette_intensity {
-            g.photo.y = (g.photo.y + vig).clamp(0.0, 1.0);
-        }
-        if let Some(ca) = p.chromatic_aberration {
-            g.codemod.x = ca.clamp(0.0, 1.0);
-        }
-        if let Some(rb) = p.radial_blur_intensity {
-            g.radial.x = g.radial.x.max(rb * 5.0);
-            if g.radial.y == 0.0 {
-                g.radial.y = 0.5;
-            }
-            if g.radial.z == 0.0 {
-                g.radial.z = 0.25;
-            }
-        }
-        if let Some(tint) = p.grade_tint {
-            g.tint = Vec4::new(tint[0], tint[1], tint[2], g.tint.w.max(0.35));
-        }
-        if let Some(sat) = p.saturation {
-            g.saturation *= sat;
-        }
-        if let Some(con) = p.contrast {
-            g.contrast *= con;
-        }
-        if let Some(nv) = p.night_vision_intensity {
-            g.codemod.y = nv.clamp(0.0, 1.0);
-        }
-        g
-    } else {
-        g
+    let g = match codemod_vfx.as_deref().and_then(|v| v.resolved_post) {
+        Some(p) => apply_codemod_post(g, p),
+        None => g,
     };
     // A black screen says what holds it (issue #7220), once as it goes black, again when
     // that changes, and once as it clears.
@@ -1341,7 +1368,7 @@ pub(crate) fn blur_pass(
 #[cfg(test)]
 mod tests {
     use super::{
-        apply_preset_tint, black_over, black_text, bokeh_text, dof_reads_text, hidden_text, dof_text, Extent3d, effective_grade_base, engine_dof, graded, motion_blur, motion_frames, split_tone_uniforms,
+        apply_codemod_post, apply_preset_tint, black_over, black_text, bokeh_text, dof_reads_text, hidden_text, dof_text, Extent3d, effective_grade_base, engine_dof, graded, lens_fx_uniform, motion_blur, motion_frames, split_tone_uniforms,
         tile_menu_blur, tile_menu_blur_text, DofSettings, Hdr, ImageSpaceGrade, ScreenEffect, TileMenuBlur, MOTION_EXPOSURE, PIPBOY_BLUR, TALK_DOF_DISTANCE,
         TALK_DOF_RANGE, TALK_DOF_STRENGTH, WAIT_MENU_BLUR,
     };
@@ -1911,6 +1938,54 @@ mod tests {
             split_tone_uniforms(active),
             (Vec4::new(0.15, 0.35, 0.85, 0.4), Vec4::new(1.0, 0.8, 0.4, 0.3), Vec4::new(-0.25, 0.0, 0.0, 0.0))
         );
+    }
+
+    #[test]
+    fn lens_fx_uniform_is_zero_when_inactive_and_packs_clamped_values() {
+        use crate::tone_presets::PostPreset;
+        assert_eq!(lens_fx_uniform(PostPreset::default()), Vec4::ZERO);
+        assert_eq!(ImageSpaceGrade::default().lens_fx, Vec4::ZERO);
+
+        let barrel = PostPreset { sensor_noise: 0.35, lens_distortion: 0.45, chromatic_aberration: 0.25, ..PostPreset::default() };
+        assert_eq!(lens_fx_uniform(barrel), Vec4::new(0.35, 0.45, 0.25, 0.0));
+
+        let pincushion = PostPreset { lens_distortion: -0.6, ..PostPreset::default() };
+        assert_eq!(lens_fx_uniform(pincushion), Vec4::new(0.0, -0.6, 0.0, 0.0));
+
+        let clamped = PostPreset { sensor_noise: 4.0, lens_distortion: -9.0, chromatic_aberration: -1.0, ..PostPreset::default() };
+        assert_eq!(lens_fx_uniform(clamped), Vec4::new(1.0, -1.0, 0.0, 0.0));
+
+        let non_finite = PostPreset { sensor_noise: f32::NAN, lens_distortion: f32::INFINITY, chromatic_aberration: f32::NEG_INFINITY, ..PostPreset::default() };
+        assert_eq!(lens_fx_uniform(non_finite), Vec4::ZERO);
+    }
+
+    #[test]
+    fn codemod_post_preserves_preset_lens_fx_and_composes_chromatic_aberration() {
+        use crate::codemod_vfx::ResolvedPostProcess;
+        use crate::tone_presets::PostPreset;
+        let post = PostPreset {
+            vignette: 0.2,
+            sensor_noise: 0.3,
+            lens_distortion: 0.25,
+            chromatic_aberration: 0.4,
+            ..PostPreset::default()
+        };
+        let base = ImageSpaceGrade {
+            photo: Vec4::new(0.0, post.vignette, 0.0, 0.0),
+            lens_fx: lens_fx_uniform(post),
+            ..ImageSpaceGrade::default()
+        };
+        let combined = apply_codemod_post(
+            base,
+            ResolvedPostProcess {
+                vignette_intensity: Some(0.15),
+                chromatic_aberration: Some(0.5),
+                ..ResolvedPostProcess::default()
+            },
+        );
+        assert!((combined.photo.y - 0.35).abs() < 1e-6);
+        assert_eq!(combined.codemod.x, 0.5);
+        assert_eq!(combined.lens_fx, Vec4::new(0.3, 0.25, 0.4, 0.0));
     }
 }
 

@@ -45,6 +45,9 @@ struct Grade {
     split_shadows: vec4<f32>,
     split_highlights: vec4<f32>,
     split_params: vec4<f32>,
+    // Visual preset lens and sensor effects (tone_presets.rs): x sensor noise (0..1),
+    // y lens distortion (-1..1; >0 barrel, <0 pincushion), z chromatic aberration (0..1).
+    lens_fx: vec4<f32>,
 }
 
 @group(0) @binding(0) var screen: texture_2d<f32>;
@@ -87,6 +90,36 @@ fn scene(uv: vec2<f32>) -> vec3<f32> {
     return textureSampleLevel(screen, screen_sampler, clamp(uv, vec2(0.0), vec2(1.0)), 0.0).rgb;
 }
 
+// Smooth radial Brown-Conrady lens distortion with automatic zoom-to-fit edge scaling so
+// every screen corner stays inside [0, 1] with no black borders or edge clamp streaks [design].
+fn distort_uv(uv: vec2<f32>, strength: f32) -> vec2<f32> {
+    let ndc = (uv - vec2<f32>(0.5)) * 2.0;
+    let r2 = dot(ndc, ndc);
+    if strength > 0.0 {
+        // Barrel distortion: corners (r^2 = 2) reach the texture boundary.
+        let k = strength * 0.25;
+        return ndc * ((1.0 + k * r2) / (1.0 + 2.0 * k)) * 0.5 + vec2<f32>(0.5);
+    }
+    // Pincushion distortion: edge midpoints (r^2 = 1) reach the texture boundary.
+    let k = -strength * 0.25;
+    return ndc * ((1.0 + k) / (1.0 + k * r2)) * 0.5 + vec2<f32>(0.5);
+}
+
+// Fast 3-channel integer hash in [0, 1) from pixel coordinates and frame seed for digital
+// camera sensor noise (avoids sine-hash striping at high resolutions) [design].
+fn sensor_hash3(px: vec2<u32>, frame: u32) -> vec3<f32> {
+    var v = vec3<u32>(px.x, px.y, frame);
+    v = v * 1664525u + vec3<u32>(1013904223u);
+    v.x += v.y * v.z;
+    v.y += v.z * v.x;
+    v.z += v.x * v.y;
+    v ^= v >> vec3<u32>(16u);
+    v.x += v.y * v.z;
+    v.y += v.z * v.x;
+    v.z += v.x * v.y;
+    return vec3<f32>(v >> vec3<u32>(8u)) * (1.0 / 16777216.0);
+}
+
 // The picture at a point, doubled: two copies `half` apart to each side.
 fn doubled(uv: vec2<f32>, half: f32) -> vec3<f32> {
     if half <= 0.0 {
@@ -119,14 +152,25 @@ fn radial_amount(uv: vec2<f32>, centre: vec2<f32>) -> f32 {
 
 @fragment
 fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
-    let src = textureSample(screen, screen_sampler, in.uv);
+    var sample_uv = in.uv;
+    if abs(grade.lens_fx.y) > 1.0e-5 {
+        sample_uv = distort_uv(in.uv, grade.lens_fx.y);
+    }
+    let src = textureSample(screen, screen_sampler, sample_uv);
     var lin = src.rgb;
-    if grade.codemod.x > 0.0 {
-        let dir = (in.uv - vec2(0.5)) * (0.012 * grade.codemod.x);
+    let ca_codemod = max(grade.codemod.x, 0.0);
+    let ca_preset = max(grade.lens_fx.z, 0.0);
+    if ca_codemod > 0.0 || ca_preset > 0.0 {
+        let centered = sample_uv - vec2<f32>(0.5);
+        // Lateral radial RGB separation: codemod keeps its linear 0.012 scale while
+        // preset CA adds smooth edge-weighted dispersion around sample_uv [design].
+        let r = length(centered) * 1.41421356;
+        let offset_scale = min(0.012 * ca_codemod + 0.018 * ca_preset * r, 0.03);
+        let dir = centered * offset_scale;
         lin = vec3(
-            scene(in.uv + dir).r,
+            scene(sample_uv + dir).r,
             lin.g,
-            scene(in.uv - dir).b,
+            scene(sample_uv - dir).b,
         );
     }
     let double_vision = grade.radial2.w;
@@ -135,16 +179,16 @@ fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
         // width [hypothesis: the wiki says the effect animates by itself].
         let half = 0.5 * double_vision * (0.6 + 0.4 * sin(grade.time * 1.5));
         let centre = grade.radial2.yz;
-        let amount = radial_amount(in.uv, centre) * RADIAL_REACH;
+        let amount = radial_amount(sample_uv, centre) * RADIAL_REACH;
         if amount > 0.0 {
             var acc = vec3(0.0);
             for (var i = 0; i < RADIAL_TAPS; i++) {
                 let t = f32(i) / f32(RADIAL_TAPS - 1);
-                acc += doubled(centre + (in.uv - centre) * (1.0 - amount * t), half);
+                acc += doubled(centre + (sample_uv - centre) * (1.0 - amount * t), half);
             }
             lin = acc / f32(RADIAL_TAPS);
         } else {
-            lin = doubled(in.uv, half);
+            lin = doubled(sample_uv, half);
         }
     }
     var c = to_srgb(clamp(lin, vec3(0.0), vec3(1.0)));
@@ -229,6 +273,21 @@ fn photo_look(col: vec3<f32>, uv: vec2<f32>) -> vec3<f32> {
         let px = floor(uv * dims);
         let n = fract(sin(dot(px + vec2(fract(grade.time * 7.13) * 431.0, fract(grade.time * 3.71) * 173.0), vec2(12.9898, 78.233))) * 43758.547);
         c = c + vec3((n - 0.5) * 0.22 * p.z);
+    }
+    if grade.lens_fx.x > 0.0 {
+        let dims = vec2<f32>(textureDimensions(screen));
+        let px = vec2<u32>(max(floor(uv * dims), vec2<f32>(0.0)));
+        let frame = u32(fract(max(grade.time, 0.0) * (1.0 / 4096.0)) * 983040.0);
+        let h1 = sensor_hash3(px, frame);
+        let h2 = sensor_hash3(px, frame ^ 0x9e3779b9u);
+        // Triangular zero-mean RGB noise split into luma shot noise and shadow-weighted
+        // RGB chroma read noise (distinct from monochromatic film_grain) [design].
+        let tri = h1 - h2;
+        let lum = dot(c, vec3<f32>(0.2125, 0.7154, 0.0721));
+        let shadow_w = mix(1.0, 0.22, smoothstep(0.0, 0.85, lum));
+        let luma_n = dot(tri, vec3<f32>(0.299, 0.587, 0.114));
+        let chroma_n = (tri - vec3<f32>(luma_n)) * vec3<f32>(1.15, 0.75, 1.25);
+        c = c + (vec3<f32>(luma_n) * 0.45 + chroma_n * 0.85) * shadow_w * (0.26 * grade.lens_fx.x);
     }
     if p.w > 0.0 {
         let dims = vec2<f32>(textureDimensions(screen));

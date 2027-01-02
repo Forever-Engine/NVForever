@@ -596,4 +596,43 @@ mod tests {
         assert!(b.drag(at(0.2), at(0.8)).is_empty());
         assert!(b.release(at(0.8)).is_empty());
     }
+
+    #[test]
+    fn post_tab_shows_and_drags_sensor_noise_lens_distortion_and_chromatic_aberration() {
+        let mut b = Bench::new();
+        b.e.tab = Tab::Post;
+        let rows = b.settle();
+        for label in [
+            tr("Sharpening"),
+            tr("Warmth"),
+            tr("Vignette"),
+            tr("Film Grain"),
+            tr("Sensor Noise"),
+            tr("Lens Distortion"),
+            tr("Chromatic Aberration"),
+        ] {
+            assert!(rows.iter().any(|r| r.label == label), "Post tab missing {label:?}");
+        }
+
+        // Dragging Chromatic Aberration emits Intent::Edit updating only chromatic_aberration.
+        let base = b.p.base_preset_ref().clone();
+        let track = find(&rows, tr("Chromatic Aberration")).parts[0];
+        let at = |share: f32| egui::pos2(track.left() + track.width() * share, track.center().y);
+        let sent = b.drag(at(0.2), at(0.8));
+        assert!(sent.len() >= 2, "{sent:?}");
+        let values: Vec<f32> = sent
+            .iter()
+            .map(|i| match i {
+                Intent::Edit(p) => {
+                    let mut check = (**p).clone();
+                    check.post.chromatic_aberration = base.post.chromatic_aberration;
+                    assert_eq!(check, base, "only chromatic_aberration moves");
+                    p.post.chromatic_aberration
+                }
+                other => panic!("{other:?}"),
+            })
+            .collect();
+        assert!(values.windows(2).all(|w| w[1] > w[0]), "rising with pointer: {values:?}");
+        let _ = b.release(at(0.8));
+    }
 }
