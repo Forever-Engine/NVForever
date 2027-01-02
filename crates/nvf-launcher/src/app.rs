@@ -561,13 +561,16 @@ pub struct App {
     data_conflicts_only: bool,
     data_include_bsa: bool,
     data_bsa_entries: Vec<(String, String)>,
-    data_bsa_gen: Option<u64>,
+    data_bsa_stamp: Option<mods::views::BsaStamp>,
     data_bsa_job: Option<mods::views::BsaIndexJob>,
     data_entries_cache: Vec<mods::views::DataEntry>,
-    data_entries_key: Option<(u64, u64, bool, usize, usize)>,
+    data_entries_key: Option<mods::views::DataCacheKey>,
+    data_filtered_cache: Vec<usize>,
+    data_filtered_key: Option<mods::views::DataFilterCacheKey>,
+    overwrite_gen: u64,
     /// Problems tab (`#7235` M5) cached diagnostics.
     problems_cache: Vec<mods::views::ProblemItem>,
-    problems_key: Option<(u64, u64, usize)>,
+    problems_key: Option<(u64, u64, u64, Option<u64>)>,
     /// Mod Information window (`#7235` M5).
     mod_info: Option<mods::views::ModInfoState>,
     /// True when started against a read-only MO2 instance (`--mo2` / USVFS).
@@ -1258,10 +1261,13 @@ impl App {
             data_conflicts_only: false,
             data_include_bsa: false,
             data_bsa_entries: Vec::new(),
-            data_bsa_gen: None,
+            data_bsa_stamp: None,
             data_bsa_job: None,
             data_entries_cache: Vec::new(),
             data_entries_key: None,
+            data_filtered_cache: Vec::new(),
+            data_filtered_key: None,
+            overwrite_gen: 0,
             problems_cache: Vec::new(),
             problems_key: None,
             mod_info: None,
@@ -5033,8 +5039,9 @@ impl App {
             job.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
         }
         self.data_bsa_entries.clear();
-        self.data_bsa_gen = None;
+        self.data_bsa_stamp = None;
         self.data_entries_key = None;
+        self.data_filtered_key = None;
         self.problems_key = None;
         self.bump_mod_mutation();
         self.mods_dirty = true;

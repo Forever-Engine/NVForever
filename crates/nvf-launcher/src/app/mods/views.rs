@@ -5,14 +5,80 @@
 //! - Mod Information window: Files, Conflicts, Notes & Meta, Plugins, and Compat tabs
 
 use std::collections::{HashMap, HashSet};
+use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 
-use fnv_install::plugins;
+use fnv_install::{plugins, EngineHome, GameInstall};
 use nvf_settings_layout::mod_runtime::{CompatStatus, ModAssessment};
 
-use super::super::ModRow;
+use super::super::{App, ModRow};
+
+static NOTE_TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+fn is_symlink(path: &Path) -> bool {
+    std::fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink())
+}
+
+/// Safe atomic note writer for `<home>/mod-meta/<mod>/note.txt`:
+/// enforces `--mo2` read-only guard, rejects symlinked ancestors/targets, checks `guard_write`,
+/// and writes via an exclusively created sibling temp file before atomic rename.
+pub(in crate::app) fn write_mod_note_safe(
+    home: &EngineHome,
+    game: Option<&GameInstall>,
+    mod_name: &str,
+    content: &str,
+    mo2_read_only: bool,
+) -> Result<(), String> {
+    if mo2_read_only {
+        return Err("Cannot save mod notes while running in read-only MO2 mode.".into());
+    }
+    let mod_name = App::one_name(mod_name)?;
+    let meta_root = home.root.join("mod-meta");
+    let mod_dir = meta_root.join(&mod_name);
+    let path = mod_dir.join("note.txt");
+    for ancestor in [&home.root, &meta_root, &mod_dir, &path] {
+        if is_symlink(ancestor) {
+            return Err(format!("Refusing to write through symbolic link {}.", ancestor.display()));
+        }
+    }
+    fnv_install::guard_write(&path, game).map_err(|e| e.to_string())?;
+    std::fs::create_dir_all(&mod_dir).map_err(|e| format!("{}: {e}", mod_dir.display()))?;
+    let canon_root = std::fs::canonicalize(&home.root).map_err(|e| format!("{}: {e}", home.root.display()))?;
+    let canon_dir = std::fs::canonicalize(&mod_dir).map_err(|e| format!("{}: {e}", mod_dir.display()))?;
+    if !canon_dir.starts_with(&canon_root) {
+        return Err(format!("Refusing to write outside launcher home: {}.", mod_dir.display()));
+    }
+    let (tmp, mut file) = {
+        let mut created = None;
+        for _ in 0..64 {
+            let seq = NOTE_TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+            let candidate = mod_dir.join(format!(".note.txt.nvf-tmp-{}-{seq}", std::process::id()));
+            fnv_install::guard_write(&candidate, game).map_err(|e| e.to_string())?;
+            match std::fs::OpenOptions::new().write(true).create_new(true).open(&candidate) {
+                Ok(f) => {
+                    created = Some((candidate, f));
+                    break;
+                }
+                Err(e) if e.kind() == ErrorKind::AlreadyExists => continue,
+                Err(e) => return Err(format!("{}: {e}", candidate.display())),
+            }
+        }
+        created.ok_or_else(|| "Could not allocate a unique temporary file for note.txt.".to_string())?
+    };
+    if let Err(e) = file.write_all(content.as_bytes()).and_then(|()| file.flush()) {
+        drop(file);
+        let _ = std::fs::remove_file(&tmp);
+        return Err(format!("{}: {e}", tmp.display()));
+    }
+    drop(file);
+    if let Err(e) = std::fs::rename(&tmp, &path) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(format!("{}: {e}", path.display()));
+    }
+    Ok(())
+}
 
 /// One merged virtual file entry in the Data tab.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -116,51 +182,85 @@ pub(in crate::app) fn filter_data_entries(
         .collect()
 }
 
-/// Collects `(archive_label, full_path)` for `.bsa` archives in enabled mod folders and `Data/`.
+/// Discovers `.bsa` files inside `dir` (non-recursively, rejecting symlinks) preserving
+/// exact on-disk casing.
+fn collect_dir_bsas(dir: &Path) -> Vec<(String, PathBuf)> {
+    if is_symlink(dir) {
+        return Vec::new();
+    }
+    let Ok(rd) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut names: Vec<(String, PathBuf)> = rd
+        .flatten()
+        .filter_map(|e| {
+            let p = e.path();
+            let meta = std::fs::symlink_metadata(&p).ok()?;
+            if !meta.is_file() {
+                return None;
+            }
+            let name = e.file_name().to_string_lossy().into_owned();
+            if name.to_ascii_lowercase().ends_with(".bsa") {
+                Some((name, p))
+            } else {
+                None
+            }
+        })
+        .collect();
+    names.sort_by_key(|(n, _)| n.to_ascii_lowercase());
+    names
+}
+
+/// Discovers `(archive_label, full_path)` for `.bsa` archives in `Data/` and enabled mod folders
+/// (checking each mod's `Data/` subfolder first, then mod root; rejecting symlinks & escapes).
+/// Runs off-thread inside [`BsaIndexJob`].
 pub(in crate::app) fn collect_bsa_paths(
     mods_dir: Option<&Path>,
     data_dir: Option<&Path>,
-    rows: &[ModRow],
-    folder_files: &HashMap<String, Vec<String>>,
+    enabled_mods: &[String],
+    cancel: &AtomicBool,
 ) -> Vec<(String, PathBuf)> {
     let mut out = Vec::new();
-    let mut seen: HashSet<String> = HashSet::new();
+    let mut by_name: HashMap<String, usize> = HashMap::new();
     if let Some(data) = data_dir {
-        if let Ok(rd) = std::fs::read_dir(data) {
-            let mut names: Vec<(String, PathBuf)> = rd
-                .flatten()
-                .filter_map(|e| {
-                    let p = e.path();
-                    let name = e.file_name().to_string_lossy().into_owned();
-                    if name.to_ascii_lowercase().ends_with(".bsa") && p.is_file() {
-                        Some((name, p))
-                    } else {
-                        None
-                    }
-                })
-                .collect();
-            names.sort_by_key(|(n, _)| n.to_ascii_lowercase());
-            for (name, path) in names {
-                if seen.insert(name.to_ascii_lowercase()) {
-                    out.push((format!("BSA: {name}"), path));
-                }
-            }
+        if cancel.load(Ordering::Relaxed) {
+            return Vec::new();
+        }
+        for (name, path) in collect_dir_bsas(data) {
+            let key = name.to_ascii_lowercase();
+            let idx = out.len();
+            by_name.insert(key, idx);
+            out.push((format!("BSA: {name}"), path));
         }
     }
     if let Some(mods_root) = mods_dir {
-        for row in rows {
-            if row.separator || !row.on {
-                continue;
-            }
-            let Some(files) = folder_files.get(&row.name) else { continue };
-            let mod_dir = fnv_install::child_ci(mods_root, &row.name).unwrap_or_else(|| mods_root.join(&row.name));
-            for rel in files {
-                if rel.to_ascii_lowercase().ends_with(".bsa") {
-                    let direct = mod_dir.join(rel);
-                    let under_data = mod_dir.join("Data").join(rel);
-                    let path = if direct.is_file() { direct } else if under_data.is_file() { under_data } else { continue };
-                    let leaf = path.file_name().and_then(|n| n.to_str()).unwrap_or(rel);
-                    out.push((format!("BSA: {} ({leaf})", row.name), path));
+        if !is_symlink(mods_root) {
+            for mod_name in enabled_mods {
+                if cancel.load(Ordering::Relaxed) {
+                    return Vec::new();
+                }
+                if App::one_name(mod_name).is_err() {
+                    continue;
+                }
+                let Some(mod_dir) = fnv_install::child_ci(mods_root, mod_name) else {
+                    continue;
+                };
+                if is_symlink(&mod_dir) {
+                    continue;
+                }
+                // Check Data/ subfolder first (matching MO2/NVF layout), else top-level mod dir.
+                let data_sub = fnv_install::child_ci(&mod_dir, "Data").filter(|p| !is_symlink(p) && p.is_dir());
+                let scan_dir = data_sub.as_deref().unwrap_or(&mod_dir);
+                for (leaf, path) in collect_dir_bsas(scan_dir) {
+                    let key = leaf.to_ascii_lowercase();
+                    let label = format!("BSA: {mod_name} ({leaf})");
+                    if let Some(&existing_idx) = by_name.get(&key) {
+                        out[existing_idx] = (label, path);
+                    } else {
+                        let idx = out.len();
+                        by_name.insert(key, idx);
+                        out.push((label, path));
+                    }
                 }
             }
         }
@@ -195,25 +295,43 @@ pub(in crate::app) fn index_bsa_entries(
     out
 }
 
-/// Background job handle for opt-in BSA indexing in the Data tab.
+/// Generation stamp pairing mod list mutations with scan results so stale BSA results are discarded.
+pub(in crate::app) type BsaStamp = (u64, u64);
+
+/// Cache key for the merged Data tab entry list.
+pub(in crate::app) type DataCacheKey = (u64, u64, bool, Option<BsaStamp>, u64);
+
+/// Cache key for the filtered Data tab row indices.
+pub(in crate::app) type DataFilterCacheKey = (DataCacheKey, String, bool);
+
+/// Background job handle for opt-in BSA discovery + indexing in the Data tab.
 pub(in crate::app) struct BsaIndexJob {
     pub cancel: Arc<AtomicBool>,
-    pub rx: std::sync::mpsc::Receiver<Vec<(String, String)>>,
-    pub gen: u64,
+    pub rx: std::sync::mpsc::Receiver<(BsaStamp, Vec<(String, String)>)>,
+    pub stamp: BsaStamp,
 }
 
 impl BsaIndexJob {
-    pub(in crate::app) fn spawn(bsas: Vec<(String, PathBuf)>, gen: u64) -> Self {
+    pub(in crate::app) fn spawn(
+        mods_dir: Option<PathBuf>,
+        data_dir: Option<PathBuf>,
+        enabled_mods: Vec<String>,
+        stamp: BsaStamp,
+    ) -> Self {
         let cancel = Arc::new(AtomicBool::new(false));
         let cancel_bg = Arc::clone(&cancel);
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
+            let bsas = collect_bsa_paths(mods_dir.as_deref(), data_dir.as_deref(), &enabled_mods, &cancel_bg);
+            if cancel_bg.load(Ordering::Relaxed) {
+                return;
+            }
             let entries = index_bsa_entries(&bsas, &cancel_bg);
             if !cancel_bg.load(Ordering::Relaxed) {
-                let _ = tx.send(entries);
+                let _ = tx.send((stamp, entries));
             }
         });
-        Self { cancel, rx, gen }
+        Self { cancel, rx, stamp }
     }
 }
 
@@ -502,5 +620,83 @@ mod tests {
         assert!(problems.iter().any(|p| p.title.contains("EmptyMod")));
         assert!(problems.iter().any(|p| p.action == ProblemAction::OpenCompat));
         assert!(!problems.iter().any(|p| p.title.contains("OffMod")));
+    }
+
+    #[test]
+    fn write_mod_note_safe_enforces_mo2_and_symlink_safety() {
+        let root = std::env::temp_dir().join(format!("nvf-m5-note-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let home = EngineHome::new(root.clone());
+
+        assert!(write_mod_note_safe(&home, None, "MyMod", "hello", true).is_err());
+        write_mod_note_safe(&home, None, "MyMod", "hello", false).unwrap();
+        assert_eq!(std::fs::read_to_string(root.join("mod-meta/MyMod/note.txt")).unwrap(), "hello");
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::symlink;
+            let outside = root.join("outside.txt");
+            std::fs::create_dir_all(root.join("mod-meta/SymMod")).unwrap();
+            symlink(&outside, root.join("mod-meta/SymMod/note.txt")).unwrap();
+            assert!(write_mod_note_safe(&home, None, "SymMod", "nope", false).is_err());
+            assert!(!outside.exists());
+
+            // Linked mod-meta root must also be rejected.
+            let root2 = std::env::temp_dir().join(format!("nvf-m5-note-root-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&root2);
+            let external_dir = root2.join("ext");
+            let home2_dir = root2.join("home");
+            std::fs::create_dir_all(&external_dir).unwrap();
+            std::fs::create_dir_all(&home2_dir).unwrap();
+            symlink(&external_dir, home2_dir.join("mod-meta")).unwrap();
+            let home2 = EngineHome::new(home2_dir);
+            assert!(write_mod_note_safe(&home2, None, "AnyMod", "nope", false).is_err());
+            assert!(!external_dir.join("AnyMod").exists());
+            let _ = std::fs::remove_dir_all(&root2);
+        }
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn collect_bsa_paths_prefers_data_subfolder_resolves_overrides_and_rejects_symlinks() {
+        let root = std::env::temp_dir().join(format!("nvf-m5-bsa-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let data_dir = root.join("Data");
+        let mods_dir = root.join("mods");
+        std::fs::create_dir_all(&data_dir).unwrap();
+        std::fs::create_dir_all(mods_dir.join("ModA/Data")).unwrap();
+        std::fs::create_dir_all(mods_dir.join("ModB")).unwrap();
+
+        std::fs::write(data_dir.join("Shared.BSA"), b"").unwrap();
+        std::fs::write(mods_dir.join("ModA/RootIgnored.bsa"), b"").unwrap();
+        std::fs::write(mods_dir.join("ModA/Data/Shared.bsa"), b"").unwrap();
+        std::fs::write(mods_dir.join("ModB/Extra.BSA"), b"").unwrap();
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::symlink;
+            let outside = root.join("Outside.bsa");
+            std::fs::write(&outside, b"").unwrap();
+            symlink(&outside, mods_dir.join("ModB/Linked.bsa")).unwrap();
+        }
+
+        let cancel = AtomicBool::new(false);
+        let found = collect_bsa_paths(
+            Some(&mods_dir),
+            Some(&data_dir),
+            &["ModA".to_string(), "ModB".to_string()],
+            &cancel,
+        );
+        // Shared.BSA from Data is overridden by ModA/Data/Shared.bsa; ModA/RootIgnored.bsa is skipped
+        // because ModA has a Data/ subfolder; ModB/Extra.BSA is discovered; symlinked BSA is skipped.
+        assert_eq!(found.len(), 2);
+        assert_eq!(found[0].0, "BSA: ModA (Shared.bsa)");
+        assert_eq!(found[0].1, mods_dir.join("ModA/Data/Shared.bsa"));
+        assert_eq!(found[1].0, "BSA: ModB (Extra.BSA)");
+        assert_eq!(found[1].1, mods_dir.join("ModB/Extra.BSA"));
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

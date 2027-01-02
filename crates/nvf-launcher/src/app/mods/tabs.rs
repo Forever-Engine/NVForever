@@ -1102,16 +1102,36 @@ impl App {
         }
     }
 
+    fn ensure_overwrite_snapshot(&mut self) {
+        if self.overwrite_list.is_none() {
+            let files = self.overwrite_dir().map(|d| overwrite_files(&d)).unwrap_or_default();
+            self.overwrite_list = Some(files);
+            self.overwrite_gen = self.overwrite_gen.wrapping_add(1);
+        }
+    }
+
     pub(in crate::app) fn data_tab(&mut self, ui: &mut egui::Ui) {
+        self.ensure_overwrite_snapshot();
+        let cur_stamp: super::views::BsaStamp = (self.mod_mutation_gen, self.notes_gen);
+
+        // Cancel stale running BSA job immediately when mod list or scan changed.
+        if self.data_bsa_job.as_ref().is_some_and(|j| j.stamp != cur_stamp) {
+            if let Some(job) = self.data_bsa_job.take() {
+                job.cancel.store(true, Ordering::Relaxed);
+            }
+            self.data_bsa_entries.clear();
+            self.data_bsa_stamp = None;
+            self.data_entries_key = None;
+        }
+
         // Poll off-thread opt-in BSA indexing job if running.
         if let Some(job) = &self.data_bsa_job {
             match job.rx.try_recv() {
-                Ok(entries) => {
-                    let gen = job.gen;
+                Ok((stamp, entries)) => {
                     self.data_bsa_job = None;
-                    if self.data_include_bsa {
+                    if self.data_include_bsa && stamp == cur_stamp {
                         self.data_bsa_entries = entries;
-                        self.data_bsa_gen = Some(gen);
+                        self.data_bsa_stamp = Some(stamp);
                         self.data_entries_key = None;
                     }
                 }
@@ -1139,10 +1159,10 @@ impl App {
                         job.cancel.store(true, Ordering::Relaxed);
                     }
                     self.data_bsa_entries.clear();
-                    self.data_bsa_gen = None;
+                    self.data_bsa_stamp = None;
                     self.data_entries_key = None;
                 } else {
-                    self.start_bsa_index_job();
+                    self.start_bsa_index_job(cur_stamp);
                 }
             }
             if self.data_bsa_job.is_some() {
@@ -1150,31 +1170,45 @@ impl App {
             }
         });
 
-        if self.data_include_bsa && self.data_bsa_job.is_none() && self.data_bsa_gen != Some(self.mod_mutation_gen) {
-            self.start_bsa_index_job();
+        if self.data_include_bsa && self.data_bsa_job.is_none() && self.data_bsa_stamp != Some(cur_stamp) {
+            self.data_bsa_entries.clear();
+            self.data_bsa_stamp = None;
+            self.data_entries_key = None;
+            self.start_bsa_index_job(cur_stamp);
         }
 
-        let overwrite_len = self.overwrite_list.as_ref().map_or(0, Vec::len);
+        let bsa_valid = self.data_include_bsa && self.data_bsa_stamp == Some(cur_stamp);
         let key = (
             self.mod_mutation_gen,
             self.notes_gen,
-            self.data_include_bsa,
-            self.data_bsa_entries.len(),
-            overwrite_len,
+            bsa_valid,
+            if bsa_valid { self.data_bsa_stamp } else { None },
+            self.overwrite_gen,
         );
         if self.data_entries_key != Some(key) {
             let empty_ov = Vec::new();
             let ov = self.overwrite_list.as_deref().unwrap_or(&empty_ov);
-            let bsas = if self.data_include_bsa { self.data_bsa_entries.as_slice() } else { &[] };
+            let bsas = if bsa_valid { self.data_bsa_entries.as_slice() } else { &[] };
             self.data_entries_cache = super::views::build_data_entries(&self.mod_rows, &self.folder_files, ov, bsas);
             self.data_entries_key = Some(key);
+            self.data_filtered_key = None;
         }
 
-        let matched = super::views::filter_data_entries(&self.data_entries_cache, &self.data_find, self.data_conflicts_only);
-        ui.label(RichText::new(format!("{} / {} files", matched.len(), self.data_entries_cache.len())).small().color(theme::p().weak));
+        let unfiltered = self.data_find.trim().is_empty() && !self.data_conflicts_only;
+        let matched_len = if unfiltered {
+            self.data_entries_cache.len()
+        } else {
+            let fkey = (key, self.data_find.clone(), self.data_conflicts_only);
+            if self.data_filtered_key.as_ref() != Some(&fkey) {
+                self.data_filtered_cache = super::views::filter_data_entries(&self.data_entries_cache, &self.data_find, self.data_conflicts_only);
+                self.data_filtered_key = Some(fkey);
+            }
+            self.data_filtered_cache.len()
+        };
+        ui.label(RichText::new(format!("{matched_len} / {} files", self.data_entries_cache.len())).small().color(theme::p().weak));
         ui.separator();
 
-        if matched.is_empty() {
+        if matched_len == 0 {
             ui.label(RichText::new("No matching virtual Data files.").small().color(theme::p().weak));
             return;
         }
@@ -1184,10 +1218,11 @@ impl App {
         egui::ScrollArea::both().id_salt("data-tab-virtual").auto_shrink([false, false]).show_rows(
             ui,
             row_h,
-            matched.len(),
+            matched_len,
             |ui, range| {
                 for pos in range {
-                    let entry = &self.data_entries_cache[matched[pos]];
+                    let idx = if unfiltered { pos } else { self.data_filtered_cache[pos] };
+                    let entry = &self.data_entries_cache[idx];
                     ui.horizontal(|ui| {
                         ui.label(RichText::new(&entry.path).small().monospace());
                         let src_col = if entry.from_bsa {
@@ -1217,19 +1252,26 @@ impl App {
         }
     }
 
-    fn start_bsa_index_job(&mut self) {
+    fn start_bsa_index_job(&mut self, stamp: super::views::BsaStamp) {
         if let Some(job) = self.data_bsa_job.take() {
             job.cancel.store(true, Ordering::Relaxed);
         }
         let mods_dir = self.home.as_ref().map(|h| h.mods());
         let data_dir = self.game().map(|g| g.data);
-        let bsas = super::views::collect_bsa_paths(mods_dir.as_deref(), data_dir.as_deref(), &self.mod_rows, &self.folder_files);
-        self.data_bsa_job = Some(super::views::BsaIndexJob::spawn(bsas, self.mod_mutation_gen));
+        let enabled_mods: Vec<String> = self
+            .mod_rows
+            .iter()
+            .filter(|r| !r.separator && r.on)
+            .map(|r| r.name.clone())
+            .collect();
+        self.data_bsa_job = Some(super::views::BsaIndexJob::spawn(mods_dir, data_dir, enabled_mods, stamp));
     }
 
     pub(in crate::app) fn problems_tab(&mut self, ui: &mut egui::Ui) {
+        self.ensure_overwrite_snapshot();
+        self.ensure_master_checks();
         let ov_count = self.overwrite_list.as_ref().map_or(0, Vec::len);
-        let key = (self.mod_mutation_gen, self.notes_gen, ov_count);
+        let key = (self.mod_mutation_gen, self.notes_gen, self.overwrite_gen, self.master_key);
         if self.problems_key != Some(key) {
             let entries = self.mods.as_ref().map(|l| l.entries.as_slice()).unwrap_or(&[]);
             let overlap_lines: Vec<String> = self.cached_overlaps.iter().map(|f| f.line()).collect();
@@ -1249,7 +1291,9 @@ impl App {
         ui.horizontal(|ui| {
             ui.label(RichText::new(format!("Problems ({})", self.problems_cache.len())).small().color(theme::p().accent_text));
             if ui.add(theme::button(theme::Kind::Regular, "Refresh").small()).clicked() {
+                self.overwrite_list = None;
                 self.problems_key = None;
+                self.data_entries_key = None;
             }
         });
         ui.separator();
@@ -1283,7 +1327,17 @@ impl App {
         match action {
             Some(super::views::ProblemAction::JumpToMod(name)) => self.jump_to_mod(&name),
             Some(super::views::ProblemAction::JumpToPlugin(key)) => {
-                self.picked_plugin = Some(key);
+                self.plugin_find.clear();
+                self.plugin_only_folder = None;
+                let exists = self
+                    .mods
+                    .as_ref()
+                    .is_some_and(|l| l.entries.iter().any(|e| e.name.eq_ignore_ascii_case(&key)));
+                if exists {
+                    self.picked_plugin = Some(key.clone());
+                    self.plugin_selected.clear();
+                    self.plugin_selected.insert(key);
+                }
                 self.right_tab = TAB_PLUGINS;
             }
             Some(super::views::ProblemAction::OpenOverwrite) => {
@@ -1330,18 +1384,32 @@ impl App {
                         });
                         let files = self.folder_files.get(&mod_name).map(Vec::as_slice).unwrap_or(&[]);
                         let q = state.file_filter.trim().to_ascii_lowercase();
-                        let shown: Vec<&String> = files.iter().filter(|f| q.is_empty() || f.to_ascii_lowercase().contains(&q)).collect();
-                        ui.label(RichText::new(format!("{} / {} loose files", shown.len(), files.len())).small().color(theme::p().weak));
-                        egui::ScrollArea::both().id_salt("mod-info-files").auto_shrink([false, false]).show_rows(
-                            ui,
-                            18.0,
-                            shown.len(),
-                            |ui, range| {
-                                for idx in range {
-                                    ui.label(RichText::new(shown[idx]).small().monospace());
-                                }
-                            },
-                        );
+                        if q.is_empty() {
+                            ui.label(RichText::new(format!("{} loose files", files.len())).small().color(theme::p().weak));
+                            egui::ScrollArea::both().id_salt("mod-info-files").auto_shrink([false, false]).show_rows(
+                                ui,
+                                18.0,
+                                files.len(),
+                                |ui, range| {
+                                    for idx in range {
+                                        ui.label(RichText::new(&files[idx]).small().monospace());
+                                    }
+                                },
+                            );
+                        } else {
+                            let shown: Vec<&String> = files.iter().filter(|f| f.to_ascii_lowercase().contains(&q)).collect();
+                            ui.label(RichText::new(format!("{} / {} loose files", shown.len(), files.len())).small().color(theme::p().weak));
+                            egui::ScrollArea::both().id_salt("mod-info-files").auto_shrink([false, false]).show_rows(
+                                ui,
+                                18.0,
+                                shown.len(),
+                                |ui, range| {
+                                    for idx in range {
+                                        ui.label(RichText::new(shown[idx]).small().monospace());
+                                    }
+                                },
+                            );
+                        }
                     }
                     super::views::ModInfoTab::Conflicts => {
                         let clashes = self.clashes.get(&mod_name).map(Vec::as_slice).unwrap_or(&[]);

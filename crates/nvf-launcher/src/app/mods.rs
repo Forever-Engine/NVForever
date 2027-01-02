@@ -307,7 +307,7 @@ impl App {
         ui.horizontal(|ui| {
             ui.label(RichText::new(format!("Note for {name}")).small().color(theme::p().weak));
             ui.add(theme::text_line(&mut self.mod_note).desired_width((ui.available_width() - 140.0).max(80.0)));
-            if ui.add(theme::button(theme::Kind::Regular, "Save note")).clicked() {
+            if ui.add_enabled(!self.mo2_read_only, theme::button(theme::Kind::Regular, "Save note")).clicked() {
                 self.save_mod_note();
             }
             if ui.add(theme::button(theme::Kind::Regular, "Close")).clicked() {
@@ -407,18 +407,16 @@ impl App {
 
     pub(super) fn save_mod_note(&mut self) {
         let Some(name) = self.mod_note_for.clone() else { return };
-        let Some(path) = self.mod_note_path(&name) else { return };
-        if let Some(parent) = path.parent() {
-            let _ = std::fs::create_dir_all(parent);
-        }
-        match std::fs::write(&path, &self.mod_note) {
+        let Some(home) = self.home.as_ref() else { return };
+        let game = self.game();
+        match views::write_mod_note_safe(home, game.as_ref(), &name, &self.mod_note, self.mo2_read_only) {
             Ok(()) => {
                 // The search reads the cached note, so it sees this one without another scan.
                 self.mod_notes.insert(name.clone(), self.mod_note.clone());
                 self.row_cache_dirty = true;
                 self.message = Some((format!("Note saved for {name}. It is kept by the launcher, not inside the mod."), false));
             }
-            Err(e) => self.message = Some((format!("{}: {e}", path.display()), true)),
+            Err(e) => self.message = Some((e, true)),
         }
     }
 
