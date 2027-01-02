@@ -1837,8 +1837,15 @@ impl PhysWorld {
                     }
                 };
                 let (ease_lat, ease_long) = (share_along(wheel_right), share_along(wheel_fwd));
-                let corner_k = (f_n * grip_eff * 3.2).max(mass * 3.5);
-                let raw_lat = -v_lat * corner_k * ease_lat;
+                let raw_lat = if may_stand && speed < STAND_EASED_MPS {
+                    // Preserve #11381's low-speed lateral damping while a vehicle is coming to rest
+                    // so locked rear wheels (0.3x grip) or low-grip tyres do not sag downslope above
+                    // STAND_BELOW_MPS and prevent static standing friction from engaging.
+                    (-v_lat * mass / denom) * 0.7 * ease_lat
+                } else {
+                    let corner_k = (f_n * grip_eff * 3.2).max(mass * 3.5);
+                    -v_lat * corner_k * ease_lat
+                };
                 let lat_stop_cap = (v_lat.abs() * mass / denom * ease_lat).min(max_tire_f);
                 let mut f_lat = raw_lat.clamp(-lat_stop_cap, lat_stop_cap);
 
