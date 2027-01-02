@@ -34,10 +34,12 @@ pub(super) fn hold_controls(
 }
 
 use fnv_sim::FormId;
-use nvf_play::{
+use nvf_codemods::{
     codemod_p2a::fnv_codemod::owned_handles::HandleToken,
     codemod_p2c::Phase2cBridge,
     codemod_p2d::Phase2dBridge,
+};
+use nvf_play::{
     phys::PhysState,
     script::{with_world, ScriptState},
     sim::SimState,
@@ -427,7 +429,7 @@ pub(super) struct Scene<'w, 's> {
     sim: Option<ResMut<'w, SimState>>,
     script: Option<ResMut<'w, ScriptState>>,
     physics: Option<ResMut<'w, PhysState>>,
-    builder: Option<Res<'w, nvf_play::codemod_p3b::Phase3bBridge>>,
+    builder: Option<Res<'w, nvf_codemods::codemod_p3b::Phase3bBridge>>,
     content: Option<Res<'w, Phase2cBridge>>,
     vehicles: Option<Res<'w, Phase2dBridge>>,
     rendered: Option<Res<'w, crate::codemod_vehicles::CodemodVehiclesRenderState>>,
@@ -703,7 +705,7 @@ impl Scene<'_, '_> {
                     }
                     _ => {}
                 }
-                let result = nvf_play::codemods::eval_layout(
+                let result = nvf_codemods::codemods::eval_layout(
                     script,
                     sim,
                     owner,
