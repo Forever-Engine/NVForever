@@ -42,39 +42,39 @@ close blocks: 1016 … 1017 encloses one branch level, 1007 … 1008 one leaf ma
 (u32) is the number of branch levels and 1006 (u32) the number of leaf maps [observed:
 the counts match the blocks that follow]. Order of the top-level sections is fixed:
 
-| Section | Tags | Layout | Meaning |
+| Section | Tags | Layout [observed] | Meaning ([hypothesis] unless tagged) |
 |---|---|---|---|
 | Magic | 1000 | string `__IdvSpt_02_` | format identifier [observed in all files] |
 | Tree | 1002, then 2000 | string | bark texture path as authored (`C:\…\WastelandShrub01Bark.tga`) |
-| | 2001, 2003, 2006, 2007 | f32 | unknown sizes (1100 or 600; 100; 50-200; 10) |
+| | 2001, 2003, 2006, 2007 | f32 | LOD far distance (`2001`), LOD near distance (`2003`), nominal tree size (`2006`, 50–200; scaled by 10 game units per SpeedTree unit `[observed: matches original FNV 1.4.0.525 heights across all 10 .spt files]`), size variance (`2007`) |
 | | 2002 | u8 | unknown (0 in all files) |
 | | 2005 | u32 | random seed [observed: equals the TREE record's first SNAM value for all three TREE records] |
 | Branch levels | 1014, then per level 1016 … 1017 | | 3-5 levels; the last one describes leaves (§4) |
-| Level | 6000-6007 | curve × 8 | §4 |
-| | 6008, 6009 | u32 | segments along and around the branch [hypothesis] |
-| | 6010, 6011 | f32 | first and last child position along the branch, 0-1 [hypothesis] |
-| | 6012 | f32 | children per unit of branch length (0-800) [hypothesis, §4] |
-| | 6013, 6014 | f32 | bark texture repeats around and along the branch (WhiteOak01 trunk 6 × 15) [hypothesis] |
-| | 6015, 6016 | u8 | flags, unknown |
-| | 6017 | curve | unknown |
-| Globals | 1015, 1003, 1004, 3000-3010, 1009 | f32 / u8 | unknown (lighting / leaf settings) |
+| Level | 6000-6007 | curve × 8 | disturbance (`6000`), gravity (`6001`), wind flexibility (`6002`), wind profile (`6003`), length (`6004`), radius (`6005`), taper (`6006`), angle (`6007`) |
+| | 6008, 6009 | u32 | cross-section sides (`6008`) and axial length segments (`6009`) |
+| | 6010, 6011 | f32 | first and last child position along the branch, 0-1 |
+| | 6012 | f32 | children per unit of branch length (0-800) |
+| | 6013, 6014 | f32 | bark texture repeats around and along the branch (WhiteOak01 trunk 6 × 15) |
+| | 6015, 6016 | u8 | bark UV U/V absolute tiling flags |
+| | 6017 | curve | gravity profile along the branch |
+| Globals | 1015, 1003, 1004, 3000-3010, 1009 | f32 / u8 | blossom tip fraction (`3000`), leaf lighting style (`3001`: 0 per-bough, 1 dome), blossom weight (`3002`), leaf collision tolerance/mode (`3007`/`3008`), leaf dimming toggle/strength (`3009`/`3010`) |
 | Leaf maps | 1006 n, then n × (1007, 4000-4007, 1008) | | one per leaf texture |
-| Leaf map | 4000 | u8 | unknown |
+| Leaf map | 4000 | u8 | blossom flag (`0` leaf, nonzero blossom) |
 | | 4001 | vec3 | colour (1, 1, 1 in all files) |
-| | 4002, 4007 | f32 | unknown |
+| | 4002, 4007 | f32 | colour variance (`4002`), unknown (`4007`) |
 | | 4003 | string | leaf texture path as authored |
 | | 4004 | vec3 (x, y, 0) | pivot: where the card attaches, as a fraction of its width and height from the bottom left [hypothesis: values 0.5 ± 0.05, 0.2-0.35; the twig bases in the leaf textures sit there] |
-| | 4005 | vec3 (w, h, 0) | card size as a fraction of the tree size [hypothesis] |
+| | 4005 | vec3 (w, h, 0) | card size as a fraction of the tree size |
 | | 4006 | vec3 (w, h, 0) | card size in absolute units [hypothesis: ≈ 4005 × 50 in WastelandShrub01, whose 2006 is 50] |
 | | 1010, 1005, 1011, 5000-5004 (vec3), 5005 (f32), 5006 (u8), 1012, 1001 | | unknown |
-| Materials | 8000, 8002 (f32), 8003 (f32 × 13), 8004, 8005, 8006, 8007, 8008, 8009, 8001 | | three materials: four RGB triples and a power each [hypothesis: ambient, diffuse, specular, emissive, shininess] |
-| Lighting | 9000-9014, 9001 (9005, 9006 markers) | f32 | unknown |
-| Leaf UVs | 11000, 11002, 11001, 10000, 10002, 10003, 10004, 10001 | 10002: uv list | 10002 has one entry per leaf map: the four corners (u, v) of that leaf's cell in the combined leaf texture (§6) [observed: the cells tile the texture in halves or quarters] |
-| Collision | 12000, 12002 (f32 × 4), 12003 (f32 × 5), 12001 | | present in WhiteOak01 only: spheres (x, y, z, r) and capsules (x, y, z, r, h) [hypothesis] |
-| Fronds | 13000-13013, 14007, 14008, 14000-14006, 14001 | 13005: curve; 14002: string | frond settings and texture (`ShrubBoxwoodLeaves01.tga`) [hypothesis]; not used |
-| LOD | 15000, (15002 u8, 15003 f32) per level, 15001 | | unknown |
-| Wind | 16000, 16002-16012 per level, 16001, 16013, 16014 | f32 | unknown per-level settings |
-| Other | 18000-18005, 19000-19002, 20000-20005, 21000, 21001, 22000 | 20005: f32 × 8 | 20005 = the four billboard UV corners (1,1 0,1 0,0 1,0) [hypothesis]; 21001 equals the TREE CNAM rock speed in WastelandShrub01 [observed] |
+| Materials | 8000, 8002 (f32), 8003 (f32 × 13), 8004-8009, 8001 | | three materials: four RGB triples and a power each [hypothesis: ambient, diffuse, specular, emissive, shininess] |
+| LOD | 9000-9014, 9001 (9005, 9006 markers) | f32 | branch min/max volume (`9008`/`9012`), leaf LOD scale/fade (`9009`/`9010`); remaining tags unknown |
+| Atlas UVs | 11000-11001, 10000, 10002, 10003, 10004, 10001 | 10002/10003: uv list | `10002` holds the four corners `(u, v)` per leaf map in the combined leaf atlas, indexed from the bottom row (§6) [observed: cells tile the texture in halves or quarters]; `10003` holds frond atlas UV quads |
+| Collision | 12000, 12002 (f32 × 4), 12003 (f32 × 5), 12001 | floats | present in WhiteOak01 only: spheres `(x, y, z, r)` and capsules `(x, y, z, r, h)` |
+| Fronds | 13000-13013, 14007, 14008, 14000-14006, 14001 | 13005: curve; 14002: string | frond start level (`13002`), type (`13003`), blades (`13004`), length segments (`13006`), enable (`13007`), descriptor texture/width/length (`14002..14004`) |
+| Bark UV extra | 15000, (15002 u8, 15003 f32) per level, 15001 | u8 / f32 | per-level random V offset (`15002`) and UV twist (`15003`) |
+| Packing / Flares | 16000, 16002-16012 per level, 16001, 16013, 16014 | f32 / u32 | per-level segment packing exponent (`16002`), root flare lobes/balance/influence/amplitude/extent (`16003..16012`), flare seed (`16013`) |
+| Other | 18000-18005, 19000-19002, 20000-20005, 21000, 21001, 22000 | 20005: f32 × 8 | 20005 = the four billboard UV corners (1,1 0,1 0,0 1,0); 21001 equals the TREE CNAM rock speed in WastelandShrub01 [observed] |
 
 ## 4. Branch levels [hypothesis]
 
@@ -124,19 +124,34 @@ WastelandShrub01 has a 0.1 trunk carrying about 40 stems (400 per unit), each wi
 5-12 twigs, each with 2-6 leaf cards 0.09-0.11 of the tree size wide (about 2,000
 cards, each a picture of a whole twig cluster).
 
-## 5. NVForever's generator (implementation choice, not the original algorithm)
+## 5. NVForever's generator (SpeedTree 4.x parameter reconstruction) [design]
 
-`crates/fnv-spt` builds a tree from §3-§4 with its own deterministic random numbers seeded
-by tag 2005: tube branches (segments along and around from 6008/6009, at least 3 sides),
-6012 × length children spread along [6010, 6011] at golden-angle steps around the
-parent, each turned by the 6007 angle (from the parent's axis when the parent is a stub,
-§7) and bent randomly by the 6000 variance; leaf
-cards at the child positions of the last wood level, a leaf map picked at random per
-card, drawn facing the camera. The tree size is 1; the renderer scales the tree so its
-larger dimension (width or height) equals the TREE record's billboard size (larger of
-BNAM width and height; OBND max z without BNAM). OBND does not give the tree's size:
-WastelandShrub01's OBND z 0-175 equals its BNAM, but its billboard shows a tree 0.62 of
-that tall [observed].
+`crates/fnv-spt::speedtree4` builds a tree from §3-§4 using the winning `TREE` record's
+`SNAM` seed (falling back to tag `2005`): multi-level wood tubes with segment packing
+(`16002`), root flares (`16003..16012`), smooth gravity profiles (`6001`/`6017`),
+per-segment disturbance (`6000`), ancestry-preserving branch volume LOD (`9008`/`9012`),
+optional frond strips (`13002..14008`, `10003`), leaf-collision crowns (`3007`/`3008`),
+3D bough or dome leaf normals (`3001`), and per-vertex trunk wind weights (`6002`/`6003`).
+The legacy `fnv_spt::generate` entry point remains for `fnv_spt::probe` and
+`fnvtool spt shape`.
+
+The renderer (`engine/nvforever/src/tree.rs`) aligns leaf atlas rows (`10002`, indexed
+from the bottom), scales the generated tree by `10.0 * tag_2006` (falling back to BNAM
+or OBND when tag `2006` is absent), applies `CNAM` branch dimming attenuation
+(`floor = 1.0 - branch_dimming`), leaf dimming, leaf angle rotation (`min_leaf_angle..max_leaf_angle`),
+per-card deterministic horizontal mirroring and `4001`/`4002` color variance, leaf
+curvature normal bending (`leaf_curvature`), directional shadow radius cutoff
+(`shadow_radius`), smooth distance-based leaf LOD scaling (`2003`/`2001`), and a
+hysteretic discrete bark mesh switch (`update_bark_lod`, `2800..9000` world units with a
+`0.92`/`1.08` switch band) when `9008`/`9012` prune coarse bark geometry.
+
+[observed: Fallout: New Vegas 1.4.0.525 D3D9 captures at identical camera distance, 75°
+FOV, Clear Noon, world scale 1.0] Across all 3 active `FalloutNV.esm` `TREE` records
+(`WastelandShrub01`, `EuonymusBush01`, `WhiteOak01`) and all 7 unused `.spt` files in
+`Fallout - Meshes.bsa`, `10.0 * tag_2006` scaling and `speedtree4` generation resolve
+the oversized `WastelandShrub01` (`175 → 126 u`), the black bark spikes on
+`EuonymusBush01`, the half-height black-trunk `WhiteOak01` (`768 → 1385 u`) and `Pine01`
+(`768 → 1288 u`), and the 2× oversized `OasisElm01/02` (`1522 → 866 u`).
 
 ## 6. Textures and records [observed]
 
@@ -168,7 +183,9 @@ billboard pixels in four bands, top to bottom, bottom ÷ top]:
 Reading used: leaf dimming is the brightness of the lowest leaves of the crown;
 brightness = d + (1 − d) · h^(1/3), with h the leaf's height in the crown (0 at the
 lowest leaf, 1 at the highest), applied as a display-space factor (to the power 2.2 in
-the linear renderer). Branch dimming does the same for bark, by vertex height. The
+the linear renderer). Branch dimming uses attenuation polarity `floor = 1.0 - branch_dimming`
+for bark by vertex height [observed: 0.2 branch dimming yields bright lower bark on
+WhiteOak01, SugarMaple01, Sycamore01, and OasisElm01/02 in FNV 1.4.0.525]. The
 cube root is fitted: the square root gave a WastelandShrub01 render 0.36 bottom ÷ top
 against the billboard's 0.47, the cube root 0.42 (the rest of the gradient there comes
 from the sun). Leaf normals point horizontally out of the crown, tilted up 45°, so the
@@ -191,7 +208,9 @@ strength (wind speed 255); each leaf card also tilts (up to 0.35 rad) and flutte
 along the wind with its own phase. Rock and rustle speeds map to angular speeds
 2π(0.2 + 0.6 rock) and 2π(0.5 + 1.5 rustle): WastelandShrub01 rocks about every 4 s
 and rustles about once a second. The same motion runs in the shadow and depth passes.
-The `.spt` wind section (16000-16014, per level) is not used: its meaning is unknown.
+Per-vertex trunk wind weights are derived from level curves `6002`/`6003` (carried in
+`UV_1` for bark/fronds and packed into vertex color alpha for leaves), while section
+`16000-16014` supplies per-level segment packing and root flares (§3, §5).
 
 ### Distant trees
 
@@ -207,15 +226,14 @@ distant tree pictures; not applied.
 
 ## 7. Open questions
 
-- Meanings of 2001/2003/2006/2007; the remaining curves (6001-6003, 6017).
-- Whether the frequency counts over the whole branch or only [6010, 6011].
-- Whether the stub reading for EuonymusBush01 (below) is the original's rule or a fit;
-  WhiteOak01's OBND (1567 high) is twice its billboard (768).
-- How SNAM seeds beyond the first are used (WhiteOak01 has five: variants per reference?).
-- Leaf curvature and leaf angles (CNAM), 3000-3010, 9000-9014; whether dimming also
-  depends on depth into the crown, not only height; the `.spt` wind section
-  (16000s); the wind direction and how the original maps the CNAM speeds.
-- Fronds (13000/14000 sections).
+- Exact SpeedTree runtime math for `2001`/`2003`/`2007`, curves `6001`-`6003`/`6017`,
+  `3000`-`3010`, `9000`-`9014`, `13000`/`14000` fronds, and `16002`-`16014` packing/flares
+  (current readings in §3 and §5 are `[hypothesis]` / `[design]` reconstructions verified
+  visually against FNV 1.4.0.525 captures).
+- Whether branch frequency (`6012`) counts over the whole branch or only `[6010, 6011]`.
+- How `SNAM` seeds beyond the first are selected per placed reference (WhiteOak01 has five).
+- Whether `CNAM` leaf/branch dimming also depends on radial depth into the crown, and how
+  the original runtime maps `CNAM` rock/rustle speeds and wind direction.
 
 ### EuonymusBush01's width (#3126)
 

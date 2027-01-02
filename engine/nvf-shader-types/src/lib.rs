@@ -469,8 +469,8 @@ pub struct LightShafts {
 pub struct WindParams {
     /// xyz: wind direction (Bevy world space, horizontal, unit); w: strength 0-1.
     pub wind: Vec4,
-    /// x: unused (time comes from the view globals); y: rock angular speed; z: rustle
-    /// angular speed (rad/s); w: tree height in the mesh's own units.
+    /// x: SpeedTree 4.x trunk flexibility (`6002`, >= 0.0; < 0.0 for legacy `h * h` sway);
+    /// y: rock angular speed; z: rustle angular speed (rad/s); w: tree height in local units.
     pub motion: Vec4,
     /// Wind before the most recent change, used only on that rendered frame.
     pub previous_wind: Vec4,
@@ -480,6 +480,11 @@ pub struct WindParams {
     /// the sun's shadow on the cards is taken (tree.wesl `NVF_CROWN_SHADOW`); zero on
     /// bark and billboards.
     pub crown: Vec4,
+    /// CNAM leaf curvature normal-bend gain (`x >= 0.0`) and sun-shadow cutoff radius
+    /// in mesh units (`y >= 0.0`); negative sentinels leave either off.
+    pub leaf_shape: Vec2,
+    /// Smooth leaf LOD transition distances `(near, far)` in world units (`(0, 0)` off).
+    pub lod_fade: Vec2,
 }
 
 /// medium_air_grid.wesl `AirLightVolume` (binding 8), field for field.
