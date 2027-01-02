@@ -155,7 +155,7 @@ pub const MOBILE_SECTIONS: &[Section] = &[
 /// The rows the NVF Features tab may hold: only what the owner named there [design: owner
 /// 2026-11-15]. Adding a key needs the owner's word; a bigger gameplay change is offered to
 /// the owner for this tab, never moved here unasked (docs/design/settings-page.md).
-pub const NVF_FEATURES_KEYS: [&str; 34] = [
+pub const NVF_FEATURES_KEYS: [&str; 36] = [
     "advanced-movement",
     "movement-weight",
     "movement-inertia",
@@ -199,6 +199,8 @@ pub const NVF_FEATURES_KEYS: [&str; 34] = [
     "quick-loot-weight",
     "quick-loot-value",
     "quick-loot-value-per-weight",
+    "quick-view",
+    "quick-view-show",
 ];
 
 /// Every named row's tab and category, in the order the page shows them [design: the
@@ -420,6 +422,8 @@ pub const SECTIONS: &[Section] = &[
     section(NVF_FEATURES_TAB, Some("World Interaction"), &["grass-fire", "light-campfires", "seamless-doors", "seamless-door-transition"]),
     // The Quick Loot menu (docs/design/quick-loot.md) [design, #2933].
     section(NVF_FEATURES_TAB, Some("Quick Loot"), &["quick-loot", "quick-loot-scale", "quick-loot-background", "quick-loot-weight", "quick-loot-value", "quick-loot-value-per-weight"]),
+    // Standalone Quick View item card (docs/design/quick-loot.md) [design].
+    section(NVF_FEATURES_TAB, Some("Quick View"), &["quick-view", "quick-view-show"]),
     // The Tweaks tab (#1892), placed ahead of it: Stewie's Tweaks' groups, each in its
     // categories (docs/design/settings-tweaks-layout.md) [design: owner 2026-11-15].
     // Tweaks > Gameplay.
@@ -1258,6 +1262,7 @@ pub const NEEDS: &[(&str, &str, &str)] = &[
     ("quick-loot-weight", "quick-loot", "Needs Quick Loot."),
     ("quick-loot-value", "quick-loot", "Needs Quick Loot."),
     ("quick-loot-value-per-weight", "quick-loot", "Needs Quick Loot."),
+    ("quick-view-show", "quick-view", "Needs Quick View."),
     // The door transition applies only with Seamless doors on (#8227).
     ("seamless-door-transition", "seamless-doors", "Needs Seamless doors."),
     ("advanced-recoil", "camera-recoil", "Needs Camera Recoil (Gameplay)."),

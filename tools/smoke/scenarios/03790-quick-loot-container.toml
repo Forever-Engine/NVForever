@@ -3,7 +3,16 @@ name = "quick-loot-container"
 source = "[design] #2933, docs/design/quick-loot.md: with Quick Loot on, a container under the crosshair lists its items beside it without pausing; the wheel moves the selection, E takes the stack, R takes all; drawn in the game's font (Menu Font Original) with nothing overlapping"
 note = "the Refrigerator of container-e-key; Quick Loot is turned on through the settings page (pause at 10 s, the row flipped at 10.5 s, resumed at 12 s); the player starts looking at it (NEAR); a shot at 13.5 s for a look by eye (quick_loot_original.png)"
 areas = ["activate", "menus", "hud"]
-paths = ["engine/nvf-play/src/quick_loot.rs", "engine/nvf-play/src/activate.rs", "engine/nvf-play/src/menu/model.rs", "engine/nvf-play/src/reticle.rs"]
+paths = [
+  "engine/nvf-play/src/quick_loot.rs",
+  "engine/nvf-play/src/quick_view/mod.rs",
+  "engine/nvf-play/src/quick_view/model.rs",
+  "engine/nvf-play/src/quick_view/layout.rs",
+  "engine/nvf-play/src/quick_view/charts.rs",
+  "engine/nvf-play/src/activate.rs",
+  "engine/nvf-play/src/menu/model.rs",
+  "engine/nvf-play/src/reticle.rs",
+]
 env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_NEAR = "00105658", NVF_PLAY_TEST_PAUSE = "10:12", NVF_PLAY_TEST_SETTINGS = "10.5:quick-loot", NVF_PLAY_TEST_SHOTS = "13.5:quick_loot_original.png", NVF_PLAY_TEST_KEYS = "14:wheel-down,15:e,17:r" }
 args = ["--cell", "GSHouseInterior03", "--play", "--no-voice", "--no-messages", "--size", "1280x720"]
 run_seconds = 20
