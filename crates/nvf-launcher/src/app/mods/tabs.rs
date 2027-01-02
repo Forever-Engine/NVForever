@@ -1,6 +1,7 @@
 //! Right-pane Mods tabs: Conflicts, Log, Overwrite, Downloads, Tools, Saves, and stubs.
 
 use super::super::*;
+use super::saves_downloads::{self, Archive, Sort, Status};
 
 /// The Tools tab's outside programs, in the launcher home.
 pub(in crate::app) const TOOLS: &str = "tools.txt";
@@ -164,20 +165,24 @@ pub(in crate::app) fn copy_counted(src: &Path, dest: &Path, done: &AtomicU64) ->
 
 /// Every file in a downloads folder, with its size, in name order. Only the folder itself is
 /// read: a subfolder there is not an archive.
-pub(in crate::app) fn download_files(dir: &Path) -> Vec<(String, u64)> {
+pub(in crate::app) fn download_files(dir: &Path) -> Vec<Archive> {
     let Ok(rd) = std::fs::read_dir(dir) else { return Vec::new() };
-    let mut out: Vec<(String, u64)> = rd
+    let mut out: Vec<Archive> = rd
         .flatten()
         .filter_map(|entry| {
             let name = entry.file_name().to_str()?.to_string();
             if name.to_ascii_lowercase().ends_with(".part") {
                 return None; // a copy cut short (`keep_copy`), not an archive
             }
-            let size = entry.metadata().ok().filter(|m| m.is_file())?.len();
-            Some((name, size))
+            let meta = entry.metadata().ok().filter(|m| m.is_file())?;
+            Some(Archive {
+                name,
+                size: meta.len(),
+                date: meta.modified().ok(),
+            })
         })
         .collect();
-    out.sort_by_key(|(name, _)| name.to_ascii_lowercase());
+    out.sort_by_cached_key(|file| file.name.to_ascii_lowercase());
     out
 }
 
@@ -758,72 +763,150 @@ impl App {
     /// A copy of each archive is kept after it installs; nothing is downloaded here.
     pub(in crate::app) fn library_tab(&mut self, ui: &mut egui::Ui) {
         let Some(home) = self.home.clone() else {
-            ui.label(RichText::new("No launcher home folder, so no downloads.").small().color(theme::p().weak));
+            ui.label(
+                RichText::new("No launcher home folder, so no downloads.")
+                    .small()
+                    .color(theme::p().weak),
+            );
             return;
         };
         let dir = home.root.join(DOWNLOADS);
         if self.downloads_list.is_none() {
+            self.browser.hidden.load(&home.root, self.game().as_ref());
             self.downloads_list = Some(download_files(&dir));
         }
-        let files = self.downloads_list.clone().unwrap_or_default();
+        let total = self.downloads_list.as_ref().map_or(0, Vec::len);
         ui.horizontal_wrapped(|ui| {
-            ui.label(RichText::new("Downloads").small().color(theme::p().accent_text)).on_hover_text("Archives that were installed, kept so they can be installed again. Nothing is downloaded from the internet.");
-            let count = if files.len() == 1 { "1 archive".to_string() } else { format!("{} archives", files.len()) };
+            ui.label(RichText::new("Downloads").small().color(theme::p().accent_text))
+                .on_hover_text(
+                    "Archives that were installed, kept so they can be installed again. Nothing is downloaded from the internet.",
+                );
+            let count = if total == 1 {
+                "1 archive".to_string()
+            } else {
+                format!("{} archives", total)
+            };
             ui.label(RichText::new(count).small().color(theme::p().weak));
             if ui.add(theme::button(theme::Kind::Regular, "Reload").small()).clicked() {
                 self.downloads_list = None;
                 self.library_remove = None;
             }
             if ui.add(theme::button(theme::Kind::Regular, "Open the folder").small()).clicked() {
-                let _ = std::fs::create_dir_all(&dir);
+                if let Err(e) = saves_downloads::ensure_downloads(&dir, self.game().as_ref(), self.mo2) {
+                    self.message = Some((e, true));
+                    return;
+                }
                 launch::open_folder(&dir);
             }
         });
         let copying: Vec<String> = self.keep_jobs.iter().map(KeepJob::name).collect();
         for job in &self.keep_jobs {
             let done = job.done.load(Ordering::Relaxed).min(job.total);
-            ui.label(RichText::new(format!("Copying {}… {} of {}", job.name(), byte_size(done), byte_size(job.total))).small().color(theme::p().weak));
+            ui.label(
+                RichText::new(format!("Copying {}… {} of {}", job.name(), byte_size(done), byte_size(job.total)))
+                    .small()
+                    .color(theme::p().weak),
+            );
             ui.add(egui::ProgressBar::new(job.fraction()).desired_height(4.0));
         }
-        if files.is_empty() {
+        if total == 0 {
             ui.add_space(6.0);
-            ui.label(RichText::new("Nothing kept yet. A copy of an archive is put here after it installs, so it can be installed again.").small().color(theme::p().weak));
+            ui.label(
+                RichText::new("Nothing kept yet. A copy of an archive is put here after it installs, so it can be installed again.")
+                    .small()
+                    .color(theme::p().weak),
+            );
             return;
         }
         // A mod's own record names the archive it came from (`note_install`).
-        let installed: Vec<(String, String)> = self.mod_sources.iter().map(|(name, source)| (name.clone(), source.clone())).collect();
+        let running = self.running();
+        let installed: HashMap<_, _> = self
+            .mod_sources
+            .iter()
+            .filter_map(|(name, source)| source_file(source).map(|file| (file.to_ascii_lowercase(), name.as_str())))
+            .collect();
+        if let Some(error) = self.browser.hidden.error() {
+            ui.colored_label(theme::p().bad, format!("Cannot load hidden downloads: {error}"));
+        }
+        ui.horizontal_wrapped(|ui| {
+            ui.add(
+                theme::text_line(&mut self.browser.query)
+                    .hint_text("Search downloads")
+                    .desired_width(145.0),
+            );
+            egui::ComboBox::from_id_salt("archive-status")
+                .selected_text(format!("{:?}", self.browser.status))
+                .show_ui(ui, |ui| {
+                    for state in [Status::All, Status::Installed, Status::Uninstalled, Status::Hidden] {
+                        theme::selectable_value(ui, &mut self.browser.status, state, format!("{state:?}"));
+                    }
+                });
+            for key in [Sort::Name, Sort::Size, Sort::Date] {
+                let active = self.browser.sort == key;
+                let arrow = if !active {
+                    ""
+                } else if self.browser.descending {
+                    " ↓"
+                } else {
+                    " ↑"
+                };
+                if ui.add(theme::selectable(theme::Kind::Regular, active, format!("{key:?}{arrow}"))).clicked() {
+                    self.browser.descending = active && !self.browser.descending;
+                    self.browser.sort = key;
+                }
+            }
+        });
+        let files = self.downloads_list.as_deref().unwrap_or_default();
+        let rows = self.browser.visible(files, &installed);
+        if rows.is_empty() {
+            ui.label("No matching downloads.");
+        }
+        let mut toggle = None;
         let mut act: Option<(String, bool)> = None;
         egui::ScrollArea::vertical().id_salt("downloads-list").auto_shrink([false, false]).show(ui, |ui| {
-            for (name, size) in &files {
+            for index in rows {
+                let Archive { name, size, .. } = &files[index];
                 ui.horizontal_wrapped(|ui| {
                     ui.label(RichText::new(name).strong());
                     ui.label(RichText::new(byte_size(*size)).small().color(theme::p().weak));
-                    let from = installed.iter().find(|(_, source)| source_file(source).is_some_and(|file| file.eq_ignore_ascii_case(name)));
+                    let from = installed.get(&name.to_ascii_lowercase());
                     match from {
-                        Some((mod_name, _)) => {
+                        Some(mod_name) => {
                             ui.label(RichText::new(format!("installed as {mod_name}")).small().color(theme::p().good)).on_hover_text("Installing it again under the same name replaces that mod (the old one goes to recycle); under another name it adds a second one.");
                         }
                         None => {
                             ui.label(RichText::new("not installed").small().color(theme::p().weak));
                         }
                     }
-                    if ui.add_enabled(!self.running(), theme::button(theme::Kind::Regular, "Install…")).on_hover_text("Opens the installer with this archive. Nothing is written to Data.").clicked() {
+                    let hidden = self.browser.hidden.contains(name);
+                    let label = if hidden { "Unhide" } else { "Hide" };
+                    let can_hide = !self.mo2 && self.browser.hidden.error().is_none();
+                    if ui.add_enabled(can_hide, theme::button(theme::Kind::Regular, label)).clicked() {
+                        toggle = Some(name.clone());
+                    }
+                    if ui.add_enabled(!running && !self.mo2, theme::button(theme::Kind::Regular, "Install…")).on_hover_text("Opens the installer with this archive. Nothing is written to Data.").clicked() {
                         act = Some((name.clone(), false));
                     }
                     if self.library_remove.as_deref() == Some(name.as_str()) {
-                        if ui.add_enabled(!copying.contains(name), theme::button(theme::Kind::Regular, "Remove it?")).on_hover_text("Deletes this archive from the downloads folder. Mods made from it stay.").on_disabled_hover_text("A copy of this archive is still being made.").clicked() {
+                        if ui.add_enabled(!self.mo2 && !copying.contains(name), theme::button(theme::Kind::Regular, "Remove it?")).on_hover_text("Deletes this archive from the downloads folder. Mods made from it stay.").on_disabled_hover_text("A copy of this archive is still being made.").clicked() {
                             act = Some((name.clone(), true));
                         }
                         if ui.add(theme::button(theme::Kind::Regular, "Cancel").small()).clicked() {
                             self.library_remove = None;
                         }
-                    } else if ui.add_enabled(!copying.contains(name), theme::button(theme::Kind::Regular, "Remove")).on_disabled_hover_text("A copy of this archive is still being made.").clicked() {
+                    } else if ui.add_enabled(!self.mo2 && !copying.contains(name), theme::button(theme::Kind::Regular, "Remove")).on_disabled_hover_text("A copy of this archive is still being made.").clicked() {
                         self.library_remove = Some(name.clone());
                     }
                 });
                 ui.separator();
             }
         });
+        if let Some(name) = toggle {
+            self.library_remove = None;
+            if let Err(e) = self.browser.hidden.toggle(&home.root, &name, self.game().as_ref(), self.mo2) {
+                self.message = Some((e, true));
+            }
+        }
         match act {
             Some((name, true)) => self.remove_download(&dir, &name),
             Some((name, false)) => self.begin_install(dir.join(&name)),
@@ -838,7 +921,7 @@ impl App {
             self.message = Some((format!("{name} is still being copied into Downloads; remove it when the copy ends."), true));
             return;
         }
-        if guard_write(&path, self.game().as_ref()).is_err() {
+        if saves_downloads::writable(&path, self.game().as_ref(), self.mo2).is_err() {
             self.message = Some((format!("{}: the launcher does not delete there.", path.display()), true));
             return;
         }
@@ -876,7 +959,10 @@ impl App {
         let total = path.metadata().map(|m| m.len()).unwrap_or(0);
         let done = Arc::new(AtomicU64::new(0));
         let (tx, rx) = channel();
-        let ready = guard_write(&dest, self.game().as_ref()).map_err(|e| e.to_string()).and_then(|_| std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display())));
+        let game = self.game();
+        let ready = saves_downloads::writable(&dest, game.as_ref(), self.mo2)
+            .and_then(|()| saves_downloads::writable(&part_path(&dest), game.as_ref(), self.mo2))
+            .and_then(|()| saves_downloads::ensure_downloads(&dir, game.as_ref(), self.mo2));
         match ready {
             // Sent through the channel too, so the message comes after the install's own.
             Err(e) => {
@@ -1082,23 +1168,86 @@ impl App {
     }
 
     pub(in crate::app) fn saves_tab(&mut self, ui: &mut egui::Ui) {
-        ui.label(RichText::new("Saves").small().color(theme::p().accent_text)).on_hover_text("The save Continue uses.");
+        let Some(dir) = self.home.as_ref().map(EngineHome::saves) else {
+            ui.label("No launcher home folder.");
+            return;
+        };
+        ui.horizontal_wrapped(|ui| {
+            if ui
+                .add(
+                    theme::text_line(&mut self.browser.save_query)
+                        .hint_text("Search saves")
+                        .desired_width(150.0),
+                )
+                .changed()
+            {
+                self.browser.confirm = None;
+            }
+            if ui.add(theme::button(theme::Kind::Regular, "Open saves folder")).clicked() {
+                launch::open_folder(&dir);
+            }
+            if ui.add(theme::button(theme::Kind::Regular, "Reload")).clicked() {
+                self.find_newest_save();
+            }
+        });
+        let query = self.browser.save_query.to_lowercase();
         if self.saves.is_empty() {
             ui.label(RichText::new("No saves found.").small().color(theme::p().weak));
             return;
         }
         let current = self.newest.as_ref().map(|n| n.path.clone());
         let mut pick = None;
-        egui::ScrollArea::both().id_salt("save-rows").auto_shrink([false, false]).show(ui, |ui| {
-            for (i, save) in self.saves.iter().enumerate() {
-                let on = current.as_ref().is_some_and(|p| p == &save.path);
-                if ui.add(theme::selectable(theme::Kind::Regular,on, format!("{} · {}", save.name, save.detail))).clicked() {
-                    pick = Some(i);
+        egui::ScrollArea::vertical()
+            .max_height(ui.available_height() * 0.45)
+            .id_salt("save-rows")
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                for (i, save) in self.saves.iter().enumerate() {
+                    if !save.matches_query(&query) {
+                        continue;
+                    }
+                    let on = current.as_ref().is_some_and(|p| p == &save.path);
+                    if ui
+                        .add(theme::selectable(
+                            theme::Kind::Regular,
+                            on,
+                            format!("{} · {}", save.name, save.detail),
+                        ))
+                        .clicked()
+                    {
+                        pick = Some(i);
+                    }
                 }
-            }
-        });
+            });
         if let Some(i) = pick {
             self.newest = self.saves.get(i).cloned();
+            self.browser.confirm = None;
+        }
+        let Some(save) = self.newest.as_ref().filter(|s| s.matches_query(&query)) else {
+            return;
+        };
+        ui.separator();
+        ui.label(save.path.file_name().unwrap_or_default().to_string_lossy());
+        let mut delete = false;
+        ui.horizontal_wrapped(|ui| {
+            if self.browser.confirm.as_ref() == Some(&save.path) {
+                delete = ui.add_enabled(!self.mo2, theme::button(theme::Kind::Regular, "Confirm move to Trash")).clicked();
+                if ui.add(theme::button(theme::Kind::Regular, "Cancel")).clicked() {
+                    self.browser.confirm = None;
+                }
+            } else if ui.add_enabled(!self.mo2, theme::button(theme::Kind::Regular, "Move to Trash…")).clicked() {
+                self.browser.confirm = Some(save.path.clone());
+            }
+        });
+        egui::ScrollArea::vertical()
+            .id_salt("save-plugins")
+            .show(ui, |ui| saves_downloads::plugin_details(ui, &save.plugins, self.mods.as_ref()));
+        if delete {
+            self.browser.confirm = None;
+            match saves_downloads::delete_save(&dir, save, self.game().as_ref(), self.mo2) {
+                Ok(()) => self.find_newest_save(),
+                Err(e) => self.message = Some((e, true)),
+            }
         }
     }
 

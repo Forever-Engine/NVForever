@@ -9,6 +9,7 @@ mod jobs;
 mod list;
 mod plugins;
 mod profiles;
+pub(super) mod saves_downloads;
 mod tabs;
 
 pub(super) use filters::*;
@@ -203,6 +204,9 @@ impl App {
                     }
                     if id == TAB_OVERWRITE {
                         self.overwrite_list = None;
+                    }
+                    if id == TAB_SAVES {
+                        self.find_newest_save();
                     }
                     if id == TAB_LIBRARY {
                         self.downloads_list = None;

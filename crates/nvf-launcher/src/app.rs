@@ -286,6 +286,9 @@ struct NewestSave {
     name: String,
     detail: String,
     shot: Option<Arc<[u8]>>,
+    stamp: (Option<std::time::SystemTime>, u64),
+    saved: u64,
+    plugins: Vec<String>,
 }
 
 pub struct App {
@@ -506,7 +509,9 @@ pub struct App {
     /// (the launcher closing) closes the dialog program too.
     path_dialog: Option<(system_dialog::Dialog, PathBox<PathFor>)>,
     /// The Downloads tab's archives, from the home's `downloads` folder.
-    downloads_list: Option<Vec<(String, u64)>>,
+    downloads_list: Option<Vec<mods::saves_downloads::Archive>>,
+    browser: mods::saves_downloads::Browser,
+    mo2: bool,
     /// The download the Downloads tab is asking to remove.
     library_remove: Option<String>,
     /// Archive copies into Downloads still running off the UI thread (`keep_download`).
@@ -1208,6 +1213,8 @@ impl App {
             path_box: None,
             path_dialog: None,
             downloads_list: None,
+            browser: Default::default(),
+            mo2: false,
             library_remove: None,
             keep_jobs: Vec::new(),
             keep_quit_ask: false,
@@ -1373,6 +1380,7 @@ impl App {
         app.reload_ini();
         app.mod_table = crate::mods_table::ModTableState::from_ini(&app.ini_text);
         let mo2 = mods_warning::mo2_start(fnv_install::mo2::usvfs_loaded(), std::env::args_os().skip(1));
+        app.mo2 = mo2;
         app.warning = mods_warning::Warning::new(&app.ini_text, Channel::this(), version(), mo2, app.shot.is_some());
         app.theme_test_open();
         // Before anything reads the mods folder: finish what an install cut off by a crash left.
@@ -1656,16 +1664,8 @@ impl App {
     fn find_newest_save(&mut self) {
         let Some(h) = &self.home else { return };
         let keep = self.newest.as_ref().map(|s| s.path.clone());
-        self.saves = fnv_save::list(&h.saves()).into_iter().map(|(path, hd)| {
-            let shot = fnv_save::read_header(&path).ok().map(|s| s.shot).filter(|s| !s.is_empty()).map(Arc::from);
-            let name = if hd.player_name.is_empty() { path.file_stem().unwrap_or_default().to_string_lossy().into_owned() } else { hd.player_name.clone() };
-            let hours = hd.play_seconds / 3600.0;
-            let mut parts = vec![format!("Level {}", hd.level)];
-            parts.extend(shown_place(&hd.location).map(str::to_string));
-            parts.push(format!("{hours:.0} h played"));
-            let detail = parts.join(" · ");
-            NewestSave { path, name, detail, shot }
-        }).collect();
+        self.browser.confirm = None;
+        self.saves = mods::saves_downloads::save_snapshot(&h.saves(), std::mem::take(&mut self.saves));
         self.newest = keep.and_then(|p| self.saves.iter().find(|s| s.path == p).cloned()).or_else(|| self.saves.first().cloned());
     }
 
@@ -7071,7 +7071,7 @@ mod tests {
         std::fs::write(dir.join("one.zip"), b"zip").unwrap();
         std::fs::write(dir.join("sub/inner.zip"), b"nested").unwrap();
         std::fs::write(dir.join("Big.7z.part"), b"cut").unwrap();
-        assert_eq!(download_files(&dir), vec![("one.zip".to_string(), 3), ("Two.7z".to_string(), 5)]);
+        assert_eq!(download_files(&dir).into_iter().map(|a| (a.name, a.size)).collect::<Vec<_>>(), vec![("one.zip".to_string(), 3), ("Two.7z".to_string(), 5)]);
         assert!(download_files(&dir.join("missing")).is_empty());
         let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(source_file("from Quests.7z · 2026-11-27-101010"), Some("Quests.7z"));
