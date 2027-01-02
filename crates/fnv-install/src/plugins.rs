@@ -128,23 +128,39 @@ pub enum Masters {
     Unreadable,
 }
 
-/// The masters a plugin's header record lists (`MAST` subrecords, one per master, in order
-/// [documented: docs/spec-notes/esm.md, "TES4"]), reading only the header. The record
-/// header is 24 bytes [documented: docs/spec-notes/esm.md, "Record header, 24 bytes"].
-pub fn read_masters(path: &Path) -> Masters {
-    let Ok(mut file) = std::fs::File::open(path) else { return Masters::Unreadable };
+/// What a plugin's TES4 header record says: its masters, and whether it is flagged a master.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HeaderInfo {
+    /// The `MAST` names, or why they were not read ([`Masters`]).
+    pub masters: Masters,
+    /// Whether flag `0x1` on the first record (TES4) marks this file a master
+    /// [documented: docs/spec-notes/esm.md, "Record header, 24 bytes"]. `None` when the
+    /// 24-byte header itself could not be read; the flag sits in that fixed header, so it
+    /// is known even when `masters` is [`Masters::Compressed`] or unreadable for a later
+    /// reason.
+    pub is_master: Option<bool>,
+}
+
+/// A plugin's header record (`MAST` subrecords, one per master, in order
+/// [documented: docs/spec-notes/esm.md, "TES4"]), and whether its flag 0x1 marks it a
+/// master, reading only the header. The record header is 24 bytes
+/// [documented: docs/spec-notes/esm.md, "Record header, 24 bytes"].
+pub fn read_header(path: &Path) -> HeaderInfo {
+    let no_header = HeaderInfo { masters: Masters::Unreadable, is_master: None };
+    let Ok(mut file) = std::fs::File::open(path) else { return no_header };
     let mut head = [0u8; 24];
     if std::io::Read::read_exact(&mut file, &mut head).is_err() || &head[0..4] != b"TES4" {
-        return Masters::Unreadable;
+        return no_header;
     }
     let size = u32::from_le_bytes([head[4], head[5], head[6], head[7]]) as usize;
     let flags = u32::from_le_bytes([head[8], head[9], head[10], head[11]]);
+    let is_master = Some(flags & 0x0000_0001 != 0);
     if flags & 0x0004_0000 != 0 {
-        return Masters::Compressed;
+        return HeaderInfo { masters: Masters::Compressed, is_master };
     }
     let mut data = vec![0u8; size.min(1_048_576)];
     if std::io::Read::read_exact(&mut file, &mut data).is_err() {
-        return Masters::Unreadable;
+        return HeaderInfo { masters: Masters::Unreadable, is_master };
     }
     let mut i = 0;
     let mut out = Vec::new();
@@ -161,12 +177,18 @@ pub fn read_masters(path: &Path) -> Masters {
             match std::str::from_utf8(&raw[..end]) {
                 Ok("") => {}
                 Ok(name) => out.push(name.to_string()),
-                Err(_) => return Masters::Unreadable,
+                Err(_) => return HeaderInfo { masters: Masters::Unreadable, is_master },
             }
         }
         i += n;
     }
-    Masters::Listed(out)
+    HeaderInfo { masters: Masters::Listed(out), is_master }
+}
+
+/// The masters a plugin's header record lists; see [`read_header`] for the header read
+/// that also reports whether the file is flagged a master.
+pub fn read_masters(path: &Path) -> Masters {
+    read_header(path).masters
 }
 
 fn is_esm(name: &str) -> bool {
@@ -231,7 +253,7 @@ fn plugins_in(dir: &Path) -> std::io::Result<Vec<String>> {
 
 /// The game's masters in their order, then the other `.esm` files, then the language
 /// plugins in their masters' order, then the other `.esp` files by name.
-fn sort_plugins(names: &mut [String]) {
+pub fn sort_plugins(names: &mut [String]) {
     names.sort_by_key(|n| sort_key(n));
 }
 
@@ -245,20 +267,25 @@ pub fn data_plugins(game: &GameInstall) -> Result<Vec<String>, InstallError> {
 /// A folder a plugin search does not enter: a hidden one, a `.mohidden` folder
 /// (case-insensitive, #7235), the game's asset folders (`meshes`, `textures` and the like),
 /// and an installer's (`fomod`, `optional`, `docs`).
-fn skip_plugin_dir(name: &str) -> bool {
+pub fn skip_plugin_dir(name: &str) -> bool {
     let n = name.to_ascii_lowercase();
     n.starts_with('.') || n.ends_with(".mohidden") || matches!(n.as_str(), "meshes" | "textures" | "sound" | "music" | "video" | "menus" | "interface" | "scripts" | "facegen" | "shaders" | "lodsettings" | "trees" | "materials" | "distantlod" | "lsdata" | "fomod" | "meta" | "optional" | "docs" | "source" | "__macosx" | "target")
 }
+
+/// Hard cap on visited directory entries during plugin discovery so huge or
+/// branching-cycle mod folders cannot hang or exhaust memory.
+const MAX_PLUGIN_WALK_ENTRIES: usize = 100_000;
 
 /// Collect plugin files under `dir`. `depth` is how many folders are left to enter.
 /// A link is followed. A folder already seen is not entered again.
 fn walk_plugins(dir: &Path, depth: u8, out: &mut Vec<(String, PathBuf)>) {
     let mut seen = std::collections::HashSet::new();
-    walk_plugins_seen(dir, depth, out, &mut seen);
+    let mut visited = 0usize;
+    walk_plugins_seen(dir, depth, out, &mut seen, &mut visited);
 }
 
-fn walk_plugins_seen(dir: &Path, depth: u8, out: &mut Vec<(String, PathBuf)>, seen: &mut std::collections::HashSet<PathBuf>) {
-    if depth == 0 {
+fn walk_plugins_seen(dir: &Path, depth: u8, out: &mut Vec<(String, PathBuf)>, seen: &mut std::collections::HashSet<PathBuf>, visited: &mut usize) {
+    if depth == 0 || *visited >= MAX_PLUGIN_WALK_ENTRIES {
         return;
     }
     let key = std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
@@ -268,6 +295,10 @@ fn walk_plugins_seen(dir: &Path, depth: u8, out: &mut Vec<(String, PathBuf)>, se
     let Ok(rd) = std::fs::read_dir(dir) else { return };
     let mut dirs = Vec::new();
     for entry in rd.flatten() {
+        *visited += 1;
+        if *visited > MAX_PLUGIN_WALK_ENTRIES {
+            break;
+        }
         let path = entry.path();
         let Some(name) = path.file_name().and_then(|n| n.to_str()) else { continue };
         if path.is_dir() {
@@ -279,7 +310,10 @@ fn walk_plugins_seen(dir: &Path, depth: u8, out: &mut Vec<(String, PathBuf)>, se
         }
     }
     for child in dirs {
-        walk_plugins_seen(&child, depth - 1, out, seen);
+        if *visited >= MAX_PLUGIN_WALK_ENTRIES {
+            break;
+        }
+        walk_plugins_seen(&child, depth - 1, out, seen, visited);
     }
 }
 
@@ -316,7 +350,8 @@ fn walk_plugins_side_by_side(dir: &Path, depth: u8, out: &mut Vec<(String, PathB
                 let i = next.fetch_add(1, Ordering::Relaxed);
                 let Some(child) = dirs.get(i) else { break };
                 let mut local = Vec::new();
-                walk_plugins_seen(child, depth - 1, &mut local, &mut seen.clone());
+                let mut visited = 0usize;
+                walk_plugins_seen(child, depth - 1, &mut local, &mut seen.clone(), &mut visited);
                 *found[i].lock().unwrap_or_else(|e| e.into_inner()) = local;
             });
         }
@@ -1056,7 +1091,7 @@ Edits.esp
 
 #[cfg(test)]
 mod master_name_tests {
-    use super::{master_names, read_masters, Masters};
+    use super::{master_names, read_header, read_masters, HeaderInfo, Masters};
 
     /// A plugin file: a 24-byte `TES4` header with `flags`, then `MAST` subrecords.
     fn plugin_bytes(flags: u32, masters: &[&[u8]]) -> Vec<u8> {
@@ -1099,6 +1134,39 @@ mod master_name_tests {
         assert_eq!(read_masters(&write("other.esp", plugin_bytes(0, &[]).into_iter().skip(4).collect())), Masters::Unreadable);
         assert_eq!(read_masters(&write("bytes.esp", plugin_bytes(0, &[b"Caf\xe9.esm\0"]))), Masters::Unreadable);
         assert_eq!(read_masters(&dir.join("absent.esp")), Masters::Unreadable);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn header_info_carries_the_master_flag() {
+        let dir = std::env::temp_dir().join(format!("nvf-head-info-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let write = |name: &str, bytes: Vec<u8>| {
+            let path = dir.join(name);
+            std::fs::write(&path, bytes).unwrap();
+            path
+        };
+        // Flag 0x1 on TES4: an `.esp` flagged a master sits with the masters even though
+        // its name says otherwise (docs/spec-notes/esm.md).
+        let flagged = write("flagged.esp", plugin_bytes(0x0000_0001, &[b"FalloutNV.esm\0"]));
+        assert_eq!(
+            read_header(&flagged),
+            HeaderInfo { masters: Masters::Listed(vec!["FalloutNV.esm".into()]), is_master: Some(true) }
+        );
+        // The `read_masters` wrapper reports the same masters as before.
+        assert_eq!(read_masters(&flagged), Masters::Listed(vec!["FalloutNV.esm".to_string()]));
+        let plain = write("plain.esp", plugin_bytes(0, &[]));
+        assert_eq!(read_header(&plain), HeaderInfo { masters: Masters::Listed(Vec::new()), is_master: Some(false) });
+        // The flag is in the fixed 24-byte header, before the compressed check.
+        let packed_flagged = write("packed.esp", plugin_bytes(0x0004_0001, &[b"FalloutNV.esm\0"]));
+        assert_eq!(read_header(&packed_flagged), HeaderInfo { masters: Masters::Compressed, is_master: Some(true) });
+        // A later unreadable reason (a master name that is not UTF-8) keeps the flag.
+        let bad_name = write("bytes.esp", plugin_bytes(0x0000_0001, &[b"Caf\xe9.esm\0"]));
+        assert_eq!(read_header(&bad_name), HeaderInfo { masters: Masters::Unreadable, is_master: Some(true) });
+        // No readable 24-byte TES4 header: no flag known.
+        assert_eq!(read_header(&write("short.esp", b"TES4".to_vec())).is_master, None);
+        assert_eq!(read_header(&dir.join("absent.esp")).is_master, None);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
