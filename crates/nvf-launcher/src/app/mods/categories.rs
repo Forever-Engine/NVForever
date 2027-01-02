@@ -4,8 +4,9 @@
 //! - Read-only Unmanaged / DLC row detection from game `Data/` (never written to `mod-order.txt`)
 
 use std::collections::HashSet;
-use std::io::ErrorKind;
+use std::io::{ErrorKind, Write};
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use fnv_install::{EngineHome, GameInstall};
 
@@ -13,6 +14,8 @@ use super::super::App;
 
 /// Upper bound on `meta.ini` and `categories.dat` reads.
 const MAX_META_BYTES: u64 = 256 * 1024;
+
+static TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 /// Built-in default FNV categories (MO2-compatible IDs).
 pub(in crate::app) const DEFAULT_CATEGORIES: &[(u32, &str)] = &[
@@ -154,7 +157,7 @@ pub(in crate::app) fn format_meta_category_value(ids: &[u32]) -> String {
 }
 
 /// Updates `[General] category=...` inside existing `meta.ini` text while preserving all
-/// other sections, keys, comments, line endings (`\r\n` vs `\n`), and final-newline state.
+/// other sections, keys, comments, per-line terminators, and final-newline state.
 pub(in crate::app) fn apply_meta_categories(existing: &str, ids: &[u32]) -> String {
     let value = format_meta_category_value(ids);
     let new_line = format!("category={value}");
@@ -163,55 +166,72 @@ pub(in crate::app) fn apply_meta_categories(existing: &str, ids: &[u32]) -> Stri
     }
     let has_bom = existing.starts_with('\u{FEFF}');
     let body = existing.strip_prefix('\u{FEFF}').unwrap_or(existing);
-    let eol = if body.contains("\r\n") { "\r\n" } else { "\n" };
-    let trailing_newline = body.ends_with('\n');
-    let mut out: Vec<String> = Vec::new();
+    let mut out = String::with_capacity(existing.len() + new_line.len() + 16);
+    if has_bom {
+        out.push('\u{FEFF}');
+    }
     let mut in_general = false;
     let mut saw_general = false;
     let mut replaced = false;
+    let mut general_eol: &str = "\n";
 
-    for line in body.lines() {
+    for raw_line in body.split_inclusive('\n') {
+        let (line, eol) = if let Some(stripped) = raw_line.strip_suffix("\r\n") {
+            (stripped, "\r\n")
+        } else if let Some(stripped) = raw_line.strip_suffix('\n') {
+            (stripped, "\n")
+        } else {
+            (raw_line, "")
+        };
         let trimmed = line.trim();
         if let Some(rest) = trimmed.strip_prefix('[').and_then(|r| r.strip_suffix(']')) {
             if in_general && !replaced {
-                out.push(new_line.clone());
+                out.push_str(&new_line);
+                out.push_str(general_eol);
                 replaced = true;
             }
             in_general = rest.trim().eq_ignore_ascii_case("General");
             if in_general {
                 saw_general = true;
+                if !eol.is_empty() {
+                    general_eol = eol;
+                }
             }
-            out.push(line.to_string());
+            out.push_str(raw_line);
             continue;
         }
         if in_general {
+            if !eol.is_empty() {
+                general_eol = eol;
+            }
             if let Some((k, _)) = trimmed.split_once('=') {
                 if k.trim().eq_ignore_ascii_case("category") {
                     if !replaced {
-                        out.push(new_line.clone());
+                        out.push_str(&new_line);
+                        out.push_str(eol);
                         replaced = true;
                     }
                     continue;
                 }
             }
         }
-        out.push(line.to_string());
+        out.push_str(raw_line);
     }
     if !replaced {
-        if !saw_general {
-            out.push("[General]".to_string());
+        let had_final_nl = body.ends_with('\n');
+        if !had_final_nl && !body.is_empty() {
+            out.push_str(general_eol);
         }
-        out.push(new_line);
+        if !saw_general {
+            out.push_str("[General]");
+            out.push_str(general_eol);
+        }
+        out.push_str(&new_line);
+        if had_final_nl {
+            out.push_str(general_eol);
+        }
     }
-    let mut result = String::new();
-    if has_bom {
-        result.push('\u{FEFF}');
-    }
-    result.push_str(&out.join(eol));
-    if trailing_newline {
-        result.push_str(eol);
-    }
-    result
+    out
 }
 
 /// Writes `[General] category=` into `<home>/mods/<mod_name>/meta.ini` atomically.
@@ -261,9 +281,29 @@ pub(in crate::app) fn write_mod_categories(
         Err(e) => return Err(format!("{}: {e}", path.display())),
     };
     let updated = apply_meta_categories(&existing, ids);
-    let tmp = folder.join(format!(".meta.ini.nvf-tmp-{}", std::process::id()));
-    fnv_install::guard_write(&tmp, game).map_err(|e| e.to_string())?;
-    std::fs::write(&tmp, &updated).map_err(|e| format!("{}: {e}", tmp.display()))?;
+    let (tmp, mut file) = {
+        let mut created = None;
+        for _ in 0..64 {
+            let seq = TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+            let candidate = folder.join(format!(".meta.ini.nvf-tmp-{}-{seq}", std::process::id()));
+            fnv_install::guard_write(&candidate, game).map_err(|e| e.to_string())?;
+            match std::fs::OpenOptions::new().write(true).create_new(true).open(&candidate) {
+                Ok(f) => {
+                    created = Some((candidate, f));
+                    break;
+                }
+                Err(e) if e.kind() == ErrorKind::AlreadyExists => continue,
+                Err(e) => return Err(format!("{}: {e}", candidate.display())),
+            }
+        }
+        created.ok_or_else(|| "Could not allocate a unique temporary file for meta.ini.".to_string())?
+    };
+    if let Err(e) = file.write_all(updated.as_bytes()).and_then(|()| file.flush()) {
+        drop(file);
+        let _ = std::fs::remove_file(&tmp);
+        return Err(format!("{}: {e}", tmp.display()));
+    }
+    drop(file);
     if let Err(e) = std::fs::rename(&tmp, &path) {
         let _ = std::fs::remove_file(&tmp);
         return Err(format!("{}: {e}", path.display()));
