@@ -165,7 +165,7 @@ fn detect_subpackages(root: &Path) -> Result<Vec<SubPackage>, String> {
         let Some(number) = parse_bain_number(name) else {
             continue;
         };
-        if rel_path(name).is_err() || name.len() > ITEM_PATH_MAX {
+        if rel_path(name).is_err() || name.len() > ITEM_PATH_MAX || !has_game_files(&path) {
             continue;
         }
         // Prefer `<subpkg>/Data` if it exists without top-level game files alongside it.
@@ -792,14 +792,14 @@ impl<'a> WizardEval<'a> {
                     let Some(pkg) = find_subpackage(self.pkgs, &args[0]) else {
                         return false;
                     };
+                    if !self.steps.is_empty() {
+                        return false;
+                    }
                     if let Some(ref mut set) = target_pkgs {
                         if self.selected.contains(&pkg.name) || !set.remove(&pkg.name) {
                             return false;
                         }
                     } else {
-                        if !self.steps.is_empty() {
-                            return false;
-                        }
                         self.selected.remove(&pkg.name);
                     }
                 }
@@ -825,15 +825,15 @@ impl<'a> WizardEval<'a> {
                     return false;
                 }
                 if enabled {
+                    if !self.steps.is_empty() {
+                        return false;
+                    }
                     if let Some(ref mut set) = target_pkgs {
                         if !self.selected.is_empty() {
                             return false;
                         }
                         set.clear();
                     } else {
-                        if !self.steps.is_empty() {
-                            return false;
-                        }
                         self.selected.clear();
                     }
                 }
@@ -931,7 +931,7 @@ impl<'a> WizardEval<'a> {
 
                 // Parse Case / Default / Break ... EndSelect
                 let mut seen_cases = HashSet::new();
-                let mut seen_default = false;
+                let mut default_pkgs_deferred: Option<HashSet<String>> = None;
                 loop {
                     let Some(next) = self.lines.get(self.idx).cloned() else {
                         return false;
@@ -981,10 +981,9 @@ impl<'a> WizardEval<'a> {
                             }
                         }
                     } else if ckw.eq_ignore_ascii_case("Default") {
-                        if seen_default || many {
+                        if default_pkgs_deferred.is_some() || many {
                             return false;
                         }
-                        seen_default = true;
                         let mut default_pkgs = HashSet::new();
                         if !self.run(enabled, false, depth + 1, Some(&mut default_pkgs)) {
                             return false;
@@ -995,24 +994,27 @@ impl<'a> WizardEval<'a> {
                                 self.idx += 1;
                             }
                         }
-                        if enabled {
-                            for (pidx, plug) in plugins.iter_mut().enumerate() {
-                                if !seen_cases.contains(&pidx) {
-                                    for pkg in self.pkgs {
-                                        if default_pkgs.contains(&pkg.name) {
-                                            self.total_items += 1;
-                                            if self.total_items > MAX_TOTAL_ITEMS {
-                                                return false;
-                                            }
-                                            let ord = plug.files.len();
-                                            plug.files.push(subpackage_item(pkg, ord));
+                        default_pkgs_deferred = Some(default_pkgs);
+                    } else {
+                        return false;
+                    }
+                }
+                if enabled {
+                    if let Some(default_pkgs) = default_pkgs_deferred {
+                        for (pidx, plug) in plugins.iter_mut().enumerate() {
+                            if !seen_cases.contains(&pidx) {
+                                for pkg in self.pkgs {
+                                    if default_pkgs.contains(&pkg.name) {
+                                        self.total_items += 1;
+                                        if self.total_items > MAX_TOTAL_ITEMS {
+                                            return false;
                                         }
+                                        let ord = plug.files.len();
+                                        plug.files.push(subpackage_item(pkg, ord));
                                     }
                                 }
                             }
                         }
-                    } else {
-                        return false;
                     }
                 }
                 if enabled {
@@ -1317,9 +1319,56 @@ EditINI("Fallout.ini", "General", "bTest", 1)
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).unwrap();
         for i in 0..=MAX_SUBPACKAGES {
-            std::fs::create_dir_all(root.join(format!("{i:03} Pkg"))).unwrap();
+            let dir = root.join(format!("{i:03} Pkg"));
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join("p.esp"), b"TES4").unwrap();
         }
         assert!(detect_subpackages(&root).is_err());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn bain_round2_regressions_two_step_deselect_default_first_and_doc_dirs() {
+        // 1. Numbered doc-only directories do not trigger BAIN.
+        let docs_root = make_bain_fixture(
+            "docs-only",
+            &[("00 Docs/readme.txt", b"hi"), ("01 Notes/changelog.txt", b"log")],
+        );
+        assert!(bain::try_stage(&docs_root, None, "docs", &Facts::from_input(no_facts())).unwrap().is_none());
+        let _ = std::fs::remove_dir_all(&docs_root);
+
+        // 2. Default before Case does not attach Default files to the later Case.
+        let def_first = "SelectOne \"Pick\", \"|A\", \"\", \"\", \"B\", \"\", \"\"\nDefault\nSelectSubPackage \"01 Patch\"\nBreak\nCase \"A\"\nSelectSubPackage \"00 Core\"\nBreak\nEndSelect\n";
+        let root = make_bain_fixture(
+            "round2",
+            &[
+                ("wizard.txt", def_first.as_bytes()),
+                ("00 Core/core.esp", b"TES4"),
+                ("01 Patch/patch.esp", b"TES4"),
+            ],
+        );
+        let Staged::Wizard(mut w) = stage(&root, no_facts()).unwrap() else {
+            panic!("expected wizard");
+        };
+        let plan_a = w.take_plan().unwrap();
+        assert_eq!(plan_a.items.len(), 1);
+        assert_eq!(plan_a.items[0].source, "00 Core");
+        w.apply_choices("0 0 1");
+        let plan_b = w.take_plan().unwrap();
+        assert_eq!(plan_b.items.len(), 1);
+        assert_eq!(plan_b.items[0].source, "01 Patch");
+
+        // 3. Step 2 DeSelectAll / DeSelectSubPackage after Step 1 -> fallback to checklist.
+        for second in ["DeSelectAll", "SelectSubPackage \"00 Core\"\nDeSelectSubPackage \"00 Core\""] {
+            let two_step = format!(
+                "SelectOne \"S1\", \"|A\", \"\", \"\"\nCase \"A\"\nSelectSubPackage \"00 Core\"\nBreak\nEndSelect\nSelectOne \"S2\", \"|Clear\", \"\", \"\"\nCase \"Clear\"\n{second}\nBreak\nEndSelect\n"
+            );
+            std::fs::write(root.join("wizard.txt"), two_step).unwrap();
+            let Staged::Wizard(wf) = stage(&root, no_facts()).unwrap() else {
+                panic!("expected fallback on cross-step deselect");
+            };
+            assert!(wf.note.contains("unsupported"));
+        }
         let _ = std::fs::remove_dir_all(&root);
     }
 }
