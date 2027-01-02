@@ -7,13 +7,15 @@ pub(in crate::app) fn mo2_read_only() -> bool {
     mods_warning::mo2_start(fnv_install::mo2::usvfs_loaded(), std::env::args_os().skip(1))
 }
 
-/// Deduplicates archive names case-insensitively while preserving the player's explicit order.
+/// Deduplicates archive names case-insensitively while preserving the player's explicit order,
+/// stripping UTF-8 BOM and skipping empty/comment lines.
 pub(in crate::app) fn dedup_preserve_order(names: &[String]) -> Vec<String> {
     let mut seen = HashSet::new();
     let mut out = Vec::with_capacity(names.len());
-    for raw in names {
-        let trimmed = raw.trim();
-        if trimmed.is_empty() {
+    for (idx, raw) in names.iter().enumerate() {
+        let s = if idx == 0 { raw.strip_prefix('\u{feff}').unwrap_or(raw) } else { raw.as_str() };
+        let trimmed = s.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') || trimmed.starts_with(';') {
             continue;
         }
         let key = trimmed.to_ascii_lowercase();
@@ -24,14 +26,47 @@ pub(in crate::app) fn dedup_preserve_order(names: &[String]) -> Vec<String> {
     out
 }
 
+pub(in crate::app) fn parse_archives_txt(text: &str) -> Vec<String> {
+    let lines: Vec<String> = text.lines().map(str::to_string).collect();
+    dedup_preserve_order(&lines)
+}
+
 pub(in crate::app) fn is_archive_file(name: &str) -> bool {
     let lower = name.to_ascii_lowercase();
     lower.ends_with(".bsa") || lower.ends_with(".ba2")
 }
 
-/// Scans `data_dir` non-recursively for `.bsa`/`.ba2` filenames (rejecting symlinks).
+/// True only for root-level archives (`Foo.bsa`) or `Data/Foo.bsa` (never `backup/Foo.bsa`).
+pub(in crate::app) fn root_archive_leaf(rel: &str) -> Option<&str> {
+    let norm = rel.trim_start_matches(['/', '\\']);
+    let mut parts = norm.split(['/', '\\']).filter(|s| !s.is_empty());
+    let first = parts.next()?;
+    match (parts.next(), parts.next()) {
+        (None, None) if is_archive_file(first) => Some(first),
+        (Some(second), None) if first.eq_ignore_ascii_case("Data") && is_archive_file(second) => Some(second),
+        _ => None,
+    }
+}
+
+fn is_link_or_reparse(meta: &std::fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
+        meta.file_type().is_symlink() || (meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) != 0
+    }
+    #[cfg(not(windows))]
+    {
+        meta.file_type().is_symlink()
+    }
+}
+
+/// Scans `data_dir` non-recursively for regular `.bsa`/`.ba2` filenames (rejecting symlinks/reparse points).
 pub(in crate::app) fn scan_data_archives(data_dir: &Path) -> Vec<String> {
-    if std::fs::symlink_metadata(data_dir).is_ok_and(|m| m.file_type().is_symlink()) {
+    let Ok(dir_meta) = std::fs::symlink_metadata(data_dir) else {
+        return Vec::new();
+    };
+    if is_link_or_reparse(&dir_meta) || !dir_meta.is_dir() {
         return Vec::new();
     }
     let Ok(rd) = std::fs::read_dir(data_dir) else {
@@ -42,7 +77,7 @@ pub(in crate::app) fn scan_data_archives(data_dir: &Path) -> Vec<String> {
         .filter_map(|e| {
             let p = e.path();
             let meta = std::fs::symlink_metadata(&p).ok()?;
-            if !meta.is_file() {
+            if is_link_or_reparse(&meta) || !meta.is_file() {
                 return None;
             }
             let name = e.file_name().to_str()?.to_string();
@@ -62,14 +97,13 @@ pub(in crate::app) struct ArchiveRow {
 
 /// Builds the Archives tab rows:
 /// 1. Every entry currently in `profile_archives` in its exact priority order.
-/// 2. Any discovered `.bsa`/`.ba2` from `Data/` or enabled mods not yet in `profile_archives`.
+/// 2. Any discovered root/Data `.bsa`/`.ba2` from `Data/` or enabled mods not yet in `profile_archives`.
 pub(in crate::app) fn build_archive_rows(
     profile_archives: &[String],
     data_archives: &[String],
     mod_rows: &[ModRow],
     folder_files: &HashMap<String, Vec<String>>,
 ) -> Vec<ArchiveRow> {
-    // key (lowercased filename) -> (canonical_name, provider_label)
     let mut providers: HashMap<String, (String, String)> = HashMap::new();
     for name in data_archives {
         if is_archive_file(name) {
@@ -84,8 +118,7 @@ pub(in crate::app) fn build_archive_rows(
             continue;
         };
         for rel in files {
-            let leaf = rel.rsplit(['/', '\\']).next().unwrap_or(rel);
-            if is_archive_file(leaf) {
+            if let Some(leaf) = root_archive_leaf(rel) {
                 providers.insert(leaf.to_ascii_lowercase(), (leaf.to_string(), row.name.clone()));
             }
         }
@@ -158,9 +191,15 @@ impl App {
                 .map(|g| scan_data_archives(&g.data))
                 .unwrap_or_default();
             self.data_archives_cache = Some(scanned);
+            self.archives_rows_key = None;
         }
         let data_archives = self.data_archives_cache.clone().unwrap_or_default();
-        let rows = build_archive_rows(&self.profile_archives, &data_archives, &self.mod_rows, &self.folder_files);
+        let cache_key = (self.mod_mutation_gen, self.notes_gen, self.profile_archives.clone(), data_archives.len());
+        if self.archives_rows_key.as_ref() != Some(&cache_key) {
+            self.archives_rows_cache = build_archive_rows(&self.profile_archives, &data_archives, &self.mod_rows, &self.folder_files);
+            self.archives_rows_key = Some(cache_key);
+        }
+        let rows = self.archives_rows_cache.clone();
         let mo2_ro = mo2_read_only();
         let enabled_count = self.profile_archives.len();
 
@@ -170,6 +209,7 @@ impl App {
             ui.label(RichText::new(format!("{enabled_count} listed / {} found", rows.len())).small().color(theme::p().weak));
             if ui.add(theme::button(theme::Kind::Regular, "Reload").small()).clicked() {
                 self.data_archives_cache = None;
+                self.archives_rows_key = None;
             }
             if ui
                 .add_enabled(!mo2_ro, theme::button(theme::Kind::Regular, "Add all found").small())
@@ -184,6 +224,7 @@ impl App {
                 }
                 if changed {
                     self.mods_dirty = true;
+                    self.archives_rows_key = None;
                 }
             }
             if ui
@@ -193,6 +234,7 @@ impl App {
             {
                 self.profile_archives.clear();
                 self.mods_dirty = true;
+                self.archives_rows_key = None;
             }
         });
 
@@ -260,11 +302,13 @@ impl App {
         if let Some((name, on)) = toggle_req {
             if !mo2_ro && toggle_archive(&mut self.profile_archives, &name, on) {
                 self.mods_dirty = true;
+                self.archives_rows_key = None;
             }
         }
         if let Some((from, to)) = move_req {
             if !mo2_ro && move_archive(&mut self.profile_archives, from, to) {
                 self.mods_dirty = true;
+                self.archives_rows_key = None;
             }
         }
     }
@@ -275,24 +319,25 @@ mod tests {
     use super::*;
 
     #[test]
-    fn dedup_preserve_order_keeps_explicit_order_case_insensitively() {
-        let input = vec![
-            "Z_Last.bsa".into(),
-            "A_First.bsa".into(),
-            "z_last.BSA".into(),
-            "  ".into(),
-            "M_Mid.ba2".into(),
-        ];
-        assert_eq!(dedup_preserve_order(&input), vec!["Z_Last.bsa", "A_First.bsa", "M_Mid.ba2"]);
+    fn dedup_preserve_order_keeps_explicit_order_strips_bom_and_comments() {
+        let parsed = parse_archives_txt("\u{feff}# comment\nZ_Last.bsa\n; ignore\nA_First.bsa\nz_last.BSA\nM_Mid.ba2\n");
+        assert_eq!(parsed, vec!["Z_Last.bsa", "A_First.bsa", "M_Mid.ba2"]);
     }
 
     #[test]
-    fn build_archive_rows_orders_listed_first_and_resolves_mod_over_data() {
+    fn build_archive_rows_orders_listed_first_ignores_nested_backups_and_resolves_mod_over_data() {
         let profile = vec!["Custom.bsa".into(), "Missing.bsa".into()];
         let data = vec!["Fallout - Textures.bsa".into(), "Custom.bsa".into()];
         let rows = vec![ModRow::module("ModA", true), ModRow::module("ModOff", false)];
         let mut files = HashMap::new();
-        files.insert("ModA".into(), vec!["Data/Custom.bsa".into(), "ModA.bsa".into()]);
+        files.insert(
+            "ModA".into(),
+            vec![
+                "Data/Custom.bsa".into(),
+                "ModA.bsa".into(),
+                "backup/Fallout - Textures.bsa".into(),
+            ],
+        );
         files.insert("ModOff".into(), vec!["Ignored.bsa".into()]);
 
         let built = build_archive_rows(&profile, &data, &rows, &files);
@@ -303,8 +348,9 @@ mod tests {
         assert_eq!(built[1].name, "Missing.bsa");
         assert_eq!(built[1].provider, None);
         assert_eq!(built[1].enabled_index, Some(1));
+        // backup/Fallout - Textures.bsa must NOT override Data/Fallout - Textures.bsa
         assert_eq!(built[2].name, "Fallout - Textures.bsa");
-        assert_eq!(built[2].enabled_index, None);
+        assert_eq!(built[2].provider.as_deref(), Some("Data"));
         assert_eq!(built[3].name, "ModA.bsa");
         assert_eq!(built[3].provider.as_deref(), Some("ModA"));
     }

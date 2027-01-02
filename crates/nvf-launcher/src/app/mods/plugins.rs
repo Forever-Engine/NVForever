@@ -228,8 +228,15 @@ impl App {
             return;
         }
         if let Some(dir) = self.picked_profile_dir() {
-            if self.profile_owned(&dir) {
-                let _ = Self::write_profile_lists(&dir, &self.mod_rows, self.mods.as_ref());
+            if self.profile_owned(&dir) && !super::archives::mo2_read_only() {
+                if let Err(e) = Self::write_profile_lists(&dir, &self.mod_rows, self.mods.as_ref())
+                    .and_then(|_| self.write_profile_side(&dir))
+                {
+                    if self.message.as_ref().map(|(m, _)| m != &e).unwrap_or(true) {
+                        self.message = Some((e, true));
+                    }
+                    return;
+                }
             }
         }
         self.mods_dirty = false;

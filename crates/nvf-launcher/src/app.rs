@@ -550,6 +550,9 @@ pub struct App {
     archives_find: String,
     /// Cached `.bsa`/`.ba2` filenames scanned from `Data/`.
     data_archives_cache: Option<Vec<String>>,
+    /// Cached built rows for the Archives tab.
+    archives_rows_cache: Vec<mods::archives::ArchiveRow>,
+    archives_rows_key: Option<(u64, u64, Vec<String>, usize)>,
     /// Mod list and load order last saved or loaded, so the page can show unsaved changes.
     saved_lists: String,
     /// Plugins that were ticked before a mod was unticked, so ticking it again can put them back.
@@ -1235,6 +1238,8 @@ impl App {
             profile_archives: Vec::new(),
             archives_find: String::new(),
             data_archives_cache: None,
+            archives_rows_cache: Vec::new(),
+            archives_rows_key: None,
             saved_lists: String::new(),
             plugin_ticks: HashMap::new(),
             drag_undo: None,
@@ -4889,6 +4894,9 @@ impl App {
 
 
     fn write_profile_side(&self, dir: &Path) -> Result<(), String> {
+        if mods::archives::mo2_read_only() {
+            return Err("Profile files are read-only under MO2.".into());
+        }
         std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
         std::fs::write(dir.join("note.txt"), &self.profile_note).map_err(|e| format!("{}: {e}", dir.display()))?;
         let archives = mods::archives::dedup_preserve_order(&self.profile_archives);
@@ -5002,7 +5010,7 @@ impl App {
         self.mods_dirty = true;
         self.start_mod_scan(false);
         self.profile_note = std::fs::read_to_string(dir.join("note.txt")).unwrap_or_default();
-        self.profile_archives = std::fs::read_to_string(dir.join("archives.txt")).unwrap_or_default().lines().map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).collect();
+        self.profile_archives = mods::archives::parse_archives_txt(&std::fs::read_to_string(dir.join("archives.txt")).unwrap_or_default());
         self.saved_lists = self.lists_text();
         self.mods_dirty = false;
         self.remember_profile(&name);
