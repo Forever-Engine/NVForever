@@ -118,6 +118,7 @@ mod change_ticks;
 mod cloud_noise;
 mod cloud_ground_carve;
 mod cloud_shadows;
+mod peripheral_quality;
 mod medium;
 mod medium_air;
 mod medium_air_compose;

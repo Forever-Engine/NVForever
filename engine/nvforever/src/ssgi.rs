@@ -504,7 +504,11 @@ fn prepare(
     cache: Res<PipelineCache>,
     mut pipelines: ResMut<SsgiPipelines>,
     mut uniform_buffers: ResMut<SsgiUniformBuffers>,
-    (device, queue): (Res<RenderDevice>, Res<RenderQueue>),
+    (device, queue, peripheral): (
+        Res<RenderDevice>,
+        Res<RenderQueue>,
+        Option<Res<crate::peripheral_quality::ExtractedPeripheralQuality>>,
+    ),
     mut views: Query<(
         Entity,
         &ExtractedView,
@@ -639,11 +643,13 @@ fn prepare(
         let strength = if debug_mode() { -4.0 } else { gi.strength };
         let radius = if gi.radius > 0.0 { gi.radius } else { SSGI_RADIUS };
         let phys_flag = if nvf_assets::authored::physical_pbr() { 1.0 } else { 0.0 };
+        let aspect = picture.x as f32 / picture.y.max(1) as f32;
         let uniform_val = SsgiUniform {
             params: Vec4::new(radius, strength, near, SSGI_FADE_END),
             proj: Vec4::new(proj_x, proj_y, SSGI_MAX_SCREEN_RADIUS, SSGI_FADE_START),
             render_scale,
             flags: Vec4::new(phys_flag, 0.0, 0.0, 0.0),
+            peripheral: peripheral.as_deref().map_or(Vec4::ZERO, |p| p.0.ao_gi_uniform(aspect)),
         };
         let entry = uniform_buffers.0.entry(entity).or_insert_with(|| {
             let mut buf = UniformBuffer::from(uniform_val);
@@ -1509,10 +1515,10 @@ mod tests {
     #[test]
     fn uniform_matches_shader_layout() {
         let source = include_str!("ssgi.wesl");
-        let fields = ["params: vec4<f32>,", "proj: vec4<f32>,", "render_scale: vec4<f32>,", "flags: vec4<f32>,"];
+        let fields = ["params: vec4<f32>,", "proj: vec4<f32>,", "render_scale: vec4<f32>,", "flags: vec4<f32>,", "peripheral: vec4<f32>,"];
         let at: Vec<usize> = fields.iter().map(|f| source.find(f).unwrap_or_else(|| panic!("{f}"))).collect();
         assert!(at.windows(2).all(|w| w[0] < w[1]), "uniform fields in Rust order");
-        assert_eq!(<SsgiUniform as bevy::render::render_resource::ShaderType>::min_size().get(), 4 * 16);
+        assert_eq!(<SsgiUniform as bevy::render::render_resource::ShaderType>::min_size().get(), 5 * 16);
     }
 
     #[test]

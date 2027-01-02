@@ -4766,7 +4766,7 @@ mod tests {
         }
         for line in [
             "struct ArchAir {\n    haze: vec4<f32>,\n    beam: vec4<f32>,\n    sun: vec4<f32>,\n}",
-            "    sky_preset: vec2<f32>,\n    air: ArchAir,\n) -> ArchCloudSample {",
+            "    sky_preset: vec2<f32>,\n    air: ArchAir,\n    step_scale: f32,\n) -> ArchCloudSample {",
             "let haze_col = nvf_archetype_air_haze(air, sky_preset) * (1.0 - out_trans);",
             "return arch_sky_grade(air.haze.rgb, sky_preset);",
             "let rho = exp(-h_cam / air.beam.y);",
@@ -4779,7 +4779,7 @@ mod tests {
         }
         let trace = include_str!("medium_trace.wesl").replace('\r', "");
         assert!(trace.contains("return ArchAir(nvf_aerial.air_haze, nvf_aerial.air_beam, nvf_aerial.air_sun);"));
-        assert_eq!(trace.matches("noise_sampler, nvf_aerial.preset.xy, medium_arch_air());").count(), 2, "both of the march's calls");
+        assert_eq!(trace.matches("noise_sampler, nvf_aerial.preset.xy, medium_arch_air(), periph_scale);").count(), 2, "both of the march's calls");
         assert!(trace.contains("nvf_archetype_air_haze(medium_arch_air(), nvf_aerial.preset.xy)"), "the mirror's far haze");
     }
 

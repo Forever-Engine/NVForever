@@ -84,6 +84,11 @@ struct AirUniform {
     // layers' own mean transmittance (the composite's); here both only the mean pass's fallbacks.
     // With the light volume the two `air_cloud_mean` took are copied over y and z.
     cloud_mode: vec4<f32>,
+    // Composite-only rays2 (kept here so `peripheral` sits at the exact Rust offset).
+    rays2: vec4<f32>,
+    // Peripheral FOV quality optimization (peripheral_quality.rs): x inner zone, y outer zone,
+    // z peripheral sample scale, w mode (0 off, 1 columnar, 2 radial).
+    peripheral: vec4<f32>,
 }
 
 // The light volume as the surfaces read it this frame (medium_air_grid.rs `AirLightVolume`).
@@ -381,6 +386,20 @@ fn air_sample_lateral(s: u32, count: u32, shift: vec2<f32>) -> vec2<f32> {
 @if(!AIR_CHUNKED) const AIR_CHUNK_SLICES: u32 = 128u;
 @if(AIR_CHUNKED) var<workgroup> air_chunk_sums: array<vec2<f32>, 256>;
 
+// Scale per-froxel visibility samples in peripheral columns/zones (bit-identical when inactive).
+fn air_peripheral_samples(base: u32, ndc: vec2<f32>) -> u32 {
+    if air.peripheral.w < 0.5 || base <= 1u {
+        return base;
+    }
+    let d = select(abs(ndc.x), length(ndc), air.peripheral.w > 1.5);
+    let pf = smoothstep(air.peripheral.x, air.peripheral.y, d);
+    if pf <= 0.0 {
+        return base;
+    }
+    let scale = mix(1.0, clamp(air.peripheral.z, 0.25, 1.0), pf);
+    return clamp(u32(round(f32(base) * scale)), 1u, base);
+}
+
 @compute @workgroup_size(8, 8, AIR_CHUNKS)
 fn air_grid(@builtin(global_invocation_id) id: vec3<u32>, @builtin(local_invocation_id) lid: vec3<u32>, @builtin(local_invocation_index) li: u32) {
     let nx = u32(air.grid.x);
@@ -413,7 +432,7 @@ fn air_grid(@builtin(global_invocation_id) id: vec3<u32>, @builtin(local_invocat
     // o1 across and o2 down); the three fixed in time. A sample's ray is the centre ray plus
     // its lateral offset along the view's x and y per unit of view depth (the ray is linear in
     // NDC).
-    let count = air_samples();
+    let count = air_peripheral_samples(air_samples(), ndc);
     let cell = vec2<f32>(f32(id.x), f32(id.y));
     let o0 = air_ign(cell);
     let o1 = air_ign(cell + vec2<f32>(5.588238, 0.0));

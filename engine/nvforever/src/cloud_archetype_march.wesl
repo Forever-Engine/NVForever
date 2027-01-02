@@ -2142,6 +2142,7 @@ fn nvf_trace_archetype_clouds(
     noise_sampler: sampler,
     sky_preset: vec2<f32>,
     air: ArchAir,
+    step_scale: f32,
 ) -> ArchCloudSample {
     arch_sky_upper = arch_sky_grade(vc_arch.sky_upper.rgb, sky_preset);
     arch_sky_horizon = arch_sky_grade(vc_arch.sky_horizon.rgb, sky_preset);
@@ -2189,7 +2190,10 @@ fn nvf_trace_archetype_clouds(
         // Adaptive step count: coarse empty-sky skip with exact full-stride back-step on entry
         // so close overhead cloud undersides never show concentric step-entry rings!
         let span = t_end - t_start;
-        let steps = clamp(u32(mix(56.0, 96.0, clamp(span / 160000.0, 0.0, 1.0))), 44u, 96u);
+        let base_steps = clamp(u32(mix(56.0, 96.0, clamp(span / 160000.0, 0.0, 1.0))), 44u, 96u);
+        let eff_scale = select(1.0, clamp(step_scale, 0.25, 1.0), step_scale < 0.999);
+        let steps = select(base_steps, clamp(u32(round(f32(base_steps) * eff_scale)), 16u, base_steps), step_scale < 0.999);
+        let max_iters = select(160u, clamp(u32(round(160.0 * eff_scale)), 40u, 160u), step_scale < 0.999);
         let base_dt = span / f32(steps);
         // In cloud: 0.6 of the base step for the cells (a quarter to a half of their mean free
         // path; 0.34 showed no difference in stills, lab c2), 0.34 for the deck path as before.
@@ -2202,7 +2206,7 @@ fn nvf_trace_archetype_clouds(
         var in_cloud = false;
         var last_step = fine_dt;
 
-        for (var i: u32 = 0u; i < 160u; i++) {
+        for (var i: u32 = 0u; i < max_iters; i++) {
             if t >= t_end || trans < 0.018 {
                 break;
             }

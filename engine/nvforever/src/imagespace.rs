@@ -115,6 +115,10 @@ pub struct ImageSpaceGrade {
     pub split_highlights: Vec4,
     /// Visual preset split-toning parameters: x balance (-1..=1), y/z/w reserved [design, #7524].
     pub split_params: Vec4,
+    /// Peripheral FOV quality optimization (`peripheral_quality.rs`): x inner zone, y outer zone,
+    /// z peripheral post-FX flag (1 active), w mode (0 off, 1 columnar, 2 radial, 3/4 with debug
+    /// zone guide, 5 aspect-gated debug guide). Zero when inactive.
+    pub peripheral: Vec4,
 }
 
 /// VATS mode's grade for the interface's colour `rgb` (the settings page's HUD colour):
@@ -159,6 +163,7 @@ impl Default for ImageSpaceGrade {
             split_shadows: Vec4::ZERO,
             split_highlights: Vec4::ZERO,
             split_params: Vec4::ZERO,
+            peripheral: Vec4::ZERO,
         }
     }
 }
@@ -808,11 +813,12 @@ pub(crate) fn update_grade(
     new_game: Option<Res<nvf_play::script::NewGame>>,
     wait: Option<Res<nvf_play::wait::WaitMenu>>,
     sleep: Option<Res<nvf_play::wait::SleepFade>>,
-    (pip, projections, death, vats): (
+    (pip, projections, death, vats, peripheral): (
         Option<Res<nvf_play::pipboy::PipBoy>>,
         Query<(&Projection, &GlobalTransform), With<nvf_play::PlayerCamera>>,
         Option<Res<crate::death_cam::DeathCam>>,
         Option<Res<nvf_play::vats_mode::VatsMode>>,
+        Option<Res<crate::peripheral_quality::PeripheralQualitySettings>>,
     ),
     (sim, aim, wheel, talk, creator, photo, tone_presets, codemod_vfx): (
         Option<Res<nvf_play::sim::SimState>>,
@@ -934,6 +940,13 @@ pub(crate) fn update_grade(
     let (photo_b, photo_s, photo_c) = photo.as_deref().and_then(|p| p.look()).unwrap_or((1.0, 1.0, 1.0));
     let motion = if photo.as_deref().is_some_and(|p| p.on) { 0.0 } else { motion };
     let (split_shadows, split_highlights, split_params) = split_tone_uniforms(preset_vals.split_tone);
+    let aspect = camera
+        .and_then(|(p, _)| match p {
+            Projection::Perspective(p) => Some(p.aspect_ratio),
+            _ => None,
+        })
+        .unwrap_or(16.0 / 9.0);
+    let peripheral_u = peripheral.as_deref().map_or(Vec4::ZERO, |p| p.imagespace_uniform(aspect));
     let g = ImageSpaceGrade {
         tint: Vec4::new(c.tint[0], c.tint[1], c.tint[2], c.tint_amount),
         fade: Vec4::from_array(effect.fade),
@@ -966,6 +979,7 @@ pub(crate) fn update_grade(
         split_shadows,
         split_highlights,
         split_params,
+        peripheral: peripheral_u,
     };
     let g = if let Some(p) = codemod_vfx.as_deref().and_then(|v| v.resolved_post) {
         let mut g = g;
