@@ -123,6 +123,9 @@ impl App {
                     }
                     self.apply_scan(scanned);
                     let added = self.adopt_present(present);
+                    if self.mod_rows.len() != before || added > 0 {
+                        self.mod_undo.clear();
+                    }
                     self.keep_data_plugins();
                     self.drop_inactive_mod_plugins();
                     if let (Some(home), Some(list)) = (self.home.clone(), self.mods.as_ref()) {

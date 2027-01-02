@@ -4663,6 +4663,7 @@ impl App {
         let Some(row) = self.mod_rows.get(index) else { return };
         if row.separator {
             let name = row.name.clone();
+            self.push_mod_undo("Remove separator");
             self.mod_rows.remove(index);
             self.mod_selected.remove(&name);
             self.mod_recycle = None;
@@ -4678,6 +4679,7 @@ impl App {
                 self.message = Some((format!("{name} is back in the mods folder, so nothing was removed."), false));
                 return;
             }
+            self.push_mod_undo("Remove missing mod");
             self.forget_mod_plugins(&name);
             self.mod_rows.remove(index);
             self.mod_selected.remove(&name);

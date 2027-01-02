@@ -138,6 +138,9 @@ pub(in crate::app) fn create_empty_mod_dir(
         return Err(format!("A mod named {name} is already in the list."));
     }
     let mods_dir = home.mods();
+    if is_symlink(&mods_dir) {
+        return Err(format!("Refusing to create a mod inside symbolic link {}.", mods_dir.display()));
+    }
     fnv_install::guard_write(&mods_dir, game).map_err(|e| e.to_string())?;
     std::fs::create_dir_all(&mods_dir).map_err(|e| format!("{}: {e}", mods_dir.display()))?;
     if fnv_install::child_ci(&mods_dir, &name).is_some() {
@@ -398,6 +401,21 @@ mod tests {
         );
         let txt = format_mod_list_export(&rows, &[2, 1], ExportFormat::PlainText);
         assert_eq!(txt, "-Mod Beta\n+Mod, \"Alpha\"\n");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn create_empty_mod_refuses_symlinked_mods_root() {
+        use std::os::unix::fs::symlink;
+        let (home, root) = temp_home("create-symlink-root");
+        let outside = root.join("outside-mods");
+        std::fs::create_dir_all(&outside).unwrap();
+        symlink(&outside, home.mods()).unwrap();
+
+        assert!(create_empty_mod_dir(&home, None, "EscapedMod", &[], false).is_err());
+        assert_eq!(std::fs::read_dir(&outside).unwrap().count(), 0, "external dir must remain empty");
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[cfg(unix)]

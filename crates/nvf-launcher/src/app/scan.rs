@@ -750,6 +750,9 @@ impl App {
                     }
                 }
                 let added = self.adopt_present(present);
+                if new > 0 || added > 0 {
+                    self.mod_undo.clear();
+                }
                 if applied {
                     self.drop_inactive_mod_plugins();
                 }
