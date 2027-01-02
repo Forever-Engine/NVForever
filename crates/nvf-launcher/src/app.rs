@@ -480,8 +480,8 @@ pub struct App {
     overwrite_list: Option<Vec<(String, u64)>>,
     /// Selected existing mod target for Overwrite -> Move to mod.
     overwrite_move_target: String,
-    /// Two-click confirmation for Clear Overwrite.
-    overwrite_clear_confirm: bool,
+    /// Two-click snapshot confirmation for Clear Overwrite.
+    overwrite_clear_snapshot: Option<Vec<String>>,
     /// Two-click confirmation for deleting one Overwrite file.
     overwrite_delete_confirm: Option<String>,
     /// Non-blocking Hidden files (.mohidden) manager window.
@@ -1205,7 +1205,7 @@ impl App {
             mod_log: None,
             overwrite_list: None,
             overwrite_move_target: String::new(),
-            overwrite_clear_confirm: false,
+            overwrite_clear_snapshot: None,
             overwrite_delete_confirm: None,
             mod_files_win: None,
             tools: Vec::new(),

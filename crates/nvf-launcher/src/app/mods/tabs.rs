@@ -299,9 +299,11 @@ impl App {
         if let Some(text) = copied {
             ui.ctx().copy_text(text);
         }
-        if let Some((mod_name, rel)) = hide_req {
+        if let Some((mod_name, virtual_key)) = hide_req {
             if let Some(home) = &self.home {
-                match super::file_ops::toggle_mohidden(home, self.game().as_ref(), &mod_name, &rel, mo2_ro) {
+                let res = super::file_ops::resolve_mod_conflict_rel(home, &mod_name, &virtual_key)
+                    .and_then(|exact| super::file_ops::toggle_mohidden(home, self.game().as_ref(), &mod_name, &exact, mo2_ro));
+                match res {
                     Ok(next) => {
                         self.bump_mod_mutation();
                         self.start_mod_scan(false);
@@ -360,6 +362,8 @@ impl App {
             }
             if ui.add(theme::button(theme::Kind::Regular, "Reload").small()).clicked() {
                 self.overwrite_list = None;
+                self.overwrite_clear_snapshot = None;
+                self.overwrite_delete_confirm = None;
             }
             if ui.add(theme::button(theme::Kind::Regular, "Open the folder").small()).clicked() {
                 // Made on first use: the system opener refuses a folder that is not there.
@@ -385,23 +389,33 @@ impl App {
             if make.clicked() {
                 self.make_mod_from_overwrite(None);
             }
-            let clear_label = if self.overwrite_clear_confirm { "Confirm clear…" } else { "Clear Overwrite…" };
+            let clear_label = if self.overwrite_clear_snapshot.is_some() { "Confirm clear…" } else { "Clear Overwrite…" };
             if ui
                 .add_enabled(can_make, theme::button(theme::Kind::Regular, clear_label).small())
                 .on_hover_text("Moves all Overwrite files except GameRoot to the OS Trash.")
                 .clicked()
             {
-                if self.overwrite_clear_confirm {
-                    self.overwrite_clear_confirm = false;
-                    match super::file_ops::clear_overwrite_to_trash(&dir, self.game().as_ref(), mo2_ro) {
-                        Ok(n) => {
-                            self.overwrite_list = None;
-                            self.message = Some((format!("Moved {n} Overwrite file(s) to Trash."), false));
+                if let Some(snapshot) = self.overwrite_clear_snapshot.take() {
+                    if let Some(home) = &self.home {
+                        match super::file_ops::clear_overwrite_to_trash(home, &dir, &snapshot, self.game().as_ref(), mo2_ro) {
+                            Ok(n) => {
+                                self.overwrite_list = None;
+                                self.overwrite_delete_confirm = None;
+                                self.message = Some((format!("Moved {n} Overwrite file(s) to Trash."), false));
+                            }
+                            Err(e) => {
+                                self.overwrite_list = None;
+                                self.message = Some((e, true));
+                            }
                         }
-                        Err(e) => self.message = Some((e, true)),
                     }
                 } else {
-                    self.overwrite_clear_confirm = true;
+                    let snap: Vec<String> = files
+                        .iter()
+                        .filter(|(rel, _)| !is_overwrite_game_root_rel(rel))
+                        .map(|(rel, _)| rel.clone())
+                        .collect();
+                    self.overwrite_clear_snapshot = Some(snap);
                 }
             }
         });
@@ -433,12 +447,18 @@ impl App {
                         match super::file_ops::move_overwrite_to_existing_mod(home, self.game().as_ref(), &dir, &target, mo2_ro) {
                             Ok(n) => {
                                 self.overwrite_list = None;
-                                self.overwrite_clear_confirm = false;
+                                self.overwrite_clear_snapshot = None;
+                                self.overwrite_delete_confirm = None;
                                 self.bump_mod_mutation();
                                 self.start_mod_scan(false);
                                 self.message = Some((format!("Moved {n} Overwrite file(s) into {target}."), false));
                             }
-                            Err(e) => self.message = Some((e, true)),
+                            Err(e) => {
+                                self.overwrite_list = None;
+                                self.bump_mod_mutation();
+                                self.start_mod_scan(false);
+                                self.message = Some((e, true));
+                            }
                         }
                     }
                 }
@@ -454,9 +474,10 @@ impl App {
                 for (rel, size) in files.iter().take(OVERWRITE_LINES) {
                     ui.add(egui::Label::new(RichText::new(rel).small().monospace()).truncate()).on_hover_text(format!("{rel}: {}", byte_size(*size)));
                     ui.label(RichText::new(byte_size(*size)).small().color(theme::p().weak));
+                    let is_gr = is_overwrite_game_root_rel(rel);
                     let confirming = self.overwrite_delete_confirm.as_deref() == Some(rel.as_str());
                     let label = if confirming { "Confirm Trash" } else { "Trash" };
-                    if ui.add_enabled(!running && !mo2_ro, theme::button(theme::Kind::Regular, label).small()).clicked() {
+                    if ui.add_enabled(!running && !mo2_ro && !is_gr, theme::button(theme::Kind::Regular, label).small()).clicked() {
                         if confirming {
                             self.overwrite_delete_confirm = None;
                             delete_file = Some(rel.clone());
@@ -472,12 +493,15 @@ impl App {
             }
         });
         if let Some(rel) = delete_file {
-            match super::file_ops::trash_overwrite_file(&dir, &rel, self.game().as_ref(), mo2_ro) {
-                Ok(()) => {
-                    self.overwrite_list = None;
-                    self.message = Some((format!("Moved Overwrite/{rel} to Trash."), false));
+            if let Some(home) = &self.home {
+                match super::file_ops::trash_overwrite_file(home, &dir, &rel, self.game().as_ref(), mo2_ro) {
+                    Ok(()) => {
+                        self.overwrite_list = None;
+                        self.overwrite_clear_snapshot = None;
+                        self.message = Some((format!("Moved Overwrite/{rel} to Trash."), false));
+                    }
+                    Err(e) => self.message = Some((e, true)),
                 }
-                Err(e) => self.message = Some((e, true)),
             }
         }
     }
