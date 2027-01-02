@@ -478,6 +478,14 @@ pub struct App {
     /// The Overwrite tab's files, as paths below the folder and their sizes, read when the tab
     /// opens or Reload is pressed.
     overwrite_list: Option<Vec<(String, u64)>>,
+    /// Selected existing mod target for Overwrite -> Move to mod.
+    overwrite_move_target: String,
+    /// Two-click confirmation for Clear Overwrite.
+    overwrite_clear_confirm: bool,
+    /// Two-click confirmation for deleting one Overwrite file.
+    overwrite_delete_confirm: Option<String>,
+    /// Non-blocking Hidden files (.mohidden) manager window.
+    mod_files_win: Option<mods::file_ops::ModFilesWindowState>,
     /// The Tools tab's outside programs, from the home's `tools.txt`.
     tools: Vec<Tool>,
     /// The name typed for a new tool.
@@ -858,6 +866,8 @@ enum ModAct {
     SetSelected(bool),
     /// A dated copy of the mod list and the load order. Not a copy of the mod files.
     Backup,
+    /// Open the `.mohidden` file manager window for this mod.
+    ManageFiles(usize),
 }
 
 /// What the file dialog's or the path box's answer is for: the action a picked file runs on Windows.
@@ -1194,6 +1204,10 @@ impl App {
             find_focus: false,
             mod_log: None,
             overwrite_list: None,
+            overwrite_move_target: String::new(),
+            overwrite_clear_confirm: false,
+            overwrite_delete_confirm: None,
+            mod_files_win: None,
             tools: Vec::new(),
             tool_name: String::new(),
             tool_edit: None,
@@ -5143,6 +5157,10 @@ impl App {
     /// Moves the overwrite folder into a new mod under the row `below`, or at the bottom of the
     /// list (the highest priority, where its files win) when `below` is `None`.
     fn make_mod_from_overwrite(&mut self, below: Option<usize>) {
+        if mods::file_ops::mo2_read_only() {
+            self.message = Some(("Cannot create a mod from Overwrite in read-only MO2 mode.".into(), true));
+            return;
+        }
         let Some(dir) = self.overwrite_dir() else {
             self.message = Some(("Overwrite is not available.".into(), true));
             return;

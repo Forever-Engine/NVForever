@@ -761,6 +761,14 @@ impl App {
             *act = Some(ModAct::Open(index));
             ui.close();
         }
+        if ui
+            .add(theme::button(theme::Kind::Regular, "Hidden files (.mohidden)…"))
+            .on_hover_text("Hide or unhide individual loose files in this mod using .mohidden.")
+            .clicked()
+        {
+            *act = Some(ModAct::ManageFiles(index));
+            ui.close();
+        }
         ui.separator();
         if ui.add_enabled(index > 0, theme::button(theme::Kind::Regular, "Move to top")).clicked() {
             *act = Some(ModAct::Top(index));
@@ -918,6 +926,18 @@ impl App {
             ModAct::Undo => self.undo_last_drag(),
             ModAct::SetSelected(on) => self.set_selected_mods(on),
             ModAct::Backup => self.save_dated_backup(),
+            ModAct::ManageFiles(index) => {
+                if let Some(name) = self.mod_rows.get(index).filter(|r| !r.separator).map(|r| r.name.clone()) {
+                    if let Some(home) = &self.home {
+                        match super::file_ops::list_mod_files_including_hidden(home, &name) {
+                            Ok(files) => {
+                                self.mod_files_win = Some(super::file_ops::ModFilesWindowState::new(name, files));
+                            }
+                            Err(e) => self.message = Some((e, true)),
+                        }
+                    }
+                }
+            }
             ModAct::CheckScripts(_) => {}
         }
     }

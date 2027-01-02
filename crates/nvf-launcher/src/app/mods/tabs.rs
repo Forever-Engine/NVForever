@@ -238,6 +238,8 @@ impl App {
             self.mod_selected.selected.clone()
         });
         let mut copied: Option<String> = None;
+        let mut hide_req: Option<(String, String)> = None;
+        let mo2_ro = super::file_ops::mo2_read_only();
         egui::ScrollArea::both().id_salt("conflict-rows").auto_shrink([false, false]).show(ui, |ui| {
             let mut shown = 0usize;
             for winner in winners {
@@ -259,7 +261,26 @@ impl App {
                 let head = egui::CollapsingHeader::new(title).id_salt(("conflict", winner)).show(ui, |ui| {
                     for n in &losers {
                         for f in &n.files {
-                            ui.label(RichText::new(format!("{f}  (also in {})", n.other)).small().color(theme::p().weak));
+                            let lab = ui.add(
+                                egui::Label::new(RichText::new(format!("{f}  (also in {})", n.other)).small().color(theme::p().weak))
+                                    .sense(Sense::click()),
+                            );
+                            lab.context_menu(|ui| {
+                                if ui
+                                    .add_enabled(!mo2_ro, theme::button(theme::Kind::Regular, format!("Hide in {winner} (.mohidden)")))
+                                    .clicked()
+                                {
+                                    hide_req = Some((winner.clone(), f.clone()));
+                                    ui.close();
+                                }
+                                if ui
+                                    .add_enabled(!mo2_ro, theme::button(theme::Kind::Regular, format!("Hide in {} (.mohidden)", n.other)))
+                                    .clicked()
+                                {
+                                    hide_req = Some((n.other.clone(), f.clone()));
+                                    ui.close();
+                                }
+                            });
                         }
                     }
                 });
@@ -277,6 +298,18 @@ impl App {
         });
         if let Some(text) = copied {
             ui.ctx().copy_text(text);
+        }
+        if let Some((mod_name, rel)) = hide_req {
+            if let Some(home) = &self.home {
+                match super::file_ops::toggle_mohidden(home, self.game().as_ref(), &mod_name, &rel, mo2_ro) {
+                    Ok(next) => {
+                        self.bump_mod_mutation();
+                        self.start_mod_scan(false);
+                        self.message = Some((format!("Hidden in {mod_name}: {next}"), false));
+                    }
+                    Err(e) => self.message = Some((e, true)),
+                }
+            }
         }
     }
 
@@ -334,11 +367,14 @@ impl App {
                 launch::open_folder(&dir);
             }
             let running = self.running();
+            let mo2_ro = super::file_ops::mo2_read_only();
             let has_movable = files.iter().any(|(rel, _)| !is_overwrite_game_root_rel(rel));
-            let can_make = !running && has_movable;
+            let can_make = !running && !mo2_ro && has_movable;
             let make = ui.add_enabled(can_make, theme::button(theme::Kind::Regular, "Make a mod from it"));
             let make = if can_make {
                 make.on_hover_text("Moves everything here except GameRoot into a new mod at the bottom of the list, where its files win.")
+            } else if mo2_ro {
+                make.on_disabled_hover_text("Mods are read-only in MO2 mode.")
             } else if running {
                 make.on_disabled_hover_text("The game is running.")
             } else if !files.is_empty() {
@@ -349,16 +385,85 @@ impl App {
             if make.clicked() {
                 self.make_mod_from_overwrite(None);
             }
+            let clear_label = if self.overwrite_clear_confirm { "Confirm clear…" } else { "Clear Overwrite…" };
+            if ui
+                .add_enabled(can_make, theme::button(theme::Kind::Regular, clear_label).small())
+                .on_hover_text("Moves all Overwrite files except GameRoot to the OS Trash.")
+                .clicked()
+            {
+                if self.overwrite_clear_confirm {
+                    self.overwrite_clear_confirm = false;
+                    match super::file_ops::clear_overwrite_to_trash(&dir, self.game().as_ref(), mo2_ro) {
+                        Ok(n) => {
+                            self.overwrite_list = None;
+                            self.message = Some((format!("Moved {n} Overwrite file(s) to Trash."), false));
+                        }
+                        Err(e) => self.message = Some((e, true)),
+                    }
+                } else {
+                    self.overwrite_clear_confirm = true;
+                }
+            }
         });
+        let running = self.running();
+        let mo2_ro = super::file_ops::mo2_read_only();
+        let has_movable = files.iter().any(|(rel, _)| !is_overwrite_game_root_rel(rel));
+        let mod_names: Vec<String> = self.mod_rows.iter().filter(|r| !r.separator).map(|r| r.name.clone()).collect();
+        if has_movable && !mod_names.is_empty() {
+            if self.overwrite_move_target.is_empty() || !mod_names.iter().any(|n| n == &self.overwrite_move_target) {
+                self.overwrite_move_target = mod_names[0].clone();
+            }
+            ui.horizontal_wrapped(|ui| {
+                ui.label(RichText::new("Move to existing mod:").small().color(theme::p().weak));
+                egui::ComboBox::from_id_salt("overwrite-move-target")
+                    .selected_text(&self.overwrite_move_target)
+                    .width(180.0)
+                    .show_ui(ui, |ui| {
+                        for name in &mod_names {
+                            theme::selectable_value(ui, &mut self.overwrite_move_target, name.clone(), name);
+                        }
+                    });
+                if ui
+                    .add_enabled(!running && !mo2_ro, theme::button(theme::Kind::Regular, "Move to mod").small())
+                    .on_hover_text("Moves all Overwrite files except GameRoot into the chosen mod folder.")
+                    .clicked()
+                {
+                    if let Some(home) = &self.home {
+                        let target = self.overwrite_move_target.clone();
+                        match super::file_ops::move_overwrite_to_existing_mod(home, self.game().as_ref(), &dir, &target, mo2_ro) {
+                            Ok(n) => {
+                                self.overwrite_list = None;
+                                self.overwrite_clear_confirm = false;
+                                self.bump_mod_mutation();
+                                self.start_mod_scan(false);
+                                self.message = Some((format!("Moved {n} Overwrite file(s) into {target}."), false));
+                            }
+                            Err(e) => self.message = Some((e, true)),
+                        }
+                    }
+                }
+            });
+        }
+        let mut delete_file: Option<String> = None;
         egui::ScrollArea::both().id_salt("overwrite-files").auto_shrink([false, false]).show(ui, |ui| {
             if files.is_empty() {
-                ui.label(RichText::new("Nothing here. The game and tools do not write here yet: a file put in this folder can be made into a mod.").small().color(theme::p().weak));
+                ui.label(RichText::new("Nothing here. Files the game or a tool writes into Overwrite appear here and can be made into a mod, moved to an existing mod, or cleared.").small().color(theme::p().weak));
                 return;
             }
-            egui::Grid::new("overwrite-grid").striped(true).num_columns(2).spacing([16.0, 2.0]).show(ui, |ui| {
+            egui::Grid::new("overwrite-grid").striped(true).num_columns(3).spacing([12.0, 2.0]).show(ui, |ui| {
                 for (rel, size) in files.iter().take(OVERWRITE_LINES) {
                     ui.add(egui::Label::new(RichText::new(rel).small().monospace()).truncate()).on_hover_text(format!("{rel}: {}", byte_size(*size)));
                     ui.label(RichText::new(byte_size(*size)).small().color(theme::p().weak));
+                    let confirming = self.overwrite_delete_confirm.as_deref() == Some(rel.as_str());
+                    let label = if confirming { "Confirm Trash" } else { "Trash" };
+                    if ui.add_enabled(!running && !mo2_ro, theme::button(theme::Kind::Regular, label).small()).clicked() {
+                        if confirming {
+                            self.overwrite_delete_confirm = None;
+                            delete_file = Some(rel.clone());
+                        } else {
+                            self.overwrite_delete_confirm = Some(rel.clone());
+                        }
+                    }
                     ui.end_row();
                 }
             });
@@ -366,6 +471,103 @@ impl App {
                 ui.label(RichText::new(format!("…and {} more files.", files.len() - OVERWRITE_LINES)).small().color(theme::p().weak));
             }
         });
+        if let Some(rel) = delete_file {
+            match super::file_ops::trash_overwrite_file(&dir, &rel, self.game().as_ref(), mo2_ro) {
+                Ok(()) => {
+                    self.overwrite_list = None;
+                    self.message = Some((format!("Moved Overwrite/{rel} to Trash."), false));
+                }
+                Err(e) => self.message = Some((e, true)),
+            }
+        }
+    }
+
+    /// Non-blocking window to hide/unhide individual loose files in a mod via `.mohidden`.
+    pub(in crate::app) fn mod_files_window(&mut self, ctx: &egui::Context) {
+        let Some(mut state) = self.mod_files_win.take() else { return };
+        let mut open = true;
+        let mut toggle_rel: Option<String> = None;
+        let mo2_ro = super::file_ops::mo2_read_only();
+        let mod_name = state.mod_name.clone();
+        egui::Window::new(format!("Hidden files (.mohidden) — {mod_name}"))
+            .id(egui::Id::unique("mod-files-mohidden-window"))
+            .open(&mut open)
+            .default_width(540.0)
+            .default_height(380.0)
+            .resizable(true)
+            .show(ctx, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    ui.add(theme::text_line(&mut state.filter).hint_text("Filter files…").desired_width(220.0));
+                    ui.checkbox(&mut state.only_hidden, "Hidden only");
+                    if mo2_ro {
+                        ui.label(RichText::new("Read-only (MO2 mode)").small().color(theme::p().weak));
+                    }
+                });
+                let q = state.filter.trim().to_ascii_lowercase();
+                let key = (state.files.len(), q.clone(), state.only_hidden);
+                if state.filtered_key.as_ref() != Some(&key) {
+                    state.filtered = state
+                        .files
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, f)| {
+                            if state.only_hidden && !super::file_ops::is_mohidden(f) {
+                                return false;
+                            }
+                            q.is_empty() || f.to_ascii_lowercase().contains(&q)
+                        })
+                        .map(|(i, _)| i)
+                        .collect();
+                    state.filtered_key = Some(key);
+                }
+                ui.label(
+                    RichText::new(format!("{} / {} files", state.filtered.len(), state.files.len()))
+                        .small()
+                        .color(theme::p().weak),
+                );
+                egui::ScrollArea::both().id_salt("mod-mohidden-files").auto_shrink([false, false]).show_rows(
+                    ui,
+                    22.0,
+                    state.filtered.len(),
+                    |ui, range| {
+                        for idx in range {
+                            let Some(rel) = state.files.get(state.filtered[idx]) else { continue };
+                            let hidden = super::file_ops::is_mohidden(rel);
+                            ui.horizontal(|ui| {
+                                let btn_label = if hidden { "Unhide" } else { "Hide" };
+                                if ui.add_enabled(!mo2_ro, theme::button(theme::Kind::Regular, btn_label).small()).clicked() {
+                                    toggle_rel = Some(rel.clone());
+                                }
+                                let rt = if hidden {
+                                    RichText::new(rel).small().monospace().color(theme::p().weak)
+                                } else {
+                                    RichText::new(rel).small().monospace()
+                                };
+                                ui.label(rt);
+                            });
+                        }
+                    },
+                );
+            });
+        if let Some(rel) = toggle_rel {
+            if let Some(home) = &self.home {
+                match super::file_ops::toggle_mohidden(home, self.game().as_ref(), &mod_name, &rel, mo2_ro) {
+                    Ok(next) => {
+                        if let Ok(files) = super::file_ops::list_mod_files_including_hidden(home, &mod_name) {
+                            state.files = files;
+                            state.filtered_key = None;
+                        }
+                        self.bump_mod_mutation();
+                        self.start_mod_scan(false);
+                        self.message = Some((format!("Updated {mod_name}: {next}"), false));
+                    }
+                    Err(e) => self.message = Some((e, true)),
+                }
+            }
+        }
+        if open {
+            self.mod_files_win = Some(state);
+        }
     }
 
     /// The Tools tab: outside programs the player sets (plan item 33), each with its own

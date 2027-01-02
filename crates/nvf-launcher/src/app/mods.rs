@@ -3,6 +3,7 @@
 
 mod compat;
 mod compat_tab;
+pub(super) mod file_ops;
 mod filters;
 mod install;
 mod jobs;
@@ -63,6 +64,7 @@ impl App {
             });
         });
         self.mods_buttons(ui, buttons_h);
+        self.mod_files_window(ui.ctx());
     }
 
     /// The line above the lists: the page's name and hint, then the profile switch, Save,
