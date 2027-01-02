@@ -178,6 +178,8 @@ impl<R: std::io::Read> std::io::Read for Counted<R> {
     }
 }
 
+mod bain;
+
 #[allow(clippy::large_enum_variant)]
 pub enum Staged {
     Tree { name: String, from: PathBuf, temp: Option<PathBuf> },
@@ -460,6 +462,14 @@ fn stage_tree(tree: &Path, temp: Option<PathBuf>, fallback: &str, facts: Facts) 
             return Ok(Staged::Plan(Plan { name, root, items, temp }));
         }
         return Ok(Staged::Wizard(wizard));
+    }
+    match bain::try_stage(tree, temp.clone(), fallback, &facts) {
+        Ok(Some(staged)) => return Ok(staged),
+        Err(e) => {
+            discard(&temp);
+            return Err(e);
+        }
+        Ok(None) => {}
     }
     let from = hoist(tree);
     let name = default_install_name(fallback).unwrap_or_else(|| "mod".into());
