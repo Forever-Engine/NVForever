@@ -28,6 +28,13 @@ pub(in crate::app) fn dir_is_under(path: &Path, root: &Path) -> bool {
     }
 }
 
+pub(in crate::app) fn check_lists_writable(mo2: bool) -> Result<(), String> {
+    if mo2 {
+        return Err("Lists and profiles are read-only under MO2.".into());
+    }
+    Ok(())
+}
+
 impl App {
     pub(in crate::app) fn ask_new_profile(&mut self) {
         self.save_as_profile();
@@ -66,6 +73,7 @@ impl App {
     }
 
     pub(in crate::app) fn profile_row(&mut self, ui: &mut egui::Ui) {
+        let writable = !mods::mo2_read_only();
         let rows: Vec<(String, bool)> = self.profile_choices.iter().map(|(n, p)| (n.clone(), self.profile_owned(p))).collect();
         let pick_owned = self.profile_pick.as_ref().and_then(|n| rows.iter().find(|(name, _)| name == n).map(|(_, owned)| *owned)).unwrap_or(false);
         let mut act: Option<ProfileAct> = None;
@@ -78,17 +86,17 @@ impl App {
             ui.horizontal_wrapped(|ui| {
                 let name_w = (ui.available_width() - 120.0).clamp(80.0, 420.0);
                 let name_edit = ui.add(theme::text_line(&mut self.profile_name).hint_text("Name this profile").desired_width(name_w));
-                if name_edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                if writable && name_edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
                     self.ask_new_profile();
                 }
-                if ui.add(theme::button(theme::Kind::Regular, "Add profile")).on_hover_text("Saves this mod list and load order under that name, in the profiles folder next to mods. Nothing is copied into Data.").clicked() {
+                if ui.add_enabled(writable, theme::button(theme::Kind::Regular, "Add profile")).on_hover_text("Saves this mod list and load order under that name, in the profiles folder next to mods. Nothing is copied into Data.").clicked() {
                     self.ask_new_profile();
                 }
             });
             if let Some(name) = self.profile_replace.clone() {
                 ui.horizontal(|ui| {
                     ui.label(RichText::new(format!("{name} already has a mod list.")).small().color(theme::p().bad));
-                    if ui.add(theme::button(theme::Kind::Regular, "Replace")).clicked() {
+                    if ui.add_enabled(writable, theme::button(theme::Kind::Regular, "Replace")).clicked() {
                         self.write_profile_named(&name);
                     }
                     if ui.add(theme::button(theme::Kind::Regular, "Cancel")).clicked() {
@@ -165,31 +173,28 @@ impl App {
 
     /// Writes the open profile when one is open. Otherwise only the launcher home lists. Data is not linked.
     pub(in crate::app) fn save_open_profile(&mut self) {
-        if let Some(dir) = self.picked_profile_dir() {
-            if !self.profile_owned(&dir) {
-                match self.save_mods() {
-                    Ok(()) => {
-                        self.mods_dirty = false;
-                        self.saved_lists = self.lists_text();
-                        self.message = Some(("That profile is only read. The home lists were saved. Nothing was linked into Data.".into(), false));
-                    }
-                    Err(e) => self.message = Some((e, true)),
-                }
-                return;
+        if let Err(error) = check_lists_writable(mods::mo2_read_only()) {
+            self.message = Some((error, true));
+            return;
+        }
+        if let Some((name, _)) = self.home.as_ref().and_then(|home| {
+            mods::resolve_owned_profile(home, self.active_profile.as_deref(), &self.profile_choices, false)
+        }) {
+            self.write_profile_named(&name);
+            return;
+        }
+        let result = self.mods.as_ref().ok_or_else(|| "Missing plugin list".to_owned())
+            .and_then(|list| self.write_home_lists(&self.mod_rows, list));
+        match result {
+            Ok(()) => {
+                self.mark_lists_saved();
+                self.message = Some(("Lists saved in the launcher home.".into(), false));
+            }
+            Err(error) => {
+                self.list_save_failed = true;
+                self.message = Some((error, true));
             }
         }
-        let Some(name) = self.profile_pick.clone() else {
-            match self.save_mods() {
-                Ok(()) => {
-                    self.mods_dirty = false;
-                    self.saved_lists = self.lists_text();
-                    self.message = Some(("Lists saved in the launcher home. No profile is open. Nothing was linked into Data.".into(), false));
-                }
-                Err(e) => self.message = Some((e, true)),
-            }
-            return;
-        };
-        self.write_profile_named(&name);
     }
 
     pub(in crate::app) fn save_as_profile(&mut self) {
@@ -213,6 +218,14 @@ impl App {
     }
 
     pub(in crate::app) fn write_profile_named(&mut self, name: &str) {
+        self.save_named(name, mods::mo2_read_only());
+    }
+
+    fn save_named(&mut self, name: &str, mo2: bool) {
+        if let Err(error) = check_lists_writable(mo2) {
+            self.message = Some((error, true));
+            return;
+        }
         let Some(home) = self.home.clone() else {
             self.message = Some(("No home folder yet.".into(), true));
             return;
@@ -230,24 +243,9 @@ impl App {
             self.message = Some(("That profile is only read. It was not written.".into(), true));
             return;
         }
-        if self.mods.is_some() {
-            if let Err(e) = self.save_mods() {
-                self.message = Some((e, true));
-                return;
-            }
-        }
-        if dir.join("modlist.txt").is_file() {
-            if let Err(e) = crate::modlist::keep_history(&dir, 5) {
-                self.message = Some((e, true));
-                return;
-            }
-        }
-        if let Err(e) = Self::write_profile_lists(&dir, &self.mod_rows, self.mods.as_ref()) {
-            self.message = Some((e, true));
-            return;
-        }
-        if let Err(e) = self.write_profile_side(&dir) {
-            self.message = Some((e, true));
+        self.list_save_failed = true;
+        if let Err(error) = self.store_named_lists(&dir) {
+            self.message = Some((error, true));
             return;
         }
         self.profile_name = name.to_string();
@@ -256,8 +254,7 @@ impl App {
         self.active_profile = Some(name.to_string());
         self.reset_tweak_warnings();
         self.profile_replace = None;
-        self.saved_lists = self.lists_text();
-        self.mods_dirty = false;
+        self.mark_lists_saved();
         self.remember_profile(name);
         self.log_mod(&format!("saved profile {name}"));
         self.message = Some((format!("Saved profile {name} next to the mods folder. Nothing was copied into Data."), false));
@@ -484,14 +481,40 @@ impl App {
         std::fs::remove_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))
     }
 
+    fn store_named_lists(&self, dir: &Path) -> Result<(), String> {
+        let mut files = match &self.mods {
+            Some(list) => self.home_list_files(&self.mod_rows, list)?,
+            None => Vec::new(),
+        };
+        mods::check_not_link_node(dir.parent().ok_or("Missing profiles folder")?, true, false)?;
+        mods::check_not_link_node(dir, true, false)?;
+        std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        files.extend(Self::profile_list_files(dir, &self.mod_rows, self.mods.as_ref()));
+        files.extend(self.profile_side_files(dir));
+        self.replace_lists(files, dir.join("modlist.txt").is_file().then_some(dir))
+    }
+
+    pub(in crate::app) fn profile_list_files(dir: &Path, rows: &[ModRow], list: Option<&plugins::PluginList>) -> Vec<(PathBuf, String)> {
+        let (plugins_text, order_text) = Self::plugin_list_text(list);
+        vec![
+            (dir.join("modlist.txt"), Self::modlist_text(rows)),
+            (dir.join("plugins.txt"), plugins_text),
+            (dir.join("loadorder.txt"), order_text),
+            (dir.join(PROFILE_LOCKS), Self::locks_text(rows)),
+        ]
+    }
+
     /// Writes the three list files and the lock side file. An existing profile keeps every other file. Returns whether the lists replaced older ones.
     pub(in crate::app) fn write_profile_lists(dir: &Path, rows: &[ModRow], list: Option<&plugins::PluginList>) -> Result<bool, String> {
+        check_lists_writable(mods::mo2_read_only())?;
         let replaced = dir.join("modlist.txt").is_file();
+        mods::check_not_link_node(dir, true, false)?;
         std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-        let modlist = Self::modlist_text(rows);
-        let (plugins_text, order_text) = Self::plugin_list_text(list);
-        for (file_name, body) in [("modlist.txt", modlist), ("plugins.txt", plugins_text), ("loadorder.txt", order_text), (PROFILE_LOCKS, Self::locks_text(rows))] {
-            let path = dir.join(file_name);
+        let files = Self::profile_list_files(dir, rows, list);
+        for (path, _) in &files {
+            mods::check_atomic_target(path, None)?;
+        }
+        for (path, body) in files {
             mods::write_file_atomic(&path, body.as_bytes(), None)?;
         }
         Ok(replaced)
@@ -524,5 +547,30 @@ impl App {
             }
         }
         (active, order)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mo2_refuses_named_save_before_history_home_or_profile_changes() {
+        let home = EngineHome::new(std::env::temp_dir().join(uuid::Uuid::new_v4().to_string()));
+        let dir = home.root.join("profiles/A");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("modlist.txt"), "+Before").unwrap();
+        std::fs::write(home.plugins_file(), "Before.esp").unwrap();
+        let mut app = App::initial_state(Some(home.clone()));
+        app.mods = App::profile_plugin_list("After.esp", "After.esp", None);
+        app.save_named("A", true);
+        assert!(app.message.as_ref().unwrap().1);
+        assert_eq!(std::fs::read(home.plugins_file()).unwrap(), b"Before.esp");
+        assert!(!home.root.join("mod-order.txt").exists());
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+        assert_eq!(std::fs::read(dir.join("modlist.txt")).unwrap(), b"+Before");
+        app.save_named("New", true);
+        assert!(!home.root.join("profiles/New").exists());
+        std::fs::remove_dir_all(home.root).unwrap();
     }
 }

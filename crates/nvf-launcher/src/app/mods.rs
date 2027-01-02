@@ -73,13 +73,14 @@ impl App {
     pub(super) fn mods_toolbar(&mut self, ui: &mut egui::Ui) {
         let help = "Drag a row to change priority: a lower mod wins a file both have. Right-click a mod or a plugin. Drop a folder or an archive on the list to install it. Apply saves the lists. Nothing is copied into Data.";
         let unsaved = self.page_unsaved();
-        let heading = match &self.profile_pick {
+        let heading = match &self.active_profile {
             Some(name) if unsaved => format!("Mods — {name} *"),
             Some(name) => format!("Mods — {name}"),
             None if unsaved => "Mods *".into(),
             None => "Mods".into(),
         };
         let running = self.running();
+        let writable = !mo2_read_only();
         let tool_available = self.fnvtool_is_available();
         let scanning_scripts = self.jobs.is_script_scanning();
         let mut switch_to: Option<String> = None;
@@ -133,26 +134,26 @@ impl App {
                     if ui.add(theme::button(theme::Kind::Regular, "Cancel")).clicked() {
                         self.apply_ask = false;
                     }
-                    if ui.add_enabled(!running, theme::button(theme::Kind::Regular, "Apply")).on_hover_text("Nothing is linked into Data.").clicked() {
+                    if ui.add_enabled(writable && !running, theme::button(theme::Kind::Regular, "Apply")).on_hover_text("Nothing is linked into Data.").clicked() {
                         self.apply_ask = false;
                         match self.apply_mods() {
                             Ok(()) => self.message = Some(("Mod list and load order saved. Nothing was copied into Data.".into(), false)),
                             Err(e) => self.message = Some((e, true)),
                         }
                     }
-                } else if ui.add_enabled(!running, theme::button(theme::Kind::Regular, "Apply")).on_hover_text("Saves the mod list and the load order. Does not copy or link files into Data.").clicked() {
+                } else if ui.add_enabled(writable && !running, theme::button(theme::Kind::Regular, "Apply")).on_hover_text("Saves the mod list and the load order. Does not copy or link files into Data.").clicked() {
                     self.apply_ask = true;
                 }
-                if ui.add_enabled(unsaved, gold_button("Save", unsaved)).on_hover_text("Writes the open profile's mod list and load order. With no profile open, writes the launcher's own lists. Nothing is copied into Data.").clicked() {
+                if ui.add_enabled(writable && unsaved, gold_button("Save", unsaved)).on_hover_text("Writes the open profile's mod list and load order. With no profile open, writes the launcher's own lists. Nothing is copied into Data.").clicked() {
                     self.save_open_profile();
                 }
-                let shown = self.profile_pick.clone().unwrap_or_else(|| if self.profile_choices.is_empty() { "no profiles".into() } else { "choose a profile".into() });
+                let shown = self.active_profile.clone().unwrap_or_else(|| if self.profile_choices.is_empty() { "no profiles".into() } else { "choose a profile".into() });
                 egui::ComboBox::from_id_salt("profile-switch")
                     .width(180.0)
                     .selected_text(shown)
                     .show_ui(ui, |ui| {
                         for (name, _) in &self.profile_choices {
-                            if ui.add(theme::selectable(theme::Kind::Regular,self.profile_pick.as_deref() == Some(name.as_str()), name)).clicked() {
+                            if ui.add(theme::selectable(theme::Kind::Regular,self.active_profile.as_deref() == Some(name.as_str()), name)).clicked() {
                                 switch_to = Some(name.clone());
                             }
                         }

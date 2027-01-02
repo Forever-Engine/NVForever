@@ -219,29 +219,19 @@ impl App {
     /// The home's `plugins.txt` and `mod-order.txt` are the default. An open profile is updated
     /// too, and still overrides that default the next time it is opened.
     pub(in crate::app) fn remember_lists(&mut self) {
-        if !self.page_unsaved() {
+        if !self.page_unsaved() || self.mods.is_none() || self.plugins_file_read_error || mods::mo2_read_only() {
             return;
         }
         self.refresh_ini_tweaks_warning();
-        if self.mods.is_none() || self.plugins_file_read_error {
+        if let Err(error) = self.persist_open_lists() {
+            self.message = Some((error, true));
             return;
         }
-        if let Err(e) = self.save_mods() {
-            if self.message.as_ref().map(|(m, _)| m != &e).unwrap_or(true) {
-                self.message = Some((e, true));
-            }
-            return;
+        if self.active_profile.is_some() {
+            self.update_profile_tweaks();
+        } else {
+            self.refresh_ini_tweaks_warning();
         }
-        if let Some((_, dir)) = self.home.as_ref().and_then(|home| {
-            mods::resolve_owned_profile(home, self.active_profile.as_deref(), &self.profile_choices, mods::mo2_read_only())
-        }) {
-            match Self::write_profile_lists(&dir, &self.mod_rows, self.mods.as_ref()) {
-                Ok(_) => self.update_profile_tweaks(),
-                Err(e) => self.message = Some((e, true)),
-            }
-        }
-        self.mods_dirty = false;
-        self.saved_lists = self.lists_text();
         self.origins = plugin_origins(&self.mod_rows, &self.row_plugins, &self.loose_plugins, &self.overwrite_plugins);
     }
 
@@ -1001,11 +991,11 @@ impl App {
             list.entries.insert(to, e);
             self.mods_dirty = true;
         }
-        if toggled {
-            self.refresh_ini_tweaks_warning();
-        }
         if toggled || did_move {
             self.bump_mod_mutation();
+            if toggled {
+                self.refresh_ini_tweaks_warning();
+            }
             self.recompute_clashes();
             self.recompute_compat();
             self.invalidate_stale_script_scan();
@@ -1192,6 +1182,7 @@ impl App {
                 // Added by the launcher, so on. A mod already listed keeps its tick.
                 if !self.mod_rows.iter().any(|r| !r.separator && r.name.eq_ignore_ascii_case(&name)) {
                     self.mod_rows.push(ModRow::module(name.clone(), true));
+                    self.bump_mod_mutation();
                     self.refresh_ini_tweaks_warning();
                 }
                 self.adopt_new_plugins();

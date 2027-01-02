@@ -642,8 +642,8 @@ impl App {
         if targets.is_empty() {
             return;
         }
-        self.refresh_ini_tweaks_warning();
         self.bump_mod_mutation();
+        self.refresh_ini_tweaks_warning();
         let game = self.game();
         let mut sets_per_target: Vec<Option<(HashSet<String>, HashSet<String>)>> = vec![None; targets.len()];
         let mut unscanned_positions = Vec::new();
@@ -1071,8 +1071,8 @@ impl App {
     pub(in crate::app) fn undo_last_drag(&mut self) {
         if let Some(rows) = self.drag_undo.take() {
             self.mod_rows = rows;
-            self.refresh_ini_tweaks_warning();
             self.bump_mod_mutation();
+            self.refresh_ini_tweaks_warning();
             self.mods_dirty = true;
             self.recompute_clashes();
             self.recompute_compat();

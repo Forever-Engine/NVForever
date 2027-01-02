@@ -57,38 +57,54 @@ pub(in crate::app) fn check_not_link_node(
 }
 
 /// Match fnv_install::plugins::mod_content_layers using the selected profile's list.
-pub(in crate::app) fn mod_layers_from_modlist(mods_dir: &Path, modlist_text: &str) -> Vec<PathBuf> {
-    if check_not_link_node(mods_dir, true, true).is_err() {
-        return Vec::new();
+pub(in crate::app) fn mod_layers_from_modlist(mods_dir: &Path, modlist_text: &str) -> Result<Vec<PathBuf>, String> {
+    Ok(ordered_mod_roots_from_modlist(mods_dir, modlist_text)?
+        .iter()
+        .map(|root| mod_content_root(root))
+        .collect())
+}
+
+fn mod_directories(mods_dir: &Path) -> Result<Vec<(String, PathBuf)>, String> {
+    if !check_not_link_node(mods_dir, true, false)? {
+        return Ok(Vec::new());
     }
+    let mut dirs = Vec::new();
+    let mut seen = HashSet::new();
+    for entry in fs::read_dir(mods_dir).map_err(|e| e.to_string())? {
+        let entry = entry.map_err(|e| e.to_string())?;
+        let Ok(name) = entry.file_name().into_string() else { continue };
+        if skip_plugin_dir(&name) || not_a_mod_folder(&name) {
+            continue;
+        }
+        let path = entry.path();
+        if check_not_link_node(&path, true, true).is_err() {
+            continue;
+        }
+        if !seen.insert(name.to_ascii_lowercase()) {
+            return Err(format!("Ambiguous mod folder: {name}"));
+        }
+        // A regular file named Data leaves the mod's root content in place.
+        let data = path.join("Data");
+        if check_not_link_node(&data, true, false)
+            .or_else(|_| check_not_link_node(&data, false, true))
+            .is_ok()
+        {
+            dirs.push((name, path));
+        }
+    }
+    Ok(dirs)
+}
+
+fn ordered_mod_roots_from_modlist(mods_dir: &Path, modlist_text: &str) -> Result<Vec<PathBuf>, String> {
     let rows = read_modlist(modlist_text);
-    let Ok(entries) = fs::read_dir(mods_dir) else {
-        return Vec::new();
-    };
-    let mut dirs: Vec<_> = entries
-        .flatten()
-        .filter_map(|entry| {
-            let name = entry.file_name().into_string().ok()?;
-            if skip_plugin_dir(&name) || not_a_mod_folder(&name) {
-                return None;
-            }
-            let path = entry.path();
-            check_not_link_node(&path, true, true).ok()?;
-            // A regular file named Data leaves the mod's root content in place.
-            let data = path.join("Data");
-            check_not_link_node(&data, true, false)
-                .or_else(|_| check_not_link_node(&data, false, true))
-                .ok()?;
-            Some((name, path))
-        })
-        .collect();
+    let mut dirs = mod_directories(mods_dir)?;
     let mut layers = Vec::new();
     for row in rows.iter().filter(|row| row.on && !row.separator) {
         if let Some(index) = dirs
             .iter()
             .position(|(name, _)| name.eq_ignore_ascii_case(&row.name))
         {
-            layers.push(mod_content_root(&dirs.swap_remove(index).1));
+            layers.push(dirs.swap_remove(index).1);
         }
     }
     dirs.retain(|(name, _)| {
@@ -97,8 +113,8 @@ pub(in crate::app) fn mod_layers_from_modlist(mods_dir: &Path, modlist_text: &st
             .any(|row| !row.separator && row.name.eq_ignore_ascii_case(name))
     });
     dirs.sort_by_key(|(name, _)| name.to_ascii_lowercase());
-    layers.extend(dirs.into_iter().map(|(_, path)| mod_content_root(&path)));
-    layers
+    layers.extend(dirs.into_iter().map(|(_, path)| path));
+    Ok(layers)
 }
 
 pub(in crate::app) fn resolve_owned_profile(
@@ -191,7 +207,9 @@ pub(in crate::app) fn profile_launch_plan(
 ) -> ProfileLaunchPlan {
     if let Some((name, dir)) = resolve_owned_profile(home, profile_pick, profile_choices, mo2) {
         if let Ok(text) = fs::read_to_string(dir.join("modlist.txt")) {
-            let layers = mod_layers_from_modlist(&home.mods(), &text);
+            let Ok(layers) = mod_layers_from_modlist(&home.mods(), &text) else {
+                return (None, Vec::new(), Vec::new());
+            };
             let args = vec!["--profile".into(), name.clone()];
             return (Some((name, dir)), layers, args);
         }
@@ -340,26 +358,24 @@ fn dedup_tweak_names(names: &[String]) -> Vec<&str> {
     names.iter().map(String::as_str).filter(|name| seen.insert(*name)).collect()
 }
 
-pub(in crate::app) fn read_enabled_tweaks(mod_dir: &Path) -> Vec<String> {
-    let Ok(meta) = read_meta(mod_dir) else {
-        return Vec::new();
-    };
+pub(in crate::app) fn read_enabled_tweaks(mod_dir: &Path) -> Result<Vec<String>, String> {
+    let meta = read_meta(mod_dir)?;
     let value = fnv_install::ini_get(meta.trim_start_matches('\u{feff}'), "General", "iniTweaks").unwrap_or_default();
     let value = value.trim();
     // A bare filename can start with '[' too, e.g. [Patch].ini.
     if valid_tweak_name(value) {
-        return vec![value.to_owned()];
+        return Ok(vec![value.to_owned()]);
     }
     if !value.starts_with('[') {
-        return Vec::new();
+        return Ok(Vec::new());
     }
     let names = serde_json::from_str::<Vec<String>>(value).unwrap_or_default();
-    dedup_tweak_names(&names)
+    Ok(dedup_tweak_names(&names)
         .into_iter()
         .filter(|name| valid_tweak_name(name))
         .take(MAX_TWEAKS_PER_MOD)
         .map(str::to_owned)
-        .collect()
+        .collect())
 }
 
 pub(in crate::app) fn write_enabled_tweaks(
@@ -408,7 +424,11 @@ pub(in crate::app) fn profile_local_settings(profile_dir: &Path) -> bool {
     ) {
         Some(value) => matches!(value.to_ascii_lowercase().as_str(), "true" | "1" | "yes"),
         None => {
-            check_not_link_node(&profile_dir.join("Fallout.ini"), false, false).unwrap_or(false)
+            let Ok(entries) = fs::read_dir(profile_dir) else { return false };
+            let mut matches = entries.flatten().filter(|entry| entry.file_name().eq_ignore_ascii_case("Fallout.ini"));
+            matches.next().is_some_and(|entry| {
+                matches.next().is_none() && check_not_link_node(&entry.path(), false, true).is_ok()
+            })
         }
     }
 }
@@ -517,7 +537,7 @@ pub(in crate::app) fn sync_profile_initweaks(
     let local_settings = profile_local_settings(profile_dir);
     let mut tweaks = Vec::new();
     for dir in enabled_mod_dirs {
-        let enabled = read_enabled_tweaks(dir);
+        let enabled = read_enabled_tweaks(dir)?;
         if enabled.is_empty() {
             continue;
         }
@@ -596,35 +616,6 @@ impl IniTweaksWindowState {
     }
 }
 
-fn enabled_mod_roots(
-    home: &EngineHome,
-    rows: &[fnv_install::mod_order::ModLine],
-) -> Result<Vec<PathBuf>, String> {
-    let mods = home.mods();
-    if !check_not_link_node(&mods, true, false)? {
-        return Ok(Vec::new());
-    }
-    let mut roots = std::collections::HashMap::new();
-    for entry in fs::read_dir(mods).map_err(|e| e.to_string())? {
-        let entry = entry.map_err(|e| e.to_string())?;
-        let Ok(name) = entry.file_name().into_string() else {
-            continue;
-        };
-        if !name.starts_with('.')
-            && !skip_plugin_dir(&name)
-            && !not_a_mod_folder(&name)
-            && check_not_link_node(&entry.path(), true, true).is_ok()
-        {
-            roots.insert(name.to_ascii_lowercase(), entry.path());
-        }
-    }
-    Ok(rows
-        .iter()
-        .filter(|row| row.on && !row.separator)
-        .filter_map(|row| roots.remove(&row.name.to_ascii_lowercase()))
-        .collect())
-}
-
 impl App {
     fn tweak_profile(&self, mo2: bool) -> Option<PathBuf> {
         resolve_owned_profile(
@@ -642,25 +633,37 @@ impl App {
             return Ok(Vec::new());
         };
         if let Some(dir) = profile {
-            enabled_mod_roots(home, &read_modlist(&read_profile_file(dir, "modlist.txt")?))
+            ordered_mod_roots_from_modlist(&home.mods(), &read_profile_file(dir, "modlist.txt")?)
         } else {
-            enabled_mod_roots(home, &self.mod_rows)
+            let enabled: HashSet<_> = self.mod_rows.iter()
+                .filter(|row| row.on && !row.separator)
+                .map(|row| row.name.to_ascii_lowercase())
+                .collect();
+            let mut dirs = mod_directories(&home.mods())?;
+            dirs.retain(|(name, _)| enabled.contains(&name.to_ascii_lowercase()));
+            Ok(dirs.into_iter().map(|(_, path)| path).collect())
         }
     }
 
     pub(in crate::app) fn reset_tweak_warnings(&mut self) {
         self.initweaks_hand_edited_warn = false;
         self.initweaks_confirm_overwrite = false;
+        self.tweak_warning_key = None;
         self.refresh_ini_tweaks_warning();
     }
 
     pub(in crate::app) fn refresh_ini_tweaks_warning(&mut self) {
+        if self.tweak_warning_key.as_ref().is_some_and(|(name, rev)| *name == self.active_profile && *rev == self.mod_mutation_gen) {
+            return;
+        }
         let profile = self.tweak_profile(mo2_read_only());
         self.tweaks_local_settings = profile.as_deref().is_some_and(profile_local_settings);
-        self.tweaks_need_local_settings = !self.tweaks_local_settings
-            && self
-                .tweak_roots(profile.as_deref())
-                .is_ok_and(|roots| needs_local_settings(&roots));
+        self.tweak_warning_key = Some((self.active_profile.clone(), self.mod_mutation_gen));
+        self.tweaks_need_local_settings = false;
+        match self.tweak_roots(profile.as_deref()).and_then(|roots| needs_local_settings(&roots)) {
+            Ok(needed) => self.tweaks_need_local_settings = !self.tweaks_local_settings && needed,
+            Err(error) => self.message = Some((error, true)),
+        }
     }
 
     pub(in crate::app) fn sync_open_profile_initweaks(
@@ -682,8 +685,7 @@ impl App {
         }
         let roots = self.tweak_roots(Some(&dir))?;
         self.tweaks_local_settings = profile_local_settings(&dir);
-        self.tweaks_need_local_settings =
-            !self.tweaks_local_settings && needs_local_settings(&roots);
+        self.tweaks_need_local_settings = needs_local_settings(&roots)? && !self.tweaks_local_settings;
         let game = self.game().map(|g| g.root);
         let outcome = sync_profile_initweaks(&dir, &roots, game.as_deref(), mo2, force)?;
         self.initweaks_hand_edited_warn = outcome == InitweaksSyncOutcome::NeedsConfirmHandEdited;
@@ -691,6 +693,7 @@ impl App {
     }
 
     pub(in crate::app) fn update_profile_tweaks(&mut self) {
+        self.tweak_warning_key = None;
         if let Err(error) = self.sync_open_profile_initweaks(false) {
             self.message = Some((error, true));
         }
@@ -702,7 +705,11 @@ impl App {
         let mods = home.mods();
         check_not_link_node(&mods, true, true)?;
         Self::one_name(name)?;
-        let dir = mods.join(name);
+        let dir = mod_directories(&mods)?
+            .into_iter()
+            .find(|(folder, _)| folder.eq_ignore_ascii_case(name))
+            .map(|(_, path)| path)
+            .ok_or_else(|| format!("Missing mod folder: {name}"))?;
         check_tweak_destination(&dir)?;
         check_not_link_node(&dir, true, true)?;
         Ok(dir)
@@ -721,8 +728,7 @@ impl App {
             return;
         }
         let result = self.checked_mod_root(&name).and_then(|dir| {
-            read_meta(&dir)?;
-            Ok((discover_mod_ini_tweaks(&dir)?, read_enabled_tweaks(&dir)))
+            Ok((discover_mod_ini_tweaks(&dir)?, read_enabled_tweaks(&dir)?))
         });
         let (files, enabled) = match result {
             Ok(result) => result,
@@ -744,6 +750,7 @@ impl App {
         if !win.files.is_empty() {
             win.select(0);
         }
+        self.tweak_warning_key = None;
         self.refresh_ini_tweaks_warning();
         self.ini_tweaks_win = Some(win);
     }
@@ -798,6 +805,7 @@ impl App {
                 if mo2 {
                     ui.label("Read-only under MO2");
                 }
+                ui.label(TWEAK_INFO);
                 if self.tweaks_need_local_settings
                     || (!win.enabled.is_empty() && !self.tweaks_local_settings)
                 {
@@ -892,6 +900,9 @@ impl App {
         if self.tweaks_need_local_settings {
             ui.colored_label(theme::p().gold, LOCAL_WARNING);
         }
+        if self.tweaks_need_local_settings || self.initweaks_hand_edited_warn {
+            ui.label(TWEAK_INFO);
+        }
         if self.initweaks_hand_edited_warn {
             ui.horizontal_wrapped(|ui| {
                 ui.colored_label(
@@ -928,16 +939,20 @@ impl App {
     }
 }
 
-const LOCAL_WARNING: &str =
-    "Enabled INI tweaks require an active launcher profile with LocalSettings=true.";
+const TWEAK_INFO: &str = "With LocalSettings=true the launcher builds <profile>/initweaks.ini for use with --mo2. Standalone --profile INI loading awaits engine support.";
 
-fn needs_local_settings(roots: &[PathBuf]) -> bool {
-    roots.iter().any(|dir| {
-        let names = read_enabled_tweaks(dir);
-        !names.is_empty()
-            && discover_mod_ini_tweaks(dir)
-                .is_ok_and(|files| files.iter().any(|file| names.contains(&file.filename)))
-    })
+const LOCAL_WARNING: &str =
+    "Enable LocalSettings in the active profile to use its generated INI tweaks.";
+
+fn needs_local_settings(roots: &[PathBuf]) -> Result<bool, String> {
+    let mut needed = false;
+    for dir in roots {
+        let names = read_enabled_tweaks(dir)?;
+        if !names.is_empty() && discover_mod_ini_tweaks(dir)?.iter().any(|file| names.contains(&file.filename)) {
+            needed = true;
+        }
+    }
+    Ok(needed)
 }
 
 #[cfg(test)]
@@ -1226,6 +1241,156 @@ mod tests {
         home
     }
 
+    #[test]
+    fn save_targets_loaded_profile_despite_different_row_selection() {
+        let (mut app, home, dir) = tweaks_app();
+        app.profile_pick = app.active_profile.clone();
+        app.load_chosen_profile();
+        let other = home.root.join("profiles/Other");
+        let files = ["modlist.txt", "plugins.txt", "loadorder.txt", crate::app::PROFILE_LOCKS, "archives.txt", "note.txt"];
+        for file in files {
+            fs::write(other.join(file), file).unwrap();
+        }
+        app.profile_pick = Some("Other".into());
+        app.mod_rows = read_modlist("+OldMod\n-ProfileMod\n-High");
+        app.profile_note = "loaded".into();
+        app.profile_archives = vec!["Loaded.bsa".into()];
+        app.save_open_profile();
+        assert_eq!(app.active_profile.as_deref(), Some("MyProfile"));
+        assert!(fs::read_to_string(dir.join("modlist.txt")).unwrap().contains("+OldMod"));
+        assert_eq!(fs::read(dir.join("note.txt")).unwrap(), b"loaded");
+        assert_eq!(fs::read(dir.join("archives.txt")).unwrap(), b"Loaded.bsa\n");
+        for file in files {
+            assert_eq!(fs::read(other.join(file)).unwrap(), file.as_bytes());
+        }
+        fs::remove_dir_all(home.root).unwrap();
+    }
+
+    #[test]
+    fn autosave_refuses_unsafe_profile_before_replacing_home_and_blocks_play() {
+        let (mut app, home, dir) = tweaks_app();
+        app.mods = App::profile_plugin_list("Example.esp", "Example.esp", None);
+        let sentinel = home.root.join("sentinel");
+        fs::write(&sentinel, "protected").unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&sentinel, dir.join("modlist.txt.tmp")).unwrap();
+        #[cfg(not(unix))]
+        fs::create_dir(dir.join("modlist.txt.tmp")).unwrap();
+        let order = home.root.join("mod-order.txt");
+        fs::write(home.plugins_file(), "previous").unwrap();
+        let old = fs::read(&order).unwrap();
+        let saved = app.saved_lists.clone();
+        app.remember_lists();
+        assert!(app.mods_dirty && app.message.as_ref().unwrap().1);
+        assert!(app.apply_mods().is_err());
+        assert!(app.mods_dirty && !dir.join("initweaks.ini").exists());
+        assert_eq!(app.saved_lists, saved);
+        assert!(app.ready_to_start(false).is_none());
+        assert!(app.message.unwrap().0.contains("not started"));
+        assert_eq!(fs::read(&sentinel).unwrap(), b"protected");
+        assert_eq!(fs::read(home.plugins_file()).unwrap(), b"previous");
+        assert_eq!(fs::read(order).unwrap(), old);
+        fs::remove_dir_all(home.root).unwrap();
+    }
+
+    #[test]
+    fn apply_synthesizes_from_newly_saved_profile_rows() {
+        let (mut app, home, dir) = tweaks_app();
+        app.profile_pick = app.active_profile.clone();
+        app.load_chosen_profile();
+        app.mods = App::profile_plugin_list("Example.esp", "Example.esp", None);
+        app.mod_rows.iter_mut().find(|r| r.name == "OldMod").unwrap().on = true;
+        app.apply_mods().unwrap();
+        assert!(fs::read_to_string(dir.join("modlist.txt")).unwrap().contains("+OldMod"));
+        assert!(fs::read_to_string(dir.join("initweaks.ini")).unwrap().contains("OldMod=1"));
+        fs::remove_dir_all(home.root).unwrap();
+    }
+
+    #[test]
+    fn unlisted_mod_wins_in_both_launch_layers_and_tweaks() {
+        let (mut app, home, dir) = tweaks_app();
+        let text = "-OldMod\n+ProfileMod\n";
+        fs::write(dir.join("modlist.txt"), text).unwrap();
+        assert_eq!(mod_layers_from_modlist(&home.mods(), text).unwrap().last().unwrap(), &home.mods().join("High/Data"));
+        app.sync_open_profile_initweaks(false).unwrap();
+        assert!(fs::read_to_string(dir.join("initweaks.ini")).unwrap().contains("winner=High"));
+        fs::remove_dir_all(home.root).unwrap();
+    }
+
+    #[test]
+    fn unreadable_metadata_preserves_generated_tweaks() {
+        let (mut app, home, dir) = tweaks_app();
+        app.sync_open_profile_initweaks(false).unwrap();
+        let path = dir.join("initweaks.ini");
+        let old = fs::read(&path).unwrap();
+        let root = home.mods().join("High");
+        let meta = root.join("meta.ini");
+        fs::remove_file(&meta).unwrap();
+        assert!(read_enabled_tweaks(&root).unwrap().is_empty());
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(&path, &meta).unwrap();
+            assert!(read_enabled_tweaks(&root).is_err());
+            assert!(app.sync_open_profile_initweaks(false).is_err());
+            assert_eq!(fs::read(&path).unwrap(), old);
+            fs::remove_file(&meta).unwrap();
+        }
+        for bytes in [vec![255], vec![0; MAX_TWEAK_BYTES + 1]] {
+            fs::write(&meta, bytes).unwrap();
+            assert!(read_enabled_tweaks(&root).is_err());
+            assert!(app.sync_open_profile_initweaks(false).is_err());
+            assert_eq!(fs::read(&path).unwrap(), old);
+            app.open_ini_tweaks_window("High".into());
+            assert!(app.ini_tweaks_win.is_none());
+            app.message = None;
+            app.reset_tweak_warnings();
+            assert!(app.message.as_ref().unwrap().1);
+        }
+        fs::remove_dir_all(home.root).unwrap();
+    }
+
+    #[test]
+    fn lowercase_profile_ini_and_mod_folder_match_editor_and_sync() {
+        let (mut app, home, dir) = tweaks_app();
+        fs::write(dir.join("fallout.ini"), "").unwrap();
+        fs::rename(home.mods().join("High"), home.mods().join("example")).unwrap();
+        fs::write(dir.join("modlist.txt"), "+Example\n-OldMod\n-ProfileMod").unwrap();
+        app.open_ini_tweaks_window("Example".into());
+        assert!(app.ini_tweaks_win.is_some());
+        app.sync_open_profile_initweaks(false).unwrap();
+        let text = fs::read_to_string(dir.join("initweaks.ini")).unwrap();
+        assert!(text.contains("High=1") && text.contains("bInvalidateOlderFiles=1"));
+        if fs::create_dir(home.mods().join("Example")).is_ok() {
+            app.ini_tweaks_win = None;
+            app.open_ini_tweaks_window("Example".into());
+            assert!(app.ini_tweaks_win.is_none());
+            assert!(app.sync_open_profile_initweaks(false).is_err());
+        }
+        fs::remove_dir_all(home.root).unwrap();
+    }
+
+    #[test]
+    fn failed_autosave_caches_warning_until_mod_change() {
+        let (mut app, home, _) = tweaks_app();
+        app.active_profile = None;
+        app.mods = App::profile_plugin_list("Example.esp", "Example.esp", None);
+        app.plugins_file_read_error = true;
+        app.remember_lists();
+        assert!(!app.tweaks_need_local_settings);
+        app.plugins_file_read_error = false;
+        fs::create_dir(home.plugins_file()).unwrap();
+        app.remember_lists();
+        assert!(app.tweaks_need_local_settings);
+        write_enabled_tweaks(&home.mods().join("OldMod"), &[], None, false).unwrap();
+        app.remember_lists();
+        app.refresh_ini_tweaks_warning();
+        assert!(app.tweaks_need_local_settings);
+        app.bump_mod_mutation();
+        app.remember_lists();
+        assert!(!app.tweaks_need_local_settings);
+        fs::remove_dir_all(home.root).unwrap();
+    }
+
     fn tweaks_app() -> (App, EngineHome, PathBuf) {
         let home = launch_home();
         let dir = home.root.join("profiles/MyProfile");
@@ -1496,8 +1661,20 @@ mod tests {
 
     #[test]
     fn mod_layers_from_modlist_uses_profile_order_and_skips_off_and_separators() {
-        let tmp = test_dir();
-        let mods = tmp.join("mods");
+        struct Fixture(PathBuf);
+        impl Drop for Fixture {
+            fn drop(&mut self) {
+                let _ = fs::remove_dir_all(&self.0);
+            }
+        }
+        // Keep the Unix socket within sun_path even with a long TMPDIR.
+        #[cfg(unix)]
+        let base = PathBuf::from("/tmp");
+        #[cfg(not(unix))]
+        let base = std::env::temp_dir();
+        let tmp = Fixture(base.join(uuid::Uuid::new_v4().to_string()));
+        fs::create_dir(&tmp.0).unwrap();
+        let mods = tmp.0.join("mods");
         std::fs::create_dir_all(mods.join("LowMod")).unwrap();
         std::fs::write(mods.join("LowMod/Data"), b"").unwrap();
         std::fs::create_dir_all(mods.join("HighMod/Data")).unwrap();
@@ -1510,12 +1687,11 @@ mod tests {
             std::fs::create_dir(mods.join("LinkedMod")).unwrap();
             std::os::unix::fs::symlink(mods.join("LowMod"), mods.join("LinkedMod/Data")).unwrap();
             std::fs::create_dir(mods.join("SocketMod")).unwrap();
-            let _socket =
-                std::os::unix::net::UnixListener::bind(mods.join("SocketMod/Data")).unwrap();
+            let _listener = std::os::unix::net::UnixListener::bind(mods.join("SocketMod/Data")).unwrap();
         }
         // MO2 modlist.txt is highest priority first.
         let modlist = "# This file was automatically generated by Mod Organizer.\r\n+HighMod\r\n-OffMod\r\n-Core_separator\r\n+LowMod\r\n";
-        let layers = mod_layers_from_modlist(&mods, modlist);
+        let layers = mod_layers_from_modlist(&mods, modlist).unwrap();
         assert_eq!(
             layers,
             vec![
@@ -1524,7 +1700,6 @@ mod tests {
                 mods.join("UnlistedMod")
             ]
         );
-        std::fs::remove_dir_all(tmp).unwrap();
     }
 
     #[test]
@@ -1631,7 +1806,7 @@ mod tests {
         let names = ["a,b.ini".into(), "b.ini".into()];
         for selection in [&names[..1], &names[..], &names[..0]] {
             write_enabled_tweaks(&root, selection, None, false).unwrap();
-            assert_eq!(read_enabled_tweaks(&root), selection);
+            assert_eq!(read_enabled_tweaks(&root).unwrap(), selection);
             let meta = fs::read_to_string(root.join("meta.ini")).unwrap();
             let stored = fnv_install::ini_get(&meta, "General", "iniTweaks").unwrap();
             assert_eq!(stored, serde_json::to_string(selection).unwrap());
@@ -1643,7 +1818,7 @@ mod tests {
     fn legacy_comma_value_is_one_filename() {
         let root = test_dir();
         fs::write(root.join("meta.ini"), "[General]\niniTweaks= a,b.ini \n").unwrap();
-        assert_eq!(read_enabled_tweaks(&root), ["a,b.ini"]);
+        assert_eq!(read_enabled_tweaks(&root).unwrap(), ["a,b.ini"]);
         fs::remove_dir_all(root).unwrap();
     }
 
@@ -1651,11 +1826,11 @@ mod tests {
     fn bracketed_tweak_loads_from_bare_value_and_round_trips_in_json() {
         let root = test_dir();
         fs::write(root.join("meta.ini"), "[General]\niniTweaks=[Patch].ini\n").unwrap();
-        assert_eq!(read_enabled_tweaks(&root), ["[Patch].ini"]);
+        assert_eq!(read_enabled_tweaks(&root).unwrap(), ["[Patch].ini"]);
 
         let enabled = ["[Patch].ini".into(), "b.ini".into()];
         write_enabled_tweaks(&root, &enabled, None, false).unwrap();
-        assert_eq!(read_enabled_tweaks(&root), enabled);
+        assert_eq!(read_enabled_tweaks(&root).unwrap(), enabled);
         fs::remove_dir_all(root).unwrap();
     }
 
@@ -1664,9 +1839,9 @@ mod tests {
         let root = test_dir();
         let meta = root.join("meta.ini");
         fs::write(&meta, "[General]\niniTweaks=[\"a.ini\",\"../evil.ini\",\"a.ini\",\"b.ini\"]").unwrap();
-        assert_eq!(read_enabled_tweaks(&root), ["a.ini", "b.ini"]);
+        assert_eq!(read_enabled_tweaks(&root).unwrap(), ["a.ini", "b.ini"]);
         fs::write(&meta, "[General]\niniTweaks=[\"unclosed").unwrap();
-        assert!(read_enabled_tweaks(&root).is_empty());
+        assert!(read_enabled_tweaks(&root).unwrap().is_empty());
         write_enabled_tweaks(&root, &["b.ini".into(), "b.ini".into()], None, false).unwrap();
         assert!(fs::read_to_string(meta).unwrap().contains("iniTweaks=[\"b.ini\"]"));
         fs::remove_dir_all(root).unwrap();
@@ -1679,10 +1854,10 @@ mod tests {
         let before = "; comment\r\n[General]\r\nversion=1\r\nnotes=ok\r\ncategory=3\r\n";
         let after = "# keep\r\n[Other]\r\niniTweaks=other.ini\r\n";
         fs::write(&meta, format!("{before}iniTweaks=old.ini\r\n{after}")).unwrap();
-        assert_eq!(read_enabled_tweaks(&root), ["old.ini"]);
+        assert_eq!(read_enabled_tweaks(&root).unwrap(), ["old.ini"]);
         let enabled = ["a.ini".into(), "B.INI".into()];
         write_enabled_tweaks(&root, &enabled, None, false).unwrap();
-        assert_eq!(read_enabled_tweaks(&root), enabled);
+        assert_eq!(read_enabled_tweaks(&root).unwrap(), enabled);
         let body = fs::read_to_string(&meta).unwrap();
         assert!(body.starts_with(before) && body.ends_with(after));
         assert!(write_enabled_tweaks(&root, &[], None, true).is_err());
@@ -1697,7 +1872,7 @@ mod tests {
             fs::remove_file(&meta).unwrap();
         }
         write_enabled_tweaks(&root, &enabled, None, false).unwrap();
-        assert_eq!(read_enabled_tweaks(&root), enabled);
+        assert_eq!(read_enabled_tweaks(&root).unwrap(), enabled);
         fs::remove_dir_all(root).unwrap();
     }
 
@@ -1715,7 +1890,10 @@ mod tests {
         assert!(write_tweak_file_atomic(&root, "a.ini", "", Some(&root), false).is_err());
         assert!(write_tweak_file_atomic(&root, "a.ini", &"x".repeat(MAX_TWEAK_BYTES + 1), None, false).is_err());
         assert_eq!(read_tweak_file_bounded(&path).unwrap(), "old");
+        let alias = root.join("alias");
+        fs::hard_link(&path, &alias).unwrap();
         write_tweak_file_atomic(&root, "a.ini", "new", None, false).unwrap();
+        assert_eq!(fs::read(alias).unwrap(), b"old");
         assert_eq!(read_tweak_file_bounded(&path).unwrap(), "new");
         #[cfg(unix)]
         {

@@ -333,6 +333,8 @@ pub struct App {
     // Mods.
     mods: Option<plugins::PluginList>,
     mods_dirty: bool,
+    list_save_failed: bool,
+    tweak_warning_key: Option<(Option<String>, u64)>,
     /// The row being dragged in the load order.
     mods_drag: Option<usize>,
     /// How many load-order backups to keep. The cap, not how many exist now.
@@ -1125,6 +1127,8 @@ impl App {
             start_custom: None,
             mods: None,
             mods_dirty: false,
+            list_save_failed: false,
+            tweak_warning_key: None,
             mods_drag: None,
             backup_max,
             backup_cut: None,
@@ -1823,9 +1827,8 @@ impl App {
             self.message = Some((format!("The update is being installed: {then} once it is done."), true));
             return None;
         }
-        if self.play_dirty_ask {
-            self.play_dirty_ask = false;
-        } else if self.page_unsaved() && (bench || !self.owned_profile_open()) {
+        let allow_unsaved = std::mem::take(&mut self.play_dirty_ask);
+        if self.page_unsaved() && (self.list_save_failed || (!allow_unsaved && (bench || !self.owned_profile_open()))) {
             self.remember_lists();
             if self.page_unsaved() {
                 let what = if bench { "the benchmark" } else { "the game" };
@@ -2295,7 +2298,7 @@ impl eframe::App for App {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
-        let title = match &self.profile_pick {
+        let title = match &self.active_profile {
             Some(name) if self.page == Page::Mods => format!("NVForever Launcher — {name}"),
             _ => "NVForever Launcher".into(),
         };
@@ -4566,9 +4569,12 @@ impl App {
     }
 
     fn apply_mods(&mut self) -> Result<(), String> {
-        self.save_mods()?;
-        self.mods_dirty = false;
-        self.sync_open_profile_initweaks(false)
+        let result = self.persist_open_lists().and_then(|()| self.sync_open_profile_initweaks(false));
+        if let Err(error) = &result {
+            self.mods_dirty = true;
+            self.message = Some((error.clone(), true));
+        }
+        result
     }
 
 
@@ -4940,20 +4946,10 @@ impl App {
 
 
 
-    fn write_profile_side(&self, dir: &Path) -> Result<(), String> {
-        if mods::mo2_read_only() {
-            return Err("Profiles are read-only under MO2.".into());
-        }
-        mods::check_not_link_node(dir, true, false)?;
-        for file in ["note.txt", "archives.txt"] {
-            mods::check_not_link_node(&dir.join(file), false, false)?;
-        }
-        std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-        mods::write_file_atomic(&dir.join("note.txt"), self.profile_note.as_bytes(), self.game().as_ref())?;
+    fn profile_side_files(&self, dir: &Path) -> [(PathBuf, String); 2] {
         let archives = mods::dedup_archives_preserving_order(&self.profile_archives);
         let body = if archives.is_empty() { String::new() } else { format!("{}\n", archives.join("\n")) };
-        mods::write_file_atomic(&dir.join("archives.txt"), body.as_bytes(), self.game().as_ref())?;
-        Ok(())
+        [(dir.join("note.txt"), self.profile_note.clone()), (dir.join("archives.txt"), body)]
     }
 
     fn profile_dir_refused(&mut self, dir: &Path, home: &EngineHome) -> bool {
@@ -5050,7 +5046,7 @@ impl App {
             self.message = Some(("That profile has no mod list and no load order.".into(), true));
             return;
         }
-        // A profile load only puts the lists on the page. It does not link or copy mod files.
+        // Loading an owned profile also updates the home lists. External lists only populate the page.
         let profile_mods = Self::profile_page_rows(&mods_text, &locks_text);
         let mut placed = Vec::new();
         let mut missing = 0usize;
@@ -5112,6 +5108,7 @@ impl App {
         self.profile_archives = archives.lines().map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).collect();
         self.saved_lists = self.lists_text();
         self.mods_dirty = false;
+        self.list_save_failed = false;
         self.active_profile = loaded;
         self.reset_tweak_warnings();
         self.remember_profile(&name);
@@ -5289,9 +5286,9 @@ impl App {
                 let at = crate::modlist::new_mod_position(self.mod_rows.len(), below);
                 let bottom = at == self.mod_rows.len();
                 self.mod_rows.insert(at, ModRow::module(name.clone(), true));
-                self.refresh_ini_tweaks_warning();
                 self.overwrite_list = None;
                 self.bump_mod_mutation();
+                self.refresh_ini_tweaks_warning();
                 self.adopt_new_plugins();
                 self.log_mod(&format!("installed {name} from overwrite"));
                 let where_ = if bottom { "at the bottom of the list" } else { "under this row" };
@@ -5686,30 +5683,80 @@ impl App {
         }
     }
 
-    fn save_mods(&mut self) -> Result<(), String> {
-        // The live plugins.txt is written here. A dated backup is only made when the
-        // player presses Save backup. Turning a mod on or off does not make one.
-        let list = self.mods.as_ref().ok_or("no plugin list")?;
-        self.write_home_lists(&self.mod_rows, list)?;
-        self.plugins_file_missing = false;
-        self.plugins_file_read_error = false;
+    fn persist_open_lists(&mut self) -> Result<(), String> {
+        mods::check_lists_writable(mods::mo2_read_only())?;
+        self.list_save_failed = true;
+        let home = self.home.clone().ok_or("Missing launcher home")?;
+        let mut files = self.home_list_files(&self.mod_rows, self.mods.as_ref().ok_or("Missing plugin list")?)?;
+        if let Some(name) = self.active_profile.as_deref() {
+            let (_, dir) = mods::resolve_owned_profile(&home, Some(name), &self.profile_choices, false)
+                .ok_or_else(|| format!("Cannot safely save active profile {name}"))?;
+            if self.profile_dir_refused(&dir, &home) {
+                return Err(format!("Refused to save lists in {}", dir.display()));
+            }
+            files.extend(Self::profile_list_files(&dir, &self.mod_rows, self.mods.as_ref()));
+        }
+        self.replace_lists(files, None)?;
+        self.mark_lists_saved();
         Ok(())
     }
 
-    fn write_home_lists(&self, rows: &[ModRow], list: &plugins::PluginList) -> Result<(), String> {
+    fn mark_lists_saved(&mut self) {
+        self.tweak_warning_key = None;
+        self.list_save_failed = false;
+        if self.mods.is_some() {
+            self.plugins_file_missing = false;
+            self.plugins_file_read_error = false;
+        }
+        self.mods_dirty = false;
+        self.saved_lists = self.lists_text();
+    }
+
+    fn home_list_files(&self, rows: &[ModRow], list: &plugins::PluginList) -> Result<Vec<(PathBuf, String)>, String> {
         let home = self.home.as_ref().ok_or("no home folder")?;
-        let game = self.game();
-        let files = [
+        Ok(vec![
             (home.plugins_file(), list.to_text()),
             (home.root.join("mod-order.txt"), Self::modlist_text(rows)),
             (home.root.join(HOME_LOCKS), Self::locks_text(rows)),
-        ];
-        // Reject unsafe destinations across the whole set before replacing the first list.
+        ])
+    }
+
+    fn write_home_lists(&self, rows: &[ModRow], list: &plugins::PluginList) -> Result<(), String> {
+        self.replace_lists(self.home_list_files(rows, list)?, None)
+    }
+
+    fn replace_lists(&self, files: Vec<(PathBuf, String)>, history: Option<&Path>) -> Result<(), String> {
+        use std::fs;
+        let game = self.game();
+        // Snapshot the complete set before history or any list replacement. A missing
+        // file needs removal during rollback, while an empty file needs restoring.
+        let mut originals = Vec::new();
         for (path, _) in &files {
             mods::check_atomic_target(path, game.as_ref())?;
+            let previous = match fs::read(path) {
+                Ok(bytes) => Some(bytes),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+                Err(e) => return Err(format!("{}: {e}", path.display())),
+            };
+            originals.push(previous);
         }
-        for (path, body) in files {
-            mods::write_file_atomic(&path, body.as_bytes(), game.as_ref())?;
+        if let Some(dir) = history {
+            mods::check_not_link_node(&dir.join("history"), true, false)?;
+            crate::modlist::keep_history(dir, 5)?;
+        }
+        for (index, (path, body)) in files.iter().enumerate() {
+            if let Err(mut error) = mods::write_file_atomic(path, body.as_bytes(), game.as_ref()) {
+                for ((prior, _), bytes) in files[..index].iter().zip(&originals).rev() {
+                    let restored = match bytes {
+                        Some(bytes) => mods::write_file_atomic(prior, bytes, game.as_ref()),
+                        None => fs::remove_file(prior).map_err(|e| format!("{}: {e}", prior.display())),
+                    };
+                    if let Err(reason) = restored {
+                        error.push_str(&format!(" Rollback failed: {reason}"));
+                    }
+                }
+                return Err(error);
+            }
         }
         Ok(())
     }
@@ -7082,7 +7129,7 @@ mod tests {
     fn profile_side_keeps_first_archive_spelling_and_order() {
         let (mut app, home, dir) = profile_app();
         app.profile_archives = vec!["Zeta.bsa".into(), "Alpha.bsa".into(), "ZETA.BSA".into()];
-        app.write_profile_side(&dir).unwrap();
+        app.replace_lists(app.profile_side_files(&dir).into(), None).unwrap();
         assert_eq!(std::fs::read_to_string(dir.join("archives.txt")).unwrap(), "Zeta.bsa\nAlpha.bsa\n");
         std::fs::remove_dir_all(home.root).unwrap();
     }
@@ -7120,13 +7167,21 @@ mod tests {
         let order = home.root.join("mod-order.txt");
         assert!(std::fs::read_to_string(&order).unwrap().contains("+ProfileMod"));
         assert!(std::fs::read_to_string(home.plugins_file()).unwrap().contains("Example.esp"));
+        let old_order = std::fs::read(&order).unwrap();
+        let old_plugins = std::fs::read(home.plugins_file()).unwrap();
         let external = home.root.join("External");
         std::fs::create_dir(&external).unwrap();
-        std::fs::write(external.join("modlist.txt"), "-ProfileMod\n").unwrap();
+        std::fs::write(external.join("modlist.txt"), "+ExternalMod\n-ProfileMod\n").unwrap();
+        std::fs::write(external.join("plugins.txt"), "External.esp\n").unwrap();
         app.profile_choices = vec![("External".into(), external)];
         app.profile_pick = Some("External".into());
         app.load_chosen_profile();
-        assert!(std::fs::read_to_string(order).unwrap().contains("+ProfileMod"));
+        assert_eq!(app.active_profile, None);
+        assert!(app.mod_rows.iter().any(|row| row.name == "ExternalMod" && row.on));
+        assert!(app.mod_rows.iter().any(|row| row.name == "ProfileMod" && !row.on));
+        assert!(app.mods.as_ref().unwrap().to_text().contains("External.esp"));
+        assert_eq!(std::fs::read(order).unwrap(), old_order);
+        assert_eq!(std::fs::read(home.plugins_file()).unwrap(), old_plugins);
         std::fs::remove_dir_all(home.root).unwrap();
     }
 
