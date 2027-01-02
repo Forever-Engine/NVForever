@@ -5289,6 +5289,7 @@ impl App {
                 let at = crate::modlist::new_mod_position(self.mod_rows.len(), below);
                 let bottom = at == self.mod_rows.len();
                 self.mod_rows.insert(at, ModRow::module(name.clone(), true));
+                self.refresh_ini_tweaks_warning();
                 self.overwrite_list = None;
                 self.bump_mod_mutation();
                 self.adopt_new_plugins();

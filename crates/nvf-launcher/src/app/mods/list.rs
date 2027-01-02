@@ -594,12 +594,17 @@ impl App {
 
 
     pub(in crate::app) fn set_mod_on(&mut self, index: usize, on: bool) {
-        let Some(row) = self.mod_rows.get(index) else { return };
-        if row.separator || row.on == on {
-            return;
-        }
-        if !on {
+        if on {
+            self.enable_mod_row(index);
+            self.refresh_ini_tweaks_warning();
+        } else {
             self.disable_mod_rows(&[index]);
+        }
+    }
+
+    fn enable_mod_row(&mut self, index: usize) {
+        let Some(row) = self.mod_rows.get(index) else { return };
+        if row.separator || row.on {
             return;
         }
         let folder = row.name.clone();
@@ -637,6 +642,7 @@ impl App {
         if targets.is_empty() {
             return;
         }
+        self.refresh_ini_tweaks_warning();
         self.bump_mod_mutation();
         let game = self.game();
         let mut sets_per_target: Vec<Option<(HashSet<String>, HashSet<String>)>> = vec![None; targets.len()];
@@ -1065,6 +1071,7 @@ impl App {
     pub(in crate::app) fn undo_last_drag(&mut self) {
         if let Some(rows) = self.drag_undo.take() {
             self.mod_rows = rows;
+            self.refresh_ini_tweaks_warning();
             self.bump_mod_mutation();
             self.mods_dirty = true;
             self.recompute_clashes();
@@ -1081,8 +1088,9 @@ impl App {
             return;
         }
         for index in indexes {
-            self.set_mod_on(index, true);
+            self.enable_mod_row(index);
         }
+        self.refresh_ini_tweaks_warning();
     }
 
     pub(in crate::app) fn remove_selected_mods(&mut self) {

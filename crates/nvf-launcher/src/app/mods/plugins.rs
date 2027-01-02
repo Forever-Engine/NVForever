@@ -219,7 +219,11 @@ impl App {
     /// The home's `plugins.txt` and `mod-order.txt` are the default. An open profile is updated
     /// too, and still overrides that default the next time it is opened.
     pub(in crate::app) fn remember_lists(&mut self) {
-        if !self.page_unsaved() || self.mods.is_none() || self.plugins_file_read_error {
+        if !self.page_unsaved() {
+            return;
+        }
+        self.refresh_ini_tweaks_warning();
+        if self.mods.is_none() || self.plugins_file_read_error {
             return;
         }
         if let Err(e) = self.save_mods() {
@@ -997,6 +1001,9 @@ impl App {
             list.entries.insert(to, e);
             self.mods_dirty = true;
         }
+        if toggled {
+            self.refresh_ini_tweaks_warning();
+        }
         if toggled || did_move {
             self.bump_mod_mutation();
             self.recompute_clashes();
@@ -1185,6 +1192,7 @@ impl App {
                 // Added by the launcher, so on. A mod already listed keeps its tick.
                 if !self.mod_rows.iter().any(|r| !r.separator && r.name.eq_ignore_ascii_case(&name)) {
                     self.mod_rows.push(ModRow::module(name.clone(), true));
+                    self.refresh_ini_tweaks_warning();
                 }
                 self.adopt_new_plugins();
                 self.message = Some((format!("Added {name}. Its plugins are in the list. Save to keep that."), false));
