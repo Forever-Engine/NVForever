@@ -845,7 +845,6 @@ impl App {
                             let origin = origins_now[i].as_ref();
                             let hdr = self.plugin_headers.get(&row_key);
                             let check_for_row = checks.get(&row_key);
-                            let deps_for_tip = plugin_dependents_list(&row_key, &order_snapshot, &self.plugin_masters);
                             name_rect = {
                                 let grey = !base && !origin.is_some_and(Origin::read);
                                 let text = if grey { RichText::new(&e.name).color(theme::p().weak) } else { RichText::new(&e.name) };
@@ -904,6 +903,7 @@ impl App {
                                             }
                                         }
                                     }
+                                    let deps_for_tip = plugin_dependents_list(&row_key, &order_snapshot, &self.plugin_masters);
                                     if !deps_for_tip.is_empty() {
                                         ui.add_space(3.0);
                                         let preview = if deps_for_tip.len() <= 5 {

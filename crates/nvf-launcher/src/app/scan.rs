@@ -235,27 +235,37 @@ pub(crate) fn format_utc_date_and_key(time: std::time::SystemTime) -> (String, S
     )
 }
 
-/// Resolves `(display_date, sort_key)` for a mod's Installed column:
-/// 1. `mod-meta/<name>/source.txt` 2nd line (`when`), when present, bounded (`<= MAX_META_INI_BYTES`), and non-empty.
-/// 2. `meta.ini` mtime, else mod folder mtime.
-pub(crate) fn read_installed_stamp(home: &EngineHome, folder: &std::path::Path, name: &str) -> (String, String) {
-    if App::one_name(name).is_ok() {
-        let src_path = home.root.join("mod-meta").join(name).join("source.txt");
-        if std::fs::metadata(&src_path).is_ok_and(|m| m.is_file() && m.len() <= MAX_META_INI_BYTES) {
-            if let Ok(text) = std::fs::read_to_string(&src_path) {
-                if let Some(when) = text.lines().nth(1).map(str::trim).filter(|s| !s.is_empty()) {
-                    let bytes = when.as_bytes();
-                    let is_iso_date = bytes.len() >= 10
-                        && bytes[4] == b'-'
-                        && bytes[7] == b'-'
-                        && bytes[0..4].iter().all(u8::is_ascii_digit)
-                        && bytes[5..7].iter().all(u8::is_ascii_digit)
-                        && bytes[8..10].iter().all(u8::is_ascii_digit);
-                    let display = if is_iso_date { &when[..10] } else { when };
-                    return (display.to_string(), when.to_string());
-                }
-            }
-        }
+/// Bounded read of `mod-meta/<name>/source.txt` (`<= MAX_META_INI_BYTES`).
+fn read_source_txt(home: &EngineHome, name: &str) -> Option<String> {
+    if App::one_name(name).is_err() {
+        return None;
+    }
+    let src_path = home.root.join("mod-meta").join(name).join("source.txt");
+    if !std::fs::metadata(&src_path).is_ok_and(|m| m.is_file() && m.len() <= MAX_META_INI_BYTES) {
+        return None;
+    }
+    std::fs::read_to_string(&src_path).ok()
+}
+
+fn source_line_from_text(text: &str) -> Option<String> {
+    let mut lines = text.lines();
+    let file = lines.next()?;
+    let when = lines.next().unwrap_or("");
+    let file = std::path::Path::new(file).file_name().and_then(|n| n.to_str()).unwrap_or(file);
+    Some(format!("from {file} · {when}"))
+}
+
+fn installed_stamp_from_text(source_text: Option<&str>, folder: &std::path::Path) -> (String, String) {
+    if let Some(when) = source_text.and_then(|t| t.lines().nth(1)).map(str::trim).filter(|s| !s.is_empty()) {
+        let bytes = when.as_bytes();
+        let is_iso_date = bytes.len() >= 10
+            && bytes[4] == b'-'
+            && bytes[7] == b'-'
+            && bytes[0..4].iter().all(u8::is_ascii_digit)
+            && bytes[5..7].iter().all(u8::is_ascii_digit)
+            && bytes[8..10].iter().all(u8::is_ascii_digit);
+        let display = if is_iso_date { &when[..10] } else { when };
+        return (display.to_string(), when.to_string());
     }
     let mtime = std::fs::metadata(folder.join("meta.ini"))
         .and_then(|m| m.modified())
@@ -264,6 +274,15 @@ pub(crate) fn read_installed_stamp(home: &EngineHome, folder: &std::path::Path, 
         Ok(t) => format_utc_date_and_key(t),
         Err(_) => (String::new(), String::new()),
     }
+}
+
+/// Resolves `(display_date, sort_key)` for a mod's Installed column:
+/// 1. `mod-meta/<name>/source.txt` 2nd line (`when`), when present, bounded (`<= MAX_META_INI_BYTES`), and non-empty.
+/// 2. `meta.ini` mtime, else mod folder mtime.
+#[cfg(test)]
+pub(crate) fn read_installed_stamp(home: &EngineHome, folder: &std::path::Path, name: &str) -> (String, String) {
+    let source_text = read_source_txt(home, name);
+    installed_stamp_from_text(source_text.as_deref(), folder)
 }
 /// What one mod folder holds.
 pub(crate) struct Folder {
@@ -607,9 +626,10 @@ fn read_folder_cancellable(home: &EngineHome, mods: &std::path::Path, name: &str
     let top_level = top_level_names(&folder);
     let kind = if folder.is_symlink() { "linked" } else { crate::modlist::folder_type(&files, &top_level) };
     let note = std::fs::read_to_string(home.root.join("mod-meta").join(name).join("note.txt")).unwrap_or_default();
-    let source = source_line(home, name);
+    let source_text = read_source_txt(home, name);
+    let source = source_text.as_deref().and_then(source_line_from_text);
     let meta = read_mod_meta(&folder);
-    let installed = read_installed_stamp(home, &folder, name);
+    let installed = installed_stamp_from_text(source_text.as_deref(), &folder);
     let mut plugin_paths = plugins::plugins_in_tree(&folder);
     let mut stamped: Vec<(String, (u64, Option<std::time::SystemTime>))> = plugin_paths.iter().map(|(n, p)| (n.clone(), file_stamp(p))).collect();
     stamped.sort();
@@ -662,15 +682,8 @@ fn read_folders_with_progress(home: &EngineHome, mods: &std::path::Path, names: 
 
 /// A mod's install source as the table's tooltip shows it.
 pub(super) fn source_line(home: &EngineHome, name: &str) -> Option<String> {
-    if App::one_name(name).is_err() {
-        return None;
-    }
-    let text = std::fs::read_to_string(home.root.join("mod-meta").join(name).join("source.txt")).ok()?;
-    let mut lines = text.lines();
-    let file = lines.next()?;
-    let when = lines.next().unwrap_or("");
-    let file = std::path::Path::new(file).file_name().and_then(|n| n.to_str()).unwrap_or(file);
-    Some(format!("from {file} · {when}"))
+    let text = read_source_txt(home, name)?;
+    source_line_from_text(&text)
 }
 
 /// Adds the folders `found` that no row names, at the bottom (`on` or off), and takes the
@@ -1394,6 +1407,17 @@ mod tests {
         let (disp_src, key_src) = read_installed_stamp(&home, &dir, "ModA");
         assert_eq!(disp_src, "2026-12-15");
         assert_eq!(key_src, "2026-12-15-083045");
+        assert_eq!(source_line(&home, "ModA").as_deref(), Some("from archive.7z · 2026-12-15-083045"));
+
+        // Oversized source.txt is ignored by both source_line and read_installed_stamp.
+        std::fs::File::create(meta_dir.join("source.txt"))
+            .unwrap()
+            .set_len(MAX_META_INI_BYTES + 1)
+            .unwrap();
+        assert_eq!(source_line(&home, "ModA"), None);
+        let (disp_fallback, key_fallback) = read_installed_stamp(&home, &dir, "ModA");
+        assert_eq!(disp_fallback.len(), 10);
+        assert!(key_fallback.starts_with(&disp_fallback));
 
         let _ = std::fs::remove_dir_all(&root);
     }
