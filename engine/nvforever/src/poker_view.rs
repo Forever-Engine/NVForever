@@ -734,6 +734,9 @@ fn part(commands: &mut Commands, models: &mut ModelCtx, (space, layer): (Entity,
 const COLUMN_R: f32 = 9.0;
 const FOOT_R: f32 = 26.0;
 const FOOT_H: f32 = 3.0;
+/// The column's height: it ends inside the closed top, halfway between the underside and
+/// the felt. Ending at the felt's own height (z 0), its cap flickered through the felt.
+const COLUMN_H: f32 = -FLOOR - FOOT_H + UNDER / 2.0;
 
 /// The table itself: felt, rail, the casino's name and the ring on the felt, the pedestal.
 fn body(commands: &mut Commands, models: &mut ModelCtx, sp: (Entity, &RenderLayers), casino: Casino, felt: Handle<NifMaterial>, rail: Handle<NifMaterial>, ink: Handle<NifMaterial>) {
@@ -753,8 +756,7 @@ fn body(commands: &mut Commands, models: &mut ModelCtx, sp: (Entity, &RenderLaye
     part(commands, models, sp, ring(-13.0, 0.6, 0.03).mesh(), ink, Transform::IDENTITY, false);
     // Bevy's cylinders stand on Y; the table's space is Z up.
     let upright = Quat::from_rotation_x(PI / 2.0);
-    let column = -FLOOR - FOOT_H;
-    part(commands, models, sp, Mesh::from(Cylinder::new(COLUMN_R, column)), rail.clone(), Transform::from_xyz(0.0, 0.0, FLOOR + FOOT_H + column / 2.0).with_rotation(upright), true);
+    part(commands, models, sp, Mesh::from(Cylinder::new(COLUMN_R, COLUMN_H)), rail.clone(), Transform::from_xyz(0.0, 0.0, FLOOR + FOOT_H + COLUMN_H / 2.0).with_rotation(upright), true);
     part(commands, models, sp, Mesh::from(Cylinder::new(FOOT_R, FOOT_H)), rail, Transform::from_xyz(0.0, 0.0, FLOOR + FOOT_H / 2.0).with_rotation(upright), true);
 }
 
@@ -934,6 +936,14 @@ fn build(commands: &mut Commands, models: &mut ModelCtx, casino: Casino, table_r
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The column's cap lies between the table's underside and the felt, where neither side
+    /// shows it (#10537).
+    #[test]
+    fn the_pedestal_ends_inside_the_closed_top() {
+        let top = FLOOR + FOOT_H + COLUMN_H;
+        assert!(top < -1.0 && top > UNDER + 1.0, "the column ends at {top}, the underside is at {UNDER}");
+    }
 
     #[test]
     fn the_oval_goes_round_once() {
