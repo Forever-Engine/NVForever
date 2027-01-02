@@ -237,13 +237,16 @@ pub fn format_frame_cap(cap: u32) -> String {
     }
 }
 
-/// Parse a frame-rate cap typed by the player or read from `NVForever.ini` [design]:
+/// Parse a direct frame-rate cap entered by the player [design]:
 /// - `"Off"` (any case) or `"0"` -> `Some(0)` (unlimited).
 /// - Legacy float slider parts containing `.` in `0.0..=1.0` (`"0.00"`, `"0.20"`, `"0.4"`,
 ///   `"0.60"`, `"0.80"`, `"1.00"`) -> nearest preset in [`FRAME_CAP_PRESETS`].
 /// - Any positive integer (with an optional trailing `"fps"`, any case) -> clamped to
-///   [`FRAME_CAP_MIN`]..=[`FRAME_CAP_MAX`].
+///   [`FRAME_CAP_MIN`]..=[`FRAME_CAP_MAX`] (so typed `"1"` clamps to `15`).
 /// - Anything else (empty, negative, non-numeric, out-of-range float) -> `None`.
+///
+/// For values read from `NVForever.ini`, use [`parse_stored_frame_cap`] so legacy
+/// normalized slider max `"1"` decodes as `144` FPS.
 pub fn parse_frame_cap(text: &str) -> Option<u32> {
     let t = text.trim();
     if t.is_empty() {
@@ -278,6 +281,17 @@ pub fn parse_frame_cap(text: &str) -> Option<u32> {
     } else {
         Some(cap.clamp(FRAME_CAP_MIN, FRAME_CAP_MAX))
     }
+}
+
+/// Decode a frame-rate cap stored in `NVForever.ini` [design]:
+/// - Exact legacy normalized slider maximum `"1"` -> `Some(144)` (last preset in
+///   [`FRAME_CAP_PRESETS`]).
+/// - Everything else delegates to [`parse_frame_cap`].
+pub fn parse_stored_frame_cap(stored: &str) -> Option<u32> {
+    if stored.trim() == "1" {
+        return FRAME_CAP_PRESETS.last().copied();
+    }
+    parse_frame_cap(stored)
 }
 
 #[cfg(test)]
@@ -446,6 +460,14 @@ mod tests {
         assert_eq!(parse_frame_cap("0.60"), Some(90));
         assert_eq!(parse_frame_cap("0.80"), Some(120));
         assert_eq!(parse_frame_cap("1.00"), Some(144));
+        // Stored decoding keeps legacy normalized max "1" as 144 while typed "1" clamps to 15.
+        assert_eq!(parse_stored_frame_cap("1"), Some(144));
+        assert_eq!(parse_stored_frame_cap(" 1 "), Some(144));
+        assert_eq!(parse_stored_frame_cap("1 fps"), Some(FRAME_CAP_MIN));
+        assert_eq!(parse_stored_frame_cap("138"), Some(138));
+        assert_eq!(parse_stored_frame_cap("0.4"), Some(60));
+        assert_eq!(parse_stored_frame_cap("Off"), Some(0));
+        assert_eq!(parse_stored_frame_cap("0"), Some(0));
         // Invalid values (empty, negative, non-numeric, out-of-range float, multi-byte) rejected.
         for bad in ["", "   ", "abc", "-10", "+60", "138abc", "fps", "-0.2", "1.5", "60°", "абв"] {
             assert_eq!(parse_frame_cap(bad), None, "{bad:?}");

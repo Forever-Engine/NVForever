@@ -933,7 +933,7 @@ fn register_frame_cap(app: &mut App) {
             set: |_, _| {},
             slider: None,
         },
-        ChoiceList { names: |_| frame_cap_names(), chosen: frame_cap_chosen, pick: take_frame_cap, save: frame_cap_chosen, load: take_frame_cap, ask_keep: false },
+        ChoiceList { names: |_| frame_cap_names(), chosen: frame_cap_chosen, pick: take_frame_cap, save: frame_cap_chosen, load: load_frame_cap, ask_keep: false },
     );
     nvf_play::settings::set_choice_typed(app, "frame-cap");
 }
@@ -947,11 +947,19 @@ fn frame_cap_chosen(w: &World) -> String {
     nvf_play::settings_layout::menu::format_frame_cap(w.resource::<FramePace>().cap)
 }
 
-/// The limit `text` names (a preset, an arbitrary numeric FPS cap clamped to
-/// `frame_pace::MIN_CAP..=frame_pace::MAX_CAP`, `"Off"` / `"0"` for unlimited, or an older
-/// slider part).
+/// The limit `text` names for direct numeric entry (clamping typed `"1"` to `MIN_CAP`).
 fn take_frame_cap(w: &mut World, text: &str) -> bool {
     let Some(cap) = nvf_play::settings_layout::menu::parse_frame_cap(text) else {
+        return false;
+    };
+    w.resource_mut::<FramePace>().cap = cap;
+    true
+}
+
+/// The limit `text` names when loading `NVForever.ini` (preserving legacy stored `"1"`
+/// as `144` FPS).
+fn load_frame_cap(w: &mut World, text: &str) -> bool {
+    let Some(cap) = nvf_play::settings_layout::menu::parse_stored_frame_cap(text) else {
         return false;
     };
     w.resource_mut::<FramePace>().cap = cap;
@@ -5634,7 +5642,11 @@ fps-counter=1
             assert_eq!(frame_cap_chosen(app.world()), want_text, "{input}");
         }
 
-        // Clamping out-of-range positive integers.
+        // Clamping out-of-range positive integers on direct entry; legacy stored "1" stays 144.
+        assert!(take_frame_cap(app.world_mut(), "1"));
+        assert_eq!(app.world().resource::<FramePace>().cap, frame_pace::MIN_CAP);
+        assert!(load_frame_cap(app.world_mut(), "1"));
+        assert_eq!(app.world().resource::<FramePace>().cap, 144);
         assert!(take_frame_cap(app.world_mut(), "5"));
         assert_eq!(app.world().resource::<FramePace>().cap, frame_pace::MIN_CAP);
         assert_eq!(frame_cap_chosen(app.world()), frame_pace::MIN_CAP.to_string());
