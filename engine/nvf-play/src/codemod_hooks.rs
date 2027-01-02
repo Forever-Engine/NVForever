@@ -473,6 +473,11 @@ pub trait WorldHooks: Send + Sync {
 
     // Phase 4C world proxy hit
     fn apply_hit_to_rig_proxy(&self, point: [f32; 3], damage: f32) -> Option<(f32, String)>;
+
+    // Phase 2C runtime visual ownership check for dropped-item drawing
+    fn owns_visual(&self, _id: u32) -> bool {
+        false
+    }
 }
 
 #[derive(Resource, Clone)]
