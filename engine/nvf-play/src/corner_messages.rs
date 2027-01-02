@@ -274,7 +274,7 @@ impl Plugin for CornerMessagesPlugin {
                 key: "corner-messages",
                 group: crate::pause::GROUP_MENUS,
                 label: "Top-left notifications",
-                note: "Show the top-left HUD notifications and pop-up messages (item pickups, karma, status notices). Off hides them from the screen.",
+                note: "Show top-left HUD notices (pickups, karma, status). Off also hides failing-mod, graphics-memory and co-op everyone-down warnings.",
                 switches: "",
                 get: |w| w.resource::<CornerMessageSettings>().enabled,
                 set: |w, on| w.resource_mut::<CornerMessageSettings>().enabled = on,

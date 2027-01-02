@@ -1045,13 +1045,18 @@ The [Android settings supplement](settings-reference-android.md) covers the mobi
 
 ### `corner-messages`: Top-left notifications
 
-- On the page: Show the top-left HUD notifications and pop-up messages (item pickups, karma,
-  status notices). Off hides them from the screen.
+- On the page: Show top-left HUD notices (pickups, karma, status). Off also hides failing-mod,
+  graphics-memory and co-op everyone-down warnings.
 - In full: On by default (vanilla behaviour unchanged). Off hides the top-left HUD
   notification area on both the hand-built HUD and the tile-drawn HUD while continuing to
   drain the corner-message queue and dispatch script/mod corner-message handlers
   (`ShowOff:OnShowCornerMessage`, `ITR:OnCornerMessage`), so toggling notifications back on
-  never dumps a backlog of expired pop-ups [design].
+  never dumps a backlog of expired pop-ups [design]. NVForever's own warnings use the same
+  corner and are also hidden while this switch is off: a code mod that keeps failing
+  (`failing_mods` in `engine/nvf-play/src/corner_messages.rs`), graphics memory warnings
+  ("Graphics memory is almost full" and "Graphics memory is full" in
+  `engine/nvf-platform/src/memory_budget.rs`), and co-op's "Everyone is down" lines
+  (`engine/nvf-play/src/coop_progress.rs`).
 - Registered in `engine/nvf-play/src/corner_messages.rs`
 
 ### `caravan-tips`: Caravan tips
