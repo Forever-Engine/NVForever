@@ -12,9 +12,7 @@ import org.json.JSONObject;
 /** Metadata/removal only. Native buttons and axes stay with winit's one input reader. */
 final class ControllerDevices implements InputManager.InputDeviceListener {
     private final InputManager manager;
-    private boolean changed = true;
-    private boolean closed;
-    private long resetGeneration;
+    private final ControllerDevicesLifecycle lifecycle = new ControllerDevicesLifecycle();
     private static final int[] AXES = {
         MotionEvent.AXIS_X, MotionEvent.AXIS_Y, MotionEvent.AXIS_Z, MotionEvent.AXIS_RX,
         MotionEvent.AXIS_RY, MotionEvent.AXIS_RZ, MotionEvent.AXIS_HAT_X, MotionEvent.AXIS_HAT_Y,
@@ -22,19 +20,27 @@ final class ControllerDevices implements InputManager.InputDeviceListener {
     };
     ControllerDevices(InputManager manager) {
         this.manager = manager;
-        manager.registerInputDeviceListener(this, new Handler(Looper.getMainLooper()));
+        if (manager != null) {
+            manager.registerInputDeviceListener(this, new Handler(Looper.getMainLooper()));
+        }
     }
-    @Override public synchronized void onInputDeviceAdded(int id) { changed = true; }
-    @Override public synchronized void onInputDeviceChanged(int id) { changed = true; }
-    @Override public synchronized void onInputDeviceRemoved(int id) { changed = true; }
-    synchronized void cancelHeldInput() { resetGeneration++; changed = true; }
-    synchronized void close() { closed = true; cancelHeldInput(); manager.unregisterInputDeviceListener(this); }
+    @Override public synchronized void onInputDeviceAdded(int id) { lifecycle.markChanged(); }
+    @Override public synchronized void onInputDeviceChanged(int id) { lifecycle.markChanged(); }
+    @Override public synchronized void onInputDeviceRemoved(int id) { lifecycle.markChanged(); }
+    synchronized void cancelHeldInput() { lifecycle.cancelHeldInput(); }
+    synchronized void close() {
+        if (!lifecycle.closeOnce()) return;
+        if (manager != null) {
+            manager.unregisterInputDeviceListener(this);
+        }
+    }
     synchronized String snapshot() {
-        if (!changed) return "";
-        changed = false;
+        ControllerDevicesLifecycle.SnapshotDecision state = lifecycle.takeSnapshot(manager != null);
+        if (state == null) return "";
         JSONArray devices = new JSONArray();
         try {
-            for (int id : closed ? new int[0] : manager.getInputDeviceIds()) {
+            int[] ids = state.queryDevices ? manager.getInputDeviceIds() : new int[0];
+            for (int id : ids) {
                 InputDevice device = manager.getInputDevice(id);
                 if (device == null || !(device.supportsSource(InputDevice.SOURCE_GAMEPAD)
                         || device.supportsSource(InputDevice.SOURCE_JOYSTICK))) continue;
@@ -54,11 +60,11 @@ final class ControllerDevices implements InputManager.InputDeviceListener {
             }
         } catch (JSONException e) {
             // Retry metadata next frame; never turn a serialization error into a disconnect.
-            changed = true;
+            lifecycle.retrySnapshot();
             return "";
         }
         try {
-            return new JSONObject().put("reset", resetGeneration).put("devices", devices).toString();
-        } catch (JSONException e) { changed = true; return ""; }
+            return new JSONObject().put("reset", state.resetGeneration).put("devices", devices).toString();
+        } catch (JSONException e) { lifecycle.retrySnapshot(); return ""; }
     }
 }

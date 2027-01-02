@@ -27,6 +27,10 @@ public final class UpdatePolicyTest {
         check(!UpdatePolicy.isRepoReleaseAssetUrl("http://github.com/LootJunkieAzza/NVForever/releases/download/v0.8.1/" + name, tag, name), "reject http");
 
         check(UpdatePolicy.isAllowedDownloadUrl(official), "allow github.com");
+        check(UpdatePolicy.isAllowedDownloadUrl("https://github.com:443/LootJunkieAzza/NVForever/releases/download/" + tag + "/" + name), "allow explicit :443 download");
+        check(!UpdatePolicy.isAllowedDownloadUrl("https://github.com:8443/LootJunkieAzza/NVForever/releases/download/" + tag + "/" + name), "reject non-default :8443 download");
+        check(!UpdatePolicy.isAllowedDownloadUrl("https://github.com:80/LootJunkieAzza/NVForever/releases/download/" + tag + "/" + name), "reject :80 download");
+        check(!UpdatePolicy.isAllowedDownloadUrl("https://github.com:abc/LootJunkieAzza/NVForever/releases/download/" + tag + "/" + name), "reject malformed port download");
         check(UpdatePolicy.isAllowedDownloadUrl("https://objects.githubusercontent.com/github-production-release-asset/1234"), "allow objects.githubusercontent.com");
         check(UpdatePolicy.isAllowedDownloadUrl("https://release-assets.githubusercontent.com/asset/1234"), "allow release-assets.githubusercontent.com");
         check(UpdatePolicy.isAllowedDownloadUrl("https://github-releases.githubusercontent.com/asset/1234"), "allow github-releases.githubusercontent.com");
@@ -37,9 +41,14 @@ public final class UpdatePolicyTest {
 
         // Metadata redirects (getHttps): nv-forever.com, api.github.com, and pinned GitHub download hosts.
         check(UpdatePolicy.isAllowedMetadataRedirectUrl("https://nv-forever.com/news.json"), "allow nv-forever.com");
+        check(UpdatePolicy.isAllowedMetadataRedirectUrl("https://nv-forever.com:443/news.json"), "allow explicit :443 metadata");
         check(UpdatePolicy.isAllowedMetadataRedirectUrl("https://www.nv-forever.com/news.json"), "allow www.nv-forever.com");
         check(UpdatePolicy.isAllowedMetadataRedirectUrl("https://api.github.com/repos/LootJunkieAzza/NVForever/releases"), "allow api.github.com");
         check(UpdatePolicy.isAllowedMetadataRedirectUrl("https://objects.githubusercontent.com/release/SHA256SUMS.txt"), "allow objects.githubusercontent.com for metadata");
+        check(!UpdatePolicy.isAllowedMetadataRedirectUrl("https://nv-forever.com:8443/news.json"), "reject non-default :8443 metadata");
+        check(!UpdatePolicy.isAllowedMetadataRedirectUrl("https://api.github.com:80/repos/LootJunkieAzza/NVForever/releases"), "reject :80 metadata");
+        check(!UpdatePolicy.isAllowedMetadataRedirectUrl("https://nv-forever.com:99999/news.json"), "reject out-of-range port metadata");
+        check(!UpdatePolicy.isAllowedMetadataRedirectUrl("https://nv-forever.com:xyz/news.json"), "reject malformed port metadata");
         check(!UpdatePolicy.isAllowedMetadataRedirectUrl("http://nv-forever.com/news.json"), "reject http nv-forever.com");
         check(!UpdatePolicy.isAllowedMetadataRedirectUrl("https://raw.githubusercontent.com/user/repo/main/x"), "reject raw.githubusercontent.com");
         check(!UpdatePolicy.isAllowedMetadataRedirectUrl("https://evil.example/news.json"), "reject unknown metadata redirect host");

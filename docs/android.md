@@ -155,13 +155,15 @@ Developer checks without game data:
 cargo test -p nvf-launcher --no-default-features --features mobile --lib --locked mobile::tests
 python -m unittest discover -s tools/android/tests
 java -Djava.awt.headless=true tools/android/LauncherIcons.java --check
-javac -d <temporary-output> android/app/src/main/java/org/nvforever/android/InstallConfig.java android/app/src/test/java/org/nvforever/android/InstallConfigTest.java android/app/src/main/java/org/nvforever/android/CountdownFormat.java android/app/src/test/java/org/nvforever/android/CountdownFormatTest.java
+javac -d <temporary-output> android/app/src/main/java/org/nvforever/android/InstallConfig.java android/app/src/test/java/org/nvforever/android/InstallConfigTest.java android/app/src/main/java/org/nvforever/android/CountdownFormat.java android/app/src/test/java/org/nvforever/android/CountdownFormatTest.java android/app/src/main/java/org/nvforever/android/UpdaterCleanup.java android/app/src/test/java/org/nvforever/android/UpdaterCleanupTest.java
 java -cp <temporary-output> org.nvforever.android.InstallConfigTest
 java -cp <temporary-output> org.nvforever.android.CountdownFormatTest
+java -cp <temporary-output> org.nvforever.android.UpdaterCleanupTest
 ```
 
 CI also runs host Java controls in `android/tests/` (`HandoffCoordinatorTest`,
 `GyroMotionTest`, `AndroidPerformanceTest`, `MarkdownParserTest`, `UpdatePolicyTest`,
+`ControllerDevicesTest`,
 and with `android.jar` on the classpath: `LoadingWindowTest` and `LoadingRevealTest`),
 plus `cargo test --manifest-path tools/android/skinning-check/Cargo.toml --target-dir target-android-cpu --locked --jobs 6`.
 
