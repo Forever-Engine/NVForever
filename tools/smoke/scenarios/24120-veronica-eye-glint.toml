@@ -1,0 +1,14 @@
+[[scenario]]
+name = "veronica-eye-glint"
+source = "#10669 (the owner's report, 2026-12-29): characters' eyes had no glint. An eye shape with the eye environment flag and no cube of its own takes the game's effects\\eyereflection.dds (env_map.rs, nif_spawn.rs shape_eye_glint; docs/spec-notes/nif.md §6 \"Eye glint\")"
+note = "Veronica (VeronicaREF 0x000E32A9) at the 188 Trading Post at noon at 1280x720: the player is put in front of her at 5 s and talks to her at 7 s. Shot veronica_eyes.png with the view narrowed on her head. Before: the same with NVF_PLAY_DEBUG_ENV_EYE=0. Other light: --hour 0. NVF_PLAY_DEBUG_ENV_EYE_LIGHT=scene scales the glint by the scene light"
+areas = ["actors", "dialogue", "materials"]
+paths = ["engine/nvf-assets/src/env_map.rs", "engine/nvf-assets/src/actor.rs", "engine/nvf-assets/src/nif_spawn.rs", "engine/nvf-assets/src/nif_material.wesl", "engine/nvf-assets/src/nif_surface_bindings.wesl", "engine/nvf-shader-tests/tests/eye_glint.rs"]
+env = { NVF_PLAY_TEST_SCRIPT_MENUS = "1", NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_FACE = "5:000E32A9", NVF_PLAY_TEST_TALK = "7:0x000E32A9=", NVF_PLAY_TEST_TALK_DELAY = "6", NVF_PLAY_TEST_SHOTS = "11:veronica_eyes.png" }
+args = ["--play", "--pos=30941,31711,5531", "--heading", "180", "--hour", "12", "--no-voice", "--no-messages", "--size", "1280x720", "--fov", "75"]
+run_seconds = 34
+expect = [
+  { re = '(?i)eye(left|right)human\S*\.nif: \d+ eye shape\(s\) with the game.s eye reflection: ', label = "a human eye model takes the game's eye reflection" },
+  { re = 'dialogue zoom: in on \S+ \(its head as drawn\)', label = "the view narrows on Veronica's head" },
+]
+manual = "veronica_eyes.png: a small soft spot in each eye, about a quarter of the iris wide, in its upper half and outward of its middle in both; nothing on her lids, her skin or the rest of the eye"

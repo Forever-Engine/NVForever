@@ -563,6 +563,7 @@ impl From<&NifSurfaceBlendColour> for NifSurfaceBlendKey {
             skin: s.skin,
             foliage: s.foliage,
             eye: false,
+            eye_glint: false,
             // Hair is never blended into the landscape.
             hair: false,
             outfit: false,

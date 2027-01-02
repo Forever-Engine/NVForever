@@ -2286,6 +2286,51 @@ quaternions [documented: nif.xml hkQuaternion vs Quaternion].
   #2462's set alone). The model log names each model's reflecting shapes without the
   window flag ("N shape(s) with an environment map, no window flag: …", model.rs); smoke
   `env-maps-saloon`, `env-maps-saloon-before`.
+- **Eye glint** (#10669). All eight human eye models set shader flag bits 7
+  Environment_Mapping and 17 Eye_Environment_Mapping [documented: nif.xml flag names] and
+  name no texture in slots 4 and 5 [observed: the files]. The
+  game's `textures\effects\eyereflection.dds` is a flat picture, black with a soft bright spot,
+  a smaller one beside it and a faint haze [observed: the file]. The original is taken to draw
+  it on such shapes by itself [hypothesis]; it was drawn nowhere here before.
+  - Drawn on lit shapes with both flags, a scale above 0 and an empty slot 4
+    (`nif_spawn::shape_eye_glint`), so on every eye built that way whatever the race or age,
+    and on spectacle lenses that are. A shape that names a cube keeps what it had. The picture
+    comes from the player's files, so a mod's replacement is used; without it nothing is drawn.
+  - In the original, Veronica's shaded face from the front at noon and at 23:00 [observed:
+    p199_veronica_eye_glint_10669, one picture each]: one soft spot per eye, about a quarter of
+    the iris wide, peaking near 104 of 255 over an iris of 17 at noon and at 91 to 111 over 14
+    at night. It lies in the iris' upper half, left of its middle in the eye on the picture's
+    left and right of it in the other. A tiny second spot is up and right of it in both. The
+    rest of the eye is not lightened.
+  - A second set, 2026-12-30, the characters' AI off [observed: p199b, read by eye, offsets in
+    half iris widths, about 0.05 either way]: from the front -0.17 and +0.47 in a room, -0.26
+    and +0.51 outdoors, a fifth of the iris wide. With the camera going from -45 to +45 degrees
+    round her the spot moves only about 0.4, fades to the sides and is all but gone at 45 to 60.
+    Peaks of 115 at noon, 91 to 99 at 23:00 and 163 to 171 in a room, there as warm as the
+    room's light. The Pip-Boy light raises it outdoors (245 at noon, 141 at night), not in the
+    room. A hood makes no difference.
+  - So some light at the face does scale it, though not as the scene's ambient and sun light
+    would; which light is open. Ours is the same in every light, too dim in a room.
+  - Ours is read by the x and y of the view direction reflected about the vertex normal, in view
+    space (`env_map::eye_glint_uv`). It fits the front only, and p199b contradicts it: on round
+    eyes it slides 2 to 6 half iris widths over those 90 degrees [calculated]. The same lookup
+    fixed to the head instead of the camera gives 0.2 to 0.6 there and the same front view, so
+    the picture is taken to be fixed to the head or the eye [hypothesis]. Which of the two, and
+    by normals or texture coordinates, is open. The first try, a sphere map, drew the spot about
+    60 % of the iris wide and right of the middle in both eyes. For a view from the front a
+    sphere map is the same as reading by the normal alone. The reflection itself turns twice as
+    fast as the normal, which halves the spot and its distance from the eyeball's middle. With
+    both eyes turned in towards a near viewer, that puts it outward of each iris. The mesh's
+    texture coordinates do not fit: the spot's place is mirrored between the eyes and the
+    second spot's is not.
+  - Strength: the picture's stored values × the environment map scale × 0.4
+    (`env_map::EYE_GLINT_STRENGTH`) [design: fitted to those pictures; neither the eye
+    models' scale nor the picture gives it], added to the lit colour in display values [hypothesis].
+  - The same under Physical lighting. With Subsurface scattering the cornea's own highlight of
+    the sun and lamps comes on top, so an eye can show both [design: not yet compared].
+  - `NVF_PLAY_DEBUG_ENV_EYE=<factor>` scales it (0: none) and
+    `NVF_PLAY_DEBUG_ENV_EYE_LIGHT=scene` scales it by the scene light. Observer check
+    10669-eye-glint (the side views, a dim room, a ghoul and a child are open).
 
 ### Initially hidden actor part shapes (`NiAVObject` flags bit 0)
 

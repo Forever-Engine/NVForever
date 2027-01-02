@@ -419,6 +419,7 @@ fn which_surfaces_read() {
             skin: false,
             foliage: false,
             eye: false,
+            eye_glint: false,
             hair: false,
             outfit: false,
         };

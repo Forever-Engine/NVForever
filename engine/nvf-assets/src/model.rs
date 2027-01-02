@@ -2703,6 +2703,7 @@ fn prepare_unguarded(sink: &mut impl ModelSink, path: &str, asked: Asked<'_>, sh
     // Shapes without the window flag drawn with an environment map, each with how
     // (nif.md §6 "Environment maps on other shapes").
     let mut other_env: Vec<String> = Vec::new();
+    let mut eye_glints: Vec<String> = Vec::new();
     // The triangles of the shapes taken so far, by plane (`plane_triangles`), and the
     // shapes drawn over an earlier one they lie on (#5798).
     let mut earlier_triangles = CoplanarTriangles::default();
@@ -2842,6 +2843,7 @@ fn prepare_unguarded(sink: &mut impl ModelSink, path: &str, asked: Asked<'_>, sh
         } else if material.extension.env.x > 0.0 {
             other_env.push(format!("{shape_name} ({})", crate::env_map::describe(props.textures.get(4).map_or("-", String::as_str), &material)));
         }
+        eye_glints.extend(crate::env_map::eye_glint_entry(&shape_name, &material));
         if let Some(VertexAttributeValues::Float32x3(p)) = mesh.attribute(Mesh::ATTRIBUTE_POSITION) {
             for v in p {
                 let q = (out.root * t).transform_point3(Vec3::from_array(*v));
@@ -2942,6 +2944,9 @@ fn prepare_unguarded(sink: &mut impl ModelSink, path: &str, asked: Asked<'_>, sh
     }
     if !other_env.is_empty() {
         info!("{path}: {} shape(s) with an environment map, no window flag: {}", other_env.len(), other_env.join("; "));
+    }
+    if let Some(line) = crate::env_map::eye_glint_line(path, &eye_glints) {
+        info!("{line}");
     }
     if !swaps.is_empty() {
         info!("{path}: texture swap: {} entr(ies), {} shape(s) retextured: {}", swaps.len(), swapped.len(), swapped.join(", "));

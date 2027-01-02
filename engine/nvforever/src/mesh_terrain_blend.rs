@@ -405,7 +405,7 @@ pub fn material_reasons(m: &NifMaterial) -> u32 {
         (s.holes != nvf_assets::nif_material::NO_HOLES, HOLES_VALUE), (s.holes_texture.is_some(), HOLES_TEXTURE),
         (s.facegen_offset.is_some(), FACEGEN), (s.pipboy_screen, PIPBOY), (s.add_linear, ADD_LINEAR),
         (s.soft != Vec4::ZERO, SOFT), (!b.depth_bias.is_finite(), DEPTH_BIAS),
-        (s.env.x > 0.0 || s.env_cube.is_some(), ENVIRONMENT_MAP),
+        (s.env != Vec4::ZERO || s.env_cube.is_some(), ENVIRONMENT_MAP),
     ])
 }
 

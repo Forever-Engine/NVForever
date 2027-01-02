@@ -1270,6 +1270,7 @@ pub(crate) fn prepare_part_into(sink: &mut impl ModelSink, path: &str, nif: Nif,
     }
     out.upb = Arc::new(upb);
     let order = fnv_nif::scene::geometry_order(&objects);
+    let mut eye_glints: Vec<String> = Vec::new();
     for o in objects.iter().filter(|o| !o.is_node) {
         // Below the root; the root's own transform is `out.root` (see `rigid_local`).
         let own = if o.parent.is_some() { affine(&o.transform) } else { Affine3A::IDENTITY };
@@ -1356,6 +1357,7 @@ pub(crate) fn prepare_part_into(sink: &mut impl ModelSink, path: &str, nif: Nif,
         if !rejected.accept_mesh(o.block, &mesh) {
             continue;
         }
+        eye_glints.extend(crate::env_map::eye_glint_entry(o.name.as_deref().unwrap_or("unnamed"), &material));
         if let Some(t) = missing {
             failures.push(format!("{path}: texture {t} not loaded"));
         }
@@ -1421,6 +1423,9 @@ pub(crate) fn prepare_part_into(sink: &mut impl ModelSink, path: &str, nif: Nif,
             initial_hidden,
             hidden_ancestors,
         });
+    }
+    if let Some(line) = crate::env_map::eye_glint_line(path, &eye_glints) {
+        info!("{line}");
     }
     out.skin_nodes = Arc::new(skin_nodes);
     // Controllers that run by themselves, on a part with no skin: the part moves by

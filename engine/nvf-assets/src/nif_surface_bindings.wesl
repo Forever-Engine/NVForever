@@ -1038,6 +1038,14 @@ fn holes_alpha(instance_index: u32, uv: vec2<f32>) -> f32 {
     @if(!BINDLESS) return textureSampleLevel(env_mask, env_sampler, uv, 0.0).a;
 }
 
+// An eye's reflection picture (env_map.rs EYE_GLINT_TEXTURE), bound in the mask's slot, at
+// `uv` with the change of `uv` across a pixel: a far eye reads a small level and does not flicker.
+@if(NVF_EYE_GLINT && !NIF_SURFACE_BLEND) fn eye_glint_texel(instance_index: u32, uv: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>) -> vec3<f32> {
+    @if(BINDLESS) let i = nif_indices[material_slot(instance_index)];
+    @if(BINDLESS) return textureSampleGrad(bindless_textures_2d[i.env_mask], bindless_samplers_filtering[i.env_sampler], uv, dx, dy).rgb;
+    @if(!BINDLESS) return textureSampleGrad(env_mask, env_sampler, uv, dx, dy).rgb;
+}
+
 // The size of the FaceGen offset image.
 fn facegen_size(instance_index: u32) -> vec2<u32> {
     @if(BINDLESS) return textureDimensions(bindless_textures_2d[nif_indices[material_slot(instance_index)].facegen_offset]);
