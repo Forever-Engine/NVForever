@@ -1,0 +1,12 @@
+[[scenario]]
+name = "codemod-hold-fire"
+source = "[design] A person whose fire a code mod holds does not fight, and does once let go (docs/codemods/api-0.4.md, Holding fire)."
+areas = ["codemod", "combat"]
+paths = ["crates/fnv-game/src/hold_fire.rs", "tools/smoke/fixtures/codemod-hold-fire/**"]
+args = ["--cell", "Goodsprings", "--pos=-68375,4800,8700", "--heading", "0", "--play", "--hour", "12", "--no-voice", "--codemod", "{repo}/tools/smoke/fixtures/codemod-hold-fire"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "1" }
+run_seconds = 20
+expect = [
+  { text = "codemod[hold-fire]: fights while held: false, after: true", count = 1 },
+]
+forbid = ["codemod[hold-fire]: init failed", "codemod[hold-fire]: gameplay stopped"]

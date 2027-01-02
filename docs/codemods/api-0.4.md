@@ -711,3 +711,26 @@ is not reported. Both files must be game sound paths under
 when it ends. Omit it to follow the game programme. Sources are local,
 expire on travel or unload and are never saved. The host returns `nil, err`
 for rejected requests. Malformed Luau arguments can raise a script error.
+
+## Holding fire
+
+`script.call("SetHoldFire", actor, { ... })` (`game.write`) keeps an actor out of any fight until
+the mod lets it go. Each running mod holds its own, up to 64. They are free again when the mod is
+disabled, unloaded or fails, and no save has them: a loaded game starts with nobody held. With no
+mod asking, everything is as in the game. [design]
+
+```luau
+script.call("SetHoldFire", actor, { 1, 1, { form = target }, 400 }) -- hold, sneak, target, unseen
+script.call("SetHoldFire", actor, { 0 })
+```
+
+- **hold**: a living person or creature, no player, starts no fight and leaves the one it is in, as
+  with `SetCombatDisabled`; others may still attack it. Letting go is never refused. Its
+  aggression, packages and orders are not touched.
+- **sneak** (optional): it goes crouched.
+- **target** (optional): it has its weapon out, and turns to the target where an order of
+  `ai_patrols` has it stand.
+- **unseen** (optional): nobody farther away than that many units notices it, except the player and
+  whoever already fights; 0 or left out, it is noticed as anyone.
+
+In co-op the host's game decides over people and creatures: call it there.

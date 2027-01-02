@@ -3815,6 +3815,8 @@ mod phase3f_tests;
 #[cfg(test)]
 mod phase3g_tests;
 #[cfg(test)]
+mod hold_fire_tests;
+#[cfg(test)]
 mod phase3h_tests;
 #[cfg(test)]
 mod phase4a_tests;

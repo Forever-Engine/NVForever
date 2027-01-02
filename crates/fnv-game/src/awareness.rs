@@ -1469,9 +1469,10 @@ impl Game<'_> {
     /// Whether `SetCombatDisabled 1` keeps `r` out of combat: the actor never enters
     /// combat with other actors (though others may still attack it, and UseWeapon /
     /// Use Weapon packages still work); reset on every load [documented: GECK wiki
-    /// SetCombatDisabled].
+    /// SetCombatDisabled]. A code mod's SetHoldFire counts the same while the mod holds it
+    /// (`crate::hold_fire`) [design].
     pub fn combat_disabled(&self, r: FormId) -> bool {
-        self.gaps.combat_disabled.contains(&r)
+        self.gaps.combat_disabled.contains(&r) || self.gaps.hold_fire.holds(r)
     }
 
     /// The rule of [`Game::hostile_to`], read-only: `aggression` gives an actor's
@@ -3732,8 +3733,10 @@ impl Game<'_> {
     ///
     /// Not yet while the target a script's StartCombat gave it is still to come: the weapon
     /// follows the target [observed: #10064, out about 1.4 s after it in 25 runs].
+    ///
+    /// Out too while it holds its fire on someone for a code mod (`crate::hold_fire`) [design].
     pub fn draws_weapon(&self, actor: FormId) -> bool {
-        self.is_alerted(actor) || (self.alert_stance(actor) && !self.awaits_target(actor)) || self.warning_to(actor).is_some()
+        self.is_alerted(actor) || (self.alert_stance(actor) && !self.awaits_target(actor)) || self.warning_to(actor).is_some() || self.gaps.hold_fire.target(actor).is_some()
     }
 
     fn player_pos(&self) -> Option<[f32; 3]> {

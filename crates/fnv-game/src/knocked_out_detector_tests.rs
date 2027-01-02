@@ -14,12 +14,14 @@ use serde_json::Value as Json;
 
 const NPC_BASE: u32 = 0x100;
 const NPC_REF: u32 = 0x101;
+const OTHER_REF: u32 = 0x102;
 const CELL: u32 = 0x400;
 
 fn game_fixture() -> (GameData, FormStore, RefTable) {
     let npc = record(b"NPC_", 0, NPC_BASE, &[sub(b"EDID", z("GuardNpc"))]);
     let cell = record(b"CELL", 0, CELL, &[sub(b"EDID", z("TestCell")), sub(b"DATA", vec![1])]);
-    let achr = record(b"ACHR", 0, NPC_REF, &[sub(b"EDID", z("GuardRef")), sub(b"NAME", u32s(&[NPC_BASE])), sub(b"DATA", vec![0; 24])]);
+    let placed = |id, name| record(b"ACHR", 0, id, &[sub(b"EDID", z(name)), sub(b"NAME", u32s(&[NPC_BASE])), sub(b"DATA", vec![0; 24])]);
+    let achr = [placed(NPC_REF, "GuardRef"), placed(OTHER_REF, "OtherRef")].concat();
     let bytes = [
         tes4(),
         top(b"NPC_", &[record(b"NPC_", 0, 0x7, &[sub(b"EDID", z("Player"))]), npc].concat()),
@@ -117,4 +119,30 @@ fn a_knocked_down_player_keeps_its_own_detections() {
     let s = Settings::read(&g);
     let (d, _) = g.detect(&s, me, npc, &in_plain_view());
     assert_eq!(d.band, Band::Detected);
+}
+
+/// A code mod's actor that holds its fire unseen (`crate::hold_fire`), through the engine's
+/// own measurement.
+#[test]
+fn an_actor_held_unseen_is_not_noticed_from_farther_than_asked() {
+    let (data, forms, refs) = game_fixture();
+    let world = World::new(&forms, &refs, SimConfig::default());
+    let mut g = Game::new(&data, world, GameConfig { strict: true, ..GameConfig::default() });
+    let (npc, other) = (FormId(NPC_REF), FormId(OTHER_REF));
+    let s = Settings::read(&g);
+    let far = Situation { distance: 500.0, ..in_plain_view() };
+    let band = |g: &mut Game, at: &Situation| g.detect(&s, npc, other, at).0.band;
+    assert_eq!(band(&mut g, &far), Band::Detected);
+    let hold = |unseen| Some(crate::hold_fire::Hold { unseen, ..Default::default() });
+    g.code_mod_set_hold_fire(1, other, hold(0)).unwrap();
+    assert_eq!(band(&mut g, &far), Band::Detected, "not asked for");
+    g.code_mod_set_hold_fire(1, other, hold(400)).unwrap();
+    assert_eq!(band(&mut g, &far), Band::Hidden);
+    assert_eq!(band(&mut g, &in_plain_view()), Band::Detected, "close by");
+    assert_eq!(band(&mut g, &Situation { detector_alert: true, ..far }), Band::Hidden, "only searching");
+    g.code_mod_purge_boxes(1);
+    assert_eq!(band(&mut g, &far), Band::Detected, "the mod is gone");
+    g.code_mod_set_hold_fire(1, other, hold(400)).unwrap();
+    g.start_combat(npc, FormId::PLAYER_REF);
+    assert_eq!(band(&mut g, &far), Band::Detected, "already fighting");
 }

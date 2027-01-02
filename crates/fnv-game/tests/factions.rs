@@ -4359,3 +4359,27 @@ fn a_seated_actors_target_waits_until_it_has_stood_up() {
     g.tick();
     assert_eq!(g.combat_target_of(own), Some(player), "hit while seated");
 }
+
+/// SetHoldFire of a code mod (`fnv_game::hold_fire`): out of any fight while the mod holds it,
+/// though others may fight it; crouched and with its weapon out as asked; as before afterwards.
+#[test]
+fn an_actor_a_code_mod_has_hold_its_fire_starts_no_fight_until_let_go() {
+    use fnv_game::hold_fire::Hold;
+    let f = fixture();
+    let mut g = game(&f);
+    let (bandit, own, player) = (FormId(BANDIT_REF), FormId(OWN_REF), FormId::PLAYER_REF);
+    assert!(g.code_mod_set_hold_fire(1, player, Some(Hold::default())).is_err(), "never a player");
+    assert!(!g.sneaks(bandit) && !g.draws_weapon(bandit));
+
+    g.code_mod_set_hold_fire(1, bandit, Some(Hold { sneak: true, target: Some(own), unseen: 0 })).unwrap();
+    assert!(g.sneaks(bandit) && g.draws_weapon(bandit));
+    g.start_combat(bandit, player);
+    assert_eq!(g.awareness.state(bandit), State::Normal);
+    g.start_combat(own, bandit);
+    assert_eq!(g.combat_target_of(own), Some(bandit), "it can still be attacked");
+
+    g.code_mod_purge_boxes(1);
+    assert!(!g.sneaks(bandit) && !g.draws_weapon(bandit));
+    g.start_combat(bandit, player);
+    assert_eq!(g.awareness.state(bandit), State::Combat);
+}

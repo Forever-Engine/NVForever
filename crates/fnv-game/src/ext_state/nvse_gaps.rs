@@ -28,6 +28,8 @@ pub struct GapsState {
     pub hidden_slots: HashSet<u32>,
     /// References whose activation SetInteractionDisabled turned off.
     pub interaction_disabled: HashSet<FormId>,
+    /// SetHoldFire, by the mod's instance.
+    pub hold_fire: crate::hold_fire::HoldFire,
     /// SetNthEffectBase's bases: (item, effect index).
     pub effect_bases: HashMap<(FormId, usize), FormId>,
     /// Actors whose special idle scripts stopped (StopIdle, ForceStopIdle), for the

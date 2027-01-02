@@ -6314,6 +6314,10 @@ impl Ai {
             a.walker.follower = None;
             a.walker.moving = false;
             a.activity = Activity::Staying;
+            // Holding its fire on someone (`fnv_game::hold_fire`), it turns to them.
+            if let Some(there) = game.gaps.hold_fire.target(actor).and_then(|t| goal::place_of_ref(game, t)) {
+                self.turn_to(game, actor, there, Some(dt));
+            }
         }
         if keep {
             self.codemod_directives.insert(actor, directive);
