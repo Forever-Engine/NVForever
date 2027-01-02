@@ -177,6 +177,24 @@ pub(crate) fn is_nif_asset_path(path: &str) -> bool {
     path.trim().to_ascii_lowercase().ends_with(".nif")
 }
 
+/// Whether `path` requests a game-data `.nif` model (`game:/...nif`, `meshes/...nif`,
+/// `meshes\...nif`, or `data/meshes/...nif` / `data\meshes\...nif`), excluding legacy
+/// package paths under `assets/...nif` so validated API `< 0.4.1` mods still reach the
+/// existing compatibility fallback box in content and vehicle rendering while missing or
+/// malformed game `.nif` paths fail strictly.
+pub(crate) fn is_game_nif_asset_path(path: &str) -> bool {
+    let trimmed = path.trim();
+    if !is_nif_asset_path(trimmed) {
+        return false;
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    lower.starts_with("game:/")
+        || lower.starts_with("meshes/")
+        || lower.starts_with("meshes\\")
+        || lower.starts_with("data/meshes/")
+        || lower.starts_with("data\\meshes\\")
+}
+
 /// Spawn an already-prepared [`PreparedModel`] under a Bevy Y-up `root_transform`,
 /// inserting a `game_to_bevy()` (`Rx(-90°)`) frame child so Z-up NIF geometry
 /// stands upright, preserving the `NiNode` hierarchy and `hidden_at_rest` shapes
@@ -451,6 +469,32 @@ pub struct CodemodContentState {
     runtime_entities: BTreeMap<u32, (ModelVisualEntry, Entity)>,
     /// Active layered model swaps keyed by `ref_id`: `(swap, spawned_glb_entity, hidden_originals)`.
     swapped_refs: BTreeMap<u32, (FormModelSwap, Entity, Vec<Entity>)>,
+    /// Failed `.nif` runtime world-object loads keyed by `ref_id` -> `model_asset`,
+    /// avoiding repeated retry/warning logs until the ref is retired or its path changes.
+    failed_runtime_nifs: BTreeMap<u32, String>,
+    /// Failed `.nif` model swaps keyed by `ref_id` -> `FormModelSwap`,
+    /// avoiding repeated retry/warning logs until the swap changes or is unregistered.
+    failed_swaps: BTreeMap<u32, FormModelSwap>,
+}
+
+impl CodemodContentState {
+    fn should_skip_failed_runtime_nif(&self, ref_id: u32, model_asset: &str) -> bool {
+        self.failed_runtime_nifs
+            .get(&ref_id)
+            .is_some_and(|failed| failed == model_asset)
+    }
+
+    fn record_failed_runtime_nif(&mut self, ref_id: u32, model_asset: String) {
+        self.failed_runtime_nifs.insert(ref_id, model_asset);
+    }
+
+    fn should_skip_failed_swap(&self, ref_id: u32, swap: &FormModelSwap) -> bool {
+        self.failed_swaps.get(&ref_id) == Some(swap)
+    }
+
+    fn record_failed_swap(&mut self, ref_id: u32, swap: FormModelSwap) {
+        self.failed_swaps.insert(ref_id, swap);
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -493,7 +537,7 @@ fn spawn_model_entity(
         }
         return Some(e.id());
     }
-    if is_nif_asset_path(model_asset) {
+    if is_game_nif_asset_path(model_asset) {
         return match spawn_game_nif(
             commands,
             assets,
@@ -626,6 +670,9 @@ pub fn drive_codemod_content(
     // 2. Sync runtime world objects (`define-world-object` + `spawn-world-ref`).
     if epoch_changed {
         let wanted = bridge2c.runtime_visuals_snapshot();
+        state.failed_runtime_nifs.retain(|id, asset| {
+            wanted.get(id).is_some_and(|entry| entry.model_asset == *asset)
+        });
         // Despawn retired runtime visuals.
         let retired: Vec<u32> = state
             .runtime_entities
@@ -640,7 +687,9 @@ pub fn drive_codemod_content(
         }
         // Spawn new runtime visuals upright (`space::view_rotation`).
         for (ref_id, entry) in wanted {
-            if state.runtime_entities.contains_key(&ref_id) {
+            if state.runtime_entities.contains_key(&ref_id)
+                || state.should_skip_failed_runtime_nif(ref_id, &entry.model_asset)
+            {
                 continue;
             }
             let pos = space::to_bevy(entry.position);
@@ -668,7 +717,10 @@ pub fn drive_codemod_content(
                 transform,
                 Some(ref_id),
             ) {
+                state.failed_runtime_nifs.remove(&ref_id);
                 state.runtime_entities.insert(ref_id, (entry, entity));
+            } else if is_game_nif_asset_path(&entry.model_asset) {
+                state.record_failed_runtime_nif(ref_id, entry.model_asset);
             }
         }
         state.last_epoch = epoch;
@@ -678,9 +730,16 @@ pub fn drive_codemod_content(
     let Some(sim) = sim else {
         return;
     };
-    if swaps.is_empty() && state.swapped_refs.is_empty() {
+    if swaps.is_empty() && state.swapped_refs.is_empty() && state.failed_swaps.is_empty() {
         return;
     }
+
+    // Forget failed swaps that were changed or unregistered.
+    state.failed_swaps.retain(|&ref_id, failed_swap| {
+        sim.base_of(ref_id)
+            .and_then(|b| swaps.get(&b.0))
+            .is_some_and(|current| current == &*failed_swap)
+    });
 
     // Restore any refs whose base form no longer has an active model swap, whose swap changed,
     // or whose original `RefVisual` entities have all been despawned (e.g. cell unload).
@@ -722,6 +781,9 @@ pub fn drive_codemod_content(
         let Some(swap) = swaps.get(&base.0) else {
             continue;
         };
+        if state.should_skip_failed_swap(rv.0, swap) {
+            continue;
+        }
         let (scale, rot, trans) = safe_decompose_transform(gt);
         candidates
             .entry(rv.0)
@@ -750,8 +812,12 @@ pub fn drive_codemod_content(
             transform,
             None,
         ) else {
+            if is_game_nif_asset_path(&swap.model_asset) {
+                state.record_failed_swap(ref_id, swap);
+            }
             continue;
         };
+        state.failed_swaps.remove(&ref_id);
         for &orig in &originals {
             if let Ok((_, _, _, mut vis)) = ref_visuals.get_mut(orig) {
                 *vis = Visibility::Hidden;
@@ -1015,5 +1081,102 @@ mod tests {
         assert_eq!(app.world().get::<Mesh3d>(hidden_e).unwrap().0.id(), hid_mesh.id());
         assert_eq!(app.world().get::<Visibility>(hidden_e), Some(&Visibility::Hidden));
         assert_eq!(app.world().get::<RenderLayers>(hidden_e), Some(&layer));
+    }
+
+    #[test]
+    fn failed_nif_loads_are_remembered_and_cleared_on_change() {
+        let mut state = CodemodContentState::default();
+        let ref_id = 0x0012_3456;
+        let path_a = "game:/meshes/missing_a.nif";
+        let path_b = "game:/meshes/missing_b.nif";
+
+        // Runtime visual failure tracking.
+        assert!(!state.should_skip_failed_runtime_nif(ref_id, path_a));
+        state.record_failed_runtime_nif(ref_id, path_a.into());
+        assert!(state.should_skip_failed_runtime_nif(ref_id, path_a));
+        assert!(!state.should_skip_failed_runtime_nif(ref_id, path_b));
+        state
+            .failed_runtime_nifs
+            .retain(|id, asset| *id == ref_id && asset == path_b);
+        assert!(!state.should_skip_failed_runtime_nif(ref_id, path_a));
+
+        // Layered model-swap failure tracking.
+        let swap_a = FormModelSwap {
+            mod_id: "mod-a".into(),
+            model_asset: path_a.into(),
+        };
+        let swap_b = FormModelSwap {
+            mod_id: "mod-a".into(),
+            model_asset: path_b.into(),
+        };
+        assert!(!state.should_skip_failed_swap(ref_id, &swap_a));
+        state.record_failed_swap(ref_id, swap_a.clone());
+        assert!(state.should_skip_failed_swap(ref_id, &swap_a));
+        assert!(!state.should_skip_failed_swap(ref_id, &swap_b));
+        state
+            .failed_swaps
+            .retain(|&id, failed| id == ref_id && *failed == swap_b);
+        assert!(!state.should_skip_failed_swap(ref_id, &swap_a));
+    }
+
+    #[test]
+    fn legacy_package_nif_uses_fallback_box_while_broken_game_nif_fails_strictly() {
+        use bevy::ecs::system::RunSystemOnce;
+
+        let mut app = App::new();
+        app.init_resource::<Assets<Mesh>>()
+            .init_resource::<Assets<StandardMaterial>>()
+            .init_resource::<Assets<Image>>();
+
+        let (legacy_pkg, broken_game) = app
+            .world_mut()
+            .run_system_once(
+                |mut commands: Commands,
+                 nif_ctx: CodemodNifCtx,
+                 mut materials: ResMut<Assets<StandardMaterial>>| {
+                    let mut assets = nif_ctx.into_assets();
+                    let legacy = spawn_model_entity(
+                        &mut commands,
+                        &mut assets,
+                        &mut materials,
+                        None,
+                        None,
+                        None,
+                        "legacy-mod",
+                        "assets/meshes/legacy_prop.nif",
+                        Transform::IDENTITY,
+                        Some(0x1111),
+                    );
+                    let broken = spawn_model_entity(
+                        &mut commands,
+                        &mut assets,
+                        &mut materials,
+                        None,
+                        None,
+                        None,
+                        "game-mod",
+                        "game:/../escape.nif",
+                        Transform::IDENTITY,
+                        Some(0x2222),
+                    );
+                    (legacy, broken)
+                },
+            )
+            .unwrap();
+
+        assert!(
+            legacy_pkg.is_some(),
+            "legacy package assets/*.nif must fall through to the compatibility fallback box"
+        );
+        assert!(
+            broken_game.is_none(),
+            "malformed game:/ .nif must fail strictly without a fallback box"
+        );
+        let mesh_count = app
+            .world_mut()
+            .query::<&Mesh3d>()
+            .iter(app.world())
+            .count();
+        assert_eq!(mesh_count, 1, "only legacy package assets/*.nif spawns a fallback box");
     }
 }

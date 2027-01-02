@@ -732,9 +732,14 @@ pub fn with_asset_api<R>(api: crate::ApiVersion, validate: impl FnOnce() -> R) -
     validate()
 }
 
+/// Returns the manifest API set by [`with_asset_api`], if any.
+pub(crate) fn current_asset_api() -> Option<crate::ApiVersion> {
+    ASSET_API.with(std::cell::Cell::get)
+}
+
 /// [`require_game_asset_api`] against the API set by [`with_asset_api`], if any.
 pub(crate) fn require_scoped_game_asset_api(path: &str) -> Result<(), String> {
-    match ASSET_API.with(std::cell::Cell::get) {
+    match current_asset_api() {
         Some(api) => require_game_asset_api(path, api),
         None => Ok(()),
     }

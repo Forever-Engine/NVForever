@@ -985,6 +985,15 @@ struct LiveV04Chunk {
     spec: nvf_codemods::codemods::host_api::phase4c_world::StaticChunkSpec,
     entity: Option<Entity>,
     collider_id: Option<u32>,
+    /// Remembers a failed visual `.nif` asset path so missing DLC models are not
+    /// retried and warned every frame while inside `stream_radius`.
+    failed_visual_asset: Option<String>,
+}
+
+impl LiveV04Chunk {
+    fn should_skip_failed_visual(&self) -> bool {
+        self.failed_visual_asset.as_deref() == Some(self.spec.visual_asset.as_str())
+    }
 }
 
 struct LiveV04Heightfield {
@@ -1281,6 +1290,7 @@ fn sync_world_v04_streaming_and_lighting(
                         spec,
                         entity: None,
                         collider_id: None,
+                        failed_visual_asset: None,
                     },
                 );
             }
@@ -1392,7 +1402,11 @@ fn sync_world_v04_streaming_and_lighting(
                                 spawned_any = true;
                             }
                             Err(err) => {
-                                warn!("world-builder: failed to load batch NIF {:?}: {err}", spec.asset);
+                                warn!(
+                                    "world-builder: failed to load batch NIF {:?}: {err}",
+                                    spec.asset
+                                );
+                                break;
                             }
                         }
                     } else if let Ok(parsed) = load_mod_gltf(limits, p2a_ref, &owner.mod_id, &spec.asset, None) {
@@ -1511,7 +1525,7 @@ fn sync_world_v04_streaming_and_lighting(
     let mut nearest_chunk: Option<(f32, String)> = None;
     let chunk_tokens: Vec<_> = runtime.chunks.keys().copied().collect();
     for token in chunk_tokens {
-        let (owner_mod, spec, is_loaded, existing_entity, existing_collider) = {
+        let (owner_mod, spec, is_loaded, existing_entity, existing_collider, skip_failed_nif) = {
             let Some(c) = runtime.chunks.get(&token) else {
                 continue;
             };
@@ -1521,6 +1535,7 @@ fn sync_world_v04_streaming_and_lighting(
                 c.entity.is_some(),
                 c.entity,
                 c.collider_id,
+                c.should_skip_failed_visual(),
             )
         };
         let place_matches =
@@ -1533,7 +1548,7 @@ fn sync_world_v04_streaming_and_lighting(
             if nearest_chunk.as_ref().is_none_or(|(d, _)| dist < *d) {
                 nearest_chunk = Some((dist, spec.chunk_key.clone()));
             }
-            if !is_loaded {
+            if !is_loaded && !skip_failed_nif {
                 if let Some(p2a_ref) = p2a.as_deref() {
                     let xform =
                         game_to_bevy_transform(spec.position, spec.rotation_deg, spec.scale);
@@ -1548,12 +1563,18 @@ fn sync_world_v04_streaming_and_lighting(
                             None,
                         ) {
                             Ok((e, _)) => {
+                                if let Some(c) = runtime.chunks.get_mut(&token) {
+                                    c.failed_visual_asset = None;
+                                }
                                 commands
                                     .entity(e)
                                     .insert(crate::place_layers::InCurrentPlace);
                                 Some(e)
                             }
                             Err(err) => {
+                                if let Some(c) = runtime.chunks.get_mut(&token) {
+                                    c.failed_visual_asset = Some(spec.visual_asset.clone());
+                                }
                                 warn!(
                                     "world-builder: failed to load chunk visual NIF {:?}: {err}",
                                     spec.visual_asset
@@ -2512,5 +2533,37 @@ mod tests {
             .iter(app.world())
             .count();
         assert_eq!(mesh_count, 0, "missing shell NIF must not spawn a placeholder");
+    }
+
+    #[test]
+    fn chunk_remembers_failed_visual_nif_until_spec_changes() {
+        use nvf_codemods::codemods::host_api::modifiers::InstanceGeneration;
+        use nvf_codemods::codemods::host_api::phase4c_world::StaticChunkSpec;
+
+        let spec = StaticChunkSpec {
+            world_key: "w".into(),
+            cell_key: "c".into(),
+            chunk_key: "k".into(),
+            placement_key: "p".into(),
+            visual_asset: "game:/meshes/missing_a.nif".into(),
+            collision_asset: None,
+            position: [0.0; 3],
+            rotation_deg: [0.0; 3],
+            scale: 1.0,
+            stream_radius: 500.0,
+        };
+        let mut chunk = LiveV04Chunk {
+            owner_mod: "m".into(),
+            owner_gen: InstanceGeneration::default(),
+            spec,
+            entity: None,
+            collider_id: None,
+            failed_visual_asset: None,
+        };
+        assert!(!chunk.should_skip_failed_visual());
+        chunk.failed_visual_asset = Some(chunk.spec.visual_asset.clone());
+        assert!(chunk.should_skip_failed_visual());
+        chunk.spec.visual_asset = "game:/meshes/missing_b.nif".into();
+        assert!(!chunk.should_skip_failed_visual());
     }
 }

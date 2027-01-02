@@ -77,7 +77,8 @@ pub const MAX_ARMOR_RATING: f32 = 1000.0;
 pub const MAX_WEIGHT: f32 = 10_000.0;
 pub const MAX_LIGHT_RADIUS: f32 = 20_000.0;
 
-/// Allowed package model extensions under `assets/` (leading dots required).
+/// Allowed package model extensions under `assets/` (leading dots required) from API `0.4.1` on.
+/// API `< 0.4.1` preserves legacy acceptance of `assets/...nif` (with a warning);
 /// `game:/` paths additionally accept `.nif` on `api >= 0.4.1` (#8779), and
 /// legacy bare `meshes\...nif` / `meshes/...nif` paths remain accepted below.
 pub const MODEL_ASSET_EXTS: &[&str] = &[".glb", ".gltf"];
@@ -615,9 +616,36 @@ pub fn validate_optional_model_path(model: Option<&str>) -> Result<(), String> {
             }
             return Ok(());
         }
+        // Backward compatibility: keep accepting package `assets/...nif` below API 0.4.1
+        // (with a warning) while refusing it from API 0.4.1 on to match the renderer (#8779).
+        let allow_legacy_pkg_nif = crate::phase2a::current_asset_api()
+            .is_none_or(|api| api < crate::ApiVersion::V041);
+        if allow_legacy_pkg_nif && lower.starts_with("assets/") && lower.ends_with(".nif") {
+            let res = validate_asset_path(path, &[".nif"], false, "model");
+            if res.is_ok() {
+                tracing::warn!(
+                    "codemod: package `.nif` model `{path}` is deprecated and rejected from API 0.4.1 on (#8779)"
+                );
+            }
+            return res;
+        }
         validate_model_asset_path(path, MODEL_ASSET_EXTS, true, "model")?;
     }
     Ok(())
+}
+
+/// Reject `game:/...nif` on item kinds whose renderer does not draw them yet (#8779),
+/// then delegate to [`validate_optional_model_path`].
+fn validate_unrendered_item_model_path(model: Option<&str>, kind: &str) -> Result<(), String> {
+    if let Some(path) = model {
+        if crate::phase2a::is_game_asset_path(path) && path.to_ascii_lowercase().ends_with(".nif")
+        {
+            return Err(format!(
+                "game:/ .nif models are not loaded yet for {kind} forms (use a glTF asset; see #8779): `{path}`"
+            ));
+        }
+    }
+    validate_optional_model_path(model)
 }
 
 pub fn validate_optional_audio_path(audio: Option<&str>) -> Result<(), String> {
@@ -635,7 +663,7 @@ pub fn validate_runtime_form_spec(spec: &RuntimeFormSpec) -> Result<(), String> 
     }
     match spec {
         RuntimeFormSpec::Weapon(d) => {
-            validate_optional_model_path(d.model.as_deref())?;
+            validate_unrendered_item_model_path(d.model.as_deref(), "weapon")?;
             if d.ammo == Some(0) {
                 return Err("weapon ammo must be non-zero when provided".to_string());
             }
@@ -664,7 +692,7 @@ pub fn validate_runtime_form_spec(spec: &RuntimeFormSpec) -> Result<(), String> 
             }
         }
         RuntimeFormSpec::Armor(d) => {
-            validate_optional_model_path(d.model.as_deref())?;
+            validate_unrendered_item_model_path(d.model.as_deref(), "armor")?;
             if let Some(v) = d.dt {
                 validate_range(v, 0.0, MAX_ARMOR_RATING, "dt")?;
             }
@@ -676,7 +704,7 @@ pub fn validate_runtime_form_spec(spec: &RuntimeFormSpec) -> Result<(), String> 
             }
         }
         RuntimeFormSpec::Consumable(d) => {
-            validate_optional_model_path(d.model.as_deref())?;
+            validate_unrendered_item_model_path(d.model.as_deref(), "consumable")?;
             if let Some(v) = d.heal_hp {
                 validate_range(v, -10_000.0, 10_000.0, "heal_hp")?;
             }
@@ -685,7 +713,7 @@ pub fn validate_runtime_form_spec(spec: &RuntimeFormSpec) -> Result<(), String> 
             }
         }
         RuntimeFormSpec::Misc(d) => {
-            validate_optional_model_path(d.model.as_deref())?;
+            validate_unrendered_item_model_path(d.model.as_deref(), "misc")?;
             if let Some(v) = d.weight {
                 validate_range(v, 0.0, MAX_WEIGHT, "weight")?;
             }

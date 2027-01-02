@@ -3,7 +3,9 @@
 
 use crate::modifiers::OwnerScope;
 use crate::owned_handles::HandleToken;
-use crate::phase2a::{validate_finite, validate_model_asset_path, validate_vec3};
+use crate::phase2a::{
+    validate_asset_path, validate_finite, validate_model_asset_path, validate_vec3,
+};
 use crate::ScopeEvent;
 
 /// Dedicated synthetic FormID range for persistent vehicle trunk containers
@@ -522,10 +524,21 @@ pub fn validate_vehicle_spec(spec: &VehicleSpec) -> Result<(), String> {
     if spec.name.bytes().any(|b| b < 0x20 || b == 0x7f) {
         return Err("vehicle name contains control characters".into());
     }
-    // Package `assets/...` allows `.glb`/`.gltf` (plus `procedural:*`); `game:/...`
-    // additionally allows `.nif` on `api >= 0.4.1` (#8779). Package `.nif` is refused
-    // to match `codemod_content::nif_vfs_path`.
-    validate_model_asset_path(&spec.asset, &[".glb", ".gltf"], true, "asset")?;
+    // Package `assets/...` allows `.glb`/`.gltf` (plus `procedural:*`) from API `0.4.1` on;
+    // below API `0.4.1` preserve legacy `assets/...nif` acceptance with a warning (#8779).
+    // `game:/...` additionally allows `.nif` on `api >= 0.4.1`.
+    let lower_asset = spec.asset.to_ascii_lowercase();
+    let allow_legacy_pkg_nif = crate::phase2a::current_asset_api()
+        .is_none_or(|api| api < crate::ApiVersion::V041);
+    if allow_legacy_pkg_nif && lower_asset.starts_with("assets/") && lower_asset.ends_with(".nif") {
+        validate_asset_path(&spec.asset, &[".nif"], false, "asset")?;
+        tracing::warn!(
+            "codemod: package `.nif` vehicle asset `{}` is deprecated and rejected from API 0.4.1 on (#8779)",
+            spec.asset
+        );
+    } else {
+        validate_model_asset_path(&spec.asset, &[".glb", ".gltf"], true, "asset")?;
+    }
     validate_finite(spec.mass, "mass")?;
     if !(10.0..=100_000.0).contains(&spec.mass) {
         return Err("vehicle mass must be in 10..=100000 kg".into());
@@ -793,6 +806,17 @@ mod tests {
         }
         let r = with_asset_api(V041, || validate_vehicle_spec(&nif_spec));
         assert!(r.as_ref().err().is_none_or(|e| !e.contains("asset") && !e.contains("0.4.1")), "{r:?}");
+        // Package `assets/...nif` stays accepted below API 0.4.1 and is refused on 0.4.1.
+        let pkg_nif = vehicle_with_asset("assets/m/car.nif");
+        for old in [V02, V03, V031, V04] {
+            let r = with_asset_api(old, || validate_vehicle_spec(&pkg_nif));
+            assert!(
+                r.as_ref().err().is_none_or(|e| !e.contains("asset")),
+                "legacy assets/*.nif must be accepted on {old:?}: {r:?}"
+            );
+        }
+        assert!(with_asset_api(V041, || validate_vehicle_spec(&pkg_nif)).is_err());
+
         for bad in [
             "assets/m/car.nif",
             "meshes/v/car.nif",

@@ -823,10 +823,92 @@ fn phase2c_gates_game_nif_models_on_api_041_and_refuses_package_nifs() {
             "expected rejection for {bad:?}"
         );
     }
+    // Package `assets/...nif` stays accepted below API 0.4.1 for backward compatibility.
+    for old in [V02, V03, V031, V04] {
+        assert!(
+            with_asset_api(old, || validate_optional_model_path(Some("assets/meshes/crate.nif")))
+                .is_ok(),
+            "expected legacy assets/*.nif acceptance on {old:?}"
+        );
+    }
     assert!(validate_optional_model_path(Some("meshes\\clutter\\crate01.nif")).is_ok());
     assert!(validate_optional_model_path(Some("meshes/clutter/crate01.nif")).is_ok());
     assert!(validate_optional_model_path(Some("game:/meshes/clutter/crate01.glb")).is_ok());
     assert!(validate_optional_model_path(Some("assets/m/crate.glb")).is_ok());
+
+    // Unrendered item kinds keep refusing `game:/...nif` on API 0.4.1; WorldObject accepts it.
+    use crate::phase2c::{
+        validate_runtime_form_spec, ArmorDef, ConsumableDef, MiscDef, RuntimeFormSpec, WeaponDef,
+        WorldObjectDef, WorldObjectKind,
+    };
+    let game_nif = Some("game:/meshes/synthetic_prop.nif".to_string());
+    for (kind, spec) in [
+        (
+            "weapon",
+            RuntimeFormSpec::Weapon(WeaponDef {
+                key: "w".into(),
+                clone_from: None,
+                name: "W".into(),
+                model: game_nif.clone(),
+                damage: None,
+                fire_rate: None,
+                spread: None,
+                clip_size: None,
+                ammo: None,
+                value: None,
+                weight: None,
+            }),
+        ),
+        (
+            "armor",
+            RuntimeFormSpec::Armor(ArmorDef {
+                key: "a".into(),
+                clone_from: None,
+                name: "A".into(),
+                model: game_nif.clone(),
+                dt: None,
+                dr: None,
+                value: None,
+                weight: None,
+            }),
+        ),
+        (
+            "consumable",
+            RuntimeFormSpec::Consumable(ConsumableDef {
+                key: "c".into(),
+                clone_from: None,
+                name: "C".into(),
+                model: game_nif.clone(),
+                heal_hp: None,
+                value: None,
+                weight: None,
+            }),
+        ),
+        (
+            "misc",
+            RuntimeFormSpec::Misc(MiscDef {
+                key: "m".into(),
+                clone_from: None,
+                name: "M".into(),
+                model: game_nif.clone(),
+                value: None,
+                weight: None,
+            }),
+        ),
+    ] {
+        let err = with_asset_api(V041, || validate_runtime_form_spec(&spec)).unwrap_err();
+        assert!(err.contains("#8779"), "{kind}: {err}");
+    }
+    let world_obj = RuntimeFormSpec::WorldObject(WorldObjectDef {
+        key: "wo".into(),
+        clone_from: None,
+        kind: WorldObjectKind::Static,
+        name: "WO".into(),
+        model: game_nif,
+        light_radius: None,
+        light_color: None,
+    });
+    assert!(with_asset_api(V041, || validate_runtime_form_spec(&world_obj)).is_ok());
 }
 
 /// Code Mods 0.4 `content-v04.define-perk-v04` from Luau (#6540): the picture, the

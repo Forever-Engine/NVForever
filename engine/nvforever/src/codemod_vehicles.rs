@@ -243,7 +243,7 @@ pub fn drive_vehicles(
                 }
             }
             let lower = item.asset.to_ascii_lowercase();
-            let is_nif = crate::codemod_content::is_nif_asset_path(&item.asset);
+            let is_nif = crate::codemod_content::is_game_nif_asset_path(&item.asset);
             let (root, parts) = if is_nif {
                 match crate::codemod_content::spawn_game_nif_with_vis(
                     &mut commands,
@@ -783,5 +783,99 @@ mod tests {
             .iter(app.world())
             .count();
         assert_eq!(mesh_count, 0, "no fallback Cuboid mesh may be spawned");
+    }
+
+    #[test]
+    fn legacy_package_nif_vehicle_uses_fallback_box_while_broken_game_nif_fails() {
+        let owner = OwnerScope::new(
+            SessionEpoch(1),
+            "veh-legacy-nif",
+            InstanceGeneration(1),
+            TierKind::Gameplay,
+        );
+        let tok_legacy = HandleToken::new(301).unwrap();
+        let tok_broken = HandleToken::new(302).unwrap();
+        let p2d = Phase2dBridge::new();
+        p2d.apply_actions(&[
+            Phase2dAction::Command {
+                owner: owner.clone(),
+                command: Phase2dCommand::DefineVehicle {
+                    spec: VehicleSpec {
+                        vehicle_key: "legacy_pkg_car".into(),
+                        name: "Legacy Package NIF Vehicle".into(),
+                        asset: "assets/meshes/legacy_car.nif".into(),
+                        drive_kind: DriveKind::Wheeled,
+                        mass: 900.0,
+                        half_extents: [42.0, 84.0, 14.0],
+                        com_offset: [0.0; 3],
+                        wheels: vec![],
+                        seats: vec![],
+                        trunk_capacity: None,
+                        tuning: None,
+                    },
+                },
+            },
+            Phase2dAction::Command {
+                owner: owner.clone(),
+                command: Phase2dCommand::DefineVehicle {
+                    spec: VehicleSpec {
+                        vehicle_key: "broken_game_car".into(),
+                        name: "Broken Game NIF Vehicle".into(),
+                        asset: "game:/../escape.nif".into(),
+                        drive_kind: DriveKind::Wheeled,
+                        mass: 900.0,
+                        half_extents: [42.0, 84.0, 14.0],
+                        com_offset: [0.0; 3],
+                        wheels: vec![],
+                        seats: vec![],
+                        trunk_capacity: None,
+                        tuning: None,
+                    },
+                },
+            },
+            Phase2dAction::Command {
+                owner: owner.clone(),
+                command: Phase2dCommand::SpawnVehicle {
+                    token: tok_legacy,
+                    vehicle_key: "legacy_pkg_car".into(),
+                    pos: [0.0, 0.0, 32.0],
+                    rot: [0.0, 0.0, 0.0, 1.0],
+                },
+            },
+            Phase2dAction::Command {
+                owner,
+                command: Phase2dCommand::SpawnVehicle {
+                    token: tok_broken,
+                    vehicle_key: "broken_game_car".into(),
+                    pos: [200.0, 0.0, 32.0],
+                    rot: [0.0, 0.0, 0.0, 1.0],
+                },
+            },
+        ]);
+
+        let mut app = App::new();
+        app.insert_resource(p2d)
+            .init_resource::<CodemodVehiclesRenderState>()
+            .init_resource::<Assets<Mesh>>()
+            .init_resource::<Assets<StandardMaterial>>()
+            .init_resource::<Assets<Image>>()
+            .add_systems(Update, drive_vehicles);
+        app.update();
+
+        let state = app.world().resource::<CodemodVehiclesRenderState>();
+        assert!(
+            state.vehicles.contains_key(&tok_legacy),
+            "legacy package assets/*.nif vehicle must reach the compatibility fallback box"
+        );
+        assert!(
+            !state.vehicles.contains_key(&tok_broken),
+            "malformed game:/ .nif vehicle must fail strictly without entering rendered state"
+        );
+        let mesh_count = app
+            .world_mut()
+            .query::<&Mesh3d>()
+            .iter(app.world())
+            .count();
+        assert_eq!(mesh_count, 1, "only legacy package assets/*.nif vehicle spawns a fallback box");
     }
 }
