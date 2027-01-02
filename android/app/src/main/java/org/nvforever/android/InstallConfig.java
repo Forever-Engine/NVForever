@@ -31,7 +31,19 @@ final class InstallConfig {
             && root.getName().matches("game-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
             && new java.io.File(root, ".nvf-import").isFile();
     }
+    static boolean isSameCanonicalDir(java.io.File a, java.io.File b) throws IOException {
+        if (a == null || b == null) return false;
+        return a.getCanonicalFile().equals(b.getCanonicalFile());
+    }
     static String updateGamePath(String text, String path) {
+        if (path == null) throw new IllegalArgumentException("Game path must not be null");
+        for (int i = 0; i < path.length(); i++) {
+            char c = path.charAt(i);
+            if (c == '\0' || c == '\r' || c == '\n' || c == '\u000B' || c == '\u000C'
+                    || c == '\u0085' || c == '\u2028' || c == '\u2029') {
+                throw new IllegalArgumentException("Game path contains invalid control or newline character");
+            }
+        }
         StringBuilder out = new StringBuilder();
         boolean game = false, wrote = false, seen = false;
         for (String line : text.split("\\R")) {

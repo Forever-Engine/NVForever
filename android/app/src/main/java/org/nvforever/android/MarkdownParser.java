@@ -1,5 +1,6 @@
 package org.nvforever.android;
 
+import java.net.URI;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -220,6 +221,17 @@ final class MarkdownParser {
         if (text == null || text.isEmpty()) return out;
         StringBuilder plain = new StringBuilder();
         int i = 0, n = text.length();
+        // Monotonically advancing delimiter cursors keep repeated unclosed markers O(n).
+        int nextBacktick = -2;
+        int nextCloseBracket = -2;
+        int nextCloseParen = -2;
+        int nextTripleStar = -2;
+        int nextTripleUnder = -2;
+        int nextDoubleStar = -2;
+        int nextDoubleUnder = -2;
+        int nextDoubleTilde = -2;
+        int nextSingleStar = -2;
+        int nextSingleUnder = -2;
         while (i < n) {
             char c = text.charAt(i);
             if (c == '\\' && i + 1 < n && isEscapable(text.charAt(i + 1))) {
@@ -228,18 +240,20 @@ final class MarkdownParser {
                 continue;
             }
             if (c == '`') {
-                int end = text.indexOf('`', i + 1);
-                if (end > i + 1) {
+                nextBacktick = nextChar(text, nextBacktick, '`', i + 1);
+                if (nextBacktick > i + 1) {
                     flushPlain(out, plain);
-                    out.add(new Span(SpanKind.CODE, text.substring(i + 1, end), null));
-                    i = end + 1;
+                    out.add(new Span(SpanKind.CODE, text.substring(i + 1, nextBacktick), null));
+                    i = nextBacktick + 1;
                     continue;
                 }
             }
             if (c == '[') {
-                int closeBracket = text.indexOf(']', i + 1);
+                nextCloseBracket = nextChar(text, nextCloseBracket, ']', i + 1);
+                int closeBracket = nextCloseBracket;
                 if (closeBracket > i + 1 && closeBracket + 1 < n && text.charAt(closeBracket + 1) == '(') {
-                    int closeParen = text.indexOf(')', closeBracket + 2);
+                    nextCloseParen = nextChar(text, nextCloseParen, ')', closeBracket + 2);
+                    int closeParen = nextCloseParen;
                     if (closeParen > closeBracket + 2) {
                         String label = text.substring(i + 1, closeBracket);
                         String url = text.substring(closeBracket + 2, closeParen).trim();
@@ -254,32 +268,46 @@ final class MarkdownParser {
                     }
                 }
             }
-            if (text.startsWith("***", i) || text.startsWith("___", i)) {
-                String delim = text.substring(i, i + 3);
-                int end = text.indexOf(delim, i + 3);
-                if (end > i + 3) {
+            if (text.startsWith("***", i)) {
+                nextTripleStar = nextSubstring(text, nextTripleStar, "***", i + 3);
+                if (nextTripleStar > i + 3) {
                     flushPlain(out, plain);
-                    out.add(new Span(SpanKind.BOLD_ITALIC, text.substring(i + 3, end), null));
-                    i = end + 3;
+                    out.add(new Span(SpanKind.BOLD_ITALIC, text.substring(i + 3, nextTripleStar), null));
+                    i = nextTripleStar + 3;
+                    continue;
+                }
+            } else if (text.startsWith("___", i)) {
+                nextTripleUnder = nextSubstring(text, nextTripleUnder, "___", i + 3);
+                if (nextTripleUnder > i + 3) {
+                    flushPlain(out, plain);
+                    out.add(new Span(SpanKind.BOLD_ITALIC, text.substring(i + 3, nextTripleUnder), null));
+                    i = nextTripleUnder + 3;
                     continue;
                 }
             }
-            if (text.startsWith("**", i) || text.startsWith("__", i)) {
-                String delim = text.substring(i, i + 2);
-                int end = text.indexOf(delim, i + 2);
-                if (end > i + 2) {
+            if (text.startsWith("**", i)) {
+                nextDoubleStar = nextSubstring(text, nextDoubleStar, "**", i + 2);
+                if (nextDoubleStar > i + 2) {
                     flushPlain(out, plain);
-                    out.add(new Span(SpanKind.BOLD, text.substring(i + 2, end), null));
-                    i = end + 2;
+                    out.add(new Span(SpanKind.BOLD, text.substring(i + 2, nextDoubleStar), null));
+                    i = nextDoubleStar + 2;
+                    continue;
+                }
+            } else if (text.startsWith("__", i)) {
+                nextDoubleUnder = nextSubstring(text, nextDoubleUnder, "__", i + 2);
+                if (nextDoubleUnder > i + 2) {
+                    flushPlain(out, plain);
+                    out.add(new Span(SpanKind.BOLD, text.substring(i + 2, nextDoubleUnder), null));
+                    i = nextDoubleUnder + 2;
                     continue;
                 }
             }
             if (text.startsWith("~~", i)) {
-                int end = text.indexOf("~~", i + 2);
-                if (end > i + 2) {
+                nextDoubleTilde = nextSubstring(text, nextDoubleTilde, "~~", i + 2);
+                if (nextDoubleTilde > i + 2) {
                     flushPlain(out, plain);
-                    out.add(new Span(SpanKind.STRIKE, text.substring(i + 2, end), null));
-                    i = end + 2;
+                    out.add(new Span(SpanKind.STRIKE, text.substring(i + 2, nextDoubleTilde), null));
+                    i = nextDoubleTilde + 2;
                     continue;
                 }
             }
@@ -287,7 +315,14 @@ final class MarkdownParser {
                 // Avoid turning snake_case identifiers into italics.
                 boolean wordBefore = c == '_' && i > 0 && Character.isLetterOrDigit(text.charAt(i - 1));
                 if (!wordBefore) {
-                    int end = findClosingEmphasis(text, c, i + 1);
+                    int end;
+                    if (c == '*') {
+                        nextSingleStar = nextClosingEmphasis(text, nextSingleStar, '*', i + 1);
+                        end = nextSingleStar;
+                    } else {
+                        nextSingleUnder = nextClosingEmphasis(text, nextSingleUnder, '_', i + 1);
+                        end = nextSingleUnder;
+                    }
                     if (end > i + 1) {
                         flushPlain(out, plain);
                         out.add(new Span(SpanKind.ITALIC, text.substring(i + 1, end), null));
@@ -301,6 +336,21 @@ final class MarkdownParser {
         }
         flushPlain(out, plain);
         return out;
+    }
+
+    private static int nextChar(String text, int cached, char target, int from) {
+        if (cached == -1 || cached >= from) return cached;
+        return text.indexOf(target, from);
+    }
+
+    private static int nextSubstring(String text, int cached, String target, int from) {
+        if (cached == -1 || cached >= from) return cached;
+        return text.indexOf(target, from);
+    }
+
+    private static int nextClosingEmphasis(String text, int cached, char marker, int from) {
+        if (cached == -1 || cached >= from) return cached;
+        return findClosingEmphasis(text, marker, from);
     }
 
     private static int findClosingEmphasis(String text, char marker, int start) {
@@ -332,10 +382,15 @@ final class MarkdownParser {
         if (url.length() <= 8) return false;
         for (int i = 0; i < url.length(); i++) {
             char c = url.charAt(i);
-            if (c <= 32 || c == '\\') return false;
+            if (c <= 32 || c == '\\' || c == 0x7f || Character.isISOControl(c)) return false;
         }
-        int slash = url.indexOf('/', 8);
-        String authority = slash < 0 ? url.substring(8) : url.substring(8, slash);
-        return !authority.isEmpty() && authority.indexOf('@') < 0;
+        try {
+            URI uri = URI.create(url);
+            if (!"https".equalsIgnoreCase(uri.getScheme())) return false;
+            String host = uri.getHost();
+            return host != null && !host.isEmpty() && uri.getUserInfo() == null;
+        } catch (IllegalArgumentException e) {
+            return false;
+        }
     }
 }

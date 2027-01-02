@@ -10,6 +10,18 @@ public final class InstallConfigTest {
         require(updated.contains("Path=/new\n") && !updated.contains("/old") && !updated.contains("/duplicate"), "case and duplicate path handling");
         updated = InstallConfig.updateGamePath("[Game]\n; comment\n[Other]\nPath=/keep\n", "/new");
         require(updated.contains("Path=/new\n[Other]\nPath=/keep"), "does not edit other sections");
+        updated = InstallConfig.updateGamePath("[Game]\nPath=/old\n", "/storage/Games/Fallout — Modded 日本語");
+        require(updated.contains("Path=/storage/Games/Fallout — Modded 日本語\n"), "accepts spaces and Unicode in path");
+        boolean rejectedNullPath = false;
+        try { InstallConfig.updateGamePath("", null); } catch (IllegalArgumentException e) { rejectedNullPath = true; }
+        require(rejectedNullPath, "rejects null game path");
+        for (String badPath : new String[]{
+                "/a\0b", "/a\rb", "/a\nb", "/a\u000Bb", "/a\u000Cb", "/a\u0085b", "/a\u2028b", "/a\u2029b"}) {
+            boolean rejected = false;
+            try { InstallConfig.updateGamePath("[Game]\nPath=/old\n", badPath); }
+            catch (IllegalArgumentException e) { rejected = true; }
+            require(rejected, "rejects control or newline character in game path");
+        }
         InstallConfig.checkName("Fallout - Meshes.bsa");
         for (String bad : new String[]{"", ".", "..", "../escape", "a/b", "a\\b", "nul\0tail"}) {
             boolean rejected = false;
@@ -35,6 +47,10 @@ public final class InstallConfigTest {
             java.io.File arbitrary = new java.io.File(temp.toFile(), "Data");
             require(arbitrary.mkdir() && new java.io.File(arbitrary, ".nvf-import").createNewFile(), "creates synthetic foreign directory");
             require(!InstallConfig.ownedImport(temp.toFile(), arbitrary), "protects other marked directories");
+            java.io.File nonCanonical = new java.io.File(new java.io.File(imported, "."), "");
+            require(InstallConfig.isSameCanonicalDir(imported, nonCanonical), "matches canonical equivalent dir");
+            require(!InstallConfig.isSameCanonicalDir(imported, arbitrary), "distinguishes different dirs");
+            require(!InstallConfig.isSameCanonicalDir(imported, null), "handles null dir");
         } finally {
             try (var paths = java.nio.file.Files.walk(temp)) {
                 for (var path : paths.sorted(java.util.Comparator.reverseOrder()).toList()) java.nio.file.Files.delete(path);

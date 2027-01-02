@@ -158,11 +158,12 @@ public final class LauncherActivity extends Activity {
                 for (String required : InstallConfig.REQUIRED) {
                     if (findChild(tree, dataRoot, required) == null) throw new IOException("The selected game is incomplete: missing " + required);
                 }
-                copyDirectory(tree, dataRoot, new File(imported, "Data"), new HashSet<>(), 0);
+                ImportBudget budget = new ImportBudget(ImportBudget.GAME_MAX_ENTRIES, imported);
+                copyDirectory(tree, dataRoot, new File(imported, "Data"), new HashSet<>(), 0, budget);
                 launcher.validateImport(imported.getAbsolutePath());
                 if (child != null) {
                     String ini = findChild(tree, root, "Fallout_default.ini");
-                    if (ini != null) copyFile(tree, ini, new File(imported, "Fallout_default.ini"));
+                    if (ini != null) copyFile(tree, ini, new File(imported, "Fallout_default.ini"), budget);
                 }
                 File home = new File(getFilesDir(), "home");
                 if (!home.isDirectory() && !home.mkdirs()) throw new IOException("Cannot create settings directory");
@@ -198,7 +199,9 @@ public final class LauncherActivity extends Activity {
                 String displayName = InstallConfig.sanitizePickedName(queryOpenableName(uri), "mod.zip");
                 InstallConfig.checkName(displayName);
                 File stagedFile = new File(staging, displayName);
-                copyDocumentUri(uri, stagedFile);
+                ImportBudget budget = new ImportBudget(ImportBudget.MOD_ARCHIVE_MAX_ENTRIES, staging);
+                budget.checkArchiveSize(queryOpenableSize(uri));
+                copyDocumentUri(uri, stagedFile, budget);
                 org.json.JSONObject imported = launcher.importMod(stagedFile.getAbsolutePath(), null);
                 String modName = imported.optString("name", displayName);
                 int pluginCount = imported.optJSONArray("plugins") != null ? imported.optJSONArray("plugins").length() : 0;
@@ -224,7 +227,8 @@ public final class LauncherActivity extends Activity {
                 String folderName = InstallConfig.sanitizePickedName(queryTreeDocumentName(tree, rootId), "Mod");
                 InstallConfig.checkName(folderName);
                 File stagedDir = new File(staging, folderName);
-                copyDirectory(tree, rootId, stagedDir, new HashSet<>(), 0);
+                ImportBudget budget = new ImportBudget(ImportBudget.MOD_MAX_ENTRIES, staging);
+                copyDirectory(tree, rootId, stagedDir, new HashSet<>(), 0, budget);
                 org.json.JSONObject imported = launcher.importMod(stagedDir.getAbsolutePath(), folderName);
                 String modName = imported.optString("name", folderName);
                 int pluginCount = imported.optJSONArray("plugins") != null ? imported.optJSONArray("plugins").length() : 0;
@@ -245,6 +249,15 @@ public final class LauncherActivity extends Activity {
         } catch (RuntimeException ignored) {}
         return null;
     }
+    private long queryOpenableSize(Uri uri) {
+        try (Cursor c = getContentResolver().query(uri, new String[]{android.provider.OpenableColumns.SIZE}, null, null, null)) {
+            if (c != null && c.moveToFirst() && !c.isNull(0)) {
+                long size = c.getLong(0);
+                if (size >= 0) return size;
+            }
+        } catch (RuntimeException ignored) {}
+        return -1L;
+    }
     private String queryTreeDocumentName(Uri tree, String documentId) {
         Uri docUri = DocumentsContract.buildDocumentUriUsingTree(tree, documentId);
         try (Cursor c = getContentResolver().query(docUri, new String[]{DocumentsContract.Document.COLUMN_DISPLAY_NAME}, null, null, null)) {
@@ -252,11 +265,12 @@ public final class LauncherActivity extends Activity {
         } catch (RuntimeException ignored) {}
         return null;
     }
-    private void copyDocumentUri(Uri uri, File target) throws IOException {
+    private void copyDocumentUri(Uri uri, File target, ImportBudget budget) throws IOException {
+        budget.recordEntry();
         try (InputStream in = getContentResolver().openInputStream(uri); FileOutputStream out = new FileOutputStream(target)) {
             if (in == null) throw new IOException("Cannot open " + target.getName());
-            byte[] buffer = new byte[1024 * 1024]; int n;
-            while ((n = in.read(buffer)) != -1) out.write(buffer, 0, n);
+            byte[] buffer = new byte[1024 * 1024];
+            ImportBudget.copyBounded(in, out, buffer, budget);
         }
     }
     private void removeImport(File root) {
@@ -264,7 +278,7 @@ public final class LauncherActivity extends Activity {
             File external = getExternalFilesDir(null);
             if (external == null || !InstallConfig.ownedImport(external, root)) return;
             String active = getSharedPreferences("imports", MODE_PRIVATE).getString("active", "");
-            if (root.getCanonicalPath().equals(active)) return;
+            if (!active.isEmpty() && InstallConfig.isSameCanonicalDir(root, new File(active))) return;
             deleteOwnedTree(root);
         } catch (IOException ignored) { /* An incomplete copy may be removed on app uninstall. */ }
     }
@@ -284,26 +298,30 @@ public final class LauncherActivity extends Activity {
         }
         return null;
     }
-    private void copyDirectory(Uri tree, String id, File target, Set<String> visited, int depth) throws IOException {
+    private void copyDirectory(Uri tree, String id, File target, Set<String> visited, int depth, ImportBudget budget) throws IOException {
         if (depth > 128 || !visited.add(id)) throw new IOException("Recursive document tree refused");
+        budget.recordEntry();
         if (!target.mkdirs()) throw new IOException("Cannot create " + target.getName());
         Uri children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, id);
         try (Cursor c = getContentResolver().query(children, new String[]{DocumentsContract.Document.COLUMN_DOCUMENT_ID, DocumentsContract.Document.COLUMN_DISPLAY_NAME, DocumentsContract.Document.COLUMN_MIME_TYPE}, null, null, null)) {
             if (c == null) throw new IOException("Cannot read a game directory");
             while (c.moveToNext()) {
+                String docId = c.getString(0);
+                if (docId == null) throw new IOException("Missing document identifier");
                 String name = c.getString(1);
                 InstallConfig.checkName(name);
                 File child = new File(target, name);
-                if (DocumentsContract.Document.MIME_TYPE_DIR.equals(c.getString(2))) copyDirectory(tree, c.getString(0), child, visited, depth + 1);
-                else copyFile(tree, c.getString(0), child);
+                if (DocumentsContract.Document.MIME_TYPE_DIR.equals(c.getString(2))) copyDirectory(tree, docId, child, visited, depth + 1, budget);
+                else copyFile(tree, docId, child, budget);
             }
         }
     }
-    private void copyFile(Uri tree, String id, File target) throws IOException {
+    private void copyFile(Uri tree, String id, File target, ImportBudget budget) throws IOException {
+        budget.recordEntry();
         try (InputStream in = getContentResolver().openInputStream(DocumentsContract.buildDocumentUriUsingTree(tree, id)); FileOutputStream out = new FileOutputStream(target)) {
             if (in == null) throw new IOException("Cannot open " + target.getName());
-            byte[] buffer = new byte[1024 * 1024]; int n;
-            while ((n = in.read(buffer)) != -1) out.write(buffer, 0, n);
+            byte[] buffer = new byte[1024 * 1024];
+            ImportBudget.copyBounded(in, out, buffer, budget);
         }
     }
     void prepareAndStart(boolean resume) {
