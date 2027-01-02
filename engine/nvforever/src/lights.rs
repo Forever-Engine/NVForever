@@ -875,6 +875,9 @@ pub struct LightRig {
 #[derive(Component, Debug, Clone, Copy)]
 struct FollowsNode(Entity);
 
+/// A rig just drawn for a reference a script created: it has no [`RefNodes`].
+type CreatedRig = (Added<ScriptDrawnRig>, Without<RefNodes>);
+
 /// A LIGH reference a script enabled at run time (`nvf_play::script_draw`) gets the
 /// [`LightRig`] render streaming's do (world.rs), so its light follows its model too.
 ///
@@ -886,7 +889,7 @@ fn script_drawn_light_rigs(
     mut models: nvf_assets::model::ModelCtx,
     enabled: Query<(Entity, &RefNodes, &ChildOf), Added<RefNodes>>,
     drawn: Query<&ScriptDrawnModel>,
-    created: Query<(Entity, &ScriptDrawnRig), (Added<ScriptDrawnRig>, Without<RefNodes>)>,
+    created: Query<(Entity, &ScriptDrawnRig), CreatedRig>,
 ) {
     let enabled = enabled.iter().filter_map(|(root, n, parent)| Some((root, n.reference, &drawn.get(parent.parent()).ok()?.0, &n.nodes)));
     let created = created.iter().map(|(root, d)| (root, d.reference, &d.path, &d.nodes));
