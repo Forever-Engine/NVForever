@@ -26,6 +26,7 @@ struct RenderedVehicle {
     asset: String,
     parts: BTreeMap<String, (Entity, Transform)>,
     ref_id: u32,
+    phys_id: u32,
     last_collider_pos: [f32; 3],
 }
 
@@ -57,6 +58,18 @@ pub struct CodemodVehiclesRenderState {
 }
 
 impl CodemodVehiclesRenderState {
+    pub(crate) fn editor_collider(&self, id: u32) -> Option<HandleToken> {
+        self.vehicles
+            .iter()
+            .find_map(|(&token, v)| (v.ref_id == id || v.phys_id == id).then_some(token))
+    }
+
+    pub(crate) fn editor_token(&self, root: Entity) -> Option<HandleToken> {
+        self.vehicles
+            .iter()
+            .find_map(|(&token, v)| (v.root == root).then_some(token))
+    }
+
     #[cfg(test)]
     pub(crate) fn preview_fixture(token: HandleToken, root: Entity, node: Entity) -> Self {
         let mut state = Self::default();
@@ -67,6 +80,7 @@ impl CodemodVehiclesRenderState {
             asset: "assets/a.glb".into(),
             parts: BTreeMap::from([("hood".into(), (node, Transform::IDENTITY))]),
             ref_id: 0,
+            phys_id: 0,
             last_collider_pos: [0.0; 3],
         });
         state
@@ -222,9 +236,13 @@ pub fn drive_vehicles(
     for item in snapshot {
         let tf = chassis_transform(item.pos, item.rot, Quat::IDENTITY, 1.0);
         let needs_spawn = match state.vehicles.get(&item.token) {
-            Some(existing) => existing.asset != item.asset || p4b.as_deref().is_some_and(|bridge| {
-                !bridge.update_vehicle_pose(item.token, item.phys_id, existing.ref_id, item.pos)
-            }),
+            Some(existing) => {
+                existing.asset != item.asset
+                    || existing.phys_id != item.phys_id
+                    || p4b.as_deref().is_some_and(|bridge| {
+                        !bridge.update_vehicle_pose(item.token, item.phys_id, existing.ref_id, item.pos)
+                    })
+            }
             None => true,
         };
         if needs_spawn {
@@ -331,6 +349,7 @@ pub fn drive_vehicles(
                     asset: item.asset,
                     parts,
                     ref_id,
+                    phys_id: item.phys_id,
                     last_collider_pos: item.pos,
                 },
             );
@@ -590,6 +609,8 @@ mod tests {
         assert_ne!(ref_id, veh_tok.get() as u32, "synthetic FormId must be distinct from raw HandleToken");
         assert_eq!(p4b.vehicle_token_for_ref(ref_id), Some(veh_tok));
         assert!(p4b.bound_object_pose(ref_id).is_some());
+        assert_eq!(app.world().resource::<CodemodVehiclesRenderState>().editor_collider(ref_id), Some(veh_tok));
+        assert_eq!(app.world().resource::<CodemodVehiclesRenderState>().editor_collider(new_body), Some(veh_tok));
 
         // The player in another place: not drawn, not a target, no box there or beyond the door.
         let outside = app.world().resource::<nvf_play::phys::PhysState>().location();

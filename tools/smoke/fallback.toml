@@ -119,6 +119,13 @@ why = "Co-op modules no scenario names; the co-op scenarios are the ones that ru
 paths = ["engine/nvforever/src/coop/", "engine/nvforever/src/coop.rs", "engine/nvf-play/src/coop_*/", "engine/nvf-play/src/coop_*.rs", "engine/nvf-minigames/src/coop_tables/", "engine/nvf-minigames/src/coop_tables.rs"]
 areas = ["coop"]
 
+[[rule]]
+name = "codemod-devtools-editor"
+always = true
+why = "#8488: DevTools live world layout editor behind --codemod-dev. No smoke scenario drives the egui DevTools editor; its own unit tests cover editor logic and changes select the codemod baseline."
+paths = ["engine/nvforever/src/codemod_devtools/", "engine/nvf-codemods/src/codemod_p2d/"]
+scenarios = ["codemod-hello"]
+
 # ------------------------------------------------------------------ crates
 
 [[crate]]

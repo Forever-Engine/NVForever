@@ -1019,6 +1019,12 @@ pub struct EquipmentChange {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Phase2cCommand {
+    /// [design] A layout edit targets an authored reference, never a spawn.
+    LayoutPose {
+        owner: OwnerScope,
+        reference: u32,
+        spec: SpawnRefSpec,
+    },
     DefineRuntimeForm {
         owner: OwnerScope,
         token: HandleToken,
@@ -1227,6 +1233,12 @@ impl CoopReviveEvent {
 
 /// Engine bridge for Code Mods 0.2 Phase 2C.
 pub trait Phase2cHost: Send + Sync {
+    /// Current exterior for deferred vehicle placement. None until the first sync or while indoors.
+    fn layout_world(&self) -> Option<u32> { None }
+
+    /// Decode a layout pose for validation by the host before recording it.
+    fn decode_layout_pose(&self, _payload: &[u8]) -> Option<(u32, SpawnRefSpec)> { None }
+
     /// Equipment uses the ordinary live mapping unless the host tracks owned,
     /// pending or retired spawn aliases and can distinguish those cases.
     fn spawn_target(&self, _owner: &OwnerScope, raw: u32) -> SpawnTarget {

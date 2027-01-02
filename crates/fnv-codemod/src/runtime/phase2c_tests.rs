@@ -61,6 +61,9 @@ fn normalize_commands(actions: &[Phase2cAction]) -> Vec<String> {
         .iter()
         .filter_map(|a| match a {
             Phase2cAction::Command(cmd) => Some(match cmd {
+                Phase2cCommand::LayoutPose { reference, spec, .. } => {
+                    format!("pose:{reference:08x}:base={:08x}", spec.base)
+                }
                 Phase2cCommand::SetContainerRules {
                     container,
                     base,

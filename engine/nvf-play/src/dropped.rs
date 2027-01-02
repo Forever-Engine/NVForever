@@ -345,6 +345,7 @@ fn next_sync_key(pending_spawn: bool, key: DroppedSyncKey) -> Option<DroppedSync
 
 #[allow(clippy::too_many_arguments)]
 fn sync_drawn(
+    world_hooks: Option<Res<crate::codemod_hooks::CodemodWorldHooks>>,
     mut commands: Commands,
     d: Res<PlayWorld>,
     sim: Res<SimState>,
@@ -491,6 +492,10 @@ fn sync_drawn(
             continue;
         }
         let Some(path) = override_path.or_else(|| created_model_path(&d, &sim.world, base, Some(FormId(id)), mods)) else {
+            // Phase 2C owns the visual of a runtime model or cloned base.
+            if world_hooks.as_deref().is_some_and(|h| h.0.owns_visual(id)) {
+                continue;
+            }
             warn_once!("dropped reference 0x{id:08X}: base {base} has no model to draw");
             pending_spawn = true;
             continue;
