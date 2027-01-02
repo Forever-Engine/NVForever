@@ -186,7 +186,7 @@ fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
         // width [hypothesis: the wiki says the effect animates by itself].
         let half = 0.5 * double_vision * (0.6 + 0.4 * sin(grade.time * 1.5));
         let centre = grade.radial2.yz;
-        let amount = radial_amount(in.uv, centre) * RADIAL_REACH;
+        let amount = radial_amount(uv, centre) * RADIAL_REACH;
         if amount > 0.0 {
             var acc = vec3(0.0);
             for (var i = 0; i < RADIAL_TAPS; i++) {

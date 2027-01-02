@@ -22,6 +22,9 @@
 //! and 3D cursor raycasts stay pixel-aligned.
 
 use bevy::prelude::*;
+use nvf_play::panini::PaniniWarp;
+#[cfg(test)]
+pub use nvf_play::panini::{panini_uv_to_rectilinear_uv, rectilinear_uv_to_panini_uv};
 
 /// Default Panini compression distance `d` when enabled (`50%`) [design].
 pub const DEFAULT_STRENGTH: f32 = 0.50;
@@ -110,17 +113,7 @@ pub fn uniform_params(vfov_rad: f32, aspect_ratio: f32, strength: f32) -> Vec4 {
 /// Exact CPU mirror of `imagespace.wesl::panini_uv`.
 #[cfg(test)]
 pub fn panini_uv(uv: Vec2, params: Vec4) -> Vec2 {
-    let d = params.x;
-    if d <= 0.0 {
-        return uv;
-    }
-    let ndc = uv * 2.0 - Vec2::ONE;
-    let u = ndc.x * params.y;
-    let u2 = u * u;
-    let disc = (1.0 + (1.0 - d * d) * u2).max(0.0);
-    let cos_phi = (-d * u2 + disc.sqrt()) / (1.0 + u2);
-    let factor = ((cos_phi + d) / cos_phi.max(1e-4)) * params.z;
-    (ndc * factor * 0.5 + Vec2::splat(0.5)).clamp(Vec2::ZERO, Vec2::ONE)
+    panini_uv_to_rectilinear_uv(uv, params)
 }
 
 pub struct PaniniPlugin;
@@ -134,16 +127,18 @@ impl Plugin for PaniniPlugin {
     }
 }
 
-/// Writes `ImageSpaceGrade::panini` on every graded 3D perspective camera after
-/// `CameraUpdateSystems` has updated `aspect_ratio` and any split-screen FOV adjustment.
+/// Writes `ImageSpaceGrade::panini` and [`PaniniWarp`] on every graded 3D perspective
+/// camera after `CameraUpdateSystems` has updated `aspect_ratio` and any split-screen FOV
+/// adjustment.
 fn update_panini(
+    mut commands: Commands,
     settings: Res<PaniniSettings>,
     creator: Option<Res<nvf_play::creator::CreatorMenu>>,
     pip: Option<Res<nvf_play::pipboy::PipBoy>>,
     world_screen: Option<Res<nvf_play::terminal::WorldScreen>>,
     scope: Option<Res<nvf_play::aim_zoom::Scope>>,
     vats: Option<Res<nvf_play::vats_mode::VatsMode>>,
-    mut cams: Query<(&Projection, &mut crate::imagespace::ImageSpaceGrade)>,
+    mut cams: Query<(Entity, &Projection, &mut crate::imagespace::ImageSpaceGrade, Option<&mut PaniniWarp>)>,
 ) {
     let in_studio = creator.as_deref().is_some_and(nvf_play::creator::CreatorMenu::in_studio);
     let pipboy = pip
@@ -156,13 +151,24 @@ fn update_panini(
         .as_deref()
         .is_some_and(|v| v.phase == nvf_play::vats_mode::Phase::Marking);
     let d = effective_strength(*settings, in_studio, pipboy, terminal, scoped, vats_marking);
-    for (projection, mut grade) in &mut cams {
+    for (entity, projection, mut grade, warp) in &mut cams {
         let want = match projection {
             Projection::Perspective(p) if d > 0.0 => uniform_params(p.fov, p.aspect_ratio, d),
             _ => Vec4::ZERO,
         };
         if grade.panini != want {
             grade.panini = want;
+        }
+        match warp {
+            Some(mut w) => {
+                if w.0 != want {
+                    w.0 = want;
+                }
+            }
+            None if want != Vec4::ZERO => {
+                commands.entity(entity).insert(PaniniWarp(want));
+            }
+            None => {}
         }
     }
 }
@@ -376,39 +382,76 @@ mod tests {
             ))
             .id();
 
-        // Off by default -> exact Vec4::ZERO.
+        // Off by default -> exact Vec4::ZERO and no warp component added.
         app.update();
         assert_eq!(app.world().get::<ImageSpaceGrade>(cam).unwrap().panini, Vec4::ZERO);
+        assert!(app.world().get::<PaniniWarp>(cam).is_none());
 
-        // Enabling populates exact analytical uniforms.
+        // Enabling populates exact analytical uniforms and syncs PaniniWarp.
         app.world_mut().resource_mut::<PaniniSettings>().enabled = true;
         app.update();
         let expected = uniform_params(vfov, aspect, DEFAULT_STRENGTH);
         assert_eq!(app.world().get::<ImageSpaceGrade>(cam).unwrap().panini, expected);
+        assert_eq!(app.world().get::<PaniniWarp>(cam).unwrap().0, expected);
 
         // Raising a weapon scope bypasses Panini cleanly.
         app.insert_resource(nvf_play::aim_zoom::Scope { on: true, ..Default::default() });
         app.update();
         assert_eq!(app.world().get::<ImageSpaceGrade>(cam).unwrap().panini, Vec4::ZERO);
+        assert_eq!(app.world().get::<PaniniWarp>(cam).unwrap().0, Vec4::ZERO);
 
         // Lowering the scope restores Panini.
         app.world_mut().resource_mut::<nvf_play::aim_zoom::Scope>().on = false;
         app.update();
         assert_eq!(app.world().get::<ImageSpaceGrade>(cam).unwrap().panini, expected);
+        assert_eq!(app.world().get::<PaniniWarp>(cam).unwrap().0, expected);
 
         // VATS marking bypasses Panini cleanly.
         app.init_resource::<nvf_play::vats_mode::VatsMode>();
         app.world_mut().resource_mut::<nvf_play::vats_mode::VatsMode>().phase = nvf_play::vats_mode::Phase::Marking;
         app.update();
         assert_eq!(app.world().get::<ImageSpaceGrade>(cam).unwrap().panini, Vec4::ZERO);
+        assert_eq!(app.world().get::<PaniniWarp>(cam).unwrap().0, Vec4::ZERO);
 
         // Returning to Off restores Panini, then disabling the setting returns to Vec4::ZERO.
         app.world_mut().resource_mut::<nvf_play::vats_mode::VatsMode>().phase = nvf_play::vats_mode::Phase::Off;
         app.update();
         assert_eq!(app.world().get::<ImageSpaceGrade>(cam).unwrap().panini, expected);
+        assert_eq!(app.world().get::<PaniniWarp>(cam).unwrap().0, expected);
 
         app.world_mut().resource_mut::<PaniniSettings>().enabled = false;
         app.update();
         assert_eq!(app.world().get::<ImageSpaceGrade>(cam).unwrap().panini, Vec4::ZERO);
+        assert_eq!(app.world().get::<PaniniWarp>(cam).unwrap().0, Vec4::ZERO);
+    }
+
+    #[test]
+    fn uv_helpers_round_trip_at_21_9_and_32_9_and_identity_when_disabled() {
+        let off_center = [
+            Vec2::new(0.14, 0.36),
+            Vec2::new(0.28, 0.64),
+            Vec2::new(0.50, 0.50),
+            Vec2::new(0.76, 0.39),
+            Vec2::new(0.89, 0.61),
+        ];
+        let vfov = nvf_play::free_cam::vertical_fov(75.0);
+        for aspect in [21.0 / 9.0, 32.0 / 9.0] {
+            let off_params = uniform_params(vfov, aspect, 0.0);
+            for &uv in &off_center {
+                assert_eq!(panini_uv_to_rectilinear_uv(uv, off_params), uv);
+                assert_eq!(rectilinear_uv_to_panini_uv(uv, off_params), uv);
+            }
+            for d in [0.25_f32, 0.5, 0.75, 1.0] {
+                let params = uniform_params(vfov, aspect, d);
+                for &screen_uv in &off_center {
+                    let rect_uv = panini_uv_to_rectilinear_uv(screen_uv, params);
+                    let back_uv = rectilinear_uv_to_panini_uv(rect_uv, params);
+                    assert!(
+                        (back_uv - screen_uv).length() < 1e-5,
+                        "aspect={aspect} d={d} uv={screen_uv} -> {rect_uv} -> {back_uv}"
+                    );
+                }
+            }
+        }
     }
 }
