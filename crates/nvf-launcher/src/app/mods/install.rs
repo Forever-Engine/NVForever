@@ -519,7 +519,9 @@ impl App {
 
     /// Why no install can start now, if one cannot.
     pub(in crate::app) fn install_refused(&self) -> Option<&'static str> {
-        if self.install_running() {
+        if crate::app::mods_warning::mo2_start(fnv_install::mo2::usvfs_loaded(), std::env::args_os().skip(1)) {
+            Some("Mod Organizer 2 is in use. Mods are read-only.")
+        } else if self.install_running() {
             Some("An install is running. Wait for it to end.")
         } else if self.install_pending() {
             Some("Finish the open installer first.")

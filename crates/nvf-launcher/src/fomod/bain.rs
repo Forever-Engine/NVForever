@@ -9,6 +9,8 @@ use std::io::Read;
 const WIZARD_LIMIT: u64 = 512 * 1024;
 const MAX_SUBPACKAGES: usize = 256;
 const MAX_STEPS: usize = 128;
+const MAX_OPTIONS_PER_STEP: usize = 128;
+const MAX_TOTAL_ITEMS: usize = 4096;
 const MAX_DEPTH: usize = 24;
 
 #[derive(Clone, Debug)]
@@ -37,6 +39,40 @@ fn is_link(path: &Path) -> bool {
     {
         meta.file_type().is_symlink()
     }
+}
+
+/// Resolves `rel` under `root`, rejecting symlinks/reparse points on every path component,
+/// failing closed on metadata errors, and confirming canonical containment inside `root`.
+fn safe_root_file(root: &Path, rel: &str) -> Option<PathBuf> {
+    let parsed = rel_path(rel).ok()?;
+    if parsed.as_os_str().is_empty() || is_link(root) {
+        return None;
+    }
+    let mut cur = root.to_path_buf();
+    for comp in parsed.components() {
+        cur.push(comp);
+        let meta = std::fs::symlink_metadata(&cur).ok()?;
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::MetadataExt;
+            const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
+            if meta.file_type().is_symlink() || (meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) != 0 {
+                return None;
+            }
+        }
+        #[cfg(not(windows))]
+        {
+            if meta.file_type().is_symlink() {
+                return None;
+            }
+        }
+    }
+    if !cur.is_file() {
+        return None;
+    }
+    let canon_root = std::fs::canonicalize(root).ok()?;
+    let canon_file = std::fs::canonicalize(&cur).ok()?;
+    canon_file.starts_with(&canon_root).then_some(cur)
 }
 
 /// Parses a BAIN numbered subpackage prefix: 2+ ASCII digits followed by space, `-`, `_`, or `.`.
@@ -149,8 +185,8 @@ fn detect_subpackages(root: &Path) -> Result<Vec<SubPackage>, String> {
             source,
             priority: 0,
         });
-        if out.len() >= MAX_SUBPACKAGES {
-            break;
+        if out.len() > MAX_SUBPACKAGES {
+            return Err(format!("BAIN archive exceeds the {MAX_SUBPACKAGES} subpackage limit."));
         }
     }
     out.sort_by(|a, b| a.number.cmp(&b.number).then_with(|| a.name.to_ascii_lowercase().cmp(&b.name.to_ascii_lowercase())));
@@ -179,6 +215,9 @@ pub(super) fn try_stage(
     facts: &Facts,
 ) -> Result<Option<Staged>, String> {
     let root = unwrap_bain_root(tree);
+    if has_top_files(&root) {
+        return Ok(None);
+    }
     let pkgs = detect_subpackages(&root)?;
     let wizard_path = find_wizard_txt(&root)?;
     let is_bain = pkgs.len() >= 2 || (!pkgs.is_empty() && wizard_path.is_some());
@@ -644,21 +683,6 @@ fn parse_atom(toks: &[CondTok], pos: &mut usize, facts: &Facts, depth: usize) ->
                 *pos += 1;
                 return Some(found_all);
             }
-            if name.eq_ignore_ascii_case("CompareGameVersion") || name.eq_ignore_ascii_case("CompareSEVersion") {
-                if !matches!(toks.get(*pos), Some(CondTok::LParen)) {
-                    return None;
-                }
-                *pos += 1;
-                let CondTok::Str(_) = toks.get(*pos)? else {
-                    return None;
-                };
-                *pos += 1;
-                if !matches!(toks.get(*pos), Some(CondTok::RParen)) {
-                    return None;
-                }
-                *pos += 1;
-                return Some(true);
-            }
             None
         }
         _ => None,
@@ -674,6 +698,7 @@ struct WizardEval<'a> {
     selected: HashSet<String>,
     steps: Vec<Step>,
     notes: Vec<String>,
+    total_items: usize,
     cancelled: Option<String>,
     returned: bool,
 }
@@ -699,16 +724,19 @@ impl<'a> WizardEval<'a> {
             }
             self.idx += 1;
 
-            if kw.eq_ignore_ascii_case("RequireVersions") {
-                continue;
-            }
             if kw.eq_ignore_ascii_case("Return") {
+                if target_pkgs.is_some() {
+                    return false;
+                }
                 if enabled {
                     self.returned = true;
                 }
                 continue;
             }
             if kw.eq_ignore_ascii_case("Cancel") {
+                if target_pkgs.is_some() {
+                    return false;
+                }
                 let reason = if rest.is_empty() {
                     String::new()
                 } else {
@@ -765,8 +793,13 @@ impl<'a> WizardEval<'a> {
                         return false;
                     };
                     if let Some(ref mut set) = target_pkgs {
-                        set.remove(&pkg.name);
+                        if self.selected.contains(&pkg.name) || !set.remove(&pkg.name) {
+                            return false;
+                        }
                     } else {
+                        if !self.steps.is_empty() {
+                            return false;
+                        }
                         self.selected.remove(&pkg.name);
                     }
                 }
@@ -793,8 +826,14 @@ impl<'a> WizardEval<'a> {
                 }
                 if enabled {
                     if let Some(ref mut set) = target_pkgs {
+                        if !self.selected.is_empty() {
+                            return false;
+                        }
                         set.clear();
                     } else {
+                        if !self.steps.is_empty() {
+                            return false;
+                        }
                         self.selected.clear();
                     }
                 }
@@ -805,8 +844,12 @@ impl<'a> WizardEval<'a> {
                     return false;
                 };
                 let mut branch_taken = enabled && cond;
+                let mut seen_else = false;
                 if !self.run(branch_taken, interactive, depth + 1, target_pkgs.as_deref_mut()) {
                     return false;
+                }
+                if self.returned || self.cancelled.is_some() {
+                    return true;
                 }
                 loop {
                     let Some(next) = self.lines.get(self.idx).cloned() else {
@@ -815,6 +858,9 @@ impl<'a> WizardEval<'a> {
                     let (nkw, nrest) = split_keyword(&next);
                     self.idx += 1;
                     if nkw.eq_ignore_ascii_case("Elif") {
+                        if seen_else {
+                            return false;
+                        }
                         let Some(c) = eval_condition(nrest, self.facts) else {
                             return false;
                         };
@@ -825,13 +871,21 @@ impl<'a> WizardEval<'a> {
                         if !self.run(run_this, interactive, depth + 1, target_pkgs.as_deref_mut()) {
                             return false;
                         }
+                        if self.returned || self.cancelled.is_some() {
+                            return true;
+                        }
                     } else if nkw.eq_ignore_ascii_case("Else") {
-                        if !nrest.is_empty() {
+                        if seen_else || !nrest.is_empty() {
                             return false;
                         }
+                        seen_else = true;
                         let run_this = enabled && !branch_taken;
+                        branch_taken = true;
                         if !self.run(run_this, interactive, depth + 1, target_pkgs.as_deref_mut()) {
                             return false;
+                        }
+                        if self.returned || self.cancelled.is_some() {
+                            return true;
                         }
                     } else if nkw.eq_ignore_ascii_case("EndIf") {
                         break;
@@ -849,8 +903,12 @@ impl<'a> WizardEval<'a> {
                 if args.len() < 4 || (args.len() - 1) % 3 != 0 {
                     return false;
                 }
+                let option_count = (args.len() - 1) / 3;
+                if option_count > MAX_OPTIONS_PER_STEP {
+                    return false;
+                }
                 let prompt_title = args[0].clone();
-                let mut plugins: Vec<Plug> = Vec::new();
+                let mut plugins: Vec<Plug> = Vec::with_capacity(option_count);
                 for [raw_label, desc, img_rel] in args[1..].as_chunks::<3>().0 {
                     let (label, is_default) = match raw_label.strip_prefix('|') {
                         Some(stripped) => (stripped.to_string(), true),
@@ -859,10 +917,7 @@ impl<'a> WizardEval<'a> {
                     let image = if img_rel.trim().is_empty() {
                         None
                     } else {
-                        rel_path(img_rel)
-                            .ok()
-                            .map(|r| self.root.join(r))
-                            .filter(|p| !is_link(p) && p.is_file())
+                        safe_root_file(self.root, img_rel)
                     };
                     plugins.push(Plug {
                         name: label,
@@ -876,6 +931,7 @@ impl<'a> WizardEval<'a> {
 
                 // Parse Case / Default / Break ... EndSelect
                 let mut seen_cases = HashSet::new();
+                let mut seen_default = false;
                 loop {
                     let Some(next) = self.lines.get(self.idx).cloned() else {
                         return false;
@@ -903,22 +959,32 @@ impl<'a> WizardEval<'a> {
                         if !self.run(enabled, false, depth + 1, Some(&mut case_pkgs)) {
                             return false;
                         }
-                        // Consume optional Break
-                        if let Some(after) = self.lines.get(self.idx) {
-                            let (bkw, _) = split_keyword(after);
-                            if bkw.eq_ignore_ascii_case("Break") {
-                                self.idx += 1;
-                            }
+                        // Require explicit Break so fall-through cases fall back safely.
+                        let Some(after) = self.lines.get(self.idx) else {
+                            return false;
+                        };
+                        let (bkw, _) = split_keyword(after);
+                        if !bkw.eq_ignore_ascii_case("Break") {
+                            return false;
                         }
+                        self.idx += 1;
                         if enabled {
                             for pkg in self.pkgs {
                                 if case_pkgs.contains(&pkg.name) {
+                                    self.total_items += 1;
+                                    if self.total_items > MAX_TOTAL_ITEMS {
+                                        return false;
+                                    }
                                     let ord = plugins[pidx].files.len();
                                     plugins[pidx].files.push(subpackage_item(pkg, ord));
                                 }
                             }
                         }
                     } else if ckw.eq_ignore_ascii_case("Default") {
+                        if seen_default || many {
+                            return false;
+                        }
+                        seen_default = true;
                         let mut default_pkgs = HashSet::new();
                         if !self.run(enabled, false, depth + 1, Some(&mut default_pkgs)) {
                             return false;
@@ -934,6 +1000,10 @@ impl<'a> WizardEval<'a> {
                                 if !seen_cases.contains(&pidx) {
                                     for pkg in self.pkgs {
                                         if default_pkgs.contains(&pkg.name) {
+                                            self.total_items += 1;
+                                            if self.total_items > MAX_TOTAL_ITEMS {
+                                                return false;
+                                            }
                                             let ord = plug.files.len();
                                             plug.files.push(subpackage_item(pkg, ord));
                                         }
@@ -979,6 +1049,7 @@ fn eval_wizard_txt(source: &str, root: &Path, pkgs: &[SubPackage], facts: &Facts
         selected: HashSet::new(),
         steps: Vec::new(),
         notes: Vec::new(),
+        total_items: 0,
         cancelled: None,
         returned: false,
     };
@@ -1065,7 +1136,6 @@ mod tests {
     fn wizard_txt_select_one_and_data_file_exists_synthesize_wizard_and_plan() {
         let script = r#"
 ; BAIN wizard.txt test
-RequireVersions "1.4.0.525"
 SelectSubPackage "00 Core"
 If DataFileExists("DeadMoney.esm")
     SelectSubPackage "02 DeadMoney Patch"
@@ -1175,6 +1245,81 @@ EditINI("Fallout.ini", "General", "bTest", 1)
             std::os::unix::fs::symlink(root.join("00 Core/core.esp"), root.join("wizard.txt")).unwrap();
             assert!(stage(&root, no_facts()).is_err());
         }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn wizard_txt_edge_cases_fallback_and_disk_overwrite_order() {
+        // 1. Malformed Else followed by Elif -> fallback
+        let bad_if = "If False\nSelectSubPackage \"00 Core\"\nElse\nSelectSubPackage \"00 Core\"\nElif True\nSelectSubPackage \"01 Patch\"\nEndIf\n";
+        let root = make_bain_fixture(
+            "edge-cases",
+            &[
+                ("wizard.txt", bad_if.as_bytes()),
+                ("00 Core/Data/textures/a.dds", b"low"),
+                ("01 Patch/Data/textures/a.dds", b"high"),
+            ],
+        );
+        let Staged::Wizard(w) = stage(&root, no_facts()).unwrap() else {
+            panic!("expected fallback on malformed Else/Elif");
+        };
+        assert!(w.note.contains("unsupported"));
+
+        // 2. RequireVersions -> fallback (never silently passes unverified versions)
+        std::fs::write(root.join("wizard.txt"), "RequireVersions \"1.4.0.525\"\nSelectSubPackage \"00 Core\"\n").unwrap();
+        let Staged::Wizard(w2) = stage(&root, no_facts()).unwrap() else {
+            panic!("expected fallback on RequireVersions");
+        };
+        assert!(w2.note.contains("unsupported"));
+
+        // 3. Cancel inside Case -> fallback instead of cancelling during parse
+        let case_cancel = "SelectOne \"Pick\", \"|Keep\", \"\", \"\", \"Abort\", \"\", \"\"\nCase \"Keep\"\nSelectSubPackage \"00 Core\"\nBreak\nCase \"Abort\"\nCancel \"nope\"\nBreak\nEndSelect\n";
+        std::fs::write(root.join("wizard.txt"), case_cancel).unwrap();
+        let Staged::Wizard(w3) = stage(&root, no_facts()).unwrap() else {
+            panic!("expected fallback on Case Cancel");
+        };
+        assert!(w3.note.contains("unsupported"));
+
+        // 4. Data/ subfolder hoisting + on-disk overwrite priority (01 Patch overwrites 00 Core)
+        std::fs::write(root.join("wizard.txt"), "SelectSubPackage \"00 Core\"\nSelectSubPackage \"01 Patch\"\n").unwrap();
+        let Staged::Plan(plan) = stage(&root, no_facts()).unwrap() else {
+            panic!("expected Plan");
+        };
+        assert_eq!(plan.items[0].source, "00 Core/Data");
+        assert_eq!(plan.items[1].source, "01 Patch/Data");
+        let mods_dir = root.join("_mods_out");
+        std::fs::create_dir_all(&mods_dir).unwrap();
+        let installed_name = place_plan(&mods_dir, &plan).unwrap();
+        assert_eq!(std::fs::read(mods_dir.join(&installed_name).join("textures/a.dds")).unwrap(), b"high");
+
+        // 5. Intermediate symlink on image path is rejected
+        #[cfg(unix)]
+        {
+            let ext_dir = std::env::temp_dir().join(format!("nvf-bain-ext-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&ext_dir);
+            std::fs::create_dir_all(&ext_dir).unwrap();
+            std::fs::write(ext_dir.join("pic.png"), b"notpng").unwrap();
+            std::os::unix::fs::symlink(&ext_dir, root.join("images")).unwrap();
+            assert!(safe_root_file(&root, "images/pic.png").is_none());
+            let _ = std::fs::remove_dir_all(&ext_dir);
+        }
+
+        // 6. Loose plugin at archive root alongside numbered dirs is NOT treated as pure BAIN
+        std::fs::write(root.join("root.esp"), b"TES4").unwrap();
+        assert!(bain::try_stage(&root, None, "edge", &Facts::from_input(no_facts())).unwrap().is_none());
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn bain_rejects_more_than_256_subpackages() {
+        let root = std::env::temp_dir().join(format!("nvf-bain-257-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        for i in 0..=MAX_SUBPACKAGES {
+            std::fs::create_dir_all(root.join(format!("{i:03} Pkg"))).unwrap();
+        }
+        assert!(detect_subpackages(&root).is_err());
         let _ = std::fs::remove_dir_all(&root);
     }
 }
