@@ -447,6 +447,7 @@ mod shared_table_tests {
         ("crosshair-shotgun-style", "Gameplay"),
         ("crosshair-aim-no-sights", "Gameplay"),
         ("sneak-gauges", "Gameplay"),
+        ("corner-messages", "Gameplay"),
         ("UsePipBoy", "Gameplay"),
         ("PipBoyGlance", "Gameplay"),
         // The glance's two size rows (#6621).
@@ -996,6 +997,7 @@ mod shared_table_tests {
         assert_eq!(at("aim-down-sights"), "Controls > Combat");
         assert_eq!(at("field-of-view"), "Display > Screen");
         assert_eq!(at("dialogue-subtitles"), "Display > Interface");
+        assert_eq!(at("corner-messages"), "Display > Interface");
         assert_eq!(at("grade"), "Graphics > Lighting and Effects");
         assert_eq!(at("grass-fire"), "NVF Features > World Interaction");
         assert_eq!(at("light-campfires"), "NVF Features > World Interaction", "the owner's word, 2026-11-28 (#4885)");
@@ -1445,6 +1447,7 @@ mod android_profile_tests {
         assert_eq!(at("aim-down-sights"), "Controls > Combat");
         assert_eq!(at("field-of-view"), "Display > Screen");
         assert_eq!(at("dialogue-subtitles"), "Display > Interface");
+        assert_eq!(at("corner-messages"), "Display > Interface");
         assert_eq!(at("grade"), "Graphics > Lighting and Effects");
         assert_eq!(at("grass-fire"), "NVF Features > World Interaction");
         assert_eq!(at("light-campfires"), "NVF Features > World Interaction", "the owner's word, 2026-11-28 (#4885)");

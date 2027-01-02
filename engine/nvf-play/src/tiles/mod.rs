@@ -436,6 +436,7 @@ struct HudTiles<'w> {
     breath: Option<Res<'w, crate::drowning::PlayerBreath>>,
     xp: Option<Res<'w, crate::xp_meter::Meter>>,
     corner: Option<Res<'w, crate::corner_messages::CornerMessages>>,
+    corner_settings: Option<Res<'w, crate::corner_messages::CornerMessageSettings>>,
     quests: Option<Res<'w, crate::quest_messages::QuestMessages>>,
     hud: Option<Res<'w, crate::script_hud::ScriptHud>>,
     player: Option<Res<'w, crate::player::Player>>,
@@ -538,7 +539,7 @@ impl HudTiles<'_> {
             reticle: reticle && !locks.movement && !pip_up && !self.tweaks.as_ref().is_some_and(|t| t.crosshair_hidden),
             enemy: (corners || (classic && self.bars.as_ref().is_some_and(|b| b.enemy_shown))) && enemy.is_some(),
             quests: notices && quest.is_some() && !location,
-            messages: notices && self.corner.as_ref().is_some_and(|c| c.showing().is_some()),
+            messages: notices && self.corner_settings.as_ref().is_none_or(|s| s.enabled) && self.corner.as_ref().is_some_and(|c| c.showing().is_some()),
             subtitles: {
                 let _span = info_span!("tiles::write::subtitles").entered();
                 !creating && self.hud.as_ref().is_some_and(|h| crate::script_hud::hud_subtitles_shown(h, game, &self.sim, self.player.as_deref()))
