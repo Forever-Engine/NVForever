@@ -640,6 +640,29 @@ The [Android settings supplement](settings-reference-android.md) covers the mobi
 - Command-line switches: `--viewmodel-fov`
 - Registered in `engine/nvforever/src/platform_rows.rs`
 
+### `panini-projection`: Panini projection
+
+- On the page: Reduces ultrawide peripheral stretching on 21:9 and 32:9 screens while keeping
+  vertical lines straight. Off uses standard perspective.
+- In full: Off by default (standard rectilinear perspective with zero overhead). When on,
+  applies analytical stereographic cylindrical (Panini) projection to the 3D world view,
+  compressing peripheral horizontal stretching at wide aspect ratios while keeping vertical
+  lines straight and fitting the full horizontal field of view inside the frame with no
+  out-of-bounds sampling. HUD, menus, the character creator studio, weapon scopes, V.A.T.S.
+  targeting, real terminal screens, and the raised Pip-Boy menu stay in standard perspective.
+  Not in the original.
+- Registered in `engine/nvforever/src/platform_rows.rs`
+
+### `panini-strength`: Panini projection strength
+
+- On the page: Strength of Panini peripheral distortion correction (0% = rectilinear, 100% =
+  full stereographic).
+- In full: Cylindrical projection compression distance `d` from 0% to 100% in steps of 5%
+  (50% by default). At 0% the projection matches standard rectilinear perspective; at 100% it
+  applies full stereographic Panini projection. Greyed while Panini projection is off. Not in
+  the original.
+- Registered in `engine/nvforever/src/platform_rows.rs`
+
 ## Display › Frame Rate
 
 ### `display-sync`: Display sync

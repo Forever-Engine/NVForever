@@ -59,6 +59,8 @@ pub const BENCHMARK_ABSENT: &[(&str, &str)] = &[
     ("split-layout", "the window is the benchmark's own (--size)"),
     ("field-of-view", "a benchmark keeps the command line's (--fov)"),
     ("viewmodel-field-of-view", "a benchmark draws no weapon in the hands"),
+    ("panini-projection", "a benchmark keeps the standard perspective projection"),
+    ("panini-strength", "a benchmark keeps the standard perspective projection"),
     ("hdr-output", "the window's output is the benchmark's own"),
     ("display-sync", "every benchmark presents its frames uncapped"),
     ("frame-cap", "every benchmark presents its frames uncapped"),
