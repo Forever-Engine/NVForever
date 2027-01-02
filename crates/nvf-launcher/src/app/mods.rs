@@ -306,7 +306,10 @@ impl App {
         let Some(name) = self.mod_note_for.clone() else { return };
         ui.horizontal(|ui| {
             ui.label(RichText::new(format!("Note for {name}")).small().color(theme::p().weak));
-            ui.add(theme::text_line(&mut self.mod_note).desired_width((ui.available_width() - 140.0).max(80.0)));
+            ui.add_enabled(
+                !self.mo2_read_only,
+                theme::text_line(&mut self.mod_note).desired_width((ui.available_width() - 140.0).max(80.0)),
+            );
             if ui.add_enabled(!self.mo2_read_only, theme::button(theme::Kind::Regular, "Save note")).clicked() {
                 self.save_mod_note();
             }

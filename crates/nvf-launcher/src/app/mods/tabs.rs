@@ -1329,14 +1329,18 @@ impl App {
             Some(super::views::ProblemAction::JumpToPlugin(key)) => {
                 self.plugin_find.clear();
                 self.plugin_only_folder = None;
+                self.plugin_selected.clear();
                 let exists = self
                     .mods
                     .as_ref()
                     .is_some_and(|l| l.entries.iter().any(|e| e.name.eq_ignore_ascii_case(&key)));
                 if exists {
                     self.picked_plugin = Some(key.clone());
-                    self.plugin_selected.clear();
-                    self.plugin_selected.insert(key);
+                    self.plugin_selected.insert(key.clone());
+                    self.plugin_scroll_to = Some(key);
+                } else {
+                    self.picked_plugin = None;
+                    self.plugin_scroll_to = None;
                 }
                 self.right_tab = TAB_PLUGINS;
             }
@@ -1397,15 +1401,30 @@ impl App {
                                 },
                             );
                         } else {
-                            let shown: Vec<&String> = files.iter().filter(|f| f.to_ascii_lowercase().contains(&q)).collect();
-                            ui.label(RichText::new(format!("{} / {} loose files", shown.len(), files.len())).small().color(theme::p().weak));
+                            let fkey = (self.notes_gen, q.clone());
+                            if state.files_filtered_key.as_ref() != Some(&fkey) {
+                                state.files_filtered = files
+                                    .iter()
+                                    .enumerate()
+                                    .filter(|(_, f)| f.to_ascii_lowercase().contains(&q))
+                                    .map(|(i, _)| i)
+                                    .collect();
+                                state.files_filtered_key = Some(fkey);
+                            }
+                            ui.label(
+                                RichText::new(format!("{} / {} loose files", state.files_filtered.len(), files.len()))
+                                    .small()
+                                    .color(theme::p().weak),
+                            );
                             egui::ScrollArea::both().id_salt("mod-info-files").auto_shrink([false, false]).show_rows(
                                 ui,
                                 18.0,
-                                shown.len(),
+                                state.files_filtered.len(),
                                 |ui, range| {
                                     for idx in range {
-                                        ui.label(RichText::new(shown[idx]).small().monospace());
+                                        if let Some(f) = files.get(state.files_filtered[idx]) {
+                                            ui.label(RichText::new(f).small().monospace());
+                                        }
                                     }
                                 },
                             );
@@ -1439,7 +1458,7 @@ impl App {
                             ui.label(RichText::new(format!("Install source: {src}")).small().color(theme::p().weak));
                         }
                         ui.label(RichText::new("Note:").small().strong());
-                        ui.add(theme::text_line(&mut state.note_draft).desired_width(f32::INFINITY));
+                        ui.add_enabled(!self.mo2_read_only, theme::text_line(&mut state.note_draft).desired_width(f32::INFINITY));
                         if ui.add_enabled(!self.mo2_read_only, theme::button(theme::Kind::Regular, "Save note")).clicked() {
                             save_note = true;
                         }

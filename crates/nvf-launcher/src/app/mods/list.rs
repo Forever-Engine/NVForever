@@ -933,6 +933,8 @@ impl App {
                         mod_name: name,
                         tab: super::views::ModInfoTab::Files,
                         file_filter: String::new(),
+                        files_filtered: Vec::new(),
+                        files_filtered_key: None,
                         note_draft,
                         meta_lines,
                     });

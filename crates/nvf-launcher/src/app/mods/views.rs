@@ -18,7 +18,19 @@ use super::super::{App, ModRow};
 static NOTE_TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 fn is_symlink(path: &Path) -> bool {
-    std::fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink())
+    let Ok(meta) = std::fs::symlink_metadata(path) else {
+        return false;
+    };
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
+        meta.file_type().is_symlink() || (meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) != 0
+    }
+    #[cfg(not(windows))]
+    {
+        meta.file_type().is_symlink()
+    }
 }
 
 /// Safe atomic note writer for `<home>/mod-meta/<mod>/note.txt`:
@@ -220,17 +232,18 @@ pub(in crate::app) fn collect_bsa_paths(
     enabled_mods: &[String],
     cancel: &AtomicBool,
 ) -> Vec<(String, PathBuf)> {
-    let mut out = Vec::new();
-    let mut by_name: HashMap<String, usize> = HashMap::new();
+    // Keyed by lowercased archive filename -> (priority_rank, label, path) so shadowed archives
+    // are deduplicated and winners are emitted in provider priority order.
+    let mut by_name: HashMap<String, (usize, String, PathBuf)> = HashMap::new();
+    let mut rank: usize = 0;
     if let Some(data) = data_dir {
         if cancel.load(Ordering::Relaxed) {
             return Vec::new();
         }
         for (name, path) in collect_dir_bsas(data) {
             let key = name.to_ascii_lowercase();
-            let idx = out.len();
-            by_name.insert(key, idx);
-            out.push((format!("BSA: {name}"), path));
+            by_name.insert(key, (rank, format!("BSA: {name}"), path));
+            rank += 1;
         }
     }
     if let Some(mods_root) = mods_dir {
@@ -253,19 +266,15 @@ pub(in crate::app) fn collect_bsa_paths(
                 let scan_dir = data_sub.as_deref().unwrap_or(&mod_dir);
                 for (leaf, path) in collect_dir_bsas(scan_dir) {
                     let key = leaf.to_ascii_lowercase();
-                    let label = format!("BSA: {mod_name} ({leaf})");
-                    if let Some(&existing_idx) = by_name.get(&key) {
-                        out[existing_idx] = (label, path);
-                    } else {
-                        let idx = out.len();
-                        by_name.insert(key, idx);
-                        out.push((label, path));
-                    }
+                    by_name.insert(key, (rank, format!("BSA: {mod_name} ({leaf})"), path));
+                    rank += 1;
                 }
             }
         }
     }
-    out
+    let mut ordered: Vec<(usize, String, PathBuf)> = by_name.into_values().collect();
+    ordered.sort_by_key(|(r, _, _)| *r);
+    ordered.into_iter().map(|(_, label, path)| (label, path)).collect()
 }
 
 /// Indexes `.bsa` directory listings off-thread using `fnv_bsa::Archive::open`, checking `cancel`
@@ -509,6 +518,8 @@ pub(in crate::app) struct ModInfoState {
     pub mod_name: String,
     pub tab: ModInfoTab,
     pub file_filter: String,
+    pub files_filtered: Vec<usize>,
+    pub files_filtered_key: Option<(u64, String)>,
     pub note_draft: String,
     pub meta_lines: Vec<(String, String)>,
 }
@@ -670,6 +681,7 @@ mod tests {
         std::fs::create_dir_all(mods_dir.join("ModB")).unwrap();
 
         std::fs::write(data_dir.join("Shared.BSA"), b"").unwrap();
+        std::fs::write(data_dir.join("BaseOnly.bsa"), b"").unwrap();
         std::fs::write(mods_dir.join("ModA/RootIgnored.bsa"), b"").unwrap();
         std::fs::write(mods_dir.join("ModA/Data/Shared.bsa"), b"").unwrap();
         std::fs::write(mods_dir.join("ModB/Extra.BSA"), b"").unwrap();
@@ -689,13 +701,14 @@ mod tests {
             &["ModA".to_string(), "ModB".to_string()],
             &cancel,
         );
-        // Shared.BSA from Data is overridden by ModA/Data/Shared.bsa; ModA/RootIgnored.bsa is skipped
-        // because ModA has a Data/ subfolder; ModB/Extra.BSA is discovered; symlinked BSA is skipped.
-        assert_eq!(found.len(), 2);
-        assert_eq!(found[0].0, "BSA: ModA (Shared.bsa)");
-        assert_eq!(found[0].1, mods_dir.join("ModA/Data/Shared.bsa"));
-        assert_eq!(found[1].0, "BSA: ModB (Extra.BSA)");
-        assert_eq!(found[1].1, mods_dir.join("ModB/Extra.BSA"));
+        // BaseOnly.bsa stays at Data priority; Shared.BSA overridden by ModA moves to ModA's priority
+        // after BaseOnly.bsa; ModA/RootIgnored.bsa is skipped; ModB/Extra.BSA comes last; symlink skipped.
+        assert_eq!(found.len(), 3);
+        assert_eq!(found[0].0, "BSA: BaseOnly.bsa");
+        assert_eq!(found[1].0, "BSA: ModA (Shared.bsa)");
+        assert_eq!(found[1].1, mods_dir.join("ModA/Data/Shared.bsa"));
+        assert_eq!(found[2].0, "BSA: ModB (Extra.BSA)");
+        assert_eq!(found[2].1, mods_dir.join("ModB/Extra.BSA"));
 
         let _ = std::fs::remove_dir_all(&root);
     }

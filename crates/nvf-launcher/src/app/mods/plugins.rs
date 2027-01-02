@@ -838,6 +838,14 @@ impl App {
                     });
                 });
                 let resp = row.response;
+                if self
+                    .plugin_scroll_to
+                    .as_deref()
+                    .is_some_and(|target| e.name.eq_ignore_ascii_case(target))
+                {
+                    resp.scroll_to_me(Some(egui::Align::Center));
+                    self.plugin_scroll_to = None;
+                }
                 let plugin_name = e.name.clone();
                 let plugin_on = e.active;
                 let has_origin = origins_now[i].is_some();

@@ -556,6 +556,8 @@ pub struct App {
     mod_selected: crate::mod_select::ModSelection,
     /// Plugins in the multi-select. Ctrl-click adds one.
     plugin_selected: HashSet<String>,
+    /// One-shot scroll target for the Plugins list (e.g. jump from Problems tab).
+    plugin_scroll_to: Option<String>,
     /// Data tab (`#7235` M5) filter, opt-in BSA toggle, background job, and cached entries.
     data_find: String,
     data_conflicts_only: bool,
@@ -1257,6 +1259,7 @@ impl App {
             drag_undo: None,
             mod_selected: crate::mod_select::ModSelection::default(),
             plugin_selected: HashSet::new(),
+            plugin_scroll_to: None,
             data_find: String::new(),
             data_conflicts_only: false,
             data_include_bsa: false,
