@@ -13,7 +13,10 @@ use bevy::shader::Shader;
 use fnv_world::lighting::{light_data, light_flags, placed_light_radius, ref_xrds};
 use fnv_world::placed::Placement;
 use nvf_assets::model::ModelLightDimmer;
-use nvf_play::{script_draw::ScriptDrawnRig, RefVisual};
+use nvf_play::{
+    script_draw::{ScriptDrawnModel, ScriptDrawnRig},
+    RefNodes, RefVisual,
+};
 use std::{f32::consts::PI, sync::Arc};
 
 use crate::world::WorldData;
@@ -874,13 +877,22 @@ struct FollowsNode(Entity);
 
 /// A LIGH reference a script enabled at run time (`nvf_play::script_draw`) gets the
 /// [`LightRig`] render streaming's do (world.rs), so its light follows its model too.
-fn script_drawn_light_rigs(mut commands: Commands, mut models: nvf_assets::model::ModelCtx, lights: Query<&ModelDrivenLight>, added: Query<(Entity, &ScriptDrawnRig), Added<ScriptDrawnRig>>) {
-    for (root, d) in &added {
-        if !lights.iter().any(|l| l.reference == d.reference) {
-            continue;
-        }
-        let Some(light) = models.model(&d.path).and_then(|m| m.light.clone()) else { continue };
-        commands.entity(root).insert(LightRig { reference: d.reference, anchor: light_anchor(&light, &d.nodes, root), run_time: true });
+///
+/// A rig of `script_draw` is known by its [`RefNodes`] below a [`ScriptDrawnModel`], for one
+/// with only an idle has no [`ScriptDrawnRig`]; a created reference's has only that one. The
+/// light need not be there yet: [`bind_model_lights`] finds the rig when it comes.
+fn script_drawn_light_rigs(
+    mut commands: Commands,
+    mut models: nvf_assets::model::ModelCtx,
+    enabled: Query<(Entity, &RefNodes, &ChildOf), Added<RefNodes>>,
+    drawn: Query<&ScriptDrawnModel>,
+    created: Query<(Entity, &ScriptDrawnRig), (Added<ScriptDrawnRig>, Without<RefNodes>)>,
+) {
+    let enabled = enabled.iter().filter_map(|(root, n, parent)| Some((root, n.reference, &drawn.get(parent.parent()).ok()?.0, &n.nodes)));
+    let created = created.iter().map(|(root, d)| (root, d.reference, &d.path, &d.nodes));
+    for (root, reference, path, nodes) in enabled.chain(created) {
+        let Some(light) = models.model(path).and_then(|m| m.light.clone()) else { continue };
+        commands.entity(root).insert(LightRig { reference, anchor: light_anchor(&light, nodes, root), run_time: true });
     }
 }
 
@@ -1280,22 +1292,28 @@ mod tests {
     }
 
     /// #11416: the light of a reference a script enables follows the rig drawn for it, in
-    /// whichever order the two come, outlives that rig, and takes up the next one.
+    /// whichever order the two come, outlives that rig, and takes up the next one. The rig is
+    /// as `script_draw` leaves one without named sequences: its nodes below the drawn root.
     #[test]
     fn a_light_enabled_at_run_time_follows_its_rig_and_outlives_it() {
         for light_first in [true, false] {
             let mut app = App::new();
-            app.add_systems(Update, (bind_model_lights, follow_run_time_rigs).chain());
+            crate::particles::model_ctx_resources(app.world_mut());
+            let lamp = nvf_assets::model::ModelLight { name: "Lamp".into(), parent: Some("Arm".into()), local: Transform::from_xyz(0.0, 0.0, 3.0), diffuse: [1.0; 3], dimmer: 1.0 };
+            let model = nvf_assets::model::PreparedModel { light: Some(lamp.clone()), ..default() };
+            app.world_mut().resource_mut::<nvf_assets::ModelCache>().insert_test_model("lamp.nif", model);
+            app.add_systems(Update, (script_drawn_light_rigs, bind_model_lights, follow_run_time_rigs).chain());
             let cell = app.world_mut().spawn((Transform::default(), GlobalTransform::from_xyz(1000.0, 0.0, 0.0))).id();
             let rig = |app: &mut App, y: f32| {
                 let anchor = app.world_mut().spawn(GlobalTransform::from_xyz(1000.0, y, 0.0)).id();
-                let root = app.world_mut().spawn(LightRig { reference: 42, anchor, run_time: true }).id();
+                let drawn = app.world_mut().spawn(ScriptDrawnModel("lamp.nif".into())).id();
+                let nodes = std::collections::HashMap::from([("Arm".to_string(), anchor)]);
+                let root = app.world_mut().spawn((RefNodes { reference: 42, nodes }, ChildOf(drawn))).id();
                 app.world_mut().entity_mut(root).add_child(anchor);
                 (root, anchor)
             };
             let spawn_light = |app: &mut App| {
-                let light = nvf_assets::model::ModelLight { name: "Lamp".into(), parent: None, local: Transform::from_xyz(0.0, 0.0, 3.0), diffuse: [1.0; 3], dimmer: 1.0 };
-                app.world_mut().spawn((PointLight::default(), ModelDrivenLight { reference: 42, light, root: None }, Transform::default(), ChildOf(cell))).id()
+                app.world_mut().spawn((PointLight::default(), ModelDrivenLight { reference: 42, light: lamp.clone(), root: None }, Transform::default(), ChildOf(cell))).id()
             };
             let (light, (root, anchor)) = if light_first {
                 let l = spawn_light(&mut app);
