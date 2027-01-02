@@ -2,8 +2,8 @@
 //!
 //! [documented: docs/spec-notes/mod-organizer-profile.md, "The profile's INI files"]
 //! Enabled mods contribute tweaks to the profile's merged initweaks.ini.
-//! [design] Store comma-separated filenames in [General] iniTweaks in each mod's
-//! meta.ini. The profile notes document the merge, leaving the per-mod key open.
+//! [design] Store [General] iniTweaks in each mod's meta.ini as a JSON array of
+//! filename strings. Treat a legacy bare value as one filename, including commas.
 
 use crate::app::App;
 use fnv_install::EngineHome;
@@ -225,7 +225,7 @@ fn tweak_dir(mod_dir: &Path) -> Result<Option<PathBuf>, String> {
 
 fn valid_tweak_name(name: &str) -> bool {
     name.trim() == name
-        && !name.contains(['/', '\\', ':', ','])
+        && !name.contains(['/', '\\', ':'])
         && !name.chars().any(char::is_control)
         && Path::new(name)
             .extension()
@@ -325,15 +325,25 @@ fn read_meta(mod_dir: &Path) -> Result<String, String> {
     read_tweak_file_bounded(&path)
 }
 
+fn dedup_tweak_names(names: &[String]) -> Vec<&str> {
+    let mut seen = HashSet::new();
+    names.iter().map(String::as_str).filter(|name| seen.insert(*name)).collect()
+}
+
 #[allow(dead_code)] // Used by the upcoming profile merge.
 pub(in crate::app) fn read_enabled_tweaks(mod_dir: &Path) -> Vec<String> {
     let Ok(meta) = read_meta(mod_dir) else {
         return Vec::new();
     };
     let value = fnv_install::ini_get(meta.trim_start_matches('\u{feff}'), "General", "iniTweaks").unwrap_or_default();
-    value
-        .split(',')
-        .map(str::trim)
+    let value = value.trim();
+    let names = if value.starts_with('[') {
+        serde_json::from_str::<Vec<String>>(value).unwrap_or_default()
+    } else {
+        vec![value.to_owned()]
+    };
+    dedup_tweak_names(&names)
+        .into_iter()
         .filter(|name| valid_tweak_name(name))
         .take(MAX_TWEAKS_PER_MOD)
         .map(str::to_owned)
@@ -350,13 +360,15 @@ pub(in crate::app) fn write_enabled_tweaks(
     if mo2 {
         return Err("INI tweaks are read-only under MO2".into());
     }
-    if enabled.len() > MAX_TWEAKS_PER_MOD || enabled.iter().any(|name| !valid_tweak_name(name)) {
+    let deduped = dedup_tweak_names(enabled);
+    if deduped.len() > MAX_TWEAKS_PER_MOD || deduped.iter().any(|name| !valid_tweak_name(name)) {
         return Err("Invalid INI tweak selection".into());
     }
+    let value = serde_json::to_string(&deduped).map_err(|e| e.to_string())?;
     let meta = read_meta(mod_dir)?;
     let body = meta.trim_start_matches('\u{feff}');
     let bom = &meta[..meta.len() - body.len()];
-    let mut updated = fnv_install::ini_set(body, "General", "iniTweaks", &enabled.join(", "));
+    let mut updated = fnv_install::ini_set(body, "General", "iniTweaks", &value);
     if body.contains("\r\n") {
         updated = updated.replace('\n', "\r\n");
     }
@@ -563,6 +575,52 @@ mod tests {
         assert!(read_tweak_file_bounded(&file).is_err());
         fs::write(&file, [0xff]).unwrap();
         assert!(read_tweak_file_bounded(&file).is_err());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn comma_tweak_is_discovered_edited_and_enabled_independently() {
+        let root = test_dir();
+        let dir = root.join("INI Tweaks");
+        fs::create_dir(&dir).unwrap();
+        for name in ["a,b.ini", "b.ini"] {
+            fs::write(dir.join(name), "old").unwrap();
+        }
+        let tweaks = discover_mod_ini_tweaks(&root).unwrap();
+        assert_eq!(tweaks.iter().map(|t| t.filename.as_str()).collect::<Vec<_>>(), ["a,b.ini", "b.ini"]);
+        write_tweak_file_atomic(&root, "a,b.ini", "new", None, false).unwrap();
+        assert_eq!(read_tweak_file_bounded(&dir.join("a,b.ini")).unwrap(), "new");
+        assert_eq!(read_tweak_file_bounded(&dir.join("b.ini")).unwrap(), "old");
+
+        let names = ["a,b.ini".into(), "b.ini".into()];
+        for selection in [&names[..1], &names[..], &names[..0]] {
+            write_enabled_tweaks(&root, selection, None, false).unwrap();
+            assert_eq!(read_enabled_tweaks(&root), selection);
+            let meta = fs::read_to_string(root.join("meta.ini")).unwrap();
+            let stored = fnv_install::ini_get(&meta, "General", "iniTweaks").unwrap();
+            assert_eq!(stored, serde_json::to_string(selection).unwrap());
+        }
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn legacy_comma_value_is_one_filename() {
+        let root = test_dir();
+        fs::write(root.join("meta.ini"), "[General]\niniTweaks= a,b.ini \n").unwrap();
+        assert_eq!(read_enabled_tweaks(&root), ["a,b.ini"]);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn enabled_json_deduplicates_and_rejects_invalid_entries() {
+        let root = test_dir();
+        let meta = root.join("meta.ini");
+        fs::write(&meta, "[General]\niniTweaks=[\"a.ini\",\"../evil.ini\",\"a.ini\",\"b.ini\"]").unwrap();
+        assert_eq!(read_enabled_tweaks(&root), ["a.ini", "b.ini"]);
+        fs::write(&meta, "[General]\niniTweaks=[broken.ini").unwrap();
+        assert!(read_enabled_tweaks(&root).is_empty());
+        write_enabled_tweaks(&root, &["b.ini".into(), "b.ini".into()], None, false).unwrap();
+        assert!(fs::read_to_string(meta).unwrap().contains("iniTweaks=[\"b.ini\"]"));
         fs::remove_dir_all(root).unwrap();
     }
 
