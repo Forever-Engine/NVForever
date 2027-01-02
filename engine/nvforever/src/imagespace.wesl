@@ -120,12 +120,40 @@ fn sensor_hash3(px: vec2<u32>, frame: u32) -> vec3<f32> {
     return vec3<f32>(v >> vec3<u32>(8u)) * (1.0 / 16777216.0);
 }
 
+// Lateral radial RGB separation around `uv`, composing Code Mods CA (linear 0.012 scale)
+// with preset CA (smooth edge-weighted dispersion) [design]. Returns zero when both are 0.
+fn ca_offset(uv: vec2<f32>) -> vec2<f32> {
+    let ca_codemod = max(grade.codemod.x, 0.0);
+    let ca_preset = max(grade.lens_fx.z, 0.0);
+    if ca_codemod <= 0.0 && ca_preset <= 0.0 {
+        return vec2<f32>(0.0);
+    }
+    let centered = uv - vec2<f32>(0.5);
+    let r = length(centered) * 1.41421356;
+    let offset_scale = min(0.012 * ca_codemod + 0.018 * ca_preset * r, 0.03);
+    return centered * offset_scale;
+}
+
+// Scene sample at `uv` with combined lateral chromatic aberration preserved.
+fn sample_scene_ca(uv: vec2<f32>) -> vec3<f32> {
+    let base = scene(uv);
+    let dir = ca_offset(uv);
+    if all(dir == vec2<f32>(0.0)) {
+        return base;
+    }
+    return vec3(
+        scene(uv + dir).r,
+        base.g,
+        scene(uv - dir).b,
+    );
+}
+
 // The picture at a point, doubled: two copies `half` apart to each side.
 fn doubled(uv: vec2<f32>, half: f32) -> vec3<f32> {
     if half <= 0.0 {
-        return scene(uv);
+        return sample_scene_ca(uv);
     }
-    return 0.5 * (scene(uv + vec2(half, 0.0)) + scene(uv - vec2(half, 0.0)));
+    return 0.5 * (sample_scene_ca(uv + vec2(half, 0.0)) + sample_scene_ca(uv - vec2(half, 0.0)));
 }
 
 // How strongly a point is blurred: nothing inside `start` (a distance from the centre, 1
@@ -158,21 +186,8 @@ fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     }
     let src = textureSample(screen, screen_sampler, sample_uv);
     var lin = src.rgb;
-    let ca_codemod = max(grade.codemod.x, 0.0);
-    let ca_preset = max(grade.lens_fx.z, 0.0);
-    if ca_codemod > 0.0 || ca_preset > 0.0 {
-        let centered = sample_uv - vec2<f32>(0.5);
-        // Lateral radial RGB separation: codemod keeps its linear 0.012 scale while
-        // preset CA adds smooth edge-weighted dispersion around sample_uv [design].
-        let r = length(centered) * 1.41421356;
-        let offset_scale = min(0.012 * ca_codemod + 0.018 * ca_preset * r, 0.03);
-        let dir = centered * offset_scale;
-        lin = vec3(
-            scene(sample_uv + dir).r,
-            lin.g,
-            scene(sample_uv - dir).b,
-        );
-    }
+    let ca_dir = ca_offset(sample_uv);
+    let has_ca = any(ca_dir != vec2<f32>(0.0));
     let double_vision = grade.radial2.w;
     if double_vision > 0.0 || grade.radial.x > 0.0 {
         // The two copies swing between 0.2 and 1 of the strength, as a part of the screen
@@ -188,8 +203,26 @@ fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
             }
             lin = acc / f32(RADIAL_TAPS);
         } else {
-            lin = doubled(sample_uv, half);
+            // Outside the radial blur region: keep `src.rgb` (plus CA when active) if
+            // double vision is off, and sample CA-aware copies when double vision is on.
+            if half <= 0.0 {
+                if has_ca {
+                    lin = vec3(
+                        scene(sample_uv + ca_dir).r,
+                        lin.g,
+                        scene(sample_uv - ca_dir).b,
+                    );
+                }
+            } else {
+                lin = doubled(sample_uv, half);
+            }
         }
+    } else if has_ca {
+        lin = vec3(
+            scene(sample_uv + ca_dir).r,
+            lin.g,
+            scene(sample_uv - ca_dir).b,
+        );
     }
     var c = to_srgb(clamp(lin, vec3(0.0), vec3(1.0)));
     // HDR output (hdr.rs): light above 1, which an SDR screen clips, is graded apart and

@@ -2031,4 +2031,57 @@ mod grade_shader {
         naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::empty()).validate(&module).unwrap_or_else(|e| panic!("{e:?}"));
         assert!(module.entry_points.iter().any(|e| e.name == "fragment"));
     }
+
+    /// Chromatic aberration (preset or Code Mods) must survive both the radial-blur and
+    /// double-vision paths, including pixels outside the radial-blur region.
+    #[test]
+    fn chromatic_aberration_survives_radial_blur_and_double_vision() {
+        let shader = include_str!("imagespace.wesl").replace("\r\n", "\n");
+        let ca_helper = shader
+            .split_once("fn ca_offset(uv: vec2<f32>) -> vec2<f32> {")
+            .and_then(|(_, rest)| rest.split_once("\n}"))
+            .map(|(body, _)| body)
+            .expect("ca_offset() exists in imagespace.wesl");
+        assert!(ca_helper.contains("grade.codemod.x") && ca_helper.contains("grade.lens_fx.z"));
+
+        let doubled_fn = shader
+            .split_once("fn doubled(uv: vec2<f32>, half: f32) -> vec3<f32> {")
+            .and_then(|(_, rest)| rest.split_once("\n}"))
+            .map(|(body, _)| body)
+            .expect("doubled() exists in imagespace.wesl");
+        assert!(
+            doubled_fn.contains("sample_scene_ca("),
+            "doubled() must sample through sample_scene_ca() so CA persists through radial blur and double vision"
+        );
+        assert!(
+            !doubled_fn.contains("scene("),
+            "doubled() must not bypass sample_scene_ca() with raw scene() calls"
+        );
+
+        let fragment_fn = shader
+            .split_once("fn fragment(in: FullscreenVertexOutput)")
+            .and_then(|(_, rest)| rest.split_once("\nfn "))
+            .map(|(body, _)| body)
+            .expect("fragment() exists in imagespace.wesl");
+        let radial_branch = fragment_fn
+            .split_once("if double_vision > 0.0 || grade.radial.x > 0.0 {")
+            .and_then(|(_, rest)| rest.split_once("var c = to_srgb("))
+            .map(|(body, _)| body)
+            .expect("radial/double-vision branch exists in fragment()");
+        let (outside_radial, ca_only) = radial_branch
+            .split_once("} else {")
+            .and_then(|(_, rest)| rest.split_once("} else if has_ca {"))
+            .expect("outside-radial and CA-only branches exist in fragment()");
+        assert!(
+            outside_radial.contains("if has_ca")
+                && outside_radial.contains("scene(sample_uv + ca_dir).r")
+                && outside_radial.contains("scene(sample_uv - ca_dir).b")
+                && outside_radial.contains("doubled(sample_uv, half)"),
+            "pixels outside the radial blur region must preserve CA both with and without double vision"
+        );
+        assert!(
+            ca_only.contains("scene(sample_uv + ca_dir).r") && ca_only.contains("scene(sample_uv - ca_dir).b"),
+            "CA-only path must apply channel-separated sampling"
+        );
+    }
 }
