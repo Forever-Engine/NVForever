@@ -313,6 +313,9 @@ pub struct MediumTraceUniform {
     /// whole reconstruction), y the start offsets (`RayOffsets::code`), z the tile side (1, 2 or
     /// 3, `TILE_SIDE`); w is the height of the water plane above a mirror eye, zero for the main view.
     pub tiles: Vec4,
+    /// Peripheral FOV quality optimization (`peripheral_quality.rs`): x inner zone, y outer zone,
+    /// z peripheral cloud march scale, w mode (0 off, 1 columnar, 2 radial). Zero when inactive.
+    pub peripheral: Vec4,
 }
 
 /// medium_resolve.wesl `MediumResolve`: the same fields in the same order.
@@ -517,6 +520,9 @@ pub struct SsgiUniform {
     pub proj: Vec4,
     pub render_scale: Vec4,
     pub flags: Vec4,
+    /// Peripheral FOV quality optimization (`peripheral_quality.rs`): x inner zone, y outer zone,
+    /// z peripheral sample scale, w mode (0 off, 1 columnar, 2 radial). Zero when inactive.
+    pub peripheral: Vec4,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, ShaderType)]

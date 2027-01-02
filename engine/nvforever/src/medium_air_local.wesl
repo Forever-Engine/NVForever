@@ -40,6 +40,7 @@ struct AirUniform {
     cloud: vec4<f32>,
     cloud_mode: vec4<f32>,
     rays2: vec4<f32>,
+    peripheral: vec4<f32>,
 }
 
 struct AirLocalLight {

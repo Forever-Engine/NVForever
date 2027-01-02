@@ -45,6 +45,9 @@ struct Grade {
     split_shadows: vec4<f32>,
     split_highlights: vec4<f32>,
     split_params: vec4<f32>,
+    // Peripheral FOV quality optimization (peripheral_quality.rs): x inner zone, y outer zone,
+    // z radial-blur reduction flag, w mode (0 off, 1 columnar, 2 radial, 3/4 + overlay, 5 gated overlay).
+    peripheral: vec4<f32>,
 }
 
 @group(0) @binding(0) var screen: texture_2d<f32>;
@@ -117,6 +120,58 @@ fn radial_amount(uv: vec2<f32>, centre: vec2<f32>) -> f32 {
     return grade.radial.x * up * down;
 }
 
+fn peripheral_distance(uv: vec2<f32>, mode: f32) -> f32 {
+    let ndc = vec2<f32>(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
+    let is_radial = (mode > 1.5 && mode < 2.5) || (mode > 3.5 && mode < 4.5);
+    return select(abs(ndc.x), length(ndc), is_radial);
+}
+
+fn peripheral_factor(uv: vec2<f32>) -> f32 {
+    let m = grade.peripheral.w;
+    if m < 0.5 || m > 4.5 {
+        return 0.0;
+    }
+    let d = peripheral_distance(uv, m);
+    return smoothstep(grade.peripheral.x, grade.peripheral.y, d);
+}
+
+// Debug zone guide (Debug > Peripheral quality zone guide): green full-quality inner zone,
+// amber smooth transition band, magenta peripheral optimization zone, with crisp boundary lines.
+// Mode 5.0 indicates the mode is enabled but gated off by the minimum aspect ratio threshold.
+fn apply_peripheral_overlay(col: vec3<f32>, uv: vec2<f32>) -> vec3<f32> {
+    let m = grade.peripheral.w;
+    if m < 2.5 {
+        return col;
+    }
+    if m > 4.5 {
+        return mix(col, vec3<f32>(0.18, 0.85, 0.42), 0.10);
+    }
+    let d = peripheral_distance(uv, m);
+    let inner = grade.peripheral.x;
+    let outer = grade.peripheral.y;
+    let pf = smoothstep(inner, outer, d);
+    let green = vec3<f32>(0.18, 0.85, 0.42);
+    let amber = vec3<f32>(0.98, 0.72, 0.15);
+    let magenta = vec3<f32>(0.90, 0.25, 0.78);
+    var tint = green;
+    var alpha = 0.07;
+    if d >= outer {
+        tint = magenta;
+        alpha = 0.22;
+    } else if d > inner {
+        tint = mix(amber, magenta, pf * 0.5);
+        alpha = mix(0.14, 0.20, pf);
+    }
+    var out = mix(col, tint, alpha);
+    let dims = vec2<f32>(textureDimensions(screen));
+    let line_w = 4.0 / max(min(dims.x, dims.y), 1.0);
+    let inner_line = 1.0 - smoothstep(0.0, line_w, abs(d - inner));
+    let outer_line = 1.0 - smoothstep(0.0, line_w, abs(d - outer));
+    out = mix(out, vec3<f32>(0.35, 1.0, 0.55), inner_line * 0.85);
+    out = mix(out, vec3<f32>(1.0, 0.42, 0.88), outer_line * 0.85);
+    return out;
+}
+
 @fragment
 fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     let src = textureSample(screen, screen_sampler, in.uv);
@@ -137,12 +192,14 @@ fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
         let centre = grade.radial2.yz;
         let amount = radial_amount(in.uv, centre) * RADIAL_REACH;
         if amount > 0.0 {
+            let pf = select(0.0, peripheral_factor(in.uv), grade.peripheral.z > 0.5);
+            let taps = select(RADIAL_TAPS, clamp(i32(round(mix(f32(RADIAL_TAPS), 6.0, pf))), 6, RADIAL_TAPS), pf > 0.0);
             var acc = vec3(0.0);
-            for (var i = 0; i < RADIAL_TAPS; i++) {
-                let t = f32(i) / f32(RADIAL_TAPS - 1);
+            for (var i = 0; i < taps; i++) {
+                let t = f32(i) / f32(taps - 1);
                 acc += doubled(centre + (in.uv - centre) * (1.0 - amount * t), half);
             }
-            lin = acc / f32(RADIAL_TAPS);
+            lin = acc / f32(taps);
         } else {
             lin = doubled(in.uv, half);
         }
@@ -207,6 +264,9 @@ fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     c = mix(c, grade.fade.rgb, clamp(grade.fade.a, 0.0, 1.0));
     excess = excess * (1.0 - clamp(grade.fade.a, 0.0, 1.0));
     c = photo_look(c, in.uv);
+    if grade.peripheral.w >= 2.5 {
+        c = apply_peripheral_overlay(c, in.uv);
+    }
     return vec4(to_linear(clamp(c, vec3(0.0), vec3(1.0))) + excess, select(src.a, 1.0, marked));
 }
 

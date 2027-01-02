@@ -2773,6 +2773,79 @@ graphics preset leaves the switch off. Enhanced turns it on.
 - More: docs/design/graphics-enhanced.md §3.22
 - Registered in `engine/nvforever/src/platform_rows.rs`
 
+## Graphics › Peripheral Quality
+
+### `peripheral-quality`: Peripheral quality
+
+- On the page: Reduces outer-edge shading cost on wide screens while keeping the centre at full
+  quality. Off changes nothing; presets tune the rows below. Not in the original.
+- In full: Opt-in peripheral / columnar POV quality optimization for ultrawide (`21:9`, `32:9`)
+  and high-FOV displays. Choices: `Off` (default — bit-identical zero-cost vanilla), `Subtle`,
+  `Balanced`, `Aggressive`, and `Custom`. Selecting a preset populates the geometry and
+  per-subsystem rows below; manually adjusting any tuning row while on a preset automatically
+  switches the mode to `Custom`.
+- More: docs/design/peripheral-quality.md
+- Registered in `engine/nvforever/src/peripheral_quality.rs`
+
+### `peripheral-shape`: Peripheral falloff shape
+
+- On the page: Auto uses vertical columns on 21:9+ displays and radial falloff on narrower
+  screens. Columnar trims only the left and right edges; Radial trims all edges.
+- Choices: `Auto` (default; `Columnar` at aspect `>= 1.95`, `Radial` below), `Columnar`,
+  `Radial`. Greyed while Peripheral quality is Off.
+- Registered in `engine/nvforever/src/peripheral_quality.rs`
+
+### `peripheral-min-aspect`: Minimum aspect ratio
+
+- On the page: Only activates peripheral optimizations when the viewport is at least this wide.
+  Ultrawide (21:9+) auto-arms on 21:9 and 32:9 monitors without touching 16:9.
+- Choices: `Always`, `Widescreen (16:9+)`, `Ultrawide (21:9+)` (default),
+  `Super-Ultrawide (32:9+)`. Greyed while Peripheral quality is Off.
+- Registered in `engine/nvforever/src/peripheral_quality.rs`
+
+### `peripheral-inner-zone`: Inner full-quality zone
+
+- On the page: Share of screen width or radius kept at 100% full quality around the centre
+  before peripheral scaling begins (35% to 85%).
+- A slider from 35% to 85% in 5% steps (default 55%). Greyed while Peripheral quality is Off.
+- Registered in `engine/nvforever/src/peripheral_quality.rs`
+
+### `peripheral-falloff`: Peripheral transition width
+
+- On the page: Width of the smooth blend from full quality to peripheral quality (5% to 45%).
+  Wider bands hide transitions across clouds and lighting.
+- A slider from 5% to 45% in 5% steps (default 20%). Uses cubic Hermite `smoothstep` blending.
+  Greyed while Peripheral quality is Off.
+- Registered in `engine/nvforever/src/peripheral_quality.rs`
+
+### `peripheral-clouds`: Peripheral cloud march
+
+- On the page: Volumetric cloud raymarch step share at the outer screen edges (25% to 100%).
+  Step length compensates so cloud density and brightness stay matched.
+- A slider from 25% to 100% in 5% steps (default 50%). Greyed while Peripheral quality is Off.
+- Registered in `engine/nvforever/src/peripheral_quality.rs`
+
+### `peripheral-volumetrics`: Peripheral volumetric light
+
+- On the page: Volumetric air-light visibility sample share in outer froxel columns (25% to
+  100%). Fog integration keeps brightness matched across columns.
+- A slider from 25% to 100% in 5% steps (default 50%). Greyed while Peripheral quality is Off.
+- Registered in `engine/nvforever/src/peripheral_quality.rs`
+
+### `peripheral-ao-gi`: Peripheral AO and bounce
+
+- On the page: Ambient occlusion, sun contact shadow and screen-space bounce sample share at
+  outer edges (25% to 100%). Preserves centre detail while cutting edge cost.
+- A slider from 25% to 100% in 5% steps (default 50%). Greyed while Peripheral quality is Off.
+- Registered in `engine/nvforever/src/peripheral_quality.rs`
+
+### `peripheral-post-fx`: Peripheral post-processing
+
+- On the page: On: relaxes contrast-adaptive sharpening, outer bloom blur taps and radial blur
+  taps in peripheral edges. Off: runs post-processing uniformly across the screen.
+- On by default when Peripheral quality is active. Greyed while Peripheral quality is Off.
+- Registered in `engine/nvforever/src/peripheral_quality.rs`
+
 ## Co-op
 
 ### `coop`: Co-op
@@ -3504,6 +3577,17 @@ brightness, beam and shadows), on their body, and see it change as they change t
 - Command-line switches: none (`NVF_TEST_DEFERRED_PRESENT` is a test aid)
 - More: docs/spec-notes/deferred-present.md
 - Registered in `engine/nvforever/src/platform_rows.rs`, `engine/nvforever/src/deferred_present.rs`
+
+### `peripheral-quality-overlay`: Peripheral quality zone guide
+
+- On the page: On: tints full-quality (green), transition (amber) and peripheral (magenta)
+  screen zones with boundary lines to tune ultrawide falloff live.
+- In full: Debug overlay rendered in `imagespace.wesl` showing the active inner zone (green),
+  smooth transition band (amber), outer peripheral zone (magenta), and boundary contours — or a
+  soft green wash when Peripheral quality is enabled but currently gated off by the viewport
+  aspect ratio. Off by default; greyed while Peripheral quality is Off.
+- More: docs/design/peripheral-quality.md
+- Registered in `engine/nvforever/src/peripheral_quality.rs`
 
 ## Code Mods › Asset budget
 

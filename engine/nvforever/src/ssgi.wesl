@@ -18,6 +18,9 @@ struct Ssgi {
     render_scale: vec4<f32>,
     // x: 1.0 under Physical lighting (contact-shadow preservation), 0.0 in display-value mode.
     flags: vec4<f32>,
+    // Peripheral FOV quality optimization (peripheral_quality.rs): x inner zone, y outer zone,
+    // z peripheral sample scale, w mode (0 off, 1 columnar, 2 radial).
+    peripheral: vec4<f32>,
 }
 
 @if(MULTISAMPLED) @group(0) @binding(0) var depth: texture_depth_multisampled_2d;
@@ -58,6 +61,18 @@ const BEYOND_FADE: f32 = 1.5;
 
 fn dims() -> vec2<i32> {
     return vec2<i32>(textureDimensions(depth));
+}
+
+// Peripheral FOV quality sample scale in [peripheral.z, 1.0] (1.0 when inactive or inside inner zone).
+fn gi_peripheral_scale(c: vec2<f32>, size: vec2<f32>) -> f32 {
+    if gi.peripheral.w < 0.5 {
+        return 1.0;
+    }
+    let uv = c / max(size, vec2<f32>(1.0));
+    let ndc = vec2<f32>(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
+    let d = select(abs(ndc.x), length(ndc), gi.peripheral.w > 1.5);
+    let pf = smoothstep(gi.peripheral.x, gi.peripheral.y, d);
+    return mix(1.0, clamp(gi.peripheral.z, 0.25, 1.0), pf);
 }
 
 fn is_first_person(raw_d: f32) -> bool {
@@ -258,6 +273,7 @@ fn march_slice_side(
     offset: f32,
     size: vec2<f32>,
     radius: f32,
+    steps: i32,
 ) -> vec3<f32> {
     let lowest = select(sin_g, -sin_g, side_sign > 0.0);
     var h_cos = lowest;
@@ -265,15 +281,15 @@ fn march_slice_side(
     let r2 = radius * radius;
     let proj_scale = max(gi.proj.y * size.y, 1.0);
 
-    for (var j = 0; j < SSGI_STEPS; j++) {
-        let f0 = f32(j) / f32(SSGI_STEPS);
-        let f1 = f32(j + 1) / f32(SSGI_STEPS);
+    for (var j = 0; j < steps; j++) {
+        let f0 = f32(j) / f32(steps);
+        let f1 = f32(j + 1) / f32(steps);
         let g0 = 0.30 * f0 + 0.70 * f0 * f0;
         let g1 = 0.30 * f1 + 0.70 * f1 * f1;
         let r_start = 2.5 + g0 * (on_screen - 2.5);
         let r_end = 2.5 + g1 * (on_screen - 2.5);
         let step_px = max(r_end - r_start, 1.0);
-        let f = (f32(j) + offset) / f32(SSGI_STEPS);
+        let f = (f32(j) + offset) / f32(steps);
         let reach = 2.5 + (0.30 * f + 0.70 * f * f) * (on_screen - 2.5);
         let q = c + dir * (side_sign * reach);
         if any(q < vec2(0.0)) || any(q >= size) {
@@ -368,11 +384,15 @@ fn trace(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     let on_screen = clamp(85.0 * gi.proj.y * 0.5 * size.y / dist, 14.0, max_px);
     let turn = pattern(half);
     let offset = step_offset(half);
+    let periph_scale = gi_peripheral_scale(c, size);
+    let periph_axis = sqrt(periph_scale);
+    let slices = select(SSGI_SLICES, clamp(i32(round(f32(SSGI_SLICES) * periph_axis)), 1, SSGI_SLICES), periph_scale < 0.999);
+    let steps = select(SSGI_STEPS, clamp(i32(round(f32(SSGI_STEPS) * periph_axis)), 3, SSGI_STEPS), periph_scale < 0.999);
 
     var bounce = vec3(0.0);
     var unblocked = 0.0;
-    for (var k = 0; k < SSGI_SLICES; k++) {
-        let phi = (f32(k) + turn) * PI / f32(SSGI_SLICES);
+    for (var k = 0; k < slices; k++) {
+        let phi = (f32(k) + turn) * PI / f32(slices);
         let dir = vec2(cos(phi), sin(phi));
         let along = vec3(dir.x, -dir.y, 0.0);
         let tangent = normalize(along - v * dot(along, v));
@@ -383,8 +403,8 @@ fn trace(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
         let sin_g = sin(gamma);
         let cos_g = cos(gamma);
 
-        bounce += march_slice_side(c, dir, 1.0, centre, n, v, sin_g, on_screen, offset, size, radius);
-        bounce += march_slice_side(c, dir, -1.0, centre, n, v, sin_g, on_screen, offset, size, radius);
+        bounce += march_slice_side(c, dir, 1.0, centre, n, v, sin_g, on_screen, offset, size, radius, steps);
+        bounce += march_slice_side(c, dir, -1.0, centre, n, v, sin_g, on_screen, offset, size, radius, steps);
         unblocked += np_len * (cos_g + gamma * sin_g);
     }
 

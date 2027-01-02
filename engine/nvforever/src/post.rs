@@ -54,6 +54,9 @@ pub const SHARPENING: f32 = 0.5;
 #[extract_app(bevy::render::RenderApp)]
 pub struct PostEffects {
     pub params: Vec4,
+    /// Peripheral FOV quality optimization (`peripheral_quality.rs`): x inner zone, y outer zone,
+    /// z post-FX toggle (1 active), w mode (0 off, 1 columnar, 2 radial). Zero when inactive.
+    pub peripheral: Vec4,
 }
 
 /// Unscaled base [`PostEffects`] parameters from Graphics settings (`graphics.rs`), kept
@@ -74,7 +77,7 @@ impl PostEffects {
         } else {
             (BLOOM_THRESHOLD, BLOOM_KNEE, BLOOM_INTENSITY)
         };
-        PostEffects { params: Vec4::new(threshold, knee, if bloom { intensity } else { 0.0 }, if sharpen { SHARPENING } else { 0.0 }) }
+        PostEffects { params: Vec4::new(threshold, knee, if bloom { intensity } else { 0.0 }, if sharpen { SHARPENING } else { 0.0 }), peripheral: Vec4::ZERO }
     }
 
     /// Apply a visual preset's resolved `[bloom]` slot and `[post]` sharpening controls onto
@@ -82,12 +85,12 @@ impl PostEffects {
     /// `base` bit-identically; off switches (`z == 0` or `w == 0`) stay off.
     pub fn with_preset(base: Vec4, bloom: crate::tone_presets::BloomSlot, post: crate::tone_presets::PostPreset) -> Self {
         if bloom.is_default() && post.sharpening == 1.0 {
-            return PostEffects { params: base };
+            return PostEffects { params: base, peripheral: Vec4::ZERO };
         }
         let threshold = if base.z > 0.0 { (base.x + bloom.threshold).clamp(0.1, 2.0) } else { base.x };
         let intensity = if base.z > 0.0 { (base.z * bloom.intensity).clamp(0.0, 3.0) } else { 0.0 };
         let sharpen = if base.w > 0.0 { (base.w * post.sharpening).clamp(0.0, 1.0) } else { 0.0 };
-        PostEffects { params: Vec4::new(threshold, base.y, intensity, sharpen) }
+        PostEffects { params: Vec4::new(threshold, base.y, intensity, sharpen), peripheral: Vec4::ZERO }
     }
 }
 
@@ -257,11 +260,13 @@ pub fn bright_pass(scale: f32) -> f32 {
 #[extract_app(bevy::render::RenderApp)]
 pub struct BrightPass {
     pub params: Vec4,
+    /// Peripheral FOV quality optimization (`peripheral_quality.rs`); same layout as [`PostEffects`].
+    pub peripheral: Vec4,
 }
 
 impl Default for BrightPass {
     fn default() -> Self {
-        BrightPass { params: Vec4::new(BRIGHT_PASS_THRESHOLD, BRIGHT_PASS_KNEE, 0.0, -BRIGHT_PASS_STEP) }
+        BrightPass { params: Vec4::new(BRIGHT_PASS_THRESHOLD, BRIGHT_PASS_KNEE, 0.0, -BRIGHT_PASS_STEP), peripheral: Vec4::ZERO }
     }
 }
 
@@ -396,6 +401,31 @@ fn sync_post_effects_preset(
     }
 }
 
+/// Keep [`PostEffects::peripheral`] and [`BrightPass::peripheral`] in sync with
+/// [`crate::peripheral_quality::PeripheralQualitySettings`] and each camera's aspect ratio.
+fn sync_peripheral_post(
+    settings: Option<Res<crate::peripheral_quality::PeripheralQualitySettings>>,
+    mut cams: Query<(&Projection, Option<&mut PostEffects>, Option<&mut BrightPass>)>,
+) {
+    for (proj, fx, bp) in &mut cams {
+        let aspect = match proj {
+            Projection::Perspective(p) => p.aspect_ratio,
+            _ => 16.0 / 9.0,
+        };
+        let want = settings.as_deref().map_or(Vec4::ZERO, |s| s.post_fx_uniform(aspect));
+        if let Some(mut fx) = fx {
+            if fx.peripheral != want {
+                fx.peripheral = want;
+            }
+        }
+        if let Some(mut bp) = bp {
+            if bp.peripheral != want {
+                bp.peripheral = want;
+            }
+        }
+    }
+}
+
 pub struct PostPlugin;
 
 impl Plugin for PostPlugin {
@@ -407,7 +437,7 @@ impl Plugin for PostPlugin {
             ExtractComponentPlugin::<BrightPass>::default(),
             UniformComponentPlugin::<BrightPass>::default(),
         ))
-        .add_systems(PostUpdate, (image_space_glow, sync_post_effects_preset));
+        .add_systems(PostUpdate, (image_space_glow, sync_post_effects_preset, sync_peripheral_post));
         let Some(render_app) = app.get_sub_app_mut(RenderApp) else { return };
         render_app
             .add_systems(RenderStartup, init_pipelines)

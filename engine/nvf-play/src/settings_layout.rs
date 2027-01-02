@@ -611,6 +611,16 @@ mod shared_table_tests {
         ("quality", "Graphics"),
         // Adaptive quality (nvforever quality_governor.rs).
         ("adaptive-quality", "Graphics"),
+        // Peripheral FOV quality optimization (nvforever peripheral_quality.rs).
+        ("peripheral-quality", "Graphics"),
+        ("peripheral-shape", "Graphics"),
+        ("peripheral-min-aspect", "Graphics"),
+        ("peripheral-inner-zone", "Graphics"),
+        ("peripheral-falloff", "Graphics"),
+        ("peripheral-clouds", "Graphics"),
+        ("peripheral-volumetrics", "Graphics"),
+        ("peripheral-ao-gi", "Graphics"),
+        ("peripheral-post-fx", "Graphics"),
         ("volume-master", "Sound"),
         ("volume-music", "Sound"),
         ("volume-footstep", "Sound"),
@@ -626,6 +636,7 @@ mod shared_table_tests {
         ("navmesh", "Debug"),
         ("terrain-wireframe", "Debug"),
         ("phys-step-off-chain", "Debug"),
+        ("peripheral-quality-overlay", "Debug"),
         ("codemod-asset-budget", "Code Mods"),
         ("codemod-legacy-gltf-import", "Code Mods"),
         ("codemod-gltf-max-texture-dim", "Code Mods"),
@@ -978,7 +989,7 @@ mod shared_table_tests {
             keys(&list, &l, NVF_FEATURES_TAB),
             ["[Advanced Movement]", "advanced-movement", "movement-weight", "", "[Gameplay]", "movement-inertia", "weapon-handling", "advanced-recoil", "sprint", "sprint-ap-combat-only", "poker-tables", "PipBoyGlance", "pipboy-glance-size-first-person", "pipboy-glance-size-third-person", "real-terminals", "", "[Visual Only]", "weapon-inertia", "animation-smoothing", "camera-motion", "third-person-motion", "third-person-head-look", "third-person-diagonal", "third-person-lean", "third-person-lag", "third-person-turn-sway", "third-person-head-bob", "third-person-interior-drop", "npc-diagonal-movement", "", "[World Interaction]", "grass-fire", "light-campfires", "seamless-doors", "seamless-door-transition", "", "[Quick Loot]", "quick-loot", "quick-loot-scale", "quick-loot-background", "quick-loot-weight", "quick-loot-value", "quick-loot-value-per-weight"]
         );
-        assert_eq!(keys(&list, &l, "Debug"), ["overlay", "hit-markers", "god-mode", "navmesh", "terrain-wireframe", "phys-step-off-chain", "lip-sync", "head-tracking", "foot-ik", "sky-clock", "child-world-door-handoff", "deferred-present"]);
+        assert_eq!(keys(&list, &l, "Debug"), ["overlay", "hit-markers", "god-mode", "navmesh", "terrain-wireframe", "phys-step-off-chain", "lip-sync", "head-tracking", "foot-ik", "sky-clock", "child-world-door-handoff", "deferred-present", "peripheral-quality-overlay"]);
         assert_eq!(keys(&list, &l, COOP_TAB), ["coop", "coop-connection", "coop-router-port", "coop-relay", "name-tags", "name-tag-near", "name-tag-far", "coop-voice", "coop-voice-input", "coop-voice-mode", "coop-voice-threshold", "coop-voice-mic", "coop-voice-volume", "coop-skip-scenes"]);
         let at = |k: &str| l.placement_of(list.iter().position(|s| s.key == k).unwrap()).unwrap().path();
         // These registry rows cover the flashlight and the optional list setting.
@@ -1003,6 +1014,11 @@ mod shared_table_tests {
         assert_eq!(at("quick-loot"), "NVF Features > Quick Loot");
         assert_eq!(at("button-style"), "Controls > Input");
         assert_eq!(at("terrain-anti-tiling"), "Graphics > Detail and Distance", "beside terrain height blending (#2551)");
+        assert_eq!(at("peripheral-quality"), "Graphics > Peripheral Quality");
+        assert_eq!(
+            needs("peripheral-shape"),
+            vec![Rule { parent: "peripheral-quality", choices: &["Subtle", "Balanced", "Aggressive", "Custom"], why: "Needs Peripheral Quality." }]
+        );
         assert_eq!(at("authored-materials"), "Graphics > Detail and Distance", "beside anisotropic filtering, the other texture row (#2981)");
         assert_eq!(at("authored-reflections"), "Graphics > Detail and Distance", "right after Authored materials (#2981 reflections)");
         assert_eq!(at("screen-space-reflections"), "Graphics > Detail and Distance", "right after Reflections on authored materials (#6151)");
@@ -1430,7 +1446,7 @@ mod android_profile_tests {
             keys(&list, &l, NVF_FEATURES_TAB),
             ["[Advanced Movement]", "advanced-movement", "movement-weight", "", "[Gameplay]", "movement-inertia", "weapon-handling", "advanced-recoil", "sprint", "sprint-ap-combat-only", "poker-tables", "PipBoyGlance", "pipboy-glance-size-first-person", "pipboy-glance-size-third-person", "real-terminals", "", "[Visual Only]", "weapon-inertia", "animation-smoothing", "camera-motion", "third-person-motion", "third-person-head-look", "third-person-diagonal", "third-person-lean", "third-person-lag", "third-person-turn-sway", "third-person-head-bob", "third-person-interior-drop", "npc-diagonal-movement", "", "[World Interaction]", "grass-fire", "light-campfires", "seamless-doors", "seamless-door-transition", "", "[Quick Loot]", "quick-loot", "quick-loot-scale", "quick-loot-background", "quick-loot-weight", "quick-loot-value", "quick-loot-value-per-weight"]
         );
-        assert_eq!(keys(&list, &l, "Debug"), ["overlay", "hit-markers", "god-mode", "navmesh", "terrain-wireframe", "phys-step-off-chain", "lip-sync", "head-tracking", "foot-ik", "sky-clock", "child-world-door-handoff", "deferred-present"]);
+        assert_eq!(keys(&list, &l, "Debug"), ["overlay", "hit-markers", "god-mode", "navmesh", "terrain-wireframe", "phys-step-off-chain", "lip-sync", "head-tracking", "foot-ik", "sky-clock", "child-world-door-handoff", "deferred-present", "peripheral-quality-overlay"]);
         assert_eq!(keys(&list, &l, COOP_TAB), ["coop", "coop-connection", "coop-router-port", "coop-relay", "name-tags", "name-tag-near", "name-tag-far", "coop-voice", "coop-voice-input", "coop-voice-mode", "coop-voice-threshold", "coop-voice-mic", "coop-voice-volume", "coop-skip-scenes"]);
         // The Tweaks tab holds the flashlight's category alone (#3280), no #1892 tweak.
         let mut tweaks = vec!["[Flashlight]"];
@@ -1452,6 +1468,11 @@ mod android_profile_tests {
         assert_eq!(at("quick-loot"), "NVF Features > Quick Loot");
         assert_eq!(at("button-style"), "Controls > Input");
         assert_eq!(at("terrain-anti-tiling"), "Graphics > Detail and Distance", "beside terrain height blending (#2551)");
+        assert_eq!(at("peripheral-quality"), "Graphics > Peripheral Quality");
+        assert_eq!(
+            needs("peripheral-shape"),
+            vec![Rule { parent: "peripheral-quality", choices: &["Subtle", "Balanced", "Aggressive", "Custom"], why: "Needs Peripheral Quality." }]
+        );
         assert_eq!(at("sound-cover"), "Gameplay > Rules", "#2688");
         assert_eq!(l.control_placement("bind:Jump").unwrap().path(), "Controls > Movement");
         // The registry itself is left as it was: its order and each row's group.

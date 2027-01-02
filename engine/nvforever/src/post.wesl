@@ -9,6 +9,9 @@ import bevy_core_pipeline::fullscreen_vertex_shader::FullscreenVertexOutput;
 struct Post {
     // x: threshold, y: knee (softness), z: intensity (0: no bloom), w: sharpening (0..1).
     params: vec4<f32>,
+    // Peripheral FOV quality optimization (peripheral_quality.rs): x inner zone, y outer zone,
+    // z post-FX flag (1 active), w mode (0 off, 1 columnar, 2 radial).
+    peripheral: vec4<f32>,
 }
 
 @group(0) @binding(0) var source: texture_2d<f32>;
@@ -19,6 +22,16 @@ struct Post {
 
 fn luminance(c: vec3<f32>) -> f32 {
     return dot(c, vec3(0.2126, 0.7152, 0.0722));
+}
+
+// Peripheral FOV factor in [0, 1] (0 when inactive or inside the inner full-quality zone).
+fn post_peripheral_factor(uv: vec2<f32>) -> f32 {
+    if post.peripheral.w < 0.5 || post.peripheral.z < 0.5 {
+        return 0.0;
+    }
+    let ndc = vec2<f32>(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
+    let d = select(abs(ndc.x), length(ndc), post.peripheral.w > 1.5);
+    return smoothstep(post.peripheral.x, post.peripheral.y, d);
 }
 
 @fragment
@@ -89,12 +102,16 @@ fn blur_down_fine(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
 fn blur_step(uv: vec2<f32>, dir: vec2<f32>, step: f32) -> vec4<f32> {
     let w = array<f32, 5>(0.1964, 0.1748, 0.1232, 0.0688, 0.0304);
     let texel = dir / vec2<f32>(textureDimensions(source));
+    let pf = post_peripheral_factor(uv);
+    let taps = select(5, select(4, 3, pf > 0.65), pf > 0.25);
     var c = textureSampleLevel(source, source_sampler, uv, 0.0).rgb * w[0];
-    for (var i = 1; i < 5; i++) {
+    var w_sum = w[0];
+    for (var i = 1; i < taps; i++) {
         let o = texel * f32(i) * step;
         c += (textureSampleLevel(source, source_sampler, uv + o, 0.0).rgb + textureSampleLevel(source, source_sampler, uv - o, 0.0).rgb) * w[i];
+        w_sum += 2.0 * w[i];
     }
-    return vec4(c / (w[0] + 2.0 * (w[1] + w[2] + w[3] + w[4])), 1.0);
+    return vec4(c / w_sum, 1.0);
 }
 
 @fragment
@@ -113,8 +130,9 @@ fn composite(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     let p = vec2<i32>(floor(in.position.xy));
     let src = textureLoad(source, p, 0);
     var c = src.rgb;
-    let s = post.params.w;
-    if s > 0.0 {
+    let pf = post_peripheral_factor(in.uv);
+    let s = select(post.params.w, post.params.w * (1.0 - pf), pf > 0.0);
+    if s > 0.001 {
         // Sharpen against the four neighbours, less where the local contrast is already
         // high (contrast-adaptive, after AMD's CAS idea), and at most a little past the
         // neighbours (no bright or dark rims).

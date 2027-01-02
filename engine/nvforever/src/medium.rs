@@ -1395,6 +1395,7 @@ pub fn trace_uniform(world_from_view: Mat4, clip_from_view: Mat4, size: UVec2, f
         origin: if origin.is_finite() { origin.extend(0.0) } else { Vec4::ZERO },
         grid: Vec4::new(size.x.max(1) as f32, size.y.max(1) as f32, (frame % 64) as f32, RAY_END),
         tiles: Vec4::ZERO,
+        peripheral: Vec4::ZERO,
     }
 }
 
@@ -2252,7 +2253,10 @@ fn prepare_medium(
     (images, materials, specialized): (Res<RenderAssets<GpuImage>>, Option<Res<ErasedRenderAssets<PreparedMaterial>>>, Option<Res<SpecializedMaterialPipelineCache>>),
     mut textures: ResMut<TextureCache>,
     frame_count: Res<FrameCount>,
-    arch_extracted: Option<Res<crate::cloud_archetypes::ExtractedCloudArchetype>>,
+    (arch_extracted, peripheral): (
+        Option<Res<crate::cloud_archetypes::ExtractedCloudArchetype>>,
+        Option<Res<crate::peripheral_quality::ExtractedPeripheralQuality>>,
+    ),
     mut prev_flash: Local<bool>,
     views: Query<(Entity, &MainEntity, &ExtractedView, Option<&MainPassResolutionOverride>, &Msaa, Has<TemporalJitter>), With<MediumView>>,
 ) {
@@ -2329,6 +2333,9 @@ fn prepare_medium(
         let size = UVec2::new(extent.width, extent.height);
         let tile = medium_tile();
         let mut uniform = prepared_trace_uniform(view.world_from_view.to_matrix(), view.clip_from_view, size, now, mode, tile);
+        uniform.peripheral = peripheral
+            .as_deref()
+            .map_or(Vec4::ZERO, |p| p.0.clouds_uniform(render.x as f32 / render.y.max(1) as f32));
         // Once per activation, level, settled weather and live edit until one is found: whether these
         // settings make the march cap a ray's work (probes from the camera at its real spread, so once
         // the buffer has the wanted size, volumetric_clouds.rs). Its fine cells grow together (#3032
@@ -3777,8 +3784,8 @@ mod tests {
         let start = source.find("struct MediumTrace {").expect("struct MediumTrace");
         let end = start + source[start..].find("\n}").unwrap();
         let fields: Vec<&str> = source[start..end].lines().skip(1).map(str::trim).filter(|l| !l.is_empty() && !l.starts_with("//")).collect();
-        assert_eq!(fields, ["world_from_clip: mat4x4<f32>,", "origin: vec4<f32>,", "grid: vec4<f32>,", "tiles: vec4<f32>,"]);
-        assert_eq!(MediumTraceUniform::min_size().get(), 64 + 3 * 16);
+        assert_eq!(fields, ["world_from_clip: mat4x4<f32>,", "origin: vec4<f32>,", "grid: vec4<f32>,", "tiles: vec4<f32>,", "peripheral: vec4<f32>,"]);
+        assert_eq!(MediumTraceUniform::min_size().get(), 64 + 4 * 16);
         // The layout's order (trace_pipeline): the trace's uniform, the march's, the base noise,
         // its sampler, the erosion noise (#3032 stage 2b; no 2D texture).
         for binding in [

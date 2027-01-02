@@ -292,6 +292,7 @@ pub fn register(app: &mut App) {
     }
     register_terrain_wireframe(app);
     register_phys_step_off_chain(app);
+    crate::peripheral_quality::register_debug(app);
     if app.world().contains_resource::<nvf_codemods::codemods::Launch>() {
         crate::codemod_gltf::budget::register(app);
         shader_budget::register(app);
@@ -2000,6 +2001,7 @@ fn register_graphics_rows(app: &mut App, frame_generation: bool) {
         shafts_status(w.get_resource::<AirWanted>().is_some_and(|a| a.0), aid, w.get_resource::<AirStrengthSetting>().copied().unwrap_or_default().0)
     });
     add_setting(app, Setting::slider(VOLUMETRIC_LIGHT_STRENGTH_KEY, GROUP_GRAPHICS, "Volumetric light strength", VOLUMETRIC_LIGHT_STRENGTH_NOTE, air_strength_slider()));
+    crate::peripheral_quality::register_graphics(app);
 }
 
 /// Why the Sun shafts row cannot apply: the light in the air is wanted (so drawn on this device)

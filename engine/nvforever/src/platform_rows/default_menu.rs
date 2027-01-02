@@ -95,6 +95,7 @@ fn player_app() -> App {
         .init_resource::<crate::terrain::TerrainParallaxDepth>()
         .init_resource::<crate::terrain::TerrainParallaxContrast>()
         .init_resource::<crate::medium_air_demand::AirStrengthSetting>()
+        .init_resource::<crate::peripheral_quality::PeripheralQualitySettings>()
         .init_resource::<FlashlightLook>();
     let mut body = PlayerBody::default();
     body.first_person_body = args.first_person_body;

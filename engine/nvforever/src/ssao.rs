@@ -212,6 +212,9 @@ pub struct AmbientOcclusion {
     pub cam_right_world: Vec4,
     /// Camera world-space up basis (xyz); w unused.
     pub cam_up_world: Vec4,
+    /// Peripheral FOV quality optimization (`peripheral_quality.rs`): x inner zone, y outer zone,
+    /// z peripheral sample scale, w mode (0 off, 1 columnar, 2 radial). Zero when inactive.
+    pub peripheral: Vec4,
 }
 
 impl Default for AmbientOcclusion {
@@ -249,6 +252,7 @@ impl AmbientOcclusion {
             sun_view: Vec4::ZERO,
             cam_right_world: Vec4::X,
             cam_up_world: Vec4::Y,
+            peripheral: Vec4::ZERO,
         }
     }
 
@@ -760,6 +764,7 @@ pub(crate) fn follow_projection(
     sky: Option<Res<crate::sky::SkyState>>,
     presets: Option<Res<crate::tone_presets::TonePresets>>,
     creator: Option<Res<nvf_play::creator::CreatorMenu>>,
+    peripheral: Option<Res<crate::peripheral_quality::PeripheralQualitySettings>>,
     suns: Query<(&DirectionalLight, &GlobalTransform), With<crate::sky::Sun>>,
 ) {
     let lighting = AO_DEBUG.in_lighting_now();
@@ -789,6 +794,7 @@ pub(crate) fn follow_projection(
         } else {
             (Vec4::X, Vec4::Y)
         };
+        let peripheral_u = peripheral.as_deref().map_or(Vec4::ZERO, |s| s.ao_gi_uniform(p.aspect_ratio));
         if ao.params != params
             || ao.proj != projv
             || ao.variant != variant
@@ -796,6 +802,7 @@ pub(crate) fn follow_projection(
             || ao.sun_view != sun_view
             || ao.cam_right_world != cam_right_world
             || ao.cam_up_world != cam_up_world
+            || ao.peripheral != peripheral_u
         {
             ao.params = params;
             ao.proj = projv;
@@ -804,6 +811,7 @@ pub(crate) fn follow_projection(
             ao.sun_view = sun_view;
             ao.cam_right_world = cam_right_world;
             ao.cam_up_world = cam_up_world;
+            ao.peripheral = peripheral_u;
         }
     }
 }
@@ -2308,7 +2316,7 @@ mod tests {
         for line in [format!("const SLICES: i32 = {GTAO_SLICES};"), format!("const STEPS: i32 = {GTAO_STEPS};")] {
             assert!(source.contains(&line), "ssao.wesl must declare `{line}` (ssao.rs mirrors it)");
         }
-        // The uniform's ten fields in the order of the Rust struct.
+        // The uniform's eleven fields in the order of the Rust struct.
         let fields = [
             "params: vec4<f32>,",
             "proj: vec4<f32>,",
@@ -2320,10 +2328,11 @@ mod tests {
             "sun_view: vec4<f32>,",
             "cam_right_world: vec4<f32>,",
             "cam_up_world: vec4<f32>,",
+            "peripheral: vec4<f32>,",
         ];
         let at: Vec<usize> = fields.iter().map(|f| source.find(f).unwrap_or_else(|| panic!("{f}"))).collect();
         assert!(at.windows(2).all(|w| w[0] < w[1]), "the uniform's fields in the Rust order");
-        assert_eq!(<AmbientOcclusion as ShaderType>::min_size().get(), 10 * 16, "ten vec4 fields, nothing else");
+        assert_eq!(<AmbientOcclusion as ShaderType>::min_size().get(), 11 * 16, "eleven vec4 fields, nothing else");
         // The variant flags.
         for line in [format!("const VARIANT_SOFT: u32 = {VARIANT_SOFT}u;"), format!("const VARIANT_THIN: u32 = {VARIANT_THIN}u;")] {
             assert!(source.contains(&line), "ssao.wesl must declare `{line}` (ssao.rs mirrors it)");

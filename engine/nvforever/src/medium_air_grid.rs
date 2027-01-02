@@ -317,6 +317,9 @@ pub struct AirGpuUniform {
     /// x LIFT, y the REF override (-1 for auto, the clouds' mean `cloud_mode.y`), z SHADE, w 1 while
     /// the tune's SHARE is set (medium_air.rs `deck_share` is then 1), else 0.
     pub rays2: Vec4,
+    /// Peripheral FOV quality optimization (`peripheral_quality.rs`): x inner zone, y outer zone,
+    /// z peripheral sample scale, w mode (0 off, 1 columnar, 2 radial). Zero when inactive.
+    pub peripheral: Vec4,
 }
 
 /// The view's side of the uniform.
@@ -385,6 +388,7 @@ pub fn air_uniform(cam: &AirCamera, phase: &NormedPhase, view: &AirViewInputs) -
         cloud: Vec4::ZERO,
         cloud_mode: Vec4::ZERO,
         rays2: Vec4::new(cam.tune.lift, cam.tune.reference.unwrap_or(-1.0), cam.tune.shade, if cam.tune.share.is_some() { 1.0 } else { 0.0 }),
+        peripheral: Vec4::ZERO,
     }
 }
 
@@ -397,6 +401,11 @@ impl AirGpuUniform {
     /// The uniform with the Cloud shadows image's block.
     pub fn with_clouds(self, block: AirCloudBlock) -> AirGpuUniform {
         AirGpuUniform { cloud_uv: block.uv, cloud: block.cloud, cloud_mode: block.mode, ..self }
+    }
+
+    /// The uniform with the peripheral FOV quality config (`peripheral_quality.rs`).
+    pub fn with_peripheral(self, peripheral: Vec4) -> AirGpuUniform {
+        AirGpuUniform { peripheral, ..self }
     }
 }
 
@@ -1319,7 +1328,11 @@ fn prepare_air(
     (mut state, mut compose): (ResMut<AirState>, ResMut<crate::medium_air_compose::ComposePipelines>),
     (cache, assets, fullscreen): (Res<PipelineCache>, Res<AssetServer>, Res<bevy::core_pipeline::FullscreenShader>),
     (device, queue, adapter, info): (Res<RenderDevice>, Res<RenderQueue>, Res<RenderAdapter>, Option<Res<RenderAdapterInfo>>),
-    (terrain, images): (Option<Res<crate::terrain_shadows::TerrainShadows>>, Res<RenderAssets<GpuImage>>),
+    (terrain, images, peripheral): (
+        Option<Res<crate::terrain_shadows::TerrainShadows>>,
+        Res<RenderAssets<GpuImage>>,
+        Option<Res<crate::peripheral_quality::ExtractedPeripheralQuality>>,
+    ),
     mut views: Query<(Entity, &ExtractedView, &AirCamera, &Msaa, Option<&MainPassResolutionOverride>, Option<&mut AirViewGpu>)>,
 ) {
     state.drawn = false;
@@ -1448,7 +1461,9 @@ fn prepare_air(
             }
             state.told_cloud = Some(why);
         }
-        let uniform = air_uniform(cam, &normed, &inputs).with_terrain(block).with_clouds(clouds);
+        let aspect = inputs.render.x as f32 / inputs.render.y.max(1) as f32;
+        let peripheral_u = peripheral.as_deref().map_or(Vec4::ZERO, |p| p.0.volumetrics_uniform(aspect));
+        let uniform = air_uniform(cam, &normed, &inputs).with_terrain(block).with_clouds(clouds).with_peripheral(peripheral_u);
         match gpu {
             Some(mut gpu) if gpu.grid == grid && gpu.filter_target.is_some() == cam.tune.filter => {
                 gpu.uniform.set(uniform);
@@ -2582,8 +2597,8 @@ pub(crate) mod tests {
     /// The uniform's fields, in order, as both shaders declare `AirUniform`, and its size.
     #[test]
     fn both_shaders_declare_the_uniform_as_the_cpu_side_has_it() {
-        // 16 vec4s both shaders know, and rays2 at the end, the composite's alone.
-        assert_eq!(AirGpuUniform::min_size().get(), 64 + 17 * 16);
+        // 18 vec4s after world_from_view: both shaders declare the full uniform layout.
+        assert_eq!(AirGpuUniform::min_size().get(), 64 + 18 * 16);
         let expected = [
             "world_from_view: mat4x4<f32>,",
             "proj: vec4<f32>,",
@@ -2602,18 +2617,15 @@ pub(crate) mod tests {
             "cloud_uv: vec4<f32>,",
             "cloud: vec4<f32>,",
             "cloud_mode: vec4<f32>,",
+            "rays2: vec4<f32>,",
+            "peripheral: vec4<f32>,",
         ];
         let fields = |source: &str| -> Vec<String> {
             let source = source.replace("\r\n", "\n");
             block(&source, "struct AirUniform {").lines().skip(1).map(str::trim).filter(|l| !l.is_empty() && !l.starts_with("//") && *l != "}").map(String::from).collect()
         };
         assert_eq!(fields(GRID), expected);
-        // The composite declares every field and then rays2, the last (its own; the grid shader's
-        // shorter struct reads the same buffer).
-        let compose = fields(COMPOSE);
-        let mut with_rays: Vec<&str> = expected.to_vec();
-        with_rays.push("rays2: vec4<f32>,");
-        assert_eq!(compose, with_rays);
+        assert_eq!(fields(COMPOSE), expected);
         // The grid layout's order (grid_layout).
         for binding in [
             "@group(0) @binding(0) var<uniform> air: AirUniform;",

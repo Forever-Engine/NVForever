@@ -79,6 +79,8 @@ struct AirUniform {
     // x: LIFT; y: the REF override (-1 for auto: the clouds' mean); z: SHADE; w: 1 while SHARE is
     // set (the deck's share is then 1), else 0.
     rays2: vec4<f32>,
+    // Peripheral FOV quality optimization (peripheral_quality.rs; read by the grid pass).
+    peripheral: vec4<f32>,
 }
 
 struct ComposeDither {

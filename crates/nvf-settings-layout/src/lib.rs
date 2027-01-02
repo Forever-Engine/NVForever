@@ -405,6 +405,7 @@ pub const SECTIONS: &[Section] = &[
     section("Graphics", Some("Lighting and Effects"), &["ambient-occlusion", "volumetric-clouds", "cloud-height", "near-dust", "light-shafts", "heat-haze", "desert-haze", "volumetric-light", "volumetric-light-strength", "interior-beams", "aerial-perspective", "night-sky-detail", "physical-pbr", "subsurface-scattering", "ssgi", "rt-bounce-light", "rt-bounce-light-outdoors", "rt-bounce-look", "rt-lamp-shadows", "tonemap-preset", "bloom", "grade", "glow", "eye-adaptation", "neon-glow"]),
     section("Graphics", Some("Water"), &["water-reflections", "water-mirror", "water-effects"]),
     section("Graphics", Some("Detail and Distance"), &["distant-lod", "full-detail", "distant-objects", "grass", "texture-size", "texture-streaming", "anisotropic", "authored-materials", "authored-reflections", "screen-space-reflections", "screen-space-reflections-reach", "terrain-height-blend", "terrain-anti-tiling", "terrain-parallax", "terrain-parallax-depth", "terrain-parallax-contrast", "mesh-terrain-blend", "occlusion-culling", "smooth-terrain", "decal-limit", "object-distance", "actor-distance", "item-distance", "grass-distance", "tree-distance", "distant-lights"]),
+    section("Graphics", Some("Peripheral Quality"), &["peripheral-quality", "peripheral-shape", "peripheral-min-aspect", "peripheral-inner-zone", "peripheral-falloff", "peripheral-clouds", "peripheral-volumetrics", "peripheral-ao-gi", "peripheral-post-fx"]),
     // Co-op: its switch, its networking (docs/design/coop-networking.md §10), then what only
     // a co-op game uses: the name tags (their switch first, its two distances right after),
     // the voice rows, then who can skip scenes (#6009: the host's choice applies to its
@@ -1175,7 +1176,7 @@ pub const SECTIONS: &[Section] = &[
     ),
     // The developer rows, then those that only make the game look broken when off, and the
     // experimental Deferred present [design: owner 2026-12-23, #9746].
-    section("Debug", None, &["overlay", "hit-markers", "god-mode", "navmesh", "terrain-wireframe", "phys-step-off-chain", "lip-sync", "head-tracking", "foot-ik", "sky-clock", "child-world-door-handoff", "deferred-present"]),
+    section("Debug", None, &["overlay", "hit-markers", "god-mode", "navmesh", "terrain-wireframe", "phys-step-off-chain", "lip-sync", "head-tracking", "foot-ik", "sky-clock", "child-world-door-handoff", "deferred-present", "peripheral-quality-overlay"]),
     section("Code Mods", Some("Asset budget"), &[
         "codemod-asset-budget",
         "codemod-legacy-gltf-import",
@@ -1436,6 +1437,9 @@ pub const SHOWN_WITH: &[(&str, &str, &[&str])] = &[
 /// every name but Pip-Boy (`flashlight-colour`).
 const FLASHLIGHT_COLOUR_NAMES: &[&str] = &["Warm white", "Cool white", "Amber", "Red", "Green", "Blue", "Custom"];
 
+/// Active modes of `peripheral-quality` (everything except `Off`).
+const PERIPHERAL_QUALITY_ACTIVE: &[&str] = &["Subtle", "Balanced", "Aggressive", "Custom"];
+
 /// Rows greyed unless a list row has one of the named choices: (the row, the list row, the
 /// choices by name, why) [design: the menu overhaul], as [`NEEDS`] for a row that needs a
 /// choice rather than a row switched on. The game's page
@@ -1494,6 +1498,16 @@ pub const NEEDS_CHOICE: &[(&str, &str, &[&str], &str)] = &[
     // state that keeps the row usable: the row greys with either mode on.
     ("deferred-present", "frame-generation", &["Off"], "Not with frame generation."),
     ("deferred-present", "latency-reduction", &["Off"], "Not with Latency reduction."),
+    // Peripheral quality sub-controls and debug zone guide apply only when Peripheral quality is not Off.
+    ("peripheral-shape", "peripheral-quality", PERIPHERAL_QUALITY_ACTIVE, "Needs Peripheral Quality."),
+    ("peripheral-min-aspect", "peripheral-quality", PERIPHERAL_QUALITY_ACTIVE, "Needs Peripheral Quality."),
+    ("peripheral-inner-zone", "peripheral-quality", PERIPHERAL_QUALITY_ACTIVE, "Needs Peripheral Quality."),
+    ("peripheral-falloff", "peripheral-quality", PERIPHERAL_QUALITY_ACTIVE, "Needs Peripheral Quality."),
+    ("peripheral-clouds", "peripheral-quality", PERIPHERAL_QUALITY_ACTIVE, "Needs Peripheral Quality."),
+    ("peripheral-volumetrics", "peripheral-quality", PERIPHERAL_QUALITY_ACTIVE, "Needs Peripheral Quality."),
+    ("peripheral-ao-gi", "peripheral-quality", PERIPHERAL_QUALITY_ACTIVE, "Needs Peripheral Quality."),
+    ("peripheral-post-fx", "peripheral-quality", PERIPHERAL_QUALITY_ACTIVE, "Needs Peripheral Quality."),
+    ("peripheral-quality-overlay", "peripheral-quality", PERIPHERAL_QUALITY_ACTIVE, "Needs Peripheral Quality."),
 ];
 
 /// What a row needs of another row to apply: `parent` on (a switch on, a list past its first

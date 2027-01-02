@@ -33,6 +33,9 @@ struct MediumTrace {
     // 2 blue, 3 centre: NVF_PLAY_DEBUG_MEDIUM_OFFSETS); z the tile side (1, 2 or 3:
     // NVF_PLAY_DEBUG_MEDIUM_TILE); w is the water plane's height above a mirror eye, zero for the main view.
     tiles: vec4<f32>,
+    // Peripheral FOV quality optimization (peripheral_quality.rs): x inner zone, y outer zone,
+    // z peripheral cloud march scale, w mode (0 off, 1 columnar, 2 radial).
+    peripheral: vec4<f32>,
 }
 
 @group(0) @binding(0) var<uniform> medium: MediumTrace;
@@ -107,6 +110,18 @@ fn medium_ray_dir(frag: vec2<f32>) -> vec3<f32> {
     let ndc = vec2<f32>(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
     let p = medium.world_from_clip * vec4<f32>(ndc, 1.0, 1.0);
     return normalize(p.xyz / p.w);
+}
+
+// Peripheral FOV quality step scale in [peripheral.z, 1.0] (1.0 when inactive or inside inner zone).
+fn medium_peripheral_scale(frag: vec2<f32>) -> f32 {
+    if medium.peripheral.w < 0.5 {
+        return 1.0;
+    }
+    let uv = frag / max(medium.grid.xy, vec2<f32>(1.0));
+    let ndc = vec2<f32>(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
+    let d = select(abs(ndc.x), length(ndc), medium.peripheral.w > 1.5);
+    let pf = smoothstep(medium.peripheral.x, medium.peripheral.y, d);
+    return mix(1.0, medium.peripheral.z, pf);
 }
 
 // The corner (0..side-1 in x and y) of tile `tile` of a buffer of `size` texels cast at `phase`,
@@ -261,18 +276,26 @@ fn medium_trace_refined(in: FullscreenVertexOutput) -> TraceOutput {
         // The first prototype's per-pixel start offset, from the same pixel position: at the
         // render size the buffer's texel is the main pass's pixel.
         let dither = vc_dither(in.position.xy, u32(medium.grid.z), volume.flags.y > 0.5);
+        let periph_scale = medium_peripheral_scale(in.position.xy);
         var vol = volume;
         var used_arch = false;
         @if(NVF_AERIAL_LUT)
         if nvf_aerial.weather_range.w > 0.5 {
             vol.air_low.w = 0.0;
             if nvf_archetype_active() {
-                let a_s = nvf_trace_archetype_clouds(ray.origin, ray.dir, dither, noise_sampler, nvf_aerial.preset.xy, medium_arch_air());
+                let a_s = nvf_trace_archetype_clouds(ray.origin, ray.dir, dither, noise_sampler, nvf_aerial.preset.xy, medium_arch_air(), periph_scale);
                 s = MediumSample(a_s.colour, a_s.transmittance, a_s.hit_distance);
                 used_arch = true;
             }
         }
         if !used_arch {
+            if periph_scale < 0.999 {
+                let eff = clamp(periph_scale, 0.25, 1.0);
+                let inv = 1.0 / eff;
+                vol.march.x *= inv;
+                vol.profile.z *= inv;
+                vol.reach.w = max(round(vol.reach.w * eff), 16.0);
+            }
             s = vc_trace_refined(ray, dither, noise_base, noise_sampler, noise_erosion, vol);
         }
         @if(NVF_AERIAL_LUT)
@@ -305,18 +328,26 @@ fn medium_trace_tiles_refined(in: FullscreenVertexOutput) -> TraceOutput {
         s = vc_view_sample(ray, view, noise_base, noise_sampler, noise_erosion, volume);
     } else {
         var vol = volume;
+        let periph_scale = medium_peripheral_scale(frag);
         let tile_dither = medium_offset(texel, phase, u32(medium.tiles.y), side * side);
         var used_arch = false;
         @if(NVF_AERIAL_LUT)
         if nvf_aerial.weather_range.w > 0.5 {
             vol.air_low.w = 0.0;
             if nvf_archetype_active() {
-                let a_s = nvf_trace_archetype_clouds(ray.origin, ray.dir, tile_dither, noise_sampler, nvf_aerial.preset.xy, medium_arch_air());
+                let a_s = nvf_trace_archetype_clouds(ray.origin, ray.dir, tile_dither, noise_sampler, nvf_aerial.preset.xy, medium_arch_air(), periph_scale);
                 s = MediumSample(a_s.colour, a_s.transmittance, a_s.hit_distance);
                 used_arch = true;
             }
         }
         if !used_arch {
+            if periph_scale < 0.999 {
+                let eff = clamp(periph_scale, 0.25, 1.0);
+                let inv = 1.0 / eff;
+                vol.march.x *= inv;
+                vol.profile.z *= inv;
+                vol.reach.w = max(round(vol.reach.w * eff), 16.0);
+            }
             s = vc_trace_refined(ray, tile_dither, noise_base, noise_sampler, noise_erosion, vol);
         }
         @if(NVF_AERIAL_LUT)

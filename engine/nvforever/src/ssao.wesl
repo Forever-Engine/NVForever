@@ -57,6 +57,9 @@ struct Ao {
     cam_right_world: vec4<f32>,
     // Camera world-space up basis (xyz); w unused.
     cam_up_world: vec4<f32>,
+    // Peripheral FOV quality optimization (peripheral_quality.rs): x inner zone, y outer zone,
+    // z peripheral sample scale, w mode (0 off, 1 columnar, 2 radial).
+    peripheral: vec4<f32>,
 }
 
 @if(MULTISAMPLED) @group(0) @binding(0) var depth: texture_depth_multisampled_2d;
@@ -186,6 +189,18 @@ fn dims() -> vec2<i32> {
         return vec2<i32>(ao.area.xy);
     }
     return vec2<i32>(textureDimensions(depth));
+}
+
+// Peripheral FOV quality sample scale in [peripheral.z, 1.0] (1.0 when inactive or inside inner zone).
+fn ao_peripheral_scale(c: vec2<f32>, size: vec2<f32>) -> f32 {
+    if ao.peripheral.w < 0.5 {
+        return 1.0;
+    }
+    let uv = c / max(size, vec2<f32>(1.0));
+    let ndc = vec2<f32>(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
+    let d = select(abs(ndc.x), length(ndc), ao.peripheral.w > 1.5);
+    let pf = smoothstep(ao.peripheral.x, ao.peripheral.y, d);
+    return mix(1.0, clamp(ao.peripheral.z, 0.25, 1.0), pf);
 }
 
 // Whether a raw reverse-Z depth value belongs to a squeezed first-person shape
@@ -506,8 +521,12 @@ fn gtao_visibility_and_bent(half: vec2<i32>, c: vec2<f32>, p: vec3<f32>, n: vec3
     // The variants' slice and step counts (NVF_PLAY_DEBUG_AO_VARIANT); SLICES and STEPS
     // otherwise. The slices stay evenly spread over the half turn: slice k of n at
     // (k + turn) pi / n, the sixteen turns between them.
-    let slices = select(SLICES, i32(ao.variant.x), ao.variant.x > 0.5);
-    let steps = select(STEPS, i32(ao.variant.y), ao.variant.y > 0.5);
+    let base_slices = select(SLICES, i32(ao.variant.x), ao.variant.x > 0.5);
+    let base_steps = select(STEPS, i32(ao.variant.y), ao.variant.y > 0.5);
+    let periph_scale = ao_peripheral_scale(c, size);
+    let periph_axis = sqrt(periph_scale);
+    let slices = select(base_slices, clamp(i32(round(f32(base_slices) * periph_axis)), 1, base_slices), periph_scale < 0.999);
+    let steps = select(base_steps, clamp(i32(round(f32(base_steps) * periph_axis)), 2, base_steps), periph_scale < 0.999);
     let thin = (u32(ao.variant.z) & VARIANT_THIN) != 0u;
     // The depth pyramid for the outer steps, but not from an upscaler's expanded depth
     // (render_scale, NVF_AO_BEFORE_FSR=0), whose steps read the depth as drawn; ssao.rs
@@ -786,7 +805,11 @@ fn macro_sky_visibility(half: vec2<i32>, c: vec2<f32>, p: vec3<f32>, n: vec3<f32
     let up_v = normalize(ao.up_view.xyz);
     let turn = pattern(half);
     let offset = step_offset(half);
-    let slices = select(SLICES, i32(ao.variant.x), ao.variant.x > 0.5);
+    let base_slices = select(SLICES, i32(ao.variant.x), ao.variant.x > 0.5);
+    let periph_scale = ao_peripheral_scale(c, size);
+    let periph_axis = sqrt(periph_scale);
+    let slices = select(base_slices, clamp(i32(round(f32(base_slices) * periph_axis)), 1, base_slices), periph_scale < 0.999);
+    let macro_steps = select(MACRO_STEPS, clamp(i32(round(f32(MACRO_STEPS) * periph_axis)), 3, MACRO_STEPS), periph_scale < 0.999);
     var visible = 0.0;
     var unblocked = 0.0;
     // The depth pyramid for the steps from 8 pixels out, under the same rule as
@@ -808,8 +831,8 @@ fn macro_sky_visibility(half: vec2<i32>, c: vec2<f32>, p: vec3<f32>, n: vec3<f32
         let cos_g = cos(gamma);
         var c_pos = -sin_g;
         var c_neg = sin_g;
-        for (var j = 0; j < MACRO_STEPS; j++) {
-            let f = (f32(j) + offset) / f32(MACRO_STEPS);
+        for (var j = 0; j < macro_steps; j++) {
+            let f = (f32(j) + offset) / f32(macro_steps);
             let reach = 3.0 + f * f * (on_screen - 3.0);
             let mip = select(0, clamp(i32(floor(log2(max(reach * 0.25, 1.0)))), 0, pyramid_mips), use_pyramid);
             let s_pos = macro_horizon_sample(c + dir * reach, p, v, bias, -sin_g, size, MACRO_RADIUS, mip);
@@ -872,9 +895,12 @@ fn sun_contact_shadow(half: vec2<i32>, p: vec3<f32>, n: vec3<f32>, dist: f32) ->
     let jitter = pattern(half);
     let min_bias = 0.30 + 0.0010 * dist;
     let thickness = 3.2 + 0.004 * dist;
+    let periph_scale = ao_peripheral_scale(vec2<f32>(half * 2) + 0.5, size);
+    let contact_steps = select(CONTACT_STEPS, clamp(i32(round(f32(CONTACT_STEPS) * periph_scale)), 4, CONTACT_STEPS), periph_scale < 0.999);
+    let hit_weight = select(0.34, 0.34 * f32(CONTACT_STEPS) / f32(contact_steps), contact_steps != CONTACT_STEPS);
     var hit = 0.0;
-    for (var i = 0; i < CONTACT_STEPS; i++) {
-        let t = ((f32(i) + jitter) / f32(CONTACT_STEPS)) * t_max;
+    for (var i = 0; i < contact_steps; i++) {
+        let t = ((f32(i) + jitter) / f32(contact_steps)) * t_max;
         let qv = p0 + sun_dir * (ray_len * t);
         let qpx = project_view(qv, size);
         if any(qpx < vec2(0.0)) || any(qpx >= size) {
@@ -901,7 +927,7 @@ fn sun_contact_shadow(half: vec2<i32>, p: vec3<f32>, n: vec3<f32>, dist: f32) ->
                 let edge = min(min(uv.x, 1.0 - uv.x), min(uv.y, 1.0 - uv.y));
                 let edge_fade = smoothstep(0.0, 0.06, edge);
                 let conf = (1.0 - smoothstep(0.75, 1.0, t)) * (1.0 - smoothstep(thickness * 0.70, thickness, dz2)) * edge_fade;
-                hit += conf * 0.34;
+                hit += conf * hit_weight;
             }
         }
     }
