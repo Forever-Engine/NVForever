@@ -8,6 +8,7 @@ mod install;
 mod jobs;
 mod list;
 mod plugins;
+pub(super) mod profile_settings;
 mod profiles;
 mod tabs;
 

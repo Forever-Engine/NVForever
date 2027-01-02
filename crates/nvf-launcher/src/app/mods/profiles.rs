@@ -147,6 +147,46 @@ impl App {
             if let Some(act) = act.take() {
                 self.run_profile_act(act);
             }
+            if let Some(dir) = self.picked_profile_dir() {
+                let owned = self.profile_owned(&dir);
+                let mo2_ro = super::profile_settings::mo2_read_only();
+                if self.profile_settings_cache.as_ref().map(|(p, _)| p) != Some(&dir) {
+                    let loaded = super::profile_settings::read_profile_settings(&dir).unwrap_or_default();
+                    self.profile_settings_cache = Some((dir.clone(), loaded));
+                }
+                if let Some((_, mut settings)) = self.profile_settings_cache.clone() {
+                    ui.add_space(4.0);
+                    let editable = owned && !mo2_ro;
+                    let mut changed = false;
+                    ui.add_enabled_ui(editable, |ui| {
+                        if ui
+                            .checkbox(&mut settings.local_inis, "Use profile-specific Game INI Files")
+                            .on_hover_text("Opt-in per-profile INI overrides stored in this profile folder (never touches Documents or the game folder).")
+                            .changed()
+                        {
+                            changed = true;
+                        }
+                        if ui
+                            .checkbox(&mut settings.local_saves, "Use profile-specific Save Games")
+                            .on_hover_text("Opt-in per-profile saves stored in this profile folder (never touches Documents or the game folder).")
+                            .changed()
+                        {
+                            changed = true;
+                        }
+                    });
+                    if changed {
+                        if let Some(home) = &self.home {
+                            match super::profile_settings::write_profile_settings(home, &dir, self.game().as_ref(), settings, mo2_ro) {
+                                Ok(()) => {
+                                    self.profile_settings_cache = Some((dir, settings));
+                                    self.message = Some(("Saved profile settings.".into(), false));
+                                }
+                                Err(e) => self.message = Some((e, true)),
+                            }
+                        }
+                    }
+                }
+            }
             if self.profile_delete_ask {
                 let name = self.profile_pick.clone().unwrap_or_default();
                 ui.horizontal(|ui| {

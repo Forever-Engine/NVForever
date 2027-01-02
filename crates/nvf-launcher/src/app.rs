@@ -544,6 +544,8 @@ pub struct App {
     plugin_only_folder: Option<String>,
     /// The note on the open profile.
     profile_note: String,
+    /// Cached per-profile `settings.ini` (`local_inis` / `local_saves`) keyed by profile directory.
+    profile_settings_cache: Option<(PathBuf, mods::profile_settings::ProfileSettings)>,
     /// Archive names stored with the profile. The mod list does not show them.
     profile_archives: Vec<String>,
     /// Mod list and load order last saved or loaded, so the page can show unsaved changes.
@@ -1226,6 +1228,7 @@ impl App {
             mod_recycle: None,
             plugin_only_folder: None,
             profile_note: String::new(),
+            profile_settings_cache: None,
             profile_archives: Vec::new(),
             saved_lists: String::new(),
             plugin_ticks: HashMap::new(),
