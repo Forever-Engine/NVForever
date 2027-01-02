@@ -188,7 +188,7 @@ impl App {
         let gone = self.refresh_profile_list();
         // A loaded profile can differ from the home lists. Do not replace its
         // rows or active plugins with the defaults on a return to the page.
-        let active = self.picked_profile_dir().is_some_and(|dir| self.profile_owned(&dir));
+        let active = self.owned_profile_open();
         if !self.profile_restored || !active {
             self.load_mods();
         }
@@ -227,10 +227,10 @@ impl App {
             }
             return;
         }
-        if let Some(dir) = self.picked_profile_dir() {
-            if self.profile_owned(&dir) {
-                let _ = Self::write_profile_lists(&dir, &self.mod_rows, self.mods.as_ref());
-            }
+        if let Some((_, dir)) = self.home.as_ref().and_then(|home| {
+            mods::resolve_owned_profile(home, self.active_profile.as_deref(), &self.profile_choices, mods::mo2_read_only())
+        }) {
+            let _ = Self::write_profile_lists(&dir, &self.mod_rows, self.mods.as_ref());
         }
         self.mods_dirty = false;
         self.saved_lists = self.lists_text();
@@ -543,6 +543,22 @@ impl App {
             e.active.hash(&mut h);
         }
         h.finish()
+    }
+
+    /// Check the exact saved layers passed to the game, including unlisted folders.
+    pub(in crate::app) fn profile_master_checks(&mut self, dir: &Path, layers: &[PathBuf]) -> Result<(), String> {
+        let home = self.home.as_ref().ok_or("No home folder")?;
+        let active = mods::read_profile_file(dir, "plugins.txt")?;
+        let order = mods::read_profile_file(dir, "loadorder.txt")?;
+        let list = Self::profile_plugin_list(&active, &order, None);
+        let entries: Vec<_> = list.iter().flat_map(|list| &list.entries).map(|e| (e.name.clone(), e.active)).collect();
+        let data = self.game().map(|g| data_plugin_files(&g.data)).unwrap_or_default();
+        let files = master_layer_sources(&home.mods(), layers.to_vec(), &data);
+        let masters = files.iter().map(|(key, path)| (key.clone(), plugins::read_masters(path))).collect();
+        self.master_checks = crate::modlist::check_masters(&entries, &files.into_keys().collect(), &masters);
+        self.launch_plugins = entries.into_iter().map(|(name, _)| name).collect();
+        self.master_key = None;
+        Ok(())
     }
 
     /// Makes the master checks again when the order, an on/off or the folders changed.
@@ -1179,8 +1195,7 @@ impl App {
         std::fs::create_dir_all(&home.root).map_err(|e| format!("{}: {e}", home.root.display()))?;
         for (file, body) in [("mod-order.txt", Self::modlist_text(&self.mod_rows)), (HOME_LOCKS, Self::locks_text(&self.mod_rows))] {
             let path = home.root.join(file);
-            guard_write(&path, game.as_ref()).map_err(|e| e.to_string())?;
-            std::fs::write(&path, body).map_err(|e| format!("{}: {e}", path.display()))?;
+            mods::write_file_atomic(&path, body.as_bytes(), game.as_ref())?;
         }
         Ok(())
     }

@@ -119,16 +119,61 @@ pub(in crate::app) fn resolve_owned_profile(
     Some((name.clone(), dir.clone()))
 }
 
+pub(in crate::app) fn write_file_atomic(
+    path: &Path,
+    body: &[u8],
+    game: Option<&fnv_install::GameInstall>,
+) -> Result<(), String> {
+    use std::io::{ErrorKind, Write};
+
+    let parent = path.parent().ok_or("Missing parent folder")?;
+    check_not_link_node(parent, true, true)?;
+    check_not_link_node(path, false, false)?;
+    fnv_install::guard_write(path, game).map_err(|e| e.to_string())?;
+    // Refuse a redirected sibling left by the old writer. Never open or remove it.
+    let mut legacy = path.as_os_str().to_owned();
+    legacy.push(".tmp");
+    check_not_link_node(Path::new(&legacy), false, false)?;
+
+    for _ in 0..8 {
+        let tmp = parent.join(format!(".{}.tmp", uuid::Uuid::new_v4()));
+        let mut file = match fs::OpenOptions::new().write(true).create_new(true).open(&tmp) {
+            Ok(file) => file,
+            Err(e) if e.kind() == ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(format!("{}: {e}", tmp.display())),
+        };
+        let result = file.write_all(body).and_then(|()| file.sync_all());
+        drop(file);
+        if let Err(e) = result.and_then(|()| fs::rename(&tmp, path)) {
+            let _ = fs::remove_file(&tmp);
+            return Err(format!("{}: {e}", path.display()));
+        }
+        return Ok(());
+    }
+    Err(format!("Could not create a temporary file beside {}", path.display()))
+}
+
+pub(in crate::app) fn read_profile_file(dir: &Path, name: &str) -> Result<String, String> {
+    check_not_link_node(dir, true, true)?;
+    let path = dir.join(name);
+    if !check_not_link_node(&path, false, false)? {
+        return Ok(String::new());
+    }
+    fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))
+}
+
 pub(in crate::app) fn mo2_read_only() -> bool {
     crate::app::mods_warning::mo2_start(fnv_install::mo2::usvfs_loaded(), std::env::args_os().skip(1))
 }
+
+pub(in crate::app) type ProfileLaunchPlan = (Option<(String, PathBuf)>, Vec<PathBuf>, Vec<String>);
 
 pub(in crate::app) fn profile_launch_plan(
     home: &EngineHome,
     profile_pick: Option<&str>,
     profile_choices: &[(String, PathBuf)],
     mo2: bool,
-) -> (Option<(String, PathBuf)>, Vec<PathBuf>, Vec<String>) {
+) -> ProfileLaunchPlan {
     if let Some((name, dir)) = resolve_owned_profile(home, profile_pick, profile_choices, mo2) {
         if let Ok(text) = fs::read_to_string(dir.join("modlist.txt")) {
             let layers = mod_layers_from_modlist(&home.mods(), &text);

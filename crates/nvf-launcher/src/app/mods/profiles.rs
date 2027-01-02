@@ -253,6 +253,7 @@ impl App {
         self.profile_name = name.to_string();
         self.profile_choices = Self::profile_folders(&parent);
         self.profile_pick = Some(name.to_string());
+        self.active_profile = Some(name.to_string());
         self.profile_replace = None;
         self.saved_lists = self.lists_text();
         self.mods_dirty = false;
@@ -394,6 +395,10 @@ impl App {
         }
         let dir = self.picked_profile_dir().filter(|dir| mine(dir));
         self.refresh_owned_profiles();
+        if self.active_profile.is_some() && !self.owned_profile_open() {
+            self.active_profile = None;
+            self.remember_profile("");
+        }
         if dir?.join("modlist.txt").is_file() {
             return None;
         }
@@ -484,7 +489,7 @@ impl App {
         let (plugins_text, order_text) = Self::plugin_list_text(list);
         for (file_name, body) in [("modlist.txt", modlist), ("plugins.txt", plugins_text), ("loadorder.txt", order_text), (PROFILE_LOCKS, Self::locks_text(rows))] {
             let path = dir.join(file_name);
-            std::fs::write(&path, body).map_err(|e| format!("{}: {e}", path.display()))?;
+            mods::write_file_atomic(&path, body.as_bytes(), None)?;
         }
         Ok(replaced)
     }
