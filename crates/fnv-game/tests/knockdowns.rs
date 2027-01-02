@@ -10,7 +10,7 @@ use fnv_esm::{LoadOrder, Plugin, Schema};
 use fnv_game::functions::Ctx;
 use fnv_game::game::{Game, GameConfig};
 use fnv_game::trace::EventKind;
-use fnv_game::unconscious::{Cause, GETUP_MAX, KNOCKDOWN_DOWN, PUSH_RISE, PUSH_SPEED};
+use fnv_game::unconscious::{Cause, GETUP_MAX, KILL_SHOVE_RISE, KILL_SHOVE_SPEED, KNOCKDOWN_DOWN, PUSH_RISE, PUSH_SPEED};
 use fnv_game::GameData;
 use fnv_script::vm::{ArgValue, Value};
 use fnv_script::FunctionTable;
@@ -179,6 +179,20 @@ fn push_actor_away_lays_an_actor_down_and_throws_it_away_from_the_source() {
     assert!(!opened_container(&mut g, THUG_REF), "getting up: no longer searchable");
     wait(&mut g, GETUP_MAX + 0.1);
     assert!(g.knockout(THUG_REF).is_none() && !g.is_out_cold(THUG_REF));
+}
+
+/// #10793: a kill of no hit throws the body away from its killer as it dies, so it falls
+/// from its pose and not from the death pose.
+#[test]
+fn a_scripted_kill_throws_the_body_away_from_its_killer() {
+    let f = fixture();
+    let mut g = game(&f);
+    assert!(g.kill(THUG_REF, Some(HERO_REF)));
+    let v = g.take_shove(THUG_REF).expect("a shove for the engine");
+    assert!(v[0] > 0.0, "away from the killer, who is at x 0: {v:?}");
+    assert!((v[1]).abs() < 1e-3, "level: {v:?}");
+    assert!((v[2] - KILL_SHOVE_RISE.min(KILL_SHOVE_SPEED)).abs() < 1e-3, "{v:?}");
+    assert!(g.take_shove(THUG_REF).is_none(), "taken once");
 }
 
 /// #2749: `PushActorAway` then `KillActor` in one script (the Legion sniper throwing the
