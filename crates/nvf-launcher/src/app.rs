@@ -558,8 +558,6 @@ pub struct App {
     empty_mod_open: bool,
     empty_mod_name: String,
     empty_mod_focus: bool,
-    /// Most recent visible/display row indices from `mod_column` for bulk visible actions & export.
-    last_visible_mods: Vec<usize>,
     /// Mods in the multi-select and the anchor a Shift+click range grows from (click, Ctrl+click, Shift+click).
     mod_selected: crate::mod_select::ModSelection,
     /// Plugins in the multi-select. Ctrl-click adds one.
@@ -1244,7 +1242,6 @@ impl App {
             empty_mod_open: false,
             empty_mod_name: String::new(),
             empty_mod_focus: false,
-            last_visible_mods: Vec::new(),
             mod_selected: crate::mod_select::ModSelection::default(),
             plugin_selected: HashSet::new(),
             mod_filters: mods::ModFilters::default(),
@@ -4594,6 +4591,7 @@ impl App {
                     self.tags_for = Some(to.clone());
                 }
                 self.mod_rename = None;
+                self.mod_undo.clear();
                 self.bump_mod_mutation();
                 self.mods_dirty = true;
                 // The tags follow the folder, and the file is written now: a later scan of it
@@ -4712,6 +4710,7 @@ impl App {
                 if self.mod_rows.get(index).is_some_and(|r| r.name == name) {
                     self.mod_rows.remove(index);
                 }
+                self.mod_undo.clear();
                 if self.plugin_only_folder.as_deref() == Some(name.as_str()) {
                     self.plugin_only_folder = None;
                 }
@@ -5192,6 +5191,7 @@ impl App {
                 let at = crate::modlist::new_mod_position(self.mod_rows.len(), below);
                 let bottom = at == self.mod_rows.len();
                 self.mod_rows.insert(at, ModRow::module(name.clone(), true));
+                self.mod_undo.clear();
                 self.overwrite_list = None;
                 self.bump_mod_mutation();
                 self.adopt_new_plugins();

@@ -7,6 +7,7 @@ impl App {
     pub(in crate::app) fn load_mods(&mut self) {
         self.mods_dirty = false;
         self.mod_drag = None;
+        self.mod_undo.clear();
         let Some(home) = self.home.clone() else { return };
         let (mods, missing, read_error, err_msg) =
             load_plugins_file_state(&home.plugins_file(), self.game().is_some(), self.plugins_file_read_error);
@@ -921,7 +922,7 @@ impl App {
                         active: was_active,
                     })
                     .collect();
-                self.mod_undo.push("Plugin order", self.mod_rows.clone(), Some(prior_plugins));
+                self.mod_undo.push("Plugin order", self.mod_rows.clone(), Some(prior_plugins), self.plugin_ticks.clone());
                 let homes = self.plugin_home.clone();
                 let active_now: HashSet<String> = list.entries.iter().filter(|e| e.active).map(|e| e.name.to_ascii_lowercase()).collect();
                 for row in &mut self.mod_rows {
@@ -963,7 +964,7 @@ impl App {
         });
         let did_move = moved.is_some();
         if let Some((from, to)) = moved {
-            self.mod_undo.push("Plugin order", self.mod_rows.clone(), Some(list.entries.clone()));
+            self.mod_undo.push("Plugin order", self.mod_rows.clone(), Some(list.entries.clone()), self.plugin_ticks.clone());
             let e = list.entries.remove(from);
             list.entries.insert(to, e);
             self.mods_dirty = true;
@@ -1157,6 +1158,7 @@ impl App {
                 if !self.mod_rows.iter().any(|r| !r.separator && r.name.eq_ignore_ascii_case(&name)) {
                     self.mod_rows.push(ModRow::module(name.clone(), true));
                 }
+                self.mod_undo.clear();
                 self.adopt_new_plugins();
                 self.message = Some((format!("Added {name}. Its plugins are in the list. Save to keep that."), false));
             }

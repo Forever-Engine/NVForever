@@ -1,13 +1,13 @@
 //! Milestone 3 small list actions (`#7235` Wave 3a):
 //! - Bounded 50-step in-memory undo/redo stack for list & metadata edits
-//! - Create empty mod (with M0 reserved-folder refusal and `--mo2` read-only guard)
-//! - Export the mod list (CSV / plain text, honoring current filter/view order)
+//! - Create empty mod (with M0 reserved-folder refusal, `guard_write`, and `--mo2` read-only guard)
+//! - Export the mod list (CSV / plain text, honoring current filter/view order & canonical priorities)
 //! - Enable / disable all visible non-separator rows as a single undoable step
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 
-use fnv_install::{plugins, EngineHome};
+use fnv_install::{plugins, EngineHome, GameInstall};
 
 use super::super::{App, ModRow};
 
@@ -15,13 +15,14 @@ use super::super::{App, ModRow};
 pub(in crate::app) const MAX_UNDO_STEPS: usize = 50;
 
 /// Snapshot of in-memory list state restored by undo/redo.
-/// Destructive disk operations are never pushed here; they remain guarded by
-/// Recycle Bin / Trash and dated backups.
+/// Disk-mutating operations (create empty mod, rename, recycle, overwrite-to-mod, install)
+/// act as history boundaries and clear the stack so undo never drifts from disk.
 #[derive(Clone, Debug, PartialEq)]
 pub(in crate::app) struct ModListSnapshot {
     pub label: String,
     pub mod_rows: Vec<ModRow>,
     pub plugin_order: Option<Vec<plugins::PluginEntry>>,
+    pub plugin_ticks: HashMap<String, HashSet<String>>,
 }
 
 /// Bounded in-memory undo/redo stack for mod list and plugin order edits.
@@ -37,6 +38,7 @@ impl ModUndoStack {
         label: impl Into<String>,
         mod_rows: Vec<ModRow>,
         plugin_order: Option<Vec<plugins::PluginEntry>>,
+        plugin_ticks: HashMap<String, HashSet<String>>,
     ) {
         if self.undo.len() >= MAX_UNDO_STEPS {
             self.undo.pop_front();
@@ -45,6 +47,7 @@ impl ModUndoStack {
             label: label.into(),
             mod_rows,
             plugin_order,
+            plugin_ticks,
         });
         self.redo.clear();
     }
@@ -53,12 +56,14 @@ impl ModUndoStack {
         &mut self,
         cur_rows: Vec<ModRow>,
         cur_plugins: Option<Vec<plugins::PluginEntry>>,
+        cur_ticks: HashMap<String, HashSet<String>>,
     ) -> Option<ModListSnapshot> {
         let prev = self.undo.pop_back()?;
         self.redo.push(ModListSnapshot {
             label: prev.label.clone(),
             mod_rows: cur_rows,
             plugin_order: cur_plugins,
+            plugin_ticks: cur_ticks,
         });
         Some(prev)
     }
@@ -67,6 +72,7 @@ impl ModUndoStack {
         &mut self,
         cur_rows: Vec<ModRow>,
         cur_plugins: Option<Vec<plugins::PluginEntry>>,
+        cur_ticks: HashMap<String, HashSet<String>>,
     ) -> Option<ModListSnapshot> {
         let next = self.redo.pop()?;
         if self.undo.len() >= MAX_UNDO_STEPS {
@@ -76,6 +82,7 @@ impl ModUndoStack {
             label: next.label.clone(),
             mod_rows: cur_rows,
             plugin_order: cur_plugins,
+            plugin_ticks: cur_ticks,
         });
         Some(next)
     }
@@ -102,11 +109,17 @@ impl ModUndoStack {
     }
 }
 
+fn is_symlink(path: &Path) -> bool {
+    std::fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink())
+}
+
 /// Validates and creates an empty mod folder under `<home>/mods/<name>/` with a minimal
 /// MO2-compatible `meta.ini`. Refuses `--mo2` read-only instances, M0 reserved names,
-/// separator suffixes, path traversal, and case-insensitive collisions.
+/// separator suffixes, path traversal, case-insensitive collisions, unsafe symlinks, and
+/// any destination rejected by `fnv_install::guard_write`.
 pub(in crate::app) fn create_empty_mod_dir(
     home: &EngineHome,
+    game: Option<&GameInstall>,
     raw_name: &str,
     existing_rows: &[ModRow],
     mo2_read_only: bool,
@@ -125,14 +138,23 @@ pub(in crate::app) fn create_empty_mod_dir(
         return Err(format!("A mod named {name} is already in the list."));
     }
     let mods_dir = home.mods();
+    fnv_install::guard_write(&mods_dir, game).map_err(|e| e.to_string())?;
     std::fs::create_dir_all(&mods_dir).map_err(|e| format!("{}: {e}", mods_dir.display()))?;
     if fnv_install::child_ci(&mods_dir, &name).is_some() {
         return Err(format!("That folder ({name}) already exists in the mods folder."));
     }
     let target = mods_dir.join(&name);
-    std::fs::create_dir(&target).map_err(|e| format!("{}: {e}", target.display()))?;
+    if is_symlink(&target) {
+        return Err(format!("Refusing to write through symbolic link {}.", target.display()));
+    }
+    fnv_install::guard_write(&target, game).map_err(|e| e.to_string())?;
     let meta = target.join("meta.ini");
-    let _ = std::fs::write(&meta, "[General]\nmodid=0\nversion=\nnewestVersion=\nnotes=\n");
+    fnv_install::guard_write(&meta, game).map_err(|e| e.to_string())?;
+    std::fs::create_dir(&target).map_err(|e| format!("{}: {e}", target.display()))?;
+    if let Err(e) = std::fs::write(&meta, "[General]\nmodid=0\nversion=\nnewestVersion=\nnotes=\n") {
+        let _ = std::fs::remove_dir_all(&target);
+        return Err(format!("{}: {e}", meta.display()));
+    }
     Ok(name)
 }
 
@@ -152,13 +174,20 @@ fn csv_escape(field: &str) -> String {
 }
 
 /// Formats `rows` in `indices` order (honoring active filters/sort) as MO2-compatible CSV
-/// or plain text.
+/// or plain text. CSV priorities reflect each row's canonical non-separator ordinal in `rows`.
 pub(in crate::app) fn format_mod_list_export(rows: &[ModRow], indices: &[usize], format: ExportFormat) -> String {
     let mut out = String::new();
     match format {
         ExportFormat::Csv => {
             out.push_str("#Mod_Priority,#Mod_Status,#Mod_Name\n");
+            let mut canonical_prio = vec![None; rows.len()];
             let mut prio = 0usize;
+            for (i, row) in rows.iter().enumerate() {
+                if !row.separator {
+                    canonical_prio[i] = Some(prio);
+                    prio += 1;
+                }
+            }
             for &idx in indices {
                 let Some(row) = rows.get(idx) else { continue };
                 if row.separator {
@@ -166,8 +195,8 @@ pub(in crate::app) fn format_mod_list_export(rows: &[ModRow], indices: &[usize],
                     out.push_str(&format!(",\"\",{}\n", csv_escape(&sep_name)));
                 } else {
                     let status = if row.on { "+" } else { "-" };
-                    out.push_str(&format!("{prio},{status},{}\n", csv_escape(&row.name)));
-                    prio += 1;
+                    let p = canonical_prio[idx].unwrap_or(0);
+                    out.push_str(&format!("{p},{status},{}\n", csv_escape(&row.name)));
                 }
             }
         }
@@ -186,15 +215,20 @@ pub(in crate::app) fn format_mod_list_export(rows: &[ModRow], indices: &[usize],
     out
 }
 
-/// Writes an exported mod list to `<home>/exports/modlist-<profile>.csv` (or `.txt`),
-/// returning the written file path. Never touches game or `--mo2` directories.
+/// Writes an exported mod list to `<home>/exports/<profile>.csv` (or `.txt`),
+/// guarded by `fnv_install::guard_write` and refusing symlink targets.
 pub(in crate::app) fn write_mod_list_export(
     home: &EngineHome,
+    game: Option<&GameInstall>,
     profile_name: Option<&str>,
     content: &str,
     format: ExportFormat,
 ) -> Result<PathBuf, String> {
     let dir = home.root.join("exports");
+    if is_symlink(&dir) {
+        return Err(format!("Refusing to write through symbolic link {}.", dir.display()));
+    }
+    fnv_install::guard_write(&dir, game).map_err(|e| e.to_string())?;
     std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     let stem: String = profile_name
         .unwrap_or("modlist")
@@ -207,6 +241,10 @@ pub(in crate::app) fn write_mod_list_export(
         ExportFormat::PlainText => "txt",
     };
     let path: PathBuf = Path::new(&dir).join(format!("{stem}.{ext}"));
+    if is_symlink(&path) {
+        return Err(format!("Refusing to write through symbolic link {}.", path.display()));
+    }
+    fnv_install::guard_write(&path, game).map_err(|e| e.to_string())?;
     std::fs::write(&path, content).map_err(|e| format!("{}: {e}", path.display()))?;
     Ok(path)
 }
@@ -253,10 +291,12 @@ mod tests {
     }
 
     #[test]
-    fn undo_stack_respects_50_step_cap_and_redo_lifecycle() {
+    fn undo_stack_respects_50_step_cap_and_restores_plugin_ticks() {
         let mut stack = ModUndoStack::default();
         for i in 0..60 {
-            stack.push(format!("step {i}"), vec![mod_row(&format!("Mod{i}"), true)], None);
+            let mut ticks = HashMap::new();
+            ticks.insert(format!("Mod{i}"), HashSet::from([format!("p{i}.esp")]));
+            stack.push(format!("step {i}"), vec![mod_row(&format!("Mod{i}"), true)], None, ticks);
         }
         assert!(stack.can_undo());
         assert!(!stack.can_redo());
@@ -264,22 +304,26 @@ mod tests {
 
         let mut undone = 0;
         let mut cur = vec![mod_row("Current", true)];
-        while let Some(prev) = stack.undo(cur.clone(), None) {
+        let mut cur_ticks = HashMap::new();
+        while let Some(prev) = stack.undo(cur.clone(), None, cur_ticks.clone()) {
             cur = prev.mod_rows;
+            cur_ticks = prev.plugin_ticks;
             undone += 1;
         }
         assert_eq!(undone, MAX_UNDO_STEPS);
         assert_eq!(cur[0].name, "Mod10");
+        assert!(cur_ticks.get("Mod10").is_some_and(|s| s.contains("p10.esp")));
         assert!(!stack.can_undo());
         assert!(stack.can_redo());
 
         // Redo restores step 11.
-        let redone = stack.redo(cur, None).unwrap();
+        let redone = stack.redo(cur, None, cur_ticks).unwrap();
         assert_eq!(redone.mod_rows[0].name, "Mod11");
+        assert!(redone.plugin_ticks.get("Mod11").is_some_and(|s| s.contains("p11.esp")));
         assert!(stack.can_undo());
 
         // New push clears redo stack.
-        stack.push("new edit", redone.mod_rows, None);
+        stack.push("new edit", redone.mod_rows, None, redone.plugin_ticks);
         assert!(!stack.can_redo());
 
         // Clear empties both stacks (profile switch/reload).
@@ -294,28 +338,28 @@ mod tests {
         let existing = vec![mod_row("AlreadyHere", true)];
 
         // --mo2 read-only refusal
-        assert!(create_empty_mod_dir(&home, "FreshMod", &existing, true).is_err());
+        assert!(create_empty_mod_dir(&home, None, "FreshMod", &existing, true).is_err());
 
         // M0 reserved names & path traversal
         for bad in ["", "   ", "..", "a/b", "a\\b", "Config", "Sound", "Meshes", "Core_separator", "CON"] {
             assert!(
-                create_empty_mod_dir(&home, bad, &existing, false).is_err(),
+                create_empty_mod_dir(&home, None, bad, &existing, false).is_err(),
                 "expected refusal for {bad:?}"
             );
         }
 
         // Case-insensitive list collision
-        assert!(create_empty_mod_dir(&home, "alreadyhere", &existing, false).is_err());
+        assert!(create_empty_mod_dir(&home, None, "alreadyhere", &existing, false).is_err());
 
         // Happy path creates folder + meta.ini
-        let created = create_empty_mod_dir(&home, "My Empty Mod", &existing, false).unwrap();
+        let created = create_empty_mod_dir(&home, None, "My Empty Mod", &existing, false).unwrap();
         assert_eq!(created, "My Empty Mod");
         let dir = home.mods().join("My Empty Mod");
         assert!(dir.is_dir());
         assert!(dir.join("meta.ini").is_file());
 
         // Case-insensitive disk collision
-        assert!(create_empty_mod_dir(&home, "my empty mod", &[], false).is_err());
+        assert!(create_empty_mod_dir(&home, None, "my empty mod", &[], false).is_err());
 
         let _ = std::fs::remove_dir_all(&root);
     }
@@ -335,18 +379,42 @@ mod tests {
     }
 
     #[test]
-    fn format_mod_list_export_csv_and_plain_text_honor_order_and_quoting() {
+    fn format_mod_list_export_preserves_canonical_priority_and_empty_filter() {
         let rows = vec![
             sep_row("Visuals"),
-            mod_row("Mod, \"Alpha\"", true),
-            mod_row("Mod Beta", false),
+            mod_row("Mod, \"Alpha\"", true), // canonical prio 0
+            mod_row("Mod Beta", false),      // canonical prio 1
         ];
-        let csv = format_mod_list_export(&rows, &[0, 1, 2], ExportFormat::Csv);
+        // Filtered/sorted view showing Beta then Alpha retains canonical priorities 1 and 0.
+        let csv = format_mod_list_export(&rows, &[2, 1], ExportFormat::Csv);
         assert_eq!(
             csv,
-            "#Mod_Priority,#Mod_Status,#Mod_Name\n,\"\",Visuals_separator\n0,+,\"Mod, \"\"Alpha\"\"\"\n1,-,Mod Beta\n"
+            "#Mod_Priority,#Mod_Status,#Mod_Name\n1,-,Mod Beta\n0,+,\"Mod, \"\"Alpha\"\"\"\n"
+        );
+        // Empty filtered result stays header-only (never falls back to all rows).
+        assert_eq!(
+            format_mod_list_export(&rows, &[], ExportFormat::Csv),
+            "#Mod_Priority,#Mod_Status,#Mod_Name\n"
         );
         let txt = format_mod_list_export(&rows, &[2, 1], ExportFormat::PlainText);
         assert_eq!(txt, "-Mod Beta\n+Mod, \"Alpha\"\n");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn write_mod_list_export_refuses_symlink_dir_and_file() {
+        use std::os::unix::fs::symlink;
+        let (home, root) = temp_home("export-symlink");
+        let outside = root.join("outside");
+        std::fs::create_dir_all(&outside).unwrap();
+        symlink(&outside, home.root.join("exports")).unwrap();
+        assert!(write_mod_list_export(&home, None, Some("prof"), "data", ExportFormat::Csv).is_err());
+
+        std::fs::remove_file(home.root.join("exports")).unwrap();
+        std::fs::create_dir_all(home.root.join("exports")).unwrap();
+        symlink(outside.join("escape.csv"), home.root.join("exports").join("prof.csv")).unwrap();
+        assert!(write_mod_list_export(&home, None, Some("prof"), "data", ExportFormat::Csv).is_err());
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

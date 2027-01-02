@@ -223,6 +223,20 @@ impl App {
         set.into_iter().collect()
     }
 
+    pub(in crate::app) fn current_display_mod_indices(&mut self) -> Vec<usize> {
+        self.ensure_row_cache();
+        let mod_find = self.mod_find.trim().to_ascii_lowercase();
+        let filtering = !mod_find.is_empty() || self.mod_filters.is_active();
+        let visible = crate::mods_table::visible_indices(&self.mod_rows, filtering, |i, row| {
+            let summary = self.mod_row_cache.rows.get(i).cloned().unwrap_or_default();
+            let note = self.mod_notes.get(&row.name).map(String::as_str).unwrap_or("");
+            let row_tags = self.mod_tags.get(&row.name.to_ascii_lowercase()).map(Vec::as_slice).unwrap_or(&[]);
+            let compat_status = self.mod_compat.get(&row.name).map(|a| a.status);
+            self.mod_filters.matches(&mod_find, row, &summary, note, row_tags, compat_status)
+        });
+        crate::mods_table::display_order(&self.mod_rows, &self.mod_row_cache, &visible, self.mod_table.sort)
+    }
+
     pub(in crate::app) fn mod_column(&mut self, ui: &mut egui::Ui) {
         self.ensure_row_cache();
         let mods_on = self.mod_rows.iter().filter(|r| !r.separator && r.on).count();
@@ -247,15 +261,7 @@ impl App {
         let allow_drag = !filtering && crate::mods_table::allows_drag(self.mod_table.sort);
 
         // Build visible & view-sorted indices without ever mutating canonical `self.mod_rows`.
-        let visible = crate::mods_table::visible_indices(&self.mod_rows, filtering, |i, row| {
-            let summary = self.mod_row_cache.rows.get(i).cloned().unwrap_or_default();
-            let note = self.mod_notes.get(&row.name).map(String::as_str).unwrap_or("");
-            let row_tags = self.mod_tags.get(&row.name.to_ascii_lowercase()).map(Vec::as_slice).unwrap_or(&[]);
-            let compat_status = self.mod_compat.get(&row.name).map(|a| a.status);
-            self.mod_filters.matches(&mod_find, row, &summary, note, row_tags, compat_status)
-        });
-        let display_indices = crate::mods_table::display_order(&self.mod_rows, &self.mod_row_cache, &visible, self.mod_table.sort);
-        self.last_visible_mods = display_indices.clone();
+        let display_indices = self.current_display_mod_indices();
         let jump_pos = self.mod_jump_target.take().and_then(|target| {
             display_indices.iter().position(|&idx| !self.mod_rows[idx].separator && self.mod_rows[idx].name.eq_ignore_ascii_case(&target))
         });
@@ -562,7 +568,7 @@ impl App {
                         };
                         if next != prior {
                             let prior_plugins = self.mods.as_ref().map(|l| l.entries.clone());
-                            self.mod_undo.push("Reorder mods", prior, prior_plugins);
+                            self.mod_undo.push("Reorder mods", prior, prior_plugins, self.plugin_ticks.clone());
                             self.mod_rows = next;
                             self.bump_mod_mutation();
                             self.mods_dirty = true;
@@ -929,8 +935,9 @@ impl App {
             ModAct::FoldAll(collapsed) => {
                 let prior = self.mod_rows.clone();
                 let prior_plugins = self.mods.as_ref().map(|l| l.entries.clone());
+                let prior_ticks = self.plugin_ticks.clone();
                 if fold_all(&mut self.mod_rows, collapsed) {
-                    self.mod_undo.push(if collapsed { "Collapse all separators" } else { "Expand all separators" }, prior, prior_plugins);
+                    self.mod_undo.push(if collapsed { "Collapse all separators" } else { "Expand all separators" }, prior, prior_plugins, prior_ticks);
                     self.mods_dirty = true;
                 }
             }
@@ -959,7 +966,7 @@ impl App {
             return;
         }
         let prior_plugins = self.mods.as_ref().map(|l| l.entries.clone());
-        self.mod_undo.push("Reorder mods", prior, prior_plugins);
+        self.mod_undo.push("Reorder mods", prior, prior_plugins, self.plugin_ticks.clone());
         self.mod_rows = next;
         self.mod_drag = None;
         self.bump_mod_mutation();
@@ -1085,7 +1092,7 @@ impl App {
 
     pub(in crate::app) fn push_mod_undo(&mut self, label: &str) {
         let prior_plugins = self.mods.as_ref().map(|l| l.entries.clone());
-        self.mod_undo.push(label, self.mod_rows.clone(), prior_plugins);
+        self.mod_undo.push(label, self.mod_rows.clone(), prior_plugins, self.plugin_ticks.clone());
     }
 
     pub(in crate::app) fn undo_mod_edit(&mut self) {
@@ -1093,11 +1100,12 @@ impl App {
             return;
         }
         let cur_plugins = self.mods.as_ref().map(|l| l.entries.clone());
-        if let Some(prev) = self.mod_undo.undo(self.mod_rows.clone(), cur_plugins) {
+        if let Some(prev) = self.mod_undo.undo(self.mod_rows.clone(), cur_plugins, self.plugin_ticks.clone()) {
             self.mod_rows = prev.mod_rows;
             if let Some(entries) = prev.plugin_order {
                 self.mods = Some(plugins::PluginList { entries });
             }
+            self.plugin_ticks = prev.plugin_ticks;
             self.bump_mod_mutation();
             self.mods_dirty = true;
             self.recompute_clashes();
@@ -1111,11 +1119,12 @@ impl App {
             return;
         }
         let cur_plugins = self.mods.as_ref().map(|l| l.entries.clone());
-        if let Some(next) = self.mod_undo.redo(self.mod_rows.clone(), cur_plugins) {
+        if let Some(next) = self.mod_undo.redo(self.mod_rows.clone(), cur_plugins, self.plugin_ticks.clone()) {
             self.mod_rows = next.mod_rows;
             if let Some(entries) = next.plugin_order {
                 self.mods = Some(plugins::PluginList { entries });
             }
+            self.plugin_ticks = next.plugin_ticks;
             self.bump_mod_mutation();
             self.mods_dirty = true;
             self.recompute_clashes();
@@ -1162,9 +1171,11 @@ impl App {
             self.message = Some(("No NVForever home folder is open.".into(), true));
             return;
         };
-        match super::actions::create_empty_mod_dir(&home, &self.empty_mod_name, &self.mod_rows, self.mo2_read_only) {
+        let game = self.game();
+        match super::actions::create_empty_mod_dir(&home, game.as_ref(), &self.empty_mod_name, &self.mod_rows, self.mo2_read_only) {
             Ok(name) => {
-                self.push_mod_undo("Create empty mod");
+                // Disk-mutating action: clear undo history so undo never orphans the new folder.
+                self.mod_undo.clear();
                 self.mod_rows.push(ModRow::module(name.clone(), false));
                 self.empty_mod_open = false;
                 self.empty_mod_name.clear();
@@ -1184,7 +1195,8 @@ impl App {
             self.message = Some(("Cannot modify the mod list in read-only MO2 mode.".into(), true));
             return;
         }
-        let targets = super::actions::visible_toggle_targets(&self.mod_rows, &self.last_visible_mods, enable);
+        let visible = self.current_display_mod_indices();
+        let targets = super::actions::visible_toggle_targets(&self.mod_rows, &visible, enable);
         if targets.is_empty() {
             return;
         }
@@ -1203,11 +1215,7 @@ impl App {
 
     /// Exports the currently visible mod list as MO2-compatible CSV or plain text.
     pub(in crate::app) fn export_mod_list(&mut self, ctx: &egui::Context, copy_only: bool, format: super::actions::ExportFormat) {
-        let indices: Vec<usize> = if self.last_visible_mods.is_empty() {
-            (0..self.mod_rows.len()).collect()
-        } else {
-            self.last_visible_mods.clone()
-        };
+        let indices = self.current_display_mod_indices();
         let content = super::actions::format_mod_list_export(&self.mod_rows, &indices, format);
         if copy_only {
             ctx.copy_text(content);
@@ -1222,7 +1230,8 @@ impl App {
             self.message = Some(("No NVForever home folder is open.".into(), true));
             return;
         };
-        match super::actions::write_mod_list_export(home, self.profile_pick.as_deref(), &content, format) {
+        let game = self.game();
+        match super::actions::write_mod_list_export(home, game.as_ref(), self.profile_pick.as_deref(), &content, format) {
             Ok(path) => self.message = Some((format!("Exported mod list to {}.", path.display()), false)),
             Err(e) => self.message = Some((e, true)),
         }

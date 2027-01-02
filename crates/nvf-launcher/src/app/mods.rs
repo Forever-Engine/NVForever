@@ -166,7 +166,7 @@ impl App {
                         ui.close();
                     }
                     if ui
-                        .add_enabled(!self.mo2_read_only && !self.last_visible_mods.is_empty(), theme::button(theme::Kind::Regular, "Enable all visible"))
+                        .add_enabled(!self.mo2_read_only && !self.mod_rows.is_empty(), theme::button(theme::Kind::Regular, "Enable all visible"))
                         .on_hover_text("Enables every non-separator mod currently visible under the active filter.")
                         .clicked()
                     {
@@ -174,7 +174,7 @@ impl App {
                         ui.close();
                     }
                     if ui
-                        .add_enabled(!self.mo2_read_only && !self.last_visible_mods.is_empty(), theme::button(theme::Kind::Regular, "Disable all visible"))
+                        .add_enabled(!self.mo2_read_only && !self.mod_rows.is_empty(), theme::button(theme::Kind::Regular, "Disable all visible"))
                         .on_hover_text("Disables every non-separator mod currently visible under the active filter.")
                         .clicked()
                     {
