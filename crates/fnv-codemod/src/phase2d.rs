@@ -3,7 +3,7 @@
 
 use crate::modifiers::OwnerScope;
 use crate::owned_handles::HandleToken;
-use crate::phase2a::{validate_asset_path, validate_finite, validate_vec3};
+use crate::phase2a::{validate_finite, validate_model_asset_path, validate_vec3};
 use crate::ScopeEvent;
 
 /// Dedicated synthetic FormID range for persistent vehicle trunk containers
@@ -522,15 +522,10 @@ pub fn validate_vehicle_spec(spec: &VehicleSpec) -> Result<(), String> {
     if spec.name.bytes().any(|b| b < 0x20 || b == 0x7f) {
         return Err("vehicle name contains control characters".into());
     }
-    if crate::phase2a::is_game_asset_path(&spec.asset)
-        && spec.asset.to_ascii_lowercase().ends_with(".nif")
-    {
-        return Err(format!(
-            "game:/ .nif models are not loaded yet for vehicles (use a glTF asset; see #8779): `{}`",
-            spec.asset
-        ));
-    }
-    validate_asset_path(&spec.asset, &[".glb", ".gltf", ".nif"], true, "asset")?;
+    // Package `assets/...` allows `.glb`/`.gltf` (plus `procedural:*`); `game:/...`
+    // additionally allows `.nif` on `api >= 0.4.1` (#8779). Package `.nif` is refused
+    // to match `codemod_content::nif_vfs_path`.
+    validate_model_asset_path(&spec.asset, &[".glb", ".gltf"], true, "asset")?;
     validate_finite(spec.mass, "mass")?;
     if !(10.0..=100_000.0).contains(&spec.mass) {
         return Err("vehicle mass must be in 10..=100000 kg".into());
@@ -787,12 +782,30 @@ mod tests {
     }
 
     #[test]
-    fn game_nif_vehicle_assets_are_refused_but_other_paths_still_pass_the_asset_check() {
-        // #8192 / #8779: a `game:/` .nif would silently become a placeholder box.
-        let e = validate_vehicle_spec(&vehicle_with_asset("game:/meshes/v/car.nif")).unwrap_err();
-        assert!(e.contains("8779"), "{e}");
-        for ok in ["assets/m/car.nif", "assets/m/car.glb", "game:/meshes/v/car.glb", "procedural:box"] {
-            let r = validate_vehicle_spec(&vehicle_with_asset(ok));
+    fn game_nif_vehicle_assets_gate_on_api_041_and_keep_segment_checks() {
+        use crate::phase2a::with_asset_api;
+        use crate::ApiVersion::{V02, V03, V031, V04, V041};
+        // #8192 / #8779: `game:/` .nif vehicle models are allowed on api >= 0.4.1.
+        let nif_spec = vehicle_with_asset("game:/meshes/synthetic_prop.nif");
+        for old in [V02, V03, V031, V04] {
+            let e = with_asset_api(old, || validate_vehicle_spec(&nif_spec)).unwrap_err();
+            assert!(e.contains("0.4.1"), "{old:?}: {e}");
+        }
+        let r = with_asset_api(V041, || validate_vehicle_spec(&nif_spec));
+        assert!(r.as_ref().err().is_none_or(|e| !e.contains("asset") && !e.contains("0.4.1")), "{r:?}");
+        for bad in [
+            "assets/m/car.nif",
+            "meshes/v/car.nif",
+            "game:/../escape.nif",
+            "game:/meshes/bad\0.nif",
+            "game:/C:/meshes/bad.nif",
+            "game:/meshes/bad.obj",
+        ] {
+            let r = with_asset_api(V041, || validate_vehicle_spec(&vehicle_with_asset(bad)));
+            assert!(r.is_err(), "expected rejection for {bad:?}");
+        }
+        for ok in ["assets/m/car.glb", "assets/m/car.gltf", "game:/meshes/v/car.glb", "procedural:box"] {
+            let r = with_asset_api(V041, || validate_vehicle_spec(&vehicle_with_asset(ok)));
             assert!(r.as_ref().err().is_none_or(|e| !e.contains("asset")), "{ok}: {r:?}");
         }
     }

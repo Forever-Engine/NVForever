@@ -1058,8 +1058,23 @@ pub fn validate_post_process_patch(patch: &PostProcessPatch) -> Result<(), Strin
     Ok(())
 }
 
+/// Validates a model asset path that accepts `package_extensions` under
+/// `assets/` and additionally accepts `.nif` under `game:/` (gated on
+/// `api >= 0.4.1` via [`require_scoped_game_asset_api`], #8779).
+pub fn validate_model_asset_path(
+    path: &str,
+    package_extensions: &[&str],
+    allow_procedural: bool,
+    field: &str,
+) -> Result<(), String> {
+    if is_game_asset_path(path) && path.to_ascii_lowercase().ends_with(".nif") {
+        return validate_asset_path(path, &[".nif"], false, field);
+    }
+    validate_asset_path(path, package_extensions, allow_procedural, field)
+}
+
 pub fn validate_mesh_instance_spec(spec: &MeshInstanceSpec) -> Result<(), String> {
-    validate_asset_path(&spec.asset, &[".glb", ".gltf"], true, "asset")?;
+    validate_model_asset_path(&spec.asset, &[".glb", ".gltf"], true, "asset")?;
     validate_transform(spec.transform)?;
     if let Some(tint) = spec.tint {
         validate_rgb(tint, "tint")?;
@@ -1444,6 +1459,10 @@ mod tests {
         for bad_mesh in [
             "assets/../escape.glb",
             "assets/meshes/model.fbx",
+            "assets/meshes/model.nif",
+            "game:/../escape.nif",
+            "game:/meshes/bad\0.nif",
+            "game:/C:/meshes/bad.nif",
             "drive:/meshes/model.glb",
             "meshes/outside_assets.glb",
         ] {
@@ -1462,5 +1481,28 @@ mod tests {
                 "expected rejection for {bad_mesh:?}"
             );
         }
+
+        // #8779: game:/ .nif mesh instances are allowed on api >= 0.4.1 and refused below.
+        let nif_spec = MeshInstanceSpec {
+            asset: "game:/meshes/synthetic_prop.nif".into(),
+            transform: MeshTransform {
+                translation: [0.0; 3],
+                rotation: [0.0, 0.0, 0.0, 1.0],
+                scale: 1.0,
+            },
+            tint: None,
+            visible: true,
+        };
+        assert!(with_asset_api(crate::ApiVersion::V041, || validate_mesh_instance_spec(&nif_spec)).is_ok());
+        assert!(with_asset_api(crate::ApiVersion::V04, || validate_mesh_instance_spec(&nif_spec))
+            .unwrap_err()
+            .contains("0.4.1"));
+        assert!(with_asset_api(crate::ApiVersion::V041, || {
+            validate_mesh_instance_spec(&MeshInstanceSpec {
+                asset: "game:/../escape.nif".into(),
+                ..nif_spec.clone()
+            })
+        })
+        .is_err());
     }
 }

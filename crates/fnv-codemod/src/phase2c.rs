@@ -9,7 +9,10 @@
 
 use crate::modifiers::{BlendMode, LayerName, OwnerScope};
 use crate::owned_handles::HandleToken;
-use crate::phase2a::{validate_asset_path, validate_positive_max, validate_range, validate_vec3};
+use crate::phase2a::{
+    validate_asset_path, validate_model_asset_path, validate_positive_max, validate_range,
+    validate_vec3,
+};
 use crate::runtime::ScopeEvent;
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -74,7 +77,10 @@ pub const MAX_ARMOR_RATING: f32 = 1000.0;
 pub const MAX_WEIGHT: f32 = 10_000.0;
 pub const MAX_LIGHT_RADIUS: f32 = 20_000.0;
 
-pub const MODEL_ASSET_EXTS: &[&str] = &[".glb", ".gltf", ".nif"];
+/// Allowed package model extensions under `assets/` (leading dots required).
+/// `game:/` paths additionally accept `.nif` on `api >= 0.4.1` (#8779), and
+/// legacy bare `meshes\...nif` / `meshes/...nif` paths remain accepted below.
+pub const MODEL_ASSET_EXTS: &[&str] = &[".glb", ".gltf"];
 pub const AUDIO_ASSET_EXTS: &[&str] = &[".wav", ".ogg"];
 
 // ---------------------------------------------------------------------------
@@ -591,8 +597,10 @@ pub fn validate_optional_model_path(model: Option<&str>) -> Result<(), String> {
                 }
             }
         }
-        // Allow vanilla data-relative NIF paths (`meshes\...`) or sandboxed package-local
-        // `.glb`/`.gltf`/`.nif` assets under `assets/...`.
+        // Allow legacy bare data-relative NIF paths (`meshes\...` / `meshes/...`),
+        // sandboxed package-local `.glb`/`.gltf` assets under `assets/...` (no package
+        // `.nif`, matching the renderer #8779), or `game:/...` (`.glb`/`.gltf`/`.nif`
+        // gated on `api >= 0.4.1`, #8779).
         let lower = path.to_ascii_lowercase();
         if lower.starts_with("meshes\\") || lower.starts_with("meshes/") {
             if path.len() > 260
@@ -607,12 +615,7 @@ pub fn validate_optional_model_path(model: Option<&str>) -> Result<(), String> {
             }
             return Ok(());
         }
-        if crate::phase2a::is_game_asset_path(path) && lower.ends_with(".nif") {
-            return Err(format!(
-                "game:/ .nif models are not loaded yet for content forms (use a glTF asset; see #8779): `{path}`"
-            ));
-        }
-        validate_asset_path(path, MODEL_ASSET_EXTS, true, "model")?;
+        validate_model_asset_path(path, MODEL_ASSET_EXTS, true, "model")?;
     }
     Ok(())
 }

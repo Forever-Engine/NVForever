@@ -794,13 +794,37 @@ function-prefix = "P2cQ_"
 }
 
 #[test]
-fn phase2c_and_2d_refuse_game_nif_models_but_keep_vanilla_and_package_nifs() {
+fn phase2c_gates_game_nif_models_on_api_041_and_refuses_package_nifs() {
+    use crate::phase2a::with_asset_api;
     use crate::phase2c::validate_optional_model_path;
-    // #8192 / #8779: a `game:/` .nif would silently become a placeholder box.
-    let e = validate_optional_model_path(Some("game:/meshes/clutter/crate01.nif")).unwrap_err();
-    assert!(e.contains("8779"), "{e}");
+    use crate::ApiVersion::{V02, V03, V031, V04, V041};
+    // #8192 / #8779: `game:/` .nif content models require api >= 0.4.1; package
+    // `assets/...nif` is refused to match the renderer (`codemod_content::nif_vfs_path`).
+    for old in [V02, V03, V031, V04] {
+        let e = with_asset_api(old, || {
+            validate_optional_model_path(Some("game:/meshes/synthetic_prop.nif"))
+        })
+        .unwrap_err();
+        assert!(e.contains("0.4.1"), "{old:?}: {e}");
+    }
+    assert!(with_asset_api(V041, || {
+        validate_optional_model_path(Some("game:/meshes/synthetic_prop.nif"))
+    })
+    .is_ok());
+    for bad in [
+        "assets/meshes/crate.nif",
+        "game:/../escape.nif",
+        "game:/meshes/bad\0.nif",
+        "game:/C:/meshes/bad.nif",
+        "game:/meshes/bad.obj",
+    ] {
+        assert!(
+            with_asset_api(V041, || validate_optional_model_path(Some(bad))).is_err(),
+            "expected rejection for {bad:?}"
+        );
+    }
     assert!(validate_optional_model_path(Some("meshes\\clutter\\crate01.nif")).is_ok());
-    assert!(validate_optional_model_path(Some("assets/meshes/crate.nif")).is_ok());
+    assert!(validate_optional_model_path(Some("meshes/clutter/crate01.nif")).is_ok());
     assert!(validate_optional_model_path(Some("game:/meshes/clutter/crate01.glb")).is_ok());
     assert!(validate_optional_model_path(Some("assets/m/crate.glb")).is_ok());
 }
