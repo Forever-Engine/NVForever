@@ -802,7 +802,7 @@ on those (`particles::ride_addons`, #8302), as render streaming's rigs do. The b
 torn off at Calvert Mansion's blast (`dlc04havokbranchbunch01.nif`, Point Lookout) are
 five loose bodies with nine add-on nodes of one name, `AddOnNode14` (the small fire), below
 them or the root [observed: `fnvtool nif decode`]. Their fires hung about 300 units up,
-where the file has the branches, until the branches were removed some 40 s after they
+where the file has the branches, until the branches were removed some 50 s after they
 fell [observed: our frames, 2027-01-02]. A node whose name others share goes at its place
 below the nearest node above it with a name of its own, or below the root [hypothesis: that
 the original's fires ride on the branches; a Havok body moves its node and what hangs
