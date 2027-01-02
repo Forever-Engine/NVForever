@@ -337,11 +337,14 @@ pub(in crate::app) fn read_enabled_tweaks(mod_dir: &Path) -> Vec<String> {
     };
     let value = fnv_install::ini_get(meta.trim_start_matches('\u{feff}'), "General", "iniTweaks").unwrap_or_default();
     let value = value.trim();
-    let names = if value.starts_with('[') {
-        serde_json::from_str::<Vec<String>>(value).unwrap_or_default()
-    } else {
-        vec![value.to_owned()]
-    };
+    // A bare filename can start with '[' too, e.g. [Patch].ini.
+    if valid_tweak_name(value) {
+        return vec![value.to_owned()];
+    }
+    if !value.starts_with('[') {
+        return Vec::new();
+    }
+    let names = serde_json::from_str::<Vec<String>>(value).unwrap_or_default();
     dedup_tweak_names(&names)
         .into_iter()
         .filter(|name| valid_tweak_name(name))
@@ -612,12 +615,24 @@ mod tests {
     }
 
     #[test]
+    fn bracketed_tweak_loads_from_bare_value_and_round_trips_in_json() {
+        let root = test_dir();
+        fs::write(root.join("meta.ini"), "[General]\niniTweaks=[Patch].ini\n").unwrap();
+        assert_eq!(read_enabled_tweaks(&root), ["[Patch].ini"]);
+
+        let enabled = ["[Patch].ini".into(), "b.ini".into()];
+        write_enabled_tweaks(&root, &enabled, None, false).unwrap();
+        assert_eq!(read_enabled_tweaks(&root), enabled);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn enabled_json_deduplicates_and_rejects_invalid_entries() {
         let root = test_dir();
         let meta = root.join("meta.ini");
         fs::write(&meta, "[General]\niniTweaks=[\"a.ini\",\"../evil.ini\",\"a.ini\",\"b.ini\"]").unwrap();
         assert_eq!(read_enabled_tweaks(&root), ["a.ini", "b.ini"]);
-        fs::write(&meta, "[General]\niniTweaks=[broken.ini").unwrap();
+        fs::write(&meta, "[General]\niniTweaks=[\"unclosed").unwrap();
         assert!(read_enabled_tweaks(&root).is_empty());
         write_enabled_tweaks(&root, &["b.ini".into(), "b.ini".into()], None, false).unwrap();
         assert!(fs::read_to_string(meta).unwrap().contains("iniTweaks=[\"b.ini\"]"));
