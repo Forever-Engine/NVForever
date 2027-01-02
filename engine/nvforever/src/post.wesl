@@ -111,7 +111,9 @@ fn blur_step(uv: vec2<f32>, dir: vec2<f32>, step: f32) -> vec4<f32> {
         c += (textureSampleLevel(source, source_sampler, uv + o, 0.0).rgb + textureSampleLevel(source, source_sampler, uv - o, 0.0).rgb) * w[i];
         w_sum += 2.0 * w[i];
     }
-    return vec4(c / w_sum, 1.0);
+    // Restore the exact original 5-tap denominator when inactive or full quality.
+    let denom = select(w_sum, w[0] + 2.0 * (w[1] + w[2] + w[3] + w[4]), taps == 5);
+    return vec4(c / denom, 1.0);
 }
 
 @fragment
@@ -132,7 +134,9 @@ fn composite(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     var c = src.rgb;
     let pf = post_peripheral_factor(in.uv);
     let s = select(post.params.w, post.params.w * (1.0 - pf), pf > 0.0);
-    if s > 0.001 {
+    // Keep the original `s > 0.0` threshold when peripheral quality is inactive so
+    // low-positive custom sharpening multipliers (e.g. 0.001 -> 0.0005) still apply.
+    if s > select(0.0, 0.001, pf > 0.0) {
         // Sharpen against the four neighbours, less where the local contrast is already
         // high (contrast-adaptive, after AMD's CAS idea), and at most a little past the
         // neighbours (no bright or dark rims).

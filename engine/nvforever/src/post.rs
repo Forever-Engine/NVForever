@@ -861,4 +861,35 @@ mod tests {
         let display = glow_bloom_with_preset(GLOW_INTENSITY, preset(0.25), false, false).low_frequency_boost;
         assert!((display - (GLOW_LOW_FREQUENCY_BOOST + 0.25)).abs() < 1e-6);
     }
+
+    #[test]
+    fn low_positive_sharpening_and_full_quality_blur_parity_hold() {
+        // Low-positive custom sharpening multipliers (e.g. 0.001 -> 0.0005) stay strictly
+        // above zero and must remain active when peripheral quality is inactive (`pf == 0.0`).
+        let base = PostEffects::new_with_hdr_glow(true, true, false).params;
+        let low_sharp = crate::tone_presets::PostPreset { sharpening: 0.001, ..Default::default() };
+        let scaled = PostEffects::with_preset(base, crate::tone_presets::BloomSlot::default(), low_sharp).params;
+        assert_eq!(scaled.w, SHARPENING * 0.001);
+        assert!(scaled.w > 0.0 && scaled.w < 0.001);
+
+        let shader = include_str!("post.wesl").replace("\r\n", "\n");
+        let blur_fn = shader
+            .split_once("fn blur_step(uv: vec2<f32>, dir: vec2<f32>, step: f32) -> vec4<f32> {")
+            .and_then(|(_, rest)| rest.split_once("\n}"))
+            .map(|(body, _)| body)
+            .expect("blur_step() exists in post.wesl");
+        assert!(
+            blur_fn.contains("let denom = select(w_sum, w[0] + 2.0 * (w[1] + w[2] + w[3] + w[4]), taps == 5);")
+                && blur_fn.contains("return vec4(c / denom, 1.0);"),
+            "blur_step() must preserve the exact original 5-tap denominator when taps == 5"
+        );
+        let composite_fn = shader
+            .split_once("fn composite(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {")
+            .map(|(_, rest)| rest)
+            .expect("composite() exists in post.wesl");
+        assert!(
+            composite_fn.contains("if s > select(0.0, 0.001, pf > 0.0) {"),
+            "composite() must keep s > 0.0 when peripheral quality is inactive"
+        );
+    }
 }

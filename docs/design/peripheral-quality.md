@@ -1,8 +1,10 @@
 # Peripheral POV Quality Optimization (`[design]`)
 
 Opt-in, smoothly tapered peripheral / columnar shading optimization for ultrawide (`21:9`, `32:9`)
-and high-FOV displays. **Off by default** — when `peripheral-quality` is `Off` or the viewport
-aspect ratio is below `peripheral-min-aspect`, every GPU uniform is exact `Vec4::ZERO` and every
+and high-FOV displays. **Off by default** — when `peripheral-quality` is `Off`, or when the
+viewport aspect ratio is below `peripheral-min-aspect` (except `imagespace_uniform` emitting
+diagnostic mode `5.0` when `Debug > Peripheral quality zone guide` is enabled so the overlay can
+show the aspect-gated full-quality state), every GPU uniform is exact `Vec4::ZERO` and every
 shader takes its untouched vanilla path bit-for-bit.
 
 ## 1. Motivation
@@ -83,9 +85,10 @@ promotes `peripheral-quality` to `Custom`. All sub-rows grey out via `NEEDS_CHOI
      open-surface brightness invariant. Sun contact shadows scale `contact_steps` (floor `4`) with
      proportional `hit_weight` compensation.
 4. **Post-Processing (`post.rs`, `post.wesl`, `imagespace.rs`, `imagespace.wesl`)**:
-   - `post.wesl`: `blur_step` drops outer Gaussian taps (`5 -> 4 -> 3`) with exact `w_sum`
-     renormalization; `composite` fades contrast-adaptive sharpening linearly by `1 - pf` and skips
-     its 4 neighbour loads once `s <= 0.001`.
+   - `post.wesl`: `blur_step` drops outer Gaussian taps (`5 -> 4 -> 3`), keeping the original
+     5-tap denominator when full quality and renormalizing with `w_sum` for reduced taps;
+     `composite` keeps `s > 0.0` when inactive (`pf == 0.0`), fades contrast-adaptive sharpening
+     linearly by `1 - pf` when active, and skips its 4 neighbour loads once `s <= 0.001`.
    - `imagespace.wesl`: scales radial-blur taps from `12` down to `6` in peripheral edges.
 5. **Debug Zone Visualizer (`Debug > Peripheral quality zone guide`, `imagespace.wesl`)**:
    - Overlays a subtle green tint inside the inner zone, amber across the transition band, magenta
