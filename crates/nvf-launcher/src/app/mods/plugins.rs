@@ -26,8 +26,24 @@ impl App {
             }
         }
         self.mod_tags = std::fs::read_to_string(home.root.join(MOD_TAGS)).ok().map(|text| fnv_install::mod_tags::read_tags(&text)).unwrap_or_default();
-        self.mod_ignore_missing = super::organize::load_home_name_set(&home, super::organize::MOD_IGNORE_MISSING);
-        self.plugin_locks = super::organize::load_home_name_set(&home, super::organize::PLUGIN_LOCKS);
+        match super::organize::load_home_name_set(&home, super::organize::MOD_IGNORE_MISSING) {
+            Ok(set) => {
+                self.mod_ignore_missing = set;
+                self.mod_ignore_missing_err = None;
+            }
+            Err(e) => {
+                self.mod_ignore_missing_err = Some(e);
+            }
+        }
+        match super::organize::load_home_name_set(&home, super::organize::PLUGIN_LOCKS) {
+            Ok(set) => {
+                self.plugin_locks = set;
+                self.plugin_locks_err = None;
+            }
+            Err(e) => {
+                self.plugin_locks_err = Some(e);
+            }
+        }
         self.tools = std::fs::read_to_string(home.root.join(TOOLS)).ok().map(|text| tools::read_tools(&text)).unwrap_or_default();
         self.tool_acks = std::fs::read_to_string(home.root.join(TOOL_ACKS)).ok().map(|text| tools::read_acks(&text)).unwrap_or_default();
         self.saved_lists = self.lists_text();
@@ -981,30 +997,34 @@ impl App {
             self.invalidate_stale_script_scan();
         }
         if let Some(name) = lock_toggle {
-            let key = name.to_ascii_lowercase();
-            let mut next = self.plugin_locks.clone();
-            let now_locked = if next.contains(&key) {
-                next.remove(&key);
-                false
+            if let Some(err) = &self.plugin_locks_err {
+                self.message = Some((format!("Cannot update plugin locks until load error is fixed: {err}"), true));
             } else {
-                next.insert(key);
-                true
-            };
-            if let Some(home) = self.home.as_ref() {
-                let game = self.game();
-                match super::organize::save_home_name_set(home, game.as_ref(), super::organize::PLUGIN_LOCKS, &next, self.mo2_read_only) {
-                    Ok(()) => {
-                        self.plugin_locks = next;
-                        self.message = Some((
-                            if now_locked {
-                                format!("Locked {name} in load order.")
-                            } else {
-                                format!("Unlocked {name} in load order.")
-                            },
-                            false,
-                        ));
+                let key = name.to_ascii_lowercase();
+                let mut next = self.plugin_locks.clone();
+                let now_locked = if next.contains(&key) {
+                    next.remove(&key);
+                    false
+                } else {
+                    next.insert(key);
+                    true
+                };
+                if let Some(home) = self.home.as_ref() {
+                    let game = self.game();
+                    match super::organize::save_home_name_set(home, game.as_ref(), super::organize::PLUGIN_LOCKS, &next, self.mo2_read_only) {
+                        Ok(()) => {
+                            self.plugin_locks = next;
+                            self.message = Some((
+                                if now_locked {
+                                    format!("Locked {name} in load order.")
+                                } else {
+                                    format!("Unlocked {name} in load order.")
+                                },
+                                false,
+                            ));
+                        }
+                        Err(e) => self.message = Some((e, true)),
                     }
-                    Err(e) => self.message = Some((e, true)),
                 }
             }
         }

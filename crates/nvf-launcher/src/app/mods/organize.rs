@@ -4,6 +4,7 @@
 //! - Plugin load-order locks (pinning plugins during drag reorder, persisted in `<home>/plugin-locks.txt`)
 
 use std::collections::HashSet;
+use std::io::ErrorKind;
 use std::path::Path;
 
 use fnv_install::{plugins, EngineHome, GameInstall};
@@ -23,18 +24,41 @@ fn is_symlink(path: &Path) -> bool {
     std::fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink())
 }
 
-/// Parses a line-delimited lowercase name set (ignoring blank lines and `#` comments).
-pub(in crate::app) fn read_name_set(text: &str) -> HashSet<String> {
-    text.lines()
-        .map(str::trim)
-        .filter(|l| !l.is_empty() && !l.starts_with('#'))
-        .map(str::to_ascii_lowercase)
-        .collect()
+fn encode_name_line(name: &str) -> String {
+    if name.starts_with('#') || name.starts_with('\\') {
+        format!("\\{name}")
+    } else {
+        name.to_string()
+    }
 }
 
-/// Formats a name set deterministically (sorted, one per line).
+fn decode_name_line(line: &str) -> Option<String> {
+    let trimmed = line.trim();
+    if trimmed.is_empty() || trimmed.starts_with('#') {
+        return None;
+    }
+    let decoded = if let Some(rest) = trimmed.strip_prefix('\\') {
+        if rest.starts_with('#') || rest.starts_with('\\') {
+            rest
+        } else {
+            trimmed
+        }
+    } else {
+        trimmed
+    };
+    Some(decoded.to_ascii_lowercase())
+}
+
+/// Parses a line-delimited lowercase name set (ignoring blank lines and unescaped `#` comments;
+/// names starting with `#` or `\` are escaped with a leading `\`).
+pub(in crate::app) fn read_name_set(text: &str) -> HashSet<String> {
+    let text = text.strip_prefix('\u{FEFF}').unwrap_or(text);
+    text.lines().filter_map(decode_name_line).collect()
+}
+
+/// Formats a name set deterministically (sorted, one per line, escaping leading `#`/`\`).
 pub(in crate::app) fn write_name_set(names: &HashSet<String>) -> String {
-    let mut sorted: Vec<&str> = names.iter().map(String::as_str).collect();
+    let mut sorted: Vec<String> = names.iter().map(|n| encode_name_line(n)).collect();
     sorted.sort_unstable();
     if sorted.is_empty() {
         String::new()
@@ -46,17 +70,24 @@ pub(in crate::app) fn write_name_set(names: &HashSet<String>) -> String {
 }
 
 /// Bounded read of a launcher home name-set file.
-pub(in crate::app) fn load_home_name_set(home: &EngineHome, filename: &str) -> HashSet<String> {
+/// Returns `Ok(empty)` ONLY when the file does not exist (`NotFound`).
+/// Returns `Err` for oversized, unreadable, or invalid UTF-8 files so callers never silently
+/// overwrite existing data on the next toggle.
+pub(in crate::app) fn load_home_name_set(home: &EngineHome, filename: &str) -> Result<HashSet<String>, String> {
     let path = home.root.join(filename);
-    let Ok(meta) = std::fs::metadata(&path) else {
-        return HashSet::new();
+    let meta = match std::fs::metadata(&path) {
+        Ok(m) => m,
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(HashSet::new()),
+        Err(e) => return Err(format!("{}: {e}", path.display())),
     };
-    if !meta.is_file() || meta.len() > MAX_LIST_FILE_BYTES {
-        return HashSet::new();
+    if !meta.is_file() {
+        return Err(format!("{} is not a regular file.", path.display()));
     }
-    std::fs::read_to_string(&path)
-        .map(|text| read_name_set(&text))
-        .unwrap_or_default()
+    if meta.len() > MAX_LIST_FILE_BYTES {
+        return Err(format!("{} exceeds the {} byte safety limit.", path.display(), MAX_LIST_FILE_BYTES));
+    }
+    let text = std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+    Ok(read_name_set(&text))
 }
 
 /// Persists a launcher home name-set file with `guard_write`, symlink refusal, and `--mo2` guard.
@@ -226,23 +257,38 @@ mod tests {
     }
 
     #[test]
-    fn ignore_missing_data_suppresses_warning_and_persists_safely() {
+    fn ignore_missing_data_roundtrips_hash_names_and_surfaces_read_errors() {
         let (home, root) = temp_home("ignore-missing");
-        let mut ignored = HashSet::from(["myutil".to_string()]);
+        let mut ignored = HashSet::from(["myutil".to_string(), "#fix.esp".to_string(), "\\escaped".to_string()]);
         assert_eq!(effective_folder_warning("no-game-files", "MyUtil", &ignored), "");
+        assert_eq!(effective_folder_warning("no-game-files", "#Fix.esp", &ignored), "");
         assert_eq!(effective_folder_warning("no-game-files", "OtherMod", &ignored), "no-game-files");
+
+        // Missing file loads as Ok(empty)
+        assert!(load_home_name_set(&home, MOD_IGNORE_MISSING).unwrap().is_empty());
 
         // MO2 read-only refusal
         assert!(save_home_name_set(&home, None, MOD_IGNORE_MISSING, &ignored, true).is_err());
 
-        // Round-trip
+        // Round-trip including leading '#' and '\'
         save_home_name_set(&home, None, MOD_IGNORE_MISSING, &ignored, false).unwrap();
-        let loaded = load_home_name_set(&home, MOD_IGNORE_MISSING);
+        let loaded = load_home_name_set(&home, MOD_IGNORE_MISSING).unwrap();
         assert_eq!(loaded, ignored);
+
+        // Invalid UTF-8 surfaces Err instead of silently returning empty
+        std::fs::write(home.root.join(MOD_IGNORE_MISSING), [0xFFu8, 0xFE]).unwrap();
+        assert!(load_home_name_set(&home, MOD_IGNORE_MISSING).is_err());
+
+        // Oversized file surfaces Err
+        std::fs::File::create(home.root.join(MOD_IGNORE_MISSING))
+            .unwrap()
+            .set_len(MAX_LIST_FILE_BYTES + 1)
+            .unwrap();
+        assert!(load_home_name_set(&home, MOD_IGNORE_MISSING).is_err());
 
         ignored.clear();
         save_home_name_set(&home, None, MOD_IGNORE_MISSING, &ignored, false).unwrap();
-        assert!(load_home_name_set(&home, MOD_IGNORE_MISSING).is_empty());
+        assert!(load_home_name_set(&home, MOD_IGNORE_MISSING).unwrap().is_empty());
 
         let _ = std::fs::remove_dir_all(&root);
     }

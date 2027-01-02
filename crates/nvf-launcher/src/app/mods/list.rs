@@ -957,12 +957,46 @@ impl App {
                 let members = super::organize::separator_member_indices(&self.mod_rows, index);
                 if !on {
                     self.disable_mod_rows(&members);
+                    self.recompute_compat();
                 } else {
+                    let mut changed = false;
+                    let home_opt = self.home.clone();
                     for member in members {
-                        self.set_mod_on(member, true);
+                        let Some(row) = self.mod_rows.get(member) else { continue };
+                        if row.separator || row.on {
+                            continue;
+                        }
+                        let folder = row.name.clone();
+                        self.mod_rows[member].on = true;
+                        changed = true;
+                        let remembered = self.plugin_ticks.get(&folder).cloned();
+                        let gone = self.mod_missing.contains(&folder.to_ascii_lowercase());
+                        let names: Vec<String> = if let Some(scanned) = self.row_plugins.get(&folder) {
+                            scanned.clone()
+                        } else if gone {
+                            self.plugin_home
+                                .iter()
+                                .filter(|(_, owned)| *owned == &folder)
+                                .map(|(key, _)| key.clone())
+                                .collect()
+                        } else if let Some(home) = home_opt.as_ref() {
+                            let mods_dir = home.mods();
+                            let mod_dir = fnv_install::child_ci(&mods_dir, &folder).unwrap_or_else(|| mods_dir.join(&folder));
+                            plugins::plugins_in_tree(&mod_dir).into_iter().map(|(n, _)| n).collect()
+                        } else {
+                            Vec::new()
+                        };
+                        if let Some(list) = &mut self.mods {
+                            apply_tick_to_plugin_list(list, &names, gone, remembered.as_ref());
+                        }
+                    }
+                    if changed {
+                        self.bump_mod_mutation();
+                        self.mods_dirty = true;
+                        self.recompute_clashes();
+                        self.recompute_compat();
                     }
                 }
-                self.recompute_compat();
             }
             ModAct::SeparatorSelectAll(index) => {
                 let members = super::organize::separator_member_indices(&self.mod_rows, index);
@@ -974,6 +1008,10 @@ impl App {
                 }
             }
             ModAct::IgnoreMissing(index) => {
+                if let Some(err) = &self.mod_ignore_missing_err {
+                    self.message = Some((format!("Cannot update ignore-missing list until load error is fixed: {err}"), true));
+                    return;
+                }
                 let Some(name) = self.mod_rows.get(index).filter(|r| !r.separator).map(|r| r.name.clone()) else {
                     return;
                 };

@@ -558,8 +558,12 @@ pub struct App {
     plugin_selected: HashSet<String>,
     /// Lowercased mod names whose missing-data warning is ignored (`#7235` M4).
     mod_ignore_missing: HashSet<String>,
+    /// Load error for `mod-ignore-missing.txt` (blocks overwriting existing file on next toggle).
+    mod_ignore_missing_err: Option<String>,
     /// Lowercased plugin names whose load-order slot is locked (`#7235` M4).
     plugin_locks: HashSet<String>,
+    /// Load error for `plugin-locks.txt` (blocks overwriting existing file on next toggle).
+    plugin_locks_err: Option<String>,
     /// True when started against a read-only MO2 instance (`--mo2` / USVFS).
     mo2_read_only: bool,
     /// Session-local composable filter state for the Mods list (`#7235` M4).
@@ -1249,7 +1253,9 @@ impl App {
             mod_selected: crate::mod_select::ModSelection::default(),
             plugin_selected: HashSet::new(),
             mod_ignore_missing: HashSet::new(),
+            mod_ignore_missing_err: None,
             plugin_locks: HashSet::new(),
+            plugin_locks_err: None,
             mo2_read_only: false,
             mod_filters: mods::ModFilters::default(),
             play_dirty_ask: false,
