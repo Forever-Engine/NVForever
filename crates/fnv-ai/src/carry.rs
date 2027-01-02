@@ -490,6 +490,11 @@ pub enum AiEvent {
     LookHeld { target: FormId, why: &'static str },
     /// The Look turning its body is over (StopLook); the body keeps `heading`.
     LookOver { heading: f32 },
+    /// In the player's conversation its body turns to `to`, one of its group or the player
+    /// ([`Game::talk_faces`]).
+    TalkTurn { to: FormId },
+    /// After that conversation its body is back at the heading it had.
+    TalkTurnOver { heading: f32 },
     /// After a random conversation it goes back to its package's place, `away` units off.
     ChatBack { package: FormId, away: f32 },
     /// In Alert or Lost it sets off to search at `to`, `away` units from it, a way of
@@ -1109,6 +1114,8 @@ pub struct Ai {
     /// in on its own place on a ring of this radius around the target ([`ring_place`]).
     pub codemod_approach: BTreeMap<FormId, f32>,
     pub events: Vec<Logged>,
+    /// Who turned to another of its group in the player's conversation. Not saved.
+    turned_in_talk: BTreeMap<FormId, TalkTurned>,
     /// Furniture kept for an actor or in use by it: the actor and the reference. One
     /// piece per actor; a piece may be several actors' where it has a seat for each
     /// (a bench, [`crate::furniture::Held`], #5544).
@@ -1413,13 +1420,29 @@ fn hdist(a: [f32; 3], b: [f32; 3]) -> f32 {
     (a[0] - b[0]).hypot(a[1] - b[1])
 }
 
+/// One who turned to another of its group in the player's conversation ([`Ai::turn_held`]).
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct TalkTurned {
+    /// The heading to go back to ([`Ai::turn_back`]), and where it stood with it: that
+    /// heading is for no other place.
+    heading: f32,
+    feet: [f32; 3],
+    /// Whom it faces.
+    to: FormId,
+}
+
+/// How far from the player two of a group who talk to each other turn at most, in radians
+/// (20 degrees): like actors on a stage they stay open to the one who watches and only angle
+/// towards each other [design] (dialogue.md §4.1).
+const TALK_TURN_MAX: f32 = std::f32::consts::PI / 9.0;
+
 fn usable_bearing(from: [f32; 3], to: [f32; 3]) -> bool {
     hdist(from, to) >= 1.0
 }
 
 impl Ai {
     pub fn new(cfg: AiConfig) -> Ai {
-        Ai { cfg, agents: BTreeMap::new(), codemod_directives: BTreeMap::new(), codemod_approach: BTreeMap::new(), events: Vec::new(), taken: BTreeMap::new(), markers: BTreeMap::new(), furniture: Default::default(), social: Default::default(), low: BTreeMap::new(), process_stats: Default::default(), far: Default::default(), mid_low: Default::default(), coming: Default::default(), loaded: None, also_loaded: Vec::new(), speeds: BTreeMap::new(), sidesteppers: Default::default(), paces: BTreeMap::new(), nav_bodies: BTreeMap::new(), applied_switches: None, applied_locks: None, withheld_locks: Vec::new(), applied_obstacles: None, applied_presence: None, applied_minimal_use: None, presence_index: None, closing_doors: Vec::new(), closing_in_sight: Vec::new(), locked_doors: Vec::new(), locked_facts: Default::default(), placed_open: Vec::new(), trigger_doors: Vec::new(), unseen_greets: Default::default(), no_door: Default::default(), awaiting_trigger: Default::default(), talk_ended: BTreeMap::new(), riders: Default::default(), restrained: Default::default(), woken: Default::default(), unseated: Default::default(), seat_waits: BTreeMap::new(), laid: Default::default(), closed_in: BTreeMap::new(), unseen_for: BTreeMap::new(), detoured: BTreeMap::new(), columns: BTreeMap::new(), script_moved: BTreeMap::new(), starting: None, restored: BTreeMap::new(), stalled: BTreeMap::new(), lost_ways: Default::default() }
+        Ai { cfg, agents: BTreeMap::new(), codemod_directives: BTreeMap::new(), codemod_approach: BTreeMap::new(), events: Vec::new(), turned_in_talk: BTreeMap::new(), taken: BTreeMap::new(), markers: BTreeMap::new(), furniture: Default::default(), social: Default::default(), low: BTreeMap::new(), process_stats: Default::default(), far: Default::default(), mid_low: Default::default(), coming: Default::default(), loaded: None, also_loaded: Vec::new(), speeds: BTreeMap::new(), sidesteppers: Default::default(), paces: BTreeMap::new(), nav_bodies: BTreeMap::new(), applied_switches: None, applied_locks: None, withheld_locks: Vec::new(), applied_obstacles: None, applied_presence: None, applied_minimal_use: None, presence_index: None, closing_doors: Vec::new(), closing_in_sight: Vec::new(), locked_doors: Vec::new(), locked_facts: Default::default(), placed_open: Vec::new(), trigger_doors: Vec::new(), unseen_greets: Default::default(), no_door: Default::default(), awaiting_trigger: Default::default(), talk_ended: BTreeMap::new(), riders: Default::default(), restrained: Default::default(), woken: Default::default(), unseated: Default::default(), seat_waits: BTreeMap::new(), laid: Default::default(), closed_in: BTreeMap::new(), unseen_for: BTreeMap::new(), detoured: BTreeMap::new(), columns: BTreeMap::new(), script_moved: BTreeMap::new(), starting: None, restored: BTreeMap::new(), stalled: BTreeMap::new(), lost_ways: Default::default() }
     }
 
     /// Give the AI what the assets say about furniture and skeletons ([`crate::furniture`]),
@@ -2125,6 +2148,8 @@ impl Ai {
                 *owed = owed.min(cap);
             }
         }
+        // The heading from before the talk is over too, also for one only turned (SetAngle).
+        self.turned_in_talk.remove(&actor);
         self.set_using(game, actor, None);
         let Some(a) = self.agents.get_mut(&actor) else { return };
         let w = &mut a.walker;
@@ -2950,24 +2975,94 @@ impl Ai {
     }
 
     /// Face the player in one update when the picture is frozen in dialogue.
-    /// Return the speaker whose new heading the renderer should use immediately.
-    pub fn update_held_instant(&mut self, game: &mut Game) -> Option<FormId> {
+    /// Return those whose new heading the renderer should use immediately.
+    pub fn update_held_instant(&mut self, game: &mut Game) -> Vec<FormId> {
         self.turn_held(game, None)
     }
 
-    fn turn_held(&mut self, game: &mut Game, dt: Option<f32>) -> Option<FormId> {
-        let actor = game.dialogue.as_ref()?.actor;
-        let a = self.agents.get(&actor)?;
-        if a.using.is_some() || a.rooted || game.extra.get(&actor).is_some_and(|e| e.dead) {
-            return None;
+    /// Who turns: the conversation's actor to the player, save as [`Game::talk_faces`] has it
+    /// (a group talking among itself, with the tweak Show Who Is Speaking on). Who turned
+    /// only for that is put back after the conversation ([`Ai::turn_back`]).
+    fn turn_held(&mut self, game: &mut Game, dt: Option<f32>) -> Vec<FormId> {
+        let Some(actor) = game.dialogue.as_ref().map(|c| c.actor) else { return Vec::new() };
+        let mut pairs = game.talk_faces();
+        if !pairs.iter().any(|(who, _)| *who == actor) {
+            pairs.push((actor, FormId::PLAYER_REF));
+        }
+        pairs.into_iter().filter(|&(who, to)| self.turn_one_held(game, actor, who, to, dt)).map(|(who, _)| who).collect()
+    }
+
+    fn turn_one_held(&mut self, game: &mut Game, actor: FormId, who: FormId, to: FormId, dt: Option<f32>) -> bool {
+        let Some(a) = self.agents.get(&who) else { return false };
+        if a.using.is_some() || a.rooted || game.extra.get(&who).is_some_and(|e| e.dead) {
+            return false;
         }
         if let (Some(Goal::Talk(talk)), Some(Talking::Speaking)) = (&a.goal, a.talk) {
             if talk.no_headtracking {
-                return None;
+                return false;
             }
         }
-        let target = goal::place_of_ref(game, FormId::PLAYER_REF).filter(|t| t.space == a.walker.space)?;
-        self.turn_to(game, actor, target, dt).then_some(actor)
+        let Some(target) = goal::place_of_ref(game, to).filter(|t| t.space == a.walker.space) else { return false };
+        let (feet, heading) = (a.walker.feet, a.walker.heading);
+        let had = self.turned_in_talk.get(&who).copied().filter(|h| h.feet == feet);
+        let back = if who != actor {
+            Some(had.map_or(heading, |h| h.heading))
+        } else if to == FormId::PLAYER_REF {
+            None
+        } else {
+            // The actor ends facing the player, as it does in any conversation.
+            goal::place_of_ref(game, FormId::PLAYER_REF).map(|p| heading_of([p.pos[0] - feet[0], p.pos[1] - feet[1]]))
+        };
+        match back {
+            Some(heading) => self.turned_in_talk.insert(who, TalkTurned { heading, feet, to }),
+            None => self.turned_in_talk.remove(&who),
+        };
+        if had.map(|h| h.to) != back.map(|_| to) {
+            self.log(game, who, AiEvent::TalkTurn { to });
+        }
+        // Two who talk to each other both stay open to the player.
+        let player = (to != FormId::PLAYER_REF).then(|| goal::place_of_ref(game, FormId::PLAYER_REF)).flatten();
+        let Some(player) = player.filter(|p| p.space == target.space && usable_bearing(feet, p.pos) && usable_bearing(feet, target.pos)) else {
+            return self.turn_to(game, who, target, dt);
+        };
+        let way = |p: [f32; 3]| heading_of([p[0] - feet[0], p[1] - feet[1]]);
+        let (seen, full) = (way(player.pos), way(target.pos));
+        let off = fnv_nav::follow::heading_delta(seen, full).clamp(-TALK_TURN_MAX, TALK_TURN_MAX);
+        self.turn_heading(game, who, seen + off, dt)
+    }
+
+    /// After a conversation whose group turned to each other ([`Game::talk_faces`]): each
+    /// turns back to the heading it had, on the spot. One that has something else to do by
+    /// then (it walks, sits, fights, is dead or gone) is left to that, and so is one that was
+    /// given another heading since: a script or a push moved it, or its package has it turn
+    /// where it stands ([`Agent::face_to`]).
+    pub(crate) fn turn_back(&mut self, game: &mut Game, dt: f32) {
+        for (who, was) in std::mem::take(&mut self.turned_in_talk) {
+            let busy = |a: &Agent| {
+                let placed = a.walker.feet != was.feet || a.face_to.is_some();
+                a.using.is_some() || a.rooted || a.fixed || a.activity == Activity::Travelling || placed
+            };
+            let gone = !game.present(who) || game.is_dead(who) || game.awareness.state(who).in_combat();
+            if gone || self.agents.get(&who).is_none_or(busy) {
+                continue;
+            }
+            // A hello or a Look comes first: it goes back afterwards.
+            if self.turned_to_someone(who) {
+                self.turned_in_talk.insert(who, was);
+                continue;
+            }
+            let a = self.agents.get_mut(&who).expect("listed");
+            let over = a.walker.face(was.heading, dt);
+            if !over {
+                self.turned_in_talk.insert(who, was);
+            }
+            let (feet, heading) = (Place { space: a.walker.space, pos: a.walker.feet }, a.walker.heading);
+            let cell = goal::cell_of_place(game.world.placed, &feet);
+            let _ = game.set_actor_place(who, cell, feet.pos, heading);
+            if over {
+                self.log(game, who, AiEvent::TalkTurnOver { heading });
+            }
+        }
     }
 
     /// One update of a Dialogue package [documented: GECK wiki, Dialogue Package,
@@ -4019,8 +4114,16 @@ impl Ai {
         if a.fixed || !usable_bearing(a.walker.feet, to.pos) {
             return false;
         }
-        let d = [to.pos[0] - a.walker.feet[0], to.pos[1] - a.walker.feet[1]];
-        let heading = heading_of(d);
+        let heading = heading_of([to.pos[0] - a.walker.feet[0], to.pos[1] - a.walker.feet[1]]);
+        self.turn_heading(game, actor, heading, dt)
+    }
+
+    /// Turn `actor` to `heading` on the spot, over time or (no `dt`) at once; whether it may.
+    fn turn_heading(&mut self, game: &mut Game, actor: FormId, heading: f32, dt: Option<f32>) -> bool {
+        let a = self.agents.get_mut(&actor).expect("listed");
+        if a.fixed {
+            return false;
+        }
         if let Some(dt) = dt {
             a.walker.face(heading, dt);
         } else {
