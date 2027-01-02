@@ -326,3 +326,51 @@ fn remapped_script_block_during_hold_requires_new_contact_after_controls_return(
     assert_eq!(count(&app), 3);
     assert_eq!(drain::<crate::world_sounds::Activated>(&mut app).len(), 1);
 }
+
+#[test]
+fn camera_ray_inverts_lens_distortion_and_keeps_identity_when_disabled() {
+    let (mut app, window, camera) = scene(&[], [0., 0., 100.], [1., 0., 0.]);
+    let (w, h) = (1920u32, 1080u32);
+    let aspect = w as f32 / h as f32;
+    let projection = PerspectiveProjection {
+        fov: 60.0_f32.to_radians(),
+        aspect_ratio: aspect,
+        ..default()
+    };
+    app.world_mut().get_mut::<Window>(window).unwrap().resolution = WindowResolution::new(w, h);
+    {
+        let mut cam = app.world_mut().get_mut::<Camera>(camera).unwrap();
+        cam.computed.clip_from_view = projection.get_clip_from_view();
+        cam.computed.target_info = Some(RenderTargetInfo {
+            physical_size: UVec2::new(w, h),
+            scale_factor: 1.0,
+        });
+    }
+    let vp = Rect::from_corners(Vec2::ZERO, Vec2::new(w as f32, h as f32));
+    let strength = 0.6_f32;
+    let rect_pt = point(&app, window, camera, [120., 55., 120.]);
+    let warped_pos = crate::lens_distortion::rectilinear_viewport_to_lens(rect_pt.position, vp, strength).unwrap();
+    assert!((warped_pos - rect_pt.position).length() > 1.0);
+    let warped_pt = ScreenPoint { window, id: 78, position: warped_pos };
+
+    let cast = |app: &mut App, pt: ScreenPoint| {
+        let mut state = bevy::ecs::system::SystemState::<(CameraView, WindowView)>::new(app.world_mut());
+        let (cams, wins) = state.get(app.world()).unwrap();
+        camera_ray(pt, &cams, &wins).unwrap()
+    };
+
+    let base_ray = cast(&mut app, rect_pt);
+
+    app.world_mut().entity_mut(camera).insert(crate::lens_distortion::LensDistortionWarp(strength));
+    let lens_ray = cast(&mut app, warped_pt);
+    assert!(
+        (Vec3::from_array(lens_ray.1) - Vec3::from_array(base_ray.1)).length() < 1e-4,
+        "base={:?} lens={:?}",
+        base_ray.1,
+        lens_ray.1
+    );
+
+    app.world_mut().entity_mut(camera).insert(crate::lens_distortion::LensDistortionWarp(0.0));
+    let zero_ray = cast(&mut app, rect_pt);
+    assert_eq!(zero_ray, base_ray);
+}

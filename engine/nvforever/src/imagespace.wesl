@@ -86,7 +86,33 @@ fn to_linear(c: vec3<f32>) -> vec3<f32> {
     return select(pow((c + 0.055) / 1.055, vec3(2.4)), c / 12.92, c <= vec3(0.04045));
 }
 
+// Bilinear sample of `screen` at `uv` when lens distortion warps coordinates:
+// FullscreenMaterial's default sampler is nearest-neighbour, so RGB is interpolated
+// across the four surrounding texels while alpha comes from the nearest texel so
+// SCREEN_MARK (0.25) never bleeds.
+fn sample_bilinear(uv: vec2<f32>) -> vec4<f32> {
+    let dims_i = vec2<i32>(textureDimensions(screen));
+    let dims = vec2<f32>(dims_i);
+    let max_p = max(dims_i - vec2(1), vec2(0));
+    let clamped = clamp(uv, vec2(0.0), vec2(1.0));
+    let coord = clamped * dims - vec2(0.5);
+    let p0 = vec2<i32>(floor(coord));
+    let f = clamp(coord - vec2<f32>(p0), vec2(0.0), vec2(1.0));
+    let s00 = textureLoad(screen, clamp(p0, vec2(0), max_p), 0);
+    let s10 = textureLoad(screen, clamp(p0 + vec2(1, 0), vec2(0), max_p), 0);
+    let s01 = textureLoad(screen, clamp(p0 + vec2(0, 1), vec2(0), max_p), 0);
+    let s11 = textureLoad(screen, clamp(p0 + vec2(1, 1), vec2(0), max_p), 0);
+    let top = mix(s00.rgb, s10.rgb, f.x);
+    let bot = mix(s01.rgb, s11.rgb, f.x);
+    let rgb = mix(top, bot, f.y);
+    let a = select(select(s00.a, s10.a, f.x >= 0.5), select(s01.a, s11.a, f.x >= 0.5), f.y >= 0.5);
+    return vec4(rgb, a);
+}
+
 fn scene(uv: vec2<f32>) -> vec3<f32> {
+    if abs(grade.lens_fx.y) > 1.0e-5 {
+        return sample_bilinear(uv).rgb;
+    }
     return textureSampleLevel(screen, screen_sampler, clamp(uv, vec2(0.0), vec2(1.0)), 0.0).rgb;
 }
 
@@ -180,11 +206,15 @@ fn radial_amount(uv: vec2<f32>, centre: vec2<f32>) -> f32 {
 
 @fragment
 fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
+    let distort_on = abs(grade.lens_fx.y) > 1.0e-5;
     var sample_uv = in.uv;
-    if abs(grade.lens_fx.y) > 1.0e-5 {
+    var src: vec4<f32>;
+    if distort_on {
         sample_uv = distort_uv(in.uv, grade.lens_fx.y);
+        src = sample_bilinear(sample_uv);
+    } else {
+        src = textureSample(screen, screen_sampler, sample_uv);
     }
-    let src = textureSample(screen, screen_sampler, sample_uv);
     var lin = src.rgb;
     let ca_dir = ca_offset(sample_uv);
     let has_ca = any(ca_dir != vec2<f32>(0.0));

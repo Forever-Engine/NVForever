@@ -148,6 +148,7 @@ pub mod split_screen;
 pub mod main_menu;
 pub mod menu_scale;
 pub mod menu_readability;
+pub mod lens_distortion;
 pub mod location_markers;
 pub mod lockpick;
 pub mod smooth_terrain;

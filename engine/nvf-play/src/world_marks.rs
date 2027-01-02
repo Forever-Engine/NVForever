@@ -464,14 +464,42 @@ fn take_pings(real: Res<Time<Real>>, mut pings: ResMut<Pings>, mut tables: ResMu
     }
 }
 
+/// Maps a rectilinear `[0, 1]` screen position through the camera's active forward lens
+/// distortion (unclamped so callers can hide points pushed outside the viewport).
+fn warp_screen_pos(
+    cam: &Camera,
+    s: Vec2,
+    lens: Option<&crate::lens_distortion::LensDistortionWarp>,
+) -> Option<Vec2> {
+    match lens {
+        Some(w) if w.0.is_finite() && w.0.abs() > 1.0e-5 => match cam.logical_viewport_rect() {
+            Some(vp) if vp.size().x > 0.0 && vp.size().y > 0.0 => {
+                let pos = vp.min + s * vp.size();
+                let warped = crate::lens_distortion::rectilinear_viewport_to_lens(pos, vp, w.0)?;
+                Some((warped - vp.min) / vp.size())
+            }
+            _ => crate::lens_distortion::rectilinear_uv_to_lens_uv(s, w.0),
+        },
+        _ => Some(s),
+    }
+}
+
 /// Where a point of the world is on a `size` screen, as parts of it from the top left, and
 /// whether it is in front of the camera.
-fn on_screen(cam: &Camera, t: &GlobalTransform, size: Vec2, p: [f32; 3]) -> Option<(Vec2, bool)> {
+fn on_screen(
+    cam: &Camera,
+    t: &GlobalTransform,
+    size: Vec2,
+    p: [f32; 3],
+    lens: Option<&crate::lens_distortion::LensDistortionWarp>,
+) -> Option<(Vec2, bool)> {
     let world = space::to_bevy(p);
     let ndc = cam.world_to_ndc(t, world).into_iter().next()?;
     let in_front = ndc.z > 0.0 && ndc.z < 1.0;
     let mut s = Vec2::new((ndc.x + 1.0) / 2.0, (1.0 - ndc.y) / 2.0);
-    if !in_front {
+    if in_front {
+        s = warp_screen_pos(cam, s, lens)?;
+    } else {
         // Behind the camera: mirrored, so it lands on the side it is on, pushed past the
         // nearest edge.
         let d = Vec2::splat(0.5) - s;
@@ -511,7 +539,7 @@ fn draw(
     loc: Option<Res<Location>>,
     sim: Option<Res<SimState>>,
     state: Res<State<PlayState>>,
-    cameras: Query<(&Camera, &GlobalTransform), With<PlayerCamera>>,
+    cameras: Query<(&Camera, &GlobalTransform, Option<&crate::lens_distortion::LensDistortionWarp>), With<PlayerCamera>>,
     windows: Query<&Window, With<PrimaryWindow>>,
     data: Option<Res<GameData>>,
     formats: Option<Res<CompressedImageFormatSupport>>,
@@ -522,7 +550,7 @@ fn draw(
 ) {
     // Not over a menu: the menus leave `Playing`.
     let playing = matches!(*state.get(), PlayState::Playing);
-    let (Some(loc), Ok((cam, ct)), Ok(window)) = (loc.as_deref(), cameras.single(), windows.single()) else {
+    let (Some(loc), Ok((cam, ct, lens)), Ok(window)) = (loc.as_deref(), cameras.single(), windows.single()) else {
         for (_, e) in last.drain(..) {
             commands.entity(e).despawn();
         }
@@ -555,7 +583,7 @@ fn draw(
                 // until its puppet is drawn.
                 let top = head_top(heads.0.get(&m.reference), m.feet);
                 let Some(fade) = tag_fade(space::to_bevy(top).distance(eye), tags.near, tags.far) else { continue };
-                let Some((s, true)) = tag_point(cam, ct, size, top) else { continue };
+                let Some((s, true)) = tag_point(cam, ct, size, top, lens) else { continue };
                 if !(0.0..=1.0).contains(&s.x) || !(0.0..=1.0).contains(&s.y) {
                     continue;
                 }
@@ -566,7 +594,7 @@ fn draw(
         for p in pings.0.iter().filter(|p| p.msg.here(loc)) {
             let followed = sim.as_deref().filter(|_| p.msg.target != 0).filter(|_| p.msg.actor).and_then(|s| s.world.peek(fnv_sim::FormId(p.msg.target))).map(|r| [r.pos[0], r.pos[1], r.pos[2] + PING_ACTOR_HEIGHT]);
             let at = followed.unwrap_or(p.msg.pos);
-            let Some((s, _)) = on_screen(cam, ct, size, at) else { continue };
+            let Some((s, _)) = on_screen(cam, ct, size, at, lens) else { continue };
             let s = Vec2::new(s.x.clamp(EDGE.x, 1.0 - EDGE.x), s.y.clamp(EDGE.y, 1.0 - EDGE.y));
             let feet = (space::to_bevy(at).distance(eye) / UNITS_PER_FOOT).round() as i64;
             want.push((Shown { kind: MarkKind::Ping, label: p.label.clone(), distance: Some(trf("{feet} ft", &[("feet", &feet)])), focus: focus(s), fade: (1.0, 1.0), bubble: None }, s));
@@ -680,7 +708,7 @@ fn bubble_lines(kit: &Kit, shown: &Shown) -> Vec<fnv_font::Line> {
 fn trace_tags(
     mates: Res<SocialMates>,
     heads: Res<crate::emotes::MateHeads>,
-    cameras: Query<(&Camera, &GlobalTransform, &Projection), With<PlayerCamera>>,
+    cameras: Query<(&Camera, &GlobalTransform, &Projection, Option<&crate::lens_distortion::LensDistortionWarp>), With<PlayerCamera>>,
     windows: Query<&Window, With<PrimaryWindow>>,
     mut next: Local<Option<std::time::Instant>>,
 ) {
@@ -693,7 +721,7 @@ fn trace_tags(
         return;
     }
     *next = Some(now + std::time::Duration::from_secs_f32(TRACE_SECONDS));
-    let (Ok((cam, ct, proj)), Ok(window)) = (cameras.single(), windows.single()) else { return };
+    let (Ok((cam, ct, proj, lens)), Ok(window)) = (cameras.single(), windows.single()) else { return };
     let size = window.size();
     // The setting's (the projection as this frame's systems left it) and the one the
     // camera's matrix was made with (split screen's half, `nvforever` split/view.rs).
@@ -706,7 +734,7 @@ fn trace_tags(
     for m in mates.mates.iter().filter(|m| m.here && !m.lost) {
         let head = heads.0.get(&m.reference);
         let p = head_top(head, m.feet);
-        let at = tag_point(cam, ct, size, p).map(|(s, front)| format!("({:.0}, {:.0}){}", s.x * size.x, s.y * size.y, if front { "" } else { " behind" })).unwrap_or_else(|| "-".into());
+        let at = tag_point(cam, ct, size, p, lens).map(|(s, front)| format!("({:.0}, {:.0}){}", s.x * size.x, s.y * size.y, if front { "" } else { " behind" })).unwrap_or_else(|| "-".into());
         info!(
             "world marks trace: {} {:08X} {} ({:.0}, {:.0}, {:.0}) feet ({:.0}, {:.0}, {:.0}) eye ({:.0}, {:.0}, {:.0}) fov {fov:.1} drawn {drawn:.1} window {:.0}x{:.0}: at {at}",
             m.name,
@@ -736,12 +764,20 @@ fn head_top(head: Option<&[f32; 3]>, feet: [f32; 3]) -> [f32; 3] {
 /// Where a name tag's foot stands on the screen (parts of it) for a head whose top is at
 /// `top`: [`OVER_HEAD`] over it as the camera draws it, but never more than
 /// [`TAG_GAP_MAX`] of the view's height ([`tag_gap`]).
-fn tag_point(cam: &Camera, t: &GlobalTransform, size: Vec2, top: [f32; 3]) -> Option<(Vec2, bool)> {
-    let (s, front) = on_screen(cam, t, size, top)?;
+fn tag_point(
+    cam: &Camera,
+    t: &GlobalTransform,
+    size: Vec2,
+    top: [f32; 3],
+    lens: Option<&crate::lens_distortion::LensDistortionWarp>,
+) -> Option<(Vec2, bool)> {
+    let (s, front) = on_screen(cam, t, size, top, lens)?;
     if !front {
         return Some((s, front));
     }
-    let over = on_screen(cam, t, size, [top[0], top[1], top[2] + OVER_HEAD]).filter(|(_, f)| *f).map_or(0.0, |(o, _)| s.y - o.y);
+    let over = on_screen(cam, t, size, [top[0], top[1], top[2] + OVER_HEAD], lens)
+        .filter(|(_, f)| *f)
+        .map_or(0.0, |(o, _)| s.y - o.y);
     Some((Vec2::new(s.x, s.y - tag_gap(over)), front))
 }
 
@@ -875,5 +911,43 @@ mod tests {
         assert!(!m.here(&Location { world: 7, interior: Some(9) }));
         let inside = PingMsg { interior: 9, ..m };
         assert!(inside.here(&Location { world: 3, interior: Some(9) }));
+    }
+
+    #[test]
+    fn on_screen_applies_forward_lens_distortion_and_hides_unreachable_points() {
+        use bevy::camera::{CameraProjection, RenderTargetInfo};
+
+        let (w, h) = (1920u32, 1080u32);
+        let projection = PerspectiveProjection {
+            fov: 60.0_f32.to_radians(),
+            aspect_ratio: w as f32 / h as f32,
+            ..default()
+        };
+        let mut cam = Camera::default();
+        cam.computed.clip_from_view = projection.get_clip_from_view();
+        cam.computed.target_info = Some(RenderTargetInfo {
+            physical_size: UVec2::new(w, h),
+            scale_factor: 1.0,
+        });
+        let gt = GlobalTransform::IDENTITY;
+        let size = Vec2::new(w as f32, h as f32);
+        let vp = cam.logical_viewport_rect().unwrap();
+        let tan_y = (projection.fov * 0.5).tan();
+        let tan_x = tan_y * projection.aspect_ratio;
+
+        let game_pt = space::to_game(Vec3::new(0.45 * tan_x * 100.0, 0.35 * tan_y * 100.0, -100.0));
+        let (rect_s, _) = on_screen(&cam, &gt, size, game_pt, None).unwrap();
+        assert_eq!(on_screen(&cam, &gt, size, game_pt, Some(&crate::lens_distortion::LensDistortionWarp(0.0))), Some((rect_s, true)));
+
+        let barrel = crate::lens_distortion::LensDistortionWarp(0.6);
+        let (warped_s, _) = on_screen(&cam, &gt, size, game_pt, Some(&barrel)).unwrap();
+        let expected_px = crate::lens_distortion::rectilinear_viewport_to_lens(vp.min + rect_s * vp.size(), vp, barrel.0).unwrap();
+        let expected_s = (expected_px - vp.min) / vp.size();
+        assert!((warped_s - expected_s).length() < 1e-5);
+        assert!((warped_s - rect_s).length() > 1e-3);
+
+        let corner = space::to_game(Vec3::new(0.99 * tan_x * 100.0, 0.99 * tan_y * 100.0, -100.0));
+        assert!(on_screen(&cam, &gt, size, corner, None).is_some());
+        assert_eq!(on_screen(&cam, &gt, size, corner, Some(&crate::lens_distortion::LensDistortionWarp(-1.0))), None);
     }
 }
