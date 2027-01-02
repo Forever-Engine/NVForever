@@ -762,22 +762,58 @@ impl App {
             return;
         };
         let dir = home.root.join(DOWNLOADS);
+        // Poll background Peek and bulk Trash jobs without blocking the UI thread.
+        if let Some((key, rx)) = self.downloads_peek_job.take() {
+            match rx.try_recv() {
+                Ok(Ok(peek)) => {
+                    self.downloads_peek_cache.insert(key, peek);
+                }
+                Ok(Err(e)) => self.message = Some((e, true)),
+                Err(std::sync::mpsc::TryRecvError::Empty) => {
+                    self.downloads_peek_job = Some((key, rx));
+                    ui.ctx().request_repaint();
+                }
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {}
+            }
+        }
+        if let Some(rx) = self.downloads_trash_job.take() {
+            match rx.try_recv() {
+                Ok(Ok(n)) => {
+                    self.downloads_list = None;
+                    self.library_remove = None;
+                    self.downloads_peek_cache.clear();
+                    self.message = Some((format!("Moved {n} installed archive(s) to Trash."), false));
+                }
+                Ok(Err(e)) => {
+                    self.downloads_list = None;
+                    self.message = Some((e, true));
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => {
+                    self.downloads_trash_job = Some(rx);
+                    ui.ctx().request_repaint();
+                }
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {}
+            }
+        }
         if self.downloads_list.is_none() {
             self.downloads_list = Some(download_files(&dir));
         }
         let files = self.downloads_list.clone().unwrap_or_default();
-        let copying: Vec<String> = self.keep_jobs.iter().map(KeepJob::name).collect();
+        let copying_lower: HashSet<String> = self.keep_jobs.iter().map(|j| j.name().to_ascii_lowercase()).collect();
         let installed: Vec<(String, String)> = self.mod_sources.iter().map(|(name, source)| (name.clone(), source.clone())).collect();
         let installed_set: HashSet<String> = installed
             .iter()
             .filter_map(|(_, s)| source_file(s).map(str::to_ascii_lowercase))
             .collect();
         let mo2_ro = super::downloads_peek::mo2_read_only();
-        let removable_installed: Vec<String> = files
+        let trash_busy = self.downloads_trash_job.is_some();
+        let removable_count = files
             .iter()
-            .filter(|(n, _)| !copying.contains(n) && installed_set.contains(&n.to_ascii_lowercase()))
-            .map(|(n, _)| n.clone())
-            .collect();
+            .filter(|(n, _)| {
+                let lower = n.to_ascii_lowercase();
+                !copying_lower.contains(&lower) && installed_set.contains(&lower)
+            })
+            .count();
         ui.horizontal_wrapped(|ui| {
             ui.label(RichText::new("Downloads").small().color(theme::p().accent_text)).on_hover_text("Archives that were installed, kept so they can be installed again. Nothing is downloaded from the internet.");
             let count = if files.len() == 1 { "1 archive".to_string() } else { format!("{} archives", files.len()) };
@@ -786,44 +822,64 @@ impl App {
                 self.downloads_list = None;
                 self.library_remove = None;
                 self.downloads_trash_installed_snap = None;
+                self.downloads_peek_cache.clear();
             }
             if ui.add(theme::button(theme::Kind::Regular, "Open the folder").small()).clicked() {
                 let _ = std::fs::create_dir_all(&dir);
                 launch::open_folder(&dir);
             }
-            let trash_label = if self.downloads_trash_installed_snap.is_some() {
-                format!("Confirm Trash {} installed…", removable_installed.len())
+            let trash_label = if trash_busy {
+                "Trashing…".to_string()
+            } else if let Some(snap) = &self.downloads_trash_installed_snap {
+                format!("Confirm Trash {} installed…", snap.len())
             } else {
-                format!("Trash installed ({})", removable_installed.len())
+                format!("Trash installed ({removable_count})")
             };
             if ui
-                .add_enabled(!mo2_ro && !removable_installed.is_empty(), theme::button(theme::Kind::Regular, trash_label).small())
+                .add_enabled(!mo2_ro && !trash_busy && removable_count > 0, theme::button(theme::Kind::Regular, trash_label).small())
                 .on_hover_text("Moves kept archives that are already installed to the OS Trash. Installed mods stay.")
                 .clicked()
             {
                 if let Some(snap) = self.downloads_trash_installed_snap.take() {
-                    match super::downloads_peek::trash_installed_downloads(
+                    let (tx, rx) = std::sync::mpsc::channel();
+                    let home_bg = home.clone();
+                    let dir_bg = dir.clone();
+                    let files_bg = files.clone();
+                    let installed_bg = installed_set.clone();
+                    let copying_bg = copying_lower.clone();
+                    let game_bg = self.game();
+                    let ctx_bg = ui.ctx().clone();
+                    std::thread::spawn(move || {
+                        let res = super::downloads_peek::trash_installed_downloads(
+                            &home_bg,
+                            &dir_bg,
+                            &files_bg,
+                            &installed_bg,
+                            &copying_bg,
+                            &snap,
+                            game_bg.as_ref(),
+                            mo2_ro,
+                        );
+                        let _ = tx.send(res);
+                        ctx_bg.request_repaint();
+                    });
+                    self.downloads_trash_job = Some(rx);
+                } else {
+                    match super::downloads_peek::collect_installed_downloads_for_trash(
                         &home,
                         &dir,
                         &files,
                         &installed_set,
-                        &copying,
-                        &snap,
+                        &copying_lower,
                         self.game().as_ref(),
                         mo2_ro,
                     ) {
-                        Ok(n) => {
-                            self.downloads_list = None;
-                            self.library_remove = None;
-                            self.message = Some((format!("Moved {n} installed archive(s) to Trash."), false));
+                        Ok(snap) if !snap.is_empty() => {
+                            self.downloads_trash_installed_snap = Some(snap);
                         }
-                        Err(e) => {
-                            self.downloads_list = None;
-                            self.message = Some((e, true));
-                        }
+                        Ok(_) => {}
+                        Err(e) => self.message = Some((e, true)),
                     }
-                } else {
-                    self.downloads_trash_installed_snap = Some(removable_installed.clone());
                 }
             }
         });
@@ -838,9 +894,11 @@ impl App {
             return;
         }
         let mut act: Option<(String, bool)> = None;
-        let mut peek_req: Option<(String, u64)> = None;
+        let mut peek_req: Option<(String, super::downloads_peek::PeekCacheKey)> = None;
+        let peeking_key = self.downloads_peek_job.as_ref().map(|(k, _)| k.clone());
         egui::ScrollArea::vertical().id_salt("downloads-list").auto_shrink([false, false]).show(ui, |ui| {
             for (name, size) in &files {
+                let is_copying = copying_lower.contains(&name.to_ascii_lowercase());
                 ui.horizontal_wrapped(|ui| {
                     ui.label(RichText::new(name).strong());
                     ui.label(RichText::new(byte_size(*size)).small().color(theme::p().weak));
@@ -856,37 +914,43 @@ impl App {
                     if ui.add_enabled(!self.running(), theme::button(theme::Kind::Regular, "Install…")).on_hover_text("Opens the installer with this archive. Nothing is written to Data.").clicked() {
                         act = Some((name.clone(), false));
                     }
-                    let peek_key = (name.clone(), *size);
+                    let peek_key = super::downloads_peek::peek_cache_key(&dir, name, *size);
                     if let Some(peek) = self.downloads_peek_cache.get(&peek_key) {
                         ui.label(RichText::new(peek.summary()).small().color(theme::p().weak));
+                    } else if peeking_key.as_ref() == Some(&peek_key) {
+                        ui.label(RichText::new("Peeking…").small().color(theme::p().weak));
                     } else if ui
-                        .add(theme::button(theme::Kind::Regular, "Peek").small())
+                        .add_enabled(peeking_key.is_none(), theme::button(theme::Kind::Regular, "Peek").small())
                         .on_hover_text("Inspects archive contents (installer type, file count, plugins) without extracting.")
                         .clicked()
                     {
-                        peek_req = Some(peek_key);
+                        peek_req = Some((name.clone(), peek_key));
                     }
                     if self.library_remove.as_deref() == Some(name.as_str()) {
-                        if ui.add_enabled(!copying.contains(name), theme::button(theme::Kind::Regular, "Remove it?")).on_hover_text("Deletes this archive from the downloads folder. Mods made from it stay.").on_disabled_hover_text("A copy of this archive is still being made.").clicked() {
+                        if ui.add_enabled(!is_copying, theme::button(theme::Kind::Regular, "Remove it?")).on_hover_text("Deletes this archive from the downloads folder. Mods made from it stay.").on_disabled_hover_text("A copy of this archive is still being made.").clicked() {
                             act = Some((name.clone(), true));
                         }
                         if ui.add(theme::button(theme::Kind::Regular, "Cancel").small()).clicked() {
                             self.library_remove = None;
                         }
-                    } else if ui.add_enabled(!copying.contains(name), theme::button(theme::Kind::Regular, "Remove")).on_disabled_hover_text("A copy of this archive is still being made.").clicked() {
+                    } else if ui.add_enabled(!is_copying, theme::button(theme::Kind::Regular, "Remove")).on_disabled_hover_text("A copy of this archive is still being made.").clicked() {
                         self.library_remove = Some(name.clone());
                     }
                 });
                 ui.separator();
             }
         });
-        if let Some((name, size)) = peek_req {
-            match super::downloads_peek::peek_download_archive(&home, &dir, &name) {
-                Ok(peek) => {
-                    self.downloads_peek_cache.insert((name, size), peek);
-                }
-                Err(e) => self.message = Some((e, true)),
-            }
+        if let Some((name, key)) = peek_req {
+            let (tx, rx) = std::sync::mpsc::channel();
+            let home_bg = home.clone();
+            let dir_bg = dir.clone();
+            let ctx_bg = ui.ctx().clone();
+            std::thread::spawn(move || {
+                let res = super::downloads_peek::peek_download_archive(&home_bg, &dir_bg, &name);
+                let _ = tx.send(res);
+                ctx_bg.request_repaint();
+            });
+            self.downloads_peek_job = Some((key, rx));
         }
         match act {
             Some((name, true)) => self.remove_download(&dir, &name),
