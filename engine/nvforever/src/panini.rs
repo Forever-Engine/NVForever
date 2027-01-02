@@ -130,6 +130,7 @@ impl Plugin for PaniniPlugin {
 /// Writes `ImageSpaceGrade::panini` and [`PaniniWarp`] on every graded 3D perspective
 /// camera after `CameraUpdateSystems` has updated `aspect_ratio` and any split-screen FOV
 /// adjustment.
+#[allow(clippy::too_many_arguments)]
 fn update_panini(
     mut commands: Commands,
     settings: Res<PaniniSettings>,

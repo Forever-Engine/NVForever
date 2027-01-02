@@ -360,7 +360,7 @@ fn camera_ray_inverts_panini_warp_at_32_9_and_keeps_identity_when_disabled() {
 
     let cast = |app: &mut App, pt: ScreenPoint| {
         let mut state = bevy::ecs::system::SystemState::<(CameraView, WindowView)>::new(app.world_mut());
-        let (cams, wins) = state.get(app.world());
+        let (cams, wins) = state.get(app.world()).unwrap();
         camera_ray(pt, &cams, &wins).unwrap()
     };
 
