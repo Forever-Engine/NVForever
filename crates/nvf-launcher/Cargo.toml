@@ -32,6 +32,7 @@ unsafe_code = "deny"
 undocumented_unsafe_blocks = "deny"
 
 [dependencies]
+fnv-bsa = { path = "../fnv-bsa" }
 fnv-install = { path = "../fnv-install" }
 fnv-save = { path = "../fnv-save" }
 # The languages NVForever's own words come in (the Language list), as the game reads them.
