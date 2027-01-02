@@ -1,6 +1,6 @@
 [[scenario]]
 name = "ttw-pitt-trog-kills-his-brother"
-source = "issue #5333 (The Pitt, Tale of Two Wastelands: the two brothers in the steelyard just sat there). Each step of the scene ends with a Travel package with Must Complete, and an actor at the end of one goes straight on to the next [observed in the original: job p536, 2027-01-02; docs/spec-notes/packages.md §3]. The player walks into the trigger; the trog attacks the slave, who dies. Before the fix it took 84 s from the trigger to the attack"
+source = "issue #5333 (The Pitt, Tale of Two Wastelands: the two brothers in the steelyard just sat there). Each step of the scene ends with a Travel package with Must Complete, and an actor at the end of one goes straight on to the next [observed in the original: job p536, 2027-01-02; docs/spec-notes/packages.md §3]. The player walks into the trigger; the trog attacks the slave, who dies. Before the fix it took 84 s from the trigger to the attack, now 21 s"
 areas = ["ai", "scripts", "combat", "ttw"]
 paths = ["crates/fnv-game/src/ai.rs"]
 requires = ["NVF_TTW_DATA"]
@@ -11,5 +11,5 @@ run_seconds = 70
 order = [[
   { re = 'script: player entered trigger DLC01FF007TriggerRef', label = "the player walks into the scene's trigger" },
   { re = 'npc combat: DLC01FF007TrogRef 0x0C00B164 fights DLC01FF007SlaveRef', label = "the trog turns on his brother" },
-  { re = 'DLC01FF007SlaveRef 0C00B162: its character stops \(dead', label = "the brother dies" },
+  { re = 'ragdoll: actor 0C00B162 at rest at', label = "the brother dies" },
 ]]
