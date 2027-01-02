@@ -72,6 +72,7 @@ pub const BENCHMARK_ABSENT: &[(&str, &str)] = &[
     ("general-subtitles", "the game's interface, which a benchmark does not draw"),
     ("dialogue-goodbye-hint", "the game's interface, which a benchmark does not draw"),
     ("UsePipBoy", "the game's interface, which a benchmark does not draw"),
+    ("pipboy-remember-scroll", "the game's interface, which a benchmark does not draw"),
     ("quantity-select-short-keys", "the game's interface, which a benchmark does not draw"),
     ("restart-prompt", "the game's interface, which a benchmark does not draw"),
     ("subtitle-position", "the game's interface, which a benchmark does not draw"),

@@ -449,6 +449,7 @@ mod shared_table_tests {
         ("crosshair-aim-no-sights", "Gameplay"),
         ("sneak-gauges", "Gameplay"),
         ("UsePipBoy", "Gameplay"),
+        ("pipboy-remember-scroll", "Gameplay"),
         ("PipBoyGlance", "Gameplay"),
         // The glance's two size rows (#6621).
         ("pipboy-glance-size-first-person", "Gameplay"),
@@ -1046,6 +1047,7 @@ mod shared_table_tests {
         assert_eq!(at("location-load-screens"), "Display > Interface", "#3844");
         assert_eq!(at("native-mcm"), "Display > Interface");
         assert_eq!(at("npc-weapon-mods"), "Gameplay > Rules", "#3876");
+        assert_eq!(at("pipboy-remember-scroll"), "Display > Interface");
         assert_eq!(at("quantity-select-short-keys"), "Display > Interface", "#3799");
         assert_eq!(at("restart-prompt"), "Display > Interface", "#5091");
         assert_eq!(at("sneak-bounding-box"), "Gameplay > Rules", "#3845");

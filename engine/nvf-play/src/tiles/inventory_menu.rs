@@ -806,6 +806,9 @@ pub(crate) struct Written {
 #[derive(Resource)]
 pub struct InventoryTiles {
     navigation_scroll: Option<(TileId,crate::menu::model::Category,crate::menu::model::RowKey,f64)>,
+    /// Queued scroll value from Pip-Boy scroll memory (`pipboy-remember-scroll` /
+    /// `tweak-remember-item-places`), applied on the late pass once list counts settle [design].
+    remembered_scroll: Option<(crate::menu::model::Category, f64)>,
     /// The menu, while the page is ready to display this frame ([`settle`]).
     pub ready: Option<TileId>,
     /// The menu painted by the last drawing (`super::draw`): what the player sees.
@@ -833,7 +836,7 @@ pub struct InventoryTiles {
 
 impl Default for InventoryTiles {
     fn default() -> Self {
-        InventoryTiles { navigation_scroll:None,ready: None, shown: None, pieces: Vec::new(), view: MenuTiles::new(&PATHS), cut: None, cut_until: None, modal: false, others: false, last_key_focus: None, written: Written::default() }
+        InventoryTiles { navigation_scroll:None,remembered_scroll: None, ready: None, shown: None, pieces: Vec::new(), view: MenuTiles::new(&PATHS), cut: None, cut_until: None, modal: false, others: false, last_key_focus: None, written: Written::default() }
     }
 }
 impl InventoryTiles {
@@ -841,6 +844,32 @@ impl InventoryTiles {
         self.navigation_scroll=self.written.menu.filter(|_|value.is_finite()).map(|menu|(menu,category,row,value.max(0.0)));
     }
     pub(crate) fn clear_navigation_scroll(&mut self) {self.navigation_scroll=None;}
+    pub(crate) fn queue_remembered_scroll(&mut self, category: crate::menu::model::Category, value: f64) {
+        if value.is_finite() {
+            self.remembered_scroll = Some((category, value.max(0.0)));
+        }
+    }
+    pub(crate) fn clear_remembered_scroll(&mut self) {
+        self.remembered_scroll = None;
+    }
+    pub(crate) fn has_remembered_scroll(&self) -> bool {
+        self.remembered_scroll.is_some()
+    }
+    /// Current tiled scroll position when the painted snapshot matches `model` (avoiding
+    /// reading a 1-frame-stale value right after `MenuSystems` navigates `model`) [design].
+    pub(crate) fn current_scroll(&self, model: &MenuModel) -> Option<usize> {
+        self.shown?;
+        let s = self.view.shown()?;
+        let list = &s.lists[Side::Player as usize];
+        (list.category == model.category[Side::Player as usize]
+            && s.navigated == model.navigated
+            && list.selected == Some(model.selected[Side::Player as usize]))
+            .then(|| self.view.value(Side::Player).round().max(0.0) as usize)
+    }
+    pub(crate) fn reset_scroll(&mut self) {
+        self.remembered_scroll = None;
+        self.view.scroll_to(Side::Player, 0.0);
+    }
 }
 
 /// The tiles of [`required_paths`], or why the page cannot be drawn.
@@ -910,7 +939,7 @@ pub(crate) fn page(ui: &mut Ui, new: Option<Shown>, late: bool, tiles: &mut Inve
     let (tab, device) = (s.tab, s.device);
     if !virtualize || changed || made {
         w.steady = None;
-    } else if late && tiles.navigation_scroll.is_none() && !w.tell && w.panel_told == s.panel {
+    } else if late && tiles.navigation_scroll.is_none() && tiles.remembered_scroll.is_none() && !w.tell && w.panel_told == s.panel {
         ui.update();
         let scroll = tiles.view.value(Side::Player);
         if let Some(cache) = w.steady.as_ref().filter(|c| {
@@ -931,9 +960,15 @@ pub(crate) fn page(ui: &mut Ui, new: Option<Shown>, late: bool, tiles: &mut Inve
         (owner == menu && list.category == category && list.selected.and_then(|index| list.rows.get(index)).is_some_and(|entry| entry.key == row))
             .then_some(value)
     });
+    let remembered = if late && tiles.remembered_scroll.is_some_and(|(cat, _)| cat == s.list.lists[Side::Player as usize].category) {
+        tiles.remembered_scroll.take().map(|(_, value)| value)
+    } else {
+        None
+    };
+    let restored = navigation.or(remembered);
     let windowed = tiles.view.windowed(Side::Player);
     if late {
-        if let Some(value) = navigation.filter(|_| windowed) {
+        if let Some(value) = restored.filter(|_| windowed) {
             tiles.view.scroll_to(Side::Player, value);
         }
         item_menu::refresh_shown_windows(ui, &mut tiles.view, fonts);
@@ -953,7 +988,7 @@ pub(crate) fn page(ui: &mut Ui, new: Option<Shown>, late: bool, tiles: &mut Inve
         tiles.view.rewrite(ui);
     }
     if late {
-        if let Some(value) = navigation.filter(|_| !windowed) {
+        if let Some(value) = restored.filter(|_| !windowed) {
             tiles.view.scroll_to(Side::Player, value);
             tiles.view.rewrite(ui);
         }
@@ -1083,6 +1118,7 @@ pub(crate) struct PageSources<'w> {
     hold: Option<Res<'w, HotkeyHold>>,
     combat: Option<Res<'w, crate::combat::Combat>>,
     play: Option<Res<'w, crate::PlayWorld>>,
+    scroll_memory: crate::pipboy::ScrollMemory<'w>,
 }
 
 /// What a pass over the page reads.
@@ -1112,7 +1148,7 @@ fn pass(p: &mut ItemsPage<'_, '_>, late: bool) -> Option<Result<TileId, String>>
     // hand-built page's). A list kept on STATS and back stays where it was.
     if p.tiles.written.was_open != pip.open() {
         p.tiles.written.was_open = pip.open();
-        if pip.open() {
+        if pip.open() && !p.sources.scroll_memory.items() {
             p.tiles.view.scroll_to(Side::Player, 0.0);
         }
     }

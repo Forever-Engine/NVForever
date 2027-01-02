@@ -1716,10 +1716,27 @@ pub(super) fn write_file_sizes(ui: &mut Ui, menu: TileId, done: &mut HashMap<Til
     }
 }
 
+/// Whether a scrolling Stats list should pull the selected row back into view.
+/// When scroll memory is off, preserve the original policy (follow on first display, tab
+/// change, or selection change). When scroll memory is on, only follow when the selection
+/// moves within the same tab so reopening or switching tabs keeps manual scroll offsets.
+fn should_follow_selection(
+    last_selected: Option<(usize, usize)>,
+    tab: usize,
+    selected: usize,
+    remember_scroll: bool,
+) -> bool {
+    if remember_scroll {
+        last_selected.is_some_and(|(prev_tab, prev_sel)| prev_tab == tab && prev_sel != selected)
+    } else {
+        last_selected != Some((tab, selected))
+    }
+}
+
 /// One pass over tab `tab`; the menu when all of it went through. `late`: the pass before the
 /// drawing; the other, before the scripts, does the sizes only for a model that changed.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn page(ui: &mut Ui, snap: &Snapshot, view: &mut StatsView, tab: usize, device: bool, late: bool, tiles: &mut StatsTiles, fonts: &mut dyn PageFonts) -> Result<TileId, String> {
+pub(crate) fn page(ui: &mut Ui, snap: &Snapshot, view: &mut StatsView, tab: usize, device: bool, late: bool, remember_scroll: bool, tiles: &mut StatsTiles, fonts: &mut dyn PageFonts) -> Result<TileId, String> {
     let mut words = tiles.words.clone();
     let w = &mut tiles.written;
     let p = match w.paths.filter(|c| c.page == tab && c.live(ui) && ui.menu(STATS_MENU) == Some(c.menu)) {
@@ -1812,7 +1829,7 @@ pub(crate) fn page(ui: &mut Ui, snap: &Snapshot, view: &mut StatsView, tab: usiz
         if let Ok(pre_g) = geometry_from_heights(ui, &p, list, &heights, at.selected, view.highlight, view.top[tab]) {
             if let Some(c) = pre_g.counts {
                 let delta = c.delta.unwrap_or(0.0);
-                if w.last_selected != Some((tab, at.selected)) {
+                if should_follow_selection(w.last_selected, tab, at.selected, remember_scroll) {
                     if let Some(&(h, ry)) = pre_g.rows.get(at.selected) {
                         let want = list::keep_row_shown(view.top[tab] as f64, ry, h, pre_g.list, delta, c.most()).round() as usize;
                         if want != view.top[tab] {
@@ -1942,7 +1959,7 @@ pub(crate) fn page(ui: &mut Ui, snap: &Snapshot, view: &mut StatsView, tab: usiz
         // When selection moved on a variable-height scrolling list, keep the selected row in view.
         if let Some(c) = g.counts {
             let delta = c.delta.unwrap_or(0.0);
-            let sel_changed = w.last_selected != Some((tab, at.selected));
+            let sel_changed = should_follow_selection(w.last_selected, tab, at.selected, remember_scroll);
             if sel_changed {
                 if let Some(&(h, ry)) = g.rows.get(at.selected) {
                     let want = list::keep_row_shown(view.top[tab] as f64, ry, h, g.list, delta, c.most()).round() as usize;
@@ -2173,6 +2190,7 @@ pub(crate) struct StatsPage<'w> {
     tiles: ResMut<'w, StatsTiles>,
     fonts: FontKit<'w>,
     time: crate::pause::AidTime<'w>,
+    scroll_memory: crate::pipboy::ScrollMemory<'w>,
 }
 
 /// Whether the page is eligible to prepare: the switch on and a tab of [`TILED_TABS`] showing.
@@ -2213,7 +2231,8 @@ fn pass(p: &mut StatsPage<'_>, late: bool) -> Option<Result<TileId, String>> {
     };
     // What the page does to the view (the bound) is no new look for the hand-built page.
     let view = p.view.as_mut()?.bypass_change_detection();
-    Some(page(&mut game.ui_tree, snap, view, tab, device, late, &mut p.tiles, &mut p.fonts))
+    let remember_scroll = p.scroll_memory.pages();
+    Some(page(&mut game.ui_tree, snap, view, tab, device, late, remember_scroll, &mut p.tiles, &mut p.fonts))
 }
 
 /// Before the scripts, after the tile input: this frame's model in the tree, and the scroll.
@@ -2941,11 +2960,11 @@ mod tests {
     }
 
     fn run(ui: &mut Ui, snap: &Snapshot, view: &mut StatsView, device: bool, tiles: &mut StatsTiles) -> Result<TileId, String> {
-        page(ui, snap, view, PAGE, device, true, tiles, &mut TestFonts)
+        page(ui, snap, view, PAGE, device, true, false, tiles, &mut TestFonts)
     }
 
     fn run_tab(ui: &mut Ui, snap: &Snapshot, view: &mut StatsView, tab: usize, tiles: &mut StatsTiles) -> Result<TileId, String> {
-        page(ui, snap, view, tab, true, true, tiles, &mut TestFonts)
+        page(ui, snap, view, tab, true, true, false, tiles, &mut TestFonts)
     }
 
     /// The rows under a list, leaving out its own pieces.
@@ -4833,5 +4852,20 @@ mod tests {
         assert_eq!(modifier_at(0), 1.0, "positive mark seeds _Modifier = 1");
         assert_eq!(modifier_at(1), 0.0, "negative mark seeds _Modifier = 0");
         assert_eq!(modifier_at(2), 0.0, "unmarked row keeps _Modifier = 0");
+    }
+
+    #[test]
+    fn selection_following_matches_scroll_memory_off_and_on() {
+        // Off: original behavior follows on first display, cross-tab switch, and same-tab move.
+        assert!(should_follow_selection(None, 2, 0, false), "off: first display");
+        assert!(should_follow_selection(Some((1, 0)), 2, 0, false), "off: cross-tab");
+        assert!(should_follow_selection(Some((2, 3)), 2, 4, false), "off: same-tab move");
+        assert!(!should_follow_selection(Some((2, 4)), 2, 4, false), "off: unchanged");
+
+        // On: only follow when the selection actively changes on the same tab.
+        assert!(!should_follow_selection(None, 2, 0, true), "on: first display keeps saved scroll");
+        assert!(!should_follow_selection(Some((1, 0)), 2, 0, true), "on: cross-tab keeps saved scroll");
+        assert!(should_follow_selection(Some((2, 3)), 2, 4, true), "on: same-tab move follows");
+        assert!(!should_follow_selection(Some((2, 4)), 2, 4, true), "on: unchanged");
     }
 }

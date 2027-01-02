@@ -1954,6 +1954,11 @@ impl MapTiles {
         let view = self.written.view();
         by.value(view.value, view.counts.most(), view.counts.visible).is_some_and(|to| view.scroll_to(to))
     }
+    pub(crate) fn reset_scroll(&mut self) {
+        for v in &mut self.written.views {
+            v.restart();
+        }
+    }
 }
 
 /// The tiles of [`required_paths`] for tab `tab`, or why the page cannot be drawn.

@@ -469,6 +469,13 @@ impl StatsView {
         self.selected[4] = 0;
         self.top[4] = 0;
     }
+
+    /// Reset all STATS list and description scroll positions back to the top (used on save load) [design].
+    pub(crate) fn reset_scroll(&mut self) {
+        self.selected = [0; 5];
+        self.top = [0; 5];
+        self.desc = 0;
+    }
 }
 
 /// How far the chosen part has faded `secs` into the limb mode, or since the choice moved: a part
@@ -517,6 +524,7 @@ pub struct Input<'w, 's> {
     pads: crate::pad::ActionPads<'w, 's>,
     bindings: Option<Res<'w, crate::bindings::Bindings>>,
     menu_keys: Option<Res<'w, crate::pad::MenuKeys>>,
+    scroll_memory: super::ScrollMemory<'w>,
 }
 
 /// Keep a cached [`read::Forms`] aligned with the active [`crate::PlayWorld`]'s load
@@ -590,6 +598,7 @@ pub fn prepare(
         commands.init_resource::<StatsView>();
         return;
     };
+    let remember = input.scroll_memory.pages();
     if !pip.shown() || pip.page != Page::Stats {
         input.wheel.clear();
         // The limb mode ends with the page: nothing elsewhere waits for it.
@@ -610,7 +619,9 @@ pub fn prepare(
             v.hover = None;
             v.leave_limbs();
             v.limb = None;
-            v.top[0] = 0;
+            if !remember {
+                v.top[0] = 0;
+            }
         });
     }
     // Test aid and keys.
@@ -774,8 +785,13 @@ pub fn prepare(
         change(&mut view, |v| {
             v.lens = lens;
             for t in 1..5 {
-                let s = v.selected[t];
-                v.select(t, s);
+                if remember {
+                    v.selected[t] = v.selected[t].min(lens[t].saturating_sub(1));
+                    v.top[t] = v.top[t].min(v.list_most(t));
+                } else {
+                    let s = v.selected[t];
+                    v.select(t, s);
+                }
             }
         });
     }
