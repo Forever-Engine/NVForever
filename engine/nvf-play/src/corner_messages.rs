@@ -247,12 +247,40 @@ impl Kit {
 
 // ---- drawing ----------------------------------------------------------------------------
 
+/// Whether top-left corner notifications and pop-up messages are drawn on screen
+/// (the `corner-messages` setting; on by default so vanilla behaviour is unchanged)
+/// [design].
+#[derive(Resource, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CornerMessageSettings {
+    pub enabled: bool,
+}
+
+impl Default for CornerMessageSettings {
+    fn default() -> Self {
+        Self { enabled: true }
+    }
+}
+
 pub struct CornerMessagesPlugin;
 
 impl Plugin for CornerMessagesPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<CornerMessages>()
+            .init_resource::<CornerMessageSettings>()
             .add_systems(Update, (note_notices, failing_mods, draw).chain().in_set(crate::PlaySet::Ui));
+        crate::settings::add_setting(
+            app,
+            crate::settings::Setting {
+                key: "corner-messages",
+                group: crate::pause::GROUP_MENUS,
+                label: "Top-left notifications",
+                note: "Show the top-left HUD notifications and pop-up messages (item pickups, karma, status notices). Off hides them from the screen.",
+                switches: "",
+                get: |w| w.resource::<CornerMessageSettings>().enabled,
+                set: |w, on| w.resource_mut::<CornerMessageSettings>().enabled = on,
+                slider: None,
+            },
+        );
     }
 }
 
@@ -326,7 +354,8 @@ struct Part(f32);
 #[derive(Component)]
 struct Fill;
 
-fn spawn_area(commands: &mut Commands, note: &Note, kit: &mut Kit, data: Option<&GameData>, images: &mut Assets<Image>, bc: bool, strength: f32) {
+#[allow(clippy::too_many_arguments)]
+fn spawn_area(commands: &mut Commands, note: &Note, kit: &mut Kit, data: Option<&GameData>, images: &mut Assets<Image>, bc: bool, strength: f32, visibility: Visibility) {
     let color = amber(255.0).with_alpha(strength);
     let faint = amber(255.0).with_alpha(strength * BRACKET_STRENGTH);
     let bracket = kit.picture(BRACKET_FILE, data, images, bc);
@@ -334,7 +363,7 @@ fn spawn_area(commands: &mut Commands, note: &Note, kit: &mut Kit, data: Option<
     let lines = layout(&note.text, &kit.face.font);
     let picture = |(image, rect): Picture, color: Color| ImageNode { rect, color, image_mode: NodeImageMode::Stretch, ..ImageNode::new(image) };
     let area = Node { position_type: PositionType::Absolute, left: u(AREA.0), top: u(AREA.1), ..default() };
-    commands.spawn((AreaRoot, area, GlobalZIndex(50))).with_children(|a| {
+    commands.spawn((AreaRoot, area, visibility, GlobalZIndex(50))).with_children(|a| {
         let [x, y, w, h] = BRACKET;
         match bracket {
             Some(p) => {
@@ -377,7 +406,7 @@ pub(crate) fn held(panel_open: bool, state: Option<crate::PlayState>, driven: bo
 fn draw(
     mut commands: Commands,
     time: Res<Time>,
-    (mut corner, mut script): (ResMut<CornerMessages>, Option<ResMut<crate::script::ScriptState>>),
+    (mut corner, settings, mut script): (ResMut<CornerMessages>, Option<Res<CornerMessageSettings>>, Option<ResMut<crate::script::ScriptState>>),
     panel: Res<MessagePanel>,
     data: Option<Res<GameData>>,
     mut images: ResMut<Assets<Image>>,
@@ -413,10 +442,12 @@ fn draw(
     // rest of the HUD (`nvf_play_photo::photo_mode`; its "Photo saved" is its own).
     let photo = photo.is_some_and(|p| p.on);
     let held = held(panel.view.is_some(), state.map(|s| *s.get()), driven.is_some_and(|d| d.0), cut || photo);
+    let enabled = settings.is_none_or(|s| s.enabled);
     let away = script.as_deref().and_then(|s| s.rt.as_ref()).is_some_and(|rt| moved_away(&rt.game));
+    let hidden = !enabled || away;
     if !despawned {
         for (_, mut v) in &mut roots {
-            v.set_if_neq(if held || away { Visibility::Hidden } else { Visibility::Inherited });
+            v.set_if_neq(if held || hidden { Visibility::Hidden } else { Visibility::Inherited });
         }
     }
     let sync_count = |script: &mut Option<ResMut<crate::script::ScriptState>>, total: usize| {
@@ -451,15 +482,17 @@ fn draw(
             let kit = kit.get_or_make(|| Kit::load(data.as_deref(), &mut images, bc));
             if stepped || rebuilt {
                 info!(
-                    "corner message: \"{}\" for {} s, icon {} ({} waiting){}",
+                    "corner message: \"{}\" for {} s, icon {} ({} waiting){}{}",
                     note.text.replace('\n', " / "),
                     seconds(note),
                     note.icon.as_deref().map_or("default".into(), file_name),
                     corner.waiting(),
-                    note.log_tag()
+                    note.log_tag(),
+                    if enabled { "" } else { " (not drawn: top-left notifications off)" }
                 );
             }
-            spawn_area(&mut commands, note, kit, data.as_deref(), &mut images, bc, strength);
+            let visibility = if hidden { Visibility::Hidden } else { Visibility::Inherited };
+            spawn_area(&mut commands, note, kit, data.as_deref(), &mut images, bc, strength, visibility);
         }
         return;
     }
@@ -1031,5 +1064,154 @@ End)"#;
         assert_eq!(run_query_num(app.world_mut(), "SetFunctionValue (GetModLocalData \"heard\")"), 2.0);
         assert_eq!(string(&mut app, "text"), "Script line");
         assert!(app.world_mut().resource_mut::<CornerMessages>().take_announced().is_empty());
+    }
+
+    #[test]
+    fn corner_messages_setting_registers_enabled_by_default_and_toggles_resource() {
+        let mut app = corner_test_app();
+        let settings = app.world().resource::<crate::settings::Settings>();
+        let index = settings.index("corner-messages").expect("corner-messages setting registered");
+        let row = settings.list()[index];
+        assert_eq!(row.group, crate::pause::GROUP_MENUS);
+        assert_eq!(row.label, "Top-left notifications");
+        assert_eq!(crate::pause::on_page(row.label), "Top-left Notifications");
+        assert!(crate::settings::note_over_budget(row.note).is_none());
+        assert!(row.slider.is_none());
+        assert!((row.get)(app.world()), "enabled by default so vanilla behaviour is unchanged");
+
+        (row.set)(app.world_mut(), false);
+        assert!(!app.world().resource::<CornerMessageSettings>().enabled);
+        assert!(!(row.get)(app.world()));
+
+        (row.set)(app.world_mut(), true);
+        assert!(app.world().resource::<CornerMessageSettings>().enabled);
+        assert!((row.get)(app.world()));
+    }
+
+    #[test]
+    fn default_enabled_displays_corner_messages_visibly() {
+        let mut app = corner_test_app();
+        assert!(app.world().resource::<CornerMessageSettings>().enabled);
+        app.world_mut().resource_mut::<CornerMessages>().push(note("Default visible", Some(3.0)));
+        app.update();
+
+        let visibilities: Vec<Visibility> = app
+            .world_mut()
+            .query_filtered::<&Visibility, With<AreaRoot>>()
+            .iter(app.world())
+            .copied()
+            .collect();
+        assert_eq!(visibilities, [Visibility::Inherited]);
+    }
+
+    #[test]
+    fn disabled_setting_hides_visuals_drains_queue_and_preserves_script_hooks() {
+        let mut app = corner_test_app();
+        {
+            let mut script = app.world_mut().resource_mut::<crate::script::ScriptState>();
+            let game = &mut script.rt.as_mut().unwrap().game;
+            let itr = r#"SetEventHandler "ITR:OnCornerMessage" (Begin Function {string_var text, int type, string_var icon, string_var sound, float seconds, int meta}
+PrintC "itr:%z" text
+End)"#;
+            let showoff = r#"SetShowOffOnCornerMessageEventHandler 1 (Begin Function {string_var text, int kind, string_var icon, string_var sound, float seconds}
+PrintC "so:%z" text
+End)"#;
+            game.run_source(itr, fnv_game::game::RunCtx::default()).unwrap();
+            game.run_source(showoff, fnv_game::game::RunCtx::default()).unwrap();
+        }
+        app.world_mut().resource_mut::<CornerMessageSettings>().enabled = false;
+        {
+            let mut corner = app.world_mut().resource_mut::<CornerMessages>();
+            assert!(corner.push(note("Hidden one", Some(2.0))));
+            assert!(corner.push(note("Hidden two", Some(2.0))));
+        }
+
+        // First update promotes "Hidden one", spawns AreaRoot hidden, syncs queue count, and fires script handlers.
+        app.update();
+        assert_eq!(app.world().resource::<CornerMessages>().showing().unwrap().text, "Hidden one");
+        assert_eq!(app.world().resource::<CornerMessages>().waiting(), 1);
+        let visibilities: Vec<Visibility> = app
+            .world_mut()
+            .query_filtered::<&Visibility, With<AreaRoot>>()
+            .iter(app.world())
+            .copied()
+            .collect();
+        assert_eq!(visibilities, [Visibility::Hidden]);
+        assert_eq!(run_query_num(app.world_mut(), "SetFunctionValue (GetNumQueuedCornerMessages)"), 2.0);
+        {
+            let script = app.world().resource::<crate::script::ScriptState>();
+            let out = &script.rt.as_ref().unwrap().game.console_out;
+            assert!(out.contains(&"itr:Hidden one".to_string()), "ITR heard Hidden one: {out:?}");
+            assert!(out.contains(&"itr:Hidden two".to_string()), "ITR heard Hidden two: {out:?}");
+            assert!(out.contains(&"so:Hidden one".to_string()), "ShowOff heard Hidden one: {out:?}");
+            assert!(out.contains(&"so:Hidden two".to_string()), "ShowOff heard Hidden two: {out:?}");
+        }
+
+        // Advance past display time + fade: "Hidden one" expires and "Hidden two" stays hidden.
+        app.world_mut().resource_mut::<Time>().advance_by(std::time::Duration::from_secs_f32(2.5));
+        app.update();
+        assert_eq!(app.world().resource::<CornerMessages>().showing().unwrap().text, "Hidden two");
+        assert_eq!(app.world().resource::<CornerMessages>().waiting(), 0);
+        let visibilities: Vec<Visibility> = app
+            .world_mut()
+            .query_filtered::<&Visibility, With<AreaRoot>>()
+            .iter(app.world())
+            .copied()
+            .collect();
+        assert_eq!(visibilities, [Visibility::Hidden]);
+        assert_eq!(run_query_num(app.world_mut(), "SetFunctionValue (GetNumQueuedCornerMessages)"), 1.0);
+
+        // Advance past "Hidden two": queue drains completely so no backlog accumulates.
+        app.world_mut().resource_mut::<Time>().advance_by(std::time::Duration::from_secs_f32(2.5));
+        app.update();
+        assert!(app.world().resource::<CornerMessages>().showing().is_none());
+        assert_eq!(app.world().resource::<CornerMessages>().total(), 0);
+        assert_eq!(app.world_mut().query_filtered::<Entity, With<AreaRoot>>().iter(app.world()).count(), 0);
+        assert_eq!(run_query_num(app.world_mut(), "SetFunctionValue (GetNumQueuedCornerMessages)"), 0.0);
+
+        // Re-enabling does not replay expired hidden messages, and new messages show immediately.
+        app.world_mut().resource_mut::<CornerMessageSettings>().enabled = true;
+        app.world_mut().resource_mut::<Time>().advance_by(std::time::Duration::ZERO);
+        app.update();
+        assert!(app.world().resource::<CornerMessages>().showing().is_none());
+        assert_eq!(app.world_mut().query_filtered::<Entity, With<AreaRoot>>().iter(app.world()).count(), 0);
+
+        app.world_mut().resource_mut::<CornerMessages>().push(note("Visible again", Some(2.0)));
+        app.update();
+        assert_eq!(app.world().resource::<CornerMessages>().showing().unwrap().text, "Visible again");
+        let visibilities: Vec<Visibility> = app
+            .world_mut()
+            .query_filtered::<&Visibility, With<AreaRoot>>()
+            .iter(app.world())
+            .copied()
+            .collect();
+        assert_eq!(visibilities, [Visibility::Inherited]);
+    }
+
+    #[test]
+    fn toggling_setting_mid_message_updates_live_visibility() {
+        let mut app = corner_test_app();
+        app.world_mut().resource_mut::<CornerMessages>().push(note("Live toggle", Some(4.0)));
+        app.update();
+        let vis = |app: &mut App| -> Vec<Visibility> {
+            app.world_mut()
+                .query_filtered::<&Visibility, With<AreaRoot>>()
+                .iter(app.world())
+                .copied()
+                .collect()
+        };
+        assert_eq!(vis(&mut app), [Visibility::Inherited]);
+
+        app.world_mut().resource_mut::<CornerMessageSettings>().enabled = false;
+        app.world_mut().resource_mut::<Time>().advance_by(std::time::Duration::from_secs_f32(0.5));
+        app.update();
+        assert_eq!(app.world().resource::<CornerMessages>().showing().unwrap().text, "Live toggle");
+        assert_eq!(vis(&mut app), [Visibility::Hidden]);
+
+        app.world_mut().resource_mut::<CornerMessageSettings>().enabled = true;
+        app.world_mut().resource_mut::<Time>().advance_by(std::time::Duration::from_secs_f32(0.5));
+        app.update();
+        assert_eq!(app.world().resource::<CornerMessages>().showing().unwrap().text, "Live toggle");
+        assert_eq!(vis(&mut app), [Visibility::Inherited]);
     }
 }

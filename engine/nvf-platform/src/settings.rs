@@ -77,6 +77,7 @@ pub const BENCHMARK_ABSENT: &[(&str, &str)] = &[
     ("subtitle-position", "the game's interface, which a benchmark does not draw"),
     ("settings-view", "the pause menu's settings page, which a benchmark does not draw"),
     ("sneak-gauges", "the game's interface, which a benchmark does not draw"),
+    ("corner-messages", "the game's interface, which a benchmark does not draw"),
     ("caravan-tips", "the game's interface, which a benchmark does not draw"),
     ("dynamic-crosshair", "the game's interface, which a benchmark does not draw"),
     ("crosshair-style", "the game's interface, which a benchmark does not draw"),
