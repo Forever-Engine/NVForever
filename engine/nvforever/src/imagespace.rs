@@ -985,8 +985,9 @@ pub(crate) fn update_grade(
         info!("motion blur: {text}");
         mods.motion_shown = text;
     }
+    let pip_ref = pip.as_deref();
     // The live Pip-Boy (the glance) keeps the world sharp [design, #5023].
-    let pipboy = pip.filter(|p| p.on_arm() && !p.live).map_or(0.0, |p| crate::player_body::pipboy_ease(p.clip_time));
+    let pipboy = pip_ref.filter(|p| p.on_arm() && !p.live).map_or(0.0, |p| crate::player_body::pipboy_ease(p.clip_time));
     let (pip_blur, sharp) = match near {
         Some(n) if pipboy > 0.0 => (PIPBOY_BLUR * pipboy, n / PIPBOY_SHARP),
         _ => (0.0, 0.0),
@@ -1011,8 +1012,9 @@ pub(crate) fn update_grade(
     let motion = if photo.as_deref().is_some_and(|p| p.on) { 0.0 } else { motion };
     let (split_shadows, split_highlights, split_params) = split_tone_uniforms(preset_vals.split_tone);
     let exact_lens_mode = world_screen.as_deref().is_some_and(nvf_play::terminal::WorldScreen::on)
+        || pip_ref.is_some_and(|p| p.on_arm() && p.live)
         || scope.as_deref().is_some_and(|s| s.on)
-        || vats.as_deref().is_some_and(|v| v.phase == nvf_play::vats_mode::Phase::Marking)
+        || vats.as_deref().is_some_and(|v| v.active() || v.real_time_active())
         || console.as_deref().is_some_and(|c| c.open)
         || editor.as_deref().is_some_and(|e| e.on)
         || minigames.as_deref().is_some_and(|m| m.table_open || m.poker_open);
@@ -2077,13 +2079,32 @@ mod tests {
         assert_eq!(app.world().get::<LensDistortionWarp>(cam).unwrap().0, 0.0);
         app.world_mut().resource_mut::<nvf_play::aim_zoom::Scope>().on = false;
 
-        // V.A.T.S. marking disables distortion only.
+        // Live glance Pip-Boy disables distortion only so its projected pointer stays exact.
+        let mut pip = nvf_play::pipboy::PipBoy::default();
+        pip.phase = nvf_play::pipboy::Phase::Up;
+        pip.frame = nvf_play::pipboy::Frame::Device;
+        pip.live = true;
+        app.insert_resource(pip);
+        app.update();
+        assert_eq!(app.world().get::<ImageSpaceGrade>(cam).unwrap().lens_fx, Vec4::new(0.25, 0.0, 0.3, 0.0));
+        assert_eq!(app.world().get::<LensDistortionWarp>(cam).unwrap().0, 0.0);
+        *app.world_mut().resource_mut::<nvf_play::pipboy::PipBoy>() = Default::default();
+
+        // V.A.T.S. marking, firing, and real-time modes all disable distortion only.
         app.init_resource::<nvf_play::vats_mode::VatsMode>();
         app.world_mut().resource_mut::<nvf_play::vats_mode::VatsMode>().phase = nvf_play::vats_mode::Phase::Marking;
         app.update();
         assert_eq!(app.world().get::<ImageSpaceGrade>(cam).unwrap().lens_fx.y, 0.0);
         assert_eq!(app.world().get::<LensDistortionWarp>(cam).unwrap().0, 0.0);
-        app.world_mut().resource_mut::<nvf_play::vats_mode::VatsMode>().phase = nvf_play::vats_mode::Phase::Off;
+        app.world_mut().resource_mut::<nvf_play::vats_mode::VatsMode>().phase = nvf_play::vats_mode::Phase::Firing;
+        app.update();
+        assert_eq!(app.world().get::<ImageSpaceGrade>(cam).unwrap().lens_fx.y, 0.0);
+        assert_eq!(app.world().get::<LensDistortionWarp>(cam).unwrap().0, 0.0);
+        *app.world_mut().resource_mut::<nvf_play::vats_mode::VatsMode>() = nvf_play::vats_mode::VatsMode::for_test_real_time();
+        app.update();
+        assert_eq!(app.world().get::<ImageSpaceGrade>(cam).unwrap().lens_fx.y, 0.0);
+        assert_eq!(app.world().get::<LensDistortionWarp>(cam).unwrap().0, 0.0);
+        *app.world_mut().resource_mut::<nvf_play::vats_mode::VatsMode>() = Default::default();
 
         // Open console disables distortion only.
         app.init_resource::<nvf_play::console::Console>();

@@ -510,6 +510,20 @@ fn on_screen(
     Some((s, in_front))
 }
 
+/// Where a ping is on screen, clamped to the edge margin. When forward lens distortion
+/// pushes a point outside the viewport (`None`), falls back to the undistorted viewport
+/// position so the ping still pins to the screen edge [design].
+fn ping_screen(
+    cam: &Camera,
+    t: &GlobalTransform,
+    size: Vec2,
+    p: [f32; 3],
+    lens: Option<&crate::lens_distortion::LensDistortionWarp>,
+) -> Option<Vec2> {
+    let (s, _) = on_screen(cam, t, size, p, lens).or_else(|| on_screen(cam, t, size, p, None))?;
+    Some(Vec2::new(s.x.clamp(EDGE.x, 1.0 - EDGE.x), s.y.clamp(EDGE.y, 1.0 - EDGE.y)))
+}
+
 /// The name tags' switches: on, the hidden ones, and active minigame overlays.
 type TagParams<'w> = (Res<'w, NameTags>, Res<'w, HiddenTags>, Option<Res<'w, crate::minigame_hooks::MinigameState>>);
 
@@ -594,8 +608,7 @@ fn draw(
         for p in pings.0.iter().filter(|p| p.msg.here(loc)) {
             let followed = sim.as_deref().filter(|_| p.msg.target != 0).filter(|_| p.msg.actor).and_then(|s| s.world.peek(fnv_sim::FormId(p.msg.target))).map(|r| [r.pos[0], r.pos[1], r.pos[2] + PING_ACTOR_HEIGHT]);
             let at = followed.unwrap_or(p.msg.pos);
-            let Some((s, _)) = on_screen(cam, ct, size, at, lens) else { continue };
-            let s = Vec2::new(s.x.clamp(EDGE.x, 1.0 - EDGE.x), s.y.clamp(EDGE.y, 1.0 - EDGE.y));
+            let Some(s) = ping_screen(cam, ct, size, at, lens) else { continue };
             let feet = (space::to_bevy(at).distance(eye) / UNITS_PER_FOOT).round() as i64;
             want.push((Shown { kind: MarkKind::Ping, label: p.label.clone(), distance: Some(trf("{feet} ft", &[("feet", &feet)])), focus: focus(s), fade: (1.0, 1.0), bubble: None }, s));
         }
@@ -947,7 +960,10 @@ mod tests {
         assert!((warped_s - rect_s).length() > 1e-3);
 
         let corner = space::to_game(Vec3::new(0.99 * tan_x * 100.0, 0.99 * tan_y * 100.0, -100.0));
+        let pincushion = crate::lens_distortion::LensDistortionWarp(-1.0);
         assert!(on_screen(&cam, &gt, size, corner, None).is_some());
-        assert_eq!(on_screen(&cam, &gt, size, corner, Some(&crate::lens_distortion::LensDistortionWarp(-1.0))), None);
+        assert_eq!(on_screen(&cam, &gt, size, corner, Some(&pincushion)), None);
+        assert_eq!(ping_screen(&cam, &gt, size, corner, Some(&pincushion)), Some(Vec2::new(1.0 - EDGE.x, EDGE.y)));
+        assert_eq!(tag_point(&cam, &gt, size, corner, Some(&pincushion)), None);
     }
 }

@@ -180,6 +180,8 @@ Base values may be set directly under `[bloom]` (inherited by all four periods),
 | `chromatic_aberration` | 0 … 1 | 0 | Lateral radial RGB channel separation increasing towards the screen edges (`0` off), composing with Code Mods chromatic aberration `[design]` |
 | `imagespace_tint` | 0 … 1 | 1 | Multiplier on the base `IMGS` image-space colour tint amount before gameplay `IMAD` modifiers compose on top (`1` unchanged; `0` strips base worldspace/weather tint while keeping hit flashes, chems, night vision and script modifiers) |
 
+Code mods' `world_to_screen` and script `WorldToScreen` still return undistorted viewport coordinates.
+
 ### `[split_tone]` (optional luminance-preserving shadow/highlight RGB tinting, #7524)
 
 | Value | Range | Default | What it does |
