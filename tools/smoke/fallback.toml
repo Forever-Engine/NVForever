@@ -104,6 +104,7 @@ paths = [
   "crates/nvf-launcher/src/app/mods/plugins.rs",
   "crates/nvf-launcher/src/app/mods/profiles.rs",
   "crates/nvf-launcher/src/app/mods/tabs.rs",
+  "crates/nvf-launcher/src/app/mods/views.rs",
 ]
 scenarios = ["settings-launcher-menu"]
 
