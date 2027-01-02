@@ -545,7 +545,7 @@ impl App {
         h.finish()
     }
 
-    /// Check the exact saved layers passed to the game, including unlisted folders.
+    /// Preview sync's effective order in memory, then check the files in the planned layers.
     pub(in crate::app) fn profile_master_checks(&mut self, layers: &[PathBuf]) -> Result<(), String> {
         let home = self.home.as_ref().ok_or("No home folder")?;
         let path = home.plugins_file();
@@ -555,10 +555,25 @@ impl App {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
             Err(error) => return Err(format!("{}: {error}", path.display())),
         };
-        let list = plugins::PluginList::parse(&text);
-        let entries: Vec<_> = list.entries.into_iter().map(|e| (e.name, e.active)).collect();
-        let data = self.game().map(|g| data_plugin_files(&g.data)).unwrap_or_default();
+        let mut list = plugins::PluginList::parse(&text);
+        let game = self.game();
+        let data = game.as_ref().map(|g| data_plugin_files(&g.data)).unwrap_or_default();
         let files = master_layer_sources(&home.mods(), layers.to_vec(), &data);
+        let mut present: Vec<String> = if let Some(game) = game {
+            plugins::present_plugins(&game, &home.mods()).map_err(|e| e.to_string())?
+        } else {
+            files.values().filter_map(|path| path.file_name()?.to_str().map(str::to_owned)).collect()
+        };
+        let mut seen: HashSet<_> = present.iter().map(|name| name.to_ascii_lowercase()).collect();
+        for (name, _) in plugins::plugins_in_tree(&home.overwrite()) {
+            if seen.insert(name.to_ascii_lowercase()) {
+                present.push(name);
+            }
+        }
+        plugins::sort_plugins(&mut present);
+        list.add_new(&present);
+        let (load, _, _) = list.load_order(&present);
+        let entries: Vec<_> = load.into_iter().map(|name| (name, true)).collect();
         let masters = files.iter().map(|(key, path)| (key.clone(), plugins::read_masters(path))).collect();
         self.master_checks = crate::modlist::check_masters(&entries, &files.into_keys().collect(), &masters);
         self.launch_plugins = entries.into_iter().map(|(name, _)| name).collect();

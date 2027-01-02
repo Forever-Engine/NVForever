@@ -6954,6 +6954,47 @@ mod tests {
     }
 
     #[test]
+    fn profile_master_warning_previews_forced_base_and_discovered_masters_without_writing() {
+        use crate::modlist::{MasterCheck, MasterProblem, plugins_left_out};
+
+        let (mut app, home, _) = profile_app();
+        let data = home.root.join("SyntheticGame/Data");
+        std::fs::create_dir_all(&data).unwrap();
+        app.ini_text.push_str(&format!("[Game]\nPath={}\n", data.parent().unwrap().display()));
+        let mut header = [0u8; 24];
+        header[..4].copy_from_slice(b"TES4");
+        for (master, patch) in [("FalloutNV.esm", "Example.esp"), ("DeadMoney.esm", "DlcPatch.esp")] {
+            std::fs::write(data.join(master), header).unwrap();
+            let mut record = b"MAST".to_vec();
+            record.extend_from_slice(&((master.len() + 1) as u16).to_le_bytes());
+            record.extend_from_slice(master.as_bytes());
+            record.push(0);
+            let mut plugin = header.to_vec();
+            plugin[4..8].copy_from_slice(&(record.len() as u32).to_le_bytes());
+            plugin.extend(record);
+            std::fs::write(data.join(patch), plugin).unwrap();
+        }
+        assert!(app.game().is_some());
+        app.restore_startup_profile();
+        let (owned, layers, _) = app.active_launch_plan();
+        assert!(owned.is_some());
+        for text in ["*Example.esp\n", "FalloutNV.esm\n*Example.esp\n", "*Example.esp\n*FalloutNV.esm\n", "*DlcPatch.esp\n"] {
+            std::fs::write(home.plugins_file(), text).unwrap();
+            app.profile_master_checks(&layers).unwrap();
+            assert_eq!(plugins_left_out(&app.master_checks), 0, "{text:?}");
+            assert_eq!(app.launch_plugins[0], "FalloutNV.esm");
+            assert!(app.launch_plugins.iter().any(|name| name == "DeadMoney.esm"));
+            assert_eq!(std::fs::read_to_string(home.plugins_file()).unwrap(), text);
+            assert!(app.mods.is_none());
+        }
+        std::fs::write(home.plugins_file(), "DeadMoney.esm\n*DlcPatch.esp\n").unwrap();
+        app.profile_master_checks(&layers).unwrap();
+        assert!(matches!(app.master_checks.get("dlcpatch.esp"),
+            Some(MasterCheck::Problems(problems)) if matches!(problems.as_slice(), [MasterProblem::Off(name)] if name == "DeadMoney.esm")));
+        std::fs::remove_dir_all(home.root).unwrap();
+    }
+
+    #[test]
     fn profile_master_warning_uses_home_plugins_and_planned_layers() {
         let (mut app, home, dir) = profile_app();
         let folder = home.mods().join("ProfileMod");
@@ -6998,7 +7039,8 @@ mod tests {
         assert!(app.profile_master_checks(&layers).unwrap_err().contains("plugins.txt"));
         std::fs::remove_file(home.plugins_file()).unwrap();
         app.profile_master_checks(&layers).unwrap();
-        assert!(app.launch_plugins.is_empty());
+        assert_eq!(app.launch_plugins, ["FalloutNV.esm"]);
+        assert!(!home.plugins_file().exists());
         std::fs::remove_dir_all(home.root).unwrap();
     }
 
