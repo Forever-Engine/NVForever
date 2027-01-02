@@ -875,10 +875,12 @@ mod tests {
 
     #[test]
     fn presets_set_distinct_values_and_preserve_screen_preferences() {
-        let mut s = PeripheralQualitySettings::default();
-        s.shape = PeripheralShape::Columnar;
-        s.min_aspect = PeripheralMinAspect::Always;
-        s.overlay = true;
+        let mut s = PeripheralQualitySettings {
+            shape: PeripheralShape::Columnar,
+            min_aspect: PeripheralMinAspect::Always,
+            overlay: true,
+            ..Default::default()
+        };
 
         s.apply_mode(PeripheralQualityMode::Subtle);
         assert_eq!(s.inner_zone, PRESET_SUBTLE.inner_zone);
