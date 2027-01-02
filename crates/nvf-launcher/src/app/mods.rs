@@ -7,6 +7,7 @@ mod filters;
 mod install;
 mod jobs;
 mod list;
+mod organize;
 mod plugins;
 mod profiles;
 mod tabs;

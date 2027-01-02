@@ -315,7 +315,10 @@ impl App {
                     Stroke::NONE
                 };
                 let summary = self.mod_row_cache.rows.get(i).cloned().unwrap_or_default();
-                let warning = self.folder_warnings.get(&name).copied().unwrap_or("");
+                let raw_warning = self.folder_warnings.get(&name).copied().unwrap_or("");
+                let ignored_missing = self.mod_ignore_missing.contains(&name.to_ascii_lowercase());
+                let warning = super::organize::effective_folder_warning(raw_warning, &name, &self.mod_ignore_missing);
+                let show_ignore_missing = !raw_warning.is_empty() || ignored_missing;
                 let (wins, loses, won_files, lost_files) = self.clash_counts.get(&name).copied().unwrap_or((0, 0, 0, 0));
                 let source = self.mod_sources.get(&name).cloned();
                 let shared = self.shared_paths(&name);
@@ -480,7 +483,7 @@ impl App {
                 }
                 let resp = row_resp.response;
                 resp.container_context_menu(|ui| {
-                    Self::mod_row_menu(ui, on, i, n, !shared.is_empty(), locked, separator, folded, fold_all_state, plugin_only, &shared, can_undo, &mut menu);
+                    Self::mod_row_menu(ui, on, i, n, !shared.is_empty(), locked, separator, folded, fold_all_state, plugin_only, &shared, can_undo, show_ignore_missing, ignored_missing, self.mo2_read_only, &mut menu);
                 });
                 if resp.secondary_clicked() && !separator {
                     right_clicked = Some(i);
@@ -696,7 +699,7 @@ impl App {
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub(in crate::app) fn mod_row_menu(ui: &mut egui::Ui, _on: bool, index: usize, count: usize, shared: bool, locked: bool, separator: bool, folded: bool, fold_all: (bool, bool), filtering: bool, paths: &str, can_undo: bool, act: &mut Option<ModAct>) {
+    pub(in crate::app) fn mod_row_menu(ui: &mut egui::Ui, _on: bool, index: usize, count: usize, shared: bool, locked: bool, separator: bool, folded: bool, fold_all: (bool, bool), filtering: bool, paths: &str, can_undo: bool, show_ignore_missing: bool, ignored_missing: bool, mo2_read_only: bool, act: &mut Option<ModAct>) {
         if can_undo && ui.add(theme::button(theme::Kind::Regular, "Undo last drag")).clicked() {
             *act = Some(ModAct::Undo);
             ui.close();
@@ -718,7 +721,25 @@ impl App {
                 *act = Some(ModAct::Fold(index));
                 ui.close();
             }
+            if ui.add(theme::button(theme::Kind::Regular, "Collapse other separators")).on_hover_text("Expands this separator and collapses every other separator.").clicked() {
+                *act = Some(ModAct::CollapseOthers(index));
+                ui.close();
+            }
             Self::fold_all_items(ui, fold_all, act);
+            ui.separator();
+            if ui.add_enabled(!mo2_read_only, theme::button(theme::Kind::Regular, "Enable all in group")).on_hover_text("Enables every mod under this separator.").clicked() {
+                *act = Some(ModAct::SeparatorSetAll(index, true));
+                ui.close();
+            }
+            if ui.add_enabled(!mo2_read_only, theme::button(theme::Kind::Regular, "Disable all in group")).on_hover_text("Disables every mod under this separator.").clicked() {
+                *act = Some(ModAct::SeparatorSetAll(index, false));
+                ui.close();
+            }
+            if ui.add(theme::button(theme::Kind::Regular, "Select all in group")).on_hover_text("Selects every mod under this separator.").clicked() {
+                *act = Some(ModAct::SeparatorSelectAll(index));
+                ui.close();
+            }
+            ui.separator();
             if ui.add(theme::button(theme::Kind::Regular, "Colour…")).on_hover_text("This separator's own colour. Default is the page's gold.").clicked() {
                 *act = Some(ModAct::Colour(index));
                 ui.close();
@@ -785,6 +806,21 @@ impl App {
         }
         if ui.add(theme::button(theme::Kind::Regular, if locked { "Unlock" } else { "Lock" })).on_hover_text("A locked row stays where it is when another row is dragged.").clicked() {
             *act = Some(ModAct::Lock(index));
+            ui.close();
+        }
+        if show_ignore_missing
+            && ui
+                .add_enabled(
+                    !mo2_read_only,
+                    theme::button(
+                        theme::Kind::Regular,
+                        if ignored_missing { "Show missing data warning" } else { "Ignore missing data" },
+                    ),
+                )
+                .on_hover_text("Hides or restores the 'no game files' / 'empty' warning badge for this mod.")
+                .clicked()
+        {
+            *act = Some(ModAct::IgnoreMissing(index));
             ui.close();
         }
         if ui.add(theme::button(theme::Kind::Regular, "Note…")).clicked() {
@@ -906,6 +942,67 @@ impl App {
             ModAct::FoldAll(collapsed) => {
                 if fold_all(&mut self.mod_rows, collapsed) {
                     self.mods_dirty = true;
+                }
+            }
+            ModAct::CollapseOthers(index) => {
+                if super::organize::collapse_other_separators(&mut self.mod_rows, index) {
+                    self.mods_dirty = true;
+                }
+            }
+            ModAct::SeparatorSetAll(index, on) => {
+                if self.mo2_read_only {
+                    self.message = Some(("Cannot modify the mod list in read-only MO2 mode.".into(), true));
+                    return;
+                }
+                let members = super::organize::separator_member_indices(&self.mod_rows, index);
+                if !on {
+                    self.disable_mod_rows(&members);
+                } else {
+                    for member in members {
+                        self.set_mod_on(member, true);
+                    }
+                }
+                self.recompute_compat();
+            }
+            ModAct::SeparatorSelectAll(index) => {
+                let members = super::organize::separator_member_indices(&self.mod_rows, index);
+                self.mod_selected.clear();
+                for member in members {
+                    if let Some(name) = self.mod_rows.get(member).map(|r| r.name.clone()) {
+                        self.mod_selected.selected.insert(name);
+                    }
+                }
+            }
+            ModAct::IgnoreMissing(index) => {
+                let Some(name) = self.mod_rows.get(index).filter(|r| !r.separator).map(|r| r.name.clone()) else {
+                    return;
+                };
+                let key = name.to_ascii_lowercase();
+                let mut next = self.mod_ignore_missing.clone();
+                let ignored = if next.contains(&key) {
+                    next.remove(&key);
+                    false
+                } else {
+                    next.insert(key);
+                    true
+                };
+                if let Some(home) = self.home.as_ref() {
+                    let game = self.game();
+                    match super::organize::save_home_name_set(home, game.as_ref(), super::organize::MOD_IGNORE_MISSING, &next, self.mo2_read_only) {
+                        Ok(()) => {
+                            self.mod_ignore_missing = next;
+                            self.bump_mod_mutation();
+                            self.message = Some((
+                                if ignored {
+                                    format!("Ignoring missing-data warning for {name}.")
+                                } else {
+                                    format!("Restored missing-data warning for {name}.")
+                                },
+                                false,
+                            ));
+                        }
+                        Err(e) => self.message = Some((e, true)),
+                    }
                 }
             }
             ModAct::Colour(index) => {

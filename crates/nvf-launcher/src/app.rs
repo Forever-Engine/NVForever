@@ -556,6 +556,12 @@ pub struct App {
     mod_selected: crate::mod_select::ModSelection,
     /// Plugins in the multi-select. Ctrl-click adds one.
     plugin_selected: HashSet<String>,
+    /// Lowercased mod names whose missing-data warning is ignored (`#7235` M4).
+    mod_ignore_missing: HashSet<String>,
+    /// Lowercased plugin names whose load-order slot is locked (`#7235` M4).
+    plugin_locks: HashSet<String>,
+    /// True when started against a read-only MO2 instance (`--mo2` / USVFS).
+    mo2_read_only: bool,
     /// Session-local composable filter state for the Mods list (`#7235` M4).
     mod_filters: mods::ModFilters,
     /// Play is asking because the mod list or the load order is unsaved.
@@ -848,6 +854,14 @@ enum ModAct {
     Fold(usize),
     /// Collapse (true) or expand (false) every separator in the list, hidden ones too.
     FoldAll(bool),
+    /// Enable (true) or disable (false) every mod under the separator on this row.
+    SeparatorSetAll(usize, bool),
+    /// Select every mod under the separator on this row.
+    SeparatorSelectAll(usize),
+    /// Expand this separator and collapse every other separator in the list.
+    CollapseOthers(usize),
+    /// Toggle ignoring the missing-data / no-game-files warning for this mod.
+    IgnoreMissing(usize),
     /// Pick the colour of the separator on this row.
     Colour(usize),
     /// Put the mod list back to how it was before the last drag.
@@ -1073,6 +1087,8 @@ enum PluginAct {
     Selected(bool),
     /// Enable or disable every plugin except FalloutNV.esm.
     All(bool),
+    /// Lock or unlock this plugin's load-order slot (`#7235` M4).
+    Lock(usize),
 }
 
 
@@ -1232,6 +1248,9 @@ impl App {
             drag_undo: None,
             mod_selected: crate::mod_select::ModSelection::default(),
             plugin_selected: HashSet::new(),
+            mod_ignore_missing: HashSet::new(),
+            plugin_locks: HashSet::new(),
+            mo2_read_only: false,
             mod_filters: mods::ModFilters::default(),
             play_dirty_ask: false,
             profile_replace: None,
@@ -1373,6 +1392,7 @@ impl App {
         app.reload_ini();
         app.mod_table = crate::mods_table::ModTableState::from_ini(&app.ini_text);
         let mo2 = mods_warning::mo2_start(fnv_install::mo2::usvfs_loaded(), std::env::args_os().skip(1));
+        app.mo2_read_only = mo2;
         app.warning = mods_warning::Warning::new(&app.ini_text, Channel::this(), version(), mo2, app.shot.is_some());
         app.theme_test_open();
         // Before anything reads the mods folder: finish what an install cut off by a crash left.
@@ -4711,7 +4731,8 @@ impl App {
         }
     }
 
-    fn plugin_row_menu(ui: &mut egui::Ui, name: &str, on: bool, base: bool, index: usize, has_origin: bool, act: &mut Option<PluginAct>) {
+    #[allow(clippy::too_many_arguments)]
+    fn plugin_row_menu(ui: &mut egui::Ui, name: &str, on: bool, base: bool, locked: bool, read_only: bool, index: usize, has_origin: bool, act: &mut Option<PluginAct>) {
         let _ = on;
         if ui.add_enabled(!base, theme::button(theme::Kind::Regular, "Enable selected")).clicked() {
             *act = Some(PluginAct::Selected(true));
@@ -4727,6 +4748,14 @@ impl App {
         }
         if ui.add_enabled(!base, theme::button(theme::Kind::Regular, "Disable all")).on_hover_text("Turns off every plugin except FalloutNV.esm.").clicked() {
             *act = Some(PluginAct::All(false));
+            ui.close();
+        }
+        if ui
+            .add_enabled(!base && !read_only, theme::button(theme::Kind::Regular, if locked { "Unlock load position" } else { "Lock load position" }))
+            .on_hover_text("A locked plugin stays at its index when other plugins are dragged.")
+            .clicked()
+        {
+            *act = Some(PluginAct::Lock(index));
             ui.close();
         }
         if ui.add_enabled(has_origin, theme::button(theme::Kind::Regular, "Open Origin in Explorer")).on_hover_text("Opens the folder the Origin column names.").clicked() {

@@ -26,6 +26,8 @@ impl App {
             }
         }
         self.mod_tags = std::fs::read_to_string(home.root.join(MOD_TAGS)).ok().map(|text| fnv_install::mod_tags::read_tags(&text)).unwrap_or_default();
+        self.mod_ignore_missing = super::organize::load_home_name_set(&home, super::organize::MOD_IGNORE_MISSING);
+        self.plugin_locks = super::organize::load_home_name_set(&home, super::organize::PLUGIN_LOCKS);
         self.tools = std::fs::read_to_string(home.root.join(TOOLS)).ok().map(|text| tools::read_tools(&text)).unwrap_or_default();
         self.tool_acks = std::fs::read_to_string(home.root.join(TOOL_ACKS)).ok().map(|text| tools::read_acks(&text)).unwrap_or_default();
         self.saved_lists = self.lists_text();
@@ -715,6 +717,7 @@ impl App {
         let fixed = is_base.iter().take_while(|b| **b).count();
         let mut moved: Option<(usize, usize)> = None;
         let mut toggled = false;
+        let mut lock_toggle: Option<String> = None;
         let mut menu: Option<PluginAct> = None;
         egui::ScrollArea::both().id_salt("plugin-rows").auto_shrink([false, false]).show(ui, |ui| {
             let mut rects = Vec::with_capacity(n);
@@ -738,22 +741,23 @@ impl App {
                 }
                 last_esm = is_esm[i];
                 let base = is_base[i];
+                let plugin_locked = super::organize::is_plugin_locked(&e.name, &self.plugin_locks);
                 let dragged = self.mods_drag == Some(i);
                 let picked = self.plugin_selected.contains(&e.name.to_ascii_lowercase());
                 let fill = if dragged || picked { theme::p().selected } else { theme::p().card };
                 // Over a picture the ground of a picked row may be thin, so it gets a line as well.
                 let thin = theme::box_fill(ui, fill) != fill;
                 let stroke = if dragged || (picked && thin) { Stroke::new(1.0, theme::p().gold_dim) } else { Stroke::NONE };
-                let sense = if base { Sense::click() } else { Sense::click_and_drag() };
+                let sense = if base || plugin_locked { Sense::click() } else { Sense::click_and_drag() };
                 let mut name_rect = egui::Rect::NOTHING;
                 let row = ui.scope_builder(egui::UiBuilder::new().id_salt(("mod-row", i)).sense(sense), |ui| {
-                    let hot = !base && (dragged || ui.response().hovered());
+                    let hot = !base && !plugin_locked && (dragged || ui.response().hovered());
                     Frame::new().fill(theme::box_fill(ui, fill)).stroke(stroke).corner_radius(theme::p().radius(4)).inner_margin(Margin::symmetric(10, 4)).show(ui, |ui| {
                         ui.set_width(ui.available_width());
                         ui.horizontal(|ui| {
                             let (grip, _) = ui.allocate_exact_size(Vec2::new(14.0, 18.0), Sense::hover());
-                            // No grip while sorted: that list cannot be dragged. The space stays, so the columns line up.
-                            if !base && !sorted {
+                            // No grip while sorted or locked: that row cannot be dragged.
+                            if !base && !plugin_locked && !sorted {
                                 let c = if hot { theme::p().gold } else { theme::p().weak };
                                 for k in [-4.0, 0.0, 4.0] {
                                     let y = grip.center().y + k;
@@ -766,6 +770,9 @@ impl App {
                                 Some(index) => ui.label(RichText::new(format!("{index:02X}")).monospace().color(theme::p().weak)).on_hover_text("Mod index: the plugin's place among the plugins that load, the first two digits of its form IDs in a save."),
                                 None => ui.label(RichText::new("—").monospace().color(theme::p().weak)).on_hover_text("No mod index: this plugin does not load (it is off, its file is not found or cannot be read, it is left out for its masters, or it is past the 255th)."),
                             };
+                            if plugin_locked && !base {
+                                ui.label(RichText::new("[L]").small().monospace().color(theme::p().gold_dim)).on_hover_text("Load position locked.");
+                            }
                             if ui.add_enabled(!base, egui::Checkbox::without_text(&mut e.active)).changed() {
                                 self.mods_dirty = true;
                                 toggled = true;
@@ -842,7 +849,7 @@ impl App {
                 let plugin_on = e.active;
                 let has_origin = origins_now[i].is_some();
                 resp.container_context_menu(|ui| {
-                    Self::plugin_row_menu(ui, &plugin_name, plugin_on, base, i, has_origin, &mut menu);
+                    Self::plugin_row_menu(ui, &plugin_name, plugin_on, base, plugin_locked, self.mo2_read_only, i, has_origin, &mut menu);
                 });
                 if resp.secondary_clicked() && !base {
                     let key = plugin_name.to_ascii_lowercase();
@@ -852,7 +859,7 @@ impl App {
                     }
                 }
                 if !base {
-                    if !sorted && resp.drag_started_by(egui::PointerButton::Primary) {
+                    if !sorted && !plugin_locked && resp.drag_started_by(egui::PointerButton::Primary) {
                         self.mods_drag = Some(i);
                     }
                     if resp.clicked() {
@@ -909,6 +916,13 @@ impl App {
                             }
                         }
                     }
+                    PluginAct::Lock(index) => {
+                        if let Some(name) = list.entries.get(index).map(|e| e.name.clone()) {
+                            if !name.eq_ignore_ascii_case("FalloutNV.esm") {
+                                lock_toggle = Some(name);
+                            }
+                        }
+                    }
                 }
             }
             if toggled {
@@ -951,17 +965,48 @@ impl App {
                 }
             }
         });
-        let did_move = moved.is_some();
+        let mut did_move = false;
         if let Some((from, to)) = moved {
-            let e = list.entries.remove(from);
-            list.entries.insert(to, e);
-            self.mods_dirty = true;
+            let reordered = super::organize::reorder_plugins_respecting_locks(&list.entries, &self.plugin_locks, from, to);
+            if reordered != list.entries {
+                list.entries = reordered;
+                self.mods_dirty = true;
+                did_move = true;
+            }
         }
         if toggled || did_move {
             self.bump_mod_mutation();
             self.recompute_clashes();
             self.recompute_compat();
             self.invalidate_stale_script_scan();
+        }
+        if let Some(name) = lock_toggle {
+            let key = name.to_ascii_lowercase();
+            let mut next = self.plugin_locks.clone();
+            let now_locked = if next.contains(&key) {
+                next.remove(&key);
+                false
+            } else {
+                next.insert(key);
+                true
+            };
+            if let Some(home) = self.home.as_ref() {
+                let game = self.game();
+                match super::organize::save_home_name_set(home, game.as_ref(), super::organize::PLUGIN_LOCKS, &next, self.mo2_read_only) {
+                    Ok(()) => {
+                        self.plugin_locks = next;
+                        self.message = Some((
+                            if now_locked {
+                                format!("Locked {name} in load order.")
+                            } else {
+                                format!("Unlocked {name} in load order.")
+                            },
+                            false,
+                        ));
+                    }
+                    Err(e) => self.message = Some((e, true)),
+                }
+            }
         }
         if let Some(origin) = open_at {
             self.open_origin(&origin);
