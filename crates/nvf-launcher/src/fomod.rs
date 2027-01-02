@@ -178,8 +178,11 @@ impl<R: std::io::Read> std::io::Read for Counted<R> {
     }
 }
 
+mod script;
+
 #[allow(clippy::large_enum_variant)]
 pub enum Staged {
+    ManualFallback { name: String, root: PathBuf, tree: ManFile, temp: Option<PathBuf>, note: String },
     Tree { name: String, from: PathBuf, temp: Option<PathBuf> },
     Plan(Plan),
     Wizard(Wizard),
@@ -434,10 +437,6 @@ impl Facts {
 }
 
 fn stage_tree(tree: &Path, temp: Option<PathBuf>, fallback: &str, facts: Facts) -> Result<Staged, String> {
-    if fomod_script(tree).is_some() && find_config(tree).is_none() {
-        discard(&temp);
-        return Err("This installer is a C# script (fomod/script.cs). It is not run.".into());
-    }
     if let Some(xml) = find_config(tree) {
         let root = xml.parent().and_then(|p| p.parent()).unwrap_or(tree).to_path_buf();
         let text = match read_xml(&xml) {
@@ -461,8 +460,22 @@ fn stage_tree(tree: &Path, temp: Option<PathBuf>, fallback: &str, facts: Facts) 
         }
         return Ok(Staged::Wizard(wizard));
     }
+    match script::find(tree) {
+        Ok(Some(path)) => {
+            let staged = script::stage_script(&path, temp.clone(), fallback, facts);
+            if staged.is_err() {
+                discard(&temp);
+            }
+            return staged;
+        }
+        Err(e) => {
+            discard(&temp);
+            return Err(e);
+        }
+        Ok(None) => {}
+    }
     let from = hoist(tree);
-    let name = clean_name(fallback).unwrap_or_else(|_| "mod".into());
+    let name = default_install_name(fallback).unwrap_or_else(|| "mod".into());
     // One nested folder is already unwrapped. Several folders that each look like a mod stay a choice.
     if !has_top_files(&from) {
         let roots: Vec<PathBuf> = subdirs(&from).into_iter().filter(|p| has_game_files(p)).collect();
@@ -579,8 +592,30 @@ fn lock_mods(mods: &Path, wait: std::time::Duration) -> Result<Option<ModsLock>,
 /// moved into `recycle` (when given; refused otherwise) after the copy is complete, with a journal
 /// written first so a launcher that ends between the two renames puts it back at its next start
 /// ([`recover_installs`]). Stop and errors remove the staging folder; `mods/<name>` is untouched.
+/// Validates a mod folder name for installation: rejects unusable path characters
+/// ([`clean_name`]) and names reserved for the game's own folders or separators
+/// (`fnv_install::plugins::not_a_mod_folder`, #7235 M0 follow-up).
+pub fn install_name(raw: &str) -> Result<String, String> {
+    let name = clean_name(raw)?;
+    if name.to_ascii_lowercase().ends_with("_separator") {
+        return Err(format!("{name} ends with _separator, which is reserved for mod list separators. Pick another name."));
+    }
+    if fnv_install::plugins::not_a_mod_folder(&name) || fnv_install::plugins::skip_plugin_dir(&name) {
+        return Err(format!("{name} is a name the game uses for its own folders in the mods folder. Pick another name."));
+    }
+    Ok(name)
+}
+
+fn default_install_name(raw: &str) -> Option<String> {
+    let name = clean_name(raw).ok()?;
+    if !fnv_install::plugins::not_a_mod_folder(&name) && !fnv_install::plugins::skip_plugin_dir(&name) {
+        return Some(name);
+    }
+    install_name(&format!("{name} Mod")).ok()
+}
+
 fn place_staged(mods: &Path, name: &str, fill: Fill, recycle: Option<&Path>) -> Result<String, String> {
-    let name = clean_name(name)?;
+    let name = install_name(name)?;
     let dest = mods.join(&name);
     if dest.exists() && recycle.is_none() {
         return Err("That folder is already in the mods folder.".into());
@@ -1157,7 +1192,7 @@ impl Wizard {
                 }
             }
         }
-        clean_name(&self.folder_name).err()
+        install_name(&self.folder_name).err()
     }
 }
 
@@ -1399,7 +1434,7 @@ fn parse_wizard(text: &str, root: &Path, temp: Option<PathBuf>, fallback: &str, 
     let config = find_el(&doc, "config").ok_or("The installer has no config.")?;
     paths_fit(config)?;
     let title = el_text(config, "moduleName").filter(|s| !s.trim().is_empty()).unwrap_or_else(|| fallback.to_string());
-    let folder_name = clean_name(&title).unwrap_or_else(|_| clean_name(fallback).unwrap_or_else(|_| "mod".into()));
+    let folder_name = default_install_name(&title).or_else(|| default_install_name(fallback)).unwrap_or_else(|| "mod".into());
     let image = el_child(config, "moduleImage").and_then(|el| attr(el, "path")).and_then(|p| resolve_rel(root, p));
     let required = el_child(config, "requiredInstallFiles").map(parse_items).unwrap_or_default();
     let mut steps = Vec::new();
@@ -1440,7 +1475,7 @@ fn parse_wizard(text: &str, root: &Path, temp: Option<PathBuf>, fallback: &str, 
             }
         }
     }
-    let note = if fomod_script(root).is_some() { "A script.cs was in the archive and was not run.".to_string() } else { String::new() };
+    let note = if script::find(root).ok().flatten().is_some() { "A script.cs was in the archive and was not run.".to_string() } else { String::new() };
     let mut chosen = Vec::new();
     for step in &steps {
         let mut groups = Vec::new();
@@ -1823,25 +1858,14 @@ fn copy_children(src: &Path, dest: &Path, left: &mut u64) -> Result<(), String> 
     Ok(())
 }
 
-fn fomod_script(dir: &Path) -> Option<PathBuf> {
-    let mut roots = vec![dir.to_path_buf()];
-    roots.extend(subdirs(dir));
-    for root in roots {
-        let Some(fomod) = ci_child(&root, "fomod") else { continue };
-        if let Some(script) = ci_child(&fomod, "script.cs") {
-            if script.is_file() {
-                return Some(script);
-            }
-        }
-    }
-    None
-}
-
 fn find_config(dir: &Path) -> Option<PathBuf> {
     let mut roots = vec![dir.to_path_buf()];
     roots.extend(subdirs(dir));
     for root in roots {
         if let Some(fomod) = ci_child(&root, "fomod") {
+            if script::linked(&fomod) {
+                continue;
+            }
             if let Some(xml) = ci_child(&fomod, "ModuleConfig.xml") {
                 if xml.is_file() {
                     return Some(xml);
@@ -4379,6 +4403,152 @@ mod tests {
         let _ = std::fs::remove_dir_all(&t);
     }
 
+    fn script_fixture(tag: &str, script: &str) -> PathBuf {
+        let root = scratch(tag);
+        std::fs::create_dir_all(root.join("FOMOD")).unwrap();
+        std::fs::create_dir_all(root.join("textures")).unwrap();
+        std::fs::write(root.join("FOMOD/Script.cs"), script).unwrap();
+        for file in ["base.esp", "alt.esp", "textures/a.dds"] {
+            std::fs::write(root.join(file), file).unwrap();
+        }
+        root
+    }
+
+    #[test]
+    fn script_literal_installs_keep_strings_and_copy_folders() {
+        let root = script_fixture("script-literals", r#"using System;
+            public class Script : BaseScript {
+                public static bool OnActivate() {
+                    /* unsupported(); */ InstallFileFromFomod("base.esp");
+                    InstallFileFromFomod(@"textures", "art"); // while (true)
+                    CopyDataFile("textures\\a.dds", @"other\copy.dds");
+                    return true;
+                }
+            }"#);
+        let Staged::Plan(plan) = stage(&root, no_facts()).unwrap() else { panic!() };
+        assert_eq!(plan.items.len(), 3);
+        let mods = root.join("mods");
+        place_plan(&mods, &plan).unwrap();
+        for path in ["base.esp", "art/a.dds", "other/copy.dds"] {
+            assert!(mods.join(&plan.name).join(path).is_file());
+        }
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn script_choices_feed_the_wizard_plan() {
+        let root = script_fixture("script-options", r#"
+            if (MessageBox.Show("Use // alt /* here */?", "Plugin", MessageBoxButtons.YesNo) != DialogResult.Yes) {
+                InstallFileFromFomod("base.esp");
+            } else { InstallFileFromFomod("alt.esp"); }
+            string[] items = new string[] { "Light", "Dark" };
+            int choice = Select(items, "Theme", false);
+            switch (choice) {
+                case 0: InstallFileFromFomod("textures", "light"); break;
+                case 1: InstallFileFromFomod("textures", "dark"); break;
+            }
+            var extras = Select(new string[] { "Extra", "More" }, "Options", true);
+            if (extras.Contains(0)) CopyDataFile("base.esp", "extra.esp");
+            if (extras.Contains(1)) CopyDataFile("base.esp", "more.esp");
+        "#);
+        let Staged::Wizard(mut w) = stage(&root, no_facts()).unwrap() else { panic!() };
+        assert!(w.note.contains("script.cs"));
+        assert_eq!(w.steps.len(), 3);
+        let question = &w.steps[0].groups[0];
+        assert_eq!(question.name, "Use // alt /* here */?");
+        assert_eq!(question.plugins[0].name, "Yes");
+        assert_eq!(question.plugins[1].name, "No");
+        assert_eq!(w.steps[1].groups[0].plugins[1].name, "Dark");
+        assert!(w.steps[1].groups[0].kind == GroupKind::ExactlyOne);
+        assert!(w.steps[2].groups[0].kind == GroupKind::Any);
+        w.apply_choices("0 0 0\n1 0 1\n2 0 0\n2 0 1");
+        let plan = w.take_plan().unwrap();
+        assert_eq!(plan.items.iter().map(|i| i.destination.as_str()).collect::<Vec<_>>(), ["alt.esp", "dark", "extra.esp", "more.esp"]);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn script_guards_use_installed_paths_and_plugin_state() {
+        let root = script_fixture("script-guards", r#"
+            if (DataFileExists(@"Textures\a.dds") && PluginExists("Base.esp") && !IsPluginActive("base.esp") || IsPluginActive("other.esm"))
+                InstallFileFromFomod("alt.esp");
+            else InstallFileFromFomod("base.esp");
+        "#);
+        let mut facts = no_facts();
+        facts.paths.insert("textures/a.dds".into());
+        facts.present.insert("base.esp".into());
+        let Staged::Plan(plan) = stage(&root, facts).unwrap() else { panic!() };
+        assert_eq!(plan.items[0].source, "alt.esp");
+        let Staged::Plan(plan) = stage(&root, no_facts()).unwrap() else { panic!() };
+        assert_eq!(plan.items[0].source, "base.esp");
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn unsupported_scripts_keep_manual_files_until_discard() {
+        let t = scratch("script-fallback");
+        let archive = t.join("mod.zip");
+        for body in ["while (true) {}", "for (;;) {}", "Reflection.Load();", "CopyDataFile(prefix + name, dest);", ""] {
+            let script = format!("InstallFileFromFomod(\"base.esp\"); {body}");
+            let bytes = if body.is_empty() { b"// empty" } else { script.as_bytes() };
+            zip_of(&archive, &[("fomod/script.cs", bytes), ("base.esp", b"x")]);
+            let Staged::ManualFallback { root, temp, tree, note, .. } = stage(&archive, no_facts()).unwrap() else { panic!("{body}") };
+            assert!(note.contains("script.cs"));
+            assert_eq!(tree.children[0].name, "base.esp");
+            assert!(root.join("base.esp").exists());
+            discard(&temp);
+            assert!(!temp.unwrap().exists());
+        }
+        std::fs::remove_dir_all(t).unwrap();
+    }
+
+    #[test]
+    fn script_size_and_paths_are_bounded() {
+        let root = script_fixture("script-limits", &" ".repeat(512 * 1024 + 1));
+        assert!(stage(&root, no_facts()).is_err());
+        let script = root.join("FOMOD/Script.cs");
+        let mut exact = String::from("\u{feff}// BOM\r\nInstallFileFromFomod(\"base.esp\");");
+        exact.push_str(&" ".repeat(512 * 1024 - exact.len()));
+        std::fs::write(&script, exact).unwrap();
+        assert!(matches!(stage(&root, no_facts()), Ok(Staged::Plan(_))));
+        for input in [r#"InstallFileFromFomod("../evil");"#, r#"CopyDataFile("base.esp", "/absolute");"#] {
+            std::fs::write(&script, input).unwrap();
+            assert!(stage(&root, no_facts()).is_err());
+        }
+        #[cfg(unix)]
+        {
+            std::fs::remove_file(&script).unwrap();
+            std::os::unix::fs::symlink(root.join("base.esp"), script).unwrap();
+            assert!(stage(&root, no_facts()).is_err());
+            std::fs::rename(root.join("FOMOD"), root.join("real")).unwrap();
+            std::os::unix::fs::symlink(root.join("real"), root.join("fomod")).unwrap();
+            assert!(stage(&root, no_facts()).is_err());
+        }
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn script_single_select_if_and_guarded_prompt_keep_both_answers() {
+        let root = script_fixture("script-if", r#"
+            if (!PluginExists("Other.esm")) {
+                if (MessageBox.Show("Use it?", "Plugin", MessageBoxButtons.YesNo) == DialogResult.Yes)
+                    InstallFileFromFomod("base.esp");
+                else InstallFileFromFomod("alt.esp");
+            }
+            var pick = Select(new string[] { "A", "B" }, "Variant", false);
+            if (pick == 0) InstallFileFromFomod("textures", "a");
+            else InstallFileFromFomod("textures", "b");
+        "#);
+        let Staged::Wizard(mut w) = stage(&root, no_facts()).unwrap() else { panic!() };
+        for (choice, plugin, folder) in [(0, "base.esp", "a"), (1, "alt.esp", "b")] {
+            w.apply_choices(&format!("0 0 {choice}\n1 0 {choice}"));
+            let plan = w.take_plan().unwrap();
+            assert_eq!(plan.items[0].source, plugin);
+            assert_eq!(plan.items[1].destination, folder);
+        }
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
     fn no_facts() -> FactsInput {
         FactsInput { active: HashSet::new(), present: HashSet::new(), paths: HashSet::new() }
     }
@@ -4704,5 +4874,53 @@ mod tests {
         assert!(present("Data\\ON.ESP") && !file_state("on.esp", "Inactive", &facts));
         assert!(file_state("off.esm", "Inactive", &facts) && !present("off.esm") && !file_state("off.esm", "Missing", &facts));
         assert!(file_state("gone.esp", "Missing", &facts) && !present("gone.esp"));
+    }
+
+    #[test]
+    fn install_name_refuses_reserved_and_separator_folders() {
+        for bad in ["Config", "config", "Sound", "GameRoot", "NVSE", "fomod", "Meshes", "Textures"] {
+            let err = install_name(bad).unwrap_err();
+            assert!(err.contains("game uses for its own folders"), "{bad}: {err}");
+        }
+        let sep_err = install_name("Foo_separator").unwrap_err();
+        assert!(sep_err.contains("reserved for mod list separators"), "Foo_separator: {sep_err}");
+        assert_eq!(install_name("My Mod"), Ok("My Mod".to_string()));
+        assert_eq!(install_name("Config Mod"), Ok("Config Mod".to_string()));
+    }
+
+    #[test]
+    fn place_and_wizard_refuse_non_mod_folder_names() {
+        let t = scratch("reserved-names");
+        let (src, mods, recycle) = (t.join("src"), t.join("mods"), t.join("recycle"));
+        std::fs::create_dir_all(&src).unwrap();
+        std::fs::create_dir_all(&mods).unwrap();
+        std::fs::write(src.join("a.esp"), b"").unwrap();
+        for bad in ["Config", "Sound", "target", "foo.mohidden", "Textures.", "CON", "NUL.txt", "COM1"] {
+            assert!(place_tree(&mods, bad, &src).is_err(), "{bad} must be refused by place_tree");
+            assert!(replace_tree(&mods, bad, &src, &recycle).is_err(), "{bad} must be refused by replace_tree");
+            let plan = Plan { name: bad.into(), root: src.clone(), items: Vec::new(), temp: None };
+            assert!(place_plan(&mods, &plan).is_err(), "{bad} must be refused by place_plan");
+            let tree = ManFile { name: "src".into(), dir: true, checked: true, children: Vec::new() };
+            assert!(place_manual(&mods, bad, &src, &tree).is_err(), "{bad} must be refused by place_manual");
+            assert!(!mods.join(bad).exists(), "{bad} must not be created");
+        }
+        assert!(install_name("Foo_separator").unwrap_err().contains("reserved for mod list separators"));
+        // Auto-derived default names avoid reserved names.
+        let xml = r#"<config><moduleName>Config</moduleName><installSteps><installStep name="S"><optionalFileGroups><group name="G" type="SelectAny"><plugins><plugin name="P"><description>d</description><typeDescriptor><type name="Optional"/></typeDescriptor></plugin></plugins></group></optionalFileGroups></installStep></installSteps></config>"#;
+        let empty = || FactsInput { active: HashSet::new(), present: HashSet::new(), paths: HashSet::new() };
+        let facts = Facts::from_input(empty());
+        let mut w = parse_wizard(xml, &src, None, "Config", facts).unwrap();
+        assert_eq!(w.folder_name, "Config Mod");
+        assert!(w.validate_all().is_none());
+        w.folder_name = "Config".into();
+        assert!(w.validate_all().unwrap().contains("game uses for its own folders"));
+        w.folder_name = "Config Fixed".into();
+        assert!(w.validate_all().is_none());
+        // stage_tree() fallback for a reserved archive stem.
+        let Staged::Tree { name, .. } = stage_tree(&src, None, "Config", Facts::from_input(empty())).unwrap() else {
+            panic!("expected tree");
+        };
+        assert_eq!(name, "Config Mod");
+        let _ = std::fs::remove_dir_all(&t);
     }
 }
