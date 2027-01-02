@@ -93,7 +93,9 @@ use std::time::{Duration, Instant};
 pub const CAPS: [u32; 6] = [0, 30, 60, 90, 120, 144];
 
 /// The lowest and highest custom frame-rate caps accepted by the settings row (0: none) [design].
+#[cfg(test)]
 pub const MIN_CAP: u32 = nvf_play::settings_layout::menu::FRAME_CAP_MIN;
+#[cfg(test)]
 pub const MAX_CAP: u32 = nvf_play::settings_layout::menu::FRAME_CAP_MAX;
 
 /// How frames meet the display's refresh.
