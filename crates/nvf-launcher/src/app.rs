@@ -565,6 +565,8 @@ pub struct App {
     categories_edit: Vec<u32>,
     /// Whether the read-only "Unmanaged / DLC" section at the top of Mods is expanded.
     unmanaged_open: bool,
+    /// Cached read-only Unmanaged / DLC rows rebuilt when scan results or plugin ownership change.
+    unmanaged_rows: Vec<mods::categories::UnmanagedRow>,
     /// True when started against a read-only MO2 instance (`--mo2` / USVFS).
     mo2_read_only: bool,
     /// Session-local composable filter state for the Mods list (`#7235` M4).
@@ -1250,6 +1252,7 @@ impl App {
             categories_for: None,
             categories_edit: Vec::new(),
             unmanaged_open: false,
+            unmanaged_rows: Vec::new(),
             mo2_read_only: false,
             mod_filters: mods::ModFilters::default(),
             play_dirty_ask: false,

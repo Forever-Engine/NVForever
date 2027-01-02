@@ -586,6 +586,13 @@ impl App {
             }
         }
         self.data_plugins = s.data_plugins;
+        let data_names: Vec<String> = self
+            .data_plugins
+            .values()
+            .filter_map(|p| p.file_name().and_then(|n| n.to_str()).map(str::to_string))
+            .collect();
+        let managed_keys: HashSet<String> = self.plugin_home.keys().cloned().collect();
+        self.unmanaged_rows = super::mods::categories::detect_unmanaged_dlc_rows(&data_names, &managed_keys);
         self.origins = super::plugin_origins(&self.mod_rows, &self.row_plugins, &self.loose_plugins, &self.overwrite_plugins);
         self.master_cache.clear();
         self.notes_gen = self.notes_gen.wrapping_add(1);

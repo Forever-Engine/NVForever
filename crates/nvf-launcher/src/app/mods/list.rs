@@ -1134,14 +1134,9 @@ impl App {
             }
         });
         if save {
-            if Self::one_name(&name).is_err() {
-                self.message = Some(("Invalid mod folder name.".into(), true));
-                return;
-            }
             if let Some(home) = self.home.as_ref() {
-                let folder = home.mods().join(&name);
                 let game = self.game();
-                match super::categories::write_mod_categories(&folder, game.as_ref(), &self.categories_edit, self.mo2_read_only) {
+                match super::categories::write_mod_categories(home, game.as_ref(), &name, &self.categories_edit, self.mo2_read_only) {
                     Ok(()) => {
                         if self.categories_edit.is_empty() {
                             self.folder_categories.remove(&name);
@@ -1160,20 +1155,13 @@ impl App {
     }
 
     pub(in crate::app) fn unmanaged_dlc_section(&mut self, ui: &mut egui::Ui) {
-        let data_names: Vec<String> = self
-            .data_plugins
-            .values()
-            .filter_map(|p| p.file_name().and_then(|n| n.to_str()).map(str::to_string))
-            .collect();
-        let managed: HashSet<String> = self.plugin_home.keys().cloned().collect();
-        let rows = super::categories::detect_unmanaged_dlc_rows(&data_names, &managed);
-        if rows.is_empty() {
+        if self.unmanaged_rows.is_empty() {
             return;
         }
         let arrow = if self.unmanaged_open { "▾" } else { "▸" };
         ui.horizontal(|ui| {
             if ui
-                .add(theme::button(theme::Kind::Regular, format!("{arrow} Unmanaged / DLC ({})", rows.len())).frame(false))
+                .add(theme::button(theme::Kind::Regular, format!("{arrow} Unmanaged / DLC ({})", self.unmanaged_rows.len())).frame(false))
                 .on_hover_text("Read-only base game DLCs and unmanaged plugins found in Data/. Never written to mod-order.txt.")
                 .clicked()
             {
@@ -1184,7 +1172,7 @@ impl App {
             return;
         }
         ui.indent("unmanaged-dlc-rows", |ui| {
-            for row in &rows {
+            for row in &self.unmanaged_rows {
                 ui.horizontal(|ui| {
                     ui.label(RichText::new(format!("[{}]", row.kind)).small().monospace().color(theme::p().weak));
                     ui.label(RichText::new(&row.name).small())
