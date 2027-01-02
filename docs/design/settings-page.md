@@ -59,7 +59,8 @@ one is broken. Read §1–§4 for how the page works.
    `few_step_slider`): the renderer's rows' test and the start's log
    (`settings: N sliders checked, 0 with 7 or fewer values`) say so. A slider is for a
    quantity of many steps (volumes, distances, field of view). When a slider becomes a list,
-   its `load` still takes the older number (`settings::choice_of`, `nearest`).
+   its `load` still takes the older number (`settings::choice_of`, `nearest`). Frame Rate Limit
+   (`frame-cap`) is the single approved list-row exception that also accepts a typed numeric value.
 6. **A row that cannot apply** is greyed with its value kept and the reason in its note:
    name it in `settings_layout::NEEDS` (the row, the row it needs on, why) or `NEEDS_CHOICE`
    (the row, a list row and the choices it needs, why). Hide it instead, by
