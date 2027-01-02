@@ -85,9 +85,11 @@ decision on #7235, 2026-12-29):
   saves. Individual game INIs that escape `<profile>` or cannot be read still
   warn on stderr and are skipped.
 - Deleting a profile in the launcher reports the count of saves under `saves/`,
-  `saves/Nightly/`, and `saves/Profiler/`. When that count is above 0, it moves
-  the folder directly to `<home>/recycle/profiles` without asking the Recycle
-  Bin / Trash (`[observed: Windows 10, trash 5.4.0]`: on a UNC path with no
+  `saves/Nightly/`, and `saves/Profiler/`. When that count is above 0, or the
+  profile's `saves` folder exists and is not known to be empty (for example it
+  holds only a `.fos` save or a `.nvfsave.bak` backup, or it cannot be read),
+  it moves the folder directly to `<home>/recycle/profiles` without asking the
+  Recycle Bin / Trash (`[observed: Windows 10, trash 5.4.0]`: on a UNC path with no
   bin, `trash::delete` permanently deleted the folder and returned `Ok`).
-  Profiles with no saves move to the Recycle Bin / Trash, falling back to
-  `<home>/recycle/profiles` if the bin refuses.
+  Profiles with no such `saves` folder move to the Recycle Bin / Trash, falling
+  back to `<home>/recycle/profiles` if the bin refuses.

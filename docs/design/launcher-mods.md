@@ -277,10 +277,12 @@ non-`--mo2` `--profile <name>` runs; `NVForever.ini` stays shared. A refused or
 unreadable `settings.ini` or refused `saves`/`saves/<Channel>` folder when
 `LocalSaves=true` stops startup instead of falling back to shared saves.
 Deleting a profile moves its folder to `<home>/recycle/profiles` directly
-when it holds saves (without asking the Recycle Bin / Trash, so Windows paths
+when its `saves` folder exists and is not known to be empty — including saves
+the `.nvfsave` count does not see, such as `.fos` files, backups, or an
+unreadable folder (without asking the Recycle Bin / Trash, so Windows paths
 without a bin cannot silently delete saves permanently), or to the Recycle Bin /
 Trash (falling back to `<home>/recycle/profiles` if the bin refuses) when it
-holds no saves, and reports any saves in it (`[design]`, see
+has no such `saves` folder, and reports any saves in it (`[design]`, see
 [launcher-profile.md](../spec-notes/launcher-profile.md)).
 
 A dropped folder is only for reading an older list. The drop fills the path
