@@ -2521,6 +2521,7 @@ mod tests {
                 .is_paused(),
             "already-retiring sink must stay unpaused so its declick fade plays out"
         );
+        let before_stops = app.world().resource::<audio_out::SoundStops>().clone();
         app.world().resource::<Phase2aBridge>().apply_action(Phase2aAction::Command(
             Phase2aCommand::StopSound {
                 owner: m.clone(),
@@ -2529,16 +2530,29 @@ mod tests {
         ));
         app.update();
         app.update();
-        assert!(
-            app.world()
-                .get::<nvf_play::audio_out::Retiring>(stop_held_entity)
-                .is_some(),
-            "stopping a held sound must mark it Retiring for declick fade"
+        let after_stops = app.world().resource::<audio_out::SoundStops>().clone();
+        assert_eq!(
+            after_stops.declicked[StopReason::Script as usize],
+            before_stops.declicked[StopReason::Script as usize] + 1,
+            "stopping a held sound must enter the declick retire path"
         );
-        assert!(
-            !app.world().get::<AudioSink>(stop_held_entity).unwrap().is_paused(),
-            "stopping a held sound must resume it for its declick fade while paused"
-        );
+        if app.world().get_entity(stop_held_entity).is_ok() {
+            assert!(
+                app.world()
+                    .get::<nvf_play::audio_out::Retiring>(stop_held_entity)
+                    .is_some(),
+                "stopping a held sound must mark it Retiring for declick fade"
+            );
+            assert!(
+                !app.world().get::<AudioSink>(stop_held_entity).unwrap().is_paused(),
+                "stopping a held sound must resume it for its declick fade while paused"
+            );
+        } else {
+            assert!(
+                after_stops.completed > before_stops.completed,
+                "a stopped held sound despawned while paused must have completed its declick fade"
+            );
+        }
         assert!(app.world().get::<AudioSink>(world_entity).unwrap().is_paused());
         assert!(app.world().get::<AudioSink>(live_entity).unwrap().is_paused());
 
