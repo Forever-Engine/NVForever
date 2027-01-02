@@ -584,10 +584,11 @@ impl App {
             let mods = self.home.as_ref().map(|h| h.mods());
             let files = master_sources(mods.as_deref(), &self.mod_rows, &self.data_plugins);
             self.plugin_files = files.keys().cloned().collect();
-            self.plugin_masters = files.into_iter().map(|(key, path)| (key, self.master_cache.entry(path.clone()).or_insert_with(|| plugins::read_masters(&path)).clone())).collect();
+            self.plugin_masters = files.into_iter().map(|(key, path)| (key, self.master_cache.entry(path.clone()).or_insert_with(|| plugins::read_header(&path)).clone())).collect();
         }
         let order: Vec<(String, bool)> = self.mods.iter().flat_map(|l| l.entries.iter()).map(|e| (e.name.clone(), e.active)).collect();
-        self.master_checks = crate::modlist::check_masters(&order, &self.plugin_files, &self.plugin_masters);
+        let masters: HashMap<String, plugins::Masters> = self.plugin_masters.iter().map(|(key, header)| (key.clone(), header.masters.clone())).collect();
+        self.master_checks = crate::modlist::check_masters(&order, &self.plugin_files, &masters);
     }
 
     /// Where the game reads plugin `key` (lower case) from. `in_data`: the game's `Data` has it.
@@ -717,7 +718,11 @@ impl App {
         });
         let find = self.plugin_find.trim().to_ascii_lowercase();
         let present = self.mods_present.clone();
-        let is_esm: Vec<bool> = list.entries.iter().map(|e| e.name.to_ascii_lowercase().ends_with(".esm")).collect();
+        let is_esm: Vec<bool> = list
+            .entries
+            .iter()
+            .map(|e| plugin_is_esm(&e.name, self.plugin_masters.get(&e.name.to_ascii_lowercase()).and_then(|header| header.is_master)))
+            .collect();
         // Not loading: a master problem, no file the game can open (checked once the files are
         // known), or a header that cannot be read [hypothesis: the engine fails to open it too].
         let files_known = self.master_files_key.is_some();
@@ -728,7 +733,7 @@ impl App {
                 let key = e.name.to_ascii_lowercase();
                 matches!(self.master_checks.get(&key), Some(crate::modlist::MasterCheck::Problems(_)))
                     || (files_known && !self.plugin_files.contains(&key))
-                    || matches!(self.plugin_masters.get(&key), Some(plugins::Masters::Unreadable))
+                    || self.plugin_masters.get(&key).is_some_and(|header| header.masters == plugins::Masters::Unreadable)
             })
             .collect();
         let active: Vec<bool> = list.entries.iter().map(|e| e.active).collect();
@@ -777,15 +782,14 @@ impl App {
                 }
             }
         }
+        let separator_at = separator_position(&visible_indices.iter().map(|&i| is_esm[i]).collect::<Vec<_>>());
         egui::ScrollArea::both().id_salt("plugin-rows").auto_shrink([false, false]).show(ui, |ui| {
             let mut rects = Vec::with_capacity(n);
-            let mut last_esm = false;
-            for &i in &visible_indices {
+            for (pos, &i) in visible_indices.iter().enumerate() {
                 let e = &mut list.entries[i];
-                if !sorted && last_esm && !is_esm[i] {
+                if !sorted && separator_at == Some(pos) {
                     ui.separator();
                 }
-                last_esm = is_esm[i];
                 let base = is_base[i];
                 let dragged = self.mods_drag == Some(i);
                 let picked = self.plugin_selected.contains(&e.name.to_ascii_lowercase());
@@ -1316,9 +1320,26 @@ fn script_scan_invalidation(current_fp: u64, cached_fp: Option<u64>, running_fp:
     (clear_cached, cancel_job)
 }
 
+/// Whether a Plugins-list row sits in the ESM group. The header's master flag counts a
+/// flagged `.esp` as a master; the `.esm` suffix still counts on its own, so a row with
+/// no header read (`None`: file missing, in an off mod the game does not open, or no
+/// readable 24-byte TES4 header) is grouped by its suffix alone, as before.
+fn plugin_is_esm(name: &str, header_is_master: Option<bool>) -> bool {
+    header_is_master == Some(true) || name.to_ascii_lowercase().ends_with(".esm")
+}
+
+/// Where, among the visible rows in load order, the one Plugins separator goes:
+/// immediately after the last visible ESM-group row, before the plain ESPs that follow
+/// it. `None` when no plain ESP follows that row (only ESMs visible, no ESMs visible, or
+/// every plain ESP sits above the last ESM). The caller draws nothing in sorted view.
+fn separator_position(visible_is_esm: &[bool]) -> Option<usize> {
+    let last_esm = visible_is_esm.iter().rposition(|esm| *esm)?;
+    (last_esm + 1 < visible_is_esm.len()).then_some(last_esm + 1)
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{mod_scan_disposition, script_scan_invalidation, ModScanDisposition};
+    use super::{mod_scan_disposition, plugin_is_esm, script_scan_invalidation, separator_position, ModScanDisposition};
 
     #[test]
     fn mod_scan_restarts_on_mutation_and_stops_on_user_cancel() {
@@ -1362,5 +1383,33 @@ mod tests {
         assert_eq!(script_scan_invalidation(1, None, Some(1)), (false, false));
         assert_eq!(script_scan_invalidation(2, Some(1), Some(1)), (true, true));
         assert_eq!(script_scan_invalidation(1, Some(1), None), (false, false));
+    }
+
+    #[test]
+    fn separator_grouping_counts_the_header_master_flag() {
+        // An `.esp` flagged a master in its TES4 header sits with the ESMs.
+        assert!(plugin_is_esm("Flagged.esp", Some(true)));
+        assert!(plugin_is_esm("Flagged.ESP", Some(true)));
+        assert!(!plugin_is_esm("Plain.esp", Some(false)));
+        // The suffix still counts on its own, flagged or with no header read.
+        assert!(plugin_is_esm("FalloutNV.esm", Some(false)));
+        assert!(plugin_is_esm("FalloutNV.esm", None));
+        assert!(plugin_is_esm("UPPER.ESM", None));
+        assert!(!plugin_is_esm("Plain.esp", None));
+    }
+
+    #[test]
+    fn separator_sits_once_after_the_last_visible_master() {
+        // Well-formed order: between the ESM group and the plain ESPs.
+        assert_eq!(separator_position(&[true, true, false, false]), Some(2));
+        assert_eq!(separator_position(&[true, false]), Some(1));
+        // A plain ESP between ESMs stays above the line; the line still follows the
+        // last ESM, and there is only the one.
+        assert_eq!(separator_position(&[true, false, true, false]), Some(3));
+        // Nothing to separate: no plain ESP below the last ESM.
+        assert_eq!(separator_position(&[]), None);
+        assert_eq!(separator_position(&[false, false]), None);
+        assert_eq!(separator_position(&[true, true]), None);
+        assert_eq!(separator_position(&[false, true]), None);
     }
 }

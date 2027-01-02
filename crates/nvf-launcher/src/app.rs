@@ -372,9 +372,9 @@ pub struct App {
     scan_print: u64,
     /// Plugin name, then the ticked mods that contain it, top of the mod list first.
     plugin_folders: HashMap<String, Vec<String>>,
-    /// What the header of each plugin the game would open says about its masters, by
-    /// lowercase name.
-    plugin_masters: HashMap<String, plugins::Masters>,
+    /// What the header of each plugin the game would open says: its masters, and whether
+    /// it is flagged a master, by lowercase name.
+    plugin_masters: HashMap<String, plugins::HeaderInfo>,
     /// Lowercase names of the plugins with a file the game opens: the mod folders that are
     /// on, the top of the mods folder, or Data (`plugins::layered_plugin_files`).
     plugin_files: HashSet<String>,
@@ -389,7 +389,7 @@ pub struct App {
     data_plugins: HashMap<String, PathBuf>,
     /// What each plugin file's header said, by path, so a folder switched on or off does not
     /// read every header again. Emptied by each folder scan.
-    master_cache: HashMap<PathBuf, plugins::Masters>,
+    master_cache: HashMap<PathBuf, plugins::HeaderInfo>,
     /// Counts [`App::refresh_plugin_notes`] runs: the folders and files behind the checks.
     notes_gen: u64,
     /// A start waiting for "Play anyway" while plugins would be left out for their masters.

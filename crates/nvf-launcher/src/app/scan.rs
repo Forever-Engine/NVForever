@@ -107,8 +107,8 @@ pub(crate) struct Scan {
     pub data_plugins: HashMap<String, PathBuf>,
     /// Every plugin in the mods folder or `Data`. Only a full scan reads it.
     pub present: Option<Vec<String>>,
-    /// Precomputed active plugin files & TES4 masters (populated off-thread when rows are given).
-    pub precomputed_masters: Option<(HashSet<String>, HashMap<String, plugins::Masters>)>,
+    /// Precomputed active plugin files & TES4 headers (populated off-thread when rows are given).
+    pub precomputed_masters: Option<(HashSet<String>, HashMap<String, plugins::HeaderInfo>)>,
     /// Precomputed loose-file clashes & per-mod counts (populated off-thread when rows are given).
     pub precomputed_clashes: Option<ClashSummary>,
     /// Row-layout key for which `precomputed_masters` and `precomputed_clashes` were computed.
@@ -294,7 +294,7 @@ pub(crate) fn scan_with_progress_and_rows(
             p.set_phase("Reading plugin masters…");
         }
         let plugin_files: HashSet<String> = sources.keys().cloned().collect();
-        let mut plugin_masters: HashMap<String, plugins::Masters> = HashMap::with_capacity(sources.len());
+        let mut plugin_masters: HashMap<String, plugins::HeaderInfo> = HashMap::with_capacity(sources.len());
         for (idx, (key, path)) in sources.into_iter().enumerate() {
             if let Some(p) = progress {
                 if p.is_cancelled() {
@@ -303,7 +303,7 @@ pub(crate) fn scan_with_progress_and_rows(
                 }
                 p.set_current(&key);
             }
-            plugin_masters.insert(key, plugins::read_masters(&path));
+            plugin_masters.insert(key, plugins::read_header(&path));
             if let Some(p) = progress {
                 p.done.store(idx + 1, Ordering::Relaxed);
             }
@@ -923,12 +923,20 @@ mod tests {
         let before = scan(&home, None, &[], true);
         std::fs::create_dir_all(home.overwrite()).unwrap();
         let path = home.overwrite().join("New.esp");
-        std::fs::write(&path, b"TES4").unwrap();
+        let mut flagged = b"TES4".to_vec();
+        flagged.extend_from_slice(&0u32.to_le_bytes()); // TES4 record size
+        flagged.extend_from_slice(&1u32.to_le_bytes()); // flag 0x1: a master, despite the `.esp` name
+        flagged.extend_from_slice(&[0u8; 16]); // the rest of the 24-byte record header
+        std::fs::write(&path, flagged).unwrap();
         let s = scan_with_progress_and_rows(&home, None, &[], Some(&[]), true, None);
         assert_ne!(s.print, before.print);
         assert_eq!(s.present.unwrap(), ["New.esp"]);
         assert_eq!(s.overwrite["new.esp"], path);
-        assert!(s.precomputed_masters.unwrap().0.contains("new.esp"));
+        let precomputed = s.precomputed_masters.expect("a rows scan precomputes plugin headers");
+        assert!(precomputed.0.contains("new.esp"));
+        // The header flag survives the off-thread precompute, so the page does not fall
+        // back to the name's suffix for this plugin.
+        assert_eq!(precomputed.1["new.esp"].is_master, Some(true));
         assert_eq!(super::super::master_sources(Some(&home.mods()), &[], &HashMap::new())["new.esp"], path);
         let _ = std::fs::remove_dir_all(root);
     }
