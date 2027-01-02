@@ -2,12 +2,27 @@
 //! guest leaves and never written into the guest's own save.
 //!
 //! - **What counts.** While this game is a guest ([`Game::coop_guest`]), every change a
-//!   script makes to the player's items (AddItem, RemoveItem, RemoveAllItems), perks
-//!   (AddPerk, RemovePerk) and spells (AddSpell, RemoveSpell) is recorded here as a net
-//!   change ([`CoopStory`]). So are the companion perks the host's companions give
-//!   (nvf-play `coop_companions`). Dead Money's collar and jumpsuit, the gear
-//!   it takes, Old World Blues' gown: all come from scripts [observed: DM SCPT
+//!   story script makes to the player's items (AddItem, RemoveItem, RemoveMe, RemoveAllItems
+//!   and the script extender's kin), perks (AddPerk, RemovePerk) and spells (AddSpell,
+//!   RemoveSpell) is recorded here as a net change ([`CoopStory`]). So are the companion perks
+//!   the host's companions give (nvf-play `coop_companions`). Dead Money's collar and
+//!   jumpsuit, the gear it takes, Old World Blues' gown: all come from scripts [observed: DM SCPT
 //!   0x0100C59E `player.RemoveAllItems`, OWB adds and equips the Patient Gown].
+//! - **A story script** is one a quest runs (a mod's quest too: its variables and stages are
+//!   the guest's own again in its save, so what goes with them must go back as well), a
+//!   challenge's reward, or a script of the official masters, with every function these call,
+//!   now or later ([`Game::story_scripts`], `crate::delayed`) [design].
+//! - **The guest's own scripts** are all others: a mod's event handlers, key functions, script
+//!   files and objects, and the scripts of a carried item, an effect and an ammunition, the
+//!   official ones too. Those go with the character, so what they use up stays used and what
+//!   they make stays made, as the cap from a bottle the guest drank [design, #11358]. What is
+//!   still kept of them:
+//!   - using up what the story gave, that much less is taken back ([`CoopStory::used_own`]);
+//!   - a perk or spell one of them gives and the story ends, or the other way round, is as it
+//!     was before both ([`CoopStory::own_perk`], [`CoopStory::own_spell`]);
+//!   - the whole inventory taken from the player (RemoveAllItems and its kin) is given back,
+//!     less what one of these scripts or the story brought back during the visit
+//!     ([`CoopStory::record_own_all`]): where it was put is no part of the guest's save.
 //! - **Hand-outs count too** ([`HandOut`]): what the host's quest scripts hand out and
 //!   this guest took (`crate::coop_rewards::Gift`: items, notes, Caravan cards) is
 //!   recorded with the quest and stage that gave it. It goes with the rest of the story
@@ -71,15 +86,24 @@ pub struct CoopStory {
     pub terminal_grants: Vec<(HandOut, Extra)>,
     /// Items by base form and extra data (not equipped), net count added (taken: < 0).
     pub items: Vec<(FormId, Extra, i32)>,
+    /// How many of the items recorded as taken the guest's own scripts took with a whole
+    /// inventory and have not given back ([`CoopStory::record_own_all`]).
+    pub(crate) own_taken: BTreeMap<FormId, i32>,
     /// Perks changed, with the rank the player had before the first change.
     pub perks: BTreeMap<FormId, u8>,
     /// Spells added (true) or removed (false), net.
     pub spells: BTreeMap<FormId, bool>,
+    /// Perks the guest's own scripts changed before the story did, with the rank before that.
+    pub(crate) own_perks: BTreeMap<FormId, u8>,
+    /// As `own_perks`: spells the guest's own scripts added (true) or removed (false).
+    pub(crate) own_spells: BTreeMap<FormId, bool>,
     /// Items the story put on the player (equipped, maybe locked on) that the guest
     /// carried before: only taken off and unlocked in the guest's save ([`CoopStory::story_gear`]).
     pub unequip: BTreeSet<FormId>,
     /// Test aid: the console's lines count as the story's.
     pub console_counts: bool,
+    /// Inside a call whose changes are recorded as a whole ([`Game::watch_items`]).
+    pub(crate) recording: bool,
     /// The items the guest was told its own save leaves out ([`CoopStory::untold`]).
     pub told: BTreeSet<FormId>,
     /// Whether what Doc Mitchell gives was seen to in this run (`crate::coop_opening`):
@@ -105,9 +129,12 @@ impl Undone {
     }
 }
 
+/// How many of an item with the same extra data (not equipped).
+pub type Group = (FormId, Extra, i32);
+
 /// The player's items now, by base form and extra data (not equipped).
-pub fn player_groups(g: &Game) -> Vec<(FormId, Extra, i32)> {
-    let mut out: Vec<(FormId, Extra, i32)> = Vec::new();
+pub fn player_groups(g: &Game) -> Vec<Group> {
+    let mut out: Vec<Group> = Vec::new();
     if let Some(inv) = g.world.peek(FormId::PLAYER_REF).and_then(|r| r.inventory.as_ref()) {
         for (item, extra, n) in inv.groups() {
             add_group(&mut out, item, Extra { equipped: false, ..extra }, n);
@@ -116,7 +143,16 @@ pub fn player_groups(g: &Game) -> Vec<(FormId, Extra, i32)> {
     out
 }
 
-fn add_group(list: &mut Vec<(FormId, Extra, i32)>, item: FormId, extra: Extra, n: i32) {
+/// What differs from `before` to `after`, as net counts.
+fn changes(before: &[Group], after: &[Group]) -> Vec<Group> {
+    let count = |list: &[Group], item: FormId, extra: &Extra| list.iter().find(|(i, e, _)| *i == item && e == extra).map_or(0, |g| g.2);
+    let mut out: Vec<Group> = after.iter().map(|&(item, extra, n)| (item, extra, n - count(before, item, &extra))).collect();
+    out.extend(before.iter().filter(|(i, e, _)| count(after, *i, e) == 0).map(|&(item, extra, n)| (item, extra, -n)));
+    out.retain(|g| g.2 != 0);
+    out
+}
+
+fn add_group(list: &mut Vec<Group>, item: FormId, extra: Extra, n: i32) {
     match list.iter_mut().find(|(i, e, _)| *i == item && *e == extra) {
         Some(g) => g.2 += n,
         None => list.push((item, extra, n)),
@@ -196,18 +232,85 @@ impl CoopStory {
     }
 
     /// Record the change from `before` to `after` (the player's items around a script call).
-    pub fn record_items(&mut self, before: &[(FormId, Extra, i32)], after: &[(FormId, Extra, i32)]) {
-        for &(item, extra, n) in after {
-            let was = before.iter().find(|(i, e, _)| *i == item && *e == extra).map_or(0, |g| g.2);
-            if n != was {
-                add_group(&mut self.items, item, extra, n - was);
+    pub fn record_items(&mut self, before: &[Group], after: &[Group]) {
+        for (item, extra, n) in changes(before, after) {
+            add_group(&mut self.items, item, extra, n);
+        }
+    }
+
+    /// The guest's own script moved a whole inventory, the player's items from `before` to
+    /// `after`: what left the player is recorded as taken, and what came to it only as far as
+    /// it makes up for something taken before.
+    pub fn record_own_all(&mut self, before: &[Group], after: &[Group]) {
+        for (item, extra, n) in changes(before, after) {
+            let owed = self.owed(item);
+            if n < 0 {
+                add_group(&mut self.items, item, extra, n);
+                let more = self.owed(item) - owed;
+                if more > 0 {
+                    *self.own_taken.entry(item).or_default() += more;
+                }
+            } else {
+                self.brought_back(item, &[extra], n.min(owed));
             }
         }
-        for &(item, extra, was) in before {
-            if !after.iter().any(|(i, e, _)| *i == item && *e == extra) {
-                add_group(&mut self.items, item, extra, -was);
+    }
+
+    /// How many of `item` are recorded as taken from the player.
+    fn owed(&self, item: FormId) -> i32 {
+        self.items.iter().filter(|g| g.0 == item && g.2 < 0).map(|g| -g.2).sum()
+    }
+
+    /// `n` of `item` taken before are with the player again: of the same condition and mods
+    /// (`extras`) first, then any, as a move may have changed its owner.
+    fn brought_back(&mut self, item: FormId, extras: &[Extra], mut n: i32) {
+        for same in [true, false] {
+            for (_, extra, owed) in self.items.iter_mut().filter(|g| g.0 == item && g.2 < 0) {
+                if n > 0 && same == extras.contains(extra) {
+                    let back = n.min(-*owed);
+                    *owed += back;
+                    n -= back;
+                    if let Some(own) = self.own_taken.get_mut(&item) {
+                        *own -= back;
+                    }
+                }
             }
         }
+        self.items.retain(|g| g.2 != 0);
+        self.own_taken.retain(|_, own| *own > 0);
+    }
+
+    /// The guest's own script changed the player's items from `before` to `after`: what it
+    /// used up of an item the story gave or handed out is not to be taken back again, of the
+    /// same condition and mods first. What it gives of an item such a script took with a whole
+    /// inventory makes up for that: the save would have it twice.
+    pub fn used_own(&mut self, before: &[Group], after: &[Group]) {
+        let changed = changes(before, after);
+        let mut used: BTreeMap<FormId, i32> = BTreeMap::new();
+        for &(item, _, n) in &changed {
+            *used.entry(item).or_default() -= n;
+        }
+        for (item, mut left) in used {
+            if left < 0 {
+                let back = self.own_taken.get(&item).copied().unwrap_or(0).min(-left).min(self.owed(item));
+                let extras: Vec<Extra> = changed.iter().filter(|(i, _, n)| *i == item && *n > 0).map(|c| c.1).collect();
+                self.brought_back(item, &extras, back);
+                continue;
+            }
+            for same in [true, false] {
+                for (_, extra, given) in self.items.iter_mut().filter(|g| g.0 == item && g.2 > 0) {
+                    if left > 0 && same == changed.iter().any(|(i, e, n)| *i == item && *e == *extra && *n < 0) {
+                        let n = left.min(*given);
+                        *given -= n;
+                        left -= n;
+                    }
+                }
+            }
+            if left > 0 {
+                self.returned(item, left);
+            }
+        }
+        self.items.retain(|g| g.2 != 0);
     }
 
     /// Story gear put on the guest without a script function (scene-stalls'
@@ -224,6 +327,20 @@ impl CoopStory {
     /// Record a perk change: `before` is the rank the player had just before it.
     pub fn record_perk(&mut self, perk: FormId, before: u8) {
         self.perks.entry(perk).or_insert(before);
+    }
+
+    /// The guest's own script changed a perk that had rank `before`.
+    pub fn own_perk(&mut self, perk: FormId, before: u8) {
+        if !self.perks.contains_key(&perk) {
+            self.own_perks.entry(perk).or_insert(before);
+        }
+    }
+
+    /// The guest's own script added (`added`) or removed a spell.
+    pub fn own_spell(&mut self, spell: FormId, added: bool) {
+        if !self.spells.contains_key(&spell) {
+            self.own_spells.entry(spell).or_insert(added);
+        }
     }
 
     /// Record a spell added (`added`) or removed.
@@ -314,8 +431,10 @@ impl CoopStory {
             }
         }
         for (&perk, &before) in &self.perks {
-            // A perk a script took and gave back (or gave at the rank it had) is as it was.
-            if s.player.perks.get(&perk).copied().unwrap_or(0) == before {
+            // A perk a script took and gave back (or gave at the rank it had) is as it was; so
+            // is one the guest's own script changed and the story changed back.
+            let now = s.player.perks.get(&perk).copied().unwrap_or(0);
+            if now == before || self.own_perks.get(&perk) == Some(&now) {
                 continue;
             }
             match before {
@@ -333,8 +452,10 @@ impl CoopStory {
             }
             done.push(format!("perk {perk} back to rank {before}"));
         }
+        // Less those the guest's own script had changed the other way first.
+        let spells: Vec<(FormId, bool)> = self.spells.iter().map(|(&spell, &added)| (spell, added)).filter(|(spell, added)| self.own_spells.get(spell) != Some(&!added)).collect();
         if let Some(x) = s.extra.get_mut(&p) {
-            for (&spell, &added) in &self.spells {
+            for &(spell, added) in &spells {
                 if added {
                     x.spells.retain(|&q| q != spell);
                 } else if !x.spells.contains(&spell) {
@@ -342,7 +463,7 @@ impl CoopStory {
                 }
             }
         }
-        for (&spell, &added) in &self.spells {
+        for (spell, added) in spells {
             if added {
                 s.effects.retain(|e| !(e.target == p && e.source == spell && e.worn.is_none()));
             }
@@ -353,11 +474,106 @@ impl CoopStory {
     }
 }
 
+/// Whose doing it is that a script call changes the player (module notes).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChangedBy {
+    /// Nobody's to keep: no guest's game, the console, or a service the guest asked for.
+    Free,
+    /// The guest's own script.
+    Own,
+    /// The guest's own script, with a call that moves a whole inventory.
+    OwnAll,
+    /// The host's story.
+    Story,
+}
+
+/// Marks [`CoopStory::recording`] for one call, until the scope ends or a panic unwinds.
+struct Recording<'a, 'g>(&'g mut Game<'a>);
+
+impl Drop for Recording<'_, '_> {
+    fn drop(&mut self) {
+        self.0.coop_story.recording = false;
+    }
+}
+
 impl Game<'_> {
     /// Whether a script call in `ctx` on the player counts as the host's story (module notes).
     pub fn story_counts(&self, ctx: &crate::functions::Ctx) -> bool {
+        self.changed_by(&ctx.unit, ctx.quest) == ChangedBy::Story
+    }
+
+    /// Whose doing a call by `unit` is, run by `quest` if any (module notes).
+    pub fn changed_by(&self, unit: &str, quest: Option<FormId>) -> ChangedBy {
         // A guest's own purchase is its own (`Game::guest_service`).
-        self.coop_guest && self.guest_service == 0 && (self.coop_story.console_counts || &*ctx.unit != "console")
+        if !self.coop_guest || self.guest_service > 0 {
+            ChangedBy::Free
+        } else if self.coop_story.console_counts {
+            ChangedBy::Story
+        } else if unit == "console" {
+            ChangedBy::Free
+        } else if self.story_runs > 0 || quest.is_some() {
+            ChangedBy::Story
+        } else {
+            ChangedBy::Own
+        }
+    }
+
+    /// As [`Game::changed_by`] for a call that moves a whole inventory.
+    pub(crate) fn all_changed_by(&self, unit: &str, quest: Option<FormId>) -> ChangedBy {
+        match self.changed_by(unit, quest) {
+            ChangedBy::Own => ChangedBy::OwnAll,
+            by => by,
+        }
+    }
+
+    /// As [`Game::changed_by`] for the script extender's function `name` (lower case);
+    /// `Free` for one that gives and takes no items.
+    pub(crate) fn changed_by_extender(&self, name: &str, unit: &str, quest: Option<FormId>) -> ChangedBy {
+        if !self.coop_guest {
+            return ChangedBy::Free;
+        }
+        match name {
+            "additemalt" | "additemownership" | "additemhealthpercentowner" | "removeitemtarget" | "removemeir" | "removemeiralt" => self.changed_by(unit, quest),
+            "removeallitemsshowoff" => self.all_changed_by(unit, quest),
+            _ => ChangedBy::Free,
+        }
+    }
+
+    /// Run `f`, an item call by `unit`, and keep what it did to the player's items as `by`
+    /// says. Any such call may change them (`container.RemoveAllItems player` gives to the
+    /// player), so every one is watched. A call made inside one that is recorded (the OnAdd of
+    /// the item it gives) is part of that one, not counted again.
+    pub fn watch_items<T>(&mut self, unit: &str, by: ChangedBy, f: impl FnOnce(&mut Self) -> T) -> T {
+        if by == ChangedBy::Free || self.coop_story.recording {
+            return f(self);
+        }
+        if by == ChangedBy::Own && self.coop_story.items.is_empty() && self.coop_story.hand_outs.is_empty() {
+            return f(self);
+        }
+        let before = player_groups(self);
+        if by == ChangedBy::Own {
+            let (items, hand_outs) = (self.coop_story.items.clone(), self.coop_story.hand_outs.clone());
+            let r = f(self);
+            // A script run inside it that changed the record has kept its part itself.
+            if self.coop_story.items == items && self.coop_story.hand_outs == hand_outs {
+                let after = player_groups(self);
+                self.coop_story.used_own(&before, &after);
+            }
+            return r;
+        }
+        self.coop_story.recording = true;
+        let run = Recording(self);
+        let r = f(&mut *run.0);
+        drop(run);
+        let after = player_groups(self);
+        if before != after {
+            match by {
+                ChangedBy::OwnAll => self.coop_story.record_own_all(&before, &after),
+                _ => self.coop_story.record_items(&before, &after),
+            }
+            tracing::info!("co-op story: {unit} changed the player's items: {} kinds now recorded", self.coop_story.items.len());
+        }
+        r
     }
 }
 
@@ -385,6 +601,31 @@ mod tests {
         s.record_spell(FormId(0x40), true);
         s.record_spell(FormId(0x40), false);
         assert!(s.spells.is_empty());
+    }
+
+    /// What the guest's own scripts take with a whole inventory and bring back, by whatever
+    /// call and with another owner, is in its save once.
+    #[test]
+    fn what_an_own_script_brings_back_is_not_given_back_again() {
+        let (bit, cell) = (FormId(0x10), FormId(0x11));
+        let owned = Extra { owner: Some(FormId(0x99)), ..Extra::default() };
+        let plain = Extra::default();
+        let mut s = CoopStory::default();
+        s.record_own_all(&[(bit, owned, 20), (cell, plain, 3)], &[]);
+        assert_eq!(s.items, vec![(bit, owned, -20), (cell, plain, -3)]);
+        // Some by AddItem or RemoveItemTarget, the rest by RemoveAllItems, without the owner.
+        s.used_own(&[], &[(bit, plain, 5)]);
+        assert_eq!(s.items, vec![(bit, owned, -15), (cell, plain, -3)]);
+        s.record_own_all(&[(bit, plain, 5)], &[(bit, plain, 20)]);
+        assert_eq!(s.items, vec![(cell, plain, -3)]);
+        assert_eq!(s.own_taken, BTreeMap::from([(cell, 3)]));
+        // More than it took is its own gain.
+        s.used_own(&[], &[(cell, plain, 10)]);
+        assert!(s.items.is_empty() && s.own_taken.is_empty());
+        // What the story took is still given back, whatever an own script makes of the kind.
+        s.record_items(&[(bit, plain, 4)], &[]);
+        s.used_own(&[], &[(bit, plain, 2)]);
+        assert_eq!(s.items, vec![(bit, plain, -4)]);
     }
 
     #[test]

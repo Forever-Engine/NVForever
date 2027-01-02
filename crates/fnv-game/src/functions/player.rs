@@ -1,6 +1,7 @@
 //! Player functions: experience, perks, notes, tag skills, achievements, controls.
 
 use super::{none, yes, Args, Ctx};
+use crate::coop_story::ChangedBy;
 use crate::game::{FastTravel, Game};
 use fnv_script::vm::Value;
 use fnv_sim::FormId;
@@ -116,13 +117,24 @@ pub fn add_perk(g: &mut Game, ctx: &Ctx, a: &Args) -> Result<Value, String> {
             g.player.claims.perk_replayed(s, perk, after);
         }
         g.party_perk_changed(perk);
-        if g.story_counts(ctx) {
-            g.coop_story.record_perk(perk, before);
+        if note_script_perk(g, ctx, perk, before) {
             tracing::info!("co-op story: {} gave the player perk {}", ctx.unit, g.data.name(perk));
         }
         (crate::ext_calls::EXTENDER.perk_event)(g, perk, true, before, after);
     }
     rank_value(after)
+}
+
+/// Keep that a script changed the player's perk, which had rank `before`, as the host's
+/// story's or as a co-op guest's own (`crate::coop_story`). Whether it is the story's.
+fn note_script_perk(g: &mut Game, ctx: &Ctx, perk: FormId, before: u8) -> bool {
+    let by = g.changed_by(&ctx.unit, ctx.quest);
+    match by {
+        ChangedBy::Story => g.coop_story.record_perk(perk, before),
+        ChangedBy::Own => g.coop_story.own_perk(perk, before),
+        ChangedBy::Free | ChangedBy::OwnAll => {}
+    }
+    by == ChangedBy::Story
 }
 
 /// A perk's rank as a script value.
@@ -150,8 +162,7 @@ pub fn remove_perk(g: &mut Game, ctx: &Ctx, a: &Args) -> Result<Value, String> {
     } else if let Some(before) = g.player.perks.remove(&perk) {
         g.player.perk_order.retain(|&p| p != perk);
         g.party_perk_changed(perk);
-        if g.story_counts(ctx) {
-            g.coop_story.record_perk(perk, before);
+        if note_script_perk(g, ctx, perk, before) {
             tracing::info!("co-op story: {} took perk {} from the player", ctx.unit, g.data.name(perk));
         }
         (crate::ext_calls::EXTENDER.perk_event)(g, perk, false, 0, 0);

@@ -78,7 +78,7 @@ one while a lobby is open (docs/design/coop-shared-progress.md, `nvf_coop`).
 |---|---|---|
 | A guest's own game as it was when it joined (place, world, quests, time) | in memory while it is a guest | `nvf_play::save::KeepSolo` asks, `SoloBase` holds |
 | A guest's save | its own game with the character as it is now: the place, world, quests and time are its own; inventory, values, level, XP and perks are what it has now | `save_now` with `SoloBase`, `GameSnapshot::with_character_of` |
-| What the host's story gave or took (its quest items, the perks its scripts gave) | taken off the guest's save, except the unique rewards of the stages it claimed | `fnv_game::coop_story` (`CoopStory::undo_on`) |
+| What the host's story gave or took (its quest items, the perks its scripts gave; "What the guest's own scripts did" below says which scripts) | taken off the guest's save, except the unique rewards of the stages it claimed | `fnv_game::coop_story` (`CoopStory::undo_on`) |
 | What Doc Mitchell gives, on a guest that joined before he spoke (#10680) | given in the host's world only (`CoopStory`, taken off the guest's save): in its own game he gives it himself; owed again after that save is loaded and joins | `Game::give_opening_kit` (`fnv_game::coop_opening`) |
 | The character's stable ID | `PlayerState::character_id`, made at its first join as a guest | `Game::ensure_character_id` |
 | Stages it claimed, reputation from its own acts in them | `PlayerState::claims` (`coop_joint::ClaimLedger`), replayed when its own world next loads, then cleared | `Game::replay_claims`, `nvf_play::save::replay_claims` |
@@ -99,6 +99,49 @@ joining again and after hosting from it (`nvf_play::save`,
 The map markers' round trip (join, find places beside the host, leave, load the guest's
 own save, join again) is `a_guests_map_markers_survive_joining_leaving_and_joining_again`
 (`nvf_play::save`) [design].
+
+### What the guest's own scripts did (#11358) [design]
+
+A guest runs its own items' scripts and its own copy of its mods, so a script that changes its
+items, perks or spells is not always the host's story. What decides is where the change is
+remembered. Quests, their variables and stages are the guest's own again in its save, so what
+goes with them must go back too; the character is kept as it is.
+
+- **The story's**, undone in the guest's save: what a quest runs (a mod's quest too, and a
+  handler written inside its script), a challenge's reward, a script of an official master of
+  New Vegas or Fallout 3, and every function these call, at once or later (CallAfterSeconds and
+  its kin).
+- **The guest's own**, kept: the scripts of a carried item, an effect and an ammunition, the
+  official ones too (the cap from a bottle the guest drank, the casings from a box), and a
+  mod's event handlers, key functions, script files and objects. What they used up stays used
+  and what they made stays made.
+- The quests that only make a held item work are the guest's own as well
+  (docs/design/coop-quest-sync.md, `Game::guest_service`).
+- If the guest's own script uses up something the story gave, that much less is taken back.
+- The whole inventory taken from the player by one of them (RemoveAllItems and its kin) is given
+  back in the save, less what such a script or the story brought back during the visit, by
+  whatever call: the container it went to is no part of that save. Items of one type removed
+  to nowhere (RemoveAllTypedItems without a target) are used up, as with RemoveItem.
+- A perk or spell that one of the guest's own scripts gives and a quest's script ends (a passing
+  effect), or the other way round, is as it was before both.
+- A story call counts once with all it set off: an item given whose OnAdd turns it into others
+  (`Game::watch_items`).
+- RemoveMe and the script extender's AddItemAlt, AddItemOwnership, AddItemHealthPercentOwner,
+  RemoveItemTarget, RemoveMeIR, RemoveMeIRAlt and RemoveAllItemsShowOff count as AddItem,
+  RemoveItem and RemoveAllItems do.
+
+Known limits:
+
+- An item one of the guest's own scripts gives and a quest's script takes again is given back in
+  the save; so is one a quest's script takes and the guest's own script gives again, which the
+  guest then has twice. What such a script takes for a mod's quest script to replace is gone,
+  and the quest's gift is undone.
+- An official perk's own script counts as the story's, and so does an official object's that
+  gives the player something: a plant the guest picks is still undone [observed: FalloutNV.esm
+  SCPT 0x0015EB3F, the Xander root plant's, gives the item itself; read from the script text in
+  the record].
+- An effect a quest puts on the player counts as the story's only while the quest's script runs:
+  what its script does later is the guest's own.
 
 ### What a guest took, when it comes back (#6098) [design, proposed]
 

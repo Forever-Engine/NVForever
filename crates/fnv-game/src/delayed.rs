@@ -45,6 +45,9 @@ pub struct Delayed {
     condition_flags: bool,
     /// Kept across a load (SUP's CallFunctionNextFrame with removeOnLoad 0).
     keep_on_load: bool,
+    /// Queued by a story script: what it does to a co-op guest's player is the story's too
+    /// (`crate::coop_story`).
+    story: bool,
 }
 
 impl Delayed {
@@ -69,6 +72,7 @@ pub fn call(g: &mut Game, ctx: &RunCtx, name: &str, on: Option<FormId>, args: &[
         Some(XVal::Num(x)) => *x,
         _ => 0.0,
     };
+    let story = g.in_story_run();
     let item = |when: When, func: usize, mode: u32, rest: usize, condition_flags: bool| Delayed {
         when,
         func: args.get(func).cloned().unwrap_or(XVal::Num(0.0)),
@@ -77,6 +81,7 @@ pub fn call(g: &mut Game, ctx: &RunCtx, name: &str, on: Option<FormId>, args: &[
         mode,
         condition_flags,
         keep_on_load: false,
+        story,
     };
     let d = match name {
         // `seconds udf [runWhen] args…`; 0 seconds runs next frame [documented].
@@ -109,14 +114,25 @@ pub fn call_next_frame(g: &mut Game, func: XVal, on: Option<FormId>, args: Vec<X
     for a in &args {
         g.ext.retain(a);
     }
-    g.delayed.push(Delayed { when: When::AfterFrames(1), func, on, args, mode: 1, condition_flags: false, keep_on_load: false });
+    let story = g.in_story_run();
+    g.delayed.push(Delayed { when: When::AfterFrames(1), func, on, args, mode: 1, condition_flags: false, keep_on_load: false, story });
 }
 
 /// SUP's CallFunctionNextFrame (`crate::nvse_sup4`): `func` on `on` `frames` frames from
 /// now, in menus too [hypothesis: frames pass in menu mode as well]; `keep` outlasts a
 /// load (`Game::take_session`).
 pub fn call_in_frames(g: &mut Game, func: XVal, on: Option<FormId>, frames: u64, keep: bool) {
-    g.delayed.push(Delayed { when: When::AfterFrames(frames), func, on, args: Vec::new(), mode: 1, condition_flags: false, keep_on_load: keep });
+    let story = g.in_story_run();
+    g.delayed.push(Delayed { when: When::AfterFrames(frames), func, on, args: Vec::new(), mode: 1, condition_flags: false, keep_on_load: keep, story });
+}
+
+/// Takes a delayed call's [`Game::story_runs`] back when it ends, also by a panic.
+struct StoryRun<'a, 'g>(&'g mut Game<'a>, bool);
+
+impl Drop for StoryRun<'_, '_> {
+    fn drop(&mut self) {
+        self.0.story_runs -= u32::from(self.1);
+    }
 }
 
 impl Game<'_> {
@@ -209,7 +225,7 @@ impl Game<'_> {
             };
             if run {
                 let args = if to_func { d.args.clone() } else { Vec::new() };
-                self.delayed_run(&d.func, d.on, args, "delayed call");
+                self.delayed_run(&d.func, &d, args, "delayed call");
             }
             if keep {
                 kept.push(d);
@@ -226,12 +242,18 @@ impl Game<'_> {
 
     fn delayed_truth(&mut self, cond: &XVal, d: &Delayed, with_args: bool) -> bool {
         let args = if with_args { d.args.clone() } else { Vec::new() };
-        self.delayed_run(cond, d.on, args, "delayed call's condition").is_some_and(|v| v.truthy())
+        self.delayed_run(cond, d, args, "delayed call's condition").is_some_and(|v| v.truthy())
     }
 
-    fn delayed_run(&mut self, func: &XVal, on: Option<FormId>, args: Vec<XVal>, what: &str) -> Option<XVal> {
+    fn delayed_run(&mut self, func: &XVal, d: &Delayed, args: Vec<XVal>, what: &str) -> Option<XVal> {
+        let on = d.on;
         let ctx = RunCtx { self_ref: on, ..RunCtx::default() };
-        match self.run_function(func, on.map(|f| Value::Ref(f.0)), args, None, ctx) {
+        self.story_runs += u32::from(d.story);
+        let ran = {
+            let run = StoryRun(self, d.story);
+            run.0.run_function(func, on.map(|f| Value::Ref(f.0)), args, None, ctx)
+        };
+        match ran {
             Ok(v) => Some(v),
             Err(error) => {
                 let unit = match self.callable_label(func) {

@@ -297,7 +297,7 @@ pub fn get_item_count(g: &mut Game, ctx: &Ctx, a: &Args) -> Result<Value, String
 /// player with RemoveAllItems and each card's OnAdd runs AddCardToPlayer, caravan.md §2].
 pub fn remove_all_items(g: &mut Game, ctx: &Ctx, a: &Args) -> Result<Value, String> {
     let to_player = a.opt_form(0) == Some(FormId::PLAYER_REF);
-    no_hand_out(g, to_player, |g| story_items(g, ctx, |g| remove_all_items_now(g, ctx, a)))
+    no_hand_out(g, to_player, |g| g.watch_items(&ctx.unit, g.all_changed_by(&ctx.unit, ctx.quest), |g| remove_all_items_now(g, ctx, a)))
 }
 
 /// Co-op: a container that gives the player everything it holds (a checkpoint giving the
@@ -555,6 +555,10 @@ pub fn remove_me(g: &mut Game, ctx: &Ctx, a: &Args) -> Result<Value, String> {
     let Some(key @ InstKey::Item { holder, item }) = ctx.inst else {
         return Err("RemoveMe outside the script of an inventory item".into());
     };
+    story_items(g, ctx, |g| remove_me_now(g, key, holder, item, a))
+}
+
+fn remove_me_now(g: &mut Game, key: InstKey, holder: FormId, item: FormId, a: &Args) -> Result<Value, String> {
     let n = g.world.remove_item(holder, item, 1).map_err(|e| e.to_string())?;
     if n > 0 {
         g.emit(EventKind::ItemRemoved { from: holder, item, count: n, silent: true });
@@ -627,7 +631,11 @@ pub fn form_type_code(sig: &[u8; 4]) -> Option<i32> {
 /// the retain flag, otherwise the owner is cleared); without one they are destroyed.
 pub fn remove_all_typed_items(g: &mut Game, ctx: &Ctx, a: &Args) -> Result<Value, String> {
     let to_player = a.opt_form(0) == Some(FormId::PLAYER_REF);
-    no_hand_out(g, to_player, |g| story_items(g, ctx, |g| remove_all_typed_items_now(g, ctx, a)))
+    // Items of one type that go nowhere are used up, as with RemoveItem: a mod that turns them
+    // into parts keeps the parts [design].
+    let used_up = a.opt_form(0).is_none() && a.num(3).is_ok_and(|code| code >= 0.0);
+    let by = if used_up { g.changed_by(&ctx.unit, ctx.quest) } else { g.all_changed_by(&ctx.unit, ctx.quest) };
+    no_hand_out(g, to_player, |g| g.watch_items(&ctx.unit, by, |g| remove_all_typed_items_now(g, ctx, a)))
 }
 
 /// Co-op: what a guest's game may not move. A checkpoint's typed hand-over is the guest's
@@ -934,22 +942,11 @@ pub fn add_item_to_leveled_list(g: &mut Game, _ctx: &Ctx, a: &Args) -> Result<Va
     none()
 }
 
-/// Run an item call, recording what it changed of the player's items as the host's story
-/// when it counts (`crate::coop_story`).
+/// Run an item call, keeping what it changed of the player's items as the host's story's or
+/// as a co-op guest's own (`crate::coop_story`).
 fn story_items(g: &mut Game, ctx: &Ctx, f: impl FnOnce(&mut Game) -> Result<Value, String>) -> Result<Value, String> {
-    // Any call may change the player's items (`container.RemoveAllItems player` gives
-    // to it), so every one is watched while the story counts.
-    if !g.story_counts(ctx) {
-        return f(g);
-    }
-    let before = crate::coop_story::player_groups(g);
-    let r = f(g);
-    let after = crate::coop_story::player_groups(g);
-    if before != after {
-        g.coop_story.record_items(&before, &after);
-        tracing::info!("co-op story: {} changed the player's items: {} kinds now recorded", ctx.unit, g.coop_story.items.len());
-    }
-    r
+    let by = g.changed_by(&ctx.unit, ctx.quest);
+    g.watch_items(&ctx.unit, by, f)
 }
 
 #[cfg(test)]

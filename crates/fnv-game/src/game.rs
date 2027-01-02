@@ -235,15 +235,17 @@ impl Drop for MenuBudgetDepthGuard<'_, '_> {
     }
 }
 
-/// Balances [`Game::depth`], [`Game::open_run`]/[`Game::close_run`], and deferred death
-/// flushing on scope exit or panic unwind.
-struct ExecRunGuard<'a, 'g>(&'g mut Game<'a>);
+/// Balances [`Game::depth`], [`Game::open_run`]/[`Game::close_run`], [`Game::story_runs`]
+/// (`story`, [`Game::runs_as_story`]), and deferred death flushing on scope exit or panic
+/// unwind.
+struct ExecRunGuard<'a, 'g>(&'g mut Game<'a>, bool);
 
 impl<'a, 'g> ExecRunGuard<'a, 'g> {
-    fn enter(game: &'g mut Game<'a>) -> Self {
+    fn enter(game: &'g mut Game<'a>, story: bool) -> Self {
         game.depth += 1;
+        game.story_runs += u32::from(story);
         game.open_run();
-        Self(game)
+        Self(game, story)
     }
 }
 
@@ -263,6 +265,7 @@ impl std::ops::DerefMut for ExecRunGuard<'_, '_> {
 impl Drop for ExecRunGuard<'_, '_> {
     fn drop(&mut self) {
         self.0.close_run();
+        self.0.story_runs -= u32::from(self.1);
         self.0.depth = self.0.depth.saturating_sub(1);
         if self.0.depth == 0 && !std::thread::panicking() {
             self.0.run_deferred_deaths();
@@ -270,23 +273,26 @@ impl Drop for ExecRunGuard<'_, '_> {
     }
 }
 
-/// Balances [`Game::udf`] frame push/pop and [`Game::open_run`]/[`Game::close_run`] on
-/// scope exit or panic unwind.
+/// Balances [`Game::udf`] frame push/pop, [`Game::open_run`]/[`Game::close_run`] and
+/// [`Game::story_runs`] (`story`, [`Game::runs_as_story`]) on scope exit or panic unwind.
 struct FunctionRunGuard<'a, 'g> {
     game: &'g mut Game<'a>,
     done: bool,
+    story: bool,
 }
 
 impl<'a, 'g> FunctionRunGuard<'a, 'g> {
-    fn enter(game: &'g mut Game<'a>, frame: UdfFrame) -> Self {
+    fn enter(game: &'g mut Game<'a>, frame: UdfFrame, story: bool) -> Self {
         game.udf.push(frame);
+        game.story_runs += u32::from(story);
         game.open_run();
-        Self { game, done: false }
+        Self { game, done: false, story }
     }
 
     fn finish(mut self) -> Option<UdfFrame> {
         self.done = true;
         self.game.close_run();
+        self.game.story_runs -= u32::from(self.story);
         self.game.udf.pop()
     }
 }
@@ -308,6 +314,7 @@ impl Drop for FunctionRunGuard<'_, '_> {
     fn drop(&mut self) {
         if !self.done {
             self.game.close_run();
+            self.game.story_runs -= u32::from(self.story);
             self.game.udf.pop();
         }
     }
@@ -1938,27 +1945,43 @@ pub const OFFICIAL_MASTERS: [&str; 10] = [
     "TribalPack.esm",
 ];
 
+/// Fallout 3's masters, which a load order with the Capital Wasteland has beside New
+/// Vegas' [observed: the file names of a Tale of Two Wastelands load order].
+pub const FALLOUT3_MASTERS: [&str; 6] = ["Fallout3.esm", "Anchorage.esm", "ThePitt.esm", "BrokenSteel.esm", "PointLookout.esm", "Zeta.esm"];
+
 /// The load-order indices of the official masters among `load_order` (file names, any
 /// case; a plugin's index is its place in the order, the top byte of its form IDs):
 /// [`Game::story_plugins`].
 pub fn story_plugins_of<S: AsRef<str>>(load_order: &[S]) -> Vec<u8> {
-    load_order
-        .iter()
-        .enumerate()
-        .filter(|(i, p)| *i < 0xFF && OFFICIAL_MASTERS.iter().any(|m| p.as_ref().eq_ignore_ascii_case(m)))
-        .map(|(i, _)| i as u8)
-        .collect()
+    indices_of(load_order, |p| OFFICIAL_MASTERS.iter().any(|m| p.eq_ignore_ascii_case(m)))
+}
+
+/// The load-order indices whose scripts are the story's, not a mod's, in what they do to a
+/// co-op guest's player ([`Game::story_scripts`]): both games' masters.
+pub fn story_scripts_of<S: AsRef<str>>(load_order: &[S]) -> Vec<u8> {
+    indices_of(load_order, |p| OFFICIAL_MASTERS.iter().chain(&FALLOUT3_MASTERS).any(|m| p.eq_ignore_ascii_case(m)))
+}
+
+fn indices_of<S: AsRef<str>>(load_order: &[S], is: impl Fn(&str) -> bool) -> Vec<u8> {
+    load_order.iter().enumerate().filter(|(i, p)| *i < 0xFF && is(p.as_ref())).map(|(i, _)| i as u8).collect()
 }
 
 #[cfg(test)]
 mod story_plugin_tests {
-    use super::story_plugins_of;
+    use super::{story_plugins_of, story_scripts_of};
 
     #[test]
     fn the_official_masters_are_the_story_and_mods_are_not() {
         let order = ["FalloutNV.esm", "DeadMoney.esm", "SomeMod.esm", "caravanpack.esm", "gunrunnersarsenal.esm", "YUP.esm"];
         assert_eq!(story_plugins_of(&order), vec![0, 1, 3, 4]);
         assert!(story_plugins_of::<&str>(&[]).is_empty());
+    }
+
+    #[test]
+    fn the_scripts_of_both_games_masters_are_the_story() {
+        let order = ["FalloutNV.esm", "fallout3.esm", "Zeta.esm", "TaleOfTwoWastelands.esm", "SomeMod.esp"];
+        assert_eq!(story_scripts_of(&order), vec![0, 1, 2]);
+        assert_eq!(story_plugins_of(&order), vec![0]);
     }
 }
 
@@ -3562,6 +3585,11 @@ pub struct Game<'a> {
     /// (`crate::coop_quest_tools`), whose changes to the player are the guest's own, not the
     /// host's story (`crate::coop_story`).
     pub guest_service: u32,
+    /// A co-op guest's: how many of the script runs now on the stack are the story's
+    /// ([`Game::runs_as_story`], `crate::coop_story`). Not saved.
+    pub(crate) story_runs: u32,
+    /// The load-order indices whose scripts are the story's ([`story_scripts_of`]).
+    pub(crate) story_scripts: Vec<u8>,
     /// The doctors of the load order, found once (`crate::coop_services`).
     pub(crate) coop_services: std::sync::OnceLock<crate::coop_services::Services>,
     /// The control groups whose lock a story script set (a quest's script or stage, a
@@ -5665,6 +5693,8 @@ impl<'a> Game<'a> {
             coop_questlines_cache: std::sync::OnceLock::new(),
             guest_own_refs: BTreeMap::new(),
             guest_service: 0,
+            story_runs: 0,
+            story_scripts: story_scripts_of(&data.load_order),
             coop_services: std::sync::OnceLock::new(),
             story_locked: [false; 7],
             script_worn: BTreeMap::new(),
@@ -6661,7 +6691,8 @@ impl<'a> Game<'a> {
             self.emit(EventKind::ScriptError { unit: unit.key(), error: format!("nesting deeper than {MAX_DEPTH}") });
             return (false, None);
         }
-        let mut guard = ExecRunGuard::enter(self);
+        let story = self.runs_as_story(unit, &locals, ctx.quest);
+        let mut guard = ExecRunGuard::enter(self, story);
         let opts = guard.script_opts();
         let data = guard.data;
         let table = &data.table;
@@ -6685,6 +6716,32 @@ impl<'a> Game<'a> {
                 (stopped, None)
             }
         }
+    }
+
+    /// Whether a run of `unit` is the story's in what it does to a co-op guest's player
+    /// (`crate::coop_story`): a quest's, a challenge's, or one of an official master's
+    /// scripts. Never a carried item's, an effect's or an ammunition's: those go with the
+    /// character, as the item and the effect do. A script compiled while the game runs is no
+    /// master's: its form is 0 or lies above every plugin's ([`COMPILED_BASE`]).
+    fn runs_as_story(&self, unit: &Compiled, locals: &Locals, quest: Option<FormId>) -> bool {
+        if !self.coop_guest {
+            return false;
+        }
+        quest.is_some()
+            || match locals {
+                Locals::Instance(InstKey::Quest { .. } | InstKey::Challenge { .. }) => true,
+                Locals::Instance(InstKey::Item { .. } | InstKey::Effect { .. } | InstKey::AmmoImpact { .. }) => false,
+                _ => {
+                    let form = unit.unit.owner.form();
+                    form != 0 && self.story_scripts.contains(&((form >> 24) as u8))
+                }
+            }
+    }
+
+    /// Whether the script running now is the story's in what it does to a co-op guest's
+    /// player; a service the guest asked for is not ([`Game::guest_service`]).
+    pub(crate) fn in_story_run(&self) -> bool {
+        self.story_runs > 0 && self.guest_service == 0
     }
 
     /// Run `body`, a part of quest script `unit`, as quest instance `key`
@@ -7006,7 +7063,7 @@ impl<'a> Game<'a> {
         let mut opts = budget.opts();
         opts.strict = true;
         let result = {
-            let mut run = ExecRunGuard::enter(&mut budget);
+            let mut run = ExecRunGuard::enter(&mut budget, false);
             let mut ex = Exec::new(&mut run, unit, Locals::Console, ctx, None).profiled();
             Vm::new(&data.table, &mut ex, opts).run_capturing_last(&unit.program.top).map_err(|e| e.to_string())
         };
@@ -7299,7 +7356,7 @@ impl<'a> Game<'a> {
         let mut budget = MenuBudgetDepthGuard::suspend(self);
         let data = budget.data;
         let opts = budget.opts();
-        let mut run = FunctionRunGuard::enter(&mut budget, UdfFrame { value: None, caller: None, shared_capture: None });
+        let mut run = FunctionRunGuard::enter(&mut budget, UdfFrame { value: None, caller: None, shared_capture: None }, false);
         let seconds = Some(run.stateless_udf_seconds());
         let mut ex = Exec::new(&mut run, unit, Locals::Temp(BTreeMap::new()), ctx, seconds).profiled();
         // A function a plugin runs. Every capture of one had no calling object: with one it
@@ -7806,7 +7863,8 @@ impl<'a> Game<'a> {
             _ => (None, None),
         };
         let caller_called = std::mem::take(&mut self.caller_called);
-        let mut guard = FunctionRunGuard::enter(self, UdfFrame { value: None, caller, shared_capture });
+        let story = self.runs_as_story(unit, &locals, ctx.quest);
+        let mut guard = FunctionRunGuard::enter(self, UdfFrame { value: None, caller, shared_capture }, story);
         let ctx = RunCtx { self_ref, ..ctx };
         let mut ex = Exec::new(&mut guard, unit, locals, ctx, seconds).profiled();
         // After its caller's call on a reference a function goes on in the original
@@ -15249,7 +15307,10 @@ impl Host for Exec<'_, '_> {
             }
         }
         let timed = self.game.sr.is_running().then(std::time::Instant::now);
-        let out = (crate::ext_calls::EXTENDER.call)(self.game, &ctx, name, on, args);
+        // What it does to a co-op guest's items is kept as AddItem's and RemoveItem's is.
+        let key = self.unit.shared_key();
+        let by = self.game.changed_by_extender(name, key, ctx.quest);
+        let out = self.game.watch_items(key, by, |g| (crate::ext_calls::EXTENDER.call)(g, &ctx, name, on, args));
         if let Some(t) = timed {
             let e = self.game.sr.call_times.entry(name.to_ascii_lowercase()).or_default();
             e.0 += 1;

@@ -24,6 +24,8 @@ NVForever's own design: the original has one player [design]. Companion to
    What the quest took back in the session (`crate::coop_loans`) is off the record already.
 5. **Not claimed means taken back, even if used.** What the guest used up in the session
    (rounds fired) is not given back; of the rest, up to the handed count is taken [design].
+   What a script of the guest's own items or mods used up comes off that count first
+   (docs/design/coop-save.md §5, #11358) [design].
    Which units: those most like the handed ones first, so the guest's own modded or worn copy
    is not taken for the handed one nor taken off (#9521) [design].
 6. **The guest is told** which items a save left out, once per item and visit

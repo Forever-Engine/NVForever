@@ -5,6 +5,7 @@
 //! (docs/spec-notes/aid-items.md); shaders and sounds are Layer 6.
 
 use super::{none, yes, Args, Ctx};
+use crate::coop_story::ChangedBy;
 use crate::game::{Game, InstKey, event, menus};
 use fnv_script::vm::Value;
 use fnv_sim::FormId;
@@ -60,8 +61,7 @@ pub fn add_spell(g: &mut Game, ctx: &Ctx, a: &Args) -> Result<Value, String> {
         x.dispelled.retain(|&d| d != s);
         x.removed_spells.retain(|&d| d != s);
     }
-    if r == FormId::PLAYER_REF && g.story_counts(ctx) && !g.extra.get(&r).is_some_and(|x| x.spells.contains(&s)) {
-        g.coop_story.record_spell(s, true);
+    if r == FormId::PLAYER_REF && !g.extra.get(&r).is_some_and(|x| x.spells.contains(&s)) && note_script_spell(g, ctx, s, true) {
         tracing::info!("co-op story: {} gave the player spell {}", ctx.unit, g.data.name(s));
     }
     g.add_spell(r, s);
@@ -94,10 +94,21 @@ pub fn remove_spell(g: &mut Game, ctx: &Ctx, a: &Args) -> Result<Value, String> 
     Ok(Value::Num(if g.data.sig(g.unclone(s)) == Some(*b"SPEL") { 1.0 } else { 0.0 }))
 }
 
+/// Keep that a script adds (`added`) or removes the player's spell `s`, as the host's story's
+/// or as a co-op guest's own (`crate::coop_story`). Whether it is the story's.
+fn note_script_spell(g: &mut Game, ctx: &Ctx, s: FormId, added: bool) -> bool {
+    let by = g.changed_by(&ctx.unit, ctx.quest);
+    match by {
+        ChangedBy::Story => g.coop_story.record_spell(s, added),
+        ChangedBy::Own => g.coop_story.own_spell(s, added),
+        ChangedBy::Free | ChangedBy::OwnAll => {}
+    }
+    by == ChangedBy::Story
+}
+
 /// Take spell `s` out of `r`'s spell list and end its effects, but a worn item's.
 fn take_spell(g: &mut Game, ctx: &Ctx, r: FormId, s: FormId) {
-    if r == FormId::PLAYER_REF && g.story_counts(ctx) && g.extra.get(&r).is_some_and(|x| x.spells.contains(&s)) {
-        g.coop_story.record_spell(s, false);
+    if r == FormId::PLAYER_REF && g.extra.get(&r).is_some_and(|x| x.spells.contains(&s)) && note_script_spell(g, ctx, s, false) {
         tracing::info!("co-op story: {} took spell {} from the player", ctx.unit, g.data.name(s));
     }
     if let Some(e) = g.extra.get_mut(&r) {
