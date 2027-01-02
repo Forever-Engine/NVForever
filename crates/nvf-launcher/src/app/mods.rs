@@ -4,6 +4,7 @@
 mod compat;
 mod compat_tab;
 mod filters;
+mod ini_tweaks;
 mod install;
 mod jobs;
 mod list;
