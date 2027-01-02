@@ -871,7 +871,7 @@ fn register_display(app: &mut App) {
             key: "panini-projection",
             group: GROUP_PICTURE,
             label: "Panini projection",
-            note: "Reduces ultrawide peripheral stretching on 21:9 and 32:9 screens while keeping vertical lines straight. Off uses standard perspective.",
+            note: "Reduces ultrawide stretching with straight verticals; the middle looks closer and the top and bottom are trimmed. Off uses standard perspective.",
             switches: "",
             get: |w| w.resource::<crate::panini::PaniniSettings>().enabled,
             set: |w, on| w.resource_mut::<crate::panini::PaniniSettings>().enabled = on,

@@ -18,8 +18,9 @@
 //!
 //! Applied in `imagespace.wesl` only to the 3D world view (never HUD/UI menus), and
 //! automatically bypassed in the character creator studio, weapon scopes, V.A.T.S.
-//! targeting, real terminal screens, and while the Pip-Boy menu is raised so 2D overlays
-//! and 3D cursor raycasts stay pixel-aligned.
+//! targeting, real terminal screens, while the Pip-Boy menu is raised, while the console
+//! or in-game editor is open, and during minigame tables (darts, pool, poker, etc.) so 2D
+//! overlays and 3D cursor raycasts stay pixel-aligned.
 
 use bevy::prelude::*;
 use nvf_play::panini::PaniniWarp;
@@ -82,6 +83,24 @@ pub fn effective_strength(
     (base * (1.0 - pip)).clamp(0.0, 1.0)
 }
 
+/// Effective Panini strength `d` (`0.0..=1.0`) for the current frame, also returning
+/// `0.0` while an exact-pointer overlay is active (open console, in-game editor, or
+/// minigame table such as darts, pool, or poker) [design].
+pub fn effective_strength_with_overlays(
+    settings: PaniniSettings,
+    in_studio: bool,
+    pipboy_ease: f32,
+    terminal_world_screen: bool,
+    scoped: bool,
+    vats_marking: bool,
+    exact_overlay_open: bool,
+) -> f32 {
+    if exact_overlay_open {
+        return 0.0;
+    }
+    effective_strength(settings, in_studio, pipboy_ease, terminal_world_screen, scoped, vats_marking)
+}
+
 /// Packs analytical Panini projection parameters for `ImageSpaceGrade::panini` [design]:
 /// - `x`: compression distance `d` (`0.0` = inactive no-op, up to `1.0`)
 /// - `y`: `tan(hfov / 2) / scale`
@@ -139,6 +158,9 @@ fn update_panini(
     world_screen: Option<Res<nvf_play::terminal::WorldScreen>>,
     scope: Option<Res<nvf_play::aim_zoom::Scope>>,
     vats: Option<Res<nvf_play::vats_mode::VatsMode>>,
+    console: Option<Res<nvf_play::console::Console>>,
+    editor: Option<Res<nvf_play::editor::Editor>>,
+    minigames: Option<Res<nvf_play::minigame_hooks::MinigameState>>,
     mut cams: Query<(Entity, &Projection, &mut crate::imagespace::ImageSpaceGrade, Option<&mut PaniniWarp>)>,
 ) {
     let in_studio = creator.as_deref().is_some_and(nvf_play::creator::CreatorMenu::in_studio);
@@ -151,7 +173,18 @@ fn update_panini(
     let vats_marking = vats
         .as_deref()
         .is_some_and(|v| v.phase == nvf_play::vats_mode::Phase::Marking);
-    let d = effective_strength(*settings, in_studio, pipboy, terminal, scoped, vats_marking);
+    let exact_overlay_open = console.as_deref().is_some_and(|c| c.open)
+        || editor.as_deref().is_some_and(|e| e.on)
+        || minigames.as_deref().is_some_and(|m| m.table_open || m.poker_open);
+    let d = effective_strength_with_overlays(
+        *settings,
+        in_studio,
+        pipboy,
+        terminal,
+        scoped,
+        vats_marking,
+        exact_overlay_open,
+    );
     for (entity, projection, mut grade, warp) in &mut cams {
         let want = match projection {
             Projection::Perspective(p) if d > 0.0 => uniform_params(p.fov, p.aspect_ratio, d),
@@ -416,6 +449,44 @@ mod tests {
 
         // Returning to Off restores Panini, then disabling the setting returns to Vec4::ZERO.
         app.world_mut().resource_mut::<nvf_play::vats_mode::VatsMode>().phase = nvf_play::vats_mode::Phase::Off;
+        app.update();
+        assert_eq!(app.world().get::<ImageSpaceGrade>(cam).unwrap().panini, expected);
+        assert_eq!(app.world().get::<PaniniWarp>(cam).unwrap().0, expected);
+
+        // Open console bypasses Panini cleanly.
+        app.init_resource::<nvf_play::console::Console>();
+        app.world_mut().resource_mut::<nvf_play::console::Console>().open = true;
+        app.update();
+        assert_eq!(app.world().get::<ImageSpaceGrade>(cam).unwrap().panini, Vec4::ZERO);
+        assert_eq!(app.world().get::<PaniniWarp>(cam).unwrap().0, Vec4::ZERO);
+        app.world_mut().resource_mut::<nvf_play::console::Console>().open = false;
+        app.update();
+        assert_eq!(app.world().get::<ImageSpaceGrade>(cam).unwrap().panini, expected);
+        assert_eq!(app.world().get::<PaniniWarp>(cam).unwrap().0, expected);
+
+        // In-game editor bypasses Panini cleanly.
+        app.init_resource::<nvf_play::editor::Editor>();
+        app.world_mut().resource_mut::<nvf_play::editor::Editor>().on = true;
+        app.update();
+        assert_eq!(app.world().get::<ImageSpaceGrade>(cam).unwrap().panini, Vec4::ZERO);
+        assert_eq!(app.world().get::<PaniniWarp>(cam).unwrap().0, Vec4::ZERO);
+        app.world_mut().resource_mut::<nvf_play::editor::Editor>().on = false;
+        app.update();
+        assert_eq!(app.world().get::<ImageSpaceGrade>(cam).unwrap().panini, expected);
+        assert_eq!(app.world().get::<PaniniWarp>(cam).unwrap().0, expected);
+
+        // Minigame tables (darts, pool, poker, etc.) bypass Panini cleanly.
+        app.init_resource::<nvf_play::minigame_hooks::MinigameState>();
+        app.world_mut().resource_mut::<nvf_play::minigame_hooks::MinigameState>().table_open = true;
+        app.update();
+        assert_eq!(app.world().get::<ImageSpaceGrade>(cam).unwrap().panini, Vec4::ZERO);
+        assert_eq!(app.world().get::<PaniniWarp>(cam).unwrap().0, Vec4::ZERO);
+        app.world_mut().resource_mut::<nvf_play::minigame_hooks::MinigameState>().table_open = false;
+        app.world_mut().resource_mut::<nvf_play::minigame_hooks::MinigameState>().poker_open = true;
+        app.update();
+        assert_eq!(app.world().get::<ImageSpaceGrade>(cam).unwrap().panini, Vec4::ZERO);
+        assert_eq!(app.world().get::<PaniniWarp>(cam).unwrap().0, Vec4::ZERO);
+        app.world_mut().resource_mut::<nvf_play::minigame_hooks::MinigameState>().poker_open = false;
         app.update();
         assert_eq!(app.world().get::<ImageSpaceGrade>(cam).unwrap().panini, expected);
         assert_eq!(app.world().get::<PaniniWarp>(cam).unwrap().0, expected);

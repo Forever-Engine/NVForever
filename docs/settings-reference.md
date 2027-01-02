@@ -642,15 +642,17 @@ The [Android settings supplement](settings-reference-android.md) covers the mobi
 
 ### `panini-projection`: Panini projection
 
-- On the page: Reduces ultrawide peripheral stretching on 21:9 and 32:9 screens while keeping
-  vertical lines straight. Off uses standard perspective.
+- On the page: Reduces ultrawide stretching with straight verticals; the middle looks closer
+  and the top and bottom are trimmed. Off uses standard perspective.
 - In full: Off by default (standard rectilinear perspective with zero overhead). When on,
   applies analytical stereographic cylindrical (Panini) projection to the 3D world view,
   compressing peripheral horizontal stretching at wide aspect ratios while keeping vertical
   lines straight and fitting the full horizontal field of view inside the frame with no
-  out-of-bounds sampling. HUD, menus, the character creator studio, weapon scopes, V.A.T.S.
-  targeting, real terminal screens, and the raised Pip-Boy menu stay in standard perspective.
-  Not in the original.
+  out-of-bounds sampling. The middle of the view looks closer and the top and bottom edges
+  are trimmed compared with standard perspective. HUD, menus, the character creator studio,
+  weapon scopes, V.A.T.S. targeting, real terminal screens, the raised Pip-Boy menu, the
+  open console, the in-game editor, and minigame tables (including darts, pool, and poker)
+  stay in standard perspective. Not in the original.
 - Registered in `engine/nvforever/src/platform_rows.rs`
 
 ### `panini-strength`: Panini projection strength
