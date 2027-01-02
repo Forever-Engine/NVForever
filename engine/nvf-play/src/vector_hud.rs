@@ -29,7 +29,7 @@
 //!   indicator and the breath meter's ticks (`crate::hud_breath`, which draws its word in
 //!   the sharp font), and the VATS screen's brackets, queue divider and arrows
 //!   ([`VatsDecoration`], drawn by `crate::tiles::draw`). The Vault Boy pictures and the item
-//!   icons stay the game's.
+//!   icons stay the game's, except the Sharp-mode Ammo Swap icon ([`Decoration::AmmoSwap`]).
 //! - **Drawn at the screen's own pixels**: each shape is drawn on the CPU into an image as
 //!   many pixels across as its box covers on the screen ([`hud_scale`]), sampled texel for
 //!   pixel, its design pixels laid on the screen's by one rule ([`Pen`]): an edge at
