@@ -459,31 +459,35 @@ pub(in crate::app) fn merge_ini_tweaks(
     output
 }
 
-fn has_generated_header(path: &Path) -> std::io::Result<bool> {
+fn is_hand_edited(path: &Path) -> std::io::Result<bool> {
     use std::io::Read;
 
+    const LIMIT: usize = 4096;
     let file = fs::File::open(path)?;
-    let metadata = file.metadata()?;
-    if !metadata.is_file() {
-        return Ok(false);
+    if !file.metadata()?.is_file() {
+        return Ok(true);
     }
-    let mut prefix = Vec::new();
-    file.take(4096).read_to_end(&mut prefix)?;
-    let Ok(text) = std::str::from_utf8(&prefix) else {
-        return Ok(false);
-    };
-    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
-    for line in text.split_inclusive('\n') {
-        if line.trim().is_empty() {
-            continue;
+    // One extra byte distinguishes a header ending at EOF from a truncated line.
+    let mut buf = Vec::new();
+    file.take((LIMIT + 1) as u64).read_to_end(&mut buf)?;
+    let truncated = buf.len() > LIMIT;
+    let prefix = &buf[..buf.len().min(LIMIT)];
+    let prefix = prefix.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(prefix);
+    for line in prefix.split_inclusive(|&byte| byte == b'\n') {
+        let line = match line.strip_suffix(b"\n") {
+            Some(line) => line,
+            None if truncated => return Ok(true),
+            None => line,
+        };
+        let line = line.strip_suffix(b"\r").unwrap_or(line);
+        let Ok(text) = std::str::from_utf8(line) else {
+            return Ok(true);
+        };
+        if !text.trim().is_empty() {
+            return Ok(text != GENERATED_HEADER);
         }
-        // Only a real EOF can terminate the header without a newline.
-        return Ok(match line.strip_suffix('\n') {
-            Some(line) => line.strip_suffix('\r').unwrap_or(line) == GENERATED_HEADER,
-            None => prefix.len() as u64 == metadata.len() && line == GENERATED_HEADER,
-        });
     }
-    Ok(false)
+    Ok(true)
 }
 
 #[cfg_attr(not(test), expect(dead_code))] // Task 5 connects the launch path.
@@ -516,7 +520,7 @@ pub(in crate::app) fn sync_profile_initweaks(
     }
     let path = profile_dir.join("initweaks.ini");
     let hand_edited = check_not_link_node(&path, false, false)?
-        && !has_generated_header(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+        && is_hand_edited(&path).map_err(|e| format!("{}: {e}", path.display()))?;
     let has_tweaks = !tweaks.is_empty();
     if hand_edited && !force_overwrite_hand_edited {
         return Ok(if has_tweaks { NeedsConfirmHandEdited } else { KeptHandEdited });
@@ -711,9 +715,8 @@ mod tests {
         let dir = test_dir();
         let path = dir.join("initweaks.ini");
         fs::write(dir.join("Fallout.ini"), "").unwrap();
-        let mut invalid = format!("{GENERATED_HEADER}\n").into_bytes();
-        invalid.resize(4096, b' ');
-        invalid[4095] = 0xff;
+        let mut invalid = vec![0xff, b'\n'];
+        invalid.extend_from_slice(GENERATED_HEADER.as_bytes());
         for original in [
             invalid,
             format!("{}{GENERATED_HEADER}\n", "\n".repeat(4097)).into_bytes(),
@@ -726,6 +729,39 @@ mod tests {
         fs::write(&path, GENERATED_HEADER).unwrap();
         assert_eq!(sync_profile_initweaks(&dir, &[], None, false, false), Ok(Written));
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn sync_force_preserves_idle_generated_file_with_split_utf8_body() {
+        let dir = test_dir();
+        let path = dir.join("initweaks.ini");
+        let original = generated_with_split_utf8_body();
+        fs::write(&path, &original).unwrap();
+        assert_eq!(sync_profile_initweaks(&dir, &[], None, false, true), Ok(Skipped));
+        assert_eq!(fs::read(path).unwrap(), original);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn sync_updates_generated_file_with_split_utf8_body_without_confirmation() {
+        let dir = test_dir();
+        let path = dir.join("initweaks.ini");
+        fs::write(&path, generated_with_split_utf8_body()).unwrap();
+        let mods = [dir.join("mod")];
+        fs::create_dir_all(mods[0].join("INI Tweaks")).unwrap();
+        fs::write(mods[0].join("INI Tweaks/a.ini"), "[Display]\nx=3").unwrap();
+        write_enabled_tweaks(&mods[0], &["a.ini".into()], None, false).unwrap();
+        assert_eq!(sync_profile_initweaks(&dir, &mods, None, false, false), Ok(Written));
+        assert_eq!(fs::read_to_string(path).unwrap(), format!("{GENERATED_HEADER}\n[Display]\nx=3\n"));
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    fn generated_with_split_utf8_body() -> Vec<u8> {
+        let mut bytes = format!("{GENERATED_HEADER}\n[Display]\nx=").into_bytes();
+        bytes.resize(4095, b'a');
+        bytes.extend_from_slice("é\n".as_bytes());
+        assert_eq!(&bytes[4095..=4096], &[0xc3, 0xa9]);
+        bytes
     }
 
     #[test]
