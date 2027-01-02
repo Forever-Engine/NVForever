@@ -1,0 +1,14 @@
+[[scenario]]
+name = "combat-wait-at-doorway"
+source = "player report: a group of gunmen all run through the same doorway after a player out of sight, and stand in each other's line of fire (docs/design/combat-ai.md §12.6.4)"
+note = "the seven Powder Gangers of the Bison Steve casino (BisonSteve01) are set on the player (GOD), who stands at a patrol mark among them, then is put at the front door at 10 s, out of sight of most. The nearest go in, the others wait and watch the way in; who waits varies"
+areas = ["combat", "combat-groups"]
+paths = ["engine/nvforever/src/combat_tactics.rs", "engine/nvforever/src/npc_combat.rs", "crates/fnv-game/src/combat_group.rs", "crates/fnv-ai/src/alert.rs"]
+env = { NVF_PLAY_TEST_GOD = "1", NVF_PLAY_TEST_SCRIPT_MENUS = "0.05", NVF_PLAY_TEST_SCRIPT = "3:moveto:player:0x000E3759,4:combat:0x000D7F3D:player,4:combat:0x000D7F3B:player,4:combat:0x000D7F54:player,4:combat:0x000E375C:player,4:combat:0x000E375D:player,4:combat:0x000E375E:player,4:combat:0x00172D3F:player,10:moveto:player:0x000D7023" }
+args = ["--cell", "BisonSteve01", "--play", "--hour", "12", "--no-voice", "--no-messages"]
+run_seconds = 45
+expect = [
+  { re = 'npc combat: .* waits for the player, out of sight, .* and watches the way in', min = 2, label = "gunmen wait for the player out of sight" },
+  { re = 'npc combat: .* opens fire on the player', label = "they fire when they see the player" },
+  { re = 'battle summary: .*?(?P<n>\d+) waits for a target out of sight', range = [2, 1000], label = "waits in the battle summary" },
+]

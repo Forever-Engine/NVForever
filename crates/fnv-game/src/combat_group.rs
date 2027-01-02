@@ -103,6 +103,9 @@ pub enum PostKind {
     Withdraw,
     /// A run out of a live grenade's blast (§17.7).
     Evade,
+    /// Its target out of sight, a place from which it watches the opening its target would
+    /// come through, while others of its group go in (docs/design/combat-ai.md §12.6.4).
+    Hold,
 }
 
 impl PostKind {
@@ -121,6 +124,7 @@ impl PostKind {
             PostKind::Hide => "a hiding place from a target out of reach",
             PostKind::Withdraw => "a move away from a target out of reach",
             PostKind::Evade => "a run from a grenade",
+            PostKind::Hold => "a place to wait for its target",
         }
     }
 }

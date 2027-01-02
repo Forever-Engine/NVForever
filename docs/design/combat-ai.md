@@ -1250,6 +1250,36 @@ owner decision 2026-12-08, #6536; `engine/nvforever/src/npc_diagonal.rs`) [desig
   ship no animation); a side clip's hips turn up to 40° off the target while the chest
   stays on it.
 
+### 12.6.4 Waiting for a target out of sight
+
+Before, every gunman of a group ran after a target it had lost sight of: to a flank place
+(§12.6), which is measured round the target and so lies in the target's own room, or half
+the way to it, again and again (§5). In a building they all came through one doorway and
+stood in each other's line of fire.
+
+Now [design; what the original does here is not measured], once a person with a gun has not
+seen its target for 1.5 s (`HOLD_AFTER`) and has others of its group with guns on the same
+target:
+
+- **The nearest go in** as before: one, or two of four or more (`pushers`), by their
+  distance to where the target was last. One that falls is replaced by the next nearest.
+- **The others wait** (`PostKind::Hold`), each where it can watch the way in: the first
+  point of the walking way from the target's last place to the fighter that it sees
+  (`opening`), at least 192 units away and within its reach. With cover against that point
+  within 512 units (§12.6, `find_cover`) it waits at the cover's edge, else where it is. It
+  takes no flank place meanwhile.
+- **Its patience** is a random 10 to 20 s (`HOLD_PATIENCE`); then it goes in too, for 6 s
+  (`HOLD_ADVANCE`), and may wait again from there: the group comes nearer in turns, and a
+  target that stays hidden is not left alone. One that waits is not sent in for being less
+  than 128 units nearer than another (`HOLD_MARGIN`).
+- Seeing its target ends the wait at once: it fires, takes cover and flanks as before.
+
+Not for the player's teammates, creatures, or one that sees no opening: these do as before.
+
+Log: `npc combat: … waits for …, out of sight, …`, `… waits no more for …`; the battle summary
+counts `waits for a target out of sight`. Smoke `combat-wait-at-doorway` (the seven in the
+Bison Steve's casino).
+
 ### 12.7 Watching fights: the test aids and the summary
 
 - `NVF_PLAY_TEST_SCRIPT=<s>:moveto:<reference>:<marker>[:x:y:z]`: the reference's

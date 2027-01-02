@@ -298,9 +298,103 @@ pub fn threats(shooters: &[(u32, [f32; 3])], target: Threat, feet: [f32; 3]) -> 
     v
 }
 
+/// A gunman with others of its group on its target waits for it once it has not seen it for
+/// this long, seconds [design: as long as it takes to close in on a target it does not see,
+/// `fnv_ai::alert::BLIND_CLOSE_AFTER`, so nobody sets off and turns round].
+pub const HOLD_AFTER: f32 = 1.5;
+/// It waits this long for its target to show itself before it goes in too, seconds [design].
+pub const HOLD_PATIENCE: (f32, f32) = (10.0, 20.0);
+/// Having waited that long it goes in for this long, seconds, then may wait again from where
+/// it got to [design: the group comes nearer in turns, not all at once].
+pub const HOLD_ADVANCE: f32 = 6.0;
+/// One that waits goes in as one of the nearest only when it is nearer than another by this,
+/// game units [design: two about as far take no turns at it].
+pub const HOLD_MARGIN: f32 = 128.0;
+/// It looks for a place within this to wait at, game units [design: near by, or the group
+/// runs about instead of waiting].
+pub const HOLD_RADIUS: f32 = 512.0;
+/// The opening it watches is at least this far from it, game units [design: nearer than
+/// this it stands in the doorway itself, in the way of the others].
+pub const HOLD_MIN_VIEW: f32 = 192.0;
+/// It looks for an opening to watch this often, seconds [design: a path and rays].
+pub const HOLD_RETRY: f32 = 1.0;
+/// How far apart the points of the way in are that it looks at, game units.
+const OPENING_STEP: f32 = 48.0;
+/// How many of them at most.
+const OPENING_LOOKS: usize = 48;
+
+/// A gunman waiting for a target out of sight to come to it (docs/design/combat-ai.md
+/// §12.6.4).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Hold {
+    /// Whom it waits for.
+    pub target: u32,
+    /// Where it waits.
+    pub at: [f32; 3],
+    /// Until when (clock).
+    pub until: f32,
+}
+
+/// How many of `gunmen` on one target go in after it once it is out of sight [design: one,
+/// of four or more two].
+pub fn pushers(gunmen: usize) -> usize {
+    if gunmen >= 4 { 2 } else { 1 }
+}
+
+/// Whether the fighter `me` is one of those that go in: one of the [`pushers`] nearest the
+/// place `at` where the target was last, of the `group`'s gunmen (`me` among them). One
+/// that is `waiting` counts as [`HOLD_MARGIN`] farther.
+pub fn goes_in(me: u32, waiting: bool, group: &[(u32, [f32; 3])], at: [f32; 3]) -> bool {
+    let Some(mine) = group.iter().find(|(k, _)| *k == me).map(|(_, p)| flat(*p, at)) else { return true };
+    let mine = mine + if waiting { HOLD_MARGIN } else { 0.0 };
+    let nearer = group.iter().filter(|(k, p)| *k != me && flat(*p, at).total_cmp(&mine).then(k.cmp(&me)).is_lt()).count();
+    nearer < pushers(group.len())
+}
+
+/// The opening a target at the end of `way` would come through to a fighter at its start:
+/// the first point of the way, from the target's end, that the fighter `sees`. `None` when
+/// it sees none at least [`HOLD_MIN_VIEW`] away.
+pub fn opening(way: &[[f32; 3]], mut sees: impl FnMut([f32; 3]) -> bool) -> Option<[f32; 3]> {
+    let start = *way.first()?;
+    let mut looks = 0;
+    for w in way.windows(2).rev() {
+        let (a, b) = (w[1], w[0]);
+        let n = (flat(a, b) / OPENING_STEP).ceil().max(1.0) as usize;
+        for i in 0..n {
+            let t = i as f32 / n as f32;
+            let p = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
+            if flat(p, start) < HOLD_MIN_VIEW || looks == OPENING_LOOKS {
+                return None;
+            }
+            looks += 1;
+            if sees(p) {
+                return Some(p);
+            }
+        }
+    }
+    None
+}
+
+/// The [`opening`] a fighter at `feet`, its eyes `eye` above them, can watch for a target
+/// last at `lost_at`: a point `chest` above the ground on the walking way between them.
+pub fn watched(nav: &NavGraph, mut phys: Option<&mut PhysState>, space: Space, feet: [f32; 3], lost_at: [f32; 3], eye: f32, chest: f32) -> Option<[f32; 3]> {
+    let params = fnv_nav::PathParams { doors: false, max_expanded: 4_000, ..Default::default() };
+    let way = nav.find_path(fnv_nav::Place { space, pos: feet }, fnv_nav::Place { space, pos: lost_at }, &params).ok()?;
+    let eyes = [feet[0], feet[1], feet[2] + eye];
+    let p = opening(&way.legs.first()?.points, |p| crate::detection::clear_sight(phys.as_deref_mut(), eyes, [p[0], p[1], p[2] + chest]))?;
+    Some([p[0], p[1], p[2] + chest])
+}
+
 /// One fighter's tactics.
 #[derive(Debug, Clone, Default)]
 pub struct Tactic {
+    /// Seconds it has not seen its target.
+    pub unseen_for: f32,
+    /// Where it waits for it ([`Hold`]); seconds to the next look for an opening to watch;
+    /// until when (clock) it goes in, having waited long enough ([`HOLD_ADVANCE`]).
+    pub hold: Option<Hold>,
+    pub hold_in: f32,
+    pub advance_until: f32,
     /// Uses cover for the current 10 seconds; seconds to the next roll; to the next
     /// search for cover.
     pub use_cover: bool,
@@ -747,6 +841,8 @@ pub struct Battle {
     pub cover_from_shooter: usize,
     pub peeks: usize,
     pub flanks: usize,
+    /// Gunmen that waited for a target out of sight (§12.6.4).
+    pub holds: usize,
     pub sidesteps: usize,
     pub back_offs: usize,
     /// Times a fighter stood and fired where another would have stepped back
@@ -895,7 +991,7 @@ fn report(mut exit: MessageReader<AppExit>, battle: Res<Battle>) {
         None => "still going at exit".to_string(),
     };
     info!(
-        "battle summary: {} sides, {actors} actors; {}; {} flights ({} by a door, {} to cover, {} away; {} cornered), {} confidence boosts, {} back to the fight; {} cover taken ({} from a gunman firing at it), {} peeks out of it; {} flank posts, {} steps aside, {} steps back, {} stood instead, {} shots held for someone in the line of fire; {} held for a wall ({} steps aside, {} clear again); {} alarms, {} not sent; {} complete searches; {} fights started by a hit between actors; first fighter at {first:.1} s, {resolved}; cover spots: {} with room, {} moved to have room, {} without room; cover searches: {} ({} edges: {} out of range ({} near the target, {} beyond reach, {} near the one hidden from), {} taken, {} seen from behind, {} without a peek)",
+        "battle summary: {} sides, {actors} actors; {}; {} flights ({} by a door, {} to cover, {} away; {} cornered), {} confidence boosts, {} back to the fight; {} cover taken ({} from a gunman firing at it), {} peeks out of it; {} flank posts, {} waits for a target out of sight, {} steps aside, {} steps back, {} stood instead, {} shots held for someone in the line of fire; {} held for a wall ({} steps aside, {} clear again); {} alarms, {} not sent; {} complete searches; {} fights started by a hit between actors; first fighter at {first:.1} s, {resolved}; cover spots: {} with room, {} moved to have room, {} without room; cover searches: {} ({} edges: {} out of range ({} near the target, {} beyond reach, {} near the one hidden from), {} taken, {} seen from behind, {} without a peek)",
         b.sides.len(),
         b.line(),
         b.flights.iter().sum::<usize>(),
@@ -909,6 +1005,7 @@ fn report(mut exit: MessageReader<AppExit>, battle: Res<Battle>) {
         b.cover_from_shooter,
         b.peeks,
         b.flanks,
+        b.holds,
         b.sidesteps,
         b.back_offs,
         b.stands,
@@ -1175,6 +1272,33 @@ mod tests {
         // A kerb 20 units high is stepped onto, not a wall.
         let mut phys = wall([30.0, 0.0, 10.0], [20.0, 200.0, 10.0]);
         assert_eq!(room(&mut phys, [0.0, 0.0, 0.0]).nearest, ROOM_REACH);
+    }
+
+    #[test]
+    fn the_nearest_of_a_group_go_in_after_a_target_out_of_sight() {
+        let at = [0.0; 3];
+        let group: Vec<(u32, [f32; 3])> = [(1, 900.0), (2, 300.0), (3, 500.0), (4, 500.0), (5, 1200.0)].map(|(k, x)| (k, [x, 0.0, 0.0])).to_vec();
+        let goers = |g: &[(u32, [f32; 3])]| g.iter().filter(|(k, _)| goes_in(*k, false, g, at)).map(|(k, _)| *k).collect::<Vec<_>>();
+        assert_eq!(goers(&group), [2, 3], "two of five, the lower FormID of two as near");
+        assert_eq!(goers(&group[..3]), [2], "one of three");
+        assert_eq!(goers(&group[..1]), [1], "one alone goes in");
+        assert!(goes_in(9, false, &group, at), "one that is not of the group is not held back");
+        // One that waits is not sent in for being a little nearer.
+        let pair = [(1, [500.0, 0.0, 0.0]), (2, [450.0, 0.0, 0.0])];
+        assert!(goes_in(2, false, &pair, at) && !goes_in(2, true, &pair, at));
+        assert!(goes_in(2, true, &[(1, [900.0, 0.0, 0.0]), pair[1]], at));
+    }
+
+    #[test]
+    fn the_opening_is_the_first_of_the_way_in_that_is_seen() {
+        // From the fighter along x to a doorway at 600, then along y to the target.
+        let way = [[0.0, 0.0, 0.0], [600.0, 0.0, 0.0], [600.0, 500.0, 0.0]];
+        let p = opening(&way, |p| p[1] < 60.0).unwrap();
+        assert!(p[0] == 600.0 && (1.0..60.0).contains(&p[1]), "{p:?}");
+        // All it sees is nearer than it may wait at.
+        assert_eq!(opening(&way, |p| p[0] < 150.0), None);
+        assert_eq!(opening(&[], |_| true), None);
+        assert_eq!(opening(&way, |_| true), Some(way[2]), "the target's own place");
     }
 
     #[test]
