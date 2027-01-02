@@ -97,6 +97,7 @@ paths = [
   "crates/nvf-launcher/src/app/mods.rs",
   "crates/nvf-launcher/src/app/mods/compat.rs",
   "crates/nvf-launcher/src/app/mods/compat_tab.rs",
+  "crates/nvf-launcher/src/app/mods/file_ops.rs",
   "crates/nvf-launcher/src/app/mods/filters.rs",
   "crates/nvf-launcher/src/app/mods/install.rs",
   "crates/nvf-launcher/src/app/mods/jobs.rs",
