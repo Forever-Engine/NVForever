@@ -41,11 +41,29 @@ pub fn cap_choices() -> Vec<Choice> {
     CAPS.iter().enumerate().map(|(i, c)| choice(if *c == 0 { "Off".to_string() } else { format!("{c} a second") }, format!("{:.2}", i as f32 / n as f32))).collect()
 }
 
-/// The cap a stored part stands for (`choice_index`).
+/// The preset index in [`CAPS`] that `stored` stands for: `"Off"`, an exact preset FPS
+/// (`"30"`, `"60"`, … `"144"`), or a legacy slider part in `0.0..=1.0` (`"0.00"`, `"0.4"`,
+/// `"1"`). Returns `None` for custom FPS caps not in [`CAPS`] (e.g. `"138"`) or invalid text.
 pub fn cap_index(stored: &str) -> Option<usize> {
-    let v: f32 = stored.trim().parse().ok()?;
+    let t = stored.trim();
+    if t.eq_ignore_ascii_case("off") {
+        return Some(0);
+    }
+    if let Ok(cap) = t.parse::<u32>() {
+        if cap == 0 {
+            return Some(0);
+        }
+        if cap == 1 {
+            return Some(CAPS.len() - 1);
+        }
+        return CAPS.iter().position(|&c| c == cap);
+    }
+    let v: f32 = t.parse().ok()?;
+    if !v.is_finite() || !(0.0..=1.0).contains(&v) {
+        return None;
+    }
     let n = CAPS.len() - 1;
-    Some(((v.clamp(0.0, 1.0) * n as f32).round() as usize).min(n))
+    Some(((v * n as f32).round() as usize).min(n))
 }
 
 /// Physics rate (nvf-play phys_rate.rs `RateChoice::LISTED`: `60 Hz` … `Match FPS`, kept
@@ -568,6 +586,11 @@ mod tests {
         assert_eq!(chosen("frame-cap", &c, "0.00"), Some(0));
         assert_eq!(chosen("frame-cap", &c, "0.4"), Some(2));
         assert_eq!(chosen("frame-cap", &c, "1"), Some(5));
+        assert_eq!(chosen("frame-cap", &c, "Off"), Some(0));
+        assert_eq!(chosen("frame-cap", &c, "60"), Some(2));
+        assert_eq!(chosen("frame-cap", &c, "144"), Some(5));
+        assert_eq!(chosen("frame-cap", &c, "138"), None, "custom numeric caps do not snap to 144");
+        assert_eq!(chosen("frame-cap", &c, "240"), None);
         assert_eq!(chosen("frame-cap", &c, "x"), None);
     }
 

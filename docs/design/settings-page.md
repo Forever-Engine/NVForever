@@ -187,9 +187,10 @@ show ("91" on 60°–120° every 5° is 90°); past an end, the end. A text the 
 changes nothing (`settings::typed_slider`; the parse is `nvf_settings_layout::menu::Step::parse`,
 shared with the launcher, whose egui sliders take a typed value the same way). While the
 number has the keys, they are its own, as the search's are. A controller types nothing: A
-on a slider only chooses it, as before. List rows (7 or fewer values, §0.5) take no typed
-value: the Frame rate limit is such a list (Off, 30 … 144), so a limit between its choices
-is not offered.
+on a slider only chooses it, as before. Most list rows (7 or fewer values, §0.5) take no typed value; lists opted in with
+`settings::set_choice_typed` (such as Frame rate limit: presets Off, 30 … 144 plus any
+typed integer 15–1000 or 0/Off) accept both preset picks and direct numeric typing (clicking
+the value portion of the box, pressing Enter/Space, or typing a digit on the row).
 
 The earlier tables (#1953):
 

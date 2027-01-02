@@ -3847,6 +3847,80 @@ fn part_text(v: f32) -> String {
     }
 }
 
+/// Parse a live-typed frame-cap input when it is already an unambiguous, in-range value
+/// (`Off`, `0`, or an integer in `FRAME_CAP_MIN..=FRAME_CAP_MAX`); partial prefixes like `"1"`
+/// or `"13"` return `None` so typing `"138"` is not clamped mid-entry.
+fn live_frame_cap(text: &str) -> Option<String> {
+    let t = text.trim();
+    if t.eq_ignore_ascii_case("off") || t == "0" {
+        return Some("Off".to_string());
+    }
+    if !t.is_empty() && t.bytes().all(|b| b.is_ascii_digit()) {
+        return t
+            .parse::<u32>()
+            .ok()
+            .filter(|n| (menu::FRAME_CAP_MIN..=menu::FRAME_CAP_MAX).contains(n))
+            .map(|n| n.to_string());
+    }
+    None
+}
+
+/// Frame rate limit: direct numeric input (15-1000, or 0 / Off) beside the preset dropdown
+/// (`Off`, `30`, `60`, `90`, `120`, `144`), accepting custom caps and legacy float INI parts.
+fn frame_cap_control(ui: &mut egui::Ui, v: &str, control_w: f32) -> Option<String> {
+    let canonical = menu::parse_frame_cap(v).map(menu::format_frame_cap).unwrap_or_else(|| v.trim().to_string());
+    let id = egui::Id::unique("frame-cap-draft");
+    let (mut last_canonical, mut draft) = ui
+        .data(|d| d.get_temp::<(String, String)>(id))
+        .filter(|(last, _)| last == &canonical)
+        .unwrap_or_else(|| (canonical.clone(), canonical.clone()));
+    let mut picked: Option<String> = None;
+    let input_w = 110.0;
+    let combo_w = (control_w - input_w - 16.0).max(80.0);
+    let presets: Vec<String> = menu::FRAME_CAP_PRESETS.iter().map(|&c| menu::format_frame_cap(c)).collect();
+    let preset_label = if presets.contains(&canonical) { canonical.as_str() } else { "Custom" };
+    ui.allocate_ui_with_layout(Vec2::new(control_w, 0.0), Layout::left_to_right(Align::Center), |ui| {
+        let edit = ui
+            .add(theme::text_line(&mut draft).desired_width(input_w).hint_text("Off / 15-1000").char_limit(8))
+            .on_hover_text("Type any FPS limit (15-1000, or 0 / Off for unlimited) and press Enter.");
+        if edit.lost_focus() {
+            let cancelled = ui.input(|i| i.key_pressed(egui::Key::Escape));
+            match (!cancelled).then(|| menu::parse_frame_cap(&draft)).flatten() {
+                Some(cap) => {
+                    let formatted = menu::format_frame_cap(cap);
+                    draft = formatted.clone();
+                    last_canonical = formatted.clone();
+                    if formatted != canonical || v.trim() != formatted {
+                        picked = Some(formatted);
+                    }
+                }
+                None => {
+                    draft = canonical.clone();
+                    last_canonical = canonical.clone();
+                }
+            }
+        } else if let Some(formatted) = edit.changed().then(|| live_frame_cap(&draft)).flatten() {
+            last_canonical = formatted.clone();
+            if formatted != canonical || v.trim() != formatted {
+                picked = Some(formatted);
+            }
+        }
+        egui::ComboBox::from_id_salt("frame-cap-preset").width(combo_w).selected_text(preset_label).show_ui(ui, |ui| {
+            for name in &presets {
+                if ui.add(theme::selectable(theme::Kind::Regular, canonical == *name, name.as_str())).clicked()
+                    && (canonical != *name || v.trim() != *name)
+                {
+                    draft = name.clone();
+                    last_canonical = name.clone();
+                    picked = Some(name.clone());
+                }
+            }
+        });
+    });
+    ui.data_mut(|d| d.insert_temp(id, (last_canonical, draft)));
+    picked
+}
+
 // ---- The pages ----
 
 fn card<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
@@ -4266,6 +4340,8 @@ impl App {
                     } else if key == nvf_settings_layout::gpu::KEY {
                         // This PC's cards, not the game's menu file's (those of its last start).
                         self.gpu_control(ui, &v, control_w)
+                    } else if key == "frame-cap" {
+                        frame_cap_control(ui, &v, control_w)
                     } else if let Some(kind) = kind.filter(|k| menu_fits(k, &v)) {
                         // The game's own row (its menu file) whenever the INI's value is one it
                         // takes: before the launcher's lists below, which are copies that can
@@ -11853,6 +11929,14 @@ mod tests {
         let grid: Vec<String> = ["Off", "5 x 5", "7 x 7", "9 x 9"].map(String::from).to_vec();
         assert_eq!((word_part(&grid, "6"), word_part(&grid, "20"), word_part(&grid, "off")), (Some(f64::from(1.0f32 / 3.0)), Some(1.0), Some(0.0)));
         assert_eq!((menu::typed_percent("75"), menu::typed_percent(" 75 % "), menu::typed_percent("lots")), (Some(0.75), Some(0.75), None));
+        assert_eq!(live_frame_cap("Off"), Some("Off".into()));
+        assert_eq!(live_frame_cap("0"), Some("Off".into()));
+        assert_eq!(live_frame_cap("138"), Some("138".into()));
+        assert_eq!(live_frame_cap("1000"), Some("1000".into()));
+        assert_eq!(live_frame_cap("1"), None, "partial prefix waits for more digits or Enter");
+        assert_eq!(live_frame_cap("13"), None);
+        assert_eq!(live_frame_cap("9999"), None);
+        assert_eq!(live_frame_cap("abc"), None);
     }
 
     #[test]
