@@ -460,6 +460,8 @@ pub struct App {
     mod_mutation_gen: u64,
     /// The find box on the load order.
     plugin_find: String,
+    /// Status filter pill for the Plugins tab (All / Active / Inactive / Issues).
+    plugin_status_filter: mods::plugin_bulk::PluginStatusFilter,
     /// The find box on the mod list.
     mod_find: String,
     /// The plugin last clicked, so its mod is marked in the mod list.
@@ -1073,6 +1075,9 @@ enum PluginAct {
     Selected(bool),
     /// Enable or disable every plugin except FalloutNV.esm.
     All(bool),
+    /// Move this plugin to the top (just below FalloutNV.esm) or bottom of the load order.
+    SendTop(usize),
+    SendBottom(usize),
 }
 
 
@@ -1185,6 +1190,7 @@ impl App {
             plugins_file_read_error: false,
             mod_mutation_gen: 0,
             plugin_find: String::new(),
+            plugin_status_filter: mods::plugin_bulk::PluginStatusFilter::All,
             mod_find: String::new(),
             picked_plugin: None,
             mod_jump_target: None,
@@ -4711,22 +4717,42 @@ impl App {
         }
     }
 
-    fn plugin_row_menu(ui: &mut egui::Ui, name: &str, on: bool, base: bool, index: usize, has_origin: bool, act: &mut Option<PluginAct>) {
+    #[allow(clippy::too_many_arguments)]
+    fn plugin_row_menu(
+        ui: &mut egui::Ui,
+        name: &str,
+        on: bool,
+        base: bool,
+        index: usize,
+        has_origin: bool,
+        can_top: bool,
+        can_bottom: bool,
+        mo2_ro: bool,
+        act: &mut Option<PluginAct>,
+    ) {
         let _ = on;
-        if ui.add_enabled(!base, theme::button(theme::Kind::Regular, "Enable selected")).clicked() {
+        if ui.add_enabled(!base && !mo2_ro, theme::button(theme::Kind::Regular, "Enable selected")).clicked() {
             *act = Some(PluginAct::Selected(true));
             ui.close();
         }
-        if ui.add_enabled(!base, theme::button(theme::Kind::Regular, "Disable selected")).clicked() {
+        if ui.add_enabled(!base && !mo2_ro, theme::button(theme::Kind::Regular, "Disable selected")).clicked() {
             *act = Some(PluginAct::Selected(false));
             ui.close();
         }
-        if ui.add_enabled(!base, theme::button(theme::Kind::Regular, "Enable all")).on_hover_text("Turns on every plugin except FalloutNV.esm.").clicked() {
+        if ui.add_enabled(!base && !mo2_ro, theme::button(theme::Kind::Regular, "Enable all")).on_hover_text("Turns on every plugin except FalloutNV.esm.").clicked() {
             *act = Some(PluginAct::All(true));
             ui.close();
         }
-        if ui.add_enabled(!base, theme::button(theme::Kind::Regular, "Disable all")).on_hover_text("Turns off every plugin except FalloutNV.esm.").clicked() {
+        if ui.add_enabled(!base && !mo2_ro, theme::button(theme::Kind::Regular, "Disable all")).on_hover_text("Turns off every plugin except FalloutNV.esm.").clicked() {
             *act = Some(PluginAct::All(false));
+            ui.close();
+        }
+        if ui.add_enabled(can_top && !mo2_ro, theme::button(theme::Kind::Regular, "Send to top")).on_hover_text("Moves this plugin just below FalloutNV.esm (load order view only).").clicked() {
+            *act = Some(PluginAct::SendTop(index));
+            ui.close();
+        }
+        if ui.add_enabled(can_bottom && !mo2_ro, theme::button(theme::Kind::Regular, "Send to bottom")).on_hover_text("Moves this plugin to the bottom of the load order (load order view only).").clicked() {
+            *act = Some(PluginAct::SendBottom(index));
             ui.close();
         }
         if ui.add_enabled(has_origin, theme::button(theme::Kind::Regular, "Open Origin in Explorer")).on_hover_text("Opens the folder the Origin column names.").clicked() {

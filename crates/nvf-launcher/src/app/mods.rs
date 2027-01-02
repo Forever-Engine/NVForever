@@ -7,6 +7,7 @@ mod filters;
 mod install;
 mod jobs;
 mod list;
+pub(super) mod plugin_bulk;
 mod plugins;
 mod profiles;
 mod tabs;

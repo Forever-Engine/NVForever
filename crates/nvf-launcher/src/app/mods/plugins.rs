@@ -668,6 +668,29 @@ impl App {
             return;
         };
         ui.add(theme::text_line(&mut self.plugin_find).hint_text("Find a plugin").desired_width(ui.available_width()));
+        let mo2_ro = super::plugin_bulk::mo2_read_only();
+        let mut bulk_visible: Option<bool> = None;
+        ui.horizontal_wrapped(|ui| {
+            for f in super::plugin_bulk::PluginStatusFilter::ALL {
+                if ui.add(theme::selectable(theme::Kind::Tab, self.plugin_status_filter == f, f.label())).clicked() {
+                    self.plugin_status_filter = f;
+                }
+            }
+            if ui
+                .add_enabled(!mo2_ro, theme::button(theme::Kind::Regular, "Enable visible").small())
+                .on_hover_text("Turns on every currently visible plugin except FalloutNV.esm.")
+                .clicked()
+            {
+                bulk_visible = Some(true);
+            }
+            if ui
+                .add_enabled(!mo2_ro, theme::button(theme::Kind::Regular, "Disable visible").small())
+                .on_hover_text("Turns off every currently visible plugin except FalloutNV.esm.")
+                .clicked()
+            {
+                bulk_visible = Some(false);
+            }
+        });
         // The column headings, inset as the rows are. Origin sorts: A to Z, Z to A, load order.
         Frame::new().inner_margin(Margin::symmetric(10, 0)).show(ui, |ui| {
             ui.horizontal(|ui| {
@@ -714,25 +737,40 @@ impl App {
         let is_base: Vec<bool> = list.entries.iter().map(|e| e.name.eq_ignore_ascii_case("FalloutNV.esm")).collect();
         let fixed = is_base.iter().take_while(|b| **b).count();
         let mut moved: Option<(usize, usize)> = None;
+        let mut send_edge: Option<(usize, bool)> = None;
         let mut toggled = false;
         let mut menu: Option<PluginAct> = None;
+        let mut visible_indices: Vec<usize> = Vec::with_capacity(n);
+        for &i in &view {
+            let e = &list.entries[i];
+            if !find.is_empty() && !e.name.to_ascii_lowercase().contains(&find) {
+                continue;
+            }
+            if let Some(only) = &only_folder {
+                let key = e.name.to_ascii_lowercase();
+                let in_folder = self.folder_files.get(only).is_some_and(|files| {
+                    files.iter().any(|f| f.rsplit(['/', '\\']).next().unwrap_or(f).eq_ignore_ascii_case(&key))
+                });
+                if !in_folder {
+                    continue;
+                }
+            }
+            if !self.plugin_status_filter.matches(e.active, left_out[i]) {
+                continue;
+            }
+            visible_indices.push(i);
+        }
+        if let Some(on) = bulk_visible {
+            if !mo2_ro && super::plugin_bulk::set_visible_plugins_active(&mut list.entries, &visible_indices, on) > 0 {
+                self.mods_dirty = true;
+                toggled = true;
+            }
+        }
         egui::ScrollArea::both().id_salt("plugin-rows").auto_shrink([false, false]).show(ui, |ui| {
             let mut rects = Vec::with_capacity(n);
             let mut last_esm = false;
-            for &i in &view {
+            for &i in &visible_indices {
                 let e = &mut list.entries[i];
-                if !find.is_empty() && !e.name.to_ascii_lowercase().contains(&find) {
-                    continue;
-                }
-                if let Some(only) = &only_folder {
-                    let key = e.name.to_ascii_lowercase();
-                    let in_folder = self.folder_files.get(only).is_some_and(|files| {
-                        files.iter().any(|f| f.rsplit(['/', '\\']).next().unwrap_or(f).eq_ignore_ascii_case(&key))
-                    });
-                    if !in_folder {
-                        continue;
-                    }
-                }
                 if !sorted && last_esm && !is_esm[i] {
                     ui.separator();
                 }
@@ -841,8 +879,10 @@ impl App {
                 let plugin_name = e.name.clone();
                 let plugin_on = e.active;
                 let has_origin = origins_now[i].is_some();
+                let can_top = !base && !sorted && i > fixed;
+                let can_bottom = !base && !sorted && i + 1 < n;
                 resp.container_context_menu(|ui| {
-                    Self::plugin_row_menu(ui, &plugin_name, plugin_on, base, i, has_origin, &mut menu);
+                    Self::plugin_row_menu(ui, &plugin_name, plugin_on, base, i, has_origin, can_top, can_bottom, mo2_ro, &mut menu);
                 });
                 if resp.secondary_clicked() && !base {
                     let key = plugin_name.to_ascii_lowercase();
@@ -909,6 +949,16 @@ impl App {
                             }
                         }
                     }
+                    PluginAct::SendTop(index) => {
+                        if !sorted && !mo2_ro {
+                            send_edge = Some((index, true));
+                        }
+                    }
+                    PluginAct::SendBottom(index) => {
+                        if !sorted && !mo2_ro {
+                            send_edge = Some((index, false));
+                        }
+                    }
                 }
             }
             if toggled {
@@ -922,7 +972,7 @@ impl App {
                     row.on = homes.iter().any(|(plugin, folder)| folder == &row.name && active_now.contains(plugin));
                 }
             }
-            if !find.is_empty() || only_folder.is_some() || sorted {
+            if !find.is_empty() || only_folder.is_some() || sorted || self.plugin_status_filter != super::plugin_bulk::PluginStatusFilter::All || mo2_ro {
                 return;
             }
             let Some(from) = self.mods_drag else { return };
@@ -951,11 +1001,17 @@ impl App {
                 }
             }
         });
-        let did_move = moved.is_some();
+        let mut did_move = moved.is_some();
         if let Some((from, to)) = moved {
             let e = list.entries.remove(from);
             list.entries.insert(to, e);
             self.mods_dirty = true;
+        }
+        if let Some((from, to_top)) = send_edge {
+            if super::plugin_bulk::send_plugin_to_edge(&mut list.entries, from, fixed, to_top) {
+                self.mods_dirty = true;
+                did_move = true;
+            }
         }
         if toggled || did_move {
             self.bump_mod_mutation();
