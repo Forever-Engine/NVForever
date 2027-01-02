@@ -3,8 +3,9 @@
 //! (`uikit`: physical keyboard, mouse and game controllers through GameController). `build.rs`
 //! sets both names.
 
+#[cfg(apple_metal)]
 pub(crate) mod metalfx;
 #[cfg(any(uikit, test))]
 pub(crate) mod gamepad;
-#[cfg(uikit)]
+#[cfg(any(uikit, test))]
 pub(crate) mod ios_input;

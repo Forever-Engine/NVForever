@@ -3,6 +3,7 @@
 #import <GameController/GameController.h>
 #import <UIKit/UIKit.h>
 #import <objc/runtime.h>
+#include <stdbool.h>
 
 typedef void (*InputSink)(unsigned kind, unsigned code, float x, float y);
 static InputSink sink;
@@ -81,7 +82,8 @@ static BOOL wants_lock(id object, SEL command) { return capture; }
 @end
 
 // Called only on Bevy's main thread. GC callbacks use the main queue too.
-void nvf_ios_input_poll(InputSink callback, BOOL locked, BOOL hide_pointer) {
+void nvf_ios_input_poll(InputSink callback, bool locked, bool hide_pointer) {
+    if (!callback) return;
     sink = callback;
     static id resign_observer;
     if (!resign_observer) {
@@ -133,21 +135,34 @@ void nvf_ios_input_poll(InputSink callback, BOOL locked, BOOL hide_pointer) {
     UIViewController *controller = window.rootViewController;
     static __weak UIView *observed;
     static NVFPointerObserver *observer;
+    static UIHoverGestureRecognizer *hover;
     static UIPointerInteraction *pointer;
-    if (controller && observed != controller.view) {
-        observer = [NVFPointerObserver new];
-        [controller.view addGestureRecognizer:[[UIHoverGestureRecognizer alloc] initWithTarget:observer action:@selector(hover:)]];
-        pointer = [[UIPointerInteraction alloc] initWithDelegate:observer];
-        [controller.view addInteraction:pointer];
-        // Add only to winit's application controller, never UIKit's base class. This
-        // relies on winit not defining prefersPointerLocked itself; say so if it ever does.
-        SEL locked_sel = @selector(prefersPointerLocked);
-        if (!class_addMethod(controller.class, locked_sel, (IMP)wants_lock,
-                method_getTypeEncoding(class_getInstanceMethod(UIViewController.class, locked_sel)))
-            && method_getImplementation(class_getInstanceMethod(controller.class, locked_sel)) != (IMP)wants_lock)
-            NSLog(@"NVForever: %@ already defines prefersPointerLocked; mouse-look pointer lock is unavailable",
-                NSStringFromClass(controller.class));
-        observed = controller.view;
+    UIView *view = controller.view;
+    if (observed != view || (!view && (hover || pointer || observer))) {
+        if (observed) {
+            if (hover) [observed removeGestureRecognizer:hover];
+            if (pointer) [observed removeInteraction:pointer];
+        }
+        hover = nil;
+        pointer = nil;
+        observer = nil;
+        observed = nil;
+        if (controller && view) {
+            observer = [NVFPointerObserver new];
+            hover = [[UIHoverGestureRecognizer alloc] initWithTarget:observer action:@selector(hover:)];
+            [view addGestureRecognizer:hover];
+            pointer = [[UIPointerInteraction alloc] initWithDelegate:observer];
+            [view addInteraction:pointer];
+            // Add only to winit's application controller, never UIKit's base class. This
+            // relies on winit not defining prefersPointerLocked itself; say so if it ever does.
+            SEL locked_sel = @selector(prefersPointerLocked);
+            if (!class_addMethod(controller.class, locked_sel, (IMP)wants_lock,
+                    method_getTypeEncoding(class_getInstanceMethod(UIViewController.class, locked_sel)))
+                && method_getImplementation(class_getInstanceMethod(controller.class, locked_sel)) != (IMP)wants_lock)
+                NSLog(@"NVForever: %@ already defines prefersPointerLocked; mouse-look pointer lock is unavailable",
+                    NSStringFromClass(controller.class));
+            observed = view;
+        }
     }
     BOOL wanted = locked && UIApplication.sharedApplication.applicationState == UIApplicationStateActive;
     if (capture != wanted) {
