@@ -13,7 +13,7 @@ use bevy::shader::Shader;
 use fnv_world::lighting::{light_data, light_flags, placed_light_radius, ref_xrds};
 use fnv_world::placed::Placement;
 use nvf_assets::model::ModelLightDimmer;
-use nvf_play::RefVisual;
+use nvf_play::{script_draw::ScriptDrawnRig, RefVisual};
 use std::{f32::consts::PI, sync::Arc};
 
 use crate::world::WorldData;
@@ -190,13 +190,14 @@ impl Plugin for LightsPlugin {
                     dropped_lights,
                     sync_script_lights,
                     animate_lights.run_if(nvf_play_photo::photo_mode::view_live),
+                    script_drawn_light_rigs,
                     bind_model_lights,
                     animate_model_lights.run_if(nvf_play_photo::photo_mode::view_live),
                 )
                     .chain()
                     .after(nvf_play::PlaySet::Sync),
             )
-            .add_systems(PostUpdate, sync_preset_point_lights);
+            .add_systems(PostUpdate, (sync_preset_point_lights, follow_run_time_rigs.before(TransformSystems::Propagate)));
     }
 }
 
@@ -855,12 +856,49 @@ pub struct ModelDrivenLight {
     pub root: Option<Entity>,
 }
 
-/// On the root of a LIGH reference's drawn rig whose clips drive its light (world.rs):
-/// the reference and the rig node the light hangs from.
+/// On the root of a LIGH reference's drawn rig whose clips drive its light (world.rs, or
+/// [`script_drawn_light_rigs`]): the reference and the rig node the light hangs from.
 #[derive(Component, Debug, Clone, Copy)]
 pub struct LightRig {
     pub reference: u32,
     pub anchor: Entity,
+    /// Drawn when a script enabled the reference, and gone again when one disables it.
+    pub run_time: bool,
+}
+
+/// On a light bound to a rig a script's Enable drew: the rig node it follows. It stays
+/// its cell's child, for a Disable despawns that rig and the light has to be there for
+/// the next Enable (#11416).
+#[derive(Component, Debug, Clone, Copy)]
+struct FollowsNode(Entity);
+
+/// A LIGH reference a script enabled at run time (`nvf_play::script_draw`) gets the
+/// [`LightRig`] render streaming's do (world.rs), so its light follows its model too.
+fn script_drawn_light_rigs(mut commands: Commands, mut models: nvf_assets::model::ModelCtx, lights: Query<&ModelDrivenLight>, added: Query<(Entity, &ScriptDrawnRig), Added<ScriptDrawnRig>>) {
+    for (root, d) in &added {
+        if !lights.iter().any(|l| l.reference == d.reference) {
+            continue;
+        }
+        let Some(light) = models.model(&d.path).and_then(|m| m.light.clone()) else { continue };
+        commands.entity(root).insert(LightRig { reference: d.reference, anchor: light_anchor(&light, &d.nodes, root), run_time: true });
+    }
+}
+
+/// The rig node a model's light hangs from: its parent's, else the rig's root.
+pub fn light_anchor(light: &nvf_assets::model::ModelLight, nodes: &std::collections::HashMap<String, Entity>, root: Entity) -> Entity {
+    light.parent.as_ref().and_then(|n| nodes.get(n)).copied().unwrap_or(root)
+}
+
+/// Put each light of a run-time rig where its node holds it ([`FollowsNode`]), a frame
+/// behind the node. With the rig gone it keeps its last place, dark with its reference.
+fn follow_run_time_rigs(mut lights: Query<(&FollowsNode, &ModelDrivenLight, &ChildOf, &mut Transform)>, globals: Query<&GlobalTransform>) {
+    for (node, l, parent, mut t) in &mut lights {
+        let (Ok(node), Ok(parent)) = (globals.get(node.0), globals.get(parent.parent())) else { continue };
+        let at = GlobalTransform::from(parent.affine().inverse() * node.affine() * l.light.local.compute_affine()).compute_transform();
+        if *t != at {
+            *t = at;
+        }
+    }
 }
 
 /// Hang each model-driven point light from its rig's node, where the model holds the
@@ -878,14 +916,15 @@ fn bind_model_lights(
         return;
     }
     for (root, rig) in &new_rigs {
-        let Some((e, mut l)) = lights.iter_mut().find(|(_, l)| l.reference == rig.reference && l.root.is_none()) else { continue };
+        // (One bound to a rig that is gone is free again: Disable, then Enable.)
+        let Some((e, mut l)) = lights.iter_mut().find(|(_, l)| l.reference == rig.reference && l.root.is_none_or(|r| !rigs.contains(r))) else { continue };
         bind_model_light(&mut commands, e, &mut l, root, rig);
     }
     // A dormant modeled light can resume after its rig was loaded. Unrelated
     // muzzle/fire lights must not cause a scan of all rigs and modeled lights.
     for e in &new_lights {
         let Ok((_, mut l)) = lights.get_mut(e) else { continue };
-        if l.root.is_some() { continue; }
+        if l.root.is_some_and(|r| rigs.contains(r)) { continue; }
         let Some((root, rig)) = rigs.iter().find(|(_, rig)| rig.reference == l.reference) else { continue };
         bind_model_light(&mut commands, e, &mut l, root, rig);
     }
@@ -893,7 +932,12 @@ fn bind_model_lights(
 
 fn bind_model_light(commands: &mut Commands, entity: Entity, light: &mut ModelDrivenLight, root: Entity, rig: &LightRig) {
     light.root = Some(root);
-    commands.entity(entity).insert((ChildOf(rig.anchor), light.light.local));
+    if rig.run_time {
+        commands.entity(entity).insert(FollowsNode(rig.anchor));
+        info!("model lights: 0x{:08X} follows the model a script's Enable drew", rig.reference);
+    } else {
+        commands.entity(entity).insert((ChildOf(rig.anchor), light.light.local));
+    }
     debug!("model lights: 0x{:08X} light {} hangs from {}", rig.reference, light.light.name, light.light.parent.as_deref().unwrap_or("the root"));
 }
 
@@ -1202,7 +1246,7 @@ mod tests {
         let mut app = App::new();
         app.add_systems(Update, bind_model_lights);
         let anchor = app.world_mut().spawn(Transform::IDENTITY).id();
-        let root = app.world_mut().spawn(LightRig { reference: 42, anchor }).id();
+        let root = app.world_mut().spawn(LightRig { reference: 42, anchor, run_time: false }).id();
         let model = || ModelDrivenLight {
             reference: 42, root: None,
             light: nvf_assets::model::ModelLight {
@@ -1233,6 +1277,51 @@ mod tests {
         app.update();
         assert_eq!(app.world().get::<ModelDrivenLight>(later).unwrap().root, Some(root));
         assert_eq!(app.world().get::<ChildOf>(later).unwrap().parent(), anchor);
+    }
+
+    /// #11416: the light of a reference a script enables follows the rig drawn for it, in
+    /// whichever order the two come, outlives that rig, and takes up the next one.
+    #[test]
+    fn a_light_enabled_at_run_time_follows_its_rig_and_outlives_it() {
+        for light_first in [true, false] {
+            let mut app = App::new();
+            app.add_systems(Update, (bind_model_lights, follow_run_time_rigs).chain());
+            let cell = app.world_mut().spawn((Transform::default(), GlobalTransform::from_xyz(1000.0, 0.0, 0.0))).id();
+            let rig = |app: &mut App, y: f32| {
+                let anchor = app.world_mut().spawn(GlobalTransform::from_xyz(1000.0, y, 0.0)).id();
+                let root = app.world_mut().spawn(LightRig { reference: 42, anchor, run_time: true }).id();
+                app.world_mut().entity_mut(root).add_child(anchor);
+                (root, anchor)
+            };
+            let spawn_light = |app: &mut App| {
+                let light = nvf_assets::model::ModelLight { name: "Lamp".into(), parent: None, local: Transform::from_xyz(0.0, 0.0, 3.0), diffuse: [1.0; 3], dimmer: 1.0 };
+                app.world_mut().spawn((PointLight::default(), ModelDrivenLight { reference: 42, light, root: None }, Transform::default(), ChildOf(cell))).id()
+            };
+            let (light, (root, anchor)) = if light_first {
+                let l = spawn_light(&mut app);
+                app.update();
+                (l, rig(&mut app, 50.0))
+            } else {
+                let r = rig(&mut app, 50.0);
+                app.update();
+                (spawn_light(&mut app), r)
+            };
+            let at = |app: &App| app.world().get::<Transform>(light).unwrap().translation;
+            app.update();
+            assert_eq!(at(&app), Vec3::new(0.0, 50.0, 3.0));
+            // The model's sequence moves the node.
+            app.world_mut().entity_mut(anchor).insert(GlobalTransform::from_xyz(1000.0, -700.0, 0.0));
+            app.update();
+            assert_eq!(at(&app), Vec3::new(0.0, -700.0, 3.0));
+            // Disabled: the rig goes, the light stays its cell's. Enabled again: the new rig.
+            app.world_mut().entity_mut(root).despawn();
+            app.update();
+            assert_eq!(app.world().get::<ChildOf>(light).unwrap().parent(), cell);
+            let (again, _) = rig(&mut app, 20.0);
+            app.update();
+            assert_eq!(at(&app), Vec3::new(0.0, 20.0, 3.0));
+            assert_eq!(app.world().get::<ModelDrivenLight>(light).unwrap().root, Some(again));
+        }
     }
 
     #[test]
