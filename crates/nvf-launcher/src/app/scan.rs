@@ -2,23 +2,297 @@
 //! launcher window gets focus back (#8196). The scan reads files and changes nothing; the page
 //! takes its result on the UI thread, so the list on screen stays until the new one is ready.
 
-use super::{data_plugin_files, loose_plugins, mod_file_keys, top_level_names, App, ModRow, Page};
+use super::{clash_notes, conflict_counts, data_plugin_files, loose_plugin_files, mod_file_keys_cancellable, top_level_names, App, Clash, ModRow, Page};
 use crate::mod_select::ModSelection;
 use fnv_install::{guard_write, plugins, write_whole, EngineHome, GameInstall};
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
+
+/// Live progress and cooperative cancellation reported by [`scan_with_progress_and_rows`] while
+/// scanning mod folders off the UI thread (co-authored with `@jojokengly`, `#10194`).
+#[derive(Default)]
+pub(crate) struct ScanProgress {
+    pub done: AtomicUsize,
+    pub total: AtomicUsize,
+    pub phase: Mutex<String>,
+    pub current: Mutex<String>,
+    pub cancel: AtomicBool,
+}
+
+impl ScanProgress {
+    pub(crate) fn set_phase(&self, text: &str) {
+        if let Ok(mut p) = self.phase.lock() {
+            p.clear();
+            p.push_str(text);
+        }
+    }
+
+    pub(crate) fn set_current(&self, text: &str) {
+        if let Ok(mut c) = self.current.lock() {
+            c.clear();
+            c.push_str(text);
+        }
+    }
+
+    pub(crate) fn cancel(&self) {
+        self.cancel.store(true, Ordering::Relaxed);
+    }
+
+    pub(crate) fn is_cancelled(&self) -> bool {
+        self.cancel.load(Ordering::Relaxed)
+    }
+
+    pub(crate) fn snapshot(&self) -> (usize, usize, String, String) {
+        let done = self.done.load(Ordering::Relaxed);
+        let total = self.total.load(Ordering::Relaxed);
+        let phase = self.phase.lock().map(|g| g.clone()).unwrap_or_default();
+        let current = self.current.lock().map(|g| g.clone()).unwrap_or_default();
+        (done, total, phase, current)
+    }
+}
+
+/// Consistent on-disk identity stamp `(len, mtime)` for plugin files across mod folders, loose
+/// plugins, and the game's `Data` folder so same-name or same-size replacements invalidate scans.
+pub(crate) fn file_stamp(path: &std::path::Path) -> (u64, Option<std::time::SystemTime>) {
+    std::fs::metadata(path).map_or((0, None), |m| (m.len(), m.modified().ok()))
+}
+
+/// Fingerprint of the row layout (folder names, on/off state, separators) used to verify
+/// precomputed masters/clashes still match `self.mod_rows` when a background scan finishes.
+pub(crate) fn mod_rows_key(rows: &[ModRow]) -> u64 {
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    for r in rows {
+        r.name.to_ascii_lowercase().hash(&mut h);
+        (r.on, r.separator).hash(&mut h);
+    }
+    h.finish()
+}
+
+pub(crate) type ClashSummary = (HashMap<String, Vec<Clash>>, HashMap<String, (usize, usize, usize, usize)>);
 
 /// How long a failed auto-refresh scan waits before it is tried again.
 const AUTO_RETRY_PAUSE: Duration = Duration::from_secs(1);
 
+/// Upper bound on a mod folder's `meta.ini` before reading `[General]` fields.
+const MAX_META_INI_BYTES: u64 = 256 * 1024;
+
+/// Read-only `[General]` fields extracted from an optional MO2 `meta.ini` inside a mod folder
+/// (`[design]`, `#7235` M2).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub(crate) struct ModMetaIni {
+    pub mod_id: Option<u64>,
+    pub version: String,
+    pub newest_version: String,
+    pub installation_file: String,
+    pub comments: String,
+    pub notes: String,
+}
+
+fn clean_ini_field(raw: &str, max_chars: usize) -> String {
+    let trimmed = raw.trim();
+    let unquoted = if trimmed.len() >= 2 && trimmed.starts_with('"') && trimmed.ends_with('"') {
+        let inner = &trimmed[1..trimmed.len() - 1];
+        let mut s = String::with_capacity(inner.len());
+        let mut chars = inner.chars();
+        while let Some(ch) = chars.next() {
+            if ch == '\\' {
+                match chars.next() {
+                    Some('"') => s.push('"'),
+                    Some('\\') => s.push('\\'),
+                    Some('n') => s.push(' '),
+                    Some('r') => {}
+                    Some('t') => s.push(' '),
+                    Some(other) => {
+                        s.push('\\');
+                        s.push(other);
+                    }
+                    None => s.push('\\'),
+                }
+            } else {
+                s.push(ch);
+            }
+        }
+        s
+    } else {
+        trimmed.to_string()
+    };
+    let collapsed: String = unquoted
+        .chars()
+        .map(|ch| if ch.is_control() { ' ' } else { ch })
+        .collect();
+    let out = collapsed.trim();
+    if out.chars().count() <= max_chars {
+        out.to_string()
+    } else {
+        out.chars().take(max_chars).collect()
+    }
+}
+
+/// Reads optional top-level `meta.ini` `[General]` metadata read-only in a single pass.
+/// Returns `ModMetaIni::default()` when absent, unreadable, or oversized.
+pub(crate) fn read_mod_meta(folder: &std::path::Path) -> ModMetaIni {
+    let path = folder.join("meta.ini");
+    let Ok(meta) = std::fs::metadata(&path) else { return ModMetaIni::default() };
+    if !meta.is_file() || meta.len() > MAX_META_INI_BYTES {
+        return ModMetaIni::default();
+    }
+    let Ok(raw) = std::fs::read_to_string(&path) else { return ModMetaIni::default() };
+    let text = raw.strip_prefix('\u{FEFF}').unwrap_or(&raw);
+    let mut out = ModMetaIni::default();
+    let mut in_general = false;
+    for line in text.lines() {
+        let s = line.trim();
+        if s.is_empty() || s.starts_with(';') || s.starts_with('#') {
+            continue;
+        }
+        if let Some(rest) = s.strip_prefix('[').and_then(|r| r.strip_suffix(']')) {
+            in_general = rest.trim().eq_ignore_ascii_case("General");
+            continue;
+        }
+        if !in_general {
+            continue;
+        }
+        let Some((key, val)) = s.split_once('=') else { continue };
+        let key = key.trim();
+        if key.eq_ignore_ascii_case("modid") {
+            out.mod_id = val.trim().parse::<u64>().ok().filter(|&id| id > 0);
+        } else if key.eq_ignore_ascii_case("version") {
+            out.version = clean_ini_field(val, 64);
+        } else if key.eq_ignore_ascii_case("newestVersion") {
+            out.newest_version = clean_ini_field(val, 64);
+        } else if key.eq_ignore_ascii_case("installationFile") {
+            out.installation_file = clean_ini_field(val, 256);
+        } else if key.eq_ignore_ascii_case("comments") {
+            out.comments = clean_ini_field(val, 256);
+        } else if key.eq_ignore_ascii_case("notes") {
+            out.notes = clean_ini_field(val, 256);
+        }
+    }
+    out
+}
+
+/// Reads a mod folder's optional top-level `meta.ini` `[General] modid=` value read-only.
+/// Returns `None` when absent, unreadable, oversized, zero, or invalid.
+#[cfg(test)]
+pub(crate) fn read_meta_mod_id(folder: &std::path::Path) -> Option<u64> {
+    read_mod_meta(folder).mod_id
+}
+
+/// Normalizes a `meta.ini` version string for compact display (`f13.04` -> `13.04`,
+/// `d2025.12.2.0` -> `2025.12.2`, `1.7.0.0` -> `1.7`, `1.0.0.0` -> `1.0`).
+pub(crate) fn format_mod_version(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    let bytes = trimmed.as_bytes();
+    let stripped = if bytes.len() >= 2
+        && matches!(bytes[0], b'f' | b'F' | b'd' | b'D')
+        && bytes[1].is_ascii_digit()
+    {
+        &trimmed[1..]
+    } else {
+        trimmed
+    };
+    let mut parts: Vec<&str> = stripped.split('.').collect();
+    if (parts.len() == 3 || parts.len() == 4)
+        && parts.iter().all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))
+    {
+        while parts.len() > 2 && parts.last() == Some(&"0") {
+            parts.pop();
+        }
+        parts.join(".")
+    } else {
+        stripped.to_string()
+    }
+}
+
+/// Formats a `SystemTime` as `(UTC "YYYY-MM-DD", sortable "YYYY-MM-DD-HHMMSS")`.
+pub(crate) fn format_utc_date_and_key(time: std::time::SystemTime) -> (String, String) {
+    let secs = time.duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0) as i64;
+    let days = secs.div_euclid(86400);
+    let sod = secs.rem_euclid(86400) as u32;
+    let (h, min, sec) = (sod / 3600, (sod % 3600) / 60, sod % 60);
+    let z = days + 719468;
+    let era = z.div_euclid(146097);
+    let doe = z.rem_euclid(146097) as u64;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    let mut y = yoe as i64 + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    if m <= 2 {
+        y += 1;
+    }
+    (
+        format!("{y:04}-{m:02}-{d:02}"),
+        format!("{y:04}-{m:02}-{d:02}-{h:02}{min:02}{sec:02}"),
+    )
+}
+
+/// Bounded read of `mod-meta/<name>/source.txt` (`<= MAX_META_INI_BYTES`).
+fn read_source_txt(home: &EngineHome, name: &str) -> Option<String> {
+    if App::one_name(name).is_err() {
+        return None;
+    }
+    let src_path = home.root.join("mod-meta").join(name).join("source.txt");
+    if !std::fs::metadata(&src_path).is_ok_and(|m| m.is_file() && m.len() <= MAX_META_INI_BYTES) {
+        return None;
+    }
+    std::fs::read_to_string(&src_path).ok()
+}
+
+fn source_line_from_text(text: &str) -> Option<String> {
+    let mut lines = text.lines();
+    let file = lines.next()?;
+    let when = lines.next().unwrap_or("");
+    let file = std::path::Path::new(file).file_name().and_then(|n| n.to_str()).unwrap_or(file);
+    Some(format!("from {file} · {when}"))
+}
+
+fn installed_stamp_from_text(source_text: Option<&str>, folder: &std::path::Path) -> (String, String) {
+    if let Some(when) = source_text.and_then(|t| t.lines().nth(1)).map(str::trim).filter(|s| !s.is_empty()) {
+        let bytes = when.as_bytes();
+        let is_iso_date = bytes.len() >= 10
+            && bytes[4] == b'-'
+            && bytes[7] == b'-'
+            && bytes[0..4].iter().all(u8::is_ascii_digit)
+            && bytes[5..7].iter().all(u8::is_ascii_digit)
+            && bytes[8..10].iter().all(u8::is_ascii_digit);
+        let display = if is_iso_date { &when[..10] } else { when };
+        return (display.to_string(), when.to_string());
+    }
+    let mtime = std::fs::metadata(folder.join("meta.ini"))
+        .and_then(|m| m.modified())
+        .or_else(|_| std::fs::metadata(folder).and_then(|m| m.modified()));
+    match mtime {
+        Ok(t) => format_utc_date_and_key(t),
+        Err(_) => (String::new(), String::new()),
+    }
+}
+
+/// Resolves `(display_date, sort_key)` for a mod's Installed column:
+/// 1. `mod-meta/<name>/source.txt` 2nd line (`when`), when present, bounded (`<= MAX_META_INI_BYTES`), and non-empty.
+/// 2. `meta.ini` mtime, else mod folder mtime.
+#[cfg(test)]
+pub(crate) fn read_installed_stamp(home: &EngineHome, folder: &std::path::Path, name: &str) -> (String, String) {
+    let source_text = read_source_txt(home, name);
+    installed_stamp_from_text(source_text.as_deref(), folder)
+}
 /// What one mod folder holds.
 pub(crate) struct Folder {
     pub files: Vec<String>,
+    pub top_level: Vec<String>,
     pub kind: &'static str,
     pub note: String,
     pub source: Option<String>,
+    pub meta: ModMetaIni,
+    pub installed: (String, String),
     /// The plugins in the folder, as the game's lookup lists them.
     pub plugins: Vec<String>,
 }
@@ -31,14 +305,25 @@ pub(crate) struct Scan {
     pub found: Vec<String>,
     /// The mods folder could not be read: nothing is to be changed from this scan.
     pub unread: bool,
+    /// Cooperative cancellation fired before the scan finished.
+    pub cancelled: bool,
     /// Present folders, by the row's name.
     pub folders: HashMap<String, Folder>,
     /// Rows whose folder is not there (name in lower case), with the plugins last recorded.
     pub gone: HashMap<String, Vec<String>>,
     pub loose: HashSet<String>,
+    pub overwrite: HashMap<String, PathBuf>,
     pub data_plugins: HashMap<String, PathBuf>,
     /// Every plugin in the mods folder or `Data`. Only a full scan reads it.
     pub present: Option<Vec<String>>,
+    /// Precomputed active plugin files & TES4 masters (populated off-thread when rows are given).
+    pub precomputed_masters: Option<(HashSet<String>, HashMap<String, plugins::Masters>)>,
+    /// Precomputed TES4 headers read in the same single pass as `precomputed_masters`.
+    pub precomputed_headers: Option<HashMap<String, plugins::PluginHeader>>,
+    /// Precomputed loose-file clashes & per-mod counts (populated off-thread when rows are given).
+    pub precomputed_clashes: Option<ClashSummary>,
+    /// Row-layout key for which `precomputed_masters` and `precomputed_clashes` were computed.
+    pub precomputed_rows_key: Option<u64>,
     /// A fingerprint of what the files say, to tell a scan that found nothing new.
     pub print: u64,
 }
@@ -52,19 +337,43 @@ impl Scan {
 /// Reads the folders `names` (rows' names), and with `full` also looks for folders the rows do
 /// not name and for the plugins everywhere.
 pub(crate) fn scan(home: &EngineHome, game: Option<&GameInstall>, names: &[String], full: bool) -> Scan {
+    scan_with_progress_and_rows(home, game, names, None, full, None)
+}
+
+/// Same as [`scan`], reporting live folder progress and checking cooperative cancellation via
+/// `progress`. When `rows` is supplied, also reads TES4 masters and computes loose-file clashes
+/// on the same background thread so the UI thread does zero disk I/O.
+pub(crate) fn scan_with_progress_and_rows(
+    home: &EngineHome,
+    game: Option<&GameInstall>,
+    names: &[String],
+    rows: Option<&[ModRow]>,
+    full: bool,
+    progress: Option<&ScanProgress>,
+) -> Scan {
     let mods = home.mods();
     let mut out = Scan::default();
     let mut all: Vec<String> = names.to_vec();
+    if let Some(p) = progress {
+        if p.is_cancelled() {
+            out.cancelled = true;
+            return out;
+        }
+        p.set_phase("Listing mod folders…");
+    }
     if full {
-        match crate::modlist::mod_folders(&mods) {
+        let found = match std::fs::read_dir(&mods) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound && names.is_empty() && !home.root.join("mod-order.txt").is_file() => Some(Vec::new()),
+            Err(_) => None,
+            Ok(_) => crate::modlist::mod_folders(&mods),
+        };
+        match found {
             None => {
                 out.unread = true;
                 return out;
             }
             Some(found) => {
                 out.found = found.clone();
-                // A row may name its folder in another letter case than the disk does; the
-                // scan goes by the disk's name, so the folder is found and keyed by it.
                 for name in &mut all {
                     if let Some(disk) = found.iter().find(|f| f.eq_ignore_ascii_case(name)) {
                         *name = disk.clone();
@@ -75,107 +384,307 @@ pub(crate) fn scan(home: &EngineHome, game: Option<&GameInstall>, names: &[Strin
             }
         }
     }
-    out.loose = loose_plugins(&mods);
+    if let Some(p) = progress {
+        if p.is_cancelled() {
+            out.cancelled = true;
+            return out;
+        }
+        p.total.store(all.len(), Ordering::Relaxed);
+        p.done.store(0, Ordering::Relaxed);
+        p.set_phase("Scanning mod folders…");
+    }
+    let loose_files = loose_plugin_files(&mods);
+    out.loose = loose_files.iter().map(|(k, _)| k.clone()).collect();
     let recorded = crate::modlist::read_mod_plugins(&std::fs::read_to_string(home.root.join(crate::modlist::MOD_PLUGINS)).unwrap_or_default());
-    // Per folder, then added up: the order of the rows is not what the print is about.
     let mut print = 0u64;
     let mut add = |part: &dyn Fn(&mut std::collections::hash_map::DefaultHasher)| {
         let mut h = std::collections::hash_map::DefaultHasher::new();
         part(&mut h);
         print = print.wrapping_add(h.finish());
     };
-    // The folders are read side by side (a few threads): a long list is mostly waiting on the
-    // disk. What is read is put in `out` in the rows' order, as one after another gave it.
-    let reads = read_folders(home, &mods, &all);
+    let mut seen_present: BTreeSet<String> = BTreeSet::new();
+    let mut folder_plugin_paths: HashMap<String, Vec<(String, PathBuf)>> = HashMap::new();
+    let reads = read_folders_with_progress(home, &mods, &all, progress);
+    if progress.is_some_and(ScanProgress::is_cancelled) {
+        out.cancelled = true;
+        return out;
+    }
     for (name, read) in all.into_iter().zip(reads) {
         let key = name.to_ascii_lowercase();
-        let Some(Read { files, kind, note, source, listed, stamps }) = read else {
-            let kept: Vec<String> = recorded.get(&key).into_iter().flatten().cloned().collect();
-            add(&|h| (&key, &kept).hash(h));
-            out.gone.insert(key, kept);
-            continue;
+        let read = match read {
+            FolderRead::Ok(r) => *r,
+            FolderRead::Missing => {
+                let kept: Vec<String> = recorded.get(&key).into_iter().flatten().cloned().collect();
+                add(&|h| (&key, &kept).hash(h));
+                out.gone.insert(key, kept);
+                continue;
+            }
+            FolderRead::Unreadable => {
+                // Keep unreadable on-disk folders out of `out.gone` so they are not falsely
+                // reported as missing; record an empty file list instead.
+                let kept: Vec<String> = recorded.get(&key).into_iter().flatten().cloned().collect();
+                for plug in &kept {
+                    seen_present.insert(plug.clone());
+                }
+                add(&|h| (&key, "unreadable", &kept).hash(h));
+                out.folders.insert(
+                    name,
+                    Folder {
+                        files: Vec::new(),
+                        top_level: Vec::new(),
+                        kind: "",
+                        note: String::new(),
+                        source: None,
+                        meta: ModMetaIni::default(),
+                        installed: (String::new(), String::new()),
+                        plugins: kept,
+                    },
+                );
+                continue;
+            }
         };
-        add(&|h| (&name, &files, kind, &note, &source, &listed, &stamps).hash(h));
-        out.folders.insert(name, Folder { files, kind, note, source, plugins: listed });
+        let Read { files, top_level, kind, note, source, meta, installed, listed, stamps, plugin_paths } = read;
+        for plug in &listed {
+            seen_present.insert(plug.clone());
+        }
+        folder_plugin_paths.insert(key, plugin_paths);
+        add(&|h| (&name, &files, &top_level, kind, &note, &source, &meta, &installed, &listed, &stamps).hash(h));
+        out.folders.insert(name, Folder { files, top_level, kind, note, source, meta, installed, plugins: listed });
     }
-    let mut loose: Vec<&String> = out.loose.iter().collect();
+    if let Some(p) = progress {
+        if p.is_cancelled() {
+            out.cancelled = true;
+            return out;
+        }
+        p.set_phase("Checking game Data plugins…");
+        p.set_current("");
+    }
+    let mut loose: Vec<(&String, (u64, Option<std::time::SystemTime>))> = loose_files.iter().map(|(k, p)| (k, file_stamp(p))).collect();
     loose.sort();
     add(&|h| loose.hash(h));
+    let mut overwrite = plugins::plugins_in_tree(&home.overwrite());
+    overwrite.sort_by_key(|(_, path)| path.components().count());
+    for (name, path) in &overwrite {
+        out.overwrite.entry(name.to_ascii_lowercase()).or_insert_with(|| path.clone());
+    }
+    let mut stamps: Vec<_> = overwrite.iter().map(|(_, path)| (path, file_stamp(path))).collect();
+    stamps.sort();
+    add(&|h| stamps.hash(h));
     out.data_plugins = game.map(|g| data_plugin_files(&g.data)).unwrap_or_default();
-    let mut data: Vec<(&String, u64)> = out.data_plugins.iter().map(|(k, p)| (k, std::fs::metadata(p).map_or(0, |m| m.len()))).collect();
+    let mut data: Vec<(&String, (u64, Option<std::time::SystemTime>))> = out.data_plugins.iter().map(|(k, p)| (k, file_stamp(p))).collect();
     data.sort();
     add(&|h| data.hash(h));
     out.print = print;
     if full {
-        out.present = game.and_then(|g| plugins::present_plugins(g, &mods).ok());
+        let mut present: Vec<String> = seen_present.into_iter().collect();
+        for (_, path) in overwrite.iter().chain(&loose_files) {
+            if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
+                if !present.iter().any(|p| p.eq_ignore_ascii_case(name)) {
+                    present.push(name.to_string());
+                }
+            }
+        }
+        for path in out.data_plugins.values() {
+            if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
+                if !present.iter().any(|p| p.eq_ignore_ascii_case(name)) {
+                    present.push(name.to_string());
+                }
+            }
+        }
+        plugins::sort_plugins(&mut present);
+        out.present = Some(present);
+    }
+    if let Some(mod_rows) = rows {
+        if progress.is_some_and(ScanProgress::is_cancelled) {
+            out.cancelled = true;
+            return out;
+        }
+        out.precomputed_rows_key = Some(mod_rows_key(mod_rows));
+        let sources = resolve_precomputed_sources(mod_rows, &folder_plugin_paths, &out.overwrite, &loose_files, &out.data_plugins);
+        if let Some(p) = progress {
+            p.total.store(sources.len(), Ordering::Relaxed);
+            p.done.store(0, Ordering::Relaxed);
+            p.set_phase("Reading plugin masters…");
+        }
+        let plugin_files: HashSet<String> = sources.keys().cloned().collect();
+        let mut plugin_masters: HashMap<String, plugins::Masters> = HashMap::with_capacity(sources.len());
+        let mut plugin_headers: HashMap<String, plugins::PluginHeader> = HashMap::with_capacity(sources.len());
+        for (idx, (key, path)) in sources.into_iter().enumerate() {
+            if let Some(p) = progress {
+                if p.is_cancelled() {
+                    out.cancelled = true;
+                    return out;
+                }
+                p.set_current(&key);
+            }
+            let header = plugins::read_plugin_header(&path);
+            plugin_masters.insert(key.clone(), header.masters.clone());
+            plugin_headers.insert(key, header);
+            if let Some(p) = progress {
+                p.done.store(idx + 1, Ordering::Relaxed);
+            }
+        }
+        out.precomputed_masters = Some((plugin_files, plugin_masters));
+        out.precomputed_headers = Some(plugin_headers);
+
+        if let Some(p) = progress {
+            if p.is_cancelled() {
+                out.cancelled = true;
+                return out;
+            }
+            p.set_phase("Checking loose-file conflicts…");
+            p.set_current("");
+        }
+        let row_flags: Vec<(String, bool)> = mod_rows.iter().map(|r| (r.name.clone(), r.on)).collect();
+        let mut files_by_row: HashMap<String, Vec<String>> = HashMap::with_capacity(mod_rows.len());
+        for row in mod_rows.iter().filter(|r| !r.separator) {
+            if let Some((_, f)) = out.folders.iter().find(|(k, _)| k.eq_ignore_ascii_case(&row.name)) {
+                files_by_row.insert(row.name.clone(), f.files.clone());
+            }
+        }
+        let clashes = clash_notes(&row_flags, &files_by_row);
+        let counts: HashMap<String, (usize, usize, usize, usize)> = clashes.iter().map(|(name, notes)| (name.clone(), conflict_counts(notes))).collect();
+        out.precomputed_clashes = Some((clashes, counts));
     }
     out
+}
+
+/// Resolves winning plugin paths from already-scanned mod folders, loose plugins, and `Data`
+/// using the exact precedence of `plugins::layered_plugin_files` + `Data`.
+fn resolve_precomputed_sources(
+    mod_rows: &[ModRow],
+    folder_plugin_paths: &HashMap<String, Vec<(String, PathBuf)>>,
+    overwrite: &HashMap<String, PathBuf>,
+    loose_files: &[(String, PathBuf)],
+    data_plugins: &HashMap<String, PathBuf>,
+) -> HashMap<String, PathBuf> {
+    let mut sources = overwrite.clone();
+    for row in mod_rows.iter().rev().filter(|r| r.on && !r.separator) {
+        if let Some(listed) = folder_plugin_paths.get(&row.name.to_ascii_lowercase()) {
+            for (name, path) in listed {
+                sources.entry(name.to_ascii_lowercase()).or_insert_with(|| path.clone());
+            }
+        }
+    }
+    for (key, path) in loose_files {
+        sources.entry(key.clone()).or_insert_with(|| path.clone());
+    }
+    for (key, path) in data_plugins {
+        sources.entry(key.clone()).or_insert_with(|| path.clone());
+    }
+    sources
 }
 
 /// What reading one mod folder gives, before it is put in a [`Scan`].
 #[derive(Debug, PartialEq)]
 struct Read {
     files: Vec<String>,
+    top_level: Vec<String>,
     kind: &'static str,
     note: String,
     source: Option<String>,
-    /// The plugins' names, sorted, and each one's size and time, in the same order.
+    meta: ModMetaIni,
+    installed: (String, String),
     listed: Vec<String>,
     stamps: Vec<(u64, Option<std::time::SystemTime>)>,
+    plugin_paths: Vec<(String, PathBuf)>,
 }
 
-/// Reads one folder: `None` when it cannot be listed (the row's folder is gone).
-fn read_folder(home: &EngineHome, mods: &std::path::Path, name: &str) -> Option<Read> {
+/// Outcome of reading a single mod folder. Distinguishes a folder that is truly absent on disk
+/// (`Missing`) from one that exists but cannot be opened (`Unreadable`, e.g. `PermissionDenied`).
+#[derive(Debug, PartialEq)]
+enum FolderRead {
+    Ok(Box<Read>),
+    Unreadable,
+    Missing,
+}
+
+impl FolderRead {
+    #[cfg(test)]
+    fn ok(self) -> Option<Read> {
+        match self {
+            Self::Ok(r) => Some(*r),
+            Self::Unreadable | Self::Missing => None,
+        }
+    }
+}
+
+/// Reads one folder, distinguishing `NotFound` from permission/IO errors.
+fn read_folder_cancellable(home: &EngineHome, mods: &std::path::Path, name: &str, cancel: Option<&AtomicBool>) -> FolderRead {
     let folder = mods.join(name);
-    std::fs::read_dir(&folder).ok()?;
-    let files = mod_file_keys(&folder);
-    let kind = if folder.is_symlink() { "linked" } else { crate::modlist::folder_type(&files, &top_level_names(&folder)) };
+    if let Err(e) = std::fs::read_dir(&folder) {
+        return if e.kind() == std::io::ErrorKind::NotFound {
+            FolderRead::Missing
+        } else {
+            FolderRead::Unreadable
+        };
+    }
+    let files = mod_file_keys_cancellable(&folder, cancel);
+    if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
+        return FolderRead::Unreadable;
+    }
+    let top_level = top_level_names(&folder);
+    let kind = if folder.is_symlink() { "linked" } else { crate::modlist::folder_type(&files, &top_level) };
     let note = std::fs::read_to_string(home.root.join("mod-meta").join(name).join("note.txt")).unwrap_or_default();
-    let source = source_line(home, name);
-    let found = plugins::plugins_in_tree(&folder);
-    // Name and stamp together, sorted by name: the order the folder was read in must
-    // not change the print. A plugin replaced in place keeps its name: its size and
-    // time say so.
-    let mut stamped: Vec<(String, (u64, Option<std::time::SystemTime>))> = found.iter().map(|(n, p)| (n.clone(), std::fs::metadata(p).map_or((0, None), |m| (m.len(), m.modified().ok())))).collect();
+    let source_text = read_source_txt(home, name);
+    let source = source_text.as_deref().and_then(source_line_from_text);
+    let meta = read_mod_meta(&folder);
+    let installed = installed_stamp_from_text(source_text.as_deref(), &folder);
+    let mut plugin_paths = plugins::plugins_in_tree(&folder);
+    let mut stamped: Vec<(String, (u64, Option<std::time::SystemTime>))> = plugin_paths.iter().map(|(n, p)| (n.clone(), file_stamp(p))).collect();
     stamped.sort();
     let (listed, stamps) = stamped.into_iter().unzip();
-    Some(Read { files, kind, note, source, listed, stamps })
+    plugin_paths.sort_by_key(|(_, path)| path.components().count());
+    FolderRead::Ok(Box::new(Read { files, top_level, kind, note, source, meta, installed, listed, stamps, plugin_paths }))
 }
 
-/// [`read_folder`] for each name, a few threads at once, the results in the names' order.
+#[cfg(test)]
+fn read_folder(home: &EngineHome, mods: &std::path::Path, name: &str) -> Option<Read> {
+    read_folder_cancellable(home, mods, name, None).ok()
+}
+
+#[cfg(test)]
 fn read_folders(home: &EngineHome, mods: &std::path::Path, names: &[String]) -> Vec<Option<Read>> {
-    use std::sync::atomic::{AtomicUsize, Ordering};
-    use std::sync::Mutex;
-    // Reading a folder waits on the disk more than it works, so a few more threads than cores help.
+    read_folders_with_progress(home, mods, names, None).into_iter().map(FolderRead::ok).collect()
+}
+
+fn read_folders_with_progress(home: &EngineHome, mods: &std::path::Path, names: &[String], progress: Option<&ScanProgress>) -> Vec<FolderRead> {
+    let cancel = progress.map(|p| &p.cancel);
     let workers = std::thread::available_parallelism().map_or(4, |n| n.get()).clamp(2, 8).min(names.len().max(1));
     let next = AtomicUsize::new(0);
-    let slots: Vec<Mutex<Option<Option<Read>>>> = names.iter().map(|_| Mutex::new(None)).collect();
+    let slots: Vec<Mutex<Option<FolderRead>>> = names.iter().map(|_| Mutex::new(None)).collect();
     std::thread::scope(|scope| {
         for _ in 0..workers {
             scope.spawn(|| loop {
+                if progress.is_some_and(ScanProgress::is_cancelled) {
+                    break;
+                }
                 let i = next.fetch_add(1, Ordering::Relaxed);
                 let Some(name) = names.get(i) else { break };
-                let read = read_folder(home, mods, name);
+                if let Some(p) = progress {
+                    p.set_current(name);
+                }
+                let read = read_folder_cancellable(home, mods, name, cancel);
                 if let Ok(mut slot) = slots[i].lock() {
                     *slot = Some(read);
+                }
+                if let Some(p) = progress {
+                    p.done.fetch_add(1, Ordering::Relaxed);
                 }
             });
         }
     });
-    slots.into_iter().zip(names).map(|(slot, name)| slot.into_inner().ok().flatten().unwrap_or_else(|| read_folder(home, mods, name))).collect()
+    if progress.is_some_and(ScanProgress::is_cancelled) {
+        return Vec::new();
+    }
+    slots.into_iter().zip(names).map(|(slot, name)| slot.into_inner().ok().flatten().unwrap_or_else(|| read_folder_cancellable(home, mods, name, cancel))).collect()
 }
 
 /// A mod's install source as the table's tooltip shows it.
+#[cfg(test)]
 pub(super) fn source_line(home: &EngineHome, name: &str) -> Option<String> {
-    if App::one_name(name).is_err() {
-        return None;
-    }
-    let text = std::fs::read_to_string(home.root.join("mod-meta").join(name).join("source.txt")).ok()?;
-    let mut lines = text.lines();
-    let file = lines.next()?;
-    let when = lines.next().unwrap_or("");
-    let file = std::path::Path::new(file).file_name().and_then(|n| n.to_str()).unwrap_or(file);
-    Some(format!("from {file} · {when}"))
+    let text = read_source_txt(home, name)?;
+    source_line_from_text(&text)
 }
 
 /// Adds the folders `found` that no row names, at the bottom (`on` or off), and takes the
@@ -219,15 +728,22 @@ impl App {
         self.plugin_home.clear();
         self.folder_counts.clear();
         self.folder_files.clear();
+        self.folder_top_level.clear();
+        self.folder_warnings.clear();
         self.folder_types.clear();
         self.mod_notes.clear();
         self.mod_sources.clear();
+        self.folder_meta.clear();
+        self.folder_installed.clear();
+        self.plugin_headers.clear();
         self.row_plugins.clear();
         self.loose_plugins.clear();
+        self.overwrite_plugins.clear();
         self.mod_missing.clear();
         self.kept_plugins.clear();
         let Some(home) = self.home.clone() else { return };
         self.loose_plugins = s.loose;
+        self.overwrite_plugins = s.overwrite;
         let mut folders = s.folders;
         let record_path = home.root.join(crate::modlist::MOD_PLUGINS);
         let recorded = std::fs::read_to_string(&record_path).unwrap_or_default();
@@ -262,8 +778,16 @@ impl App {
             if let Some(source) = f.source {
                 self.mod_sources.insert(row.name.clone(), source);
             }
+            if !f.installed.0.is_empty() || !f.installed.1.is_empty() {
+                self.folder_installed.insert(row.name.clone(), f.installed);
+            }
+            if f.meta != ModMetaIni::default() {
+                self.folder_meta.insert(row.name.clone(), f.meta);
+            }
             self.row_plugins.insert(row.name.clone(), f.plugins.iter().map(|n| n.to_ascii_lowercase()).collect());
+            self.folder_warnings.insert(row.name.clone(), crate::modlist::folder_kind(&f.files));
             self.folder_files.insert(row.name.clone(), f.files);
+            self.folder_top_level.insert(row.name.clone(), f.top_level);
             for name in &f.plugins {
                 let key = name.to_ascii_lowercase();
                 self.plugin_home.insert(key.clone(), row.name.clone());
@@ -279,10 +803,35 @@ impl App {
             }
         }
         self.data_plugins = s.data_plugins;
+        self.origins = super::plugin_origins(&self.mod_rows, &self.row_plugins, &self.loose_plugins, &self.overwrite_plugins);
         self.master_cache.clear();
+        self.header_cache.clear();
         self.notes_gen = self.notes_gen.wrapping_add(1);
         self.scan_print = s.print;
-        self.recompute_clashes();
+        self.row_cache_dirty = true;
+        let rows_unchanged = s.precomputed_rows_key == Some(mod_rows_key(&self.mod_rows));
+        if rows_unchanged {
+            if let Some((files, masters)) = s.precomputed_masters {
+                self.plugin_files = files;
+                self.plugin_masters = masters;
+                self.master_files_key = Some(self.master_files_fingerprint());
+                self.master_key = None;
+            }
+            if let Some(headers) = s.precomputed_headers {
+                self.plugin_headers = headers;
+            }
+            if let Some((clashes, counts)) = s.precomputed_clashes {
+                self.clashes = clashes;
+                self.clash_counts = counts;
+                self.refresh_cached_overlaps();
+            } else {
+                self.recompute_clashes();
+            }
+        } else {
+            self.master_files_key = None;
+            self.master_key = None;
+            self.recompute_clashes();
+        }
     }
 
     /// Gives every plugin in `present` a line, and drops the lines of plugins whose files are
@@ -298,7 +847,7 @@ impl App {
     /// Why a refresh by itself waits: the game or an install runs, or the player is in the
     /// middle of something that points at a row by its place (a drag, a rename, a removal, a
     /// separator, a profile deletion), or the home folder is being copied.
-    fn auto_refresh_blocked(&self) -> bool {
+    pub(in crate::app) fn auto_refresh_blocked(&self) -> bool {
         self.child.is_some()
             || self.bench.is_some()
             || self.install_job.is_some()
@@ -324,7 +873,7 @@ impl App {
         // Coming back to the Mods page is a focus regain of its own: a refresh deferred
         // while another page was open (or a folder copied in meanwhile) is not lost.
         let on_mods = self.page == Page::Mods;
-        if on_mods && !self.was_mods {
+        if super::should_queue_mods_entry_refresh(on_mods, self.was_mods, self.jobs.is_scanning()) {
             self.auto_wanted = true;
             self.auto_retries = 0;
         }
@@ -338,7 +887,7 @@ impl App {
         if self.page != Page::Mods {
             self.auto_wanted = false;
         }
-        if self.auto_refresh_blocked() {
+        if self.auto_refresh_blocked() || self.jobs.is_scanning() {
             return;
         }
         if let Some(rx) = &self.auto_scan {
@@ -415,7 +964,8 @@ impl App {
                 select_new_case(&mut self.mod_selected, &self.mod_rows, &s.found);
                 let new = add_found_rows(&mut self.mod_rows, &s.found, first);
                 let was_missing = self.mod_missing.clone();
-                if new > 0 || s.print != self.scan_print {
+                let applied = new > 0 || s.print != self.scan_print;
+                if applied {
                     self.apply_scan(s);
                     let newly = self.mod_missing.difference(&was_missing).count();
                     if new > 0 {
@@ -429,6 +979,9 @@ impl App {
                     }
                 }
                 let added = self.adopt_present(present);
+                if applied {
+                    self.drop_inactive_mod_plugins();
+                }
                 if added > 0 {
                     said.push(format!("{added} new plugin{}", if added == 1 { "" } else { "s" }));
                 }
@@ -507,6 +1060,11 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    fn set_mtime(path: &std::path::Path, secs_since_epoch: u64) {
+        let t = std::time::UNIX_EPOCH + Duration::from_secs(secs_since_epoch);
+        std::fs::OpenOptions::new().write(true).open(path).unwrap().set_modified(t).unwrap();
+    }
+
     #[test]
     fn the_fingerprint_ignores_row_order_and_sees_a_plugin_replaced_in_place() {
         let (home, root) = home("order");
@@ -515,12 +1073,151 @@ mod tests {
         }
         let plugin = home.mods().join("A").join("A.esp");
         std::fs::write(&plugin, b"TES4").unwrap();
+        set_mtime(&plugin, 1_700_000_000);
         let ab = vec!["A".to_string(), "B".to_string()];
         let ba = vec!["B".to_string(), "A".to_string()];
         let first = scan(&home, None, &ab, true).print;
         assert_eq!(first, scan(&home, None, &ba, true).print, "a drag changes no file");
+        std::fs::write(&plugin, b"TES5").unwrap();
+        set_mtime(&plugin, 1_700_000_060);
+        let second = scan(&home, None, &ab, true).print;
+        assert_ne!(first, second, "mod-folder plugin: same name + same size, new mtime");
         std::fs::write(&plugin, b"TES4 and more").unwrap();
-        assert_ne!(first, scan(&home, None, &ab, true).print, "same name, new size");
+        assert_ne!(second, scan(&home, None, &ab, true).print, "mod-folder plugin: same name, new size");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn the_fingerprint_sees_loose_and_data_plugins_replaced_in_place() {
+        let (home, root) = home("loose-data");
+        let game_root = root.join("game");
+        std::fs::create_dir_all(game_root.join("Data")).unwrap();
+        let base_esm = game_root.join("Data").join("FalloutNV.esm");
+        let data_esp = game_root.join("Data").join("DataMod.esp");
+        let loose_esp = home.mods().join("LooseMod.esp");
+        std::fs::write(&base_esm, b"TES4").unwrap();
+        std::fs::write(&data_esp, b"TES4").unwrap();
+        std::fs::write(&loose_esp, b"TES4").unwrap();
+        set_mtime(&base_esm, 1_700_000_000);
+        set_mtime(&data_esp, 1_700_000_000);
+        set_mtime(&loose_esp, 1_700_000_000);
+        let game = GameInstall::open(&game_root).unwrap();
+
+        let p0 = scan(&home, Some(&game), &[], true).print;
+        std::fs::write(&loose_esp, b"TES4_LONGER").unwrap();
+        set_mtime(&loose_esp, 1_700_000_000);
+        let p1 = scan(&home, Some(&game), &[], true).print;
+        assert_ne!(p0, p1);
+        std::fs::write(&loose_esp, b"TES5_LONGER").unwrap();
+        set_mtime(&loose_esp, 1_700_000_060);
+        let p2 = scan(&home, Some(&game), &[], true).print;
+        assert_ne!(p1, p2);
+        std::fs::write(&data_esp, b"TES5").unwrap();
+        set_mtime(&data_esp, 1_700_000_060);
+        let p3 = scan(&home, Some(&game), &[], true).print;
+        assert_ne!(p2, p3);
+        std::fs::write(&data_esp, b"TES4_BIGGER").unwrap();
+        set_mtime(&data_esp, 1_700_000_060);
+        let p4 = scan(&home, Some(&game), &[], true).print;
+        assert_ne!(p3, p4);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn full_scan_present_order_matches_data_plugins_masters_first() {
+        let (home, root) = home("present-order");
+        let game_root = root.join("game");
+        std::fs::create_dir_all(game_root.join("Data")).unwrap();
+        for name in ["Zebra.esp", "FalloutNV.esm", "DeadMoney.esm", "CustomMaster.esm", "Alpha.esp"] {
+            std::fs::write(game_root.join("Data").join(name), b"TES4").unwrap();
+        }
+        std::fs::create_dir_all(home.mods().join("ModA")).unwrap();
+        std::fs::write(home.mods().join("ModA").join("AAAMod.esp"), b"TES4").unwrap();
+        std::fs::write(home.mods().join("ModA").join("BetaMaster.esm"), b"TES4").unwrap();
+        std::fs::write(home.mods().join("Loose.esp"), b"TES4").unwrap();
+        let game = GameInstall::open(&game_root).unwrap();
+
+        let s = scan(&home, Some(&game), &["ModA".to_string()], true);
+        let present = s.present.expect("full scan populates present plugins");
+        assert_eq!(
+            present,
+            vec!["FalloutNV.esm", "DeadMoney.esm", "BetaMaster.esm", "CustomMaster.esm", "AAAMod.esp", "Alpha.esp", "Loose.esp", "Zebra.esp"]
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn overwrite_plugins_are_discovered_on_a_fresh_home_and_invalidate_the_scan() {
+        let (home, root) = home("overwrite-scan");
+        let before = scan(&home, None, &[], true);
+        std::fs::create_dir_all(home.overwrite()).unwrap();
+        let path = home.overwrite().join("New.esp");
+        std::fs::write(&path, b"TES4").unwrap();
+        let s = scan_with_progress_and_rows(&home, None, &[], Some(&[]), true, None);
+        assert_ne!(s.print, before.print);
+        assert_eq!(s.present.unwrap(), ["New.esp"]);
+        assert_eq!(s.overwrite["new.esp"], path);
+        assert!(s.precomputed_masters.unwrap().0.contains("new.esp"));
+        assert_eq!(super::super::master_sources(Some(&home.mods()), &[], &HashMap::new())["new.esp"], path);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn mod_rows_key_detects_mid_scan_row_changes() {
+        let a = vec![ModRow::module("One", true), ModRow::module("Two", true)];
+        let b = vec![ModRow::module("One", false), ModRow::module("Two", true)];
+        let c = vec![ModRow::module("Two", true), ModRow::module("One", true)];
+        assert_ne!(mod_rows_key(&a), mod_rows_key(&b));
+        assert_ne!(mod_rows_key(&a), mod_rows_key(&c));
+    }
+
+    #[test]
+    fn fresh_home_without_mods_dir_still_discovers_data_plugins() {
+        let root = std::env::temp_dir().join(format!("nvf-scan-fresh-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let game_root = root.join("game");
+        std::fs::create_dir_all(game_root.join("Data")).unwrap();
+        std::fs::write(game_root.join("Data").join("FalloutNV.esm"), b"TES4").unwrap();
+        let game = GameInstall::open(&game_root).unwrap();
+        let home = EngineHome::new(&root);
+        assert!(!home.mods().exists());
+
+        let s = scan(&home, Some(&game), &[], true);
+        assert!(!s.unread);
+        assert_eq!(s.present.as_deref(), Some(&["FalloutNV.esm".to_string()][..]));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn resolve_precomputed_sources_matches_layered_precedence() {
+        let rows = vec![ModRow::module("Low", true), ModRow::module("High", true), ModRow::module("Disabled", false)];
+        let mut by_folder: HashMap<String, Vec<(String, PathBuf)>> = HashMap::new();
+        by_folder.insert("low".into(), vec![("Shared.esp".into(), PathBuf::from("low/Shared.esp")), ("OnlyLow.esp".into(), PathBuf::from("low/OnlyLow.esp"))]);
+        by_folder.insert("high".into(), vec![("Shared.esp".into(), PathBuf::from("high/Shared.esp"))]);
+        by_folder.insert("disabled".into(), vec![("Shared.esp".into(), PathBuf::from("disabled/Shared.esp")), ("OnlyOff.esp".into(), PathBuf::from("disabled/OnlyOff.esp"))]);
+        let loose = vec![("shared.esp".into(), PathBuf::from("mods/Shared.esp")), ("loose.esp".into(), PathBuf::from("mods/Loose.esp"))];
+        let mut data = HashMap::new();
+        data.insert("falloutnv.esm".into(), PathBuf::from("Data/FalloutNV.esm"));
+        data.insert("loose.esp".into(), PathBuf::from("Data/Loose.esp"));
+
+        let got = resolve_precomputed_sources(&rows, &by_folder, &HashMap::new(), &loose, &data);
+        assert_eq!(got.get("shared.esp"), Some(&PathBuf::from("high/Shared.esp")));
+        assert_eq!(got.get("onlylow.esp"), Some(&PathBuf::from("low/OnlyLow.esp")));
+        assert_eq!(got.get("loose.esp"), Some(&PathBuf::from("mods/Loose.esp")));
+        assert_eq!(got.get("falloutnv.esm"), Some(&PathBuf::from("Data/FalloutNV.esm")));
+        assert!(!got.contains_key("onlyoff.esp"));
+    }
+
+    #[test]
+    fn cancelled_scan_exits_early_and_marks_cancelled() {
+        let (home, root) = home("cancelled");
+        std::fs::create_dir_all(home.mods().join("ModA")).unwrap();
+        let prog = ScanProgress::default();
+        prog.cancel();
+        let s = scan_with_progress_and_rows(&home, None, &["ModA".to_string()], None, true, Some(&prog));
+        assert!(s.cancelled);
+        assert!(s.folders.is_empty());
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -595,6 +1292,134 @@ mod tests {
         assert!(!s.gone.contains_key("foo"), "the folder is there, in another case");
         assert_eq!(s.folders["Foo"].plugins, ["Foo.esp"]);
         assert!(s.covers("foo"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn mod_file_keys_cancellable_stops_when_cancelled() {
+        let (home, root) = home("cancel-walk");
+        let dir = home.mods().join("ModA");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("a.esp"), b"TES4").unwrap();
+        let flag = AtomicBool::new(true);
+        assert!(super::mod_file_keys_cancellable(&dir, Some(&flag)).is_empty());
+        flag.store(false, Ordering::Relaxed);
+        assert_eq!(super::mod_file_keys_cancellable(&dir, Some(&flag)), vec!["a.esp"]);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn unreadable_mod_folder_is_not_classified_as_missing() {
+        use std::os::unix::fs::PermissionsExt;
+        // Skip when running as root (euid 0 ignores chmod 000).
+        if std::fs::read_to_string("/proc/self/status").is_ok_and(|s| s.lines().any(|l| l.starts_with("Uid:\t0\t"))) {
+            return;
+        }
+        let (home, root) = home("unreadable");
+        let dir = home.mods().join("LockedMod");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("locked.esp"), b"TES4").unwrap();
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o000)).unwrap();
+        let s = scan(&home, None, &["LockedMod".to_string()], false);
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(!s.gone.contains_key("lockedmod"), "existing unreadable folder must not be marked missing");
+        assert!(s.folders.contains_key("LockedMod"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn read_meta_mod_id_handles_valid_bom_crlf_zero_invalid_missing_and_oversized() {
+        let (home, root) = home("meta-modid");
+        let dir = home.mods().join("ModA");
+        std::fs::create_dir_all(&dir).unwrap();
+        assert_eq!(read_meta_mod_id(&dir), None);
+
+        let meta = dir.join("meta.ini");
+        std::fs::write(&meta, "[General]\nmodid=66666\n").unwrap();
+        assert_eq!(read_meta_mod_id(&dir), Some(66666));
+
+        std::fs::write(&meta, "\u{FEFF}[General]\r\nmodid=77777\r\n").unwrap();
+        assert_eq!(read_meta_mod_id(&dir), Some(77777));
+
+        std::fs::write(&meta, "[General]\nmodid=0\n").unwrap();
+        assert_eq!(read_meta_mod_id(&dir), None);
+
+        std::fs::write(&meta, "[General]\nmodid=abc\n").unwrap();
+        assert_eq!(read_meta_mod_id(&dir), None);
+
+        std::fs::File::create(&meta).unwrap().set_len(MAX_META_INI_BYTES + 1).unwrap();
+        assert_eq!(read_meta_mod_id(&dir), None);
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn read_mod_meta_parses_general_fields_bom_crlf_quotes_and_oversized() {
+        let (home, root) = home("meta-full");
+        let dir = home.mods().join("ModA");
+        std::fs::create_dir_all(&dir).unwrap();
+        let meta = dir.join("meta.ini");
+        std::fs::write(
+            &meta,
+            "\u{FEFF}[Other]\r\nversion=9.9.9\r\n[General]\r\nmodid=71521\r\nversion=1.7.0.0\r\nnewestVersion=1.8.0.0\r\ninstallationFile=\"Cool \\\"Mod\\\"-71521.7z\"\r\ncomments=Great\tmod\r\nnotes=Keep\\nline\r\n",
+        )
+        .unwrap();
+        let parsed = read_mod_meta(&dir);
+        assert_eq!(parsed.mod_id, Some(71521));
+        assert_eq!(parsed.version, "1.7.0.0");
+        assert_eq!(parsed.newest_version, "1.8.0.0");
+        assert_eq!(parsed.installation_file, "Cool \"Mod\"-71521.7z");
+        assert_eq!(parsed.comments, "Great mod");
+        assert_eq!(parsed.notes, "Keep\\nline");
+
+        std::fs::File::create(&meta).unwrap().set_len(MAX_META_INI_BYTES + 1).unwrap();
+        assert_eq!(read_mod_meta(&dir), ModMetaIni::default());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn format_mod_version_normalizes_f_d_prefixes_and_trailing_zeros() {
+        assert_eq!(format_mod_version(""), "");
+        assert_eq!(format_mod_version("1.7.0.0"), "1.7");
+        assert_eq!(format_mod_version("1.0.0.0"), "1.0");
+        assert_eq!(format_mod_version("2.3.4.0"), "2.3.4");
+        assert_eq!(format_mod_version("d2025.12.2.0"), "2025.12.2");
+        assert_eq!(format_mod_version("f13.04"), "13.04");
+        assert_eq!(format_mod_version("F1.05"), "1.05");
+        assert_eq!(format_mod_version("1.2b"), "1.2b");
+        assert_eq!(format_mod_version("2.0-hotfix"), "2.0-hotfix");
+        assert_eq!(format_mod_version("final"), "final");
+    }
+
+    #[test]
+    fn read_installed_stamp_prefers_source_txt_then_meta_ini_then_folder_mtime() {
+        let (home, root) = home("installed-stamp");
+        let dir = home.mods().join("ModA");
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let (disp_folder, key_folder) = read_installed_stamp(&home, &dir, "ModA");
+        assert_eq!(disp_folder.len(), 10);
+        assert!(key_folder.starts_with(&disp_folder));
+
+        let meta_dir = home.root.join("mod-meta").join("ModA");
+        std::fs::create_dir_all(&meta_dir).unwrap();
+        std::fs::write(meta_dir.join("source.txt"), "archive.7z\n2026-12-15-083045\n").unwrap();
+        let (disp_src, key_src) = read_installed_stamp(&home, &dir, "ModA");
+        assert_eq!(disp_src, "2026-12-15");
+        assert_eq!(key_src, "2026-12-15-083045");
+        assert_eq!(source_line(&home, "ModA").as_deref(), Some("from archive.7z · 2026-12-15-083045"));
+
+        // Oversized source.txt is ignored by both source_line and read_installed_stamp.
+        std::fs::File::create(meta_dir.join("source.txt"))
+            .unwrap()
+            .set_len(MAX_META_INI_BYTES + 1)
+            .unwrap();
+        assert_eq!(source_line(&home, "ModA"), None);
+        let (disp_fallback, key_fallback) = read_installed_stamp(&home, &dir, "ModA");
+        assert_eq!(disp_fallback.len(), 10);
+        assert!(key_fallback.starts_with(&disp_fallback));
+
         let _ = std::fs::remove_dir_all(&root);
     }
 }
