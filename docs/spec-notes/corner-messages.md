@@ -150,7 +150,8 @@ within a pixel in every one of these (§7).
   it here is a guess). Its time counts from when it starts to appear.
 - **No Display Time** [design]. A message without TNAM, or with 0, and every line that
   is not a message record (below) stays 2 seconds, the commonest time in the game's own
-  messages.
+  messages — or the positive duration set via `SetDefaultMessageTime` / `SetDMT`
+  (`ext-lutana.md` §7, #11364).
 - **Said twice running** [design]. A message that says exactly what the one before it
   in the queue says is left out, so a script that shows the same message every frame
   does not fill the queue. At most 64 wait; more are left out.

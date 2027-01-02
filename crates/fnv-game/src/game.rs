@@ -9877,8 +9877,20 @@ impl<'a> Game<'a> {
         self.enqueue_box(message, buttons, None, None);
     }
 
+    /// Default display duration for corner messages without an explicit time:
+    /// `SetDefaultMessageTime` when finite and positive, else `CORNER_SECONDS` (`2.0`)
+    /// [documented: GetDefaultMessageTime; design: non-positive values keep the 2.0 s fallback].
+    pub fn default_corner_seconds(&self) -> f64 {
+        self.other
+            .lutana
+            .message_time
+            .filter(|t| t.is_finite() && *t > 0.0)
+            .unwrap_or(crate::ext_state::nvse_hud::CORNER_SECONDS)
+    }
+
     pub fn code_mod_show_message(&mut self, text: String) {
-        (crate::ext_calls::EXTENDER.queue_corner_message)(self, &text, "", crate::ext_state::nvse_hud::CORNER_SECONDS);
+        let secs = self.default_corner_seconds();
+        (crate::ext_calls::EXTENDER.queue_corner_message)(self, &text, "", secs);
         self.emit(EventKind::MessageShown {
             message: FormId(0), text: Some(text), buttons: Vec::new(), hidden: Vec::new(),
         });
@@ -14826,7 +14838,8 @@ impl Host for Exec<'_, '_> {
         let count = buttons.len();
         self.game.emit(EventKind::MessageShown { message: none, text: Some(text.to_string()), buttons: buttons.clone(), hidden: Vec::new() });
         if count == 0 {
-            (crate::ext_calls::EXTENDER.queue_corner_message)(self.game, text, "", crate::ext_state::nvse_hud::CORNER_SECONDS);
+            let secs = self.game.default_corner_seconds();
+            (crate::ext_calls::EXTENDER.queue_corner_message)(self.game, text, "", secs);
             return;
         }
         let owner = Some(MessageBox::owner_of(self.inst_key(), &self.unit.key()));

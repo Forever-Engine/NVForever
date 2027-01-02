@@ -293,7 +293,8 @@ impl Game<'_> {
             buttons: Vec::new(),
             hidden: Vec::new(),
         });
-        (crate::ext_calls::EXTENDER.queue_corner_message)(self, reason, "", crate::ext_state::nvse_hud::CORNER_SECONDS);
+        let secs = self.default_corner_seconds();
+        (crate::ext_calls::EXTENDER.queue_corner_message)(self, reason, "", secs);
     }
 }
 
