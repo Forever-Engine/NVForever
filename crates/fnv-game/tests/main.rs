@@ -179,6 +179,7 @@ mod itr_radio_track;
 mod reference_scripts;
 mod remove_script_package_flee;
 mod respawn;
+mod run_edits;
 mod save_extender_sections;
 mod save_pairs;
 mod save_repairs;

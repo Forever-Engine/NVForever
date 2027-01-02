@@ -3017,8 +3017,8 @@ setmessageiconpath	nvse_jg2	partial	Writes the MICO or MIC2 session override rea
 setminrange	script	partial	Alias of SetWeaponMinRange. Stores the DNAM minimum range read by the getter, but live weapon stats keep the authored minimum range.
 setminspread	script	partial	Alias of SetWeaponMinSpread. Stores the DNAM minimum spread read by the getter and the script spread calculation, but live shot spread uses the authored minimum spread in weapon stats.
 setmlcoverride	script	stub	Always returns 1 without reading arguments or changing state.
-setmodelpath	nvse_other	partial	Sets the session MODL path (returns 1 when applied) used by weapon, worn-biped and idle readers and later-placed temporary bases. Already-placed ordinary references keep their authored model and placed temporary scene bases error.
-setmodelpathex	script	partial	Formats the path from the %z values and sets the form's session model path, which redraws weapons, worn biped models, idles and temporary scene bases placed afterwards. Already placed ordinary references keep their authored model, and changing a placed temporary scene base's model fails.
+setmodelpath	nvse_other	partial	Sets the session MODL path (returns 1 when applied) used by weapon, worn-biped and idle readers, later-placed temporary bases and references drawn or given collision afterwards. Already drawn references keep their model until Update3D or Update3DAlt asks for them, and placed temporary scene bases error.
+setmodelpathex	script	partial	Formats the path from the %z values and sets the form's session model path, which redraws weapons, worn biped models, idles, temporary scene bases placed afterwards and references drawn afterwards. Already drawn references keep their model until Update3D or Update3DAlt asks for them, and changing a placed temporary scene base's model fails.
 setmodini	script	implemented	Writes a numeric or string value to the specified mod INI file, section and key.
 setmodinisetting	mod_files	implemented	Writes a numeric or string value to the specified mod INI file, section and key.
 setmodlocaldata	nvse_data	implemented	Stores a number, string or form under a case-insensitive key for this session and returns 1. It is not written into saves.
@@ -3595,7 +3595,7 @@ unlockrecipemenuquantity	nvse_unlisted2	stub	Shared fallback returns 0 without r
 unsetav	nvse_jg6	implemented	Restores the base actor value recorded before the first SetAV on that value. Modifiers and damage stay, and nothing happens without a prior SetAV.
 unwatchtilevalue	nvse_itr1	implemented	Removes a tile watch by id and reports whether one was removed, after which the tick no longer fires change events for that trait.
 update3d	nvse_amata	partial	Queues a live 3D model refresh via g.vheyes.rebuild for present non-player references (consumed by script_draw.rs::collect_refreshes and residents.rs, tested in both) and returns 0. Skips PlayerREF and does not enable AlternateUpdate3D; Update3DAlt has a separate handler.
-update3dalt	nvse_jg_nif	implemented	Returns 0 for flags 0 and 1 otherwise. Bits 1/2/4/8 queue an appearance redraw and 16/32/64 are left to per-frame engine updates.
+update3dalt	nvse_jg_nif	implemented	Returns 0 for flags 0 and 1 otherwise. On an actor bits 1/2/4/8 queue an appearance redraw; on any other reference bit 1 queues a model refresh as Update3D does. 16/32/64 are left to per-frame engine updates.
 updatecheckercheckforupdates	nvse_unlisted2	intentional	Returns 0 without invoking the plugin service or utility.
 updatecheckerreturnarray	nvse_unlisted2	intentional	Returns 0 without invoking the plugin service or utility.
 updatecrosshairprompt	nvse_jg10	review	Returns 0 and increments the refresh counter. [design] The reticle recomputes the prompt every frame and redraws only on change. The no-target probe cannot verify visible timing.

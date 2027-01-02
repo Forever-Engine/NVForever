@@ -2121,6 +2121,7 @@ fn run_with_args(line: Vec<String>) -> AppExit {
         centre: None,
         waiting: Vec::new(),
         model_overrides: Default::default(),
+        base_models: Default::default(),
         coop_areas: Vec::new(),
         travels: 0,
     })
@@ -2908,12 +2909,18 @@ fn run_with_args(line: Vec<String>) -> AppExit {
         if let Some(file) = &args.session_edits {
             // Not into a co-op host's world (`nvf_play::session_edits`).
             let guest = app.world().get_resource::<coop::Coop>().is_some_and(coop::Coop::is_guest);
+            let lo = app.world().resource::<world::WorldData>().lo;
+            let mut models = nvf_play::script_draw::EditedModels::default();
             match (nvf_play::session_edits::SessionEdits::read(file), app.world_mut().get_resource_mut::<nvf_play::script::ScriptState>()) {
                 (Ok(_), _) if guest => info!("scripts: a co-op guest starts without the edits of forms of the run before"),
-                (Ok(edits), Some(mut s)) => s.session_edits = Some(edits),
+                (Ok(edits), Some(mut s)) => {
+                    models = edits.models(lo.plugins.iter().map(|p| p.name.as_str()));
+                    s.session_edits = Some(edits);
+                }
                 (Err(e), _) => warn!("load: the scripts' edits of forms from the run before are not taken over: {e}"),
                 (Ok(_), None) => {}
             }
+            destroyed::carry_base_models(app.world_mut(), models);
         }
         nvf_play::save::add_save_hook(&mut app, sky::SAVE_HOOK);
     }

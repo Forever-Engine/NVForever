@@ -52,10 +52,14 @@ mod unseen_doors;
 mod turn_from_unreachable;
 #[path = "carry/two_banks.rs"]
 mod two_banks;
+#[path = "carry/vehicle_seats.rs"]
+mod vehicle_seats;
 #[path = "carry/shut_gate_creature.rs"]
 mod shut_gate_creature;
 #[path = "carry/random_choice.rs"]
 mod random_choice;
+#[path = "carry/thrown.rs"]
+mod thrown;
 #[path = "carry/fade_move_end.rs"]
 mod fade_move_end;
 

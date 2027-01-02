@@ -611,6 +611,37 @@ fn copies_exist_by_name_and_index_on_load_and_rebuild() {
     }
 }
 
+/// The prompt's key and action stand centred over the name: the box at x 72 when 176 wide
+/// and at 123 when 74 wide [observed: hud.md §14.1], its `x` worked out as in
+/// `text_box.xml`, whose `_x` the file leaves at 0 (#11194).
+#[test]
+fn the_prompt_box_is_centred_where_the_original_has_it() {
+    // The second is a HUD mod's layout, with the box under `InfoWrap`.
+    for (open, close, info) in [
+        ("", "", "HUDMainMenu/Info"),
+        (r#"<rect name="InfoWrap">"#, "</rect>", "HUDMainMenu/InfoWrap/Info"),
+    ] {
+        let files = MemSource::default().with(
+            "menus/hud.xml",
+            &format!(
+                r#"<menu name="HUDMainMenu"><class>&hudmainmenu;</class>{open}<rect name="Info"><rect name="justify_center_hotrect">
+          <_horbuf>20</_horbuf><_x>0</_x><x><copy src="me()" trait="_x"/><sub><copy src="me()" trait="width"/><div>2</div></sub></x>
+          <width><copy src="child(button_text)" trait="width"/><add src="me()" trait="_horbuf"/></width>
+          <text name="button_text"><width>156</width></text></rect></rect>{close}</menu>"#
+            ),
+        );
+        let mut ui = Ui::new();
+        ui.load_menu(&files, "menus/hud.xml").unwrap();
+        ui_hud::build(&mut ui);
+        let button = ui.find_tile(&format!("{info}/justify_center_hotrect/button_text")).unwrap();
+        for (text, x) in [(156.0, 72.0), (54.0, 123.0)] {
+            ui.set_trait(button, "width", fnv_ui::Value::Num(text));
+            ui.update();
+            assert_eq!(ui.get_float(&format!("{info}/justify_center_hotrect/x")), Some(x), "{info}");
+        }
+    }
+}
+
 #[test]
 fn bar_copies_follow_captured_tick_and_condition_widths() {
     let mut ui = copy_tree(&[]);

@@ -2476,6 +2476,17 @@ fn walk_inner(
                                 w.seen = (p.now, back.pos);
                                 return Walked::Going;
                             }
+                            // No such place, as after a fast travel onto it (the Villa's
+                            // fountain, whose trigger's middle is on top of it, #5175
+                            // [observed]): down to the ground beside it.
+                            if let Some(down) = beside_scrap(&nav.graph, here, w.goal, &forced) {
+                                w.stranded = true;
+                                p.finding("stranded", format!("no way on from ({:.0}, {:.0}, {:.0}) in {:?} ({e:?}): put down beside it at ({:.0}, {:.0}, {:.0})", feet[0], feet[1], feet[2], here.space, down.pos[0], down.pos[1], down.pos[2]));
+                                p.headless("move_player (back off a scrap of navmesh)");
+                                h.put(down);
+                                w.seen = (p.now, down.pos);
+                                return Walked::Going;
+                            }
                         }
                         let tried = if w.tried.is_empty() { "locked doors or not".to_string() } else { format!("the doors tried: {}", w.tried.iter().map(|(d, l)| format!("{d:08X} ({l})")).collect::<Vec<_>>().join(", ")) };
                         let why = format!("no way from ({:.0}, {:.0}, {:.0}) in {:?} to ({:.0}, {:.0}, {:.0}) in {:?} ({e:?}), {tried}: a player could not get there; the player stays where it is", feet[0], feet[1], feet[2], here.space, w.goal.pos[0], w.goal.pos[1], w.goal.pos[2], w.goal.space);
@@ -2825,6 +2836,27 @@ fn walk_inner(
 
 /// The steps after this one (past notes) deal with a conversation: a talk begun on the
 /// way to this step's place is theirs to answer.
+/// The nearest ground beside a scrap of navmesh the player stands on, from where a way
+/// leads to `goal`: at most 384 units off and 200 up or down, in eight directions
+/// [design]. Each walkable area is tried once.
+fn beside_scrap(graph: &fnv_nav::NavGraph, here: Place, goal: Place, params: &fnv_nav::PathParams) -> Option<Place> {
+    let area = |t: u32| graph.area[t as usize];
+    let mut tried: Vec<_> = graph.locate(here.space, here.pos, 96.0).map(area).into_iter().collect();
+    for ring in [128.0_f32, 256.0, 384.0] {
+        for k in 0..8 {
+            let (sin, cos) = (k as f32 * std::f32::consts::FRAC_PI_4).sin_cos();
+            let at = [here.pos[0] + ring * cos, here.pos[1] + ring * sin, here.pos[2]];
+            let Some(t) = graph.locate(here.space, at, 200.0).filter(|&t| !tried.contains(&area(t))) else { continue };
+            tried.push(area(t));
+            let down = Place { space: here.space, pos: [at[0], at[1], graph.height_on(t, at[0], at[1])] };
+            if graph.find_path(down, goal, params).is_ok() {
+                return Some(down);
+            }
+        }
+    }
+    None
+}
+
 /// Try the ordinary ground placement, and check the actual feet the ray left us on.
 fn try_off_mesh_snap(
     here: Place,

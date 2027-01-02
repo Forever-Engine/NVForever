@@ -33,16 +33,29 @@ const REBOUND_DAMP_MULT: f32 = 1.15;
 /// Maximum grounded upward compression rate (m/s) used to smooth single-tick micro-seam spikes.
 const MICRO_SEAM_UP_SLEW_MPS: f32 = 4.5;
 const MICRO_SEAM_UP_SLEW_MIN_M: f32 = 0.03;
-/// Fixed-step steering rack defaults (normalized units/s and lateral acceleration envelope in g).
+/// Fixed-step steering rack defaults (normalized units/s; no high-speed attenuation by default
+/// so existing mods receive their requested steering angle at all speeds).
 const DEFAULT_STEER_INPUT_RATE: f32 = 2.2;
 const DEFAULT_STEER_CENTER_RATE: f32 = 3.8;
-const DEFAULT_STEER_LATERAL_G: f32 = 0.85;
 pub const MAX_IMPACT_EVENTS_PER_WORLD: usize = 64;
 pub const DEFAULT_IMPACT_IMPULSE_NS: f32 = 350.0;
 pub const MAX_AI_WAYPOINTS: usize = 64;
 pub const MAX_VEHICLE_JOINTS_IN_WORLD: usize = 128;
 pub const MAX_AI_EVENTS_PER_WORLD: usize = 64;
 pub const MAX_JOINT_EVENTS_PER_WORLD: usize = 64;
+/// A standing tyre (`VehicleBody::stands_at`) [design]: it stands from below the first speed
+/// (m/s over the ground) until above the second, so a push or a hit sets the car going. One
+/// that stands is drawn to its place like a spring of `STAND_PER_S2` N/m for each kg it
+/// carries: on a 20 degree slope it gives by a quarter of a game unit.
+const STAND_BELOW_MPS: f32 = 0.1;
+const STAND_UNTIL_MPS: f32 = 0.2;
+const STAND_PER_S2: f32 = 900.0;
+/// Below this speed over the ground (m/s) a tyre's force against its speed allows for how far
+/// the force also turns and tips the car ([`stopping_share`]) [design]. Without it a light,
+/// narrow car rocks from side to side at every step and never comes to rest (#11352).
+const STAND_EASED_MPS: f32 = 1.0;
+/// Farther from its place than this (m) the vehicle was put elsewhere: it stands there.
+const STAND_MOVED_M: f32 = 0.5;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum DriveKind {
@@ -191,34 +204,6 @@ pub struct VehicleTelemetry {
     pub submerged: f32,
     pub wheels: Vec<WheelTelemetry>,
     pub steer_norm: f32,
-    pub prev_pos: [f32; 3],
-    pub prev_rot: [f32; 4],
-    pub prev_steer_norm: f32,
-    pub prev_wheel_travel: Vec<f32>,
-    pub prev_wheel_spin: Vec<f32>,
-}
-
-/// Zero-allocation per-wheel interpolation snapshot for fixed-step render smoothing.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct WheelPoseInterp {
-    pub prev_travel: f32,
-    pub travel: f32,
-    pub prev_spin: f32,
-    pub spin: f32,
-    pub steer_angle: f32,
-    pub grounded: bool,
-}
-
-/// Zero-allocation pose and speed snapshot for fixed-step render interpolation.
-#[derive(Clone, Copy, Debug)]
-pub struct VehiclePoseInterp {
-    pub prev_pos: [f32; 3],
-    pub prev_rot: [f32; 4],
-    pub pos: [f32; 3],
-    pub rot: [f32; 4],
-    pub speed_kmh: f32,
-    pub wheel_count: u8,
-    pub wheels: [WheelPoseInterp; MAX_VEHICLE_WHEELS],
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -367,17 +352,17 @@ pub(crate) struct VehicleBody {
     pass_through_hooks: Vec<ColliderHandle>,
     pub occupants: BTreeSet<u32>,
     pub wheel_state: Vec<WheelTelemetry>,
-    prev_compression_m: Vec<f32>,
+    /// The springs at the last step; none before the first, so a car put on its wheels does
+    /// not hop off them.
+    prev_compression_m: Option<Vec<f32>>,
     filtered_comp_m: Vec<f32>,
     was_grounded: Vec<bool>,
     prev_up_vel_mps: f32,
     beached_secs: f32,
     steer_actual_norm: f32,
-    prev_steer_norm: f32,
-    prev_pos: [f32; 3],
-    prev_rot: [f32; 4],
-    prev_wheel_travel: Vec<f32>,
-    prev_wheel_spin: Vec<f32>,
+    /// Where on the ground each wheel stands still (world, metres), if it does: static
+    /// friction holds it there, up to what the tyre carries (#11352).
+    stands_at: Vec<Option<Vector>>,
     pub rpm: f32,
     pub altitude: f32,
     pub submerged: f32,
@@ -386,6 +371,8 @@ pub(crate) struct VehicleBody {
     /// Reference colliders that belong to this vehicle (its VATS box): its own wheel and
     /// height rays pass through them ([`PhysWorld::set_vehicle_own_refs`]).
     own_refs: BTreeSet<u32>,
+    /// Out of the simulation for now ([`PhysWorld::hold_vehicle`]).
+    held: bool,
 }
 
 /// Determine whether at least one rearward wheel is grounded using longitudinal mount geometry
@@ -490,6 +477,13 @@ fn sanitize_quat(q: [f32; 4]) -> Option<Rotation> {
     }
     let inv = s_len.recip();
     Some(Rotation::from_xyzw(s[0] * inv, s[1] * inv, s[2] * inv, s[3] * inv))
+}
+
+/// The part of `mass` that a force along `dir` on a tyre has to stop there, when it also
+/// gives the car `turn` (rad/s for each N s) and the ground is at `arm` from the centre of
+/// mass: 1 for a force through that centre.
+fn stopping_share(mass: f32, turn: Vector, arm: Vector, dir: Vector) -> f32 {
+    1.0 / (1.0 + mass * turn.cross(arm).dot(dir).max(0.0))
 }
 
 fn clamp_vec3(v: Vector, max_len: f32) -> Vector {
@@ -620,23 +614,14 @@ impl PhysWorld {
         .collision_groups(groups)
         .solver_groups(groups)
         .user_data(owner.encode());
-        // Ground-origin meshes (e.g. NIFs whose tire bottoms rest at z = 0) pass a positive
-        // `com_offset[2]` so the chassis collider sits around the vehicle body above the ground
-        // while the rigid-body origin stays flush with the tire contact plane.
-        let z_shift = (if spec.com_offset[2] > 0.0 {
-            spec.com_offset[2] * k
-        } else {
-            0.0
-        }) + bike_z_lift;
-        if z_shift > 0.0 {
-            collider_builder = collider_builder.translation(Vector::new(0.0, 0.0, z_shift));
+        if bike_z_lift > 0.0 {
+            collider_builder = collider_builder.translation(Vector::new(0.0, 0.0, bike_z_lift));
         }
         let collider = collider_builder.build();
         let collider_handle = self.w.insert_collider(collider, Some(body_handle));
         self.mark_dirty(crate::world::DirtyBy::Other);
 
         let wheel_count = spec.wheels.len();
-        let init_pos = spec.position;
         self.vehicle_bodies.insert(body_handle, vehicle_id);
         self.vehicles.insert(
             vehicle_id,
@@ -650,23 +635,20 @@ impl PhysWorld {
                 pass_through_hooks: Vec::new(),
                 occupants: BTreeSet::new(),
                 wheel_state: vec![WheelTelemetry::default(); wheel_count],
-                prev_compression_m: vec![0.0; wheel_count],
+                prev_compression_m: None,
                 filtered_comp_m: vec![0.0; wheel_count],
                 was_grounded: vec![false; wheel_count],
                 prev_up_vel_mps: 0.0,
                 beached_secs: 0.0,
                 steer_actual_norm: 0.0,
-                prev_steer_norm: 0.0,
-                prev_pos: init_pos,
-                prev_rot: [rot.x, rot.y, rot.z, rot.w],
-                prev_wheel_travel: vec![0.0; wheel_count],
-                prev_wheel_spin: vec![0.0; wheel_count],
+                stands_at: vec![None; wheel_count],
                 rpm: 800.0,
                 altitude: 0.0,
                 submerged: 0.0,
                 pending_forces: Vec::new(),
                 pending_torques: Vec::new(),
                 own_refs: BTreeSet::new(),
+                held: false,
             },
         );
         Ok(())
@@ -687,6 +669,39 @@ impl PhysWorld {
         true
     }
 
+    /// Keep a vehicle where it is, for a place whose collision is not loaded: no gravity,
+    /// no drive, and nothing touches it, until [`PhysWorld::release_vehicle`]. Its speed
+    /// waits with it; its joints rest (#11266) [design].
+    pub fn hold_vehicle(&mut self, vehicle_id: u32) {
+        self.set_vehicle_held(vehicle_id, true);
+    }
+
+    /// Let a held vehicle go on, from `pos` (game units) and `rot`.
+    pub fn release_vehicle(&mut self, vehicle_id: u32, pos: [f32; 3], rot: [f32; 4]) {
+        if !self.vehicle_held(vehicle_id) {
+            return;
+        }
+        let k = self.k;
+        if let (Some(b), Some(rot)) = (self.w.bodies.get_mut(self.vehicles[&vehicle_id].body), sanitize_quat(rot)) {
+            b.set_position(Pose::from_parts(Vector::new(pos[0] * k, pos[1] * k, pos[2] * k), rot), true);
+        }
+        self.set_vehicle_held(vehicle_id, false);
+    }
+
+    pub fn vehicle_held(&self, vehicle_id: u32) -> bool {
+        self.vehicles.get(&vehicle_id).is_some_and(|v| v.held)
+    }
+
+    fn set_vehicle_held(&mut self, vehicle_id: u32, held: bool) {
+        let Some(v) = self.vehicles.get_mut(&vehicle_id).filter(|v| v.held != held) else { return };
+        v.held = held;
+        if let Some(b) = self.w.bodies.get_mut(v.body) {
+            b.set_enabled(!held);
+        }
+        self.before.forget(v.body);
+        self.mark_dirty(crate::world::DirtyBy::Other);
+    }
+
     pub(crate) fn is_vehicle_body(&self, h: RigidBodyHandle) -> bool {
         self.vehicle_bodies.contains_key(&h)
     }
@@ -700,6 +715,17 @@ impl PhysWorld {
         {
             v.power_limit = limit;
         }
+    }
+
+    /// The limit set by [`PhysWorld::set_vehicle_power_limit`].
+    pub fn vehicle_power_limit(&self, id: u32) -> Option<f32> {
+        self.vehicles.get(&id).map(|v| v.power_limit)
+    }
+
+    /// Whether `other` is among what [`PhysWorld::set_vehicle_pass_through`] was last given.
+    pub fn vehicle_passes_through(&self, id: u32, other: u32) -> Option<bool> {
+        let body = self.vehicles.get(&id)?.body;
+        Some(self.pass_through.get(&body).is_some_and(|refs| refs.contains(&other)))
     }
 
     pub fn set_vehicle_pass_through(
@@ -783,7 +809,8 @@ impl PhysWorld {
         });
         let mut best = found.map(|hit| (hit, false));
         for (&id, boxes) in &self.shot_boxes {
-            let Some(v) = self.vehicles.get(&id) else {
+            // A held one is not there: nothing else meets it either.
+            let Some(v) = self.vehicles.get(&id).filter(|v| !v.held) else {
                 continue;
             };
             if !self
@@ -1156,36 +1183,6 @@ impl PhysWorld {
         self.vehicles.get(&vid).map(|v| v.steer_actual_norm)
     }
 
-    /// Zero-allocation start/end pose and speed snapshot for smooth visual interpolation.
-    pub fn vehicle_pose_interp(&self, vehicle_id: u32) -> Option<VehiclePoseInterp> {
-        let v = self.vehicles.get(&vehicle_id)?;
-        let body = self.w.bodies.get(v.body)?;
-        let k = self.k;
-        let pose = body.position();
-        let q = pose.rotation;
-        let mut wheels = [WheelPoseInterp::default(); MAX_VEHICLE_WHEELS];
-        let count = v.wheel_state.len().min(MAX_VEHICLE_WHEELS);
-        for (i, w) in v.wheel_state.iter().take(count).enumerate() {
-            wheels[i] = WheelPoseInterp {
-                prev_travel: v.prev_wheel_travel.get(i).copied().unwrap_or(w.travel),
-                travel: w.travel,
-                prev_spin: v.prev_wheel_spin.get(i).copied().unwrap_or(w.spin_rad),
-                spin: w.spin_rad,
-                steer_angle: w.steer_angle,
-                grounded: w.grounded,
-            };
-        }
-        Some(VehiclePoseInterp {
-            prev_pos: v.prev_pos,
-            prev_rot: v.prev_rot,
-            pos: [pose.translation.x / k, pose.translation.y / k, pose.translation.z / k],
-            rot: [q.x, q.y, q.z, q.w],
-            speed_kmh: body.linvel().length() * 3.6,
-            wheel_count: count as u8,
-            wheels,
-        })
-    }
-
     /// Clamp active vehicle velocities after Rapier integrates forces/torques for the step,
     /// and clear applied forces/torques so they cannot linger across steps.
     pub(crate) fn clamp_vehicle_velocities(&mut self) {
@@ -1210,9 +1207,10 @@ impl PhysWorld {
         let pos = [pose.translation.x / k, pose.translation.y / k, pose.translation.z / k];
         let q = pose.rotation;
         let rot = [q.x, q.y, q.z, q.w];
-        let lv = body.linvel();
+        let still = |x: Vector| if v.held { Vector::ZERO } else { x };
+        let lv = still(body.linvel());
         let linear_vel = [lv.x / k, lv.y / k, lv.z / k];
-        let av = body.angvel();
+        let av = still(body.angvel());
         let angular_vel = [av.x, av.y, av.z];
         let speed_mps = lv.length();
         let speed_kmh = speed_mps * 3.6;
@@ -1227,11 +1225,6 @@ impl PhysWorld {
             submerged: v.submerged,
             wheels: v.wheel_state.clone(),
             steer_norm: v.steer_actual_norm,
-            prev_pos: v.prev_pos,
-            prev_rot: v.prev_rot,
-            prev_steer_norm: v.prev_steer_norm,
-            prev_wheel_travel: v.prev_wheel_travel.clone(),
-            prev_wheel_spin: v.prev_wheel_spin.clone(),
         })
     }
 
@@ -1256,6 +1249,11 @@ impl PhysWorld {
         let vehicle_ids: Vec<u32> = self.vehicles.keys().copied().collect();
 
         for vid in vehicle_ids {
+            if let Some(v) = self.vehicles.get_mut(&vid).filter(|v| v.held) {
+                v.pending_forces.clear();
+                v.pending_torques.clear();
+                continue;
+            }
             let Some((
                 body_h,
                 drive_kind,
@@ -1273,12 +1271,10 @@ impl PhysWorld {
                 prev_up_vel_mps,
                 mut beached_secs,
                 steer_actual_norm,
-                prev_wheel_travel,
                 mut prev_spins,
                 pending_forces,
                 pending_torques,
             )) = self.vehicles.get_mut(&vid).map(|v| {
-                let travels: Vec<f32> = v.wheel_state.iter().map(|w| w.travel).collect();
                 let spins: Vec<f32> = v.wheel_state.iter().map(|w| w.spin_rad).collect();
                 (
                     v.body,
@@ -1297,7 +1293,6 @@ impl PhysWorld {
                     v.prev_up_vel_mps,
                     v.beached_secs,
                     v.steer_actual_norm,
-                    travels,
                     spins,
                     std::mem::take(&mut v.pending_forces),
                     std::mem::take(&mut v.pending_torques),
@@ -1307,16 +1302,14 @@ impl PhysWorld {
                 continue;
             };
 
-            let Some((pose, com_m, linvel, angvel)) = self.w.bodies.get(body_h).map(|b| {
-                (*b.position(), b.center_of_mass(), b.linvel(), b.angvel())
+            let Some((pose, com_m, linvel, angvel, inv_inertia)) = self.w.bodies.get(body_h).map(|b| {
+                (*b.position(), b.center_of_mass(), b.linvel(), b.angvel(), b.mass_properties().effective_world_inv_inertia)
             }) else {
                 continue;
             };
 
             let rot = pose.rotation;
             let pos_m = pose.translation;
-            let prev_pos = [pos_m.x / k, pos_m.y / k, pos_m.z / k];
-            let prev_rot = [rot.x, rot.y, rot.z, rot.w];
             let right_w = rot * Vector::new(1.0, 0.0, 0.0);
             let fwd_w = rot * Vector::new(0.0, 1.0, 0.0);
             let up_w = rot * Vector::new(0.0, 0.0, 1.0);
@@ -1485,17 +1478,18 @@ impl PhysWorld {
             }
 
             // Cast wheel rays (read-only borrow of self via Queries).
+            let ray_dir_v = match drive_kind {
+                // Blend slightly toward world-down so a leaning bike keeps firm tire contact.
+                DriveKind::Bike => ((-up_w) * 0.35 + Vector::new(0.0, 0.0, -0.65))
+                    .try_normalize()
+                    .unwrap_or(-up_w),
+                _ => -up_w,
+            };
             let mut wheel_hits: Vec<Option<crate::world::RayHit>> = Vec::with_capacity(wheels.len());
+            let chassis_altitude_hit: Option<f32>;
             let chassis_altitude: f32;
             {
                 let q = self.queries_no_hitvol();
-                let ray_dir_v = match drive_kind {
-                    // Blend slightly toward world-down so a leaning bike keeps firm tire contact.
-                    DriveKind::Bike => ((-up_w) * 0.35 + Vector::new(0.0, 0.0, -0.65))
-                        .try_normalize()
-                        .unwrap_or(-up_w),
-                    _ => -up_w,
-                };
                 let dir = [ray_dir_v.x, ray_dir_v.y, ray_dir_v.z];
                 let use_sphere_sweep = matches!(drive_kind, DriveKind::Wheeled | DriveKind::Bike);
                 for w in &wheels {
@@ -1518,7 +1512,10 @@ impl PhysWorld {
                             ..fnv_collide::Iso::IDENTITY
                         };
                         let hit = match q.sweep(&ball, &from, motion_u, &filter) {
-                            Ok(Some(sh)) => {
+                            // Ignore sphere sweeps that start touching a sideways wall/post/car
+                            // (`fraction <= 1e-4 && normal.z < 0.5`) and fall back to the single
+                            // ray so lateral neighbors cannot cause full compression or lift.
+                            Ok(Some(sh)) if !(sh.fraction <= 1e-4 && sh.normal[2] < 0.5) => {
                                 let distance = (sh.fraction * ray_len).clamp(0.0, ray_len);
                                 let material = if matches!(sh.owner, Owner::Terrain { .. }) {
                                     None
@@ -1558,7 +1555,7 @@ impl PhysWorld {
                                 })
                             }
                             Ok(None) => None,
-                            Err(_) => {
+                            Ok(Some(_)) | Err(_) => {
                                 let origin_u = [mount_m.x / k, mount_m.y / k, mount_m.z / k];
                                 q.ray(origin_u, dir, ray_len, &filter)
                             }
@@ -1602,12 +1599,11 @@ impl PhysWorld {
                         }
                     }
                 }
-                let alt_origin = if com_m.z > pos_m.z { com_m } else { pos_m };
-                let center_u = [alt_origin.x / k, alt_origin.y / k, alt_origin.z / k];
-                chassis_altitude = q
+                let center_u = [pos_m.x / k, pos_m.y / k, pos_m.z / k];
+                chassis_altitude_hit = q
                     .ray(center_u, [0.0, 0.0, -1.0], 20_000.0, &filter)
-                    .map(|h| (h.distance - half_extents[2]).max(0.0))
-                    .unwrap_or(0.0);
+                    .map(|h| (h.distance - half_extents[2]).max(0.0));
+                chassis_altitude = chassis_altitude_hit.unwrap_or(0.0);
             }
 
             let mut total_impulse = Vector::ZERO;
@@ -1629,8 +1625,8 @@ impl PhysWorld {
                 }
             }
 
-            // 0.5. Authoritative fixed-step steering rack + speed-sensitive steering envelope.
-            let prev_steer_norm = steer_actual_norm;
+            // 0.5. Authoritative fixed-step steering rack (no speed attenuation by default so
+            // existing mods keep their requested steering angle at all speeds).
             let (steer_actual_norm, wheelbase_m, max_steer_rad) = {
                 let mut min_y_m = f32::INFINITY;
                 let mut max_y_m = f32::NEG_INFINITY;
@@ -1648,21 +1644,11 @@ impl PhysWorld {
                 } else {
                     0.8
                 };
-                let v_abs = fwd_speed_mps.abs();
-                let speed_cap_norm = if max_steer_rad <= 1e-4 {
+                let target_norm = if max_steer_rad <= 1e-4 {
                     0.0
-                } else if v_abs > 3.0 {
-                    let lat_g = DEFAULT_STEER_LATERAL_G;
-                    let floor_rad = 0.015_f32.min(max_steer_rad);
-                    let env_rad = (lat_g * gravity_mps2 * wheelbase_m / (v_abs * v_abs))
-                        .atan()
-                        .clamp(floor_rad, max_steer_rad);
-                    let min_norm = (floor_rad / max_steer_rad).min(1.0);
-                    (env_rad / max_steer_rad).clamp(min_norm, 1.0)
                 } else {
-                    1.0
+                    controls.steer.clamp(-1.0, 1.0)
                 };
-                let target_norm = controls.steer.clamp(-1.0, 1.0) * speed_cap_norm;
                 let input_rate = DEFAULT_STEER_INPUT_RATE;
                 let center_rate = DEFAULT_STEER_CENTER_RATE;
                 let delta = target_norm - steer_actual_norm;
@@ -1682,11 +1668,19 @@ impl PhysWorld {
                     steer_actual_norm + delta.clamp(-max_step, max_step)
                 };
                 (
-                    next.clamp(-speed_cap_norm, speed_cap_norm),
+                    next.clamp(-1.0, 1.0),
                     wheelbase_m,
                     max_steer_rad,
                 )
             };
+
+            // A car nobody drives, pushes by script or pulls stands still once it has come to
+            // rest; the handbrake holds it against those too.
+            let may_stand = matches!(drive_kind, DriveKind::Wheeled | DriveKind::Bike)
+                && (controls.handbrake
+                    || controls.throttle.abs() <= 1e-3 && pending_forces.is_empty() && !self.is_pulled(vid));
+            let mut stands_at = self.vehicles.get_mut(&vid).map(|v| std::mem::take(&mut v.stands_at)).unwrap_or_default();
+            stands_at.resize(wheels.len(), None);
 
             // 1. Raycast N-wheel suspension + combined-traction tire solver.
             let mut total_susp_imp = Vector::ZERO;
@@ -1704,8 +1698,12 @@ impl PhysWorld {
                 _ => up_w,
             };
             let max_up_step_m = (MICRO_SEAM_UP_SLEW_MPS * dt).max(MICRO_SEAM_UP_SLEW_MIN_M);
+            let first_step = prev_comp.is_none();
             for (idx, w) in wheels.iter().enumerate() {
-                let prev_c = prev_comp.get(idx).copied().unwrap_or(0.0);
+                let prev_c = prev_comp
+                    .as_ref()
+                    .and_then(|p| p.get(idx).copied())
+                    .unwrap_or(0.0);
                 let prev_filt_c = prev_filtered_comp.get(idx).copied().unwrap_or(0.0);
                 let was_g = prev_was_grounded.get(idx).copied().unwrap_or(false);
                 let prev_spin = prev_spins.get(idx).copied().unwrap_or(0.0);
@@ -1716,6 +1714,7 @@ impl PhysWorld {
                     0.0
                 };
                 let Some(hit) = wheel_hits[idx] else {
+                    stands_at[idx] = None;
                     new_wheel_state.push(WheelTelemetry {
                         grounded: false,
                         material: None,
@@ -1770,8 +1769,11 @@ impl PhysWorld {
                     }
                 };
 
-                // Bound contact-reacquisition damper spikes using closing speed on the first grounded step.
-                let comp_vel = if !was_g {
+                // First step uses zero damper velocity so placing a car on its wheels never hops;
+                // subsequent contact-reacquisition frames bound damper spikes by closing speed.
+                let comp_vel = if first_step {
+                    0.0
+                } else if !was_g {
                     (-v_pt.dot(hit_n)).clamp(-4.0, 4.0)
                 } else {
                     ((comp_m - prev_c) / dt).clamp(-6.0, 6.0)
@@ -1809,7 +1811,10 @@ impl PhysWorld {
                 let v_long = v_pt.dot(wheel_fwd);
                 let v_lat = v_pt.dot(wheel_right);
 
-                let grip_eff = if controls.handbrake && !w.steerable {
+                let limit = if stands_at[idx].is_some() { STAND_UNTIL_MPS } else { STAND_BELOW_MPS };
+                let stands = may_stand && v_long.hypot(v_lat) < limit;
+                // The locked wheels' lower grip is that of a slide.
+                let grip_eff = if controls.handbrake && !w.steerable && !stands {
                     w.grip * 0.3
                 } else {
                     w.grip
@@ -1817,11 +1822,24 @@ impl PhysWorld {
                 .clamp(0.1, 5.0);
                 let max_tire_f = f_n * grip_eff;
 
-                // Progressive, rate-independent lateral cornering stiffness capped to prevent overshoot.
+                // Progressive, rate-independent lateral cornering stiffness capped to prevent overshoot,
+                // with #11381's low-speed rotational ease applied to both the stiffness force and cap.
                 let denom = (grounded_count.max(1) as f32) * dt;
+                let speed = v_long.hypot(v_lat);
+                // The tyre's force acts nearer to the height of the centre of mass than the
+                // ground, so high-grip cornering does not flip cars.
+                let tire_arm = Vector::new(r_arm.x, r_arm.y, r_arm.z * 0.35);
+                let share_along = |dir: Vector| {
+                    if may_stand && speed < STAND_EASED_MPS {
+                        stopping_share(mass, inv_inertia * tire_arm.cross(dir), r_arm, dir)
+                    } else {
+                        1.0
+                    }
+                };
+                let (ease_lat, ease_long) = (share_along(wheel_right), share_along(wheel_fwd));
                 let corner_k = (f_n * grip_eff * 3.2).max(mass * 3.5);
-                let raw_lat = -v_lat * corner_k;
-                let lat_stop_cap = (v_lat.abs() * mass / denom).min(max_tire_f);
+                let raw_lat = -v_lat * corner_k * ease_lat;
+                let lat_stop_cap = (v_lat.abs() * mass / denom * ease_lat).min(max_tire_f);
                 let mut f_lat = raw_lat.clamp(-lat_stop_cap, lat_stop_cap);
 
                 // Longitudinal drive, brake & rolling resistance.
@@ -1842,11 +1860,35 @@ impl PhysWorld {
                 let brake_eff = if controls.handbrake { 1.0 } else { controls.brake };
                 if brake_eff > 1e-3 {
                     let brake_cap = (tuning.brake_force / (wheels.len().max(1) as f32)) * brake_eff;
-                    let stop_f = (-v_long * mass / denom).clamp(-brake_cap, brake_cap);
+                    let stop_f = (-v_long * mass / denom * ease_long).clamp(-brake_cap, brake_cap);
                     f_long += stop_f;
                 } else {
                     // Gentle rolling resistance when coasting.
                     f_long += (-v_long * 0.15 * f_n).clamp(-max_tire_f * 0.25, max_tire_f * 0.25);
+                }
+
+                // Standing: static friction, drawn to the place it stands at on top of the
+                // forces against its speed, along the wheel as across it. Anchor on the
+                // wheel's own ray/line rather than the sphere-sweep face contact point so the
+                // standing anchor never jumps across adjacent faces.
+                if stands {
+                    let share = mass / grounded_count.max(1) as f32;
+                    let mount_m =
+                        pos_m + rot * Vector::new(w.mount[0] * k, w.mount[1] * k, w.mount[2] * k);
+                    let anchor_m = mount_m + ray_dir_v * (hit.distance * k);
+                    let place = stands_at[idx]
+                        .filter(|p| (anchor_m - *p).length() < STAND_MOVED_M)
+                        .unwrap_or(anchor_m);
+                    let off = anchor_m - place;
+                    // No farther than the tyre can pull: then it slips, and its place with it.
+                    let off = clamp_vec3(off - hit_n * off.dot(hit_n), max_tire_f / (share * STAND_PER_S2));
+                    stands_at[idx] = Some(anchor_m - off);
+                    let damp_lat = (-v_lat * 0.7 * ease_lat * share / dt)
+                        .clamp(-lat_stop_cap, lat_stop_cap);
+                    f_lat = damp_lat - off.dot(wheel_right) * share * STAND_PER_S2;
+                    f_long = (-v_long * 0.7 * ease_long / dt - off.dot(wheel_fwd) * STAND_PER_S2) * share;
+                } else {
+                    stands_at[idx] = None;
                 }
 
                 // Combined traction circle clamp.
@@ -1862,8 +1904,6 @@ impl PhysWorld {
                 }
 
                 let tire_imp = (wheel_fwd * f_long + wheel_right * f_lat) * dt;
-                // Apply slightly closer to COM height to keep high-grip cornering from flipping cars.
-                let tire_arm = Vector::new(r_arm.x, r_arm.y, r_arm.z * 0.35);
                 total_impulse += tire_imp;
                 let mut tire_torque = tire_arm.cross(tire_imp);
                 if matches!(drive_kind, DriveKind::Bike) {
@@ -2124,7 +2164,13 @@ impl PhysWorld {
 
             // 4. DriveKind::VtolAircraft collective lift + cyclic pitch/roll/yaw + aero drag.
             if matches!(drive_kind, DriveKind::VtolAircraft) {
-                let parked = occupants.is_empty()
+                // Only cut collective lift when a downward ray confirms ground contact beneath
+                // the aircraft; a missed ray (high altitude / terrain gap / unloaded ground)
+                // leaves unmanned aircraft hovering at neutral lift as scripts expect.
+                let on_ground =
+                    chassis_altitude_hit.is_some_and(|alt| alt <= 2.0) && linvel.length() < 1.5;
+                let parked = on_ground
+                    && occupants.is_empty()
                     && ai_drive.is_none()
                     && controls.lift.abs() < 1e-3
                     && controls.throttle.abs() < 1e-3;
@@ -2209,22 +2255,43 @@ impl PhysWorld {
                 v.controls = controls;
                 v.ai_drive = ai_drive;
                 v.wheel_state = new_wheel_state;
-                v.prev_compression_m = new_prev_comp;
+                v.prev_compression_m = Some(new_prev_comp);
                 v.filtered_comp_m = new_filtered_comp;
                 v.was_grounded = new_was_grounded;
                 v.prev_up_vel_mps = linvel.z;
                 v.beached_secs = beached_secs;
                 v.steer_actual_norm = steer_actual_norm;
-                v.prev_steer_norm = prev_steer_norm;
-                v.prev_pos = prev_pos;
-                v.prev_rot = prev_rot;
-                v.prev_wheel_travel = prev_wheel_travel;
-                v.prev_wheel_spin = prev_spins;
+                v.stands_at = stands_at;
                 v.rpm = v.rpm + (target_rpm - v.rpm) * (8.0 * dt).clamp(0.0, 1.0);
                 v.altitude = chassis_altitude;
                 v.submerged = submerged_frac;
             }
         }
+    }
+
+    /// Whether a winch is reeling this vehicle in, or one it hangs on, over any number of
+    /// joints, is being driven.
+    fn is_pulled(&self, vehicle_id: u32) -> bool {
+        let mut met = vec![vehicle_id];
+        let mut next = 0;
+        while let Some(&id) = met.get(next) {
+            next += 1;
+            for j in self.vehicle_joints.values() {
+                let VehicleJointTarget::Vehicle(b) = j.spec.target else { continue };
+                if b == vehicle_id && j.spec.kind == VehicleJointKind::Winch && j.target_rest_length_u < j.current_rest_length_u {
+                    return true;
+                }
+                let other = if j.spec.vehicle_a == id { b } else if b == id { j.spec.vehicle_a } else { continue };
+                if met.contains(&other) {
+                    continue;
+                }
+                if self.vehicles.get(&other).is_some_and(|v| v.controls.throttle.abs() > 1e-3 && !v.controls.handbrake) {
+                    return true;
+                }
+                met.push(other);
+            }
+        }
+        false
     }
 
     /// Solve hitch break checks and tow-chain / winch taut-distance constraints once per substep.
@@ -2269,6 +2336,11 @@ impl PhysWorld {
                         reason: VehicleJointBreakReason::EndpointRemoved,
                     });
                 }
+                continue;
+            }
+
+            let held_b = matches!(spec.target, VehicleJointTarget::Vehicle(vb) if self.vehicle_held(vb));
+            if held_b || self.vehicle_held(spec.vehicle_a) {
                 continue;
             }
 
@@ -2479,18 +2551,20 @@ mod tests {
         .expect("static box")
     }
 
+    fn flat_ground() -> (RefPose, [fnv_collide::CollisionObject; 1]) {
+        let pose = RefPose {
+            form_id: 1,
+            position: [0.0, 0.0, -20.0],
+            rotation: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0],
+            scale: 1.0,
+        };
+        (pose, [static_box([5000.0, 5000.0, 20.0], layers::GROUND)])
+    }
+
     fn flat_ground_world() -> PhysWorld {
         let mut w = PhysWorld::new(PhysParams::default());
-        let floor = static_box([5000.0, 5000.0, 20.0], layers::GROUND);
-        w.add_ref(
-            &RefPose {
-                form_id: 1,
-                position: [0.0, 0.0, -20.0],
-                rotation: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0],
-                scale: 1.0,
-            },
-            &[floor],
-        );
+        let ground = flat_ground();
+        w.add_ref(&ground.0, &ground.1);
         w.update_queries();
         w
     }
@@ -2513,6 +2587,61 @@ mod tests {
             mk(-46.0, -68.0, false, true),
             mk(46.0, -68.0, false, true),
         ]
+    }
+
+    /// A moving car whose ground goes away: held it stays, touches nothing and tells of no
+    /// speed; let go once the ground is back it drives on with the speed it had. Hitched
+    /// to it, a second one held with it is still hitched.
+    #[test]
+    fn a_held_vehicle_stays_without_ground_and_goes_on_from_there() {
+        let mut w = flat_ground_world();
+        let (car, trailer) = (VEHICLE_PHYS_ID_BASE + 1, VEHICLE_PHYS_ID_BASE + 2);
+        for (id, y) in [(car, 0.0), (trailer, -260.0)] {
+            w.add_vehicle(id, VehicleSpawnSpec {
+                drive_kind: DriveKind::Wheeled, mass: 900.0, half_extents: [52.0, 96.0, 28.0], com_offset: [0.0, 0.0, -8.0],
+                wheels: buggy_wheels(), tuning: VehicleTuning::default(), position: [0.0, y, 60.0], rotation: [0.0, 0.0, 0.0, 1.0],
+            }).unwrap();
+        }
+        w.add_vehicle_joint(1, VehicleJointSpec {
+            kind: VehicleJointKind::Hitch, vehicle_a: car, target: VehicleJointTarget::Vehicle(trailer),
+            anchor_a: [0.0, -130.0, 0.0], anchor_b: [0.0, 130.0, 0.0], rest_length: 0.0, break_force: 200_000.0, winch_speed: 0.0,
+        }).unwrap();
+        w.set_vehicle_controls(car, VehicleControls { throttle: 1.0, ..Default::default() });
+        for _ in 0..120 {
+            w.step();
+        }
+        let before = [car, trailer].map(|id| w.vehicle_state(id).unwrap());
+        assert!(before[0].speed_kmh > 5.0, "{}", before[0].speed_kmh);
+
+        w.hold_vehicle(car);
+        w.hold_vehicle(trailer);
+        w.remove_ref(1);
+        w.apply_vehicle_force(car, [0.0, 0.0, 1e6], [0.0; 3]).unwrap();
+        for _ in 0..300 {
+            w.step();
+        }
+        for (id, was) in [(car, &before[0]), (trailer, &before[1])] {
+            let now = w.vehicle_state(id).unwrap();
+            assert_eq!((now.pos, now.rot, now.speed_kmh), (was.pos, was.rot, 0.0));
+        }
+        let down = w.queries().ray([before[0].pos[0], before[0].pos[1], 300.0], [0.0, 0.0, -1.0], 600.0, &Default::default());
+        assert!(down.is_none(), "nothing meets it");
+        assert!(w.drain_vehicle_joints_broken().is_empty());
+
+        let ground = flat_ground();
+        w.add_ref(&ground.0, &ground.1);
+        for (id, was) in [(car, &before[0]), (trailer, &before[1])] {
+            w.release_vehicle(id, was.pos, was.rot);
+        }
+        w.step();
+        assert!(w.vehicle_state(car).unwrap().speed_kmh > before[0].speed_kmh * 0.8);
+        for _ in 0..60 {
+            w.step();
+        }
+        let after = [car, trailer].map(|id| w.vehicle_state(id).unwrap());
+        assert!(after[0].pos[1] > before[0].pos[1] + 20.0 && (after[0].pos[2] - before[0].pos[2]).abs() < 15.0, "{:?}", after[0].pos);
+        assert!((after[0].pos[1] - after[1].pos[1] - 260.0).abs() < 15.0, "still hitched: {:?} {:?}", after[0].pos, after[1].pos);
+        assert!(w.drain_vehicle_joints_broken().is_empty());
     }
 
     #[test]
@@ -2658,6 +2787,11 @@ mod tests {
             .sweep(&ball, &at, dir.map(|d| d * 1200.0), &any)
             .unwrap()
             .is_none());
+        let at = w.vehicle_state(vid).unwrap();
+        w.hold_vehicle(vid);
+        assert!(shot(&mut w).is_none(), "a held vehicle's box is not there");
+        w.release_vehicle(vid, at.pos, at.rot);
+        assert!(shot(&mut w).is_some());
         assert!(w.set_vehicle_shot_boxes(vid, &[]));
         assert!(shot(&mut w).is_none());
     }
@@ -3025,6 +3159,221 @@ mod tests {
             grip: 1.5,
         };
         vec![mk(-42.0, -18.0), mk(42.0, -18.0)]
+    }
+
+    const CAR: u32 = VEHICLE_PHYS_ID_BASE + 30;
+    const TRAILER: u32 = VEHICLE_PHYS_ID_BASE + 31;
+
+    /// A car whose tyres have `grip` on a slope of `deg` that falls towards +X, its nose
+    /// `heading` degrees from +Y, on its wheels; with a trailer hitched on or not.
+    fn on_a_slope(deg: f32, heading: f32, grip: f32, trailer: bool) -> PhysWorld {
+        let mut w = PhysWorld::new(PhysParams::default());
+        let (sin, cos) = deg.to_radians().sin_cos();
+        let (normal, down) = (Vector::new(sin, 0.0, cos), Vector::new(cos, 0.0, -sin));
+        let centre = normal * -20.0;
+        let rotation = [down.x, 0.0, normal.x, 0.0, 1.0, 0.0, down.z, 0.0, normal.z];
+        w.add_ref(&RefPose { form_id: 1, position: [centre.x, centre.y, centre.z], rotation, scale: 1.0 }, &[static_box([5000.0, 5000.0, 20.0], layers::GROUND)]);
+        w.update_queries();
+        let rot = Rotation::from_axis_angle(Vector::Y, deg.to_radians()) * Rotation::from_axis_angle(Vector::Z, heading.to_radians());
+        let mut add = |id, mass, half_extents, wheels: Vec<WheelSpec>, at: Vector| {
+            let p = rot * at;
+            let wheels = wheels.into_iter().map(|x| WheelSpec { grip, ..x }).collect();
+            w.add_vehicle(id, VehicleSpawnSpec {
+                drive_kind: DriveKind::Wheeled, mass, half_extents, com_offset: [0.0, 0.0, -8.0], wheels, tuning: VehicleTuning::default(),
+                position: [p.x, p.y, p.z], rotation: [rot.x, rot.y, rot.z, rot.w],
+            }).unwrap();
+        };
+        add(CAR, 1100.0, [52.0, 96.0, 28.0], buggy_wheels(), Vector::new(0.0, 0.0, 58.0));
+        if trailer {
+            add(TRAILER, 420.0, [46.0, 72.0, 22.0], trailer_wheels(), Vector::new(0.0, -200.0, 50.0));
+            w.add_vehicle_joint(1, VehicleJointSpec {
+                kind: VehicleJointKind::Hitch, vehicle_a: CAR, target: VehicleJointTarget::Vehicle(TRAILER),
+                anchor_a: [0.0, -104.0, -4.0], anchor_b: [0.0, 96.0, -2.0], rest_length: 0.0, break_force: 0.0, winch_speed: 0.0,
+            }).unwrap();
+        }
+        w
+    }
+
+    fn steps(w: &mut PhysWorld, seconds: f32) {
+        for _ in 0..(seconds / w.params.dt).round() as u32 {
+            w.step();
+        }
+    }
+
+    /// How far (game units) and by how much (degrees) a vehicle moved from `a` to `b`.
+    fn moved(a: &VehicleTelemetry, b: &VehicleTelemetry) -> (f32, f32) {
+        let d = Vector::from(b.pos) - Vector::from(a.pos);
+        let q = |t: &VehicleTelemetry| Rotation::from_xyzw(t.rot[0], t.rot[1], t.rot[2], t.rot[3]);
+        (d.length(), (q(a).inverse() * q(b)).to_scaled_axis().length().to_degrees())
+    }
+
+    const PARKED: VehicleControls = VehicleControls { throttle: 0.0, steer: 0.0, brake: 0.0, handbrake: true, pitch: 0.0, roll: 0.0, lift: 0.0 };
+    const COASTING: VehicleControls = VehicleControls { handbrake: false, ..PARKED };
+
+    /// #11352: a car that stands on a slope its tyres hold stands for a minute, with the
+    /// handbrake or only without throttle, across the slope or along it, trailer or none.
+    #[test]
+    fn a_standing_car_stays_on_a_slope() {
+        for deg in [0.0, 8.0, 20.0] {
+            for heading in [0.0, 35.0, 90.0, 180.0] {
+                for controls in [PARKED, COASTING, VehicleControls { steer: 1.0, ..PARKED }] {
+                    for trailer in [false, true] {
+                        let mut w = on_a_slope(deg, heading, 1.6, trailer);
+                        w.set_vehicle_controls(CAR, PARKED);
+                        steps(&mut w, 3.0);
+                        w.set_vehicle_controls(CAR, controls);
+                        steps(&mut w, 1.0);
+                        let ids = if trailer { vec![CAR, TRAILER] } else { vec![CAR] };
+                        let before: Vec<_> = ids.iter().map(|&id| w.vehicle_state(id).unwrap()).collect();
+                        steps(&mut w, 60.0);
+                        for (id, before) in ids.into_iter().zip(before) {
+                            assert!(before.wheels.iter().all(|x| x.grounded), "on its wheels");
+                            let (units, degrees) = moved(&before, &w.vehicle_state(id).unwrap());
+                            assert!(units < 1.0 && degrees < 1.0, "slope {deg}, heading {heading}, handbrake {}, steer {}, trailer {trailer}, {id:x}: {units} units, {degrees} degrees", controls.handbrake, controls.steer);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_car_slides_where_the_slope_is_too_steep_for_its_tyres() {
+        // Grip 0.4 holds up to 21.8 degrees.
+        for (deg, slides) in [(18.0, false), (26.0, true)] {
+            for heading in [0.0, 90.0] {
+                let mut w = on_a_slope(deg, heading, 0.4, false);
+                w.set_vehicle_controls(CAR, PARKED);
+                steps(&mut w, 1.0);
+                let before = w.vehicle_state(CAR).unwrap();
+                steps(&mut w, 4.0);
+                let after = w.vehicle_state(CAR).unwrap();
+                let (units, _) = moved(&before, &after);
+                assert_eq!(units > 100.0, slides, "slope {deg}, heading {heading}: {units} units");
+                assert!(!slides || after.pos[2] < before.pos[2], "down the slope");
+            }
+        }
+    }
+
+    /// #11352: so does a light, narrow car, which rocked from side to side at every step and so
+    /// was never slow enough to stand, and a light trailer behind it.
+    #[test]
+    fn a_light_narrow_car_comes_to_rest_too() {
+        let (light, cart) = (CAR + 5, CAR + 6);
+        for deg in [0.0f32, 0.3, 8.0, 20.0] {
+            for heading in [0.0f32, 60.0, 90.0] {
+                for (controls, trailer) in [(PARKED, false), (COASTING, false), (PARKED, true), (COASTING, true)] {
+                    let mut w = on_a_slope(deg, 0.0, 1.6, false);
+                    let rot = Rotation::from_axis_angle(Vector::Y, deg.to_radians()) * Rotation::from_axis_angle(Vector::Z, heading.to_radians());
+                    let beside = Rotation::from_axis_angle(Vector::Y, deg.to_radians()) * Vector::new(600.0, 0.0, 60.0);
+                    let wheel = |x: f32, y: f32, steerable: bool| WheelSpec {
+                        mount: [x, y, -18.0], radius: 22.0, travel: 26.0, stiffness: 38_000.0, damping: 4_200.0, steerable, driven: true, max_steer_rad: 0.55, grip: 2.2,
+                    };
+                    let mut add = |id, mass, wheels: Vec<WheelSpec>, back: f32| {
+                        let p = beside + rot * Vector::new(0.0, -back, 0.0);
+                        w.add_vehicle(id, VehicleSpawnSpec {
+                            drive_kind: DriveKind::Wheeled, mass, half_extents: [42.0, 84.0, 14.0], com_offset: [0.0, 0.0, -10.0], wheels,
+                            tuning: VehicleTuning { anti_roll: 5_200.0, ..VehicleTuning::default() },
+                            position: [p.x, p.y, p.z], rotation: [rot.x, rot.y, rot.z, rot.w],
+                        }).unwrap();
+                    };
+                    add(light, 920.0, vec![wheel(-46.0, 72.0, true), wheel(46.0, 72.0, true), wheel(-46.0, -68.0, false), wheel(46.0, -68.0, false)], 0.0);
+                    let mut ids = vec![light];
+                    if trailer {
+                        add(cart, 420.0, vec![wheel(-46.0, -10.0, false), wheel(46.0, -10.0, false)], 200.0);
+                        ids.push(cart);
+                        w.add_vehicle_joint(1, VehicleJointSpec {
+                            kind: VehicleJointKind::Hitch, vehicle_a: light, target: VehicleJointTarget::Vehicle(cart),
+                            anchor_a: [0.0, -104.0, -4.0], anchor_b: [0.0, 96.0, -2.0], rest_length: 0.0, break_force: 0.0, winch_speed: 0.0,
+                        }).unwrap();
+                    }
+                    w.set_vehicle_controls(light, PARKED);
+                    steps(&mut w, 3.0);
+                    w.set_vehicle_controls(light, controls);
+                    steps(&mut w, 1.0);
+                    let before: Vec<_> = ids.iter().map(|&id| w.vehicle_state(id).unwrap()).collect();
+                    steps(&mut w, 60.0);
+                    for (id, before) in ids.into_iter().zip(before) {
+                        let (units, degrees) = moved(&before, &w.vehicle_state(id).unwrap());
+                        assert!(units < 1.0 && degrees < 1.0, "slope {deg}, heading {heading}, handbrake {}, trailer {trailer}, {id:x}: {units} units, {degrees} degrees", controls.handbrake);
+                    }
+                }
+            }
+        }
+    }
+
+    /// What moved a standing car before still does: a mod's push, a hit, its own engine.
+    #[test]
+    fn a_standing_car_wakes_when_pushed_hit_or_driven() {
+        let still = |controls| {
+            let mut w = on_a_slope(8.0, 0.0, 1.6, false);
+            w.set_vehicle_controls(CAR, controls);
+            steps(&mut w, 3.0);
+            let at = w.vehicle_state(CAR).unwrap();
+            (w, at)
+        };
+        let went = |w: &PhysWorld, at: &VehicleTelemetry| moved(at, &w.vehicle_state(CAR).unwrap()).0;
+        // Along the car, less than its tyres could hold: it rolls, but not with the handbrake on.
+        for (controls, rolls) in [(COASTING, true), (PARKED, false)] {
+            let (mut w, at) = still(controls);
+            for _ in 0..120 {
+                w.apply_vehicle_force(CAR, [0.0, 3000.0, 0.0], [0.0; 3]).unwrap();
+                w.step();
+            }
+            assert_eq!(went(&w, &at) > 50.0, rolls, "pushed, handbrake {}: {}", controls.handbrake, went(&w, &at));
+        }
+        for controls in [COASTING, PARKED] {
+            let (mut w, at) = still(controls);
+            let body = w.vehicles[&CAR].body;
+            w.w.bodies.get_mut(body).unwrap().apply_impulse(Vector::new(0.0, 1100.0 * 4.0, 0.0), true);
+            steps(&mut w, 2.0);
+            assert!(went(&w, &at) > 20.0, "hit, handbrake {}: {}", controls.handbrake, went(&w, &at));
+            // And it stands again.
+            w.set_vehicle_controls(CAR, PARKED);
+            steps(&mut w, 4.0);
+            let at = w.vehicle_state(CAR).unwrap();
+            steps(&mut w, 20.0);
+            assert!(went(&w, &at) < 1.0);
+        }
+        let (mut w, at) = still(PARKED);
+        w.set_vehicle_controls(CAR, VehicleControls { throttle: 0.3, ..COASTING });
+        steps(&mut w, 2.0);
+        assert!(went(&w, &at) > 100.0, "driven: {}", went(&w, &at));
+    }
+
+    /// A standing trailer comes along as easily as before when the car drives off, or a winch
+    /// reels it in; what was not set going by either stays.
+    #[test]
+    fn a_standing_trailer_wakes_when_towed() {
+        let mut w = on_a_slope(8.0, 0.0, 1.6, true);
+        w.set_vehicle_controls(CAR, PARKED);
+        steps(&mut w, 3.0);
+        let at = w.vehicle_state(TRAILER).unwrap();
+        assert!(!w.is_pulled(TRAILER));
+        w.set_vehicle_controls(CAR, VehicleControls { throttle: 0.15, ..COASTING });
+        assert!(w.is_pulled(TRAILER) && !w.is_pulled(CAR));
+        steps(&mut w, 3.0);
+        let (units, _) = moved(&at, &w.vehicle_state(TRAILER).unwrap());
+        assert!(units > 100.0, "towed: {units}");
+
+        let mut w = on_a_slope(0.0, 0.0, 1.6, true);
+        // The same trailer again, farther back and on no hitch.
+        let spec = VehicleSpawnSpec { position: [0.0, -300.0, 50.0], ..w.vehicles[&TRAILER].spec.clone() };
+        w.add_vehicle(TRAILER, spec).unwrap();
+        w.add_vehicle_joint(2, VehicleJointSpec {
+            kind: VehicleJointKind::Winch, vehicle_a: CAR, target: VehicleJointTarget::Vehicle(TRAILER),
+            anchor_a: [0.0, -100.0, -4.0], anchor_b: [0.0, 74.0, -4.0], rest_length: 130.0, break_force: 0.0, winch_speed: 20.0,
+        }).unwrap();
+        w.set_vehicle_controls(CAR, PARKED);
+        steps(&mut w, 3.0);
+        let (car, trailer) = (w.vehicle_state(CAR).unwrap(), w.vehicle_state(TRAILER).unwrap());
+        w.set_vehicle_winch_length(2, 50.0).unwrap();
+        assert!(w.is_pulled(TRAILER) && !w.is_pulled(CAR));
+        steps(&mut w, 6.0);
+        let (units, _) = moved(&trailer, &w.vehicle_state(TRAILER).unwrap());
+        assert!(units > 30.0, "reeled in: {units}");
+        assert!(moved(&car, &w.vehicle_state(CAR).unwrap()).0 < 1.0, "the car that reels stands");
+        assert!(!w.is_pulled(TRAILER), "the winch is done");
     }
 
     #[test]
@@ -4030,8 +4379,8 @@ mod tests {
             }
         }
         assert!(
-            max_high_speed_steer > 0.01 && max_high_speed_steer < 0.7,
-            "speed-sensitive envelope must engage and limit high-speed lock: max={max_high_speed_steer}"
+            max_high_speed_steer > 0.7,
+            "requested high-speed steering must not be attenuated down: max={max_high_speed_steer}"
         );
         assert!(min_up_z > 0.7, "emergency turn must stay upright, min up.z={min_up_z}");
     }
@@ -4196,7 +4545,7 @@ mod tests {
     }
 
     #[test]
-    fn p15_telemetry_records_prev_and_curr_pose_and_unwrapped_wheel_spin() {
+    fn p15_telemetry_records_unwrapped_wheel_spin_and_steering_rack() {
         let mut w = flat_ground_world();
         let (spec, _) = calibrated_wheeled_spec(1200.0);
         let vid = VEHICLE_PHYS_ID_BASE + 115;
@@ -4209,47 +4558,27 @@ mod tests {
         w.set_vehicle_controls(vid, VehicleControls { throttle: 1.0, steer: 0.5, ..Default::default() });
         w.step();
         let after = w.vehicle_state(vid).unwrap();
-
-        for i in 0..3 {
-            assert!((after.prev_pos[i] - before.pos[i]).abs() < 1e-3);
-        }
-        let q_dot: f32 = (0..4).map(|i| after.prev_rot[i] * before.rot[i]).sum();
-        assert!(q_dot.abs() > 0.9999, "prev_rot should match prior step rotation, dot={q_dot}");
-        assert!((after.prev_steer_norm - before.steer_norm).abs() < 1e-5);
-        assert!(after.steer_norm > after.prev_steer_norm);
-        assert_eq!(after.prev_wheel_travel.len(), 4);
-        assert_eq!(after.prev_wheel_spin.len(), 4);
-        for i in 0..4 {
-            assert!(
-                (after.prev_wheel_travel[i] - before.wheels[i].travel).abs() < 1e-4,
-                "wheel {i} prev_wheel_travel mismatch: {} vs {}",
-                after.prev_wheel_travel[i],
-                before.wheels[i].travel
-            );
-            assert!((after.prev_wheel_spin[i] - before.wheels[i].spin_rad).abs() < 1e-5);
-        }
-        let interp = w.vehicle_pose_interp(vid).expect("vehicle_pose_interp");
-        assert!(w.vehicle_pose_interp(VEHICLE_PHYS_ID_BASE + 9999).is_none());
-        assert_eq!(interp.prev_pos, after.prev_pos);
-        assert_eq!(interp.prev_rot, after.prev_rot);
-        assert_eq!(interp.pos, after.pos);
-        assert_eq!(interp.rot, after.rot);
-        assert!((interp.speed_kmh - after.speed_kmh).abs() < 1e-4);
+        assert!(after.steer_norm > before.steer_norm);
 
         w.set_vehicle_controls(vid, VehicleControls { throttle: 1.0, steer: 0.0, ..Default::default() });
+        let mut prev_spin = [0.0f32; 4];
+        for (i, sp) in prev_spin.iter_mut().enumerate() {
+            *sp = after.wheels[i].spin_rad;
+        }
         for _ in 0..240 {
             w.step();
             let st = w.vehicle_state(vid).unwrap();
             if fwd_speed_mps(&st, w.params.units_per_metre) > 0.5 {
-                for i in 0..4 {
+                for (i, prev) in prev_spin.iter_mut().enumerate() {
                     if st.wheels[i].grounded {
                         assert!(
-                            st.wheels[i].spin_rad >= st.prev_wheel_spin[i] - 1e-5,
+                            st.wheels[i].spin_rad >= *prev - 1e-5,
                             "wheel {i} spin wrapped backward: prev={}, curr={}",
-                            st.prev_wheel_spin[i],
+                            *prev,
                             st.wheels[i].spin_rad
                         );
                     }
+                    *prev = st.wheels[i].spin_rad;
                 }
             }
         }
@@ -4289,41 +4618,31 @@ mod tests {
             }
         }
 
-        // Accelerating from low speed with full lock held must pull steering down within envelope.
+        // Accelerating from low speed with full lock held keeps full requested steering by default.
         let mut w = flat_ground_world();
         let (spec, _) = calibrated_wheeled_spec(1200.0);
-        let lat_g = DEFAULT_STEER_LATERAL_G;
-        let max_steer_rad = 0.50_f32;
-        let wheelbase_m = (76.0_f32 - (-76.0_f32)) * w.k;
-        let g_mps2 = w.params.gravity * w.k;
         let vid = VEHICLE_PHYS_ID_BASE + 121;
         w.add_vehicle(vid, spec).unwrap();
         for _ in 0..60 {
             w.step();
         }
         w.set_vehicle_controls(vid, VehicleControls { throttle: 1.0, steer: 1.0, ..Default::default() });
-        let mut checked_high_speed = false;
+        let mut reached_high_speed = false;
         for _ in 0..300 {
             w.step();
             let st = w.vehicle_state(vid).unwrap();
             let v_abs = fwd_speed_mps(&st, w.params.units_per_metre).abs();
             if v_abs > 12.0 {
-                let floor_rad = 0.015_f32.min(max_steer_rad);
-                let env_rad = (lat_g * g_mps2 * wheelbase_m / (v_abs * v_abs))
-                    .atan()
-                    .clamp(floor_rad, max_steer_rad);
-                let expected_cap = env_rad / max_steer_rad;
                 assert!(
-                    st.steer_norm.abs() <= expected_cap + 0.02,
-                    "steer_norm {:.4} exceeded envelope cap {:.4} at v={:.2} m/s",
+                    st.steer_norm > 0.95,
+                    "steer_norm {:.4} must retain requested full lock at v={:.2} m/s",
                     st.steer_norm,
-                    expected_cap,
                     v_abs
                 );
-                checked_high_speed = true;
+                reached_high_speed = true;
             }
         }
-        assert!(checked_high_speed, "vehicle should accelerate past 12 m/s during held-lock test");
+        assert!(reached_high_speed, "vehicle should accelerate past 12 m/s during held-lock test");
     }
 
     #[test]
@@ -4496,7 +4815,7 @@ mod tests {
         let climbed_z = w.vehicle_state(vid_hover).unwrap().pos[2];
         assert!(climbed_z > hover_z + 100.0, "positive lift must climb: {climbed_z} vs {hover_z}");
 
-        // 4. Dismount returns VTOL toward grounded rest.
+        // 4. Dismount while airborne with neutral lift keeps hovering (only grounded idle parks).
         w.set_vehicle_occupants(vid_hover, []);
         w.set_vehicle_controls(vid_hover, VehicleControls::default());
         for _ in 0..180 {
@@ -4504,8 +4823,22 @@ mod tests {
         }
         let after_dismount_z = w.vehicle_state(vid_hover).unwrap().pos[2];
         assert!(
-            after_dismount_z < climbed_z - 50.0,
-            "unoccupied VTOL after dismount must descend: {after_dismount_z} vs {climbed_z}"
+            after_dismount_z > climbed_z - 50.0,
+            "airborne unoccupied VTOL with neutral lift must keep hovering: {after_dismount_z} vs {climbed_z}"
+        );
+
+        // 5. Unoccupied VTOL with neutral lift over NO ground collider (missed downward ray)
+        // must keep hovering instead of cutting collective lift.
+        let mut void_world = PhysWorld::new(PhysParams::default());
+        let vid_void = VEHICLE_PHYS_ID_BASE + 126;
+        void_world.add_vehicle(vid_void, make_spec(250.0)).unwrap();
+        for _ in 0..90 {
+            void_world.step();
+        }
+        let void_z = void_world.vehicle_state(vid_void).unwrap().pos[2];
+        assert!(
+            (void_z - 250.0).abs() < 5.0,
+            "unmanned VTOL over missed altitude ray must keep hovering near 250, got {void_z}"
         );
     }
 
@@ -4531,63 +4864,93 @@ mod tests {
     }
 
     #[test]
-    fn ground_origin_vehicle_rests_at_z_zero_with_elevated_chassis_collider() {
+    fn positive_com_offset_does_not_shift_chassis_collider_box() {
         let mut w = flat_ground_world();
-        let mass = 1500.0f32;
-        let corner_m = mass * 0.25;
-        let omega = std::f32::consts::TAU * 1.65;
-        let stiffness = corner_m * omega * omega;
-        let damping = 2.0 * 0.65 * corner_m * omega;
-        let rad = 28.5f32;
-        let travel = 14.0f32;
-        let eq_sag = (corner_m * 9.81 / stiffness) * 70.0;
-        let mount_z = rad + (travel - eq_sag);
-        let mk = |x: f32, y: f32, steerable: bool| WheelSpec {
-            mount: [x, y, mount_z],
-            radius: rad,
-            travel,
-            stiffness,
-            damping,
-            steerable,
-            driven: !steerable,
-            max_steer_rad: if steerable { 0.45 } else { 0.0 },
-            grip: 1.3,
-        };
+        let (mut spec, _) = calibrated_wheeled_spec(1500.0);
+        spec.com_offset = [0.0, 0.0, 32.0];
         let vid = VEHICLE_PHYS_ID_BASE + 125;
-        w.add_vehicle(
-            vid,
-            VehicleSpawnSpec {
-                drive_kind: DriveKind::Wheeled,
-                mass,
-                half_extents: [52.0, 94.0, 19.0],
-                com_offset: [0.0, 0.0, 32.0],
-                wheels: vec![
-                    mk(-60.0, 111.0, true),
-                    mk(60.0, 111.0, true),
-                    mk(-62.0, -76.0, false),
-                    mk(62.0, -76.0, false),
-                ],
-                tuning: VehicleTuning::default(),
-                position: [0.0, 0.0, 0.0],
-                rotation: [0.0, 0.0, 0.0, 1.0],
+        w.add_vehicle(vid, spec).unwrap();
+        let col_h = w.vehicles[&vid].collider;
+        let col_z = w
+            .w
+            .colliders
+            .get(col_h)
+            .unwrap()
+            .position_wrt_parent()
+            .copied()
+            .unwrap_or_default()
+            .translation
+            .z;
+        assert!(
+            col_z.abs() < 1e-5,
+            "wheeled collider must not shift up for positive com_offset.z, got {col_z}"
+        );
+    }
+
+    #[test]
+    fn car_standing_and_driving_alongside_vertical_wall_has_no_upward_lift() {
+        let mut w = flat_ground_world();
+        // Vertical wall right next to the car's left wheels (touching sphere sweep radius).
+        let wall = static_box([20.0, 1200.0, 200.0], layers::STATIC);
+        let (spec, eq_z) = calibrated_wheeled_spec(1200.0);
+        w.add_ref(
+            &RefPose {
+                form_id: 2,
+                position: [-78.0, 400.0, 100.0],
+                rotation: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0],
+                scale: 1.0,
             },
-        )
-        .unwrap();
-        for _ in 0..180 {
+            &[wall],
+        );
+        w.update_queries();
+        let vid = VEHICLE_PHYS_ID_BASE + 130;
+        w.add_vehicle(vid, spec).unwrap();
+        for _ in 0..90 {
             w.step();
         }
-        let st = w.vehicle_state(vid).unwrap();
-        assert!(st.wheels.iter().all(|wh| wh.grounded), "all 4 wheels must be grounded");
+        let standing = w.vehicle_state(vid).unwrap();
         assert!(
-            st.pos[2].abs() < 0.75,
-            "ground-origin vehicle must rest flush at z=0 (no floating), got z={:.3}",
-            st.pos[2]
+            standing.pos[2] < eq_z + 6.0,
+            "standing car beside wall must not lift artificially: z={:.2}, eq_z={eq_z:.2}",
+            standing.pos[2]
         );
+        w.set_vehicle_controls(vid, VehicleControls { throttle: 0.4, ..Default::default() });
+        let mut max_z = standing.pos[2];
+        for _ in 0..120 {
+            w.step();
+            let st = w.vehicle_state(vid).unwrap();
+            max_z = max_z.max(st.pos[2]);
+            assert!(quat_up_z(st.rot) > 0.92, "car beside wall must stay upright");
+        }
         assert!(
-            st.altitude > 8.0,
-            "elevated chassis collider must remain clear of the ground, got altitude={:.2}",
-            st.altitude
+            max_z < eq_z + 10.0,
+            "car driving beside wall must not receive upward lift: max_z={max_z:.2}, eq_z={eq_z:.2}"
         );
+    }
+
+    #[test]
+    fn two_cars_side_by_side_do_not_lift_each_other() {
+        let mut w = flat_ground_world();
+        let (mut left_spec, eq_z) = calibrated_wheeled_spec(1200.0);
+        let (mut right_spec, _) = calibrated_wheeled_spec(1200.0);
+        // Side-by-side spacing puts each neighbor inside the outer sphere-sweep radius.
+        left_spec.position = [-58.0, 0.0, eq_z];
+        right_spec.position = [58.0, 0.0, eq_z];
+        let v_left = VEHICLE_PHYS_ID_BASE + 131;
+        let v_right = VEHICLE_PHYS_ID_BASE + 132;
+        w.add_vehicle(v_left, left_spec).unwrap();
+        w.add_vehicle(v_right, right_spec).unwrap();
+        for _ in 0..120 {
+            w.step();
+            for vid in [v_left, v_right] {
+                let st = w.vehicle_state(vid).unwrap();
+                assert!(
+                    st.pos[2] < eq_z + 10.0,
+                    "vehicle {vid:x} lifted by neighbor: z={:.2}, eq_z={eq_z:.2}",
+                    st.pos[2]
+                );
+            }
+        }
     }
 
     #[test]
@@ -4614,8 +4977,11 @@ mod tests {
         for _ in 0..90 {
             w.step();
         }
-        let mut saw_interp_spin = false;
-        let mut saw_interp_travel = false;
+        let mut saw_spin_advance = false;
+        let mut prev_travel = [0.0f32; 4];
+        let mut prev_spin = [0.0f32; 4];
+        let mut initialized = false;
+        let mut saw_travel_change = false;
         w.set_vehicle_controls(vid, VehicleControls { throttle: 0.35, ..Default::default() });
         for _ in 0..240 {
             w.step();
@@ -4624,49 +4990,33 @@ mod tests {
             assert!(st.rot.iter().all(|v| v.is_finite()), "non-finite rot during climb");
             assert!(quat_up_z(st.rot) > 0.90, "chassis must not flip during bump climb");
 
-            let interp = w.vehicle_pose_interp(vid).expect("vehicle_pose_interp");
-            assert_eq!(interp.wheel_count, 4);
             let fwd_mps = fwd_speed_mps(&st, w.params.units_per_metre);
-            for (i, wp) in interp.wheels.iter().enumerate().take(4) {
-                let mid_travel = wp.prev_travel + (wp.travel - wp.prev_travel) * 0.5;
-                let mid_spin = wp.prev_spin + (wp.spin - wp.prev_spin) * 0.5;
-                assert!(mid_travel.is_finite() && mid_spin.is_finite());
-                let (t_lo, t_hi) = (wp.prev_travel.min(wp.travel), wp.prev_travel.max(wp.travel));
-                let (s_lo, s_hi) = (wp.prev_spin.min(wp.spin), wp.prev_spin.max(wp.spin));
-                assert!(mid_travel >= t_lo - 1e-5 && mid_travel <= t_hi + 1e-5);
-                assert!(mid_spin >= s_lo - 1e-5 && mid_spin <= s_hi + 1e-5);
-                if wp.grounded && fwd_mps > 0.25 {
-                    assert!(
-                        wp.spin > wp.prev_spin,
-                        "wheel {i} spin must advance monotonically while driving: prev={}, curr={}",
-                        wp.prev_spin,
-                        wp.spin
-                    );
-                    assert!(
-                        mid_spin > wp.prev_spin && mid_spin < wp.spin,
-                        "wheel {i} alpha=0.5 spin {mid_spin} must lie strictly between {} and {}",
-                        wp.prev_spin,
-                        wp.spin
-                    );
-                    saw_interp_spin = true;
+            for (i, wh) in st.wheels.iter().enumerate().take(4) {
+                assert!(wh.travel.is_finite() && wh.spin_rad.is_finite());
+                if initialized {
+                    if wh.grounded && fwd_mps > 0.25 {
+                        assert!(
+                            wh.spin_rad > prev_spin[i],
+                            "wheel {i} spin must advance monotonically while driving: prev={}, curr={}",
+                            prev_spin[i],
+                            wh.spin_rad
+                        );
+                        saw_spin_advance = true;
+                    }
+                    if (wh.travel - prev_travel[i]).abs() > 1e-3 {
+                        saw_travel_change = true;
+                    }
                 }
-                if (wp.travel - wp.prev_travel).abs() > 1e-3 {
-                    assert!(
-                        (mid_travel - wp.prev_travel).abs() > 0.0
-                            && (wp.travel - mid_travel).abs() > 0.0,
-                        "wheel {i} alpha=0.5 travel {mid_travel} must lie strictly between {} and {}",
-                        wp.prev_travel,
-                        wp.travel
-                    );
-                    saw_interp_travel = true;
-                }
+                prev_travel[i] = wh.travel;
+                prev_spin[i] = wh.spin_rad;
             }
+            initialized = true;
             if st.pos[1] >= 60.0 {
                 break;
             }
         }
-        assert!(saw_interp_spin, "expected intermediate-alpha spin progression while driving");
-        assert!(saw_interp_travel, "expected intermediate-alpha travel interpolation during climb");
+        assert!(saw_spin_advance, "expected monotonic spin progression while driving");
+        assert!(saw_travel_change, "expected travel change during climb");
         w.set_vehicle_controls(vid, VehicleControls { brake: 1.0, handbrake: true, ..Default::default() });
         for _ in 0..120 {
             w.step();
@@ -4694,15 +5044,6 @@ mod tests {
             fl.travel,
             fr.travel
         );
-
-        let interp = w.vehicle_pose_interp(vid).expect("vehicle_pose_interp");
-        assert_eq!(interp.wheel_count, 4);
-        assert!(interp.wheels[0].grounded && interp.wheels[1].grounded);
-        assert!(interp.wheels[0].travel > interp.wheels[1].travel + 0.08);
-        assert!((interp.wheels[0].travel - fl.travel).abs() < 1e-4);
-        assert!((interp.wheels[1].travel - fr.travel).abs() < 1e-4);
-        assert!((interp.wheels[0].prev_travel - st.prev_wheel_travel[0]).abs() < 1e-4);
-        assert!((interp.wheels[0].prev_spin - st.prev_wheel_spin[0]).abs() < 1e-4);
 
         // Rear-corner companion check: raised static collider step under RL only (z = 0..12 u).
         let mut rw = flat_ground_world();
@@ -4745,11 +5086,6 @@ mod tests {
             rl.travel,
             rr.travel
         );
-        let rinterp = rw.vehicle_pose_interp(rvid).expect("rear vehicle_pose_interp");
-        assert_eq!(rinterp.wheel_count, 4);
-        assert!(rinterp.wheels[2].grounded && rinterp.wheels[3].grounded);
-        assert!(rinterp.wheels[2].travel > rinterp.wheels[3].travel + 0.08);
-        assert!((rinterp.wheels[2].travel - rl.travel).abs() < 1e-4);
     }
 
     #[test]

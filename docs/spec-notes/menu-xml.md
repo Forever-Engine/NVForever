@@ -430,7 +430,13 @@ docs/handoff/ui-tile-tree-tasks.md]: `x` `y` `width` `height` `depth` `alpha` `v
   while leaving standard `layout()` (`Locus::Additive`) and `layout_by_locus()`
   (`Locus::Full`) menus unchanged pending separate verification. With the whole
   `HUDMainMenu` drawn from its tiles, the mods' tiles in it are laid out by
-  `layout_hud_overlay` too, the file's own tiles by `layout()` as before [design]: a mod
+  `layout_hud_overlay` too, the file's own tiles by `layout_hud_file`: the `<rect>` alpha
+  rule, every place added to its parent's as in `layout()` [design]. The one vanilla rect of
+  the HUD with an alpha below 255 is the crosshair prompt's box
+  (`Info/justify_center_hotrect`, a `<rect>` that includes the text button's prefab
+  `text_box.xml`, `alpha` 0) and the box inside it, hidden [observed: the archived
+  `hud_main_menu.xml` built with `fnvtool ui tree`]; until #11194 its 0 hid the prompt's key
+  and word, which the original shows (`screen-strings-observed.md`). A mod
   prompt (Dynamic Interaction Prompts, Nexus `#91449`, version 1.6,
   `menus\prefabs\Naughtilus\DIP_Prompt.xml`, its `DIP_P` rect) whose `<rect>` sets
   `<locus> &false;` and whose children copy that rect's `x` and

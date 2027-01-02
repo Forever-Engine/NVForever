@@ -95,6 +95,27 @@ pub const SCRIPT_MOVE_HOLD: f64 = 10.0;
 /// [our choice: the path's end is on the navmesh already, this only finds its triangle].
 const ARRIVE_NAV_REACH: f32 = 64.0;
 
+/// A bird placed within this height of the navmesh under or over it stays where it was placed
+/// ([`bird_place`]), game units [hypothesis: one on the navmesh stayed, one 212 units above it
+/// did not (#11290). Of the 43 ravens FalloutNV.esm places, 33 have navmesh under or over them,
+/// one of these 36 units off, three from 212 on: any limit in between treats them alike].
+const BIRD_ON_NAVMESH: f32 = 64.0;
+/// How far round a bird's place the triangles are looked at [design: the farthest centre any of
+/// those ravens gets is under 450 units off, sideways].
+const BIRD_SEARCH: f32 = 1024.0;
+
+/// Where a bird that cannot walk (a raven) stands when it is placed at `at`, off the navmesh:
+/// the centre of the navmesh triangle whose centre is nearest [observed: four ravens of
+/// FalloutNV.esm, 0x00161759, 0x0016177B, 0x0017B3FD, 0x00172B64, to within a unit from the first
+/// reading after their cells loaded, #11290]. `None`: on the navmesh it stays [observed:
+/// 0x00161776], and with no navmesh about.
+pub fn bird_place(nav: &NavGraph, at: Place) -> Option<[f32; 3]> {
+    if nav.locate(at.space, at.pos, BIRD_ON_NAVMESH).is_some() {
+        return None;
+    }
+    nav.nearest_centre(at.space, at.pos, BIRD_SEARCH)
+}
+
 /// What [`Ai::arrive`] did with an actor.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Arrival {
@@ -383,6 +404,9 @@ fn placed_on_an_actor(game: &Game, actor: FormId, def: &PackageDef) -> bool {
     let is_actor = |r: FormId| is_actor(game, r);
     if def.ty == PackageType::Guard && def.remain_near_reference() {
         return true;
+    }
+    if def.posted_at_linked_ref() {
+        return game.linked_ref(actor).is_some_and(is_actor);
     }
     match def.location.map(|l| l.kind) {
         Some(LocationKind::NearReference(Some(r))) => is_actor(r),

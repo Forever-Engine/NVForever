@@ -1835,15 +1835,6 @@ pub struct PlayerState {
     /// casino's max winnings).
     #[serde(skip_serializing_if = "BTreeMap::is_empty", default)]
     pub casino_earnings: BTreeMap<FormId, i64>,
-    /// The roulette help message has been shown (it comes the first time only).
-    #[serde(skip_serializing_if = "std::ops::Not::not", default)]
-    pub roulette_help_shown: bool,
-    /// The blackjack help message has been shown (it comes the first time only).
-    #[serde(skip_serializing_if = "std::ops::Not::not", default)]
-    pub blackjack_help_shown: bool,
-    /// The slot machine help message has been shown (it comes the first time only).
-    #[serde(skip_serializing_if = "std::ops::Not::not", default)]
-    pub slots_help_shown: bool,
     /// The Caravan cards owned, the last deck built and the record against each opponent
     /// (`crate::caravan`).
     #[serde(skip_serializing_if = "crate::caravan::CaravanState::is_empty", default)]
@@ -2480,6 +2471,9 @@ pub(crate) struct ExtraIndex {
     pub(crate) destroyed: BTreeSet<FormId>,
     /// References with a critical stage or a pile source for co-op replication.
     pub(crate) critical: BTreeSet<FormId>,
+    /// `RefExtra::furniture` set, for [`Game::furniture_users`]: the AI asks each time an
+    /// actor chooses a seat, a bed or an idle marker.
+    pub(crate) on_furniture: BTreeSet<FormId>,
     /// The references whose `RefExtra::current_package` is set, by that package, so
     /// `Game::followers_of` (GetFollowers) visits only the actors on a Follow or Accompany
     /// package instead of every `RefExtra` [observed: 2026-12-12, the script profiler on
@@ -2594,6 +2588,7 @@ impl ExtraIndex {
         set(&mut self.damaged, r, e.is_some_and(|e| e.damage.is_some()));
         set(&mut self.destroyed, r, e.is_some_and(|e| e.destroyed));
         set(&mut self.critical, r, e.is_some_and(|e| e.critical_stage != 0 || e.ash_pile_source.is_some()));
+        set(&mut self.on_furniture, r, e.is_some_and(|e| e.furniture.is_some()));
         let package = e.and_then(|e| e.current_package);
         let filed = self.package_of.get(&r).copied();
         if filed != package {
@@ -2981,7 +2976,7 @@ pub struct Game<'a> {
     pub(crate) itr_death_callbacks: Vec<FormId>,
     /// The scripts that saw GetGameLoaded / GetGameRestarted true (by unit key).
     loaded_seen: BTreeSet<String>,
-    restarted_seen: BTreeSet<String>,
+    pub(crate) restarted_seen: BTreeSet<String>,
     /// The console's world toggles (`functions::toggles`).
     pub toggles: crate::functions::toggles::Toggles,
     /// The menus' tile tree (`fnv_ui`, docs/design/ui-tile-tree.md; `ui` above is the requests to the engine's own menus): the engine loads
@@ -3691,6 +3686,9 @@ pub struct Game<'a> {
     /// layer that moves actors last took them ([`Game::take_teleported`]): it has to
     /// start them again from where they are now. Not saved.
     pub teleported: BTreeSet<FormId>,
+    /// The NPCs in the seats of the code mods' vehicles (`crate::vehicle_riders`). Not
+    /// saved.
+    pub(crate) vehicle_riders: BTreeMap<FormId, crate::vehicle_riders::Rider>,
     /// Rotate: this frame's turn per reference (axis 0–2, degrees per second); the last
     /// call of the frame counts. Applied at the end of [`Game::tick`]. Not saved.
     pub rotations: BTreeMap<FormId, (usize, f64)>,
@@ -4144,6 +4142,9 @@ pub struct Game<'a> {
     /// fields held before the open run asked GetGameRestarted (`crate::form_edits`).
     pub(crate) carried_edits: crate::form_edits::FormEdits,
     pub(crate) carried_before: Option<crate::form_edits::FormEdits>,
+    /// The scripts GetGameRestarted was true for in the processes before this one, by the
+    /// keys of `restarted_seen`.
+    pub(crate) restarted_before: BTreeSet<String>,
     /// The statement of the open run ([`Game::run_steps`]) whose GetGameLoaded came true.
     pub(crate) loaded_at: Option<u64>,
     /// Depth of active menu/page-script scopes (`Game::page_tick`, `Game::page_menu_event`,
@@ -4948,6 +4949,7 @@ pub struct Session {
     /// process left (`crate::form_edits`).
     form_edits: crate::form_edits::FormEdits,
     carried_edits: crate::form_edits::FormEdits,
+    restarted_before: BTreeSet<String>,
     climate_refresh_gen: u64,
     optional_patches: std::collections::HashMap<&'static str, bool>,
     handlers: Vec<Handler>,
@@ -5047,6 +5049,14 @@ pub struct Handler {
     pub priority: i32,
     pub alt: bool,
     pub seq: u64,
+}
+
+impl Handler {
+    /// An empty form as SetEventHandler's filter is no filter; SetEventHandlerAlt's blocks
+    /// the handler [observed: #11308, docs/spec-notes/ext-events.md §3].
+    fn passes_all(&self, filter: &fnv_script::vm::XVal) -> bool {
+        !self.alt && matches!(filter, fnv_script::vm::XVal::Ref(0))
+    }
 }
 
 /// A user-defined function running: the value it set, the script that called it,
@@ -5690,6 +5700,7 @@ impl<'a> Game<'a> {
             perk_memo: Default::default(),
             tried_order: Default::default(),
             teleported: BTreeSet::new(),
+            vehicle_riders: BTreeMap::new(),
             rotations: BTreeMap::new(),
             turned: BTreeSet::new(),
             player_heading: None,
@@ -5825,6 +5836,7 @@ impl<'a> Game<'a> {
             init_run: false,
             carried_edits: Default::default(),
             carried_before: None,
+            restarted_before: Default::default(),
             loaded_at: None,
             menu_budget_depth: 0,
             stack_base: 0,
@@ -8157,6 +8169,7 @@ impl<'a> Game<'a> {
         let mut session = Session {
             form_edits: self.form_edits(),
             carried_edits: std::mem::take(&mut self.carried_edits),
+            restarted_before: std::mem::take(&mut self.restarted_before),
             climate_refresh_gen: std::mem::take(&mut self.other.jip12.climate_refresh_gen),
             optional_patches: std::mem::take(&mut self.gaps.optional_patches),
             ..Session::default()
@@ -8353,6 +8366,7 @@ impl<'a> Game<'a> {
         self.put_effect_edits(s.effect_edits);
         self.put_form_edits(s.form_edits);
         self.carried_edits = s.carried_edits;
+        self.restarted_before = s.restarted_before;
         self.jippp.nodes = s.jippp_nodes;
         self.jippp.lists_replaced();
         self.other.lev_actors = s.lev_actors;
@@ -8477,6 +8491,9 @@ impl<'a> Game<'a> {
 
     fn handler_matches(&self, h: &Handler, args: &[fnv_script::vm::XVal], on: Option<FormId>) -> bool {
         h.filters.iter().all(|(i, f)| {
+            if h.passes_all(f) {
+                return true;
+            }
             let v = match i {
                 0 => on.map(|r| fnv_script::vm::XVal::Ref(r.0)),
                 i => args.get(i - 1).cloned(),
@@ -8722,7 +8739,7 @@ impl<'a> Game<'a> {
         }
         let Some(name) = self.data.table.block_name(ev).map(canonical_event_name) else { return 0 };
         let args = [XVal::Ref(on.0), other.map_or(XVal::Num(0.0), |f| XVal::Ref(f.0))];
-        self.handlers.iter().filter(|h| h.event == name && h.filters.iter().any(|(i, _)| *i <= 1) && self.handler_matches(h, &args, Some(on))).count()
+        self.handlers.iter().filter(|h| h.event == name && h.filters.iter().any(|(i, f)| *i <= 1 && !h.passes_all(f)) && self.handler_matches(h, &args, Some(on))).count()
     }
 
     /// Returns how many handlers took it.
@@ -15263,7 +15280,8 @@ impl Host for Exec<'_, '_> {
         let first = !seen.contains(key) && seen.insert(key.to_string());
         self.game.init_run |= first;
         if first {
-            self.game.note_game_loaded(restarted);
+            let again = self.game.restarted_before.contains(key);
+            self.game.note_game_loaded(restarted, again);
         }
         first
     }

@@ -2553,7 +2553,55 @@ as their clips.
   attack layer adds its root's travel each frame to the travel owed, which the next
   physics steps move the player by on top of the walk, spread over them (travel, not a
   velocity: a long frame after a short one moves the clip's own travel); it plays at the
-  swing's rate (the layer's), so a faster swing lunges faster.
+  swing's rate (the layer's), so a faster swing lunges faster. The movement keys wait
+  while the clip carries the player, as an NPC's walk does (they were added on top before
+  #11367) [design].
+- The player's standing power attack also moves them, by the small step of its plain
+  `attackpower` clip out and back (below). That clip's root gets less than the 100 units
+  that carry an actor (`anim_play::CARRY_MIN`, measured at its farthest, not at its end),
+  so it stepped in place. Now its travel is the player's as a lunge's is, for the player
+  only, and read from the first-person rig's clip in both views (`player_body::carry_from`):
+  `_male`'s clips go 0, 21 and 25 units, not what was measured [observed: #11367]. The pose
+  does not show the travel a second time: the player's rigs hold `Bip01` still. The movement
+  keys do not wait for the step; held, they walk and push as ever [design]. Sneaking plays
+  that stance's own clip (25 and 24 units) by the same rule [hypothesis; not measured], and
+  the sideways and backward power attacks do not step [design; not measured].
+- **Somebody in the player's way** [observed: the original, #11367, 2027-01-01, one
+  restrained settler on flat ground straight ahead, 62 to 250 units away, each case three
+  times; the camera was not noted, but the steps below are the first-person clips']:
+  - A forward power attack carried the player 290 units in the open (308 at the farthest)
+    with a switchblade, 284 (302) with a knife, 215 (219) with a super sledge, 271 with
+    the fists. With the settler in the way it ended 39 to 41 units from them, centre to
+    centre, at most 13 units to one side and never past them, and every blow hit.
+  - The lunge did not push the settler; only the blow moved them. The clip's way back
+    still counted after the stop: from 22 units back to 2, as from 308 to 290 in the open.
+  - A standing power attack carried the player 24 units and back to 0 with the switchblade
+    and the knife, 9 and back with the super sledge, 0 with the fists. That is the peak of
+    `_1stperson`'s plain `1hmattackpower`, `2hmattackpower` and `h2hattackpower` (24.6,
+    9.0 and no travel [observed: `fnvtool actor locomotion --attacks`]), and the group
+    that played was the plain one with all four (weapon-data-fields.md §7). 62 units away
+    the step ended at the settler too, and the way back left the player 4 to 11 units
+    behind where they began; once, when the blow did not move the settler, they stayed at
+    the settler (22 units) [not built]. Each blow landed near the step's peak. Standing, the
+    knife hit at 62 and 100 and missed at 150 and 250; the switchblade and the super sledge
+    hit at 62, 100 and 150 and missed at 250; the fists hit at 62 only.
+  - Walking into the settler without attacking pushed them about 36 units and went round,
+    as in NVForever.
+- **Rule for the player** (`blocking::clip_lunge`, `Lunge::after_stop`): a lunge goes
+  straight on to where the player's body touches the first one in its way, pushes nobody
+  and does not slide round. From then on that attack has no way forward left, also when the
+  blow sends the person away; its way back from the clip's farthest point still counts.
+  Our bodies touch at about 44 units (two radii of 22, physics.md §6.8), not at 40.
+  [design] The same for somebody a little off the line, for creatures (at their blocking
+  width) and for another player's body in a co-op game; none of these was tried in the
+  original. Walls stop a lunge as they stop a walk. The standing attack's small step ends at
+  somebody in the way by the same rule.
+- **Reach with the step** [computed: `fCombatDistance` 107 × Reach, the player's radius 22
+  and the target's margin 24, less the step at the clip's `Hit` key, 23 units one-handed and
+  6.7 two-handed; not yet played]: the knife, the switchblade and the super sledge meet who
+  the original's meet, at all four distances. The fists carry nobody and
+  hit at 62 only, as the original's, since their Reach of 0 counts as 0.5
+  (combat-rules.md §10, #11386).
   Legion Assault's lunge (perk-entry-points.md §11.4) is this rule now: its fixed 332
   units over 1.6 s (`combat::LUNGE`) went, as the clip gives the same.
 - Before: the clips' travel less its average stayed in the pose and the actor did not
@@ -2563,7 +2611,9 @@ as their clips.
   `specialidle_cageexit`, getting up, furniture) keep §8.2's rule.
 - **Smoke**: `deathclaw-lunge-carries` (a deathclaw set on the player south of
   Goodsprings: the lunge clip carries it 523 units, and each carried blow ends forward);
-  `perk-legion-lunge` (the player's Legion Assault).
+  `perk-legion-lunge` (the player's Legion Assault); `power-attack-standing-person` and
+  `power-attack-forward-person` (the player's power attacks at somebody 62 and 150 units
+  away); `power-attack-standing-step` (the knife at 100 and the super sledge at 150).
 
 ### 8.14 Hit reactions that travel (#10463)
 
@@ -3460,6 +3510,21 @@ the player report of #9134) [observed].
   `appearance: N creature bases take a skeleton or model list from a script` when it
   changes). The changes are session state, not saved (as the game side's).
 
+### 10.8 Ravens placed off the navmesh (#11290)
+
+- A raven (`nvraven`: no movement clips, flagged Flies) whose place in the data is off the
+  navmesh stands on the centre of the navmesh triangle whose centre is nearest to that place,
+  straight through space, from the first reading after its cell loads; no fall [observed: the
+  original, GetPos against the NAVM records: 0x00161759, 0x0016177B, 0x0017B3FD (212 units over
+  the navmesh) and 0x00172B64, each within a unit]. 0x00161776, on the navmesh, stayed at its
+  data place [observed].
+- How far over or under the navmesh still counts as on it: 64 units here [hypothesis]. Of the
+  43 ravens FalloutNV.esm places, 33 have navmesh under or over them: one of them 36 units off,
+  29 nearer than that, three from 212 on, so none is near the limit.
+- Here: `fnv_ai::arrive::bird_place`, for creatures that cannot walk and are flagged Flies,
+  before the AI gets them, and only where the data put them [design]. Whether the original does
+  the same with other creatures is not measured.
+
 ## 11. Actors not enabled at the start
 
 A placed NPC or creature whose reference is not enabled at the start of a game
@@ -3787,7 +3852,18 @@ tests are in the same file).
 - **Foot on the slope**: each foot is turned from level to the ground's normal under
   it, 35° at most, fully while the animation holds the ankle within 3 units of its bind
   height and not at all from 14 units up, so a stepping foot swings as animated.
-- **Easing**: the drop, the raises and the foot turns follow their targets at a rate of
+- **Lying**: a body its animation lays down (the hips under 45 % of their height in the
+  bind pose and the trunk rising less than half its length: a mod's prone stance, an idle on
+  the floor) is not placed by its feet, which put it into the hill by what they lay lower.
+  The ground is looked for past the chest, past the hips, at both sides and in the middle;
+  the whole body turns onto the plane through them about the root, resting on the middle
+  over a crest, and the legs keep the animation. It stays level where the ground ahead or
+  behind is missing or rises more than 1 in 1 between them (a ledge, a wall), where the plane
+  passes more than 10 units from the root or from the ground under the middle (a table over
+  the body, a crate at its head), does not roll where the two sides' mean is more than 4 units
+  from the ground under the middle (something at one side only), and on the player in first person.
+- **Easing**: the drop, the raises, the body's turn and the foot turns follow their targets
+  at a rate of
   12 a second (exponential), in and out.
 - **Switch**: `--no-foot-ik`, and the settings page's "Feet follow the ground".
 

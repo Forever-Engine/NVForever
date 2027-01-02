@@ -2175,7 +2175,9 @@ each part marked by a comment starting `NVForever`:
   (`NvfCompileQueue`), and each turn on the pool runs the first of it, so
   `PipelineCache::nvf_compile_first(ids)` puts pipelines before the backlog, those already
   waiting too. nvforever's `pipboy_ready.rs` does so while the first raise of the Pip-Boy is
-  held for its own. With none named the order is the one asked, as upstream. The crate depends
+  held for its own. With none named the order is the one asked, as upstream. A pipeline that
+  `block_on_render_pipeline` waits for is made at once on the waiting thread if it is still in
+  the queue: the first screen's blit pipeline held a frame behind the whole backlog. The crate depends
   on `async-task` for it, which `bevy_tasks::Task` is from (already in the build).
 - `NVForever modules off the lock`: the pipeline tasks take their shader modules from
   bevy_shader's `ShaderCache::prepare` (below) under the lock, then make the ones left to them
@@ -2584,6 +2586,12 @@ Budget-eligible heap filtering for Vulkan `CpuToGpu` staging ([design,
 `gpu_allocator::vulkan::cpu_to_gpu_memory_type_candidates` with per-heap
 `VK_EXT_memory_budget` headroom so full device-local heaps do not reject staging
 allocations when host-coherent system RAM still has budget headroom.
+
+**Metal: compiled shaders in the game's own folders (2026-12-30, macOS)**: new
+`src/metal/nvf_shader_folder.rs`, called from `src/metal/device.rs` (`load_shader_library`, the
+render and compute pipeline creates), with `NSArray`, `NSURL` and `MTLBinaryArchive` added in
+Cargo.toml. Module notes there. After a first version by AustinGoodnight. Drop it if wgpu gains
+a Metal pipeline cache that also keeps libraries.
 
 Source: crates.io `wgpu-hal` 30.0.1, archive SHA-256
 `b6b7fb58561a792bc237628ba0792e332de418fefe145f13b5ed8201e6d52f58`.

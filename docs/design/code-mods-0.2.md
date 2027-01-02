@@ -516,10 +516,20 @@ and Luau (`vehicles`) strictly when `api = "0.2"`:
   - Runs ONCE per fixed substep inside `PhysWorld::step` (across regular, seated, and noclip
     player branches — zero double-stepping) with dynamic CCD-enabled chassis bodies in the
     synthetic ID range `[0xFE7F_6000, 0xFE7F_7000)`.
-  - Supports all four `drive-kind` modes: `wheeled` (`0..=8` wheel raycast suspension,
-    combined-traction tire solver, handbrake, anti-roll), `bike` (2-wheel suspension +
+  - Supports all four `drive-kind` modes: `wheeled` (`0..=8` wheel suspension using sphere sweeps
+    with single-ray fallback on sideways start-in-contact hits (`fraction <= 1e-4 && normal.z < 0.5`),
+    asymmetric bump/rebound damping `0.55` / `1.15`, micro-seam upward slew limit `4.5 m/s` (min
+    `0.03 m`), combined-traction tire solver, handbrake, anti-roll, fixed-step steering rack at
+    `2.2 /s` input / `3.8 /s` recenter with no high-speed steering attenuation by default so
+    existing mods receive their requested steering angle at all speeds; a car that has come to rest,
+    with the handbrake on or no throttle, is held like static friction holds it anchored on the
+    wheel's own ray line, as far as its tyres grip, #11352), `bike` (2-wheel suspension +
     speed-dependent lean-banking gyro), `hover-boat` (4-corner water buoyancy / hover cushion +
-    thrust/rudder), and `vtol-aircraft` (collective lift, cyclic pitch/roll/yaw, aerodynamic drag).
+    thrust/rudder), and `vtol-aircraft` (collective lift, cyclic pitch/roll/yaw, aerodynamic drag;
+    collective lift cuts to zero only when parked on the ground at `altitude <= 2.0` and
+    `speed < 1.5 m/s` with no occupants, AI drive, or inputs so airborne unmanned aircraft keep
+    hovering at neutral `lift = 0`). Positive `com_offset[2]` does not shift wheeled chassis
+    collision boxes (only `bike` applies its `0.15 * hz` lift).
   - Bounded `apply-force` / `apply-torque` (converted via `PhysParams::units_per_metre`) and
     per-frame collision impulse draining into `events-v02::vehicle-impact`.
 - **Reciprocal Seat Occupancy & Articulated `.glb` Rendering:**
@@ -527,13 +537,32 @@ and Luau (`vehicles`) strictly when `api = "0.2"`:
     `PlayerSeat` (`hold` + `game = true`), lock actors to authoritative seat poses, and dismount
     via deterministic `character_spot` clearance candidates (auto-dismounting cleanly on
     handle release, `OwnerRetired`, or reload).
+  - **An NPC in a seat** (#11266; `fnv-game/src/vehicle_riders.rs`, `fnv-ai/src/rider.rs`):
+    `mount-actor` puts its reference and its drawn body at the seat, in the vehicle's cell,
+    and both follow the seat's place and the vehicle's heading every frame. It leaves the
+    furniture or the walk it was in; while it rides, its packages, a fight, a script's
+    `MoveTo` and a stagger neither move nor turn it. `dismount-actor` puts it at the seat's
+    exit place and its package goes on from there. It stands upright in the seat: there is
+    no sitting pose, and it does not tilt with the vehicle. A dead, knocked out or disabled
+    NPC is not held. It stays in the vehicle when the player goes through a door.
+  - **A vehicle waits while its ground is not loaded** (#11266): when the player is in
+    another place (interior or worldspace), or too far off for the collision under it, it
+    stays where it is with whoever sits in it, out of the simulation: no gravity, no drive
+    (a route of `ai-drive` and an aircraft in the air too), and its speed reads 0. It goes
+    on from there, at the speed it had, once the ground is back. Vehicles joined to one
+    that waits wait with it. The save keeps the place a vehicle stands in. A vehicle
+    belongs to the place the player is in when it is spawned. In any other place it is not
+    drawn, hit or entered, and pushes on it are dropped. A joint attached while its
+    vehicles wait is made when they are back; one between vehicles in two places ends as
+    `invalid-target`.
   - Named child nodes inside sandboxed `.glb`/`.gltf` vehicle models are tracked per vehicle
     so `set-part-transform` animates spinning wheels, steering wheels, rotors, and turrets in
     real time atop upright `view_rotation` chassis poses.
 - **Persistent Vehicle Trunk & Bounded `.nvfsave` Persistence:**
   - Vehicles declaring `trunk-capacity` allocate a persistent container in `[0xFE7F_7000, 0xFE7F_8000)`
-    opened via `open-vehicle-trunk` (closing cleanly on unload) and persisted with vehicle pose
-    and trunk item stacks in `.nvfsave` (`codemod_vehicles_v1`, streaming-bounded serde with
+    opened via `open-vehicle-trunk` (closing cleanly on unload) and persisted with vehicle pose,
+    the NPCs in its seats (at most 8; not the player, nor references a mod spawned) and trunk
+    item stacks in `.nvfsave` (`codemod_vehicles_v1`, streaming-bounded serde with
     inert tombstones when a mod is uninstalled).
 
 ---

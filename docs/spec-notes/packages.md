@@ -654,6 +654,25 @@ location, in cell (radius ignored), near reference; the radius is editable.
   arrived wanders as a sandbox with only wandering on (actor-behaviour.md §5.5); a radius
   of 0, and a Guard with Remain Near Reference to Guard (§7.7), stand as before
   [design, #2027]. How often and how far it moves is ours (observer check 115).
+  **Without a location** (20 of FalloutNV.esm's 175 [observed: the PACK records without a
+  PLDT]): the Strip's gatekeeper 0x00119793 on VFSSecuritronStayAtEditorLocation (Must Reach
+  Location, target the linked reference, distance 0), put about 2,000 units off by a script,
+  walked back by itself in 10 to 15 s and stopped 12 units from its linked reference, 43 from
+  its editor place, the package current throughout; led off by a fight, it was back 5 s after
+  StopCombat [observed: #11288]. So its post is the linked
+  reference (`PackageDef::posted_at_linked_ref`). The station Securitron 0x00112644 on
+  DefaultGuardNPC (0x000AA7A4: no Must Reach Location, target the linked reference, distance
+  128), put about 2,500 units off, was back within a few units of where it had stood in 20 to
+  25 s and stayed [observed: #11288, once]; its linked reference is 8 units from its editor
+  place, so which of the two it went to is not told apart: here the linked reference, for
+  every Guard without a location that guards it [hypothesis]. Of the actors FalloutNV.esm
+  places whose own base lists such a package (templates not followed), eight have a linked reference: the five at the gate (53 to 305
+  units from it) and the three at the station (8, 27 and 34). One without a linked reference,
+  and a Guard of something else without a location, stay where they stand [design: not
+  measured].
+  A Securitron on VStripSecuritronDefaultStand (0x00179A47, a Travel near its linked
+  reference, radius 128), put 2,400 units off, stopped 127 units from it: the radius's edge, as
+  above [observed: #11288].
 - **Follow / Accompany / Escort**: keep a distance to a target actor (follow walks
   behind it; accompany paths to its destination; escort leads it to a destination);
   follow can have start and end locations. NVForever does not carry out a Follow's
@@ -1102,7 +1121,24 @@ ambush location, then will drop out of combat and perform the normal package beh
 - In the original an ambusher on QJDeathclawAmbushPackage did not spring on the player
   hidden inside its ambush location, nor on the player detected outside it; it sprang
   when the player was both detected and inside [observed: npc-behaviour-compare.md
-  §16.2].
+  §16.2, the player 5,800 units away when outside].
+- **A hostile player near it sets it off wherever the trigger is, undetected** [observed:
+  #6960, the boss 0x00168A39 at the Ivanpah pit stop, his trigger 2,760 units from the player:
+  he attacked at 597 units, normally within 2 s, with GetDetected and GetLineOfSight 0 and a
+  wall between; at 925 units he left his package after 7 s and fought by 8 s, 2 of 2 runs;
+  never at 1,000 units and more, 15 s each]. The same with three packages,
+  0x00168A5E, 0x0011754B and 0x000A8733, so flags, hiding and target do not decide. Sneaking
+  does not help either [observed: one run, still and sneaking at 597 units, in combat by 2 s
+  with GetDetected 0]. Here within 960 units (`AMBUSH_NEAR`, `Game::ambush_near`) [hypothesis:
+  about the middle between 925 and 1,000], without the 7 s at the edge, which are not
+  explained; not for a player it would not attack by itself, or an NPC [design: not measured].
+- **Nothing else the player does far off ends the wait, but a hit on the ambusher itself**
+  [observed: #6960, one loud rifle shot from 2,480 units, 8 runs of 60 s: the boss kept his
+  package when the shot missed (3), when it wounded 0x00168A3A 145 units beside him, who fought
+  (3), and when it killed him (2); GetDetected read 1 on the boss for 4 to 10 s in most runs].
+  So neither noise, nor detecting the player outside the trigger, nor a comrade's fight or
+  death. Here a comrade's call is passed over while the foe is beyond the same 960 units
+  [design: nothing between 600 and 2,480 is measured for it].
 - **Hide While Ambushing** does not make it sneak [observed: §4, IsSneaking 0 in every
   sample of GoodspringsSettler04Ref waiting under GSSettlerAmbushPackage, which sets
   it]; what it does is not known, and here it is only reported.

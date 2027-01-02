@@ -117,7 +117,8 @@ pub struct PreparedModel {
     /// read by `ModelCtx::particles` (a placed fire's flames).
     pub particles: bool,
     /// The first named point or spot light of the file, when a sequence of the rig
-    /// drives it (docs/spec-notes/model-lights.md): where it hangs in the rig, so that the
+    /// drives it or moves a node above it (docs/spec-notes/model-lights.md): where it
+    /// hangs in the rig, so that the
     /// light of a LIGH reference can follow its model (nvforever `lights.rs`).
     pub light: Option<ModelLight>,
     /// Standalone light intensity animation for a LIGH source using this model.
@@ -173,7 +174,7 @@ impl ModelLightDimmer {
     }
 }
 
-/// A light inside a model whose colour or dimmer a sequence drives. Lights are not
+/// A light inside a model whose colour, dimmer or place a sequence drives. Lights are not
 /// scene objects (not rig nodes); the light hangs from its parent node.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ModelLight {
@@ -830,6 +831,14 @@ fn model_light(file: &NifFile, dec: &Decoded) -> Option<ModelLight> {
         diffuse,
         dimmer: s.float("dimmer").unwrap_or(1.0),
     })
+}
+
+/// Whether one of the `moved` nodes is the one holding a light (`parent`) or lies above
+/// it: the silo lift's lamps run along the shaft on `LightHelper`, two nodes over the
+/// light, and no track names the light itself (docs/spec-notes/model-lights.md §5).
+fn moves_light<'a>(nodes: &[ModelNode], parent: Option<&str>, mut moved: impl Iterator<Item = &'a str>) -> bool {
+    let Some(holder) = parent.and_then(|p| nodes.iter().position(|n| n.name.as_deref() == Some(p))) else { return false };
+    moved.any(|m| std::iter::successors(Some(holder), |&i| nodes[i].parent).any(|i| nodes[i].name.as_deref() == Some(m)))
 }
 
 /// `clip` when it can be played ([`Clip::check`]); a broken one is logged and dropped
@@ -1842,6 +1851,16 @@ impl ReadyKey {
         let key = model_key(&path, false, false, &swaps);
         Self { key, path, swaps }
     }
+
+    /// The model's normalised path.
+    pub fn path(&self) -> &str {
+        &self.path
+    }
+
+    /// The key of the model at `path` drawn with this one's textures.
+    pub fn with_path(&self, path: &str) -> Self {
+        Self::new(path, self.swaps.clone())
+    }
 }
 
 #[derive(SystemParam)]
@@ -2614,8 +2633,10 @@ fn prepare_unguarded(sink: &mut impl ModelSink, path: &str, asked: Asked<'_>, sh
         }
     }
     let scale_animated = |x: &SceneObject| clip_scales_node(&scale_keyed, &scale_posed, x.name.as_deref(), x.transform.scale, x.parent.is_none());
-    // The light a clip of the rig drives.
-    out.light = first_light.filter(|l| idle.iter().chain(groups.iter()).any(|c| c.lights.iter().any(|t| t.light == l.name)));
+    // The light a clip of the rig drives: its colour or dimmer, or a node it hangs below.
+    out.light = first_light.filter(|l| {
+        idle.iter().chain(groups.iter()).any(|c| c.lights.iter().any(|t| t.light == l.name) || moves_light(&out.nodes, l.parent.as_deref(), c.tracks.iter().map(|(n, _)| n.as_str())))
+    });
     // Rig nodes: the root first, then every object reachable from it.
     let jointed = file.blocks.iter().any(|b| b.type_name.ends_with("Constraint"));
     out.jointed = jointed;
@@ -3331,6 +3352,19 @@ mod tests {
         assert_eq!(attach_light(&nested).map(|t| t.translation.z), Some(15.0));
         assert_eq!(attach_light(&[node("AttachLightBeam", None, 1.0)]), None);
         assert_eq!(attach_light(&[]), None);
+    }
+
+    /// #11392, a made-up model shaped as the silo lift's lamps are.
+    #[test]
+    fn a_light_follows_a_sequence_that_moves_a_node_above_it() {
+        let node = |name: &str, parent| ModelNode { name: Some(name.into()), parent, local: Affine3A::IDENTITY, billboard: None, addon: None, damage_stages: None };
+        let nodes = [node("Accum", None), node("Helper", Some(0)), node("Lamp", Some(1)), node("Marker", Some(2)), node("Cable", Some(0))];
+        let moved = |names: &[&str]| moves_light(&nodes, Some("Lamp"), names.iter().copied());
+        assert!(moved(&["Helper"]) && moved(&["Lamp"]) && moved(&["Cable", "Accum"]));
+        // A node beside or below the lamp does not carry it.
+        assert!(!moved(&["Cable", "Marker"]) && !moved(&[]));
+        assert!(!moves_light(&nodes, None, ["Helper"].into_iter()));
+        assert!(!moves_light(&nodes, Some("Elsewhere"), ["Helper"].into_iter()));
     }
 
     #[test]

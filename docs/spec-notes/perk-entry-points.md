@@ -413,8 +413,9 @@ forward during Legion Assault's lunge."
   moved by the clip's own travel, key by key, as every melee clip whose root travels
   (actors.md §8.13, #1069; before, a fixed `combat::LUNGE` of 332 units over 1.6 s at an
   even speed): `player::Lunge` takes the third-person body's attack layer's root travel
-  each frame, at the swing's speed (the attack-speed perks), on top of walking; walls and
-  actors stop it as they stop walking [design]. Logged `combat: Legion Assault: the player
+  each frame, at the swing's speed (the attack-speed perks); the movement keys wait
+  meanwhile, walls stop it as they stop walking, and somebody in the way ends it where the
+  bodies touch (#11367) [design]. Logged `combat: Legion Assault: the player
   lunges with its clip`, `player: the body's attack clip carries the player` and, at its
   end, `player: lunge done: <d> units from where it started`.
 

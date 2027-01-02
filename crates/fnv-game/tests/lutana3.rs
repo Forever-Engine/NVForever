@@ -637,6 +637,66 @@ fn a_guests_scripts_take_back_what_they_put_without_asking() {
     assert_eq!(g.coop_script_stock, Default::default());
 }
 
+/// RemoveMeIR and RemoveMeIRAlt move the units themselves: a weapon keeps its mods and
+/// condition (#8301). RemoveMeIRAlt clears the owner unless told not to.
+#[test]
+fn inventory_references_move_with_their_mods() {
+    use fnv_sim::inventory::Extra;
+    let f = fixture();
+    let modded = Extra { mods: 0b101, condition: Some(0.5), owner: Some(FormId(NPC_A)), equipped: true, ..Extra::default() };
+    let stored = Extra { equipped: false, ..modded };
+    let cleared = Extra { owner: None, ..stored };
+    for (call, want) in [
+        ("rItem.RemoveMeIR TestNpcRef", stored),
+        ("rItem.RemoveMeIRAlt 0 0 TestNpcRef", stored),
+        ("rItem.RemoveMeIRAlt 0 1 TestNpcRef", cleared),
+    ] {
+        let mut g = game(&f);
+        g.world.add_item_extra(FormId::PLAYER_REF, FormId(MISC), 1, modded).unwrap();
+        g.world.add_item(FormId::PLAYER_REF, FormId(MISC), 2).unwrap();
+        g.run_query(&format!("ref rItem\nBegin Function {{ }}\nlet rItem := PlayerREF.GetFirstRefForItem TestJunk\n{call}\nEnd\n"), Default::default()).unwrap();
+        let mut held: Vec<_> = g.world.peek(FormId(NPC_REF)).unwrap().inventory.as_ref().unwrap().groups().filter(|(i, ..)| *i == FormId(MISC)).map(|(_, e, n)| (e, n)).collect();
+        held.sort_by_key(|(e, _)| e.mods);
+        assert_eq!(held, [(Extra::default(), 2), (want, 1)], "{call}");
+        assert_eq!(g.world.item_count(FormId::PLAYER_REF, FormId(MISC)).unwrap(), 0, "{call}");
+    }
+    let on_npc = |g: &Game| -> Vec<_> {
+        g.world.peek(FormId(NPC_REF)).unwrap().inventory.as_ref().unwrap().groups().filter(|(i, ..)| *i == FormId(MISC)).map(|(_, e, n)| (e, n)).collect()
+    };
+    // One of a worn, modded weapon and a plain one: what the reference is read as is what
+    // moves, whichever of the two was there first.
+    for plain_first in [false, true] {
+        let mut g = game(&f);
+        if plain_first {
+            g.world.add_item(FormId::PLAYER_REF, FormId(MISC), 1).unwrap();
+        }
+        g.world.add_item_extra(FormId::PLAYER_REF, FormId(MISC), 1, modded).unwrap();
+        if !plain_first {
+            g.world.add_item(FormId::PLAYER_REF, FormId(MISC), 1).unwrap();
+        }
+        let one = |g: &mut Game| {
+            g.run_query("ref rItem\nint iRead\nBegin Function { }\nlet rItem := PlayerREF.GetFirstRefForItem TestJunk\nlet iRead := rItem.GetWeaponRefModFlags\nrItem.RemoveMeIRAlt 1 0 TestNpcRef\nSetFunctionValue iRead\nEnd\n", Default::default()).unwrap()
+        };
+        let read = one(&mut g);
+        let moved = on_npc(&g);
+        assert_eq!(moved.len(), 1);
+        assert_eq!(moved[0].1, 1);
+        assert_eq!(XVal::Num(f64::from(moved[0].0.mods)), read, "plain first: {plain_first}");
+        assert!(moved[0].0 == stored || moved[0].0 == Extra::default(), "{moved:?}");
+        // The other one after it: both are there, each as it was.
+        one(&mut g);
+        let mut both = on_npc(&g);
+        both.sort_by_key(|(e, _)| e.mods);
+        assert_eq!(both, [(Extra::default(), 1), (stored, 1)]);
+    }
+    // CopyIR: one like the one the reference stands for, not equipped.
+    let mut g = game(&f);
+    g.world.add_item_extra(FormId::PLAYER_REF, FormId(MISC), 1, modded).unwrap();
+    g.run_query("ref rItem\nBegin Function { }\nlet rItem := PlayerREF.GetFirstRefForItem TestJunk\nrItem.CopyIR TestNpcRef\nEnd\n", Default::default()).unwrap();
+    assert_eq!(on_npc(&g), [(stored, 1)]);
+    assert_eq!(g.world.item_count(FormId::PLAYER_REF, FormId(MISC)).unwrap(), 1);
+}
+
 /// RemoveItemTarget moves the items themselves: condition and owner go along, the owner unless
 /// the script clears it.
 #[test]

@@ -4484,7 +4484,7 @@ fn draw(
         }
         let reference = p.reference(id);
         let base = PLAYER_BASE;
-        let who = Who { reference, base, creature: false, scale: 1.0, strafe: true, air: in_air, jumped: false, at_once: false, lying: false, tilt: [0.0, 0.0] };
+        let who = Who { reference, base, creature: false, scale: 1.0, strafe: true, air: in_air, jumped: false, at_once: false, lying: false, tilt: [0.0, 0.0], rides: false };
         let sim_world = sim.as_deref().map(|s| &s.world);
         if moving != p.was_moving {
             p.was_moving = moving;
@@ -11348,12 +11348,43 @@ mod tests {
         assert!(!sneaks(state, true, false));
     }
 
+    /// The cell of [`far_fight_app`].
+    const FAR_CELL: FormId = FormId(0x720);
+
+    /// What an OnLoad block does in a place a guest reaches before the host is done in the
+    /// played world (`SimState::world`), once, and not in the stand-in the game holds between
+    /// script runs.
+    #[test]
+    fn a_place_a_guest_reaches_first_is_loaded_in_the_played_world() {
+        use nvf_play::sim::SimState;
+
+        let (mut app, actor, _) = far_fight_app(false);
+        app.insert_resource(Location { world: 0xA001, interior: None }).add_systems(Update, areas::coop_areas);
+        with_game(&mut app, |g| {
+            // The host is somewhere else.
+            g.player_entered(Some(FormId(0x730)));
+            g.run_source(r#"SetEventHandler "OnLoad" (Begin Function {ref loaded, ref same}
+loaded.SetScale 2
+End)"#, default()).unwrap();
+        });
+        let scale = |app: &App| app.world().resource::<SimState>().world.peek(actor).and_then(|s| s.scale);
+        app.update();
+        assert!(with_game(&mut app, |g| g.loaded_cells.contains(&FAR_CELL)));
+        assert_eq!(scale(&app), Some(2.0), "the block's change is in the played world");
+        assert!(with_game(&mut app, |g| g.world.peek(actor).is_none_or(|s| s.scale.is_none())), "the worlds are back in their places");
+        // The guest stays: nothing loads again.
+        app.world_mut().resource_mut::<SimState>().world.get(actor).unwrap().scale = Some(1.5);
+        app.update();
+        assert_eq!(scale(&app), Some(1.5));
+    }
+
     /// A walker beside a guest away from the host; `disabled`: the plugins place it disabled.
     fn far_fight_app(disabled: bool) -> (App, FormId, FormId) {
         use nvf_play::{script::ScriptState, sim::SimState};
 
-        let (actor, target, cell) = (FormId(0x721), FormId(0xFF00_0042), FormId(0x720));
+        let (actor, target, cell) = (FormId(0x721), FormId(0xFF00_0042), FAR_CELL);
         let mut table = fnv_sim::RefTable::default();
+        table.by_cell.insert(cell, vec![actor]);
         let mut p = placed(actor.0, disabled);
         p.sig = *b"ACHR";
         p.cell = Some(cell);

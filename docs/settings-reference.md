@@ -1056,7 +1056,8 @@ The [Android settings supplement](settings-reference-android.md) covers the mobi
 - In full: Default Off (vanilla mixes generic loading screens into the same pool as
   location-specific `LSCR` records). When On, destination-matching location-specific `LSCR`
   records are always preferred over generic loading screens, falling back to generic screens
-  only when no location-specific screen matches. Optional NVForever setting following the
+  only when no location-specific screen matches. Travelling into an interior without one
+  of its own shows the emblem alone, as into every interior when Off (#11297). Optional NVForever setting following the
   public `bLoadScreenFix` behaviour in JIP LN NVSE Plugin v57.30
   (`docs/spec-notes/location-load-screens.md`, #3844).
 - Registered in `engine/nvf-play/src/loading.rs`
@@ -1070,6 +1071,24 @@ The [Android settings supplement](settings-reference-android.md) covers the mobi
   this key for a single run. Unifies legacy MCM mods, MCM Extender `Data/MCM/*.json` configs, and
   Code Mod settings in one pause-menu screen (`docs/spec-notes/mcm.md` §7).
 - Registered in `engine/nvf-play/src/pause.rs`
+
+### `loading-screen-fade`: Loading screen fade-in
+
+- On the page: On: loading screens come up out of black over 0.6 s, easier on the eyes after a dark place (most
+  of all with HDR). Off: at once, as in the original.
+- In full: Default Off (the original cuts to its loading screens at full light). When On, a black cover
+  clears over `SCREEN_FADE_IN`; the load does not wait for it. A save loaded while playing has no fade in
+  the run that takes over (`docs/design/loading-screen.md`).
+- Registered in `engine/nvf-play/src/loading.rs`
+
+### `loading-screen-brightness`: Loading screen brightness
+
+- On the page: How bright loading screens are: 100% as the original. Lower dims them, for pictures much
+  brighter than the dark place you came from (most of all with HDR).
+- In full: Default 100%, 10% to 100% in steps of 5%. Black over the whole screen takes
+  the rest of its light, from the first frame, or from where the fade-in ends with that row on
+  (`docs/design/loading-screen.md`).
+- Registered in `engine/nvf-play/src/loading.rs`
 
 ### `ui-scale`: HUD scale
 
