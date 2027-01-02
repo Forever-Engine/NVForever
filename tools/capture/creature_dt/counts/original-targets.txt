@@ -1,0 +1,24 @@
+== creaturedt-targets-1.log
+RUN 1.453 creaturedt guns 6.48 57.3
+JIP bIgnoreDTDRFix 0 bProjImpactDmgFix 0 bLocalizedDTDR 0
+CHECK 11.391 0 1 37000.0 -117160.0 1 133.3 0 0 20000 2 50000
+DONE 49.531 1
+
+Trooper, 10mm
+  DR 0 DT 0: 4 shots, lost [12.65, 12.65, 12.65, 12.65]
+  DR 30 DT 0: 4 shots, lost [8.86, 8.86, 8.85, 8.86] | DR first 8.85, DT first 8.85 | fits: DR first, DT first
+  DR 0 DT 5: 4 shots, lost [7.65, 7.65, 7.65, 7.65] | DR first 7.65, DT first 7.65 | fits: DR first, DT first
+  DR 30 DT 5: 4 shots, lost [3.85, 3.85, 3.85, 3.85] | DR first 3.85, DT first 5.35 | fits: DR first
+  DR 30 DT 200: 4 shots, lost [2.53, 2.53, 2.53, 2.53] | DR first 2.53, DT first 2.53 | fits: DR first, DT first
+== creaturedt-targets-2.log
+RUN 1.344 creaturedt guns 6.48 57.3
+JIP bIgnoreDTDRFix 0 bProjImpactDmgFix 0 bLocalizedDTDR 0
+CHECK 11.344 0 1 37000.0 -117160.0 1 67.8 0 0 20000 2 50000
+DONE 49.469 1
+
+Trooper, Plasma Rifle
+  DR 0 DT 0: 4 shots, lost [27.02, 27.02, 27.02, 27.02]
+  DR 30 DT 0: 4 shots, lost [18.92, 18.92, 18.92, 18.92] | DR first 18.92, DT first 18.92 | fits: DR first, DT first
+  DR 0 DT 10: 4 shots, lost [19.02, 19.02, 19.02, 19.02] | DR first 19.02, DT first 19.02 | fits: DR first, DT first
+  DR 30 DT 10: 4 shots, lost [10.92, 10.92, 10.92, 10.92] | DR first 10.92, DT first 13.32 | fits: DR first
+  DR 30 DT 200: 4 shots, lost [5.41, 5.4, 5.41, 5.4] | DR first 5.40, DT first 5.40 | fits: DR first, DT first

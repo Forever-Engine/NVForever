@@ -1,0 +1,12 @@
+== creaturedt-creature.log
+RUN 0.000 creaturedt guns 6.49 57.3
+JIP bIgnoreDTDRFix 1 bProjImpactDmgFix 1 bLocalizedDTDR 0
+CHECK 8.546 0 1 37000.3 -117205.8 1 300.0 30 0 20000 2 50000
+DONE 46.729 1
+
+Nightkin, .308
+  DR 30 DT 10: 4 shots, lost [10.93, 10.93, 10.93, 10.93] | DR first 10.93, DT first 13.93 | fits: DR first
+  DR 0 DT 0: 4 shots, lost [29.9, 29.9, 29.9, 29.9]
+  DR 0 DT 10: 4 shots, lost [19.9, 19.9, 19.9, 19.9] | DR first 19.90, DT first 19.90 | fits: DR first, DT first
+  DR 0 DT 0: 4 shots, lost [29.9, 29.9, 29.9, 29.9]
+  DR 30 DT 200: 4 shots, lost [5.98, 5.98, 5.98, 5.98] | DR first 5.98, DT first 5.98 | fits: DR first, DT first

@@ -3,7 +3,7 @@
 Usage: python run_original.py COPY [JOB ...] [--jip-defaults] [--device NAME] [--prepare]
 
 COPY is a folder made as tools/capture/casino_luck/README.md says (steps 1 to 3): xNVSE and JIP LN, no other plugin.
-JOB: full (default), extra, guns, worn, wear, wear2, wear3, short, and make_targets.py's aim, blasts. The game closes by itself after each.
+JOB: full (default), extra, guns, worn, wear, wear2, wear3, short, and make_targets.py's aim, targets, blasts, ammo, creature. The game closes by itself after each.
 A job with armed troopers is played in parts, a new start of the game after each trooper, because the original often crashed
 in the case after one: guns in four parts, wear2 in three, wear3 in two. The other jobs are one start each.
 Every JIP LN game patch is switched off, unless --jip-defaults is given. --prepare writes the files and starts nothing.

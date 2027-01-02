@@ -321,6 +321,12 @@ pub fn apply_effects(v: f32, effects: &[&AmmoEffect], kind: &str) -> f32 {
     })
 }
 
+/// What the ammunition's Damage Mod effects multiply a hit by, its additions left out.
+/// Exactly 1 for ammunition that doesn't change the damage.
+pub fn ammo_damage_mult(effects: &[&AmmoEffect]) -> f32 {
+    apply_effects(1.0, effects, "Damage Mod") - apply_effects(0.0, effects, "Damage Mod")
+}
+
 /// The documented skill bonus: `fDamageSkillBase + fDamageSkillMult × skill / 100`.
 pub fn skill_bonus(r: &Rules, skill: f32) -> f32 {
     r.damage_skill_base + r.damage_skill_mult * skill.clamp(0.0, 100.0) / 100.0
@@ -507,7 +513,13 @@ pub fn hit_with_steps<S: HitSteps>(
     // (`ap100=0` at DT=0, DR=0, Resist=100 in unpatched FNV with `bIgnoreDTDRFix=0`)
     // [observed 2026-12-07: w6d14_named_resist_cap, w6d14_energy_resist_cap]. The body
     // part's multiplier comes last.
-    let (through_armour, floor) = dr_then_dt(raw, run.floor_base, dt, dr, t.dt_floor);
+    //
+    // The ammunition multiplies what DR and DT leave, so its multiplier counts for DT too,
+    // and the floor is compared after it [observed 2026-12-31, the game without JIP LN's
+    // patches, an NPC as the target: Hollow Point, its critical, Armor Piercing and 12 Gauge,
+    // damage-armour.md §2; hypothesis: other ammunition; that one which adds damage adds it
+    // before DR]. `raw` has the multiplier in it already, for the steps above.
+    let (through_armour, floor) = dr_then_dt(raw, run.floor_base, dt * ammo_damage_mult(h.ammo_effects), dr, t.dt_floor);
     let armour_penetrated = !target.child && !miss && resist < 100.0 && through_armour > floor;
     run.damage = through_armour.max(floor);
     if armour_penetrated {

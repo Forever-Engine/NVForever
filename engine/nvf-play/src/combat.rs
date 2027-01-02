@@ -7103,9 +7103,14 @@ fn remote_hits(
                 dealt = through * mult;
             } else {
                 let dr = dr.clamp(0.0, c.rules.max_armor_rating);
-                // DR first, then DT, and DR does not cut the floor.
+                // DR first, then DT, and DR does not cut the floor. The damage sent holds the
+                // ammunition's multiplier: it counts for DT, and not for the floor.
+                let game = script.as_deref().and_then(|s| s.rt.as_ref()).map(|rt| &rt.game);
+                let effects = relayed_ammo_effects(c, game, &hit);
+                let times = damage::ammo_damage_mult(&effects.iter().collect::<Vec<_>>());
                 let mitigate = |damage: f32| {
-                    let (left, floor) = damage::dr_then_dt(damage, damage, dt, dr, c.tuning.dt_floor);
+                    let base = if times > 0.0 { damage / times } else { damage };
+                    let (left, floor) = damage::dr_then_dt(damage, base, dt * times, dr, c.tuning.dt_floor);
                     left.max(floor)
                 };
                 dealt = mitigate(hit.dealt);
@@ -7238,11 +7243,11 @@ fn npc_through_armour(c: &Combat, mut script: Option<&mut ScriptState>, sim: &mu
         return raw * remaining;
     }
     let game = script.and_then(|s| s.rt.as_ref()).map(|rt| &rt.game);
-    let effects = hit.weapon.zip(hit.more.ammo).and_then(|(id, ammo)| {
-        let chain = c.forms.chain(id, Some(ammo)).filter(|ch| ch.ammo == Some(ammo))?;
-        Some(session_effects::ammo_effects(&c.forms, &chain.ammo_effects, game))
-    }).unwrap_or_default();
+    let effects = relayed_ammo_effects(c, game, hit);
     let effects: Vec<_> = effects.iter().collect();
+    // What is left after DR and DT is multiplied by the round's Damage Mod, as in
+    // `damage::hit`, so a DT counts that many times in an amount that holds it.
+    let times = damage::ammo_damage_mult(&effects);
     let threshold = |v| damage::apply_effects(v, &effects, "DT Mod").max(0.0);
     let resistance = |v| damage::apply_effects(v, &effects, "DR Mod").clamp(0.0, c.rules.max_armor_rating);
     // The stand-in has already paid any flat DR, then DT, on the round
@@ -7251,7 +7256,7 @@ fn npc_through_armour(c: &Combat, mut script: Option<&mut ScriptState>, sim: &mu
     if bare <= 0.0 {
         return raw * remaining;
     }
-    let modified = (raw + threshold(0.0)) / bare;
+    let modified = (raw + threshold(0.0) * times) / bare;
     // Recover the floor's input, never reapply Damage Mod. If the host already
     // hit the floor, the inverse overestimates it, so cap the result at the
     // received amount. Fall back to that amount for non-invertible mods.
@@ -7265,7 +7270,7 @@ fn npc_through_armour(c: &Combat, mut script: Option<&mut ScriptState>, sim: &mu
         }
     });
     let floor_base = before.filter(|v| v.is_finite() && *v >= 0.0).unwrap_or(raw);
-    let (through, floor) = damage::dr_then_dt(modified, floor_base, threshold(dt), resistance(dr), c.tuning.dt_floor);
+    let (through, floor) = damage::dr_then_dt(modified, floor_base, threshold(dt) * times, resistance(dr), c.tuning.dt_floor);
     through.max(floor).min(raw) * remaining
 }
 
@@ -7297,6 +7302,16 @@ fn relayed_part_multiplier(c: &Combat, parts: Option<&ActorParts>, hit: &Relayed
         (Some(part), None) => part.hit_part().damage_mult,
         _ => 1.0,
     }
+}
+
+/// The effects of the round a relayed hit names, from this game's own records and scripts,
+/// when its weapon loads that round [design]. None for a blow, a blast, and a round not
+/// sent or not known.
+fn relayed_ammo_effects(c: &Combat, game: Option<&fnv_game::Game<'_>>, hit: &RelayedHit) -> Vec<AmmoEffect> {
+    hit.weapon.zip(hit.more.ammo).filter(|_| hit.more.blast.is_none()).and_then(|(id, ammo)| {
+        let chain = c.forms.chain(id, Some(ammo)).filter(|ch| ch.ammo == Some(ammo))?;
+        Some(session_effects::ammo_effects(&c.forms, &chain.ammo_effects, game))
+    }).unwrap_or_default()
 }
 
 /// The magic items a hit from another game applies here ([`remote_hits`]), read from this

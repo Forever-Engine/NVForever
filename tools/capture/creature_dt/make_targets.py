@@ -1,7 +1,8 @@
-"""Write the in-game scripts that measure DR and DT for blasts, and for shots at an NPC (issue 10893).
+"""Write the in-game scripts that measure DR and DT on targets other than the player, and blasts (issue 10893).
 
-Jobs: aim, the player shoots an NCR trooper with a 10mm Pistol; blasts, an explosion placed on an NCR trooper and on the player.
-Usage: python make_targets.py OUTDIR [aim|blasts] [moveto]      (run_original.py plays them; moveto: for NVForever only)
+Jobs: aim, one case, to see that the shots land; targets, the player shoots an NCR trooper; blasts, an explosion placed on an NCR
+trooper and on the player; ammo, ammunition that changes the damage; creature, the player shoots a nightkin.
+Usage: python make_targets.py OUTDIR [aim|targets|blasts|ammo|creature] [moveto]      (run_original.py plays them; moveto: for NVForever only)
 The way to the Searchlight Airport runway, the main loop and the log's first lines are make_scripts.py's. The same rules hold: only
 documented script functions, and nothing reads or patches a game binary. The player stands still with nothing worn; a target has
 everything taken away, 20000 Health and the DR and DT of each step. Shots are Player.FireWeapon with no spread, as in
@@ -23,20 +24,38 @@ import make_scripts as ms
 
 s, g, udf, log, call, did = ms.s, ms.g, ms.udf, ms.log, ms.call, ms.did
 NV = ms.NV
-TROOPER, PLAYER = ("FE239", 85), None   # base, height of the torso above the feet (damage_parity.matrix.json)
-PISTOL = ("434F", "4241")   # weapon, ammunition
+TROOPER, NIGHTKIN, PLAYER = ("FE239", 85), ("7EA29", 100), None   # base, height of the torso above the feet (damage_parity.matrix.json)
+PISTOL, PLASMA = ("434F", "4241"), ("4344", "4485")   # weapon, ammunition
+RIFLE, RIFLE_HP, RIFLE_AP = ("4333", "6B53C"), ("4333", "13E443"), ("4333", "13E442")
+SHOTGUN = ("8ED0B", "8ECF5")
 GRENADE, MINE = "179DA", "7078B"   # GrenadeFragExplosion, MineFragExplosion
+# What the ammunition did in the first capture (damage-armour.md): times the damage, but not the minimum; what is left of the DT.
+AMMO = {RIFLE_HP: (1.75, lambda dt: dt * 3), PLASMA: (1, lambda dt: max(dt - 2, 0)),
+        RIFLE_AP: (.95, lambda dt: max(dt - 15, 0)), SHOTGUN: (1.2, lambda dt: dt)}
+CRITS = {"Trooper, .308 Hollow Point critical"}   # every hit a critical, and only those count
+PELLETS = {"Trooper, 12 Gauge"}   # several projectiles land at once, so the loss is read for one of them
+FULL = [(0, 0), (30, 0), (0, 10), (30, 10), (30, 200)]
 BLAST = [(0, 0), (50, 0), (0, 20), (50, 20), (0, 200), (50, 200)]
 # name, target, weapon and ammunition or an explosion, steps (DR, DT), shots per step
 CASES = {
     "aim": [("Trooper, 10mm", TROOPER, PISTOL, [(0, 0), (30, 5)], 4)],
+    "targets": [("Trooper, 10mm", TROOPER, PISTOL, [(0, 0), (30, 0), (0, 5), (30, 5), (30, 200)], 4),
+                ("Trooper, Plasma Rifle", TROOPER, PLASMA, FULL, 4)],
     "blasts": [("Trooper, frag grenade blast", TROOPER, GRENADE, BLAST, 4),
                ("Player, frag grenade blast", PLAYER, GRENADE, BLAST, 4),
-               ("Player, frag mine blast", PLAYER, MINE, BLAST, 4)]}
+               ("Player, frag mine blast", PLAYER, MINE, BLAST, 4)],
+    "ammo": [("Trooper, .308 Hollow Point", TROOPER, RIFLE_HP, [(0, 0), (30, 0), (0, 5), (30, 5), (30, 200)], 4),
+             ("Trooper, .308 Hollow Point critical", TROOPER, RIFLE_HP, [(0, 0), (0, 5), (30, 5)], 4),
+             ("Trooper, .308 Armor Piercing", TROOPER, RIFLE_AP, [(0, 0), (0, 20), (30, 20)], 4),
+             ("Trooper, 12 Gauge", TROOPER, SHOTGUN, [(0, 0), (0, 2), (30, 2)], 4)],
+    # The deciding step first: later shots at it can miss. Its AI stays on; restrained, it stood still.
+    "creature": [("Nightkin, .308", NIGHTKIN, RIFLE, [(30, 10), (0, 0), (0, 10), (-1, 0), (30, 200)], 4)]}
+ANY_PART = {"Nightkin, .308"}   # hits on any part but the head count: they took the same (December 31)
 JOBS = tuple(CASES)
 GAP, BLAST_GAP, BACK = 1.5, 6, 4   # seconds between shots, between blasts, and from a blast to putting everyone back
 EYE = 120   # the height a standing player's shots leave from
-SECONDS = dict(aim=200, blasts=900)
+CENTER = 64   # the same in NVForever, whose FireWeapon starts at the actor's middle (fnv_game::combat::Stand)
+SECONDS = dict(aim=200, targets=420, blasts=900, ammo=420, creature=420)
 
 
 def parts(job):
@@ -52,7 +71,7 @@ def chain(var, items):
     return out + ["endif"]
 
 
-def scripts(cases):
+def scripts(cases, eye=EYE):
     blast = [isinstance(c[2], str) for c in cases]
     b, now = f"int b = {g('b')}", "float t = GetSessionTime"
     form = lambda var, fid: f'let {var} := GetFormFromMod "{NV}" "{fid}"'
@@ -64,25 +83,29 @@ def scripts(cases):
            'Player.AuxVarSetRef "*lk_c" rTar', s("k", 0), s("n", 0), *did("placed"), "sv_Destruct sOut", "Player.SetAngle Z 0"]
     # Runs 1.2 s after put: the target is loaded by then.
     ready = [b, targ, "ref rGun = Player", "ref rAmm = Player", "if rTar != Player", "  rTar.SetRestrained 1", "  rTar.RemoveAllItems", "  rTar.SetAV Health 20000", "  rTar.SetAngle Z 0", "endif",
+             *[x for i, c in enumerate(cases) if c[1] == NIGHTKIN for x in (f"if b == {i}", "  rTar.StopCombat", "  rTar.SetAV Aggression 0", "  rTar.MoveTo Player 0 300 0", "  rTar.SetAngle Z 0", "endif")],
              *chain("b", [["let rGun := Player"] if x else [form("rGun", c[2][0]), form("rAmm", c[2][1]), "Player.EquipItem rGun 0 1", "Player.EquipItem rAmm 0 1"] for c, x in zip(cases, blast)]),
-             "Player.SetAV CritChance 0"]
+             *chain("b", [[f"Player.SetAV CritChance {100 if c[0] in CRITS else 0}"] for c in cases])]
     check = [*ready, now, "int inside = Player.IsInInterior", "float px = Player.GetPos X", "float py = Player.GetPos Y", "int there = 1", "if rTar.GetDead", "  let there := 0", "endif",
              "float far = rTar.GetDistance Player", "float dr = rTar.GetAV DamageResist", "float dt = rTar.GetAV DamageThreshold", "float hp = rTar.GetAV Health", "float own = Player.GetAV Health",
              "int dnow = GetGameDifficulty", "int good = 1",
              f"if inside || px < {ms.X - 250} || px > {ms.X + 250} || py < {ms.Y - 250} || py > {ms.Y + 250} || there == 0 || far > 1500 || dnow != 2 || own < 20000", "  let good := 0", "endif",
              s("ok", "good"), 'string_var sOut = sv_Construct "CHECK|%.3f|%g|%g|%.1f|%.1f|%g|%.1f|%g|%g|%g|%g|%g" t b good px py there far dr dt hp dnow own', log(), "sv_Destruct sOut"]
     start = ["ref rFn = Player", b, now, 'string_var sN = ""', *chain("b", [[f'let sN := "{c[0]}"'] for c in cases]),
-             'string_var sOut = sv_Construct "CASE|%.3f|%g|%z" t b sN', log(), "sv_Destruct sOut sN", targ, *chain("b", [["let rFn := Player"] for _ in cases]), *call("lk_step"), "Player.SetWeaponOut 1"]
+             'string_var sOut = sv_Construct "CASE|%.3f|%g|%z" t b sN', log(), "sv_Destruct sOut sN", targ, *call("lk_step"), "Player.SetWeaponOut 1"]
     step = [b, f"int k = {g('k')}", now, targ, "float wr = 0", "float wt = 0",
             *chain("b", [chain("k", [[f"let wr := {r}", f"let wt := {d}"] for r, d in c[3]]) for c in cases]),
-            # ModActorValue by the difference: SetAV would only set the base, and what an actor's abilities give comes on top of it.
-            "float had = rTar.GetAV DamageResist", "float dif = wr - had", "if wr >= 0", "  rTar.ModAV DamageResist dif", "endif",
-            "let had := rTar.GetAV DamageThreshold", "let dif := wt - had", "rTar.ModAV DamageThreshold dif",
+            # ModActorValue by the difference: SetAV would only set the base, and a nightkin's DR comes on top of it.
+            # Whole first, then by halves: on a nightkin each change counted twice, and on a trooper ModAV drops fractions (December 31).
+            "int i = 0", "float had = rTar.GetAV DamageResist", "float dif = wr - had",
+            "while i < 24 && wr >= 0 && (dif > 0.001 || dif < -0.001)", "  if i", "    let dif := dif / 2", "  endif", "  rTar.ModAV DamageResist dif", "  let had := rTar.GetAV DamageResist", "  let dif := wr - had", "  let i := i + 1", "loop",
+            "let i := 0", "let had := rTar.GetAV DamageThreshold", "let dif := wt - had",
+            "while i < 24 && (dif > 0.001 || dif < -0.001)", "  if i", "    let dif := dif / 2", "  endif", "  rTar.ModAV DamageThreshold dif", "  let had := rTar.GetAV DamageThreshold", "  let dif := wt - had", "  let i := i + 1", "loop",
             "float dr = rTar.GetAV DamageResist", "float dt = rTar.GetAV DamageThreshold", "float hp = rTar.GetAV Health", s("hp", "hp"), s("sn", 0), s("mv", 0), s("tk", "t"),
             'string_var sOut = sv_Construct "STEP|%.3f|%g|%g|%g|%g|%g|%g" t b k wr wt dr dt', log(), "sv_Destruct sOut"]
     aim = [b, targ, "float up = 0", *chain("b", [[f"let up := {c[1][1] if c[1] else 0}"] for c in cases]),
            "float yaw1 = Player.GetAngle Z + Player.GetHeadingAngle rTar", "Player.SetAngle Z yaw1", "float far = Player.GetDistance rTar",
-           f"float rise = rTar.GetPos Z + up - Player.GetPos Z - {EYE}", "if far > 1", "  float tilt = 0 - rise / far * 57.3", "  Player.SetAngle X tilt", "endif"]
+           f"float rise = rTar.GetPos Z + up - Player.GetPos Z - {eye}", "if far > 1", "  float tilt = 0 - rise / far * 57.3", "  Player.SetAngle X tilt", "endif"]
     fire = [b, f"int k = {g('k')}", f"int sn = {g('sn')}", now, targ, "float far = rTar.GetDistance Player", "float tx = rTar.GetPos X", "float ty = rTar.GetPos Y", "float tz = rTar.GetPos Z",
             'string_var sOut = sv_Construct "SHOT|%.3f|%g|%g|%g|%.1f|%.1f|%.1f|%.1f" t b k sn far tx ty tz', log(), "sv_Destruct sOut", "ref rGun = Player",
             *chain("b", [[form("rGun", c[2] if x else c[2][0]), *(["rTar.PlaceAtMe rGun 1 0 0"] if x else ["Player.SetWeaponHealthPerc 100", "Player.FireWeapon rGun"])] for c, x in zip(cases, blast)])]
@@ -101,11 +124,11 @@ def scripts(cases):
     return dict(lk_put=put, lk_check=check, lk_start=start, lk_step=step, lk_aim=aim, lk_fire=fire, lk_back=back, lk_frame=frame, lk_more=more, lk_clear=clear)
 
 
-def main(outdir, job="blasts", first="", cases=None):
+def main(outdir, job="targets", first="", cases=None):
     cases = cases or CASES[job]
     # make_scripts.py writes the way, the main loop and the case's start; its cases here only say: Normal, DR and DT 0, nothing worn.
     ms.main(outdir, "guns", first, [(c[0], NV, TROOPER[0], 0, 2, [0], 1, 1, 0, 100) for c in cases])
-    for name, lines in scripts(cases).items():
+    for name, lines in scripts(cases, CENTER if first == "moveto" else EYE).items():
         (Path(outdir) / f"Data/NVSE/user_defined_functions/{name}.gek").write_bytes(udf(*lines).replace("\n", "\r\n").encode("ascii"))
     (Path(outdir) / "run.json").write_text(json.dumps({"log": ms.NAME + ".log", "max_seconds": SECONDS[job], "fps_clamp": 0}))
 

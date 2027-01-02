@@ -17,7 +17,8 @@ DamageThreshold and DamageResist with GetActorValue. Difficulty was Normal. The 
 private; the figures below are single hits from them. JIP LN was loaded, and the capture
 doesn't say which of its game patches were on; the owner's install had no JIP LN settings
 file on 2026-10-25 (ai-observer-jip.md §5). They matter for the order of DR and DT
-alone (§2), so rows with both are marked **DT first** below.
+and for where the ammunition's multiplier comes (§2), so rows with both, and rows with DT and such
+ammunition, are marked **DT first** below.
 
 **The second capture** [observed 2026-12-29, issue #10893]: the player as the target,
 level 1, 50,000 Health, on the same runway (WastelandNV 37000, -117160), DR and DT set by
@@ -39,6 +40,14 @@ skill or perk had a part. Both wore nothing; DR and DT were set by script, four 
 pair. The trooper was also shot with a 10mm Pistol. Scripts: `make_targets.py` and
 `analyze_targets.py` in the same folder, output `original-blasts.txt` and `original-aim.txt`.
 
+**The fourth capture** [observed 2026-12-31, issue #10893]: the player's shots at an NCR trooper
+and a nightkin, in the same setup, DR and DT set by script and read back. Trooper: 10mm Pistol,
+Plasma Rifle, Hunting Rifle with .308 Hollow Point (also with every hit a critical) and Armor
+Piercing, Hunting Shotgun with 12 Gauge. Nightkin: Hunting Rifle with .308. JIP LN's patches all
+0; the ammunition cases a second time with its defaults (`bIgnoreDTDRFix` and
+`bProjImpactDmgFix` read back 1). Output: `original-targets.txt`, `original-creature.txt`,
+`original-ammo.txt` and `original-ammo-jip-defaults.txt`.
+
 Names used below, for one projectile:
 
 - `damage`: the weapon's damage after skill and condition, a shotgun's divided by its
@@ -53,16 +62,17 @@ The rule of the game without JIP LN's patches, which NVForever follows:
 
 ```
 before = damage + crit
-dealt  = max(before × ammo × (1 − DR) − DT, 0.2 × before) × part
+dealt  = max((before × (1 − DR) − DT) × ammo, 0.2 × before) × part
 ```
 
 It fits every hit of the second capture with the patches off, on Hard too (all of it × 1.5),
-and every row of the first without DR or at the floor. [hypothesis] `ammo` with DR: no
-ammunition that changes the damage was fired at a target with DR in the second capture.
+every hit of the third and fourth with them off, and the first capture's rows but those marked
+**DT first**. [hypothesis] Ammunition that adds or subtracts damage in place of multiplying it:
+none was fired. NVForever adds it before DR.
 
-With JIP LN's defaults, and in the first capture's rows with both, DT comes off first:
-`(before × ammo − DT) × (1 − DR)`, under the same floor. With DR or DT alone the two are the
-same.
+With JIP LN's defaults, and in the first capture's rows marked so, the ammunition's multiplier
+comes first and DT second: `(before × ammo − DT) × (1 − DR)`, under the same floor. With DR or DT
+alone, and ammunition that leaves the damage as it is, the two are the same.
 
 ## 1. The body part's multiplier comes last
 
@@ -125,6 +135,26 @@ fits a multiplier applied to the Health damage at the end.
 
   The radscorpion's blow at DR 40 took 31 on DT 5 and 21 on DT 15, both DR first, and 12,
   the floor, on DT 25 and 40.
+- Ammunition that changes the damage multiplies what DR and DT leave, a critical bonus
+  included, and the floor is compared after that [observed 2026-12-31, the fourth capture;
+  hypothesis: other ammunition]. DR is 30 where it counts; DT is the trooper's own, before the
+  ammunition's DT Mod:
+
+  | Shot at the trooper | Neither | DT alone | Both | DT alone, JIP LN's defaults | Both, JIP LN's defaults |
+  |---|---|---|---|---|---|
+  | .308 Hollow Point, DT 5 | 52.33 | 26.08 | **10.38** | 37.33 | 26.13 |
+  | its critical, DT 5 | 143.33 | 117.08 | **74.08** | 128.33 | 89.83 |
+  | .308 Armor Piercing, DT 20 | 28.40 | 23.66 | **15.13** | 23.40 | 16.38 |
+  | 12 Gauge, one pellet, DT 2 | 6.90 | 4.50 | **2.43** | 4.90 | 3.43 |
+
+  Hollow Point at DT 200 and DR 30: 5.98 in both, a fifth of the 29.9 before its × 1.75. That
+  the floor comes after the multiplier shows at DR 30 and DT 5: 5.93 is left, under the floor of
+  5.98, and the hit still took 5.93 × 1.75 = 10.38. Which of JIP LN's patches moves the
+  multiplier is not known: its defaults switch on both that were read.
+- Other targets and weapons, the same rule [observed 2026-12-31, the fourth capture]. At DR 30:
+  the nightkin, .308, DT 10: 29.90 with neither, 10.93 (DT first 13.93). The trooper, Plasma
+  Rifle, DT 10: 27.02 and 10.92 (13.32); 10mm Pistol, DT 5: 12.65 and 3.85 (5.35).
+  [hypothesis] Other creatures, robots and weapons.
 - An NPC as the target, and blasts: the same rule [observed 2026-12-31, the third capture;
   hypothesis: any other explosion, target and DR]. All four blasts of a pair took the same:
 
@@ -177,10 +207,10 @@ fits a multiplier applied to the Health damage at the end.
 - The ammunition's Damage Mod multiplies it with the damage [observed]: a Hunting Rifle
   critical on no armour is 91 with .308, 159.25 with Hollow Point (91 × 1.75), 86.45 with
   Armor Piercing (91 × 0.95). Through armour: Hollow Point critical on DT 24, DR 30:
-  (159.25 − 72) × 0.7 = 61.075 (**DT first**, §2; ours now takes 39.475).
+  (159.25 − 72) × 0.7 = 61.075 (**DT first**, §2; ours now takes the floor, 18.2).
 - Each projectile's critical adds the weapon's whole critical damage [observed]: a Hunting
   Shotgun pellet (7.5, CRDT critical damage 10, 7 projectiles) on DT 5 dealt
-  (7.5 + 10) × 1.2 − 5 = 16.
+  (7.5 + 10) × 1.2 − 5 = 16 (**DT first**, §2; ours now takes (17.5 − 5) × 1.2 = 15).
 
 ## 4. DR and the weapon's damage type
 
@@ -204,8 +234,15 @@ weapon-data-fields.md §3; NVForever applies both.
   relays in co-op does the same [design: the original has no co-op]. Open: explosions that
   burn or have a weapon behind them, creatures and robots as a blast's target, and DR above
   80 % on a blast, where the floor lets 20 % through as in `hit` [hypothesis].
-- Open: the order for the targets, weapons and DR values the second capture didn't have, and
-  the first capture's DR rows with JIP LN's patches known.
+- Since 2026-12-31 `hit` multiplies by the ammunition last, as the fourth capture has it. Before,
+  the multiplier came before DR and DT. A shot another player's game relays in co-op does the same
+  [design]: it takes the multiplier from this game's own records. NVForever at b8d262be91 with
+  the fourth capture's scripts takes the original's figures in every case, to 0.01 [observed:
+  `counts/nvforever-b8d262be91-ammo.txt`, `-targets.txt` and `-creature.txt`], and again at 3b60a598b0, with
+  main merged in [observed: `counts/nvforever-3b60a598b0-ammo.txt`, `-targets.txt` and `-creature.txt`]. The ammunition's DT Mod and DR
+  Mod count on an NPC's relayed shot (#10386), not on another player's.
+- Open: creatures but the nightkin, robots, fire, blows with DR on other targets than the
+  player, and the first capture's marked rows with JIP LN's patches known.
 - **Uncapped `GetAV` resistance stacking**: `GetAV` reports stacked resistance totals above 85 and 100 without clamping (`drHi=105,dt=100,rr=165,fr=142,el=120,emp=120`) — using `ModAV` on `DamageResist`, `DamageThreshold`, `ElectricResist`, and `EMPResist` (combined with `AddSpell`/`EquipItem` for `DamageResist` and `DamageThreshold`), and `AddSpell` + `EquipItem` (`RadX`, `AntNectar`, `AtomicCocktail`) for `RadResist` (`165`) and `FireResist` (`142`) — confirming combat caps apply during damage calculation rather than clamping the actor value itself [observed: 2026-11-25, `GSDocMitchellHouse` (`0x00103DF9`), Fallout: New Vegas 1.4.0.525 + xNVSE 6.4.9 + JIP LN NVSE 57.30 (5730), 10 official base masters, read-only `PrintToConsole` probe `w6d12_40_resistance_stacking_and_caps_dr_dt_rad_fire_poison_emp` (`tools/capture/nvse/catalogs/wave6d12_magic_effects_explosions_proj.json`): `base(end=5,pr=20,rr=8,dr0=0)|cap(drS=75,drHi=105,dt=100,rr=165,fr=142,pr=20,el=120,emp=120)`; no DLL or source consulted].
 
 ### Wave 6D-6 `EnergyResist` + `DamageResist` multiplicative stacking [observed]

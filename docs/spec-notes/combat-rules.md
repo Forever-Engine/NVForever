@@ -117,6 +117,10 @@ For one projectile (or one swing) that hits [documented unless marked]:
      resistance (§ the damage type, weapon-data-fields.md §3) cuts it as well.
    - The hit never deals less than `dt_floor` of its damage and critical bonus before
      the ammunition's Damage Mod, whatever DT and DR took.
+   - The ammunition's Damage Mod multiplies what DR and DT leave, before the floor is
+     compared [observed 2026-12-31: Hollow Point, its critical, Armor Piercing and 12 Gauge on an NCR
+     trooper, damage-armour.md §2; hypothesis: other ammunition]. In the code the damage
+     has the multiplier from step 3 on, and DT is multiplied to match (`ammo_damage_mult`).
    - The body part's multiplier comes last, on what armour let through.
    - DR, DT, the floor and the part in this order are the original's without JIP LN's
      patches [observed 2026-12-29: damage-armour.md §2, the player with DR 20 to 70 as the target;

@@ -1,0 +1,43 @@
+== creaturedt-ammo.log
+RUN 0.000 creaturedt guns 6.49 57.3
+JIP bIgnoreDTDRFix 1 bProjImpactDmgFix 1 bLocalizedDTDR 0
+CHECK 8.534 0 1 36981.7 -117172.9 1 44.4 0 0 20000 2 50000
+CHECK 48.427 1 1 36984.8 -117153.2 1 45.5 0 0 20000 2 50000
+CHECK 73.294 2 1 36974.5 -117121.2 1 44.1 0 0 20000 2 50000
+CHECK 98.156 3 1 36993.4 -117130.0 1 45.2 0 0 20000 2 50000
+DONE 121.308 4
+
+Trooper, .308 Hollow Point
+  DR 0 DT 0: 4 shots, lost [52.33, 52.33]
+      left out: lost 52.33 on part 10
+  DR 30 DT 0: 4 shots, lost [36.63, 36.63] | DR first 36.63, DT first 36.63, DR first, ammo last 36.63, DT first, ammo last 36.63, DR first, ammo last, minimum checked first 36.63 | fits: DR first, DT first, DR first, ammo last, DT first, ammo last, DR first, ammo last, minimum checked first
+      left out: lost 36.63 on part 10
+  DR 0 DT 5: 4 shots, lost [26.07] | DR first 37.33, DT first 37.33, DR first, ammo last 26.08, DT first, ammo last 26.08, DR first, ammo last, minimum checked first 26.08 | fits: DR first, ammo last, DT first, ammo last, DR first, ammo last, minimum checked first
+      left out: lost 26.07 on part 10
+  DR 30 DT 5: 4 shots, lost [10.38] | DR first 21.63, DT first 26.13, DR first, ammo last 10.38, DT first, ammo last 18.25, DR first, ammo last, minimum checked first 5.98 | fits: DR first, ammo last
+      left out: lost 10.38 on part 10
+  DR 30 DT 200: 4 shots, lost [5.98] | DR first 5.98, DT first 5.98, DR first, ammo last 5.98, DT first, ammo last 5.98, DR first, ammo last, minimum checked first 5.98 | fits: DR first, DT first, DR first, ammo last, DT first, ammo last, DR first, ammo last, minimum checked first
+      left out: lost 5.98 on part 10
+
+Trooper, .308 Hollow Point critical
+  DR 0 DT 0: 4 shots, lost [143.32]
+      left out: lost 143.32 on part 10, critical
+  DR 0 DT 5: 4 shots, lost [117.08] | DR first 128.32, DT first 128.32, DR first, ammo last 117.07, DT first, ammo last 117.07, DR first, ammo last, minimum checked first 117.07 | fits: DR first, ammo last, DT first, ammo last, DR first, ammo last, minimum checked first
+      left out: lost 117.08 on part 10, critical
+  DR 30 DT 5: 4 shots, lost [74.08, 74.08] | DR first 85.33, DT first 89.83, DR first, ammo last 74.08, DT first, ammo last 81.95, DR first, ammo last, minimum checked first 74.08 | fits: DR first, ammo last, DR first, ammo last, minimum checked first
+      left out: lost 74.08 on part 10, critical
+
+Trooper, .308 Armor Piercing
+  DR 0 DT 0: 4 shots, lost [28.41]
+      left out: lost 28.41 on part 7
+  DR 0 DT 20: 4 shots, lost [23.66] | DR first 23.41, DT first 23.41, DR first, ammo last 23.66, DT first, ammo last 23.66, DR first, ammo last, minimum checked first 23.66 | fits: DR first, ammo last, DT first, ammo last, DR first, ammo last, minimum checked first
+  DR 30 DT 20: 4 shots, lost [15.13] | DR first 14.88, DT first 16.38, DR first, ammo last 15.13, DT first, ammo last 16.56, DR first, ammo last, minimum checked first 15.13 | fits: DR first, ammo last, DR first, ammo last, minimum checked first
+
+Trooper, 12 Gauge
+  DR 0 DT 0: 4 shots, lost [6.9]
+      left out: lost 6.90 on part 10
+      left out: lost 6.90 on part 10
+  DR 0 DT 2: 4 shots, lost [4.5, 4.5] | DR first 4.90, DT first 4.90, DR first, ammo last 4.50, DT first, ammo last 4.50, DR first, ammo last, minimum checked first 4.50 | fits: DR first, ammo last, DT first, ammo last, DR first, ammo last, minimum checked first
+      left out: lost 4.50 on part 10
+  DR 30 DT 2: 4 shots, lost [2.43, 2.43] | DR first 2.83, DT first 3.43, DR first, ammo last 2.43, DT first, ammo last 3.15, DR first, ammo last, minimum checked first 2.43 | fits: DR first, ammo last, DR first, ammo last, minimum checked first
+      left out: lost 2.43 on part 10

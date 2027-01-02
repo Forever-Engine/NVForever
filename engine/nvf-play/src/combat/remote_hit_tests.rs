@@ -281,7 +281,11 @@ fn player_relay(dealt: f32, location: i32) -> RelayedHit {
 }
 
 fn land_player_relay(a: &mut App, hit: RelayedHit) {
-    a.world_mut().write_message(RemoteHit { from_guest: false, by: SHOOTER, hit });
+    land_player_relay_by(a, SHOOTER, hit);
+}
+
+fn land_player_relay_by(a: &mut App, by: FormId, hit: RelayedHit) {
+    a.world_mut().write_message(RemoteHit { from_guest: false, by, hit });
     a.world_mut().resource_mut::<Time>().advance_by(std::time::Duration::from_secs_f64(1.0 / 60.0));
     a.update();
 }
@@ -317,7 +321,10 @@ fn a_hit_on_this_player_wears_the_armour_it_wears_here() {
 
 /// The Health this player loses to `hit` with DR 30 and the vest's DT 5.
 fn lost_through_dr_and_dt(hit: RelayedHit) -> f64 {
-    let mut a = app();
+    lost_in(app(), SHOOTER, hit)
+}
+
+fn lost_in(mut a: App, by: FormId, hit: RelayedHit) -> f64 {
     query(&mut a, "ref r\nlet r := StringToRef \"00000014\"\nr.SetAV Health 1000\nr.SetAV DamageResist 30");
     equip_armor(&mut a, VEST);
     let health = |a: &mut App| {
@@ -325,7 +332,7 @@ fn lost_through_dr_and_dt(hit: RelayedHit) -> f64 {
         v
     };
     let before = health(&mut a);
-    land_player_relay(&mut a, hit);
+    land_player_relay_by(&mut a, by, hit);
     before - health(&mut a)
 }
 
@@ -338,6 +345,36 @@ fn a_relayed_shot_takes_dr_off_before_dt() {
     near(lost_through_dr_and_dt(player_relay(20.0, 0)), 9.0);
     // 5 x 0.7 - 5 is under the floor's fifth of 5, which DR leaves whole.
     near(lost_through_dr_and_dt(player_relay(5.0, 0)), 1.0);
+}
+
+/// The ammunition's multiplier is in the damage sent. It multiplies what DR and DT leave,
+/// and the floor is of the damage without it, as in `damage::hit`.
+#[test]
+fn a_relayed_shots_ammunition_multiplies_what_the_armour_leaves() {
+    const AMMO: FormId = FormId(0xb70);
+    const DOUBLE: FormId = FormId(0xb71);
+    let lost = |by: FormId, sent: f32, blast: bool| {
+        let mut a = app();
+        let mut c = a.world_mut().resource_mut::<Combat>();
+        let forms = &mut c.forms;
+        forms.ammo_effects.insert(DOUBLE, AmmoEffect::from_numeric(0, 1, 2.0));
+        forms.ammo.insert(AMMO, AmmoStats { effects: vec![DOUBLE], ..Default::default() });
+        forms.weapons.get_mut(&GUN).unwrap().ammo = Some(AMMO);
+        let mut hit = player_relay(sent, 0);
+        hit.more.ammo = Some(AMMO);
+        hit.more.blast = blast.then_some(FormId(0xb62));
+        lost_in(a, by, hit)
+    };
+    let near = |lost: f64, v: f64| assert!((lost - v).abs() < 1e-3, "{lost} of {v}");
+    // An NPC's shot and another player's go different ways to the same rule.
+    for by in [SHOOTER, FormId(crate::coop_downed::PUPPET_BASE + 1)] {
+        // (20 x 0.7 - 5) x 2; the multiplier before DT would be 23.
+        near(lost(by, 40.0, false), 18.0);
+        // The floor: a fifth of 5, not of 10.
+        near(lost(by, 10.0, false), 1.0);
+        // A blast's damage is its own: 40 x 0.7 - 5.
+        near(lost(by, 40.0, true), 23.0);
+    }
 }
 
 /// A relayed blast meets it as a blast of this game's own (`damage::blast_hit`): DR, then
@@ -667,13 +704,14 @@ fn npc_protection_uses_the_round_weapon_and_named_resistance() {
         // A flat DT addition already took two off on the host. Only the vest remains.
         a.world_mut().resource_mut::<Combat>().forms.ammo_effects.insert(effect, AmmoEffect::from_numeric(2, 0, 2.0));
         assert_eq!(land(a, hit), (5.0, 5.0));
-        // The host sent five from ten. Against the vest, the floor is two in both cases.
+        // The host sent five from ten. Against the vest, the floor is two after a flat DT, and
+        // a round that halves leaves (10 - 5) x 0.5.
         let half = RelayedHit { dealt: 5.0, limb: Some(LimbHit { damage: 5.0, ..limb }), ..hit };
-        for modifier in [AmmoEffect::from_numeric(2, 0, 5.0), AmmoEffect::from_numeric(0, 1, 0.5)] {
+        for (modifier, left) in [(AmmoEffect::from_numeric(2, 0, 5.0), 2.0), (AmmoEffect::from_numeric(0, 1, 0.5), 2.5)] {
             a.world_mut().resource_mut::<Combat>().forms.ammo_effects.insert(effect, modifier);
             let (hp, damage) = land(a, half);
-            assert_eq!(hp, 2.0);
-            assert!((damage - 2.0).abs() < 1e-6);
+            assert_eq!(hp, left);
+            assert!((damage - left).abs() < 1e-6);
         }
         a.world_mut().resource_mut::<Combat>().forms.ammo_effects.insert(effect, AmmoEffect::from_numeric(1, 0, 50.0));
         // Flat DR already halved ten on the host. 10 x 0.5 - 5 leaves the floor here.

@@ -1,0 +1,13 @@
+== creaturedt-creature.log
+RUN 0.000 creaturedt guns 6.49 57.3
+JIP bIgnoreDTDRFix 1 bProjImpactDmgFix 1 bLocalizedDTDR 0
+CHECK 8.534 0 1 36964.1 -117159.6 1 300.0 30 0 20000 2 49989.1
+DONE 46.717 1
+
+Nightkin, .308
+  NOT VALID: no hit at DR 0 and DT 0
+  DR 30 DT 10: 4 shots, lost [10.93]
+  DR 0 DT 0: 4 shots, lost []
+  DR 0 DT 10: 4 shots, lost []
+  DR 0 DT 0: 4 shots, lost []
+  DR 30 DT 200: 4 shots, lost []

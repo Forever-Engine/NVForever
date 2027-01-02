@@ -3,10 +3,13 @@
 Usage: python analyze_targets.py LOG [LOG ...]
 
 D is the mean Health lost at DR 0 and DT 0 in the same case, no critical, on the body part shot at most. The orders:
-  DR first  max(D x (1 - DR) - DT, 0.2 x D)            DT first  max((D - DT) x (1 - DR), 0.2 x D)
-A blast has a third: DT first with DR cutting the minimum too, NVForever's choice before this was measured. A blast's D could vary
-with where the target lies, so its orders are given as a range: D is worked back from every hit with at most one of the two and above
-the minimum, where the orders agree, and widened by 5 %.
+  DR first  max(D x (1 - DR) - DT', 0.2 x D')            DT first  max((D - DT') x (1 - DR), 0.2 x D')
+D' is D without the ammunition's multiplier, DT' the DT after what the ammunition does to it (AMMO in make_targets.py, from
+damage-armour.md). Both take the ammunition's multiplier before DT. Where it isn't 1 there are three more, with the multiplier last:
+  DR first, ammo last  max((D' x (1 - DR) - DT') x times, 0.2 x D'), the same with DT first, and one that compares with the minimum
+  before it multiplies. A blast has a third: DT first with DR cutting the minimum too, NVForever's choice so far. A blast's D varies with where the target lies, so its
+orders are given as a range: D is worked back from every hit with at most one of the two and above the minimum, where the orders agree,
+and widened by 5 %.
 """
 import statistics as st
 import sys
@@ -20,10 +23,18 @@ KEEP = ("RUN", "JIP", "CHECK", "FAIL", "DONE")
 
 def orders(name, d, dr, dt):
     """The loss by each order, for the damage d with neither."""
-    low, r = 0.2 * d, 1 - dr / 100
-    out = {"DR first": max(d * r - dt, low), "DT first": max((d - dt) * r, low)}
-    if isinstance(CASE[name][2], str):
-        out["DT first, DR cuts the minimum"] = max(d - dt, low) * r
+    kit = CASE[name][2]
+    times, left = mt.AMMO.get(kit, (1, lambda x: x))
+    low, t, r = 0.2 * d / times, left(dt), 1 - dr / 100
+    out = {"DR first": max(d * r - t, low), "DT first": max((d - t) * r, low)}
+    if times != 1:
+        own = d / times
+        dr1, dt1, least = own * r - t, (own - t) * r, 0.2 * own
+        out["DR first, ammo last"] = max(dr1 * times, least)
+        out["DT first, ammo last"] = max(dt1 * times, least)
+        out["DR first, ammo last, minimum checked first"] = dr1 * times if dr1 > least else least
+    if isinstance(kit, str):
+        out["DT first, DR cuts the minimum"] = max(d - t, low) * r
     return out
 
 
@@ -36,7 +47,7 @@ def read(path):
         elif k == "CASE":
             cases[int(p[1])] = dict(name=p[2], steps={}, ended=False)
         elif k == "STEP":
-            cases[int(p[1])]["steps"][int(p[2])] = dict(dr=float(p[5]), dt=float(p[6]), shots=0, hits=[])
+            cases[int(p[1])]["steps"][int(p[2])] = dict(dr=round(float(p[5]), 2), dt=round(float(p[6]), 2), shots=0, hits=[])
         elif k == "SHOT":
             cases[int(p[1])]["steps"][int(p[2])]["shots"] += 1
         elif k == "HIT":
@@ -44,18 +55,23 @@ def read(path):
             cases[int(p[1])]["steps"][int(p[2])]["hits"].append(last)
         elif k == "MORE" and last:
             last.update(crit=int(float(p[0])), jip=float(p[1]), base=float(p[2]), limb=float(p[3]), part=int(float(p[4])), blast=int(float(p[5])))
+            if cases[max(cases)]["name"] in mt.PELLETS:
+                last["lost"] = last["jip"]
         elif k == "END":
             cases[int(p[1])]["ended"] = True
     return cases, shown
 
 
 def plain(case, step, part=None):
-    """The step's hits that count: no critical, on the part most hits of the case landed on, 0.5 Health or more."""
-    every = [h for s in case["steps"].values() for h in s["hits"] if not h["crit"] and h["lost"] >= .5]
+    """The step's hits that count: no critical (in a case of criticals, only those), on the part most hits of the case landed on, 0.5 Health or more."""
+    crit = case["name"] in mt.CRITS
+    every = [h for s in case["steps"].values() for h in s["hits"] if bool(h["crit"]) == crit and h["lost"] >= .5]
     if not every:
         return []
+    if case["name"] in mt.ANY_PART:
+        return [h for h in step["hits"] if not h["crit"] and h["part"] != 1 and h["lost"] >= .5]
     most = st.mode(h["part"] for h in every)
-    return [h for h in step["hits"] if not h["crit"] and h["part"] == most and h["lost"] >= .5]
+    return [h for h in step["hits"] if bool(h["crit"]) == crit and h["part"] == most and h["lost"] >= .5]
 
 
 def neither(case):

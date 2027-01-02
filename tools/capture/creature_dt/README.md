@@ -11,11 +11,11 @@ in [counts/](counts/).
 | `make_scripts.py` | writes the in-game scripts of a job; its header explains every log line |
 | `run_original.py` | plays them in a copy of the original |
 | `analyze.py` | reads a log and prints the hits beside the rule, and the pace |
-| `make_targets.py` | writes the scripts of the jobs `aim` and `blasts`: a shot trooper, and explosions; it takes the way to the runway and the main loop from `make_scripts.py` |
+| `make_targets.py` | writes the scripts of the jobs `aim`, `targets`, `ammo`, `creature` and `blasts`: a shot trooper or nightkin, and explosions; it takes the way to the runway and the main loop from `make_scripts.py` |
 | `analyze_targets.py` | reads their logs and prints the hits beside the orders of DR and DT |
 | `analyze_wear.py` | reads a log of the `worn` and `wear` jobs and prints the armor's loss per hit beside two rules |
 | `jip-all-off.ini` | JIP LN's game patches, all switched off |
-| `counts/` | the output for each run: of `analyze_wear.py` for `original-worn-wear-rule`, `-wear2` and `-wear3`, of `analyze_targets.py` for `original-aim` and the two `-blasts`, of `analyze.py` for the others |
+| `counts/` | the output for each run: of `analyze_wear.py` for `original-worn-wear-rule`, `-wear2` and `-wear3`, of `analyze_targets.py` for `original-aim`, `-targets`, `-ammo`, `-ammo-jip-defaults`, `-creature` and the two `-blasts`, of `analyze.py` for the others |
 
 The scripts use script functions only. They read and patch no game program, nor its memory. The
 raw logs hold paths of the PC they were made on and are not here.
@@ -47,8 +47,14 @@ nothing worn (except in the `worn` cases) and has 50,000 Health and full poison 
 | `original-extra-2` | original | off | `extra`, today's | 3.5 min | the same script, 1:17 AM; every case valid |
 | `original-aim` | original | off | `aim` | 0.5 min | December 31, 1:28 PM |
 | `original-blasts` | original | off | `blasts`, three starts | 9.6 min | December 31, 1:32 to 1:41 PM, see "Blasts" |
+| `original-creature` | original | off | `creature` | 0.8 min | December 31, 3:11 PM, see "Shots at a trooper and a nightkin" |
+| `original-targets` | original | off | `targets`, two starts | 1.6 min | the same scripts, 3:12 PM |
+| `original-ammo` | original | off | `ammo`, four starts | 2.8 min | the same scripts, 3:13 to 3:15 PM |
+| `original-ammo-jip-defaults` | original | defaults | `ammo`, four starts | 2.8 min | the same scripts, 3:16 to 3:18 PM |
 | `nvforever-0.10.2-full`, `-guns`, `-worn` | NVForever 0.10.2 | not applicable | `full`, `guns`, `worn` | 6.2, 0.9, 1.4 min | |
 | `nvforever-5fff421f6-full`, `-guns`, `-worn` | our build of main at 5fff421f6 | not applicable | `full`, `guns`, `worn` | 7.0, 0.9, 1.2 min | |
+| `nvforever-b8d262be91-ammo`, `-targets`, `-creature` | our branch with the ammunition's multiplier last at b8d262be91 | not applicable | the same three | 4.2 min | December 31, see "Shots at a trooper and a nightkin" |
+| `nvforever-3b60a598b0-ammo`, `-targets`, `-creature`, `-creature-low-aim` | the same branch with main merged in, at 3b60a598b0 | not applicable | the same three | 4.2 min | January 1, 2027, see "Shots at a trooper and a nightkin" |
 | `nvforever-7655952bbd-blasts` | our branch with blasts' DR before DT at 7655952bbd | not applicable | `blasts` | 9.2 min | December 31, see "Blasts" |
 | `nvforever-c6cd201ff1-blasts` | the same branch with main merged in, at c6cd201ff1 | not applicable | `blasts` | 9.5 min | January 1, 2027, see "Blasts" |
 | `nvforever-a5c59519ec-full`, `-guns` | our branch with DR before DT (#10893) at a5c59519ec | not applicable | `full`, `guns` | 7.0, 0.9 min | December 30, 12:14 to 12:22 AM, nobody at the PC |
@@ -99,6 +105,8 @@ nothing worn (except in the `worn` cases) and has 50,000 Health and full poison 
 | nvforever.exe 0.10.2 | `459f243d5af326a4337c7968d775ed5d894b0ee23a928c45e1630648b88cdf90` |
 | nvforever.exe, our build of 5fff421f6 | `0082b71973e4a54ffc7e99b07db0ceac43c86d8c490cadfabd8f9d4ced0b02bd` |
 | nvforever.exe, our build of 7655952bbd | `4ac1f26d0ba3f04a2bbf94806cffe5258ec071d5170657b8700e67d90898abb5` |
+| nvforever.exe, our build of b8d262be91 | `9865a5c4438151cbab41a33b4f1541c613717f3a774fcd8b1362fd20462b7310` |
+| nvforever.exe, our build of 3b60a598b0 | `3b8ed07bde736d48ca987afb36ab87370cd3133ec44fd6f92c98026800c30ec2` |
 | nvforever.exe, our build of c6cd201ff1 | `2c3ec6970d4eddce355daa2b282738264863a3906d850008e46b54d25bf5cba2` |
 | nvforever.exe, our build of a5c59519ec | `858bd3251e068a15adde14a484f9d343d08e6ae9609be65dc78f1c1a76bbb03e` |
 
@@ -166,9 +174,40 @@ Two starts before it were stopped from outside, by a script that watched the PC,
 `counts/nvforever-c6cd201ff1-blasts.txt` is the same run on January 1, 2027, 2:00 to 2:09 PM, with main's new falloff
 (#11176) merged in: all 72 blasts took what the original's did.
 
-Those runs of the original had no plugin but JIP LN: not the one that logs the frame rate. The same session also ran cases with
-other ammunition and a nightkin. They are about shots, not blasts, and are not here.
+Those runs of the original had no plugin but JIP LN: not the one that logs the frame rate. They used
+`make_targets.py` as it was at 7655952bbd: since then it sets DR and DT with a check of what they read.
 Not covered: a grenade that is thrown or fired, other explosions, a creature or robot as the target, and several targets at once.
+
+## Shots at a trooper and a nightkin
+
+```
+python tools/capture/creature_dt/run_original.py C:\CreatureDT creature targets ammo
+python tools/capture/creature_dt/run_original.py C:\CreatureDT ammo --jip-defaults
+```
+
+About 11 minutes. Read the logs with `analyze_targets.py`. **What counts as agreement**: at DR 30 and DT 5 Hollow
+Point takes 10.38 with JIP's patches off and 26.13 with its defaults. The rest is in damage-armour.md §2.
+
+- All eleven cases were valid. Hits on another body part than most are listed as left out; they lost the same.
+- For 12 Gauge the loss is JIP's `GetHitHealthDamage` of the last pellet, because several land in one frame.
+- The nightkin's fourth step should have used its own DR but read 0, so it repeats the second. It keeps its AI
+  and is restrained. With its AI turned off, an earlier try slid away, and in another the shots stopped landing after a while.
+- An earlier run of `ammo` set DR 29 and DT 4 in place of 30 and 5, because `ModAV` dropped fractions on the trooper. Its
+  hits fit the same orders. It isn't used here.
+
+In NVForever: `make_targets.py OUT ammo moveto` (then `targets`, `creature`), and as in the next section, with the log in
+`<home>\overwrite\GameRoot`. The three `counts/nvforever-b8d262be91-*` files are such runs, December 31: every
+case takes the original's figures, to 0.01. Fewer shots counted than in the original. The step with both DR and DT rests on one counted
+hit for Hollow Point, Armor Piercing and the nightkin. The hits left out on other body parts lost the same.
+
+`counts/nvforever-3b60a598b0-ammo.txt`, `-targets.txt` and `-creature.txt` are the same jobs on January 1, 2027, 8:42 to 8:53 PM,
+with main merged in. All 116 shots hit and every case takes the original's figures, to 0.01.
+
+That run has a corrected aim. The script used to reckon with a shot that starts 120 units up, as in the original, but NVForever's
+`FireWeapon` starts at the middle of the body, 64 up, so each shot went 56 units too low. At b8d262be91 that cost the hits
+named above. At 3b60a598b0 two runs of `creature` were not valid, 7:40 and 8:14 PM: 1 and 0 of 20 shots hit the nightkin
+(`counts/nvforever-3b60a598b0-creature-low-aim.txt` is the first; its one hit took 10.93 too). It had its front or its back to the player there, and
+its side in the valid run at b8d262be91. That the shots passed between its legs is a [hypothesis]. Since then `moveto` aims from 64.
 
 ## Repeating it in NVForever
 

@@ -1,0 +1,49 @@
+== creaturedt-ammo-1.log
+RUN 1.375 creaturedt guns 6.48 57.3
+JIP bIgnoreDTDRFix 0 bProjImpactDmgFix 0 bLocalizedDTDR 0
+CHECK 11.406 0 1 37000.0 -117160.0 1 157.0 0 0 20000 2 50000
+DONE 49.547 1
+
+Trooper, .308 Hollow Point
+  DR 0 DT 0: 4 shots, lost [52.32, 52.33, 52.32, 52.33]
+  DR 30 DT 0: 4 shots, lost [36.63, 36.63, 36.63] | DR first 36.63, DT first 36.63, DR first, ammo last 36.63, DT first, ammo last 36.63, DR first, ammo last, minimum checked first 36.63 | fits: DR first, DT first, DR first, ammo last, DT first, ammo last, DR first, ammo last, minimum checked first
+  DR 0 DT 5: 4 shots, lost [26.08, 26.07, 26.08] | DR first 37.33, DT first 37.33, DR first, ammo last 26.08, DT first, ammo last 26.08, DR first, ammo last, minimum checked first 26.08 | fits: DR first, ammo last, DT first, ammo last, DR first, ammo last, minimum checked first
+  DR 30 DT 5: 4 shots, lost [10.38, 10.38, 10.38, 10.38] | DR first 21.63, DT first 26.13, DR first, ammo last 10.38, DT first, ammo last 18.25, DR first, ammo last, minimum checked first 5.98 | fits: DR first, ammo last
+  DR 30 DT 200: 4 shots, lost [5.98, 5.98, 5.98, 5.98] | DR first 5.98, DT first 5.98, DR first, ammo last 5.98, DT first, ammo last 5.98, DR first, ammo last, minimum checked first 5.98 | fits: DR first, DT first, DR first, ammo last, DT first, ammo last, DR first, ammo last, minimum checked first
+== creaturedt-ammo-2.log
+RUN 1.328 creaturedt guns 6.48 57.3
+JIP bIgnoreDTDRFix 0 bProjImpactDmgFix 0 bLocalizedDTDR 0
+CHECK 11.297 0 1 37000.0 -117160.0 1 421.6 0 0 20000 2 50000
+DONE 34.422 1
+
+Trooper, .308 Hollow Point critical
+  DR 0 DT 0: 4 shots, lost [143.33]
+      left out: lost 143.32 on part 3, critical
+      left out: lost 143.32 on part 3, critical
+  DR 0 DT 5: 4 shots, lost [117.08, 117.07] | DR first 128.33, DT first 128.33, DR first, ammo last 117.08, DT first, ammo last 117.08, DR first, ammo last, minimum checked first 117.08 | fits: DR first, ammo last, DT first, ammo last, DR first, ammo last, minimum checked first
+      left out: lost 117.07 on part 3, critical
+  DR 30 DT 5: 4 shots, lost [74.08, 74.08] | DR first 85.33, DT first 89.83, DR first, ammo last 74.08, DT first, ammo last 81.95, DR first, ammo last, minimum checked first 74.08 | fits: DR first, ammo last, DR first, ammo last, minimum checked first
+      left out: lost 74.08 on part 3, critical
+      left out: lost 74.08 on part 10, critical
+== creaturedt-ammo-3.log
+RUN 1.344 creaturedt guns 6.48 57.3
+JIP bIgnoreDTDRFix 0 bProjImpactDmgFix 0 bLocalizedDTDR 0
+CHECK 11.266 0 1 37000.0 -117160.0 1 140.3 0 0 20000 2 50000
+DONE 34.406 1
+
+Trooper, .308 Armor Piercing
+  DR 0 DT 0: 4 shots, lost [28.4, 28.41, 28.4, 28.4]
+  DR 0 DT 20: 4 shots, lost [23.66, 23.65, 23.66] | DR first 23.40, DT first 23.40, DR first, ammo last 23.65, DT first, ammo last 23.65, DR first, ammo last, minimum checked first 23.65 | fits: DR first, ammo last, DT first, ammo last, DR first, ammo last, minimum checked first
+  DR 30 DT 20: 4 shots, lost [15.13, 15.13, 15.13] | DR first 14.88, DT first 16.38, DR first, ammo last 15.13, DT first, ammo last 16.56, DR first, ammo last, minimum checked first 15.13 | fits: DR first, ammo last, DR first, ammo last, minimum checked first
+== creaturedt-ammo-4.log
+RUN 1.375 creaturedt guns 6.48 57.3
+JIP bIgnoreDTDRFix 0 bProjImpactDmgFix 0 bLocalizedDTDR 0
+CHECK 11.390 0 1 37000.0 -117160.0 1 111.2 0 0 20000 2 50000
+DONE 34.515 1
+
+Trooper, 12 Gauge
+  DR 0 DT 0: 4 shots, lost [6.9, 6.9]
+  DR 0 DT 2: 4 shots, lost [4.5, 4.5, 4.5] | DR first 4.90, DT first 4.90, DR first, ammo last 4.50, DT first, ammo last 4.50, DR first, ammo last, minimum checked first 4.50 | fits: DR first, ammo last, DT first, ammo last, DR first, ammo last, minimum checked first
+  DR 30 DT 2: 4 shots, lost [2.43, 2.43] | DR first 2.83, DT first 3.43, DR first, ammo last 2.43, DT first, ammo last 3.15, DR first, ammo last, minimum checked first 2.43 | fits: DR first, ammo last, DR first, ammo last, minimum checked first
+      left out: lost 2.43 on part 3
+      left out: lost 2.43 on part 3

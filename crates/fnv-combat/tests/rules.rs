@@ -168,9 +168,12 @@ fn npc_against_npc_hits_of_the_originals_fight() {
 /// The original's figures, hit by hit, at skill 50 with a weapon in full condition
 /// [observed 2026-11-21: the damage parity matrix, docs/spec-notes/damage-armour.md].
 ///
-/// The rows with both DT and DR above the floor (`dt_first`) took DT off first. That run
-/// had JIP LN loaded and doesn't state its patches; the game without them takes DR off
-/// first (`dr_comes_off_before_dt_as_in_the_plain_game`), and so does [`damage::hit`]. The
+/// Above the floor, the rows with both DT and DR, and those with DT and ammunition that
+/// changes the damage (`dt_first`), took DT off first, from the damage with the
+/// ammunition's multiplier in it. That run had JIP LN loaded and doesn't state its patches.
+/// The game without them takes DR, then DT, then multiplies
+/// (`dr_comes_off_before_dt_as_in_the_plain_game`,
+/// `the_ammunition_multiplies_what_the_armour_leaves`), and so does [`damage::hit`]. The
 /// measured figures stay as they are, and hold the damage and the DT the hit goes in with.
 #[test]
 fn armour_steps_match_the_measured_hits() {
@@ -178,7 +181,7 @@ fn armour_steps_match_the_measured_hits() {
     let near = |d: &damage::Damage, v: f32| (d.dealt - v).abs() < 0.01;
     let (torso, head) = (HitPart::default(), HitPart { damage_mult: 2.0, head: true });
     let on = |dt: f32, dr: f32| Target { dt, dr, ..Target::default() };
-    let dt_first = |d: &damage::Damage, v: f32| d.dr > 0.0 && ((d.raw - d.dt) * (1.0 - d.dr / 100.0) * d.part_mult - v).abs() < 0.01;
+    let dt_first = |d: &damage::Damage, v: f32| ((d.raw - d.dt) * (1.0 - d.dr / 100.0) * d.part_mult - v).abs() < 0.01;
     let rifle = WeaponStats { crit_damage: 52, ..gun(52) };
     let pistol = WeaponStats { crit_damage: 16, ..gun(16) };
     // The part's multiplier after DT, the floor and DR (#3215).
@@ -195,7 +198,7 @@ fn armour_steps_match_the_measured_hits() {
     // Hollow Point (damage x1.75, DT x3): the floor is of the 39 before the ammunition.
     let hp = [effect("Damage Mod", "Multiply", 1.75), effect("DT Mod", "Multiply", 3.0)];
     let hp: Vec<&AmmoEffect> = hp.iter().collect();
-    assert!(near(&hit(&rifle, 1, &a, &on(2.0, 0.0), &hp, torso.clone(), 0.99), 62.25));
+    assert!(dt_first(&hit(&rifle, 1, &a, &on(2.0, 0.0), &hp, torso.clone(), 0.99), 62.25));
     assert!(near(&hit(&rifle, 1, &a, &on(25.0, 0.0), &hp, torso.clone(), 0.99), 7.8));
     assert!(near(&hit(&rifle, 1, &a, &on(24.0, 30.0), &hp, head.clone(), 0.99), 15.6));
     // The ammunition's multiplier is on the critical bonus too (#3217).
@@ -212,7 +215,7 @@ fn armour_steps_match_the_measured_hits() {
     let buck: Vec<&AmmoEffect> = buck.iter().collect();
     assert!(near(&hit(&shotgun, 7, &a, &on(0.0, 0.0), &buck, torso.clone(), 0.99), 9.0));
     assert!(near(&hit(&shotgun, 7, &a, &on(11.0, 0.0), &buck, torso.clone(), 0.99), 1.5));
-    assert!(near(&hit(&shotgun, 7, &a, &on(5.0, 0.0), &buck, torso.clone(), 0.0), 16.0));
+    assert!(dt_first(&hit(&shotgun, 7, &a, &on(5.0, 0.0), &buck, torso.clone(), 0.0), 16.0));
     assert!(near(&hit(&shotgun, 7, &a, &on(18.0, 0.0), &buck, torso.clone(), 0.0), 3.5));
     // DT and DR leave less than the floor's 3.5, in either order: DR does not cut it.
     assert!(near(&hit(&shotgun, 7, &a, &on(17.0, 30.0), &buck, torso.clone(), 0.0), 3.5));
@@ -225,6 +228,49 @@ fn armour_steps_match_the_measured_hits() {
     assert!(near(&hit(&laser, 1, &a, &on(0.0, 30.0), &cell, torso.clone(), 0.99), 11.55));
     assert!(dt_first(&hit(&plasma, 1, &a, &on(24.0, 30.0), &cell, torso.clone(), 0.99), 9.275));
     assert!(near(&hit(&laser, 1, &a, &on(21.0, 30.0), &cell, head, 0.99), 6.6));
+}
+
+/// Ammunition that changes the damage multiplies what DR and DT leave, a critical bonus
+/// included, and the floor is of the damage without it [observed 2026-12-31, JIP LN's
+/// patches off, shots at an NCR trooper, docs/spec-notes/damage-armour.md §2]. The damage
+/// going in is the measured loss with neither DR nor DT, without the multiplier.
+#[test]
+fn the_ammunition_multiplies_what_the_armour_leaves() {
+    let (hp, ap, buck) = (
+        [effect("Damage Mod", "Multiply", 1.75), effect("DT Mod", "Multiply", 3.0)],
+        [effect("Damage Mod", "Multiply", 0.95), effect("DT Mod", "Subtract", 15.0)],
+        [effect("Damage Mod", "Multiply", 1.2)],
+    );
+    let deal = |base: f32, crit: i32, ammo: &[AmmoEffect], dt: f32, dr: f32| {
+        // A weapon of 100 whose power multiplier brings the hit to `base`.
+        let w = WeaponStats { crit_damage: crit as _, ..gun(100) };
+        let ammo: Vec<&AmmoEffect> = ammo.iter().collect();
+        let skill = damage::skill_bonus(&Rules::defaults(), skilled().skill);
+        let h = HitInput { weapon: &w, projectiles: 1, condition: 1.0, ammo_effects: &ammo, part: HitPart::default(), power: base / (100.0 * skill) };
+        damage::hit(&Rules::defaults(), &CombatTuning::default(), &h, &skilled(), &Target { dt, dr, ..Target::default() }, &NoPerks, &NoPerks, if crit > 0 { 0.0 } else { 0.99 }).dealt
+    };
+    for (base, crit, ammo, dt, dr, lost) in [
+        // Hollow Point: neither, DR, DT, both (the multiplier before DT gives 21.6, DT first 26.1), the floor.
+        (29.9, 0, &hp[..], 0.0, 0.0, 52.325),
+        (29.9, 0, &hp[..], 0.0, 30.0, 36.63),
+        (29.9, 0, &hp[..], 5.0, 0.0, 26.075),
+        (29.9, 0, &hp[..], 5.0, 30.0, 10.378),
+        (29.9, 0, &hp[..], 200.0, 30.0, 5.98),
+        // Its critical, 143.33 with neither.
+        (29.9, 52, &hp[..], 0.0, 0.0, 143.33),
+        (29.9, 52, &hp[..], 5.0, 0.0, 117.08),
+        (29.9, 52, &hp[..], 5.0, 30.0, 74.08),
+        (29.9, 0, &ap[..], 0.0, 0.0, 28.4),
+        (29.9, 0, &ap[..], 20.0, 0.0, 23.66),
+        (29.9, 0, &ap[..], 20.0, 30.0, 15.13),
+        // One 12 Gauge pellet.
+        (5.75, 0, &buck[..], 0.0, 0.0, 6.9),
+        (5.75, 0, &buck[..], 2.0, 0.0, 4.5),
+        (5.75, 0, &buck[..], 2.0, 30.0, 2.43),
+    ] {
+        let dealt = deal(base, crit, ammo, dt, dr);
+        assert!((dealt - lost).abs() < 0.011, "{base} + {crit} at DT {dt}, DR {dr}: {dealt} of {lost}");
+    }
 }
 
 /// DR comes off before DT in the game without JIP LN's patches [observed 2026-12-29: the
@@ -407,7 +453,7 @@ fn ammo_effects_child_miss_armour_flag() {
     let hp = effect("Damage Mod", "Multiply", 1.2);
     let ap = effect("DT Mod", "Subtract", 2.0);
     let d = hit(&w, 1, &skilled(), &Target { dt: 5.0, ..Target::default() }, &[&hp, &ap], HitPart::default(), 0.99);
-    assert!(close(d.dt, 3.0) && close(d.dealt, 21.0), "{d:?}");
+    assert!(close(d.dt, 3.0) && close(d.dealt, (20.0 - 3.0) * 1.2), "{d:?}");
     assert_eq!(hit(&w, 1, &skilled(), &Target { child: true, ..Target::default() }, &[], HitPart::default(), 0.0).dealt, 0.0);
     let zero = hit(&gun(0), 1, &skilled(), &Target::default(), &[], HitPart::default(), 0.0);
     assert!(zero.miss && !zero.critical && zero.dealt == 0.0);
