@@ -176,10 +176,11 @@ fn apply_part_override(
 
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub fn drive_vehicles(
-    (bridge2d, bridge2a, p4b): (
+    (bridge2d, bridge2a, p4b, mut staged): (
         Option<Res<Phase2dBridge>>,
         Option<Res<Phase2aBridge>>,
         Option<Res<nvf_codemods::codemod_p4b::Phase4bBridge>>,
+        Option<ResMut<nvf_play::phys::StagedPhys>>,
     ),
     mut phys: Option<ResMut<nvf_play::phys::PhysState>>,
     mut state: ResMut<CodemodVehiclesRenderState>,
@@ -194,7 +195,9 @@ pub fn drive_vehicles(
 ) {
     let Some(bridge2d) = bridge2d else { return };
     let mut assets = nif_ctx.into_assets();
-    let snapshot = bridge2d.render_snapshot();
+    let mut snapshot = bridge2d.render_snapshot();
+    // One that waits in another place is not here to be seen or hit.
+    snapshot.retain(|v| !v.away);
     let active_tokens: BTreeSet<HandleToken> = snapshot.iter().map(|v| v.token).collect();
 
     // 1. Despawn retired or unloaded vehicles cleanly.
@@ -209,6 +212,10 @@ pub fn drive_vehicles(
             commands.entity(rv.root).try_despawn();
             if let Some(phys) = phys.as_deref_mut() {
                 phys.world.remove_ref(rv.ref_id);
+            }
+            // Left behind a seamless door, the box is in that place's world.
+            if let Some(beyond) = staged.as_deref_mut().and_then(|s| s.0.as_deref_mut()) {
+                beyond.world.remove_ref(rv.ref_id);
             }
         }
         if let Some(p4b) = p4b.as_deref() {
@@ -621,6 +628,20 @@ mod tests {
         assert_ne!(ref_id, veh_tok.get() as u32, "synthetic FormId must be distinct from raw HandleToken");
         assert_eq!(p4b.vehicle_token_for_ref(ref_id), Some(veh_tok));
         assert!(p4b.bound_object_pose(ref_id).is_some());
+
+        // The player in another place: not drawn, not a target, no box there or beyond the door.
+        let outside = app.world().resource::<nvf_play::phys::PhysState>().location();
+        p2d.set_here(outside);
+        app.update();
+        p2d.set_here(nvf_play::Location { interior: Some(0x900), ..outside });
+        app.update();
+        assert_eq!(p4b.vehicle_token_for_ref(ref_id), None);
+        assert!(app.world().resource::<CodemodVehiclesRenderState>().vehicles.is_empty());
+        assert!(!app.world_mut().resource_mut::<nvf_play::phys::PhysState>().world.remove_ref(ref_id));
+        p2d.set_here(outside);
+        app.update();
+        let ref_id = app.world().resource::<CodemodVehiclesRenderState>().vehicles[&veh_tok].ref_id;
+        assert_eq!(p4b.vehicle_token_for_ref(ref_id), Some(veh_tok), "back with the player");
 
         // 3. Despawn vehicle via Phase2dBridge + production `drive_vehicles` -> binding AND PhysWorld collider removed!
         p2d.apply_actions(&[Phase2dAction::Scope(ScopeEvent::HandlesReleased {

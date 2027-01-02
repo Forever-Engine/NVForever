@@ -527,13 +527,32 @@ and Luau (`vehicles`) strictly when `api = "0.2"`:
     `PlayerSeat` (`hold` + `game = true`), lock actors to authoritative seat poses, and dismount
     via deterministic `character_spot` clearance candidates (auto-dismounting cleanly on
     handle release, `OwnerRetired`, or reload).
+  - **An NPC in a seat** (#11266; `fnv-game/src/vehicle_riders.rs`, `fnv-ai/src/rider.rs`):
+    `mount-actor` puts its reference and its drawn body at the seat, in the vehicle's cell,
+    and both follow the seat's place and the vehicle's heading every frame. It leaves the
+    furniture or the walk it was in; while it rides, its packages, a fight, a script's
+    `MoveTo` and a stagger neither move nor turn it. `dismount-actor` puts it at the seat's
+    exit place and its package goes on from there. It stands upright in the seat: there is
+    no sitting pose, and it does not tilt with the vehicle. A dead, knocked out or disabled
+    NPC is not held. It stays in the vehicle when the player goes through a door.
+  - **A vehicle waits while its ground is not loaded** (#11266): when the player is in
+    another place (interior or worldspace), or too far off for the collision under it, it
+    stays where it is with whoever sits in it, out of the simulation: no gravity, no drive
+    (a route of `ai-drive` and an aircraft in the air too), and its speed reads 0. It goes
+    on from there, at the speed it had, once the ground is back. Vehicles joined to one
+    that waits wait with it. The save keeps the place a vehicle stands in. A vehicle
+    belongs to the place the player is in when it is spawned. In any other place it is not
+    drawn, hit or entered, and pushes on it are dropped. A joint attached while its
+    vehicles wait is made when they are back; one between vehicles in two places ends as
+    `invalid-target`.
   - Named child nodes inside sandboxed `.glb`/`.gltf` vehicle models are tracked per vehicle
     so `set-part-transform` animates spinning wheels, steering wheels, rotors, and turrets in
     real time atop upright `view_rotation` chassis poses.
 - **Persistent Vehicle Trunk & Bounded `.nvfsave` Persistence:**
   - Vehicles declaring `trunk-capacity` allocate a persistent container in `[0xFE7F_7000, 0xFE7F_8000)`
-    opened via `open-vehicle-trunk` (closing cleanly on unload) and persisted with vehicle pose
-    and trunk item stacks in `.nvfsave` (`codemod_vehicles_v1`, streaming-bounded serde with
+    opened via `open-vehicle-trunk` (closing cleanly on unload) and persisted with vehicle pose,
+    the NPCs in its seats (at most 8; not the player, nor references a mod spawned) and trunk
+    item stacks in `.nvfsave` (`codemod_vehicles_v1`, streaming-bounded serde with
     inert tombstones when a mod is uninstalled).
 
 ---

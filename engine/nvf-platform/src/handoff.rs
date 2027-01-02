@@ -570,6 +570,17 @@ fn not_the_launchers_pipe(command: &mut std::process::Command, launcher_pipe: bo
     }
 }
 
+/// The new run goes on with the picture this one's screen comes to, so that it changes once in
+/// the load (`nvf_play::loading::HANDED_SCREEN_ENV`, #11297); with none (the main menu,
+/// no records) a name this run was given itself goes no further.
+#[cfg(any(not(target_os = "android"), test))]
+fn hand_screen(command: &mut std::process::Command, screen: Option<u32>) {
+    match screen {
+        Some(id) => command.env(nvf_play::loading::HANDED_SCREEN_ENV, format!("{id:08X}")),
+        None => command.env_remove(nvf_play::loading::HANDED_SCREEN_ENV),
+    };
+}
+
 /// Where the save starts, for the loading screen's picture.
 fn destination_of(r: &LoadRequest, here: nvf_play::Location) -> Option<fnv_world::loadscreen::Destination> {
     let f = fnv_save::read_header(&r.path).ok()?;
@@ -661,14 +672,14 @@ pub fn leave<H: crate::seams::LeaveHold>(
     (mut cover, mut uncover): (MessageWriter<CoverRequest>, MessageWriter<Uncover>),
     #[cfg(not(target_os = "android"))]
     mut exit: MessageWriter<AppExit>,
-    location: Res<nvf_play::Location>,
+    (location, loading): (Res<nvf_play::Location>, Option<Res<Loading>>),
     window: Query<(Entity, &Window), With<PrimaryWindow>>,
     #[cfg(not(target_os = "android"))]
     mut winit: ResMut<WinitSettings>,
     _main_thread: NonSendMarker,
 ) {
     #[cfg(target_os = "android")]
-    let _ = &run_time;
+    let _ = (&run_time, &loading);
     let handoff = &mut *handoff;
     let why = refused.read().last().map(|r| r.0.clone());
     let request = asked.read().last().cloned().map(Some).or(to_menu.read().last().map(|_| None)).or(why.is_some().then_some(None));
@@ -755,6 +766,7 @@ pub fn leave<H: crate::seams::LeaveHold>(
                         // The whole line, so a report shows what the new run was given (#1903).
                         info!("load: the new run's command line: {} {}", exe.display(), args.join(" "));
                         remove_driving_aids(&mut cmd, std::env::vars_os().map(|(key, _)| key));
+                        hand_screen(&mut cmd, loading.as_deref().and_then(|l| l.screen_shown));
                         not_the_launchers_pipe(&mut cmd, std::env::var_os(fnv_install::LAUNCHER_STDERR_ENV).is_some());
                         cmd.spawn().map_err(|e| format!("could not start {}: {e}", exe.display()))
                     })
@@ -1447,6 +1459,18 @@ mod tests {
         assert_eq!(old_pid(Path::new("nvforever-handoff-x-1.ready")), None);
         let f = ready_file();
         assert_eq!(old_pid(&f), Some(std::process::id()), "{}", f.display());
+    }
+
+    #[test]
+    fn the_new_run_is_told_the_screen_shown_or_none() {
+        let given = |screen| {
+            let mut c = std::process::Command::new("x");
+            hand_screen(&mut c, screen);
+            let found = c.get_envs().find(|(k, _)| *k == nvf_play::loading::HANDED_SCREEN_ENV).map(|(_, v)| v.map(|v| v.to_string_lossy().into_owned()));
+            found
+        };
+        assert_eq!(given(Some(0x1A2B)), Some(Some("00001A2B".to_string())));
+        assert_eq!(given(None), Some(None), "taken out of what the new run inherits");
     }
 
     #[test]

@@ -1056,7 +1056,8 @@ The [Android settings supplement](settings-reference-android.md) covers the mobi
 - In full: Default Off (vanilla mixes generic loading screens into the same pool as
   location-specific `LSCR` records). When On, destination-matching location-specific `LSCR`
   records are always preferred over generic loading screens, falling back to generic screens
-  only when no location-specific screen matches. Optional NVForever setting following the
+  only when no location-specific screen matches. Travelling into an interior without one
+  of its own shows the emblem alone, as into every interior when Off (#11297). Optional NVForever setting following the
   public `bLoadScreenFix` behaviour in JIP LN NVSE Plugin v57.30
   (`docs/spec-notes/location-load-screens.md`, #3844).
 - Registered in `engine/nvf-play/src/loading.rs`

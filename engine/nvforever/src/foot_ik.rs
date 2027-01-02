@@ -368,7 +368,9 @@ pub(crate) fn place(
         let ch = phys.as_deref().and_then(|p| p.npcs.get(&rig.reference)).map(|b| &b.ch);
         let alive = vis.get() && !dying && !corpse && !is_dead(script.as_deref(), rig.reference);
         let grounded = ch.is_none_or(|c| c.grounded && !c.swimming);
-        let stands = alive && !seated && grounded;
+        // In a vehicle's seat no foot looks for the ground below (#11266).
+        let rides = script.as_deref().and_then(|s| s.rt.as_ref()).is_some_and(|rt| rt.game.vehicle_rider(FormId(rig.reference)).is_some());
+        let stands = alive && !seated && grounded && !rides;
         if let Some(k) = [!alive, seated, !grounded].iter().position(|&b| b) {
             stats.out[k] += 1;
         }

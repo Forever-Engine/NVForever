@@ -108,6 +108,7 @@ pub mod coop_sneak;
 pub mod coop_standing;
 pub mod cond;
 pub mod drivables;
+pub mod vehicle_riders;
 pub mod coverage;
 pub mod connections;
 pub mod crafting;

@@ -428,6 +428,11 @@ impl Status {
 #[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct BodySet;
 
+/// The physics steps of a frame (the player's walk with them). For a system that has to
+/// come between the streaming (`crate::phys::PhysSystems`) and them.
+#[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct StepSet;
+
 /// Named NVForever option `sneak-bounding-box` (off by default; #3845): when enabled,
 /// crouching shrinks the character collider height for the player and crouching human
 /// companions and keeps sneak active if overhead geometry blocks standing back up
@@ -582,7 +587,7 @@ impl Plugin for PlayerPlugin {
             .add_message::<crate::seamless::PlaceSwap>()
             .add_systems(
                 Update,
-                (place_initial, interior_net, crate::phys::piles_pass_their_corpses, sync_sneak_bounding_box, sync_swim_jump, step, crate::phys::settle_created, sync_sim, log_status)
+                (place_initial, interior_net, crate::phys::piles_pass_their_corpses, sync_sneak_bounding_box, sync_swim_jump, step.in_set(StepSet), crate::phys::settle_created, sync_sim, log_status)
                     .chain()
                     .in_set(PlaySet::Physics)
                     .after(crate::phys::PhysSystems),

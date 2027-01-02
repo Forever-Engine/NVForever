@@ -458,8 +458,9 @@ impl PlayerRecoil {
 }
 
 /// The co-op blocks the host's combat knows of (docs/design/combat-ai.md §14.3): each guest's
-/// stand-in actor blocks as the host's NPCs do, with a guard it faces, so the host's NPCs'
-/// melee blows on it are reduced as they are on the host's own player.
+/// stand-in actor blocks as the host's NPCs do, with a guard it faces, so the melee blows
+/// of the host's NPCs and of the host's own player on it are reduced as they are on the
+/// host's own player.
 #[derive(Debug, Clone, Default)]
 pub struct CoopGuards {
     /// Each guest stand-in holding a block now, and the way it faces (horizontal, game space).
@@ -8673,7 +8674,7 @@ fn melee(
                 location: bp.as_ref().map_or(0, BodyPart::location),
                 vats: vats_mark.is_some(),
                 sneak_attack: a.sneaking,
-                blocking: c.guarding.contains_key(&target),
+                blocking: c.guarding.contains_key(&target) || c.coop_guards.guests.contains_key(&target),
                 ..one111_damage::About::on(target)
             };
             let mut events = one111_damage::Events::of(script.as_deref(), about);
@@ -8691,9 +8692,15 @@ fn melee(
             // power attack breaks through and staggers it (combat-rules.md §12).
             let mut guard_broken = false;
             let mut blocked = false;
-            if c.guarding.get(&target).is_some_and(|f| damage::from_front(*f, player.look_dir())) {
+            // Another player's stand-in blocks by the same rule (co-op host).
+            let met = if c.coop_guards.guests.contains_key(&target) {
+                c.coop_guards.meet(&c.tuning, target, player.look_dir(), d.dealt, power.is_some(), c.time)
+            } else {
+                c.guarding.get(&target).filter(|f| damage::from_front(**f, player.look_dir())).map(|_| damage::against_block(&c.tuning, d.dealt, power.is_some()))
+            };
+            if let Some((left, broken)) = met {
                 let before = d.dealt;
-                (d.dealt, guard_broken) = damage::against_block(&c.tuning, before, power.is_some());
+                (d.dealt, guard_broken) = (left, broken);
                 if guard_broken {
                     stats.blocks_broken += 1;
                     info!("combat: the player's power attack breaks {target}'s block ({before:.1}, all dealt)");
@@ -14363,6 +14370,140 @@ mod tests {
                 assert!(!tap_until_recoil(&mut app), "{guard:?}");
                 assert_eq!(app.world().resource::<CombatStats>().melee_hits, 1);
                 assert_eq!(app.world().resource::<WeaponAnim>().recoils, 0);
+            }
+        }
+
+        /// Co-op: the target is a guest's stand-in with friendly fire on, its torso in the way
+        /// of the blow, holding a guard that faces `guard`.
+        fn guest_app(guard: Option<[f32; 2]>) -> App {
+            const BODY: FormId = FormId(0x0000_9120);
+            let mut app = make_app(false, false);
+            app.world_mut().resource_mut::<ScriptState>().rt.as_mut().unwrap().game.coop_actors.insert(TARGET_REF, "Guest".into());
+            let volume = crate::hitvol::volume_for([-15.0, 55.0, 0.0], [15.0, 95.0, 100.0], false);
+            let torso = fnv_phys::PartCapsule { part: 0, a: [0.0, 75.0, 15.0], b: [0.0, 75.0, 85.0], radius: 15.0 };
+            let mut phys = app.world_mut().resource_mut::<PhysState>();
+            phys.world.set_actor_parts(TARGET_REF.0, volume, &[torso]);
+            phys.world.update_queries();
+            app.world_mut().resource_mut::<ActorParts>().by_ref.insert(TARGET_REF.0, crate::hitvol::PosedParts { data: BODY, segments: Vec::new(), weapon: None });
+            let part = BodyPart { part_type: Some("Torso".into()), actor_value: Some("EnduranceCondition".into()), damage_mult: 1.0, health_percent: 50, ..Default::default() };
+            let mut c = app.world_mut().resource_mut::<Combat>();
+            c.forms.body_parts.insert(BODY, fnv_combat::data::BodyPartData { edid: None, model: None, parts: vec![part], ragdoll: None });
+            c.forms.weapons.get_mut(&FISTS).unwrap().limb_dmg_mult = 1.0;
+            c.coop_guards.guests.extend(guard.map(|g| (TARGET_REF, g)));
+            app
+        }
+
+        /// The hits on the guest since the last look, for its own game.
+        fn sent(app: &mut App) -> Vec<RelayedHit> {
+            app.world_mut().resource_mut::<CombatStats>().coop_hits.drain(..).map(|(_, h)| h).collect()
+        }
+
+        /// Co-op: the host's own blow on a guest who holds a block is stopped as an NPC's is,
+        /// its limb damage too, and counts for the other players' copies of that block.
+        #[test]
+        fn a_guests_block_stops_the_host_players_own_blow_once() {
+            let mut open = guest_app(None);
+            assert!(!tap_until_recoil(&mut open));
+            let [whole] = sent(&mut open)[..] else { panic!("one hit") };
+            assert!(whole.dealt > 0.0 && !whole.power);
+
+            let mut app = guest_app(Some([0.0, -1.0]));
+            assert!(tap_until_recoil(&mut app), "the host's player recoils");
+            let [hit] = sent(&mut app)[..] else { panic!("one hit") };
+            let c = app.world().resource::<Combat>();
+            let left = damage::against_block(&c.tuning, whole.dealt, false).0;
+            assert!(left < whole.dealt && (hit.dealt - left).abs() < 1e-4, "{} of {}", hit.dealt, whole.dealt);
+            let (all, kept) = (whole.limb.expect("a limb").damage, hit.limb.expect("a limb").damage);
+            assert!((kept / all - f64::from(left / whole.dealt)).abs() < 1e-4, "{kept} of {all}");
+            assert_eq!(c.coop_guards.blocked, [TARGET_REF]);
+            assert_eq!(c.blocked_blows, [BlockedBlow { attacker: FormId::PLAYER_REF, blocker: TARGET_REF, damage: whole.dealt, dealt: hit.dealt }]);
+            let stats = app.world().resource::<CombatStats>();
+            assert_eq!((stats.blows_blocked, stats.blocks_broken), (1, 0));
+
+            // From behind the guard the whole blow lands.
+            let mut app = guest_app(Some([0.0, 1.0]));
+            assert!(!tap_until_recoil(&mut app));
+            assert_eq!(sent(&mut app)[0].dealt, whole.dealt);
+            assert!(app.world().resource::<Combat>().coop_guards.blocked.is_empty());
+        }
+
+        /// Co-op: the host's power attack opens a guest's guard, which stays open for a while.
+        #[test]
+        fn the_host_players_power_attack_opens_a_guests_guard() {
+            let mut app = guest_app(Some([0.0, -1.0]));
+            use_key(&mut app, true);
+            let mut hits = Vec::new();
+            for _ in 0..40 {
+                step(&mut app, 0.05);
+                hits = sent(&mut app);
+                if !hits.is_empty() {
+                    break;
+                }
+            }
+            use_key(&mut app, false);
+            assert_eq!(hits.len(), 1);
+            let c = app.world().resource::<Combat>();
+            assert!(!c.player_recoiling() && c.coop_guards.blocked.is_empty());
+            let until = c.coop_guards.down_until[&TARGET_REF];
+            assert!((until - c.time - c.tuning.guard_break).abs() < 1e-4);
+            let stats = app.world().resource::<CombatStats>();
+            assert_eq!((stats.power_attacks, stats.blocks_broken, stats.blows_blocked), (1, 1, 0));
+
+            // An ordinary blow meets no guard until then, and the guard again after it.
+            for (down, blocked) in [(f32::MAX, false), (0.0, true)] {
+                let mut app = guest_app(Some([0.0, -1.0]));
+                app.world_mut().resource_mut::<Combat>().coop_guards.down_until.insert(TARGET_REF, down);
+                assert_eq!(tap_until_recoil(&mut app), blocked);
+                assert_eq!(app.world().resource::<CombatStats>().blows_blocked, u32::from(blocked));
+            }
+        }
+
+        /// Co-op: with friendly fire off the swing passes the guest, so its guard takes nothing.
+        #[test]
+        fn a_guests_guard_takes_nothing_with_friendly_fire_off() {
+            let mut app = guest_app(Some([0.0, -1.0]));
+            app.world_mut().resource_mut::<ScriptState>().rt.as_mut().unwrap().game.coop_no_friendly_fire = true;
+            assert!(!tap_until_recoil(&mut app));
+            assert!(sent(&mut app).is_empty());
+            let c = app.world().resource::<Combat>();
+            assert!(c.coop_guards.blocked.is_empty() && c.blocked_blows.is_empty());
+            let stats = app.world().resource::<CombatStats>();
+            assert_eq!((stats.swings, stats.melee_hits, stats.blows_blocked), (1, 0, 0));
+        }
+
+        /// Co-op: a blade held against a guest goes over as whole blows; its guard takes its
+        /// share of each, and the host's player does not recoil.
+        #[test]
+        fn a_guests_guard_takes_its_share_of_each_blow_of_a_held_blade() {
+            let held = |guard: Option<[f32; 2]>| {
+                let mut app = guest_app(guard);
+                let mut c = app.world_mut().resource_mut::<Combat>();
+                let blade = c.forms.weapons.get_mut(&FISTS).unwrap();
+                // Its clips play at their own speed.
+                (blade.automatic, blade.anim_mult, blade.attack_mult) = (true, 1.0, 1.0);
+                use_key(&mut app, true);
+                step(&mut app, 0.05);
+                // The body's clip: struck at 0.2 s, held round its loop until 1 s.
+                let mut anim = app.world_mut().resource_mut::<WeaponAnim>();
+                anim.timed = anim.swing.clone();
+                (anim.timing.attack_len, anim.timing.hit_time) = (Some(1.5), Some(0.2));
+                (anim.timing.spin_up, anim.timing.loop_end) = (Some(0.2), Some(1.0));
+                let mut hits = Vec::new();
+                for _ in 0..80 {
+                    step(&mut app, 0.05);
+                    assert!(!app.world().resource::<Combat>().player_recoiling());
+                    hits.extend(sent(&mut app).into_iter().map(|h| h.dealt));
+                }
+                let c = app.world().resource::<Combat>();
+                assert!(c.held_blade.secs > 1.0, "held, not swung");
+                (hits, c.coop_guards.blocked.len())
+            };
+            let ((open, none), (met, blocked)) = (held(None), held(Some([0.0, -1.0])));
+            assert!(open.len() > 1 && open.len() == met.len(), "{open:?} {met:?}");
+            assert_eq!((none, blocked), (0, met.len()));
+            let share = damage::against_block(&CombatTuning::default(), 1.0, false).0;
+            for (o, m) in open.iter().zip(&met) {
+                assert!((m - o * share).abs() < 1e-3, "{m} of {o}");
             }
         }
 

@@ -407,6 +407,14 @@ const SCRIPTED_TARGET_SECONDS: f64 = 0.12;
 /// gets up [design: longer than any getting-off; the original's waits were 3.4 to 4.4 s].
 const SCRIPTED_TARGET_MAX: f64 = 15.0;
 
+/// Further than this between two rounds (a few a second), game units, and a player did not
+/// get there on foot: it was put there ([`Game::fights_after_revive`]) [design].
+const PUT_ELSEWHERE: f32 = 1000.0;
+
+/// How long after getting up a player put somewhere else counts as respawned there, seconds:
+/// time for its game to load the place ([`Game::fights_after_revive`]) [design].
+const RESPAWN_SECONDS: f64 = 10.0;
+
 /// How long an actor that runs out of a fight a script gave it is in that fight
 /// ([`Game::combat_blocks`]) [observed: about 0.1 s, the Silver Rush intro's customer, #9901].
 const SCRIPTED_RUNAWAY_SECONDS: f64 = 0.1;
@@ -2201,9 +2209,12 @@ impl Game<'_> {
     pub fn lose_unmeasured(&mut self, loaded: &BTreeSet<FormId>) {
         // Loaded actors can go unmeasured because of distance or knockout. An
         // unmeasured initial order can also wait for its first measurement offscreen.
+        // A downed guest counts as dead and is not among the loaded: the order on it stays
+        // for `settle_awareness` to keep for the revive (#11299).
+        let downed: Vec<FormId> = self.coop_actors.keys().copied().filter(|&p| self.is_dead(p)).collect();
         let actors = &self.awareness.actors;
         self.awareness.forced.retain(|(actor, target)| {
-            (loaded.contains(actor) && loaded.contains(target)) || actors.get(actor).is_some_and(|a| a.scripted.contains(target))
+            (loaded.contains(actor) && (loaded.contains(target) || downed.contains(target))) || actors.get(actor).is_some_and(|a| a.scripted.contains(target))
         });
         let t = self.awareness_timers();
         let now = self.time;
@@ -3109,6 +3120,7 @@ impl Game<'_> {
         self.awareness.found_out.retain(|&(_, of)| of != guest);
         self.provocations.held_alarms.retain(|&(_, of)| of != guest);
         self.provocations.downed.retain(|&(_, of), _| of != guest);
+        self.provocations.resumed.retain(|&(_, of), _| of != guest);
     }
 
     /// Whether a StartCombat set `actor` on `player`: the player, or a guest's stand-in,
@@ -3240,11 +3252,29 @@ impl Game<'_> {
     /// peace. A fight that ended for another reason meanwhile stays ended
     /// ([`Game::stop_combat`], the actor's death, or that it was restrained or its combat
     /// switched off, [`Game::settle_awareness`]) [design].
+    ///
+    /// A player who respawns beside another one is up at once and put there a moment later.
+    /// A script's order does not go along (#11299) [design]: it ends when the player turns
+    /// up more than [`PUT_ELSEWHERE`] from where it was a round before, or in another space,
+    /// by [`RESPAWN_SECONDS`] after it got up. A grudge stays: that is between the two.
     fn fights_after_revive(&mut self) {
         // In a game alone nobody is downed.
         if !self.coop_game && self.coop_actors.is_empty() {
             self.provocations.downed.clear();
+            self.provocations.resumed.clear();
             return;
+        }
+        let place = |g: &Self, p: FormId| position(g, p).map(|at| (g.space_of(p), at));
+        let put_elsewhere = |was: Option<(Option<FormId>, [f32; 3])>, is: Option<(Option<FormId>, [f32; 3])>| {
+            was.zip(is).is_some_and(|((s, a), (t, b))| s != t || a.iter().zip(b).map(|(x, y)| (x - y).powi(2)).sum::<f32>() > PUT_ELSEWHERE.powi(2))
+        };
+        for ((a, p), (was, until)) in std::mem::take(&mut self.provocations.resumed) {
+            let is = place(self, p);
+            if put_elsewhere(was, is) {
+                self.awareness.forced.remove(&(a, p));
+            } else if self.time < until && self.awareness.forced.contains(&(a, p)) {
+                self.provocations.resumed.insert((a, p), (is, until));
+            }
         }
         let players: Vec<FormId> = std::iter::once(FormId::PLAYER_REF).chain(self.coop_actors.keys().copied()).collect();
         for p in players {
@@ -3256,6 +3286,10 @@ impl Game<'_> {
                 for &(a, _) in self.awareness.forced.iter().filter(|(_, o)| *o == p) {
                     self.provocations.downed.entry((a, p)).or_default().ordered = true;
                 }
+                let at = place(self, p);
+                for (_, fight) in self.provocations.downed.iter_mut().filter(|((_, o), _)| *o == p) {
+                    fight.at = at;
+                }
             } else {
                 let back: Vec<_> = self.provocations.downed.iter().filter(|((_, o), _)| *o == p).map(|(k, g)| (*k, *g)).collect();
                 for ((a, _), fight) in back {
@@ -3266,8 +3300,10 @@ impl Game<'_> {
                     if let Some(g) = fight.grudge {
                         self.provocations.grudges.entry((a, p)).or_insert(g);
                     }
-                    if fight.ordered {
+                    let at = place(self, p);
+                    if fight.ordered && !put_elsewhere(fight.at, at) {
                         self.awareness.forced.insert((a, p));
+                        self.provocations.resumed.insert((a, p), (at, self.time + RESPAWN_SECONDS));
                     }
                 }
             }

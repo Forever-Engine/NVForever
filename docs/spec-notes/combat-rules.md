@@ -1694,20 +1694,22 @@ and DR 0, Normal; Health lost and `GetHitBaseWeaponDamage` agree. A restrained N
 deathclaw and the player gave the same numbers to 0.01, on two sides, and with the blast at the
 feet, level with the body and straight overhead.
 
-| GrenadeFragExplosion (125, radius 900): distance | Lost | MineFragExplosion (100, radius 192): distance | Lost |
-|---|---|---|---|
-| 64 | 124.37 | 5 | 99.93 |
-| 234 | 116.56 | 64 | 88.89 |
-| 454 | 93.12 | 96 | 74.83 |
-| 603 | 68.81 | 128 | 55.56 |
-| 753 | 37.56 | 150 | 38.90 |
-| 852 | 12.87 | 180 | 12.33 |
-| 892 | 2.13 | 190 | 2.07 |
-| 922 and more | 0 | 197 and more | 0 |
+Distances as a share of the explosion's radius, losses as a share of its damage:
 
-- One older reading does not fit: 82.03 from the mine at a noted distance of 160.7
-  (jip-hit-info.md §1, probe `w4d_13_explosion_falloff_outdoor`), which is this rule's value at
-  81 units. That run placed the marker and set off the blast a frame or two apart and read the
+| GrenadeFragExplosion: distance / radius | Lost / damage | MineFragExplosion: distance / radius | Lost / damage |
+|---|---|---|---|
+| 0.071 | 0.995 | 0.026 | 0.999 |
+| 0.260 | 0.932 | 0.333 | 0.889 |
+| 0.504 | 0.745 | 0.500 | 0.748 |
+| 0.670 | 0.550 | 0.667 | 0.556 |
+| 0.837 | 0.300 | 0.781 | 0.389 |
+| 0.947 | 0.103 | 0.938 | 0.123 |
+| 0.991 | 0.017 | 0.990 | 0.021 |
+| 1.024 and more | 0 | 1.026 and more | 0 |
+
+- One older reading does not fit: 0.820 of the mine's damage at a noted distance of
+  0.837 of its radius (jip-hit-info.md §1, probe `w4d_13_explosion_falloff_outdoor`), which is
+  this rule's value at 0.424. That run placed the marker and set off the blast a frame or two apart and read the
   distance only to the marker; why it differs is not known.
 - Before, ours fell in a straight line to a quarter at the radius, over the distance to the
   nearest body part. The new rule is stronger up to three quarters of the radius and weaker
@@ -1744,11 +1746,11 @@ the player puts down. Code: `fnv_combat::mine` (rules), `nvf_play::mines` (in pl
 
 - **The records** [observed: `fnvtool combat form`, `esm decode`, FalloutNV.esm]:
   - `MineFragProjectile` (0x43FA): Lobber; flags Explosion, Alt. Trigger, Can Be Disabled,
-    Can Be Picked Up; proximity 100, timer 3; explosion `MineFragExplosion` (100 damage,
-    radius 192, Knock Down By Formula); countdown sound `WPNMineTick`, disable sound
+    Can Be Picked Up; proximity 100, timer 3; explosion `MineFragExplosion`
+    (Knock Down By Formula); countdown sound `WPNMineTick`, disable sound
     `WPNMineDisarm`; Bouncy Mult 1.0; its weapon `WeapMineFrag` (0x433C, Land Mine).
   - It is destructible: DEST health 5, one stage at 0 % that disables and destroys it and
-    sets off `MediumExplosion` (75 damage, radius 220).
+    sets off `MediumExplosion`.
   - Settings: `fMineExteriorRadiusMult` 1.6, `fMinesDelayMin` 0.2,
     `iProjectileMineShooterCanTrigger` 1, `iMineDisarmExperience` 5.
   - The model (`MineFrag.NIF`) has a `##LightOn` node (a glow and a lit lens) and a
