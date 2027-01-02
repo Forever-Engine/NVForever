@@ -224,7 +224,9 @@ impl App {
         }
         self.refresh_ini_tweaks_warning();
         if let Err(error) = self.persist_open_lists() {
-            self.message = Some((error, true));
+            if self.message.as_ref().is_none_or(|(m, _)| m != &error) {
+                self.message = Some((error, true));
+            }
             return;
         }
         if self.active_profile.is_some() {

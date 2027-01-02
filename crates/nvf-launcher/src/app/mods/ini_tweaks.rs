@@ -204,17 +204,14 @@ pub(in crate::app) fn profile_launch_plan(
     profile_pick: Option<&str>,
     profile_choices: &[(String, PathBuf)],
     mo2: bool,
-) -> ProfileLaunchPlan {
+) -> Result<ProfileLaunchPlan, String> {
     if let Some((name, dir)) = resolve_owned_profile(home, profile_pick, profile_choices, mo2) {
-        if let Ok(text) = fs::read_to_string(dir.join("modlist.txt")) {
-            let Ok(layers) = mod_layers_from_modlist(&home.mods(), &text) else {
-                return (None, Vec::new(), Vec::new());
-            };
-            let args = vec!["--profile".into(), name.clone()];
-            return (Some((name, dir)), layers, args);
-        }
+        let text = read_profile_file(&dir, "modlist.txt")?;
+        let layers = mod_layers_from_modlist(&home.mods(), &text)?;
+        let args = vec!["--profile".into(), name.clone()];
+        return Ok((Some((name, dir)), layers, args));
     }
-    (None, fnv_install::plugins::mod_content_layers(&home.mods()), Vec::new())
+    Ok((None, fnv_install::plugins::mod_content_layers(&home.mods()), Vec::new()))
 }
 
 pub(in crate::app) const MAX_TWEAK_BYTES: usize = 64 * 1024;
@@ -705,13 +702,31 @@ impl App {
         let mods = home.mods();
         check_not_link_node(&mods, true, true)?;
         Self::one_name(name)?;
-        let dir = mod_directories(&mods)?
-            .into_iter()
-            .find(|(folder, _)| folder.eq_ignore_ascii_case(name))
-            .map(|(_, path)| path)
-            .ok_or_else(|| format!("Missing mod folder: {name}"))?;
-        check_tweak_destination(&dir)?;
+        let mut found = None;
+        for entry in fs::read_dir(&mods).map_err(|e| e.to_string())? {
+            let entry = entry.map_err(|e| e.to_string())?;
+            let Ok(folder) = entry.file_name().into_string() else { continue };
+            if skip_plugin_dir(&folder) || not_a_mod_folder(&folder) || !folder.eq_ignore_ascii_case(name) {
+                continue;
+            }
+            if found.replace(entry.path()).is_some() {
+                return Err(format!("Ambiguous mod folder: {name}"));
+            }
+        }
+        let dir = found.ok_or_else(|| format!("Missing mod folder: {name}"))?;
         check_not_link_node(&dir, true, true)?;
+        check_tweak_destination(&dir)?;
+        let data = dir.join("Data");
+        if let Err(dir_err) = check_not_link_node(&data, true, false) {
+            if let Err(file_err) = check_not_link_node(&data, false, true) {
+                let detail = if dir_err == file_err {
+                    dir_err
+                } else {
+                    format!("{} is neither a directory nor a regular file", data.display())
+                };
+                return Err(format!("Invalid Data entry in mod folder {name}: {detail}"));
+            }
+        }
         Ok(dir)
     }
 
@@ -1370,6 +1385,36 @@ mod tests {
     }
 
     #[test]
+    fn checked_mod_root_ignores_unrelated_case_collision_and_rejects_bad_data_entry() {
+        #[cfg(unix)]
+        let base = PathBuf::from("/tmp");
+        #[cfg(not(unix))]
+        let base = std::env::temp_dir();
+        let root = base.join(uuid::Uuid::new_v4().to_string());
+        fs::create_dir(&root).unwrap();
+        let home = EngineHome::new(root);
+        let example = home.mods().join("example");
+        fs::create_dir_all(example.join("Data")).unwrap();
+        fs::create_dir_all(home.mods().join("OtherA")).unwrap();
+        let _ = fs::create_dir(home.mods().join("othera"));
+        let mut app = App::initial_state(Some(home.clone()));
+        app.open_ini_tweaks_window("Example".into());
+        assert!(app.ini_tweaks_win.is_some());
+        #[cfg(unix)]
+        {
+            fs::remove_dir(example.join("Data")).unwrap();
+            std::os::unix::fs::symlink(home.mods().join("OtherA"), example.join("Data")).unwrap();
+            let err = app.checked_mod_root("Example").unwrap_err();
+            assert!(err.contains("Invalid Data entry") && !err.contains("Missing mod folder"), "{err}");
+            fs::remove_file(example.join("Data")).unwrap();
+            let _listener = std::os::unix::net::UnixListener::bind(example.join("Data")).unwrap();
+            let err = app.checked_mod_root("Example").unwrap_err();
+            assert!(err.contains("Invalid Data entry") && !err.contains("Missing mod folder"), "{err}");
+        }
+        fs::remove_dir_all(home.root).unwrap();
+    }
+
+    #[test]
     fn failed_autosave_caches_warning_until_mod_change() {
         let (mut app, home, _) = tweaks_app();
         app.active_profile = None;
@@ -1603,7 +1648,7 @@ mod tests {
         let home = launch_home();
         let dir = home.root.join("profiles/MyProfile");
         let choices = [("MyProfile".into(), dir.clone())];
-        let (owned, layers, extra) = profile_launch_plan(&home, Some("MyProfile"), &choices, false);
+        let (owned, layers, extra) = profile_launch_plan(&home, Some("MyProfile"), &choices, false).unwrap();
         assert_eq!(owned, Some(("MyProfile".into(), dir)));
         assert_eq!(layers, [home.mods().join("ProfileMod")]);
         assert_eq!(extra, ["--profile", "MyProfile"]);
@@ -1616,9 +1661,30 @@ mod tests {
         let choices = [("MyProfile".into(), home.root.join("profiles/MyProfile"))];
         for (pick, mo2) in [(Some("MyProfile"), true), (None, false)] {
             assert_eq!(
-                profile_launch_plan(&home, pick, &choices, mo2),
+                profile_launch_plan(&home, pick, &choices, mo2).unwrap(),
                 (None, vec![home.mods().join("OldMod")], vec![])
             );
+        }
+        fs::remove_dir_all(home.root).unwrap();
+    }
+
+    #[test]
+    fn profile_launch_plan_errors_on_case_collision_or_symlinked_mods() {
+        let home = launch_home();
+        let choices = [("MyProfile".into(), home.root.join("profiles/MyProfile"))];
+        fs::create_dir(home.mods().join("Dup")).unwrap();
+        if fs::create_dir(home.mods().join("dup")).is_ok() {
+            let err = profile_launch_plan(&home, Some("MyProfile"), &choices, false).unwrap_err();
+            assert!(err.contains("Ambiguous"), "{err}");
+            fs::remove_dir(home.mods().join("dup")).unwrap();
+        }
+        #[cfg(unix)]
+        {
+            let real = home.root.join("mods_real");
+            fs::rename(home.mods(), &real).unwrap();
+            std::os::unix::fs::symlink(&real, home.mods()).unwrap();
+            let err = profile_launch_plan(&home, Some("MyProfile"), &choices, false).unwrap_err();
+            assert!(err.contains("symbolic link"), "{err}");
         }
         fs::remove_dir_all(home.root).unwrap();
     }
@@ -1628,7 +1694,7 @@ mod tests {
         use crate::launch::{WINDOWS_COMMAND_LINE_MAX, check_command_line, command_line_units};
         let home = launch_home();
         let choices = [("MyProfile".into(), home.root.join("profiles/MyProfile"))];
-        let (_, layers, extra) = profile_launch_plan(&home, Some("MyProfile"), &choices, false);
+        let (_, layers, extra) = profile_launch_plan(&home, Some("MyProfile"), &choices, false).unwrap();
         let exe = Path::new("test.exe");
         let mut args = crate::launch::Start::MainMenu.args();
         args.push(String::new());

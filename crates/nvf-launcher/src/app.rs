@@ -1805,10 +1805,11 @@ impl App {
         }
     }
 
-    fn active_launch_plan(&self) -> mods::ProfileLaunchPlan {
-        self.home.as_ref().map(|home| {
-            mods::profile_launch_plan(home, self.active_profile.as_deref(), &self.profile_choices, mods::mo2_read_only())
-        }).unwrap_or_default()
+    fn active_launch_plan(&self) -> Result<mods::ProfileLaunchPlan, String> {
+        match self.home.as_ref() {
+            Some(home) => mods::profile_launch_plan(home, self.active_profile.as_deref(), &self.profile_choices, mods::mo2_read_only()),
+            None => Ok((None, Vec::new(), Vec::new())),
+        }
     }
 
     fn owned_profile_open(&self) -> bool {
@@ -1900,7 +1901,13 @@ impl App {
         let Some(exe) = self.ready_to_start(false) else { return };
         // Last, once the game folder and program are known and the lists are stored: ask
         // before a start the game would make without some plugins (their masters).
-        let (owned, layers, profile_args) = self.active_launch_plan();
+        let (owned, layers, profile_args) = match self.active_launch_plan() {
+            Ok(plan) => plan,
+            Err(error) => {
+                self.message = Some((error, true));
+                return;
+            }
+        };
         if owned.is_none() && self.owned_profile_open() {
             self.message = Some(("Cannot read the active profile modlist.txt.".into(), true));
             return;
@@ -5726,39 +5733,7 @@ impl App {
     }
 
     fn replace_lists(&self, files: Vec<(PathBuf, String)>, history: Option<&Path>) -> Result<(), String> {
-        use std::fs;
-        let game = self.game();
-        // Snapshot the complete set before history or any list replacement. A missing
-        // file needs removal during rollback, while an empty file needs restoring.
-        let mut originals = Vec::new();
-        for (path, _) in &files {
-            mods::check_atomic_target(path, game.as_ref())?;
-            let previous = match fs::read(path) {
-                Ok(bytes) => Some(bytes),
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
-                Err(e) => return Err(format!("{}: {e}", path.display())),
-            };
-            originals.push(previous);
-        }
-        if let Some(dir) = history {
-            mods::check_not_link_node(&dir.join("history"), true, false)?;
-            crate::modlist::keep_history(dir, 5)?;
-        }
-        for (index, (path, body)) in files.iter().enumerate() {
-            if let Err(mut error) = mods::write_file_atomic(path, body.as_bytes(), game.as_ref()) {
-                for ((prior, _), bytes) in files[..index].iter().zip(&originals).rev() {
-                    let restored = match bytes {
-                        Some(bytes) => mods::write_file_atomic(prior, bytes, game.as_ref()),
-                        None => fs::remove_file(prior).map_err(|e| format!("{}: {e}", prior.display())),
-                    };
-                    if let Err(reason) = restored {
-                        error.push_str(&format!(" Rollback failed: {reason}"));
-                    }
-                }
-                return Err(error);
-            }
-        }
-        Ok(())
+        Self::replace_list_files(files, history, self.game().as_ref())
     }
 
     fn game_folders() -> Vec<(PathBuf, &'static str)> {
@@ -7010,7 +6985,7 @@ mod tests {
         app.restore_startup_profile();
         app.load_chosen_profile();
         app.profile_pick = Some("Other".into());
-        let (_, layers, args) = app.active_launch_plan();
+        let (_, layers, args) = app.active_launch_plan().unwrap();
         assert_eq!(args, ["--profile", "MyProfile"]);
         assert_eq!(layers, [home.mods().join("ProfileMod")]);
         std::fs::write(home.root.join("profiles/Other/note.txt"), [0xff]).unwrap();
@@ -7044,7 +7019,7 @@ mod tests {
         }
         assert!(app.game().is_some());
         app.restore_startup_profile();
-        let (owned, layers, _) = app.active_launch_plan();
+        let (owned, layers, _) = app.active_launch_plan().unwrap();
         assert!(owned.is_some());
         for text in ["*Example.esp\n", "FalloutNV.esm\n*Example.esp\n", "*Example.esp\n*FalloutNV.esm\n", "*DlcPatch.esp\n"] {
             std::fs::write(home.plugins_file(), text).unwrap();
@@ -7078,14 +7053,14 @@ mod tests {
         std::fs::write(home.plugins_file(), "*Base.esm\n*Example.esp\n").unwrap();
         std::fs::write(home.root.join("mod-order.txt"), "-ProfileMod\n").unwrap();
         app.restore_startup_profile();
-        let (owned, layers, _) = app.active_launch_plan();
+        let (owned, layers, _) = app.active_launch_plan().unwrap();
         assert!(owned.is_some());
         app.profile_master_checks(&layers).unwrap();
         assert_eq!(crate::modlist::plugins_left_out(&app.master_checks), 0);
         std::fs::write(home.root.join("mod-order.txt"), "+ProfileMod\n").unwrap();
         std::fs::write(dir.join("modlist.txt"), "-ProfileMod\n").unwrap();
         std::fs::write(home.mods().join("Example.esp"), [header.as_slice(), record].concat()).unwrap();
-        let (owned, layers, _) = app.active_launch_plan();
+        let (owned, layers, _) = app.active_launch_plan().unwrap();
         assert!(owned.is_some());
         app.profile_master_checks(&layers).unwrap();
         assert_eq!(crate::modlist::plugins_left_out(&app.master_checks), 1);

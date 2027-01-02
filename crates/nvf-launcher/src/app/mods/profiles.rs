@@ -177,9 +177,15 @@ impl App {
             self.message = Some((error, true));
             return;
         }
-        if let Some((name, _)) = self.home.as_ref().and_then(|home| {
-            mods::resolve_owned_profile(home, self.active_profile.as_deref(), &self.profile_choices, false)
-        }) {
+        if let Some(active) = self.active_profile.clone() {
+            let Some((name, _)) = self.home.as_ref().and_then(|home| {
+                mods::resolve_owned_profile(home, Some(&active), &self.profile_choices, false)
+            }) else {
+                self.list_save_failed = true;
+                self.mods_dirty = true;
+                self.message = Some((format!("Cannot safely save active profile {active}."), true));
+                return;
+            };
             self.write_profile_named(&name);
             return;
         }
@@ -192,12 +198,17 @@ impl App {
             }
             Err(error) => {
                 self.list_save_failed = true;
+                self.mods_dirty = true;
                 self.message = Some((error, true));
             }
         }
     }
 
     pub(in crate::app) fn save_as_profile(&mut self) {
+        if let Err(error) = check_lists_writable(mods::mo2_read_only()) {
+            self.message = Some((error, true));
+            return;
+        }
         let name = match Self::profile_folder_name(&self.profile_name) {
             Ok(name) => name,
             Err(e) => {
@@ -244,6 +255,7 @@ impl App {
             return;
         }
         self.list_save_failed = true;
+        self.mods_dirty = true;
         if let Err(error) = self.store_named_lists(&dir) {
             self.message = Some((error, true));
             return;
@@ -481,17 +493,64 @@ impl App {
         std::fs::remove_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))
     }
 
+    pub(in crate::app) fn replace_list_files(
+        files: Vec<(PathBuf, String)>,
+        history: Option<&Path>,
+        game: Option<&GameInstall>,
+    ) -> Result<(), String> {
+        use std::fs;
+        // Snapshot the complete set before history or any list replacement. A missing
+        // file needs removal during rollback, while an empty file needs restoring.
+        let mut originals = Vec::new();
+        for (path, _) in &files {
+            mods::check_atomic_target(path, game)?;
+            let previous = match fs::read(path) {
+                Ok(bytes) => Some(bytes),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+                Err(e) => return Err(format!("{}: {e}", path.display())),
+            };
+            originals.push(previous);
+        }
+        if let Some(dir) = history {
+            mods::check_not_link_node(&dir.join("history"), true, false)?;
+            crate::modlist::keep_history(dir, 5)?;
+        }
+        for (index, (path, body)) in files.iter().enumerate() {
+            if let Err(mut error) = mods::write_file_atomic(path, body.as_bytes(), game) {
+                for ((prior, _), bytes) in files[..index].iter().zip(&originals).rev() {
+                    let restored = match bytes {
+                        Some(bytes) => mods::write_file_atomic(prior, bytes, game),
+                        None => fs::remove_file(prior).map_err(|e| format!("{}: {e}", prior.display())),
+                    };
+                    if let Err(reason) = restored {
+                        error.push_str(&format!(" Rollback failed: {reason}"));
+                    }
+                }
+                return Err(error);
+            }
+        }
+        Ok(())
+    }
+
     fn store_named_lists(&self, dir: &Path) -> Result<(), String> {
+        let game = self.game();
         let mut files = match &self.mods {
             Some(list) => self.home_list_files(&self.mod_rows, list)?,
             None => Vec::new(),
         };
+        for (path, _) in &files {
+            mods::check_atomic_target(path, game.as_ref())?;
+        }
         mods::check_not_link_node(dir.parent().ok_or("Missing profiles folder")?, true, false)?;
-        mods::check_not_link_node(dir, true, false)?;
+        let existed = mods::check_not_link_node(dir, true, false)?;
         std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
         files.extend(Self::profile_list_files(dir, &self.mod_rows, self.mods.as_ref()));
         files.extend(self.profile_side_files(dir));
-        self.replace_lists(files, dir.join("modlist.txt").is_file().then_some(dir))
+        let result = self.replace_lists(files, (existed && dir.join("modlist.txt").is_file()).then_some(dir));
+        if result.is_err() && !existed {
+            let _ = std::fs::remove_dir(dir);
+        }
+        result
     }
 
     pub(in crate::app) fn profile_list_files(dir: &Path, rows: &[ModRow], list: Option<&plugins::PluginList>) -> Vec<(PathBuf, String)> {
@@ -507,17 +566,15 @@ impl App {
     /// Writes the three list files and the lock side file. An existing profile keeps every other file. Returns whether the lists replaced older ones.
     pub(in crate::app) fn write_profile_lists(dir: &Path, rows: &[ModRow], list: Option<&plugins::PluginList>) -> Result<bool, String> {
         check_lists_writable(mods::mo2_read_only())?;
-        let replaced = dir.join("modlist.txt").is_file();
-        mods::check_not_link_node(dir, true, false)?;
+        let existed = mods::check_not_link_node(dir, true, false)?;
+        let replaced = existed && dir.join("modlist.txt").is_file();
         std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
         let files = Self::profile_list_files(dir, rows, list);
-        for (path, _) in &files {
-            mods::check_atomic_target(path, None)?;
+        let result = Self::replace_list_files(files, None, None);
+        if result.is_err() && !existed {
+            let _ = std::fs::remove_dir(dir);
         }
-        for (path, body) in files {
-            mods::write_file_atomic(&path, body.as_bytes(), None)?;
-        }
-        Ok(replaced)
+        result.map(|()| replaced)
     }
 
     /// The rows in MO2's `modlist.txt` form (`fnv_install::mod_order`).
@@ -572,5 +629,130 @@ mod tests {
         app.save_named("New", true);
         assert!(!home.root.join("profiles/New").exists());
         std::fs::remove_dir_all(home.root).unwrap();
+    }
+
+    #[test]
+    fn save_open_profile_refuses_deleted_or_symlinked_active_profile() {
+        let home = EngineHome::new(std::env::temp_dir().join(uuid::Uuid::new_v4().to_string()));
+        let dir = home.root.join("profiles/MyProfile");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("modlist.txt"), "+Before\n").unwrap();
+        let order = home.root.join("mod-order.txt");
+        std::fs::write(home.plugins_file(), "Before.esp\n").unwrap();
+        std::fs::write(&order, "+Before\n").unwrap();
+        let mut app = App::initial_state(Some(home.clone()));
+        app.active_profile = Some("MyProfile".into());
+        app.profile_choices = vec![("MyProfile".into(), dir.clone())];
+        app.mods = App::profile_plugin_list("After.esp", "After.esp", None);
+        app.mod_rows = vec![ModRow::module("After", true)];
+        app.saved_lists = app.lists_text();
+
+        std::fs::remove_dir_all(&dir).unwrap();
+        app.save_open_profile();
+        assert!(app.list_save_failed && app.mods_dirty);
+        assert_eq!(
+            app.message.as_ref(),
+            Some(&("Cannot safely save active profile MyProfile.".to_string(), true))
+        );
+        assert_eq!(std::fs::read(home.plugins_file()).unwrap(), b"Before.esp\n");
+        assert_eq!(std::fs::read(&order).unwrap(), b"+Before\n");
+        assert!(app.ready_to_start(false).is_none());
+        assert!(app.message.as_ref().unwrap().0.contains("not started"));
+
+        #[cfg(unix)]
+        {
+            let other = home.root.join("profiles/Other");
+            std::fs::create_dir_all(&other).unwrap();
+            std::fs::write(other.join("modlist.txt"), "+Other\n").unwrap();
+            std::os::unix::fs::symlink(&other, &dir).unwrap();
+            app.list_save_failed = false;
+            app.mods_dirty = false;
+            app.saved_lists = app.lists_text();
+            app.message = None;
+            app.save_open_profile();
+            assert!(app.list_save_failed && app.mods_dirty);
+            assert_eq!(
+                app.message.as_ref(),
+                Some(&("Cannot safely save active profile MyProfile.".to_string(), true))
+            );
+            assert_eq!(std::fs::read(home.plugins_file()).unwrap(), b"Before.esp\n");
+            assert_eq!(std::fs::read(&order).unwrap(), b"+Before\n");
+            assert_eq!(std::fs::read(other.join("modlist.txt")).unwrap(), b"+Other\n");
+            assert!(app.ready_to_start(false).is_none());
+            assert!(app.message.as_ref().unwrap().0.contains("not started"));
+        }
+        std::fs::remove_dir_all(home.root).unwrap();
+    }
+
+    #[test]
+    fn failed_save_with_unchanged_rows_blocks_ready_to_start() {
+        let home = EngineHome::new(std::env::temp_dir().join(uuid::Uuid::new_v4().to_string()));
+        let dir = home.root.join("profiles/MyProfile");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("modlist.txt"), "+Before\n").unwrap();
+        let mut app = App::initial_state(Some(home.clone()));
+        app.active_profile = Some("MyProfile".into());
+        app.profile_choices = vec![("MyProfile".into(), dir.clone())];
+        app.mods = App::profile_plugin_list("Example.esp", "Example.esp", None);
+        app.mod_rows = vec![ModRow::module("Before", true)];
+        app.save_open_profile();
+        assert!(!app.list_save_failed && !app.mods_dirty && !app.page_unsaved());
+
+        std::fs::remove_file(home.plugins_file()).unwrap();
+        std::fs::create_dir(home.plugins_file()).unwrap();
+
+        app.save_open_profile();
+        assert!(app.list_save_failed && app.mods_dirty && app.page_unsaved());
+        assert!(app.ready_to_start(false).is_none());
+        assert!(app.message.as_ref().unwrap().0.contains("not started"));
+
+        app.list_save_failed = false;
+        app.mods_dirty = false;
+        app.saved_lists = app.lists_text();
+        assert!(!app.page_unsaved());
+        app.save_named("MyProfile", false);
+        assert!(app.list_save_failed && app.mods_dirty && app.page_unsaved());
+        assert!(app.ready_to_start(false).is_none());
+        assert!(app.message.as_ref().unwrap().0.contains("not started"));
+
+        app.active_profile = None;
+        app.list_save_failed = false;
+        app.mods_dirty = false;
+        app.saved_lists = app.lists_text();
+        assert!(!app.page_unsaved());
+        app.save_open_profile();
+        assert!(app.list_save_failed && app.mods_dirty && app.page_unsaved());
+        assert!(app.ready_to_start(false).is_none());
+        assert!(app.message.as_ref().unwrap().0.contains("not started"));
+
+        std::fs::remove_dir_all(home.root).unwrap();
+    }
+
+    #[test]
+    fn rejected_new_profile_save_leaves_no_empty_folder() {
+        let home = EngineHome::new(std::env::temp_dir().join(uuid::Uuid::new_v4().to_string()));
+        std::fs::create_dir_all(home.root.join("profiles")).unwrap();
+        std::fs::create_dir(home.plugins_file()).unwrap();
+        let mut app = App::initial_state(Some(home.clone()));
+        app.mods = App::profile_plugin_list("Example.esp", "Example.esp", None);
+        app.mod_rows = vec![ModRow::module("ModA", true)];
+        app.save_named("NewProfile", false);
+        assert!(app.message.as_ref().unwrap().1);
+        assert!(app.list_save_failed && app.mods_dirty);
+        assert!(!home.root.join("profiles/NewProfile").exists());
+        std::fs::remove_dir_all(home.root).unwrap();
+    }
+
+    #[test]
+    fn write_profile_lists_preserves_existing_lists_when_target_rejected() {
+        let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("modlist.txt"), "+Old\n").unwrap();
+        std::fs::create_dir(dir.join("plugins.txt")).unwrap();
+        let rows = vec![ModRow::module("New", true)];
+        let list = App::profile_plugin_list("Example.esp", "Example.esp", None);
+        assert!(App::write_profile_lists(&dir, &rows, list.as_ref()).is_err());
+        assert_eq!(std::fs::read(dir.join("modlist.txt")).unwrap(), b"+Old\n");
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }
