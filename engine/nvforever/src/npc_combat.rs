@@ -3469,8 +3469,9 @@ pub(crate) fn fight(
                             battle.held_fire += 1;
                             debug!("npc combat: {name} holds fire: {} stands in its line of fire to {target_name}", tactics::who(g, FormId(k)));
                         }
-                        // Out of reach it has no shot to clear: it closes in (§16).
-                        if want_post.is_none() && range_hold != Some(RangeHold::Far) && !barred(t, PostKind::Sidestep) {
+                        // Out of reach it has no shot to clear: it closes in (§16). Nor has one
+                        // that waits for a target out of sight (§12.6.4).
+                        if want_post.is_none() && (sees || t.hold.is_none()) && range_hold != Some(RangeHold::Far) && !barred(t, PostKind::Sidestep) {
                             let at = tactics::sidestep(feet, tfeet, p, tactics::SIDESTEP);
                             if g.awareness.tactics.posts.get(&me).is_none_or(|q| q.kind != PostKind::Sidestep) {
                                 battle.sidesteps += 1;
@@ -3513,6 +3514,52 @@ pub(crate) fn fight(
                 if want_post.is_none() && flank.is_some_and(|p| tactics::blind_flank(p.at, feet, sees, || crate::detection::clear_sight(phys.as_deref_mut(), eyes, tchest))) {
                     t.post_dropped(clock);
                     info!("npc combat: {name} leaves its flank place: {target_name} is behind something from there ({away:.0} units away)");
+                }
+                // Its target out of sight, a person waits for it where it can watch the way
+                // it would come, while the nearest of its group go in (§12.6.4).
+                t.unseen_for = if sees { 0.0 } else { t.unseen_for + dt };
+                if sees || t.hold.is_some_and(|h| h.target != target.0) {
+                    (t.hold, t.hold_in, t.advance_until) = (None, 0.0, 0.0);
+                }
+                if want_post.is_none() && person && !stands && !sees && t.unseen_for >= tactics::HOLD_AFTER && clock >= t.advance_until && mates.len() >= 2 && !barred(t, PostKind::Hold) && !g.is_teammate(me) {
+                    let lost_at = g.awareness.get(me).and_then(|a| a.targets.get(&target)).map_or(tfeet, |x| x.at);
+                    let group: Vec<(u32, V3)> = mates.iter().filter_map(|m| places.get(m).map(|p| (*m, p.0))).collect();
+                    if tactics::goes_in(id, t.hold.is_some(), &group, lost_at) {
+                        if t.hold.take().is_some() {
+                            info!("npc combat: {name} waits no more for {target_name}: it is among the nearest of its group now");
+                        }
+                    } else if let Some(h) = t.hold {
+                        if clock >= h.until {
+                            (t.hold, t.hold_in, t.advance_until) = (None, 0.0, clock + tactics::HOLD_ADVANCE);
+                            info!("npc combat: {name} waits no more for {target_name}: it has not shown itself");
+                        }
+                    } else {
+                        t.hold_in -= dt;
+                        if let (true, Some(nav), Some(space)) = (t.hold_in <= 0.0, nav, space) {
+                            t.hold_in = tactics::HOLD_RETRY;
+                            let eye = eyes[2] - feet[2];
+                            let chest = tchest[2] - tfeet[2];
+                            if let Some(seen) = tactics::watched(nav, phys.as_deref_mut(), space, feet, lost_at, eye, chest).filter(|p| flat(*p, feet) <= want.1) {
+                                let taken: Vec<V3> = g.awareness.tactics.posts.iter().filter(|(k, _)| **k != me).map(|(_, p)| p.at).collect();
+                                let from = tactics::Threat { actor: target.0, chest: seen };
+                                let cover = tactics::find_cover(nav, phys.as_deref_mut(), space, feet, from, seen, eye, tactics::HOLD_RADIUS, want.1, &taken, person);
+                                let at = cover.map_or(feet, |c| c.peek);
+                                let patience = stance::between(tactics::HOLD_PATIENCE, next_unit(&mut f.stance_rng));
+                                t.hold = Some(tactics::Hold { target: target.0, at, until: clock + patience });
+                                battle.holds += 1;
+                                info!(
+                                    "npc combat: {name} waits for {target_name}, out of sight, {} and watches the way in {:.0} units away (for up to {patience:.0} s; {} of {} go in)",
+                                    if cover.is_some() { format!("by cover {:.0} units away", flat(at, feet)) } else { "where it is".into() },
+                                    flat(seen, at),
+                                    tactics::pushers(mates.len()),
+                                    mates.len()
+                                );
+                            }
+                        }
+                    }
+                    if let Some(h) = t.hold {
+                        want_post = Some(Post { at: h.at, kind: PostKind::Hold, run: true });
+                    }
                 }
                 // Flank places for a group's gunmen not in cover.
                 // Out of reach it closes in straight, not round to a flank (§16).
