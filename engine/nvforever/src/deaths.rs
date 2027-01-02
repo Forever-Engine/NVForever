@@ -226,8 +226,19 @@ fn show_hits_and_deaths(
             // or the back, which would stand a lying body up first (Dad at Project Purity,
             // #9506).
             let posed = idle.is_some_and(|i| i.plays_out());
+            // A script killed it of no hit (KillActor, the console, an effect's damage) while
+            // it stood in view: it falls from the pose it is in, as one a hit killed does
+            // (#10793). Drawn alive the frame before, on loaded ground with a ragdoll.
+            let killed_of_no_hit_in_sight = !died_now
+                && shove.is_none()
+                && !posed
+                && corpse.is_some()
+                && script.as_deref().and_then(|s| s.rt.as_ref()).is_some_and(|rt| {
+                    let id = fnv_sim::FormId(r.0);
+                    rt.game.is_dead(id) && rt.game.extra.get(&id).is_some_and(|e| e.killing_hit.is_none() && e.killer.is_some())
+                });
             // Killed in sight on loaded ground: the ragdoll takes the pose as it is.
-            let falls = falls_from_its_pose(died_now, shove.is_some(), posed) && corpse.is_some() && phys.as_deref().is_some_and(|p| p.ready_at(nvf_play::space::to_game(gt.translation())));
+            let falls = falls_from_its_pose(died_now, shove.is_some(), posed, killed_of_no_hit_in_sight) && corpse.is_some() && phys.as_deref().is_some_and(|p| p.ready_at(nvf_play::space::to_game(gt.translation())));
             // Killed with its mod playing deaths on its rig: held, its corpse waiting.
             if let Some(&secs) = holds.get(&r.0).filter(|_| falls && released.is_none() && shove.is_none() && !filmed && !cut.contains(&r.0)) {
                 info!("death hold: {:08X}: killed, its code mod's rig plays the death for {secs:.1} s", r.0);
@@ -390,11 +401,12 @@ fn show_drawn_dead(
 }
 
 /// Whether an actor found dead falls from the pose it is in (its ragdoll and the ground
-/// there): a hit killed it this frame, a script threw it as it killed it, or it died in a
-/// package's end idle that plays out (`end_idles.rs`, #9506). Any other is shown dead at
-/// once: it was dead when drawn, or a script killed it without a hit.
-fn falls_from_its_pose(died_now: bool, shoved: bool, in_end_idle: bool) -> bool {
-    died_now || shoved || in_end_idle
+/// there): a hit killed it this frame, a script threw it as it killed it, it died in a
+/// package's end idle that plays out (`end_idles.rs`, #9506), or a script killed it of no
+/// hit while it stood in view (`KillActor`, the console, an effect's damage — #10793).
+/// Any other is shown dead at once: it was dead when drawn, or killed out of view.
+fn falls_from_its_pose(died_now: bool, shoved: bool, in_end_idle: bool, killed_of_no_hit_in_sight: bool) -> bool {
+    died_now || shoved || in_end_idle || killed_of_no_hit_in_sight
 }
 
 /// Whether one of the frame's hits killed the actor `form_id`.

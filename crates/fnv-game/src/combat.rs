@@ -771,6 +771,12 @@ impl Game<'_> {
         }
         // A body already lying knocked out is a ragdoll already [hypothesis].
         let lying = self.knockout(r).is_some_and(|k| k.lying());
+        // A kill of no hit (KillActor, the console, an effect's damage) throws the body
+        // away from its killer as it dies, so a body in view falls from its pose and not
+        // from the death pose (#10793). A hit's kill has its own momentum.
+        if fatal.is_none() && !lying {
+            self.kill_shove(r, killer);
+        }
         let day = self.game_days();
         let e = self.extra.entry(r).or_default();
         e.dead = true;

@@ -82,6 +82,12 @@ pub const PLAYER_KNOCKDOWN_DOWN: f64 = 2.4;
 /// units/s at force 10 and 1,000-1,300 at force 40, campaign `knockdown_look`
 /// 2026-10-19, unconscious.md §5.5].
 pub const PUSH_SPEED: f32 = 30.0;
+
+/// The speed a scripted kill's kill throws a body with (game units a second), and the
+/// rise it gets when the killer stands on it: enough to tip a standing body over as it
+/// dies, as a hit's kill does (#10793) [design].
+pub const KILL_SHOVE_SPEED: f32 = 120.0;
+pub const KILL_SHOVE_RISE: f32 = 60.0;
 /// Seconds of game time a shove not yet taken waits on an actor killed since
 /// ([`Game::take_shove`]): the engine takes it the frame it shows the death; an actor not
 /// drawn loses it [design: chosen].
@@ -418,6 +424,31 @@ impl Game<'_> {
     /// it.
     pub fn take_shove(&mut self, r: FormId) -> Option<[f32; 3]> {
         self.extra.get_mut(&r).and_then(|e| e.knocked_out.as_mut()).and_then(|k| k.shove.take())
+    }
+
+    /// A scripted kill's kill: `r` is thrown as it dies, away from `killer` (up when it
+    /// has none or stands on it), so a body a script killed stands in its pose for one
+    /// frame and then falls, as one a hit killed does (#10793). A knockdown's shove, the
+    /// engine takes it with [`Game::take_shove`]. Returns whether it was thrown.
+    pub fn kill_shove(&mut self, r: FormId, killer: Option<FormId>) -> bool {
+        // The player is never thrown by a kill's knockdown (§5.4), and a body already down
+        // has its own shove or lies as it is.
+        if r == FormId::PLAYER_REF || self.is_dead(r) {
+            return false;
+        }
+        let speed = KILL_SHOVE_SPEED;
+        let to = self.world.get(r).ok().map(|s| s.pos);
+        let from = killer.filter(|&k| k != r).and_then(|k| self.world.get(k).ok().map(|s| s.pos));
+        let away = from.zip(to).and_then(|(from, to)| {
+            let (dx, dy) = (to[0] - from[0], to[1] - from[1]);
+            let len = (dx * dx + dy * dy).sqrt();
+            (len > 1e-3).then_some([dx / len, dy / len])
+        });
+        let shove = match away {
+            Some([x, y]) => [x * speed, y * speed, KILL_SHOVE_RISE.min(speed)],
+            None => [0.0, 0.0, speed],
+        };
+        self.knock(r, Cause::Pushed, killer, Some(shove))
     }
 
     /// Take `amount` from `r`'s Fatigue as DamageAV does (an ammo effect's Fatigue Mod).
