@@ -1,9 +1,9 @@
 //! [design] Restore the environment of an open-air room.
 use super::*;
-use nvf_play::codemod_p2a::fnv_codemod::phase3b;
+use nvf_codemods::codemod_p2a::fnv_codemod::phase3b;
 
 pub(super) fn open_air(scene: &Scene, owner: &str, key: &str) -> Result<(), String> {
-    use nvf_play::codemod_p3b::{EnvironmentKind, EnvironmentSpec};
+    use nvf_codemods::codemod_p3b::{EnvironmentKind, EnvironmentSpec};
     use phase3b::Phase3bHost;
     let bridge = scene.builder.as_deref().ok_or("Room bridge unavailable")?;
     let r = bridge
