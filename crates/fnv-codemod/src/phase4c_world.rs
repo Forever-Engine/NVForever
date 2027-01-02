@@ -514,6 +514,24 @@ pub fn validate_asset_path(label: &str, path: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Validates a world-builder visual asset path. From API `0.4.1` on, enforces
+/// [`crate::phase2a::validate_model_asset_path`] (package `assets/*.glb`/`*.gltf`
+/// or `game:/...` incl. `.nif`, #8779). Below API `0.4.1`, preserves `main`'s
+/// mod-relative path check with a warning for non-`game:/` paths while keeping
+/// `game:/` rejected until `0.4.1`.
+fn validate_world_visual_asset_path(label: &str, path: &str) -> Result<(), String> {
+    let legacy_api = crate::phase2a::current_asset_api()
+        .is_none_or(|api| api < crate::ApiVersion::V041);
+    if legacy_api && !crate::phase2a::is_game_asset_path(path) {
+        validate_asset_path(label, path)?;
+        tracing::warn!(
+            "codemod: non-`game:/` {label} path `{path}` is deprecated below API 0.4.1 and uses strict validation from API 0.4.1 on (#8779)"
+        );
+        return Ok(());
+    }
+    crate::phase2a::validate_model_asset_path(path, &[".glb", ".gltf"], false, label)
+}
+
 pub fn validate_worldspace_spec(spec: &WorldspaceSpec) -> Result<(), String> {
     validate_key("worldspace.key", &spec.key)?;
     if spec.name.trim().is_empty() || spec.name.len() > MAX_NAME_LEN {
@@ -555,12 +573,7 @@ pub fn validate_static_chunk_spec(spec: &StaticChunkSpec) -> Result<(), String> 
     validate_key("chunk.cell_key", &spec.cell_key)?;
     validate_key("chunk.chunk_key", &spec.chunk_key)?;
     validate_key("chunk.placement_key", &spec.placement_key)?;
-    crate::phase2a::validate_model_asset_path(
-        &spec.visual_asset,
-        &[".glb", ".gltf"],
-        false,
-        "chunk.visual_asset",
-    )?;
+    validate_world_visual_asset_path("chunk.visual_asset", &spec.visual_asset)?;
     if let Some(col) = &spec.collision_asset {
         validate_asset_path("chunk.collision_asset", col)?;
     }
@@ -705,12 +718,7 @@ pub fn validate_lighting_volume_spec(spec: &LightingVolumeSpec) -> Result<(), St
 
 pub fn validate_static_batch_spec(spec: &StaticBatchSpec) -> Result<(), String> {
     validate_key("static_batch.key", &spec.key)?;
-    crate::phase2a::validate_model_asset_path(
-        &spec.asset,
-        &[".glb", ".gltf"],
-        false,
-        "static_batch.asset",
-    )?;
+    validate_world_visual_asset_path("static_batch.asset", &spec.asset)?;
     if spec.instances.is_empty() || spec.instances.len() > MAX_STATIC_BATCH_INSTANCES {
         return Err(format!(
             "static_batch.instances must have 1..={MAX_STATIC_BATCH_INSTANCES} entries"
@@ -1003,6 +1011,27 @@ mod tests {
             })
             .unwrap_err();
             assert!(be.contains("0.4.1"), "batch {old:?}: {be}");
+        }
+
+        // Below API 0.4.1, non-`game:/` mod-relative paths remain accepted (with a warning)
+        // for backward compatibility with `main`; API 0.4.1 rejects them strictly.
+        for legacy_rel in ["meshes/room.glb", "assets/room.nif"] {
+            assert!(
+                with_asset_api(V04, || validate_static_chunk_spec(&chunk(legacy_rel, None))).is_ok(),
+                "expected API 0.4 chunk compat accept for {legacy_rel}"
+            );
+            assert!(
+                with_asset_api(V04, || validate_static_batch_spec(&batch(legacy_rel))).is_ok(),
+                "expected API 0.4 batch compat accept for {legacy_rel}"
+            );
+            assert!(
+                with_asset_api(V041, || validate_static_chunk_spec(&chunk(legacy_rel, None))).is_err(),
+                "expected API 0.4.1 chunk strict reject for {legacy_rel}"
+            );
+            assert!(
+                with_asset_api(V041, || validate_static_batch_spec(&batch(legacy_rel))).is_err(),
+                "expected API 0.4.1 batch strict reject for {legacy_rel}"
+            );
         }
 
         for bad in [
