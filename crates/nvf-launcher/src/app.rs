@@ -1083,20 +1083,10 @@ pub(crate) struct Clash {
 }
 
 impl App {
-    pub fn new(cc: &eframe::CreationContext<'_>) -> App {
-        egui_extras::install_image_loaders(&cc.egui_ctx);
-        crate::fonts::install(&cc.egui_ctx);
-        theme::apply(&cc.egui_ctx);
-        // Test aid: NVF_LAUNCHER_ZOOM=0.6 draws everything smaller (a whole page in one shot).
-        if let Some(z) = std::env::var("NVF_LAUNCHER_ZOOM").ok().and_then(|z| z.parse::<f32>().ok()).filter(|z| (0.3..=3.0).contains(z)) {
-            cc.egui_ctx.set_zoom_factor(z);
-        }
-        let home = EngineHome::user();
-        // Before anything reads it: a first launch makes the INI (#9903).
-        let no_ini = home.as_ref().and_then(|h| launch::ensure_ini(h, EngineHome::legacy().as_ref()).err());
+    fn initial_state(home: Option<EngineHome>) -> Self {
         let menu = Catalog::load(home.as_ref().map(EngineHome::config_file).as_deref());
         let backup_max = read_backup_max(home.as_ref());
-        let mut app = App {
+        App {
             page: Page::Home,
             inbox: None,
             code_mods: crate::codemods::view::Browser::default(),
@@ -1325,7 +1315,21 @@ impl App {
             shot_wait: 0,
             shot_started: None,
             intro: None,
-        };
+        }
+    }
+
+    pub fn new(cc: &eframe::CreationContext<'_>) -> App {
+        egui_extras::install_image_loaders(&cc.egui_ctx);
+        crate::fonts::install(&cc.egui_ctx);
+        theme::apply(&cc.egui_ctx);
+        // Test aid: NVF_LAUNCHER_ZOOM=0.6 draws everything smaller (a whole page in one shot).
+        if let Some(z) = std::env::var("NVF_LAUNCHER_ZOOM").ok().and_then(|z| z.parse::<f32>().ok()).filter(|z| (0.3..=3.0).contains(z)) {
+            cc.egui_ctx.set_zoom_factor(z);
+        }
+        let home = EngineHome::user();
+        // Before anything reads it: a first launch makes the INI (#9903).
+        let no_ini = home.as_ref().and_then(|h| launch::ensure_ini(h, EngineHome::legacy().as_ref()).err());
+        let mut app = Self::initial_state(home);
         app.page = match std::env::var("NVF_LAUNCHER_PAGE").as_deref() {
             Ok("settings") => Page::Settings,
             Ok("mods") => Page::Mods,
@@ -1372,11 +1376,12 @@ impl App {
         // The INI first: the mod list's sync needs its game folder.
         app.reload_ini();
         app.mod_table = crate::mods_table::ModTableState::from_ini(&app.ini_text);
-        let mo2 = mods_warning::mo2_start(fnv_install::mo2::usvfs_loaded(), std::env::args_os().skip(1));
+        let mo2 = mods::mo2_read_only();
         app.warning = mods_warning::Warning::new(&app.ini_text, Channel::this(), version(), mo2, app.shot.is_some());
         app.theme_test_open();
         // Before anything reads the mods folder: finish what an install cut off by a crash left.
         app.recover_installs();
+        app.restore_startup_profile();
         app.mods_split = split_from_ini(ini_get(&app.ini_text, LAUNCHER, "ModsSplit").as_deref());
         app.bar_h = ini_get(&app.ini_text, LAUNCHER, "BottomBar").and_then(|s| s.parse::<f32>().ok()).filter(|h| h.is_finite()).unwrap_or(56.0).clamp(48.0, 160.0);
         if app.page == Page::Mods {
@@ -1780,8 +1785,14 @@ impl App {
         }
     }
 
+    fn owned_profile_open(&self) -> bool {
+        self.home.as_ref().and_then(|home| {
+            mods::resolve_owned_profile(home, self.profile_pick.as_deref(), &self.profile_choices, mods::mo2_read_only())
+        }).is_some()
+    }
+
     /// The checks before the game or a benchmark starts, shared by Play and the Benchmark
-    /// page's Run: no update being installed, the Mods page's lists stored, the Settings page's
+    /// page's Run: no update being installed, home lists stored for a start without a profile, the Settings page's
     /// edits saved (a "My settings" benchmark reads them), a game folder known (else its page
     /// asks), the program found. The program, when the start may go ahead.
     fn ready_to_start(&mut self, bench: bool) -> Option<PathBuf> {
@@ -1792,7 +1803,7 @@ impl App {
         }
         if self.play_dirty_ask {
             self.play_dirty_ask = false;
-        } else if self.page_unsaved() {
+        } else if self.page_unsaved() && (bench || !self.owned_profile_open()) {
             self.remember_lists();
             if self.page_unsaved() {
                 let what = if bench { "the benchmark" } else { "the game" };
@@ -1860,7 +1871,7 @@ impl App {
             self.message = Some(("An install is running. Play when it ends.".into(), true));
             return;
         }
-        let listed_message = self.list_new_folders();
+        let listed_message = !self.owned_profile_open() && self.list_new_folders();
         let Some(exe) = self.ready_to_start(false) else { return };
         // Last, once the game folder and program are known and the lists are stored: ask
         // before a start the game would make without some plugins (their masters).
@@ -1884,10 +1895,13 @@ impl App {
                 return;
             }
         }
-        let layers = self.home.as_ref().map(|h| plugins::mod_content_layers(&h.mods())).unwrap_or_default();
+        let (_, layers, profile_args) = self.home.as_ref().map(|home| {
+            mods::profile_launch_plan(home, self.profile_pick.as_deref(), &self.profile_choices, mods::mo2_read_only())
+        }).unwrap_or_default();
         let logs = self.home.as_ref().map(EngineHome::logs);
         let repaint = ctx.clone();
-        let extra = self.home.as_ref().map(crate::codemods::launch_args).unwrap_or_default();
+        let mut extra = self.home.as_ref().map(crate::codemods::launch_args).unwrap_or_default();
+        extra.extend(profile_args);
         let started = launch::spawn(&exe, &start, &extra, &layers).and_then(|c| crate::watch::Watch::start(c, logs, crate::watch::DRAIN_GRACE, move || repaint.request_repaint()));
         match started {
             Ok(w) => {
@@ -4881,11 +4895,16 @@ impl App {
 
 
     fn write_profile_side(&self, dir: &Path) -> Result<(), String> {
+        if mods::mo2_read_only() {
+            return Err("Profiles are read-only under MO2.".into());
+        }
+        mods::check_not_link_node(dir, true, false)?;
+        for file in ["note.txt", "archives.txt"] {
+            mods::check_not_link_node(&dir.join(file), false, false)?;
+        }
         std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
         std::fs::write(dir.join("note.txt"), &self.profile_note).map_err(|e| format!("{}: {e}", dir.display()))?;
-        let mut archives = self.profile_archives.clone();
-        archives.sort();
-        archives.dedup();
+        let archives = mods::dedup_archives_preserving_order(&self.profile_archives);
         let body = if archives.is_empty() { String::new() } else { format!("{}\n", archives.join("\n")) };
         std::fs::write(dir.join("archives.txt"), body).map_err(|e| format!("{}: {e}", dir.display()))?;
         Ok(())
@@ -4902,6 +4921,21 @@ impl App {
 
 
 
+    fn restore_startup_profile(&mut self) {
+        let Some(home) = &self.home else { return };
+        let Some(name) = ini_get(&self.ini_text, LAUNCHER, "Profile").filter(|s| !s.is_empty()) else { return };
+        let root = home.root.join("profiles");
+        if mods::mo2_read_only() || mods::check_not_link_node(&home.root, true, true).is_err()
+            || mods::check_not_link_node(&root, true, true).is_err() {
+            return;
+        }
+        self.profile_choices = Self::profile_folders(&root);
+        if mods::resolve_owned_profile(home, Some(&name), &self.profile_choices, false).is_some() {
+            self.profile_pick = Some(name.clone());
+            self.profile_name = name;
+        }
+    }
+
     fn load_chosen_profile(&mut self) {
         let Some(name) = self.profile_pick.clone() else {
             self.message = Some(("Choose a profile.".into(), true));
@@ -4911,6 +4945,13 @@ impl App {
             self.message = Some(("Choose a profile.".into(), true));
             return;
         };
+        let inputs = ["modlist.txt", "plugins.txt", "loadorder.txt", PROFILE_LOCKS, "note.txt", "archives.txt"];
+        if let Err(error) = mods::check_not_link_node(&dir, true, true).and_then(|_| {
+            inputs.iter().try_for_each(|file| mods::check_not_link_node(&dir.join(file), false, false).map(|_| ()))
+        }) {
+            self.message = Some((error, true));
+            return;
+        }
         let mods_text = std::fs::read_to_string(dir.join("modlist.txt")).unwrap_or_default();
         let plugins_text = std::fs::read_to_string(dir.join("plugins.txt")).unwrap_or_default();
         let order_text = std::fs::read_to_string(dir.join("loadorder.txt")).unwrap_or_default();
@@ -5000,6 +5041,12 @@ impl App {
         self.saved_lists = self.lists_text();
         self.mods_dirty = false;
         self.remember_profile(&name);
+        if self.owned_profile_open() && !self.plugins_file_read_error && self.mods.is_some() {
+            if let Err(error) = self.save_mods() {
+                self.message = Some((error, true));
+                return;
+            }
+        }
         self.log_mod(&format!("loaded profile {name}"));
         self.message = Some((format!("Loaded {name}: {folders} mods in the list, {missing} missing from the mods folder. Nothing was linked or copied."), false));
     }
@@ -5575,6 +5622,9 @@ impl App {
         // player presses Save backup. Turning a mod on or off does not make one.
         let (Some(home), Some(list)) = (&self.home, &self.mods) else { return Err("no plugin list".into()) };
         let path = home.plugins_file();
+        for file in [&path, &home.root.join("mod-order.txt"), &home.root.join(HOME_LOCKS)] {
+            mods::check_not_link_node(file, false, false)?;
+        }
         let body = list.to_text();
         guard_write(&path, self.game().as_ref()).map_err(|e| e.to_string())?;
         write_whole(&path, body.as_bytes()).map_err(|e| e.to_string())?;
@@ -6747,6 +6797,83 @@ fn preview(body: &str, open: bool) -> (&str, bool) {
 mod tests {
     use super::*;
     use super::mods::{fold_all, folded_below, move_group, reorder_mods};
+
+    fn profile_app() -> (App, EngineHome, PathBuf) {
+        let home = EngineHome::new(std::env::temp_dir().join(uuid::Uuid::new_v4().to_string()));
+        let dir = home.root.join("profiles/MyProfile");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::create_dir_all(home.mods().join("ProfileMod")).unwrap();
+        std::fs::write(dir.join("modlist.txt"), "+ProfileMod\n").unwrap();
+        std::fs::write(dir.join("plugins.txt"), "Example.esp\n").unwrap();
+        let mut app = App::initial_state(Some(home.clone()));
+        app.ini_text = "[Launcher]\nProfile=MyProfile\n".into();
+        (app, home, dir)
+    }
+
+    #[test]
+    fn play_preserves_unsaved_profile_rows() {
+        let (mut app, home, dir) = profile_app();
+        app.restore_startup_profile();
+        app.mods = Some(plugins::PluginList::parse("Pending.esp\n"));
+        app.mods_dirty = true;
+        let _ = app.ready_to_start(false);
+        assert!(app.mods_dirty);
+        assert_eq!(std::fs::read_to_string(dir.join("plugins.txt")).unwrap(), "Example.esp\n");
+        assert!(!home.plugins_file().exists());
+        std::fs::remove_dir_all(home.root).unwrap();
+    }
+
+    #[test]
+    fn profile_side_keeps_first_archive_spelling_and_order() {
+        let (mut app, home, dir) = profile_app();
+        app.profile_archives = vec!["Zeta.bsa".into(), "Alpha.bsa".into(), "ZETA.BSA".into()];
+        app.write_profile_side(&dir).unwrap();
+        assert_eq!(std::fs::read_to_string(dir.join("archives.txt")).unwrap(), "Zeta.bsa\nAlpha.bsa\n");
+        std::fs::remove_dir_all(home.root).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn linked_profile_plugins_cannot_replace_home_list() {
+        let (mut app, home, dir) = profile_app();
+        app.restore_startup_profile();
+        let path = dir.join("plugins.txt");
+        std::fs::rename(&path, home.root.join("Other.txt")).unwrap();
+        std::os::unix::fs::symlink(home.root.join("Other.txt"), path).unwrap();
+        app.load_chosen_profile();
+        assert!(!home.plugins_file().exists());
+        std::fs::remove_dir_all(home.root).unwrap();
+    }
+
+    #[test]
+    fn restore_startup_profile_populates_owned_profile_without_scanning_mods() {
+        let (mut app, home, dir) = profile_app();
+        app.restore_startup_profile();
+        assert_eq!(app.profile_pick.as_deref(), Some("MyProfile"));
+        assert_eq!(app.profile_name, "MyProfile");
+        assert_eq!(app.profile_choices, [("MyProfile".into(), dir)]);
+        assert!(!app.profile_restored && app.mod_rows.is_empty() && !app.jobs.is_scanning());
+        std::fs::remove_dir_all(home.root).unwrap();
+    }
+
+    #[test]
+    fn load_chosen_profile_syncs_home_lists_for_owned_profile_only() {
+        let (mut app, home, dir) = profile_app();
+        app.profile_pick = Some("MyProfile".into());
+        app.profile_choices = vec![("MyProfile".into(), dir)];
+        app.load_chosen_profile();
+        let order = home.root.join("mod-order.txt");
+        assert!(std::fs::read_to_string(&order).unwrap().contains("+ProfileMod"));
+        assert!(std::fs::read_to_string(home.plugins_file()).unwrap().contains("Example.esp"));
+        let external = home.root.join("External");
+        std::fs::create_dir(&external).unwrap();
+        std::fs::write(external.join("modlist.txt"), "-ProfileMod\n").unwrap();
+        app.profile_choices = vec![("External".into(), external)];
+        app.profile_pick = Some("External".into());
+        app.load_chosen_profile();
+        assert!(std::fs::read_to_string(order).unwrap().contains("+ProfileMod"));
+        std::fs::remove_dir_all(home.root).unwrap();
+    }
 
     #[test]
     fn a_listed_mod_without_a_folder_keeps_its_row_and_a_new_folder_starts_off() {

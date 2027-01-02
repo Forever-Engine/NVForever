@@ -13,6 +13,7 @@ mod profiles;
 mod tabs;
 
 pub(super) use filters::*;
+pub(super) use ini_tweaks::*;
 pub(super) use install::*;
 pub(super) use jobs::*;
 pub(super) use list::*;

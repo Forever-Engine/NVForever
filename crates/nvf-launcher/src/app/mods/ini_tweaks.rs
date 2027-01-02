@@ -119,6 +119,26 @@ pub(in crate::app) fn resolve_owned_profile(
     Some((name.clone(), dir.clone()))
 }
 
+pub(in crate::app) fn mo2_read_only() -> bool {
+    crate::app::mods_warning::mo2_start(fnv_install::mo2::usvfs_loaded(), std::env::args_os().skip(1))
+}
+
+pub(in crate::app) fn profile_launch_plan(
+    home: &EngineHome,
+    profile_pick: Option<&str>,
+    profile_choices: &[(String, PathBuf)],
+    mo2: bool,
+) -> (Option<(String, PathBuf)>, Vec<PathBuf>, Vec<String>) {
+    if let Some((name, dir)) = resolve_owned_profile(home, profile_pick, profile_choices, mo2) {
+        if let Ok(text) = fs::read_to_string(dir.join("modlist.txt")) {
+            let layers = mod_layers_from_modlist(&home.mods(), &text);
+            let args = vec!["--profile".into(), name.clone()];
+            return (Some((name, dir)), layers, args);
+        }
+    }
+    (None, fnv_install::plugins::mod_content_layers(&home.mods()), Vec::new())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -127,6 +147,63 @@ mod tests {
         let path = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
         std::fs::create_dir(&path).unwrap();
         path
+    }
+
+    fn launch_home() -> EngineHome {
+        let home = EngineHome::new(test_dir());
+        let dir = home.root.join("profiles/MyProfile");
+        fs::create_dir_all(&dir).unwrap();
+        fs::create_dir_all(home.mods().join("OldMod")).unwrap();
+        fs::create_dir_all(home.mods().join("ProfileMod")).unwrap();
+        fs::write(home.root.join("mod-order.txt"), "+OldMod\n-ProfileMod\n").unwrap();
+        fs::write(dir.join("modlist.txt"), "-OldMod\n+ProfileMod\n").unwrap();
+        home
+    }
+
+    #[test]
+    fn profile_launch_plan_uses_profile_modlist_even_when_home_mod_order_differs() {
+        let home = launch_home();
+        let dir = home.root.join("profiles/MyProfile");
+        let choices = [("MyProfile".into(), dir.clone())];
+        let (owned, layers, extra) = profile_launch_plan(&home, Some("MyProfile"), &choices, false);
+        assert_eq!(owned, Some(("MyProfile".into(), dir)));
+        assert_eq!(layers, [home.mods().join("ProfileMod")]);
+        assert_eq!(extra, ["--profile", "MyProfile"]);
+        fs::remove_dir_all(home.root).unwrap();
+    }
+
+    #[test]
+    fn profile_launch_plan_omits_profile_and_uses_home_when_mo2_or_none() {
+        let home = launch_home();
+        let choices = [("MyProfile".into(), home.root.join("profiles/MyProfile"))];
+        for (pick, mo2) in [(Some("MyProfile"), true), (None, false)] {
+            assert_eq!(
+                profile_launch_plan(&home, pick, &choices, mo2),
+                (None, vec![home.mods().join("OldMod")], vec![])
+            );
+        }
+        fs::remove_dir_all(home.root).unwrap();
+    }
+
+    #[test]
+    fn profile_extra_args_counted_by_windows_command_line_check() {
+        use crate::launch::{WINDOWS_COMMAND_LINE_MAX, check_command_line, command_line_units};
+        let home = launch_home();
+        let choices = [("MyProfile".into(), home.root.join("profiles/MyProfile"))];
+        let (_, layers, extra) = profile_launch_plan(&home, Some("MyProfile"), &choices, false);
+        let exe = Path::new("test.exe");
+        let mut args = crate::launch::Start::MainMenu.args();
+        args.push(String::new());
+        let padding = WINDOWS_COMMAND_LINE_MAX - command_line_units(exe, &args, &layers);
+        args.last_mut().unwrap().push_str(&"x".repeat(padding));
+        let baseline = command_line_units(exe, &args, &layers);
+        assert_eq!(baseline, 32_767);
+        check_command_line(exe, &args, &layers, true).unwrap();
+        args.extend(extra);
+        let units = |s: &str| s.encode_utf16().count() + 3;
+        assert_eq!(command_line_units(exe, &args, &layers), baseline + units("--profile") + units("MyProfile"));
+        assert!(check_command_line(exe, &args, &layers, true).is_err());
+        fs::remove_dir_all(home.root).unwrap();
     }
 
     #[test]
