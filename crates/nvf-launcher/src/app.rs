@@ -558,6 +558,9 @@ pub struct App {
     plugin_selected: HashSet<String>,
     /// Session-local composable filter state for the Mods list (`#7235` M4).
     mod_filters: mods::ModFilters,
+    /// Cached per-mod extra content flags (`has_hidden`, `has_archive`, `redundant`).
+    mod_extras_cache: HashMap<String, mods::RowFilterExtras>,
+    mod_extras_key: Option<(u64, u64)>,
     /// Play is asking because the mod list or the load order is unsaved.
     play_dirty_ask: bool,
     /// Set when Add profile would replace a profile that already has a mod list.
@@ -1233,6 +1236,8 @@ impl App {
             mod_selected: crate::mod_select::ModSelection::default(),
             plugin_selected: HashSet::new(),
             mod_filters: mods::ModFilters::default(),
+            mod_extras_cache: HashMap::new(),
+            mod_extras_key: None,
             play_dirty_ask: false,
             profile_replace: None,
             separator_at: None,

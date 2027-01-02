@@ -33,6 +33,13 @@ impl App {
         if ui.is_enabled() && ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::F)) {
             self.find_focus = true;
         }
+        if ui.is_enabled()
+            && !ui.ctx().egui_wants_keyboard_input()
+            && !self.jobs.is_scanning()
+            && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::F5))
+        {
+            self.rescan_mods();
+        }
         self.mods_toolbar(ui);
         self.jobs.render_progress_strip(ui);
         self.install_warn_row(ui);

@@ -11,8 +11,65 @@ use eframe::egui::{self, RichText};
 use fnv_install::mod_order::ModLine;
 use nvf_settings_layout::mod_runtime::CompatStatus;
 
+use crate::app::Clash;
 use crate::mods_table::ModRowSummary;
 use crate::theme;
+
+/// Extra per-mod content flags derived from cached scan files and clashes (rebuilt only on
+/// `(mod_mutation_gen, notes_gen)` change).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(in crate::app) struct RowFilterExtras {
+    pub has_hidden: bool,
+    pub has_archive: bool,
+    pub redundant: bool,
+}
+
+/// Computes `.mohidden`, `.bsa`/`.ba2`, and 100%-overwritten (`redundant`) flags from cached
+/// loose files and clashes.
+pub(in crate::app) fn compute_row_extras(files: &[String], clashes: &[Clash]) -> RowFilterExtras {
+    let mut has_hidden = false;
+    let mut has_archive = false;
+    let mut active_files: std::collections::HashSet<String> = std::collections::HashSet::new();
+
+    for f in files {
+        let norm = f.replace('\\', "/");
+        if norm.split('/').any(|seg| {
+            let b = seg.as_bytes();
+            b.len() > 9 && b[b.len() - 9..].eq_ignore_ascii_case(b".mohidden")
+        }) {
+            has_hidden = true;
+            continue;
+        }
+        let lower = norm.to_ascii_lowercase();
+        if lower == "meta.ini" {
+            continue;
+        }
+        if lower.ends_with(".bsa") || lower.ends_with(".ba2") {
+            has_archive = true;
+        }
+        active_files.insert(lower);
+    }
+
+    let redundant = if active_files.is_empty() {
+        false
+    } else {
+        let mut beaten: std::collections::HashSet<String> = std::collections::HashSet::new();
+        for c in clashes {
+            if !c.wins {
+                for f in &c.files {
+                    beaten.insert(f.replace('\\', "/").to_ascii_lowercase());
+                }
+            }
+        }
+        !beaten.is_empty() && active_files.iter().all(|f| beaten.contains(f))
+    };
+
+    RowFilterExtras {
+        has_hidden,
+        has_archive,
+        redundant,
+    }
+}
 
 /// Enabled / disabled state filter.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -27,17 +84,42 @@ pub(in crate::app) enum StateFilter {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(in crate::app) struct ContentFlags {
     pub has_plugin: bool,
+    pub has_archive: bool,
+    pub has_hidden: bool,
+    pub has_note: bool,
     pub conflicts: bool,
+    pub winning: bool,
+    pub losing: bool,
+    pub redundant: bool,
+    pub no_conflicts: bool,
     pub missing_folder: bool,
 }
 
 impl ContentFlags {
     pub(in crate::app) fn any(self) -> bool {
-        self.has_plugin || self.conflicts || self.missing_folder
+        self.has_plugin
+            || self.has_archive
+            || self.has_hidden
+            || self.has_note
+            || self.conflicts
+            || self.winning
+            || self.losing
+            || self.redundant
+            || self.no_conflicts
+            || self.missing_folder
     }
 
     pub(in crate::app) fn count(self) -> usize {
-        usize::from(self.has_plugin) + usize::from(self.conflicts) + usize::from(self.missing_folder)
+        usize::from(self.has_plugin)
+            + usize::from(self.has_archive)
+            + usize::from(self.has_hidden)
+            + usize::from(self.has_note)
+            + usize::from(self.conflicts)
+            + usize::from(self.winning)
+            + usize::from(self.losing)
+            + usize::from(self.redundant)
+            + usize::from(self.no_conflicts)
+            + usize::from(self.missing_folder)
     }
 }
 
@@ -104,6 +186,7 @@ impl ModFilters {
     /// Evaluates search text + all active filter groups for one row.
     ///
     /// Separators stay visible only when neither search nor any filter group is active.
+    #[allow(clippy::too_many_arguments)]
     pub(in crate::app) fn matches(
         &self,
         query_lower: &str,
@@ -112,6 +195,7 @@ impl ModFilters {
         note: &str,
         row_tags: &[String],
         compat_status: Option<CompatStatus>,
+        extras: RowFilterExtras,
     ) -> bool {
         let has_query = !query_lower.is_empty();
         if row.separator {
@@ -123,7 +207,7 @@ impl ModFilters {
         if !self.matches_state(row) {
             return false;
         }
-        if !self.matches_content(summary) {
+        if !self.matches_content(summary, note, extras) {
             return false;
         }
         if !self.matches_compat(compat_status.unwrap_or(CompatStatus::Untested)) {
@@ -143,12 +227,19 @@ impl ModFilters {
         }
     }
 
-    fn matches_content(&self, summary: &ModRowSummary) -> bool {
+    fn matches_content(&self, summary: &ModRowSummary, note: &str, extras: RowFilterExtras) -> bool {
         if !self.content.any() {
             return true;
         }
         (self.content.has_plugin && summary.plugin_count > 0)
+            || (self.content.has_archive && extras.has_archive)
+            || (self.content.has_hidden && extras.has_hidden)
+            || (self.content.has_note && !note.trim().is_empty())
             || (self.content.conflicts && (summary.clash_counts.0 + summary.clash_counts.1) > 0)
+            || (self.content.winning && summary.clash_counts.0 > 0)
+            || (self.content.losing && summary.clash_counts.1 > 0)
+            || (self.content.redundant && extras.redundant)
+            || (self.content.no_conflicts && summary.clash_counts == (0, 0))
             || (self.content.missing_folder && summary.missing_folder)
     }
 
@@ -168,6 +259,7 @@ impl ModFilters {
 
     /// Clears only the search text / filter groups hiding `row`, returning a brief human-readable
     /// note describing what was cleared (or `None` if nothing conflicted).
+    #[allow(clippy::too_many_arguments)]
     pub(in crate::app) fn clear_conflicting_for(
         &mut self,
         search: &mut String,
@@ -176,6 +268,7 @@ impl ModFilters {
         note: &str,
         row_tags: &[String],
         compat_status: Option<CompatStatus>,
+        extras: RowFilterExtras,
     ) -> Option<String> {
         let mut cleared: Vec<&'static str> = Vec::new();
         let query_lower = search.trim().to_ascii_lowercase();
@@ -187,7 +280,7 @@ impl ModFilters {
             self.state = StateFilter::All;
             cleared.push("State");
         }
-        if !self.matches_content(summary) {
+        if !self.matches_content(summary, note, extras) {
             self.content = ContentFlags::default();
             cleared.push("Content");
         }
@@ -246,7 +339,14 @@ pub(in crate::app) fn render_filter_toolbar(
             ui.separator();
             ui.label(RichText::new("Content").small().color(theme::p().accent_text));
             ui.checkbox(&mut filters.content.has_plugin, "Has plugin");
-            ui.checkbox(&mut filters.content.conflicts, "Conflicts");
+            ui.checkbox(&mut filters.content.has_archive, "Has BSA/BA2 archive");
+            ui.checkbox(&mut filters.content.has_hidden, "Has hidden files (.mohidden)");
+            ui.checkbox(&mut filters.content.has_note, "Has note");
+            ui.checkbox(&mut filters.content.conflicts, "Any conflict");
+            ui.checkbox(&mut filters.content.winning, "Winning conflicts");
+            ui.checkbox(&mut filters.content.losing, "Losing conflicts");
+            ui.checkbox(&mut filters.content.redundant, "Redundant (100% overwritten)");
+            ui.checkbox(&mut filters.content.no_conflicts, "No conflicts");
             ui.checkbox(&mut filters.content.missing_folder, "Missing folder");
             ui.separator();
             ui.label(RichText::new("Compat").small().color(theme::p().accent_text));
@@ -303,8 +403,29 @@ pub(in crate::app) fn render_filter_toolbar(
             if filters.content.has_plugin && ui.add(theme::button(theme::Kind::Regular, "Has plugin ×")).clicked() {
                 filters.content.has_plugin = false;
             }
+            if filters.content.has_archive && ui.add(theme::button(theme::Kind::Regular, "Has archive ×")).clicked() {
+                filters.content.has_archive = false;
+            }
+            if filters.content.has_hidden && ui.add(theme::button(theme::Kind::Regular, "Hidden files ×")).clicked() {
+                filters.content.has_hidden = false;
+            }
+            if filters.content.has_note && ui.add(theme::button(theme::Kind::Regular, "Has note ×")).clicked() {
+                filters.content.has_note = false;
+            }
             if filters.content.conflicts && ui.add(theme::button(theme::Kind::Regular, "Conflicts ×")).clicked() {
                 filters.content.conflicts = false;
+            }
+            if filters.content.winning && ui.add(theme::button(theme::Kind::Regular, "Winning ×")).clicked() {
+                filters.content.winning = false;
+            }
+            if filters.content.losing && ui.add(theme::button(theme::Kind::Regular, "Losing ×")).clicked() {
+                filters.content.losing = false;
+            }
+            if filters.content.redundant && ui.add(theme::button(theme::Kind::Regular, "Redundant ×")).clicked() {
+                filters.content.redundant = false;
+            }
+            if filters.content.no_conflicts && ui.add(theme::button(theme::Kind::Regular, "No conflicts ×")).clicked() {
+                filters.content.no_conflicts = false;
             }
             if filters.content.missing_folder && ui.add(theme::button(theme::Kind::Regular, "Missing ×")).clicked() {
                 filters.content.missing_folder = false;
@@ -377,11 +498,11 @@ mod tests {
         let s = summary("data", "ui, hud", (0, 0), 1, "Out of scope", "d3d9.dll injector");
         let tags = vec!["ui".to_string()];
 
-        assert!(f.matches("", &row("MyMod", true), &s, "", &tags, Some(CompatStatus::OutOfScope)));
-        assert!(f.matches("", &row("MyMod", true), &s, "", &tags, Some(CompatStatus::Verified)));
-        assert!(!f.matches("", &row("MyMod", false), &s, "", &tags, Some(CompatStatus::OutOfScope)), "Off fails State=On");
-        assert!(!f.matches("", &row("MyMod", true), &s, "", &tags, Some(CompatStatus::Untested)), "Untested fails Compat");
-        assert!(!f.matches("", &row("MyMod", true), &s, "", &["meshes".into()], Some(CompatStatus::OutOfScope)), "Tag mismatch fails Tags");
+        assert!(f.matches("", &row("MyMod", true), &s, "", &tags, Some(CompatStatus::OutOfScope), RowFilterExtras::default()));
+        assert!(f.matches("", &row("MyMod", true), &s, "", &tags, Some(CompatStatus::Verified), RowFilterExtras::default()));
+        assert!(!f.matches("", &row("MyMod", false), &s, "", &tags, Some(CompatStatus::OutOfScope), RowFilterExtras::default()), "Off fails State=On");
+        assert!(!f.matches("", &row("MyMod", true), &s, "", &tags, Some(CompatStatus::Untested), RowFilterExtras::default()), "Untested fails Compat");
+        assert!(!f.matches("", &row("MyMod", true), &s, "", &["meshes".into()], Some(CompatStatus::OutOfScope), RowFilterExtras::default()), "Tag mismatch fails Tags");
 
         f.clear();
         assert!(!f.is_active());
@@ -391,9 +512,9 @@ mod tests {
     fn search_matches_compat_badge_and_summary_text() {
         let f = ModFilters::default();
         let s = summary("data", "", (0, 0), 0, "Overlaps Flashlight", "BetterFlashlightNVSE.ini d3d9");
-        assert!(f.matches("flashlight", &row("ModX", true), &s, "", &[], Some(CompatStatus::Overlaps)));
-        assert!(f.matches("d3d9", &row("ModX", true), &s, "", &[], Some(CompatStatus::Overlaps)));
-        assert!(!f.matches("missing", &row("ModX", true), &s, "", &[], Some(CompatStatus::Overlaps)));
+        assert!(f.matches("flashlight", &row("ModX", true), &s, "", &[], Some(CompatStatus::Overlaps), RowFilterExtras::default()));
+        assert!(f.matches("d3d9", &row("ModX", true), &s, "", &[], Some(CompatStatus::Overlaps), RowFilterExtras::default()));
+        assert!(!f.matches("missing", &row("ModX", true), &s, "", &[], Some(CompatStatus::Overlaps), RowFilterExtras::default()));
     }
 
     #[test]
@@ -407,7 +528,7 @@ mod tests {
         let mut search = "other".to_string();
         let s = summary("data", "ui", (0, 0), 1, "Missing (2)", "FooFunc");
         let note = f
-            .clear_conflicting_for(&mut search, &row("Target", true), &s, "", &["ui".into()], Some(CompatStatus::ScriptIssues))
+            .clear_conflicting_for(&mut search, &row("Target", true), &s, "", &["ui".into()], Some(CompatStatus::ScriptIssues), RowFilterExtras::default())
             .expect("should report cleared groups");
 
         assert!(search.is_empty());
@@ -416,5 +537,42 @@ mod tests {
         // Non-conflicting Tags filter stays intact!
         assert!(f.tags.contains("ui"));
         assert!(note.contains("search") && note.contains("State") && note.contains("Compat"));
+    }
+
+    #[test]
+    fn compute_row_extras_detects_redundant_hidden_and_archives() {
+        let files = vec![
+            "meta.ini".into(),
+            "textures/a.dds".into(),
+            "meshes/b.nif".into(),
+            "meshes/old.nif.mohidden".into(),
+            "Mod.bsa".into(),
+        ];
+        let partial = vec![Clash {
+            other: "Winner".into(),
+            files: vec!["textures/a.dds".into()],
+            wins: false,
+        }];
+        let ex1 = compute_row_extras(&files, &partial);
+        assert!(ex1.has_hidden);
+        assert!(ex1.has_archive);
+        assert!(!ex1.redundant);
+
+        let total = vec![Clash {
+            other: "Winner".into(),
+            files: vec!["textures/a.dds".into(), "meshes/b.nif".into(), "Mod.bsa".into()],
+            wins: false,
+        }];
+        let ex2 = compute_row_extras(&files, &total);
+        assert!(ex2.redundant);
+
+        // Redundant filter matches ex2 and not ex1
+        let f = ModFilters {
+            content: ContentFlags { redundant: true, ..Default::default() },
+            ..Default::default()
+        };
+        let s = summary("data", "", (0, 1), 0, "", "");
+        assert!(f.matches("", &row("M", true), &s, "", &[], None, ex2));
+        assert!(!f.matches("", &row("M", true), &s, "", &[], None, ex1));
     }
 }

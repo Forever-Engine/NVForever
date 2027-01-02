@@ -131,6 +131,24 @@ pub(in crate::app) fn move_target(from: usize, gap: usize) -> usize {
 
 
 impl App {
+    pub(in crate::app) fn ensure_row_extras_cache(&mut self) {
+        let key = (self.mod_mutation_gen, self.notes_gen);
+        if self.mod_extras_key == Some(key) {
+            return;
+        }
+        self.mod_extras_cache.clear();
+        for row in &self.mod_rows {
+            if row.separator {
+                continue;
+            }
+            let files = self.folder_files.get(&row.name).map(Vec::as_slice).unwrap_or(&[]);
+            let clashes = self.clashes.get(&row.name).map(Vec::as_slice).unwrap_or(&[]);
+            self.mod_extras_cache
+                .insert(row.name.clone(), super::compute_row_extras(files, clashes));
+        }
+        self.mod_extras_key = Some(key);
+    }
+
     /// Rebuilds the O(N) [`ModRowCache`] whenever rows, scan results, tags, or compat data changed.
     pub(in crate::app) fn ensure_row_cache(&mut self) {
         if !self.row_cache_dirty && self.mod_row_cache.rows.len() == self.mod_rows.len() {
@@ -186,10 +204,12 @@ impl App {
             }
         }
         self.ensure_row_cache();
+        self.ensure_row_extras_cache();
         let summary = &self.mod_row_cache.rows[target_idx];
         let note_text = self.mod_notes.get(&actual_name).map(String::as_str).unwrap_or("");
         let row_tags = self.mod_tags.get(&actual_name.to_ascii_lowercase()).map(Vec::as_slice).unwrap_or(&[]);
         let compat_status = self.mod_compat.get(&actual_name).map(|a| a.status);
+        let extras = self.mod_extras_cache.get(&actual_name).copied().unwrap_or_default();
         if let Some(cleared) = self.mod_filters.clear_conflicting_for(
             &mut self.mod_find,
             &self.mod_rows[target_idx],
@@ -197,6 +217,7 @@ impl App {
             note_text,
             row_tags,
             compat_status,
+            extras,
         ) {
             self.message = Some((cleared, false));
         }
@@ -246,13 +267,15 @@ impl App {
         let filtering = !mod_find.is_empty() || self.mod_filters.is_active();
         let allow_drag = !filtering && crate::mods_table::allows_drag(self.mod_table.sort);
 
+        self.ensure_row_extras_cache();
         // Build visible & view-sorted indices without ever mutating canonical `self.mod_rows`.
         let visible = crate::mods_table::visible_indices(&self.mod_rows, filtering, |i, row| {
             let summary = self.mod_row_cache.rows.get(i).cloned().unwrap_or_default();
             let note = self.mod_notes.get(&row.name).map(String::as_str).unwrap_or("");
             let row_tags = self.mod_tags.get(&row.name.to_ascii_lowercase()).map(Vec::as_slice).unwrap_or(&[]);
             let compat_status = self.mod_compat.get(&row.name).map(|a| a.status);
-            self.mod_filters.matches(&mod_find, row, &summary, note, row_tags, compat_status)
+            let extras = self.mod_extras_cache.get(&row.name).copied().unwrap_or_default();
+            self.mod_filters.matches(&mod_find, row, &summary, note, row_tags, compat_status, extras)
         });
         let display_indices = crate::mods_table::display_order(&self.mod_rows, &self.mod_row_cache, &visible, self.mod_table.sort);
         let jump_pos = self.mod_jump_target.take().and_then(|target| {
