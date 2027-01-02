@@ -2,7 +2,9 @@
 //! launcher window gets focus back (#8196). The scan reads files and changes nothing; the page
 //! takes its result on the UI thread, so the list on screen stays until the new one is ready.
 
-use super::{clash_notes, conflict_counts, data_plugin_files, loose_plugin_files, mod_file_keys_cancellable, top_level_names, App, Clash, ModRow, Page};
+use super::{clash_notes, conflict_counts, data_plugin_files, loose_plugin_files, mod_file_keys_with_completeness, top_level_names, App, Clash, ModRow, Page};
+#[cfg(test)]
+use super::mod_file_keys_cancellable;
 use crate::mod_select::ModSelection;
 use fnv_install::{guard_write, plugins, write_whole, EngineHome, GameInstall};
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -80,6 +82,7 @@ const AUTO_RETRY_PAUSE: Duration = Duration::from_secs(1);
 /// What one mod folder holds.
 pub(crate) struct Folder {
     pub files: Vec<String>,
+    pub files_complete: bool,
     pub top_level: Vec<String>,
     pub kind: &'static str,
     pub note: String,
@@ -220,6 +223,7 @@ pub(crate) fn scan_with_progress_and_rows(
                     name,
                     Folder {
                         files: Vec::new(),
+                        files_complete: false,
                         top_level: Vec::new(),
                         kind: "",
                         note: String::new(),
@@ -230,13 +234,13 @@ pub(crate) fn scan_with_progress_and_rows(
                 continue;
             }
         };
-        let Read { files, top_level, kind, note, source, listed, stamps, plugin_paths } = read;
+        let Read { files, files_complete, top_level, kind, note, source, listed, stamps, plugin_paths } = read;
         for plug in &listed {
             seen_present.insert(plug.clone());
         }
         folder_plugin_paths.insert(key, plugin_paths);
-        add(&|h| (&name, &files, &top_level, kind, &note, &source, &listed, &stamps).hash(h));
-        out.folders.insert(name, Folder { files, top_level, kind, note, source, plugins: listed });
+        add(&|h| (&name, &files, files_complete, &top_level, kind, &note, &source, &listed, &stamps).hash(h));
+        out.folders.insert(name, Folder { files, files_complete, top_level, kind, note, source, plugins: listed });
     }
     if let Some(p) = progress {
         if p.is_cancelled() {
@@ -362,6 +366,7 @@ fn resolve_precomputed_sources(
 #[derive(Debug, PartialEq)]
 struct Read {
     files: Vec<String>,
+    files_complete: bool,
     top_level: Vec<String>,
     kind: &'static str,
     note: String,
@@ -400,7 +405,7 @@ fn read_folder_cancellable(home: &EngineHome, mods: &std::path::Path, name: &str
             FolderRead::Unreadable
         };
     }
-    let files = mod_file_keys_cancellable(&folder, cancel);
+    let (files, files_complete) = mod_file_keys_with_completeness(&folder, cancel);
     if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
         return FolderRead::Unreadable;
     }
@@ -413,7 +418,7 @@ fn read_folder_cancellable(home: &EngineHome, mods: &std::path::Path, name: &str
     stamped.sort();
     let (listed, stamps) = stamped.into_iter().unzip();
     plugin_paths.sort_by_key(|(_, path)| path.components().count());
-    FolderRead::Ok(Read { files, top_level, kind, note, source, listed, stamps, plugin_paths })
+    FolderRead::Ok(Read { files, files_complete, top_level, kind, note, source, listed, stamps, plugin_paths })
 }
 
 #[cfg(test)]
@@ -512,6 +517,7 @@ impl App {
         self.plugin_home.clear();
         self.folder_counts.clear();
         self.folder_files.clear();
+        self.folder_complete.clear();
         self.folder_top_level.clear();
         self.folder_warnings.clear();
         self.folder_types.clear();
@@ -562,6 +568,9 @@ impl App {
             self.row_plugins.insert(row.name.clone(), f.plugins.iter().map(|n| n.to_ascii_lowercase()).collect());
             self.folder_warnings.insert(row.name.clone(), crate::modlist::folder_kind(&f.files));
             self.folder_files.insert(row.name.clone(), f.files);
+            if f.files_complete {
+                self.folder_complete.insert(row.name.clone());
+            }
             self.folder_top_level.insert(row.name.clone(), f.top_level);
             for name in &f.plugins {
                 let key = name.to_ascii_lowercase();

@@ -412,6 +412,8 @@ pub struct App {
     folder_counts: HashMap<String, usize>,
     /// Loose files and plugins in each mod, relative to its Data folder when it has one.
     folder_files: HashMap<String, Vec<String>>,
+    /// Mods whose last folder scan walked the entire tree without hitting limits, links, or read errors.
+    folder_complete: HashSet<String>,
     /// Top-level entry names inside each mod folder (for DLL/exe detection & folder classification).
     folder_top_level: HashMap<String, Vec<String>>,
     /// Precomputed folder warning (`""`, `"empty"`, or `"no-game-files"`) from the last scan.
@@ -1165,6 +1167,7 @@ impl App {
             plugin_sort: PluginSort::Load,
             folder_counts: HashMap::new(),
             folder_files: HashMap::new(),
+            folder_complete: HashSet::new(),
             folder_top_level: HashMap::new(),
             folder_warnings: HashMap::new(),
             cached_overlaps: Vec::new(),
@@ -2980,35 +2983,58 @@ pub(crate) fn mod_file_keys(folder: &Path) -> Vec<String> {
 }
 
 pub(crate) fn mod_file_keys_cancellable(folder: &Path, cancel: Option<&std::sync::atomic::AtomicBool>) -> Vec<String> {
+    mod_file_keys_with_completeness(folder, cancel).0
+}
+
+pub(crate) fn mod_file_keys_with_completeness(
+    folder: &Path,
+    cancel: Option<&std::sync::atomic::AtomicBool>,
+) -> (Vec<String>, bool) {
     let root = if folder.join("Data").is_dir() { folder.join("Data") } else { folder.to_path_buf() };
     let mut out = Vec::new();
     let mut stack = vec![(root.clone(), 0usize)];
     let mut visited = 0usize;
+    let mut complete = true;
     while let Some((dir, depth)) = stack.pop() {
         if depth > MAX_MOD_WALK_DEPTH || visited >= MAX_MOD_WALK_ENTRIES {
+            complete = false;
             continue;
         }
         if cancel.is_some_and(|c| c.load(std::sync::atomic::Ordering::Relaxed)) {
-            return Vec::new();
+            return (Vec::new(), false);
         }
-        let Ok(rd) = std::fs::read_dir(&dir) else { continue };
-        for entry in rd.flatten() {
+        let Ok(rd) = std::fs::read_dir(&dir) else {
+            complete = false;
+            continue;
+        };
+        for entry in rd {
+            let Ok(entry) = entry else {
+                complete = false;
+                continue;
+            };
             visited += 1;
             if visited.is_multiple_of(256) && cancel.is_some_and(|c| c.load(std::sync::atomic::Ordering::Relaxed)) {
-                return Vec::new();
+                return (Vec::new(), false);
             }
             if visited > MAX_MOD_WALK_ENTRIES {
+                complete = false;
                 break;
             }
             // The type comes with the listing: one question to the disk per entry, not two.
-            let Ok(kind) = entry.file_type() else { continue };
+            let Ok(kind) = entry.file_type() else {
+                complete = false;
+                continue;
+            };
             if kind.is_symlink() {
+                complete = false;
                 continue;
             }
             let path = entry.path();
             if kind.is_dir() {
                 if depth < MAX_MOD_WALK_DEPTH {
                     stack.push((path, depth + 1));
+                } else {
+                    complete = false;
                 }
                 continue;
             }
@@ -3024,7 +3050,7 @@ pub(crate) fn mod_file_keys_cancellable(folder: &Path, cancel: Option<&std::sync
     }
     out.sort();
     out.dedup();
-    out
+    (out, complete)
 }
 
 

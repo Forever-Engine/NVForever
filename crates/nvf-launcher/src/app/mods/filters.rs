@@ -22,11 +22,18 @@ pub(in crate::app) struct RowFilterExtras {
     pub has_hidden: bool,
     pub has_archive: bool,
     pub redundant: bool,
+    /// True when the row's folder was successfully scanned (not missing/unreadable).
+    pub scanned: bool,
 }
 
 /// Computes `.mohidden`, `.bsa`/`.ba2`, and 100%-overwritten (`redundant`) flags from cached
-/// loose files and clashes.
-pub(in crate::app) fn compute_row_extras(files: &[String], clashes: &[Clash]) -> RowFilterExtras {
+/// loose files and clashes. `complete` must be true for a mod to be marked `redundant`.
+pub(in crate::app) fn compute_row_extras(
+    files: &[String],
+    clashes: &[Clash],
+    scanned: bool,
+    complete: bool,
+) -> RowFilterExtras {
     let mut has_hidden = false;
     let mut has_archive = false;
     let mut active_files: std::collections::HashSet<String> = std::collections::HashSet::new();
@@ -35,7 +42,7 @@ pub(in crate::app) fn compute_row_extras(files: &[String], clashes: &[Clash]) ->
         let norm = f.replace('\\', "/");
         if norm.split('/').any(|seg| {
             let b = seg.as_bytes();
-            b.len() > 9 && b[b.len() - 9..].eq_ignore_ascii_case(b".mohidden")
+            b.len() >= 9 && b[b.len() - 9..].eq_ignore_ascii_case(b".mohidden")
         }) {
             has_hidden = true;
             continue;
@@ -50,7 +57,7 @@ pub(in crate::app) fn compute_row_extras(files: &[String], clashes: &[Clash]) ->
         active_files.insert(lower);
     }
 
-    let redundant = if active_files.is_empty() {
+    let redundant = if !complete || active_files.is_empty() {
         false
     } else {
         let mut beaten: std::collections::HashSet<String> = std::collections::HashSet::new();
@@ -68,6 +75,7 @@ pub(in crate::app) fn compute_row_extras(files: &[String], clashes: &[Clash]) ->
         has_hidden,
         has_archive,
         redundant,
+        scanned,
     }
 }
 
@@ -207,7 +215,7 @@ impl ModFilters {
         if !self.matches_state(row) {
             return false;
         }
-        if !self.matches_content(summary, note, extras) {
+        if !self.matches_content(row, summary, note, extras) {
             return false;
         }
         if !self.matches_compat(compat_status.unwrap_or(CompatStatus::Untested)) {
@@ -227,7 +235,7 @@ impl ModFilters {
         }
     }
 
-    fn matches_content(&self, summary: &ModRowSummary, note: &str, extras: RowFilterExtras) -> bool {
+    fn matches_content(&self, row: &ModLine, summary: &ModRowSummary, note: &str, extras: RowFilterExtras) -> bool {
         if !self.content.any() {
             return true;
         }
@@ -239,7 +247,11 @@ impl ModFilters {
             || (self.content.winning && summary.clash_counts.0 > 0)
             || (self.content.losing && summary.clash_counts.1 > 0)
             || (self.content.redundant && extras.redundant)
-            || (self.content.no_conflicts && summary.clash_counts == (0, 0))
+            || (self.content.no_conflicts
+                && row.on
+                && !summary.missing_folder
+                && extras.scanned
+                && summary.clash_counts == (0, 0))
             || (self.content.missing_folder && summary.missing_folder)
     }
 
@@ -280,7 +292,7 @@ impl ModFilters {
             self.state = StateFilter::All;
             cleared.push("State");
         }
-        if !self.matches_content(summary, note, extras) {
+        if !self.matches_content(row, summary, note, extras) {
             self.content = ContentFlags::default();
             cleared.push("Content");
         }
@@ -553,7 +565,7 @@ mod tests {
             files: vec!["textures/a.dds".into()],
             wins: false,
         }];
-        let ex1 = compute_row_extras(&files, &partial);
+        let ex1 = compute_row_extras(&files, &partial, true, true);
         assert!(ex1.has_hidden);
         assert!(ex1.has_archive);
         assert!(!ex1.redundant);
@@ -563,8 +575,14 @@ mod tests {
             files: vec!["textures/a.dds".into(), "meshes/b.nif".into(), "Mod.bsa".into()],
             wins: false,
         }];
-        let ex2 = compute_row_extras(&files, &total);
+        let ex2 = compute_row_extras(&files, &total, true, true);
         assert!(ex2.redundant);
+        // Incomplete scan must never mark a mod redundant.
+        let ex_incomplete = compute_row_extras(&files, &total, true, false);
+        assert!(!ex_incomplete.redundant);
+        // Exact `.mohidden` segment counts as hidden.
+        let ex_exact = compute_row_extras(&[".mohidden".into()], &[], true, true);
+        assert!(ex_exact.has_hidden);
 
         // Redundant filter matches ex2 and not ex1
         let f = ModFilters {
@@ -574,5 +592,16 @@ mod tests {
         let s = summary("data", "", (0, 1), 0, "", "");
         assert!(f.matches("", &row("M", true), &s, "", &[], None, ex2));
         assert!(!f.matches("", &row("M", true), &s, "", &[], None, ex1));
+
+        // NoConflicts requires enabled, scanned, non-missing row.
+        let f_nc = ModFilters {
+            content: ContentFlags { no_conflicts: true, ..Default::default() },
+            ..Default::default()
+        };
+        let s_clean = summary("data", "", (0, 0), 0, "", "");
+        let scanned_ex = RowFilterExtras { scanned: true, ..Default::default() };
+        assert!(f_nc.matches("", &row("M", true), &s_clean, "", &[], None, scanned_ex));
+        assert!(!f_nc.matches("", &row("M", false), &s_clean, "", &[], None, scanned_ex));
+        assert!(!f_nc.matches("", &row("M", true), &s_clean, "", &[], None, RowFilterExtras::default()));
     }
 }

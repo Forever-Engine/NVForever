@@ -35,6 +35,7 @@ impl App {
         }
         if ui.is_enabled()
             && !ui.ctx().egui_wants_keyboard_input()
+            && ui.ctx().top_layer_id() == Some(ui.layer_id())
             && !self.jobs.is_scanning()
             && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::F5))
         {

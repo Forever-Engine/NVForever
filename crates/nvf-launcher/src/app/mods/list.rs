@@ -141,10 +141,12 @@ impl App {
             if row.separator {
                 continue;
             }
+            let scanned = self.folder_files.contains_key(&row.name) && !self.mod_missing.contains(&row.name.to_ascii_lowercase());
+            let complete = self.folder_complete.contains(&row.name);
             let files = self.folder_files.get(&row.name).map(Vec::as_slice).unwrap_or(&[]);
             let clashes = self.clashes.get(&row.name).map(Vec::as_slice).unwrap_or(&[]);
             self.mod_extras_cache
-                .insert(row.name.clone(), super::compute_row_extras(files, clashes));
+                .insert(row.name.clone(), super::compute_row_extras(files, clashes, scanned, complete));
         }
         self.mod_extras_key = Some(key);
     }
