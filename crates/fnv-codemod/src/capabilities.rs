@@ -311,6 +311,11 @@ pub const CAPABILITIES: &[CapabilityDescriptor] = &[
         "Open authored modal dialogue scenes with choices and voice lip-sync",
         &["dialogue-v04"],
     ),
+    v04(
+        "world.foliage",
+        "Replace trees, distant tree LOD, shrubs, flora, and grass with custom assets",
+        &["world-foliage"],
+    ),
 ];
 
 /// Whether a permission token belongs to the compiled-Wasm-only 0.4 motion tier.
@@ -471,6 +476,7 @@ const V04_GATED: &[&str] = &[
     "screen-v04",
     "water",
     "coop-players",
+    "world-foliage",
     "events-v04",
 ];
 
@@ -673,6 +679,7 @@ pub(crate) fn import_any_permissions(
             _ => &["anim.rig"],
         },
         "dialogue-v04" => &["dialogue.scene"],
+        "world-foliage" => &["world.foliage"],
         "forms-v04" => &["game.read"],
         "content-v04" | "split-premades-v04" => &["content.define"],
         "second-action-v04" => &["input.bind"],
@@ -798,6 +805,7 @@ mod tests {
                 "net.localhost",
                 "net.http",
                 "dialogue.scene",
+                "world.foliage",
             ]
         );
         let mut unique: Vec<_> = CAPABILITIES.iter().map(|c| c.token).collect();
