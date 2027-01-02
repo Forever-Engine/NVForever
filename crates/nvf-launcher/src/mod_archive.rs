@@ -306,13 +306,45 @@ pub fn place_in(dest: &Path, rel: &Path) -> Result<PathBuf, String> {
     Ok(to)
 }
 
+/// Returns `true` when `name` is a Windows reserved device name (`CON`, `PRN`, `AUX`, `NUL`,
+/// `COM1`–`COM9`, `LPT1`–`LPT9`), case-insensitively, ignoring any extension after the first `.`.
+pub fn is_windows_reserved_name(name: &str) -> bool {
+    let stem = name.split('.').next().unwrap_or("").trim();
+    let upper = stem.to_ascii_uppercase();
+    matches!(
+        upper.as_str(),
+        "CON"
+            | "PRN"
+            | "AUX"
+            | "NUL"
+            | "COM1"
+            | "COM2"
+            | "COM3"
+            | "COM4"
+            | "COM5"
+            | "COM6"
+            | "COM7"
+            | "COM8"
+            | "COM9"
+            | "LPT1"
+            | "LPT2"
+            | "LPT3"
+            | "LPT4"
+            | "LPT5"
+            | "LPT6"
+            | "LPT7"
+            | "LPT8"
+            | "LPT9"
+    )
+}
+
 pub fn clean_name(name: &str) -> Result<String, String> {
     let last = name.split(['/', '\\']).rev().find(|s| !s.is_empty()).unwrap_or("");
     // Control characters go too: a line break in a folder name would split its line in the
     // mod list (`mod-order.txt`, a profile's `modlist.txt`).
     let cleaned: String = last.chars().filter(|c| !c.is_control() && !matches!(c, '<' | '>' | ':' | '"' | '|' | '?' | '*')).collect();
     let cleaned = cleaned.trim().to_string();
-    if cleaned.is_empty() || cleaned.starts_with('.') || cleaned == ".." {
+    if cleaned.is_empty() || cleaned.starts_with('.') || cleaned.ends_with('.') || cleaned == ".." || is_windows_reserved_name(&cleaned) {
         return Err("That name cannot be used.".into());
     }
     Ok(cleaned)
