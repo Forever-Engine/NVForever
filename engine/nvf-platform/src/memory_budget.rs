@@ -51,14 +51,11 @@
 //! of the budget is the blocks, not what is in them: in Goodsprings at 1280x800 the default
 //! blocks held 1,408 MB for 822 MB in use [observed: this machine, `stress sample`'s `gpu
 //! allocated` and `gpu reserved`, 2026-11-16], and the GT 1030's log read 1,430 of its
-//! 1,520 MB at ten minutes. So on a card with less than [`LARGE_BLOCKS_VRAM_MB`] of budget
-//! the small blocks are asked for ([`hints_for`]). The hint is given when the device is
-//! made, before any budget can be read, so the budget is the one **the run before** read,
-//! kept in the cache's `gpu-budget.txt` (a number of MB; the local data folder's
-//! `NVForever\cache` on Windows with the default home, else `<home>\cache`); a first run, which has none,
-//! takes the small blocks [design: a card that turns out large gets the large blocks from
-//! its second run]. `NVF_GPU_BLOCKS=large` or `small` says which instead, and
-//! `NVF_PLAY_TEST_VRAM_MB` counts as the remembered budget.
+//! 1,520 MB at ten minutes. So the small blocks are asked for ([`blocks_for`]), on every
+//! card since #11334 (before, only under 6 GB of budget): on a 12 GB card with a pack of
+//! large textures the process held at most 1,749 MB with small blocks and 2,012 MB with
+//! large ones, for the same 1,590 to 1,598 MB in use at the peak [observed: an RTX 4070,
+//! two stress tours each, 2026-12-30]. `NVF_GPU_BLOCKS=large` asks for the large ones.
 //!
 //! **Told once** [design, #2754]: the first time this process holds over
 //! [`TELL_SHARE`] of the GPU budget the player gets a corner message that the graphics
@@ -148,10 +145,6 @@ pub const PRESSED: KeepLimits = MIN_LIMITS;
 /// The least the scaled limits go to [design].
 const MIN_LIMITS: KeepLimits = KeepLimits { secs: 30.0, max: 128 };
 
-/// A GPU budget under this (or not known yet) takes the allocator's small blocks [design:
-/// the 4 GB card in #2754 reached 0.95 of its budget; a 6 GB card reads a budget under
-/// 6 GB, so this takes it too].
-pub const LARGE_BLOCKS_VRAM_MB: u64 = 6 * 1024;
 /// The share of the GPU budget held at which the player is told, once a run [design:
 /// past the 0.85 that presses the caches, before the 1.0 where allocations may fail].
 pub const TELL_SHARE: f64 = 0.95;
@@ -250,7 +243,7 @@ fn shed_one(world: &mut World) -> Option<Shed> {
     (crate::seams::host().shed_one)(world)
 }
 
-/// Says which blocks to ask for (`large` or `small`), whatever the budget.
+/// Says which blocks to ask for: `large`, else the small ones.
 pub const BLOCKS_ENV: &str = "NVF_GPU_BLOCKS";
 
 /// Which blocks the GPU allocator is asked for.
@@ -262,28 +255,13 @@ pub enum Blocks {
     Small,
 }
 
-/// The blocks for a GPU budget of `vram_mb` (the run before's; `None` on a first run) and
-/// what [`BLOCKS_ENV`] says.
-pub fn hints_for(vram_mb: Option<u64>, said: Option<&str>) -> Blocks {
+/// The blocks for what [`BLOCKS_ENV`] says: small on every card unless it asks for large
+/// ones (#11334).
+pub fn blocks_for(said: Option<&str>) -> Blocks {
     match said.map(str::trim) {
         Some("large") => Blocks::Large,
-        Some("small") => Blocks::Small,
-        _ if vram_mb.is_some_and(|mb| mb >= LARGE_BLOCKS_VRAM_MB) => Blocks::Large,
         _ => Blocks::Small,
     }
-}
-
-/// Where the GPU budget is kept from run to run: in NVForever's cache, which on Windows
-/// with the default home is the local data folder, not Documents (`EngineHome::user`), as
-/// the rest of the cache is (#9225: a Documents folder Windows refused writes to kept it
-/// from being written).
-fn remembered_file() -> Option<std::path::PathBuf> {
-    Some(fnv_install::EngineHome::user()?.cache().join("gpu-budget.txt"))
-}
-
-/// A remembered budget's text: a number of MB over 0.
-fn parse_remembered(text: &str) -> Option<u64> {
-    text.trim().parse::<u64>().ok().filter(|mb| *mb > 0)
 }
 
 /// What the start decided, said in the log once it is up.
@@ -293,33 +271,15 @@ static BLOCKS_AT_START: std::sync::OnceLock<(Blocks, String)> = std::sync::OnceL
 /// once, before the renderer starts.
 pub fn hints_at_start() -> bevy::render::settings::MemoryHints {
     let said = std::env::var(BLOCKS_ENV).ok();
-    let aid = std::env::var("NVF_PLAY_TEST_VRAM_MB").ok().and_then(|v| parse_remembered(&v));
-    let kept = remembered_file().and_then(|f| std::fs::read_to_string(f).ok()).and_then(|t| parse_remembered(&t));
-    let blocks = hints_for(aid.or(kept), said.as_deref());
-    let why = match (said.as_deref().map(str::trim), aid, kept) {
-        (Some(s @ ("large" | "small")), _, _) => format!("{BLOCKS_ENV}={s}"),
-        (_, Some(mb), _) => format!("the test aid's GPU budget is {mb} MB"),
-        (_, None, Some(mb)) => format!("the run before read a GPU budget of {mb} MB"),
-        (_, None, None) => "no GPU budget is known from a run before".to_string(),
+    let blocks = blocks_for(said.as_deref());
+    let why = match said.as_deref().map(str::trim) {
+        Some(s @ ("large" | "small")) => format!("{BLOCKS_ENV}={s}"),
+        _ => "the default".to_string(),
     };
     let _ = BLOCKS_AT_START.set((blocks, why));
     match blocks {
         Blocks::Large => bevy::render::settings::MemoryHints::Performance,
         Blocks::Small => bevy::render::settings::MemoryHints::MemoryUsage,
-    }
-}
-
-/// Keep the budget the device gave for the next run's start.
-fn remember(budget_mb: u64) {
-    let Some(file) = remembered_file() else { return };
-    if fnv_install::guard_write(&file, None).is_err() {
-        return;
-    }
-    if let Some(dir) = file.parent() {
-        let _ = std::fs::create_dir_all(dir);
-    }
-    if let Err(e) = std::fs::write(&file, format!("{budget_mb}\n")) {
-        warn!("memory budget: the GPU budget could not be kept for the next run ({e})");
     }
 }
 
@@ -948,10 +908,6 @@ fn read_budgets(mut commands: Commands, device: Option<Res<RenderDevice>>, adapt
         if let Some(detail) = &v.detail {
             info!("memory budget: {detail}");
         }
-        // The device's own budget, not the test aid's: the next run's blocks follow it.
-        if USE_GPU_PRESSURE || v.used_mb.is_some() {
-            remember(v.budget_mb);
-        }
     }
     if let Some((blocks, why)) = BLOCKS_AT_START.get() {
         let size = match blocks {
@@ -1098,20 +1054,14 @@ fn say_peak(mut exit: MessageReader<AppExit>, budget: Res<MemoryBudget>) {
 
 #[cfg(test)]
 mod tests {
-    /// #2754: small blocks under 6 GB of budget and on a first run; the variable wins.
+    /// #11334: small blocks unless the variable asks for large ones.
     #[test]
-    fn the_allocators_blocks_follow_the_remembered_budget() {
-        use super::{hints_for, parse_remembered, Blocks};
-        assert_eq!(hints_for(Some(1819), None), Blocks::Small);
-        assert_eq!(hints_for(Some(3600), None), Blocks::Small);
-        assert_eq!(hints_for(Some(7300), None), Blocks::Large);
-        assert_eq!(hints_for(None, None), Blocks::Small, "a first run");
-        assert_eq!(hints_for(Some(1819), Some("large")), Blocks::Large);
-        assert_eq!(hints_for(Some(7300), Some(" small ")), Blocks::Small);
-        assert_eq!(hints_for(Some(7300), Some("other")), Blocks::Large);
-        assert_eq!(parse_remembered("1819\n"), Some(1819));
-        assert_eq!(parse_remembered("0"), None);
-        assert_eq!(parse_remembered("lots"), None);
+    fn the_allocators_blocks_are_small_unless_asked() {
+        use super::{blocks_for, Blocks};
+        assert_eq!(blocks_for(None), Blocks::Small);
+        assert_eq!(blocks_for(Some("small")), Blocks::Small);
+        assert_eq!(blocks_for(Some("other")), Blocks::Small);
+        assert_eq!(blocks_for(Some(" large ")), Blocks::Large);
     }
 
     use super::*;

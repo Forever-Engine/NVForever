@@ -1,0 +1,11 @@
+[[scenario]]
+name = "gpu-blocks-large-asked"
+source = "#11334: the GPU allocator takes small blocks on every card, and NVF_GPU_BLOCKS=large still asks for the large ones (engine/nvf-platform/src/memory_budget.rs)"
+areas = ["renderer"]
+paths = ["engine/nvf-platform/src/memory_budget.rs", "engine/nvforever/src/dlss/mod.rs"]
+env = { NVF_GPU_BLOCKS = "large" }
+args = ["--cell", "GSDocMitchellHouse"]
+run_seconds = 8
+expect = [
+  "memory budget: GPU memory is taken in large (128 to 256 MB) blocks: NVF_GPU_BLOCKS=large",
+]
