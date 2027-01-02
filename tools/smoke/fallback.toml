@@ -102,6 +102,7 @@ paths = [
   "crates/nvf-launcher/src/app/mods/jobs.rs",
   "crates/nvf-launcher/src/app/mods/list.rs",
   "crates/nvf-launcher/src/app/mods/plugins.rs",
+  "crates/nvf-launcher/src/app/mods/productivity.rs",
   "crates/nvf-launcher/src/app/mods/profiles.rs",
   "crates/nvf-launcher/src/app/mods/tabs.rs",
 ]
