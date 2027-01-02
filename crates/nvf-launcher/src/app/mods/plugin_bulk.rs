@@ -38,13 +38,13 @@ impl PluginStatusFilter {
 }
 
 /// Sets `active = on` for every entry index in `visible_indices` that is not `FalloutNV.esm`.
-/// Returns how many entries actually changed.
+/// Returns the lowercased names of entries that actually changed.
 pub(in crate::app) fn set_visible_plugins_active(
     entries: &mut [plugins::PluginEntry],
     visible_indices: &[usize],
     on: bool,
-) -> usize {
-    let mut changed = 0usize;
+) -> Vec<String> {
+    let mut changed = Vec::new();
     for &idx in visible_indices {
         let Some(entry) = entries.get_mut(idx) else { continue };
         if entry.name.eq_ignore_ascii_case("FalloutNV.esm") {
@@ -52,13 +52,14 @@ pub(in crate::app) fn set_visible_plugins_active(
         }
         if entry.active != on {
             entry.active = on;
-            changed += 1;
+            changed.push(entry.name.to_ascii_lowercase());
         }
     }
     changed
 }
 
 /// Moves plugin at `from` to the top (`fixed`, just below pinned base masters) or bottom (`len - 1`).
+/// Refuses reordering if `FalloutNV.esm` is not pinned at the leading `..fixed` prefix.
 /// Returns `true` if the list order changed.
 pub(in crate::app) fn send_plugin_to_edge(
     entries: &mut Vec<plugins::PluginEntry>,
@@ -67,6 +68,10 @@ pub(in crate::app) fn send_plugin_to_edge(
     to_top: bool,
 ) -> bool {
     if from >= entries.len() || from < fixed || entries[from].name.eq_ignore_ascii_case("FalloutNV.esm") {
+        return false;
+    }
+    // Refuse if a base master sits after `fixed` (malformed imported order), so we never shift it.
+    if entries[fixed..].iter().any(|e| e.name.eq_ignore_ascii_case("FalloutNV.esm")) {
         return false;
     }
     let target = if to_top { fixed } else { entries.len() - 1 };
@@ -110,14 +115,14 @@ mod tests {
         ];
         // Only indices 0 and 1 are visible.
         let changed = set_visible_plugins_active(&mut list, &[0, 1], true);
-        assert_eq!(changed, 1);
+        assert_eq!(changed, vec!["a.esp"]);
         assert!(list[0].active);
         assert!(list[1].active);
         assert!(!list[2].active);
 
         // Disabling visible leaves FalloutNV.esm active.
         let off = set_visible_plugins_active(&mut list, &[0, 1, 3], false);
-        assert_eq!(off, 2);
+        assert_eq!(off, vec!["a.esp", "c.esp"]);
         assert!(list[0].active);
         assert!(!list[1].active);
         assert!(!list[3].active);
@@ -139,5 +144,13 @@ mod tests {
         // Move C.esp back to bottom -> sits at index 3
         assert!(send_plugin_to_edge(&mut list, 1, 1, false));
         assert_eq!(list.iter().map(|e| e.name.as_str()).collect::<Vec<_>>(), vec!["FalloutNV.esm", "A.esp", "B.esp", "C.esp"]);
+
+        // Non-leading base master (imported malformed order) refuses reordering so FalloutNV.esm isn't shifted.
+        let mut malformed = vec![
+            entry("A.esp", true),
+            entry("FalloutNV.esm", true),
+            entry("B.esp", true),
+        ];
+        assert!(!send_plugin_to_edge(&mut malformed, 2, 0, true));
     }
 }

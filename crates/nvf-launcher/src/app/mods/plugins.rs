@@ -738,8 +738,16 @@ impl App {
         let fixed = is_base.iter().take_while(|b| **b).count();
         let mut moved: Option<(usize, usize)> = None;
         let mut send_edge: Option<(usize, bool)> = None;
-        let mut toggled = false;
+        let mut changed_plugins: HashSet<String> = HashSet::new();
         let mut menu: Option<PluginAct> = None;
+        let can_drag = find.is_empty()
+            && only_folder.is_none()
+            && !sorted
+            && self.plugin_status_filter == super::plugin_bulk::PluginStatusFilter::All
+            && !mo2_ro;
+        if !can_drag {
+            self.mods_drag = None;
+        }
         let mut visible_indices: Vec<usize> = Vec::with_capacity(n);
         for &i in &view {
             let e = &list.entries[i];
@@ -761,9 +769,12 @@ impl App {
             visible_indices.push(i);
         }
         if let Some(on) = bulk_visible {
-            if !mo2_ro && super::plugin_bulk::set_visible_plugins_active(&mut list.entries, &visible_indices, on) > 0 {
-                self.mods_dirty = true;
-                toggled = true;
+            if !mo2_ro {
+                let changed = super::plugin_bulk::set_visible_plugins_active(&mut list.entries, &visible_indices, on);
+                if !changed.is_empty() {
+                    self.mods_dirty = true;
+                    changed_plugins.extend(changed);
+                }
             }
         }
         egui::ScrollArea::both().id_salt("plugin-rows").auto_shrink([false, false]).show(ui, |ui| {
@@ -782,16 +793,16 @@ impl App {
                 // Over a picture the ground of a picked row may be thin, so it gets a line as well.
                 let thin = theme::box_fill(ui, fill) != fill;
                 let stroke = if dragged || (picked && thin) { Stroke::new(1.0, theme::p().gold_dim) } else { Stroke::NONE };
-                let sense = if base { Sense::click() } else { Sense::click_and_drag() };
+                let sense = if base || !can_drag { Sense::click() } else { Sense::click_and_drag() };
                 let mut name_rect = egui::Rect::NOTHING;
                 let row = ui.scope_builder(egui::UiBuilder::new().id_salt(("mod-row", i)).sense(sense), |ui| {
-                    let hot = !base && (dragged || ui.response().hovered());
+                    let hot = !base && can_drag && (dragged || ui.response().hovered());
                     Frame::new().fill(theme::box_fill(ui, fill)).stroke(stroke).corner_radius(theme::p().radius(4)).inner_margin(Margin::symmetric(10, 4)).show(ui, |ui| {
                         ui.set_width(ui.available_width());
                         ui.horizontal(|ui| {
                             let (grip, _) = ui.allocate_exact_size(Vec2::new(14.0, 18.0), Sense::hover());
-                            // No grip while sorted: that list cannot be dragged. The space stays, so the columns line up.
-                            if !base && !sorted {
+                            // No grip while sorted/filtered/MO2: that list cannot be dragged. The space stays, so the columns line up.
+                            if !base && can_drag {
                                 let c = if hot { theme::p().gold } else { theme::p().weak };
                                 for k in [-4.0, 0.0, 4.0] {
                                     let y = grip.center().y + k;
@@ -804,11 +815,12 @@ impl App {
                                 Some(index) => ui.label(RichText::new(format!("{index:02X}")).monospace().color(theme::p().weak)).on_hover_text("Mod index: the plugin's place among the plugins that load, the first two digits of its form IDs in a save."),
                                 None => ui.label(RichText::new("—").monospace().color(theme::p().weak)).on_hover_text("No mod index: this plugin does not load (it is off, its file is not found or cannot be read, it is left out for its masters, or it is past the 255th)."),
                             };
-                            if ui.add_enabled(!base, egui::Checkbox::without_text(&mut e.active)).changed() {
+                            if ui.add_enabled(!base && !mo2_ro, egui::Checkbox::without_text(&mut e.active)).changed() {
+                                let key = e.name.to_ascii_lowercase();
                                 self.mods_dirty = true;
-                                toggled = true;
-                                self.picked_plugin = Some(e.name.to_ascii_lowercase());
-                                jump_to_plugin = Some(e.name.to_ascii_lowercase());
+                                changed_plugins.insert(key.clone());
+                                self.picked_plugin = Some(key.clone());
+                                jump_to_plugin = Some(key);
                             }
                             let origin = origins_now[i].as_ref();
                             name_rect = {
@@ -892,7 +904,7 @@ impl App {
                     }
                 }
                 if !base {
-                    if !sorted && resp.drag_started_by(egui::PointerButton::Primary) {
+                    if can_drag && resp.drag_started_by(egui::PointerButton::Primary) {
                         self.mods_drag = Some(i);
                     }
                     if resp.clicked() {
@@ -909,12 +921,12 @@ impl App {
                             jump_to_plugin = Some(key);
                         }
                     }
-                    if resp.clicked() && resp.interact_pointer_pos().is_some_and(|p| name_rect.contains(p)) {
+                    if !mo2_ro && resp.clicked() && resp.interact_pointer_pos().is_some_and(|p| name_rect.contains(p)) {
                         e.active = !e.active;
                         self.mods_dirty = true;
-                        toggled = true;
+                        changed_plugins.insert(e.name.to_ascii_lowercase());
                     }
-                    if !sorted {
+                    if can_drag {
                         let _ = resp.clone().on_hover_cursor(egui::CursorIcon::Grab);
                     }
                 }
@@ -931,21 +943,26 @@ impl App {
                     }
                     PluginAct::Copy(name) => self.message = Some((format!("Copied {name}."), false)),
                     PluginAct::Selected(on) => {
-                        let names = self.plugin_selected.clone();
-                        for entry in &mut list.entries {
-                            if names.contains(&entry.name.to_ascii_lowercase()) && !entry.name.eq_ignore_ascii_case("FalloutNV.esm") && entry.active != on {
-                                entry.active = on;
-                                self.mods_dirty = true;
-                                toggled = true;
+                        if !mo2_ro {
+                            let names = self.plugin_selected.clone();
+                            for entry in &mut list.entries {
+                                let key = entry.name.to_ascii_lowercase();
+                                if names.contains(&key) && !entry.name.eq_ignore_ascii_case("FalloutNV.esm") && entry.active != on {
+                                    entry.active = on;
+                                    self.mods_dirty = true;
+                                    changed_plugins.insert(key);
+                                }
                             }
                         }
                     }
                     PluginAct::All(on) => {
-                        for entry in &mut list.entries {
-                            if !entry.name.eq_ignore_ascii_case("FalloutNV.esm") && entry.active != on {
-                                entry.active = on;
-                                self.mods_dirty = true;
-                                toggled = true;
+                        if !mo2_ro {
+                            for entry in &mut list.entries {
+                                if !entry.name.eq_ignore_ascii_case("FalloutNV.esm") && entry.active != on {
+                                    entry.active = on;
+                                    self.mods_dirty = true;
+                                    changed_plugins.insert(entry.name.to_ascii_lowercase());
+                                }
                             }
                         }
                     }
@@ -961,18 +978,21 @@ impl App {
                     }
                 }
             }
-            if toggled {
+            if !changed_plugins.is_empty() {
                 let homes = self.plugin_home.clone();
+                let affected_folders: HashSet<&str> = changed_plugins
+                    .iter()
+                    .filter_map(|p| homes.get(p).map(String::as_str))
+                    .collect();
                 let active_now: HashSet<String> = list.entries.iter().filter(|e| e.active).map(|e| e.name.to_ascii_lowercase()).collect();
                 for row in &mut self.mod_rows {
-                    let has = homes.values().any(|folder| folder == &row.name);
-                    if !has {
+                    if !affected_folders.contains(row.name.as_str()) {
                         continue;
                     }
                     row.on = homes.iter().any(|(plugin, folder)| folder == &row.name && active_now.contains(plugin));
                 }
             }
-            if !find.is_empty() || only_folder.is_some() || sorted || self.plugin_status_filter != super::plugin_bulk::PluginStatusFilter::All || mo2_ro {
+            if !can_drag {
                 return;
             }
             let Some(from) = self.mods_drag else { return };
@@ -1001,11 +1021,14 @@ impl App {
                 }
             }
         });
-        let mut did_move = moved.is_some();
+        let mut did_move = false;
         if let Some((from, to)) = moved {
-            let e = list.entries.remove(from);
-            list.entries.insert(to, e);
-            self.mods_dirty = true;
+            if from < list.entries.len() && to < list.entries.len() {
+                let e = list.entries.remove(from);
+                list.entries.insert(to, e);
+                self.mods_dirty = true;
+                did_move = true;
+            }
         }
         if let Some((from, to_top)) = send_edge {
             if super::plugin_bulk::send_plugin_to_edge(&mut list.entries, from, fixed, to_top) {
@@ -1013,7 +1036,7 @@ impl App {
                 did_move = true;
             }
         }
-        if toggled || did_move {
+        if !changed_plugins.is_empty() || did_move {
             self.bump_mod_mutation();
             self.recompute_clashes();
             self.recompute_compat();
