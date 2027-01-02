@@ -390,6 +390,9 @@ apart and the last row/column coincides with the neighbour's first.
     collision, below what an actor's feet show from that far, and the collision never
     changes while cells are loaded (no rebuilt colliders, nothing re-grounded when the
     camera moves) [design, #2676];
+  - *doors without a loading screen*: indoors the loaded cells wait hidden behind the door.
+    They keep their levels, chosen from where that door leads out to, and are redrawn like
+    any other after the way out (`terrain_lod::exterior`, `viewpoint`) [design];
   - the terrain wireframe shows each quadrant as drawn, and the start line names the rule
     (`…; drawn 4 x 4 within 2048 units of the camera, 2 x 2 beyond 2560 (4 x 4 near)`); the
     redraws log `terrain levels: …` (the first, then at most every 10 s) and the exit's

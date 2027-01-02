@@ -42,11 +42,18 @@
 //! - **Collision** stays on the 4 × 4 surface for every loaded cell: actors near the player
 //!   stand on what is drawn once their quadrant is redrawn; at a distance the drawn 2 × 2
 //!   ground is within about a unit of it (world.md §3 "Smoothing").
+//! - **Doors without a loading screen** ([`exterior`], [`viewpoint`]): indoors the exterior's
+//!   cells wait hidden with the staged place's streamer. They stay known here, and are drawn for
+//!   whoever comes out of the door they wait behind. (They were forgotten at the door and shown
+//!   again as they were drawn: the cells loaded beside them later took them for not loaded, and
+//!   black cracks stood open along the border [observed in a player's picture, 2026-12-28].)
 //! - **Log**: `terrain levels: first redraw: …` at the first batch, then at most every
 //!   [`LOG_EVERY`] seconds while redraws happen `terrain levels: <f> quadrants drawn 4 x 4,
 //!   <c> 2 x 2; <b> redraws of <n> quadrants in the last <s> s (build <ms> ms on the read
-//!   pool, longest batch <ms> ms from start to swap)`; the exit's terrain summary adds the
-//!   totals ([`TerrainLod::summary`]). Test aid `NVF_PLAY_TEST_TERRAIN_LEVELS=1`: each time
+//!   pool, longest batch <ms> ms from start to swap); <k> of <l> loaded cells` (fewer known
+//!   than loaded: the others' ground is never redrawn, or they have none); the exit's terrain
+//!   summary adds the totals ([`TerrainLod::summary`]). Test aid
+//!   `NVF_PLAY_TEST_TERRAIN_LEVELS=1`: each time
 //!   the levels settle after redraws (a batch in and nothing left to redraw), `terrain
 //!   levels: settled: <f> quadrants drawn 4 x 4, <c> 2 x 2 after <b> redraws (camera at x,
 //!   y; revision <r>)`, for the smoke scenarios to anchor on finished movement. The
@@ -55,7 +62,7 @@
 
 use crate::terrain::{build_quadrant, spawn_quadrant, QuadMeshes, TerrainCtx, TerrainMaterials, TerrainSource};
 use crate::fade;
-use crate::world::{bevy_to_game, Streamer, WorldData};
+use crate::world::{bevy_to_game, StagedStreamer, Streamer, WorldData};
 use bevy::camera::visibility::VisibilityRange;
 use bevy::prelude::*;
 use bevy::render::mesh::{allocator::MeshAllocator, RenderMesh};
@@ -78,6 +85,10 @@ pub const WAIT_CAP_FRAMES: u32 = 120;
 /// The longest pause (frames) before redraws are planned again after batches given up in a
 /// row [engineering choice: about a minute at 60 frames a second].
 pub const MAX_BACKOFF_FRAMES: u32 = 3600;
+
+/// Frames without a new plan after a travel or a crossing: the camera's place is read as the
+/// last frame left it, in the coordinates of the place left [engineering choice].
+const CAMERA_FRAMES: u32 = 2;
 
 /// Seconds between two `terrain levels:` lines while redraws happen [design].
 pub const LOG_EVERY: f64 = 10.0;
@@ -266,8 +277,28 @@ pub struct TerrainLod {
     /// to redraw); `None` while redraws are under way.
     revision: u64,
     settled: Option<u64>,
-    /// The cells alive this frame (a buffer kept between frames).
+    /// The cells alive this frame (a buffer kept between frames), and how many of them are
+    /// loaded, for the log: more than the cells known here, and the ground of the others is
+    /// never redrawn.
     alive: HashSet<Entity>,
+    loaded: usize,
+    /// The count of travels ([`Streamer::travels`]) last frame.
+    travels: Option<u64>,
+}
+
+/// The streamer that holds the exterior's cells: the current place's, but indoors the staged
+/// place's (doors without a loading screen), where they wait hidden behind the door.
+fn exterior<'a>(here: &'a Streamer, staged: Option<&'a Streamer>) -> &'a Streamer {
+    staged.filter(|s| here.interior.is_some() && s.interior.is_none()).unwrap_or(here)
+}
+
+/// Where the ground is looked at from (game space, x and y): the camera outdoors; indoors the
+/// place where the door the exterior waits behind (`door`) leads out to. `None`: from nowhere.
+fn viewpoint(here: &Streamer, door: Option<&nvf_play::seamless::DoorLink>, camera: Vec2) -> Option<Vec2> {
+    if here.interior.is_none() {
+        return Some(camera);
+    }
+    door.filter(|l| l.dest.interior.is_none()).map(|l| Vec2::new(l.arrival.0[0], l.arrival.0[1]))
 }
 
 impl TerrainLod {
@@ -288,6 +319,8 @@ impl TerrainLod {
             revision: 0,
             settled: None,
             alive: HashSet::new(),
+            loaded: 0,
+            travels: None,
         }
     }
 
@@ -329,6 +362,20 @@ impl TerrainLod {
             "4 x 4 near: {} redraws, {} quadrants rebuilt (build {:.0} ms on the read pool), longest batch {:.0} ms, {} left as they were, {} given up waiting for the GPU; now {fine} 4 x 4, {coarse} 2 x 2",
             t.batches, t.quadrants, t.build_ms, t.longest_ms, self.dropped, self.gave_up
         )
+    }
+
+    /// Know the cells `outside` ([`exterior`]) holds and no others: loaded or being spawned; a
+    /// retired cell (in its `dying`) is in neither. `travels`: the current streamer's count.
+    fn follow(&mut self, outside: &Streamer, travels: u64) {
+        let mut alive = std::mem::take(&mut self.alive);
+        alive.clear();
+        alive.extend(outside.loaded.values().copied().chain(outside.spawning.values().map(|s| s.entity)));
+        self.prune(|e| alive.contains(&e));
+        self.alive = alive;
+        self.loaded = outside.loaded.len();
+        if self.travels.replace(travels).is_some_and(|last| last != travels) {
+            self.pause = self.pause.max(CAMERA_FRAMES);
+        }
     }
 
     /// Forget the cells that are gone or retired (`alive` false).
@@ -405,11 +452,11 @@ impl TerrainLod {
 /// Look at the levels, build a batch of redraws on the read pool, and swap a built batch in
 /// once the GPU has its meshes (module notes). Runs only under 4 × 4 near (the cache holds
 /// a [`TerrainLod`]).
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub fn update_terrain_lod(
     mut commands: Commands,
     world: Option<Res<WorldData>>,
-    streamer: Option<Res<Streamer>>,
+    (streamer, staged, doors): (Option<Res<Streamer>>, Option<Res<StagedStreamer>>, Option<Res<nvf_play::seamless::Staged>>),
     camera: Query<&GlobalTransform, crate::fly::WorldCamera>,
     ranges: Query<&VisibilityRange>,
     ready: Res<MeshReadiness>,
@@ -418,19 +465,17 @@ pub fn update_terrain_lod(
 ) {
     let (Some(world), Some(streamer)) = (world, streamer) else { return };
     let Some(mut lod) = terrain.cache.lod.take() else { return };
-    // Loaded or being spawned; a retired cell (in `dying`) is in neither.
-    let mut alive = std::mem::take(&mut lod.alive);
-    alive.clear();
-    alive.extend(streamer.loaded.values().copied().chain(streamer.spawning.values().map(|s| s.entity)));
-    lod.prune(|e| alive.contains(&e));
-    lod.alive = alive;
+    let outside = exterior(&streamer, staged.as_deref().map(|s| &s.0));
+    lod.follow(outside, streamer.travels);
     match lod.batch.take() {
         None if lod.pause > 0 => lod.pause -= 1,
         None => {
             if let Ok(cam) = camera.single() {
                 let g = bevy_to_game(cam.translation());
                 let started = nvf_play::perf_probe::on().then(Instant::now);
-                let plan = lod.plan(Vec2::new(g.x, g.y));
+                let door = doors.as_deref().and_then(|d| d.place.as_ref()).map(|p| &p.link);
+                let from = viewpoint(&streamer, door, Vec2::new(g.x, g.y));
+                let plan = from.map_or_else(Vec::new, |cam| lod.plan(cam));
                 if let Some(t) = started {
                     use nvf_play::perf_probe::{add, K};
                     add(K::TerrainNs, t.elapsed().as_nanos() as u64);
@@ -484,7 +529,7 @@ pub fn update_terrain_lod(
                 for ((e, q, draw), meshes) in built {
                     let Some(c) = lod.cells.get(&e) else { continue };
                     let old = c.entities[q as usize].iter().chain(c.entities.iter().flatten()).find_map(|m| ranges.get(*m).ok()).cloned();
-                    let range = replacement_range(streamer.fades.get(&c.grid).map(|f| f.step()), old);
+                    let range = replacement_range(outside.fades.get(&c.grid).map(|f| f.step()), old);
                     let src = c.source.clone();
                     let spawned = spawn_quadrant(&mut commands, e, &world, &src.layers, q, meshes, src.tile, &mut ctx, Visibility::Hidden, false);
                     if let Some(range) = range {
@@ -626,12 +671,14 @@ fn log_levels(lod: &mut TerrainLod, n: u64, ms: f64) {
         Some(t) if now.duration_since(t).as_secs_f64() >= LOG_EVERY => {
             let s = lod.since_log;
             info!(
-                "terrain levels: {fine} quadrants drawn 4 x 4, {coarse} 2 x 2; {} redraws of {} quadrants in the last {:.0} s (build {:.0} ms on the read pool, longest batch {:.0} ms from start to swap)",
+                "terrain levels: {fine} quadrants drawn 4 x 4, {coarse} 2 x 2; {} redraws of {} quadrants in the last {:.0} s (build {:.0} ms on the read pool, longest batch {:.0} ms from start to swap); {} of {} loaded cells",
                 s.batches,
                 s.quadrants,
                 now.duration_since(t).as_secs_f64(),
                 s.build_ms,
-                s.longest_ms
+                s.longest_ms,
+                lod.cells.len(),
+                lod.loaded
             );
         }
         Some(_) => return,
@@ -752,6 +799,114 @@ mod tests {
         lod.add_cell(Entity::from_raw_u32(3).unwrap(), source((1, 0)), QuadrantDraw::HALF, Default::default());
         assert_eq!((lod.cells.len(), lod.by_grid.get(&(1, 0)).copied()), (1, Some(Entity::from_raw_u32(3).unwrap())));
         assert!(lod.summary().starts_with("4 x 4 near: 0 redraws, 0 quadrants rebuilt"));
+    }
+
+    /// Swap in what is planned from `from` until nothing is left to redraw.
+    fn draw_from(lod: &mut TerrainLod, from: Vec2) {
+        for _ in 0..8 {
+            let plan = lod.plan(from);
+            if plan.is_empty() {
+                return;
+            }
+            assert!(lod.fitting(&plan).iter().all(|k| *k), "{plan:?}");
+            for (e, q, d) in plan {
+                lod.cells.get_mut(&e).unwrap().drawn[q as usize] = d;
+            }
+        }
+        panic!("the plan never settles");
+    }
+
+    /// Every border inside `loaded` is closed: each cell there is known, and each quadrant fits
+    /// the one across every side of it.
+    fn no_cracks(lod: &TerrainLod, loaded: &Streamer) {
+        for (g, e) in &loaded.loaded {
+            let c = lod.cells.get(e).unwrap_or_else(|| panic!("the cell at {g:?} is drawn, but not known"));
+            assert_eq!(c.grid, *g);
+            for q in 0..4u8 {
+                for side in 0..4 {
+                    let ((dx, dy), q2) = neighbour(q, side);
+                    let across = loaded.loaded.get(&(g.0 + dx, g.1 + dy)).map(|n| lod.cells[n].drawn[q2 as usize]);
+                    assert!(side_fits(c.drawn[q as usize], side, across), "{g:?} quadrant {q} side {side}: {:?} against {across:?}", c.drawn[q as usize]);
+                }
+            }
+        }
+    }
+
+    /// Through a door without a loading screen and out again, by the same door and by another
+    /// one of the house: the cells kept hidden meanwhile are still known, drawn for the door the
+    /// player comes out of, and those that load beside them fit theirs on every border. (They
+    /// were forgotten at the door: a player's picture of black cracks in a hillside.)
+    #[test]
+    fn a_house_entered_and_left_leaves_no_cracks_in_the_ground() {
+        use crate::sky::cartographer_live_tests::test_streamer;
+        let at = |x: f32, y: f32| Vec2::new(x, y) * fnv_world::CELL_SIZE;
+        let mut lod = TerrainLod::new(DistanceRule::with_near(2048.0));
+        let mut id = 100;
+        let mut load = |lod: &mut TerrainLod, s: &mut Streamer, centre: (i32, i32)| {
+            s.loaded.retain(|g, _| (g.0 - centre.0).abs() <= 2 && (g.1 - centre.1).abs() <= 2);
+            for g in (-2..=2).flat_map(|x| (-2..=2).map(move |y| (centre.0 + x, centre.1 + y))) {
+                if let std::collections::hash_map::Entry::Vacant(free) = s.loaded.entry(g) {
+                    id += 1;
+                    let e = Entity::from_raw_u32(id).unwrap();
+                    free.insert(e);
+                    lod.add_cell(e, source(g), QuadrantDraw::HALF, Default::default());
+                }
+            }
+        };
+        let mut here = test_streamer(None);
+        here.travels = 1;
+        let mut house = test_streamer(Some(0x10));
+        load(&mut lod, &mut here, (0, 0));
+        let cross = |lod: &mut TerrainLod, here: &mut Streamer, there: &mut Streamer| {
+            here.swap_place(there);
+            here.travels += 1;
+            lod.pause = 0;
+            lod.follow(exterior(here, Some(there)), here.travels);
+            assert_eq!(lod.pause, CAMERA_FRAMES, "the camera is still where it was in the place left");
+        };
+        lod.follow(exterior(&here, Some(&house)), here.travels);
+        assert_eq!(lod.pause, 0, "no travel yet");
+        draw_from(&mut lod, at(0.5, 0.5));
+        no_cracks(&lod, &here);
+        let kept = here.loaded.clone();
+        let front: Vec<_> = kept.values().map(|e| lod.cells[e].drawn).collect();
+
+        cross(&mut lod, &mut here, &mut house);
+        assert_eq!((here.interior, &house.loaded), (Some(0x10), &kept));
+        no_cracks(&lod, &house);
+        let frame = fnv_world::doorway::DoorFrame { origin: [0.0; 3], n: [0.0, 1.0], half_width: 45.0, height: 140.0 };
+        let mut door = nvf_play::seamless::DoorLink {
+            door: 1,
+            partner: 2,
+            kind: fnv_sim::refs::LinkKind::InteriorExterior,
+            near: frame,
+            far: frame,
+            dest: nvf_play::Location { world: 1, interior: None },
+            cell: 3,
+            arrival: ([0.5 * fnv_world::CELL_SIZE, 0.5 * fnv_world::CELL_SIZE, 7.0], 0.0),
+        };
+        // Wherever the room's own coordinates have the camera, the ground is looked at from
+        // the door; with no door out known yet, from nowhere.
+        let room = Vec2::new(-90000.0, 40.0);
+        assert_eq!(viewpoint(&here, Some(&door), room), Some(at(0.5, 0.5)));
+        assert!(lod.plan(at(0.5, 0.5)).is_empty(), "drawn for this door already");
+        assert_eq!(kept.values().map(|e| lod.cells[e].drawn).collect::<Vec<_>>(), front);
+        door.dest.interior = Some(0x11);
+        assert_eq!((viewpoint(&here, Some(&door), room), viewpoint(&here, None, room)), (None, None));
+        // The house's back door, a cell further on, is staged instead.
+        draw_from(&mut lod, at(1.2, 0.5));
+
+        cross(&mut lod, &mut here, &mut house);
+        assert_eq!(viewpoint(&here, Some(&door), at(1.2, 0.5)), Some(at(1.2, 0.5)), "outdoors the camera counts");
+        assert_eq!(here.loaded, kept);
+        // On from there: cells go behind the player and come in ahead.
+        for step in 1..4 {
+            load(&mut lod, &mut here, (step, 0));
+            lod.follow(exterior(&here, Some(&house)), here.travels);
+            assert_eq!((lod.cells.len(), lod.loaded), (25, 25));
+            draw_from(&mut lod, at(step as f32 + 0.5, 0.5));
+            no_cracks(&lod, &here);
+        }
     }
 
     /// A side fits the quadrant across: 4 x 4 sides coarse exactly toward quadrants that
