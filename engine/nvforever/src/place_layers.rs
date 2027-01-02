@@ -427,6 +427,27 @@ mod tests {
         assert_eq!(twin(Slot::C, &RenderLayers::none()), RenderLayers::none());
     }
 
+    /// The balls on a pool table are kept hidden for the next game: made under one place's
+    /// root they would lie on a table of another place without being seen.
+    #[test]
+    fn what_is_kept_for_the_next_use_is_made_anew_in_another_place() {
+        let mut world = World::new();
+        let (casino, bar) = (world.spawn_empty().id(), world.spawn_empty().id());
+        let mut made = vec![vec![world.spawn(ChildOf(casino)).id()], Vec::new(), vec![world.spawn(ChildOf(casino)).id()]];
+        let all: Vec<Entity> = made.iter().flatten().copied().collect();
+        let mut hung = None;
+        let mut renew = |world: &mut World, hung: &mut Option<Entity>, root: Entity| {
+            renew_under(&mut world.commands(), hung, root, &mut made);
+            world.flush();
+            made.iter().map(Vec::len).collect::<Vec<_>>()
+        };
+        assert_eq!(renew(&mut world, &mut hung, casino), [1, 0, 1], "the first use");
+        assert_eq!(renew(&mut world, &mut hung, casino), [1, 0, 1], "the same place");
+        assert!(all.iter().all(|&e| world.get_entity(e).is_ok()));
+        assert_eq!(renew(&mut world, &mut hung, bar), [0, 0, 0], "another place");
+        assert!(all.iter().all(|&e| world.get_entity(e).is_err()) && hung == Some(bar));
+    }
+
     #[test]
     fn what_is_drawn_under_a_slot_b_or_c_root_gets_its_twin_layers() {
         let mut world = World::new();
@@ -693,6 +714,18 @@ pub fn retag(commands: &mut Commands, root: Entity, from: Slot, to: Slot, childr
     for &e in children.get(root).map_or(&[][..], |c| &c[..]) {
         if !skip(e) {
             mark_retag(commands, e, children, layered);
+        }
+    }
+}
+
+/// What was made once under the current place's root and is only hidden between uses (the balls
+/// on the pool tables, the darts) stays with that place when the player crosses to another. So
+/// before it is used again: when `root` is not the root it hangs under (`hung`), it is taken
+/// away there, to be made anew under `root` [design].
+pub fn renew_under(commands: &mut Commands, hung: &mut Option<Entity>, root: Entity, made: &mut [Vec<Entity>]) {
+    if hung.replace(root).is_some_and(|was| was != root) {
+        for e in made.iter_mut().flat_map(|m| m.drain(..)) {
+            commands.entity(e).try_despawn();
         }
     }
 }

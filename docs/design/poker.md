@@ -134,7 +134,10 @@ Gomorrah's four and one of the Tops' three. They are picked by rule, not by Form
 - On, a swapped table's script still asks for blackjack (ShowBlackJackMenuParams) and the
   engine opens poker at its casino instead; the crosshair names it "Poker Table" with
   "Play Poker", and nvforever `poker_view.rs` draws a poker table over its blackjack
-  felt (its collision stays the blackjack table's).
+  felt (its collision stays the blackjack table's). It hangs in the cell that blackjack
+  table is drawn in: with seamless doors on, a table of the casino staged behind a door is
+  seen with the casino, not at the same coordinates in the place the player is in
+  [observed: a poker table afloat in the Tops' presidential suite].
 
 ## 8. Poker in a co-op session
 

@@ -25,6 +25,7 @@
 //!   played (one's own or one watched), fading in as the game starts and out after, so the
 //!   balls read in dim rooms [design].
 
+use crate::place_layers::renew_under;
 use crate::world::WorldRoot;
 use bevy::prelude::*;
 use fnv_game::pool;
@@ -89,6 +90,8 @@ struct PoolModels {
     tried: bool,
     /// Each model's holders, one per table it is drawn on.
     holders: Vec<Vec<Entity>>,
+    /// The root they hang under ([`renew_under`]).
+    root: Option<Entity>,
 }
 
 #[derive(Resource, Default)]
@@ -351,6 +354,8 @@ fn place(
         st.holders = vec![Vec::new(); CUE + 1];
     }
     let Ok(root) = root.single() else { return };
+    let PoolModels { holders: made, root: hung, .. } = &mut *st;
+    renew_under(&mut commands, hung, root, made);
     let mut used = [0usize; CUE + 1];
     for (m, t) in &want {
         let Some(pm) = st.models[*m].clone() else { continue };

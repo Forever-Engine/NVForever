@@ -97,11 +97,58 @@ impl Plugin for PokerViewPlugin {
 /// A poker table drawn in the world in its blackjack table's place.
 struct Dressed {
     holder: Entity,
+    /// What it hangs under ([`Places::home`]).
+    home: Entity,
+}
+
+/// The entity a poker table in the world hangs from.
+#[derive(Component)]
+struct WorldTable;
+
+/// The places drawn: their roots (whether each is the current one's) and their cells (whether each
+/// is still in use; one let go of is hidden and despawned over some frames, `world.rs` `retire`).
+#[derive(bevy::ecs::system::SystemParam)]
+struct Places<'w, 's> {
+    roots: Query<'w, 's, (Entity, Has<crate::world::WorldRoot>), crate::world::EitherRoot>,
+    cells: Query<'w, 's, (Has<nvf_play::RenderCell>, &'static Transform), With<crate::world::CellEntity>>,
+    parents: Query<'w, 's, &'static ChildOf>,
+}
+
+impl Places<'_, '_> {
+    /// What stands in for a reference drawn as `drawn` hangs under, and where that has its origin
+    /// (game space): the cell it is drawn in, or the place's root when it is in none. So it is
+    /// drawn with its place, which can be the one staged behind a door, whose coordinates are
+    /// another cell's, and goes with its cell. The current place's when it is drawn in both.
+    fn home(&self, drawn: &[Entity]) -> Option<(Entity, Vec3)> {
+        let mut found = None;
+        for &e in drawn {
+            let mut cell = None;
+            for a in self.parents.iter_ancestors(e) {
+                if let Ok((used, at)) = self.cells.get(a) {
+                    if !used {
+                        break;
+                    }
+                    cell = Some((a, at.translation));
+                }
+                if let Ok((_, current)) = self.roots.get(a) {
+                    let home = cell.unwrap_or((a, Vec3::ZERO));
+                    if current {
+                        return Some(home);
+                    }
+                    found = found.or(Some(home));
+                    break;
+                }
+            }
+        }
+        found
+    }
 }
 
 /// The poker tables in the world (`nvf_minigames::poker_tables::swapped`): while the world draws
 /// one's blackjack table, that is hidden and the poker table is drawn in its place (its
-/// collision stays the blackjack table's); while its menu is open there, the menu's own
+/// collision stays the blackjack table's). It hangs in the cell that one is drawn in, so a
+/// table of a place staged behind a door is seen with that place only, goes along when the
+/// player crosses, and goes when the cell does. While its menu is open there, the menu's own
 /// table stands in for it. With the `poker-tables` setting off
 /// (`nvf_minigames::poker_tables::on`) none is: one dressed is taken down and its blackjack
 /// table shown again.
@@ -112,13 +159,13 @@ fn dress(
     screen: Res<PokerScreen>,
     sim: Option<Res<nvf_play::sim::SimState>>,
     play: Option<Res<nvf_play::PlayWorld>>,
-    world_root: Query<Entity, With<crate::world::WorldRoot>>,
+    places: Places,
     refs: Query<(Entity, &nvf_play::RefVisual)>,
     mut visibility: Query<&mut Visibility>,
     mut dressed: Local<HashMap<u32, Dressed>>,
     mut frame: Local<u32>,
 ) {
-    let (Some(sim), Some(play), Ok(root)) = (sim.as_deref(), play.as_deref(), world_root.single()) else { return };
+    let (Some(sim), Some(play)) = (sim.as_deref(), play.as_deref()) else { return };
     *frame = frame.wrapping_add(1);
     let on = nvf_minigames::poker_tables::on();
     if !on && dressed.is_empty() {
@@ -126,11 +173,14 @@ fn dress(
     }
     let open_at = screen.0.as_ref().and_then(|s| s.table_ref).map(|t| t.0);
     for (r, casino) in nvf_minigames::poker_tables::swapped(sim).iter().copied() {
-        let drawn: Vec<Entity> = if (*frame).is_multiple_of(20) || !dressed.contains_key(&r) { refs.iter().filter(|(_, v)| v.0 == r).map(|(e, _)| e).collect() } else { Vec::new() };
-        if (*frame).is_multiple_of(20) || !dressed.contains_key(&r) {
-            if !on || drawn.is_empty() || !sim.present(r) {
+        let look = (*frame).is_multiple_of(20) || !dressed.contains_key(&r);
+        let drawn: Vec<Entity> = if look { refs.iter().filter(|(_, v)| v.0 == r).map(|(e, _)| e).collect() } else { Vec::new() };
+        let mut home = None;
+        if look {
+            home = places.home(&drawn).filter(|_| on && sim.present(r));
+            if home.is_none() {
                 if let Some(d) = dressed.remove(&r) {
-                    commands.entity(d.holder).despawn();
+                    commands.entity(d.holder).try_despawn();
                     if !on {
                         info!("poker view: {} poker table {r:#010X} taken down: the setting is off, its blackjack table shown again", casino.title());
                     }
@@ -150,15 +200,20 @@ fn dress(
                     v.set_if_neq(Visibility::Hidden);
                 }
             }
+            if dressed.get(&r).is_some_and(|d| home.map(|h| h.0) != Some(d.home) || !visibility.contains(d.holder)) {
+                if let Some(d) = dressed.remove(&r) {
+                    commands.entity(d.holder).try_despawn();
+                }
+            }
         }
-        if let std::collections::hash_map::Entry::Vacant(e) = dressed.entry(r) {
+        if let (Some((home, origin)), std::collections::hash_map::Entry::Vacant(e)) = (home, dressed.entry(r)) {
             let Some(a) = table_place(sim, play, &mut models, fnv_sim::FormId(r)) else { continue };
             let (Some(felt), Some(rail)) = (material(&mut models, casino.felt(), Color::WHITE, AlphaMode::Opaque), material(&mut models, RAIL_TEXTURE, Color::WHITE, AlphaMode::Opaque)) else { continue };
             let ink = models.materials.add(nif_material(StandardMaterial { base_color: Color::srgba(0.93, 0.85, 0.55, 0.35), unlit: true, alpha_mode: AlphaMode::Blend, ..default() }));
-            let holder = commands.spawn((Name::new("Poker table (in the world)"), Transform::from_matrix(Mat4::from(a)), Visibility::Inherited, ChildOf(root))).id();
+            let holder = commands.spawn((Name::new("Poker table (in the world)"), WorldTable, Transform::from_matrix(Mat4::from(a)).with_translation(Vec3::from(a.translation) - origin), Visibility::Inherited, ChildOf(home))).id();
             body(&mut commands, &mut models, (holder, &RenderLayers::layer(0)), casino, felt, rail, ink);
             info!("poker view: {} poker table {r:#010X} drawn in its blackjack table's place ({} entities hidden)", casino.title(), drawn.len());
-            e.insert(Dressed { holder });
+            e.insert(Dressed { holder, home });
         }
         if let Some(d) = dressed.get(&r) {
             let want = if open_at == Some(r) { Visibility::Hidden } else { Visibility::Inherited };
@@ -766,8 +821,14 @@ pub fn table_place(sim: &nvf_play::sim::SimState, play: &nvf_play::PlayWorld, mo
     let base = sim.world.peek(t).map(|r| r.base).or_else(|| sim.base_of(t.0))?;
     let path = nvf_play::dropped::model_path(&play.0, base, 0)?;
     let (wlo, whi) = models.model(&format!("meshes\\{}", path.trim_start_matches("meshes\\").trim_start_matches("Meshes\\")))?.bounds?;
-    // The player's side: where they stand now, else the table's front.
-    let player = sim.world.peek(fnv_sim::FormId::PLAYER_REF).map(|p| Vec3::from(p.pos)).filter(|p| p.distance(place.translation.into()) < 600.0).unwrap_or(place.transform_point3(Vec3::new(0.0, -200.0, 0.0)));
+    // The player's side: where they stand now, else the table's front (as when the table is in a
+    // place staged behind a door, whose coordinates are not the player's).
+    let space = |id| {
+        let cell = sim.world.peek(id).map_or_else(|| sim.refs.get(id).and_then(|p| p.cell), |s| s.cell)?;
+        Some(fnv_ai::goal::space_of_cell(sim.refs, cell))
+    };
+    let elsewhere = space(fnv_sim::FormId::PLAYER_REF).zip(space(t)).is_some_and(|(player, table)| player != table);
+    let player = sim.world.peek(fnv_sim::FormId::PLAYER_REF).filter(|_| !elsewhere).map(|p| Vec3::from(p.pos)).filter(|p| p.distance(place.translation.into()) < 600.0).unwrap_or(place.transform_point3(Vec3::new(0.0, -200.0, 0.0)));
     let (long, short) = (HALF + RADIUS + RAIL, RADIUS + RAIL);
     let f = crate::roulette_view::fit((Vec3::new(-long, -short, FLOOR), Vec3::new(long, short, 0.0)), (wlo, whi), EYE, place.inverse().transform_point3(player));
     let k = f.matrix3.x_axis.length().max(1e-3);
@@ -967,19 +1028,20 @@ mod tests {
     const SYNTH_TABLE_REF_2: u32 = 0x0009_0023;
     const SYNTH_MISSING_REF: u32 = 0x0009_0099;
 
-    fn synthetic_world_tables() -> (
-        &'static fnv_esm::LoadOrder<'static>,
-        &'static fnv_esm::Schema,
-        &'static fnv_sim::FormStore,
-        &'static fnv_sim::RefTable,
-    ) {
+    type Tables = (&'static fnv_esm::LoadOrder<'static>, &'static fnv_esm::Schema, &'static fnv_sim::FormStore, &'static fnv_sim::RefTable);
+
+    fn synthetic_world_tables() -> Tables {
+        synthetic_tables_named("SynthTable")
+    }
+
+    fn synthetic_tables_named(table: &str) -> Tables {
         use crate::authored_test_records::*;
         let data24 = |x: f32| [x, 0.0, 0.0, 0.0, 0.0, 0.0].into_iter().flat_map(f32::to_le_bytes).collect::<Vec<u8>>();
         let raw = [
             tes4(),
             top(b"MISC", &record(b"MISC", 0, nvf_minigames::poker::CAPS.0, &[sub(b"EDID", z("SynthCaps"))])),
             top(b"NPC_", &record(b"NPC_", 0, SYNTH_PLAYER_BASE, &[sub(b"EDID", z("SynthPlayer"))])),
-            top(b"STAT", &record(b"STAT", 0, SYNTH_BASE_TABLE, &[sub(b"EDID", z("SynthTable")), sub(b"MODL", z("bare.nif"))])),
+            top(b"STAT", &record(b"STAT", 0, SYNTH_BASE_TABLE, &[sub(b"EDID", z(table)), sub(b"MODL", z("bare.nif"))])),
             top(b"FURN", &record(b"FURN", 0, SYNTH_BASE_STOOL, &[sub(b"EDID", z("SynthStool")), sub(b"MODL", z("bare.nif"))])),
             top(
                 b"CELL",
@@ -1099,6 +1161,119 @@ mod tests {
         fn staff_visibility(&self) -> Visibility {
             *self.app.world().get::<Visibility>(self.staff_entity).unwrap()
         }
+    }
+
+    /// A table stands in the cell its blackjack table is drawn in, that of a place staged behind
+    /// a door too: not at its coordinates in the place the player is in; and it is with that
+    /// place through crossings, a release and another staging.
+    #[test]
+    fn a_table_is_drawn_in_the_place_its_blackjack_table_is_in() {
+        use crate::world::{CellEntity, StagedRoot, WorldRoot};
+        const ORIGIN: Vec3 = Vec3::new(4096.0, -8192.0, 0.0);
+        /// The setting is the whole program's.
+        struct Off;
+        impl Drop for Off {
+            fn drop(&mut self) {
+                nvf_minigames::poker_tables::set_on(false);
+            }
+        }
+        let _off = Off;
+        nvf_minigames::poker_tables::set_on(true);
+        let (lo, schema, forms, refs) = synthetic_tables_named("BlackjackTableTheTops");
+        let empty = crate::outfits::tests::empty_world_data();
+        let (mut app, _files) = crate::outfits::tests::asset_fixture_with(|dir| {
+            for picture in [RAIL_TEXTURE, Casino::Tops.felt()] {
+                let at = dir.join(picture.replace('\\', "/"));
+                std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+                std::fs::write(at, crate::terrain::tests::synthetic_dds()).unwrap();
+            }
+        });
+        app.add_plugins(MinimalPlugins)
+            .insert_resource(PokerScreen(None))
+            .insert_resource(synthetic_sim(forms, refs))
+            .insert_resource(nvf_play::PlayWorld(nvf_play::PlayData {
+                lo,
+                schema,
+                index: empty.index,
+                world: 0,
+                interior: Some(SYNTH_CELL),
+                eye: [0.0; 3],
+                heading_deg: 0.0,
+                pitch_deg: 0.0,
+                auto_walk: 0.0,
+                start_at_cell_spot: false,
+                packages: false,
+            }))
+            .add_systems(Update, dress);
+        let suite = app.world_mut().spawn((WorldRoot, Transform::IDENTITY, Visibility::Inherited)).id();
+        let casino = app.world_mut().spawn((StagedRoot, Transform::IDENTITY, Visibility::Inherited)).id();
+        fn draw(app: &mut App, root: Entity) -> (Entity, Entity) {
+            let cell = app.world_mut().spawn((CellEntity, nvf_play::RenderCell::Interior(SYNTH_CELL), Transform::from_translation(ORIGIN), Visibility::Inherited, ChildOf(root))).id();
+            let table = app.world_mut().spawn((nvf_play::RefVisual(SYNTH_TABLE_REF_1), Transform::IDENTITY, Visibility::Inherited, ChildOf(cell))).id();
+            (cell, table)
+        }
+        fn hung(app: &mut App) -> Vec<(Entity, Entity)> {
+            app.world_mut().query_filtered::<(Entity, &ChildOf), With<WorldTable>>().iter(app.world()).map(|(e, p)| (e, p.parent())).collect()
+        }
+        // Longer than the time between two looks at everything drawn.
+        fn wait(app: &mut App) {
+            for _ in 0..25 {
+                app.update();
+            }
+        }
+        fn cross(app: &mut App, left: Entity, entered: Entity) {
+            app.world_mut().entity_mut(left).remove::<WorldRoot>().insert(StagedRoot);
+            app.world_mut().entity_mut(entered).remove::<StagedRoot>().insert(WorldRoot);
+        }
+
+        // The casino staged from the suite.
+        let (cell, table) = draw(&mut app, casino);
+        app.update();
+        let first = hung(&mut app);
+        assert_eq!(first.iter().map(|t| t.1).collect::<Vec<_>>(), [cell], "with the casino, not in the suite");
+        let at = app.world().get::<Transform>(first[0].0).unwrap().translation + ORIGIN;
+        let stands = Vec3::from(refs.get(fnv_sim::FormId(SYNTH_TABLE_REF_1)).unwrap().pos);
+        assert!(at.distance(stands) < 100.0, "{at} for the table at {stands}");
+        assert_eq!(app.world().get::<Visibility>(table), Some(&Visibility::Hidden));
+        wait(&mut app);
+        assert_eq!(hung(&mut app), first);
+        // Into the casino and back: the same table all along.
+        cross(&mut app, suite, casino);
+        wait(&mut app);
+        assert_eq!(hung(&mut app), first);
+        cross(&mut app, casino, suite);
+        wait(&mut app);
+        assert_eq!(hung(&mut app), first);
+        // Released: its cell is let go of first and despawned over some frames. Nothing hangs
+        // there from the next look on, and nothing else is made for it.
+        app.world_mut().entity_mut(cell).insert(Visibility::Hidden).remove::<nvf_play::RenderCell>();
+        wait(&mut app);
+        assert!(hung(&mut app).is_empty());
+        // Staged again meanwhile: there again, in the new cell.
+        let (again, _) = draw(&mut app, casino);
+        app.update();
+        assert_eq!(hung(&mut app).iter().map(|t| t.1).collect::<Vec<_>>(), [again]);
+        app.world_mut().despawn(cell);
+        wait(&mut app);
+        assert_eq!(hung(&mut app).iter().map(|t| t.1).collect::<Vec<_>>(), [again]);
+        // Drawn in the other place too: in the current one, from the next look on.
+        let (here, table) = draw(&mut app, suite);
+        wait(&mut app);
+        assert_eq!(hung(&mut app).iter().map(|t| t.1).collect::<Vec<_>>(), [here]);
+        // The cell it hangs in gone with everything in it: gone without a word.
+        app.world_mut().despawn(again);
+        wait(&mut app);
+        assert_eq!(hung(&mut app).iter().map(|t| t.1).collect::<Vec<_>>(), [here]);
+        // Taken away by something else: made again.
+        let gone = hung(&mut app)[0].0;
+        app.world_mut().despawn(gone);
+        wait(&mut app);
+        assert_eq!(hung(&mut app).len(), 1);
+        // The setting off: the blackjack table is back.
+        nvf_minigames::poker_tables::set_on(false);
+        wait(&mut app);
+        assert!(hung(&mut app).is_empty());
+        assert_eq!(app.world().get::<Visibility>(table), Some(&Visibility::Inherited));
     }
 
     #[test]

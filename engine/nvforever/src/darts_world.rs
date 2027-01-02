@@ -23,6 +23,7 @@
 //!   board's darts too (its view's darts this turn, `nvf_minigames::coop_tables::DartsView`).
 
 use crate::darts_arm::Hands;
+use crate::place_layers::renew_under;
 use crate::world::WorldRoot;
 use bevy::light::NotShadowCaster;
 use bevy::prelude::*;
@@ -62,6 +63,8 @@ struct DartModels {
     model: Option<Arc<PreparedModel>>,
     tried: bool,
     holders: Vec<Entity>,
+    /// The root they hang under ([`renew_under`]).
+    root: Option<Entity>,
     shown_most: usize,
 }
 
@@ -329,6 +332,8 @@ fn place(
         }
     }
     let (Some(pm), Ok(root)) = (st.model.clone(), root.single()) else { return };
+    let DartModels { holders: made, root: hung, .. } = &mut *st;
+    renew_under(&mut commands, hung, root, std::slice::from_mut(made));
     while st.holders.len() < want.len() {
         let t = want[st.holders.len()];
         let h = commands.spawn((DartHolder, t, Visibility::Inherited, ChildOf(root))).id();
