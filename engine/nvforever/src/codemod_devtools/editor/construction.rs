@@ -326,9 +326,10 @@ impl Live {
                     _ => (y, 0.),
                 };
                 let mut pose = selection.pose;
+                // References turn with negated Euler angles (fnv_world::transform::ref_rotation).
                 pose.pos = [
-                    at.pos[0] + cos * x - sin * y,
-                    at.pos[1] + sin * x + cos * y,
+                    at.pos[0] + cos * x + sin * y,
+                    at.pos[1] - sin * x + cos * y,
                     at.pos[2] + z,
                 ];
                 if !pose.valid() {
@@ -594,9 +595,9 @@ mod tests {
         let wall = live.array(Action::Wall, cursor, &selected).unwrap();
         assert_eq!(wall.len(), 6);
         assert_eq!(wall[1].1.pos, [10., 20., 158.]);
-        assert!((wall[2].1.pos[1] - 148.).abs() < 0.001);
+        assert!((wall[2].1.pos[1] + 108.).abs() < 0.001);
         let floor = live.array(Action::Floor, cursor, &selected).unwrap();
-        assert!((floor[1].1.pos[0] + 118.).abs() < 0.001);
+        assert!((floor[1].1.pos[0] - 138.).abs() < 0.001);
         assert_eq!(floor[1].1.pos[2], 30.);
         assert_eq!(
             live.array(Action::Ceiling, cursor, &selected).unwrap()[1]
