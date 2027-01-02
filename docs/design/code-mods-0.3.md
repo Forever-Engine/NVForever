@@ -107,7 +107,7 @@ Code Mods `0.3` (`api = "0.3"`) extends NVForever's sandboxed WebAssembly Compon
   Shader budget controls new admissions (defaults: 64 trips, 64 texture operations, 1024
   statements, 2048 expressions). Structural limits and permissions do not scale.
   Bounded loops and adjustable ranges require owner approval. Under the
-  [2026-12-11 owner decision in #7284](https://github.com/LootJunkieAzza/NVForever/pull/7284#issuecomment-7629697594),
+  [2026-12-11 owner decision in #7284](https://github.com/Forever-Engine/NVForever/pull/7284#issuecomment-7629697594),
   any change to shader admission limits requires a new owner decision.
 - **Secondary Render-to-Texture (RTT) Cameras:**
   - `create-render-camera(spec)` (`camera-key`, `pos`, `rot`, `fov-deg` `15..=120`, `width`/`height` `64..=512`, `update-hz` `1..=60`), `update-render-camera(...)`, `bind-render-camera-to-hud(cam, rect)`, `bind-render-camera-to-mesh(cam, mesh-handle, part-name)`, `destroy-render-camera(handle)`.

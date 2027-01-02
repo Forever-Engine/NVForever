@@ -10,7 +10,7 @@ Microsoft or Obsidian Entertainment. See [LEGAL.md](LEGAL.md).
 ## Getting started
 
 1. Own and install *Fallout: New Vegas* (base game; DLC optional).
-2. Download a build from the [releases page](https://github.com/LootJunkieAzza/NVForever/releases)
+2. Download a build from the [releases page](https://github.com/Forever-Engine/NVForever/releases)
    and unpack it **outside** the game folder.
 3. Run `nvforever.exe` (or `./nvforever.sh` on Linux) and point it at your game folder
    when asked.
@@ -132,7 +132,7 @@ Experimental Android source and fork GitHub Actions APK builds: [docs/android.md
 
 More: [docs/development.md](docs/development.md) (build, test, options, tools) ·
 [docs/status.md](docs/status.md) (what's built and what's left) ·
-[open issues](https://github.com/LootJunkieAzza/NVForever/issues) (the work to do).
+[open issues](https://github.com/Forever-Engine/NVForever/issues) (the work to do).
 
 ## Community
 
@@ -141,7 +141,7 @@ Chat, questions and playtesting: [Discord](https://discord.gg/AGVJQRSUrH).
 ## Bugs
 
 Report bugs and differences from the original with the
-[issue forms](https://github.com/LootJunkieAzza/NVForever/issues/new/choose). Crash
+[issue forms](https://github.com/Forever-Engine/NVForever/issues/new/choose). Crash
 reports are written to `Documents\My Games\NVForever\logs`. Never attach game files.
 
 ReShade is not supported: it runs inside the game and can crash it. To remove it, run

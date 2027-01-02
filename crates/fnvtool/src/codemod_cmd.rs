@@ -509,14 +509,14 @@ fn scaffold_in(
         ApiVersion::V04 | ApiVersion::V041 => unreachable!("codemod new does not scaffold API 0.4"),
     };
     let cargo = include_str!("../../../templates/codemod-rust-template/Cargo.toml").replace(
-        "git = \"https://github.com/LootJunkieAzza/NVForever\", branch = \"main\", version = \"0.1.0\", default-features = false",
+        "git = \"https://github.com/Forever-Engine/NVForever\", branch = \"main\", version = \"0.1.0\", default-features = false",
         sdk_dep,
     );
     let guest = scaffold_rust_guest(api, &prefix);
     let readme = format!(
         "# {id}\n\nTarget API: `{api_str}`.\n\nRun `fnvtool codemod doctor --install`, then `fnvtool codemod build .`.\n\n\
          Enable the mod and run `{prefix}Add 2 3` in the console. Use `fnvtool codemod package .` to create a Mod Organizer 2 ZIP.\n\n\
-         See the [Rust SDK guide](https://github.com/LootJunkieAzza/NVForever/blob/main/docs/codemods/rust-sdk.md).\n",
+         See the [Rust SDK guide](https://github.com/Forever-Engine/NVForever/blob/main/docs/codemods/rust-sdk.md).\n",
     );
     let files: &[(&str, &str)] = &[
         ("Cargo.toml", &cargo),

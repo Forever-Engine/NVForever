@@ -37,7 +37,7 @@ Clean-room scope: this note describes NVForever's own Android port design, not t
   actions. Rotation, safe-inset changes, controller switching and suspension must
   retire old contacts before fresh input is accepted.
 - [documented] Current implementation and unrun coverage are tracked in Draft
-  [PR2478](https://github.com/LootJunkieAzza/NVForever/pull/2478). These references
+  [PR2478](https://github.com/Forever-Engine/NVForever/pull/2478). These references
   establish design rationale only; they do not establish NVForever device comfort,
   frame presentation, resume recovery or crash resolution. No external artwork,
   game screenshots or implementation code is copied.

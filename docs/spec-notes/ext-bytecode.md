@@ -138,7 +138,7 @@ int, nor an array_var from a ref; their source or expressions' variable tokens
 the kind bytes found in released plugins.
 
 [observed: LootJunkieAzza's public maintainer review of
-PR #2290](https://github.com/LootJunkieAzza/NVForever/pull/2290#issuecomment-6848307721)
+PR #2290](https://github.com/Forever-Engine/NVForever/pull/2290#issuecomment-6848307721)
 reports a scan of SLSD bytes across one 211-plugin list: 46 variables with kind 2,
 88 with kind 3 and 714 with kind 4, spread across about 30 plugins. The reported
 examples include S6S Base Game Perks Redux, Enhanced Movement and Food Scraps.

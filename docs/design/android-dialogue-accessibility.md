@@ -53,7 +53,7 @@ focus/suspend/resize cancellation, both tap modes, selection/confirmation indice
 and settings persistence. Layout checks must cover wrapped long choices and
 independent text sizes.
 
-[qualification] The [R9 hosted CPU run](https://github.com/LootJunkieAzza/NVForever/actions/runs/43669164991/job/132675180379)
+[qualification] The [R9 hosted CPU run](https://github.com/Forever-Engine/NVForever/actions/runs/43669164991/job/132675180379)
 passed all thirty `dialogue_touch` cases: raw touch/release and scroll guards,
 entry/list replacement, multi-touch and lifecycle cancellation, controller return,
 both tap modes, persistence, wrapping, independent sizes and split-camera/layout

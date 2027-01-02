@@ -6,8 +6,8 @@ The owner's holstered/no-weapon invisible opening is the target. A log reporting
 `raised` or menus on the model does not prove visible output.
 
 At the original `fac7e359` source freeze these controls were authored and
-unexecuted. Later [hosted CI](https://github.com/LootJunkieAzza/NVForever/actions/runs/44027976201)
-and the [game-data guard](https://github.com/LootJunkieAzza/NVForever/actions/runs/44027976036)
+unexecuted. Later [hosted CI](https://github.com/Forever-Engine/NVForever/actions/runs/44027976201)
+and the [game-data guard](https://github.com/Forever-Engine/NVForever/actions/runs/44027976036)
 passed all seven checks on their first attempt with Rust 1.100.0. These results
 qualify `fac7e35965aa2e1f83be1b4678a416a9fa6742d7`, not a later documentation
 successor. Actual checkout `e07aac03a8413a8dd50f8e4a24099a18921dd894` has

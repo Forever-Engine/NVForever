@@ -23,7 +23,7 @@ downloads. **Download DLSS…** stages and installs NVIDIA's files in
 the one of the two installs that has the files serves both (#8793, [DLSS](../dlss.md#stable-and-nightly-share-one-dlss-folder)). The Windows launcher's
 **Download AMD FSR SDK…** stages and installs the verified Vulkan pair in
 `<program>\ffx\` after the player accepts AMD's license
-([owner decision 2026-12-01, #5046](https://github.com/LootJunkieAzza/NVForever/pull/5046)).
+([owner decision 2026-12-01, #5046](https://github.com/Forever-Engine/NVForever/pull/5046)).
 Both downloads use staging beside their destinations and keep the original game's folder read-only.
 
 The Linux AppImage's programs run from a read-only mount, so nothing is written beside
@@ -36,7 +36,7 @@ The original game's user folder
 settings, saves and load order, so playing either game never changes the other.
 
 Original saves are read on explicit import only, never written
-([owner decision 2026-12-01, #4984](https://github.com/LootJunkieAzza/NVForever/pull/4984)
+([owner decision 2026-12-01, #4984](https://github.com/Forever-Engine/NVForever/pull/4984)
 and [save and load](save-load.md#62-import-original-game-saves)). NVForever leaves the
 original INIs alone. A start from Mod Organizer 2 reads the original `plugins.txt` path,
 where MO2's hook shows the program its profile's list (next section).

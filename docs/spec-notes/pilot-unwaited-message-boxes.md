@@ -3,7 +3,7 @@
 - [observed in NVForever] Selecting the last Auto-Doc choice opened the
   implant menu. The last implant choice led to an insufficient-funds
   warning that returned to the same implant menu. See
-  [issue #5234](https://github.com/LootJunkieAzza/NVForever/issues/5234).
+  [issue #5234](https://github.com/Forever-Engine/NVForever/issues/5234).
 - [design] On unattended multi-button boxes, prefer the visible button
   `EXIT_BUTTONS` (pilot.rs) names for the message's Editor ID by its
   index, else one whose label is a plain English exit word of our own

@@ -112,7 +112,7 @@ class Sweep(unittest.TestCase):
 
     def test_one_query_names_each_issue(self):
         q = sweep.query([12, 34])
-        self.assertIn('repository(owner: "LootJunkieAzza", name: "NVForever")', q)
+        self.assertIn('repository(owner: "Forever-Engine", name: "NVForever")', q)
         self.assertIn("i12: issueOrPullRequest(number: 12)", q)
         self.assertIn("i34: issueOrPullRequest(number: 34)", q)
 

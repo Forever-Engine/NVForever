@@ -72,7 +72,7 @@ every `cargo test` of nvf-play's library runs them (CI on Linux, and on Windows 
 `windows-play-tests`, which runs on main).
 
 [implementation evidence: head `68a9c978`, 2026-11-17] The
-[natural hosted run](https://github.com/LootJunkieAzza/NVForever/actions/runs/44155882635)
+[natural hosted run](https://github.com/Forever-Engine/NVForever/actions/runs/44155882635)
 used checkout `2a932d9b` with parents `[13011912,68a9c978]`. All seven checks
 passed. Six owning non-ignored controls each passed once: one live critical query
 control, two controls for the now-removed typed profile reader, two inventory

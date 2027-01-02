@@ -30,7 +30,7 @@ jobs:
           fi
       - uses: actions/checkout@v6
         with:
-          repository: LootJunkieAzza/NVForever
+          repository: Forever-Engine/NVForever
           ref: ${{ vars.NVFOREVER_TOOL_REF }}
           path: .nvforever-tool
           persist-credentials: false

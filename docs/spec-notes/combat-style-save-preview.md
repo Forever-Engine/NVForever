@@ -7,7 +7,7 @@
   records and uses the existing package/set/base/default selection instead.
   Sources: `crates/fnv-game/src/game.rs`, `combat_style.rs` and `nvse_data.rs`.
 - [documented: maintainer compatibility request]
-  <https://github.com/LootJunkieAzza/NVForever/pull/2452#issuecomment-6874991648>
+  <https://github.com/Forever-Engine/NVForever/pull/2452#issuecomment-6874991648>
   requires retaining that save degradation instead of refusing every save after
   an unused temporary CSTY copy. The previous draft's whole-session refusal is
   withdrawn; no separate owner decision is invented.

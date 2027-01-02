@@ -73,7 +73,7 @@ new game and `gr_ -> ln_ -> gl_` order when loading a save. The shared
 the same initialization order applies to both paths. Within each bucket,
 files run in case-insensitive alphabetical order. Registered files follow
 the folder files in registration order. This implements the lifecycle
-ordering requested in [#3705](https://github.com/LootJunkieAzza/NVForever/issues/3705).
+ordering requested in [#3705](https://github.com/Forever-Engine/NVForever/issues/3705).
 A committed runtime probe on main has yet to establish the original
 game's order.
 

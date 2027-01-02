@@ -7,7 +7,7 @@ the `dismember_odds` observer setup (save `nvfairport`, a Wastelander 300 units 
 player with Bloody Mess, sneaking, aimed at the torso). Unattended, plus one screenshot per
 torso explosion.
 
-Spec: [#7231](https://github.com/LootJunkieAzza/NVForever/issues/7231), dismemberment §5 and §6.
+Spec: [#7231](https://github.com/Forever-Engine/NVForever/issues/7231), dismemberment §5 and §6.
 
 What NVForever does now: an exploded torso takes the whole body. The renderer draws none of
 the actor (§6) [design], and since #7231 the head and the first segment of each limb are

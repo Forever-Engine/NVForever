@@ -1,7 +1,7 @@
 # Player script sequence bridge and lifecycle — preparation contract
 
 [design] This is the initial documentation-only draft for the player-sequence
-slice of [issue #2133](https://github.com/LootJunkieAzza/NVForever/issues/2133),
+slice of [issue #2133](https://github.com/Forever-Engine/NVForever/issues/2133),
 tracking repair items NVF-018 and NVF-020. An isolated current-main source port
 and authored executable fixtures are prepared. Compilation, paired regression
 execution and runtime validation of this port are pending. This note does not
@@ -131,7 +131,7 @@ behavior, IDLE clone admission or unknown Loop255 lifetime. Those retain their
 own issue/validation boundaries.
 
 [observed: public PR scope]
-[PR #2344](https://github.com/LootJunkieAzza/NVForever/pull/2344) changes when a
+[PR #2344](https://github.com/Forever-Engine/NVForever/pull/2344) changes when a
 script-created actor is drawn and its mirror starts watching. Its placed-actor
 read-ahead/spawn-budget work remains with that owner. This draft adds no competing
 actor-spawn implementation and claims no resolution of all issue #2133 rows.

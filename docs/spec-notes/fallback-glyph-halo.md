@@ -1,6 +1,6 @@
 # Fallback glyph contrast for subtitles and quest notices
 
-[design] [NVForever issue #8500, contributor discussion](https://github.com/LootJunkieAzza/NVForever/issues/8500#issuecomment-7795523433): fallback glyphs need additional contrast over a bright world view. The contributor proposed deriving one padded soft halo mask per rasterized fallback glyph, recoloured black and drawn under the glyph. This is a rendering choice in NVForever, not a claim about the original engine.
+[design] [NVForever issue #8500, contributor discussion](https://github.com/Forever-Engine/NVForever/issues/8500#issuecomment-7795523433): fallback glyphs need additional contrast over a bright world view. The contributor proposed deriving one padded soft halo mask per rasterized fallback glyph, recoloured black and drawn under the glyph. This is a rendering choice in NVForever, not a claim about the original engine.
 
 ## Proposed NVForever behavior [design]
 

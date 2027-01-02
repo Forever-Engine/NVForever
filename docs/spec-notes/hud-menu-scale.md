@@ -1,6 +1,6 @@
 # Independent HUD and menu scale (#2519)
 
-[documented: NVForever issue #2519](https://github.com/LootJunkieAzza/NVForever/issues/2519)
+[documented: NVForever issue #2519](https://github.com/Forever-Engine/NVForever/issues/2519)
 requests separate in-game HUD and menu sizes. This is NVForever UI policy, not a
 claim about a setting in the original game. The labels and translations are authored.
 

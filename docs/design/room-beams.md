@@ -1,6 +1,6 @@
 # Interior window beams
 
-The experimental interior light beams row ([#4698](https://github.com/LootJunkieAzza/NVForever/issues/4698))
+The experimental interior light beams row ([#4698](https://github.com/Forever-Engine/NVForever/issues/4698))
 replaces qualifying window ray cards with depth-tested shafts. High can be selected during
 play. Off is the default in every preset.
 

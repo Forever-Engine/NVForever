@@ -9,7 +9,7 @@ NewVegasDrivables.dll and plugin implementation source code were not consulted.
   roster entry, name, bond, selection or mount.
 - [observed, operator report] The 2026-12-04 run used Fallout: New Vegas
   1.4.0.525, xNVSE 6.4.9, and NewVegasDrivables 102 after
-  `coc GSProspectorSaloonInterior`. The [#5742 probe catalog](https://github.com/LootJunkieAzza/NVForever/blob/a175c24566b189282e531a529a66dbf6b35e7e07/tools/capture/jip-probes/drivables102.steps.json)
+  `coc GSProspectorSaloonInterior`. The [#5742 probe catalog](https://github.com/Forever-Engine/NVForever/blob/a175c24566b189282e531a529a66dbf6b35e7e07/tools/capture/jip-probes/drivables102.steps.json)
   records the opcodes below, `DrvGetActiveHorse == 00000000`, and
   `PlayerREF.IsStabled == 0` outside horse mounts.
 - [documented] The [author guide](https://into-the-rough.github.io/new-vegas-drivables/modders.html#DrvGetHorseCommand)

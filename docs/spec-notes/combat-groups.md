@@ -156,7 +156,7 @@ town's side.
   counted as attackers of the player). Teammates and escorts ignore absent or
   disabled attackers even while their combat targets are still recorded prior to
   awareness settlement. The reported NVForever reproduction is
-  [issue #5181](https://github.com/LootJunkieAzza/NVForever/issues/5181).
+  [issue #5181](https://github.com/Forever-Engine/NVForever/issues/5181).
 
 - **Scripted fights in co-op** [design, #8571]. Assistance and combat alarms leave alone a
   fight a script started against a player whom the actor would otherwise leave alone, until

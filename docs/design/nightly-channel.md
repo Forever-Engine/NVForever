@@ -34,7 +34,7 @@ itself. The owner creates the repository and the publishing token when phase 2 s
 Why not in the main repository:
 
 - Shipped launchers (v0.8.0 to v0.9.2) read
-  `api.github.com/repos/LootJunkieAzza/NVForever/releases?per_page=10`
+  `api.github.com/repos/Forever-Engine/NVForever/releases?per_page=10`
   (`crates/nvf-launcher/src/news.rs`). Each release there becomes a **news post**, and the
   highest version becomes the **"Update to vX" offer** (`news::newest`, `cmp_versions`).
   Daily nightlies would fill the news, push stable releases out of the 10 the launcher reads,

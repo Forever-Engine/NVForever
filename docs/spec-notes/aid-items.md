@@ -244,8 +244,8 @@ and settled steps. This omitted the intermediate damage queries, **not** ShowOff
 NVF4345EXACT hp=160.0/20.0/16.0 dead=0 wd=0 ability=1 per=6.0
 ```
 
-[documented: jojokengly, [#4345](https://github.com/LootJunkieAzza/NVForever/issues/4345)
-and [#4346](https://github.com/LootJunkieAzza/NVForever/pull/4346)] The earlier report
+[documented: jojokengly, [#4345](https://github.com/Forever-Engine/NVForever/issues/4345)
+and [#4346](https://github.com/Forever-Engine/NVForever/pull/4346)] The earlier report
 was for a **placed NPC**, not the player, on Windows 11 x86_64, same reported game,
 masters, xNVSE and JIP versions. The following is quoted from the issue, not a local run:
 
@@ -696,7 +696,7 @@ Rules (`crates/fnv-game/src/needs.rs`):
   The December 1, 2026 NVForever pilot (`boulder-city-hardcore`, main `6d4b01df2`,
   normal speed) recorded dehydration at 139.65 after two drinks in the live run.
   Step 47's `player.IsSpellTarget 0015FA1C` still returned 1, compared with 0 in
-  the headless run. [#5305 pilot report](https://github.com/LootJunkieAzza/NVForever/issues/5305)
+  the headless run. [#5305 pilot report](https://github.com/Forever-Engine/NVForever/issues/5305)
 
   The needs tick is gated on GameMode, so the old build would reconcile the stage on
   the first eligible needs tick after Goodbye when play resumed. That timing is

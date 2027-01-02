@@ -3,7 +3,7 @@
 The launcher's own profile, written from the Mods page. This is not a description
 of another program's files. Those, and the public sources they were read from,
 are already in
-[mod-organizer-profile.md](https://github.com/LootJunkieAzza/NVForever/blob/main/docs/spec-notes/mod-organizer-profile.md).
+[mod-organizer-profile.md](https://github.com/Forever-Engine/NVForever/blob/main/docs/spec-notes/mod-organizer-profile.md).
 No code was copied. Nothing here was taken from the original game.
 
 ## Where it is written

@@ -113,7 +113,7 @@ were `0xFF`. The owner observed `0x00` for both fields in arrays created by
 `nvf_capture` runtime-compiled functions. The captures show that these fields can
 vary across runtime scripts. Under §6.3, the importer maps `0x00` to
 `FalloutNV.esm` in the observer's load order and keeps the array.
-[2026-12-01 owner observer check](https://github.com/LootJunkieAzza/NVForever/pull/4760#issuecomment-7296404650)
+[2026-12-01 owner observer check](https://github.com/Forever-Engine/NVForever/pull/4760#issuecomment-7296404650)
 
 [hypothesis] The byte follows the mod index of the script that owns or holds the
 variable, and the observer's `nvf_capture` functions were treated as mod index zero.

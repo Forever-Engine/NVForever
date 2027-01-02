@@ -6,7 +6,7 @@ Needs: Unattended original Fallout: New Vegas 1.4.0.525, FalloutNV.esm only,
 xNVSE 6.4.9 and JIP LN 57.30 in separate staging. Start a fresh character
 per run to control player visits. Script readings suffice.
 
-Spec: [#3052](https://github.com/LootJunkieAzza/NVForever/issues/3052),
+Spec: [#3052](https://github.com/Forever-Engine/NVForever/issues/3052),
 [actor-behaviour §5.9](../../design/actor-behaviour.md) and
 [actor spec notes](../../spec-notes/actor-behaviour.md).
 

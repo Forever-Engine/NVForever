@@ -1,6 +1,6 @@
 # GetArmorRatingUpperBody
 
-[documented] The [checked-in function catalogue](https://github.com/LootJunkieAzza/NVForever/blob/a7f5fb5285e0/schemas/script/functions.json)
+[documented] The [checked-in function catalogue](https://github.com/Forever-Engine/NVForever/blob/a7f5fb5285e0/schemas/script/functions.json)
 entry linked to [GetArmorRatingUpperBody](https://geckwiki.com/index.php?title=GetArmorRatingUpperBody)
 reads: “Returns the weight class of the calling actor's equipped upper-body
 armor: 0 none, 1 light, 2 medium or heavy.” Its opcode is 0x1112 and its condition

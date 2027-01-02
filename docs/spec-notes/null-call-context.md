@@ -5,7 +5,7 @@ merged head are pending. Earlier hosted results remain historical.
 
 ## Existing behavior and source authority
 
-- [documented] Issue [#2499](https://github.com/LootJunkieAzza/NVForever/issues/2499)
+- [documented] Issue [#2499](https://github.com/Forever-Engine/NVForever/issues/2499)
   concerns the two existing fatal `Vm::host_function` paths. The baseline source at
   `eab6a93b88e7fd2f476eb5e37ec54679fd107780`,
   `crates/fnv-script/src/vm.rs`, evaluates an explicit receiver once before arguments.

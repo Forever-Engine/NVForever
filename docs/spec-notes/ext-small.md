@@ -242,7 +242,7 @@ control `stewie_profile_controls_run_each_in_a_fresh_process` runs it that way i
 process of its own on every test run.
 
 [implementation evidence: head `68a9c978`, 2026-11-17] The
-[natural hosted run](https://github.com/LootJunkieAzza/NVForever/actions/runs/44155882635)
+[natural hosted run](https://github.com/Forever-Engine/NVForever/actions/runs/44155882635)
 at checkout `2a932d9b`, parents `[13011912,68a9c978]`, passed all seven checks.
 Five owning core controls and the ordinary Pip-Boy control each passed once,
 including these two inventory core controls and the actual stack-figure consumer.

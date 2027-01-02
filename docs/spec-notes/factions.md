@@ -273,7 +273,7 @@ Hosted checkout `9f79eec1` (parents `72b385a5`, `ba9145af`) has the exact
 `ba9145af` tree. All seven library controls passed once; full root tests reported
 3,470 passed, zero failed and five ignored, and engine tests reported 3,421 passed,
 zero failed and three ignored. Both strict Clippy checks and all seven hosted
-checks passed ([run](https://github.com/LootJunkieAzza/NVForever/actions/runs/44172574256)).
+checks passed ([run](https://github.com/Forever-Engine/NVForever/actions/runs/44172574256)).
 These results qualify that source tree; the identical-fixture baseline outcomes and
 native/installed-mod checks remain **UNRUN**. Ignored checks receive no execution
 credit. Earlier failure history remains recorded in PR #2888.

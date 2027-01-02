@@ -535,7 +535,7 @@ mod tests {
     #[test]
     fn only_https_pages_are_opened() {
         assert!(is_web_url("https://nv-forever.com/news/070"));
-        assert!(is_web_url("HTTPS://github.com/LootJunkieAzza/NVForever/releases/tag/v0.7.0"));
+        assert!(is_web_url("HTTPS://github.com/Forever-Engine/NVForever/releases/tag/v0.7.0"));
         for bad in [
             "",
             "https://",

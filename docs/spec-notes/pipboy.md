@@ -204,7 +204,7 @@ root's ECS `Visibility` synchronized with `Rig::shown`.
   over the 56 screen UVs in each model gave the same corners for both arms,
   approximately (−0.010453255, 0.001969397) and (0.75292575, 0.7624793).
 - **Wider screen layout** [observed: [2026-12-11 original-game comparison in
-  #7026](https://github.com/LootJunkieAzza/NVForever/pull/7026#issuecomment-7642534976)].
+  #7026](https://github.com/Forever-Engine/NVForever/pull/7026#issuecomment-7642534976)].
   Fallout New Vegas 1.4.0.525 with `FalloutNV.esm` alone, xNVSE 6.4.9 and JIP LN
   57.30 for menu automation. The run started in Doc Mitchell's house and captured
   Items and Stats in Goodsprings at noon, at 1280 × 720. The as-installed Vanilla

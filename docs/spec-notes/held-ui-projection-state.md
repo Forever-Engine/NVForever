@@ -26,7 +26,7 @@ FunctionTable signature. They do not exercise native parameter decoding,
 renderer output or material binding.
 
 Repository/process evidence: historical public CI
-[job 132660356874](https://github.com/LootJunkieAzza/NVForever/actions/runs/43664352646/job/132660356874).
+[job 132660356874](https://github.com/Forever-Engine/NVForever/actions/runs/43664352646/job/132660356874).
 That job checked out merge `e64be551fff659c173405e51ad924d5bb4413877`,
 combining source head `cd7ff8230021bc5a3c5446438b379107eded4c78` with
 main `78408bcba623baaabbab4bb77a0e19d3a5e4fd72`. All thirteen selected
