@@ -255,6 +255,7 @@ impl App {
             self.mod_filters.matches(&mod_find, row, &summary, note, row_tags, compat_status)
         });
         let display_indices = crate::mods_table::display_order(&self.mod_rows, &self.mod_row_cache, &visible, self.mod_table.sort);
+        self.last_visible_mods = display_indices.clone();
         let jump_pos = self.mod_jump_target.take().and_then(|target| {
             display_indices.iter().position(|&idx| !self.mod_rows[idx].separator && self.mod_rows[idx].name.eq_ignore_ascii_case(&target))
         });
@@ -282,7 +283,8 @@ impl App {
             self.mod_rows.iter().any(|r| r.separator && !r.collapsed),
             self.mod_rows.iter().any(|r| r.separator && r.collapsed),
         );
-        let can_undo = self.drag_undo.is_some();
+        let can_undo = !self.mo2_read_only && self.mod_undo.can_undo();
+        let can_redo = !self.mo2_read_only && self.mod_undo.can_redo();
 
         let mut mod_table = std::mem::take(&mut self.mod_table);
         let out = crate::mods_table::render_virtual_table(
@@ -480,7 +482,7 @@ impl App {
                 }
                 let resp = row_resp.response;
                 resp.container_context_menu(|ui| {
-                    Self::mod_row_menu(ui, on, i, n, !shared.is_empty(), locked, separator, folded, fold_all_state, plugin_only, &shared, can_undo, &mut menu);
+                    Self::mod_row_menu(ui, on, i, n, !shared.is_empty(), locked, separator, folded, fold_all_state, plugin_only, &shared, can_undo, can_redo, &mut menu);
                 });
                 if resp.secondary_clicked() && !separator {
                     right_clicked = Some(i);
@@ -559,7 +561,8 @@ impl App {
                             reorder_mods(&prior, from, move_target(from, gap))
                         };
                         if next != prior {
-                            self.drag_undo = Some(prior);
+                            let prior_plugins = self.mods.as_ref().map(|l| l.entries.clone());
+                            self.mod_undo.push("Reorder mods", prior, prior_plugins);
                             self.mod_rows = next;
                             self.bump_mod_mutation();
                             self.mods_dirty = true;
@@ -594,12 +597,26 @@ impl App {
 
 
     pub(in crate::app) fn set_mod_on(&mut self, index: usize, on: bool) {
+        if self.mo2_read_only {
+            return;
+        }
         let Some(row) = self.mod_rows.get(index) else { return };
         if row.separator || row.on == on {
             return;
         }
+        self.push_mod_undo(if on { "Enable mod" } else { "Disable mod" });
         if !on {
             self.disable_mod_rows(&[index]);
+            return;
+        }
+        self.enable_mod_row_inner(index);
+        self.mods_dirty = true;
+        self.recompute_clashes();
+    }
+
+    fn enable_mod_row_inner(&mut self, index: usize) {
+        let Some(row) = self.mod_rows.get(index) else { return };
+        if row.separator || row.on {
             return;
         }
         let folder = row.name.clone();
@@ -620,8 +637,6 @@ impl App {
                 apply_tick_to_plugin_list(list, &names, gone, remembered.as_ref());
             }
         }
-        self.mods_dirty = true;
-        self.recompute_clashes();
     }
 
     fn disable_mod_rows(&mut self, indexes: &[usize]) {
@@ -696,9 +711,13 @@ impl App {
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub(in crate::app) fn mod_row_menu(ui: &mut egui::Ui, _on: bool, index: usize, count: usize, shared: bool, locked: bool, separator: bool, folded: bool, fold_all: (bool, bool), filtering: bool, paths: &str, can_undo: bool, act: &mut Option<ModAct>) {
-        if can_undo && ui.add(theme::button(theme::Kind::Regular, "Undo last drag")).clicked() {
+    pub(in crate::app) fn mod_row_menu(ui: &mut egui::Ui, _on: bool, index: usize, count: usize, shared: bool, locked: bool, separator: bool, folded: bool, fold_all: (bool, bool), filtering: bool, paths: &str, can_undo: bool, can_redo: bool, act: &mut Option<ModAct>) {
+        if can_undo && ui.add(theme::button(theme::Kind::Regular, "Undo (Ctrl+Z)")).clicked() {
             *act = Some(ModAct::Undo);
+            ui.close();
+        }
+        if can_redo && ui.add(theme::button(theme::Kind::Regular, "Redo (Ctrl+Y)")).clicked() {
+            *act = Some(ModAct::Redo);
             ui.close();
         }
         if separator {
@@ -855,8 +874,9 @@ impl App {
                 self.mod_rename = None;
             }
             ModAct::Lock(index) => {
-                if let Some(row) = self.mod_rows.get_mut(index) {
-                    if !row.separator {
+                if !self.mo2_read_only && self.mod_rows.get(index).is_some_and(|r| !r.separator) {
+                    self.push_mod_undo("Lock mod");
+                    if let Some(row) = self.mod_rows.get_mut(index) {
                         row.locked = !row.locked;
                         self.mods_dirty = true;
                     }
@@ -898,13 +918,19 @@ impl App {
                 }
             }
             ModAct::Fold(index) => {
-                if let Some(row) = self.mod_rows.get_mut(index).filter(|r| r.separator) {
-                    row.collapsed = !row.collapsed;
-                    self.mods_dirty = true;
+                if self.mod_rows.get(index).is_some_and(|r| r.separator) {
+                    self.push_mod_undo("Toggle separator");
+                    if let Some(row) = self.mod_rows.get_mut(index) {
+                        row.collapsed = !row.collapsed;
+                        self.mods_dirty = true;
+                    }
                 }
             }
             ModAct::FoldAll(collapsed) => {
+                let prior = self.mod_rows.clone();
+                let prior_plugins = self.mods.as_ref().map(|l| l.entries.clone());
                 if fold_all(&mut self.mod_rows, collapsed) {
+                    self.mod_undo.push(if collapsed { "Collapse all separators" } else { "Expand all separators" }, prior, prior_plugins);
                     self.mods_dirty = true;
                 }
             }
@@ -915,7 +941,8 @@ impl App {
                     self.sep_colour_for = Some(row.name.clone());
                 }
             }
-            ModAct::Undo => self.undo_last_drag(),
+            ModAct::Undo => self.undo_mod_edit(),
+            ModAct::Redo => self.redo_mod_edit(),
             ModAct::SetSelected(on) => self.set_selected_mods(on),
             ModAct::Backup => self.save_dated_backup(),
             ModAct::CheckScripts(_) => {}
@@ -931,7 +958,8 @@ impl App {
         if next.iter().map(|r| &r.name).eq(prior.iter().map(|r| &r.name)) {
             return;
         }
-        self.drag_undo = Some(prior);
+        let prior_plugins = self.mods.as_ref().map(|l| l.entries.clone());
+        self.mod_undo.push("Reorder mods", prior, prior_plugins);
         self.mod_rows = next;
         self.mod_drag = None;
         self.bump_mod_mutation();
@@ -1037,6 +1065,7 @@ impl App {
         let name = name.to_string();
         if let Some(index) = self.separator_edit {
             if self.mod_rows.get(index).is_some_and(|r| r.separator) {
+                self.push_mod_undo("Rename separator");
                 self.mod_rows[index].name = name;
                 self.mods_dirty = true;
             }
@@ -1047,33 +1076,184 @@ impl App {
         let Some(after) = self.separator_at else { return };
         let at = if self.separator_above { after } else { after.saturating_add(1) };
         let at = at.min(self.mod_rows.len());
+        self.push_mod_undo("Create separator");
         self.mod_rows.insert(at, ModRow { name, on: false, separator: true, locked: false, colour: None, collapsed: false });
         self.mods_dirty = true;
         self.separator_at = None;
         self.separator_name.clear();
     }
 
-    pub(in crate::app) fn undo_last_drag(&mut self) {
-        if let Some(rows) = self.drag_undo.take() {
-            self.mod_rows = rows;
+    pub(in crate::app) fn push_mod_undo(&mut self, label: &str) {
+        let prior_plugins = self.mods.as_ref().map(|l| l.entries.clone());
+        self.mod_undo.push(label, self.mod_rows.clone(), prior_plugins);
+    }
+
+    pub(in crate::app) fn undo_mod_edit(&mut self) {
+        if self.mo2_read_only {
+            return;
+        }
+        let cur_plugins = self.mods.as_ref().map(|l| l.entries.clone());
+        if let Some(prev) = self.mod_undo.undo(self.mod_rows.clone(), cur_plugins) {
+            self.mod_rows = prev.mod_rows;
+            if let Some(entries) = prev.plugin_order {
+                self.mods = Some(plugins::PluginList { entries });
+            }
             self.bump_mod_mutation();
             self.mods_dirty = true;
             self.recompute_clashes();
             self.recompute_compat();
+            self.message = Some((format!("Undid: {}.", prev.label), false));
+        }
+    }
+
+    pub(in crate::app) fn redo_mod_edit(&mut self) {
+        if self.mo2_read_only {
+            return;
+        }
+        let cur_plugins = self.mods.as_ref().map(|l| l.entries.clone());
+        if let Some(next) = self.mod_undo.redo(self.mod_rows.clone(), cur_plugins) {
+            self.mod_rows = next.mod_rows;
+            if let Some(entries) = next.plugin_order {
+                self.mods = Some(plugins::PluginList { entries });
+            }
+            self.bump_mod_mutation();
+            self.mods_dirty = true;
+            self.recompute_clashes();
+            self.recompute_compat();
+            self.message = Some((format!("Redid: {}.", next.label), false));
+        }
+    }
+
+    /// Inline strip for "Create empty mod…" (`#7235` M3).
+    pub(in crate::app) fn empty_mod_row(&mut self, ui: &mut egui::Ui) {
+        if !self.empty_mod_open {
+            return;
+        }
+        let mut commit = false;
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("New empty mod:").small().color(theme::p().weak));
+            let resp = ui.add(
+                theme::text_line(&mut self.empty_mod_name)
+                    .hint_text("Mod folder name")
+                    .desired_width((ui.available_width() - 180.0).max(120.0)),
+            );
+            if self.empty_mod_focus {
+                resp.request_focus();
+                self.empty_mod_focus = false;
+            }
+            if resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                commit = true;
+            }
+            if ui.add_enabled(!self.mo2_read_only, theme::button(theme::Kind::Regular, "Create")).clicked() {
+                commit = true;
+            }
+            if ui.add(theme::button(theme::Kind::Regular, "Cancel")).clicked() {
+                self.empty_mod_open = false;
+                self.empty_mod_name.clear();
+            }
+        });
+        if commit {
+            self.create_empty_mod_commit();
+        }
+    }
+
+    pub(in crate::app) fn create_empty_mod_commit(&mut self) {
+        let Some(home) = self.home.clone() else {
+            self.message = Some(("No NVForever home folder is open.".into(), true));
+            return;
+        };
+        match super::actions::create_empty_mod_dir(&home, &self.empty_mod_name, &self.mod_rows, self.mo2_read_only) {
+            Ok(name) => {
+                self.push_mod_undo("Create empty mod");
+                self.mod_rows.push(ModRow::module(name.clone(), false));
+                self.empty_mod_open = false;
+                self.empty_mod_name.clear();
+                self.bump_mod_mutation();
+                self.mods_dirty = true;
+                self.mod_selected.click(crate::mod_select::ClickKind::Plain, &name, &[name.as_str()]);
+                self.mod_jump_target = Some(name.clone());
+                self.message = Some((format!("Created empty mod {name}."), false));
+            }
+            Err(e) => self.message = Some((e, true)),
+        }
+    }
+
+    /// Enables or disables every currently visible non-separator mod row as a single undoable step.
+    pub(in crate::app) fn set_all_visible_mods(&mut self, enable: bool) {
+        if self.mo2_read_only {
+            self.message = Some(("Cannot modify the mod list in read-only MO2 mode.".into(), true));
+            return;
+        }
+        let targets = super::actions::visible_toggle_targets(&self.mod_rows, &self.last_visible_mods, enable);
+        if targets.is_empty() {
+            return;
+        }
+        self.push_mod_undo(if enable { "Enable all visible" } else { "Disable all visible" });
+        if !enable {
+            self.disable_mod_rows(&targets);
+        } else {
+            for idx in targets {
+                self.enable_mod_row_inner(idx);
+            }
+            self.mods_dirty = true;
+            self.recompute_clashes();
+        }
+        self.recompute_compat();
+    }
+
+    /// Exports the currently visible mod list as MO2-compatible CSV or plain text.
+    pub(in crate::app) fn export_mod_list(&mut self, ctx: &egui::Context, copy_only: bool, format: super::actions::ExportFormat) {
+        let indices: Vec<usize> = if self.last_visible_mods.is_empty() {
+            (0..self.mod_rows.len()).collect()
+        } else {
+            self.last_visible_mods.clone()
+        };
+        let content = super::actions::format_mod_list_export(&self.mod_rows, &indices, format);
+        if copy_only {
+            ctx.copy_text(content);
+            self.message = Some((format!("Copied {} mod rows to clipboard.", indices.len()), false));
+            return;
+        }
+        if self.mo2_read_only {
+            self.message = Some(("Export to file is disabled in read-only MO2 mode; use Copy mod list instead.".into(), true));
+            return;
+        }
+        let Some(home) = self.home.as_ref() else {
+            self.message = Some(("No NVForever home folder is open.".into(), true));
+            return;
+        };
+        match super::actions::write_mod_list_export(home, self.profile_pick.as_deref(), &content, format) {
+            Ok(path) => self.message = Some((format!("Exported mod list to {}.", path.display()), false)),
+            Err(e) => self.message = Some((e, true)),
         }
     }
 
     /// Turns the selected mods on or off, in the list's order, so the same selection always
     /// ends the same way (#4589).
     pub(in crate::app) fn set_selected_mods(&mut self, on: bool) {
-        let indexes: Vec<usize> = self.mod_rows.iter().enumerate().filter(|(_, r)| !r.separator && self.mod_selected.contains(&r.name)).map(|(i, _)| i).collect();
+        if self.mo2_read_only {
+            return;
+        }
+        let indexes: Vec<usize> = self
+            .mod_rows
+            .iter()
+            .enumerate()
+            .filter(|(_, r)| !r.separator && r.on != on && self.mod_selected.contains(&r.name))
+            .map(|(i, _)| i)
+            .collect();
+        if indexes.is_empty() {
+            return;
+        }
+        self.push_mod_undo(if on { "Enable selected" } else { "Disable selected" });
         if !on {
             self.disable_mod_rows(&indexes);
             return;
         }
         for index in indexes {
-            self.set_mod_on(index, true);
+            self.enable_mod_row_inner(index);
         }
+        self.mods_dirty = true;
+        self.recompute_clashes();
     }
 
     pub(in crate::app) fn remove_selected_mods(&mut self) {

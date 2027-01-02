@@ -912,6 +912,16 @@ impl App {
                 }
             }
             if toggled {
+                let prior_plugins: Vec<plugins::PluginEntry> = list
+                    .entries
+                    .iter()
+                    .zip(&active)
+                    .map(|(entry, &was_active)| plugins::PluginEntry {
+                        name: entry.name.clone(),
+                        active: was_active,
+                    })
+                    .collect();
+                self.mod_undo.push("Plugin order", self.mod_rows.clone(), Some(prior_plugins));
                 let homes = self.plugin_home.clone();
                 let active_now: HashSet<String> = list.entries.iter().filter(|e| e.active).map(|e| e.name.to_ascii_lowercase()).collect();
                 for row in &mut self.mod_rows {
@@ -953,6 +963,7 @@ impl App {
         });
         let did_move = moved.is_some();
         if let Some((from, to)) = moved {
+            self.mod_undo.push("Plugin order", self.mod_rows.clone(), Some(list.entries.clone()));
             let e = list.entries.remove(from);
             list.entries.insert(to, e);
             self.mods_dirty = true;

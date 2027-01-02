@@ -550,8 +550,16 @@ pub struct App {
     saved_lists: String,
     /// Plugins that were ticked before a mod was unticked, so ticking it again can put them back.
     plugin_ticks: HashMap<String, HashSet<String>>,
-    /// The mod list before the last drag.
-    drag_undo: Option<Vec<ModRow>>,
+    /// Bounded in-memory undo/redo stack for list & metadata edits (`#7235` M3).
+    mod_undo: mods::ModUndoStack,
+    /// True when started against a read-only MO2 instance (`--mo2` / USVFS).
+    mo2_read_only: bool,
+    /// Inline "Create empty mod" prompt state (`#7235` M3).
+    empty_mod_open: bool,
+    empty_mod_name: String,
+    empty_mod_focus: bool,
+    /// Most recent visible/display row indices from `mod_column` for bulk visible actions & export.
+    last_visible_mods: Vec<usize>,
     /// Mods in the multi-select and the anchor a Shift+click range grows from (click, Ctrl+click, Shift+click).
     mod_selected: crate::mod_select::ModSelection,
     /// Plugins in the multi-select. Ctrl-click adds one.
@@ -850,8 +858,10 @@ enum ModAct {
     FoldAll(bool),
     /// Pick the colour of the separator on this row.
     Colour(usize),
-    /// Put the mod list back to how it was before the last drag.
+    /// Undo the last list/metadata edit.
     Undo,
+    /// Redo the last undone list/metadata edit.
+    Redo,
     /// Show only this mod's plugins on the Plugins tab, or every plugin again.
     FilterPlugins(usize),
     /// Enable or disable every mod in the multi-select.
@@ -1229,7 +1239,12 @@ impl App {
             profile_archives: Vec::new(),
             saved_lists: String::new(),
             plugin_ticks: HashMap::new(),
-            drag_undo: None,
+            mod_undo: mods::ModUndoStack::default(),
+            mo2_read_only: false,
+            empty_mod_open: false,
+            empty_mod_name: String::new(),
+            empty_mod_focus: false,
+            last_visible_mods: Vec::new(),
             mod_selected: crate::mod_select::ModSelection::default(),
             plugin_selected: HashSet::new(),
             mod_filters: mods::ModFilters::default(),
@@ -1373,6 +1388,7 @@ impl App {
         app.reload_ini();
         app.mod_table = crate::mods_table::ModTableState::from_ini(&app.ini_text);
         let mo2 = mods_warning::mo2_start(fnv_install::mo2::usvfs_loaded(), std::env::args_os().skip(1));
+        app.mo2_read_only = mo2;
         app.warning = mods_warning::Warning::new(&app.ini_text, Channel::this(), version(), mo2, app.shot.is_some());
         app.theme_test_open();
         // Before anything reads the mods folder: finish what an install cut off by a crash left.
@@ -4979,7 +4995,9 @@ impl App {
         // across profiles.
         self.mod_rename = None;
         self.mod_recycle = None;
-        self.drag_undo = None;
+        self.mod_undo.clear();
+        self.empty_mod_open = false;
+        self.empty_mod_name.clear();
         self.mod_drag = None;
         self.mods_drag = None;
         self.mod_selected.clear();

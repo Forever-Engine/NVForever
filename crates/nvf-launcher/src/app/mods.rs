@@ -1,6 +1,7 @@
 //! Mods page modules (`#7235` X1a + X1b): page shell here, submodules for tabs, install,
 //! profiles, virtualized list, and plugin/scan coordination.
 
+mod actions;
 mod compat;
 mod compat_tab;
 mod filters;
@@ -11,6 +12,7 @@ mod plugins;
 mod profiles;
 mod tabs;
 
+pub(super) use actions::*;
 pub(super) use filters::*;
 pub(super) use install::*;
 pub(super) use jobs::*;
@@ -33,11 +35,24 @@ impl App {
         if ui.is_enabled() && ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::F)) {
             self.find_focus = true;
         }
+        if ui.is_enabled() && !self.mo2_read_only && !ui.ctx().egui_wants_keyboard_input() {
+            let redo = ui.input_mut(|i| {
+                i.consume_key(egui::Modifiers::COMMAND | egui::Modifiers::SHIFT, egui::Key::Z)
+                    || i.consume_key(egui::Modifiers::COMMAND, egui::Key::Y)
+            });
+            let undo = !redo && ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::Z));
+            if undo {
+                self.undo_mod_edit();
+            } else if redo {
+                self.redo_mod_edit();
+            }
+        }
         self.mods_toolbar(ui);
         self.jobs.render_progress_strip(ui);
         self.install_warn_row(ui);
         self.mod_overlap_row(ui);
         self.root_ask_row(ui);
+        self.empty_mod_row(ui);
         self.mod_note_row(ui);
         self.mod_tags_row(ui);
         ui.separator();
@@ -112,6 +127,83 @@ impl App {
                     }
                     if ui.add(theme::button(theme::Kind::Regular, "Profiles…")).on_hover_text("Add, load, duplicate, rename or delete a profile: opens the Profile tab.").clicked() {
                         self.right_tab = TAB_PROFILE;
+                        ui.close();
+                    }
+                    ui.separator();
+                    let undo_label = self
+                        .mod_undo
+                        .undo_label()
+                        .map(|l| format!("Undo {l} (Ctrl+Z)"))
+                        .unwrap_or_else(|| "Undo (Ctrl+Z)".into());
+                    if ui
+                        .add_enabled(!self.mo2_read_only && self.mod_undo.can_undo(), theme::button(theme::Kind::Regular, undo_label))
+                        .clicked()
+                    {
+                        self.undo_mod_edit();
+                        ui.close();
+                    }
+                    let redo_label = self
+                        .mod_undo
+                        .redo_label()
+                        .map(|l| format!("Redo {l} (Ctrl+Y)"))
+                        .unwrap_or_else(|| "Redo (Ctrl+Y)".into());
+                    if ui
+                        .add_enabled(!self.mo2_read_only && self.mod_undo.can_redo(), theme::button(theme::Kind::Regular, redo_label))
+                        .clicked()
+                    {
+                        self.redo_mod_edit();
+                        ui.close();
+                    }
+                    ui.separator();
+                    if ui
+                        .add_enabled(!self.mo2_read_only && !running, theme::button(theme::Kind::Regular, "Create empty mod…"))
+                        .on_hover_text("Creates an empty mod folder with a minimal meta.ini and adds it to the list.")
+                        .clicked()
+                    {
+                        self.empty_mod_open = true;
+                        self.empty_mod_name.clear();
+                        self.empty_mod_focus = true;
+                        ui.close();
+                    }
+                    if ui
+                        .add_enabled(!self.mo2_read_only && !self.last_visible_mods.is_empty(), theme::button(theme::Kind::Regular, "Enable all visible"))
+                        .on_hover_text("Enables every non-separator mod currently visible under the active filter.")
+                        .clicked()
+                    {
+                        self.set_all_visible_mods(true);
+                        ui.close();
+                    }
+                    if ui
+                        .add_enabled(!self.mo2_read_only && !self.last_visible_mods.is_empty(), theme::button(theme::Kind::Regular, "Disable all visible"))
+                        .on_hover_text("Disables every non-separator mod currently visible under the active filter.")
+                        .clicked()
+                    {
+                        self.set_all_visible_mods(false);
+                        ui.close();
+                    }
+                    ui.separator();
+                    if ui
+                        .add_enabled(!self.mod_rows.is_empty(), theme::button(theme::Kind::Regular, "Copy mod list (CSV)"))
+                        .on_hover_text("Copies the currently visible mod list as MO2-compatible CSV to the clipboard.")
+                        .clicked()
+                    {
+                        self.export_mod_list(ui.ctx(), true, ExportFormat::Csv);
+                        ui.close();
+                    }
+                    if ui
+                        .add_enabled(!self.mod_rows.is_empty(), theme::button(theme::Kind::Regular, "Copy mod list (text)"))
+                        .on_hover_text("Copies the currently visible mod list as plain text (+Mod / -Mod) to the clipboard.")
+                        .clicked()
+                    {
+                        self.export_mod_list(ui.ctx(), true, ExportFormat::PlainText);
+                        ui.close();
+                    }
+                    if ui
+                        .add_enabled(!self.mod_rows.is_empty() && !self.mo2_read_only, theme::button(theme::Kind::Regular, "Export mod list (CSV)"))
+                        .on_hover_text("Writes the currently visible mod list as MO2-compatible CSV under <home>/exports/.")
+                        .clicked()
+                    {
+                        self.export_mod_list(ui.ctx(), false, ExportFormat::Csv);
                         ui.close();
                     }
                 })
