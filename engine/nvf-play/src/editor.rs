@@ -768,9 +768,26 @@ fn drag_place(d: &Drag, eye: [f32; 3], dir: [f32; 3], snap: bool) -> Option<[f32
     Some(p)
 }
 
+/// Maps a logical viewport point through the camera's inverse Panini warp when active.
+fn unwarped_viewport_pos(
+    cam: &Camera,
+    at: Vec2,
+    panini: Option<&crate::panini::PaniniWarp>,
+) -> Vec2 {
+    match (panini, cam.logical_viewport_rect()) {
+        (Some(w), Some(vp)) => crate::panini::panini_viewport_to_rectilinear(at, vp, w.0),
+        _ => at,
+    }
+}
+
 /// A pointer ray in game space, from window pixels.
-fn pointer_ray(cam: &Camera, cam_t: &GlobalTransform, at: Vec2) -> Option<([f32; 3], [f32; 3])> {
-    let ray = cam.viewport_to_world(cam_t, at).ok()?;
+fn pointer_ray(
+    cam: &Camera,
+    cam_t: &GlobalTransform,
+    at: Vec2,
+    panini: Option<&crate::panini::PaniniWarp>,
+) -> Option<([f32; 3], [f32; 3])> {
+    let ray = cam.viewport_to_world(cam_t, unwarped_viewport_pos(cam, at, panini)).ok()?;
     let eye = space::to_game(ray.origin);
     let p = space::to_game(ray.origin + *ray.direction);
     Some((eye, [p[0] - eye[0], p[1] - eye[1], p[2] - eye[2]]))
@@ -809,7 +826,7 @@ fn pick(
     console: Res<Console>,
     free: Res<crate::free_cam::FreeCam>,
     windows: Query<&Window, With<PrimaryWindow>>,
-    camera: Query<(&Camera, &GlobalTransform), With<PlayerCamera>>,
+    camera: Query<(&Camera, &GlobalTransform, Option<&crate::panini::PaniniWarp>), With<PlayerCamera>>,
     phys: Option<ResMut<PhysState>>,
     visuals: crate::PickVisuals,
     panel: Query<&PointerState, With<EditorRoot>>,
@@ -817,7 +834,7 @@ fn pick(
     script: Option<ResMut<ScriptState>>,
     place: crate::activate::PickPlace,
 ) {
-    let (Ok(window), Ok((cam, cam_t))) = (windows.single(), camera.single()) else { return };
+    let (Ok(window), Ok((cam, cam_t, panini))) = (windows.single(), camera.single()) else { return };
     let mut st = script.filter(|s| s.rt.is_some());
     let shift = keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
     let ctrl = keys.any_pressed([KeyCode::ControlLeft, KeyCode::ControlRight]);
@@ -836,7 +853,7 @@ fn pick(
             continue;
         };
         let Some(place) = live_place(&sim, id) else { continue };
-        let (Some(r0), Some(r1)) = (pointer_ray(cam, cam_t, px(x0, y0)), pointer_ray(cam, cam_t, px(x1, y1))) else { continue };
+        let (Some(r0), Some(r1)) = (pointer_ray(cam, cam_t, px(x0, y0), panini), pointer_ray(cam, cam_t, px(x1, y1), panini)) else { continue };
         let Some(d) = press_on(id, px(x0, y0), r0, place, shift, fwd, true) else {
             info!("editor: the drag's start is off the plane");
             continue;
@@ -860,7 +877,7 @@ fn pick(
             d.dragging = true;
         }
         if d.dragging {
-            if let (Some(r), Some(st)) = (pointer_ray(cam, cam_t, at), st.as_deref_mut()) {
+            if let (Some(r), Some(st)) = (pointer_ray(cam, cam_t, at, panini), st.as_deref_mut()) {
                 if let (Some(to), Some(now)) = (drag_place(&d, r.0, r.1, ctrl), live_place(&sim, d.id)) {
                     set_pos(st, d.id, now.0, to);
                 }
@@ -871,7 +888,7 @@ fn pick(
     if mouse.just_released(MouseButton::Left) {
         if let Some(d) = ed.drag.take() {
             if d.dragging {
-                let to = at.and_then(|a| pointer_ray(cam, cam_t, a)).and_then(|r| drag_place(&d, r.0, r.1, ctrl)).or_else(|| live_place(&sim, d.id).map(|p| p.0)).unwrap_or(d.pos);
+                let to = at.and_then(|a| pointer_ray(cam, cam_t, a, panini)).and_then(|r| drag_place(&d, r.0, r.1, ctrl)).or_else(|| live_place(&sim, d.id).map(|p| p.0)).unwrap_or(d.pos);
                 if let Some(st) = st.as_deref_mut() {
                     if let Some(now) = live_place(&sim, d.id) {
                         set_pos(st, d.id, now.0, to);
@@ -888,7 +905,7 @@ fn pick(
         return;
     }
     let Some(at) = at else { return };
-    let Ok(ray) = cam.viewport_to_world(cam_t, at) else { return };
+    let Ok(ray) = cam.viewport_to_world(cam_t, unwarped_viewport_pos(cam, at, panini)) else { return };
     let picked = crate::console::pick_under(ray.origin, *ray.direction, REACH, phys.map(|p| p.into_inner()), &visuals, |_| true, place.get(&sim)).picked;
     let Some(id) = picked else {
         info!("editor: nothing there to select");
@@ -899,7 +916,7 @@ fn pick(
         ed.selected = Some(id);
         info!("editor: selected {}", FormId(id));
     }
-    ed.drag = match (live_place(&sim, id), pointer_ray(cam, cam_t, at)) {
+    ed.drag = match (live_place(&sim, id), pointer_ray(cam, cam_t, at, panini)) {
         (Some(place), Some(r)) => press_on(id, at, r, place, shift, fwd, was_selected),
         _ => None,
     };
@@ -1123,7 +1140,7 @@ fn place_new(
     console: Res<Console>,
     free: Res<crate::free_cam::FreeCam>,
     windows: Query<&Window, With<PrimaryWindow>>,
-    camera: Query<(&Camera, &GlobalTransform), With<PlayerCamera>>,
+    camera: Query<(&Camera, &GlobalTransform, Option<&crate::panini::PaniniWarp>), With<PlayerCamera>>,
     phys: Option<ResMut<PhysState>>,
     mut sim: ResMut<SimState>,
     script: Option<ResMut<ScriptState>>,
@@ -1139,7 +1156,7 @@ fn place_new(
     if asked.is_empty() || !ed.on {
         return;
     }
-    let (Ok(window), Ok((cam, cam_t))) = (windows.single(), camera.single()) else { return };
+    let (Ok(window), Ok((cam, cam_t, panini))) = (windows.single(), camera.single()) else { return };
     let Some(mut st) = script.filter(|s| s.rt.is_some()) else { return };
     let mut phys = phys.map(|p| p.into_inner());
     for (base, at_pointer) in asked {
@@ -1148,7 +1165,7 @@ fn place_new(
             continue;
         }
         let at = if at_pointer { window.cursor_position() } else { None }.unwrap_or(Vec2::new(window.width() / 2.0, window.height() / 2.0));
-        let Ok(ray) = cam.viewport_to_world(cam_t, at) else { continue };
+        let Ok(ray) = cam.viewport_to_world(cam_t, unwarped_viewport_pos(cam, at, panini)) else { continue };
         let eye = space::to_game(ray.origin);
         let dir = {
             let p = space::to_game(ray.origin + *ray.direction);

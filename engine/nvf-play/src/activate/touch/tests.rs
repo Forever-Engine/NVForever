@@ -326,3 +326,59 @@ fn remapped_script_block_during_hold_requires_new_contact_after_controls_return(
     assert_eq!(count(&app), 3);
     assert_eq!(drain::<crate::world_sounds::Activated>(&mut app).len(), 1);
 }
+
+#[test]
+fn camera_ray_inverts_panini_warp_at_32_9_and_keeps_identity_when_disabled() {
+    let (mut app, window, camera) = scene(&[], [0., 0., 100.], [1., 0., 0.]);
+    let (w, h) = (3200u32, 900u32);
+    let aspect = w as f32 / h as f32;
+    let projection = PerspectiveProjection {
+        fov: 60.0_f32.to_radians(),
+        aspect_ratio: aspect,
+        ..default()
+    };
+    app.world_mut().get_mut::<Window>(window).unwrap().resolution = WindowResolution::new(w, h);
+    {
+        let mut cam = app.world_mut().get_mut::<Camera>(camera).unwrap();
+        cam.computed.clip_from_view = projection.get_clip_from_view();
+        cam.computed.target_info = Some(RenderTargetInfo {
+            physical_size: UVec2::new(w, h),
+            scale_factor: 1.0,
+        });
+    }
+    let vp = Rect::from_corners(Vec2::ZERO, Vec2::new(w as f32, h as f32));
+    let tan_x = (projection.fov * 0.5).tan() * aspect;
+    let cos_max = 1.0 / (1.0 + tan_x * tan_x).sqrt();
+    let d = 0.75_f32;
+    let scale = 1.0 + d / cos_max;
+    let params = Vec4::new(d, tan_x / scale, 1.0 / scale, 0.0);
+
+    let rect_pt = point(&app, window, camera, [120., 90., 115.]);
+    let warped_pos = crate::panini::rectilinear_viewport_to_panini(rect_pt.position, vp, params);
+    assert!((warped_pos - rect_pt.position).length() > 1.0);
+    let warped_pt = ScreenPoint { window, id: 78, position: warped_pos };
+
+    let cast = |app: &mut App, pt: ScreenPoint| {
+        let mut state = bevy::ecs::system::SystemState::<(CameraView, WindowView)>::new(app.world_mut());
+        let (cams, wins) = state.get(app.world()).unwrap();
+        camera_ray(pt, &cams, &wins).unwrap()
+    };
+
+    // Absent PaniniWarp: baseline rectilinear ray.
+    let base_ray = cast(&mut app, rect_pt);
+
+    // Active PaniniWarp: warped screen point maps back to the same world ray.
+    app.world_mut().entity_mut(camera).insert(crate::panini::PaniniWarp(params));
+    let panini_ray = cast(&mut app, warped_pt);
+    assert!(
+        (Vec3::from_array(panini_ray.1) - Vec3::from_array(base_ray.1)).length() < 1e-4,
+        "base={:?} panini={:?}",
+        base_ray.1,
+        panini_ray.1
+    );
+
+    // Zero-strength PaniniWarp: exact identity.
+    app.world_mut().entity_mut(camera).insert(crate::panini::PaniniWarp(Vec4::ZERO));
+    let zero_ray = cast(&mut app, rect_pt);
+    assert_eq!(zero_ray, base_ray);
+}

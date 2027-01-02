@@ -45,6 +45,9 @@ struct Grade {
     split_shadows: vec4<f32>,
     split_highlights: vec4<f32>,
     split_params: vec4<f32>,
+    // Analytical Panini stereographic cylindrical projection (panini.rs) [design]:
+    // x strength d (0 off, to 1), y tan(hfov/2)/scale, z 1/scale, w reserved.
+    panini: vec4<f32>,
 }
 
 @group(0) @binding(0) var screen: texture_2d<f32>;
@@ -83,7 +86,48 @@ fn to_linear(c: vec3<f32>) -> vec3<f32> {
     return select(pow((c + 0.055) / 1.055, vec3(2.4)), c / 12.92, c <= vec3(0.04045));
 }
 
+// Analytical Panini stereographic cylindrical projection (panini.rs) [design]:
+// maps output screen UV (0..1) to source perspective UV (0..1).
+fn panini_uv(uv: vec2<f32>) -> vec2<f32> {
+    let d = grade.panini.x;
+    if d <= 0.0 {
+        return uv;
+    }
+    let ndc = uv * 2.0 - vec2(1.0);
+    let u = ndc.x * grade.panini.y;
+    let u2 = u * u;
+    let disc = max(0.0, 1.0 + (1.0 - d * d) * u2);
+    let cos_phi = (-d * u2 + sqrt(disc)) / (1.0 + u2);
+    let factor = ((cos_phi + d) / max(cos_phi, 1e-4)) * grade.panini.z;
+    return clamp(ndc * factor * 0.5 + vec2(0.5), vec2(0.0), vec2(1.0));
+}
+
+// Bilinear sample of `screen` at `uv` when Panini warps coordinates: FullscreenMaterial's
+// default sampler is nearest-neighbour, so RGB is interpolated across the four surrounding
+// texels while alpha comes from the nearest texel so SCREEN_MARK (0.25) never bleeds.
+fn sample_bilinear(uv: vec2<f32>) -> vec4<f32> {
+    let dims_i = vec2<i32>(textureDimensions(screen));
+    let dims = vec2<f32>(dims_i);
+    let max_p = max(dims_i - vec2(1), vec2(0));
+    let clamped = clamp(uv, vec2(0.0), vec2(1.0));
+    let coord = clamped * dims - vec2(0.5);
+    let p0 = vec2<i32>(floor(coord));
+    let f = clamp(coord - vec2<f32>(p0), vec2(0.0), vec2(1.0));
+    let s00 = textureLoad(screen, clamp(p0, vec2(0), max_p), 0);
+    let s10 = textureLoad(screen, clamp(p0 + vec2(1, 0), vec2(0), max_p), 0);
+    let s01 = textureLoad(screen, clamp(p0 + vec2(0, 1), vec2(0), max_p), 0);
+    let s11 = textureLoad(screen, clamp(p0 + vec2(1, 1), vec2(0), max_p), 0);
+    let top = mix(s00.rgb, s10.rgb, f.x);
+    let bot = mix(s01.rgb, s11.rgb, f.x);
+    let rgb = mix(top, bot, f.y);
+    let a = select(select(s00.a, s10.a, f.x >= 0.5), select(s01.a, s11.a, f.x >= 0.5), f.y >= 0.5);
+    return vec4(rgb, a);
+}
+
 fn scene(uv: vec2<f32>) -> vec3<f32> {
+    if grade.panini.x > 0.0 {
+        return sample_bilinear(uv).rgb;
+    }
     return textureSampleLevel(screen, screen_sampler, clamp(uv, vec2(0.0), vec2(1.0)), 0.0).rgb;
 }
 
@@ -119,14 +163,21 @@ fn radial_amount(uv: vec2<f32>, centre: vec2<f32>) -> f32 {
 
 @fragment
 fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
-    let src = textureSample(screen, screen_sampler, in.uv);
+    let panini_on = grade.panini.x > 0.0;
+    let uv = panini_uv(in.uv);
+    var src: vec4<f32>;
+    if panini_on {
+        src = sample_bilinear(uv);
+    } else {
+        src = textureSampleLevel(screen, screen_sampler, in.uv, 0.0);
+    }
     var lin = src.rgb;
     if grade.codemod.x > 0.0 {
-        let dir = (in.uv - vec2(0.5)) * (0.012 * grade.codemod.x);
+        let dir = (uv - vec2(0.5)) * (0.012 * grade.codemod.x);
         lin = vec3(
-            scene(in.uv + dir).r,
+            scene(uv + dir).r,
             lin.g,
-            scene(in.uv - dir).b,
+            scene(uv - dir).b,
         );
     }
     let double_vision = grade.radial2.w;
@@ -135,16 +186,16 @@ fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
         // width [hypothesis: the wiki says the effect animates by itself].
         let half = 0.5 * double_vision * (0.6 + 0.4 * sin(grade.time * 1.5));
         let centre = grade.radial2.yz;
-        let amount = radial_amount(in.uv, centre) * RADIAL_REACH;
+        let amount = radial_amount(uv, centre) * RADIAL_REACH;
         if amount > 0.0 {
             var acc = vec3(0.0);
             for (var i = 0; i < RADIAL_TAPS; i++) {
                 let t = f32(i) / f32(RADIAL_TAPS - 1);
-                acc += doubled(centre + (in.uv - centre) * (1.0 - amount * t), half);
+                acc += doubled(centre + (uv - centre) * (1.0 - amount * t), half);
             }
             lin = acc / f32(RADIAL_TAPS);
         } else {
-            lin = doubled(in.uv, half);
+            lin = doubled(uv, half);
         }
     }
     var c = to_srgb(clamp(lin, vec3(0.0), vec3(1.0)));

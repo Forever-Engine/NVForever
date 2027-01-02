@@ -233,7 +233,7 @@ pub const SECTIONS: &[Section] = &[
     section("Gameplay", Some("Dialogue"), &["dialogue-zoom", "dialogue-free-camera", "dialogue-look", "dialogue-recentre", "menu-pause"]),
     section("Gameplay", Some("Saving"), &["autosave-travel", "autosave-fast-travel", "autosave-wait", "autosave-sleep", "autosave-scripts"]),
     section("Gameplay", Some("Bug Reports"), &["send-reports", "reports-delete"]),
-    section("Display", Some("Screen"), &["monitor", "gpu", "resolution", "hdr-output", "borderless", "split-layout", "field-of-view", "viewmodel-field-of-view"]),
+    section("Display", Some("Screen"), &["monitor", "gpu", "resolution", "hdr-output", "borderless", "split-layout", "field-of-view", "viewmodel-field-of-view", "panini-projection", "panini-strength"]),
     section("Display", Some("Frame Rate"), &["display-sync", "frame-cap", "physics-rate", "adaptive-quality"]),
     section("Display", Some("Upscaling and Anti-Aliasing"), &["upscaler", "upscaler-quality", "dlss-model", "fsr-library", "anti-aliasing", "sharpen", "pipboy-native-res"]),
     section("Display", Some("Frame Generation and Latency"), &["frame-generation", "frame-generation-frames", "latency-reduction"]),
@@ -1390,6 +1390,7 @@ pub const NEEDS: &[(&str, &str, &str)] = &[
     ("detached-camera-lean", "detached-camera", "Needs Detached third-person camera."),
     ("detached-camera-turn", "detached-camera", "Needs Detached third-person camera."),
     ("detached-camera-face-turn", "detached-camera", "Needs Detached third-person camera."),
+    ("panini-strength", "panini-projection", "Needs Panini projection."),
 ];
 
 /// The Controls tab's rows that are shown only while the input device is a controller

@@ -522,6 +522,8 @@ mod shared_table_tests {
         ("grade", "Display"),
         ("field-of-view", "Display"),
         ("viewmodel-field-of-view", "Display"),
+        ("panini-projection", "Display"),
+        ("panini-strength", "Display"),
         ("ui-scale", "Display"),
         ("menu-scale", "Display"),
         ("fps-counter", "Display"),
@@ -998,6 +1000,9 @@ mod shared_table_tests {
         assert_eq!(at("sky-clock"), "Debug", "[owner 2026-12-23, #9746]");
         assert_eq!(at("aim-down-sights"), "Controls > Combat");
         assert_eq!(at("field-of-view"), "Display > Screen");
+        assert_eq!(at("panini-projection"), "Display > Screen");
+        assert_eq!(at("panini-strength"), "Display > Screen");
+        assert_eq!(needs("panini-strength"), vec![Rule { parent: "panini-projection", choices: &[], why: "Needs Panini projection." }]);
         assert_eq!(at("dialogue-subtitles"), "Display > Interface");
         assert_eq!(at("grade"), "Graphics > Lighting and Effects");
         assert_eq!(at("grass-fire"), "NVF Features > World Interaction");
@@ -1447,6 +1452,9 @@ mod android_profile_tests {
         assert_eq!(at("sky-clock"), "Debug", "[owner 2026-12-23, #9746]");
         assert_eq!(at("aim-down-sights"), "Controls > Combat");
         assert_eq!(at("field-of-view"), "Display > Screen");
+        assert_eq!(at("panini-projection"), "Display > Screen");
+        assert_eq!(at("panini-strength"), "Display > Screen");
+        assert_eq!(needs("panini-strength"), vec![Rule { parent: "panini-projection", choices: &[], why: "Needs Panini projection." }]);
         assert_eq!(at("dialogue-subtitles"), "Display > Interface");
         assert_eq!(at("grade"), "Graphics > Lighting and Effects");
         assert_eq!(at("grass-fire"), "NVF Features > World Interaction");

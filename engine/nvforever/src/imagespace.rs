@@ -115,6 +115,10 @@ pub struct ImageSpaceGrade {
     pub split_highlights: Vec4,
     /// Visual preset split-toning parameters: x balance (-1..=1), y/z/w reserved [design, #7524].
     pub split_params: Vec4,
+    /// Analytical Panini stereographic cylindrical projection (`crate::panini`) [design]:
+    /// x compression distance `d` (0 off, to 1), y `tan(hfov/2) / scale`, z `1 / scale`,
+    /// w reserved.
+    pub panini: Vec4,
 }
 
 /// VATS mode's grade for the interface's colour `rgb` (the settings page's HUD colour):
@@ -159,6 +163,7 @@ impl Default for ImageSpaceGrade {
             split_shadows: Vec4::ZERO,
             split_highlights: Vec4::ZERO,
             split_params: Vec4::ZERO,
+            panini: Vec4::ZERO,
         }
     }
 }
@@ -966,6 +971,7 @@ pub(crate) fn update_grade(
         split_shadows,
         split_highlights,
         split_params,
+        panini: Vec4::ZERO,
     };
     let g = if let Some(p) = codemod_vfx.as_deref().and_then(|v| v.resolved_post) {
         let mut g = g;

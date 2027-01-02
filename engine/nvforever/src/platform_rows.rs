@@ -864,6 +864,36 @@ fn register_display(app: &mut App) {
         )
         .with_switches("--viewmodel-fov"),
     );
+    app.init_resource::<crate::panini::PaniniSettings>();
+    add_setting(
+        app,
+        Setting {
+            key: "panini-projection",
+            group: GROUP_PICTURE,
+            label: "Panini projection",
+            note: "Reduces ultrawide stretching with straight verticals; the middle looks closer and the top and bottom are trimmed. Off uses standard perspective.",
+            switches: "",
+            get: |w| w.resource::<crate::panini::PaniniSettings>().enabled,
+            set: |w, on| w.resource_mut::<crate::panini::PaniniSettings>().enabled = on,
+            slider: None,
+        },
+    );
+    add_setting(
+        app,
+        Setting::slider(
+            "panini-strength",
+            GROUP_PICTURE,
+            "Panini projection strength",
+            "Strength of Panini peripheral distortion correction (0% = rectilinear, 100% = full stereographic).",
+            Slider {
+                get: |w| to_thousandth(w.resource::<crate::panini::PaniniSettings>().strength),
+                set: |w, v| w.resource_mut::<crate::panini::PaniniSettings>().strength = v.clamp(0.0, 1.0),
+                min: 0.0,
+                step: 0.05,
+                shown: None,
+            },
+        ),
+    );
     // The HUD's size (#1631), kept by nvf-play's interface and fixed for the run at start.
     nvf_play::interface::register_hud_scale(app, GROUP_PICTURE);
     nvf_play::menu_scale::register(app, GROUP_PICTURE);

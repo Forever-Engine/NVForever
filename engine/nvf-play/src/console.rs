@@ -2864,7 +2864,7 @@ fn click(
     mut commands: Commands,
     mut c: ResMut<Console>,
     windows: Query<&Window, With<PrimaryWindow>>,
-    camera: Query<(&Camera, &GlobalTransform), With<PlayerCamera>>,
+    camera: Query<(&Camera, &GlobalTransform, Option<&crate::panini::PaniniWarp>), With<PlayerCamera>>,
     phys: Option<ResMut<PhysState>>,
     visuals: crate::PickVisuals,
     sim: Res<SimState>,
@@ -2933,8 +2933,12 @@ fn click(
         }
         return;
     };
-    let Ok((cam, cam_t)) = camera.single() else { return };
-    let Ok(ray) = cam.viewport_to_world(cam_t, at) else { return };
+    let Ok((cam, cam_t, panini)) = camera.single() else { return };
+    let rect_at = match (panini, cam.logical_viewport_rect()) {
+        (Some(w), Some(vp)) => crate::panini::panini_viewport_to_rectilinear(at, vp, w.0),
+        _ => at,
+    };
+    let Ok(ray) = cam.viewport_to_world(cam_t, rect_at) else { return };
     let (o, d) = (ray.origin, *ray.direction);
     if free_cam.on {
         // The camera is the free camera (`crate::free_cam`): the ray starts there.

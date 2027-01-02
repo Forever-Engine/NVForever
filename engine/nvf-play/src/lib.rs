@@ -170,6 +170,7 @@ pub mod music;
 pub mod occlusion;
 pub mod os_key_layout;
 pub mod pad;
+pub mod panini;
 pub mod full_screen_key;
 pub mod pause;
 pub mod vector_font;
