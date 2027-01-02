@@ -2001,7 +2001,7 @@ mod tests {
         }
         let shown = |elevation: f32| {
             let base = clear_night(LightAids { moon_forward: Some(3.0), moon_back: Some(0.2), ..START_LIGHT });
-            let (_, strength) = crate::volumetric_clouds::direct_light(Vec3::Y, elevation, true);
+            let (_, strength) = crate::volumetric_clouds::direct_light(Vec3::Y, Vec3::Y, elevation, true);
             let l = lighting(&VolumeInputs { light_strength: strength, sky: SkyLight { elevation, ..base.sky }, ..base });
             (l.light * strength, l.llower.truncate(), Vec2::new(l.loct.w, l.lfloor.y))
         };
@@ -2038,7 +2038,7 @@ mod tests {
         let overcast = VolumeInputs { ambient: [0.75; 3], ..i };
         assert_eq!((lighting(&overcast).light, lighting(&overcast).llower.truncate()), (undimmed(&overcast)[0], undimmed(&overcast)[2]));
         // Without a moon the direct light's strength is 0; the light from below dims all the same.
-        assert_eq!(crate::volumetric_clouds::direct_light(Vec3::Y, -40.0, false).1, 0.0);
+        assert_eq!(crate::volumetric_clouds::direct_light(Vec3::Y, Vec3::Y, -40.0, false).1, 0.0);
     }
 
     /// The night's aids: their start variables, their ranges and their words; the two phase weights in place of

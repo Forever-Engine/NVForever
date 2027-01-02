@@ -46,25 +46,52 @@ fn bright(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
 
 // The light glow's bright pass on the HDR picture (post.rs `BrightPass`): as `bright`,
 // with the threshold in HDR values, and each pixel held to `HDR_BRIGHT_MAX` first so a few
-// pixels far over white (neon at multiplier 25) do not show the blur's taps.
+// pixels far over white (neon at multiplier 25) do not show the blur's taps. The threshold is
+// taken from each tap, not from their average, so a tube one pixel wide still passes it, and
+// from each channel, which leaves the halo the colour of what is over it; HALO_HUE is the share
+// that keeps the light's own hue instead [engineering choice, fitted to the halos round the
+// Vault 21 sign and the casino roof behind it, world.md §8 "The halo of lit signs", #10920].
 const HDR_BRIGHT_MAX: f32 = 16.0;
+const HALO_HUE: f32 = 0.3;
 
-@fragment
-fn bright_hdr(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
+// The pass while a modifier lowers Bright Clamp (post.rs CLAMPED_PASS_*; its knee is negative):
+// the average of the taps against the threshold, by its brightest channel.
+fn bright_hdr_averaged(uv: vec2<f32>) -> vec4<f32> {
     let texel = 1.0 / vec2<f32>(textureDimensions(source));
     var c = vec3(0.0);
     for (var i = 0; i < 4; i++) {
         let o = vec2(f32(i & 1) * 2.0 - 1.0, f32(i >> 1u) * 2.0 - 1.0) * texel;
-        let s = textureSampleLevel(source, source_sampler, in.uv + o, 0.0).rgb;
+        let s = textureSampleLevel(source, source_sampler, uv + o, 0.0).rgb;
         c += s * min(1.0, HDR_BRIGHT_MAX / max(max(s.r, max(s.g, s.b)), 1e-4));
     }
     c *= 0.25;
     let m = max(c.r, max(c.g, c.b));
     let t = post.params.x;
-    let k = max(post.params.y, 1e-4);
+    let k = max(-post.params.y, 1e-4);
     let soft = clamp(m - t + k, 0.0, 2.0 * k);
     let over = max(soft * soft / (4.0 * k), m - t);
     return vec4(c * (over / max(m, 1e-4)), 1.0);
+}
+
+@fragment
+fn bright_hdr(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
+    if post.params.y < 0.0 {
+        return bright_hdr_averaged(in.uv);
+    }
+    let t = post.params.x;
+    let k = max(post.params.y, 1e-4);
+    let texel = 1.0 / vec2<f32>(textureDimensions(source));
+    var c = vec3(0.0);
+    for (var i = 0; i < 4; i++) {
+        let o = vec2(f32(i & 1) * 2.0 - 1.0, f32(i >> 1u) * 2.0 - 1.0) * texel;
+        let s = textureSampleLevel(source, source_sampler, in.uv + o, 0.0).rgb;
+        let held = s * min(1.0, HDR_BRIGHT_MAX / max(max(s.r, max(s.g, s.b)), 1e-4));
+        let soft = clamp(held - t + k, vec3(0.0), vec3(2.0 * k));
+        let each = max(soft * soft / (4.0 * k), held - t);
+        let m = max(held.r, max(held.g, held.b));
+        c += mix(each, held * (max(each.r, max(each.g, each.b)) / max(m, 1e-4)), HALO_HUE);
+    }
+    return vec4(c * 0.25, 1.0);
 }
 
 // Nine bilinear taps, `step` texels apart: a Gaussian about 17 × `step` quarter-size

@@ -27,7 +27,7 @@ use fnv_extender::traits::*;
 use bevy::prelude::*;
 use fnv_world::lighting::{emittance, Emittance, RegionEmittance};
 use fnv_world::sky::{srgb_to_linear, weather, ColorType, Weather};
-use nvf_assets::nif_material::{display_emissive, emissive_in_display};
+use nvf_assets::nif_material::{lit_glow_map, set_display_glow};
 use nvf_assets::NifMaterial;
 use std::collections::HashMap;
 
@@ -341,20 +341,10 @@ fn note_weather_sources(state: &mut EmittanceState, sky: &SkyState) {
 /// world.md §8 "External emittance"]. A driven shape without a glow map keeps the linear rule, and
 /// additive and multiply shapes their own display sums.
 fn glow_map_in_display(m: &mut NifMaterial) {
-    if m.base.unlit || m.base.emissive_texture.is_none() || emissive_in_display(m.base.alpha_mode) {
-        return;
-    }
     let e = m.base.emissive;
-    let level = e.red.max(e.green).max(e.blue);
-    if level <= 0.0 {
-        return;
+    if lit_glow_map(m) && e.red.max(e.green).max(e.blue) > 0.0 {
+        set_display_glow(m, [e.red, e.green, e.blue]);
     }
-    // The step from the level to its display value goes to the shader (emissive_rule.y), so
-    // the bounce light, which reads the emissive colour, keeps the shape's own level.
-    let rise = display_emissive(level) / level;
-    let channel = |c: f32| display_emissive(c.max(0.0)) / rise;
-    m.base.emissive = LinearRgba::rgb(channel(e.red), channel(e.green), channel(e.blue));
-    m.extension.emissive_rule.y = rise;
 }
 
 fn scale(a: LinearRgba, b: LinearRgba) -> LinearRgba {

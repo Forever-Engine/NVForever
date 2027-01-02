@@ -38,6 +38,9 @@ Physical lighting off: `--play --world <world> --pos=<x,y,z> --hour <h>
 --weather <weather>` (`--cell` indoors), and `NVF_PLAY_TEST_CONSOLE` with `tcl`, `tfc`, `tm`,
 `settfcpos` and `settfcangle` for the eye, `NVF_PLAY_TEST_SHOTS` for the picture 16 seconds in.
 
+The hold that `--recalculate` works with is #10359's; since #10920 only the part of the light up
+to white is held ([night_light](../night_light/README.md)).
+
 ## Repeating it
 
 ```

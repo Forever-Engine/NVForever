@@ -401,6 +401,7 @@ fn post(c: vec3<f32>, world_position: vec3<f32>, frag: vec2<f32>) -> vec3<f32> {
         zero_fog.nvf_params[0] = vec4<f32>(0.0);
         zero_fog.nvf_params[1] = vec4<f32>(0.0, 0.0, 0.0, fog.nvf_params[1].w);
         zero_fog.nvf_params[2] = vec4<f32>(0.0, 0.0, 0.0, fog.nvf_params[2].w);
+        zero_fog.nvf_params[3] = vec4<f32>(0.0);
         o = apply_fog(zero_fog, o, world_position, view.world_position.xyz, frag);
     }
     @if(TONEMAP_IN_SHADER) {

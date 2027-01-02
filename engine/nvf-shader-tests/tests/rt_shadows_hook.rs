@@ -325,13 +325,16 @@ fn faithful_keeps_its_composed_text() {
     // below,
     // and for #10359, whose only change to the composed text is `nif_material.wesl`'s `glow_map_light`: a lit
     // shape under an emittance source sums its glow map in display values (`emissive_rule.y` above 0),
-    // held to `GLOW_MAP_MAX` so that it stays under the light glow's bright pass.
+    // held to `GLOW_MAP_MAX` so that it stays under the light glow's bright pass,
+    // and for #10920, whose changes to the composed text are `glow_map_light` (only the light up to white is held,
+    // what is over it feeds the light glow; a blended shape's alpha; the Emissive Mult itself) and the texture
+    // coordinates inside the triangle that such a glow map is read at (`nvf_uv_inside`, vendored `forward_io.wesl`).
     // Sorting removes cache traversal order. Every mismatch is said at once, with the
     // value the base gives, so a moved base is pinned again in one run.
     let mut wrong = Vec::new();
     for (ao, shadows, baseline) in [
-        (false, false, 0xe16e_6763_e0a2_3db7u64), (true, false, 0x373b_5db2_d2b4_c381),
-        (false, true, 0x0c8a_fa4d_fc7f_8017), (true, true, 0x3e12_73f2_4210_f3e5),
+        (false, false, 0xe99e_3139_f01d_6c30u64), (true, false, 0x35df_0eee_686e_68b2),
+        (false, true, 0xff1a_f40c_b074_adf0), (true, true, 0x0b4a_7919_017c_4472),
     ] {
         let mut defs = vec!["NVF_RTGI_VOLUME"];
         if ao { defs.push("NVF_AMBIENT_OCCLUSION"); }

@@ -74,10 +74,10 @@ pub struct DistanceFog {
     /// Determines which falloff mode to use, and its parameters.
     pub falloff: FogFalloff,
 
-    /// NVForever fog parameters: three more vectors for the application's fog path (nvforever's
+    /// NVForever fog parameters: four more vectors for the application's fog path (nvforever's
     /// aerial perspective, `aerial.rs`), copied into the fog uniform as they are. Zero by
     /// default; Bevy's own fog functions never read them.
-    pub nvf_params: [Vec4; 3],
+    pub nvf_params: [Vec4; 4],
 }
 
 /// Allows switching between different fog falloff modes, and configuring their parameters.
@@ -482,7 +482,7 @@ impl Default for DistanceFog {
             directional_light_color: Color::NONE,
             directional_light_exponent: 8.0,
             // NVForever fog parameters: zero, unused.
-            nvf_params: [Vec4::ZERO; 3],
+            nvf_params: [Vec4::ZERO; 4],
         }
     }
 }

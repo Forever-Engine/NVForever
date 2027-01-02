@@ -219,15 +219,18 @@ pub const BRIGHT_SCALE_BASE: f32 = 2.0;
 pub const BRIGHT_PASS_PER_SCALE: f32 = 0.4;
 pub const BRIGHT_PASS_MAX: f32 = 2.0;
 /// The HDR value (brightest channel, linear, before the tonemapper) over which a pixel
-/// feeds the bright pass, and the soft knee around it [engineering choice, 2026-11-07,
-/// #1540: neon tubes such as Gomorrah's are far over it, held to 16 at the pass's input;
-/// cut-out signs stay under it (the Lucky 38's letters at 6), so their letters stay apart].
-pub const BRIGHT_PASS_THRESHOLD: f32 = 7.0;
+/// feeds the bright pass, and the soft knee around it [engineering choice, fitted to the lit
+/// signs of the Strip, 2026-12-31, #10920; world.md §8 "The halo of lit signs"]. It was 7
+/// (#1540), which a tube one pixel wide, averaged with the dark round it, did not reach.
+pub const BRIGHT_PASS_THRESHOLD: f32 = 2.75;
 pub const BRIGHT_PASS_KNEE: f32 = 0.25;
+/// What the pass's strength is multiplied by before it is added: with the lower threshold much
+/// more light feeds it [engineering choice, fitted with it].
+pub const BRIGHT_PASS_GAIN: f32 = 0.14;
 /// The bright pass's blur step: a Gaussian about 17 x this quarter-size texels wide
-/// [engineering choice, 2026-11-07: with only tubes feeding it, 1 gives them the width they
-/// had; 0.5 from the owner's 2026-10-25 choice stays for a modifier's lower clamp below].
-pub const BRIGHT_PASS_STEP: f32 = 1.0;
+/// [engineering choice, fitted with the threshold, #10920; 0.5 from the owner's 2026-10-25
+/// choice stays for a modifier's lower clamp below].
+pub const BRIGHT_PASS_STEP: f32 = 1.5;
 /// The bright pass while a modifier lowers Bright Clamp ([`modified_bright_pass`]): lamps
 /// bloom over a sharp picture, as in the birth scene, so it takes all that is over white
 /// [engineering choice, the owner's frames 2026-10-25 and 2026-11-02].
@@ -250,7 +253,8 @@ pub fn bright_pass(scale: f32) -> f32 {
 
 /// The bright pass of the light glow's HDR view: what is brighter than a threshold, blurred
 /// wide and added back before the tonemapper (`bright_pass_hdr`), so a thin neon tube far
-/// over white still throws a halo. Same layout as [`PostEffects`]: x threshold, y knee,
+/// over white still throws a halo. Same layout as [`PostEffects`]: x threshold, y knee
+/// (negative for a modifier's lower clamp, whose taps are averaged first, post.wesl),
 /// z strength (0 none), w minus the blur's step in quarter-size texels ([`BRIGHT_PASS_STEP`]):
 /// negative because the composite this shares with [`PostEffects`] sharpens by a positive w.
 #[derive(Component, ExtractComponent, Clone, Copy, ShaderType)]
@@ -292,6 +296,17 @@ pub struct PassShape {
     pub strength: f32,
     pub threshold: f32,
     pub step: f32,
+}
+
+impl PassShape {
+    /// As [`BrightPass::params`] takes it.
+    fn params(&self) -> Vec4 {
+        if self.threshold == CLAMPED_PASS_THRESHOLD {
+            Vec4::new(self.threshold, -BRIGHT_PASS_KNEE, self.strength, -self.step)
+        } else {
+            Vec4::new(self.threshold, BRIGHT_PASS_KNEE, self.strength * BRIGHT_PASS_GAIN, -self.step)
+        }
+    }
 }
 
 /// The bright pass ([`bright_pass`]) with the modifiers on the screen: the image space's
@@ -353,7 +368,7 @@ fn image_space_glow(
             b.composite_mode = want_bloom.composite_mode;
         }
         if let Some(mut e) = effects {
-            let params = Vec4::new(pass.threshold, e.params.y, pass.strength, -pass.step);
+            let params = pass.params();
             if e.params != params {
                 e.params = params;
             }
@@ -694,12 +709,12 @@ mod tests {
         assert_eq!(bright_pass(1000.0), BRIGHT_PASS_MAX);
     }
 
-    /// A lit shape's glow map under an emittance source stays under the bright pass's
-    /// threshold, where the pass takes nothing (world.md §8 "External emittance"): the hold in
-    /// nif_material.wesl is the threshold less its knee, and white as a hot source has it
-    /// would be far over.
+    /// A lit shape's glow map that only reaches white stays under the bright pass's threshold,
+    /// where the pass takes nothing (world.md §8 "The halo of lit signs"): the hold in
+    /// nif_material.wesl is the threshold less its knee, and white as a hot source has it would
+    /// be far over. What is over white goes through.
     #[test]
-    fn a_driven_glow_map_stays_under_the_bright_pass() {
+    fn a_driven_glow_map_glows_by_what_is_over_white() {
         let shader = include_str!("../../nvf-assets/src/nif_material.wesl");
         let number = |name: &str| -> f32 {
             let (_, rest) = shader.split_once(&format!("const {name}: f32 = ")).unwrap_or_else(|| panic!("no {name}"));
@@ -707,9 +722,11 @@ mod tests {
         };
         assert_eq!(number("GLOW_MAP_MAX"), BRIGHT_PASS_THRESHOLD - BRIGHT_PASS_KNEE);
         assert!(nvf_assets::tone_input::tony_inverse(number("HOT_MAX")) > 2.0 * BRIGHT_PASS_THRESHOLD);
-        // The hold costs little of what is shown: a channel at white stays within 0.03.
+        // The hold costs a pane at white less than a tenth of what is shown.
         let shown = |x: f32| nvf_assets::tone_input::tony_forward(x).powf(1.0 / 2.2);
-        assert!(number("HOT_MAX").powf(1.0 / 2.2) - shown(number("GLOW_MAP_MAX")) < 0.03);
+        assert!(number("HOT_MAX").powf(1.0 / 2.2) - shown(number("GLOW_MAP_MAX")) < 0.1);
+        // Half as much again over white, a channel is well over the threshold.
+        assert!(number("GLOW_MAP_MAX") + 0.5 * number("GLOW_MAP_OVER") > BRIGHT_PASS_THRESHOLD + 1.0);
     }
 
     #[test]
@@ -721,6 +738,10 @@ mod tests {
         // No modifier: as the image space has it.
         assert_eq!(modified_glow(base, 1.0), base);
         assert_eq!(modified_bright_pass(7.0, 1.0, 1.0), PassShape { strength: bright_pass(7.0), threshold: BRIGHT_PASS_THRESHOLD, step: BRIGHT_PASS_STEP });
+        // The shader keeps the two apart by the knee's sign; only the plain pass takes the gain.
+        let (plain, clamped) = (modified_bright_pass(7.0, 1.0, 1.0).params(), modified_bright_pass(1.6, 2.0, 0.2).params());
+        assert_eq!(plain, Vec4::new(BRIGHT_PASS_THRESHOLD, BRIGHT_PASS_KNEE, 2.0 * BRIGHT_PASS_GAIN, -BRIGHT_PASS_STEP));
+        assert_eq!(clamped, Vec4::new(CLAMPED_PASS_THRESHOLD, -BRIGHT_PASS_KNEE, CLAMPED_PASS_MAX, -CLAMPED_PASS_STEP));
     }
 
     #[test]

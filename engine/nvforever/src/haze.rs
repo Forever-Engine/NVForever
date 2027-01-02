@@ -83,7 +83,7 @@ pub const SUN_MIX: f32 = 0.4;
 /// directional light, as in Quilez's article).
 pub const SUN_POWER: f32 = 8.0;
 /// The sun term grows in as the sun climbs from the horizon to this many degrees: none
-/// once it is down (the sun light then turns to the moon's side, sky.rs `aim_sun`).
+/// once it is down (the sun light is then the night light, sky.rs `aim_sun`).
 pub const SUN_RISE_DEG: f32 = 4.0;
 /// Seconds over which the base height follows the ground under the camera.
 pub const BASE_SECONDS: f32 = 2.0;
@@ -913,7 +913,7 @@ mod tests {
     directional_light_exponent: f32,
     bi: vec3<f32>,
     mode: u32,
-    nvf_params: array<vec4<f32>, 3>,
+    nvf_params: array<vec4<f32>, 4>,
 }
 struct DirectionalLight {
     color: vec4<f32>,

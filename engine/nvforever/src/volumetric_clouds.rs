@@ -1287,18 +1287,19 @@ pub fn phase(cos: f32) -> f32 {
 }
 
 /// The direct light: the unit direction toward it and its strength (0..1). By day the sun's
-/// disc direction (`sun_dir`, Bevy axes), by night the moon's (opposite it, as sky.rs draws
-/// the moon disc) when the climate has one; nothing at the horizon, full from
+/// disc direction (`sun_dir`, Bevy axes), by night the night light's (`night_dir`, the
+/// one the ground is lit from, sky.rs `aim_sun`) when the climate has a moon; nothing at the horizon, full from
 /// [`LIGHT_FADE_DEG`], so the change of direction at the horizon shows no step.
-pub fn direct_light(sun_dir: Vec3, sun_elevation_deg: f32, has_moon: bool) -> (Vec3, f32) {
+pub fn direct_light(sun_dir: Vec3, night_dir: Vec3, sun_elevation_deg: f32, has_moon: bool) -> (Vec3, f32) {
     let dir = if sun_dir.is_finite() { sun_dir.try_normalize().unwrap_or(Vec3::Y) } else { Vec3::Y };
+    let night = if night_dir.is_finite() { night_dir.try_normalize().unwrap_or(Vec3::Y) } else { Vec3::Y };
     let e = if sun_elevation_deg.is_finite() { sun_elevation_deg } else { 0.0 };
     if e >= 0.0 {
         (dir, smoothstep(0.0, LIGHT_FADE_DEG, e))
     } else if has_moon {
-        (-dir, smoothstep(0.0, LIGHT_FADE_DEG, -e))
+        (night, smoothstep(0.0, LIGHT_FADE_DEG, -e))
     } else {
-        (-dir, 0.0)
+        (night, 0.0)
     }
 }
 
@@ -2723,7 +2724,7 @@ fn inputs(sky: &SkyState, c: &CloudCoverOutput, blended: &BlendedCover, temporal
     let [sky_mult, sky_sat, sun_mult, amb_mult] = cloud_preset;
     let graded = |rgb: [f32; 3]| crate::sky::apply_sky_color_preset(rgb, sky_mult, sky_sat);
     let scale_rgb = |rgb: [f32; 3], s: f32| if s == 1.0 { rgb } else { rgb.map(|c| c * s) };
-    let (light_dir, light_strength) = direct_light(sky.sun_light_dir(), sky.sun_light_elevation(), sky.climate.has_moon());
+    let (light_dir, light_strength) = direct_light(sky.sun_light_dir(), sky.night_light_dir(), sky.sun_light_elevation(), sky.climate.has_moon());
     // Under Physical lighting the clouds are lit as the dome they lie on is drawn: the
     // surfaces' sun colour and the physical sky's, in linear light (sky.rs
     // `physical_cloud_light`; graphics-enhanced.md §3.25), and composed without the
@@ -4015,14 +4016,15 @@ pub(crate) mod tests {
     #[test]
     fn volume_light_turns_at_the_horizon_without_a_step() {
         let sun = Vec3::new(0.3, 0.2, -0.9).normalize();
-        let (d, s) = direct_light(sun, 30.0, true);
+        let night = Vec3::new(-0.9, 0.2, -0.1).normalize();
+        let (d, s) = direct_light(sun, night, 30.0, true);
         assert!((d - sun).length() < 1e-6 && s == 1.0);
-        let (d, s) = direct_light(sun, -30.0, true);
-        assert!((d + sun).length() < 1e-6 && s == 1.0, "the moon, opposite the sun");
-        assert_eq!(direct_light(sun, 0.0, true).1, 0.0);
-        assert!(direct_light(sun, 0.01, true).1 < 1e-3 && direct_light(sun, -0.01, true).1 < 1e-3);
-        assert_eq!(direct_light(sun, -30.0, false).1, 0.0, "no moon: no night light");
-        let (d, s) = direct_light(Vec3::NAN, f32::NAN, true);
+        let (d, s) = direct_light(sun, night, -30.0, true);
+        assert!((d - night).length() < 1e-6 && s == 1.0, "the night light");
+        assert_eq!(direct_light(sun, night, 0.0, true).1, 0.0);
+        assert!(direct_light(sun, night, 0.01, true).1 < 1e-3 && direct_light(sun, night, -0.01, true).1 < 1e-3);
+        assert_eq!(direct_light(sun, night, -30.0, false).1, 0.0, "no moon: no night light");
+        let (d, s) = direct_light(Vec3::NAN, Vec3::NAN, f32::NAN, true);
         assert!(d.is_finite() && s.is_finite());
     }
 
