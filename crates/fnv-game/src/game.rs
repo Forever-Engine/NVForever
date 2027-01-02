@@ -1835,15 +1835,6 @@ pub struct PlayerState {
     /// casino's max winnings).
     #[serde(skip_serializing_if = "BTreeMap::is_empty", default)]
     pub casino_earnings: BTreeMap<FormId, i64>,
-    /// The roulette help message has been shown (it comes the first time only).
-    #[serde(skip_serializing_if = "std::ops::Not::not", default)]
-    pub roulette_help_shown: bool,
-    /// The blackjack help message has been shown (it comes the first time only).
-    #[serde(skip_serializing_if = "std::ops::Not::not", default)]
-    pub blackjack_help_shown: bool,
-    /// The slot machine help message has been shown (it comes the first time only).
-    #[serde(skip_serializing_if = "std::ops::Not::not", default)]
-    pub slots_help_shown: bool,
     /// The Caravan cards owned, the last deck built and the record against each opponent
     /// (`crate::caravan`).
     #[serde(skip_serializing_if = "crate::caravan::CaravanState::is_empty", default)]
@@ -2480,6 +2471,9 @@ pub(crate) struct ExtraIndex {
     pub(crate) destroyed: BTreeSet<FormId>,
     /// References with a critical stage or a pile source for co-op replication.
     pub(crate) critical: BTreeSet<FormId>,
+    /// `RefExtra::furniture` set, for [`Game::furniture_users`]: the AI asks each time an
+    /// actor chooses a seat, a bed or an idle marker.
+    pub(crate) on_furniture: BTreeSet<FormId>,
     /// The references whose `RefExtra::current_package` is set, by that package, so
     /// `Game::followers_of` (GetFollowers) visits only the actors on a Follow or Accompany
     /// package instead of every `RefExtra` [observed: 2026-12-12, the script profiler on
@@ -2594,6 +2588,7 @@ impl ExtraIndex {
         set(&mut self.damaged, r, e.is_some_and(|e| e.damage.is_some()));
         set(&mut self.destroyed, r, e.is_some_and(|e| e.destroyed));
         set(&mut self.critical, r, e.is_some_and(|e| e.critical_stage != 0 || e.ash_pile_source.is_some()));
+        set(&mut self.on_furniture, r, e.is_some_and(|e| e.furniture.is_some()));
         let package = e.and_then(|e| e.current_package);
         let filed = self.package_of.get(&r).copied();
         if filed != package {
@@ -2635,6 +2630,73 @@ pub(crate) struct PlacedScripted<'a> {
     data: Option<&'a GameData>,
     cells: BTreeSet<FormId>,
     refs: Vec<FormId>,
+}
+
+/// The data's quests that have an enabled script, in FormID order, with the script and the
+/// quest's definition, and the data they were read from ([`Game::read_quest_scripts`]). The
+/// data does not change while a game runs on it, so they hold while it is the same [design].
+#[derive(Default)]
+pub(crate) struct QuestScripts<'a> {
+    data: Option<&'a GameData>,
+    list: Vec<(FormId, FormId, &'a crate::quest::QuestDef)>,
+}
+
+/// The extender's event handlers in registration order, and how many there are of each
+/// event, so that asking whether anything hears one ([`Game::handled`], from firing points
+/// that run many times a frame) does not go through them all.
+#[derive(Debug, Default)]
+pub struct Handlers {
+    list: Vec<Handler>,
+    of_event: std::collections::HashMap<String, usize>,
+}
+
+impl Handlers {
+    fn push(&mut self, h: Handler) {
+        *self.of_event.entry(h.event.clone()).or_default() += 1;
+        self.list.push(h);
+    }
+
+    fn retain(&mut self, mut keep: impl FnMut(&Handler) -> bool) {
+        self.retain_mut(|h| keep(h));
+    }
+
+    /// [`Self::retain`], where `keep` may write another function in, not another event.
+    fn retain_mut(&mut self, mut keep: impl FnMut(&mut Handler) -> bool) {
+        let of_event = &mut self.of_event;
+        self.list.retain_mut(|h| {
+            let kept = keep(h);
+            if !kept {
+                if let Some(n) = of_event.get_mut(&h.event) {
+                    *n -= 1;
+                    if *n == 0 {
+                        of_event.remove(&h.event);
+                    }
+                }
+            }
+            kept
+        });
+    }
+
+    /// Whether a handler is registered for `event`, spelled as [`Handler::event`] is.
+    fn hears(&self, event: &str) -> bool {
+        self.of_event.contains_key(event)
+    }
+}
+
+impl From<Vec<Handler>> for Handlers {
+    fn from(list: Vec<Handler>) -> Self {
+        let mut all = Handlers::default();
+        list.into_iter().for_each(|h| all.push(h));
+        all
+    }
+}
+
+impl std::ops::Deref for Handlers {
+    type Target = [Handler];
+
+    fn deref(&self) -> &[Handler] {
+        &self.list
+    }
 }
 
 /// [design] Stamp mutable access at the map boundary so commands returning a
@@ -2749,7 +2811,7 @@ pub struct Game<'a> {
     lambda_ids: std::collections::HashMap<LambdaKey, u32>,
     /// The extender's event handlers (tasks E1–E3); not saved [documented: SetEventHandler
     /// lasts for the session; SetEventHandlerAlt is flushed on every load].
-    pub handlers: Vec<Handler>,
+    pub handlers: Handlers,
     handler_seq: u64,
     /// JIP LN's SetOn…EventHandler and main-loop registrations (task J6); not saved.
     pub jip: crate::jip_events::JipEvents,
@@ -2914,7 +2976,7 @@ pub struct Game<'a> {
     pub(crate) itr_death_callbacks: Vec<FormId>,
     /// The scripts that saw GetGameLoaded / GetGameRestarted true (by unit key).
     loaded_seen: BTreeSet<String>,
-    restarted_seen: BTreeSet<String>,
+    pub(crate) restarted_seen: BTreeSet<String>,
     /// The console's world toggles (`functions::toggles`).
     pub toggles: crate::functions::toggles::Toggles,
     /// The menus' tile tree (`fnv_ui`, docs/design/ui-tile-tree.md; `ui` above is the requests to the engine's own menus): the engine loads
@@ -3614,12 +3676,19 @@ pub struct Game<'a> {
     /// loaded cells or the data are not those they were read for ([`Game::active_refs`]).
     /// Not saved.
     pub(crate) placed_scripted: PlacedScripted<'a>,
+    /// The quests whose scripts [`Game::run_frame_blocks`] runs. Not saved.
+    pub(crate) quest_scripts: QuestScripts<'a>,
+    /// What the player's perks give by themselves (`crate::perks`). Not saved.
+    pub(crate) perk_memo: crate::perks::PerkMemo<'a>,
     /// The order each topic's lines are tried in, kept ([`Game::tried`]). Not saved.
     pub(crate) tried_order: crate::dialogue::TriedOrder<'a>,
     /// References other than the player that a script put somewhere (MoveTo or a door) since the
     /// layer that moves actors last took them ([`Game::take_teleported`]): it has to
     /// start them again from where they are now. Not saved.
     pub teleported: BTreeSet<FormId>,
+    /// The NPCs in the seats of the code mods' vehicles (`crate::vehicle_riders`). Not
+    /// saved.
+    pub(crate) vehicle_riders: BTreeMap<FormId, crate::vehicle_riders::Rider>,
     /// Rotate: this frame's turn per reference (axis 0–2, degrees per second); the last
     /// call of the frame counts. Applied at the end of [`Game::tick`]. Not saved.
     pub rotations: BTreeMap<FormId, (usize, f64)>,
@@ -4073,6 +4142,9 @@ pub struct Game<'a> {
     /// fields held before the open run asked GetGameRestarted (`crate::form_edits`).
     pub(crate) carried_edits: crate::form_edits::FormEdits,
     pub(crate) carried_before: Option<crate::form_edits::FormEdits>,
+    /// The scripts GetGameRestarted was true for in the processes before this one, by the
+    /// keys of `restarted_seen`.
+    pub(crate) restarted_before: BTreeSet<String>,
     /// The statement of the open run ([`Game::run_steps`]) whose GetGameLoaded came true.
     pub(crate) loaded_at: Option<u64>,
     /// Depth of active menu/page-script scopes (`Game::page_tick`, `Game::page_menu_event`,
@@ -4877,6 +4949,7 @@ pub struct Session {
     /// process left (`crate::form_edits`).
     form_edits: crate::form_edits::FormEdits,
     carried_edits: crate::form_edits::FormEdits,
+    restarted_before: BTreeSet<String>,
     climate_refresh_gen: u64,
     optional_patches: std::collections::HashMap<&'static str, bool>,
     handlers: Vec<Handler>,
@@ -4931,6 +5004,9 @@ pub struct Session {
     perk_edits: std::collections::HashMap<FormId, crate::data::PerkDef>,
     /// Session-only `SetRadius` reference overrides (`LutanaState::ref_radius`).
     ref_radius: std::collections::HashMap<FormId, f32>,
+    /// The recipes scripts changed (`LutanaState::recipes`, `LutanaState::recipe_levels`).
+    recipes: std::collections::HashMap<FormId, crate::crafting::RecipeDef>,
+    recipe_levels: std::collections::HashMap<FormId, u32>,
     /// Session-only `SetRadiationExtraData` overrides (`ShowOffState::radiation`).
     radiation: std::collections::HashMap<FormId, f32>,
     /// Session-only `SetPasswordNote` overrides by `TERM` base (`Terminals::password_notes`).
@@ -4976,6 +5052,14 @@ pub struct Handler {
     pub priority: i32,
     pub alt: bool,
     pub seq: u64,
+}
+
+impl Handler {
+    /// An empty form as SetEventHandler's filter is no filter; SetEventHandlerAlt's blocks
+    /// the handler [observed: #11308, docs/spec-notes/ext-events.md §3].
+    fn passes_all(&self, filter: &fnv_script::vm::XVal) -> bool {
+        !self.alt && matches!(filter, fnv_script::vm::XVal::Ref(0))
+    }
 }
 
 /// A user-defined function running: the value it set, the script that called it,
@@ -5315,7 +5399,7 @@ impl<'a> Game<'a> {
             sr: Default::default(),
             anim_script_lines: Default::default(),
             lambda_ids: Default::default(),
-            handlers: Vec::new(),
+            handlers: Handlers::default(),
             handler_seq: 0,
             jip: Default::default(),
             debug_plugins: BTreeSet::new(),
@@ -5615,8 +5699,11 @@ impl<'a> Game<'a> {
             placed_effect_actors: None,
             moved: BTreeSet::new(),
             placed_scripted: PlacedScripted::default(),
+            quest_scripts: QuestScripts::default(),
+            perk_memo: Default::default(),
             tried_order: Default::default(),
             teleported: BTreeSet::new(),
+            vehicle_riders: BTreeMap::new(),
             rotations: BTreeMap::new(),
             turned: BTreeSet::new(),
             player_heading: None,
@@ -5752,6 +5839,7 @@ impl<'a> Game<'a> {
             init_run: false,
             carried_edits: Default::default(),
             carried_before: None,
+            restarted_before: Default::default(),
             loaded_at: None,
             menu_budget_depth: 0,
             stack_base: 0,
@@ -5782,7 +5870,10 @@ impl<'a> Game<'a> {
             // never see those temporary changes as the host player's.
             let borrowed = self.party.terminal_unit.is_some() || self.party.terminal_staging;
             let event = match kind {
-                EventKind::ItemAdded { to: FormId::PLAYER_REF, .. } | EventKind::ItemRemoved { from: FormId::PLAYER_REF, .. } if borrowed => None,
+                // The temporary inventory belongs to the acting guest. Its own
+                // game emits these events when it applies the reply.
+                EventKind::ItemAdded { to: FormId::PLAYER_REF, .. }
+                | EventKind::ItemRemoved { from: FormId::PLAYER_REF, .. } if borrowed || self.party.acting.is_some() => None,
                 EventKind::ItemAdded { to, item, count, .. } if count > 0 =>
                     Some(ModEvent::Item { holder: to, item, count, from: None }),
                 EventKind::ItemRemoved { from, item, count, .. } if count > 0 =>
@@ -8084,6 +8175,7 @@ impl<'a> Game<'a> {
         let mut session = Session {
             form_edits: self.form_edits(),
             carried_edits: std::mem::take(&mut self.carried_edits),
+            restarted_before: std::mem::take(&mut self.restarted_before),
             climate_refresh_gen: std::mem::take(&mut self.other.jip12.climate_refresh_gen),
             optional_patches: std::mem::take(&mut self.gaps.optional_patches),
             ..Session::default()
@@ -8140,6 +8232,16 @@ impl<'a> Game<'a> {
             .cloned()
             .collect();
         let (jip_registrars, jip_seq) = self.jip.take_session_registrars(&jip_handlers, &main_loop);
+        // Changed recipes are kept at a load within one process [design]: a script that changes
+        // them once (GetGameRestarted, `restarted_seen`) does not run again there. A load during
+        // play starts a new process, which does not get them (`run_edits` has no recipes yet).
+        // One that names a form of the old game only (a runtime clone) goes with it.
+        let lasting = |id: &FormId| (id.0 >> 24) != 0xFF && !crate::ext_state::nvse_data::is_clone_alias(*id);
+        session.recipes = self.other.lutana.recipes.iter()
+            .filter(|(_, r)| r.ingredients.iter().chain(&r.outputs).all(|(i, _)| lasting(i)))
+            .map(|(&id, r)| (id, r.clone()))
+            .collect();
+        session.recipe_levels = self.other.lutana.recipe_levels.iter().filter(|(id, _)| session.recipes.contains_key(id)).map(|(&id, &l)| (id, l)).collect();
         let pp = self.pp_take_session();
         session.drivables_horses = std::mem::take(&mut self.other.drivables.horses);
         let sr_registered = self.sr.take_registered();
@@ -8248,7 +8350,7 @@ impl<'a> Game<'a> {
         for (key, value) in s.optional_patches {
             self.set_optional_patch(key, value);
         }
-        self.handlers = s.handlers;
+        self.handlers = s.handlers.into();
         self.put_handler_lambdas(s.handler_lambdas);
         self.put_jip_session(s.jip_handlers, s.main_loop, s.jip_registrars, s.jip_seq);
         self.ext.jip_temp = s.jip_temp;
@@ -8269,6 +8371,8 @@ impl<'a> Game<'a> {
         self.other.jip6.destruction = s.destruction;
         self.lu3.perk_edits = s.perk_edits;
         self.other.lutana.ref_radius = s.ref_radius;
+        self.other.lutana.recipes = s.recipes;
+        self.other.lutana.recipe_levels = s.recipe_levels;
         self.showoff.radiation = s.radiation;
         self.terminals.password_notes = s.terminal_password_notes;
         self.other.drivables.encounters = s.drivables_encounters.for_world(&self.world);
@@ -8280,6 +8384,7 @@ impl<'a> Game<'a> {
         self.put_effect_edits(s.effect_edits);
         self.put_form_edits(s.form_edits);
         self.carried_edits = s.carried_edits;
+        self.restarted_before = s.restarted_before;
         self.jippp.nodes = s.jippp_nodes;
         self.jippp.lists_replaced();
         self.other.lev_actors = s.lev_actors;
@@ -8404,6 +8509,9 @@ impl<'a> Game<'a> {
 
     fn handler_matches(&self, h: &Handler, args: &[fnv_script::vm::XVal], on: Option<FormId>) -> bool {
         h.filters.iter().all(|(i, f)| {
+            if h.passes_all(f) {
+                return true;
+            }
             let v = match i {
                 0 => on.map(|r| fnv_script::vm::XVal::Ref(r.0)),
                 i => args.get(i - 1).cloned(),
@@ -8460,7 +8568,7 @@ impl<'a> Game<'a> {
             // (script-language.md, Title-start MenuMode group 4).
             return (self.start_frames && want.num() == f64::from(menus::TITLE) && subject.num() == f64::from(menus::START))
                 || menus::answers(want.num() as u16, subject.num() as u16)
-                || (subject.num() == f64::from(menus::MESSAGE)
+                || (!self.party.menu.reading_button && subject.num() == f64::from(menus::MESSAGE)
                     && self.pipboy_under_message().is_some_and(|code| menus::answers(want.num() as u16, code)));
         }
         match (want.as_form(), subject.as_form()) {
@@ -8632,7 +8740,7 @@ impl<'a> Game<'a> {
     /// arguments.
     /// Whether an extender handler is set for `event` (lower case).
     pub fn handled(&self, event: &str) -> bool {
-        self.handlers.iter().any(|h| h.event == event) || self.event_taps.iter().any(|t| t.0 == event)
+        self.handlers.hears(event) || self.event_taps.iter().any(|t| t.0 == event)
     }
 
     pub fn handling_event(&self, event: &str) -> bool {
@@ -8649,7 +8757,7 @@ impl<'a> Game<'a> {
         }
         let Some(name) = self.data.table.block_name(ev).map(canonical_event_name) else { return 0 };
         let args = [XVal::Ref(on.0), other.map_or(XVal::Num(0.0), |f| XVal::Ref(f.0))];
-        self.handlers.iter().filter(|h| h.event == name && h.filters.iter().any(|(i, _)| *i <= 1) && self.handler_matches(h, &args, Some(on))).count()
+        self.handlers.iter().filter(|h| h.event == name && h.filters.iter().any(|(i, f)| *i <= 1 && !h.passes_all(f)) && self.handler_matches(h, &args, Some(on))).count()
     }
 
     /// Returns how many handlers took it.
@@ -9132,12 +9240,23 @@ impl<'a> Game<'a> {
         self.ui.suppress_quest_messages = false;
     }
 
+    /// Reads [`Game::quest_scripts`] when it was not read from this data.
+    fn read_quest_scripts(&mut self) {
+        let data = self.data;
+        if self.quest_scripts.data.is_some_and(|d| std::ptr::eq(d, data)) {
+            return;
+        }
+        let list = data.quests.iter().filter_map(|(q, def)| Some((*q, def.script.filter(|s| data.enabled_script(*s).is_some())?, def))).collect();
+        self.quest_scripts = QuestScripts { data: Some(data), list };
+    }
+
     /// One frame's per-frame script blocks of the running quests, the references in loaded
     /// cells and the player's carried items: the GameMode blocks, or with `in_menu` the
     /// MenuMode ones (and the quest delays counted apart, [`Game::tick`]).
     fn run_frame_blocks(&mut self, in_menu: bool, dt: f64, world_logic: bool, guest_timers: bool) {
         let ev = if in_menu { event::MENU_MODE } else { event::GAME_MODE };
         let subject = self.open_menu_code().map(|m| Value::Num(m as f64));
+        self.read_quest_scripts();
         let data = self.data;
         // ToggleScripts: no per-frame block runs (`functions::toggles`).
         let scripts = !self.toggles.scripts_off;
@@ -9145,14 +9264,16 @@ impl<'a> Game<'a> {
         // except those its own scripts started (`Game::guest_own_quests`) and those that only
         // make an item its player holds work (`crate::coop_quest_tools`).
         let story: &[u8] = if self.world_logic_off { &self.story_plugins } else { &[] };
+        // Both lists are in FormID order, so one walk over each pairs them.
+        let mut scripted = self.quest_scripts.list.iter().peekable();
         let due: Vec<(FormId, FormId)> = self
             .quests
             .iter_mut()
             .filter(|(_, s)| scripts && s.running)
             .filter(|(q, _)| !story.contains(&((q.0 >> 24) as u8)) || self.guest_own_quests.contains(q) || data.quest_tools().item_quests.contains(q))
             .filter_map(|(q, s)| {
-                let def = data.quests.get(q)?;
-                let script = def.script.filter(|s| data.enabled_script(*s).is_some())?;
+                while scripted.next_if(|x| x.0 < *q).is_some() {}
+                let &(_, script, def) = scripted.peek().copied().filter(|x| x.0 == *q)?;
                 let counter = if in_menu { &mut s.since_menu_run } else { &mut s.since_run };
                 *counter += dt;
                 let delay = crate::quest::effective_delay(s.delay, Some(def));
@@ -9203,6 +9324,10 @@ impl<'a> Game<'a> {
             }
             // Not placed by the engine yet (`Game::scripts_held`).
             if self.scripts_held.contains(&r) {
+                continue;
+            }
+            // Its box or talk is up on a guest's screen (`crate::coop_party_use`).
+            if !in_menu && self.party_use_holds(r) {
                 continue;
             }
             let Some(script) = self.ref_script(r) else { continue };
@@ -9987,7 +10112,9 @@ impl<'a> Game<'a> {
         let serial = self.unread_box_replies.iter()
             .find(|(_, reply)| reply.owner.as_deref().is_none_or(|name| name == owner))
             .map(|(&serial, _)| serial);
-        if let Some(serial) = serial {
+        // Only the local player owns the queued replies. A guest's
+        // pressed button is in the temporary message_box below.
+        if let Some(serial) = serial.filter(|_| self.party.acting.is_none()) {
             return self.unread_box_replies.remove(&serial).map(|reply| reply.button);
         }
         let boxed = self.message_box.as_ref().filter(|b| b.owner.as_deref().is_none_or(|name| name == owner))?;
@@ -11685,6 +11812,10 @@ impl<'a> Game<'a> {
                 let by_guest = self.coop_guest && mode == ActMode::Hand && actor == FormId::PLAYER_REF;
                 let outer = std::mem::replace(&mut self.guest_hand_run, by_guest.then_some(target));
                 let ran = self.ref_event(target, event::ON_ACTIVATE, Some(Value::Ref(actor.0)), Some(actor));
+                // Only a block that actually ran can take over a guest's device.
+                if ran && actor == FormId::PLAYER_REF {
+                    self.party_host_used(target);
+                }
                 self.guest_hand_run = outer;
                 // A control panel's door opens from its GameMode block, which a guest's game
                 // does not run for a world reference (`crate::coop_services`).
@@ -13237,6 +13368,9 @@ impl<'a> Game<'a> {
     /// Trace each call and return this invocation's own result to its caller.
     pub(crate) fn dispatch_function(&mut self, ctx: &Ctx, args: &[ArgValue], seconds: Option<f64>) -> Result<Value, String> {
         if self.terminal_users_own(ctx, args) {
+            return Ok(Value::ZERO);
+        }
+        if self.party.menu.reading_button && crate::coop_party_menu::affects_host_body(ctx) {
             return Ok(Value::ZERO);
         }
         let data = self.data;
@@ -15171,12 +15305,14 @@ impl Host for Exec<'_, '_> {
     }
 
     fn game_loaded(&mut self, restarted: bool) -> bool {
-        let key = self.unit.key();
+        let key: &str = self.unit.shared_key();
         let seen = if restarted { &mut self.game.restarted_seen } else { &mut self.game.loaded_seen };
-        let first = seen.insert(key);
+        // Scripts ask every frame and hear "no" each time but one: the key is copied then.
+        let first = !seen.contains(key) && seen.insert(key.to_string());
         self.game.init_run |= first;
         if first {
-            self.game.note_game_loaded(restarted);
+            let again = self.game.restarted_before.contains(key);
+            self.game.note_game_loaded(restarted, again);
         }
         first
     }

@@ -391,6 +391,7 @@ mod shared_table_tests {
         ("advanced-recoil", "Gameplay"),
         ("sprint", "Gameplay"),
         ("sprint-ap-combat-only", "Gameplay"),
+        ("sprint-speed-scale", "Gameplay"),
         ("animation-smoothing", "Gameplay"),
         ("sound-cover", "Gameplay"),
         ("poker-tables", "Gameplay"),
@@ -491,6 +492,8 @@ mod shared_table_tests {
         ("subtitle-position", "Interface"),
         ("settings-view", "Interface"),
         ("location-load-screens", "Interface"),
+        ("loading-screen-fade", "Interface"),
+        ("loading-screen-brightness", "Interface"),
         ("head-tracking", "World"),
         ("foot-ik", "World"),
         // NPC diagonal movement (owner 2026-12-08, #6536).
@@ -981,11 +984,13 @@ mod shared_table_tests {
         assert_eq!(keys(&list, &l, "Debug"), ["overlay", "hit-markers", "god-mode", "navmesh", "terrain-wireframe", "phys-step-off-chain", "lip-sync", "head-tracking", "foot-ik", "sky-clock", "child-world-door-handoff", "deferred-present"]);
         assert_eq!(keys(&list, &l, COOP_TAB), ["coop", "coop-connection", "coop-router-port", "coop-relay", "name-tags", "name-tag-near", "name-tag-far", "coop-voice", "coop-voice-input", "coop-voice-mode", "coop-voice-threshold", "coop-voice-mic", "coop-voice-volume", "coop-skip-scenes"]);
         let at = |k: &str| l.placement_of(list.iter().position(|s| s.key == k).unwrap()).unwrap().path();
-        // These registry rows cover the flashlight and the optional list setting.
-        let mut tweaks = vec!["[Flashlight]"];
+        // These registry rows cover sprint speed, the flashlight and the optional list setting.
+        let mut tweaks = vec!["[Movement and Jumping]", "sprint-speed-scale", "", "[Flashlight]"];
         tweaks.extend(FLASHLIGHT_ROWS);
         tweaks.extend(["", "[Pip-Boy Items]", "menu-list-virtualization"]);
         assert_eq!(keys(&list, &l, "Tweaks"), tweaks);
+        assert_eq!(at("sprint-speed-scale"), "Tweaks > Gameplay > Movement and Jumping");
+        assert_eq!(needs("sprint-speed-scale").iter().map(|r| r.parent).collect::<Vec<_>>(), ["advanced-movement", "sprint"]);
         assert_eq!(at("flashlight-shadows"), "Tweaks > Quality of Life > Flashlight");
         assert!(needs("flashlight-shadows").is_empty(), "the rows apply at once, no main switch");
         assert!(needs("flashlight-beam-width").iter().any(|r| r.parent == "flashlight-type" && r.choices == ["Spot"]), "a point light has no cone");
@@ -1178,7 +1183,7 @@ mod shared_table_tests {
             assert!(s.placement.subgroup.is_some() && s.placement.heading.is_some(), "{}: a group and a heading", s.placement.path());
             assert!(s.placement.closed_by_default());
         }
-        assert_eq!(t.sections.iter().map(|s| s.rows.len()).sum::<usize>(), tweaks.len() + FLASHLIGHT_ROWS.len() + 1, "the tweaks, flashlight rows and list virtualization");
+        assert_eq!(t.sections.iter().map(|s| s.rows.len()).sum::<usize>(), tweaks.len() + FLASHLIGHT_ROWS.len() + 2, "the tweaks, sprint speed, flashlight rows and list virtualization");
         let at = |k: &str| l.placement_of(list.iter().position(|s| s.key == k).unwrap()).unwrap().path();
         assert_eq!(at("tweak-no-xp-messages"), "Tweaks > HUD > Messages");
         assert_eq!(at("tweak-weightless-ammo"), "Tweaks > Cheats > Weight");
@@ -1432,8 +1437,8 @@ mod android_profile_tests {
         );
         assert_eq!(keys(&list, &l, "Debug"), ["overlay", "hit-markers", "god-mode", "navmesh", "terrain-wireframe", "phys-step-off-chain", "lip-sync", "head-tracking", "foot-ik", "sky-clock", "child-world-door-handoff", "deferred-present"]);
         assert_eq!(keys(&list, &l, COOP_TAB), ["coop", "coop-connection", "coop-router-port", "coop-relay", "name-tags", "name-tag-near", "name-tag-far", "coop-voice", "coop-voice-input", "coop-voice-mode", "coop-voice-threshold", "coop-voice-mic", "coop-voice-volume", "coop-skip-scenes"]);
-        // The Tweaks tab holds the flashlight's category alone (#3280), no #1892 tweak.
-        let mut tweaks = vec!["[Flashlight]"];
+        // These registry rows cover sprint speed, the flashlight and the optional list setting.
+        let mut tweaks = vec!["[Movement and Jumping]", "sprint-speed-scale", "", "[Flashlight]"];
         tweaks.extend(FLASHLIGHT_ROWS);
         tweaks.extend(["", "[Pip-Boy Items]", "menu-list-virtualization"]);
         assert_eq!(keys(&list, &l, "Tweaks"), tweaks);
@@ -1548,7 +1553,7 @@ mod android_profile_tests {
             assert!(s.placement.subgroup.is_some() && s.placement.heading.is_some(), "{}: a group and a heading", s.placement.path());
             assert!(s.placement.closed_by_default());
         }
-        assert_eq!(t.sections.iter().map(|s| s.rows.len()).sum::<usize>(), tweaks.len() + FLASHLIGHT_ROWS.len() + 1, "the tweaks, flashlight rows and list virtualization");
+        assert_eq!(t.sections.iter().map(|s| s.rows.len()).sum::<usize>(), tweaks.len() + FLASHLIGHT_ROWS.len() + 2, "the tweaks, sprint speed, flashlight rows and list virtualization");
         let at = |k: &str| l.placement_of(list.iter().position(|s| s.key == k).unwrap()).unwrap().path();
         assert_eq!(at("tweak-no-xp-messages"), "Tweaks > HUD > Messages");
         assert_eq!(at("tweak-weightless-ammo"), "Tweaks > Cheats > Weight");

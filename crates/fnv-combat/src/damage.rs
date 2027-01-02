@@ -518,21 +518,26 @@ pub fn hit_with_steps<S: HitSteps>(
     Damage { kind, base, modified, sneak_mult, part_mult, crit_chance, critical, crit_bonus, raw, dt, dr, dealt, armour_penetrated, miss }
 }
 
+/// What a Reach of 0 in the data counts as: the original's player hits somebody up to 98
+/// units away with the Fists and with a knife (Reach 0.5), and with neither at 102
+/// [observed: #11386, 2027-01-02]. For other attackers and V.A.T.S. [hypothesis].
+pub const NO_REACH: f32 = 0.5;
+
 /// Melee reach in game units: `fCombatDistance` × the actor's scale × the weapon's Reach
-/// [documented: GECK wiki Weapons]; a Reach of 0 (the Fists) counts as 1 [hypothesis].
+/// [documented: GECK wiki Weapons]; a Reach of 0 (the Fists) counts as [`NO_REACH`].
 /// It reaches from the attacker's body, not its centre: the original's NPCs began their
 /// swings about the two bodies' radii (45) plus 107 × Reach centre to centre [observed:
 /// o14_reach, 2026-11-01; the body reading is a hypothesis, combat-rules.md §10].
 pub fn melee_reach(r: &Rules, w: &WeaponStats, scale: f32) -> f32 {
-    let reach = if w.reach > 0.0 { w.reach } else { 1.0 };
+    let reach = if w.reach > 0.0 { w.reach } else { NO_REACH };
     r.combat_distance * scale * reach
 }
 
 /// How far a melee or unarmed weapon reaches a target in the original's V.A.T.S., game
 /// units from the attacker's body: [`melee_reach`] × `fVATSMeleeReachMult`, at most
 /// `fVATSMeleeMaxDistance` [documented: GECK wiki "VATS Settings", `Rules`' fields]. With
-/// the defaults (2, 300) and `fCombatDistance` 107: the Fists (Reach 1) 214, a Reach of
-/// 1.4 and above the cap, 300.
+/// the defaults (2, 300) and `fCombatDistance` 107: a knife (Reach 0.5) and the Fists 107,
+/// a Reach of 1.4 and above the cap, 300.
 pub fn vats_melee_reach(r: &Rules, w: &WeaponStats, scale: f32) -> f32 {
     (melee_reach(r, w, scale) * r.vats_melee_reach_mult).min(r.vats_melee_max_distance)
 }

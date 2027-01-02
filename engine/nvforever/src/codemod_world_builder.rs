@@ -1786,6 +1786,7 @@ mod tests {
             centre: None,
             waiting: default(),
             model_overrides: default(),
+            base_models: Default::default(),
             travels: 0,
             coop_areas: default(),
         };

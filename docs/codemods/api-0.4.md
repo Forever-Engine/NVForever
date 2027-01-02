@@ -106,6 +106,7 @@ checks.
 | `content.define` *(0.2+)* | `content-v04` | A registered perk's picture, requirements and "only in co-op" |
 | `game.write` / `game.read` *(0.1+)* | `coop-revive-v04` | The item a co-op revive uses; who is down |
 | `input.bind` *(0.2+)* | `second-action-v04` | A second action on an object, beside its own |
+| `game.read` *(0.1+)* | `vfs-config` | Read-only UTF-8 text reads and file listings under `Data/config/` |
 | `game.read` *(0.1+)* | `world-read-v04` | References near a reference; what a script names |
 | none | `lang-v04` | The mod's own words in the player's language |
 | `content.define` *(0.2+)* | `split-premades-v04` | Premade characters for split screen's player 2 |
@@ -216,6 +217,7 @@ permissions = ["events", "audio.radio"]
 | `content-v04` | `nvf.content_v04` | `v04::content_v04` |
 | `coop-revive-v04` | `nvf.coop_revive_v04` | `v04::coop_revive_v04` |
 | `second-action-v04` | `nvf.second_action_v04` | `v04::second_action_v04` |
+| `vfs-config` | `vfs_config` | `v04::vfs_config` |
 | `world-read-v04` | `nvf.world_read_v04` | `v04::world_read_v04` |
 | `lang-v04` | `nvf.lang_v04` | `v04::lang_v04` |
 | `split-premades-v04` | `nvf.split_premades_v04` | `v04::split_premades_v04` |
@@ -711,3 +713,20 @@ is not reported. Both files must be game sound paths under
 when it ends. Omit it to follow the game programme. Sources are local,
 expire on travel or unload and are never saved. The host returns `nil, err`
 for rejected requests. Malformed Luau arguments can raise a script error.
+
+### 21. Scoped `Data/config/` reader (`vfs-config`, `game.read`)
+- Read-only access to UTF-8 configuration files under `Data/config/` through NVForever's
+  layered VFS (respecting active mod layers, loose-over-archive precedence, and base
+  `Data/config/`).
+- `read-text(rel-path)`: read a UTF-8 file relative to `Data/config/` (optional leading
+  UTF-8 BOM is stripped). Rejects empty paths, absolute paths, drive prefixes/colons,
+  `.` / `..` segments, null bytes, control characters, symlink escapes outside each
+  layer's `config/` root, invalid UTF-8, and files larger than 1 MiB.
+- `list-files(rel-dir, recursive)`: list sorted, case-insensitively deduplicated
+  forward-slash paths relative to `Data/config/` under `rel-dir` (`""` lists
+  `Data/config/`), preserving loose-file casing where available and capped at 1024 entries.
+  Call `list_files` once at startup and cache the result; avoid per-frame VFS walks on the game thread.
+- Luau (global table, API `0.4+`):
+  - `local text, err = vfs_config.read_text("ExampleMod/settings.ini")`
+  - `local files, err = vfs_config.list_files("ExampleMod", true)` (`rel_dir` defaults
+    to `""`, `recursive` defaults to `false`).

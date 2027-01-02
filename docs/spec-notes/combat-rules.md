@@ -14,11 +14,11 @@ them.
   combat-data.md §3]. `Rules::defaulted` lists which came from defaults.
   `fCombatDistance` has no documented default; 107 units is fitted to the original's
   NPC swings (§10, Reach) [observed fit; hypothesis that the setting is that value].
-- `CombatTuning`: every [design] number below, in one place:
+- `CombatTuning`: every [design] number below, in one place (`dt_floor` is a game setting's):
 
 | Value | Default | Shapes |
 |---|---|---|
-| `dt_floor` | 0.2 | Armour never removes more than 80 % of a hit [observed: damage-armour.md §2] |
+| `dt_floor` | `fMinDamMultiplier`, 0.2 | Armour never removes more than 80 % of a hit [observed: damage-armour.md §2] |
 | `headshot_unaware_crit` | true | a headshot on an unaware target is a critical |
 | `bloom_per_shot`, `bloom_per_min_spread`, `bloom_auto_mult` | 0.08 + 0.04 × Min Spread, × 0.5 for automatics | spread added per shot (spread units) |
 | `bloom_max`, `bloom_recovery` | 1.0 (about 6° of deviation, 3° of cone), 2.0 /s | bloom cap; how fast it shrinks once settling |
@@ -828,6 +828,13 @@ Examples [observed: `fnvtool combat sim`, 2026-12-29, FalloutNV.esm alone, seed 
 - **Health** (`crates/fnv-game/src/combat.rs`). Health's base (actor value 16) is the
   actor's maximum health whenever no script has set it, so `GetAV Health` and
   `GetHealthPercentage` see combat.
+  - Base Health, and a creature's Health, are what `SetObjectHealth` gave the form that
+    supplies the stats, else its record's (`Game::base_health_of`) [hypothesis: that the
+    original's setter works on actors' forms, and reaches actors already placed]. Health
+    lost stays lost. The change lasts for the session; it is not saved [design]. Damage is
+    saved: someone raised from 50 to 500 who lost 200 has 50 and the 200 still lost after a
+    restart, below zero until a script sets the value again [by reading; what the original
+    does there is not known].
   - NPC: Base Health + (Endurance − 1) × `fAVDNPCHealthEnduranceMult` (5), plus
     (level − 1) × `fAVDNPCHealthLevelMult` (5) for an NPC with "Auto-calc stats"; a
     hand-set NPC's level adds nothing [observed: the AI observer's captures, fifteen
@@ -1102,7 +1109,8 @@ Examples [observed: `fnvtool combat sim`, 2026-12-29, FalloutNV.esm alone, seed 
     standing, `AttackForwardPower`, `AttackBackPower`, `AttackLeftPower`,
     `AttackRightPower` (an axis past 0.3; forward and back win a tie) [observed: those
     clips for `h2h`, `1hm`, `2hm` in both rigs; owner's account of the original,
-    2026-10-11; thresholds design]. Sneaking, only the standing one has a sneak form.
+    2026-10-11; thresholds design]; the forward one plays the weapon's own clip where it
+    has one (weapon-data-fields.md §7). Sneaking, only the standing one has a sneak form.
     Damage: base × `fDamagePowerAttackStandBonus` (3.0), `…ForwardBonus`,
     `…BackBonus` or `…SideBonus` (2.0 each) [observed: FalloutNV.esm values;
     hypothesis: that they multiply the damage, from their names]. `fDamagePowerAttackBonus`
@@ -1118,7 +1126,11 @@ Examples [observed: `fnvtool combat sim`, 2026-12-29, FalloutNV.esm alone, seed 
 - **Reach** (`damage::melee_reach`) = `fCombatDistance` × scale × the WEAP Reach
   [documented formula]. The masters lack `fCombatDistance`; ours is **107**, fitted to
   the measurement below (until #1334 a placeholder of 150) [hypothesis, tunable]. A
-  Reach of 0 (the Fists) counts as 1 [hypothesis]. The reach is counted from the
+  Reach of 0 (the Fists) counts as 0.5 (`damage::NO_REACH`; 1 before #11386): in the
+  original the player's fists and a knife (Reach 0.5) both hit a settler straight ahead at
+  62 to 98 units, every 4 units, and both miss at 102, two ordinary blows each [observed:
+  the original, 2027-01-02, p523]. That NPCs' fists, other weapons with a Reach of 0 and
+  V.A.T.S. do the same is [hypothesis]. The reach is counted from the
   attacker's body [hypothesis: the reading of the 45 below]: an NPC strikes within its
   reach plus the two bodies' radii centre to centre (`npc_combat::melee_spacing`; two
   people, 22 + 22: knife 97.5, sledgehammer 124, super sledge 151, bumper sword 172,
@@ -1687,20 +1699,22 @@ and DR 0, Normal; Health lost and `GetHitBaseWeaponDamage` agree. A restrained N
 deathclaw and the player gave the same numbers to 0.01, on two sides, and with the blast at the
 feet, level with the body and straight overhead.
 
-| GrenadeFragExplosion (125, radius 900): distance | Lost | MineFragExplosion (100, radius 192): distance | Lost |
-|---|---|---|---|
-| 64 | 124.37 | 5 | 99.93 |
-| 234 | 116.56 | 64 | 88.89 |
-| 454 | 93.12 | 96 | 74.83 |
-| 603 | 68.81 | 128 | 55.56 |
-| 753 | 37.56 | 150 | 38.90 |
-| 852 | 12.87 | 180 | 12.33 |
-| 892 | 2.13 | 190 | 2.07 |
-| 922 and more | 0 | 197 and more | 0 |
+Distances as a share of the explosion's radius, losses as a share of its damage:
 
-- One older reading does not fit: 82.03 from the mine at a noted distance of 160.7
-  (jip-hit-info.md §1, probe `w4d_13_explosion_falloff_outdoor`), which is this rule's value at
-  81 units. That run placed the marker and set off the blast a frame or two apart and read the
+| GrenadeFragExplosion: distance / radius | Lost / damage | MineFragExplosion: distance / radius | Lost / damage |
+|---|---|---|---|
+| 0.071 | 0.995 | 0.026 | 0.999 |
+| 0.260 | 0.932 | 0.333 | 0.889 |
+| 0.504 | 0.745 | 0.500 | 0.748 |
+| 0.670 | 0.550 | 0.667 | 0.556 |
+| 0.837 | 0.300 | 0.781 | 0.389 |
+| 0.947 | 0.103 | 0.938 | 0.123 |
+| 0.991 | 0.017 | 0.990 | 0.021 |
+| 1.024 and more | 0 | 1.026 and more | 0 |
+
+- One older reading does not fit: 0.820 of the mine's damage at a noted distance of
+  0.837 of its radius (jip-hit-info.md §1, probe `w4d_13_explosion_falloff_outdoor`), which is
+  this rule's value at 0.424. That run placed the marker and set off the blast a frame or two apart and read the
   distance only to the marker; why it differs is not known.
 - Before, ours fell in a straight line to a quarter at the radius, over the distance to the
   nearest body part. The new rule is stronger up to three quarters of the radius and weaker
@@ -1737,11 +1751,11 @@ the player puts down. Code: `fnv_combat::mine` (rules), `nvf_play::mines` (in pl
 
 - **The records** [observed: `fnvtool combat form`, `esm decode`, FalloutNV.esm]:
   - `MineFragProjectile` (0x43FA): Lobber; flags Explosion, Alt. Trigger, Can Be Disabled,
-    Can Be Picked Up; proximity 100, timer 3; explosion `MineFragExplosion` (100 damage,
-    radius 192, Knock Down By Formula); countdown sound `WPNMineTick`, disable sound
+    Can Be Picked Up; proximity 100, timer 3; explosion `MineFragExplosion`
+    (Knock Down By Formula); countdown sound `WPNMineTick`, disable sound
     `WPNMineDisarm`; Bouncy Mult 1.0; its weapon `WeapMineFrag` (0x433C, Land Mine).
   - It is destructible: DEST health 5, one stage at 0 % that disables and destroys it and
-    sets off `MediumExplosion` (75 damage, radius 220).
+    sets off `MediumExplosion`.
   - Settings: `fMineExteriorRadiusMult` 1.6, `fMinesDelayMin` 0.2,
     `iProjectileMineShooterCanTrigger` 1, `iMineDisarmExperience` 5.
   - The model (`MineFrag.NIF`) has a `##LightOn` node (a glow and a lit lens) and a

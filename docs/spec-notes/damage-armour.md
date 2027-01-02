@@ -131,6 +131,16 @@ fits a multiplier applied to the Health damage at the end.
   (localized-dt-dr.md §3).
 - [hypothesis] Not reached by the matrix: a target with no DT and DR above 80 %. The rule
   as written lets 20 % through there.
+- The 20 % is the game setting `fMinDamMultiplier`, 0.2 in the game [observed 2027-01-01: the
+  DATA of its GMST record in FalloutNV.esm; documented: Sweets Simple Settings (Nexus mod
+  75846, 2.09), whose SweetsSimpleSettings.ini sets it to 0: "sets the minimum damage level
+  that a weapon does, bypassing DT reduction"; AmmoScriptFixes.ini of Ammo Script Fixes
+  (Nexus mod 63997, 5.6.1) calls it a least share the game enforces too]. NVForever reads it
+  for every hit and blast (`CombatTuning::floor_of`), so at 0 armour can stop a hit entirely.
+  [hypothesis] That it holds for every attacker and target, and that the original does the
+  same at other values: none was measured. A share below 0 counts as 0 [design]. One above 1
+  is taken as it is: at 1.5 every hit deals one and a half times its damage, on someone
+  without armour too; what the original does there was not measured either.
 
 ## 3. The critical bonus
 

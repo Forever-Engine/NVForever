@@ -52,10 +52,14 @@ mod unseen_doors;
 mod turn_from_unreachable;
 #[path = "carry/two_banks.rs"]
 mod two_banks;
+#[path = "carry/vehicle_seats.rs"]
+mod vehicle_seats;
 #[path = "carry/shut_gate_creature.rs"]
 mod shut_gate_creature;
 #[path = "carry/random_choice.rs"]
 mod random_choice;
+#[path = "carry/thrown.rs"]
+mod thrown;
 #[path = "carry/fade_move_end.rs"]
 mod fade_move_end;
 
@@ -2965,6 +2969,94 @@ fn an_accompanying_actor_follows_its_target_through_a_door() {
     let follows = ev.iter().filter(|e| matches!(e, AiEvent::Follow { .. })).count();
     s.run(20.0);
     assert_eq!(s.events(R_DOG).iter().filter(|e| matches!(e, AiEvent::Follow { .. })).count(), follows);
+}
+
+/// A Travel package's place that is a person is where they are now, not where they stood
+/// when the walk began: through the door after them too, and there once within reach
+/// (#9336: Harkness went to the cabin Zimmer had long left).
+#[test]
+fn a_walk_to_someone_goes_where_they_have_gone() {
+    let f = fixture();
+    let player = |s: &mut Sim, cell: u32, pos: [f32; 3]| {
+        let p = s.game.world.get(FormId::PLAYER_REF).unwrap();
+        (p.cell, p.pos) = (Some(FormId(cell)), pos);
+    };
+    for (cell, to, space) in [(CELL_A, [350.0, 50.0, 0.0], A), (CELL_B, [5250.0, 5250.0, 50.0], B)] {
+        let mut s = sim(&f, &[R_HUNTER]);
+        player(&mut s, CELL_A, [50.0, 350.0, 0.0]);
+        s.run(0.5);
+        assert_eq!(s.ai.agents[&FormId(R_HUNTER)].activity, Activity::Travelling);
+        player(&mut s, cell, to);
+        s.run(60.0);
+        let a = &s.ai.agents[&FormId(R_HUNTER)];
+        assert_eq!((a.walker.space, a.activity), (space, Activity::There), "{:?}", s.events(R_HUNTER));
+        assert!(dist(s.feet(R_HUNTER), to) < 40.0, "{:?}", s.feet(R_HUNTER));
+        // It has arrived and stays while they are about there.
+        let trips = s.events(R_HUNTER).len();
+        player(&mut s, cell, [to[0] - 50.0, to[1], to[2]]);
+        s.run(5.0);
+        assert_eq!(s.events(R_HUNTER).len(), trips, "{:?}", s.events(R_HUNTER));
+        // They walk off while its package still sends it: after them again.
+        let off = [to[0] - 250.0, to[1], to[2]];
+        player(&mut s, cell, off);
+        s.run(20.0);
+        assert!(dist(s.feet(R_HUNTER), off) < 40.0, "{:?}", s.events(R_HUNTER));
+    }
+}
+
+/// On the way to someone, and at them already, it waits while there is no way to them, and
+/// goes on once there is one: its package is not set aside for a game hour (review of
+/// #11307).
+#[test]
+fn a_walk_to_someone_waits_while_there_is_no_way_to_them() {
+    let f = fixture();
+    for arrived_first in [false, true] {
+        let mut s = sim(&f, &[R_HUNTER]);
+        let hunter = FormId(R_HUNTER);
+        let at = |s: &mut Sim, pos: [f32; 3]| {
+            let p = s.game.world.get(FormId::PLAYER_REF).unwrap();
+            (p.cell, p.pos) = (Some(FormId(CELL_A)), pos);
+        };
+        at(&mut s, [350.0, 350.0, 0.0]);
+        s.run(if arrived_first { 20.0 } else { 0.5 });
+        assert_eq!(s.ai.agents[&hunter].activity, if arrived_first { Activity::There } else { Activity::Travelling });
+        // Far off the navmesh.
+        at(&mut s, [3000.0, 350.0, 0.0]);
+        s.run(7.0);
+        let ev = s.events(R_HUNTER);
+        let tries = ev.iter().filter(|e| matches!(e, AiEvent::FollowNoWay { .. })).count();
+        assert!((1..=4).contains(&tries), "{tries} tries: {ev:?}");
+        assert!(!ev.iter().any(|e| matches!(e, AiEvent::Unreachable { .. })), "{ev:?}");
+        assert!(s.game.extra[&hunter].package_blocked.is_empty());
+        assert_eq!(s.ai.agents[&hunter].activity, Activity::There);
+        // Back within reach.
+        at(&mut s, [50.0, 350.0, 0.0]);
+        s.run(25.0);
+        assert!(dist(s.feet(R_HUNTER), [50.0, 350.0, 0.0]) < 40.0, "{:?}", s.events(R_HUNTER));
+    }
+}
+
+/// Someone who keeps moving beside the navmesh, where the way ends outside the radius: the
+/// way is looked for again every half second at most, not at every frame (review of #11307).
+#[test]
+fn a_walk_to_someone_beside_the_navmesh_is_not_planned_every_frame() {
+    let f = fixture();
+    let mut s = sim(&f, &[R_HUNTER]);
+    let at = |s: &mut Sim, y: f32| {
+        let p = s.game.world.get(FormId::PLAYER_REF).unwrap();
+        (p.cell, p.pos) = (Some(FormId(CELL_A)), [700.0, y, 0.0]);
+    };
+    at(&mut s, 100.0);
+    s.run(20.0);
+    let before = s.events(R_HUNTER).iter().filter(|e| matches!(e, AiEvent::Trip { .. })).count();
+    // 10 seconds at 20 updates a second, a unit at each.
+    for i in 0..200 {
+        at(&mut s, 100.0 + i as f32);
+        s.game.time += 0.05;
+        s.ai.update(&mut s.game, &s.nav, 0.05);
+    }
+    let trips = s.events(R_HUNTER).iter().filter(|e| matches!(e, AiEvent::Trip { .. })).count() - before;
+    assert!((1..=21).contains(&trips), "{trips} plans in 10 seconds");
 }
 
 /// A follower after a target that runs, stops and then walks on catches up and stands

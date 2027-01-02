@@ -369,12 +369,12 @@ impl ScriptState {
     /// The form edits a new run is given: this run's, or those it was given itself while its
     /// own scripts have not started (the main menu). None from a `guest` in a co-op host's
     /// world: they stay there (`crate::session_edits`).
-    pub fn edits_to_carry(&self, guest: bool) -> Option<crate::session_edits::SessionEdits> {
+    pub fn edits_to_carry(&self, world: &World<'_>, guest: bool) -> Option<crate::session_edits::SessionEdits> {
         if guest {
             return None;
         }
         match &self.rt {
-            Some(rt) => crate::session_edits::SessionEdits::of(&rt.game),
+            Some(rt) => crate::session_edits::SessionEdits::of(&rt.game, world),
             None => self.session_edits.clone(),
         }
     }
@@ -1349,8 +1349,8 @@ impl Runtime {
         // The world's session edits (game settings, leveled lists, base containers, zone
         // overrides changed by script) last for the run, not in the save
         // (`fnv_sim::world::WorldSession`). Empty here as the game's session is: a load
-        // while playing starts a new run (`crate::save` module notes), where
-        // GetGameRestarted is true again and scripts make their session edits anew; kept
+        // while playing starts a new run (`crate::save` module notes), which is given the
+        // old run's edits after this (`crate::session_edits`); kept
         // for a restore within a run, and from start-menu frames. Handed over once the
         // snapshot is taken and before the game's session: `put_session` pins the loaded
         // actors the save has no leveled pins for at the levels this world reads (zone
@@ -1537,6 +1537,22 @@ impl Runtime {
             debug!("script: player in cell {:?}; {} cells loaded for scripts", cell, self.game.loaded_cells.len());
             self.crossed_into(c);
         }
+    }
+
+    /// Co-op, the host's: load the cells the guests stand in (`Game::set_coop_cells`) in the
+    /// played world. The game's own is a stand-in between script runs, in which what an OnLoad
+    /// block places, unlocks or moves, and the reset of a cell, would be lost. The inventory
+    /// is looked at before and after, as around the frame's scripts: an item such a block gives
+    /// the player runs its OnAdd once.
+    pub fn load_coop_cells(&mut self, sim: &mut SimState, cells: BTreeSet<FormId>) {
+        if self.game.coop_cells == cells {
+            return;
+        }
+        with_world(self, sim, |rt| {
+            rt.observe_inventory();
+            rt.game.set_coop_cells(cells);
+            rt.snapshot_inventory();
+        });
     }
 
     /// The player is in `cell` and `Game::player_entered` ran for it ([`Runtime::follow_player`],

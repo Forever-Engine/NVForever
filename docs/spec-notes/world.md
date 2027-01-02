@@ -134,6 +134,38 @@ Issue #2345. Code: `fnv_world::WorldIndex::take_parent_data`, `WorldIndex::lod_w
   glows. Drawn there, they hid the ruins behind flat blocks: owner's screenshot,
   2026-10-11]. The renderer takes the camera's position for the player's
   (`engine/nvforever/src/imposters.rs`).
+- **What is drawn from afar: a reference that is listed, persistent and enabled, while the
+  player is inside the region's area; its own Imposter flag does not decide it** (#11287)
+  [observed: the original, 2027-01-01, each condition taken away alone].
+  - LonesomeRoad.esm's two nuclear clouds, 0x0100CEDF and 0x0100CEE0, each told
+    `PlayGroup Forward 1`, were drawn 68,000 and 151,000 units from the player at
+    (−73042, −48064) in WastelandNV, over the distant land, covered by near hills and not
+    faded out by the fog; before the call nothing showed. They store no `XSRF`, are
+    persistent (0x400), and are all that the region `vMapCanSupportPCHere` (0x0015F432), in
+    which the player stood, lists [observed: the records]. The editor draws a listed
+    reference only with the flag [documented: GECK wiki "Reference"].
+  - *Outside the area*: the first cloud was not drawn from 68,165 units, and was from 68,230
+    inside it.
+  - *Not persistent*: the five sheets of the Divide's sandstorm that
+    `NVDLC04DivideRadioTowers` lists, 0x0100CF42 to 0x0100CF46, three of them (42, 43, 46)
+    with the flag, were not drawn from 31,600 to 42,000 units inside the region, where
+    `IsFormValid` gave 0 for them; the two without the flag were drawn from 10,700 units.
+  - *On no list*: a persistent radio dish of Black Mountain, 0x0016D552, was not drawn from
+    30,000 and 60,000 units.
+  - *Flagged and not persistent, close by*: 0x00171400 from 3,200 units, 0x001730C2 from
+    6,000 and the sheet 0x0100CF43 from 10,700, each with its cell and its 3D loaded, were
+    not seen: Disable and Enable changed nothing in the picture, nor for the first two from
+    afar [observed, 2027-01-02].
+  - Not known: whether the player's or the camera's place counts.
+  - Census of the base game and the add-ons [observed: every `RDID` against the flags and
+    `XSRF` of what it names]: 317 listed references are flagged and persistent, 2 persistent
+    without the flag (the clouds), 5 flagged and not persistent (the three sheets, 0x00171400
+    and 0x001730C2), 3 neither (the other two sheets and 0x0010E8F6).
+  - Ours: a flagged reference is never drawn by its cell, and one that is not persistent not
+    by the list either, so it is never drawn. A persistent one without
+    the flag is an ordinary reference of its cell as well: the list draws it only while its
+    cell is not loaded and no option draws it there, and leaves one that is visible when
+    distant to the distant land's blocks [design].
 - **Engine-defined base objects** [observed]: 102 WastelandNV references name a base
   FormID below 0x800 that no master defines (e.g. 0x17 on references carrying portal /
   occlusion box data in XPRM/XOCP). These are built into the engine [hypothesis] and are
@@ -1412,7 +1444,7 @@ byte, not needed yet) and 8 WATR records whose DATA holds an older 186-byte layo
 - **IMAD cinematic track order** [documented: xEdit wbDefinitionsFNV.pas IMAD names
   `\x11IAD`..`\x14IAD` saturation, contrast, contrast avg lum, brightness; IMGS DNAM
   stores saturation, contrast avg lum, contrast, brightness]. The data fits the IMGS order
-  better, 0x12 = contrast avg lum and 0x13 = contrast [hypothesis], and the renderers
+  better, 0x12 = contrast avg lum and 0x13 = contrast [observed: image-modifiers.md §11.4], and the renderers
   read it so. Evidence [observed, `crates/fnv-world/examples/weather_dump.rs --imad` over
   the ten masters, 299 IMAD and 92 IMGS records]: IMGS contrast lies between 0.8 and 1.9,
   avg lum between -0.06 and 5.0 (0 in 14 records). 59 adapters set 0x13 outright

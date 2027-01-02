@@ -9,16 +9,20 @@
 //! that multiplies a weapon's damage would multiply the carried value at every load. The
 //! original's result is the carried value itself. So a run in which it came true, the Script Runner's
 //! restart files and the start menu's frames leave the carried fields as they were before
-//! that run ([`Game::close_run`], [`Game::keep_carried_edits`]) [design, #11202].
+//! that run ([`Game::close_run`], [`Game::keep_carried_edits`]) [design, #11202]. Only a
+//! script it was true for in a process before this one: one that has its first turn after
+//! the load runs its block for the first time, as in the original. A limit: such a script
+//! called from a run that holds the fields already loses what it sets.
 //!
 //! GetGameLoaded is true after a load in the original too, and in the new process in the
 //! same run: what a mod sets under it for the loaded save stays ([`Game::note_game_loaded`]).
 
 use crate::game::Game;
 use fnv_script::vm::XVal;
+use fnv_sim::session_edits::Removed;
 use fnv_sim::FormId;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// The edits of the loaded plugins' forms: no form made while the game runs, no array (both
 /// belong to the old game), and no combat style, whose edits end at a load
@@ -34,6 +38,14 @@ pub struct FormEdits {
     acbs_flags: BTreeMap<FormId, u32>,
     power_armor: BTreeMap<FormId, bool>,
     playable: BTreeMap<FormId, bool>,
+    /// What else scripts changed for the session (`crate::run_edits`); only between two
+    /// processes ([`Game::edits_for_new_process`]), as `Session` holds it within one.
+    #[serde(default)]
+    run: crate::run_edits::RunEdits,
+    /// The scripts GetGameRestarted was true for since the game was launched, beside the
+    /// edits and not one of them; only between two processes, too.
+    #[serde(default)]
+    restarted: BTreeSet<String>,
 }
 
 impl FormEdits {
@@ -48,6 +60,12 @@ impl FormEdits {
             + self.acbs_flags.len()
             + self.power_armor.len()
             + self.playable.len()
+            + self.run.len()
+    }
+
+    /// What field `key` was set to, by form.
+    pub fn field<'a>(&'a self, key: &'a str) -> impl Iterator<Item = (FormId, &'a XVal)> {
+        self.fields.iter().filter_map(move |(&form, fields)| Some((form, fields.get(key)?)))
     }
 
     /// Only the edits `of` has too, with the values here.
@@ -61,6 +79,7 @@ impl FormEdits {
         self.acbs_flags.retain(|id, _| of.acbs_flags.contains_key(id));
         self.power_armor.retain(|id, _| of.power_armor.contains_key(id));
         self.playable.retain(|id, _| of.playable.contains_key(id));
+        self.run = self.run.only(&of.run);
         self
     }
 }
@@ -88,8 +107,28 @@ impl Game<'_> {
         out
     }
 
-    /// Make `edits` again, over what this game has.
+    /// All a new process is given: [`Game::form_edits`] and the session's other edits, with
+    /// `world` the played world (`crate::run_edits`), and the scripts that had their turn
+    /// under GetGameRestarted, in this process or one before it.
+    pub fn edits_for_new_process(&self, world: &fnv_sim::World<'_>) -> FormEdits {
+        FormEdits { restarted: self.restarted_seen.union(&self.restarted_before).cloned().collect(), ..self.all_edits(world) }
+    }
+
+    fn all_edits(&self, world: &fnv_sim::World<'_>) -> FormEdits {
+        FormEdits { run: self.run_edits(world), ..self.form_edits() }
+    }
+
+    /// Those of them the process before this one left, as they stand now.
+    fn carried_now(&self) -> FormEdits {
+        self.all_edits(&self.world).only(&self.carried_edits)
+    }
+
+    /// Make `edits` again, over what this game has, in the game they were read in.
     pub fn put_form_edits(&mut self, edits: FormEdits) {
+        self.put_edits(edits, Removed::StaysOut);
+    }
+
+    fn put_edits(&mut self, edits: FormEdits, removed: Removed) {
         self.other.acbs_flags.extend(edits.acbs_flags);
         self.actor_flags_gen += 1;
         self.other.power_armor.extend(edits.power_armor);
@@ -105,6 +144,9 @@ impl Game<'_> {
             self.note_ammo_change(form);
             self.playable_overrides.insert(form, playable);
             self.world.mutate_item_override(form, |ov| ov.non_playable = Some(!playable));
+        }
+        if edits.run.len() > 0 {
+            self.put_run_edits(edits.run, removed);
         }
     }
 
@@ -140,24 +182,26 @@ impl Game<'_> {
     /// Take over the edits of the process before this one (module notes).
     pub fn carry_form_edits(&mut self, mut edits: FormEdits) {
         edits.fields.retain(|form, _| self.data.sigs.contains_key(form));
-        self.put_form_edits(edits.clone());
+        self.restarted_before = std::mem::take(&mut edits.restarted);
+        self.put_edits(edits.clone(), Removed::ComesBack);
         self.carried_edits = edits;
     }
 
     /// GetGameRestarted (`restarted`) or GetGameLoaded came true in the run that is open.
     ///
     /// - GetGameRestarted: what the carried fields hold now stays, whatever the run sets
-    ///   from here on ([`Game::put_back_carried`]).
+    ///   from here on ([`Game::put_back_carried`]). Not for a script it was never true for
+    ///   since the launch (`again` is false): what that one sets is not in them yet.
     /// - GetGameLoaded: that ends here, so a block under it, or under `GetGameRestarted ||
     ///   GetGameLoaded`, sets its fields for good.
     /// - Both in one statement, in either order: a classic `if` asks both, and the original
     ///   runs the block after a load for GetGameLoaded alone. So nothing is held.
-    pub(crate) fn note_game_loaded(&mut self, restarted: bool) {
+    pub(crate) fn note_game_loaded(&mut self, restarted: bool, again: bool) {
         if !restarted {
             self.put_back_carried();
             self.loaded_at = Some(self.run_steps);
-        } else if self.loaded_at != Some(self.run_steps) && !self.carried_edits.is_empty() && self.carried_before.is_none() {
-            self.carried_before = Some(self.form_edits().only(&self.carried_edits));
+        } else if again && self.loaded_at != Some(self.run_steps) && !self.carried_edits.is_empty() && self.carried_before.is_none() {
+            self.carried_before = Some(self.carried_now());
         }
     }
 
@@ -165,7 +209,7 @@ impl Game<'_> {
     pub(crate) fn put_back_carried(&mut self) {
         self.loaded_at = None;
         if let Some(before) = self.carried_before.take() {
-            if self.form_edits().only(&before) != before {
+            if self.all_edits(&self.world).only(&before) != before {
                 self.put_form_edits(before);
             }
         }
@@ -174,7 +218,7 @@ impl Game<'_> {
     /// Run `f`, the setup a start of the game does, with the carried fields left as they
     /// are (module notes).
     pub(crate) fn keep_carried_edits<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {
-        let before = (!self.carried_edits.is_empty()).then(|| self.form_edits().only(&self.carried_edits));
+        let before = (!self.carried_edits.is_empty()).then(|| self.carried_now());
         let out = f(self);
         if let Some(before) = before {
             self.carried_before = Some(before);

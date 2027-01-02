@@ -396,10 +396,10 @@ fn edits_go_to_the_new_process_and_a_restart_block_does_not_repeat_them() {
     const SETUP: &str = "if GetGameRestarted\nSetAmmoTraitNumeric OwnedAmmoA 0 (3 * (GetAmmoTraitNumeric OwnedAmmoA 0))\nSetAmmoTraitNumeric OwnedAmmoA 3 21\nendif";
     let f = fixture();
     let mut old = game(&f);
-    q(&mut old, "SetAmmoTraitNumeric OwnedAmmoA 0 3.5\nAddAmmoEffect OwnedAmmoA OwnedAmefCond");
-    let bytes = serde_json::to_vec(&old.form_edits()).unwrap();
+    q(&mut old, "if GetGameRestarted\nSetAmmoTraitNumeric OwnedAmmoA 0 3.5\nAddAmmoEffect OwnedAmmoA OwnedAmefCond\nendif");
+    let bytes = serde_json::to_vec(&old.edits_for_new_process(&old.world)).unwrap();
     let edits: fnv_game::form_edits::FormEdits = serde_json::from_slice(&bytes).unwrap();
-    assert_eq!(edits, old.form_edits());
+    assert_eq!(edits, old.edits_for_new_process(&old.world));
 
     let id = FormId(AMMO_A);
     let mut new = game(&f);
@@ -433,7 +433,7 @@ fn a_value_multiplied_under_getgamerestarted_does_not_grow_over_two_loads() {
     q(&mut g, MOD);
     assert_eq!(g.ammo_traits(id).unwrap().speed, launched);
     for load in 1..=2 {
-        let bytes = serde_json::to_vec(&g.form_edits()).unwrap();
+        let bytes = serde_json::to_vec(&g.edits_for_new_process(&g.world)).unwrap();
         g = game(&f);
         g.carry_form_edits(serde_json::from_slice(&bytes).unwrap());
         q(&mut g, MOD);
@@ -446,9 +446,9 @@ fn a_value_multiplied_under_getgamerestarted_does_not_grow_over_two_loads() {
 /// A process a load started, with the edits of the one before it: the speed at 3.5.
 fn after_a_load(f: &Fixture) -> Game<'_> {
     let mut old = game(f);
-    q(&mut old, "SetAmmoTraitNumeric OwnedAmmoA 0 3.5");
+    q(&mut old, "if GetGameRestarted\nSetAmmoTraitNumeric OwnedAmmoA 0 3.5\nendif");
     let mut new = game(f);
-    new.carry_form_edits(old.form_edits());
+    new.carry_form_edits(old.edits_for_new_process(&old.world));
     new
 }
 

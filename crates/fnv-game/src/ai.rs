@@ -1403,8 +1403,7 @@ impl<'a> Game<'a> {
     /// actor list) that are still in the world: they take part in the AI, detection and
     /// combat as placed actors do.
     pub fn created_actors(&self) -> Vec<FormId> {
-        let forms = self.world.forms;
-        self.world.created().filter(|(_, s)| !s.deleted() && is_actor_base(forms, s.base)).map(|(id, _)| id).collect()
+        self.world.created_actors()
     }
 
     /// Placed actors whose packages the periodic choice covers: those in loaded cells
@@ -1422,7 +1421,7 @@ impl<'a> Game<'a> {
         out.extend(self.moved_in(&self.loaded_cells).into_iter().filter(is_actor));
         // Actors scripts created (PlaceAtMe) choose packages as placed ones do: those
         // in the loaded cells, from the world's index by cell rather than every
-        // reference ever created (`Game::created_actors`, deleted ones included; #1992).
+        // reference ever created (deleted ones included; #1992).
         let forms = self.world.forms;
         let mut here = Vec::new();
         for &c in &self.loaded_cells {

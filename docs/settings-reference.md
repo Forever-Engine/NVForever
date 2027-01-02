@@ -1056,7 +1056,8 @@ The [Android settings supplement](settings-reference-android.md) covers the mobi
 - In full: Default Off (vanilla mixes generic loading screens into the same pool as
   location-specific `LSCR` records). When On, destination-matching location-specific `LSCR`
   records are always preferred over generic loading screens, falling back to generic screens
-  only when no location-specific screen matches. Optional NVForever setting following the
+  only when no location-specific screen matches. Travelling into an interior without one
+  of its own shows the emblem alone, as into every interior when Off (#11297). Optional NVForever setting following the
   public `bLoadScreenFix` behaviour in JIP LN NVSE Plugin v57.30
   (`docs/spec-notes/location-load-screens.md`, #3844).
 - Registered in `engine/nvf-play/src/loading.rs`
@@ -1070,6 +1071,24 @@ The [Android settings supplement](settings-reference-android.md) covers the mobi
   this key for a single run. Unifies legacy MCM mods, MCM Extender `Data/MCM/*.json` configs, and
   Code Mod settings in one pause-menu screen (`docs/spec-notes/mcm.md` §7).
 - Registered in `engine/nvf-play/src/pause.rs`
+
+### `loading-screen-fade`: Loading screen fade-in
+
+- On the page: On: loading screens come up out of black over 0.6 s, easier on the eyes after a dark place (most
+  of all with HDR). Off: at once, as in the original.
+- In full: Default Off (the original cuts to its loading screens at full light). When On, a black cover
+  clears over `SCREEN_FADE_IN`; the load does not wait for it. A save loaded while playing has no fade in
+  the run that takes over (`docs/design/loading-screen.md`).
+- Registered in `engine/nvf-play/src/loading.rs`
+
+### `loading-screen-brightness`: Loading screen brightness
+
+- On the page: How bright loading screens are: 100% as the original. Lower dims them, for pictures much
+  brighter than the dark place you came from (most of all with HDR).
+- In full: Default 100%, 10% to 100% in steps of 5%. Black over the whole screen takes
+  the rest of its light, from the first frame, or from where the fade-in ends with that row on
+  (`docs/design/loading-screen.md`).
+- Registered in `engine/nvf-play/src/loading.rs`
 
 ### `ui-scale`: HUD scale
 
@@ -2950,7 +2969,7 @@ Gameplay, Progression and Social tabs (the pause menu's Lobby entry, between Co-
   (docs/design/player-body.md §1.4a.4).
 - Command-line switches: `--sprint`, `--no-sprint`
 - INI-only `[Settings]` tuning keys in `NVForever.ini` (all default to the values above and survive Settings menu saves; `NVF_SPRINT_SPEED` and `NVF_SPRINT_AP_PER_SECOND` environment variables override when set):
-  - `sprint-speed`: base sprint speed multiplier (`1.0`–`3.0`, default `1.45`).
+  - `sprint-speed`: base sprint speed multiplier (`1.0`–`3.0`, default `1.45`; scaled by the in-game `sprint-speed-scale` slider under Tweaks › Movement and Jumping).
   - `sprint-agility-bonus`: percentage points added per Agility point above 5 and subtracted per point below 5 (`0`–`15`, default `0`; effective speed never drops below `1.0`).
   - `sprint-ap-cost`: Action Points spent per second (`0`–`1000`, default `10`; `0` for free sprinting).
   - `sprint-min-ap`: minimum Action Points required to start sprinting when AP drain applies (`0`–`500`, default `0`).
@@ -3273,6 +3292,14 @@ Gameplay, Progression and Social tabs (the pause menu's Lobby entry, between Co-
 - On the page: Where the Quick View item card appears: loose 3D world items, Quick Loot rows, or both.
 - Choices: Both, World items, Quick Loot. Greyed while Quick View is off.
 - Registered in `engine/nvf-play/src/quick_loot.rs`
+
+## Tweaks › Movement and Jumping
+
+### `sprint-speed-scale`: Sprint speed
+
+- On the page: Scales sprint speed from 70% (30% slower) to 100% (default 1.45x run speed); never slows sprint below run speed.
+- In full: Under the Gameplay group in Tweaks. A slider from 70% (30% slower, 1.015x run speed at default) to 100% (default 1.45x run speed) in steps of 1%; 100% by default. Scales the configured base sprint speed (`sprint-speed` INI key, default `1.45`) before Agility bonus and clamps the result to at least `1.0x` run speed. Greyed while Sprint or the Global Toggle is off.
+- Registered in `engine/nvf-play/src/sprint.rs`
 
 ## Tweaks › Prompts and Subtitles
 

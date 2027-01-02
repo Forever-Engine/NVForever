@@ -529,18 +529,20 @@ pub struct Snapshot {
 /// `base_edits`].
 ///
 /// "The session" is one run of the program. The runner's SaveLoad and any restore within
-/// a run keep them; the engine's load while playing starts NVForever again with `--load`
-/// [design, owner 2026-10-16: nothing of the run before carries over], so there they
-/// start empty, as the scripts' session does (GetGameRestarted is true again in the new
-/// run, so a mod that makes such edits on GetGameRestarted makes them again; saving the
-/// edits as well would make it add its leveled-list entries twice) [decision].
+/// a run keep them. The engine's load while playing starts NVForever again with `--load`
+/// [design, owner 2026-10-16]; the old run hands them to the new one
+/// (`crate::session_edits`, `fnv_game::run_edits`, #11228). None of them is saved.
+/// GetGameRestarted is true again in the new run, and a mod that makes its edits there
+/// makes them again: the game layer leaves what was handed over as it was before such a
+/// script run, so no entry is added twice [design].
+///
 /// Session-only encounter-zone level/flag overrides (`SetZoneMinLevel`, `SetZoneFlag`
 /// bit 2 "Match PC Below Minimum Level") and zone assignment overrides
 /// (`SetRefEncounterZone`, `SetCellEncounterZone`, `SetWorldspaceEncounterZone`).
 /// Carried across same-run loads in [`WorldSession`], not saved in [`Snapshot`].
 /// Public so a cache of levels can tell whether any override changed
 /// ([`World::zone_overrides`]); its fields stay private to the crate.
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct ZoneSession {
     pub(crate) min_levels: BTreeMap<FormId, i8>,
     pub(crate) match_levels: BTreeMap<FormId, bool>,
@@ -567,11 +569,11 @@ fn next_settings_generation() -> u64 {
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct WorldSession {
-    setting_changes: BTreeMap<String, crate::settings::Setting>,
-    leveled_edits: BTreeMap<FormId, crate::forms::LeveledList>,
-    base_edits: BTreeMap<FormId, Vec<crate::forms::Entry>>,
-    container_respawns: BTreeMap<FormId, bool>,
-    zone_session: ZoneSession,
+    pub(crate) setting_changes: BTreeMap<String, crate::settings::Setting>,
+    pub(crate) leveled_edits: BTreeMap<FormId, crate::forms::LeveledList>,
+    pub(crate) base_edits: BTreeMap<FormId, Vec<crate::forms::Entry>>,
+    pub(crate) container_respawns: BTreeMap<FormId, bool>,
+    pub(crate) zone_session: ZoneSession,
 }
 
 impl WorldSession {
@@ -751,6 +753,58 @@ impl OpenIndex {
     }
 }
 
+/// Lazy incremental set of the created references that are actors and not deleted
+/// ([`World::created_actors`]), so that a frame does not look through every item a
+/// playthrough dropped and every shot it fired [design].
+#[derive(Default)]
+struct CreatedActorIndex {
+    built: bool,
+    /// The [`FormStore::sig_revision`] the set was made at.
+    sigs: u64,
+    actors: BTreeSet<FormId>,
+    dirty: Vec<FormId>,
+}
+
+impl CreatedActorIndex {
+    /// As [`OpenIndex::mark_dirty`], for created references alone.
+    #[inline]
+    fn mark_dirty(&mut self, id: FormId, held: usize) {
+        if !self.built || !id.is_dynamic() || self.dirty.last() == Some(&id) {
+            return;
+        }
+        if self.dirty.len() >= held {
+            self.built = false;
+            self.dirty.clear();
+            return;
+        }
+        self.dirty.push(id);
+    }
+
+    fn sync(&mut self, refs: &FormMap<RefState>, sorted: &BTreeSet<FormId>, forms: &FormStore) {
+        let listed = |id: &FormId| refs.get(id).is_some_and(|s| !s.deleted && forms.sig(s.base).is_some_and(|sig| actor_sig(&sig)));
+        let sigs = forms.sig_revision();
+        if !self.built || self.sigs != sigs {
+            self.dirty.clear();
+            self.actors = sorted.range(FormId::FIRST_DYNAMIC..).copied().filter(listed).collect();
+            (self.built, self.sigs) = (true, sigs);
+            return;
+        }
+        for id in self.dirty.drain(..) {
+            if listed(&id) {
+                self.actors.insert(id);
+            } else {
+                self.actors.remove(&id);
+            }
+        }
+    }
+}
+
+/// Whether a base of this signature stands for an actor: an NPC, a creature, or a leveled
+/// list of them.
+fn actor_sig(sig: &[u8; 4]) -> bool {
+    matches!(sig, b"NPC_" | b"CREA" | b"LVLN" | b"LVLC")
+}
+
 pub struct World<'a> {
     pub forms: &'a FormStore,
     pub placed: &'a RefTable,
@@ -767,6 +821,8 @@ pub struct World<'a> {
     cell_index: std::sync::Mutex<ChangedCellIndex>,
     /// Lazy incremental set of the open materialised refs synced on demand [design].
     open_index: std::sync::Mutex<OpenIndex>,
+    /// Lazy incremental set of the created actors synced on demand [design].
+    created_actor_index: std::sync::Mutex<CreatedActorIndex>,
     temporary_scene_bases: BTreeMap<FormId, TemporarySceneBase>,
     /// The model each placed reference of a temporary scene base was placed with:
     /// SetModelPath on a placed clone changes what
@@ -950,6 +1006,7 @@ impl<'a> World<'a> {
             sorted_refs: std::collections::BTreeSet::new(),
             cell_index: std::sync::Mutex::new(ChangedCellIndex::default()),
             open_index: std::sync::Mutex::new(OpenIndex::default()),
+            created_actor_index: std::sync::Mutex::new(CreatedActorIndex::default()),
             temporary_scene_bases: BTreeMap::new(),
             temporary_scene_ref_models: BTreeMap::new(),
             globals: BTreeMap::new(),
@@ -1104,7 +1161,7 @@ impl<'a> World<'a> {
 
     #[inline]
     fn is_actor_sig(&self, base: FormId) -> bool {
-        self.forms.sig(base).is_some_and(|s| matches!(&s, b"NPC_" | b"CREA" | b"LVLN" | b"LVLC"))
+        self.forms.sig(base).is_some_and(|s| actor_sig(&s))
     }
 
     #[inline]
@@ -1235,6 +1292,7 @@ impl<'a> World<'a> {
     fn mark_dirty(&mut self, id: FormId) {
         self.cell_index.get_mut().unwrap_or_else(|e| e.into_inner()).mark_dirty(id);
         self.open_index.get_mut().unwrap_or_else(|e| e.into_inner()).mark_dirty(id, self.refs.len());
+        self.created_actor_index.get_mut().unwrap_or_else(|e| e.into_inner()).mark_dirty(id, self.refs.len());
     }
 
     /// A door that opens in its place (no teleport) and stands open.
@@ -2124,6 +2182,11 @@ impl<'a> World<'a> {
             self.check_item(entry.item)?;
         }
         self.leveled_added.entry(list).or_default().push(entry);
+        // A list with a session edit is read from the edit, so it takes the entry too, as
+        // the edited actor and form lists do (#11228).
+        if let Some(l) = self.leveled_edits.get_mut(&list) {
+            l.entries.push(entry);
+        }
         Ok(())
     }
 
@@ -3790,6 +3853,15 @@ impl<'a> World<'a> {
         self.sorted_refs.range(FormId::FIRST_DYNAMIC..).map(|&k| (k, &self.refs[&k]))
     }
 
+    /// The created references that are actors (their base an NPC, a creature or a leveled
+    /// list of them) and not deleted, in FormID order: those of [`World::created`], without
+    /// looking through all of it [design].
+    pub fn created_actors(&self) -> Vec<FormId> {
+        let mut idx = self.created_actor_index.lock().unwrap_or_else(|e| e.into_inner());
+        idx.sync(&self.refs, &self.sorted_refs, self.forms);
+        idx.actors.iter().copied().collect()
+    }
+
     /// Highest dynamic reference FormID currently in `self.refs`, in O(log N) via
     /// `BTreeSet::range(..).next_back()` instead of scanning all dynamic refs [design].
     pub fn last_created(&self) -> Option<FormId> {
@@ -4071,6 +4143,35 @@ impl<'a> World<'a> {
         self.base_edits = s.base_edits;
         self.container_respawns = s.container_respawns;
         self.zone_session = s.zone_session;
+    }
+
+    /// A copy of what lasts for the session ([`World::take_session`]), for the process a
+    /// load during play starts (`crate::session_edits`).
+    pub fn session_copy(&self) -> WorldSession {
+        WorldSession {
+            setting_changes: self.setting_changes.clone(),
+            leveled_edits: self.leveled_edits.clone(),
+            base_edits: self.base_edits.clone(),
+            container_respawns: self.container_respawns.clone(),
+            zone_session: self.zone_session.clone(),
+        }
+    }
+
+    /// Make the edits in `s` again, over what this world has.
+    pub fn add_session(&mut self, s: WorldSession) {
+        if !s.setting_changes.is_empty() {
+            self.setting_changes.extend(s.setting_changes);
+            self.settings_generation = next_settings_generation();
+        }
+        self.leveled_edits.extend(s.leveled_edits);
+        self.base_edits.extend(s.base_edits);
+        self.container_respawns.extend(s.container_respawns);
+        let (to, z) = (&mut self.zone_session, s.zone_session);
+        to.min_levels.extend(z.min_levels);
+        to.match_levels.extend(z.match_levels);
+        to.ref_zones.extend(z.ref_zones);
+        to.cell_zones.extend(z.cell_zones);
+        to.world_zones.extend(z.world_zones);
     }
 
     pub fn restore(forms: &'a FormStore, placed: &'a RefTable, s: &Snapshot) -> Result<World<'a>, String> {

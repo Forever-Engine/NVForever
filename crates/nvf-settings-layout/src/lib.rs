@@ -239,7 +239,7 @@ pub const SECTIONS: &[Section] = &[
     section("Display", Some("Frame Rate"), &["display-sync", "frame-cap", "physics-rate", "adaptive-quality"]),
     section("Display", Some("Upscaling and Anti-Aliasing"), &["upscaler", "upscaler-quality", "dlss-model", "fsr-library", "anti-aliasing", "sharpen", "pipboy-native-res"]),
     section("Display", Some("Frame Generation and Latency"), &["frame-generation", "frame-generation-frames", "latency-reduction"]),
-    section("Display", Some("Interface"), &["language", "menu-font", "box-background", "dialogue-subtitles", "general-subtitles", "subtitle-position", "dialogue-goodbye-hint", "UsePipBoy", "quantity-select-short-keys", SETTINGS_VIEW_KEY, "restart-prompt", "sneak-gauges", "caravan-tips", "location-load-screens", "native-mcm", "ui-scale", "menu-scale"]),
+    section("Display", Some("Interface"), &["language", "menu-font", "box-background", "dialogue-subtitles", "general-subtitles", "subtitle-position", "dialogue-goodbye-hint", "UsePipBoy", "quantity-select-short-keys", SETTINGS_VIEW_KEY, "restart-prompt", "sneak-gauges", "caravan-tips", "location-load-screens", "native-mcm", "loading-screen-fade", "loading-screen-brightness", "ui-scale", "menu-scale"]),
     // The crosshair's own category (#6663): the switch first, the style right after it;
     // the look's lists, Own opacity with its Opacity right after it; what shows in each
     // situation; how the spread moves it; then the switches.
@@ -474,6 +474,7 @@ pub const SECTIONS: &[Section] = &[
             "tweak-crippled-leg-jump",
             "tweak-strafe-pace",
             "tweak-breath-regain",
+            "sprint-speed-scale",
             "tweak-walk-angle",
             "tweak-wading-pace",
         ],
@@ -1266,11 +1267,13 @@ pub const NEEDS: &[(&str, &str, &str)] = &[
     ("seamless-door-transition", "seamless-doors", "Needs Seamless doors."),
     ("advanced-recoil", "camera-recoil", "Needs Camera Recoil (Gameplay)."),
     ("aim-slowdown", "aim-assist", "Needs Aim Assist."),
-    // Sprint's Hold or Toggle (#6634) and combat-only AP row: the Global Toggle first, then Sprint's own switch.
+    // Sprint's Hold or Toggle (#6634), combat-only AP row and speed slider: the Global Toggle first, then Sprint's own switch.
     ("sprint-mode", "advanced-movement", "Needs Global Toggle."),
     ("sprint-mode", "sprint", "Needs Sprint."),
     ("sprint-ap-combat-only", "advanced-movement", "Needs Global Toggle."),
     ("sprint-ap-combat-only", "sprint", "Needs Sprint."),
+    ("sprint-speed-scale", "advanced-movement", "Needs Global Toggle."),
+    ("sprint-speed-scale", "sprint", "Needs Sprint."),
     ("aim-lock", "aim-assist", "Needs Aim Assist."),
     ("shadow-filter", "sun-shadows", "Needs Sun Shadows."),
     ("shadow-distance", "sun-shadows", "Needs Sun Shadows."),
