@@ -4627,8 +4627,7 @@ mod tests {
             let interp = w.vehicle_pose_interp(vid).expect("vehicle_pose_interp");
             assert_eq!(interp.wheel_count, 4);
             let fwd_mps = fwd_speed_mps(&st, w.params.units_per_metre);
-            for i in 0..4 {
-                let wp = &interp.wheels[i];
+            for (i, wp) in interp.wheels.iter().enumerate().take(4) {
                 let mid_travel = wp.prev_travel + (wp.travel - wp.prev_travel) * 0.5;
                 let mid_spin = wp.prev_spin + (wp.spin - wp.prev_spin) * 0.5;
                 assert!(mid_travel.is_finite() && mid_spin.is_finite());
@@ -5124,10 +5123,11 @@ mod tests {
             max_abs_pitch = max_abs_pitch.max(pitch);
             min_up_z = min_up_z.min(up_z);
 
-            if st.pos[1] >= 300.0 && st.pos[1] <= 1450.0 {
-                if !st.wheels.iter().all(|wh| wh.grounded) {
-                    airborne_steps_on_seams += 1;
-                }
+            if st.pos[1] >= 300.0
+                && st.pos[1] <= 1450.0
+                && !st.wheels.iter().all(|wh| wh.grounded)
+            {
+                airborne_steps_on_seams += 1;
             }
             if st.pos[1] > 1500.0 {
                 break;
