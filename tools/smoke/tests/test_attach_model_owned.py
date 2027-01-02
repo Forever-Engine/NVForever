@@ -1,5 +1,5 @@
 """Actual canonical AttachModel launch/owned input boundary; no game engine.
-UNRUN source proposal. Requires the reviewed scenario to be registered first.
+Requires the reviewed scenario to be registered first.
 """
 import argparse,hashlib,json,os,subprocess,sys,tempfile,unittest
 from pathlib import Path
@@ -131,7 +131,7 @@ class AttachOwnedContainment(unittest.TestCase):
         # manifest. The admission guard must work without calling new create.
         sibling=self.root/'disjoint owned';manifest=self.create_linked(sibling)
         nested=self.source/'old unsafe owned';sibling.rename(nested)
-        manifest.update(root=str(nested.resolve()),data=str((nested/'Data').resolve()),home=str((nested/'home').resolve()))
+        manifest.update(root=str(nested.resolve()),data=str((nested/'game/Data').resolve()),home=str((nested/'home').resolve()))
         path=nested/'OWNED-ASSET-VIEW.json';path.write_text(json.dumps(manifest),encoding='utf-8')
         (nested/'home/ATTACH-SMOKE-HOME.json').write_text(json.dumps({'nonce':manifest['nonce'],'root':manifest['root']}),encoding='utf-8')
         before=self.source_tree()

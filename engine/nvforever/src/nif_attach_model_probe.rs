@@ -34,6 +34,10 @@ pub(super) fn install(app: &mut App) {
 
 #[derive(Resource, Default)]
 struct Probe {
+    /// What the preflight read of each mesh's points: their number and bounds. AttachModel gets
+    /// these same meshes while the model is still in the cache, and by then the points are in the
+    /// render world alone; after a long load the model is read anew (#10886).
+    read: std::collections::HashMap<AssetId<Mesh>, Points>,
     preflight_path: Option<String>,
     preflight_done: bool,
     preflight_waiting: bool,
@@ -80,6 +84,7 @@ fn preflight(world: &mut World) {
         return;
     }
     world.resource_mut::<Probe>().preflight_done = true;
+    let mut read = std::collections::HashMap::new();
     let mut params = SystemState::<ModelCtx>::new(world);
     {
         let Ok(mut models) = params.get_mut(world) else {
@@ -118,6 +123,9 @@ fn preflight(world: &mut World) {
                 low = low.min(p);
                 high = high.max(p);
             }
+            if finite && !positions.is_empty() {
+                read.insert(mesh_id, (positions.len(), low.to_array(), high.to_array()));
+            }
             let roughness = material.base.perceptual_roughness;
             info!(
                 "nif attach probe: preflight shape index={index} mesh={mesh_id:?} material={material_id:?} vertices={} local_min={:?} local_max={:?} positions_finite={} roughness={:.9} roughness_bits={} roughness_finite={}",
@@ -125,10 +133,11 @@ fn preflight(world: &mut World) {
                 roughness, roughness.to_bits(), u8::from(roughness.is_finite()),
             );
         }
-        // model and its owning handles die here; no extra strong handle, CPU copy,
-        // source bytes or prepared model is stored in the diagnostic state.
+        // model and its owning handles die here; no extra strong handle, copy of the
+        // points, source bytes or prepared model is stored in the diagnostic state.
     }
     params.apply(world);
+    world.resource_mut::<Probe>().read = read;
 }
 
 // AssetId is deliberately non-owning: this observer must not extend asset life.
@@ -155,6 +164,32 @@ type NamedData = (
     Option<&'static Transform>,
     Option<&'static GlobalTransform>,
 );
+
+/// The number of a mesh's points and their bounds.
+type Points = (usize, [f32; 3], [f32; 3]);
+
+/// The points of `mesh`, or those `read` before they went to the render world.
+fn points(id: AssetId<Mesh>, mesh: &Mesh, read: &std::collections::HashMap<AssetId<Mesh>, Points>) -> Result<Points, &'static str> {
+    let Ok(positions) = mesh.try_attribute(Mesh::ATTRIBUTE_POSITION) else {
+        return read.get(&id).copied().ok_or("missing_cpu_positions");
+    };
+    let VertexAttributeValues::Float32x3(positions) = positions else {
+        return Err("missing_cpu_positions");
+    };
+    if positions.is_empty() {
+        return Err("empty_positions");
+    }
+    let (mut low, mut high) = (Vec3::splat(f32::INFINITY), Vec3::splat(f32::NEG_INFINITY));
+    for &position in positions {
+        let p = Vec3::from_array(position);
+        if !p.is_finite() {
+            return Err("nonfinite_positions");
+        }
+        low = low.min(p);
+        high = high.max(p);
+    }
+    Ok((positions.len(), low.to_array(), high.to_array()))
+}
 
 /// Includes both the child and root; a cycle or unrelated tree is not ancestry.
 fn ancestry<T: Copy + Eq>(
@@ -186,6 +221,7 @@ fn sample(
     parents: &Query<&ChildOf>,
     meshes: &Assets<Mesh>,
     materials: &Assets<NifMaterial>,
+    read: &std::collections::HashMap<AssetId<Mesh>, Points>,
 ) -> Result<Capture, &'static str> {
     let (_, _, mesh, material, local, global) = named.get(entity).map_err(|_| "entity_gone")?;
     let mesh = mesh.ok_or("missing_mesh_component")?;
@@ -194,23 +230,7 @@ fn sample(
     let global = global.ok_or("missing_global_transform")?;
     let ancestors = ancestry(entity, root, |e| parents.get(e).ok().map(|p| p.parent()))?;
     let asset = meshes.get(mesh.0.id()).ok_or("missing_mesh_asset")?;
-    // RENDER_WORLD meshes lose CPU GPU-data at extraction. This system runs in
-    // the first post-propagation main-world phase, not a later timer callback.
-    let Some(VertexAttributeValues::Float32x3(positions)) = asset.attribute(Mesh::ATTRIBUTE_POSITION) else {
-        return Err("missing_cpu_positions");
-    };
-    if positions.is_empty() {
-        return Err("empty_positions");
-    }
-    let (mut low, mut high) = (Vec3::splat(f32::INFINITY), Vec3::splat(f32::NEG_INFINITY));
-    for &position in positions {
-        let p = Vec3::from_array(position);
-        if !p.is_finite() {
-            return Err("nonfinite_positions");
-        }
-        low = low.min(p);
-        high = high.max(p);
-    }
+    let (vertices, low, high) = points(mesh.0.id(), asset, read)?;
     let roughness = materials.get(material.0.id()).ok_or("missing_material_asset")?.base.perceptual_roughness;
     if !roughness.is_finite() {
         return Err("nonfinite_material");
@@ -219,9 +239,9 @@ fn sample(
         entity,
         mesh: mesh.0.id(),
         material: material.0.id(),
-        vertices: positions.len(),
-        low: low.to_array(),
-        high: high.to_array(),
+        vertices,
+        low,
+        high,
         roughness,
         local_translation: local.translation.to_array(),
         local_rotation: local.rotation.to_array(),
@@ -305,28 +325,40 @@ fn observe(
         return;
     }
     let Some(root) = selected.filter(|r| globals.get(*r).is_ok()) else { return };
-    let mut candidates = Vec::with_capacity(2);
-    let mut total = 0;
+    // AttachModel takes no view: the player's first-person model gets its own copy of the
+    // two pieces (nif-attachments.md, #10886). Those under the third-person model are
+    // followed; the others are counted.
+    let first_root = root_of(FormId::PLAYER_REF.0, ModelView::FirstPerson, &rigs, &visuals);
+    let parent = |e: Entity| parents.get(e).ok().map(|p| p.parent());
+    let (mut candidates, mut first_person, mut elsewhere) = (Vec::with_capacity(2), 0, 0);
     for (entity, name, ..) in &named {
-        if name.as_str() == LABEL {
-            total += 1;
-            if candidates.len() < 2 {
-                candidates.push(entity);
-            }
+        if name.as_str() != LABEL {
+            continue;
+        }
+        if ancestry(entity, root, parent).is_ok() {
+            candidates.push(entity);
+        } else if first_root.is_some_and(|r| ancestry(entity, r, parent).is_ok()) {
+            first_person += 1;
+        } else {
+            elsewhere += 1;
         }
     }
+    let total = candidates.len() + first_person + elsewhere;
     if total == 0 {
         return;
     }
-    info!("nif attach probe: candidates time={now:.6} root={} matching_named={total}", root.to_bits());
-    if total != 2 {
+    info!(
+        "nif attach probe: candidates time={now:.6} root={} matching_named={total} third_person={} first_person={first_person} elsewhere={elsewhere}",
+        root.to_bits(), candidates.len(),
+    );
+    if (candidates.len(), first_person, elsewhere) != (2, if first_root.is_some() { 2 } else { 0 }, 0) {
         terminal(&mut state, now, "authored_field_count");
         return;
     }
     candidates.sort_by_key(|e| e.to_bits());
     let mut captured = Vec::with_capacity(2);
     for entity in candidates {
-        let field = match sample(entity, root, &named, &parents, &meshes, &materials) {
+        let field = match sample(entity, root, &named, &parents, &meshes, &materials, &state.read) {
             Ok(field) => field,
             Err(reason) => {
                 info!("nif attach probe: unavailable time={now:.6} root={} entity={} reason={reason}", root.to_bits(), entity.to_bits());
@@ -358,6 +390,23 @@ fn observe(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #10886: after a short load AttachModel gets the preflight's own meshes, whose points are
+    /// in the render world by then; after a long one fresh ones.
+    #[test]
+    fn a_mesh_already_in_the_render_world_has_the_points_read_before() {
+        use bevy::asset::{AssetId, RenderAssetUsages};
+        let mut mesh = Mesh::new(bevy::mesh::PrimitiveTopology::TriangleList, RenderAssetUsages::RENDER_WORLD);
+        mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, vec![[0.0, 1.0, 2.0], [3.0, -1.0, 2.0], [1.0, 0.0, 5.0]]);
+        let id = AssetId::<Mesh>::default();
+        let mut read = std::collections::HashMap::new();
+        let fresh = points(id, &mesh, &read).unwrap();
+        assert_eq!(fresh, (3, [0.0, -1.0, 2.0], [3.0, 1.0, 5.0]));
+        let _gone = mesh.take_gpu_data().unwrap();
+        assert_eq!(points(id, &mesh, &read), Err("missing_cpu_positions"), "no crash, and the scene fails with a reason");
+        read.insert(id, fresh);
+        assert_eq!(points(id, &mesh, &read), Ok(fresh));
+    }
 
     #[test]
     fn ancestry_accepts_exact_limit_but_refuses_one_beyond() {
