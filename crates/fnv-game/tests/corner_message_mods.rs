@@ -241,11 +241,11 @@ fn showoff_on_show_corner_message_spaced_control_stacks_cleanly() {
     g.run_source(STACKING_HANDLER, RunCtx::default()).unwrap();
 
     g.run_source("MessageEx \"Notice One\"", RunCtx::default()).unwrap();
-    advance_frames(&mut g, 50); // 1.00 s
+    advance_frames(&mut g, 100); // 2.00 s (MessageEx always uses 2 s, ignoring SetDefaultMessageTime)
     g.run_source("MessageEx \"Notice Two\"", RunCtx::default()).unwrap();
-    advance_frames(&mut g, 50); // 1.00 s
+    advance_frames(&mut g, 100); // 2.00 s
     g.run_source("MessageEx \"Notice Three\"", RunCtx::default()).unwrap();
-    advance_frames(&mut g, 50); // 1.00 s
+    advance_frames(&mut g, 50); // 1.00 s (past 0.20 s reveal delay)
 
     assert_eq!(slot_state(&g, "RowA"), (1, 40, "Notice One".into()));
     assert_eq!(slot_state(&g, "RowB"), (1, 20, "Notice Two".into()));
@@ -254,8 +254,9 @@ fn showoff_on_show_corner_message_spaced_control_stacks_cleanly() {
 }
 
 /// #11364: bursting multiple corner messages while an earlier notice is still showing
-/// must pace `ShowOff:OnShowCornerMessage` one at a time (honoring `SetDefaultMessageTime`)
-/// so stateless HUD notification replacers neither drop notices nor overlap boxes at y=0.
+/// must pace `ShowOff:OnShowCornerMessage` one at a time (at `MessageEx`'s fixed 2.0 s
+/// spacing even when `SetDefaultMessageTime 1.0` is set) so stateless HUD notification
+/// replacers neither drop notices nor overlap boxes at y=0.
 #[test]
 fn showoff_on_show_corner_message_paces_burst_without_slot_overlap() {
     let f = fixture();
@@ -265,7 +266,7 @@ fn showoff_on_show_corner_message_paces_burst_without_slot_overlap() {
     g.run_source("MessageEx \"Notice One\"", RunCtx::default()).unwrap();
     advance_frames(&mut g, 5); // 0.10 s: RowA is still pending its 0.20 s reveal (visible == 0)
     g.run_source("MessageEx \"Notice Two\"\nMessageEx \"Notice Three\"", RunCtx::default()).unwrap();
-    advance_frames(&mut g, 150); // 3.00 s: enough for all 3 notices at SetDefaultMessageTime 1.0 + reveal delay
+    advance_frames(&mut g, 250); // 5.00 s: enough for all 3 notices at fixed 2.0 s spacing + reveal delay
 
     let s1 = slot_state(&g, "RowA");
     let s2 = slot_state(&g, "RowB");

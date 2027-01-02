@@ -14838,8 +14838,7 @@ impl Host for Exec<'_, '_> {
         let count = buttons.len();
         self.game.emit(EventKind::MessageShown { message: none, text: Some(text.to_string()), buttons: buttons.clone(), hidden: Vec::new() });
         if count == 0 {
-            let secs = self.game.default_corner_seconds();
-            (crate::ext_calls::EXTENDER.queue_corner_message)(self.game, text, "", secs);
+            (crate::ext_calls::EXTENDER.queue_corner_message)(self.game, text, "", crate::ext_state::nvse_hud::CORNER_SECONDS);
             return;
         }
         let owner = Some(MessageBox::owner_of(self.inst_key(), &self.unit.key()));

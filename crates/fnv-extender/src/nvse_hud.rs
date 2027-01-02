@@ -63,7 +63,8 @@ impl NvseHudGame for Game<'_> {
 
     /// Show-time `ShowOff:OnShowCornerMessage` dispatch: fires once when a corner message
     /// begins displaying (paced by `CornerMessages` in `nvf-play` or the headless
-    /// `HudState` queue timer), rather than bursting at queue time (#11364) [design].
+    /// `HudState` queue timer), rather than bursting at queue time (#11364)
+    /// [observed: FNV 1.4.0.525, 2027-01-02].
     /// Short-circuits when no handler listens (zero cost in vanilla).
     fn show_corner_message(&mut self, text: &str, icon: &str, seconds: f64) {
         if !self.handled(crate::nvse_showoff::ON_SHOW_CORNER_MESSAGE) {
@@ -95,7 +96,8 @@ impl NvseHudOwn for Game<'_> {
     /// handlers (`SetShowOffOnCornerMessageEventHandler` and `ITR:OnCornerMessage`) run
     /// at once; `ShowOff:OnShowCornerMessage` is paced at show time (immediately when
     /// nothing is showing in headless mode, queued behind the active message otherwise,
-    /// or driven by `CornerMessages` in `nvf-play`) (#11364) [design].
+    /// or driven by `CornerMessages` in `nvf-play`) (#11364)
+    /// [observed: FNV 1.4.0.525, 2027-01-02].
     fn queue_corner_message(&mut self, text: &str, icon: &str, seconds: f64) {
         let dur = if seconds.is_finite() && seconds > 0.0 { seconds } else { self.default_corner_seconds() };
         let shown = text.contains('&').then(|| self.expand_shown_codes(text));
