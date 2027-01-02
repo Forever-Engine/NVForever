@@ -130,12 +130,12 @@ const SEEN_ALIVE: f32 = 1.0;
 
 /// Since when an actor has been drawn alive, and until when, as of this frame (seconds): a dead
 /// one keeps what it had until its body falls (a code mod may play its death first).
-fn drawn_alive(before: Option<(f32, f32)>, dead: bool, now: f32) -> Option<(f32, f32)> {
+pub(crate) fn drawn_alive(before: Option<(f32, f32)>, dead: bool, now: f32) -> Option<(f32, f32)> {
     if dead { before } else { Some((before.map_or(now, |(since, _)| since), now)) }
 }
 
 /// Whether it was drawn alive long enough ([`SEEN_ALIVE`]) for its death to count as seen.
-fn death_seen(alive: Option<(f32, f32)>) -> bool {
+pub(crate) fn death_seen(alive: Option<(f32, f32)>) -> bool {
     alive.is_some_and(|(since, until)| until - since >= SEEN_ALIVE)
 }
 
@@ -426,7 +426,8 @@ fn authored(ragdolls: &mut Ragdolls, script: Option<&ScriptState>, world: &World
             ragdolls.rest.insert(r, pose);
             ragdolls.designed.insert(r);
             ragdolls.authored += 1;
-            if !crate::authored_pose::held_as_stored(&p.sig, names.first().copied().flatten()) {
+            let fits = || ragdolls.rest.get(&r).is_some_and(|pose| crate::authored_pose::fits_joints(&c.data, pose, scale));
+            if !crate::authored_pose::held_as_stored(&p.sig, names.first().copied().flatten(), fits) {
                 ragdolls.settle_from_stored.insert(r);
             }
         }

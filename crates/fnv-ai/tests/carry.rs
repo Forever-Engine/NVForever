@@ -52,10 +52,16 @@ mod unseen_doors;
 mod turn_from_unreachable;
 #[path = "carry/two_banks.rs"]
 mod two_banks;
+#[path = "carry/vehicle_seats.rs"]
+mod vehicle_seats;
 #[path = "carry/shut_gate_creature.rs"]
 mod shut_gate_creature;
 #[path = "carry/random_choice.rs"]
 mod random_choice;
+#[path = "carry/thrown.rs"]
+mod thrown;
+#[path = "carry/fade_move_end.rs"]
+mod fade_move_end;
 
 // ---- plugin builders ---------------------------------------------------------------
 
@@ -1472,6 +1478,9 @@ fn an_open_planned_door_closed_before_arrival_rechecks_live_permissions() {
             assert!(events.iter().any(|e| matches!(e, AiEvent::Arrived { .. })), "{permission}: {events:?}");
             assert!(!events.iter().any(|e| matches!(e, AiEvent::DoorRefused { .. })), "{permission}: {events:?}");
             assert_eq!(s.ai.agents[&actor].walker.space, B, "{permission}");
+            // Its key or its being the owner unlocks it for good (#11173); our own leave to
+            // pass a lock does not.
+            assert_eq!(s.game.world.lock_of(door).unwrap().locked, permission == "configured-locks", "{permission}");
         }
     }
 }
@@ -1698,6 +1707,9 @@ fn door_script_admits_reads_the_guards_of_activate() {
         let s = sim_with_locked_m1(&f, &[]);
         assert_eq!(s.game.door_script_admits(traveller, FormId(M1)), t, "traveller: {body}");
         assert_eq!(s.game.door_script_admits(lodger, FormId(M1)), l, "lodger: {body}");
+        // Whom the script could admit at all takes in whoever it does.
+        let may = fnv_game::npc_doors::MayAdmit::read(&f.data, FormId(SCRIPT_DOOR_BASE));
+        assert!((may.covers(traveller) || !t) && (may.covers(lodger) || !l), "{may:?}: {body}");
     }
 }
 
@@ -2957,6 +2969,94 @@ fn an_accompanying_actor_follows_its_target_through_a_door() {
     let follows = ev.iter().filter(|e| matches!(e, AiEvent::Follow { .. })).count();
     s.run(20.0);
     assert_eq!(s.events(R_DOG).iter().filter(|e| matches!(e, AiEvent::Follow { .. })).count(), follows);
+}
+
+/// A Travel package's place that is a person is where they are now, not where they stood
+/// when the walk began: through the door after them too, and there once within reach
+/// (#9336: Harkness went to the cabin Zimmer had long left).
+#[test]
+fn a_walk_to_someone_goes_where_they_have_gone() {
+    let f = fixture();
+    let player = |s: &mut Sim, cell: u32, pos: [f32; 3]| {
+        let p = s.game.world.get(FormId::PLAYER_REF).unwrap();
+        (p.cell, p.pos) = (Some(FormId(cell)), pos);
+    };
+    for (cell, to, space) in [(CELL_A, [350.0, 50.0, 0.0], A), (CELL_B, [5250.0, 5250.0, 50.0], B)] {
+        let mut s = sim(&f, &[R_HUNTER]);
+        player(&mut s, CELL_A, [50.0, 350.0, 0.0]);
+        s.run(0.5);
+        assert_eq!(s.ai.agents[&FormId(R_HUNTER)].activity, Activity::Travelling);
+        player(&mut s, cell, to);
+        s.run(60.0);
+        let a = &s.ai.agents[&FormId(R_HUNTER)];
+        assert_eq!((a.walker.space, a.activity), (space, Activity::There), "{:?}", s.events(R_HUNTER));
+        assert!(dist(s.feet(R_HUNTER), to) < 40.0, "{:?}", s.feet(R_HUNTER));
+        // It has arrived and stays while they are about there.
+        let trips = s.events(R_HUNTER).len();
+        player(&mut s, cell, [to[0] - 50.0, to[1], to[2]]);
+        s.run(5.0);
+        assert_eq!(s.events(R_HUNTER).len(), trips, "{:?}", s.events(R_HUNTER));
+        // They walk off while its package still sends it: after them again.
+        let off = [to[0] - 250.0, to[1], to[2]];
+        player(&mut s, cell, off);
+        s.run(20.0);
+        assert!(dist(s.feet(R_HUNTER), off) < 40.0, "{:?}", s.events(R_HUNTER));
+    }
+}
+
+/// On the way to someone, and at them already, it waits while there is no way to them, and
+/// goes on once there is one: its package is not set aside for a game hour (review of
+/// #11307).
+#[test]
+fn a_walk_to_someone_waits_while_there_is_no_way_to_them() {
+    let f = fixture();
+    for arrived_first in [false, true] {
+        let mut s = sim(&f, &[R_HUNTER]);
+        let hunter = FormId(R_HUNTER);
+        let at = |s: &mut Sim, pos: [f32; 3]| {
+            let p = s.game.world.get(FormId::PLAYER_REF).unwrap();
+            (p.cell, p.pos) = (Some(FormId(CELL_A)), pos);
+        };
+        at(&mut s, [350.0, 350.0, 0.0]);
+        s.run(if arrived_first { 20.0 } else { 0.5 });
+        assert_eq!(s.ai.agents[&hunter].activity, if arrived_first { Activity::There } else { Activity::Travelling });
+        // Far off the navmesh.
+        at(&mut s, [3000.0, 350.0, 0.0]);
+        s.run(7.0);
+        let ev = s.events(R_HUNTER);
+        let tries = ev.iter().filter(|e| matches!(e, AiEvent::FollowNoWay { .. })).count();
+        assert!((1..=4).contains(&tries), "{tries} tries: {ev:?}");
+        assert!(!ev.iter().any(|e| matches!(e, AiEvent::Unreachable { .. })), "{ev:?}");
+        assert!(s.game.extra[&hunter].package_blocked.is_empty());
+        assert_eq!(s.ai.agents[&hunter].activity, Activity::There);
+        // Back within reach.
+        at(&mut s, [50.0, 350.0, 0.0]);
+        s.run(25.0);
+        assert!(dist(s.feet(R_HUNTER), [50.0, 350.0, 0.0]) < 40.0, "{:?}", s.events(R_HUNTER));
+    }
+}
+
+/// Someone who keeps moving beside the navmesh, where the way ends outside the radius: the
+/// way is looked for again every half second at most, not at every frame (review of #11307).
+#[test]
+fn a_walk_to_someone_beside_the_navmesh_is_not_planned_every_frame() {
+    let f = fixture();
+    let mut s = sim(&f, &[R_HUNTER]);
+    let at = |s: &mut Sim, y: f32| {
+        let p = s.game.world.get(FormId::PLAYER_REF).unwrap();
+        (p.cell, p.pos) = (Some(FormId(CELL_A)), [700.0, y, 0.0]);
+    };
+    at(&mut s, 100.0);
+    s.run(20.0);
+    let before = s.events(R_HUNTER).iter().filter(|e| matches!(e, AiEvent::Trip { .. })).count();
+    // 10 seconds at 20 updates a second, a unit at each.
+    for i in 0..200 {
+        at(&mut s, 100.0 + i as f32);
+        s.game.time += 0.05;
+        s.ai.update(&mut s.game, &s.nav, 0.05);
+    }
+    let trips = s.events(R_HUNTER).iter().filter(|e| matches!(e, AiEvent::Trip { .. })).count() - before;
+    assert!((1..=21).contains(&trips), "{trips} plans in 10 seconds");
 }
 
 /// A follower after a target that runs, stops and then walks on catches up and stands
@@ -6926,6 +7026,23 @@ fn knife_fighter(f: &Fixture, weapon: u32, offset: [f32; 3], target: [f32; 3], s
     s
 }
 
+/// Weapons ranked for one actor one after another rank as each does alone.
+#[test]
+fn weapons_ranked_together_rank_as_each_does_alone() {
+    let f = with_arms(fixture());
+    let mut s = sim(&f, &[R_SB_NOTHING, R_HOUND]);
+    s.run(1.0);
+    for actor in [R_SB_NOTHING, R_HOUND].map(FormId) {
+        let mut holder = fnv_game::rearm::Holder::default();
+        for weapon in [ROUNDS, KNIFE, PISTOL, AXE, FLAMER, INCINERATOR, CLEAVER, PISTOL].map(FormId) {
+            for (condition, ammo) in [(1.0, true), (0.4, false), (0.0, true)] {
+                let alone = s.game.weapon_rank(actor, weapon, condition, ammo);
+                assert_eq!(s.game.weapon_rank_by(actor, &mut holder, weapon, condition, ammo), alone, "{actor}: {weapon} at {condition}");
+            }
+        }
+    }
+}
+
 /// #7228: a knife fighter with its target beside it fights on, though a better melee
 /// weapon lies near a floor below (225 units under it, as the axe of the report); an
 /// unarmed one goes for that weapon all the same.
@@ -6983,6 +7100,93 @@ fn an_armed_fighter_drops_its_fetch_when_its_target_comes_near() {
     assert!(ev.iter().any(|e| matches!(e, AiEvent::FetchDropped { why: "its target is near", .. })), "{ev:?}");
     assert!(!s.game.rearms.fetches.contains_key(&me));
     assert_eq!(s.game.held_weapon(me).map(|w| w.0), Some(FormId(KNIFE)));
+}
+
+/// A dead actor 200 units from `s`'s fighter, carrying `items`.
+fn body_with(s: &mut Sim, items: &[u32]) -> FormId {
+    let feet = s.feet(R_SB_NOTHING);
+    let body = lay(s, N_HOUND_MAN, [feet[0] + 200.0, feet[1], 0.0]);
+    for &i in items {
+        s.game.world.add_item(body, FormId(i), 1).unwrap();
+    }
+    s.game.extra.entry(body).or_default().dead = true;
+    body
+}
+
+/// #10132 (owner 2027-01-01): a companion keeps its own weapon, whether the better one lies
+/// on the ground or on a body; anybody else goes for it.
+#[test]
+fn a_teammate_keeps_its_own_weapon_and_another_fighter_goes_for_the_better_one() {
+    let f = with_arms(fixture());
+    let me = FormId(R_SB_NOTHING);
+    for on_body in [false, true] {
+        for teammate in [true, false] {
+            let mut s = sim(&f, &[R_SB_NOTHING]);
+            s.run(1.0);
+            s.game.world.add_item(me, FormId(KNIFE), 1).unwrap();
+            assert!(s.game.world.outfit(me).unwrap());
+            s.game.extra.entry(me).or_default().teammate = teammate;
+            let feet = s.feet(R_SB_NOTHING);
+            if on_body {
+                body_with(&mut s, &[AXE]);
+            } else {
+                lay(&mut s, AXE, [feet[0] + 200.0, feet[1], 0.0]);
+            }
+            fighting(&mut s, R_SB_NOTHING, [feet[0], feet[1] + 2000.0, 0.0]);
+            s.run(6.0);
+            let ev = s.events(R_SB_NOTHING);
+            let case = format!("on a body {on_body}, teammate {teammate}: {ev:?}");
+            assert_eq!(ev.iter().any(|e| matches!(e, AiEvent::Fetch { .. })), !teammate, "{case}");
+            assert_eq!(s.game.held_weapon(me).map(|w| w.0), Some(FormId(if teammate { KNIFE } else { AXE })), "{case}");
+        }
+    }
+}
+
+/// #10132: a companion with no usable weapon still goes for one, but never for a body's
+/// ammunition: a gun whose rounds only a body carries is left, one with rounds on the
+/// ground is taken. Anybody else copies the body's.
+#[test]
+fn an_unarmed_teammate_takes_a_gun_but_no_ammunition_from_a_body() {
+    let f = with_arms(fixture());
+    let me = FormId(R_SB_NOTHING);
+    for (teammate, loose_rounds, armed) in [(true, false, false), (true, true, true), (false, false, true)] {
+        let mut s = sim(&f, &[R_SB_NOTHING]);
+        s.run(1.0);
+        s.game.extra.entry(me).or_default().teammate = teammate;
+        let feet = s.feet(R_SB_NOTHING);
+        let body = body_with(&mut s, &[PISTOL, ROUNDS]);
+        if loose_rounds {
+            lay(&mut s, ROUNDS, [feet[0] + 300.0, feet[1], 0.0]);
+        }
+        fighting(&mut s, R_SB_NOTHING, [feet[0], feet[1] + 2000.0, 0.0]);
+        s.run(8.0);
+        let ev = s.events(R_SB_NOTHING);
+        let case = format!("teammate {teammate}, rounds on the ground {loose_rounds}: {ev:?}");
+        assert_eq!(s.game.held_weapon(me).map(|w| w.0), armed.then_some(FormId(PISTOL)), "{case}");
+        let from_body = ev.iter().any(|e| matches!(e, AiEvent::FetchGot { item, from, got: true, .. } if *item == FormId(ROUNDS) && *from == body));
+        assert_eq!(from_body, !teammate, "{case}");
+    }
+}
+
+/// #10132: a companion handed a weapon on its way to another stops and keeps it.
+#[test]
+fn a_teammate_given_a_weapon_gives_its_fetch_up() {
+    let f = with_arms(fixture());
+    let me = FormId(R_SB_NOTHING);
+    let mut s = sim(&f, &[R_SB_NOTHING]);
+    s.run(1.0);
+    s.game.extra.entry(me).or_default().teammate = true;
+    let feet = s.feet(R_SB_NOTHING);
+    let axe = lay(&mut s, AXE, [feet[0] - 700.0, feet[1], 0.0]);
+    fighting(&mut s, R_SB_NOTHING, [feet[0], feet[1] + 2000.0, 0.0]);
+    s.ai.update(&mut s.game, &s.nav, 0.5);
+    assert!(s.game.rearms.fetches.contains_key(&me), "{:?}", s.events(R_SB_NOTHING));
+    s.game.world.add_item(me, FormId(KNIFE), 1).unwrap();
+    assert!(s.game.world.outfit(me).unwrap());
+    s.run(8.0);
+    assert!(!s.game.rearms.fetches.contains_key(&me));
+    assert_eq!(s.game.held_weapon(me).map(|w| w.0), Some(FormId(KNIFE)), "{:?}", s.events(R_SB_NOTHING));
+    assert!(s.game.present(axe));
 }
 
 #[test]
@@ -9849,25 +10053,11 @@ fn low_process_actor_from_unloaded_cell_picks_initial_package_and_walks_in() {
     assert_eq!(w.ai.agents[&FormId(R_TRAVEL)].walker.space, B);
 }
 
-/// #3224: combat tactical posts (flank, cover, etc.) must never route through a load door
-/// into another space (even when a two-door shortcut connects two disconnected islands of
-/// the same space), and excessive same-space detours are rejected while short steps stay allowed.
-#[test]
-fn combat_post_refuses_load_door_route_and_excessive_detours() {
-    use fnv_ai::alert::{post_route_allowed, POST_MAX_DETOUR, POST_MIN_DETOUR_ALLOWANCE};
-    use fnv_game::combat_group::{Post, PostKind};
+/// Two disconnected navmesh islands in space C joined only via load doors through interior
+/// space B (mirrors NCRCF door 000D7843): the fighter's at (10000, 10000), the other at
+/// (12000, 10000).
+fn islands_joined_by_doors() -> fnv_nav::NavGraph {
     use fnv_nav::{NavGraph, Place};
-
-    // Pure route policy checks: load-door paths (legs > 1) and long compound detours are refused;
-    // short steps around walls/corners stay allowed.
-    assert!(!post_route_allowed(1536.0, 4733.0, 2), "route crossing a load door is refused");
-    assert!(!post_route_allowed(905.0, 7953.0, 1), "8.8x same-space detour is refused");
-    assert!(post_route_allowed(100.0, 450.0, 1), "short step under floor allowance is permitted");
-    assert!(post_route_allowed(1000.0, 1000.0 * POST_MAX_DETOUR, 1));
-    assert!(post_route_allowed(50.0, POST_MIN_DETOUR_ALLOWANCE, 1));
-
-    // Two disconnected navmesh islands in space C joined ONLY via load doors through
-    // interior space B (mirrors NCRCF door 000D7843).
     let (d_out_1, d_in_1, d_in_2, d_out_2) = (0xD7843, 0xD7844, 0xD7845, 0xD7846);
     let mut island1 = grid_of(10, [10000.0, 10000.0], 10, 100.0, 0.0);
     let mut room = grid_of(11, [5000.0, 5000.0], 4, 100.0, 0.0);
@@ -9893,7 +10083,26 @@ fn combat_post_refuses_load_door_route_and_excessive_detours() {
     // Sanity check: with doors allowed, the pathfinder WOULD route through the load doors into B!
     let with_doors = nav.find_path(Place { space: C, pos: [10450.0, 10450.0, 0.0] }, Place { space: C, pos: [12200.0, 10200.0, 0.0] }, &fnv_nav::PathParams::default());
     assert!(with_doors.as_ref().is_ok_and(|p| p.legs.len() == 3), "baseline path crosses load doors into B: {with_doors:?}");
+    nav
+}
 
+/// #3224: combat tactical posts (flank, cover, etc.) must never route through a load door
+/// into another space (even when a two-door shortcut connects two disconnected islands of
+/// the same space), and excessive same-space detours are rejected while short steps stay allowed.
+#[test]
+fn combat_post_refuses_load_door_route_and_excessive_detours() {
+    use fnv_ai::alert::{post_route_allowed, POST_MAX_DETOUR, POST_MIN_DETOUR_ALLOWANCE};
+    use fnv_game::combat_group::{Post, PostKind};
+
+    // Pure route policy checks: load-door paths (legs > 1) and long compound detours are refused;
+    // short steps around walls/corners stay allowed.
+    assert!(!post_route_allowed(1536.0, 4733.0, 2), "route crossing a load door is refused");
+    assert!(!post_route_allowed(905.0, 7953.0, 1), "8.8x same-space detour is refused");
+    assert!(post_route_allowed(100.0, 450.0, 1), "short step under floor allowance is permitted");
+    assert!(post_route_allowed(1000.0, 1000.0 * POST_MAX_DETOUR, 1));
+    assert!(post_route_allowed(50.0, POST_MIN_DETOUR_ALLOWANCE, 1));
+
+    let nav = islands_joined_by_doors();
     let f = fixture();
     let mut s = sim(&f, &[R_SB_NOTHING]);
     s.nav = nav;
@@ -9907,6 +10116,30 @@ fn combat_post_refuses_load_door_route_and_excessive_detours() {
     assert!(ev.iter().any(|e| matches!(e, AiEvent::NoPost { post: PostKind::Flank })), "load-door flank must be refused: {ev:?}");
     assert!(!s.game.awareness.tactics.posts.contains_key(&FormId(R_SB_NOTHING)));
     assert_eq!(s.ai.agents[&FormId(R_SB_NOTHING)].walker.space, C, "fighter never left its space through the load door");
+}
+
+/// #11227: nor does the chase of an enemy it has no other way to. The fighter goes into no
+/// building on the way; the enemy is out of its reach, as with no door at all.
+#[test]
+fn a_chase_in_a_fight_goes_through_no_load_door() {
+    let f = fixture();
+    let mut s = sim(&f, &[R_SB_NOTHING]);
+    s.nav = islands_joined_by_doors();
+    // A body of its own size has a second, looser set of limits for where its own find no way
+    // (`PathParams::fallback`, #5547): no door by those either, for the chase as for a post.
+    s.ai.set_nav_body(FormId(R_SB_NOTHING), Some(fnv_ai::NavBody { radius: 30.0, max_slope_deg: Some(56.0) }));
+    let post = s.ai.post_params(&mut s.game, FormId(R_SB_NOTHING));
+    assert!(!post.doors && !post.fallback.as_deref().expect("a body's fallback").doors);
+    s.run(1.0);
+    s.game.awareness.engage.insert(FormId(R_SB_NOTHING), (300.0, 400.0));
+    for _ in 0..16 {
+        fighting(&mut s, R_SB_NOTHING, [12200.0, 10200.0, 0.0]);
+        s.run(0.5);
+        assert_eq!(s.ai.agents[&FormId(R_SB_NOTHING)].walker.space, C);
+    }
+    let ev = s.events(R_SB_NOTHING);
+    assert!(!ev.iter().any(|e| matches!(e, AiEvent::Close { .. })), "{ev:?}");
+    assert!(ev.iter().any(|e| matches!(e, AiEvent::OutOfReach { .. })), "{ev:?}");
 }
 
 #[test]

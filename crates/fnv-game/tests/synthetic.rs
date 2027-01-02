@@ -506,6 +506,8 @@ fn fixture() -> Fixture {
 }
 
 fn fixture_from_bytes(bytes: &[u8]) -> Fixture {
+    // For the tests that use the script runner, which installs nothing (#11259).
+    fnv_extender::install();
     let plugins = vec![Plugin::parse(bytes, "Test.esm".into()).unwrap()];
     let lo = LoadOrder::new(&plugins).unwrap();
     let schema = schema();
@@ -3697,6 +3699,16 @@ fn coded_menu_mode_blocks_run_for_their_menus() {
     g.vats.mode = fnv_game::vats::MODE_OFF;
     g.tick();
     assert_eq!(v(&g, 6), 1.0);
+    // Real Time never marks. Each opening runs 1056 once beside GameMode.
+    for expected in [2.0, 3.0] {
+        let before = v(&g, 3);
+        g.vats_opened = true;
+        assert_eq!(g.side_menu(), None);
+        g.tick();
+        assert_eq!((v(&g, 6), v(&g, 3)), (expected, before + 1.0));
+        g.tick();
+        assert_eq!(v(&g, 6), expected);
+    }
 }
 
 /// The pause menu's Mods page (#976 T11): `Game::page_tick` runs the start menu's

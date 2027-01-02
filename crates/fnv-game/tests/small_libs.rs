@@ -840,6 +840,27 @@ fn update3d_uses_the_calling_reference_and_coalesces_the_shared_queue() {
     assert!(g.take_rebuild_3d().is_empty());
 }
 
+/// Update3DAlt's model flag on a reference that is no actor asks for its model again, once;
+/// the other flags, and a disabled reference, ask for nothing. An actor's goes to its
+/// appearance. What the function returns does not depend on it.
+#[test]
+fn update3dalt_asks_for_an_objects_model_again() {
+    let f = fixture();
+    let mut g = game(&f);
+    g.take_appearance_changes();
+    for (flags, asked) in [(1, true), (-1, true), (3, true), (0, false), (2, false), (8, false), (16, false), (32, false)] {
+        let returned = q(&mut g, &format!("TestBoxRef.Update3DAlt {flags}\nSetFunctionValue (TestBoxRef.Update3DAlt {flags})"));
+        assert_eq!(returned, n(f64::from(u8::from(flags != 0))), "{flags}");
+        assert_eq!(g.take_rebuild_3d(), if asked { vec![FormId(BOX_REF)] } else { vec![] }, "{flags}");
+        assert!(g.take_appearance_changes().is_empty(), "{flags}");
+    }
+    q(&mut g, "PlayerREF.Update3DAlt 1");
+    assert!(g.take_rebuild_3d().is_empty());
+    assert_eq!(g.take_appearance_changes().len(), 1);
+    q(&mut g, "TestBoxRef.Disable\nTestBoxRef.Update3DAlt 1");
+    assert!(g.take_rebuild_3d().is_empty());
+}
+
 #[test]
 fn update3d_preserves_model_overrides_and_skips_disabled_references() {
     let f = fixture();
@@ -1210,6 +1231,10 @@ fn cacheui_anh_and_the_small_plugins() {
     assert!(matches!(q(&mut g, "SetFunctionValue (CreateOCLightClone TestLight PlayerREF)"), XVal::Ref(r) if r != 0 && r != LIGHT));
     q(&mut g, "ySISetTrait \"tag\" \"(fba1)\" TestGun\nySISetTrait \"tag\" \"(fba1)\" TestAmmo\nySISetTrait \"icon\" \"Interface\\Icons\\X.dds\" TestGun");
     assert_eq!(q(&mut g, "SetFunctionValue (ySIGetTrait \"icon\" TestAmmo)"), s("Interface\\Icons\\X.dds"));
+    // A form in quotes, by its Editor ID or its FormID as %i writes it.
+    assert_eq!(q(&mut g, "SetFunctionValue (ySIGetTrait \"icon\" \"TestAmmo\")"), s("Interface\\Icons\\X.dds"));
+    assert_eq!(q(&mut g, &format!("SetFunctionValue (ySIGetTrait \"icon\" \"{AMMO:08X}\")")), s("Interface\\Icons\\X.dds"));
+    assert_eq!(q(&mut g, "SetFunctionValue (ySIGetTrait \"icon\" \"NoSuchForm\")"), s(""));
     assert_eq!(q(&mut g, "array_var a\nlet a := GetCellRegions TestOutside\nSetFunctionValue a[0]"), XVal::Ref(REGION));
     assert_eq!(q(&mut g, "array_var a\nlet a := GetCellRegions TestInside\nSetFunctionValue (ar_Size a)"), n(0.0));
     assert_eq!(q(&mut g, "SetFunctionValue (StewieGetValue \"bJumpWhileAiming:Tweaks\")"), n(1.0));

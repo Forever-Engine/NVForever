@@ -151,6 +151,11 @@ impl VehicleControls {
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct WheelTelemetry {
     pub grounded: bool,
+    /// Havok material of the placed object under the wheel ([`crate::RayHit::material`]).
+    pub material: Option<u32>,
+    /// The exterior cell whose terrain is under the wheel. Terrain has no material here:
+    /// it is the landscape texture's, which the caller looks up.
+    pub land: Option<(i32, i32)>,
     pub slip: f32,
     pub travel: f32,
     pub contact_pos: [f32; 3],
@@ -271,6 +276,39 @@ struct PendingForce {
     local_point_units: [f32; 3],
 }
 
+/// A box of a vehicle that only weapon fire meets ([`PhysWorld::set_vehicle_shot_boxes`]): in
+/// the vehicle's own axes (x right, y ahead, z up) about its origin, game units.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ShotBox {
+    pub center: [f32; 3],
+    pub half_extents: [f32; 3],
+}
+
+/// Where a ray from `o` along `d` enters the box of half extents `half` about the origin: how
+/// far along, and the side's outward normal. `None` when it misses, or starts inside.
+fn enters_box(o: Vector, d: Vector, half: Vector) -> Option<(f32, Vector)> {
+    let (mut near, mut far, mut normal) = (f32::NEG_INFINITY, f32::INFINITY, Vector::ZERO);
+    for (axis, o, d, half) in [
+        (Vector::X, o.x, d.x, half.x),
+        (Vector::Y, o.y, d.y, half.y),
+        (Vector::Z, o.z, d.z, half.z),
+    ] {
+        if d.abs() < 1e-9 {
+            if o.abs() > half {
+                return None;
+            }
+            continue;
+        }
+        let (a, b) = ((-half - o) / d, (half - o) / d);
+        if a.min(b) > near {
+            near = a.min(b);
+            normal = axis * -d.signum();
+        }
+        far = far.min(a.max(b));
+    }
+    (near >= 0.0 && near <= far).then_some((near, normal))
+}
+
 #[derive(Clone)]
 pub(crate) struct VehicleBody {
     pub body: RigidBodyHandle,
@@ -278,6 +316,9 @@ pub(crate) struct VehicleBody {
     pub spec: VehicleSpawnSpec,
     pub controls: VehicleControls,
     pub ai_drive: Option<VehicleAiDrive>,
+    power_limit: f32,
+    /// Only colliders whose contact filter was enabled by pass-through.
+    pass_through_hooks: Vec<ColliderHandle>,
     pub occupants: BTreeSet<u32>,
     pub wheel_state: Vec<WheelTelemetry>,
     prev_compression_m: Vec<f32>,
@@ -289,6 +330,8 @@ pub(crate) struct VehicleBody {
     /// Reference colliders that belong to this vehicle (its VATS box): its own wheel and
     /// height rays pass through them ([`PhysWorld::set_vehicle_own_refs`]).
     own_refs: BTreeSet<u32>,
+    /// Out of the simulation for now ([`PhysWorld::hold_vehicle`]).
+    held: bool,
 }
 
 fn finite3(v: [f32; 3]) -> bool {
@@ -437,6 +480,8 @@ impl PhysWorld {
                 spec,
                 controls: VehicleControls::default(),
                 ai_drive: None,
+                power_limit: 1.0,
+                pass_through_hooks: Vec::new(),
                 occupants: BTreeSet::new(),
                 wheel_state: vec![WheelTelemetry::default(); wheel_count],
                 prev_compression_m: vec![0.0; wheel_count],
@@ -446,6 +491,7 @@ impl PhysWorld {
                 pending_forces: Vec::new(),
                 pending_torques: Vec::new(),
                 own_refs: BTreeSet::new(),
+                held: false,
             },
         );
         Ok(())
@@ -457,15 +503,212 @@ impl PhysWorld {
         let Some(v) = self.vehicles.remove(&vehicle_id) else {
             return false;
         };
+        self.pass_through.remove(&v.body);
         self.vehicle_bodies.remove(&v.body);
+        self.shot_boxes.remove(&vehicle_id);
         self.before.forget(v.body);
         self.w.remove_body(v.body);
         self.mark_dirty(crate::world::DirtyBy::Other);
         true
     }
 
+    /// Keep a vehicle where it is, for a place whose collision is not loaded: no gravity,
+    /// no drive, and nothing touches it, until [`PhysWorld::release_vehicle`]. Its speed
+    /// waits with it; its joints rest (#11266) [design].
+    pub fn hold_vehicle(&mut self, vehicle_id: u32) {
+        self.set_vehicle_held(vehicle_id, true);
+    }
+
+    /// Let a held vehicle go on, from `pos` (game units) and `rot`.
+    pub fn release_vehicle(&mut self, vehicle_id: u32, pos: [f32; 3], rot: [f32; 4]) {
+        if !self.vehicle_held(vehicle_id) {
+            return;
+        }
+        let k = self.k;
+        if let (Some(b), Some(rot)) = (self.w.bodies.get_mut(self.vehicles[&vehicle_id].body), sanitize_quat(rot)) {
+            b.set_position(Pose::from_parts(Vector::new(pos[0] * k, pos[1] * k, pos[2] * k), rot), true);
+        }
+        self.set_vehicle_held(vehicle_id, false);
+    }
+
+    pub fn vehicle_held(&self, vehicle_id: u32) -> bool {
+        self.vehicles.get(&vehicle_id).is_some_and(|v| v.held)
+    }
+
+    fn set_vehicle_held(&mut self, vehicle_id: u32, held: bool) {
+        let Some(v) = self.vehicles.get_mut(&vehicle_id).filter(|v| v.held != held) else { return };
+        v.held = held;
+        if let Some(b) = self.w.bodies.get_mut(v.body) {
+            b.set_enabled(!held);
+        }
+        self.before.forget(v.body);
+        self.mark_dirty(crate::world::DirtyBy::Other);
+    }
+
     pub(crate) fn is_vehicle_body(&self, h: RigidBodyHandle) -> bool {
         self.vehicle_bodies.contains_key(&h)
+    }
+
+    /// Scale propulsion after driver/AI input, without changing tire or brake tuning.
+    pub fn set_vehicle_power_limit(&mut self, id: u32, limit: f32) {
+        if let Some(v) = self
+            .vehicles
+            .get_mut(&id)
+            .filter(|_| (0.0..=1.0).contains(&limit))
+        {
+            v.power_limit = limit;
+        }
+    }
+
+    /// The limit set by [`PhysWorld::set_vehicle_power_limit`].
+    pub fn vehicle_power_limit(&self, id: u32) -> Option<f32> {
+        self.vehicles.get(&id).map(|v| v.power_limit)
+    }
+
+    /// Whether `other` is among what [`PhysWorld::set_vehicle_pass_through`] was last given.
+    pub fn vehicle_passes_through(&self, id: u32, other: u32) -> Option<bool> {
+        let body = self.vehicles.get(&id)?.body;
+        Some(self.pass_through.get(&body).is_some_and(|refs| refs.contains(&other)))
+    }
+
+    pub fn set_vehicle_pass_through(
+        &mut self,
+        vehicle_id: u32,
+        refs: impl IntoIterator<Item = u32>,
+    ) -> bool {
+        let Some(vehicle) = self.vehicles.get_mut(&vehicle_id) else {
+            return false;
+        };
+        let body = vehicle.body;
+        let filter = ActiveHooks::FILTER_CONTACT_PAIRS;
+        let refs: BTreeSet<u32> = refs.into_iter().collect();
+        if refs.is_empty() {
+            self.pass_through.remove(&body);
+            for handle in vehicle.pass_through_hooks.drain(..) {
+                if let Some(collider) = self.w.colliders.get_mut(handle) {
+                    collider.set_active_hooks(collider.active_hooks() & !filter);
+                }
+            }
+        } else if self.pass_through.get(&body) != Some(&refs) {
+            let colliders = self
+                .w
+                .bodies
+                .get(body)
+                .map(|b| b.colliders().to_vec())
+                .unwrap_or_default();
+            for handle in colliders {
+                let Some(collider) = self.w.colliders.get_mut(handle) else {
+                    continue;
+                };
+                if !collider.active_hooks().contains(filter) {
+                    collider.set_active_hooks(collider.active_hooks() | filter);
+                    vehicle.pass_through_hooks.push(handle);
+                }
+            }
+            self.pass_through.insert(body, refs);
+        }
+        true
+    }
+
+    pub fn set_vehicle_shot_boxes(&mut self, vehicle_id: u32, boxes: &[ShotBox]) -> bool {
+        if !self.vehicles.contains_key(&vehicle_id) || boxes.len() > 4 {
+            return false;
+        }
+        if boxes.is_empty() {
+            self.shot_boxes.remove(&vehicle_id);
+        } else if boxes.iter().all(|b| {
+            b.center.iter().all(|c| c.abs() <= 1000.0)
+                && b.half_extents.iter().all(|h| *h > 0.0 && *h <= 1000.0)
+        }) {
+            self.shot_boxes.insert(vehicle_id, boxes.to_vec());
+        } else {
+            return false;
+        }
+        true
+    }
+
+    /// [design] A local vehicle body or one of its query colliders has no peer reference.
+    pub fn is_vehicle_ref(&self, id: u32) -> bool {
+        self.vehicles.contains_key(&id) || self.vehicles.values().any(|v| v.own_refs.contains(&id))
+    }
+
+    /// `found`, or the shot box `ray` (physics units, `reach` game units long) meets before it.
+    /// All boxes of a vehicle are passed by the fire of who sits in it, by a ray that starts in
+    /// one of them, and by one that would strike somebody sitting there: they shield nobody.
+    pub(crate) fn meet_shot_boxes(
+        &self,
+        ray: &Ray,
+        reach: f32,
+        filter: &Filter,
+        shooter: Option<u32>,
+        found: Option<crate::RayHit>,
+    ) -> Option<(crate::RayHit, bool)> {
+        let struck = found.and_then(|h| match h.owner {
+            Owner::Actor { form_id, .. } => Some(form_id),
+            // The player's own capsule.
+            Owner::Character { id: 0 } => Some(0x14),
+            Owner::Character { id } => Some(id),
+            _ => None,
+        });
+        let mut best = found.map(|hit| (hit, false));
+        for (&id, boxes) in &self.shot_boxes {
+            // A held one is not there: nothing else meets it either.
+            let Some(v) = self.vehicles.get(&id).filter(|v| !v.held) else {
+                continue;
+            };
+            if !self
+                .w
+                .colliders
+                .get(v.collider)
+                .is_some_and(|c| filter.accepts(c, &self.w.bodies))
+                || v.occupants
+                    .iter()
+                    .any(|o| shooter == Some(*o) || struck == Some(*o))
+            {
+                continue;
+            }
+            let Some(pose) = self.w.bodies.get(v.body).map(|b| *b.position()) else {
+                continue;
+            };
+            let back = pose.rotation.inverse();
+            let (o, d) = (back * (ray.origin - pose.translation), back * ray.dir);
+            let place = |b: &ShotBox| {
+                (
+                    o - crate::convert::vec3(b.center) * self.k,
+                    crate::convert::vec3(b.half_extents) * self.k,
+                )
+            };
+            let inside = boxes
+                .iter()
+                .map(place)
+                .any(|(o, half)| o.x.abs() <= half.x && o.y.abs() <= half.y && o.z.abs() <= half.z);
+            if inside {
+                continue;
+            }
+            for (o, half) in boxes.iter().map(place) {
+                let Some((t, normal)) = enters_box(o, d, half) else {
+                    continue;
+                };
+                let distance = t / self.k;
+                if distance > reach || best.is_some_and(|(b, _)| b.distance <= distance) {
+                    continue;
+                }
+                let hit = crate::RayHit {
+                    owner: Owner::Ref {
+                        form_id: id,
+                        object: 0,
+                        layer: layers::PROPS,
+                    },
+                    distance,
+                    point: crate::convert::arr3(ray.point_at(t) / self.k),
+                    normal: crate::convert::arr3(pose.rotation * normal),
+                    material: self.material_of(v.collider, 0),
+                    shell: self.shell_of(v.collider),
+                };
+                best = Some((hit, true));
+            }
+        }
+        best
     }
 
     pub fn set_vehicle_controls(&mut self, vehicle_id: u32, controls: VehicleControls) -> bool {
@@ -787,9 +1030,10 @@ impl PhysWorld {
         let pos = [pose.translation.x / k, pose.translation.y / k, pose.translation.z / k];
         let q = pose.rotation;
         let rot = [q.x, q.y, q.z, q.w];
-        let lv = body.linvel();
+        let still = |x: Vector| if v.held { Vector::ZERO } else { x };
+        let lv = still(body.linvel());
         let linear_vel = [lv.x / k, lv.y / k, lv.z / k];
-        let av = body.angvel();
+        let av = still(body.angvel());
         let angular_vel = [av.x, av.y, av.z];
         let speed_mps = lv.length();
         let speed_kmh = speed_mps * 3.6;
@@ -827,25 +1071,45 @@ impl PhysWorld {
         let vehicle_ids: Vec<u32> = self.vehicles.keys().copied().collect();
 
         for vid in vehicle_ids {
-            let Some((body_h, drive_kind, mass, half_extents, wheels, tuning, mut controls, mut ai_drive, occupants, prev_comp, prev_spins, pending_forces, pending_torques)) =
-                self.vehicles.get_mut(&vid).map(|v| {
-                    let spins: Vec<f32> = v.wheel_state.iter().map(|w| w.spin_rad).collect();
-                    (
-                        v.body,
-                        v.spec.drive_kind,
-                        v.spec.mass,
-                        v.spec.half_extents,
-                        v.spec.wheels.clone(),
-                        v.spec.tuning,
-                        v.controls,
-                        v.ai_drive.clone(),
-                        v.occupants.clone(),
-                        v.prev_compression_m.clone(),
-                        spins,
-                        std::mem::take(&mut v.pending_forces),
-                        std::mem::take(&mut v.pending_torques),
-                    )
-                })
+            if let Some(v) = self.vehicles.get_mut(&vid).filter(|v| v.held) {
+                v.pending_forces.clear();
+                v.pending_torques.clear();
+                continue;
+            }
+            let Some((
+                body_h,
+                drive_kind,
+                mass,
+                half_extents,
+                wheels,
+                tuning,
+                power_limit,
+                mut controls,
+                mut ai_drive,
+                occupants,
+                prev_comp,
+                prev_spins,
+                pending_forces,
+                pending_torques,
+            )) = self.vehicles.get_mut(&vid).map(|v| {
+                let spins: Vec<f32> = v.wheel_state.iter().map(|w| w.spin_rad).collect();
+                (
+                    v.body,
+                    v.spec.drive_kind,
+                    v.spec.mass,
+                    v.spec.half_extents,
+                    v.spec.wheels.clone(),
+                    v.spec.tuning,
+                    v.power_limit,
+                    v.controls,
+                    v.ai_drive.clone(),
+                    v.occupants.clone(),
+                    v.prev_compression_m.clone(),
+                    spins,
+                    std::mem::take(&mut v.pending_forces),
+                    std::mem::take(&mut v.pending_torques),
+                )
+            })
             else {
                 continue;
             };
@@ -1021,6 +1285,9 @@ impl PhysWorld {
                 filter.exclude.push(Key::Actor(*occ));
             }
             filter.exclude.extend(self.vehicles.get(&vid).into_iter().flat_map(|v| v.own_refs.iter().map(|r| Key::Ref(*r))));
+            if let Some(refs) = self.pass_through.get(&body_h) {
+                filter.exclude.extend(refs.iter().copied().map(Key::Ref));
+            }
 
             // Cast wheel rays (read-only borrow of self via Queries).
             let mut wheel_hits: Vec<Option<crate::world::RayHit>> = Vec::with_capacity(wheels.len());
@@ -1065,6 +1332,8 @@ impl PhysWorld {
                 let Some(hit) = wheel_hits[idx] else {
                     new_wheel_state.push(WheelTelemetry {
                         grounded: false,
+                        material: None,
+                        land: None,
                         slip: 0.0,
                         travel: 0.0,
                         contact_pos: [0.0; 3],
@@ -1126,8 +1395,15 @@ impl PhysWorld {
                 if w.driven && controls.throttle.abs() > 1e-3 && !controls.handbrake {
                     let speed_ratio = (fwd_speed_mps.abs() / max_speed_mps).clamp(0.0, 1.0);
                     let same_dir = controls.throttle * fwd_speed_mps >= 0.0;
-                    let taper = if same_dir { (1.0 - speed_ratio).max(0.05) } else { 1.0 };
-                    f_long += controls.throttle * (tuning.engine_force / (driven_count.max(1) as f32)) * taper;
+                    let taper = if same_dir {
+                        (1.0 - speed_ratio).max(0.05)
+                    } else {
+                        1.0
+                    };
+                    f_long += controls.throttle
+                        * power_limit
+                        * (tuning.engine_force / (driven_count.max(1) as f32))
+                        * taper;
                 }
                 let brake_eff = if controls.handbrake { 1.0 } else { controls.brake };
                 if brake_eff > 1e-3 {
@@ -1161,6 +1437,11 @@ impl PhysWorld {
                 let spin_rad = (prev_spin + (v_long / wheel_r_m) * dt) % std::f32::consts::TAU;
                 new_wheel_state.push(WheelTelemetry {
                     grounded: true,
+                    material: hit.material,
+                    land: match hit.owner {
+                        Owner::Terrain { x, y } => Some((x, y)),
+                        _ => None,
+                    },
                     slip,
                     travel: comp_u,
                     contact_pos: hit.point,
@@ -1283,7 +1564,10 @@ impl PhysWorld {
                     .unwrap_or(Vector::new(0.0, 1.0, 0.0));
                 let flat_right = Vector::new(flat_fwd.y, -flat_fwd.x, 0.0);
                 let speed_ratio = (linvel.length() / max_speed_mps).clamp(0.0, 1.0);
-                let thrust_f = controls.throttle * tuning.engine_force * (1.0 - speed_ratio * 0.85);
+                let thrust_f = controls.throttle
+                    * power_limit
+                    * tuning.engine_force
+                    * (1.0 - speed_ratio * 0.85);
                 total_impulse += flat_fwd * (thrust_f * dt);
                 // Keel lateral drag.
                 let lat_v = linvel.dot(flat_right);
@@ -1296,11 +1580,13 @@ impl PhysWorld {
             // 4. DriveKind::VtolAircraft collective lift + cyclic pitch/roll/yaw + aero drag.
             if matches!(drive_kind, DriveKind::VtolAircraft) {
                 let collective = (0.5 + 0.5 * controls.lift).clamp(0.0, 1.0);
-                let lift_f = collective * tuning.vtol_lift_force.clamp(0.0, MAX_VEHICLE_FORCE_N);
+                let lift_f = collective * power_limit
+                    * tuning.vtol_lift_force.clamp(0.0, MAX_VEHICLE_FORCE_N);
                 total_impulse += up_w * (lift_f * dt);
                 // Forward cruise thrust.
                 if controls.throttle.abs() > 1e-3 {
-                    total_impulse += fwd_w * (controls.throttle * tuning.engine_force * dt);
+                    total_impulse +=
+                        fwd_w * (controls.throttle * power_limit * tuning.engine_force * dt);
                 }
                 // Cyclic pitch (around +X right), roll (around +Y forward), yaw (around +Z up).
                 let t_mag = tuning.vtol_torque.clamp(0.0, MAX_VEHICLE_TORQUE_NM);
@@ -1414,6 +1700,11 @@ impl PhysWorld {
                         reason: VehicleJointBreakReason::EndpointRemoved,
                     });
                 }
+                continue;
+            }
+
+            let held_b = matches!(spec.target, VehicleJointTarget::Vehicle(vb) if self.vehicle_held(vb));
+            if held_b || self.vehicle_held(spec.vehicle_a) {
                 continue;
             }
 
@@ -1624,18 +1915,20 @@ mod tests {
         .expect("static box")
     }
 
+    fn flat_ground() -> (RefPose, [fnv_collide::CollisionObject; 1]) {
+        let pose = RefPose {
+            form_id: 1,
+            position: [0.0, 0.0, -20.0],
+            rotation: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0],
+            scale: 1.0,
+        };
+        (pose, [static_box([5000.0, 5000.0, 20.0], layers::GROUND)])
+    }
+
     fn flat_ground_world() -> PhysWorld {
         let mut w = PhysWorld::new(PhysParams::default());
-        let floor = static_box([5000.0, 5000.0, 20.0], layers::GROUND);
-        w.add_ref(
-            &RefPose {
-                form_id: 1,
-                position: [0.0, 0.0, -20.0],
-                rotation: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0],
-                scale: 1.0,
-            },
-            &[floor],
-        );
+        let ground = flat_ground();
+        w.add_ref(&ground.0, &ground.1);
         w.update_queries();
         w
     }
@@ -1658,6 +1951,213 @@ mod tests {
             mk(-46.0, -68.0, false, true),
             mk(46.0, -68.0, false, true),
         ]
+    }
+
+    /// A moving car whose ground goes away: held it stays, touches nothing and tells of no
+    /// speed; let go once the ground is back it drives on with the speed it had. Hitched
+    /// to it, a second one held with it is still hitched.
+    #[test]
+    fn a_held_vehicle_stays_without_ground_and_goes_on_from_there() {
+        let mut w = flat_ground_world();
+        let (car, trailer) = (VEHICLE_PHYS_ID_BASE + 1, VEHICLE_PHYS_ID_BASE + 2);
+        for (id, y) in [(car, 0.0), (trailer, -260.0)] {
+            w.add_vehicle(id, VehicleSpawnSpec {
+                drive_kind: DriveKind::Wheeled, mass: 900.0, half_extents: [52.0, 96.0, 28.0], com_offset: [0.0, 0.0, -8.0],
+                wheels: buggy_wheels(), tuning: VehicleTuning::default(), position: [0.0, y, 60.0], rotation: [0.0, 0.0, 0.0, 1.0],
+            }).unwrap();
+        }
+        w.add_vehicle_joint(1, VehicleJointSpec {
+            kind: VehicleJointKind::Hitch, vehicle_a: car, target: VehicleJointTarget::Vehicle(trailer),
+            anchor_a: [0.0, -130.0, 0.0], anchor_b: [0.0, 130.0, 0.0], rest_length: 0.0, break_force: 200_000.0, winch_speed: 0.0,
+        }).unwrap();
+        w.set_vehicle_controls(car, VehicleControls { throttle: 1.0, ..Default::default() });
+        for _ in 0..120 {
+            w.step();
+        }
+        let before = [car, trailer].map(|id| w.vehicle_state(id).unwrap());
+        assert!(before[0].speed_kmh > 5.0, "{}", before[0].speed_kmh);
+
+        w.hold_vehicle(car);
+        w.hold_vehicle(trailer);
+        w.remove_ref(1);
+        w.apply_vehicle_force(car, [0.0, 0.0, 1e6], [0.0; 3]).unwrap();
+        for _ in 0..300 {
+            w.step();
+        }
+        for (id, was) in [(car, &before[0]), (trailer, &before[1])] {
+            let now = w.vehicle_state(id).unwrap();
+            assert_eq!((now.pos, now.rot, now.speed_kmh), (was.pos, was.rot, 0.0));
+        }
+        let down = w.queries().ray([before[0].pos[0], before[0].pos[1], 300.0], [0.0, 0.0, -1.0], 600.0, &Default::default());
+        assert!(down.is_none(), "nothing meets it");
+        assert!(w.drain_vehicle_joints_broken().is_empty());
+
+        let ground = flat_ground();
+        w.add_ref(&ground.0, &ground.1);
+        for (id, was) in [(car, &before[0]), (trailer, &before[1])] {
+            w.release_vehicle(id, was.pos, was.rot);
+        }
+        w.step();
+        assert!(w.vehicle_state(car).unwrap().speed_kmh > before[0].speed_kmh * 0.8);
+        for _ in 0..60 {
+            w.step();
+        }
+        let after = [car, trailer].map(|id| w.vehicle_state(id).unwrap());
+        assert!(after[0].pos[1] > before[0].pos[1] + 20.0 && (after[0].pos[2] - before[0].pos[2]).abs() < 15.0, "{:?}", after[0].pos);
+        assert!((after[0].pos[1] - after[1].pos[1] - 260.0).abs() < 15.0, "still hitched: {:?} {:?}", after[0].pos, after[1].pos);
+        assert!(w.drain_vehicle_joints_broken().is_empty());
+    }
+
+    #[test]
+    fn clearing_pass_through_restores_only_the_hooks_it_added() {
+        let mut w = PhysWorld::new(PhysParams::default());
+        let a = VEHICLE_PHYS_ID_BASE + 1;
+        let b = a + 1;
+        for (id, x) in [(a, 0.0), (b, 300.0)] {
+            w.add_vehicle(
+                id,
+                VehicleSpawnSpec {
+                    drive_kind: DriveKind::Wheeled,
+                    mass: 900.0,
+                    half_extents: [52.0, 96.0, 28.0],
+                    com_offset: [0.0; 3],
+                    wheels: buggy_wheels(),
+                    tuning: VehicleTuning::default(),
+                    position: [x, 0.0, 60.0],
+                    rotation: [0.0, 0.0, 0.0, 1.0],
+                },
+            )
+            .unwrap();
+        }
+        let ca = w.vehicles[&a].collider;
+        let cb = w.vehicles[&b].collider;
+        let filter = ActiveHooks::FILTER_CONTACT_PAIRS;
+        let other = ActiveHooks::FILTER_INTERSECTION_PAIR;
+        w.w.colliders[ca].set_active_hooks(other);
+        assert!(w.set_vehicle_pass_through(a, [1]));
+        assert!(w.set_vehicle_pass_through(a, [2]));
+        assert!(w.set_vehicle_pass_through(b, [3]));
+        assert_eq!(w.w.colliders[ca].active_hooks(), filter | other);
+        assert!(w.set_vehicle_pass_through(a, []));
+        assert_eq!(w.w.colliders[ca].active_hooks(), other);
+        assert_eq!(w.w.colliders[cb].active_hooks(), filter);
+        assert!(w.pass_through.contains_key(&w.vehicles[&b].body));
+
+        // A filter already owned by another user must survive an enable/clear cycle.
+        w.w.colliders[ca].set_active_hooks(filter | other);
+        assert!(w.set_vehicle_pass_through(a, [4]));
+        assert!(w.set_vehicle_pass_through(a, []));
+        assert_eq!(w.w.colliders[ca].active_hooks(), filter | other);
+    }
+
+    #[test]
+    fn regular_wheels_keep_raw_materials_in_order_and_clear_missed_contacts() {
+        let mut w = PhysWorld::new(PhysParams::default());
+        for (i, (wheel, code)) in buggy_wheels().iter().zip([34, 18, 19, 4]).enumerate() {
+            let mut pad = static_box([40.0, 60.0, 20.0], layers::GROUND);
+            pad.material = Some(code);
+            w.add_ref(
+                &RefPose {
+                    form_id: i as u32 + 1,
+                    position: [wheel.mount[0], wheel.mount[1], -20.0],
+                    rotation: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0],
+                    scale: 1.0,
+                },
+                &[pad],
+            );
+        }
+        w.update_queries();
+        let vid = VEHICLE_PHYS_ID_BASE + 1;
+        w.add_vehicle(
+            vid,
+            VehicleSpawnSpec {
+                drive_kind: DriveKind::Wheeled,
+                mass: 900.0,
+                half_extents: [52.0, 96.0, 28.0],
+                com_offset: [0.0, 0.0, -8.0],
+                wheels: buggy_wheels(),
+                tuning: VehicleTuning::default(),
+                position: [0.0, 0.0, 60.0],
+                rotation: [0.0, 0.0, 0.0, 1.0],
+            },
+        )
+        .expect("spawn buggy");
+        let materials = |state: VehicleTelemetry| {
+            state.wheels.iter().map(|w| w.material).collect::<Vec<_>>()
+        };
+        assert_eq!(materials(w.vehicle_state(vid).unwrap()), [None; 4]);
+        w.step();
+        assert_eq!(
+            materials(w.vehicle_state(vid).unwrap()),
+            [Some(34), Some(18), Some(19), Some(4)]
+        );
+        assert!(w.set_vehicle_pass_through(vid, [1]));
+        w.step();
+        let state = w.vehicle_state(vid).unwrap();
+        assert!(!state.wheels[0].grounded);
+        assert_eq!(materials(state), [None, Some(18), Some(19), Some(4)]);
+        assert!(w.set_vehicle_pass_through(vid, []));
+        w.step();
+        assert!(w
+            .vehicle_state(vid)
+            .unwrap()
+            .wheels
+            .iter()
+            .all(|wheel| wheel.grounded));
+    }
+
+    #[test]
+    fn shot_boxes_do_not_change_movement_or_ordinary_queries() {
+        let mut w = flat_ground_world();
+        let vid = VEHICLE_PHYS_ID_BASE + 1;
+        w.add_vehicle(
+            vid,
+            VehicleSpawnSpec {
+                drive_kind: DriveKind::Wheeled,
+                mass: 900.0,
+                half_extents: [52.0, 96.0, 28.0],
+                com_offset: [0.0, 0.0, -8.0],
+                wheels: buggy_wheels(),
+                tuning: VehicleTuning::default(),
+                position: [0.0, 0.0, 60.0],
+                rotation: [0.0, 0.0, 0.0, 1.0],
+            },
+        )
+        .expect("spawn buggy");
+        let any = Filter::default();
+        let from = [600.0, 0.0, 155.0];
+        let dir = [-1.0, 0.0, 0.0];
+        let shot = |w: &mut PhysWorld| w.queries().shot_ray(from, dir, 1200.0, &any, None);
+        assert!(shot(&mut w).is_none());
+        let before = w.w.colliders.len();
+        let cabin = ShotBox {
+            center: [0.0, 0.0, 95.0],
+            half_extents: [50.0, 80.0, 14.0],
+        };
+        assert!(!w.set_vehicle_shot_boxes(vid, &[cabin; 5]));
+        assert!(w.set_vehicle_shot_boxes(vid, &[cabin]));
+        assert_eq!(w.w.colliders.len(), before);
+        let hit = shot(&mut w).unwrap();
+        assert_eq!(hit.owner.key(), Key::Ref(vid));
+        assert!((hit.distance - 550.0).abs() < 0.1);
+        assert!(w.queries().ray(from, dir, 1200.0, &any).is_none());
+        let ball = fnv_collide::Shape::Sphere { radius: 5.0 };
+        let at = fnv_collide::Iso {
+            translation: from,
+            ..fnv_collide::Iso::IDENTITY
+        };
+        assert!(w
+            .queries()
+            .sweep(&ball, &at, dir.map(|d| d * 1200.0), &any)
+            .unwrap()
+            .is_none());
+        let at = w.vehicle_state(vid).unwrap();
+        w.hold_vehicle(vid);
+        assert!(shot(&mut w).is_none(), "a held vehicle's box is not there");
+        w.release_vehicle(vid, at.pos, at.rot);
+        assert!(shot(&mut w).is_some());
+        assert!(w.set_vehicle_shot_boxes(vid, &[]));
+        assert!(shot(&mut w).is_none());
     }
 
     #[test]
@@ -1893,6 +2393,11 @@ mod tests {
         )
         .expect("spawn vtol");
 
+        w.set_vehicle_controls(vid, VehicleControls { lift: 1.0, ..Default::default() });
+        w.set_vehicle_power_limit(vid, 0.0);
+        w.step();
+        assert!(w.vehicle_state(vid).unwrap().linear_vel[2] < 0.0);
+        w.set_vehicle_power_limit(vid, 1.0);
         w.set_vehicle_controls(vid, VehicleControls { lift: 0.8, throttle: 0.4, ..Default::default() });
         for _ in 0..90 {
             w.step();

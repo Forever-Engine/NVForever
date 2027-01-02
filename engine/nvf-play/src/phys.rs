@@ -173,6 +173,9 @@ pub struct PhysState {
     /// Destroyed references whose destruction stage names a model (DSTD's DMDL as stored,
     /// a car's hulk): their collision is built from it ([`destruction_models`]).
     pub destruction_models: HashMap<u32, String>,
+    /// The models scripts gave base forms: collision built from now on is theirs
+    /// ([`PhysState::edited_model_of`]), as the drawing's cells show them.
+    pub base_models: crate::script_draw::EditedModels,
     /// The destruction model each reference was last given collision from.
     built_models: HashMap<u32, String>,
     /// The pose (position, Euler angles) each placed reference's collision was last built
@@ -189,6 +192,9 @@ pub struct PhysState {
     /// References given collision so far (each add, and each build again): a reader that
     /// must act on rebuilt collision (nvforever `wrecks.rs`) looks again only when it grew.
     pub refs_built: u64,
+    /// The loaded cells changed: placed references that lie in one of them, but came from
+    /// elsewhere, are looked for ([`PhysState::admit_moved`], #10949).
+    moved_in_due: bool,
     /// The drawn floors of the references in the world whose collision stays where it
     /// was placed, with their pose ([`PhysState::drawn_ground`]).
     drawn: HashMap<u32, (Arc<DrawnFloors>, RefPose)>,
@@ -329,6 +335,7 @@ impl PhysState {
             static_piles: HashSet::new(),
             pile_grounds: Vec::new(),
             ref_cell_or_created_rev: 0,
+            moved_in_due: false,
             placed_dynamic: BTreeMap::new(),
             moved_now: Vec::new(),
             follow_only: BTreeSet::new(),
@@ -337,6 +344,7 @@ impl PhysState {
             doors: BTreeMap::new(),
             animated: BTreeMap::new(),
             destruction_models: HashMap::new(),
+            base_models: Default::default(),
             built_models: HashMap::new(),
             built_at: HashMap::new(),
             repose_pending: BTreeMap::new(),
@@ -1848,6 +1856,30 @@ impl PhysState {
         Job { cell, refs, land, lands, surface: crate::smooth_terrain::spec(), poses: Vec::new(), scales: Vec::new(), models }
     }
 
+    /// The model a script gave the base of placed reference `r`, when its collision is built
+    /// from it: not an actor's skeleton, not an item's (whose record can name another model
+    /// for the world), and not a door's, whose bodies follow its own model's sequences
+    /// [design].
+    fn edited_model_of(&self, sim: &SimState, r: u32) -> Option<&str> {
+        if self.base_models.is_empty() {
+            return None;
+        }
+        let base = sim.refs.get(FormId(r))?.base;
+        let path = self.base_models.get(base.0)?;
+        sim.forms.sig(base).is_some_and(|s| !matches!(&s, b"NPC_" | b"CREA" | b"ARMO" | b"WEAP" | b"DOOR")).then_some(path)
+    }
+
+    /// `job` with the models scripts gave its references' bases, for those without a
+    /// destruction model.
+    fn with_edited_models(&self, mut job: Job, sim: &SimState) -> Job {
+        let edited: Vec<(u32, String)> = job.refs.iter().filter(|&&r| job.model_of(r).is_none()).filter_map(|&r| Some((r, self.edited_model_of(sim, r)?.to_string()))).collect();
+        if !edited.is_empty() {
+            job.models.extend(edited);
+            job.models.sort_unstable();
+        }
+        job
+    }
+
     fn source(&self, ctx: &LoadCtx) -> Source {
         Source { d: *ctx.d, data: ctx.data.cloned(), models: self.models.clone(), params: self.world.params }
     }
@@ -1857,9 +1889,12 @@ impl PhysState {
         let job = with_poses(self.job(ctx.d, cell), ctx.sim);
         #[cfg(test)]
         if let Some(fake) = self.fake {
-            let job = Job { models: self.fake_models(), ..job };
+            let refs = ctx.sim.refs.refs.keys().map(|r| r.0).collect();
+            let models = self.with_edited_models(Job { refs, models: self.fake_models(), ..job.clone() }, ctx.sim).models;
+            let job = Job { models, ..job };
             return Box::new(move || prepare::guarded_cell(cell, || fake(&job)));
         }
+        let job = self.with_edited_models(job, ctx.sim);
         let src = self.source(ctx);
         Box::new(move || prepare::guarded_cell(cell, || prepare::cell(&src, &job)))
     }
@@ -1922,6 +1957,10 @@ impl PhysState {
             if *holders > 1 {
                 continue;
             }
+            // A script moved it to another place: it has no collision here (#10949).
+            if self.moved_away(ctx, e.form_id) {
+                continue;
+            }
             self.ref_cell.insert(e.form_id, cell);
             self.bump_ref_cell_or_created();
             let shapes = e.shapes;
@@ -1945,6 +1984,7 @@ impl PhysState {
         }
         let n = ids.len();
         self.cells.insert(cell, LoadedCell { refs: ids, surface });
+        self.moved_in_due = true;
         let insert_ms = ms_since(t0);
         self.stats.times.add(&times);
         self.stats.times.insert += insert_ms;
@@ -1999,6 +2039,8 @@ impl PhysState {
                 return false;
             }
         };
+        // The model its base has now is no destruction model: built as the base's own.
+        let model = model.filter(|m| self.destruction_models.contains_key(&pl.form_id) || self.edited_model_of(ctx.sim, pl.form_id) != Some(m.as_str()));
         match model {
             Some(m) => {
                 self.built_models.insert(pl.form_id, m);
@@ -2050,6 +2092,7 @@ impl PhysState {
         #[cfg(test)]
         if let (Some(fake), Some(&cell)) = (self.fake, self.ref_cell.get(&r)) {
             let job = with_poses(Job { refs: vec![r], models: self.fake_models(), ..self.job(ctx.d, cell) }, ctx.sim);
+            let job = self.with_edited_models(job, ctx.sim);
             let Some(e) = fake(&job).refs.into_iter().find(|e| e.form_id == r) else { return false };
             let shapes = e.shapes;
             return self.apply(ctx, e.placement, |_| shapes.expect("made up with its placement"));
@@ -2067,7 +2110,7 @@ impl PhysState {
             p.scale = s;
         }
         times.records += ms_since(t);
-        let model = self.destruction_models.get(&r).cloned();
+        let model = self.destruction_models.get(&r).map(String::as_str).or_else(|| self.edited_model_of(ctx.sim, r)).map(str::to_string);
         let added = self.apply(ctx, pl, |pl| prepare::reference(&src, pl, model.as_deref(), &mut times));
         self.stats.times.add(&times);
         added
@@ -2079,6 +2122,7 @@ impl PhysState {
             debug!("physics cell {cell:?} no longer wanted before it was ready");
         }
         let Some(c) = self.cells.remove(&cell) else { return };
+        self.moved_in_due = true;
         self.forget_standing_near(cell);
         self.world.set_water(water_area(cell), None);
         if let PhysCell::Exterior(x, y) = cell {
@@ -2178,6 +2222,9 @@ impl PhysState {
             // taken away: asleep they hung there and held up the tribal who drops in].
             let woken = self.world.wake_ref(form_id);
             debug!("collision of {form_id:08X} restored{}", if woken > 0 { format!(": {woken} dynamic bodies awake") } else { String::new() });
+        } else if !self.ref_cell.contains_key(&form_id) {
+            // Moved into a loaded cell while it was disabled, and enabled only now (#10949).
+            self.moved_across(ctx, form_id);
         }
     }
 
@@ -2215,8 +2262,30 @@ impl PhysState {
     ///
     /// A created reference whose collision is not one dynamic body is left where it was
     /// [engineering choice: not met yet].
+    ///
+    /// A placed reference moved in from a cell that is not loaded gets its collision here,
+    /// one moved to another place loses it ([`Self::moved_across`], #10949).
     pub fn repose_ref(&mut self, ctx: &LoadCtx, id: u32, now: f64) {
+        // Asked first, of a followed body too: the host of a co-op game moves its items to
+        // another place as well.
+        if self.moved_across(ctx, id) {
+            return;
+        }
         let Some(s) = ctx.sim.world.peek(FormId(id)) else { return };
+        // A made item moved from one cell to another (#10902): out of the loaded cells its
+        // collision goes, and in from a cell that is not loaded it gets one, which there was
+        // none to build again from.
+        if FormId(id).is_dynamic() && !fnv_game::ai::is_actor_base(ctx.sim.world.forms, s.base) {
+            let cell = Some(s).filter(|s| dropped::present(s)).and_then(|s| dropped::phys_cell(ctx.d.index, self.worldspace, self.space, s)).filter(|c| self.cells.contains_key(c));
+            if cell != self.ref_cell.get(&id).copied() {
+                let had = self.has_collision(id);
+                self.sync_created(ctx, id, false);
+                if !had || !self.has_collision(id) {
+                    self.repose_pending.remove(&id);
+                    return;
+                }
+            }
+        }
         let single = match self.created.get(&id) {
             Some(cb) => cb.local.filter(|_| cb.dynamic).map(|l| (l, 1.0)),
             None => self.placed_dynamic.get(&id).map(|p| (p.local, p.scale)),
@@ -2262,6 +2331,107 @@ impl PhysState {
             return;
         }
         self.rebuild_moved(ctx, id, dist);
+    }
+
+    /// The CELL record of `cell` in the world played.
+    fn cell_form(&self, ctx: &LoadCtx, cell: PhysCell) -> Option<u32> {
+        match cell {
+            PhysCell::Interior(id) => Some(id),
+            PhysCell::Exterior(x, y) => ctx.d.index.worldspaces.get(&self.worldspace).and_then(|w| w.grid.get(&(x, y))).copied(),
+        }
+    }
+
+    /// Whether the simulation holds placed reference `id` in a cell of another place than
+    /// the one played (another interior, another worldspace). One whose cell is unknown is
+    /// taken to be here.
+    fn moved_away(&self, ctx: &LoadCtx, id: u32) -> bool {
+        let Some(s) = ctx.sim.world.peek(FormId(id)).filter(|_| !FormId(id).is_dynamic()) else { return false };
+        let home = ctx.sim.refs.get(FormId(id)).and_then(|p| p.cell);
+        // One a script brought here is away again once it is back home, too.
+        let here_as_its_own = self.ref_cell.get(&id).is_none_or(|&c| self.cell_form(ctx, c) == home.map(|h| h.0));
+        (s.cell != home || !here_as_its_own) && dropped::render_cell(ctx.d.index, s).is_some() && dropped::phys_cell(ctx.d.index, self.worldspace, self.space, s).is_none()
+    }
+
+    /// The loaded cell that placed reference `id` lies in, when a script brought it there
+    /// from a cell that is not loaded (#10949): it is in the world, no actor, and none of the
+    /// loaded cells' own references. In the exterior its square is the one it stands in.
+    fn moved_in(&self, ctx: &LoadCtx, id: u32) -> Option<PhysCell> {
+        if FormId(id).is_dynamic() || self.ref_cell.contains_key(&id) || !ctx.sim.present(id) {
+            return None;
+        }
+        ctx.sim.refs.get(FormId(id)).filter(|p| &p.sig == b"REFR")?;
+        let s = ctx.sim.world.peek(FormId(id))?;
+        dropped::phys_cell(ctx.d.index, self.worldspace, self.space, s).filter(|c| self.cells.contains_key(c))
+    }
+
+    /// A script moved placed reference `id` from one place to another: into a loaded cell
+    /// from one that is not, it is tracked in that cell as the cell's own are and gets its
+    /// collision, awake, so that it falls from where it was put; to another place, its
+    /// collision goes. Whether it was one of these.
+    fn moved_across(&mut self, ctx: &LoadCtx, id: u32) -> bool {
+        if self.ref_cell.contains_key(&id) {
+            if !self.moved_away(ctx, id) {
+                return false;
+            }
+            self.placed_dynamic.remove(&id);
+            self.doors.remove(&id);
+            self.animated.remove(&id);
+            self.drawn.remove(&id);
+            self.built_at.remove(&id);
+            self.repose_pending.remove(&id);
+            self.ref_cell.remove(&id);
+            self.ref_gravity_layers.remove(&id);
+            self.bump_ref_cell_or_created();
+            if self.world.remove_ref(id) {
+                info!("collision of 0x{id:08X} removed: a script moved it to another place");
+            }
+            return true;
+        }
+        let Some(cell) = self.moved_in(ctx, id) else { return false };
+        if self.admit(ctx, id, cell) {
+            self.world.wake_ref(id);
+        }
+        self.world.not_arrived(id);
+        true
+    }
+
+    /// Track placed reference `id` in loaded cell `cell`, whose own it is not, and give it
+    /// its collision. It holds the cell as one whose bounds reach over two squares does
+    /// (`held`), so the square it was placed in may load and unload beside this one.
+    /// Whether it has any.
+    fn admit(&mut self, ctx: &LoadCtx, id: u32, cell: PhysCell) -> bool {
+        if let Some(c) = self.cells.get_mut(&cell).filter(|c| !c.refs.contains(&id)) {
+            c.refs.push(id);
+            *self.held.entry(id).or_default() += 1;
+        }
+        self.ref_cell.insert(id, cell);
+        self.bump_ref_cell_or_created();
+        let added = self.add_ref(ctx, id);
+        if added {
+            info!("collision of 0x{id:08X} added in {cell:?}, where a script moved it from another cell");
+        }
+        added
+    }
+
+    /// After a cell came or went: the placed references lying in the loaded cells that came
+    /// from cells which are not loaded ([`Self::moved_in`]) get their collision, asleep where
+    /// they lay, as the cells' own do.
+    pub fn admit_moved(&mut self, ctx: &LoadCtx) {
+        if !std::mem::take(&mut self.moved_in_due) {
+            return;
+        }
+        let mut ids = Vec::new();
+        for &cell in self.cells.keys() {
+            if let Some(form) = self.cell_form(ctx, cell) {
+                ctx.sim.world.changed_in_cell(FormId(form), &mut ids);
+            }
+        }
+        ids.sort_unstable();
+        for id in ids {
+            if let Some(cell) = self.moved_in(ctx, id.0) {
+                self.admit(ctx, id.0, cell);
+            }
+        }
     }
 
     /// The pose reference `id`'s collision stands at: its one dynamic body's (placed or
@@ -2990,6 +3160,14 @@ impl PhysState {
         self.with_npc_character(id, first, |world, c| spots.iter().find_map(|&(i, s)| Some((i, world.character_way(c, from, s).ok()?))))
     }
 
+    /// [`PhysState::npc_reach`] from a place `from` where the body itself may not fit
+    /// ([`PhysWorld::character_way_out`]): the ground under one that lies against a wall.
+    pub fn npc_way_out(&mut self, id: u32, from: [f32; 3], spots: &[[f32; 3]]) -> Option<(usize, [f32; 3])> {
+        let spots: Vec<(usize, [f32; 3])> = spots.iter().copied().enumerate().filter(|(_, s)| self.ready_near(*s, NPC_SPOT_MARGIN)).collect();
+        let &(_, first) = spots.first()?;
+        self.with_npc_character(id, first, |world, c| spots.iter().find_map(|&(i, s)| Some((i, world.character_way_out(c, from, s)?))))
+    }
+
     /// [`PhysWorld::character_way`] for actor `id`'s character; `Err` with nothing in the way
     /// where the collision is not loaded or it has no character.
     pub fn npc_way(&mut self, id: u32, from: [f32; 3], to: [f32; 3]) -> Result<[f32; 3], Vec<fnv_phys::world::Owner>> {
@@ -3455,6 +3633,7 @@ impl PhysState {
             models: self.models.clone(),
             reach_by_world: self.reach_by_world.clone(),
             destruction_models: self.destruction_models.clone(),
+            base_models: self.base_models.clone(),
             sneak_bounding_box_fix: self.sneak_bounding_box_fix,
             #[cfg(test)]
             fake: self.fake,
@@ -3955,7 +4134,8 @@ fn ref_changed(
     }
     let moved: BTreeSet<u32> = repose.read().map(|m| m.form_id).collect();
     let staged = staged.0.as_deref_mut();
-    if ids.is_empty() && moved.is_empty() && phys.repose_pending.is_empty() && staged.as_ref().is_none_or(|s| s.repose_pending.is_empty()) {
+    let due = |p: &PhysState| p.moved_in_due || !p.repose_pending.is_empty();
+    if ids.is_empty() && moved.is_empty() && !due(&phys) && !staged.as_ref().is_some_and(|s| due(s)) {
         return;
     }
     let now = time.elapsed_secs_f64();
@@ -3969,6 +4149,7 @@ fn ref_changed(
         phys.repose_ref(&ctx, id, now);
     }
     phys.flush_reposes(&ctx, now);
+    phys.admit_moved(&ctx);
     // The staged place's too (seamless doors, #5771): the references its cells hold.
     if let Some(s) = staged {
         for id in ids {
@@ -3977,11 +4158,10 @@ fn ref_changed(
             }
         }
         for id in moved {
-            if s.holds(id) {
-                s.repose_ref(&ctx, id, now);
-            }
+            s.repose_ref(&ctx, id, now);
         }
         s.flush_reposes(&ctx, now);
+        s.admit_moved(&ctx);
     }
 }
 
@@ -3989,7 +4169,9 @@ fn ref_changed(
 /// `destroyed.rs` swaps the drawn model].
 const DESTRUCTION_LOOK_EVERY: f32 = 0.25;
 
-/// Destroyed references collide as their destruction model ([`PhysState::set_destruction_models`]).
+/// Destroyed references collide as their destruction model ([`PhysState::set_destruction_models`]),
+/// and collision built from now on is of the models scripts gave base forms
+/// ([`PhysState::base_models`]: two numbers compared while none changed).
 fn destruction_models(
     time: Res<Time>,
     mut wait: Local<f32>,
@@ -3999,12 +4181,23 @@ fn destruction_models(
     data: Option<Res<GameData>>,
     (mut phys, mut staged): (ResMut<PhysState>, ResMut<StagedPhys>),
 ) {
+    let game = script.as_deref().and_then(|s| s.rt.as_ref()).map(|rt| &rt.game);
+    if let Some(game) = game {
+        if phys.base_models.stale(game) {
+            phys.base_models.sync(game);
+        }
+        if staged.0.as_deref().is_some_and(|s| s.base_models.stale(game)) {
+            if let Some(s) = staged.0.as_deref_mut() {
+                s.base_models.sync(game);
+            }
+        }
+    }
     *wait -= time.delta_secs();
     if *wait > 0.0 {
         return;
     }
     *wait = DESTRUCTION_LOOK_EVERY;
-    let Some(game) = script.as_deref().and_then(|s| s.rt.as_ref()).map(|rt| &rt.game) else { return };
+    let Some(game) = game else { return };
     let want: HashMap<u32, String> = game.damaged_refs().filter_map(|r| game.destruction_model(r).map(|m| (r.0, m.to_string()))).collect();
     let ctx = LoadCtx { d: &d, sim: &sim, data: data.as_deref() };
     // The staged place's references too (seamless doors, #5771): its cells hold what door

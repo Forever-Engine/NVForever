@@ -948,7 +948,10 @@ site's shack (`coc SLNuclearTestShackINT`).
   to 42.9 over 5 samples as the rads add up; `radiation_text_value` 50 wide, then 49.
 - **The prompt** (the settler under the crosshair): `Info/justify_center_hotrect` moves
   from x 72 to 123 and from 176 to 74 wide (box, top and bottom with it; `button_text` x
-  84 to 33, 156 to 54 wide); `visible` 0 to 2 on the hotrect; the code-made children
+  84 to 33, 156 to 54 wide), so its middle stays at 160, where the name's is (§14.8): the
+  file's `x` is `_x` less half the width with `_x` 0 [documented: text_box.xml], and the
+  code sets `_x` to 160 [hypothesis: the trait; the places are observed] (#11194);
+  `visible` 0 to 2 on the hotrect; the code-made children
   `Info/*:1`-`*:4` change width (13 to 45, 14, 32, 14), `*:5` and `*:6` go visible 1 with
   alpha 0, `*:7` (y 2, 269 wide) visible 1. The prompt's sizes stay after it goes;
   `PCShortcutLabel` showed (visible 1, x -18 to -28) in the shack with nothing under the
@@ -1740,7 +1743,7 @@ width, height, alpha, visible, depth); hud_jip for the strings, §14.2]
   scenarios that quote the start line now expect `hand-built HUD hidden` with nothing
   after it.
 
-### 14.3 Script relocation of `HUDMainMenu/Info` and `ReticleCenter` (#6842)
+### 14.3 Script relocation of `HUDMainMenu/Info`, `ReticleCenter` and the other pieces (#6842)
 
 - [design] **Write-on-change layout traits**: `HUDMainMenu/Info` (and its `InfoWrap`
   wrapper when present) and `HUDMainMenu/ReticleCenter` seed their engine-owned `x`/`y`
@@ -1755,6 +1758,12 @@ width, height, alpha, visible, depth); hud_jip for the strings, §14.2]
   `JLMGrabShow.txt`], which toggles `HUDMainMenu/Info/visible` and
   `HUDMainMenu/InfoWrap/Info/visible`) therefore
   persist across steady frames while still updating on resolution or UI-scale changes.
+- [design] **The other pieces**: every piece with a place in §14's table but `Subtitles` is
+  written the same way, so a mod that moves one once keeps it there: Smooth Notifications moves
+  `Messages`, Modern Minimap `RadiationMeter` (its own read-out takes the meter's place)
+  [observed: the mods' files]. Only `Info`, `InfoWrap`, `ReticleCenter` and `Messages` are
+  seeded at build time: another piece moved before the HUD's first write gets its own place at
+  that write. That the original leaves a moved piece alone is [hypothesis].
 - [design] **Suppression of hand-built prompt and crosshair**: in `reticle::draw`, the
   hand-built crosshair prompt is suppressed whenever `hud_info_hide` sees `Info` or
   `InfoWrap` hidden (`visible == 0` while `HUDMainMenu` is visible, or `alpha <= 0`) or

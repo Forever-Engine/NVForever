@@ -407,6 +407,7 @@ mod shared_table_tests {
         // Persistent actors behind child-worldspace doors handed to the AI, off by default (#3052, #4286).
         ("child-world-door-handoff", "Gameplay"),
         ("menu-pause", "Gameplay"),
+        ("native-mcm", "Gameplay"),
         ("dialogue-goodbye-hint", "Gameplay"),
         ("reload-slows", "Gameplay"),
         ("localized-dt-dr", "Gameplay"),
@@ -488,6 +489,8 @@ mod shared_table_tests {
         ("subtitle-position", "Interface"),
         ("settings-view", "Interface"),
         ("location-load-screens", "Interface"),
+        ("loading-screen-fade", "Interface"),
+        ("loading-screen-brightness", "Interface"),
         ("head-tracking", "World"),
         ("foot-ik", "World"),
         // NPC diagonal movement (owner 2026-12-08, #6536).
@@ -582,6 +585,7 @@ mod shared_table_tests {
         ("distant-objects", "Graphics"),
         ("smooth-terrain", "Graphics"),
         ("decal-limit", "Graphics"),
+        ("near-dust", "Graphics"),
         ("light-shafts", "Graphics"),
         ("heat-haze", "Graphics"),
         ("desert-haze", "Graphics"),
@@ -708,7 +712,7 @@ mod shared_table_tests {
         no-caps-added subtitle-names compass-pips-danger neutral-foes-compass sneak-label-standing no-xp-meter-combat \
         no-limb-indicator skip-death-cam skip-death-cam-attack help-is-console heartbeat-fade heartbeat-fade-seconds \
         terminal-fade terminal-fade-seconds containers-show-ammo descriptive-marker-added no-grenade-indicator \
-        grenade-indicator-harmless grenade-indicator-destructibles keep-acting-notes hide-completed-quests \
+        grenade-indicator-harmless grenade-indicator-destructibles keep-acting-notes show-line-speaker hide-completed-quests \
         hide-marker-reputation no-show-quest-location hide-trait-ranks hide-quest-item-figures single-item-figures \
         mark-other-ammo show-fame-infamy take-all-confirm take-all-confirm-min repair-all-confirm repair-all-threshold \
         take-all-stays hide-equipped-barter hide-equipped-containers title-case-categories no-right-click-drop \
@@ -1037,6 +1041,7 @@ mod shared_table_tests {
         assert_eq!(at("caravan-tips"), "Display > Interface");
         assert_eq!(at("localized-dt-dr"), "Gameplay > Rules", "#3843");
         assert_eq!(at("location-load-screens"), "Display > Interface", "#3844");
+        assert_eq!(at("native-mcm"), "Display > Interface");
         assert_eq!(at("npc-weapon-mods"), "Gameplay > Rules", "#3876");
         assert_eq!(at("quantity-select-short-keys"), "Display > Interface", "#3799");
         assert_eq!(at("restart-prompt"), "Display > Interface", "#5091");

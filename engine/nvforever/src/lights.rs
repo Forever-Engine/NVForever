@@ -1510,6 +1510,7 @@ mod tests {
         use crate::emittance::EmittanceState;
         use crate::outfits::tests::{asset_fixture, asset_fixture_with, av_object, floats, nif, words, TestFiles};
         use nvf_play::dropped::{DroppedLight, DroppedRoot};
+        use nvf_play::script_draw::EditedModels;
         use std::time::Duration;
         use crate::world::{spawn_dormant, StreamStats, WorldData};
         use bevy::ecs::system::RunSystemOnce;
@@ -1817,16 +1818,36 @@ mod tests {
         /// The holder and light source of reference `r`, not enabled at the start of a game
         /// (`world.rs` `spawn_dormant`).
         fn spawn_not_enabled(app: &mut App, cell: Entity, r: u32) -> (Entity, Entity) {
+            spawn_not_enabled_with(app, cell, r, EditedModels::default())
+        }
+
+        /// [`spawn_not_enabled`] with the models scripts gave base forms.
+        fn spawn_not_enabled_with(app: &mut App, cell: Entity, r: u32, edits: EditedModels) -> (Entity, Entity) {
             app.world_mut()
                 .run_system_once(move |mut commands: Commands, world: Res<WorldData>, mut models: ModelCtx, mut emittance: ResMut<EmittanceState>| {
                     let p = placement(world.lo, world.schema, r).unwrap();
                     let mut stats = StreamStats::default();
-                    spawn_dormant(&mut commands, cell, &world, &p, r, Affine3A::IDENTITY, &mut models, &mut None, 1.0, &mut emittance, &mut stats, None);
+                    spawn_dormant(&mut commands, cell, &world, &p, r, Affine3A::IDENTITY, &mut models, &mut None, 1.0, &mut emittance, &edits, &mut stats, None);
                     assert_eq!(stats.lights_hidden, 1);
                 })
                 .unwrap();
             let holder = *app.world().get::<Children>(cell).unwrap().last().unwrap();
             (holder, app.world().get::<Children>(holder).unwrap()[0])
+        }
+
+        /// A light that starts disabled takes what its model says (here: the pulse) from the
+        /// model a script gave its form, as one that starts enabled does.
+        #[test]
+        fn a_light_not_enabled_follows_the_model_a_script_set() {
+            let (mut app, _files) = dimmer_app([0.25, 0.5, 0.75], None, true, [200; 4]);
+            for (edits, pulses) in [
+                (EditedModels::default(), true),
+                (EditedModels::new([(POINT, "bare.nif".to_string())].into()), false),
+            ] {
+                let cell = cell(&mut app);
+                let (_, source) = spawn_not_enabled_with(&mut app, cell, POINT_REF, edits);
+                assert_eq!(app.world().get::<ModelDimmerLight>(source).is_some(), pulses);
+            }
         }
 
         /// What Bevy's visibility propagation makes of an entity and its ancestors: the

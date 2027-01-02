@@ -35,6 +35,13 @@ pub(crate) fn field_override(g: &Game, form: FormId, sub: &str, path: &str) -> O
     })
 }
 
+/// The field of `DATA` that holds the health GetBaseHealth reads and SetObjectHealth
+/// changes, by the record's signature: an NPC's is its Base Health
+/// (`schemas/fnv/gameplay.json`), every other record's its Health.
+pub fn health_field(sig: Option<[u8; 4]>) -> &'static str {
+    if sig == Some(*b"NPC_") { "base_health" } else { "health" }
+}
+
 /// A record field of `form`: a number, a form or a string (`GameData::record_field`),
 /// or what a setter put there this session.
 pub fn record_value(g: &Game, form: FormId, sub: &str, path: &str) -> Option<XVal> {

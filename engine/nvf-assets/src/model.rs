@@ -1842,6 +1842,16 @@ impl ReadyKey {
         let key = model_key(&path, false, false, &swaps);
         Self { key, path, swaps }
     }
+
+    /// The model's normalised path.
+    pub fn path(&self) -> &str {
+        &self.path
+    }
+
+    /// The key of the model at `path` drawn with this one's textures.
+    pub fn with_path(&self, path: &str) -> Self {
+        Self::new(path, self.swaps.clone())
+    }
 }
 
 #[derive(SystemParam)]
