@@ -181,7 +181,7 @@ pub(in crate::app) fn download_files(dir: &Path) -> Vec<(String, u64)> {
     out
 }
 
-/// The file a mod's install record names: `from <file> · <when>` ([`scan::source_line`]).
+/// The file a mod's install record names: `from <file> · <when>` (built in `scan.rs`).
 pub(in crate::app) fn source_file(source: &str) -> Option<&str> {
     source.strip_prefix("from ")?.split(" · ").next()
 }

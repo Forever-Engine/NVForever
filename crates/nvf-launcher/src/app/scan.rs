@@ -681,6 +681,7 @@ fn read_folders_with_progress(home: &EngineHome, mods: &std::path::Path, names: 
 }
 
 /// A mod's install source as the table's tooltip shows it.
+#[cfg(test)]
 pub(super) fn source_line(home: &EngineHome, name: &str) -> Option<String> {
     let text = read_source_txt(home, name)?;
     source_line_from_text(&text)
