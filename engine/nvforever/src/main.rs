@@ -1599,11 +1599,16 @@ fn run_with_args(line: Vec<String>) -> AppExit {
     // Game hours per second: the sky's rate when it runs, else the NPCs' own.
     let rate = if sky_state.time_scale > 0.0 { sky_state.time_scale as f64 } else { args.npc_timescale.max(0.0) as f64 / 3600.0 };
     let resident_clock = args.start_clock(sky_state.hour, start_day, rate);
+    // The one table of the placed references: the residents look their actors up in it and
+    // the simulation plays over it (`nvf_play::sim::PlacedTable`).
+    let mut placed: Option<&'static fnv_sim::RefTable> = None;
     let mut residents = if npc_packages.is_empty() {
         None
     } else {
         let t0 = std::time::Instant::now();
-        let built = match residents::Residents::build(&world, &npc_packages, resident_clock, args.npc_speed, args.play) {
+        let refs: &'static fnv_sim::RefTable = Box::leak(Box::new(fnv_sim::RefTable::from_index(world.lo, world.schema, world.index)));
+        placed = Some(refs);
+        let built = match residents::Residents::build_with_refs(&world, &npc_packages, resident_clock, args.npc_speed, args.play, refs) {
             Ok(mut r) => {
                 r.set_keep_apart(!args.actors_pass_through);
                 Some(r)
@@ -2047,8 +2052,11 @@ fn run_with_args(line: Vec<String>) -> AppExit {
     // Bevy's GPU occlusion culling: the Graphics row Occlusion culling, read at the start
     // (the test aid NVF_OCCLUSION_CULLING overrides it).
     .add_plugins(gpu_occlusion::GpuOcclusionPlugin { read_ini: play_settings || benchmark_reads_ini })
-    // The driver's pipeline cache kept on disk (pipeline_disk_cache.rs).
-    .add_plugins(pipeline_disk_cache::PipelineDiskCachePlugin)
+    // The driver's pipeline cache kept on disk (pipeline_disk_cache.rs). An old run seen to
+    // have ended is not named: a mark it left is a crash.
+    .add_plugins(pipeline_disk_cache::PipelineDiskCachePlugin {
+        old_run: args.handoff.as_deref().and_then(handoff::old_pid).filter(|_| !handoff::old_run_ended()),
+    })
     // Lights clustered on the CPU, Bevy's own fallback: its GPU clustering made about six
     // new GPU buffers a frame (10,235 in 30 s at night against 4,060 on the CPU), GPU
     // memory made and freed every frame behind the night stalls (#897; wgpu trace,
@@ -2369,6 +2377,9 @@ fn run_with_args(line: Vec<String>) -> AppExit {
                 cosave_ignored: save.report.cosave_ignored,
             })
         }));
+        if let Some(refs) = placed {
+            app.insert_resource(nvf_play::sim::PlacedTable(refs));
+        }
         install_play_plugins(&mut app, data)
             .add_plugins(nvf_minigames::MinigamesPlugin)
             .add_plugins(nvf_play_photo::PlayPhotoPlugin)

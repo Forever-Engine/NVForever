@@ -443,6 +443,23 @@ The [Android settings supplement](settings-reference-android.md) covers the mobi
   Scale Explosion Shake sizes that shake).
 - Registered in `engine/nvf-play/src/shake.rs`
 
+### `head-bob-walk`: Walking head bob
+
+- On the page: Strength of first-person head bobbing while walking or running (0% off, 100%
+  default, up to 200%). Needs Camera Motion.
+- A slider: 0% to 200% in steps of 10%; 100% by default. Greyed while Global Toggle or
+  Camera Motion (NVF Features) is off.
+- Registered in `engine/nvforever/src/platform_rows.rs`
+
+### `head-bob-sprint`: Sprinting head bob
+
+- On the page: Strength of first-person head bobbing while sprinting (0% off, 100% default,
+  up to 200%). Needs Camera Motion and Sprint.
+- A slider: 0% to 200% in steps of 10%; 100% by default. Scales both the sprinting stride bob
+  and sprinting side camera roll. Greyed while Global Toggle, Camera Motion or Sprint (NVF
+  Features) is off.
+- Registered in `engine/nvforever/src/platform_rows.rs`
+
 ## Gameplay › Dialogue
 
 ### `dialogue-zoom`: Close In on the Speaker
@@ -1931,6 +1948,18 @@ The combat controls are the tab's own rows (above); after Block stands how aimin
 - More: docs/design/graphics-enhanced.md §3.17
 - Registered in `engine/nvforever/src/platform_rows.rs`
 
+### `light-shadows-interior-only`: ALCS interior only
+
+- On the page: On: ALCS casts shadows from lamps, fires and spot lights only indoors,
+  skipping ALCS outdoors for higher frame rate. Off: ALCS casts indoors and outdoors.
+- In full: When ALCS (`light-shadows`) is set to Performance or Quality, turning this on
+  limits ALCS shadow casting, soft edges, contact shadows and caster-grid work to interior
+  cells (`sky::indoors`) and releases active ALCS shadow casters outdoors, saving frame time
+  in exteriors while keeping interior lamp shadows active. Off (the default) keeps ALCS
+  active both indoors and outdoors. Sun and flashlight shadows are unchanged. Greyed while
+  ALCS (experimental) is Off. No quality preset sets this row.
+- Registered in `engine/nvforever/src/platform_rows.rs`
+
 ## Graphics › Lighting and Effects
 
 ### `ambient-occlusion`: Ambient occlusion
@@ -2969,7 +2998,7 @@ Gameplay, Progression and Social tabs (the pause menu's Lobby entry, between Co-
   (docs/design/player-body.md §1.4a.4).
 - Command-line switches: `--sprint`, `--no-sprint`
 - INI-only `[Settings]` tuning keys in `NVForever.ini` (all default to the values above and survive Settings menu saves; `NVF_SPRINT_SPEED` and `NVF_SPRINT_AP_PER_SECOND` environment variables override when set):
-  - `sprint-speed`: base sprint speed multiplier (`1.0`–`3.0`, default `1.45`).
+  - `sprint-speed`: base sprint speed multiplier (`1.0`–`3.0`, default `1.45`; scaled by the in-game `sprint-speed-scale` slider under Tweaks › Movement and Jumping).
   - `sprint-agility-bonus`: percentage points added per Agility point above 5 and subtracted per point below 5 (`0`–`15`, default `0`; effective speed never drops below `1.0`).
   - `sprint-ap-cost`: Action Points spent per second (`0`–`1000`, default `10`; `0` for free sprinting).
   - `sprint-min-ap`: minimum Action Points required to start sprinting when AP drain applies (`0`–`500`, default `0`).
@@ -3278,6 +3307,14 @@ Gameplay, Progression and Social tabs (the pause menu's Lobby entry, between Co-
 - On the page: Quick Loot lists each item's value divided by its weight.
 - Greyed while Quick Loot is off. Off by default.
 - Registered in `engine/nvf-play/src/quick_loot.rs`
+
+## Tweaks › Movement and Jumping
+
+### `sprint-speed-scale`: Sprint speed
+
+- On the page: Scales sprint speed from 70% (30% slower) to 100% (default 1.45x run speed); never slows sprint below run speed.
+- In full: Under the Gameplay group in Tweaks. A slider from 70% (30% slower, 1.015x run speed at default) to 100% (default 1.45x run speed) in steps of 1%; 100% by default. Scales the configured base sprint speed (`sprint-speed` INI key, default `1.45`) before Agility bonus and clamps the result to at least `1.0x` run speed. Greyed while Sprint or the Global Toggle is off.
+- Registered in `engine/nvf-play/src/sprint.rs`
 
 ## Tweaks › Prompts and Subtitles
 
