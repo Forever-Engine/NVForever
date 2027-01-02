@@ -100,6 +100,11 @@ not take the player: a vault door "activated elsewhere") tries the door's switch
 names the door), a talking activator beside it, any other scripted activator beside it, a terminal entry
 that names the door, then another way round (a load door that is not locked but turns the player away too: Paradise Falls' sewer grate).
 
+In the range of a radio or speaker that sets the collar counting (Dead Money) and that nobody
+can switch off, the pilot waits 1 s at a door that stays shut instead of 8, and after 5 s in the
+range, 3 of them standing still, goes back the way it came to the last place where nothing
+beeped (#5176). The collar leaves some 20 s with Christine along, 10 alone.
+
 [design, #5319] A message box stays open for a button press or dismissal within
 the next 24 actions if only time advances, frame waits, notes, or quest and reference
 reads intervene. Menu reads for the message box use the regular 24-action menu

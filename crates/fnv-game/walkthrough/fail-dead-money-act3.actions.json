@@ -30,6 +30,8 @@
   "actions": [
     {"op": "note", "text": "The first part is the Dead Money heist chain's own (dead-money-heist.actions.json); this branch kills Dog in the kitchen instead of the deal (Put the Beast Down 60) and Christine in the suites (Last Luxuries 30). It ends there: Heist of the Centuries needs all three Act 3 quests done."},
     {"op": "note", "text": "Placed in NVDLC01Lobby as the heist chain is (given): part 1's knockout leaves the player there; without it the pilot started from wherever the campaign left the player and walked the companions' MoveTos from the Mojave (round 15: steps 1-3 timed out, 240 s each [observed: pilot log]). Dean, Christine and Dog reach their wings by NVDLC01MQ02 stage 50's script (MoveTo), not by a walk: their packages for those markers apply only once they are in NVDLC01Suites / NVDLC01Restaurant [observed: round 12 triage]. Done as the script does them."},
+    {"op": "note", "text": "The place given lies in the lobby's knockout trigger (SCPT 0x0100ADBB), so its scene plays again in the game: some 16 s, at whose end the player's package (0x0100ADBC, lying on the floor) is taken off. It runs only while the lobby is loaded. A player who left before kept lying for good, eyes at the floor, and Dean could not see them from the scaffold (#5176) [observed: pilot log]. Waited out here."},
+    {"op": "advance_seconds", "seconds": 20},
     {"op": "call", "line": "NVDLC01DeanREF.MoveTo NVDLC01DeanTheaterScaffMarker", "label": "script: NVDLC01MQ02 stage 50"},
     {"op": "call", "line": "NVDLC01ChristineRef.MoveTo NVDLC01ChristineSuitesMarker", "label": "script: NVDLC01MQ02 stage 50"},
     {"op": "call", "line": "NVDLC01DogREF.MoveTo NVDLC01DogKitchenMarker", "label": "script: NVDLC01MQ02 stage 50"},
