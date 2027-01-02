@@ -825,7 +825,9 @@ froxel grids with exponential slices; our own form and code.]
   interleaved gradient noise is made to be followed by a 3 x 3 filter [documented: Jimenez 2014],
   and without one the dither showed as a fixed screen-door pattern in the rays where the sun
   grazes, amplified by the ray contrast [hypothesis: judged by eye in a play test, 2026-11-20; stills of
-  later builds of that day did not show it, with the filter off or on].
+  later builds of that day did not show it, with the filter off or on]. Under Physical lighting
+  the same filter runs over the lamp glow's and ground haze's volume too (#11001,
+  graphics-enhanced.md "Volumetric light in linear light").
 - **Pass order.** Three `Core3d` render systems, chained, after `Core3dSystems::MainPass` and
   before `Core3dSystems::EarlyPostProcess`: the grid pass (compute, span `nvf_medium_air`, one
   or four invocations per column, "The walk" above), the filter

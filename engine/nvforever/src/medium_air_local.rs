@@ -10,13 +10,13 @@
 //! IEC 61966-2-1 `srgb_to_linear_hdr * 1.10` transform from `lights/display_shader.rs`,
 //! ranks them by visual weight, and packs the top [`MAX_AIR_LOCAL_LIGHTS`] into a uniform
 //! buffer. In `Core3d`, [`air_local_pass`] integrates them into a companion `Rgba16Float`
-//! 3D froxel volume that `medium_air_compose.wesl` adds in linear HDR before bloom and
-//! tonemapping.
+//! 3D froxel volume, smooths its dither with the grid's own filter (`FILTER`, on by default;
+//! #11001), and `medium_air_compose.wesl` adds it in linear HDR before bloom and tonemapping.
 
 use crate::fly::FlyCam;
 use crate::medium_air::AirGrid;
 use crate::medium_air_demand::{AirStrengthSetting, AirWanted};
-use crate::medium_air_grid::{AirCamera, AirGpuUniform, AirState, AirViewGpu, AIR_FORMAT, AIR_USAGES};
+use crate::medium_air_grid::{dispatch_filter, filter_group, make_volume, AirCamera, AirGpuUniform, AirState, AirViewGpu, FilterGroup, AIR_FORMAT};
 use crate::place_layers::{PlaceSlots, Slot};
 use bevy::prelude::*;
 use bevy::render::diagnostic::RecordDiagnostics;
@@ -487,6 +487,29 @@ pub(crate) fn collect_air_local_lights(
     out.uniform = uniform;
 }
 
+/// The companion volume of a grid: the one [`air_local_pass`] writes and, with `FILTER` on, a
+/// second the filter writes from it (as medium_air_grid.rs `AirViewGpu` holds the grid's pair).
+struct LocalVolume {
+    grid: AirGrid,
+    /// Kept so the views stay valid.
+    _textures: (Texture, Option<Texture>),
+    raw: TextureView,
+    filtered: Option<TextureView>,
+}
+
+impl LocalVolume {
+    fn new(device: &RenderDevice, grid: AirGrid, filter: bool) -> Self {
+        let (texture, raw) = make_volume(device, &grid, "medium_air_local_volume");
+        let (second, filtered) = filter.then(|| make_volume(device, &grid, "medium_air_local_volume_filtered")).unzip();
+        Self { grid, _textures: (texture, second), raw, filtered }
+    }
+
+    /// The view the composite reads: the filtered volume's with `FILTER` on.
+    fn composed(&self) -> &TextureView {
+        self.filtered.as_ref().unwrap_or(&self.raw)
+    }
+}
+
 /// Render-world state for the companion local-light froxel volume and compute pipeline.
 #[derive(Resource, Default)]
 pub(crate) struct AirLocalGpuState {
@@ -496,10 +519,12 @@ pub(crate) struct AirLocalGpuState {
     uniform_buf: Option<UniformBuffer<AirLocalLightsUniform>>,
     pipeline: Option<CachedComputePipelineId>,
     layout: Option<BindGroupLayoutDescriptor>,
-    volume: Option<(AirGrid, Texture, TextureView)>,
+    volume: Option<LocalVolume>,
+    filter_group: FilterGroup,
     fallback: Option<(Texture, TextureView)>,
     compose_group: Option<(TextureViewId, BindGroup)>,
     pub(crate) drawn: bool,
+    told_drawn: bool,
     told_failed: bool,
 }
 
@@ -510,9 +535,11 @@ impl AirLocalGpuState {
         self.haze_active = false;
         self.uniform_buf = None;
         self.volume = None;
+        self.filter_group = None;
         self.fallback = None;
         self.compose_group = None;
         self.drawn = false;
+        self.told_drawn = false;
         self.told_failed = false;
     }
 
@@ -552,7 +579,7 @@ impl AirLocalGpuState {
         layout: &bevy::render::render_resource::BindGroupLayout,
     ) -> BindGroup {
         let view_id = if self.drawn {
-            self.volume.as_ref().map(|(_, _, v)| v.id())
+            self.volume.as_ref().map(|v| v.composed().id())
         } else {
             None
         };
@@ -566,8 +593,8 @@ impl AirLocalGpuState {
             }
         }
         let view: &TextureView = if self.drawn {
-            if let Some((_, _, v)) = &self.volume {
-                v
+            if let Some(v) = &self.volume {
+                v.composed()
             } else {
                 self.fallback_view(device, queue)
             }
@@ -649,20 +676,12 @@ pub(crate) fn prepare_air_local(
         }));
         state.layout = Some(layout);
     }
-    let need_alloc = state.volume.as_ref().is_none_or(|(g, _, _)| *g != gpu.grid);
+    // `FILTER` as the grid has it this frame.
+    let filter = gpu.filter_target.is_some();
+    let need_alloc = state.volume.as_ref().is_none_or(|v| v.grid != gpu.grid || v.filtered.is_some() != filter);
     if need_alloc {
-        let texture = device.create_texture(&TextureDescriptor {
-            label: Some("medium_air_local_volume"),
-            size: Extent3d { width: gpu.grid.nx, height: gpu.grid.ny, depth_or_array_layers: gpu.grid.nz },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: TextureDimension::D3,
-            format: AIR_FORMAT,
-            usage: AIR_USAGES,
-            view_formats: &[],
-        });
-        let view = texture.create_view(&TextureViewDescriptor::default());
-        state.volume = Some((gpu.grid, texture, view));
+        state.volume = Some(LocalVolume::new(&device, gpu.grid, filter));
+        state.filter_group = None;
         state.compose_group = None;
     }
     let data = state.uniform_data;
@@ -676,11 +695,14 @@ pub(crate) fn prepare_air_local(
 }
 
 /// Core3d compute pass: integrates up to 32 local lights plus ground-hugging Mojave dust &
-/// dawn/dusk valley/water mist into the companion froxel volume.
+/// dawn/dusk valley/water mist into the companion froxel volume, then with `FILTER` on smooths
+/// it into the one the composite reads: the samples are dithered per column by the grid's
+/// interleaved gradient noise, which showed as a fixed pattern of dots without the filter
+/// (#11001). Not drawn while the filter's pipeline compiles, as the grid's.
 pub(crate) fn air_local_pass(
     view: ViewQuery<&AirViewGpu>,
     mut state: ResMut<AirLocalGpuState>,
-    air_state: Res<AirState>,
+    mut air_state: ResMut<AirState>,
     cache: Res<PipelineCache>,
     device: Res<RenderDevice>,
     mut ctx: RenderContext,
@@ -690,6 +712,7 @@ pub(crate) fn air_local_pass(
         return;
     }
     let gpu = view.into_inner();
+    let state = &mut *state;
     let Some(id) = state.pipeline else { return };
     let pipeline = match cache.get_compute_pipeline_state(id) {
         CachedPipelineState::Ok(_) => cache.get_compute_pipeline(id),
@@ -703,12 +726,19 @@ pub(crate) fn air_local_pass(
         }
         _ => return,
     };
+    let filter = match state.volume.as_ref().and_then(|v| v.filtered.as_ref()) {
+        Some(target) => {
+            let Some((pipeline, layout)) = air_state.filter_ready(&cache) else { return };
+            Some((target, pipeline, layout))
+        }
+        None => None,
+    };
     let (
         Some(pipeline),
         Some(layout_desc),
         Some(air_uniform),
         Some(local_uniform),
-        Some((_, _, vol_view)),
+        Some(volume),
         Some(terrain_view),
         Some(cloud_view),
         Some(cloud_sampler),
@@ -728,7 +758,7 @@ pub(crate) fn air_local_pass(
     let group = device.create_bind_group(
         "medium_air_local_bind_group",
         &layout,
-        &BindGroupEntries::sequential((air_uniform, local_uniform, vol_view, terrain_view, cloud_view, cloud_sampler)),
+        &BindGroupEntries::sequential((air_uniform, local_uniform, &volume.raw, terrain_view, cloud_view, cloud_sampler)),
     );
     let diagnostics = ctx.diagnostic_recorder();
     let diagnostics = diagnostics.as_deref();
@@ -740,6 +770,15 @@ pub(crate) fn air_local_pass(
         pass.dispatch_workgroups(gpu.grid.nx.div_ceil(8), gpu.grid.ny.div_ceil(8), 1);
     }
     span.end(ctx.command_encoder());
+    let filtered = filter.is_some();
+    if let Some((target, pipeline, layout)) = filter {
+        let group = filter_group(&mut state.filter_group, &device, &layout, &volume.raw, target);
+        dispatch_filter(&mut ctx, pipeline, group, &gpu.grid, "nvf_medium_air_local_filter");
+    }
+    if !state.told_drawn {
+        state.told_drawn = true;
+        info!("volumetric medium: light in the air: lamp glow and ground haze drawn (filter {})", if filtered { "3x3" } else { "off" });
+    }
     state.drawn = true;
 }
 
@@ -799,6 +838,93 @@ mod tests {
         // Spot light encodes outer and inner cosines cleanly with inner_cos > outer_cos.
         let sp = consider_light((cam_pos, cam_fwd), Vec3::new(0.0, 100.0, -300.0), Color::WHITE, intensity, 500.0, Some((Vec3::NEG_Y, 0.6, 0.3)), unit, false).expect("spot light kept");
         assert!(sp.packed.dir_outer.w > 0.5 && sp.packed.spot.x > sp.packed.dir_outer.w);
+    }
+
+    /// #11001: each column's samples are moved along its ray by the column's dither, so beside a
+    /// lamp the glow carried the noise as a fixed pattern of dots. Sampled as the shader does it
+    /// now and put through the grid's filter, less than a hundredth of the glow is pattern, right
+    /// beside a lamp as well, and the filter leaves the glow itself as it was.
+    #[test]
+    fn a_lamps_glow_shows_no_dither() {
+        use crate::medium_air::{froxel_ndc, view_ray};
+        use crate::medium_air_grid::tests::{filter_mirror, ign_mirror};
+        let shader = LOCAL_WGSL.replace("\r\n", "\n");
+        for line in [
+            "return clamp(u32(ceil(ds_slice / max(nearest, 1.0))), 1u, AIR_LOCAL_MAX_PAIRS);",
+            "return (f32(s) + 0.5 + (o - 0.5) * sign) / f32(samples);",
+            "const AIR_LOCAL_MAX_PAIRS: u32 = 4u;",
+            "let samples = 2u * air_local_pairs(ds_slice, nearest);",
+        ] {
+            assert!(shader.contains(line), "the mirror below follows the shader: {line}");
+        }
+        let grid = AirGrid::for_view(16.0 / 9.0, None, None);
+        let curve = grid.curve();
+        let radius = INDOOR_VOLUMETRIC_RADIUS;
+        // `air_local`'s walk of one column for one lamp in clear air, dithered by `o0`.
+        let glow = |lamp: Vec3, x: i32, y: i32, o0: f32| -> f32 {
+            let ray = view_ray(froxel_ndc(&grid, x as f32 + 0.5, y as f32 + 0.5), 1.0, 16.0 / 9.0);
+            let (len, dir) = (ray.length(), ray.normalize());
+            let mut sum = 0.0;
+            for k in 0..grid.nz {
+                let (t0, t1) = (curve.depth_at(k as f32) * len, curve.depth_at(k as f32 + 1.0) * len);
+                let nearest = (lamp - dir * lamp.dot(dir).clamp(t0, t1)).length();
+                if nearest >= radius {
+                    continue;
+                }
+                let samples = 2 * (((t1 - t0) / nearest.max(1.0)).ceil() as u32).clamp(1, 4);
+                for s in 0..samples {
+                    let sign = if s % 2 == 1 { -1.0 } else { 1.0 };
+                    let at = (s as f32 + 0.5 + (o0 - 0.5) * sign) / samples as f32;
+                    let to_l = lamp - dir * (t0 + (t1 - t0) * at);
+                    let d2 = to_l.length_squared();
+                    let u = d2 / (radius * radius);
+                    if u < 1.0 {
+                        let g = 0.68f32;
+                        let d = (1.0 + g * g - 2.0 * g * dir.dot(to_l / d2.max(1.0).sqrt())).max(0.03);
+                        let phase = 0.20 + 0.80 * ((1.0 - g * g) / (d * d.sqrt())).min(4.5);
+                        sum += (1.0 - u) * (1.0 - u) * (0.14 / (u.max(0.012) + 0.045)) * phase * (t1 - t0) / samples as f32 / radius;
+                    }
+                }
+            }
+            sum
+        };
+        // The columns looked at, a little right of the picture's middle, where the lamp is.
+        let (x0, y0, nx, ny) = (80, 34, 40, 20);
+        for ahead in [30.0, 60.0, 150.0, 400.0f32] {
+            let lamp = Vec3::new(0.27 * ahead, 0.0, -ahead);
+            let field = |o: &dyn Fn(i32, i32) -> f32| -> Vec<f32> { (0..nx * ny).map(|i| glow(lamp, x0 + i % nx, y0 + i / nx, o(x0 + i % nx, y0 + i / nx))).collect() };
+            // Without a dither: the mean over offsets spread evenly through [0, 1).
+            let mut smooth = vec![0.0f32; (nx * ny) as usize];
+            for step in 0..8 {
+                for (sum, v) in smooth.iter_mut().zip(field(&|_, _| (step as f32 + 0.5) / 8.0)) {
+                    *sum += v / 8.0;
+                }
+            }
+            let dithered = field(&|x, y| ign_mirror(Vec2::new(x as f32, y as f32)));
+            let filtered = |from: &[f32]| -> Vec<f32> { (0..nx * ny).map(|i| filter_mirror(&|x, y| Vec3::splat(from[(y * nx + x) as usize]), nx, ny, i % nx, i / nx).x).collect() };
+            // How far two fields are apart, as a share of the glow (root mean square).
+            let apart = |a: &[f32], b: &[f32]| (a.iter().zip(b).map(|(a, b)| (a - b).powi(2)).sum::<f32>() / a.len() as f32).sqrt() / (smooth.iter().sum::<f32>() / smooth.len() as f32);
+            let (raw, left) = (apart(&dithered, &smooth), apart(&filtered(&dithered), &filtered(&smooth)));
+            assert!(left < 0.01, "a lamp {ahead} units ahead: {left} of its glow is pattern");
+            assert!(left < raw / 2.0, "a lamp {ahead} units ahead: the filter leaves {left} of {raw}");
+            let shape = apart(&filtered(&smooth), &smooth);
+            assert!(shape < 0.02, "a lamp {ahead} units ahead: the glow keeps its shape ({shape})");
+        }
+    }
+
+    /// #11001: with `FILTER` on the composite reads the filtered volume, never the dithered one;
+    /// with it off there is one volume.
+    #[test]
+    fn the_composite_reads_the_filtered_glow() {
+        let (device, _queue) = wgpu::Device::noop(&wgpu::DeviceDescriptor::default());
+        let device = RenderDevice::from(device);
+        let grid = AirGrid::for_view(16.0 / 9.0, None, None);
+        let on = LocalVolume::new(&device, grid, true);
+        assert_ne!(on.composed().id(), on.raw.id());
+        assert_eq!(Some(on.composed().id()), on.filtered.as_ref().map(|v| v.id()));
+        let off = LocalVolume::new(&device, grid, false);
+        assert!(off.filtered.is_none());
+        assert_eq!(off.composed().id(), off.raw.id());
     }
 
     #[test]

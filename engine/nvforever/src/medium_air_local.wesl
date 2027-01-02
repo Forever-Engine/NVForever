@@ -82,6 +82,7 @@ struct AirLocalLights {
 
 const AIR_LOCAL_HDR_MAX: f32 = 60000.0;
 const AIR_LOCAL_MIE_G: f32 = 0.68;
+const AIR_LOCAL_MAX_PAIRS: u32 = 4u;
 const HAZE_MIN_TRANS: f32 = 0.45;
 const INVALID_HEIGHT_CUTOFF: f32 = -1.0e18;
 const TERRAIN_NO_SHADOW_CUTOFF: f32 = -60000.0;
@@ -98,6 +99,22 @@ fn air_local_depth_at(c: f32) -> f32 {
 
 fn air_local_ign(p: vec2<f32>) -> f32 {
     return fract(52.9829189 * fract(dot(p, vec2<f32>(0.06711056, 0.00583715))));
+}
+
+// Pairs of samples a lamp gets in a slice `ds_slice` thick that passes it at `nearest`: one, and
+// more where the slice is thicker than the lamp is near (the first slices are 50 units and
+// more), up to AIR_LOCAL_MAX_PAIRS [design, #11001].
+fn air_local_pairs(ds_slice: f32, nearest: f32) -> u32 {
+    return clamp(u32(ceil(ds_slice / max(nearest, 1.0))), 1u, AIR_LOCAL_MAX_PAIRS);
+}
+
+// Sample s of `samples` (even) as a fraction of its slice: stratified, and moved off its
+// stratum's middle by the column's dither in alternating directions, as medium_air_grid.wesl
+// `air_sample_depth`. The samples' mean is the slice's middle whatever the dither, so the light
+// along the slice is not read too near in one column and too far in the next (#11001).
+fn air_local_sample(s: u32, samples: u32, o: f32) -> f32 {
+    let sign = select(1.0, -1.0, (s & 1u) == 1u);
+    return (f32(s) + 0.5 + (o - 0.5) * sign) / f32(samples);
 }
 
 fn air_local_phase(cos_a: f32) -> f32 {
@@ -244,7 +261,6 @@ fn air_local(@builtin(global_invocation_id) id: vec3<u32>) {
     for (var k = 0u; k < nz; k += 1u) {
         let z1 = air_local_depth_at(f32(k) + 1.0);
         let ds_slice = (z1 - z0) * ray_len;
-        let ds = 0.5 * ds_slice;
 
         // 1. Ground-hugging Mojave dust & dawn/dusk valley/water mist (1 stratified tap/slice).
         if haze_on && ds_slice > 0.0 && z0 * ray_len < haze_max_dist {
@@ -323,17 +339,25 @@ fn air_local(@builtin(global_invocation_id) id: vec3<u32>) {
             }
         }
 
-        // 2. Near-field local point/spot lamp halos (2 IGN-stratified sub-samples/slice).
-        if active_mask != 0u && ds > 0.0 && z0 * ray_len < max_local_dist {
-            for (var s = 0u; s < 2u; s += 1u) {
-                let z = mix(z0, z1, (f32(s) + o0) * 0.5);
-                let p = origin + ray_world * z;
-                var mask = active_mask;
-                while mask != 0u {
-                    let li = countTrailingZeros(mask);
-                    mask &= mask - 1u;
-                    let l = local_lights.lights[li];
-                    let to_l = l.pos_inv_r2.xyz - p;
+        // 2. Near-field local point/spot lamp halos (`air_local_pairs` pairs of samples a lamp and
+        //    slice). A lamp whose halo does not reach this slice of the ray adds nothing.
+        if active_mask != 0u && ds_slice > 0.0 && z0 * ray_len < max_local_dist {
+            let t0 = z0 * ray_len;
+            let t1 = z1 * ray_len;
+            var mask = active_mask;
+            while mask != 0u {
+                let li = countTrailingZeros(mask);
+                mask &= mask - 1u;
+                let l = local_lights.lights[li];
+                let from_eye = l.pos_inv_r2.xyz - origin;
+                let nearest = length(from_eye - ray_dir * clamp(dot(from_eye, ray_dir), t0, t1));
+                if nearest >= l.color_range.w {
+                    continue;
+                }
+                let samples = 2u * air_local_pairs(ds_slice, nearest);
+                let ds_norm = ds_slice / f32(samples) / max(l.color_range.w, 120.0);
+                for (var s = 0u; s < samples; s += 1u) {
+                    let to_l = from_eye - ray_dir * mix(t0, t1, air_local_sample(s, samples, o0));
                     let d2 = dot(to_l, to_l);
                     let u = d2 * l.pos_inv_r2.w;
                     if u < 1.0 {
@@ -347,7 +371,6 @@ fn air_local(@builtin(global_invocation_id) id: vec3<u32>) {
                         }
                         if cone > 0.0 {
                             let phase = air_local_phase(dot(ray_dir, l_dir_pt));
-                            let ds_norm = ds / max(l.color_range.w, 120.0);
                             accum += l.color_range.rgb * (trans * atten * cone * phase * sigma_s * local_boost * ds_norm);
                         }
                     }
