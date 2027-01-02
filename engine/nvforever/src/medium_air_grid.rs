@@ -701,16 +701,19 @@ fn air_in_use(wanted: Option<Res<AirWanted>>, gate: Res<AirGate>, marked: Query<
     wanted.is_some_and(|w| w.0) || gate.is_open() || !marked.is_empty()
 }
 
-/// Track uninterrupted dwell in the same interior cell, independently of water.
+/// Track uninterrupted dwell in the same interior cell, independently of water, since the entry
+/// or the last frame a lamp was in view: the lamps' glow (medium_air_local.rs) is drawn from the
+/// same volumes (#11100).
 #[derive(Default)]
 pub(crate) struct InteriorDwell(Option<(u32, f64)>);
 
 impl InteriorDwell {
-    fn release_ready(&mut self, cell: Option<u32>, now: f64) -> bool {
-        // [design, #5052] Keep the volumes through short interior visits.
+    fn release_ready(&mut self, cell: Option<u32>, lamps: bool, now: f64) -> bool {
+        // [design, #5052] Keep the volumes through short interior visits, and [design, #11100]
+        // through a short look away from the lamps.
         const RELEASE_AFTER: f64 = 3.0;
-        self.0 = cell.map(|id| self.0.filter(|(prior, _)| *prior == id).unwrap_or((id, now)));
-        self.0.is_some_and(|(_, entered)| now - entered >= RELEASE_AFTER)
+        self.0 = cell.map(|id| self.0.filter(|(prior, _)| *prior == id && !lamps).unwrap_or((id, now)));
+        self.0.is_some_and(|(_, since)| now - since >= RELEASE_AFTER)
     }
 }
 
@@ -720,12 +723,13 @@ impl InteriorDwell {
 pub(crate) fn follow_air(
     mut commands: Commands,
     (wanted, gate): (Option<Res<AirWanted>>, Res<AirGate>),
-    (sky, submerged, streamer, loc, time): (
+    (sky, submerged, streamer, loc, time, lamps): (
         Option<Res<crate::sky::SkyState>>,
         Option<Res<crate::underwater::CameraSubmerged>>,
         Option<Res<crate::world::Streamer>>,
         Option<Res<nvf_play::Location>>,
         Option<Res<Time<Real>>>,
+        Option<Res<crate::medium_air_local::AirLocalLights>>,
     ),
     suns: Query<&GlobalTransform, With<crate::sky::Sun>>,
     cams: Query<(Entity, &Projection, Option<&DistanceFog>, Option<&AirCamera>), With<FlyCam>>,
@@ -735,7 +739,9 @@ pub(crate) fn follow_air(
     let on = wanted.is_some_and(|w| w.0);
     gate.set_open(on);
     let cell = loc.as_ref().filter(|_| on).and_then(|loc| loc.interior);
-    let release_interior_volumes = dwell.release_ready(cell, time.as_deref().map_or(0.0, Time::elapsed_secs_f64));
+    // The lamps as collected last frame (`collect_air_local_lights` runs after this).
+    let lamps = lamps.is_some_and(|l| l.count > 0);
+    let release_interior_volumes = dwell.release_ready(cell, lamps, time.as_deref().map_or(0.0, Time::elapsed_secs_f64));
     // Only a perspective main camera (both shaders take a perspective's rays and depth).
     let main = cams.iter().next().and_then(|(e, projection, fog, was)| match projection {
         Projection::Perspective(p) => Some((e, p.aspect_ratio, fog, was)),
@@ -2077,6 +2083,39 @@ pub(crate) mod tests {
         assert!(release_interior_froxels(&step(&mut app, 3)));
         app.world_mut().resource_mut::<Location>().interior = None;
         assert!(!release_interior_froxels(&step(&mut app, 1)));
+    }
+
+    /// #11100: the volumes stay while a lamp in view glows from them, however long the visit, and
+    /// go three seconds after the last one left the view; one that comes into view brings them
+    /// back at once.
+    #[test]
+    fn a_lamp_in_view_keeps_the_volumes_indoors() {
+        use crate::medium_air_local::AirLocalLights;
+        use nvf_play::Location;
+        use std::time::Duration;
+
+        let mut app = App::new();
+        add_main_world(&mut app);
+        app.init_resource::<crate::sky::SkyState>().init_resource::<Time<Real>>().insert_resource(Location { world: 1, interior: Some(2) });
+        let entity = app.world_mut().spawn((FlyCam { yaw: 0.0, pitch: 0.0, speed: 0.0 }, Projection::default(), GlobalTransform::default())).id();
+        // Startup reads the developer aid before the test takes control of demand.
+        app.update();
+        app.insert_resource(AirWanted(true));
+        // A frame `seconds` later, with `lamps` collected the frame before (Physical lighting is
+        // off here, so `collect_air_local_lights` clears the count in every frame).
+        let mut released = |seconds, lamps| {
+            app.world_mut().resource_mut::<AirLocalLights>().count = lamps;
+            app.world_mut().resource_mut::<Time<Real>>().advance_by(Duration::from_secs(seconds));
+            app.update();
+            release_interior_froxels(app.world().get::<AirCamera>(entity).unwrap())
+        };
+        assert!(!released(0, 1));
+        assert!(!released(60, 1), "a minute beside a lamp");
+        assert!(!released(2, 0), "a short look away");
+        assert!(!released(2, 1));
+        assert!(!released(2, 0), "counted from the last lamp seen");
+        assert!(released(1, 0), "no lamp for three seconds");
+        assert!(!released(1, 1), "a lamp again");
     }
 
     /// Without the light volume's def the grid is the flat path alone (the Volumetric clouds row off:
