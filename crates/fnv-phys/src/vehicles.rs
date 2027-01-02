@@ -1512,10 +1512,11 @@ impl PhysWorld {
                             ..fnv_collide::Iso::IDENTITY
                         };
                         let hit = match q.sweep(&ball, &from, motion_u, &filter) {
-                            // Ignore sphere sweeps that start touching a sideways wall/post/car
-                            // (`fraction <= 1e-4 && normal.z < 0.5`) and fall back to the single
-                            // ray so lateral neighbors cannot cause full compression or lift.
-                            Ok(Some(sh)) if !(sh.fraction <= 1e-4 && sh.normal[2] < 0.5) => {
+                            // Ignore any sphere-sweep hit whose normal points sideways
+                            // (`normal.z < 0.5`) at any distance and fall back to the single ray
+                            // so low barriers, walls, posts, or neighboring cars cannot cause
+                            // artificial compression or lift.
+                            Ok(Some(sh)) if sh.normal[2] >= 0.5 => {
                                 let distance = (sh.fraction * ray_len).clamp(0.0, ray_len);
                                 let material = if matches!(sh.owner, Owner::Terrain { .. }) {
                                     None
@@ -1686,8 +1687,6 @@ impl PhysWorld {
             let mut total_susp_imp = Vector::ZERO;
             let mut total_susp_torque_imp = Vector::ZERO;
             let mut susp_normal_sum = Vector::ZERO;
-            let wheel_count_f = wheels.len().max(1) as f32;
-            let corner_weight = (mass * gravity_mps2) / wheel_count_f;
             let max_susp_normal_cos = 28.0_f32.to_radians().cos();
             let max_susp_normal_sin = (1.0 - max_susp_normal_cos * max_susp_normal_cos)
                 .max(0.0)
@@ -1794,7 +1793,7 @@ impl PhysWorld {
                 if comp_frac > 0.85 {
                     spring_f += w.stiffness * w.travel * k * (comp_frac - 0.85) * 1.5;
                 }
-                let f_n = spring_f.clamp(0.0, corner_weight * 3.2);
+                let f_n = spring_f.clamp(0.0, mass * gravity_mps2 * 4.0);
                 let susp_imp = hit_n * (f_n * dt);
                 total_susp_imp += susp_imp;
                 total_susp_torque_imp += r_arm.cross(susp_imp);
@@ -4932,6 +4931,123 @@ mod tests {
         assert!(
             max_z < eq_z + 10.0,
             "car driving beside wall must not receive upward lift: max_z={max_z:.2}, eq_z={eq_z:.2}"
+        );
+    }
+
+    #[test]
+    fn car_standing_and_driving_alongside_low_barrier_has_no_upward_lift() {
+        let mut w = flat_ground_world();
+        // Low 30-unit-high barrier beside the left wheels: top sits below the sphere-sweep start
+        // (~50.8 u) and its right face at x = -65.0 is 9.0 u from the wheel center (-56.0), so the
+        // 9.6 u ball clips it partway down (fraction > 1e-4) with a sideways normal
+        // (normal.z ~ 0.35 < 0.5). Falling back to the single ray keeps the car on flat ground.
+        let barrier = static_box([10.0, 1200.0, 15.0], layers::STATIC);
+        let (spec, eq_z) = calibrated_wheeled_spec(1200.0);
+        w.add_ref(
+            &RefPose {
+                form_id: 2,
+                position: [-75.0, 400.0, 15.0],
+                rotation: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0],
+                scale: 1.0,
+            },
+            &[barrier],
+        );
+        w.update_queries();
+        let vid = VEHICLE_PHYS_ID_BASE + 133;
+        w.add_vehicle(vid, spec).unwrap();
+        for _ in 0..90 {
+            w.step();
+        }
+        let standing = w.vehicle_state(vid).unwrap();
+        assert!(
+            standing.pos[2] < eq_z + 2.0,
+            "standing car beside low barrier must not lift: z={:.2}, eq_z={eq_z:.2}",
+            standing.pos[2]
+        );
+        assert!(
+            quat_up_z(standing.rot) > 0.96,
+            "standing car beside low barrier must stay level: up_z={:.3}",
+            quat_up_z(standing.rot)
+        );
+        w.set_vehicle_controls(vid, VehicleControls { throttle: 0.4, ..Default::default() });
+        let mut max_z = standing.pos[2];
+        for _ in 0..120 {
+            w.step();
+            let st = w.vehicle_state(vid).unwrap();
+            max_z = max_z.max(st.pos[2]);
+            assert!(
+                quat_up_z(st.rot) > 0.94,
+                "car driving beside low barrier must stay upright: up_z={:.3}",
+                quat_up_z(st.rot)
+            );
+        }
+        assert!(
+            max_z < eq_z + 6.0,
+            "car driving beside low barrier must not lift: max_z={max_z:.2}, eq_z={eq_z:.2}"
+        );
+    }
+
+    #[test]
+    fn buggy_drop_120_units_compresses_without_bottoming_out() {
+        let mut w = flat_ground_world();
+        let half_ext_z = 28.0_f32;
+        let eq_comp_u = ((900.0_f32 * 9.81 / 4.0) / 24_000.0) * w.params.units_per_metre;
+        let eq_z = 20.0 + 24.0 + 22.0 - eq_comp_u;
+        let start_z = eq_z + 120.0;
+        let vid = VEHICLE_PHYS_ID_BASE + 134;
+        w.add_vehicle(
+            vid,
+            VehicleSpawnSpec {
+                drive_kind: DriveKind::Wheeled,
+                mass: 900.0,
+                half_extents: [52.0, 96.0, half_ext_z],
+                com_offset: [0.0, 0.0, -8.0],
+                wheels: buggy_wheels(),
+                tuning: VehicleTuning::default(),
+                position: [0.0, 0.0, start_z],
+                rotation: [0.0, 0.0, 0.0, 1.0],
+            },
+        )
+        .unwrap();
+
+        let mut min_clearance = f32::INFINITY;
+        let mut max_z = start_z;
+        let mut saw_airborne = false;
+        let mut saw_grounded = false;
+        let mut impacts = Vec::new();
+        for _ in 0..240 {
+            w.step();
+            let st = w.vehicle_state(vid).unwrap();
+            if st.wheels.iter().all(|wh| !wh.grounded) {
+                saw_airborne = true;
+            }
+            if st.wheels.iter().any(|wh| wh.grounded) {
+                saw_grounded = true;
+            }
+            min_clearance = min_clearance.min(st.pos[2] - half_ext_z);
+            max_z = max_z.max(st.pos[2]);
+            impacts.extend(w.drain_vehicle_impacts());
+        }
+        let settled = w.vehicle_state(vid).unwrap();
+        assert!(saw_airborne && saw_grounded, "buggy must transition from airborne to grounded");
+        assert!(
+            min_clearance > 2.0,
+            "120-unit drop must compress on suspension without bottoming out chassis: min_clearance={min_clearance:.2}u"
+        );
+        assert!(
+            impacts.is_empty(),
+            "clean suspension landing must not fire chassis impact events, got {}",
+            impacts.len()
+        );
+        assert!(
+            max_z < start_z + 2.0,
+            "landing must not bounce above drop height: max_z={max_z:.2}, start_z={start_z:.2}"
+        );
+        assert!(
+            quat_up_z(settled.rot) > 0.98 && (settled.linear_vel[2] * w.k).abs() < 0.1,
+            "buggy must settle upright: up_z={:.3}, vz={:.3} m/s",
+            quat_up_z(settled.rot),
+            settled.linear_vel[2] * w.k
         );
     }
 

@@ -517,14 +517,22 @@ and Luau (`vehicles`) strictly when `api = "0.2"`:
     player branches — zero double-stepping) with dynamic CCD-enabled chassis bodies in the
     synthetic ID range `[0xFE7F_6000, 0xFE7F_7000)`.
   - Supports all four `drive-kind` modes: `wheeled` (`0..=8` wheel suspension using sphere sweeps
-    with single-ray fallback on sideways start-in-contact hits (`fraction <= 1e-4 && normal.z < 0.5`),
-    asymmetric bump/rebound damping `0.55` / `1.15`, micro-seam upward slew limit `4.5 m/s` (min
-    `0.03 m`), combined-traction tire solver, handbrake, anti-roll, fixed-step steering rack at
-    `2.2 /s` input / `3.8 /s` recenter with no high-speed steering attenuation by default so
-    existing mods receive their requested steering angle at all speeds; a car that has come to rest,
-    with the handbrake on or no throttle, is held like static friction holds it anchored on the
-    wheel's own ray line, as far as its tyres grip, #11352), `bike` (2-wheel suspension +
-    speed-dependent lean-banking gyro), `hover-boat` (4-corner water buoyancy / hover cushion +
+    with single-ray fallback on any sideways hit (`normal.z < 0.5`) at any distance, rounded-edge
+    chassis collision box (`round_cuboid`) with friction lowered from `0.35` to `0.04`, per-wheel
+    suspension force cap `4.0 × mass × gravity`, anti-launch ground-kick clamps (`1.75 m/s` max
+    single-substep upward speed delta and `2.25 m/s` max velocity off flat ground), asymmetric
+    bump/rebound damping `0.55` / `1.15`, micro-seam upward slew limit `4.5 m/s` (min `0.03 m`),
+    beached-chassis recovery push for stuck wheeled cars (`< 2` grounded wheels, `up.z > 0.65`,
+    speed `< 1.2 m/s`, `|throttle| > 0.5` for `> 0.45 s` applies `0.38 × mass` upward and
+    `0.6 × mass × sign(throttle)` forward), combined-traction tire solver, handbrake, anti-roll,
+    fixed-step steering rack at `2.2 /s` input / `3.8 /s` recenter with no high-speed steering
+    attenuation by default so existing mods receive their requested steering angle at all speeds;
+    a car that has come to rest, with the handbrake on or no throttle, is held like static friction
+    holds it anchored on the wheel's own ray line, as far as its tyres grip, #11352), `bike`
+    (2-wheel suspension + half-width collision box `(hx * 0.50).max(0.10)` lifted by `0.15 * hz`
+    + speed-dependent lean-banking gyro clamped to `0.75 rad` reaching full lean at `4.5 m/s`,
+    was `10 m/s`, plus controlled wheelies from `lift > 0.1` with `throttle > 0.75` up to
+    `0.55 rad` target / `0.62 rad` ceiling), `hover-boat` (4-corner water buoyancy / hover cushion +
     thrust/rudder), and `vtol-aircraft` (collective lift, cyclic pitch/roll/yaw, aerodynamic drag;
     collective lift cuts to zero only when parked on the ground at `altitude <= 2.0` and
     `speed < 1.5 m/s` with no occupants, AI drive, or inputs so airborne unmanned aircraft keep
