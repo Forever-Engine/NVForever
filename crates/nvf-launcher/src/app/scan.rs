@@ -236,21 +236,24 @@ pub(crate) fn format_utc_date_and_key(time: std::time::SystemTime) -> (String, S
 }
 
 /// Resolves `(display_date, sort_key)` for a mod's Installed column:
-/// 1. `mod-meta/<name>/source.txt` 2nd line (`when`), when present and non-empty.
+/// 1. `mod-meta/<name>/source.txt` 2nd line (`when`), when present, bounded (`<= MAX_META_INI_BYTES`), and non-empty.
 /// 2. `meta.ini` mtime, else mod folder mtime.
 pub(crate) fn read_installed_stamp(home: &EngineHome, folder: &std::path::Path, name: &str) -> (String, String) {
     if App::one_name(name).is_ok() {
-        if let Ok(text) = std::fs::read_to_string(home.root.join("mod-meta").join(name).join("source.txt")) {
-            if let Some(when) = text.lines().nth(1).map(str::trim).filter(|s| !s.is_empty()) {
-                let bytes = when.as_bytes();
-                let is_iso_date = bytes.len() >= 10
-                    && bytes[4] == b'-'
-                    && bytes[7] == b'-'
-                    && bytes[0..4].iter().all(u8::is_ascii_digit)
-                    && bytes[5..7].iter().all(u8::is_ascii_digit)
-                    && bytes[8..10].iter().all(u8::is_ascii_digit);
-                let display = if is_iso_date { &when[..10] } else { when };
-                return (display.to_string(), when.to_string());
+        let src_path = home.root.join("mod-meta").join(name).join("source.txt");
+        if std::fs::metadata(&src_path).is_ok_and(|m| m.is_file() && m.len() <= MAX_META_INI_BYTES) {
+            if let Ok(text) = std::fs::read_to_string(&src_path) {
+                if let Some(when) = text.lines().nth(1).map(str::trim).filter(|s| !s.is_empty()) {
+                    let bytes = when.as_bytes();
+                    let is_iso_date = bytes.len() >= 10
+                        && bytes[4] == b'-'
+                        && bytes[7] == b'-'
+                        && bytes[0..4].iter().all(u8::is_ascii_digit)
+                        && bytes[5..7].iter().all(u8::is_ascii_digit)
+                        && bytes[8..10].iter().all(u8::is_ascii_digit);
+                    let display = if is_iso_date { &when[..10] } else { when };
+                    return (display.to_string(), when.to_string());
+                }
             }
         }
     }

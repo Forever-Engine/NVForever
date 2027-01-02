@@ -704,7 +704,9 @@ fn cmp_version(a: &str, b: &str) -> Ordering {
             (Some(sa), Some(sb)) => {
                 let ord = match (sa.parse::<u64>(), sb.parse::<u64>()) {
                     (Ok(na), Ok(nb)) => na.cmp(&nb),
-                    _ => cmp_ascii_ci(sa, sb),
+                    (Ok(_), Err(_)) => Ordering::Less,
+                    (Err(_), Ok(_)) => Ordering::Greater,
+                    (Err(_), Err(_)) => cmp_ascii_ci(sa, sb),
                 };
                 if ord != Ordering::Equal {
                     return ord;
@@ -1598,5 +1600,33 @@ mod tests {
                 "row stride {delta} != {ROW_STRIDE} (tops {pair:?})"
             );
         }
+    }
+
+    #[test]
+    fn cmp_version_is_strict_total_order_across_mixed_numeric_and_text_segments() {
+        let samples = ["", "0", "1", "1.2", "1.10", "1a", "2", "10", "2.0", "2.0a", "2a", "beta"];
+        for &a in &samples {
+            assert_eq!(cmp_version(a, a), Ordering::Equal, "reflexivity failed for {a:?}");
+            for &b in &samples {
+                assert_eq!(
+                    cmp_version(a, b),
+                    cmp_version(b, a).reverse(),
+                    "antisymmetry failed for {a:?} vs {b:?}"
+                );
+                for &c in &samples {
+                    if cmp_version(a, b) == Ordering::Less && cmp_version(b, c) == Ordering::Less {
+                        assert_eq!(
+                            cmp_version(a, c),
+                            Ordering::Less,
+                            "transitivity failed for {a:?} < {b:?} < {c:?}"
+                        );
+                    }
+                }
+            }
+        }
+        assert_eq!(cmp_version("2", "10"), Ordering::Less);
+        assert_eq!(cmp_version("10", "1a"), Ordering::Less);
+        assert_eq!(cmp_version("2", "1a"), Ordering::Less);
+        assert_eq!(cmp_version("1a", ""), Ordering::Less);
     }
 }
