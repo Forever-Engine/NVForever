@@ -971,9 +971,7 @@ impl App {
                         changed = true;
                         let remembered = self.plugin_ticks.get(&folder).cloned();
                         let gone = self.mod_missing.contains(&folder.to_ascii_lowercase());
-                        let names: Vec<String> = if let Some(scanned) = self.row_plugins.get(&folder) {
-                            scanned.clone()
-                        } else if gone {
+                        let names: Vec<String> = if gone {
                             self.plugin_home
                                 .iter()
                                 .filter(|(_, owned)| *owned == &folder)
