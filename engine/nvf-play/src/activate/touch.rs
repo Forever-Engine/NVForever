@@ -195,6 +195,7 @@ type CameraView<'w, 's> = Query<
         &'static Camera,
         &'static GlobalTransform,
         Option<&'static RenderTarget>,
+        Option<&'static crate::lens_distortion::LensDistortionWarp>,
     ),
     With<crate::PlayerCamera>,
 >;
@@ -214,7 +215,7 @@ pub(super) fn camera_ray(
     {
         return None;
     }
-    let (camera, transform, target) = cameras.single().ok()?;
+    let (camera, transform, target, lens) = cameras.single().ok()?;
     if !camera.is_active || !transform.translation().is_finite() {
         return None;
     }
@@ -232,7 +233,10 @@ pub(super) fn camera_ray(
         }
         _ => return None,
     };
-    let ray = camera.viewport_to_world(transform, position).ok()?;
+    let rect_position = lens.map_or(position, |w| {
+        crate::lens_distortion::lens_viewport_to_rectilinear(position, viewport, w.0)
+    });
+    let ray = camera.viewport_to_world(transform, rect_position).ok()?;
     Some((
         crate::space::to_game(transform.translation()),
         crate::space::to_game(ray.direction.as_vec3()),

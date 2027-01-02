@@ -115,6 +115,10 @@ pub struct ImageSpaceGrade {
     pub split_highlights: Vec4,
     /// Visual preset split-toning parameters: x balance (-1..=1), y/z/w reserved [design, #7524].
     pub split_params: Vec4,
+    /// Visual preset lens and sensor effects (`[post]`): x sensor noise (0..=1),
+    /// y lens distortion (-1..=1; >0 barrel, <0 pincushion), z chromatic aberration (0..=1),
+    /// w reserved (all 0 when inactive) [design].
+    pub lens_fx: Vec4,
 }
 
 /// VATS mode's grade for the interface's colour `rgb` (the settings page's HUD colour):
@@ -159,6 +163,7 @@ impl Default for ImageSpaceGrade {
             split_shadows: Vec4::ZERO,
             split_highlights: Vec4::ZERO,
             split_params: Vec4::ZERO,
+            lens_fx: Vec4::ZERO,
         }
     }
 }
@@ -798,9 +803,73 @@ fn combine_post_look(preset: [f32; 3], photo: [f32; 4]) -> Vec4 {
     )
 }
 
+/// Packs a visual preset's `[post]` sensor noise, lens distortion, and chromatic aberration
+/// into `ImageSpaceGrade.lens_fx` (`[sensor_noise, lens_distortion, chromatic_aberration, 0]`)
+/// [design], clamping values for defense in depth against direct callers. Exact zeros when
+/// inactive so Default skips all three shader branches on the GPU.
+fn lens_fx_uniform(post: crate::tone_presets::PostPreset) -> Vec4 {
+    let clamp_unit = |v: f32| if v.is_finite() { v.clamp(0.0, 1.0) } else { 0.0 };
+    let clamp_signed = |v: f32| if v.is_finite() { v.clamp(-1.0, 1.0) } else { 0.0 };
+    let [noise, dist, ca] = post.lens_fx();
+    let noise = clamp_unit(noise);
+    let dist = clamp_signed(dist);
+    let ca = clamp_unit(ca);
+    if noise == 0.0 && dist == 0.0 && ca == 0.0 {
+        return Vec4::ZERO;
+    }
+    Vec4::new(noise, dist, ca, 0.0)
+}
+
+/// Layers resolved Code Mods 0.2 post-process overrides onto `g`, preserving preset
+/// `lens_fx` so preset and codemod chromatic aberration compose cleanly in `imagespace.wesl`.
+fn apply_codemod_post(mut g: ImageSpaceGrade, p: crate::codemod_vfx::ResolvedPostProcess) -> ImageSpaceGrade {
+    if let Some(vig) = p.vignette_intensity {
+        g.photo.y = (g.photo.y + vig).clamp(0.0, 1.0);
+    }
+    if let Some(ca) = p.chromatic_aberration {
+        g.codemod.x = ca.clamp(0.0, 1.0);
+    }
+    if let Some(rb) = p.radial_blur_intensity {
+        g.radial.x = g.radial.x.max(rb * 5.0);
+        if g.radial.y == 0.0 {
+            g.radial.y = 0.5;
+        }
+        if g.radial.z == 0.0 {
+            g.radial.z = 0.25;
+        }
+    }
+    if let Some(tint) = p.grade_tint {
+        g.tint = Vec4::new(tint[0], tint[1], tint[2], g.tint.w.max(0.35));
+    }
+    if let Some(sat) = p.saturation {
+        g.saturation *= sat;
+    }
+    if let Some(con) = p.contrast {
+        g.contrast *= con;
+    }
+    if let Some(nv) = p.night_vision_intensity {
+        g.codemod.y = nv.clamp(0.0, 1.0);
+    }
+    g
+}
+
+/// Computes effective `lens_fx.y` (`lens_distortion`), returning `0.0` while any exact
+/// pointer or overlay mode is active (Creator Studio, raised Pip-Boy, real terminal screen,
+/// weapon scope, V.A.T.S. marking, open console, in-game editor, or minigame table) so
+/// UI overlays and 3D picks stay exact [design].
+fn effective_lens_distortion(raw: f32, in_studio: bool, pipboy_ease: f32, exact_mode: bool) -> f32 {
+    if in_studio || exact_mode || !raw.is_finite() {
+        return 0.0;
+    }
+    let pip = if pipboy_ease.is_finite() { pipboy_ease.clamp(0.0, 1.0) } else { 0.0 };
+    let v = raw.clamp(-1.0, 1.0) * (1.0 - pip);
+    if v.abs() <= 1.0e-5 { 0.0 } else { v }
+}
+
 /// Copy the sky's grade, with the modifiers on the screen, onto every graded camera.
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub(crate) fn update_grade(
+    mut commands: Commands,
     time: Res<Time>,
     sky: Res<SkyState>,
     world: Option<Res<WorldData>>,
@@ -824,8 +893,15 @@ pub(crate) fn update_grade(
         Option<Res<crate::tone_presets::TonePresets>>,
         Option<Res<crate::codemod_vfx::CodemodVfxState>>,
     ),
+    (scope, world_screen, console, editor, minigames): (
+        Option<Res<nvf_play::aim_zoom::Scope>>,
+        Option<Res<nvf_play::terminal::WorldScreen>>,
+        Option<Res<nvf_play::console::Console>>,
+        Option<Res<nvf_play::editor::Editor>>,
+        Option<Res<nvf_play::minigame_hooks::MinigameState>>,
+    ),
     mut mods: ResMut<ScreenModifiers>,
-    mut grades: Query<&mut ImageSpaceGrade>,
+    mut grades: Query<(Entity, &mut ImageSpaceGrade, Option<&mut nvf_play::lens_distortion::LensDistortionWarp>)>,
     sounds: Option<ResMut<Messages<nvf_play::sfx::PlaySound>>>,
 ) {
     let now = time.elapsed_secs();
@@ -909,8 +985,9 @@ pub(crate) fn update_grade(
         info!("motion blur: {text}");
         mods.motion_shown = text;
     }
+    let pip_ref = pip.as_deref();
     // The live Pip-Boy (the glance) keeps the world sharp [design, #5023].
-    let pipboy = pip.filter(|p| p.on_arm() && !p.live).map_or(0.0, |p| crate::player_body::pipboy_ease(p.clip_time));
+    let pipboy = pip_ref.filter(|p| p.on_arm() && !p.live).map_or(0.0, |p| crate::player_body::pipboy_ease(p.clip_time));
     let (pip_blur, sharp) = match near {
         Some(n) if pipboy > 0.0 => (PIPBOY_BLUR * pipboy, n / PIPBOY_SHARP),
         _ => (0.0, 0.0),
@@ -934,6 +1011,15 @@ pub(crate) fn update_grade(
     let (photo_b, photo_s, photo_c) = photo.as_deref().and_then(|p| p.look()).unwrap_or((1.0, 1.0, 1.0));
     let motion = if photo.as_deref().is_some_and(|p| p.on) { 0.0 } else { motion };
     let (split_shadows, split_highlights, split_params) = split_tone_uniforms(preset_vals.split_tone);
+    let exact_lens_mode = world_screen.as_deref().is_some_and(nvf_play::terminal::WorldScreen::on)
+        || pip_ref.is_some_and(|p| p.on_arm() && p.live)
+        || scope.as_deref().is_some_and(|s| s.on)
+        || vats.as_deref().is_some_and(|v| v.active() || v.real_time_active())
+        || console.as_deref().is_some_and(|c| c.open)
+        || editor.as_deref().is_some_and(|e| e.on)
+        || minigames.as_deref().is_some_and(|m| m.table_open || m.poker_open);
+    let mut lens_fx = lens_fx_uniform(preset_vals.post);
+    lens_fx.y = effective_lens_distortion(lens_fx.y, in_studio, pipboy, exact_lens_mode);
     let g = ImageSpaceGrade {
         tint: Vec4::new(c.tint[0], c.tint[1], c.tint[2], c.tint_amount),
         fade: Vec4::from_array(effect.fade),
@@ -966,39 +1052,11 @@ pub(crate) fn update_grade(
         split_shadows,
         split_highlights,
         split_params,
+        lens_fx,
     };
-    let g = if let Some(p) = codemod_vfx.as_deref().and_then(|v| v.resolved_post) {
-        let mut g = g;
-        if let Some(vig) = p.vignette_intensity {
-            g.photo.y = (g.photo.y + vig).clamp(0.0, 1.0);
-        }
-        if let Some(ca) = p.chromatic_aberration {
-            g.codemod.x = ca.clamp(0.0, 1.0);
-        }
-        if let Some(rb) = p.radial_blur_intensity {
-            g.radial.x = g.radial.x.max(rb * 5.0);
-            if g.radial.y == 0.0 {
-                g.radial.y = 0.5;
-            }
-            if g.radial.z == 0.0 {
-                g.radial.z = 0.25;
-            }
-        }
-        if let Some(tint) = p.grade_tint {
-            g.tint = Vec4::new(tint[0], tint[1], tint[2], g.tint.w.max(0.35));
-        }
-        if let Some(sat) = p.saturation {
-            g.saturation *= sat;
-        }
-        if let Some(con) = p.contrast {
-            g.contrast *= con;
-        }
-        if let Some(nv) = p.night_vision_intensity {
-            g.codemod.y = nv.clamp(0.0, 1.0);
-        }
-        g
-    } else {
-        g
+    let g = match codemod_vfx.as_deref().and_then(|v| v.resolved_post) {
+        Some(p) => apply_codemod_post(g, p),
+        None => g,
     };
     // A black screen says what holds it (issue #7220), once as it goes black, again when
     // that changes, and once as it clears.
@@ -1025,8 +1083,20 @@ pub(crate) fn update_grade(
         })
     };
     mods.hidden = hidden;
-    for mut grade in &mut grades {
+    let warp_want = g.lens_fx.y;
+    for (entity, mut grade, warp) in &mut grades {
         *grade = g;
+        match warp {
+            Some(mut w) => {
+                if w.0 != warp_want {
+                    w.0 = warp_want;
+                }
+            }
+            None if warp_want != 0.0 => {
+                commands.entity(entity).insert(nvf_play::lens_distortion::LensDistortionWarp(warp_want));
+            }
+            None => {}
+        }
     }
 }
 
@@ -1341,8 +1411,8 @@ pub(crate) fn blur_pass(
 #[cfg(test)]
 mod tests {
     use super::{
-        apply_preset_tint, black_over, black_text, bokeh_text, dof_reads_text, hidden_text, dof_text, Extent3d, effective_grade_base, engine_dof, graded, motion_blur, motion_frames, split_tone_uniforms,
-        tile_menu_blur, tile_menu_blur_text, DofSettings, Hdr, ImageSpaceGrade, ScreenEffect, TileMenuBlur, MOTION_EXPOSURE, PIPBOY_BLUR, TALK_DOF_DISTANCE,
+        apply_codemod_post, apply_preset_tint, black_over, black_text, bokeh_text, dof_reads_text, hidden_text, dof_text, Extent3d, effective_grade_base, effective_lens_distortion, engine_dof, graded, lens_fx_uniform, motion_blur, motion_frames, split_tone_uniforms,
+        tile_menu_blur, tile_menu_blur_text, update_grade, DofSettings, Hdr, ImageSpaceGrade, ScreenEffect, ScreenModifiers, TileMenuBlur, MOTION_EXPOSURE, PIPBOY_BLUR, TALK_DOF_DISTANCE,
         TALK_DOF_RANGE, TALK_DOF_STRENGTH, WAIT_MENU_BLUR,
     };
     use bevy::prelude::*;
@@ -1912,6 +1982,164 @@ mod tests {
             (Vec4::new(0.15, 0.35, 0.85, 0.4), Vec4::new(1.0, 0.8, 0.4, 0.3), Vec4::new(-0.25, 0.0, 0.0, 0.0))
         );
     }
+
+    #[test]
+    fn lens_fx_uniform_is_zero_when_inactive_and_packs_clamped_values() {
+        use crate::tone_presets::PostPreset;
+        assert_eq!(lens_fx_uniform(PostPreset::default()), Vec4::ZERO);
+        assert_eq!(ImageSpaceGrade::default().lens_fx, Vec4::ZERO);
+
+        let barrel = PostPreset { sensor_noise: 0.35, lens_distortion: 0.45, chromatic_aberration: 0.25, ..PostPreset::default() };
+        assert_eq!(lens_fx_uniform(barrel), Vec4::new(0.35, 0.45, 0.25, 0.0));
+
+        let pincushion = PostPreset { lens_distortion: -0.6, ..PostPreset::default() };
+        assert_eq!(lens_fx_uniform(pincushion), Vec4::new(0.0, -0.6, 0.0, 0.0));
+
+        let clamped = PostPreset { sensor_noise: 4.0, lens_distortion: -9.0, chromatic_aberration: -1.0, ..PostPreset::default() };
+        assert_eq!(lens_fx_uniform(clamped), Vec4::new(1.0, -1.0, 0.0, 0.0));
+
+        let non_finite = PostPreset { sensor_noise: f32::NAN, lens_distortion: f32::INFINITY, chromatic_aberration: f32::NEG_INFINITY, ..PostPreset::default() };
+        assert_eq!(lens_fx_uniform(non_finite), Vec4::ZERO);
+    }
+
+    #[test]
+    fn codemod_post_preserves_preset_lens_fx_and_composes_chromatic_aberration() {
+        use crate::codemod_vfx::ResolvedPostProcess;
+        use crate::tone_presets::PostPreset;
+        let post = PostPreset {
+            vignette: 0.2,
+            sensor_noise: 0.3,
+            lens_distortion: 0.25,
+            chromatic_aberration: 0.4,
+            ..PostPreset::default()
+        };
+        let base = ImageSpaceGrade {
+            photo: Vec4::new(0.0, post.vignette, 0.0, 0.0),
+            lens_fx: lens_fx_uniform(post),
+            ..ImageSpaceGrade::default()
+        };
+        let combined = apply_codemod_post(
+            base,
+            ResolvedPostProcess {
+                vignette_intensity: Some(0.15),
+                chromatic_aberration: Some(0.5),
+                ..ResolvedPostProcess::default()
+            },
+        );
+        assert!((combined.photo.y - 0.35).abs() < 1e-6);
+        assert_eq!(combined.codemod.x, 0.5);
+        assert_eq!(combined.lens_fx, Vec4::new(0.3, 0.25, 0.4, 0.0));
+    }
+
+    #[test]
+    fn effective_lens_distortion_bypasses_exact_pointer_modes_and_preserves_pipboy_ease() {
+        assert!((effective_lens_distortion(0.6, false, 0.0, false) - 0.6).abs() < 1e-6);
+        assert!((effective_lens_distortion(-0.4, false, 0.0, false) - -0.4).abs() < 1e-6);
+        assert_eq!(effective_lens_distortion(0.6, true, 0.0, false), 0.0, "studio");
+        assert_eq!(effective_lens_distortion(0.6, false, 1.0, false), 0.0, "full Pip-Boy");
+        assert!((effective_lens_distortion(0.6, false, 0.5, false) - 0.3).abs() < 1e-6, "Pip-Boy ease");
+        assert_eq!(effective_lens_distortion(0.6, false, 0.0, true), 0.0, "exact overlay");
+        assert_eq!(effective_lens_distortion(f32::NAN, false, 0.0, false), 0.0);
+        assert_eq!(effective_lens_distortion(1.0e-6, false, 0.0, false), 0.0);
+    }
+
+    #[test]
+    fn update_grade_disables_lens_distortion_for_exact_modes_and_syncs_warp_component() {
+        use nvf_play::lens_distortion::LensDistortionWarp;
+        let mut app = App::new();
+        app.insert_resource(Time::<()>::default())
+            .insert_resource(crate::sky::authored_session_sky())
+            .init_resource::<ScreenModifiers>()
+            .add_systems(Update, update_grade);
+        let preset = crate::tone_presets::TonePreset {
+            name: "Lens".into(),
+            post: crate::tone_presets::PostPreset {
+                sensor_noise: 0.25,
+                lens_distortion: 0.5,
+                chromatic_aberration: 0.3,
+                ..crate::tone_presets::PostPreset::default()
+            },
+            ..crate::tone_presets::TonePreset::default_preset()
+        };
+        app.insert_resource(crate::tone_presets::TonePresets {
+            presets: vec![preset],
+            active: "Lens".into(),
+            ..crate::tone_presets::TonePresets::default()
+        });
+        let cam = app.world_mut().spawn(ImageSpaceGrade::default()).id();
+
+        app.update();
+        assert_eq!(app.world().get::<ImageSpaceGrade>(cam).unwrap().lens_fx, Vec4::new(0.25, 0.5, 0.3, 0.0));
+        assert_eq!(app.world().get::<LensDistortionWarp>(cam).unwrap().0, 0.5);
+
+        // Scope disables distortion only, preserving sensor noise and chromatic aberration.
+        app.insert_resource(nvf_play::aim_zoom::Scope { on: true, ..Default::default() });
+        app.update();
+        assert_eq!(app.world().get::<ImageSpaceGrade>(cam).unwrap().lens_fx, Vec4::new(0.25, 0.0, 0.3, 0.0));
+        assert_eq!(app.world().get::<LensDistortionWarp>(cam).unwrap().0, 0.0);
+        app.world_mut().resource_mut::<nvf_play::aim_zoom::Scope>().on = false;
+
+        // Live glance Pip-Boy disables distortion only so its projected pointer stays exact.
+        let mut pip = nvf_play::pipboy::PipBoy::default();
+        pip.phase = nvf_play::pipboy::Phase::Up;
+        pip.frame = nvf_play::pipboy::Frame::Device;
+        pip.live = true;
+        app.insert_resource(pip);
+        app.update();
+        assert_eq!(app.world().get::<ImageSpaceGrade>(cam).unwrap().lens_fx, Vec4::new(0.25, 0.0, 0.3, 0.0));
+        assert_eq!(app.world().get::<LensDistortionWarp>(cam).unwrap().0, 0.0);
+        *app.world_mut().resource_mut::<nvf_play::pipboy::PipBoy>() = Default::default();
+
+        // V.A.T.S. marking, firing, and real-time modes all disable distortion only.
+        app.init_resource::<nvf_play::vats_mode::VatsMode>();
+        app.world_mut().resource_mut::<nvf_play::vats_mode::VatsMode>().phase = nvf_play::vats_mode::Phase::Marking;
+        app.update();
+        assert_eq!(app.world().get::<ImageSpaceGrade>(cam).unwrap().lens_fx.y, 0.0);
+        assert_eq!(app.world().get::<LensDistortionWarp>(cam).unwrap().0, 0.0);
+        app.world_mut().resource_mut::<nvf_play::vats_mode::VatsMode>().phase = nvf_play::vats_mode::Phase::Firing;
+        app.update();
+        assert_eq!(app.world().get::<ImageSpaceGrade>(cam).unwrap().lens_fx.y, 0.0);
+        assert_eq!(app.world().get::<LensDistortionWarp>(cam).unwrap().0, 0.0);
+        *app.world_mut().resource_mut::<nvf_play::vats_mode::VatsMode>() = nvf_play::vats_mode::VatsMode::for_test_real_time();
+        app.update();
+        assert_eq!(app.world().get::<ImageSpaceGrade>(cam).unwrap().lens_fx.y, 0.0);
+        assert_eq!(app.world().get::<LensDistortionWarp>(cam).unwrap().0, 0.0);
+        *app.world_mut().resource_mut::<nvf_play::vats_mode::VatsMode>() = Default::default();
+
+        // Open console disables distortion only.
+        app.init_resource::<nvf_play::console::Console>();
+        app.world_mut().resource_mut::<nvf_play::console::Console>().open = true;
+        app.update();
+        assert_eq!(app.world().get::<ImageSpaceGrade>(cam).unwrap().lens_fx.y, 0.0);
+        assert_eq!(app.world().get::<LensDistortionWarp>(cam).unwrap().0, 0.0);
+        app.world_mut().resource_mut::<nvf_play::console::Console>().open = false;
+
+        // In-game editor disables distortion only.
+        app.init_resource::<nvf_play::editor::Editor>();
+        app.world_mut().resource_mut::<nvf_play::editor::Editor>().on = true;
+        app.update();
+        assert_eq!(app.world().get::<ImageSpaceGrade>(cam).unwrap().lens_fx.y, 0.0);
+        assert_eq!(app.world().get::<LensDistortionWarp>(cam).unwrap().0, 0.0);
+        app.world_mut().resource_mut::<nvf_play::editor::Editor>().on = false;
+
+        // Minigames (darts, pool, poker) disable distortion only.
+        app.init_resource::<nvf_play::minigame_hooks::MinigameState>();
+        app.world_mut().resource_mut::<nvf_play::minigame_hooks::MinigameState>().table_open = true;
+        app.update();
+        assert_eq!(app.world().get::<ImageSpaceGrade>(cam).unwrap().lens_fx.y, 0.0);
+        assert_eq!(app.world().get::<LensDistortionWarp>(cam).unwrap().0, 0.0);
+        app.world_mut().resource_mut::<nvf_play::minigame_hooks::MinigameState>().table_open = false;
+        app.world_mut().resource_mut::<nvf_play::minigame_hooks::MinigameState>().poker_open = true;
+        app.update();
+        assert_eq!(app.world().get::<ImageSpaceGrade>(cam).unwrap().lens_fx.y, 0.0);
+        assert_eq!(app.world().get::<LensDistortionWarp>(cam).unwrap().0, 0.0);
+        app.world_mut().resource_mut::<nvf_play::minigame_hooks::MinigameState>().poker_open = false;
+
+        // Restoring gameplay restores distortion and LensDistortionWarp.
+        app.update();
+        assert_eq!(app.world().get::<ImageSpaceGrade>(cam).unwrap().lens_fx, Vec4::new(0.25, 0.5, 0.3, 0.0));
+        assert_eq!(app.world().get::<LensDistortionWarp>(cam).unwrap().0, 0.5);
+    }
 }
 
 #[cfg(test)]
@@ -1955,5 +2183,79 @@ mod grade_shader {
         let module = naga::front::wgsl::parse_str(&plain).unwrap_or_else(|e| panic!("{}", e.emit_to_string(&plain)));
         naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::empty()).validate(&module).unwrap_or_else(|e| panic!("{e:?}"));
         assert!(module.entry_points.iter().any(|e| e.name == "fragment"));
+    }
+
+    /// Chromatic aberration (preset or Code Mods) must survive both the radial-blur and
+    /// double-vision paths, including pixels outside the radial-blur region.
+    #[test]
+    fn chromatic_aberration_survives_radial_blur_and_double_vision() {
+        let shader = include_str!("imagespace.wesl").replace("\r\n", "\n");
+        let ca_helper = shader
+            .split_once("fn ca_offset(uv: vec2<f32>) -> vec2<f32> {")
+            .and_then(|(_, rest)| rest.split_once("\n}"))
+            .map(|(body, _)| body)
+            .expect("ca_offset() exists in imagespace.wesl");
+        assert!(ca_helper.contains("grade.codemod.x") && ca_helper.contains("grade.lens_fx.z"));
+
+        let doubled_fn = shader
+            .split_once("fn doubled(uv: vec2<f32>, half: f32) -> vec3<f32> {")
+            .and_then(|(_, rest)| rest.split_once("\n}"))
+            .map(|(body, _)| body)
+            .expect("doubled() exists in imagespace.wesl");
+        assert!(
+            doubled_fn.contains("sample_scene_ca("),
+            "doubled() must sample through sample_scene_ca() so CA persists through radial blur and double vision"
+        );
+        assert!(
+            !doubled_fn.contains("scene("),
+            "doubled() must not bypass sample_scene_ca() with raw scene() calls"
+        );
+
+        let fragment_fn = shader
+            .split_once("fn fragment(in: FullscreenVertexOutput)")
+            .and_then(|(_, rest)| rest.split_once("\nfn "))
+            .map(|(body, _)| body)
+            .expect("fragment() exists in imagespace.wesl");
+        let radial_branch = fragment_fn
+            .split_once("if double_vision > 0.0 || grade.radial.x > 0.0 {")
+            .and_then(|(_, rest)| rest.split_once("var c = to_srgb("))
+            .map(|(body, _)| body)
+            .expect("radial/double-vision branch exists in fragment()");
+        let (outside_radial, ca_only) = radial_branch
+            .split_once("} else {")
+            .and_then(|(_, rest)| rest.split_once("} else if has_ca {"))
+            .expect("outside-radial and CA-only branches exist in fragment()");
+        assert!(
+            outside_radial.contains("if has_ca")
+                && outside_radial.contains("scene(sample_uv + ca_dir).r")
+                && outside_radial.contains("scene(sample_uv - ca_dir).b")
+                && outside_radial.contains("doubled(sample_uv, half)"),
+            "pixels outside the radial blur region must preserve CA both with and without double vision"
+        );
+        assert!(
+            ca_only.contains("scene(sample_uv + ca_dir).r") && ca_only.contains("scene(sample_uv - ca_dir).b"),
+            "CA-only path must apply channel-separated sampling"
+        );
+    }
+
+    #[test]
+    fn bilinear_sampling_used_when_lens_distortion_active() {
+        let shader = include_str!("imagespace.wesl").replace("\r\n", "\n");
+        let scene_fn = shader
+            .split_once("fn scene(uv: vec2<f32>) -> vec3<f32> {")
+            .and_then(|(_, rest)| rest.split_once("\n}"))
+            .map(|(body, _)| body)
+            .expect("scene() exists");
+        assert!(scene_fn.contains("abs(grade.lens_fx.y) > 1.0e-5"));
+        assert!(scene_fn.contains("sample_bilinear("));
+        assert!(scene_fn.contains("textureSampleLevel("));
+
+        let fragment_fn = shader
+            .split_once("fn fragment(in: FullscreenVertexOutput)")
+            .and_then(|(_, rest)| rest.split_once("\nfn "))
+            .map(|(body, _)| body)
+            .expect("fragment() exists");
+        assert!(fragment_fn.contains("sample_bilinear(sample_uv)"));
+        assert!(fragment_fn.contains("textureSample(screen, screen_sampler, sample_uv)"));
     }
 }

@@ -66,6 +66,24 @@ fn spawn(commands: &mut Commands, who: Option<u8>) -> Entity {
     root
 }
 
+/// Projects a speaking player's head point into logical viewport coordinates, applying
+/// forward lens distortion when active and hiding unreachable or cropped points.
+fn project_speaker(
+    cam: &Camera,
+    ct: &GlobalTransform,
+    world_pos: Vec3,
+    lens: Option<&nvf_play::lens_distortion::LensDistortionWarp>,
+) -> Option<Vec2> {
+    let p = cam.world_to_viewport(ct, world_pos).ok()?;
+    match (lens, cam.logical_viewport_rect()) {
+        (Some(w), Some(vp)) if w.0.is_finite() && w.0.abs() > 1.0e-5 => {
+            let warped = nvf_play::lens_distortion::rectilinear_viewport_to_lens(p, vp, w.0)?;
+            vp.contains(warped).then_some(warped)
+        }
+        _ => Some(p),
+    }
+}
+
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn draw(
     mut commands: Commands,
@@ -75,7 +93,7 @@ fn draw(
     mates: Res<SocialMates>,
     heads: Option<Res<nvf_play::emotes::MateHeads>>,
     state: Res<State<PlayState>>,
-    cameras: Query<(&Camera, &GlobalTransform), With<PlayerCamera>>,
+    cameras: Query<(&Camera, &GlobalTransform, Option<&nvf_play::lens_distortion::LensDistortionWarp>), With<PlayerCamera>>,
     windows: Query<&Window, With<PrimaryWindow>>,
     mut icons: Query<(Entity, &SpeakingIcon, &mut Node, &mut Visibility)>,
     mut bars: Query<(&Bar, &ChildOf, &mut Node), Without<SpeakingIcon>>,
@@ -89,11 +107,11 @@ fn draw(
         if status.sending {
             want.push((None, Vec2::ZERO, status.meter));
         }
-        if let (Ok((cam, ct)), Ok(_)) = (cameras.single(), windows.single()) {
+        if let (Ok((cam, ct, lens)), Ok(_)) = (cameras.single(), windows.single()) {
             for id in &status.speaking {
                 let Some(m) = mates.mates.iter().find(|m| m.id == *id && m.here && !m.lost) else { continue };
                 let top = heads.as_deref().and_then(|h| h.0.get(&m.reference)).map_or([m.feet[0], m.feet[1], m.feet[2] + HEAD_TOP_ABOVE_FEET], |h| [h[0], h[1], h[2] + 12.0]);
-                let Ok(p) = cam.world_to_viewport(ct, space::to_bevy(top)) else { continue };
+                let Some(p) = project_speaker(cam, ct, space::to_bevy(top), lens) else { continue };
                 want.push((Some(*id), p, 0.6));
             }
         }
@@ -152,5 +170,39 @@ mod tests {
         // A louder voice reaches higher over a while.
         let peak = |level: f32| (0..400).map(|i| bar_heights(i as f32 * 0.01, level).into_iter().fold(0.0f32, f32::max)).fold(0.0f32, f32::max);
         assert!(peak(1.0) > peak(0.0));
+    }
+
+    #[test]
+    fn project_speaker_applies_forward_lens_distortion_and_hides_unreachable_points() {
+        use bevy::camera::{CameraProjection, RenderTargetInfo};
+
+        let (w, h) = (1920u32, 1080u32);
+        let projection = PerspectiveProjection {
+            fov: 60.0_f32.to_radians(),
+            aspect_ratio: w as f32 / h as f32,
+            ..default()
+        };
+        let mut cam = Camera::default();
+        cam.computed.clip_from_view = projection.get_clip_from_view();
+        cam.computed.target_info = Some(RenderTargetInfo {
+            physical_size: UVec2::new(w, h),
+            scale_factor: 1.0,
+        });
+        let gt = GlobalTransform::IDENTITY;
+        let vp = cam.logical_viewport_rect().unwrap();
+        let tan_y = (projection.fov * 0.5).tan();
+        let tan_x = tan_y * projection.aspect_ratio;
+        let world_pos = Vec3::new(0.45 * tan_x * 100.0, 0.35 * tan_y * 100.0, -100.0);
+        let rect_pos = project_speaker(&cam, &gt, world_pos, None).unwrap();
+        assert_eq!(project_speaker(&cam, &gt, world_pos, Some(&nvf_play::lens_distortion::LensDistortionWarp(0.0))), Some(rect_pos));
+
+        let barrel = nvf_play::lens_distortion::LensDistortionWarp(0.6);
+        let warped = project_speaker(&cam, &gt, world_pos, Some(&barrel)).unwrap();
+        assert_eq!(warped, nvf_play::lens_distortion::rectilinear_viewport_to_lens(rect_pos, vp, barrel.0).unwrap());
+        assert!((warped - rect_pos).length() > 1.0);
+
+        let corner = Vec3::new(0.99 * tan_x * 100.0, 0.99 * tan_y * 100.0, -100.0);
+        assert!(project_speaker(&cam, &gt, corner, None).is_some());
+        assert_eq!(project_speaker(&cam, &gt, corner, Some(&nvf_play::lens_distortion::LensDistortionWarp(-1.0))), None);
     }
 }

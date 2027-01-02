@@ -5,6 +5,7 @@ areas = ["imagespace"]
 paths = [
   "crates/fnv-world/src/image_modifier.rs", "crates/fnv-world/src/imagespace.rs",
   "crates/fnv-game/src/functions/misc.rs", "engine/nvforever/src/imagespace*", "engine/nvforever/src/fade.rs",
+  "engine/nvf-play/src/lens_distortion.rs",
 ]
 env = { NVF_PLAY_TEST_SCRIPT_MENUS = "1" }
 args = ["--play", "--new-game"]

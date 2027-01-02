@@ -52,8 +52,10 @@ A preset acts on five existing main-view stages:
    forces it on.
 3. **Post / lens effects** (`post.rs`, `imagespace.rs`): scales CAS sharpening on
    `PostEffects` (never doubling over FSR's RCAS) and lays optional post-grade warmth,
-   vignette, and film grain through `imagespace.wesl`'s `photo_look` pass, composing
-   cleanly when Photo Mode is open.
+   vignette, monochromatic film grain, high-ISO RGB sensor noise, smooth radial
+   Brown-Conrady lens distortion, and lateral radial chromatic aberration through
+   `imagespace.wesl`, composing cleanly with Photo Mode and Code Mods post-process
+   overrides [design].
 4. **Time-of-day and interior/exterior lighting** (`sky.rs`, `physical_ibl.rs`, `ssao.rs`,
    `lights.rs`): multiplies direct sun/moon (or interior directional) illuminance, sky dome
    & physical IBL intensity, ambient brightness, ambient occlusion strength, and placed
@@ -172,8 +174,13 @@ Base values may be set directly under `[bloom]` (inherited by all four periods),
 | `sharpening` | 0 … 2 | 1 | Multiplier on active CAS sharpening strength (`0` off; `1` unchanged; skipped while FSR RCAS runs) |
 | `warmth` | -1 … +1 | 0 | Post-grade warmth shift (`-1` cool blue to `+1` warm orange; `0` unchanged) |
 | `vignette` | 0 … 1 | 0 | Edge darkening towards the corners (`0` off) |
-| `film_grain` | 0 … 1 | 0 | Animated fine film grain (`0` off) |
+| `film_grain` | 0 … 1 | 0 | Animated fine monochromatic film grain (`0` off) |
+| `sensor_noise` | 0 … 1 | 0 | Animated high-ISO digital camera sensor noise: shadow-weighted RGB chroma and luma read/shot noise distinct from monochromatic `film_grain` (`0` off) `[design]` |
+| `lens_distortion` | -1 … +1 | 0 | Smooth radial Brown-Conrady lens distortion (`> 0` barrel, `< 0` pincushion, `0` off) with automatic zoom-to-fit edge scaling so corners stay inside `[0, 1]` without black borders or clamp streaks `[design]` |
+| `chromatic_aberration` | 0 … 1 | 0 | Lateral radial RGB channel separation increasing towards the screen edges (`0` off), composing with Code Mods chromatic aberration `[design]` |
 | `imagespace_tint` | 0 … 1 | 1 | Multiplier on the base `IMGS` image-space colour tint amount before gameplay `IMAD` modifiers compose on top (`1` unchanged; `0` strips base worldspace/weather tint while keeping hit flashes, chems, night vision and script modifiers) |
+
+Code mods' `world_to_screen` and script `WorldToScreen` still return undistorted viewport coordinates.
 
 ### `[split_tone]` (optional luminance-preserving shadow/highlight RGB tinting, #7524)
 

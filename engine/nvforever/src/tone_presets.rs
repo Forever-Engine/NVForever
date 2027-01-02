@@ -191,7 +191,7 @@ LUT_3D_SIZE 2
                 name: "Smoke Stage 2".into(),
                 curve: PresetCurve::AgX,
                 bloom: BloomPreset { intensity: 1.15, threshold: 0.0, halation: 0.2, ..BloomPreset::default() },
-                post: PostPreset { sharpening: 0.9, warmth: 0.08, vignette: 0.1, film_grain: 0.02, imagespace_tint: 1.0 },
+                post: PostPreset { sharpening: 0.9, warmth: 0.08, vignette: 0.1, film_grain: 0.02, ..PostPreset::default() },
                 lighting: LightingPreset {
                     day: LightingSlot { sun: 1.15, sky: 1.1, ambient: 0.95, ao: 1.1, point_lights: 1.0 },
                     sunset: LightingSlot { sun: 1.25, sky: 1.05, ambient: 0.9, ao: 1.0, point_lights: 1.0 },
@@ -495,7 +495,16 @@ mod tests {
             midtones: SectionGrading::default(),
             highlights_grade: SectionGrading { saturation: 0.9, gamma: 1.05, gain: 0.95, lift: 0.0 },
             bloom: BloomPreset { intensity: 1.35, threshold: -0.1, halation: 0.25, ..BloomPreset::default() },
-            post: PostPreset { sharpening: 0.8, warmth: 0.15, vignette: 0.12, film_grain: 0.04, imagespace_tint: 0.5 },
+            post: PostPreset {
+                sharpening: 0.8,
+                warmth: 0.15,
+                vignette: 0.12,
+                film_grain: 0.04,
+                sensor_noise: 0.2,
+                lens_distortion: 0.15,
+                chromatic_aberration: 0.25,
+                imagespace_tint: 0.5,
+            },
             split_tone: SplitTonePreset { shadows: [0.15, 0.35, 0.75], shadows_strength: 0.3, highlights: [1.0, 0.82, 0.55], highlights_strength: 0.25, balance: -0.15 },
             lighting: LightingPreset {
                 day: LightingSlot { sun: 1.15, sky: 1.05, ambient: 0.95, ao: 1.1, point_lights: 1.0 },
@@ -524,7 +533,7 @@ mod tests {
         assert_eq!(TonePreset::from_toml(&sectioned.to_toml(), "S").unwrap(), sectioned);
 
         let wild = TonePreset::from_toml(
-            "format = 1\n[tonemapping]\ncurve = \"AGX\"\nexposure = 9\ncontrast = 0\nhighlights = -1\ntemperature = 3\ntint = -3\npost_saturation = 9\n[grade.shadows]\nsaturation = -1\ngamma = 9\ngain = 0\nlift = 5\n[bloom]\nintensity = 9\nthreshold = -9\nhalation = 5\n[post]\nsharpening = 9\nwarmth = -5\nvignette = 5\nfilm_grain = -1\n",
+            "format = 1\n[tonemapping]\ncurve = \"AGX\"\nexposure = 9\ncontrast = 0\nhighlights = -1\ntemperature = 3\ntint = -3\npost_saturation = 9\n[grade.shadows]\nsaturation = -1\ngamma = 9\ngain = 0\nlift = 5\n[bloom]\nintensity = 9\nthreshold = -9\nhalation = 5\n[post]\nsharpening = 9\nwarmth = -5\nvignette = 5\nfilm_grain = -1\nsensor_noise = 5\nlens_distortion = -9\nchromatic_aberration = 3\n",
             "Wild",
         )
         .unwrap();
@@ -534,7 +543,19 @@ mod tests {
         );
         assert_eq!((wild.shadows.saturation, wild.shadows.gamma, wild.shadows.gain, wild.shadows.lift), (0.0, 2.0, 0.25, 0.25));
         assert_eq!(wild.bloom, BloomPreset { intensity: 3.0, threshold: -0.5, halation: 0.7, ..BloomPreset::default() });
-        assert_eq!(wild.post, PostPreset { sharpening: 2.0, warmth: -1.0, vignette: 1.0, film_grain: 0.0, imagespace_tint: 1.0 });
+        assert_eq!(
+            wild.post,
+            PostPreset {
+                sharpening: 2.0,
+                warmth: -1.0,
+                vignette: 1.0,
+                film_grain: 0.0,
+                sensor_noise: 1.0,
+                lens_distortion: -1.0,
+                chromatic_aberration: 1.0,
+                imagespace_tint: 1.0,
+            }
+        );
     }
 
     #[test]

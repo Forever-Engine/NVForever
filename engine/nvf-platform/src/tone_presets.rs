@@ -64,6 +64,9 @@ pub const SHARPENING_RANGE: (f32, f32) = (0.0, 2.0);
 pub const WARMTH_RANGE: (f32, f32) = (-1.0, 1.0);
 pub const VIGNETTE_RANGE: (f32, f32) = (0.0, 1.0);
 pub const FILM_GRAIN_RANGE: (f32, f32) = (0.0, 1.0);
+pub const SENSOR_NOISE_RANGE: (f32, f32) = (0.0, 1.0);
+pub const LENS_DISTORTION_RANGE: (f32, f32) = (-1.0, 1.0);
+pub const CHROMATIC_ABERRATION_RANGE: (f32, f32) = (0.0, 1.0);
 pub const IMAGESPACE_TINT_RANGE: (f32, f32) = (0.0, 1.0);
 pub const SPLIT_TONE_STRENGTH_RANGE: (f32, f32) = (0.0, 1.0);
 pub const SPLIT_TONE_BALANCE_RANGE: (f32, f32) = (-1.0, 1.0);
@@ -395,8 +398,10 @@ impl BloomPreset {
 }
 
 /// Optional post / lens controls (`[post]`) laid on `post.rs` (sharpening) and
-/// `imagespace.rs` (`imagespace.wesl::photo_look` and base `IMGS` tint) [design].
+/// `imagespace.rs` (`imagespace.wesl::photo_look`, lens distortion / chromatic aberration,
+/// and base `IMGS` tint) [design].
 /// All defaults (`sharpening = 1.0, warmth = 0.0, vignette = 0.0, film_grain = 0.0,
+/// sensor_noise = 0.0, lens_distortion = 0.0, chromatic_aberration = 0.0,
 /// imagespace_tint = 1.0`) are exact no-ops.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PostPreset {
@@ -406,8 +411,17 @@ pub struct PostPreset {
     pub warmth: f32,
     /// Edge darkening towards the corners (0..=1; 0 = off).
     pub vignette: f32,
-    /// Animated fine film grain (0..=1; 0 = off).
+    /// Animated fine monochromatic film grain (0..=1; 0 = off).
     pub film_grain: f32,
+    /// Digital camera high-ISO sensor noise: shadow-weighted RGB chroma and luma read/shot
+    /// noise distinct from monochromatic film grain (0..=1; 0 = off) [design].
+    pub sensor_noise: f32,
+    /// Smooth radial Brown-Conrady lens distortion with automatic zoom-to-fit edge scaling
+    /// (-1..=1; >0 barrel, <0 pincushion, 0 = off) [design].
+    pub lens_distortion: f32,
+    /// Lateral radial RGB chromatic aberration increasing towards the screen edges
+    /// (0..=1; 0 = off) [design].
+    pub chromatic_aberration: f32,
     /// Multiplier on the base `IMGS` image-space colour tint amount before gameplay `IMAD`
     /// modifiers compose on top (0..=1; 1 = unchanged, 0 = base tint removed) [design, #7524].
     pub imagespace_tint: f32,
@@ -415,7 +429,16 @@ pub struct PostPreset {
 
 impl Default for PostPreset {
     fn default() -> Self {
-        Self { sharpening: 1.0, warmth: 0.0, vignette: 0.0, film_grain: 0.0, imagespace_tint: 1.0 }
+        Self {
+            sharpening: 1.0,
+            warmth: 0.0,
+            vignette: 0.0,
+            film_grain: 0.0,
+            sensor_noise: 0.0,
+            lens_distortion: 0.0,
+            chromatic_aberration: 0.0,
+            imagespace_tint: 1.0,
+        }
     }
 }
 
@@ -429,6 +452,12 @@ impl PostPreset {
         [self.warmth, self.vignette, self.film_grain]
     }
 
+    /// The `[sensor_noise, lens_distortion, chromatic_aberration]` triple layered into
+    /// `ImageSpaceGrade.lens_fx` [design].
+    pub fn lens_fx(self) -> [f32; 3] {
+        [self.sensor_noise, self.lens_distortion, self.chromatic_aberration]
+    }
+
     fn from_toml_table(table: &toml::Table) -> Result<Self, String> {
         let d = Self::default();
         Ok(Self {
@@ -436,6 +465,14 @@ impl PostPreset {
             warmth: parse_clamped_f32(table.get("warmth"), "post.warmth", d.warmth, WARMTH_RANGE)?,
             vignette: parse_clamped_f32(table.get("vignette"), "post.vignette", d.vignette, VIGNETTE_RANGE)?,
             film_grain: parse_clamped_f32(table.get("film_grain"), "post.film_grain", d.film_grain, FILM_GRAIN_RANGE)?,
+            sensor_noise: parse_clamped_f32(table.get("sensor_noise"), "post.sensor_noise", d.sensor_noise, SENSOR_NOISE_RANGE)?,
+            lens_distortion: parse_clamped_f32(table.get("lens_distortion"), "post.lens_distortion", d.lens_distortion, LENS_DISTORTION_RANGE)?,
+            chromatic_aberration: parse_clamped_f32(
+                table.get("chromatic_aberration"),
+                "post.chromatic_aberration",
+                d.chromatic_aberration,
+                CHROMATIC_ABERRATION_RANGE,
+            )?,
             imagespace_tint: parse_clamped_f32(table.get("imagespace_tint"), "post.imagespace_tint", d.imagespace_tint, IMAGESPACE_TINT_RANGE)?,
         })
     }
@@ -457,6 +494,15 @@ impl PostPreset {
         }
         if self.film_grain != d.film_grain {
             out.push_str(&format!("film_grain = {:?}\n", self.film_grain));
+        }
+        if self.sensor_noise != d.sensor_noise {
+            out.push_str(&format!("sensor_noise = {:?}\n", self.sensor_noise));
+        }
+        if self.lens_distortion != d.lens_distortion {
+            out.push_str(&format!("lens_distortion = {:?}\n", self.lens_distortion));
+        }
+        if self.chromatic_aberration != d.chromatic_aberration {
+            out.push_str(&format!("chromatic_aberration = {:?}\n", self.chromatic_aberration));
         }
         if self.imagespace_tint != d.imagespace_tint {
             out.push_str(&format!("imagespace_tint = {:?}\n", self.imagespace_tint));
@@ -1284,7 +1330,7 @@ const KNOWN_TABLES: &[(&str, &[&str])] = &[
     ("bloom.exterior.sunset", BLOOM_KEYS),
     ("bloom.exterior.night", BLOOM_KEYS),
     ("bloom.interior", BLOOM_KEYS),
-    ("post", &["sharpening", "warmth", "vignette", "film_grain", "imagespace_tint"]),
+    ("post", &["sharpening", "warmth", "vignette", "film_grain", "sensor_noise", "lens_distortion", "chromatic_aberration", "imagespace_tint"]),
     ("split_tone", &["shadows", "shadows_strength", "highlights", "highlights_strength", "balance"]),
     ("lighting", LIGHTING_KEYS),
     ("lighting.exterior", LIGHTING_KEYS),
@@ -1474,7 +1520,7 @@ impl TonePreset {
             midtones: SectionGrading { saturation: 1.04, gamma: 1.0, gain: 1.0, lift: 0.0 },
             highlights_grade: SectionGrading { saturation: 0.98, gamma: 1.0, gain: 1.0, lift: 0.0 },
             bloom: BloomPreset { intensity: 0.85, threshold: 0.05, halation: 0.0, ..BloomPreset::default() },
-            post: PostPreset { sharpening: 1.25, warmth: -0.10, vignette: 0.0, film_grain: 0.0, imagespace_tint: 1.0 },
+            post: PostPreset { sharpening: 1.25, warmth: -0.10, ..PostPreset::default() },
             atmosphere: AtmospherePreset { fog_density: 0.85, haze: 0.80, sky_saturation: 1.08, shafts: 1.0, ..AtmospherePreset::default() },
             ..Self::default_preset()
         }
@@ -1498,7 +1544,7 @@ impl TonePreset {
             midtones: SectionGrading { saturation: 0.92, gamma: 1.02, gain: 1.0, lift: 0.0 },
             highlights_grade: SectionGrading { saturation: 0.90, gamma: 1.0, gain: 1.04, lift: 0.0 },
             bloom: BloomPreset { intensity: 1.15, threshold: 0.05, halation: 0.22, ..BloomPreset::default() },
-            post: PostPreset { sharpening: 1.0, warmth: -0.06, vignette: 0.18, film_grain: 0.08, imagespace_tint: 1.0 },
+            post: PostPreset { sharpening: 1.0, warmth: -0.06, vignette: 0.18, film_grain: 0.08, ..PostPreset::default() },
             lighting: LightingPreset {
                 day: LightingSlot { sun: 1.05, sky: 0.95, ambient: 0.95, ao: 1.15, point_lights: 1.0 },
                 sunset: LightingSlot { sun: 1.12, sky: 0.95, ambient: 0.90, ao: 1.15, point_lights: 1.0 },
@@ -1803,6 +1849,15 @@ impl TonePreset {
                 "post sharp x{:.2} warmth {:+.2} vig {:.2} grain {:.2}",
                 self.post.sharpening, self.post.warmth, self.post.vignette, self.post.film_grain
             );
+            if self.post.sensor_noise != 0.0 {
+                s.push_str(&format!(" sensor-noise {:.2}", self.post.sensor_noise));
+            }
+            if self.post.lens_distortion != 0.0 {
+                s.push_str(&format!(" lens-dist {:+.2}", self.post.lens_distortion));
+            }
+            if self.post.chromatic_aberration != 0.0 {
+                s.push_str(&format!(" ca {:.2}", self.post.chromatic_aberration));
+            }
             if self.post.imagespace_tint != 1.0 {
                 s.push_str(&format!(" imgs-tint {:.2}", self.post.imagespace_tint));
             }
@@ -2257,4 +2312,82 @@ fn is_windows_device_name(segment: &str) -> bool {
     let mut digit = digit.chars();
     (prefix.eq_ignore_ascii_case("COM") || prefix.eq_ignore_ascii_case("LPT"))
         && matches!((digit.next(), digit.next()), (Some('0'..='9' | '\u{b9}' | '\u{b2}' | '\u{b3}'), None))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn post_lens_and_sensor_fields_round_trip_clamp_and_omit_defaults() {
+        let def = PostPreset::default();
+        assert!(def.is_default());
+        assert_eq!(def.lens_fx(), [0.0, 0.0, 0.0]);
+        for builtin in TonePreset::builtins() {
+            assert_eq!(builtin.post.lens_fx(), [0.0, 0.0, 0.0], "{} keeps lens/sensor FX off by default", builtin.name);
+        }
+
+        // Default lens/sensor values are omitted from TOML so existing presets serialize unchanged.
+        let legacy = TonePreset {
+            name: "Legacy Post".into(),
+            post: PostPreset { vignette: 0.2, film_grain: 0.1, ..PostPreset::default() },
+            ..TonePreset::default_preset()
+        };
+        let legacy_toml = legacy.to_toml();
+        assert!(!legacy_toml.contains("sensor_noise"), "{legacy_toml}");
+        assert!(!legacy_toml.contains("lens_distortion"), "{legacy_toml}");
+        assert!(!legacy_toml.contains("chromatic_aberration"), "{legacy_toml}");
+        assert!(!legacy.log_summary(true).contains("sensor-noise"));
+        assert!(!legacy.log_summary(true).contains("lens-dist"));
+        assert!(!legacy.log_summary(true).contains(" ca "));
+
+        // Active barrel distortion, sensor noise, and chromatic aberration round-trip cleanly.
+        let barrel = TonePreset::from_toml_checked(
+            "format = 1\nname = \"Lens Barrel\"\n[post]\nfilm_grain = 0.05\nsensor_noise = 0.35\nlens_distortion = 0.4\nchromatic_aberration = 0.25\n",
+            "barrel",
+        )
+        .unwrap();
+        assert!(barrel.1.is_empty(), "all new [post] keys recognized: {:?}", barrel.1);
+        assert_eq!(barrel.0.post.film_grain, 0.05);
+        assert_eq!(barrel.0.post.lens_fx(), [0.35, 0.4, 0.25]);
+        assert!(!barrel.0.post.is_default());
+        let written = barrel.0.to_toml();
+        let (back, unknown) = TonePreset::from_toml_checked(&written, "barrel").unwrap();
+        assert!(unknown.is_empty(), "{unknown:?}");
+        assert_eq!(back, barrel.0);
+        let summary = barrel.0.log_summary(true);
+        assert!(summary.contains("sensor-noise 0.35"), "{summary}");
+        assert!(summary.contains("lens-dist +0.40"), "{summary}");
+        assert!(summary.contains("ca 0.25"), "{summary}");
+
+        // Negative lens_distortion (pincushion) round-trips cleanly too.
+        let pincushion = TonePreset::from_toml(
+            "format = 1\nname = \"Lens Pincushion\"\n[post]\nlens_distortion = -0.6\n",
+            "pin",
+        )
+        .unwrap();
+        assert_eq!(pincushion.post.lens_distortion, -0.6);
+        assert_eq!(TonePreset::from_toml(&pincushion.to_toml(), "pin").unwrap(), pincushion);
+        assert!(pincushion.log_summary(true).contains("lens-dist -0.60"));
+
+        // Out-of-range values clamp cleanly.
+        let hi = TonePreset::from_toml(
+            "format = 1\nname = \"Clamp Hi\"\n[post]\nsensor_noise = 5.0\nlens_distortion = 9.0\nchromatic_aberration = 4.0\n",
+            "hi",
+        )
+        .unwrap();
+        assert_eq!(hi.post.lens_fx(), [1.0, 1.0, 1.0]);
+
+        let lo = TonePreset::from_toml(
+            "format = 1\nname = \"Clamp Lo\"\n[post]\nsensor_noise = -2.0\nlens_distortion = -5.0\nchromatic_aberration = -1.0\n",
+            "lo",
+        )
+        .unwrap();
+        assert_eq!(lo.post.lens_fx(), [0.0, -1.0, 0.0]);
+
+        // Malformed values are rejected with clear errors.
+        assert!(TonePreset::from_toml("format = 1\n[post]\nsensor_noise = \"high\"\n", "b").unwrap_err().contains("post.sensor_noise"));
+        assert!(TonePreset::from_toml("format = 1\n[post]\nlens_distortion = \"wide\"\n", "b").unwrap_err().contains("post.lens_distortion"));
+        assert!(TonePreset::from_toml("format = 1\n[post]\nchromatic_aberration = \"rgb\"\n", "b").unwrap_err().contains("post.chromatic_aberration"));
+    }
 }

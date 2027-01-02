@@ -787,7 +787,7 @@ mod tests {
         keys.sort_unstable();
         keys.dedup();
         assert_eq!(keys.len(), n, "every key on one tab only");
-        assert_eq!(n, 6 + 12 + 3 + 4);
+        assert_eq!(n, 6 + 12 + 3 + 7);
         assert_eq!(rows(Tab::Grading).iter().filter(|r| r.heading.is_some()).count(), 3);
         assert_eq!(TABS.map(Tab::key), ["tone", "grading", "bloom", "post"]);
     }

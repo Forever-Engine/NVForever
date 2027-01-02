@@ -109,7 +109,15 @@ pub fn rows(tab: Tab) -> Vec<Row> {
                 .collect()
         }
         Tab::Bloom => vec![row("bloom.intensity", tr("Intensity")), row("bloom.threshold", tr("Threshold")), row("bloom.halation", tr("Halation"))],
-        Tab::Post => vec![row("post.sharpening", tr("Sharpening")), row("post.warmth", tr("Warmth")), row("post.vignette", tr("Vignette")), row("post.film_grain", tr("Film Grain"))],
+        Tab::Post => vec![
+            row("post.sharpening", tr("Sharpening")),
+            row("post.warmth", tr("Warmth")),
+            row("post.vignette", tr("Vignette")),
+            row("post.film_grain", tr("Film Grain")),
+            row("post.sensor_noise", tr("Sensor Noise")),
+            row("post.lens_distortion", tr("Lens Distortion")),
+            row("post.chromatic_aberration", tr("Chromatic Aberration")),
+        ],
     }
 }
 

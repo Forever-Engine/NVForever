@@ -948,6 +948,11 @@ impl VatsMode {
     }
 
     #[cfg(any(test, feature = "test-support"))]
+    pub fn for_test_real_time() -> Self {
+        Self { style: VatsStyle::RealTime, rt: Some(realtime::Rt::default()), ..Default::default() }
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
     pub fn add_test_read_keys(app: &mut App) {
         app.add_systems(Update, read_keys.in_set(VatsReadKeys).after(PlaySet::Input).after(crate::control::enforce_locks).before(PlaySet::Physics));
     }
@@ -1354,7 +1359,7 @@ impl VatsMode {
         }
     }
 
-    pub(crate) fn real_time_active(&self) -> bool {
+    pub fn real_time_active(&self) -> bool {
         self.rt.is_some()
     }
 

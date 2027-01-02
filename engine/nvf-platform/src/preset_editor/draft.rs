@@ -43,6 +43,9 @@ pub fn field_mut<'a>(p: &'a mut TonePreset, key: &str) -> Option<(&'a mut f32, (
         "post.warmth" => (&mut p.post.warmth, tp::WARMTH_RANGE),
         "post.vignette" => (&mut p.post.vignette, tp::VIGNETTE_RANGE),
         "post.film_grain" => (&mut p.post.film_grain, tp::FILM_GRAIN_RANGE),
+        "post.sensor_noise" => (&mut p.post.sensor_noise, tp::SENSOR_NOISE_RANGE),
+        "post.lens_distortion" => (&mut p.post.lens_distortion, tp::LENS_DISTORTION_RANGE),
+        "post.chromatic_aberration" => (&mut p.post.chromatic_aberration, tp::CHROMATIC_ABERRATION_RANGE),
         _ => return None,
     })
 }
@@ -356,5 +359,41 @@ mod tests {
             }
         }
         assert!(field_mut(&mut p, "grade.shade.lift").is_none() && field_mut(&mut p, "nope").is_none());
+    }
+
+    #[test]
+    fn post_lens_and_sensor_fields_edit_save_duplicate_and_revert() {
+        let dir = folder("lens-fx");
+        let mut s = with_file(&dir, LOOK);
+        let mut d = s.active_preset();
+        for (key, value, expected_range) in [
+            ("post.sensor_noise", 0.3, tp::SENSOR_NOISE_RANGE),
+            ("post.lens_distortion", -0.25, tp::LENS_DISTORTION_RANGE),
+            ("post.chromatic_aberration", 0.4, tp::CHROMATIC_ABERRATION_RANGE),
+        ] {
+            let (slot, range) = field_mut(&mut d, key).unwrap();
+            assert_eq!(range, expected_range, "{key}");
+            assert_eq!(*slot, 0.0, "{key} defaults to 0.0");
+            *slot = value;
+        }
+        s.draft = Some(d.clone());
+        assert!(s.is_dirty());
+        assert_eq!(s.active_preset_ref().post.lens_fx(), [0.3, -0.25, 0.4]);
+
+        // Revert restores default 0.0 values; re-applying and saving round-trips through TOML.
+        s.draft = None;
+        assert_eq!(s.active_preset_ref().post.lens_fx(), [0.0, 0.0, 0.0]);
+        s.draft = Some(d.clone());
+        let saved = save(&mut s).unwrap();
+        assert_eq!(saved.read_back, d);
+        assert_eq!(s.active_preset_ref().post.lens_fx(), [0.3, -0.25, 0.4]);
+
+        // Duplicate preserves all three fields in a new file.
+        let mut dup_draft = s.active_preset();
+        *field_mut(&mut dup_draft, "post.lens_distortion").unwrap().0 = 0.35;
+        s.draft = Some(dup_draft);
+        let dup = duplicate(&mut s, &dir, "Lens Copy").unwrap();
+        assert_eq!(dup.read_back.post.lens_fx(), [0.3, 0.35, 0.4]);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
