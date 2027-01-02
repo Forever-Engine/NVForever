@@ -1111,22 +1111,49 @@ End)"#;
             let mut script = app.world_mut().resource_mut::<crate::script::ScriptState>();
             let game = &mut script.rt.as_mut().unwrap().game;
             let itr = r#"SetEventHandler "ITR:OnCornerMessage" (Begin Function {string_var text, int type, string_var icon, string_var sound, float seconds, int meta}
-PrintC "itr:%z" text
+SetModLocalData "itr_heard" ((GetModLocalData "itr_heard") + 1)
+SetModLocalData "itr_last" text
 End)"#;
             let showoff = r#"SetShowOffOnCornerMessageEventHandler 1 (Begin Function {string_var text, int kind, string_var icon, string_var sound, float seconds}
-PrintC "so:%z" text
+SetModLocalData "so_heard" ((GetModLocalData "so_heard") + 1)
+SetModLocalData "so_last" text
 End)"#;
             game.run_source(itr, fnv_game::game::RunCtx::default()).unwrap();
             game.run_source(showoff, fnv_game::game::RunCtx::default()).unwrap();
         }
+        let read_str = |app: &mut App, key: &str| {
+            let mut script = app.world_mut().resource_mut::<crate::script::ScriptState>();
+            let rt = script.rt.as_mut().unwrap();
+            match rt.game.run_query(&format!("Begin Function {{}}\nSetFunctionValue (GetModLocalData \"{key}\")\nEnd\n"), fnv_game::game::RunCtx::default()).unwrap() {
+                fnv_script::vm::XVal::Str(s) => s,
+                other => panic!("{key}: {other:?}"),
+            }
+        };
         app.world_mut().resource_mut::<CornerMessageSettings>().enabled = false;
-        {
-            let mut corner = app.world_mut().resource_mut::<CornerMessages>();
-            assert!(corner.push(note("Hidden one", Some(2.0))));
-            assert!(corner.push(note("Hidden two", Some(2.0))));
-        }
+        assert!(app.world_mut().resource_mut::<CornerMessages>().push(note("Hidden one", Some(2.0))));
 
         // First update promotes "Hidden one", spawns AreaRoot hidden, syncs queue count, and fires script handlers.
+        // Handlers use SetModLocalData instead of PrintC because PrintC emits EventKind::ScriptPrint into
+        // Game::events, which intentionally defers sync_corner_queue until run_scripts drains events.
+        app.update();
+        assert_eq!(app.world().resource::<CornerMessages>().showing().unwrap().text, "Hidden one");
+        assert_eq!(app.world().resource::<CornerMessages>().waiting(), 0);
+        let visibilities: Vec<Visibility> = app
+            .world_mut()
+            .query_filtered::<&Visibility, With<AreaRoot>>()
+            .iter(app.world())
+            .copied()
+            .collect();
+        assert_eq!(visibilities, [Visibility::Hidden]);
+        assert_eq!(run_query_num(app.world_mut(), "SetFunctionValue (GetNumQueuedCornerMessages)"), 1.0);
+        assert_eq!(run_query_num(app.world_mut(), "SetFunctionValue (GetModLocalData \"itr_heard\")"), 1.0);
+        assert_eq!(read_str(&mut app, "itr_last"), "Hidden one");
+        assert_eq!(run_query_num(app.world_mut(), "SetFunctionValue (GetModLocalData \"so_heard\")"), 1.0);
+        assert_eq!(read_str(&mut app, "so_last"), "Hidden one");
+
+        // Queuing a second message before time advances keeps "Hidden one" active, syncs count=2, and notifies handlers.
+        assert!(app.world_mut().resource_mut::<CornerMessages>().push(note("Hidden two", Some(2.0))));
+        app.world_mut().resource_mut::<Time>().advance_by(std::time::Duration::ZERO);
         app.update();
         assert_eq!(app.world().resource::<CornerMessages>().showing().unwrap().text, "Hidden one");
         assert_eq!(app.world().resource::<CornerMessages>().waiting(), 1);
@@ -1138,14 +1165,10 @@ End)"#;
             .collect();
         assert_eq!(visibilities, [Visibility::Hidden]);
         assert_eq!(run_query_num(app.world_mut(), "SetFunctionValue (GetNumQueuedCornerMessages)"), 2.0);
-        {
-            let script = app.world().resource::<crate::script::ScriptState>();
-            let out = &script.rt.as_ref().unwrap().game.console_out;
-            assert!(out.contains(&"itr:Hidden one".to_string()), "ITR heard Hidden one: {out:?}");
-            assert!(out.contains(&"itr:Hidden two".to_string()), "ITR heard Hidden two: {out:?}");
-            assert!(out.contains(&"so:Hidden one".to_string()), "ShowOff heard Hidden one: {out:?}");
-            assert!(out.contains(&"so:Hidden two".to_string()), "ShowOff heard Hidden two: {out:?}");
-        }
+        assert_eq!(run_query_num(app.world_mut(), "SetFunctionValue (GetModLocalData \"itr_heard\")"), 2.0);
+        assert_eq!(read_str(&mut app, "itr_last"), "Hidden two");
+        assert_eq!(run_query_num(app.world_mut(), "SetFunctionValue (GetModLocalData \"so_heard\")"), 2.0);
+        assert_eq!(read_str(&mut app, "so_last"), "Hidden two");
 
         // Advance past display time + fade: "Hidden one" expires and "Hidden two" stays hidden.
         app.world_mut().resource_mut::<Time>().advance_by(std::time::Duration::from_secs_f32(2.5));
