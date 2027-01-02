@@ -116,8 +116,9 @@ sources leave a rule open, the launcher's choice is tagged `[design]`.
   characters Windows does not allow in names [design; `clean_name`].
 - A C# script installer (`fomod/script.cs`) is code "that gets compiled on the user's system and
   run in the context of the mod manager" [documented: S2, "FOMOD C#"]. The launcher never
-  compiles or runs one. An archive with only a script is refused; with a `ModuleConfig.xml` too,
-  the XML is used and the page says the script was not run [design; `stage_tree`].
+  compiles or runs one. For script-only archives a bounded static parser maps literal installs
+  and choices to plans or the wizard, offering Manual for unsupported syntax. When both installers
+  are present, the launcher uses XML and says the script was not run [design; `stage_tree`].
 
 ## Groups
 

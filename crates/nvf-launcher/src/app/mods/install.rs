@@ -24,6 +24,7 @@ pub(in crate::app) struct QuickAsk {
 
 /// Manual install. `<data>` is the folder that becomes the mod.
 pub(in crate::app) struct ManualAsk {
+    note: String,
     pub(in crate::app) source: PathBuf,
     pub(in crate::app) temp: Option<PathBuf>,
     pub(in crate::app) top: PathBuf,
@@ -134,7 +135,9 @@ pub(in crate::app) fn file_label(path: &Path) -> String {
 /// The temporary folder an unpacked archive is in.
 pub(in crate::app) fn staged_temp(staged: &crate::fomod::Staged) -> Option<PathBuf> {
     match staged {
-        crate::fomod::Staged::Tree { temp, .. } | crate::fomod::Staged::ChooseRoot { temp, .. } => temp.clone(),
+        crate::fomod::Staged::ManualFallback { temp, .. }
+        | crate::fomod::Staged::Tree { temp, .. }
+        | crate::fomod::Staged::ChooseRoot { temp, .. } => temp.clone(),
         crate::fomod::Staged::Plan(plan) => plan.temp.clone(),
         crate::fomod::Staged::Wizard(w) => w.temp_path(),
     }
@@ -519,7 +522,9 @@ impl App {
 
     /// Why no install can start now, if one cannot.
     pub(in crate::app) fn install_refused(&self) -> Option<&'static str> {
-        if self.install_running() {
+        if crate::app::mods_warning::mo2_start(fnv_install::mo2::usvfs_loaded(), std::env::args_os().skip(1)) {
+            Some("Mod Organizer 2 is in use. Mods are read-only.")
+        } else if self.install_running() {
             Some("An install is running. Wait for it to end.")
         } else if self.install_pending() {
             Some("Finish the open installer first.")
@@ -582,7 +587,7 @@ impl App {
             (InstallStep::Unpack { quick }, InstallDone::Staged(result)) => self.after_stage(quick, result),
             (InstallStep::Open { quick }, InstallDone::Opened(result)) => match result {
                 Ok((temp, top, tree)) => {
-                    self.manual = Some(ManualAsk { source: quick.source, temp, top, data_rel: PathBuf::new(), tree, name: quick.name });
+                    self.manual = Some(ManualAsk { note: String::new(), source: quick.source, temp, top, data_rel: PathBuf::new(), tree, name: quick.name });
                 }
                 Err(e) if crate::fomod::is_stopped(&e) => self.message = Some((stopped_text(&e), false)),
                 Err(e) => {
@@ -704,6 +709,9 @@ impl App {
                 ui.set_min_width(460.0);
                 ui.set_min_height(280.0);
                 let manual = self.manual.as_mut().unwrap();
+                if !manual.note.is_empty() {
+                    ui.label(&manual.note);
+                }
                 ui.horizontal(|ui| {
                     ui.label("Name");
                     ui.add(theme::text_line(&mut manual.name).desired_width(340.0));
@@ -852,6 +860,11 @@ impl App {
     /// open the wizard, or ask which folder is the mod. `preferred` is the name Quick Install had.
     pub(in crate::app) fn use_staged(&mut self, staged: crate::fomod::Staged, preferred: String, source: PathBuf) -> Result<(), String> {
         match staged {
+            crate::fomod::Staged::ManualFallback { name, root, tree, temp, note } => {
+                let name = if preferred.is_empty() { name } else { preferred };
+                self.manual = Some(ManualAsk { source, temp, top: root, data_rel: PathBuf::new(), tree, name, note });
+                Ok(())
+            }
             crate::fomod::Staged::Tree { name, from, temp } => {
                 let name = if preferred.is_empty() { name } else { preferred };
                 self.offer_tree(name, from, temp, source)

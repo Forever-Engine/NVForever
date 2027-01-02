@@ -178,8 +178,11 @@ impl<R: std::io::Read> std::io::Read for Counted<R> {
     }
 }
 
+mod script;
+
 #[allow(clippy::large_enum_variant)]
 pub enum Staged {
+    ManualFallback { name: String, root: PathBuf, tree: ManFile, temp: Option<PathBuf>, note: String },
     Tree { name: String, from: PathBuf, temp: Option<PathBuf> },
     Plan(Plan),
     Wizard(Wizard),
@@ -434,10 +437,6 @@ impl Facts {
 }
 
 fn stage_tree(tree: &Path, temp: Option<PathBuf>, fallback: &str, facts: Facts) -> Result<Staged, String> {
-    if fomod_script(tree).is_some() && find_config(tree).is_none() {
-        discard(&temp);
-        return Err("This installer is a C# script (fomod/script.cs). It is not run.".into());
-    }
     if let Some(xml) = find_config(tree) {
         let root = xml.parent().and_then(|p| p.parent()).unwrap_or(tree).to_path_buf();
         let text = match read_xml(&xml) {
@@ -460,6 +459,20 @@ fn stage_tree(tree: &Path, temp: Option<PathBuf>, fallback: &str, facts: Facts) 
             return Ok(Staged::Plan(Plan { name, root, items, temp }));
         }
         return Ok(Staged::Wizard(wizard));
+    }
+    match script::find(tree) {
+        Ok(Some(path)) => {
+            let staged = script::stage_script(&path, temp.clone(), fallback, facts);
+            if staged.is_err() {
+                discard(&temp);
+            }
+            return staged;
+        }
+        Err(e) => {
+            discard(&temp);
+            return Err(e);
+        }
+        Ok(None) => {}
     }
     let from = hoist(tree);
     let name = default_install_name(fallback).unwrap_or_else(|| "mod".into());
@@ -1462,7 +1475,7 @@ fn parse_wizard(text: &str, root: &Path, temp: Option<PathBuf>, fallback: &str, 
             }
         }
     }
-    let note = if fomod_script(root).is_some() { "A script.cs was in the archive and was not run.".to_string() } else { String::new() };
+    let note = if script::find(root).ok().flatten().is_some() { "A script.cs was in the archive and was not run.".to_string() } else { String::new() };
     let mut chosen = Vec::new();
     for step in &steps {
         let mut groups = Vec::new();
@@ -1845,25 +1858,14 @@ fn copy_children(src: &Path, dest: &Path, left: &mut u64) -> Result<(), String> 
     Ok(())
 }
 
-fn fomod_script(dir: &Path) -> Option<PathBuf> {
-    let mut roots = vec![dir.to_path_buf()];
-    roots.extend(subdirs(dir));
-    for root in roots {
-        let Some(fomod) = ci_child(&root, "fomod") else { continue };
-        if let Some(script) = ci_child(&fomod, "script.cs") {
-            if script.is_file() {
-                return Some(script);
-            }
-        }
-    }
-    None
-}
-
 fn find_config(dir: &Path) -> Option<PathBuf> {
     let mut roots = vec![dir.to_path_buf()];
     roots.extend(subdirs(dir));
     for root in roots {
         if let Some(fomod) = ci_child(&root, "fomod") {
+            if script::linked(&fomod) {
+                continue;
+            }
             if let Some(xml) = ci_child(&fomod, "ModuleConfig.xml") {
                 if xml.is_file() {
                     return Some(xml);
@@ -4399,6 +4401,152 @@ mod tests {
             assert!(!dir.exists(), "a temporary folder was left: {}", dir.display());
         }
         let _ = std::fs::remove_dir_all(&t);
+    }
+
+    fn script_fixture(tag: &str, script: &str) -> PathBuf {
+        let root = scratch(tag);
+        std::fs::create_dir_all(root.join("FOMOD")).unwrap();
+        std::fs::create_dir_all(root.join("textures")).unwrap();
+        std::fs::write(root.join("FOMOD/Script.cs"), script).unwrap();
+        for file in ["base.esp", "alt.esp", "textures/a.dds"] {
+            std::fs::write(root.join(file), file).unwrap();
+        }
+        root
+    }
+
+    #[test]
+    fn script_literal_installs_keep_strings_and_copy_folders() {
+        let root = script_fixture("script-literals", r#"using System;
+            public class Script : BaseScript {
+                public static bool OnActivate() {
+                    /* unsupported(); */ InstallFileFromFomod("base.esp");
+                    InstallFileFromFomod(@"textures", "art"); // while (true)
+                    CopyDataFile("textures\\a.dds", @"other\copy.dds");
+                    return true;
+                }
+            }"#);
+        let Staged::Plan(plan) = stage(&root, no_facts()).unwrap() else { panic!() };
+        assert_eq!(plan.items.len(), 3);
+        let mods = root.join("mods");
+        place_plan(&mods, &plan).unwrap();
+        for path in ["base.esp", "art/a.dds", "other/copy.dds"] {
+            assert!(mods.join(&plan.name).join(path).is_file());
+        }
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn script_choices_feed_the_wizard_plan() {
+        let root = script_fixture("script-options", r#"
+            if (MessageBox.Show("Use // alt /* here */?", "Plugin", MessageBoxButtons.YesNo) != DialogResult.Yes) {
+                InstallFileFromFomod("base.esp");
+            } else { InstallFileFromFomod("alt.esp"); }
+            string[] items = new string[] { "Light", "Dark" };
+            int choice = Select(items, "Theme", false);
+            switch (choice) {
+                case 0: InstallFileFromFomod("textures", "light"); break;
+                case 1: InstallFileFromFomod("textures", "dark"); break;
+            }
+            var extras = Select(new string[] { "Extra", "More" }, "Options", true);
+            if (extras.Contains(0)) CopyDataFile("base.esp", "extra.esp");
+            if (extras.Contains(1)) CopyDataFile("base.esp", "more.esp");
+        "#);
+        let Staged::Wizard(mut w) = stage(&root, no_facts()).unwrap() else { panic!() };
+        assert!(w.note.contains("script.cs"));
+        assert_eq!(w.steps.len(), 3);
+        let question = &w.steps[0].groups[0];
+        assert_eq!(question.name, "Use // alt /* here */?");
+        assert_eq!(question.plugins[0].name, "Yes");
+        assert_eq!(question.plugins[1].name, "No");
+        assert_eq!(w.steps[1].groups[0].plugins[1].name, "Dark");
+        assert!(w.steps[1].groups[0].kind == GroupKind::ExactlyOne);
+        assert!(w.steps[2].groups[0].kind == GroupKind::Any);
+        w.apply_choices("0 0 0\n1 0 1\n2 0 0\n2 0 1");
+        let plan = w.take_plan().unwrap();
+        assert_eq!(plan.items.iter().map(|i| i.destination.as_str()).collect::<Vec<_>>(), ["alt.esp", "dark", "extra.esp", "more.esp"]);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn script_guards_use_installed_paths_and_plugin_state() {
+        let root = script_fixture("script-guards", r#"
+            if (DataFileExists(@"Textures\a.dds") && PluginExists("Base.esp") && !IsPluginActive("base.esp") || IsPluginActive("other.esm"))
+                InstallFileFromFomod("alt.esp");
+            else InstallFileFromFomod("base.esp");
+        "#);
+        let mut facts = no_facts();
+        facts.paths.insert("textures/a.dds".into());
+        facts.present.insert("base.esp".into());
+        let Staged::Plan(plan) = stage(&root, facts).unwrap() else { panic!() };
+        assert_eq!(plan.items[0].source, "alt.esp");
+        let Staged::Plan(plan) = stage(&root, no_facts()).unwrap() else { panic!() };
+        assert_eq!(plan.items[0].source, "base.esp");
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn unsupported_scripts_keep_manual_files_until_discard() {
+        let t = scratch("script-fallback");
+        let archive = t.join("mod.zip");
+        for body in ["while (true) {}", "for (;;) {}", "Reflection.Load();", "CopyDataFile(prefix + name, dest);", ""] {
+            let script = format!("InstallFileFromFomod(\"base.esp\"); {body}");
+            let bytes = if body.is_empty() { b"// empty" } else { script.as_bytes() };
+            zip_of(&archive, &[("fomod/script.cs", bytes), ("base.esp", b"x")]);
+            let Staged::ManualFallback { root, temp, tree, note, .. } = stage(&archive, no_facts()).unwrap() else { panic!("{body}") };
+            assert!(note.contains("script.cs"));
+            assert_eq!(tree.children[0].name, "base.esp");
+            assert!(root.join("base.esp").exists());
+            discard(&temp);
+            assert!(!temp.unwrap().exists());
+        }
+        std::fs::remove_dir_all(t).unwrap();
+    }
+
+    #[test]
+    fn script_size_and_paths_are_bounded() {
+        let root = script_fixture("script-limits", &" ".repeat(512 * 1024 + 1));
+        assert!(stage(&root, no_facts()).is_err());
+        let script = root.join("FOMOD/Script.cs");
+        let mut exact = String::from("\u{feff}// BOM\r\nInstallFileFromFomod(\"base.esp\");");
+        exact.push_str(&" ".repeat(512 * 1024 - exact.len()));
+        std::fs::write(&script, exact).unwrap();
+        assert!(matches!(stage(&root, no_facts()), Ok(Staged::Plan(_))));
+        for input in [r#"InstallFileFromFomod("../evil");"#, r#"CopyDataFile("base.esp", "/absolute");"#] {
+            std::fs::write(&script, input).unwrap();
+            assert!(stage(&root, no_facts()).is_err());
+        }
+        #[cfg(unix)]
+        {
+            std::fs::remove_file(&script).unwrap();
+            std::os::unix::fs::symlink(root.join("base.esp"), script).unwrap();
+            assert!(stage(&root, no_facts()).is_err());
+            std::fs::rename(root.join("FOMOD"), root.join("real")).unwrap();
+            std::os::unix::fs::symlink(root.join("real"), root.join("fomod")).unwrap();
+            assert!(stage(&root, no_facts()).is_err());
+        }
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn script_single_select_if_and_guarded_prompt_keep_both_answers() {
+        let root = script_fixture("script-if", r#"
+            if (!PluginExists("Other.esm")) {
+                if (MessageBox.Show("Use it?", "Plugin", MessageBoxButtons.YesNo) == DialogResult.Yes)
+                    InstallFileFromFomod("base.esp");
+                else InstallFileFromFomod("alt.esp");
+            }
+            var pick = Select(new string[] { "A", "B" }, "Variant", false);
+            if (pick == 0) InstallFileFromFomod("textures", "a");
+            else InstallFileFromFomod("textures", "b");
+        "#);
+        let Staged::Wizard(mut w) = stage(&root, no_facts()).unwrap() else { panic!() };
+        for (choice, plugin, folder) in [(0, "base.esp", "a"), (1, "alt.esp", "b")] {
+            w.apply_choices(&format!("0 0 {choice}\n1 0 {choice}"));
+            let plan = w.take_plan().unwrap();
+            assert_eq!(plan.items[0].source, plugin);
+            assert_eq!(plan.items[1].destination, folder);
+        }
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     fn no_facts() -> FactsInput {
