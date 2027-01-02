@@ -1278,7 +1278,9 @@ fn nif_fragment(
     // An additive shape's (z 2) by the power add_display takes back, so the stored value is
     // what the display-value sum adds: the sRGB curve's straight foot near black came back as
     // several grey levels, and a glow card ended in a step at its black outline (#9699).
-    @if(VERTEX_COLORS) if surface.emissive_rule.z > 0.5 {
+    // An effect model's blended sheet (z SHEET_RULE, -0.5) blends as a particle's square does,
+    // but its vertex colours are still the stored display values.
+    @if(VERTEX_COLORS) if surface.emissive_rule.z > 0.5 || (surface.emissive_rule.z < -0.25 && surface.emissive_rule.z > -0.75) {
         var vertex_light = display_to_linear(in.color.rgb);
         @if(!ADD_LINEAR) if surface.emissive_rule.z > 1.5 {
             vertex_light = pow(max(in.color.rgb, vec3(0.0)), vec3(2.2));
@@ -2210,8 +2212,8 @@ fn nif_fragment(
     @if(!PREPASS_PIPELINE && !BLEND_MULTIPLY && !NVF_PHYSICAL_PBR) if blend_mode == STANDARD_MATERIAL_FLAGS_ALPHA_MODE_BLEND && (pbr_input.material.flags & STANDARD_MATERIAL_FLAGS_UNLIT_BIT) != 0u && surface.emissive_rule.z >= 0.0 {
         out.color = vec4(out.color.rgb * blend_colour_scale(out.color.a), out.color.a);
     }
-    // A blended particle system's squares: the original's display-value blend, over the
-    // opaque frame behind them (`stacked_blend`), after the fog in both lighting orders.
+    // A blended particle system's squares, and an effect model's single sheets (depth one):
+    // the original's display-value blend, over the opaque frame behind them (`stacked_blend`), after the fog in both lighting orders.
     @if(!PREPASS_PIPELINE && !BLEND_MULTIPLY && !BLEND_PREMULTIPLIED_ALPHA && VIEW_TRANSMISSION_TEXTURE) if surface.emissive_rule.z < 0.0 {
         let stack_behind = textureSampleLevel(view_transmission_texture, view_transmission_sampler, transmission_uv(frag_coord_to_uv(in.position.xy)), 0.0).rgb;
         out.color = stacked_blend(out.color.rgb, out.color.a, stack_behind, -surface.emissive_rule.z);

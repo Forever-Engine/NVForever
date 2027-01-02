@@ -81,7 +81,9 @@ Survey of the 76 files under `meshes\effects\` whose names hold "explosion", "im
   `NVF_SHOTS_READY=0` turns it off. With an empty pipeline cache a pistol's first shot shows
   its flash and its hole after 0.05 s; without this neither is there then, and the hole comes
   between 0.13 and 0.18 s [observed: the issue queue's pictures of our own build, one run
-  each]. It is not why the short column of dust on wood and concrete is missing.
+  each]. It is not about the short column of dust on
+  wood (#10406): that is there, and can only be seen from the side (nif.md §6, "Single sheets
+  of effect models").
 - **Not played**: `NiGeomMorpherController` (`explosionsplash.nif`). Played since
   2026-10-20 (particles.md §6): `NiPSysGravityStrengthCtlr`, `NiPSysEmitterSpeedCtlr`,
   `NiPSysEmitterInitialRadiusCtlr` and the other emitter float controllers, keyed birth

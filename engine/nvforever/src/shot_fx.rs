@@ -46,6 +46,11 @@
 //!   shots at one wall]. A weapon's flash, impact models and marks are therefore loaded in
 //!   the background when it comes to hand and drawn once too small to see ([`ready_shots`]),
 //!   which has their pipelines made [design]. The flash's own particles are not.
+//! - **Blended sheets** (#10406): an unlit alpha-blended shape of a flash, an impact or an
+//!   explosion (the column of dust at a bullet hole) blends as a particle's square does, one
+//!   deep: colour × alpha + frame × (1 − alpha) in display values, over the opaque frame
+//!   behind it (`nif_material::blend_as_sheet`, docs/spec-notes/nif.md §6 "Alpha blend of
+//!   unlit shapes") [design]. Models placed in the world keep the √alpha factor.
 //! - **Shell casings.** [`CasingFx`]: the WEAP's casing model, falling and bouncing; a
 //!   bounce from at least [`CASING_KNOCK`] units/s plays the casing's PHY sound
 //!   ([`casing_sound`]) where it lands, up to [`CASING_SOUNDS`] times a casing [design].
@@ -296,9 +301,22 @@ struct ShotFx {
     /// by model path, and the player's flashes drawn so.
     first_person_models: HashMap<String, Arc<PreparedModel>>,
     first_person_flashes: u32,
+    /// Effect models as loaded, as drawn with their blended sheets marked ([`sheet_model`]),
+    /// and how many sheets that is, by model path.
+    sheet_models: HashMap<String, (Arc<PreparedModel>, Arc<PreparedModel>, u32)>,
+    /// Those sheets put in the world, and the most there at once ([`count_sheets`]).
+    sheets: u32,
+    sheets_at_once: u32,
 }
 
 impl ShotFx {
+    /// How many blended sheets the effect model at `model` draws, for [`Sheets`].
+    fn sheets_of(&mut self, model: &str) -> Sheets {
+        let n = self.sheet_models.get(&fnv_actor::resolve::mesh_path(model)).map_or(0, |m| m.2);
+        self.sheets += n;
+        Sheets(n)
+    }
+
     /// `pm`, the model at `model`, as drawn at the first-person weapon's muzzle
     /// ([`first_person_model`]), made once.
     fn first_person(&mut self, model: &str, pm: &PreparedModel, materials: &mut Assets<NifMaterial>) -> Arc<PreparedModel> {
@@ -316,6 +334,7 @@ impl Plugin for ShotFxPlugin {
             .configure_sets(Update, ShotFxSet.before(nvf_play::sfx::SfxSet))
             .add_systems(Update, (preload, flash, draw_flying, casings, impacts, explosions).chain().in_set(ShotFxSet).after(nvf_play::PlaySet::Activation).run_if(resource_exists::<Combat>))
             .add_systems(Update, ready_shots.in_set(ShotFxSet).after(impacts).run_if(resource_exists::<Combat>))
+            .add_systems(Update, count_sheets.in_set(ShotFxSet).after(ready_shots).run_if(resource_exists::<Combat>))
             .add_systems(Update, temp_particles.in_set(ShotFxSet).after(flash).after(nvf_play::PlaySet::Scripts))
             .add_systems(Update, age_flashes.in_set(ShotFxSet).before(flash))
             .add_systems(Last, report);
@@ -367,25 +386,74 @@ pub(crate) fn spawn_model(commands: &mut Commands, parent: Entity, pm: &Prepared
 /// flash at the first-person weapon's muzzle, which the squeezed weapon would hide
 /// otherwise. A material shared by several shapes gets one copy.
 fn first_person_model(pm: &PreparedModel, materials: &mut Assets<NifMaterial>) -> PreparedModel {
-    let mut copies: HashMap<AssetId<NifMaterial>, Handle<NifMaterial>> = HashMap::new();
-    let mut first_person = |m: &mut Handle<NifMaterial>| {
-        let copy = copies.entry(m.id()).or_insert_with(|| match materials.get(&*m).cloned() {
-            Some(mut c) => {
-                c.extension.first_person = true;
-                materials.add(c)
-            }
-            None => m.clone(),
+    with_materials(pm, materials, |m| {
+        m.extension.first_person = true;
+        true
+    })
+    .0
+}
+
+/// `pm` with a copy of each material that `change` changes (it returns whether it did), one
+/// copy for a material shared by several shapes, and how many shapes it draws with one.
+fn with_materials(pm: &PreparedModel, materials: &mut Assets<NifMaterial>, change: impl Fn(&mut NifMaterial) -> bool) -> (PreparedModel, u32) {
+    let mut copies: HashMap<AssetId<NifMaterial>, Option<Handle<NifMaterial>>> = HashMap::new();
+    let mut swap = |m: &mut Handle<NifMaterial>| {
+        let copy = copies.entry(m.id()).or_insert_with(|| {
+            let mut c = materials.get(&*m).cloned()?;
+            change(&mut c).then(|| materials.add(c))
         });
-        *m = copy.clone();
+        if let Some(copy) = copy {
+            *m = copy.clone();
+            return 1;
+        }
+        0
     };
     let mut out = pm.clone();
-    for s in &mut out.shapes {
-        first_person(&mut s.material);
+    let still: u32 = out.shapes.iter_mut().map(|s| swap(&mut s.material)).sum();
+    let rigged: u32 = out.rig.iter_mut().flat_map(|r| r.shapes.iter_mut()).map(|s| swap(&mut s.material)).sum();
+    let plays = out.rig.as_ref().is_some_and(|r| r.effect.is_some());
+    (out, if plays { rigged } else { still })
+}
+
+/// The blended sheets an effect model in the world draws ([`with_materials`]' count).
+#[derive(Component)]
+struct Sheets(u32);
+
+/// Test aid `NVF_EFFECT_SHEETS=0`: effect models' sheets blend as before #10406.
+fn sheets_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("NVF_EFFECT_SHEETS").as_deref() != Ok("0"))
+}
+
+/// The effect model at `model` ([`load`]) with its blended sheets drawn by the display-value
+/// blend (module notes, "Blended sheets"). Copies: the same file placed in the world keeps
+/// its own look.
+fn load_effect(models: &mut ModelCtx, fx: &mut ShotFx, what: &str, model: &str) -> Option<Arc<PreparedModel>> {
+    let pm = load(models, fx, what, model)?;
+    if !sheets_on() {
+        return Some(pm);
     }
-    for s in out.rig.iter_mut().flat_map(|r| r.shapes.iter_mut()) {
-        first_person(&mut s.material);
+    let path = fnv_actor::resolve::mesh_path(model);
+    if let Some((_, made, _)) = fx.sheet_models.get(&path).filter(|m| Arc::ptr_eq(&m.0, &pm)) {
+        return Some(made.clone());
     }
-    out
+    let (made, sheets) = with_materials(&pm, &mut models.materials, nvf_assets::nif_material::blend_as_sheet);
+    // Nothing to mark: the model itself, so that no copy is kept.
+    let made = if sheets == 0 { pm.clone() } else { Arc::new(made) };
+    if sheets > 0 {
+        info!("shot fx: {what} {path}: {sheets} blended sheets take the display-value blend");
+    }
+    fx.sheet_models.insert(path, (pm, made.clone(), sheets));
+    Some(made)
+}
+
+/// The most blended sheets of effect models in the world at once: each reads the frame behind
+/// it once per pixel it covers.
+fn count_sheets(mut fx: ResMut<ShotFx>, sheets: Query<&Sheets>) {
+    let now = sheets.iter().map(|s| s.0).sum();
+    if now > fx.sheets_at_once {
+        fx.sheets_at_once = now;
+    }
 }
 
 /// Spawn an effect model under `parent` at `place`: its rig playing its effect clip when
@@ -537,7 +605,7 @@ fn preload(
     let mut models_of = |fx: &mut ShotFx, id: fnv_sim::FormId| {
         let Some(p) = combat.forms.projectiles.get(&id) else { return };
         if let Some(m) = p.muzzle_flash_model.as_deref().filter(|_| p.has("Muzzle Flash")) {
-            load(&mut models, fx, "muzzle flash", m);
+            load_effect(&mut models, fx, "muzzle flash", m);
         }
         if let Some(m) = p.model.as_deref() {
             load(&mut models, fx, "projectile", m);
@@ -666,8 +734,8 @@ fn ready_shots(
     let Some(next) = fx.to_ready.pop_front() else { return };
     let place = Transform::from_scale(Vec3::splat(UNSEEN_SCALE));
     let holder = match &next {
-        ToReady::Impact(path) => load(&mut models, fx, "impact", path).map(|pm| spawn_still(&mut commands, root, &pm, place, path)),
-        ToReady::Flash(path, first) => load(&mut models, fx, "muzzle flash", path).map(|pm| {
+        ToReady::Impact(path) => load_effect(&mut models, fx, "impact", path).map(|pm| spawn_still(&mut commands, root, &pm, place, path)),
+        ToReady::Flash(path, first) => load_effect(&mut models, fx, "muzzle flash", path).map(|pm| {
             let pm = if *first { fx.first_person(path, &pm, &mut models.materials) } else { pm };
             spawn_still(&mut commands, root, &pm, place, path)
         }),
@@ -732,7 +800,7 @@ fn flash(
             shot.at.zip(root.single().ok()).map(|(at, r)| (r, Transform::from_translation(Vec3::from_array(at)).with_rotation(shot.dir.map_or(Quat::IDENTITY, along))))
         };
         let Some((parent, place)) = place else { continue };
-        let Some(mut pm) = load(&mut models, &mut fx, "muzzle flash", model) else { continue };
+        let Some(mut pm) = load_effect(&mut models, &mut fx, "muzzle flash", model) else { continue };
         // At the first-person weapon's muzzle it is drawn in front of the world as the
         // weapon is (`NifSurface::first_person`), else the barrel hid it.
         if player && body.as_deref().is_some_and(PlayerBody::first_person_drawn) {
@@ -743,6 +811,7 @@ fn flash(
         // Made after this frame's flashes were aged: it is drawn this frame whatever
         // its duration, and goes in the first frame its time is up.
         commands.entity(holder).insert((Flash { left: p.muzzle_flash_duration }, crate::particles::ModelEmitter::new(fnv_actor::resolve::mesh_path(model))));
+        commands.entity(holder).insert(fx.sheets_of(model));
         fx.flashes += 1;
         match (player, marker) {
             (true, _) => {}
@@ -1051,7 +1120,7 @@ fn impacts(
             continue;
         }
         let Some(i) = sfx.forms.impacts.get(&hit.impact) else { continue };
-        let Some((model, pm)) = i.model.as_deref().and_then(|m| Some((m, load(&mut models, &mut fx, "impact", m)?))) else { continue };
+        let Some((model, pm)) = i.model.as_deref().and_then(|m| Some((m, load_effect(&mut models, &mut fx, "impact", m)?))) else { continue };
         let (normal, dir) = (Vec3::from_array(hit.normal).normalize_or(Vec3::Z), Vec3::from_array(hit.dir).normalize_or(Vec3::NEG_Z));
         let along = match i.orientation.as_deref() {
             Some("Projectile Vector") => dir,
@@ -1064,11 +1133,11 @@ fn impacts(
         let left = impact_secs(&pm, clip_secs(&pm), i.effect_duration);
         if let Some((bone, at)) = hit.stump.and_then(|b| Some((b, bones.get(b).ok()?))) {
             let (holder, _) = spawn_effect(&mut commands, &mut fx, world_root, &without_addons(&pm), place, model, false, None);
-            commands.entity(holder).insert(Flash { left });
+            commands.entity(holder).insert((Flash { left }, fx.sheets_of(model)));
             bleed_from(&mut commands, bone, at, root_place, &pm, &path, place, left);
         } else {
             let (holder, _) = spawn_effect(&mut commands, &mut fx, world_root, &pm, place, model, false, Some(left));
-            commands.entity(holder).insert((Flash { left }, crate::particles::ModelEmitter::new(path)));
+            commands.entity(holder).insert((Flash { left }, crate::particles::ModelEmitter::new(path), fx.sheets_of(model)));
         }
         fx.impacts += 1;
     }
@@ -1156,7 +1225,7 @@ fn explosions(
         } else if !world_up && b.normal.is_some() && b.look == ExplosionLook::Own {
             fx.explosions_aligned += 1;
         }
-        let (holder, length) = match model.and_then(|m| load(&mut models, &mut fx, "explosion", m).map(|pm| (m, pm))) {
+        let (holder, length) = match model.and_then(|m| load_effect(&mut models, &mut fx, "explosion", m).map(|pm| (m, pm))) {
             Some((m, pm)) => {
                 let path = fnv_actor::resolve::mesh_path(m);
                 // A water surface thrown up is our own choice of model, not the record's.
@@ -1182,6 +1251,9 @@ fn explosions(
             None => (commands.spawn((place, Visibility::Inherited, ChildOf(world_root))).id(), 0.0),
         };
         commands.entity(holder).insert(Flash { left: explosion_secs(length) });
+        if let Some(m) = model {
+            commands.entity(holder).insert(fx.sheets_of(m));
+        }
         if b.look == ExplosionLook::Own {
             fx.explosions += 1;
         }
@@ -1295,6 +1367,9 @@ fn report(mut exit: MessageReader<AppExit>, fx: Res<ShotFx>) {
                 fx.ready_ms.0, fx.ready_ms.1
             );
         }
+        if fx.sheets > 0 {
+            info!("shot fx: {} blended sheets of effect models read the frame behind them, at most {} in the world at once", fx.sheets, fx.sheets_at_once);
+        }
         if fx.explosions > 0 {
             info!("shot fx: {} explosions turned to the ground under them, {} upright", fx.explosions_aligned, fx.explosions - fx.explosions_aligned - fx.explosions_placed_turned);
             if fx.explosions_placed_turned > 0 {
@@ -1326,6 +1401,10 @@ mod temp_particle_tests;
 #[cfg(test)]
 #[path = "shot_fx/stump_tests.rs"]
 mod stump_tests;
+
+#[cfg(test)]
+#[path = "shot_fx/impact_plane_tests.rs"]
+mod impact_plane_tests;
 
 #[cfg(test)]
 mod tests {

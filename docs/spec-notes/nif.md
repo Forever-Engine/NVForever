@@ -1001,7 +1001,7 @@ quaternions [documented: nif.xml hkQuaternion vs Quaternion].
   was taken for about 700 deep, the emitter's own movement not being in the estimate) that
   share was lost in 32-bit floats and the smoke drew as solid lumps. With it, 4 layers
   taken for 400 come within 0.04 (root mean square). The frame read holds opaque surfaces only, so other smoke or
-  water behind the system is not in it. Additive systems and single sheets (mist, smoke
+  water behind the system is not in it. Additive systems and sheets placed in the world (mist, smoke
   wisps) are not touched.
 
   n is estimated once, as the file is read (`ParticleSystemDef::squares_deep`; its negative
@@ -1017,6 +1017,24 @@ quaternions [documented: nif.xml hkQuaternion vs Quaternion].
   says it per file: the middle system's depth, the deepest and its name. How much the
   smoke hides:
   particles.md §2 "Alpha counted twice".
+  **Single sheets of effect models** (#10406). The column of dust at a bullet hole in wood is
+  one unlit blended sheet. Over the sky it was an even grey here, where the original's is a
+  brownish yellow and a little stronger [observed: p97d and our picture from the same view].
+  - In display values a grey sheet takes the larger share of the sky's blue, and the image
+    space's warm grade, which comes after the blend, then turns grey to brown. With √alpha in
+    linear light it takes about the same share of every channel.
+  - [hypothesis, by calculation] with the grade taken out, the file's own colour blended in
+    display values and graded again comes within 6 of 255 of the original's column in front of
+    two places of the sky, and within 1 in front of mountains. The √alpha factor gives ours
+    within 1 at all three.
+  - So the blended sheets of muzzle flashes, impacts and explosions (nvforever `shot_fx`) take
+    `stacked_blend` at a depth of one (`nif_material::blend_as_sheet`) [design; no fitted
+    number]. Where 2 to 6 sheets lie on one another it is nearer the display-value blend than
+    √alpha too: root mean square 0.026 to 0.067 against 0.048 to 0.088, over random tinted
+    colours. Other smoke or water behind a sheet is not in the frame it reads.
+  - Mist and smoke placed in the world keep √alpha: they can fill the picture, and neither
+    their look nor their cost with this has been checked. `NVF_EFFECT_SHEETS=0` draws effect
+    models as before, too.
 - **Alpha blend of lit glass** (#5910, player report: the Prospector Saloon's drinking
   glasses and a "broken pane" read milky). The glasses on the bar are `DrinkingGlass02`
   (`clutter\junk\drinkingglass01.nif`, e.g. 0x00107CBF) [observed: `fnvtool world refs`]:

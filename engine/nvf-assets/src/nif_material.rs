@@ -1023,7 +1023,8 @@ pub struct NifSurface {
     /// values, made linear per fragment (`nif_spawn::unlit_vertex_colors`), z 2 the same of an
     /// additive shape, by the power [`add_display`] takes back (#9699), z below 0 a
     /// blended particle system, its colours linear already, with how
-    /// deep its squares lie negated ([`stacked_blend`], #10052); w 1 marks a lit
+    /// deep its squares lie negated ([`stacked_blend`], #10052), [`SHEET_RULE`] an effect model's
+    /// blended sheet, its vertex colours display values (#10406); w 1 marks a lit
     /// material shaded from an authored set (`crate::authored::AUTHORED_MARK`, #2981), 0
     /// otherwise.
     /// Zero keeps the default [hypothesis, nif.md §6 "Unlit shapes that are pictures, and
@@ -2222,6 +2223,22 @@ pub fn stacked_blend(colour: Vec3, a: f32, behind: Vec3, deep: f32) -> Vec4 {
     let left = |i: usize| if (shown[i] - own[i]).abs() > 0.01 { (whole[i] - c2[i]) / (b2[i] - c2[i]) } else { kept };
     let k = ((left(0) + left(1) + left(2)) / 3.0).clamp(0.0, 0.9999);
     ((whole - b * k).max(Vec3::ZERO) / (1.0 - k)).extend(1.0 - k.powf(1.0 / deep))
+}
+
+/// `NifSurface::emissive_rule` z of an effect model's blended sheet ([`blend_as_sheet`]): below
+/// 0, so it takes [`stacked_blend`], and under one square deep, which counts as one; no
+/// particle system's depth is below one.
+pub const SHEET_RULE: f32 = -0.5;
+
+/// Have an unlit alpha-blended sheet that blends by [`blend_colour_scale`] take
+/// [`stacked_blend`] at a depth of one instead: the display-value blend over the opaque frame
+/// behind it (#10406). Whether it was one; every other material is left as it is.
+pub fn blend_as_sheet(material: &mut NifMaterial) -> bool {
+    let sheet = material.base.unlit && matches!(material.base.alpha_mode, AlphaMode::Blend) && !material.extension.refract && material.extension.emissive_rule.z == 1.0;
+    if sheet {
+        material.extension.emissive_rule.z = SHEET_RULE;
+    }
+    sheet
 }
 
 pub struct NifMaterialPlugin;
@@ -3848,6 +3865,44 @@ mod tests {
         assert_eq!(blend_colour_scale(1.0), 1.0);
         assert_eq!(blend_colour_scale(0.0), 0.0);
         assert_eq!(blend_colour_scale(2.0), 1.0);
+    }
+
+    /// #10406: a thin grey sheet over a sky takes more of the sky's blue than of its red, as in
+    /// display values; by the √alpha factor it takes about the same of all three.
+    #[test]
+    fn a_sheet_blends_as_in_display_values() {
+        let (display, linear) = (|v: Vec3| v.powf(1.0 / MULTIPLY_GAMMA), |v: Vec3| v.powf(MULTIPLY_GAMMA));
+        let (sheet, sky) = (Vec3::splat(0.25), Vec3::new(0.5, 0.6, 0.75));
+        for a in [0.1f32, 0.25, 0.4] {
+            let want = sheet * a + sky * (1.0 - a);
+            let drawn = |s: Vec4| display(s.truncate() * s.w + linear(sky) * (1.0 - s.w));
+            let now = drawn(stacked_blend(linear(sheet), a, linear(sky), -SHEET_RULE));
+            assert!((now - want).abs().max_element() < 0.005, "{a}: {now} for {want}");
+            let before = drawn((linear(sheet) * blend_colour_scale(a)).extend(a));
+            let blue_over_red = |v: Vec3| (1.0 - v.z / sky.z) - (1.0 - v.x / sky.x);
+            assert!(blue_over_red(now) > 2.0 * blue_over_red(before), "{a}: {now}, {before}");
+        }
+    }
+
+    #[test]
+    fn only_a_blended_unlit_sheet_is_marked() {
+        let made = |unlit: bool, alpha_mode: AlphaMode, z: f32| NifMaterial {
+            base: StandardMaterial { unlit, alpha_mode, ..default() },
+            extension: NifSurface { emissive_rule: Vec4::new(1.0, 0.0, z, 0.0), ..default() },
+        };
+        let mut sheet = made(true, AlphaMode::Blend, 1.0);
+        assert!(blend_as_sheet(&mut sheet));
+        assert_eq!(sheet.extension.emissive_rule, Vec4::new(1.0, 0.0, SHEET_RULE, 0.0));
+        assert!(!blend_as_sheet(&mut sheet), "marked once");
+        // A lit glass, an additive glow, a cut-out, a particle system's squares.
+        for (unlit, mode, z) in [(false, AlphaMode::Blend, 0.0), (true, AlphaMode::Add, 2.0), (true, AlphaMode::Mask(0.5), 1.0), (true, AlphaMode::Blend, -3.0), (true, AlphaMode::Blend, 0.0)] {
+            let mut other = made(unlit, mode, z);
+            assert!(!blend_as_sheet(&mut other), "{mode:?} {z}");
+            assert_eq!(other.extension.emissive_rule.z, z);
+        }
+        // The shader makes a sheet's vertex colours linear, by the sRGB transfer, and a stack's not.
+        const { assert!(SHEET_RULE < -0.25 && SHEET_RULE > -0.75) };
+        assert!(include_str!("nif_material.wesl").contains("if surface.emissive_rule.z > 0.5 || (surface.emissive_rule.z < -0.25 && surface.emissive_rule.z > -0.75) {"));
     }
 
     #[test]
