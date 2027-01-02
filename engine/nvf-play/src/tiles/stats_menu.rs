@@ -1812,7 +1812,7 @@ pub(crate) fn page(ui: &mut Ui, snap: &Snapshot, view: &mut StatsView, tab: usiz
         if let Ok(pre_g) = geometry_from_heights(ui, &p, list, &heights, at.selected, view.highlight, view.top[tab]) {
             if let Some(c) = pre_g.counts {
                 let delta = c.delta.unwrap_or(0.0);
-                if w.last_selected != Some((tab, at.selected)) {
+                if w.last_selected.is_some_and(|(prev_tab, prev_sel)| prev_tab == tab && prev_sel != at.selected) {
                     if let Some(&(h, ry)) = pre_g.rows.get(at.selected) {
                         let want = list::keep_row_shown(view.top[tab] as f64, ry, h, pre_g.list, delta, c.most()).round() as usize;
                         if want != view.top[tab] {
@@ -1942,7 +1942,7 @@ pub(crate) fn page(ui: &mut Ui, snap: &Snapshot, view: &mut StatsView, tab: usiz
         // When selection moved on a variable-height scrolling list, keep the selected row in view.
         if let Some(c) = g.counts {
             let delta = c.delta.unwrap_or(0.0);
-            let sel_changed = w.last_selected != Some((tab, at.selected));
+            let sel_changed = w.last_selected.is_some_and(|(prev_tab, prev_sel)| prev_tab == tab && prev_sel != at.selected);
             if sel_changed {
                 if let Some(&(h, ry)) = g.rows.get(at.selected) {
                     let want = list::keep_row_shown(view.top[tab] as f64, ry, h, g.list, delta, c.most()).round() as usize;

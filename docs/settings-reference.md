@@ -994,6 +994,18 @@ The [Android settings supplement](settings-reference-android.md) covers the mobi
   always full screen.
 - Registered in `engine/nvf-play/src/pipboy.rs`
 
+### `pipboy-remember-scroll`: Remember Pip-Boy scroll
+
+- On the page: On: reopening the Pip-Boy or switching tabs restores each list's scroll
+  position where you left off. Off: lists reset to the top.
+- In full: Off by default (vanilla Pip-Boy behaviour unchanged: closing and reopening the
+  Pip-Boy resets lists to the top). On: remembers each Pip-Boy list's scroll position across
+  closing/reopening and tab switches across Items (Weapons, Apparel, Aid, Misc, Ammo —
+  including manual mouse-wheel and scrollbar scrolling independent of selection, persisted
+  in saves), Stats (Status/EFF, S.P.E.C.I.A.L., Skills, Perks, General), and Data (Quests,
+  Notes, Radio), clamping safely when a list shrinks.
+- Registered in `engine/nvf-play/src/pipboy.rs`
+
 ### `quantity-select-short-keys`: Quantity select shortcuts
 
 - On the page: In inventory, container and barter menus, Shift transfers or drops the whole stack, Ctrl one item, and

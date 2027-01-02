@@ -1812,6 +1812,26 @@ fn apply_engine(world: &mut World) {
     crate::script_trigger::loading(world);
     // Nor the quests' order one from before #9600: none of this run's stays.
     crate::pipboy::data::DataState::restore_quest_order(world, Vec::new());
+    // Clear Pip-Boy scroll memory before save hooks run so older saves start cleanly at
+    // the top while saves carrying `item_places` restore them via `ITEM_PLACES_SAVE_HOOK`.
+    if let Some(mut places) = world.get_resource_mut::<crate::tweaks::ItemPlaces>() {
+        *places = Default::default();
+    }
+    if let Some(mut scroll) = world.get_resource_mut::<crate::pipboy::scrollbar::ItemsScroll>() {
+        *scroll = Default::default();
+    }
+    if let Some(mut stats) = world.get_resource_mut::<crate::pipboy::stats::StatsView>() {
+        stats.reset_scroll();
+    }
+    if let Some(mut data) = world.get_resource_mut::<crate::pipboy::data::DataState>() {
+        data.reset_scroll();
+    }
+    if let Some(mut tiles) = world.get_resource_mut::<crate::tiles::inventory_menu::InventoryTiles>() {
+        tiles.reset_scroll();
+    }
+    if let Some(mut tiles) = world.get_resource_mut::<crate::tiles::map_menu::MapTiles>() {
+        tiles.reset_scroll();
+    }
     let hooks = world.resource::<SaveHooks>().0.clone();
     for h in hooks {
         if let Some(v) = e.extra.get(h.key) {

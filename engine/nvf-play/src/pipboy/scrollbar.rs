@@ -111,6 +111,12 @@ impl ItemsScroll {
     pub fn matches(&self, model: &crate::menu::model::MenuModel) -> bool {
         self.context == Some((model.category[Side::Player as usize], model.folder, model.list(Side::Player).rows.len()))
     }
+    /// Live manual scroll offset when the user scrolled the view independently of `selected`
+    /// and the current model matches the last resolved list [design].
+    pub(crate) fn manual_position(&self, model: &crate::menu::model::MenuModel) -> Option<usize> {
+        let selected = model.selected[Side::Player as usize];
+        (self.manual && self.matches(model) && (self.selected == selected || model.pointer_pick)).then_some(self.first)
+    }
     pub(crate) fn resolve(&mut self, model: &crate::menu::model::MenuModel, heights: &[f32], room: f32) -> usize {
         let next = Some((model.category[Side::Player as usize], model.folder, heights.len()));
         let selected = model.selected[Side::Player as usize];
@@ -125,6 +131,9 @@ impl ItemsScroll {
             self.first = if model.pointer_pick { fallback } else { super::items::first_shown(heights, fallback, selected, room) };
         }
         self.first = self.first.min(self.most);
+        if self.first > selected {
+            self.manual = true;
+        }
         self.context = next;
         self.selected = selected;
         self.page = 0;
@@ -322,5 +331,160 @@ mod tests {
         assert!(capture(&app,ScrollBy::ToFraction(1.0)).unwrap().apply(app.world_mut()));
         let stats=app.world().resource::<super::super::stats::StatsView>();
         assert_eq!((stats.top[2],stats.selected[2]),(7,0));
+    }
+
+    fn weapons_app(count: u32, remember: bool, stewie_tweak: bool) -> App {
+        let mut sim = crate::sim::test_world::sim(
+            (1..=count)
+                .map(|i| {
+                    let mut base = crate::sim::test_world::item_base(0xF400 + i);
+                    base.name = Some(format!("Weapon {i:02}"));
+                    if let fnv_sim::forms::BaseData::Item(item) = &mut base.data {
+                        item.kind = fnv_sim::forms::ItemKind::Weapon;
+                    }
+                    base
+                })
+                .collect(),
+            vec![],
+        );
+        for i in 1..=count {
+            sim.world.add_item(FormId::PLAYER_REF, FormId(0xF400 + i), 1).unwrap();
+        }
+        let mut model = crate::menu::model::MenuModel::open_inventory(&mut sim.world).unwrap();
+        model.apply(&mut sim.world, crate::menu::model::Command::SetCategory(Side::Player, Category::Weapons));
+        assert_eq!(model.list(Side::Player).rows.len(), count as usize);
+        let mut scroll = ItemsScroll::default();
+        let heights = vec![40.0; count as usize];
+        assert_eq!(scroll.resolve(&model, &heights, 200.0), 0);
+        let pip = PipBoy { phase: super::super::Phase::Up, page: Page::Items, tabs: [0, 0, 0], ..default() };
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, ScrollbarPlugin))
+            .insert_resource(pip)
+            .insert_resource(ActiveMenu(Some(model)))
+            .insert_resource(scroll)
+            .insert_resource(sim)
+            .init_resource::<crate::tweaks::ItemPlaces>()
+            .insert_resource(super::super::RememberPipBoyScroll(remember))
+            .insert_resource(crate::tweaks::TweakSettings { remember_item_places: stewie_tweak, ..Default::default() })
+            .init_resource::<ButtonInput<MouseButton>>()
+            .init_resource::<ButtonInput<KeyCode>>()
+            .add_systems(Update, crate::tweaks::remember_item_places);
+        let camera = app.world_mut().spawn_empty().id();
+        app.insert_resource(PipBoyScreen { image: Handle::default(), camera, on_model: false, pointer: Some(Vec2::new(16.0, 40.0)), scale: 1.0 });
+        app.update();
+        app
+    }
+
+    fn reopen_weapons(app: &mut App) {
+        let mut sim = app.world_mut().remove_resource::<crate::sim::SimState>().unwrap();
+        let mut model = crate::menu::model::MenuModel::open_inventory(&mut sim.world).unwrap();
+        model.apply(&mut sim.world, crate::menu::model::Command::SetCategory(Side::Player, Category::Weapons));
+        app.insert_resource(sim);
+        app.insert_resource(ActiveMenu(Some(model)));
+        app.world_mut().resource_mut::<PipBoy>().phase = super::super::Phase::Up;
+        app.update();
+    }
+
+    #[test]
+    fn pipboy_remember_scroll_restores_manual_weapons_scroll_and_resets_when_off() {
+        for (remember, stewie, expected) in [(false, false, 0), (true, false, 6), (false, true, 6)] {
+            let mut app = weapons_app(18, remember, stewie);
+            assert!(capture(&app, ScrollBy::Lines(6)).unwrap().apply(app.world_mut()));
+            assert_eq!(app.world().resource::<ItemsScroll>().position(), Some(6));
+            assert_eq!(app.world().resource::<ActiveMenu>().0.as_ref().unwrap().selected[Side::Player as usize], 0);
+            app.update();
+            // Close Pip-Boy.
+            app.world_mut().resource_mut::<ActiveMenu>().0 = None;
+            app.world_mut().resource_mut::<PipBoy>().phase = super::super::Phase::Down;
+            app.update();
+            assert_eq!(app.world().resource::<ItemsScroll>().position(), None);
+            // Reopen Pip-Boy on Weapons.
+            reopen_weapons(&mut app);
+            let active = app.world_mut().remove_resource::<ActiveMenu>().unwrap();
+            let model = active.0.as_ref().unwrap();
+            let first = app.world_mut().resource_mut::<ItemsScroll>().resolve(model, &[40.0; 18], 200.0);
+            assert_eq!(first, expected, "remember={remember} stewie={stewie}");
+            assert_eq!(model.selected[Side::Player as usize], 0);
+            app.insert_resource(active);
+        }
+    }
+
+    #[test]
+    fn pipboy_remember_scroll_clamps_safely_when_weapons_list_shrinks_while_closed() {
+        // Shrink from 18 weapons (scrolled to 10) down to 4 weapons (all fit -> most = 0).
+        let mut app = weapons_app(18, true, false);
+        assert!(capture(&app, ScrollBy::Lines(10)).unwrap().apply(app.world_mut()));
+        assert_eq!(app.world().resource::<ItemsScroll>().position(), Some(10));
+        app.update();
+        app.world_mut().resource_mut::<ActiveMenu>().0 = None;
+        app.world_mut().resource_mut::<PipBoy>().phase = super::super::Phase::Down;
+        app.update();
+        for i in 5..=18 {
+            app.world_mut().resource_mut::<crate::sim::SimState>().world.remove_item(FormId::PLAYER_REF, FormId(0xF400 + i), 1).unwrap();
+        }
+        reopen_weapons(&mut app);
+        let active = app.world_mut().remove_resource::<ActiveMenu>().unwrap();
+        let model = active.0.as_ref().unwrap();
+        assert_eq!(model.list(Side::Player).rows.len(), 4);
+        let first = app.world_mut().resource_mut::<ItemsScroll>().resolve(model, &[40.0; 4], 200.0);
+        assert_eq!(first, 0, "clamps cleanly when remaining items fit in the viewport");
+        assert_eq!(model.selected[Side::Player as usize], 0);
+        app.insert_resource(active);
+
+        // Shrink from 18 weapons (scrolled to 10) down to 8 weapons (5 fit -> most = 3).
+        let mut app = weapons_app(18, true, false);
+        assert!(capture(&app, ScrollBy::Lines(10)).unwrap().apply(app.world_mut()));
+        app.update();
+        app.world_mut().resource_mut::<ActiveMenu>().0 = None;
+        app.world_mut().resource_mut::<PipBoy>().phase = super::super::Phase::Down;
+        app.update();
+        for i in 9..=18 {
+            app.world_mut().resource_mut::<crate::sim::SimState>().world.remove_item(FormId::PLAYER_REF, FormId(0xF400 + i), 1).unwrap();
+        }
+        reopen_weapons(&mut app);
+        let active = app.world_mut().remove_resource::<ActiveMenu>().unwrap();
+        let model = active.0.as_ref().unwrap();
+        assert_eq!(model.list(Side::Player).rows.len(), 8);
+        let first = app.world_mut().resource_mut::<ItemsScroll>().resolve(model, &[40.0; 8], 200.0);
+        assert_eq!(first, 3, "clamps cleanly to the shortened list's maximum scroll offset");
+        app.insert_resource(active);
+    }
+
+    #[test]
+    fn pipboy_remember_scroll_preserves_stats_tabs_when_on_and_resets_when_off() {
+        for remember in [false, true] {
+            let mut app = App::new();
+            let mut stats = super::super::stats::StatsView::with_lens([12; 5]);
+            stats.set_rows_shown(0, 5);
+            stats.set_rows_shown(2, 5);
+            app.init_resource::<ButtonInput<KeyCode>>()
+                .insert_resource(Time::<()>::default())
+                .init_resource::<crate::pause::PlayClock>()
+                .init_resource::<super::super::stats::Prepared>()
+                .insert_resource(crate::sim::SimState::over_placed([]))
+                .insert_resource(PipBoy { page: Page::Stats, phase: super::super::Phase::Up, tabs: [2, 0, 0], ..default() })
+                .insert_resource(stats)
+                .insert_resource(super::super::RememberPipBoyScroll(remember))
+                .add_message::<super::super::stats::UseHint>()
+                .add_message::<bevy::input::mouse::MouseWheel>()
+                .add_systems(Update, super::super::stats::prepare);
+            app.update();
+            {
+                let mut view = app.world_mut().resource_mut::<super::super::stats::StatsView>();
+                view.scroll(2, 5);
+                view.scroll_effects(4);
+                assert_eq!((view.top[2], view.top[0]), (5, 4));
+            }
+            // Close Pip-Boy.
+            app.world_mut().resource_mut::<PipBoy>().phase = super::super::Phase::Down;
+            app.update();
+            // Reopen Pip-Boy on Stats > Skills, then switch to Status > EFF.
+            app.world_mut().resource_mut::<PipBoy>().phase = super::super::Phase::Up;
+            app.update();
+            assert_eq!(app.world().resource::<super::super::stats::StatsView>().top[2], if remember { 5 } else { 0 });
+            app.world_mut().resource_mut::<PipBoy>().tabs[0] = 0;
+            app.update();
+            assert_eq!(app.world().resource::<super::super::stats::StatsView>().top[0], if remember { 4 } else { 0 });
+        }
     }
 }

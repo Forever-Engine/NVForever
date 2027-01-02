@@ -469,6 +469,14 @@ impl StatsView {
         self.selected[4] = 0;
         self.top[4] = 0;
     }
+
+    /// Reset all STATS list and description scroll positions back to the top (used when
+    /// closing the Pip-Boy with scroll memory disabled, and on save load) [design].
+    pub(crate) fn reset_scroll(&mut self) {
+        self.selected = [0; 5];
+        self.top = [0; 5];
+        self.desc = 0;
+    }
 }
 
 /// How far the chosen part has faded `secs` into the limb mode, or since the choice moved: a part
@@ -517,6 +525,7 @@ pub struct Input<'w, 's> {
     pads: crate::pad::ActionPads<'w, 's>,
     bindings: Option<Res<'w, crate::bindings::Bindings>>,
     menu_keys: Option<Res<'w, crate::pad::MenuKeys>>,
+    scroll_memory: super::ScrollMemory<'w>,
 }
 
 /// Keep a cached [`read::Forms`] aligned with the active [`crate::PlayWorld`]'s load
@@ -547,6 +556,8 @@ pub struct StateMemory {
     limb: (Option<usize>, f32),
     /// The tab and frame the page last showed, while it shows.
     page: Option<(usize, super::Frame)>,
+    /// Whether the Pip-Boy was shown on the previous frame (to detect close transitions).
+    was_shown: bool,
     /// The test aid's `longdesc`.
     long: bool,
     /// A box over the Pip-Boy held the keys last frame (`super::box_holds_keys`).
@@ -590,15 +601,20 @@ pub fn prepare(
         commands.init_resource::<StatsView>();
         return;
     };
+    let remember = input.scroll_memory.enabled();
     if !pip.shown() || pip.page != Page::Stats {
         input.wheel.clear();
         // The limb mode ends with the page: nothing elsewhere waits for it.
         change(&mut view, StatsView::leave_limbs);
+        if !pip.shown() && std::mem::take(&mut mem.was_shown) && !remember {
+            change(&mut view, StatsView::reset_scroll);
+        }
         mem.page = None;
         prepared.snap = None;
         prepared.new = false;
         return;
     }
+    mem.was_shown = true;
     let tab = pip.tab();
     let page = Some((tab, pip.frame));
     let new = mem.page != page;
@@ -610,7 +626,9 @@ pub fn prepare(
             v.hover = None;
             v.leave_limbs();
             v.limb = None;
-            v.top[0] = 0;
+            if !remember {
+                v.top[0] = 0;
+            }
         });
     }
     // Test aid and keys.
@@ -774,8 +792,13 @@ pub fn prepare(
         change(&mut view, |v| {
             v.lens = lens;
             for t in 1..5 {
-                let s = v.selected[t];
-                v.select(t, s);
+                if remember {
+                    v.selected[t] = v.selected[t].min(lens[t].saturating_sub(1));
+                    v.top[t] = v.top[t].min(v.list_most(t));
+                } else {
+                    let s = v.selected[t];
+                    v.select(t, s);
+                }
             }
         });
     }

@@ -359,6 +359,38 @@ impl UsePipBoy {
 /// The setting's key in `NVForever.ini`.
 pub const SETTING_KEY: &str = "UsePipBoy";
 
+/// The Display › Interface setting Remember Pip-Boy scroll (`pipboy-remember-scroll`,
+/// off by default): on, reopening the Pip-Boy or switching tabs restores each list's
+/// scroll position where the player left off; off, lists reset to the top [design].
+#[derive(Resource, Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RememberPipBoyScroll(pub bool);
+
+/// The setting's key in `NVForever.ini`.
+pub const REMEMBER_SCROLL_KEY: &str = "pipboy-remember-scroll";
+
+/// Whether Pip-Boy list scroll memory is active: either the Display › Interface setting
+/// (`RememberPipBoyScroll`) or Stewie's `bRememberPipboyScrollPositions` tweak
+/// (`TweakSettings::remember_item_places`) [design].
+pub(crate) fn remember_scroll(
+    setting: Option<&RememberPipBoyScroll>,
+    tweaks: Option<&crate::tweaks::TweakSettings>,
+) -> bool {
+    setting.is_some_and(|r| r.0) || tweaks.is_some_and(|t| t.remember_item_places)
+}
+
+/// Shared read-only access to the two switches that enable Pip-Boy scroll memory [design].
+#[derive(bevy::ecs::system::SystemParam)]
+pub(crate) struct ScrollMemory<'w> {
+    setting: Option<Res<'w, RememberPipBoyScroll>>,
+    tweaks: Option<Res<'w, crate::tweaks::TweakSettings>>,
+}
+
+impl ScrollMemory<'_> {
+    pub(crate) fn enabled(&self) -> bool {
+        remember_scroll(self.setting.as_deref(), self.tweaks.as_deref())
+    }
+}
+
 /// The player's Pip-Boy Glove, the hand worn with the Pip-Boy [observed: FalloutNV.esm
 /// ARMO 00025B83 `PipBoyGlove`; the Pip-Boy itself is 00015038 `PipBoy`].
 const PIPBOY_GLOVE: u32 = 0x0002_5B83;
@@ -820,6 +852,7 @@ impl Plugin for PipBoyPlugin {
             .init_resource::<KeysTaken>()
             .init_resource::<crate::ui_sounds::HoverSoundGap>()
             .init_resource::<UsePipBoy>()
+            .init_resource::<RememberPipBoyScroll>()
             .init_resource::<PipBoyAid>()
             .init_resource::<PointerMoved>()
             .init_resource::<frame::Kit>()
@@ -906,6 +939,19 @@ impl Plugin for PipBoyPlugin {
                 switches: "",
                 get: |w| w.resource::<UsePipBoy>().on,
                 set: |w, on| w.resource_mut::<UsePipBoy>().set(on),
+                slider: None,
+            },
+        );
+        crate::settings::add_setting(
+            app,
+            crate::settings::Setting {
+                key: REMEMBER_SCROLL_KEY,
+                group: crate::pause::GROUP_MENUS,
+                label: "Remember Pip-Boy scroll",
+                note: "On: reopening the Pip-Boy or switching tabs restores each list's scroll position where you left off. Off: lists reset to the top.",
+                switches: "",
+                get: |w| w.resource::<RememberPipBoyScroll>().0,
+                set: |w, on| w.resource_mut::<RememberPipBoyScroll>().0 = on,
                 slider: None,
             },
         );

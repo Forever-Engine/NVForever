@@ -427,8 +427,8 @@ pub struct DataState {
     /// Address of the last displayed selection, including same-name slot changes.
     social_address: Option<u64>,
     first: [usize; 6],
-    /// Direct scrollbar view movement, independent of the selected gameplay row.
-    manual_list: Option<(usize, usize)>,
+    /// Per-tab direct scrollbar / manual wheel movement, independent of the selected row.
+    manual_list: [Option<usize>; 6],
     fit: [usize; 6],
     /// The selected row is boxed (the pointer is on it, or a key moved it).
     boxed: bool,
@@ -939,6 +939,7 @@ pub struct Input<'w, 's> {
     go: MessageWriter<'w, FastTravelConfirmed>,
     pads: crate::pad::ActionPads<'w, 's>,
     bindings: Option<Res<'w, Bindings>>,
+    scroll_memory: super::ScrollMemory<'w>,
 }
 
 impl Input<'_, '_> {
@@ -1169,7 +1170,7 @@ fn step(st: &mut DataState, open: Option<usize>, screen: Option<&PipBoyScreen>, 
     }
     if !st.was_open {
         st.was_open = true;
-        opened(st, game);
+        opened(st, game, input.scroll_memory.enabled());
     }
     if let (LOCAL, Some(loc)) = (tab, game.location.as_deref()) {
         st.follow_local_space(loc);
@@ -1493,9 +1494,16 @@ impl DataState {
         let page = self.fit[tab].max(1);
         let Some(to) = by.value(now as f64, rows.len().saturating_sub(page) as f64, page as f64) else { return false };
         self.first[tab] = to as usize;
-        self.manual_list = Some((tab, self.sel[tab]));
+        self.manual_list[tab] = Some(self.sel[tab]);
         self.pointer_pick = true;
         now != self.first[tab]
+    }
+
+    /// Reset all DATA list and right-pane scroll positions back to the top (used on save load) [design].
+    pub(crate) fn reset_scroll(&mut self) {
+        self.first = [0; 6];
+        self.manual_list = [None; 6];
+        self.text_first = 0.0;
     }
 
     /// [design, #2403 / file refs] Read-only logical list/pane/map progress. Excludes
@@ -1948,9 +1956,9 @@ fn listed(g: &fnv_game::game::Game, q: FormId, s: &fnv_game::quest::QuestState) 
     g.data.quests.get(&q).and_then(|d| d.name.as_deref()).is_some_and(|n| !n.trim().is_empty()) && s.objectives.values().any(|o| o.displayed || o.completed)
 }
 
-/// The Pip-Boy came up on this page: the maps centre on the player, the quest list on
-/// the active quest.
-fn opened(st: &mut DataState, game: &Game) {
+/// The Pip-Boy came up on this page: the maps centre on the player, and when scroll memory
+/// is off the lists start at the top with the quest list on the active quest.
+fn opened(st: &mut DataState, game: &Game, remember: bool) {
     // The player's tweak leaves the maps where they were [design: docs/design/tweaks.md].
     if !game.script.as_ref().and_then(|s| s.rt.as_ref()).is_some_and(|rt| rt.game.tweaks.remember_map_position) {
         st.centre = [None, None];
@@ -1961,9 +1969,13 @@ fn opened(st: &mut DataState, game: &Game) {
     st.pointer_held = None;
     st.boxed = false;
     st.text_first = 0.0;
+    if !remember {
+        st.first = [0; 6];
+        st.manual_list = [None; 6];
+    }
     st.magnify = [st.magnify[0].max(ZOOM.0), st.magnify[1].max(ZOOM.0)];
     let l = lists(st, game);
-    if let Some(i) = st.active_quest.and_then(|a| l.quests.iter().position(|q| q.form == a)) {
+    if let Some(i) = (!remember).then_some(st.active_quest).flatten().and_then(|a| l.quests.iter().position(|q| q.form == a)) {
         st.sel[QUESTS] = i;
     }
 }
@@ -2283,6 +2295,7 @@ fn take_input(st: &mut DataState, tab: usize, l: &Lists, game: &mut Game, input:
             _ => {
                 let fit = st.fit[tab].max(1);
                 st.first[tab] = (st.first[tab] as f32 - notches).round().clamp(0.0, len.saturating_sub(fit) as f32) as usize;
+                st.manual_list[tab] = Some(st.sel[tab]);
             }
         }
     }
@@ -2364,15 +2377,19 @@ fn take_input(st: &mut DataState, tab: usize, l: &Lists, game: &mut Game, input:
     }
     if len > 0 {
         st.sel[tab] = st.sel[tab].min(len - 1);
-        if st.manual_list.is_some_and(|(old_tab, selected)| old_tab != tab || (selected != st.sel[tab] && !st.pointer_pick)) {
-            st.manual_list = None;
+        if st.manual_list[tab].is_some_and(|selected| selected != st.sel[tab] && !st.pointer_pick) {
+            st.manual_list[tab] = None;
         }
-        if st.manual_list.is_some() {
+        if st.manual_list[tab].is_some() {
             st.first[tab] = st.first[tab].min(len.saturating_sub(st.fit[tab].max(1)));
-            st.manual_list = Some((tab, st.sel[tab]));
+            st.manual_list[tab] = Some(st.sel[tab]);
         } else {
             st.first[tab] = model::keep_in_view(st.sel[tab], st.first[tab].min(len - 1), st.fit[tab]);
         }
+    } else {
+        st.sel[tab] = 0;
+        st.first[tab] = 0;
+        st.manual_list[tab] = None;
     }
     let shows = pane_key(st, tab, l);
     scroll_pane(st, tab, shows, pane);
@@ -2891,6 +2908,7 @@ fn button(st: &mut DataState, k: ButtonKind) {
             st.notes_of_active = !st.notes_of_active;
             st.sel[NOTES] = 0;
             st.first[NOTES] = 0;
+            st.manual_list[NOTES] = None;
         }
         // With the quest list, in the acts' loop ([`show_location`]).
         ButtonKind::ShowLocation => {}
@@ -2898,6 +2916,7 @@ fn button(st: &mut DataState, k: ButtonKind) {
             st.challenges = !st.challenges;
             st.sel[NOTES] = 0;
             st.first[NOTES] = 0;
+            st.manual_list[NOTES] = None;
             st.text_first = 0.0;
             info!("pipboy data: {} shown", if st.challenges { "challenges" } else { "notes" });
         }
@@ -5885,6 +5904,37 @@ mod tests {
         w.resource_mut::<PipBoy>().page = Page::Items;
         w.run_system_once(prepare).unwrap();
         assert!(!w.resource::<DataState>().was_open);
+    }
+
+    #[test]
+    fn remember_scroll_preserves_data_list_scroll_across_close_reopen_and_resets_when_off() {
+        use bevy::ecs::system::RunSystemOnce;
+        for remember in [false, true] {
+            let mut w = page_world(true, data_open(LOCAL));
+            w.insert_resource(super::super::RememberPipBoyScroll(remember));
+            w.run_system_once(prepare).unwrap();
+            {
+                let mut st = w.resource_mut::<DataState>();
+                st.fit[NOTES] = 5;
+                st.fit[RADIO] = 5;
+                st.first[NOTES] = 6;
+                st.manual_list[NOTES] = Some(0);
+                st.first[RADIO] = 3;
+                st.manual_list[RADIO] = Some(0);
+            }
+            // Close Pip-Boy and reopen it.
+            w.resource_mut::<PipBoy>().phase = super::super::Phase::Down;
+            w.run_system_once(prepare).unwrap();
+            w.resource_mut::<PipBoy>().phase = super::super::Phase::Up;
+            w.run_system_once(prepare).unwrap();
+            let st = w.resource::<DataState>();
+            assert_eq!(st.first[NOTES], if remember { 6 } else { 0 }, "remember={remember}");
+            assert_eq!(st.first[RADIO], if remember { 3 } else { 0 }, "remember={remember}");
+            // Switching to an empty Notes list clamps cleanly to 0 without panicking.
+            w.resource_mut::<PipBoy>().tabs[Page::Data.index()] = NOTES;
+            w.run_system_once(prepare).unwrap();
+            assert_eq!(w.resource::<DataState>().first[NOTES], 0);
+        }
     }
 
     /// With `MapMenu` on, a menu over the page (a message box, the tutorial menu, through the frame it

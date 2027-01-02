@@ -1876,6 +1876,9 @@ pub struct Written {
     told_line: Option<String>,
     counted: Checked,
     places_told: Option<String>,
+    /// The Pip-Boy was open at the last pass: an opening resets list scrolls when scroll
+    /// memory is disabled.
+    was_open: bool,
     /// Final passes in a row that failed, the tab and frame the last was for, the tree it met, and
     /// its reason.
     failing: u32,
@@ -1954,6 +1957,11 @@ impl MapTiles {
         let view = self.written.view();
         by.value(view.value, view.counts.most(), view.counts.visible).is_some_and(|to| view.scroll_to(to))
     }
+    pub(crate) fn reset_scroll(&mut self) {
+        for v in &mut self.written.views {
+            v.restart();
+        }
+    }
 }
 
 /// The tiles of [`required_paths`] for tab `tab`, or why the page cannot be drawn.
@@ -1989,7 +1997,8 @@ pub(crate) fn page(ui: &mut Ui, new: Option<Shown>, late: bool, tiles: &mut MapT
     // A new menu tile (the tree built again): its rows, sizes and writes are all to do again.
     if tiles.written.menu != Some(menu) {
         let fallbacks = std::mem::take(&mut tiles.written.fallbacks);
-        tiles.written = Written { menu: Some(menu), fallbacks, ..Default::default() };
+        let was_open = tiles.written.was_open;
+        tiles.written = Written { menu: Some(menu), fallbacks, was_open, ..Default::default() };
         tiles.drag = None;
     }
     let w = &mut tiles.written;
@@ -2224,6 +2233,7 @@ pub(crate) struct MapPage<'w> {
     /// is given to them by [`give_outline`], a system of its own.
     fonts: super::draw::FontKit<'w>,
     time: crate::pause::AidTime<'w>,
+    scroll_memory: crate::pipboy::ScrollMemory<'w>,
 }
 
 /// The Local Map's outline as its runtime picture ([`sync_outline`]), from what the preparation
@@ -2269,7 +2279,16 @@ fn sync_outline(images: &mut super::runtime_images::RuntimeImages, outline: Opti
 /// A pass; `None` when the page is not eligible or has nothing to show yet (nothing is touched).
 fn pass(p: &mut MapPage<'_>, late: bool) -> Option<Result<TileId, String>> {
     let switch = p.switch.as_deref().copied().unwrap_or_default();
+    if !switch.map {
+        return None;
+    }
     let pip = p.pip.as_deref()?;
+    if p.tiles.written.was_open != pip.open() {
+        p.tiles.written.was_open = pip.open();
+        if pip.open() && !p.scroll_memory.enabled() {
+            p.tiles.reset_scroll();
+        }
+    }
     if !eligible(switch, pip) {
         return None;
     }
