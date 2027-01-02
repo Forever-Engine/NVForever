@@ -536,6 +536,11 @@ pub struct App {
     profile_pick: Option<String>,
     /// The profile restored or loaded, independent of list navigation.
     active_profile: Option<String>,
+    ini_tweaks_win: Option<mods::IniTweaksWindowState>,
+    initweaks_hand_edited_warn: bool,
+    initweaks_confirm_overwrite: bool,
+    tweaks_local_settings: bool,
+    tweaks_need_local_settings: bool,
     /// Delete is asking before it removes that profile. Mod folders stay.
     profile_delete_ask: bool,
     /// A mod waiting for a new folder name.
@@ -830,6 +835,7 @@ const HOME_LOCKS: &str = "mod-locks.txt";
 /// What a right-click on a mod row asked for. Applied after the row is drawn.
 enum ModAct {
     Open(usize),
+    IniTweaks(usize),
     Top(usize),
     Bottom(usize),
     Overwrites,
@@ -1215,6 +1221,11 @@ impl App {
             profile_choices: Vec::new(),
             profile_pick: None,
             active_profile: None,
+            ini_tweaks_win: None,
+            initweaks_hand_edited_warn: false,
+            initweaks_confirm_overwrite: false,
+            tweaks_local_settings: false,
+            tweaks_need_local_settings: false,
             profile_delete_ask: false,
             mod_rename: None,
             mod_rename_text: String::new(),
@@ -1922,6 +1933,10 @@ impl App {
         let repaint = ctx.clone();
         let mut extra = self.home.as_ref().map(crate::codemods::launch_args).unwrap_or_default();
         extra.extend(profile_args);
+        if let Err(error) = self.sync_open_profile_initweaks(false) {
+            self.message = Some((error, true));
+            return;
+        }
         let started = launch::spawn(&exe, &start, &extra, &layers).and_then(|c| crate::watch::Watch::start(c, logs, crate::watch::DRAIN_GRACE, move || repaint.request_repaint()));
         match started {
             Ok(w) => {
@@ -2451,6 +2466,7 @@ impl eframe::App for App {
         if !pending || self.warning.waiting_for(mods_warning::Dialog::Backup) {
             self.backup_cut_window(ctx);
         }
+        self.ini_tweaks_window(ctx);
         self.master_ask_window(ctx);
         if !pending || self.warning.waiting_for(mods_warning::Dialog::Tool) {
             self.tool_edit_window(ctx);
@@ -4552,7 +4568,7 @@ impl App {
     fn apply_mods(&mut self) -> Result<(), String> {
         self.save_mods()?;
         self.mods_dirty = false;
-        Ok(())
+        self.sync_open_profile_initweaks(false)
     }
 
 
@@ -4875,6 +4891,7 @@ impl App {
                 self.profile_name = name.clone();
                 if self.active_profile.as_ref().is_some_and(|active| active.eq_ignore_ascii_case(&current)) {
                     self.active_profile = Some(name.clone());
+                    self.reset_tweak_warnings();
                     self.remember_profile(&name);
                 }
                 self.message = Some((format!("Renamed the profile to {name}."), false));
@@ -4901,6 +4918,7 @@ impl App {
                self.profile_choices = Self::profile_folders(&parent);
                 if self.active_profile.as_ref().is_some_and(|active| Some(active) == self.profile_pick.as_ref()) {
                     self.active_profile = None;
+                    self.reset_tweak_warnings();
                     self.remember_profile("");
                 }
                 self.profile_pick = None;
@@ -4960,6 +4978,7 @@ impl App {
         self.profile_choices = Self::profile_folders(&root);
         if mods::resolve_owned_profile(home, Some(&name), &self.profile_choices, false).is_some() {
             self.active_profile = Some(name.clone());
+            self.reset_tweak_warnings();
             self.profile_pick = Some(name.clone());
             self.profile_name = name;
         }
@@ -5094,6 +5113,7 @@ impl App {
         self.saved_lists = self.lists_text();
         self.mods_dirty = false;
         self.active_profile = loaded;
+        self.reset_tweak_warnings();
         self.remember_profile(&name);
         self.log_mod(&format!("loaded profile {name}"));
         self.message = Some((format!("Loaded {name}: {folders} mods in the list, {missing} missing from the mods folder. Nothing was linked or copied."), false));

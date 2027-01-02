@@ -480,7 +480,7 @@ impl App {
                 }
                 let resp = row_resp.response;
                 resp.container_context_menu(|ui| {
-                    Self::mod_row_menu(ui, on, i, n, !shared.is_empty(), locked, separator, folded, fold_all_state, plugin_only, &shared, can_undo, &mut menu);
+                    Self::mod_row_menu(ui, summary.missing_folder, i, n, !shared.is_empty(), locked, separator, folded, fold_all_state, plugin_only, &shared, can_undo, &mut menu);
                 });
                 if resp.secondary_clicked() && !separator {
                     right_clicked = Some(i);
@@ -696,7 +696,7 @@ impl App {
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub(in crate::app) fn mod_row_menu(ui: &mut egui::Ui, _on: bool, index: usize, count: usize, shared: bool, locked: bool, separator: bool, folded: bool, fold_all: (bool, bool), filtering: bool, paths: &str, can_undo: bool, act: &mut Option<ModAct>) {
+    pub(in crate::app) fn mod_row_menu(ui: &mut egui::Ui, missing: bool, index: usize, count: usize, shared: bool, locked: bool, separator: bool, folded: bool, fold_all: (bool, bool), filtering: bool, paths: &str, can_undo: bool, act: &mut Option<ModAct>) {
         if can_undo && ui.add(theme::button(theme::Kind::Regular, "Undo last drag")).clicked() {
             *act = Some(ModAct::Undo);
             ui.close();
@@ -743,6 +743,10 @@ impl App {
         }
         if ui.add(theme::button(theme::Kind::Regular, if filtering { "Show all plugins" } else { "Show only its plugins" })).on_hover_text("Limits the Plugins tab to the plugins in this mod's folder.").clicked() {
             *act = Some(ModAct::FilterPlugins(index));
+            ui.close();
+        }
+        if !missing && ui.add(theme::button(theme::Kind::Regular, "INI Tweaks…")).clicked() {
+            *act = Some(ModAct::IniTweaks(index));
             ui.close();
         }
         if ui.add(theme::button(theme::Kind::Regular, "Rename mod…")).clicked() {
@@ -827,6 +831,11 @@ impl App {
 
     pub(in crate::app) fn apply_mod_act(&mut self, act: ModAct) {
         match act {
+            ModAct::IniTweaks(index) => {
+                if let Some(row) = self.mod_rows.get(index) {
+                    self.open_ini_tweaks_window(row.name.clone());
+                }
+            }
             ModAct::Open(index) => self.open_mod_folder(index),
             ModAct::FilterPlugins(index) => {
                 if let Some(name) = self.mod_rows.get(index).map(|r| r.name.clone()) {

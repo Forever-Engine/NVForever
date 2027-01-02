@@ -36,6 +36,7 @@ impl App {
             self.find_focus = true;
         }
         self.mods_toolbar(ui);
+        self.ini_tweaks_warning_strip(ui);
         self.jobs.render_progress_strip(ui);
         self.install_warn_row(ui);
         self.mod_overlap_row(ui);

@@ -254,12 +254,14 @@ impl App {
         self.profile_choices = Self::profile_folders(&parent);
         self.profile_pick = Some(name.to_string());
         self.active_profile = Some(name.to_string());
+        self.reset_tweak_warnings();
         self.profile_replace = None;
         self.saved_lists = self.lists_text();
         self.mods_dirty = false;
         self.remember_profile(name);
         self.log_mod(&format!("saved profile {name}"));
         self.message = Some((format!("Saved profile {name} next to the mods folder. Nothing was copied into Data."), false));
+        self.update_profile_tweaks();
     }
 
     pub(in crate::app) fn dir_is_under(&self, path: &Path, root: &Path) -> bool {
@@ -397,6 +399,7 @@ impl App {
         self.refresh_owned_profiles();
         if self.active_profile.is_some() && !self.owned_profile_open() {
             self.active_profile = None;
+            self.reset_tweak_warnings();
             self.remember_profile("");
         }
         if dir?.join("modlist.txt").is_file() {

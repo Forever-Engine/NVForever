@@ -17,6 +17,7 @@ impl App {
             self.message = Some((msg, true));
         }
         self.mod_rows = load_mod_rows(&home);
+        self.reset_tweak_warnings();
         let known: HashSet<String> = self.mod_rows.iter().map(|r| r.name.clone()).collect();
         self.mod_selected.retain_known(&known);
         let listed = std::fs::read_to_string(home.root.join("mod-order.txt")).unwrap_or_default();
@@ -230,7 +231,10 @@ impl App {
         if let Some((_, dir)) = self.home.as_ref().and_then(|home| {
             mods::resolve_owned_profile(home, self.active_profile.as_deref(), &self.profile_choices, mods::mo2_read_only())
         }) {
-            let _ = Self::write_profile_lists(&dir, &self.mod_rows, self.mods.as_ref());
+            match Self::write_profile_lists(&dir, &self.mod_rows, self.mods.as_ref()) {
+                Ok(_) => self.update_profile_tweaks(),
+                Err(e) => self.message = Some((e, true)),
+            }
         }
         self.mods_dirty = false;
         self.saved_lists = self.lists_text();

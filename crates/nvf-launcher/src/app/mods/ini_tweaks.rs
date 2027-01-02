@@ -6,6 +6,8 @@
 //! filename strings. Treat a legacy bare value as one filename, including commas.
 
 use crate::app::App;
+use crate::theme;
+use eframe::egui;
 use fnv_install::EngineHome;
 use fnv_install::mod_order::read_modlist;
 use fnv_install::plugins::{mod_content_root, not_a_mod_folder, skip_plugin_dir};
@@ -204,7 +206,6 @@ pub(in crate::app) const MAX_TWEAKS_PER_MOD: usize = 128;
 pub(in crate::app) struct ModIniTweak {
     pub filename: String,
     pub path: PathBuf,
-    #[cfg_attr(not(test), expect(dead_code))] // Displayed by the mod editor.
     pub size: u64,
 }
 
@@ -294,7 +295,6 @@ fn write_mod_ini(path: &Path, text: &str, game_root: Option<&Path>) -> Result<()
     write_file_atomic(path, text.as_bytes(), None)
 }
 
-#[allow(dead_code)] // Used by the upcoming mod editor.
 pub(in crate::app) fn write_tweak_file_atomic(
     mod_dir: &Path,
     filename: &str,
@@ -350,7 +350,6 @@ pub(in crate::app) fn read_enabled_tweaks(mod_dir: &Path) -> Vec<String> {
         .collect()
 }
 
-#[allow(dead_code)] // Used by the upcoming mod editor.
 pub(in crate::app) fn write_enabled_tweaks(
     mod_dir: &Path,
     enabled: &[String],
@@ -489,7 +488,6 @@ fn is_hand_edited(path: &Path) -> std::io::Result<bool> {
     Ok(true)
 }
 
-#[cfg_attr(not(test), expect(dead_code))] // Task 5 connects the launch path.
 pub(in crate::app) fn sync_profile_initweaks(
     profile_dir: &Path,
     enabled_mod_dirs: &[PathBuf],
@@ -537,6 +535,354 @@ pub(in crate::app) fn sync_profile_initweaks(
     let merged = merge_ini_tweaks(&tweaks, local_settings);
     write_file_atomic(&path, merged.as_bytes(), game.as_ref())?;
     Ok(Written)
+}
+
+pub(in crate::app) struct IniTweaksWindowState {
+    name: String,
+    files: Vec<ModIniTweak>,
+    enabled: Vec<String>,
+    selected: Option<usize>,
+    saved: String,
+    text: String,
+    error: Option<String>,
+}
+
+impl IniTweaksWindowState {
+    fn select(&mut self, index: usize) {
+        self.selected = None;
+        self.text.clear();
+        self.saved.clear();
+        match read_tweak_file_bounded(&self.files[index].path) {
+            Ok(text) => {
+                self.selected = Some(index);
+                self.saved.clone_from(&text);
+                self.text = text;
+                self.error = None;
+            }
+            Err(error) => self.error = Some(error),
+        }
+    }
+}
+
+fn enabled_mod_roots(
+    home: &EngineHome,
+    rows: &[fnv_install::mod_order::ModLine],
+) -> Result<Vec<PathBuf>, String> {
+    let mods = home.mods();
+    if !check_not_link_node(&mods, true, false)? {
+        return Ok(Vec::new());
+    }
+    let mut roots = std::collections::HashMap::new();
+    for entry in fs::read_dir(mods).map_err(|e| e.to_string())? {
+        let entry = entry.map_err(|e| e.to_string())?;
+        let Ok(name) = entry.file_name().into_string() else {
+            continue;
+        };
+        if !name.starts_with('.')
+            && !skip_plugin_dir(&name)
+            && !not_a_mod_folder(&name)
+            && check_not_link_node(&entry.path(), true, true).is_ok()
+        {
+            roots.insert(name.to_ascii_lowercase(), entry.path());
+        }
+    }
+    Ok(rows
+        .iter()
+        .filter(|row| row.on && !row.separator)
+        .filter_map(|row| roots.remove(&row.name.to_ascii_lowercase()))
+        .collect())
+}
+
+impl App {
+    fn tweak_profile(&self, mo2: bool) -> Option<PathBuf> {
+        resolve_owned_profile(
+            self.home.as_ref()?,
+            self.active_profile.as_deref(),
+            &self.profile_choices,
+            mo2,
+        )
+        .map(|(_, dir)| dir)
+    }
+
+    // Only the saved profile participates in Play, even during an unsaved drag.
+    fn tweak_roots(&self, profile: Option<&Path>) -> Result<Vec<PathBuf>, String> {
+        let Some(home) = &self.home else {
+            return Ok(Vec::new());
+        };
+        if let Some(dir) = profile {
+            enabled_mod_roots(home, &read_modlist(&read_profile_file(dir, "modlist.txt")?))
+        } else {
+            enabled_mod_roots(home, &self.mod_rows)
+        }
+    }
+
+    pub(in crate::app) fn reset_tweak_warnings(&mut self) {
+        self.initweaks_hand_edited_warn = false;
+        self.initweaks_confirm_overwrite = false;
+        self.refresh_tweak_settings();
+    }
+
+    fn refresh_tweak_settings(&mut self) {
+        let profile = self.tweak_profile(mo2_read_only());
+        self.tweaks_local_settings = profile.as_deref().is_some_and(profile_local_settings);
+        self.tweaks_need_local_settings = !self.tweaks_local_settings
+            && self
+                .tweak_roots(profile.as_deref())
+                .is_ok_and(|roots| needs_local_settings(&roots));
+    }
+
+    pub(in crate::app) fn sync_open_profile_initweaks(
+        &mut self,
+        force: bool,
+    ) -> Result<(), String> {
+        self.sync_active_tweaks(force, mo2_read_only())
+    }
+
+    fn sync_active_tweaks(&mut self, force: bool, mo2: bool) -> Result<(), String> {
+        self.initweaks_confirm_overwrite = false;
+        let Some(dir) = self.tweak_profile(mo2) else {
+            self.reset_tweak_warnings();
+            return Ok(());
+        };
+        let roots = self.tweak_roots(Some(&dir))?;
+        self.tweaks_local_settings = profile_local_settings(&dir);
+        self.tweaks_need_local_settings =
+            !self.tweaks_local_settings && needs_local_settings(&roots);
+        let game = self.game().map(|g| g.root);
+        let outcome = sync_profile_initweaks(&dir, &roots, game.as_deref(), mo2, force)?;
+        self.initweaks_hand_edited_warn = outcome == InitweaksSyncOutcome::NeedsConfirmHandEdited;
+        Ok(())
+    }
+
+    pub(in crate::app) fn update_profile_tweaks(&mut self) {
+        if let Err(error) = self.sync_open_profile_initweaks(false) {
+            self.message = Some((error, true));
+        }
+    }
+
+    fn checked_mod_root(&self, name: &str) -> Result<PathBuf, String> {
+        let home = self.home.as_ref().ok_or("Missing launcher home")?;
+        check_not_link_node(&home.root, true, true)?;
+        let mods = home.mods();
+        check_not_link_node(&mods, true, true)?;
+        Self::one_name(name)?;
+        let dir = mods.join(name);
+        check_not_link_node(&dir, true, true)?;
+        Ok(dir)
+    }
+
+    pub(in crate::app) fn open_ini_tweaks_window(&mut self, name: String) {
+        if self
+            .ini_tweaks_win
+            .as_ref()
+            .is_some_and(|win| win.text != win.saved)
+        {
+            self.message = Some((
+                "Save or revert your INI tweak before opening another mod.".into(),
+                true,
+            ));
+            return;
+        }
+        let result = self.checked_mod_root(&name).and_then(|dir| {
+            read_meta(&dir)?;
+            Ok((discover_mod_ini_tweaks(&dir)?, read_enabled_tweaks(&dir)))
+        });
+        let (files, enabled) = match result {
+            Ok(result) => result,
+            Err(error) => {
+                self.message = Some((error, true));
+                return;
+            }
+        };
+        let mut win = IniTweaksWindowState {
+            name,
+            files,
+            enabled,
+            selected: None,
+            saved: String::new(),
+            text: String::new(),
+            error: None,
+        };
+        if !win.files.is_empty() {
+            win.select(0);
+        }
+        self.refresh_tweak_settings();
+        self.ini_tweaks_win = Some(win);
+    }
+
+    fn ini_tweak_row(&mut self, ui: &mut egui::Ui, win: &mut IniTweaksWindowState, index: usize, mo2: bool) {
+        let file = &win.files[index];
+        let mut on = win.enabled.contains(&file.filename);
+        let clicked = ui.horizontal(|ui| {
+            if ui.add_enabled(!mo2, egui::Checkbox::without_text(&mut on)).changed() {
+                let mut enabled = win.enabled.clone();
+                if on {
+                    enabled.push(file.filename.clone());
+                } else {
+                    enabled.retain(|name| name != &file.filename);
+                }
+                let game = self.game().map(|g| g.root);
+                match self.checked_mod_root(&win.name).and_then(|dir| {
+                    write_enabled_tweaks(&dir, &enabled, game.as_deref(), mo2)
+                }) {
+                    Ok(()) => {
+                        win.enabled = enabled;
+                        win.error = None;
+                        self.update_profile_tweaks();
+                    }
+                    Err(e) => win.error = Some(e),
+                }
+            }
+            ui.add_enabled(win.saved == win.text, theme::selectable(
+                theme::Kind::Regular, win.selected == Some(index), &file.filename,
+            )).on_hover_text(format!("{} bytes", file.size)).clicked()
+        }).inner;
+        if clicked {
+            match self.checked_mod_root(&win.name) {
+                Ok(_) => win.select(index),
+                Err(e) => win.error = Some(e),
+            }
+        }
+    }
+
+    pub(in crate::app) fn ini_tweaks_window(&mut self, ctx: &egui::Context) {
+        let Some(mut win) = self.ini_tweaks_win.take() else {
+            return;
+        };
+        let mut open = true;
+        let mo2 = mo2_read_only();
+        egui::Window::new(format!("INI Tweaks — {}", win.name))
+            .id(egui::Id::unique("ini_tweaks"))
+            .open(&mut open)
+            .default_size([680., 380.])
+            .show(ctx, |ui| {
+                if mo2 {
+                    ui.label("Read-only under MO2");
+                }
+                if self.tweaks_need_local_settings
+                    || (!win.enabled.is_empty() && !self.tweaks_local_settings)
+                {
+                    ui.colored_label(theme::p().gold, LOCAL_WARNING);
+                }
+                if win.files.is_empty() {
+                    ui.label("No .ini files in this mod’s INI Tweaks folder.");
+                }
+                ui.columns(2, |cols| {
+                    egui::ScrollArea::vertical()
+                        .id_salt("tweak_files")
+                        .show(&mut cols[0], |ui| {
+                            for index in 0..win.files.len() {
+                                self.ini_tweak_row(ui, &mut win, index, mo2);
+                            }
+                        });
+                    let Some(index) = win.selected else { return };
+                    let ui = &mut cols[1];
+                    ui.horizontal(|ui| {
+                        let dirty = win.text != win.saved;
+                        if ui
+                            .add_enabled(!mo2 && dirty, theme::button(theme::Kind::Regular, "Save"))
+                            .clicked()
+                        {
+                            let game = self.game().map(|g| g.root);
+                            let file = &mut win.files[index];
+                            match self.checked_mod_root(&win.name).and_then(|dir| {
+                                write_tweak_file_atomic(
+                                    &dir,
+                                    &file.filename,
+                                    &win.text,
+                                    game.as_deref(),
+                                    mo2,
+                                )
+                            }) {
+                                Ok(()) => {
+                                    file.size = win.text.len() as u64;
+                                    win.saved.clone_from(&win.text);
+                                    win.error = None;
+                                    self.update_profile_tweaks();
+                                }
+                                Err(e) => win.error = Some(e),
+                            }
+                        }
+                        if ui
+                            .add_enabled(dirty, theme::button(theme::Kind::Regular, "Revert"))
+                            .clicked()
+                        {
+                            win.text.clone_from(&win.saved);
+                        }
+                        if dirty {
+                            ui.label("Unsaved changes");
+                        }
+                    });
+                    egui::ScrollArea::vertical()
+                        .id_salt("tweak_editor")
+                        .show(ui, |ui| {
+                            ui.add(
+                                theme::code_editor(&mut win.text)
+                                    .interactive(!mo2)
+                                    .char_limit(MAX_TWEAK_BYTES)
+                                    .desired_rows(16),
+                            );
+                        });
+                });
+                if let Some(error) = &win.error {
+                    ui.colored_label(theme::p().bad, error);
+                }
+            });
+        if open {
+            self.ini_tweaks_win = Some(win);
+        }
+    }
+
+    pub(in crate::app) fn ini_tweaks_warning_strip(&mut self, ui: &mut egui::Ui) {
+        if self.tweaks_need_local_settings {
+            ui.colored_label(theme::p().gold, LOCAL_WARNING);
+        }
+        if self.initweaks_hand_edited_warn {
+            ui.horizontal_wrapped(|ui| {
+                ui.colored_label(
+                    theme::p().gold,
+                    "The active profile’s initweaks.ini has manual edits.",
+                );
+                if self.initweaks_confirm_overwrite {
+                    ui.label("Replace those edits?");
+                    if ui
+                        .add(theme::button(theme::Kind::Regular, "Confirm"))
+                        .clicked()
+                    {
+                        if let Err(error) = self.sync_open_profile_initweaks(true) {
+                            self.message = Some((error, true));
+                        }
+                    }
+                    if ui
+                        .add(theme::button(theme::Kind::Regular, "Cancel"))
+                        .clicked()
+                    {
+                        self.initweaks_confirm_overwrite = false;
+                    }
+                } else if ui
+                    .add(theme::button(
+                        theme::Kind::Regular,
+                        "Regenerate initweaks.ini",
+                    ))
+                    .clicked()
+                {
+                    self.initweaks_confirm_overwrite = true;
+                }
+            });
+        }
+    }
+}
+
+const LOCAL_WARNING: &str =
+    "Enabled INI tweaks require an active launcher profile with LocalSettings=true.";
+
+fn needs_local_settings(roots: &[PathBuf]) -> bool {
+    roots.iter().any(|dir| {
+        let names = read_enabled_tweaks(dir);
+        !names.is_empty()
+            && discover_mod_ini_tweaks(dir)
+                .is_ok_and(|files| files.iter().any(|file| names.contains(&file.filename)))
+    })
 }
 
 #[cfg(test)]
@@ -823,6 +1169,110 @@ mod tests {
         fs::write(home.root.join("mod-order.txt"), "+OldMod\n-ProfileMod\n").unwrap();
         fs::write(dir.join("modlist.txt"), "-OldMod\n+ProfileMod\n").unwrap();
         home
+    }
+
+    fn tweaks_app() -> (App, EngineHome, PathBuf) {
+        let home = launch_home();
+        let dir = home.root.join("profiles/MyProfile");
+        for name in ["OldMod", "ProfileMod", "High"] {
+            let root = home.mods().join(name);
+            fs::create_dir_all(root.join("Data")).unwrap();
+            fs::create_dir_all(root.join("INI Tweaks")).unwrap();
+            fs::write(
+                root.join("INI Tweaks/a.ini"),
+                format!("[Test]\n{name}=1\nwinner={name}"),
+            )
+            .unwrap();
+            write_enabled_tweaks(&root, &["a.ini".into()], None, false).unwrap();
+        }
+        fs::write(dir.join("modlist.txt"), "-OldMod\n+High\n+ProfileMod\n").unwrap();
+        let other = home.root.join("profiles/Other");
+        fs::create_dir(&other).unwrap();
+        fs::write(other.join("modlist.txt"), "+OldMod").unwrap();
+        let mut app = App::initial_state(Some(home.clone()));
+        app.profile_choices = App::profile_folders(&home.root.join("profiles"));
+        app.active_profile = Some("MyProfile".into());
+        app.profile_pick = Some("Other".into());
+        app.mod_rows = read_modlist("+OldMod\n-ProfileMod\n-High");
+        app.mods_dirty = true;
+        (app, home, dir)
+    }
+
+    #[test]
+    fn play_sync_uses_saved_active_mod_roots_and_priority() {
+        let (mut app, home, dir) = tweaks_app();
+        app.sync_open_profile_initweaks(false).unwrap();
+        let text = fs::read_to_string(dir.join("initweaks.ini")).unwrap();
+        assert!(
+            text.contains("ProfileMod=1") && text.contains("winner=High"),
+            "{text}"
+        );
+        assert!(!text.contains("OldMod"));
+        assert!(!home.root.join("profiles/Other/initweaks.ini").exists());
+        assert_eq!(
+            fs::read_to_string(dir.join("modlist.txt")).unwrap(),
+            "-OldMod\n+High\n+ProfileMod\n"
+        );
+        assert!(!dir.join("plugins.txt").exists());
+        assert!(app.mods_dirty);
+        fs::remove_dir_all(home.root).unwrap();
+    }
+
+    #[test]
+    fn hand_edits_require_confirmation_scoped_to_loaded_profile() {
+        let (mut app, home, dir) = tweaks_app();
+        let path = dir.join("initweaks.ini");
+        fs::write(&path, "manual").unwrap();
+        app.sync_open_profile_initweaks(false).unwrap();
+        assert!(app.initweaks_hand_edited_warn);
+        assert_eq!(fs::read_to_string(&path).unwrap(), "manual");
+        app.initweaks_confirm_overwrite = true;
+        app.sync_open_profile_initweaks(true).unwrap();
+        assert!(fs::read_to_string(&path)
+            .unwrap()
+            .starts_with(GENERATED_HEADER));
+        assert!(!app.initweaks_hand_edited_warn && !app.initweaks_confirm_overwrite);
+        fs::write(&path, "manual").unwrap();
+        app.sync_open_profile_initweaks(false).unwrap();
+        app.initweaks_confirm_overwrite = true;
+        app.load_chosen_profile();
+        assert_eq!(app.active_profile.as_deref(), Some("Other"));
+        assert!(!app.initweaks_hand_edited_warn && !app.initweaks_confirm_overwrite);
+        fs::remove_dir_all(home.root).unwrap();
+    }
+
+    #[test]
+    fn local_settings_warning_uses_saved_enabled_tweaks() {
+        let (mut app, home, dir) = tweaks_app();
+        for (value, expected) in [("false", true), ("true", false)] {
+            fs::write(
+                dir.join("settings.ini"),
+                format!("[General]\nLocalSettings={value}"),
+            )
+            .unwrap();
+            app.reset_tweak_warnings();
+            assert_eq!(app.tweaks_need_local_settings, expected);
+        }
+        fs::write(dir.join("settings.ini"), "[General]\nLocalSettings=false").unwrap();
+        for name in ["High", "ProfileMod"] {
+            write_enabled_tweaks(&home.mods().join(name), &[], None, false).unwrap();
+        }
+        app.reset_tweak_warnings();
+        assert!(!app.tweaks_need_local_settings);
+        fs::remove_dir_all(home.root).unwrap();
+    }
+
+    #[test]
+    fn mo2_and_no_active_profile_skip_even_forced_sync() {
+        let (mut app, home, dir) = tweaks_app();
+        app.sync_active_tweaks(true, true).unwrap();
+        assert!(!dir.join("initweaks.ini").exists());
+        app.active_profile = None;
+        app.sync_open_profile_initweaks(false).unwrap();
+        assert!(app.tweaks_need_local_settings);
+        assert!(!dir.join("initweaks.ini").exists());
+        assert!(!home.root.join("profiles/Other/initweaks.ini").exists());
+        fs::remove_dir_all(home.root).unwrap();
     }
 
     #[test]

@@ -2056,6 +2056,13 @@ pub fn text_line(text: &mut dyn egui::TextBuffer) -> TextLine<'_> {
     TextLine(egui::TextEdit::singleline(text))
 }
 
+/// A multiline editor for bounded plain-text configuration files.
+#[cfg(feature = "desktop")]
+#[allow(clippy::disallowed_methods)]
+pub fn code_editor(text: &mut dyn egui::TextBuffer) -> egui::TextEdit<'_> {
+    egui::TextEdit::multiline(text).code_editor().desired_width(f32::INFINITY)
+}
+
 /// A text box: built by [`text_line`], added with `ui.add`.
 #[cfg(feature = "desktop")]
 pub struct TextLine<'a>(egui::TextEdit<'a>);
