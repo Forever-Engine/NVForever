@@ -11932,6 +11932,131 @@ mod tests {
     }
 
     #[test]
+    fn frame_cap_control_defers_commits_until_enter_or_valid_blur() {
+        struct CapDriver {
+            ctx: egui::Context,
+            time: f64,
+        }
+
+        impl CapDriver {
+            fn new() -> Self {
+                Self { ctx: egui::Context::default(), time: 0.0 }
+            }
+
+            fn frame(&mut self, events: Vec<egui::Event>, v: &str) -> (Option<String>, Words) {
+                self.time += 0.5;
+                let input = egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(900.0, 600.0))),
+                    time: Some(self.time),
+                    focused: true,
+                    events,
+                    ..Default::default()
+                };
+                let mut got = None;
+                let out = self.ctx.run_ui(input, |ui| got = frame_cap_control(ui, v, 260.0));
+                let mut words = Vec::new();
+                for c in &out.shapes {
+                    collect_words(&c.shape, &mut words);
+                }
+                out.drop_without_applying_deltas();
+                (got, words)
+            }
+
+            fn draft(&self) -> String {
+                self.ctx
+                    .data(|d| d.get_temp::<(String, String)>(egui::Id::unique("frame-cap-draft")))
+                    .map(|(_, s)| s)
+                    .unwrap_or_default()
+            }
+
+            fn click(&mut self, pos: egui::Pos2, v: &str) -> Vec<String> {
+                let press = |pressed| egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                };
+                [
+                    vec![egui::Event::PointerMoved(pos)],
+                    vec![press(true)],
+                    vec![press(false)],
+                    vec![],
+                ]
+                .into_iter()
+                .filter_map(|e| self.frame(e, v).0)
+                .collect()
+            }
+        }
+
+        let key = |key| egui::Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        };
+        let replace_with = |text: &str| {
+            vec![
+                key(egui::Key::End),
+                key(egui::Key::Backspace),
+                key(egui::Key::Backspace),
+                egui::Event::Text(text.into()),
+            ]
+        };
+
+        let mut d = CapDriver::new();
+        let (got, words) = d.frame(Vec::new(), "60");
+        assert_eq!(got, None);
+        assert_eq!(d.draft(), "60");
+        // Leftmost "60" belongs to the TextEdit; ComboBox sits to its right.
+        let edit_pos = words
+            .iter()
+            .filter(|(t, _)| t == "60")
+            .map(|(_, p)| *p)
+            .min_by(|a, b| a.x.total_cmp(&b.x))
+            .expect("frame-cap text input drawn");
+        let outside = egui::pos2(800.0, 500.0);
+
+        // 1. Focus and type "165" across frames: no intermediate commits while typing.
+        assert!(d.click(edit_pos, "60").is_empty());
+        let (got, _) = d.frame(replace_with("1"), "60");
+        assert_eq!(got, None);
+        assert_eq!(d.draft(), "1");
+        let (got, _) = d.frame(vec![egui::Event::Text("6".into())], "60");
+        assert_eq!(got, None);
+        assert_eq!(d.draft(), "16");
+        let (got, _) = d.frame(vec![egui::Event::Text("5".into())], "60");
+        assert_eq!(got, None, "valid intermediate FPS must not commit while typing");
+        assert_eq!(d.draft(), "165");
+
+        // 2. Press Escape: no commit and draft restores "60".
+        let (got, _) = d.frame(vec![key(egui::Key::Escape)], "60");
+        assert_eq!(got, None, "Escape cancels draft without committing");
+        assert_eq!(d.draft(), "60");
+        assert_eq!(d.frame(Vec::new(), "60").0, None);
+        assert_eq!(d.draft(), "60");
+
+        // 3. Type invalid "165x" and blur: no commit and draft restores "60".
+        assert!(d.click(edit_pos, "60").is_empty());
+        let (got, _) = d.frame(replace_with("165x"), "60");
+        assert_eq!(got, None);
+        assert_eq!(d.draft(), "165x");
+        assert!(d.click(outside, "60").is_empty(), "invalid blur must not commit");
+        assert_eq!(d.draft(), "60");
+
+        // 4. Type "165" and press Enter: commits Some("165").
+        assert!(d.click(edit_pos, "60").is_empty());
+        let (got, _) = d.frame(replace_with("165"), "60");
+        assert_eq!(got, None);
+        assert_eq!(d.draft(), "165");
+        let (got, _) = d.frame(vec![key(egui::Key::Enter)], "60");
+        assert_eq!(got, Some("165".into()), "Enter commits valid draft");
+        assert_eq!(d.draft(), "165");
+        assert_eq!(d.frame(Vec::new(), "165").0, None);
+        assert_eq!(d.draft(), "165");
+    }
+
+    #[test]
     fn a_moved_slider_is_fitted_as_the_game_fits_it() {
         // Steps from 0 as the game counts them, not from the slider's start.
         assert_eq!(part_text(game_fit(0.52, 0.1, 0.05)), "0.50");
