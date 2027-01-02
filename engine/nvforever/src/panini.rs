@@ -164,16 +164,17 @@ fn update_panini(
     mut cams: Query<(Entity, &Projection, &mut crate::imagespace::ImageSpaceGrade, Option<&mut PaniniWarp>)>,
 ) {
     let in_studio = creator.as_deref().is_some_and(nvf_play::creator::CreatorMenu::in_studio);
-    let pipboy = pip
-        .as_deref()
+    let pip_ref = pip.as_deref();
+    let pipboy = pip_ref
         .filter(|p| p.on_arm() && !p.live)
         .map_or(0.0, |p| crate::player_body::pipboy_ease(p.clip_time));
     let terminal = world_screen.as_deref().is_some_and(nvf_play::terminal::WorldScreen::on);
     let scoped = scope.as_deref().is_some_and(|s| s.on);
-    let vats_marking = vats
+    let vats_active = vats
         .as_deref()
-        .is_some_and(|v| v.phase == nvf_play::vats_mode::Phase::Marking);
-    let exact_overlay_open = console.as_deref().is_some_and(|c| c.open)
+        .is_some_and(|v| v.active() || v.real_time_active());
+    let exact_overlay_open = pip_ref.is_some_and(|p| p.on_arm() && p.live)
+        || console.as_deref().is_some_and(|c| c.open)
         || editor.as_deref().is_some_and(|e| e.on)
         || minigames.as_deref().is_some_and(|m| m.table_open || m.poker_open);
     let d = effective_strength_with_overlays(
@@ -182,7 +183,7 @@ fn update_panini(
         pipboy,
         terminal,
         scoped,
-        vats_marking,
+        vats_active,
         exact_overlay_open,
     );
     for (entity, projection, mut grade, warp) in &mut cams {
@@ -440,15 +441,37 @@ mod tests {
         assert_eq!(app.world().get::<ImageSpaceGrade>(cam).unwrap().panini, expected);
         assert_eq!(app.world().get::<PaniniWarp>(cam).unwrap().0, expected);
 
-        // VATS marking bypasses Panini cleanly.
+        // Live glance Pip-Boy bypasses Panini cleanly so its projected pointer matches.
+        let mut pip = nvf_play::pipboy::PipBoy::default();
+        pip.phase = nvf_play::pipboy::Phase::Up;
+        pip.frame = nvf_play::pipboy::Frame::Device;
+        pip.live = true;
+        app.insert_resource(pip);
+        app.update();
+        assert_eq!(app.world().get::<ImageSpaceGrade>(cam).unwrap().panini, Vec4::ZERO);
+        assert_eq!(app.world().get::<PaniniWarp>(cam).unwrap().0, Vec4::ZERO);
+        *app.world_mut().resource_mut::<nvf_play::pipboy::PipBoy>() = Default::default();
+        app.update();
+        assert_eq!(app.world().get::<ImageSpaceGrade>(cam).unwrap().panini, expected);
+        assert_eq!(app.world().get::<PaniniWarp>(cam).unwrap().0, expected);
+
+        // VATS marking, firing, and real-time modes all bypass Panini cleanly.
         app.init_resource::<nvf_play::vats_mode::VatsMode>();
         app.world_mut().resource_mut::<nvf_play::vats_mode::VatsMode>().phase = nvf_play::vats_mode::Phase::Marking;
         app.update();
         assert_eq!(app.world().get::<ImageSpaceGrade>(cam).unwrap().panini, Vec4::ZERO);
         assert_eq!(app.world().get::<PaniniWarp>(cam).unwrap().0, Vec4::ZERO);
+        app.world_mut().resource_mut::<nvf_play::vats_mode::VatsMode>().phase = nvf_play::vats_mode::Phase::Firing;
+        app.update();
+        assert_eq!(app.world().get::<ImageSpaceGrade>(cam).unwrap().panini, Vec4::ZERO);
+        assert_eq!(app.world().get::<PaniniWarp>(cam).unwrap().0, Vec4::ZERO);
+        *app.world_mut().resource_mut::<nvf_play::vats_mode::VatsMode>() = nvf_play::vats_mode::VatsMode::for_test_real_time();
+        app.update();
+        assert_eq!(app.world().get::<ImageSpaceGrade>(cam).unwrap().panini, Vec4::ZERO);
+        assert_eq!(app.world().get::<PaniniWarp>(cam).unwrap().0, Vec4::ZERO);
 
         // Returning to Off restores Panini, then disabling the setting returns to Vec4::ZERO.
-        app.world_mut().resource_mut::<nvf_play::vats_mode::VatsMode>().phase = nvf_play::vats_mode::Phase::Off;
+        *app.world_mut().resource_mut::<nvf_play::vats_mode::VatsMode>() = Default::default();
         app.update();
         assert_eq!(app.world().get::<ImageSpaceGrade>(cam).unwrap().panini, expected);
         assert_eq!(app.world().get::<PaniniWarp>(cam).unwrap().0, expected);

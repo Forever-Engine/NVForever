@@ -652,7 +652,8 @@ The [Android settings supplement](settings-reference-android.md) covers the mobi
   are trimmed compared with standard perspective. HUD, menus, the character creator studio,
   weapon scopes, V.A.T.S. targeting, real terminal screens, the raised Pip-Boy menu, the
   open console, the in-game editor, and minigame tables (including darts, pool, and poker)
-  stay in standard perspective. Not in the original.
+  stay in standard perspective. Code mods' `world_to_screen` and script `WorldToScreen`
+  still return plain rectilinear coordinates. Not in the original.
 - Registered in `engine/nvforever/src/platform_rows.rs`
 
 ### `panini-strength`: Panini projection strength
