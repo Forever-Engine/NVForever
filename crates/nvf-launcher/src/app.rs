@@ -556,6 +556,17 @@ pub struct App {
     mod_selected: crate::mod_select::ModSelection,
     /// Plugins in the multi-select. Ctrl-click adds one.
     plugin_selected: HashSet<String>,
+    /// Loaded category catalog (`id`, `name`) for `#7235` M4 categories.
+    category_catalog: Vec<(u32, String)>,
+    /// Per-mod MO2 `meta.ini` `[General] category=` IDs from the last scan.
+    folder_categories: HashMap<String, Vec<u32>>,
+    /// Inline category editor state (`#7235` M4).
+    categories_for: Option<String>,
+    categories_edit: Vec<u32>,
+    /// Whether the read-only "Unmanaged / DLC" section at the top of Mods is expanded.
+    unmanaged_open: bool,
+    /// True when started against a read-only MO2 instance (`--mo2` / USVFS).
+    mo2_read_only: bool,
     /// Session-local composable filter state for the Mods list (`#7235` M4).
     mod_filters: mods::ModFilters,
     /// Play is asking because the mod list or the load order is unsaved.
@@ -844,6 +855,8 @@ enum ModAct {
     MakeBelow(usize),
     /// Edit this mod's tags.
     Tags(usize),
+    /// Edit this mod's MO2 categories (`meta.ini`).
+    Categories(usize),
     /// Fold or open the separator on this row.
     Fold(usize),
     /// Collapse (true) or expand (false) every separator in the list, hidden ones too.
@@ -1232,6 +1245,12 @@ impl App {
             drag_undo: None,
             mod_selected: crate::mod_select::ModSelection::default(),
             plugin_selected: HashSet::new(),
+            category_catalog: Vec::new(),
+            folder_categories: HashMap::new(),
+            categories_for: None,
+            categories_edit: Vec::new(),
+            unmanaged_open: false,
+            mo2_read_only: false,
             mod_filters: mods::ModFilters::default(),
             play_dirty_ask: false,
             profile_replace: None,
@@ -1373,6 +1392,7 @@ impl App {
         app.reload_ini();
         app.mod_table = crate::mods_table::ModTableState::from_ini(&app.ini_text);
         let mo2 = mods_warning::mo2_start(fnv_install::mo2::usvfs_loaded(), std::env::args_os().skip(1));
+        app.mo2_read_only = mo2;
         app.warning = mods_warning::Warning::new(&app.ini_text, Channel::this(), version(), mo2, app.shot.is_some());
         app.theme_test_open();
         // Before anything reads the mods folder: finish what an install cut off by a crash left.
@@ -4986,6 +5006,8 @@ impl App {
         self.plugin_only_folder = None;
         self.mod_note_for = None;
         self.tags_for = None;
+        self.categories_for = None;
+        self.categories_edit.clear();
         self.sep_colour_for = None;
         self.separator_at = None;
         self.separator_edit = None;

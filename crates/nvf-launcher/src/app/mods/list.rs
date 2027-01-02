@@ -233,6 +233,7 @@ impl App {
         });
         let all_tags = self.all_mod_tags_sorted();
         super::filters::render_filter_toolbar(ui, &mut self.mod_find, &mut self.find_focus, &mut self.mod_filters, &all_tags);
+        self.unmanaged_dlc_section(ui);
         self.mod_rename_line(ui);
         self.mod_recycle_line(ui);
         self.sep_colour_line(ui);
@@ -480,7 +481,7 @@ impl App {
                 }
                 let resp = row_resp.response;
                 resp.container_context_menu(|ui| {
-                    Self::mod_row_menu(ui, on, i, n, !shared.is_empty(), locked, separator, folded, fold_all_state, plugin_only, &shared, can_undo, &mut menu);
+                    Self::mod_row_menu(ui, on, i, n, !shared.is_empty(), locked, separator, folded, fold_all_state, plugin_only, &shared, can_undo, self.mo2_read_only, &mut menu);
                 });
                 if resp.secondary_clicked() && !separator {
                     right_clicked = Some(i);
@@ -696,7 +697,7 @@ impl App {
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub(in crate::app) fn mod_row_menu(ui: &mut egui::Ui, _on: bool, index: usize, count: usize, shared: bool, locked: bool, separator: bool, folded: bool, fold_all: (bool, bool), filtering: bool, paths: &str, can_undo: bool, act: &mut Option<ModAct>) {
+    pub(in crate::app) fn mod_row_menu(ui: &mut egui::Ui, _on: bool, index: usize, count: usize, shared: bool, locked: bool, separator: bool, folded: bool, fold_all: (bool, bool), filtering: bool, paths: &str, can_undo: bool, mo2_read_only: bool, act: &mut Option<ModAct>) {
         if can_undo && ui.add(theme::button(theme::Kind::Regular, "Undo last drag")).clicked() {
             *act = Some(ModAct::Undo);
             ui.close();
@@ -793,6 +794,14 @@ impl App {
         }
         if ui.add(theme::button(theme::Kind::Regular, "Tags…")).on_hover_text("This mod's own labels. They are kept by the launcher, in one file for every profile.").clicked() {
             *act = Some(ModAct::Tags(index));
+            ui.close();
+        }
+        if ui
+            .add_enabled(!mo2_read_only, theme::button(theme::Kind::Regular, "Categories…"))
+            .on_hover_text("Assign MO2-compatible categories saved in this mod's meta.ini.")
+            .clicked()
+        {
+            *act = Some(ModAct::Categories(index));
             ui.close();
         }
         if ui.add(theme::button(theme::Kind::Regular, "Make mod below")).on_hover_text("Turns loose files in Overwrite into a mod under this row. The game folder is not used.").clicked() {
@@ -892,6 +901,17 @@ impl App {
                     let kind = self.folder_types.get(&name).copied().unwrap_or("");
                     self.tags_suggested = suggested_tags(kind, &files, &roots);
                     self.tags_for = Some(name);
+                    self.categories_for = None;
+                    self.mod_note_for = None;
+                    self.mod_rename = None;
+                    self.mod_recycle = None;
+                }
+            }
+            ModAct::Categories(index) => {
+                if let Some(name) = self.mod_rows.get(index).filter(|r| !r.separator).map(|r| r.name.clone()) {
+                    self.categories_edit = self.folder_categories.get(&name).cloned().unwrap_or_default();
+                    self.categories_for = Some(name);
+                    self.tags_for = None;
                     self.mod_note_for = None;
                     self.mod_rename = None;
                     self.mod_recycle = None;
@@ -1074,6 +1094,104 @@ impl App {
         for index in indexes {
             self.set_mod_on(index, true);
         }
+    }
+
+    pub(in crate::app) fn mod_categories_row(&mut self, ui: &mut egui::Ui) {
+        let Some(name) = self.categories_for.clone() else { return };
+        let catalog = if self.category_catalog.is_empty() {
+            super::categories::DEFAULT_CATEGORIES
+                .iter()
+                .map(|&(id, label)| (id, label.to_string()))
+                .collect::<Vec<_>>()
+        } else {
+            self.category_catalog.clone()
+        };
+        let active_summary = super::categories::format_category_names(&self.categories_edit, &catalog);
+        let mut save = false;
+        ui.horizontal_wrapped(|ui| {
+            let label = if active_summary.is_empty() {
+                format!("Categories for {name} (none):")
+            } else {
+                format!("Categories for {name} ({active_summary}):")
+            };
+            ui.label(RichText::new(label).small().color(theme::p().weak));
+            for (id, cname) in &catalog {
+                let on = self.categories_edit.contains(id);
+                if ui.add(theme::selectable(theme::Kind::Regular, on, cname)).clicked() {
+                    if on {
+                        self.categories_edit.retain(|c| c != id);
+                    } else {
+                        self.categories_edit.push(*id);
+                    }
+                }
+            }
+            if ui.add_enabled(!self.mo2_read_only, theme::button(theme::Kind::Regular, "Save categories")).clicked() {
+                save = true;
+            }
+            if ui.add(theme::button(theme::Kind::Regular, "Close")).clicked() {
+                self.categories_for = None;
+                self.categories_edit.clear();
+            }
+        });
+        if save {
+            if Self::one_name(&name).is_err() {
+                self.message = Some(("Invalid mod folder name.".into(), true));
+                return;
+            }
+            if let Some(home) = self.home.as_ref() {
+                let folder = home.mods().join(&name);
+                let game = self.game();
+                match super::categories::write_mod_categories(&folder, game.as_ref(), &self.categories_edit, self.mo2_read_only) {
+                    Ok(()) => {
+                        if self.categories_edit.is_empty() {
+                            self.folder_categories.remove(&name);
+                        } else {
+                            self.folder_categories.insert(name.clone(), self.categories_edit.clone());
+                        }
+                        self.categories_for = None;
+                        self.categories_edit.clear();
+                        self.bump_mod_mutation();
+                        self.message = Some((format!("Saved categories for {name}."), false));
+                    }
+                    Err(e) => self.message = Some((e, true)),
+                }
+            }
+        }
+    }
+
+    pub(in crate::app) fn unmanaged_dlc_section(&mut self, ui: &mut egui::Ui) {
+        let data_names: Vec<String> = self
+            .data_plugins
+            .values()
+            .filter_map(|p| p.file_name().and_then(|n| n.to_str()).map(str::to_string))
+            .collect();
+        let managed: HashSet<String> = self.plugin_home.keys().cloned().collect();
+        let rows = super::categories::detect_unmanaged_dlc_rows(&data_names, &managed);
+        if rows.is_empty() {
+            return;
+        }
+        let arrow = if self.unmanaged_open { "▾" } else { "▸" };
+        ui.horizontal(|ui| {
+            if ui
+                .add(theme::button(theme::Kind::Regular, format!("{arrow} Unmanaged / DLC ({})", rows.len())).frame(false))
+                .on_hover_text("Read-only base game DLCs and unmanaged plugins found in Data/. Never written to mod-order.txt.")
+                .clicked()
+            {
+                self.unmanaged_open = !self.unmanaged_open;
+            }
+        });
+        if !self.unmanaged_open {
+            return;
+        }
+        ui.indent("unmanaged-dlc-rows", |ui| {
+            for row in &rows {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(format!("[{}]", row.kind)).small().monospace().color(theme::p().weak));
+                    ui.label(RichText::new(&row.name).small())
+                        .on_hover_text(format!("Read-only ({}) — plugins in Data/: {}", row.kind, row.plugins.join(", ")));
+                });
+            }
+        });
     }
 
     pub(in crate::app) fn remove_selected_mods(&mut self) {

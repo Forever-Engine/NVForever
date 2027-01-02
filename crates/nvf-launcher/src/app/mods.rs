@@ -1,6 +1,7 @@
 //! Mods page modules (`#7235` X1a + X1b): page shell here, submodules for tabs, install,
 //! profiles, virtualized list, and plugin/scan coordination.
 
+pub(super) mod categories;
 mod compat;
 mod compat_tab;
 mod filters;
@@ -40,6 +41,7 @@ impl App {
         self.root_ask_row(ui);
         self.mod_note_row(ui);
         self.mod_tags_row(ui);
+        self.mod_categories_row(ui);
         ui.separator();
         let buttons_h = 32.0;
         let list_h = (ui.available_height() - buttons_h - ui.spacing().item_spacing.y).max(48.0);

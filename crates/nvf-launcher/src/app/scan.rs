@@ -84,6 +84,7 @@ pub(crate) struct Folder {
     pub kind: &'static str,
     pub note: String,
     pub source: Option<String>,
+    pub categories: Vec<u32>,
     /// The plugins in the folder, as the game's lookup lists them.
     pub plugins: Vec<String>,
 }
@@ -201,7 +202,7 @@ pub(crate) fn scan_with_progress_and_rows(
     for (name, read) in all.into_iter().zip(reads) {
         let key = name.to_ascii_lowercase();
         let read = match read {
-            FolderRead::Ok(r) => r,
+            FolderRead::Ok(r) => *r,
             FolderRead::Missing => {
                 let kept: Vec<String> = recorded.get(&key).into_iter().flatten().cloned().collect();
                 add(&|h| (&key, &kept).hash(h));
@@ -224,19 +225,20 @@ pub(crate) fn scan_with_progress_and_rows(
                         kind: "",
                         note: String::new(),
                         source: None,
+                        categories: Vec::new(),
                         plugins: kept,
                     },
                 );
                 continue;
             }
         };
-        let Read { files, top_level, kind, note, source, listed, stamps, plugin_paths } = read;
+        let Read { files, top_level, kind, note, source, categories, listed, stamps, plugin_paths } = read;
         for plug in &listed {
             seen_present.insert(plug.clone());
         }
         folder_plugin_paths.insert(key, plugin_paths);
-        add(&|h| (&name, &files, &top_level, kind, &note, &source, &listed, &stamps).hash(h));
-        out.folders.insert(name, Folder { files, top_level, kind, note, source, plugins: listed });
+        add(&|h| (&name, &files, &top_level, kind, &note, &source, &categories, &listed, &stamps).hash(h));
+        out.folders.insert(name, Folder { files, top_level, kind, note, source, categories, plugins: listed });
     }
     if let Some(p) = progress {
         if p.is_cancelled() {
@@ -366,6 +368,7 @@ struct Read {
     kind: &'static str,
     note: String,
     source: Option<String>,
+    categories: Vec<u32>,
     listed: Vec<String>,
     stamps: Vec<(u64, Option<std::time::SystemTime>)>,
     plugin_paths: Vec<(String, PathBuf)>,
@@ -375,7 +378,7 @@ struct Read {
 /// (`Missing`) from one that exists but cannot be opened (`Unreadable`, e.g. `PermissionDenied`).
 #[derive(Debug, PartialEq)]
 enum FolderRead {
-    Ok(Read),
+    Ok(Box<Read>),
     Unreadable,
     Missing,
 }
@@ -384,7 +387,7 @@ impl FolderRead {
     #[cfg(test)]
     fn ok(self) -> Option<Read> {
         match self {
-            Self::Ok(r) => Some(r),
+            Self::Ok(r) => Some(*r),
             Self::Unreadable | Self::Missing => None,
         }
     }
@@ -408,12 +411,13 @@ fn read_folder_cancellable(home: &EngineHome, mods: &std::path::Path, name: &str
     let kind = if folder.is_symlink() { "linked" } else { crate::modlist::folder_type(&files, &top_level) };
     let note = std::fs::read_to_string(home.root.join("mod-meta").join(name).join("note.txt")).unwrap_or_default();
     let source = source_line(home, name);
+    let categories = super::mods::categories::read_mod_categories(&folder);
     let mut plugin_paths = plugins::plugins_in_tree(&folder);
     let mut stamped: Vec<(String, (u64, Option<std::time::SystemTime>))> = plugin_paths.iter().map(|(n, p)| (n.clone(), file_stamp(p))).collect();
     stamped.sort();
     let (listed, stamps) = stamped.into_iter().unzip();
     plugin_paths.sort_by_key(|(_, path)| path.components().count());
-    FolderRead::Ok(Read { files, top_level, kind, note, source, listed, stamps, plugin_paths })
+    FolderRead::Ok(Box::new(Read { files, top_level, kind, note, source, categories, listed, stamps, plugin_paths }))
 }
 
 #[cfg(test)]
@@ -517,6 +521,7 @@ impl App {
         self.folder_types.clear();
         self.mod_notes.clear();
         self.mod_sources.clear();
+        self.folder_categories.clear();
         self.row_plugins.clear();
         self.loose_plugins.clear();
         self.overwrite_plugins.clear();
@@ -558,6 +563,9 @@ impl App {
             self.mod_notes.insert(row.name.clone(), f.note);
             if let Some(source) = f.source {
                 self.mod_sources.insert(row.name.clone(), source);
+            }
+            if !f.categories.is_empty() {
+                self.folder_categories.insert(row.name.clone(), f.categories);
             }
             self.row_plugins.insert(row.name.clone(), f.plugins.iter().map(|n| n.to_ascii_lowercase()).collect());
             self.folder_warnings.insert(row.name.clone(), crate::modlist::folder_kind(&f.files));
