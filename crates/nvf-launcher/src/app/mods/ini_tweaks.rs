@@ -459,6 +459,33 @@ pub(in crate::app) fn merge_ini_tweaks(
     output
 }
 
+fn has_generated_header(path: &Path) -> std::io::Result<bool> {
+    use std::io::Read;
+
+    let file = fs::File::open(path)?;
+    let metadata = file.metadata()?;
+    if !metadata.is_file() {
+        return Ok(false);
+    }
+    let mut prefix = Vec::new();
+    file.take(4096).read_to_end(&mut prefix)?;
+    let Ok(text) = std::str::from_utf8(&prefix) else {
+        return Ok(false);
+    };
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    for line in text.split_inclusive('\n') {
+        if line.trim().is_empty() {
+            continue;
+        }
+        // Only a real EOF can terminate the header without a newline.
+        return Ok(match line.strip_suffix('\n') {
+            Some(line) => line.strip_suffix('\r').unwrap_or(line) == GENERATED_HEADER,
+            None => prefix.len() as u64 == metadata.len() && line == GENERATED_HEADER,
+        });
+    }
+    Ok(false)
+}
+
 #[cfg_attr(not(test), expect(dead_code))] // Task 5 connects the launch path.
 pub(in crate::app) fn sync_profile_initweaks(
     profile_dir: &Path,
@@ -488,22 +515,13 @@ pub(in crate::app) fn sync_profile_initweaks(
         }
     }
     let path = profile_dir.join("initweaks.ini");
-    let exists = check_not_link_node(&path, false, false)?;
-    if exists && !force_overwrite_hand_edited {
-        let bytes = fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-        let first = bytes
-            .split(|&b| b == b'\n')
-            .map(|line| line.strip_suffix(b"\r").unwrap_or(line))
-            .find(|line| !line.trim_ascii().is_empty());
-        if first != Some(GENERATED_HEADER.as_bytes()) {
-            return Ok(if tweaks.is_empty() {
-                KeptHandEdited
-            } else {
-                NeedsConfirmHandEdited
-            });
-        }
+    let hand_edited = check_not_link_node(&path, false, false)?
+        && !has_generated_header(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let has_tweaks = !tweaks.is_empty();
+    if hand_edited && !force_overwrite_hand_edited {
+        return Ok(if has_tweaks { NeedsConfirmHandEdited } else { KeptHandEdited });
     }
-    if !local_settings && tweaks.is_empty() && !(exists && force_overwrite_hand_edited) {
+    if !hand_edited && !local_settings && !has_tweaks {
         return Ok(Skipped);
     }
     if game_root.is_some_and(|root| fnv_install::is_within(&path, root)) {
@@ -666,6 +684,58 @@ mod tests {
             fs::read_to_string(path).unwrap(),
             format!("{GENERATED_HEADER}\n[A]\nx=1\ny=1\n")
         );
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn sync_scans_only_the_prefix_of_large_initweaks() {
+        let dir = test_dir();
+        let path = dir.join("initweaks.ini");
+        fs::write(dir.join("Fallout.ini"), "").unwrap();
+        let body = ";".repeat(128 * 1024);
+        let personal = format!("{body}\n");
+        fs::write(&path, &personal).unwrap();
+        assert_eq!(sync_profile_initweaks(&dir, &[], None, false, false), Ok(KeptHandEdited));
+        assert_eq!(fs::read_to_string(&path).unwrap(), personal);
+
+        let mut generated = format!("\u{feff}\r\n{GENERATED_HEADER}\r\n{body}").into_bytes();
+        generated[4096] = 0xff; // Outside the ownership scan.
+        fs::write(&path, generated).unwrap();
+        assert_eq!(sync_profile_initweaks(&dir, &[], None, false, false), Ok(Written));
+        assert_eq!(fs::read_to_string(path).unwrap(), merge_ini_tweaks(&[], true));
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn sync_protects_uncertain_headers_at_the_scan_limit() {
+        let dir = test_dir();
+        let path = dir.join("initweaks.ini");
+        fs::write(dir.join("Fallout.ini"), "").unwrap();
+        let mut invalid = format!("{GENERATED_HEADER}\n").into_bytes();
+        invalid.resize(4096, b' ');
+        invalid[4095] = 0xff;
+        for original in [
+            invalid,
+            format!("{}{GENERATED_HEADER}\n", "\n".repeat(4097)).into_bytes(),
+            format!("{}{GENERATED_HEADER} extra", "\n".repeat(4096 - GENERATED_HEADER.len())).into_bytes(),
+        ] {
+            fs::write(&path, &original).unwrap();
+            assert_eq!(sync_profile_initweaks(&dir, &[], None, false, false), Ok(KeptHandEdited));
+            assert_eq!(fs::read(&path).unwrap(), original);
+        }
+        fs::write(&path, GENERATED_HEADER).unwrap();
+        assert_eq!(sync_profile_initweaks(&dir, &[], None, false, false), Ok(Written));
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn sync_force_skips_generated_file_without_local_settings_or_tweaks() {
+        let dir = test_dir();
+        let path = dir.join("initweaks.ini");
+        let original = format!("{GENERATED_HEADER}\r\n[Display]\r\nx=2\r\n");
+        fs::write(&path, &original).unwrap();
+        assert_eq!(sync_profile_initweaks(&dir, &[], None, false, true), Ok(Skipped));
+        assert_eq!(fs::read(&path).unwrap(), original.as_bytes());
         fs::remove_dir_all(dir).unwrap();
     }
 
