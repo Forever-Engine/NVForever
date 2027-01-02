@@ -1087,6 +1087,7 @@ impl App {
             ui.label(RichText::new("No saves found.").small().color(theme::p().weak));
             return;
         }
+        self.fix_mods_button(ui);
         let current = self.newest.as_ref().map(|n| n.path.clone());
         let mut pick = None;
         egui::ScrollArea::both().id_salt("save-rows").auto_shrink([false, false]).show(ui, |ui| {

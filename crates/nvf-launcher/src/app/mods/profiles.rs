@@ -75,6 +75,9 @@ impl App {
             ui.spacing_mut().item_spacing.y = 2.0;
             let heading = ui.add(egui::Label::new(RichText::new("Profiles").small().color(theme::p().accent_text)).sense(Sense::click()));
             heading.on_hover_text("Pick a profile in the list below; right-click one for the rest.").context_menu(|ui| Self::profile_menu(ui, pick_owned, &mut act));
+            if ui.add(theme::button(theme::Kind::Regular, "INI Editor…")).clicked() {
+                self.open_ini_editor();
+            }
             ui.horizontal_wrapped(|ui| {
                 let name_w = (ui.available_width() - 120.0).clamp(80.0, 420.0);
                 let name_edit = ui.add(theme::text_line(&mut self.profile_name).hint_text("Name this profile").desired_width(name_w));

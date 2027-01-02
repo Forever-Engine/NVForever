@@ -4,6 +4,7 @@
 mod compat;
 mod compat_tab;
 mod filters;
+mod ini_fix;
 mod install;
 mod jobs;
 mod list;
@@ -11,6 +12,7 @@ mod plugins;
 mod profiles;
 mod tabs;
 
+pub(super) use ini_fix::IniEditor;
 pub(super) use filters::*;
 pub(super) use install::*;
 pub(super) use jobs::*;

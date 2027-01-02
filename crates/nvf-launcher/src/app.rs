@@ -285,6 +285,7 @@ struct NewestSave {
     path: PathBuf,
     name: String,
     detail: String,
+    plugins: Vec<String>,
     shot: Option<Arc<[u8]>>,
 }
 
@@ -293,6 +294,7 @@ pub struct App {
     inbox: Option<crate::protocol::Inbox>,
     code_mods: crate::codemods::view::Browser,
     home: Option<EngineHome>,
+    ini_editor: Option<mods::IniEditor>,
     ini_text: String,
     message: Option<(String, bool)>,
     // Settings.
@@ -1101,6 +1103,7 @@ impl App {
             inbox: None,
             code_mods: crate::codemods::view::Browser::default(),
             home,
+            ini_editor: None,
             ini_text: String::new(),
             message: None,
             tabs: menu.tab_names(),
@@ -1664,7 +1667,7 @@ impl App {
             parts.extend(shown_place(&hd.location).map(str::to_string));
             parts.push(format!("{hours:.0} h played"));
             let detail = parts.join(" · ");
-            NewestSave { path, name, detail, shot }
+            NewestSave { path, name, detail, plugins: hd.plugins.into_iter().map(|p| p.name).collect(), shot }
         }).collect();
         self.newest = keep.and_then(|p| self.saves.iter().find(|s| s.path == p).cloned()).or_else(|| self.saves.first().cloned());
     }
@@ -2333,6 +2336,7 @@ impl eframe::App for App {
             self.pick_window(ctx);
         }
         self.reports_window(ctx, running);
+        self.ini_editor_window(ctx);
         if !pending || self.warning.waiting_for(mods_warning::Dialog::Dlss) {
             self.dlss_licence_window(ctx);
         }
