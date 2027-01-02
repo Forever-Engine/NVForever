@@ -1,4 +1,9 @@
 //! Profile inputs for launch and INI tweaks.
+//!
+//! [documented: docs/spec-notes/mod-organizer-profile.md, "The profile's INI files"]
+//! Enabled mods contribute tweaks to the profile's merged initweaks.ini.
+//! [design] Store comma-separated filenames in [General] iniTweaks in each mod's
+//! meta.ini. The profile notes document the merge, leaving the per-mod key open.
 
 use crate::app::App;
 use fnv_install::EngineHome;
@@ -192,6 +197,173 @@ pub(in crate::app) fn profile_launch_plan(
     (None, fnv_install::plugins::mod_content_layers(&home.mods()), Vec::new())
 }
 
+pub(in crate::app) const MAX_TWEAK_BYTES: usize = 64 * 1024;
+pub(in crate::app) const MAX_TWEAKS_PER_MOD: usize = 128;
+
+#[cfg_attr(not(test), expect(dead_code))] // The merge and editor consume path and size.
+#[derive(Debug)]
+pub(in crate::app) struct ModIniTweak {
+    pub filename: String,
+    pub path: PathBuf,
+    pub size: u64,
+}
+
+fn tweak_dir(mod_dir: &Path) -> Result<Option<PathBuf>, String> {
+    check_not_link_node(mod_dir, true, true)?;
+    let mut found = None;
+    for entry in fs::read_dir(mod_dir).map_err(|e| e.to_string())? {
+        let entry = entry.map_err(|e| e.to_string())?;
+        if entry.file_name().eq_ignore_ascii_case("INI Tweaks") {
+            check_not_link_node(&entry.path(), true, true)?;
+            if found.replace(entry.path()).is_some() {
+                return Err("Multiple INI Tweaks folders".into());
+            }
+        }
+    }
+    Ok(found)
+}
+
+fn valid_tweak_name(name: &str) -> bool {
+    name.trim() == name
+        && !name.contains(['/', '\\', ':', ','])
+        && !name.chars().any(char::is_control)
+        && Path::new(name)
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("ini"))
+}
+
+#[allow(dead_code)] // Used by the profile merge and editor in the next tasks.
+pub(in crate::app) fn discover_mod_ini_tweaks(mod_dir: &Path) -> Result<Vec<ModIniTweak>, String> {
+    let mut tweaks = Vec::new();
+    let Some(dir) = tweak_dir(mod_dir)? else {
+        return Ok(tweaks);
+    };
+    for entry in fs::read_dir(dir).map_err(|e| e.to_string())? {
+        let entry = entry.map_err(|e| e.to_string())?;
+        let path = entry.path();
+        if !path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("ini"))
+            || !entry.file_type().map_err(|e| e.to_string())?.is_file()
+        {
+            continue;
+        }
+        check_not_link_node(&path, false, true)?;
+        let filename = entry
+            .file_name()
+            .into_string()
+            .map_err(|_| "Invalid UTF-8 tweak name")?;
+        if !valid_tweak_name(&filename) {
+            return Err(format!("Invalid INI tweak name: {filename}"));
+        }
+        if tweaks.len() == MAX_TWEAKS_PER_MOD {
+            return Err(format!("More than {MAX_TWEAKS_PER_MOD} INI tweaks"));
+        }
+        let size = entry.metadata().map_err(|e| e.to_string())?.len();
+        tweaks.push(ModIniTweak { filename, path, size });
+    }
+    tweaks.sort_by_cached_key(|t| t.filename.to_ascii_lowercase());
+    Ok(tweaks)
+}
+
+#[allow(dead_code)] // Used by the profile merge and editor in the next tasks.
+pub(in crate::app) fn read_tweak_file_bounded(path: &Path) -> Result<String, String> {
+    use std::io::Read;
+
+    if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+        check_not_link_node(parent, true, true)?;
+    }
+    check_not_link_node(path, false, true)?;
+    let file = fs::File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    if !file.metadata().map_err(|e| e.to_string())?.is_file() {
+        return Err(format!("{} is not a regular file", path.display()));
+    }
+    let mut text = String::new();
+    file.take((MAX_TWEAK_BYTES + 1) as u64)
+        .read_to_string(&mut text)
+        .map_err(|e| format!("{}: {e}", path.display()))?;
+    if text.len() > MAX_TWEAK_BYTES {
+        return Err(format!("{} exceeds {MAX_TWEAK_BYTES} bytes", path.display()));
+    }
+    Ok(text)
+}
+
+fn write_mod_ini(path: &Path, text: &str, game_root: Option<&Path>) -> Result<(), String> {
+    if text.len() > MAX_TWEAK_BYTES {
+        return Err(format!("{} exceeds {MAX_TWEAK_BYTES} bytes", path.display()));
+    }
+    if game_root.is_some_and(|root| fnv_install::is_within(path, root)) {
+        return Err("Cannot edit files inside the original game install".into());
+    }
+    write_file_atomic(path, text.as_bytes(), None)
+}
+
+#[allow(dead_code)] // Used by the upcoming mod editor.
+pub(in crate::app) fn write_tweak_file_atomic(
+    mod_dir: &Path,
+    filename: &str,
+    text: &str,
+    game_root: Option<&Path>,
+    mo2: bool,
+) -> Result<(), String> {
+    if mo2 {
+        return Err("INI tweaks are read-only under MO2".into());
+    }
+    if !valid_tweak_name(filename) {
+        return Err("Invalid INI tweak filename".into());
+    }
+    let dir = tweak_dir(mod_dir)?.ok_or("Missing INI Tweaks folder")?;
+    let path = dir.join(filename);
+    check_not_link_node(&path, false, true)?;
+    write_mod_ini(&path, text, game_root)
+}
+
+fn read_meta(mod_dir: &Path) -> Result<String, String> {
+    check_not_link_node(mod_dir, true, true)?;
+    let path = mod_dir.join("meta.ini");
+    if !check_not_link_node(&path, false, false)? {
+        return Ok(String::new());
+    }
+    read_tweak_file_bounded(&path)
+}
+
+#[allow(dead_code)] // Used by the upcoming profile merge.
+pub(in crate::app) fn read_enabled_tweaks(mod_dir: &Path) -> Vec<String> {
+    let Ok(meta) = read_meta(mod_dir) else {
+        return Vec::new();
+    };
+    let value = fnv_install::ini_get(meta.trim_start_matches('\u{feff}'), "General", "iniTweaks").unwrap_or_default();
+    value
+        .split(',')
+        .map(str::trim)
+        .filter(|name| valid_tweak_name(name))
+        .take(MAX_TWEAKS_PER_MOD)
+        .map(str::to_owned)
+        .collect()
+}
+
+#[allow(dead_code)] // Used by the upcoming mod editor.
+pub(in crate::app) fn write_enabled_tweaks(
+    mod_dir: &Path,
+    enabled: &[String],
+    game_root: Option<&Path>,
+    mo2: bool,
+) -> Result<(), String> {
+    if mo2 {
+        return Err("INI tweaks are read-only under MO2".into());
+    }
+    if enabled.len() > MAX_TWEAKS_PER_MOD || enabled.iter().any(|name| !valid_tweak_name(name)) {
+        return Err("Invalid INI tweak selection".into());
+    }
+    let meta = read_meta(mod_dir)?;
+    let body = meta.trim_start_matches('\u{feff}');
+    let bom = &meta[..meta.len() - body.len()];
+    let mut updated = fnv_install::ini_set(body, "General", "iniTweaks", &enabled.join(", "));
+    if body.contains("\r\n") {
+        updated = updated.replace('\n', "\r\n");
+    }
+    updated.insert_str(0, bom);
+    write_mod_ini(&mod_dir.join("meta.ini"), &updated, game_root)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -338,5 +510,113 @@ mod tests {
             assert_eq!(resolve(&dir, false), None);
         }
         std::fs::remove_dir_all(tmp).unwrap();
+    }
+    #[test]
+    fn discover_finds_case_insensitive_dir_and_ext_and_sorts_ascii_lowercase() {
+        let root = test_dir();
+        let dir = root.join("ini tweaks");
+        fs::create_dir(&dir).unwrap();
+        fs::write(dir.join("B.INI"), "bb").unwrap();
+        fs::write(dir.join("a.ini"), "a").unwrap();
+        fs::write(dir.join("ignore.txt"), "").unwrap();
+        fs::create_dir(dir.join("folder.ini")).unwrap();
+        let tweaks = discover_mod_ini_tweaks(&root).unwrap();
+        assert_eq!(
+            tweaks.iter().map(|t| t.filename.as_str()).collect::<Vec<_>>(),
+            ["a.ini", "B.INI"]
+        );
+        assert_eq!(tweaks[0].path, dir.join("a.ini"));
+        assert_eq!(tweaks[1].size, 2);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn discover_skips_symlinks_and_caps_at_max_tweaks() {
+        let root = test_dir();
+        let dir = root.join("INI Tweaks");
+        fs::create_dir(&dir).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::symlink;
+            fs::write(root.join("meta.ini"), "").unwrap();
+            symlink(root.join("meta.ini"), dir.join("link.ini")).unwrap();
+            assert!(discover_mod_ini_tweaks(&root).unwrap().is_empty());
+            let other = root.join("other");
+            fs::create_dir(&other).unwrap();
+            symlink(&dir, other.join("INI Tweaks")).unwrap();
+            assert!(discover_mod_ini_tweaks(&other).is_err());
+        }
+        for i in 0..MAX_TWEAKS_PER_MOD {
+            fs::write(dir.join(format!("{i}.ini")), "").unwrap();
+        }
+        assert_eq!(discover_mod_ini_tweaks(&root).unwrap().len(), MAX_TWEAKS_PER_MOD);
+        fs::write(dir.join("extra.ini"), "").unwrap();
+        assert!(discover_mod_ini_tweaks(&root).is_err());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn read_tweak_file_rejects_oversize_and_non_utf8() {
+        let root = test_dir();
+        let file = root.join("a.ini");
+        fs::write(&file, vec![0; MAX_TWEAK_BYTES + 1]).unwrap();
+        assert!(read_tweak_file_bounded(&file).is_err());
+        fs::write(&file, [0xff]).unwrap();
+        assert!(read_tweak_file_bounded(&file).is_err());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn enabled_tweaks_round_trip_preserves_other_meta_ini_sections() {
+        let root = test_dir();
+        let meta = root.join("meta.ini");
+        let before = "; comment\r\n[General]\r\nversion=1\r\nnotes=ok\r\ncategory=3\r\n";
+        let after = "# keep\r\n[Other]\r\niniTweaks=other.ini\r\n";
+        fs::write(&meta, format!("{before}iniTweaks=old.ini\r\n{after}")).unwrap();
+        assert_eq!(read_enabled_tweaks(&root), ["old.ini"]);
+        let enabled = ["a.ini".into(), "B.INI".into()];
+        write_enabled_tweaks(&root, &enabled, None, false).unwrap();
+        assert_eq!(read_enabled_tweaks(&root), enabled);
+        let body = fs::read_to_string(&meta).unwrap();
+        assert!(body.starts_with(before) && body.ends_with(after));
+        assert!(write_enabled_tweaks(&root, &[], None, true).is_err());
+        assert!(write_enabled_tweaks(&root, &["../bad.ini".into()], None, false).is_err());
+        assert!(write_enabled_tweaks(&root, &[], Some(&root), false).is_err());
+        assert_eq!(fs::read_to_string(&meta).unwrap(), body);
+        fs::remove_file(&meta).unwrap();
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(root.join("outside"), &meta).unwrap();
+            assert!(write_enabled_tweaks(&root, &enabled, None, false).is_err());
+            fs::remove_file(&meta).unwrap();
+        }
+        write_enabled_tweaks(&root, &enabled, None, false).unwrap();
+        assert_eq!(read_enabled_tweaks(&root), enabled);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn write_tweak_file_atomic_refuses_traversal_symlinks_and_mo2() {
+        let root = test_dir();
+        let dir = root.join("ini tweaks");
+        fs::create_dir(&dir).unwrap();
+        let path = dir.join("a.ini");
+        fs::write(&path, "old").unwrap();
+        for name in ["../evil.ini", "..\\evil.ini", "a.txt"] {
+            assert!(write_tweak_file_atomic(&root, name, "", None, false).is_err());
+        }
+        assert!(write_tweak_file_atomic(&root, "a.ini", "", None, true).is_err());
+        assert!(write_tweak_file_atomic(&root, "a.ini", "", Some(&root), false).is_err());
+        assert!(write_tweak_file_atomic(&root, "a.ini", &"x".repeat(MAX_TWEAK_BYTES + 1), None, false).is_err());
+        assert_eq!(read_tweak_file_bounded(&path).unwrap(), "old");
+        write_tweak_file_atomic(&root, "a.ini", "new", None, false).unwrap();
+        assert_eq!(read_tweak_file_bounded(&path).unwrap(), "new");
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(&path, dir.join("link.ini")).unwrap();
+            assert!(read_tweak_file_bounded(&dir.join("link.ini")).is_err());
+            assert!(write_tweak_file_atomic(&root, "link.ini", "", None, false).is_err());
+        }
+        fs::remove_dir_all(root).unwrap();
     }
 }
