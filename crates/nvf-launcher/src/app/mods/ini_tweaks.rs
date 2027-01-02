@@ -119,13 +119,10 @@ pub(in crate::app) fn resolve_owned_profile(
     Some((name.clone(), dir.clone()))
 }
 
-pub(in crate::app) fn write_file_atomic(
+pub(in crate::app) fn check_atomic_target(
     path: &Path,
-    body: &[u8],
     game: Option<&fnv_install::GameInstall>,
 ) -> Result<(), String> {
-    use std::io::{ErrorKind, Write};
-
     let parent = path.parent().ok_or("Missing parent folder")?;
     check_not_link_node(parent, true, true)?;
     check_not_link_node(path, false, false)?;
@@ -134,7 +131,18 @@ pub(in crate::app) fn write_file_atomic(
     let mut legacy = path.as_os_str().to_owned();
     legacy.push(".tmp");
     check_not_link_node(Path::new(&legacy), false, false)?;
+    Ok(())
+}
 
+pub(in crate::app) fn write_file_atomic(
+    path: &Path,
+    body: &[u8],
+    game: Option<&fnv_install::GameInstall>,
+) -> Result<(), String> {
+    use std::io::{ErrorKind, Write};
+
+    check_atomic_target(path, game)?;
+    let parent = path.parent().ok_or("Missing parent folder")?;
     for _ in 0..8 {
         let tmp = parent.join(format!(".{}.tmp", uuid::Uuid::new_v4()));
         let mut file = match fs::OpenOptions::new().write(true).create_new(true).open(&tmp) {

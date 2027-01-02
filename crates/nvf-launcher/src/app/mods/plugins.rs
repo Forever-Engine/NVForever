@@ -546,12 +546,17 @@ impl App {
     }
 
     /// Check the exact saved layers passed to the game, including unlisted folders.
-    pub(in crate::app) fn profile_master_checks(&mut self, dir: &Path, layers: &[PathBuf]) -> Result<(), String> {
+    pub(in crate::app) fn profile_master_checks(&mut self, layers: &[PathBuf]) -> Result<(), String> {
         let home = self.home.as_ref().ok_or("No home folder")?;
-        let active = mods::read_profile_file(dir, "plugins.txt")?;
-        let order = mods::read_profile_file(dir, "loadorder.txt")?;
-        let list = Self::profile_plugin_list(&active, &order, None);
-        let entries: Vec<_> = list.iter().flat_map(|list| &list.entries).map(|e| (e.name.clone(), e.active)).collect();
+        let path = home.plugins_file();
+        mods::check_not_link_node(&path, false, false)?;
+        let text = match std::fs::read_to_string(&path) {
+            Ok(text) => text,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
+            Err(error) => return Err(format!("{}: {error}", path.display())),
+        };
+        let list = plugins::PluginList::parse(&text);
+        let entries: Vec<_> = list.entries.into_iter().map(|e| (e.name, e.active)).collect();
         let data = self.game().map(|g| data_plugin_files(&g.data)).unwrap_or_default();
         let files = master_layer_sources(&home.mods(), layers.to_vec(), &data);
         let masters = files.iter().map(|(key, path)| (key.clone(), plugins::read_masters(path))).collect();
@@ -1189,16 +1194,7 @@ impl App {
 
 
 
-    pub(in crate::app) fn write_mod_order(&self) -> Result<(), String> {
-        let home = self.home.as_ref().ok_or("no home folder")?;
-        let game = self.game();
-        std::fs::create_dir_all(&home.root).map_err(|e| format!("{}: {e}", home.root.display()))?;
-        for (file, body) in [("mod-order.txt", Self::modlist_text(&self.mod_rows)), (HOME_LOCKS, Self::locks_text(&self.mod_rows))] {
-            let path = home.root.join(file);
-            mods::write_file_atomic(&path, body.as_bytes(), game.as_ref())?;
-        }
-        Ok(())
-    }
+
 
 
     /// Picks up new mod folders, their plugins and the profile list off the UI thread, keeping
