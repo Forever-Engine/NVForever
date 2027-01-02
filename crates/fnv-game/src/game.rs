@@ -9889,7 +9889,10 @@ impl<'a> Game<'a> {
     }
 
     pub fn code_mod_show_message(&mut self, text: String) {
-        let secs = self.default_corner_seconds();
+        // Like `MessageEx` (FormId 0), a code-mod line stays the fixed
+        // `CORNER_SECONDS` the live screen shows, ignoring `SetDefaultMessageTime`,
+        // so the show-time handler and the displayed note are paced alike.
+        let secs = crate::ext_state::nvse_hud::CORNER_SECONDS;
         (crate::ext_calls::EXTENDER.queue_corner_message)(self, &text, "", secs);
         self.emit(EventKind::MessageShown {
             message: FormId(0), text: Some(text), buttons: Vec::new(), hidden: Vec::new(),

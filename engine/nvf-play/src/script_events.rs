@@ -1337,7 +1337,7 @@ mod tests {
             vec![
                 ScriptEffect::MessageBox(BoxMessage { message: 0xBB, text: "Box survives".into(), buttons: vec![], hidden: vec![] }),
                 ScriptEffect::Quest(QuestNotice::Completed("Dust on the Boots".into())),
-                ScriptEffect::Notify(Note { text: "after clear".into(), already_queued: true, ..Note::default() }),
+                ScriptEffect::Notify(Note { text: "after clear".into(), seconds: Some(2.0), already_queued: true, ..Note::default() }),
                 ScriptEffect::ItemAddedSound(CAPS),
                 ScriptEffect::Notify("form 15169 added".into()),
             ]

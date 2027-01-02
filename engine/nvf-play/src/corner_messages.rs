@@ -1151,8 +1151,8 @@ End)
             std::mem::take(&mut script.rt.as_mut().unwrap().game.console_out)
         };
         let frame1 = take_log(&mut app);
-        assert!(frame1.contains(&"queue Script two|1".to_string()), "{frame1:?}");
-        assert!(frame1.contains(&"itr Script two|1".to_string()), "{frame1:?}");
+        assert!(frame1.contains(&"queue Script two|2".to_string()), "{frame1:?}");
+        assert!(frame1.contains(&"itr Script two|2".to_string()), "{frame1:?}");
         assert!(frame1.contains(&"queue Script three|3".to_string()), "{frame1:?}");
         assert!(frame1.contains(&"itr Script three|3".to_string()), "{frame1:?}");
         assert!(frame1.contains(&"queue Engine one|1".to_string()), "{frame1:?}");
@@ -1181,10 +1181,10 @@ End)
         app.world_mut().resource_mut::<Time>().advance_by(std::time::Duration::from_secs_f32(0.80));
         app.update();
         assert_eq!(app.world().resource::<CornerMessages>().showing().unwrap().text, "Script two");
-        assert_eq!(take_log(&mut app), ["show Script two|1"]);
+        assert_eq!(take_log(&mut app), ["show Script two|2"]);
 
-        // Advance past "Script two" (1.25 s) -> "Script three" shows with its explicit 3 s duration.
-        app.world_mut().resource_mut::<Time>().advance_by(std::time::Duration::from_secs_f32(1.30));
+        // Advance past "Script two" (2.0 s fixed MessageEx + 0.25 s fade = 2.25 s) -> "Script three" shows with its explicit 3 s duration.
+        app.world_mut().resource_mut::<Time>().advance_by(std::time::Duration::from_secs_f32(2.30));
         app.update();
         assert_eq!(app.world().resource::<CornerMessages>().showing().unwrap().text, "Script three");
         assert_eq!(take_log(&mut app), ["show Script three|3"]);
