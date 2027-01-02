@@ -39,8 +39,10 @@ public final class LauncherActivity extends Activity {
     @Override public void onResume() {
         super.onResume();
         if (launcher == null) return;
-        String error = getIntent().getStringExtra("error");
-        getIntent().removeExtra("error");
+        Intent intent = getIntent();
+        boolean writeFailed = intent != null && intent.getBooleanExtra(EngineErrorHandoff.EXTRA_ERROR_WRITE_FAILED, false);
+        if (writeFailed) intent.removeExtra(EngineErrorHandoff.EXTRA_ERROR_WRITE_FAILED);
+        String error = EngineErrorHandoff.resolveMessage(EngineErrorHandoff.consume(getNoBackupFilesDir()), writeFailed);
         launcher.refresh(busy, runningGame(), error);
         launcher.resume();
     }

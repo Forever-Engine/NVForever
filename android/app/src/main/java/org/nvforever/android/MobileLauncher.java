@@ -772,7 +772,7 @@ final class MobileLauncher {
                 }
             }
             return null;
-        } catch (IOException e) { return null; }
+        } catch (IOException | RuntimeException e) { return null; }
         finally { if (connection != null) connection.disconnect(); }
     }
     private void openLink(String url) {

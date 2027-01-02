@@ -252,8 +252,15 @@ public final class GameActivity extends NativeActivity {
     public String engineStopped(String reason) {
         sendLoading(RestartActivity.FAILURE);
         runOnUiThread(() -> {
-            if (!reason.isEmpty()) startActivity(new Intent(this, LauncherActivity.class)
-                .putExtra("error", reason).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP));
+            if (reason != null && !reason.isEmpty()) {
+                boolean saved = EngineErrorHandoff.write(getNoBackupFilesDir(), reason);
+                Intent intent = new Intent(this, LauncherActivity.class)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+                if (!saved) {
+                    intent.putExtra(EngineErrorHandoff.EXTRA_ERROR_WRITE_FAILED, true);
+                }
+                startActivity(intent);
+            }
             finish(); android.os.Process.killProcess(android.os.Process.myPid());
         });
         return "";

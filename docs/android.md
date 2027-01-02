@@ -162,8 +162,14 @@ java -cp <temporary-output> org.nvforever.android.CountdownFormatTest
 
 CI also runs host Java controls in `android/tests/` (`HandoffCoordinatorTest`,
 `GyroMotionTest`, `AndroidPerformanceTest`, `MarkdownParserTest`, `UpdatePolicyTest`,
+`EngineErrorHandoffTest`,
 and with `android.jar` on the classpath: `LoadingWindowTest` and `LoadingRevealTest`),
 plus `cargo test --manifest-path tools/android/skinning-check/Cargo.toml --target-dir target-android-cpu --locked --jobs 6`.
+
+`EngineErrorHandoff` caps one-shot fatal stop messages passed from `:game` to
+`LauncherActivity` at `4096` UTF-8 bytes (`[design]`, truncated on codepoint boundaries).
+When writing the private handoff file fails, `GameActivity` passes only the boolean
+`error_write_failed` extra so the launcher displays a fixed fallback sentence.
 
 The existing desktop checks in CONTRIBUTING.md still apply to engine changes. A passing
 cross-check or Java compilation does not replace desktop regressions or device acceptance.
