@@ -95,6 +95,7 @@ why = "#7235: the launcher's Mods page modules and virtualized table. No scenari
 paths = [
   "crates/nvf-launcher/src/mods_table.rs",
   "crates/nvf-launcher/src/app/mods.rs",
+  "crates/nvf-launcher/src/app/mods/categories.rs",
   "crates/nvf-launcher/src/app/mods/compat.rs",
   "crates/nvf-launcher/src/app/mods/compat_tab.rs",
   "crates/nvf-launcher/src/app/mods/filters.rs",
