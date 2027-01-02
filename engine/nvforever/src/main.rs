@@ -2052,8 +2052,11 @@ fn run_with_args(line: Vec<String>) -> AppExit {
     // Bevy's GPU occlusion culling: the Graphics row Occlusion culling, read at the start
     // (the test aid NVF_OCCLUSION_CULLING overrides it).
     .add_plugins(gpu_occlusion::GpuOcclusionPlugin { read_ini: play_settings || benchmark_reads_ini })
-    // The driver's pipeline cache kept on disk (pipeline_disk_cache.rs).
-    .add_plugins(pipeline_disk_cache::PipelineDiskCachePlugin)
+    // The driver's pipeline cache kept on disk (pipeline_disk_cache.rs). An old run seen to
+    // have ended is not named: a mark it left is a crash.
+    .add_plugins(pipeline_disk_cache::PipelineDiskCachePlugin {
+        old_run: args.handoff.as_deref().and_then(handoff::old_pid).filter(|_| !handoff::old_run_ended()),
+    })
     // Lights clustered on the CPU, Bevy's own fallback: its GPU clustering made about six
     // new GPU buffers a frame (10,235 in 30 s at night against 4,060 on the CPU), GPU
     // memory made and freed every frame behind the night stalls (#897; wgpu trace,

@@ -65,8 +65,7 @@ and slots read decks, payout, soft 17 and reel stops from the record (follow-up:
 | GetFormRecipeOutputs `item [category]` | those recipes' outputs, each once, returning `ar_Null` (`ar_Size == -1`) when none exist (while `GetFormRecipes` returns an empty array `0`) [documented: the page; observed: lutana1 rcpe.recipeoutputs.drained; Fallout: New Vegas 1.4.0.525 + xNVSE 6.4.9 + JIP LN 57.30, 2026-11-25, `GSDocMitchellHouse` (`0x00103DF9`), 10 official base masters, isolated clean-room staging copy (read-only probe; zero writes to game install or Saves), `w6d2p5_03_form_recipe_outputs_empty` (`tools/capture/nvse/catalogs/wave6d2_lutana_list_empty_arnull.json`): `PROBE\|w6d2p5_03_form_recipe_outputs_empty\|fr=0,fo=-1`; zero DLL, PDB, or third-party source consulted]; returning `ar_Null` on null arg `0` is [hypothesis]; the original's order is not the recipes' (lutana1 rcpe.recipeoutputs.spare: the FalloutNV.esm outputs mostly by FormID downwards, then others), no rule found; NVForever lists them in the recipes' order [hypothesis] |
 
 GetRecipeInputForms and GetRecipeOutputForms (`nvse_plugins`, `nvse_gaps`) read the
-changes. The engine's crafting menu (`engine/nvf-play/src/crafting.rs`) reads
-`GameData::recipes` (follow-up: read `nvse_lutana::recipe`).
+changes, and so does the crafting menu (docs/spec-notes/crafting.md §1).
 
 ## 4. Actors
 
