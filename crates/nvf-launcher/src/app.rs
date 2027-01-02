@@ -8310,7 +8310,7 @@ impl App {
             *act = Some(ProfileAct::Rename);
             ui.close();
         }
-        if ui.add_enabled(owned, theme::button(theme::Kind::Regular, "Delete…")).on_hover_text(format!("Moves this profile folder (and any saves in it) to {BIN}. Mod folders stay.")).clicked() {
+        if ui.add_enabled(owned, theme::button(theme::Kind::Regular, "Delete…")).on_hover_text(format!("Moves this profile folder to {BIN}, or to recycle/profiles if it holds saves. Mod folders stay.")).clicked() {
             *act = Some(ProfileAct::DeleteAsk);
             ui.close();
         }
@@ -8453,11 +8453,7 @@ impl App {
         let name = self.profile_pick.clone().unwrap_or_default();
         let profiles_root = home.root.join("profiles");
         let recycle = home.root.join("recycle").join("profiles");
-        let moved = match Self::trash_profile_dir(&dir, &profiles_root) {
-            Ok(()) => Ok(format!("Moved profile {name} to {BIN}. Mod folders were left.")),
-            Err(bin) => Self::move_profile_aside(&dir, &profiles_root, &recycle)
-                .map(|dest| format!("Could not move profile {name} to {BIN} ({bin}). Moved it to {} instead.", dest.display())),
-        };
+        let moved = Self::remove_profile_dir(&dir, &profiles_root, &recycle, &name);
         match moved {
             Ok(said) => {
                 self.profile_choices = Self::profile_folders(&profiles_root);
@@ -8537,7 +8533,7 @@ impl App {
                 if ui.add_enabled(pick_owned, theme::button(theme::Kind::Regular, "Rename to the typed name")).on_hover_text("Uses the name in the box. A dropped folder is left as it was.").clicked() {
                     act = Some(ProfileAct::Rename);
                 }
-                if ui.add_enabled(pick_owned, theme::button(theme::Kind::Regular, "Delete…")).on_hover_text(format!("Moves this profile folder (and any saves in it) to {BIN}. Mod folders stay.")).clicked() {
+                if ui.add_enabled(pick_owned, theme::button(theme::Kind::Regular, "Delete…")).on_hover_text(format!("Moves this profile folder to {BIN}, or to recycle/profiles if it holds saves. Mod folders stay.")).clicked() {
                     act = Some(ProfileAct::DeleteAsk);
                 }
             });
@@ -9735,8 +9731,38 @@ impl App {
     fn profile_delete_prompt(name: &str, saves: usize) -> String {
         match saves {
             0 => format!("Move profile {name} to {BIN}?"),
-            1 => format!("Move profile {name} to {BIN}? It holds 1 save."),
-            n => format!("Move profile {name} to {BIN}? It holds {n} saves."),
+            1 => format!("Move profile {name} to recycle/profiles? It holds 1 save."),
+            n => format!("Move profile {name} to recycle/profiles? It holds {n} saves."),
+        }
+    }
+
+    /// Removes a profile folder. Profiles that hold saves are moved directly to `recycle`
+    /// without asking the system bin, because on Windows `trash` can permanently delete a
+    /// folder and report `Ok` when no Recycle Bin applies (for example on a UNC path).
+    fn remove_profile_dir(
+        dir: &Path,
+        profiles_root: &Path,
+        recycle: &Path,
+        name: &str,
+    ) -> Result<String, String> {
+        let saves = Self::count_profile_saves(dir);
+        if saves > 0 {
+            let word = if saves == 1 { "1 save".to_string() } else { format!("{saves} saves") };
+            return Self::move_profile_aside(dir, profiles_root, recycle).map(|dest| {
+                format!(
+                    "Moved profile {name} ({word}) to {}. Mod folders were left.",
+                    dest.display()
+                )
+            });
+        }
+        match Self::trash_profile_dir(dir, profiles_root) {
+            Ok(()) => Ok(format!("Moved profile {name} to {BIN}. Mod folders were left.")),
+            Err(bin) => Self::move_profile_aside(dir, profiles_root, recycle).map(|dest| {
+                format!(
+                    "Could not move profile {name} to {BIN} ({bin}). Moved it to {} instead.",
+                    dest.display()
+                )
+            }),
         }
     }
 
@@ -12237,8 +12263,8 @@ mod tests {
         assert_eq!(super::App::count_profile_saves(&copy), 3);
         assert_eq!(super::App::count_profile_saves(&saved), 0);
         assert_eq!(super::App::profile_delete_prompt("Road", 0), format!("Move profile Road to {}?", super::BIN));
-        assert_eq!(super::App::profile_delete_prompt("Road", 1), format!("Move profile Road to {}? It holds 1 save.", super::BIN));
-        assert_eq!(super::App::profile_delete_prompt("Road", 3), format!("Move profile Road to {}? It holds 3 saves.", super::BIN));
+        assert_eq!(super::App::profile_delete_prompt("Road", 1), "Move profile Road to recycle/profiles? It holds 1 save.");
+        assert_eq!(super::App::profile_delete_prompt("Road", 3), "Move profile Road to recycle/profiles? It holds 3 saves.");
         #[cfg(unix)]
         {
             let link_saves = profiles.join("LinkSaves");
@@ -12246,7 +12272,11 @@ mod tests {
             std::os::unix::fs::symlink(copy.join("saves"), link_saves.join("saves")).unwrap();
             assert_eq!(super::App::count_profile_saves(&link_saves), 0);
         }
-        let moved = super::App::move_profile_aside(&copy, &profiles, &recycle.join("profiles")).unwrap();
+        // A profile with saves goes straight to recycle/profiles without calling the system bin.
+        let recycle_profiles = recycle.join("profiles");
+        let said = super::App::remove_profile_dir(&copy, &profiles, &recycle_profiles, "Road copy").unwrap();
+        assert!(said.contains(&recycle_profiles.display().to_string()), "{said}");
+        let moved = recycle_profiles.join("Road copy");
         assert!(!copy.exists());
         assert!(moved.join("saves").join("one.nvfsave").is_file());
         assert!(moved.join("saves").join(fnv_install::NIGHTLY_SAVES).join("TWO.NVFSAVE").is_file());

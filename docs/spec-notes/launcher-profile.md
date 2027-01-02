@@ -84,7 +84,10 @@ decision on #7235, 2026-12-29):
   stops startup with the reason instead of silently falling back to shared
   saves. Individual game INIs that escape `<profile>` or cannot be read still
   warn on stderr and are skipped.
-- Deleting a profile in the launcher moves the folder (including any local saves)
-  to the Recycle Bin / Trash (falling back to `<home>/recycle/profiles` if the
-  bin refuses) and reports the count of saves under `saves/`, `saves/Nightly/`,
-  and `saves/Profiler/`.
+- Deleting a profile in the launcher reports the count of saves under `saves/`,
+  `saves/Nightly/`, and `saves/Profiler/`. When that count is above 0, it moves
+  the folder directly to `<home>/recycle/profiles` without asking the Recycle
+  Bin / Trash (`[observed: Windows 10, trash 5.4.0]`: on a UNC path with no
+  bin, `trash::delete` permanently deleted the folder and returned `Ok`).
+  Profiles with no saves move to the Recycle Bin / Trash, falling back to
+  `<home>/recycle/profiles` if the bin refuses.
