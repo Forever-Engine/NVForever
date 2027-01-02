@@ -995,10 +995,12 @@ pub fn haystack(parts: &[&str]) -> String {
 }
 
 /// A registered row's words: its label and note in the language shown and in English, its
+/// both also in the words a code mod shows them with (`fnv_util::shown_words`), its
 /// key as the INI keeps it (a tweak's note names its Stewie's Tweaks key) [design: #1953]
 /// and its command-line switches (`--msaa` finds Anti-aliasing, #2377).
 pub fn setting_haystack(s: &Setting) -> String {
-    haystack(&[tr(s.label), s.label, tr(s.note), s.note, s.key, s.switches])
+    use fnv_util::shown_words::shown;
+    haystack(&[tr(s.label), s.label, &shown(tr(s.label)), tr(s.note), s.note, &shown(tr(s.note)), s.key, s.switches])
 }
 
 /// Whether `hay` holds every term somewhere (terms may match different words; no

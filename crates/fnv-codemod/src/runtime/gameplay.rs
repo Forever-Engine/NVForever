@@ -1043,7 +1043,11 @@ impl script::Host for Data {
                     };
                     ctx.on = Some(FormId(id));
                 }
-                let args = args.into_iter().map(bridge::from_wit).collect();
+                let args: Vec<_> = args.into_iter().map(bridge::from_wit).collect();
+                if let Some(answer) = game.gaps.shown_words.call(instance, &name, &args) {
+                    let value = answer.map_err(|message| error(ErrorCode::InvalidArg, message))?;
+                    return bridge::to_wit(value, ParamKind::Any).map_err(Into::into);
+                }
                 let kind = match host.registry.by_name(&game.data.table, &name) {
                     Some(Kind::CodeMod { sig, .. }) => host
                         .registry

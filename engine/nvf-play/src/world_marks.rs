@@ -670,7 +670,7 @@ fn mark_box(kit: &Kit, shown: &Shown) -> Rect {
 fn bubble_lines(kit: &Kit, shown: &Shown) -> Vec<fnv_font::Line> {
     let Some(text) = shown.bubble.as_deref() else { return Vec::new() };
     let measure = |s: &str| kit.face.font.lines(s, None).first().map_or(0.0, |l| l.width);
-    crate::coop_chat::wrap(text, crate::coop_chat::BUBBLE_WIDTH, crate::coop_chat::BUBBLE_LINES, &measure).iter().filter_map(|l| kit.face.font.lines(l, None).into_iter().next()).collect()
+    fnv_util::shown_words::as_typed(|| crate::coop_chat::wrap(text, crate::coop_chat::BUBBLE_WIDTH, crate::coop_chat::BUBBLE_LINES, &measure).iter().filter_map(|l| kit.face.font.lines(l, None).into_iter().next()).collect())
 }
 
 /// Test aid `NVF_PLAY_TEST_MARKS_LOG` (any value): every [`TRACE_SECONDS`], each other
