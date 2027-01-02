@@ -462,7 +462,7 @@ fn stage_tree(tree: &Path, temp: Option<PathBuf>, fallback: &str, facts: Facts) 
         return Ok(Staged::Wizard(wizard));
     }
     let from = hoist(tree);
-    let name = clean_name(fallback).unwrap_or_else(|_| "mod".into());
+    let name = default_install_name(fallback).unwrap_or_else(|| "mod".into());
     // One nested folder is already unwrapped. Several folders that each look like a mod stay a choice.
     if !has_top_files(&from) {
         let roots: Vec<PathBuf> = subdirs(&from).into_iter().filter(|p| has_game_files(p)).collect();
@@ -474,8 +474,7 @@ fn stage_tree(tree: &Path, temp: Option<PathBuf>, fallback: &str, facts: Facts) 
 }
 
 /// Installs an unpacked mod as `mods/<name>`. The copy is made in the staging folder first and
-/// renamed into place, so `mods/<name>` is never half made (#5396). The launcher always goes
-/// through [`replace_tree`]; the tests use this.
+/// renamed into place, so `mods/<name>` is never half made (#5396).
 #[cfg(test)]
 pub fn place_tree(mods: &Path, name: &str, from: &Path) -> Result<String, String> {
     place_staged(mods, name, Fill::Tree(from), None)
@@ -485,8 +484,8 @@ pub fn place_plan(mods: &Path, plan: &Plan) -> Result<String, String> {
     place_staged(mods, &plan.name, Fill::Plan(plan), None)
 }
 
-/// Installs over a mod of the same name. The old folder is moved into `recycle` only once the new
-/// copy is complete, and put back if the new one cannot be renamed into place.
+/// Installs over a mod of the same name. Recycle the old folder before copying and restore it on failure.
+#[cfg(test)]
 pub fn replace_tree(mods: &Path, name: &str, from: &Path, recycle: &Path) -> Result<String, String> {
     place_staged(mods, name, Fill::Tree(from), Some(recycle))
 }
@@ -496,6 +495,7 @@ pub fn replace_plan(mods: &Path, plan: &Plan, recycle: &Path) -> Result<String, 
 }
 
 /// Manual's install: the ticked files of `data` as a new `mods/<name>`.
+#[cfg(test)]
 pub fn place_manual(mods: &Path, name: &str, data: &Path, node: &ManFile) -> Result<String, String> {
     place_staged(mods, name, Fill::Checked(data, node), None)
 }
@@ -514,7 +514,7 @@ static INSTALLING: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
 static STAGE_COUNT: AtomicU64 = AtomicU64::new(0);
 
 /// What fills a staging folder.
-enum Fill<'a> {
+pub(crate) enum Fill<'a> {
     /// An unpacked tree, copied whole.
     Tree(&'a Path),
     /// An installer's plan.
@@ -575,83 +575,146 @@ fn lock_mods(mods: &Path, wait: std::time::Duration) -> Result<Option<ModsLock>,
     }
 }
 
-/// Copy into `mods/.nvf-installing/<k>`, then rename it into `mods/<name>`. A mod already there is
-/// moved into `recycle` (when given; refused otherwise) after the copy is complete, with a journal
-/// written first so a launcher that ends between the two renames puts it back at its next start
-/// ([`recover_installs`]). Stop and errors remove the staging folder; `mods/<name>` is untouched.
-fn place_staged(mods: &Path, name: &str, fill: Fill, recycle: Option<&Path>) -> Result<String, String> {
-    let name = clean_name(name)?;
-    let dest = mods.join(&name);
-    if dest.exists() && recycle.is_none() {
-        return Err("That folder is already in the mods folder.".into());
+/// Validates a mod folder name for installation: rejects unusable path characters
+/// ([`clean_name`]) and names reserved for the game's own folders or separators
+/// (`fnv_install::plugins::not_a_mod_folder`, #7235 M0 follow-up).
+pub fn install_name(raw: &str) -> Result<String, String> {
+    let name = clean_name(raw)?;
+    if name.to_ascii_lowercase().ends_with("_separator") {
+        return Err(format!("{name} ends with _separator, which is reserved for mod list separators. Pick another name."));
     }
+    if fnv_install::plugins::not_a_mod_folder(&name) || fnv_install::plugins::skip_plugin_dir(&name) {
+        return Err(format!("{name} is a name the game uses for its own folders in the mods folder. Pick another name."));
+    }
+    Ok(name)
+}
+
+fn default_install_name(raw: &str) -> Option<String> {
+    let name = clean_name(raw).ok()?;
+    if !fnv_install::plugins::not_a_mod_folder(&name) && !fnv_install::plugins::skip_plugin_dir(&name) {
+        return Some(name);
+    }
+    install_name(&format!("{name} Mod")).ok()
+}
+
+fn place_staged(mods: &Path, name: &str, fill: Fill, recycle: Option<&Path>) -> Result<String, String> {
+    install_files(mods, name, fill, recycle.map_or(Placement::New, Placement::Replace))
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum Placement<'a> {
+    New,
+    Merge(&'a Path),
+    Replace(&'a Path),
+}
+
+/// Match the list's case-insensitive identity even on case-sensitive filesystems.
+pub(crate) fn existing_target(mods: &Path, name: &str) -> Result<Option<String>, String> {
+    let mut found = None;
+    let entries = match std::fs::read_dir(mods) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e.to_string()),
+    };
+    for entry in entries {
+        let entry = entry.map_err(|e| e.to_string())?;
+        let actual = entry.file_name().to_string_lossy().into_owned();
+        if actual.eq_ignore_ascii_case(name) {
+            if found.is_some() || !entry.file_type().map_err(|e| e.to_string())?.is_dir() {
+                return Err(format!("Ambiguous or unsafe mod folder: {name}"));
+            }
+            found = Some(actual);
+        }
+    }
+    Ok(found)
+}
+
+pub(crate) fn install_files(mods: &Path, name: &str, fill: Fill, mode: Placement) -> Result<String, String> {
+    let name = install_name(name)?;
+    let dest = mods.join(&name);
     let Some(_lock) = lock_mods(mods, std::time::Duration::from_secs(2))? else {
         return Err("Another launcher is installing a mod into this mods folder. Try again when it ends.".into());
     };
     let root = mods.join(STAGING);
     let k = format!("{}-{}", std::process::id(), STAGE_COUNT.fetch_add(1, Ordering::Relaxed));
     let stage = root.join(&k);
-    if dest.exists() {
-        if let Some(recycle) = recycle {
-            probe_recycle(&root, &k, recycle)?;
+    let journal = root.join(format!("{k}.journal"));
+    let ready = root.join(format!("{k}.ready"));
+    let existing = existing_target(mods, &name)?;
+    let recycle = match mode {
+        Placement::New if existing.is_none() => None,
+        Placement::Merge(dir) | Placement::Replace(dir) if existing.as_deref() == Some(name.as_str()) => Some(dir),
+        _ => return Err("The target folder changed. Choose the install action again.".into()),
+    };
+    check_stop()?;
+    let mut aside = None;
+    let result = (|| {
+        if let Some(dir) = recycle {
+            probe_recycle(&root, &k, dir)?;
+            let old = pick_aside(dir, &name);
+            write_journal(&journal, &name, &old.file_name().unwrap().to_string_lossy())?;
+            std::fs::rename(&dest, &old).map_err(|e| format!("{}: {e}", dest.display()))?;
+            aside = Some(old);
+        }
+        if let (Placement::Merge(_), Some(old)) = (mode, &aside) {
+            seed_merge(old, &stage)?;
+        }
+        fill_stage(fill, &stage)?;
+        rename_retry(&stage, &ready, true)?;
+        check_stop()?;
+        rename_retry(&ready, &dest, false)
+    })();
+    if let Err(error) = result {
+        let error = undo_copy(undo_copy(error, &stage), &ready);
+        if let Err(left) = restore_aside(aside, &dest) {
+            return Err(format!("{error} {left}"));
+        }
+        let _ = std::fs::remove_file(&journal);
+        return Err(error);
+    }
+    let _ = std::fs::remove_file(&journal);
+    Ok(name)
+}
+
+// Preserve even installer metadata that the incoming archive filter would skip.
+// Never overlay through a link or silently omit an unreadable entry.
+fn seed_merge(old: &Path, stage: &Path) -> Result<(), String> {
+    let mut stack = vec![(old.to_owned(), stage.to_owned())];
+    while let Some((src, dst)) = stack.pop() {
+        std::fs::create_dir_all(&dst).map_err(|e| e.to_string())?;
+        for entry in std::fs::read_dir(src).map_err(|e| e.to_string())? {
+            check_stop()?;
+            let entry = entry.map_err(|e| e.to_string())?;
+            let to = dst.join(entry.file_name());
+            let kind = entry.file_type().map_err(|e| e.to_string())?;
+            if kind.is_dir() {
+                stack.push((entry.path(), to));
+            } else if kind.is_file() {
+                copy_file(&entry.path(), &to)?;
+            } else {
+                return Err(format!("Cannot merge a link or special file: {}", entry.path().display()));
+            }
         }
     }
+    Ok(())
+}
+
+fn fill_stage(fill: Fill, stage: &Path) -> Result<(), String> {
     progress_phase(PHASE_COPY);
-    let filled = match fill {
+    match fill {
         Fill::Tree(from) => {
             progress_total(raw_size(from));
-            copy_tree(from, &stage).and_then(|()| surface_hidden_plugins(&stage)).and_then(|()| no_game_files(&stage))
+            copy_tree(from, stage).and_then(|()| surface_hidden_plugins(stage)).and_then(|()| no_game_files(stage))
         }
         Fill::Plan(plan) => {
             progress_total(plan_size(plan));
-            std::fs::create_dir_all(&stage)
+            std::fs::create_dir_all(stage)
                 .map_err(|e| format!("{}: {e}", stage.display()))
-                .and_then(|()| copy_items(&plan.root, &stage, &plan.items))
-                .and_then(|()| surface_hidden_plugins(&stage))
-                .and_then(|()| no_game_files(&stage))
+                .and_then(|()| copy_items(&plan.root, stage, &plan.items))
+                .and_then(|()| surface_hidden_plugins(stage))
+                .and_then(|()| no_game_files(stage))
         }
-        Fill::Checked(data, node) => copy_checked(data, node, &stage),
-    };
-    filled.map_err(|e| undo_copy(e, &stage))?;
-    // Windows: a file just written may still be held (an indexer, antivirus), which blocks renaming
-    // its folder. That wait happens here, inside the staging folder, while the old mod is still in place.
-    let ready = root.join(format!("{k}.ready"));
-    rename_retry(&stage, &ready, true).map_err(|e| undo_copy(e, &stage))?;
-    // From here the swap runs to its end: Stop is not checked again.
-    check_stop().map_err(|e| undo_copy(e, &ready))?;
-    let journal = root.join(format!("{k}.journal"));
-    let aside = if dest.exists() {
-        let Some(recycle) = recycle else {
-            return Err(undo_copy("That folder is already in the mods folder.".into(), &ready));
-        };
-        std::fs::create_dir_all(recycle).map_err(|e| undo_copy(format!("{}: {e}", recycle.display()), &ready))?;
-        let aside = pick_aside(recycle, &name);
-        let aside_name = aside.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-        write_journal(&journal, &name, &aside_name).map_err(|e| undo_copy(e, &ready))?;
-        if let Err(e) = std::fs::rename(&dest, &aside) {
-            let _ = std::fs::remove_file(&journal);
-            return Err(undo_copy(format!("{}: {e}", dest.display()), &ready));
-        }
-        Some(aside)
-    } else {
-        None
-    };
-    match rename_retry(&ready, &dest, false) {
-        Ok(()) => {
-            let _ = std::fs::remove_file(&journal);
-            Ok(name)
-        }
-        Err(e) => {
-            let new_copy = format!("The new copy is in {}; it is removed the next time the launcher starts.", ready.display());
-            match restore_aside(aside, &dest) {
-                Ok(()) => {
-                    let _ = std::fs::remove_file(&journal);
-                    Err(format!("{e} {new_copy}"))
-                }
-                // The journal stays: the next start tries again to put the old folder back.
-                Err(left) => Err(format!("{e} {left} {new_copy}")),
-            }
-        }
+        Fill::Checked(data, node) => copy_checked(data, node, stage),
     }
 }
 
@@ -1157,7 +1220,7 @@ impl Wizard {
                 }
             }
         }
-        clean_name(&self.folder_name).err()
+        install_name(&self.folder_name).err()
     }
 }
 
@@ -1399,7 +1462,7 @@ fn parse_wizard(text: &str, root: &Path, temp: Option<PathBuf>, fallback: &str, 
     let config = find_el(&doc, "config").ok_or("The installer has no config.")?;
     paths_fit(config)?;
     let title = el_text(config, "moduleName").filter(|s| !s.trim().is_empty()).unwrap_or_else(|| fallback.to_string());
-    let folder_name = clean_name(&title).unwrap_or_else(|_| clean_name(fallback).unwrap_or_else(|_| "mod".into()));
+    let folder_name = default_install_name(&title).or_else(|| default_install_name(fallback)).unwrap_or_else(|| "mod".into());
     let image = el_child(config, "moduleImage").and_then(|el| attr(el, "path")).and_then(|p| resolve_rel(root, p));
     let required = el_child(config, "requiredInstallFiles").map(parse_items).unwrap_or_default();
     let mut steps = Vec::new();
@@ -4459,7 +4522,41 @@ mod tests {
     }
 
     #[test]
-    fn a_replace_moves_the_old_folder_only_after_the_copy() {
+    fn merge_preserves_unrelated_files_and_overlays_matching_paths() {
+        let t = scratch("merge-overlay");
+        let mods = t.join("mods");
+        let dest = mods.join("Example");
+        let from = t.join("incoming");
+        std::fs::create_dir_all(dest.join("meta")).unwrap();
+        std::fs::create_dir_all(&from).unwrap();
+        std::fs::write(dest.join("meta/keep"), b"keep").unwrap();
+        std::fs::write(dest.join("A.esp"), b"old").unwrap();
+        std::fs::write(from.join("A.esp"), b"new").unwrap();
+        std::fs::write(from.join("B.esp"), b"added").unwrap();
+        install_files(&mods, "Example", Fill::Tree(&from), Placement::Merge(&t.join("recycle"))).unwrap();
+        assert_eq!(std::fs::read(dest.join("meta/keep")).unwrap(), b"keep");
+        assert_eq!(std::fs::read(dest.join("A.esp")).unwrap(), b"new");
+        assert_eq!(std::fs::read(dest.join("B.esp")).unwrap(), b"added");
+        std::fs::remove_dir_all(t).unwrap();
+    }
+
+    #[test]
+    fn replace_recycles_before_copy_and_restores_on_failure() {
+        let t = scratch("replace-before-copy");
+        let mods = t.join("mods");
+        let old = mods.join("Example");
+        let from = old.join("incoming");
+        std::fs::create_dir_all(&from).unwrap();
+        std::fs::write(from.join("A.esp"), b"original").unwrap();
+        // This source exists only until the old folder is moved. Copying first would succeed.
+        assert!(replace_tree(&mods, "Example", &from, &t.join("recycle")).is_err());
+        assert_eq!(std::fs::read(from.join("A.esp")).unwrap(), b"original");
+        assert!(staged_left(&mods).is_empty());
+        std::fs::remove_dir_all(t).unwrap();
+    }
+
+    #[test]
+    fn a_replace_keeps_the_old_folder_in_recycle() {
         let t = scratch("staged-replace");
         let from = t.join("from");
         std::fs::create_dir_all(&from).unwrap();
@@ -4492,7 +4589,7 @@ mod tests {
         progress.stop.store(true, Ordering::Relaxed);
         let e = with_progress(&progress, || replace_tree(&mods, "Mod", &from, &recycle)).unwrap_err();
         assert_eq!(e, STOPPED);
-        // The old mod never moved: the copy goes into staging first.
+        // Stopping before the swap leaves the old mod in place.
         assert_eq!(std::fs::read(mods.join("Mod").join("Old.esp")).unwrap(), b"old");
         assert!(!mods.join("Mod").join("New.esp").exists());
         assert!(std::fs::read_dir(&recycle).map(|rd| rd.count()).unwrap_or(0) == 0);
@@ -4704,5 +4801,53 @@ mod tests {
         assert!(present("Data\\ON.ESP") && !file_state("on.esp", "Inactive", &facts));
         assert!(file_state("off.esm", "Inactive", &facts) && !present("off.esm") && !file_state("off.esm", "Missing", &facts));
         assert!(file_state("gone.esp", "Missing", &facts) && !present("gone.esp"));
+    }
+
+    #[test]
+    fn install_name_refuses_reserved_and_separator_folders() {
+        for bad in ["Config", "config", "Sound", "GameRoot", "NVSE", "fomod", "Meshes", "Textures"] {
+            let err = install_name(bad).unwrap_err();
+            assert!(err.contains("game uses for its own folders"), "{bad}: {err}");
+        }
+        let sep_err = install_name("Foo_separator").unwrap_err();
+        assert!(sep_err.contains("reserved for mod list separators"), "Foo_separator: {sep_err}");
+        assert_eq!(install_name("My Mod"), Ok("My Mod".to_string()));
+        assert_eq!(install_name("Config Mod"), Ok("Config Mod".to_string()));
+    }
+
+    #[test]
+    fn place_and_wizard_refuse_non_mod_folder_names() {
+        let t = scratch("reserved-names");
+        let (src, mods, recycle) = (t.join("src"), t.join("mods"), t.join("recycle"));
+        std::fs::create_dir_all(&src).unwrap();
+        std::fs::create_dir_all(&mods).unwrap();
+        std::fs::write(src.join("a.esp"), b"").unwrap();
+        for bad in ["Config", "Sound", "target", "foo.mohidden", "Textures.", "CON", "NUL.txt", "COM1"] {
+            assert!(place_tree(&mods, bad, &src).is_err(), "{bad} must be refused by place_tree");
+            assert!(replace_tree(&mods, bad, &src, &recycle).is_err(), "{bad} must be refused by replace_tree");
+            let plan = Plan { name: bad.into(), root: src.clone(), items: Vec::new(), temp: None };
+            assert!(place_plan(&mods, &plan).is_err(), "{bad} must be refused by place_plan");
+            let tree = ManFile { name: "src".into(), dir: true, checked: true, children: Vec::new() };
+            assert!(place_manual(&mods, bad, &src, &tree).is_err(), "{bad} must be refused by place_manual");
+            assert!(!mods.join(bad).exists(), "{bad} must not be created");
+        }
+        assert!(install_name("Foo_separator").unwrap_err().contains("reserved for mod list separators"));
+        // Auto-derived default names avoid reserved names.
+        let xml = r#"<config><moduleName>Config</moduleName><installSteps><installStep name="S"><optionalFileGroups><group name="G" type="SelectAny"><plugins><plugin name="P"><description>d</description><typeDescriptor><type name="Optional"/></typeDescriptor></plugin></plugins></group></optionalFileGroups></installStep></installSteps></config>"#;
+        let empty = || FactsInput { active: HashSet::new(), present: HashSet::new(), paths: HashSet::new() };
+        let facts = Facts::from_input(empty());
+        let mut w = parse_wizard(xml, &src, None, "Config", facts).unwrap();
+        assert_eq!(w.folder_name, "Config Mod");
+        assert!(w.validate_all().is_none());
+        w.folder_name = "Config".into();
+        assert!(w.validate_all().unwrap().contains("game uses for its own folders"));
+        w.folder_name = "Config Fixed".into();
+        assert!(w.validate_all().is_none());
+        // stage_tree() fallback for a reserved archive stem.
+        let Staged::Tree { name, .. } = stage_tree(&src, None, "Config", Facts::from_input(empty())).unwrap() else {
+            panic!("expected tree");
+        };
+        assert_eq!(name, "Config Mod");
+        let _ = std::fs::remove_dir_all(&t);
     }
 }
