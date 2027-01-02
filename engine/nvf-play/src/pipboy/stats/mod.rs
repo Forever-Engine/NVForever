@@ -470,8 +470,7 @@ impl StatsView {
         self.top[4] = 0;
     }
 
-    /// Reset all STATS list and description scroll positions back to the top (used when
-    /// closing the Pip-Boy with scroll memory disabled, and on save load) [design].
+    /// Reset all STATS list and description scroll positions back to the top (used on save load) [design].
     pub(crate) fn reset_scroll(&mut self) {
         self.selected = [0; 5];
         self.top = [0; 5];
@@ -556,8 +555,6 @@ pub struct StateMemory {
     limb: (Option<usize>, f32),
     /// The tab and frame the page last showed, while it shows.
     page: Option<(usize, super::Frame)>,
-    /// Whether the Pip-Boy was shown on the previous frame (to detect close transitions).
-    was_shown: bool,
     /// The test aid's `longdesc`.
     long: bool,
     /// A box over the Pip-Boy held the keys last frame (`super::box_holds_keys`).
@@ -606,15 +603,11 @@ pub fn prepare(
         input.wheel.clear();
         // The limb mode ends with the page: nothing elsewhere waits for it.
         change(&mut view, StatsView::leave_limbs);
-        if !pip.shown() && std::mem::take(&mut mem.was_shown) && !remember {
-            change(&mut view, StatsView::reset_scroll);
-        }
         mem.page = None;
         prepared.snap = None;
         prepared.new = false;
         return;
     }
-    mem.was_shown = true;
     let tab = pip.tab();
     let page = Some((tab, pip.frame));
     let new = mem.page != page;

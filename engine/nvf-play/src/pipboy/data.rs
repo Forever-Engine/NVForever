@@ -1167,9 +1167,6 @@ fn step(st: &mut DataState, open: Option<usize>, screen: Option<&PipBoyScreen>, 
         st.popup = None;
         st.travel_marker = None;
         st.cancel_map_click();
-        if !input.scroll_memory.pages() {
-            st.manual_list = [None; 6];
-        }
     }
     if !st.was_open {
         st.was_open = true;
@@ -1960,7 +1957,7 @@ fn listed(g: &fnv_game::game::Game, q: FormId, s: &fnv_game::quest::QuestState) 
 }
 
 /// The Pip-Boy came up on this page: the maps centre on the player, and when scroll memory
-/// is off the lists start at the top with the quest list on the active quest.
+/// is off the quest list jumps to the active quest.
 fn opened(st: &mut DataState, game: &Game, remember: bool) {
     // The player's tweak leaves the maps where they were [design: docs/design/tweaks.md].
     if !game.script.as_ref().and_then(|s| s.rt.as_ref()).is_some_and(|rt| rt.game.tweaks.remember_map_position) {
@@ -1972,10 +1969,6 @@ fn opened(st: &mut DataState, game: &Game, remember: bool) {
     st.pointer_held = None;
     st.boxed = false;
     st.text_first = 0.0;
-    if !remember {
-        st.first = [0; 6];
-        st.manual_list = [None; 6];
-    }
     st.magnify = [st.magnify[0].max(ZOOM.0), st.magnify[1].max(ZOOM.0)];
     let l = lists(st, game);
     if let Some(i) = (!remember).then_some(st.active_quest).flatten().and_then(|a| l.quests.iter().position(|q| q.form == a)) {
@@ -2279,6 +2272,7 @@ fn take_input(st: &mut DataState, tab: usize, l: &Lists, game: &mut Game, input:
             MouseScrollUnit::Pixel => w.y / 20.0,
         };
     }
+    let remember = input.scroll_memory.pages();
     if notches != 0.0 {
         match tab {
             LOCAL | WORLD => {
@@ -2298,7 +2292,9 @@ fn take_input(st: &mut DataState, tab: usize, l: &Lists, game: &mut Game, input:
             _ => {
                 let fit = st.fit[tab].max(1);
                 st.first[tab] = (st.first[tab] as f32 - notches).round().clamp(0.0, len.saturating_sub(fit) as f32) as usize;
-                st.manual_list[tab] = Some(st.sel[tab]);
+                if remember {
+                    st.manual_list[tab] = Some(st.sel[tab]);
+                }
             }
         }
     }
@@ -2380,6 +2376,13 @@ fn take_input(st: &mut DataState, tab: usize, l: &Lists, game: &mut Game, input:
     }
     if len > 0 {
         st.sel[tab] = st.sel[tab].min(len - 1);
+        if !remember {
+            for (t, slot) in st.manual_list.iter_mut().enumerate() {
+                if t != tab {
+                    *slot = None;
+                }
+            }
+        }
         if st.manual_list[tab].is_some_and(|selected| selected != st.sel[tab] && !st.pointer_pick) {
             st.manual_list[tab] = None;
         }
@@ -2389,7 +2392,7 @@ fn take_input(st: &mut DataState, tab: usize, l: &Lists, game: &mut Game, input:
         } else {
             st.first[tab] = model::keep_in_view(st.sel[tab], st.first[tab].min(len - 1), st.fit[tab]);
         }
-    } else {
+    } else if remember {
         st.sel[tab] = 0;
         st.first[tab] = 0;
         st.manual_list[tab] = None;
@@ -5910,9 +5913,9 @@ mod tests {
     }
 
     #[test]
-    fn remember_scroll_preserves_data_list_scroll_across_close_reopen_and_resets_when_off() {
+    fn remember_scroll_preserves_data_list_scroll_and_keeps_main_parity_when_off() {
         use bevy::ecs::system::RunSystemOnce;
-        for (remember, stewie_tweak, expect_kept) in [(false, false, false), (false, true, false), (true, false, true)] {
+        for (remember, stewie_tweak) in [(false, false), (false, true), (true, false)] {
             let mut w = page_world(true, data_open(LOCAL));
             w.insert_resource(super::super::RememberPipBoyScroll(remember));
             w.insert_resource(crate::tweaks::TweakSettings { remember_item_places: stewie_tweak, ..Default::default() });
@@ -5926,28 +5929,32 @@ mod tests {
                 st.first[RADIO] = 3;
                 st.manual_list[RADIO] = Some(0);
             }
-            // Close Pip-Boy and reopen it.
+            // Close Pip-Boy and reopen it: both on and main off parity leave list first rows intact.
             w.resource_mut::<PipBoy>().phase = super::super::Phase::Down;
             w.run_system_once(prepare).unwrap();
             w.resource_mut::<PipBoy>().phase = super::super::Phase::Up;
             w.run_system_once(prepare).unwrap();
             let st = w.resource::<DataState>();
-            assert_eq!(st.first[NOTES], if expect_kept { 6 } else { 0 }, "remember={remember} stewie={stewie_tweak}");
-            assert_eq!(st.first[RADIO], if expect_kept { 3 } else { 0 }, "remember={remember} stewie={stewie_tweak}");
-            // Switching to an empty Notes list clamps cleanly to 0 without panicking.
+            assert_eq!(st.first[NOTES], 6, "remember={remember} stewie={stewie_tweak}");
+            assert_eq!(st.first[RADIO], 3, "remember={remember} stewie={stewie_tweak}");
+            // Switching to an empty Notes list leaves first[NOTES] untouched when off (main parity)
+            // and resets it to 0 when scroll memory is on.
             w.resource_mut::<PipBoy>().tabs[Page::Data.index()] = NOTES;
             w.run_system_once(prepare).unwrap();
-            assert_eq!(w.resource::<DataState>().first[NOTES], 0);
+            assert_eq!(w.resource::<DataState>().first[NOTES], if remember { 0 } else { 6 });
         }
     }
 
     #[test]
-    fn data_tab_switch_clears_manual_scroll_when_page_scroll_memory_is_off() {
+    fn data_manual_scroll_wheel_tab_switch_and_empty_tab_parity() {
         use bevy::ecs::system::RunSystemOnce;
 
-        struct NotesWorldHooks(Vec<crate::codemod_hooks::CodemodNoteView>);
+        struct DataWorldHooks {
+            notes: Vec<crate::codemod_hooks::CodemodNoteView>,
+            quests: Vec<crate::codemod_hooks::CodemodQuestView>,
+        }
 
-        impl crate::codemod_hooks::WorldHooks for NotesWorldHooks {
+        impl crate::codemod_hooks::WorldHooks for DataWorldHooks {
             fn second_action_for(&self, _form_id: u32) -> Option<crate::codemod_hooks::ModSecondAction> { None }
             fn dispatch_second_action(&self, _rt: &mut crate::script::Runtime, _sim: &mut SimState, _mod_id: &str, _target: u32) {}
             fn revive_item_claim(&self) -> Option<FormId> { None }
@@ -5961,11 +5968,13 @@ mod tests {
             fn fail_travel_invalid_asset(&self, _cell_id: u32) {}
             fn confirm_phys_travel(&self, _to: nvf_base::Location, _feet: [f32; 3], _heading_deg: f32) {}
             fn take_force_active_quest(&self) -> Option<u32> { None }
-            fn quests_snapshot(&self) -> Vec<crate::codemod_hooks::CodemodQuestView> { Vec::new() }
-            fn quest_by_form(&self, _form_id: u32) -> Option<crate::codemod_hooks::CodemodQuestView> { None }
-            fn notes_snapshot(&self) -> Vec<crate::codemod_hooks::CodemodNoteView> { self.0.clone() }
+            fn quests_snapshot(&self) -> Vec<crate::codemod_hooks::CodemodQuestView> { self.quests.clone() }
+            fn quest_by_form(&self, form_id: u32) -> Option<crate::codemod_hooks::CodemodQuestView> {
+                self.quests.iter().find(|q| q.form_id == form_id).cloned()
+            }
+            fn notes_snapshot(&self) -> Vec<crate::codemod_hooks::CodemodNoteView> { self.notes.clone() }
             fn note_by_form(&self, form_id: u32) -> Option<crate::codemod_hooks::CodemodNoteView> {
-                self.0.iter().find(|n| n.form_id == form_id).cloned()
+                self.notes.iter().find(|n| n.form_id == form_id).cloned()
             }
             fn player_effect_lines(&self) -> Vec<crate::codemod_hooks::CodemodEffectLineView> { Vec::new() }
             fn export_world_section(&self) -> Option<fnv_save::CodemodWorldSection> { None }
@@ -5994,36 +6003,84 @@ mod tests {
                 audio_asset: None,
             })
             .collect();
+        let quests = vec![crate::codemod_hooks::CodemodQuestView {
+            form_id: 0x1234,
+            title: "Sample Quest".into(),
+            description: "Desc".into(),
+            is_done: false,
+            log_entry: None,
+            objectives: std::collections::BTreeMap::new(),
+        }];
 
         for (remember, stewie_tweak, expect_kept) in [(false, false, false), (false, true, false), (true, false, true)] {
             let mut w = page_world(true, data_open(NOTES));
             w.insert_resource(ScriptState::over_plugins(&[fnv_esm::Plugin::parse(&bytes, "Notes.esm".into()).unwrap()]));
-            w.insert_resource(crate::codemod_hooks::CodemodWorldHooks(std::sync::Arc::new(NotesWorldHooks(notes.clone()))));
+            w.insert_resource(crate::codemod_hooks::CodemodWorldHooks(std::sync::Arc::new(DataWorldHooks { notes: notes.clone(), quests: quests.clone() })));
             w.insert_resource(super::super::RememberPipBoyScroll(remember));
             w.insert_resource(crate::tweaks::TweakSettings { remember_item_places: stewie_tweak, ..Default::default() });
 
-            // Populate NOTES list and manually scroll down via scroll_list_by.
+            // Populate NOTES list (sel=0, fit=5).
             w.run_system_once(prepare).unwrap();
             assert_eq!(notes_first(&w), (14, 0));
             w.resource_mut::<DataState>().fit[NOTES] = 5;
-            assert!(w.resource_mut::<DataState>().scroll_list_by(NOTES, super::super::scrollbar::ScrollBy::Lines(6)));
-            assert_eq!(w.resource::<DataState>().first[NOTES], 6);
-            w.run_system_once(prepare).unwrap();
-            assert_eq!(notes_first(&w), (14, 6), "manual scroll holds while staying on NOTES");
 
-            // Switch away to RADIO: off (even with legacy Items-only tweak on) invalidates manual_list.
+            // Mouse wheel down: off keeps main's keep_in_view (returns to 0 with sel=0); on holds manual anchor.
+            w.write_message(MouseWheel {
+                window: Entity::PLACEHOLDER,
+                unit: MouseScrollUnit::Line,
+                x: 0.0,
+                y: -3.0,
+                phase: bevy::input::touch::TouchPhase::Moved,
+            });
+            w.run_system_once(prepare).unwrap();
+            assert_eq!(
+                notes_first(&w),
+                (14, if expect_kept { 3 } else { 0 }),
+                "wheel scroll with sel=0: remember={remember} stewie={stewie_tweak}"
+            );
+            assert_eq!(
+                w.resource::<DataState>().manual_list[NOTES],
+                if expect_kept { Some(0) } else { None },
+                "wheel manual anchor: remember={remember} stewie={stewie_tweak}"
+            );
+            w.resource_mut::<Messages<MouseWheel>>().clear();
+
+            // Direct scrollbar scroll sets manual_list[NOTES] in all modes.
+            assert!(w.resource_mut::<DataState>().scroll_list_by(NOTES, super::super::scrollbar::ScrollBy::Lines(6)));
+            assert_eq!(w.resource::<DataState>().first[NOTES], if expect_kept { 9 } else { 6 });
+            let scrolled_first = w.resource::<DataState>().first[NOTES];
+            w.run_system_once(prepare).unwrap();
+            assert_eq!(notes_first(&w), (14, scrolled_first), "manual scroll holds while staying on NOTES");
+
+            // Visiting an empty tab (RADIO) and returning keeps manual_list[NOTES] on main even when off.
             w.resource_mut::<PipBoy>().tabs[Page::Data.index()] = RADIO;
             w.run_system_once(prepare).unwrap();
             assert_eq!(
                 w.resource::<DataState>().manual_list[NOTES],
+                Some(0),
+                "empty RADIO keeps NOTES anchor: remember={remember} stewie={stewie_tweak}"
+            );
+            w.resource_mut::<PipBoy>().tabs[Page::Data.index()] = NOTES;
+            w.run_system_once(prepare).unwrap();
+            assert_eq!(
+                notes_first(&w),
+                (14, scrolled_first),
+                "returning from empty RADIO keeps NOTES scroll: remember={remember} stewie={stewie_tweak}"
+            );
+
+            // Visiting a populated tab (QUESTS) clears manual_list[NOTES] when off (main parity) and keeps it when on.
+            w.resource_mut::<PipBoy>().tabs[Page::Data.index()] = QUESTS;
+            w.run_system_once(prepare).unwrap();
+            assert_eq!(
+                w.resource::<DataState>().manual_list[NOTES],
                 if expect_kept { Some(0) } else { None },
-                "after tab switch: remember={remember} stewie={stewie_tweak}"
+                "after populated QUESTS visit: remember={remember} stewie={stewie_tweak}"
             );
 
             // Return to NOTES and verify the visible first row reflects the scroll memory policy.
             w.resource_mut::<PipBoy>().tabs[Page::Data.index()] = NOTES;
             w.run_system_once(prepare).unwrap();
-            let want_first = if expect_kept { 6 } else { 0 };
+            let want_first = if expect_kept { scrolled_first } else { 0 };
             assert_eq!(
                 w.resource::<DataState>().first[NOTES],
                 want_first,

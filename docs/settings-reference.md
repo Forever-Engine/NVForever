@@ -996,14 +996,18 @@ The [Android settings supplement](settings-reference-android.md) covers the mobi
 
 ### `pipboy-remember-scroll`: Remember Pip-Boy scroll
 
-- On the page: On: reopening the Pip-Boy or switching tabs restores each list's scroll
-  position where you left off. Off: lists reset to the top.
-- In full: Off by default (vanilla Pip-Boy behaviour unchanged: closing and reopening the
-  Pip-Boy resets lists to the top). On: remembers each Pip-Boy list's scroll position across
-  closing/reopening and tab switches across Items (Weapons, Apparel, Aid, Misc, Ammo —
-  including manual mouse-wheel and scrollbar scrolling independent of selection, persisted
-  in saves), Stats (Status/EFF, S.P.E.C.I.A.L., Skills, Perks, General), and Data (Quests,
-  Notes, Radio), clamping safely when a list shrinks.
+- On the page: On: keeps Status, Stats, Data (incl. Quests) and Items scroll places. Off:
+  original behaviour; Remember Item List Places still applies to Items.
+- In full: Off by default (original Pip-Boy behaviour unchanged: Stats tabs other than
+  Status/EFF and Data lists already keep their place across closing and reopening, Status/EFF
+  resets to the top, Quests jumps to the active quest on open, and Items follows the
+  `Remember Item List Places` tweak, `tweak-remember-item-places`, when enabled). On: keeps
+  each Pip-Boy list's scroll position across closing/reopening and tab switches across Items
+  (Weapons, Apparel, Aid, Misc, Ammo — including manual mouse-wheel and scrollbar scrolling
+  independent of selection, persisted in saves), Stats (Status/EFF, S.P.E.C.I.A.L., Skills,
+  Perks, General), and Data (Quests, Notes, Radio — with Quests keeping its scroll position
+  instead of jumping to the active quest on open, `opened()` in `engine/nvf-play/src/pipboy/data.rs`),
+  clamping safely when a list shrinks.
 - Registered in `engine/nvf-play/src/pipboy.rs`
 
 ### `quantity-select-short-keys`: Quantity select shortcuts

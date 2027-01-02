@@ -451,8 +451,8 @@ mod tests {
     }
 
     #[test]
-    fn pipboy_remember_scroll_preserves_stats_tabs_when_on_and_resets_when_off() {
-        for (remember, stewie_tweak, expect_kept) in [(false, false, false), (false, true, false), (true, false, true)] {
+    fn pipboy_remember_scroll_preserves_status_and_keeps_stats_main_parity_when_off() {
+        for (remember, stewie_tweak, expect_effects_kept) in [(false, false, false), (false, true, false), (true, false, true)] {
             let mut app = App::new();
             let mut stats = super::super::stats::StatsView::with_lens([12; 5]);
             stats.set_rows_shown(0, 5);
@@ -479,20 +479,20 @@ mod tests {
             // Close Pip-Boy.
             app.world_mut().resource_mut::<PipBoy>().phase = super::super::Phase::Down;
             app.update();
-            // Reopen Pip-Boy on Stats > Skills, then switch to Status > EFF.
+            // Reopen Pip-Boy on Stats > Skills (kept on main even when off), then switch to Status > EFF (reset on main when off, kept when on).
             app.world_mut().resource_mut::<PipBoy>().phase = super::super::Phase::Up;
             app.update();
             assert_eq!(
                 app.world().resource::<super::super::stats::StatsView>().top[2],
-                if expect_kept { 5 } else { 0 },
-                "remember={remember} stewie={stewie_tweak}"
+                5,
+                "Skills scroll kept across close/reopen: remember={remember} stewie={stewie_tweak}"
             );
             app.world_mut().resource_mut::<PipBoy>().tabs[0] = 0;
             app.update();
             assert_eq!(
                 app.world().resource::<super::super::stats::StatsView>().top[0],
-                if expect_kept { 4 } else { 0 },
-                "remember={remember} stewie={stewie_tweak}"
+                if expect_effects_kept { 4 } else { 0 },
+                "Status/EFF scroll: remember={remember} stewie={stewie_tweak}"
             );
         }
     }
