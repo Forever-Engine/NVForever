@@ -1167,10 +1167,13 @@ fn step(st: &mut DataState, open: Option<usize>, screen: Option<&PipBoyScreen>, 
         st.popup = None;
         st.travel_marker = None;
         st.cancel_map_click();
+        if !input.scroll_memory.pages() {
+            st.manual_list = [None; 6];
+        }
     }
     if !st.was_open {
         st.was_open = true;
-        opened(st, game, input.scroll_memory.enabled());
+        opened(st, game, input.scroll_memory.pages());
     }
     if let (LOCAL, Some(loc)) = (tab, game.location.as_deref()) {
         st.follow_local_space(loc);
@@ -5909,9 +5912,10 @@ mod tests {
     #[test]
     fn remember_scroll_preserves_data_list_scroll_across_close_reopen_and_resets_when_off() {
         use bevy::ecs::system::RunSystemOnce;
-        for remember in [false, true] {
+        for (remember, stewie_tweak, expect_kept) in [(false, false, false), (false, true, false), (true, false, true)] {
             let mut w = page_world(true, data_open(LOCAL));
             w.insert_resource(super::super::RememberPipBoyScroll(remember));
+            w.insert_resource(crate::tweaks::TweakSettings { remember_item_places: stewie_tweak, ..Default::default() });
             w.run_system_once(prepare).unwrap();
             {
                 let mut st = w.resource_mut::<DataState>();
@@ -5928,12 +5932,46 @@ mod tests {
             w.resource_mut::<PipBoy>().phase = super::super::Phase::Up;
             w.run_system_once(prepare).unwrap();
             let st = w.resource::<DataState>();
-            assert_eq!(st.first[NOTES], if remember { 6 } else { 0 }, "remember={remember}");
-            assert_eq!(st.first[RADIO], if remember { 3 } else { 0 }, "remember={remember}");
+            assert_eq!(st.first[NOTES], if expect_kept { 6 } else { 0 }, "remember={remember} stewie={stewie_tweak}");
+            assert_eq!(st.first[RADIO], if expect_kept { 3 } else { 0 }, "remember={remember} stewie={stewie_tweak}");
             // Switching to an empty Notes list clamps cleanly to 0 without panicking.
             w.resource_mut::<PipBoy>().tabs[Page::Data.index()] = NOTES;
             w.run_system_once(prepare).unwrap();
             assert_eq!(w.resource::<DataState>().first[NOTES], 0);
+        }
+    }
+
+    #[test]
+    fn data_tab_switch_clears_manual_scroll_when_page_scroll_memory_is_off() {
+        use bevy::ecs::system::RunSystemOnce;
+        for (remember, stewie_tweak, expect_kept) in [(false, false, false), (false, true, false), (true, false, true)] {
+            let mut w = page_world(true, data_open(NOTES));
+            w.insert_resource(super::super::RememberPipBoyScroll(remember));
+            w.insert_resource(crate::tweaks::TweakSettings { remember_item_places: stewie_tweak, ..Default::default() });
+            w.run_system_once(prepare).unwrap();
+            {
+                let mut st = w.resource_mut::<DataState>();
+                st.fit[NOTES] = 5;
+                st.first[NOTES] = 6;
+                st.sel[NOTES] = 0;
+                st.manual_list[NOTES] = Some(0);
+            }
+            // Switch away to RADIO: off (even with legacy Items-only tweak on) invalidates manual_list.
+            w.resource_mut::<PipBoy>().tabs[Page::Data.index()] = RADIO;
+            w.run_system_once(prepare).unwrap();
+            assert_eq!(
+                w.resource::<DataState>().manual_list[NOTES],
+                if expect_kept { Some(0) } else { None },
+                "after tab switch: remember={remember} stewie={stewie_tweak}"
+            );
+            // Switch back to LOCAL (keeps manual_list[NOTES] untouched unless already invalidated).
+            w.resource_mut::<PipBoy>().tabs[Page::Data.index()] = LOCAL;
+            w.run_system_once(prepare).unwrap();
+            assert_eq!(
+                w.resource::<DataState>().manual_list[NOTES],
+                if expect_kept { Some(0) } else { None },
+                "on return: remember={remember} stewie={stewie_tweak}"
+            );
         }
     }
 

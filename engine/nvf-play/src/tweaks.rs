@@ -2980,7 +2980,7 @@ pub(crate) fn remember_item_places(
         }
         return;
     };
-    if !scroll_memory.enabled() {
+    if !scroll_memory.items() {
         *seen = None;
         return;
     }

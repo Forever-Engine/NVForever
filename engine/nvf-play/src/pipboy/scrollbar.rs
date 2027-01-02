@@ -452,7 +452,7 @@ mod tests {
 
     #[test]
     fn pipboy_remember_scroll_preserves_stats_tabs_when_on_and_resets_when_off() {
-        for remember in [false, true] {
+        for (remember, stewie_tweak, expect_kept) in [(false, false, false), (false, true, false), (true, false, true)] {
             let mut app = App::new();
             let mut stats = super::super::stats::StatsView::with_lens([12; 5]);
             stats.set_rows_shown(0, 5);
@@ -465,6 +465,7 @@ mod tests {
                 .insert_resource(PipBoy { page: Page::Stats, phase: super::super::Phase::Up, tabs: [2, 0, 0], ..default() })
                 .insert_resource(stats)
                 .insert_resource(super::super::RememberPipBoyScroll(remember))
+                .insert_resource(crate::tweaks::TweakSettings { remember_item_places: stewie_tweak, ..Default::default() })
                 .add_message::<super::super::stats::UseHint>()
                 .add_message::<bevy::input::mouse::MouseWheel>()
                 .add_systems(Update, super::super::stats::prepare);
@@ -481,10 +482,18 @@ mod tests {
             // Reopen Pip-Boy on Stats > Skills, then switch to Status > EFF.
             app.world_mut().resource_mut::<PipBoy>().phase = super::super::Phase::Up;
             app.update();
-            assert_eq!(app.world().resource::<super::super::stats::StatsView>().top[2], if remember { 5 } else { 0 });
+            assert_eq!(
+                app.world().resource::<super::super::stats::StatsView>().top[2],
+                if expect_kept { 5 } else { 0 },
+                "remember={remember} stewie={stewie_tweak}"
+            );
             app.world_mut().resource_mut::<PipBoy>().tabs[0] = 0;
             app.update();
-            assert_eq!(app.world().resource::<super::super::stats::StatsView>().top[0], if remember { 4 } else { 0 });
+            assert_eq!(
+                app.world().resource::<super::super::stats::StatsView>().top[0],
+                if expect_kept { 4 } else { 0 },
+                "remember={remember} stewie={stewie_tweak}"
+            );
         }
     }
 }

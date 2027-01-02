@@ -601,7 +601,7 @@ pub fn prepare(
         commands.init_resource::<StatsView>();
         return;
     };
-    let remember = input.scroll_memory.enabled();
+    let remember = input.scroll_memory.pages();
     if !pip.shown() || pip.page != Page::Stats {
         input.wheel.clear();
         // The limb mode ends with the page: nothing elsewhere waits for it.

@@ -2285,7 +2285,7 @@ fn pass(p: &mut MapPage<'_>, late: bool) -> Option<Result<TileId, String>> {
     let pip = p.pip.as_deref()?;
     if p.tiles.written.was_open != pip.open() {
         p.tiles.written.was_open = pip.open();
-        if pip.open() && !p.scroll_memory.enabled() {
+        if pip.open() && !p.scroll_memory.pages() {
             p.tiles.reset_scroll();
         }
     }

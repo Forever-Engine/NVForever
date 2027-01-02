@@ -1148,7 +1148,7 @@ fn pass(p: &mut ItemsPage<'_, '_>, late: bool) -> Option<Result<TileId, String>>
     // hand-built page's). A list kept on STATS and back stays where it was.
     if p.tiles.written.was_open != pip.open() {
         p.tiles.written.was_open = pip.open();
-        if pip.open() && !p.sources.scroll_memory.enabled() {
+        if pip.open() && !p.sources.scroll_memory.items() {
             p.tiles.view.scroll_to(Side::Player, 0.0);
         }
     }

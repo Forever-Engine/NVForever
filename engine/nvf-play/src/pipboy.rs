@@ -368,17 +368,25 @@ pub struct RememberPipBoyScroll(pub bool);
 /// The setting's key in `NVForever.ini`.
 pub const REMEMBER_SCROLL_KEY: &str = "pipboy-remember-scroll";
 
-/// Whether Pip-Boy list scroll memory is active: either the Display › Interface setting
-/// (`RememberPipBoyScroll`) or Stewie's `bRememberPipboyScrollPositions` tweak
-/// (`TweakSettings::remember_item_places`) [design].
-pub(crate) fn remember_scroll(
+/// Whether Pip-Boy Items list scroll memory is active: either the Display › Interface
+/// setting (`RememberPipBoyScroll`) or Stewie's Items-only `bRememberPipboyScrollPositions`
+/// tweak (`TweakSettings::remember_item_places`) [design].
+pub(crate) fn remember_items_scroll(
     setting: Option<&RememberPipBoyScroll>,
     tweaks: Option<&crate::tweaks::TweakSettings>,
 ) -> bool {
     setting.is_some_and(|r| r.0) || tweaks.is_some_and(|t| t.remember_item_places)
 }
 
-/// Shared read-only access to the two switches that enable Pip-Boy scroll memory [design].
+/// Whether Pip-Boy Stats / DATA list scroll memory is active: controlled solely by the
+/// Display › Interface setting (`RememberPipBoyScroll`). Stewie's legacy
+/// `bRememberPipboyScrollPositions` tweak (`TweakSettings::remember_item_places`) is
+/// Items-only [design].
+pub(crate) fn remember_page_scroll(setting: Option<&RememberPipBoyScroll>) -> bool {
+    setting.is_some_and(|r| r.0)
+}
+
+/// Shared read-only access to the switches that enable Pip-Boy scroll memory [design].
 #[derive(bevy::ecs::system::SystemParam)]
 pub(crate) struct ScrollMemory<'w> {
     setting: Option<Res<'w, RememberPipBoyScroll>>,
@@ -386,8 +394,14 @@ pub(crate) struct ScrollMemory<'w> {
 }
 
 impl ScrollMemory<'_> {
-    pub(crate) fn enabled(&self) -> bool {
-        remember_scroll(self.setting.as_deref(), self.tweaks.as_deref())
+    /// Items page scroll memory (`pipboy-remember-scroll` or legacy `remember-item-places`).
+    pub(crate) fn items(&self) -> bool {
+        remember_items_scroll(self.setting.as_deref(), self.tweaks.as_deref())
+    }
+
+    /// Stats and DATA page scroll memory (`pipboy-remember-scroll` only).
+    pub(crate) fn pages(&self) -> bool {
+        remember_page_scroll(self.setting.as_deref())
     }
 }
 
