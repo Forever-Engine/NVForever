@@ -1444,7 +1444,7 @@ byte, not needed yet) and 8 WATR records whose DATA holds an older 186-byte layo
 - **IMAD cinematic track order** [documented: xEdit wbDefinitionsFNV.pas IMAD names
   `\x11IAD`..`\x14IAD` saturation, contrast, contrast avg lum, brightness; IMGS DNAM
   stores saturation, contrast avg lum, contrast, brightness]. The data fits the IMGS order
-  better, 0x12 = contrast avg lum and 0x13 = contrast [hypothesis], and the renderers
+  better, 0x12 = contrast avg lum and 0x13 = contrast [observed: image-modifiers.md §11.4], and the renderers
   read it so. Evidence [observed, `crates/fnv-world/examples/weather_dump.rs --imad` over
   the ten masters, 299 IMAD and 92 IMGS records]: IMGS contrast lies between 0.8 and 1.9,
   avg lum between -0.06 and 5.0 (0 in 14 records). 59 adapters set 0x13 outright
