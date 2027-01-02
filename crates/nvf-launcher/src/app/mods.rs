@@ -3,6 +3,7 @@
 
 mod compat;
 mod compat_tab;
+pub(super) mod downloads_peek;
 mod filters;
 mod install;
 mod jobs;

@@ -507,6 +507,10 @@ pub struct App {
     path_dialog: Option<(system_dialog::Dialog, PathBox<PathFor>)>,
     /// The Downloads tab's archives, from the home's `downloads` folder.
     downloads_list: Option<Vec<(String, u64)>>,
+    /// Cached non-extracting archive peek results keyed by `(filename, size)`.
+    downloads_peek_cache: HashMap<(String, u64), mods::downloads_peek::ArchivePeek>,
+    /// Snapshot-bound two-click confirmation for Trash all installed downloads.
+    downloads_trash_installed_snap: Option<Vec<String>>,
     /// The download the Downloads tab is asking to remove.
     library_remove: Option<String>,
     /// Archive copies into Downloads still running off the UI thread (`keep_download`).
@@ -1208,6 +1212,8 @@ impl App {
             path_box: None,
             path_dialog: None,
             downloads_list: None,
+            downloads_peek_cache: HashMap::new(),
+            downloads_trash_installed_snap: None,
             library_remove: None,
             keep_jobs: Vec::new(),
             keep_quit_ask: false,

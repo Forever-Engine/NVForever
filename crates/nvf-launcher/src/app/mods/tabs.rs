@@ -766,6 +766,18 @@ impl App {
             self.downloads_list = Some(download_files(&dir));
         }
         let files = self.downloads_list.clone().unwrap_or_default();
+        let copying: Vec<String> = self.keep_jobs.iter().map(KeepJob::name).collect();
+        let installed: Vec<(String, String)> = self.mod_sources.iter().map(|(name, source)| (name.clone(), source.clone())).collect();
+        let installed_set: HashSet<String> = installed
+            .iter()
+            .filter_map(|(_, s)| source_file(s).map(str::to_ascii_lowercase))
+            .collect();
+        let mo2_ro = super::downloads_peek::mo2_read_only();
+        let removable_installed: Vec<String> = files
+            .iter()
+            .filter(|(n, _)| !copying.contains(n) && installed_set.contains(&n.to_ascii_lowercase()))
+            .map(|(n, _)| n.clone())
+            .collect();
         ui.horizontal_wrapped(|ui| {
             ui.label(RichText::new("Downloads").small().color(theme::p().accent_text)).on_hover_text("Archives that were installed, kept so they can be installed again. Nothing is downloaded from the internet.");
             let count = if files.len() == 1 { "1 archive".to_string() } else { format!("{} archives", files.len()) };
@@ -773,13 +785,48 @@ impl App {
             if ui.add(theme::button(theme::Kind::Regular, "Reload").small()).clicked() {
                 self.downloads_list = None;
                 self.library_remove = None;
+                self.downloads_trash_installed_snap = None;
             }
             if ui.add(theme::button(theme::Kind::Regular, "Open the folder").small()).clicked() {
                 let _ = std::fs::create_dir_all(&dir);
                 launch::open_folder(&dir);
             }
+            let trash_label = if self.downloads_trash_installed_snap.is_some() {
+                format!("Confirm Trash {} installed…", removable_installed.len())
+            } else {
+                format!("Trash installed ({})", removable_installed.len())
+            };
+            if ui
+                .add_enabled(!mo2_ro && !removable_installed.is_empty(), theme::button(theme::Kind::Regular, trash_label).small())
+                .on_hover_text("Moves kept archives that are already installed to the OS Trash. Installed mods stay.")
+                .clicked()
+            {
+                if let Some(snap) = self.downloads_trash_installed_snap.take() {
+                    match super::downloads_peek::trash_installed_downloads(
+                        &home,
+                        &dir,
+                        &files,
+                        &installed_set,
+                        &copying,
+                        &snap,
+                        self.game().as_ref(),
+                        mo2_ro,
+                    ) {
+                        Ok(n) => {
+                            self.downloads_list = None;
+                            self.library_remove = None;
+                            self.message = Some((format!("Moved {n} installed archive(s) to Trash."), false));
+                        }
+                        Err(e) => {
+                            self.downloads_list = None;
+                            self.message = Some((e, true));
+                        }
+                    }
+                } else {
+                    self.downloads_trash_installed_snap = Some(removable_installed.clone());
+                }
+            }
         });
-        let copying: Vec<String> = self.keep_jobs.iter().map(KeepJob::name).collect();
         for job in &self.keep_jobs {
             let done = job.done.load(Ordering::Relaxed).min(job.total);
             ui.label(RichText::new(format!("Copying {}… {} of {}", job.name(), byte_size(done), byte_size(job.total))).small().color(theme::p().weak));
@@ -790,9 +837,8 @@ impl App {
             ui.label(RichText::new("Nothing kept yet. A copy of an archive is put here after it installs, so it can be installed again.").small().color(theme::p().weak));
             return;
         }
-        // A mod's own record names the archive it came from (`note_install`).
-        let installed: Vec<(String, String)> = self.mod_sources.iter().map(|(name, source)| (name.clone(), source.clone())).collect();
         let mut act: Option<(String, bool)> = None;
+        let mut peek_req: Option<(String, u64)> = None;
         egui::ScrollArea::vertical().id_salt("downloads-list").auto_shrink([false, false]).show(ui, |ui| {
             for (name, size) in &files {
                 ui.horizontal_wrapped(|ui| {
@@ -810,6 +856,16 @@ impl App {
                     if ui.add_enabled(!self.running(), theme::button(theme::Kind::Regular, "Install…")).on_hover_text("Opens the installer with this archive. Nothing is written to Data.").clicked() {
                         act = Some((name.clone(), false));
                     }
+                    let peek_key = (name.clone(), *size);
+                    if let Some(peek) = self.downloads_peek_cache.get(&peek_key) {
+                        ui.label(RichText::new(peek.summary()).small().color(theme::p().weak));
+                    } else if ui
+                        .add(theme::button(theme::Kind::Regular, "Peek").small())
+                        .on_hover_text("Inspects archive contents (installer type, file count, plugins) without extracting.")
+                        .clicked()
+                    {
+                        peek_req = Some(peek_key);
+                    }
                     if self.library_remove.as_deref() == Some(name.as_str()) {
                         if ui.add_enabled(!copying.contains(name), theme::button(theme::Kind::Regular, "Remove it?")).on_hover_text("Deletes this archive from the downloads folder. Mods made from it stay.").on_disabled_hover_text("A copy of this archive is still being made.").clicked() {
                             act = Some((name.clone(), true));
@@ -824,6 +880,14 @@ impl App {
                 ui.separator();
             }
         });
+        if let Some((name, size)) = peek_req {
+            match super::downloads_peek::peek_download_archive(&home, &dir, &name) {
+                Ok(peek) => {
+                    self.downloads_peek_cache.insert((name, size), peek);
+                }
+                Err(e) => self.message = Some((e, true)),
+            }
+        }
         match act {
             Some((name, true)) => self.remove_download(&dir, &name),
             Some((name, false)) => self.begin_install(dir.join(&name)),
