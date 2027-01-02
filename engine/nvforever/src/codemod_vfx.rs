@@ -682,8 +682,7 @@ fn spawn_one_particle(
 }
 
 fn codemod_light_lumens(intensity: f32) -> f32 {
-    crate::lights::lumens(intensity.clamp(0.0, 100.0), crate::sky::light_unit())
-        .clamp(0.0, 50_000_000.0)
+    (intensity * 80.0).clamp(0.0, 5_000_000.0)
 }
 
 fn spawn_light_entity(commands: &mut Commands, spec: &LightSpec, casts_shadows: bool) -> Entity {
@@ -1351,7 +1350,7 @@ pub fn drive_vfx(
         if entry.spec.flicker_amplitude > 0.0 && entry.spec.flicker_hz > 0.0 {
             let wave = (entry.age * entry.spec.flicker_hz * std::f32::consts::TAU).sin();
             let factor = (1.0_f32 + wave * entry.spec.flicker_amplitude).max(0.0);
-            let lumens = (codemod_light_lumens(entry.spec.intensity) * factor).clamp(0.0, 50_000_000.0);
+            let lumens = (entry.spec.intensity * 80.0 * factor).clamp(0.0, 5_000_000.0);
             if let Ok(mut pl) = point_lights.get_mut(entry.entity) {
                 pl.intensity = lumens;
             }
@@ -1644,7 +1643,7 @@ mod tests {
     }
 
     #[test]
-    fn codemod_lights_use_physical_lumens_and_spot_emitter_radius() {
+    fn codemod_lights_keep_legacy_lumen_scale_and_spot_emitter_radius() {
         let spec = LightSpec {
             kind: LightKind::Spot,
             anchor: VfxAnchor::World([0.0; 3]),
@@ -1658,12 +1657,10 @@ mod tests {
             flicker_amplitude: 0.0,
             flicker_hz: 0.0,
         };
-        let expected =
-            crate::lights::lumens(spec.intensity.clamp(0.0, 100.0), crate::sky::light_unit())
-                .clamp(0.0, 50_000_000.0);
+        let expected = (spec.intensity * 80.0).clamp(0.0, 5_000_000.0);
         assert!((codemod_light_lumens(spec.intensity) - expected).abs() < 1e-3);
         assert_eq!(codemod_light_lumens(-5.0), 0.0);
-        assert!((codemod_light_lumens(500.0) - codemod_light_lumens(100.0)).abs() < 1e-3);
+        assert_eq!(codemod_light_lumens(100_000.0), 5_000_000.0);
 
         let mut world = World::new();
         let entity = {

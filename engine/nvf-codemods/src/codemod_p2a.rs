@@ -29,7 +29,7 @@ use fnv_vfs::anchored::AnchoredDir;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{Arc, Mutex, OnceLock, PoisonError, RwLock};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError, RwLock, Weak};
 
 /// Maximum bytes read from a single confined mod asset (audio/texture/mesh).
 pub const MAX_MOD_ASSET_BYTES: usize = 16 * 1024 * 1024;
@@ -331,6 +331,26 @@ impl Phase2aHost for Phase2aBridge {
 #[derive(Component)]
 struct CodemodSoundTag;
 
+#[derive(Component, Clone, Copy, Default)]
+struct CodemodSoundHold {
+    /// True for 3D / world-placed sounds (held by pause menu, film, loading, or menu).
+    spatial: bool,
+    /// True when a 2D sound started while `PlayState::Menu` was active (so mod
+    /// terminal/UI audio keeps playing during `Menu`, while still pausing for
+    /// pause menu, film with `muteAudio 1`, or loading).
+    started_in_menu: bool,
+}
+
+fn should_hold_sound(world_held: bool, in_menu: bool, hold: CodemodSoundHold) -> bool {
+    if world_held {
+        true
+    } else if in_menu {
+        hold.spatial || !hold.started_in_menu
+    } else {
+        false
+    }
+}
+
 #[derive(Component)]
 struct CodemodMusicTag;
 
@@ -452,6 +472,10 @@ pub struct CodemodAudioState {
     sounds: BTreeMap<(OwnerScope, HandleToken), LiveSound>,
     fading_stops: Vec<(Entity, f32)>,
     cached_pcm: HashMap<(String, String), Handle<PcmSound>>,
+    /// Backing `Vfs` weak reference guarding `vfs_folder_cache` against reloads.
+    vfs_folder_cache_owner: Option<Weak<fnv_vfs::Vfs>>,
+    /// Cached VFS sound folder listings keyed by normalized folder prefix.
+    vfs_folder_cache: HashMap<String, Vec<String>>,
     music_layers: BTreeMap<(OwnerScope, LayerName), MusicLayerEntry>,
     active_music: Option<LiveMusicTrack>,
     leaving_music: Vec<LiveMusicTrack>,
@@ -543,6 +567,14 @@ fn swap_wav_ogg_ext(path: &str) -> Option<String> {
 }
 
 fn resolve_vfs_sound_key(vfs: &fnv_vfs::Vfs, raw_path: &str) -> Result<String, String> {
+    resolve_vfs_sound_key_cached(vfs, raw_path, None)
+}
+
+fn resolve_vfs_sound_key_cached(
+    vfs: &fnv_vfs::Vfs,
+    raw_path: &str,
+    mut folder_cache: Option<&mut HashMap<String, Vec<String>>>,
+) -> Result<String, String> {
     let norm = validate_vfs_sound_path(raw_path)?;
     if norm.ends_with('\\') {
         let mut prefixes = Vec::with_capacity(2);
@@ -551,6 +583,13 @@ fn resolve_vfs_sound_key(vfs: &fnv_vfs::Vfs, raw_path: &str) -> Result<String, S
             prefixes.push(format!("sound\\{norm}"));
         }
         for prefix in &prefixes {
+            if let Some(cached) = folder_cache.as_deref().and_then(|c| c.get(prefix)) {
+                if !cached.is_empty() {
+                    let idx = next_folder_pick(prefix, cached.len());
+                    return Ok(cached[idx].clone());
+                }
+                continue;
+            }
             // Vfs::paths takes an Fn and clones every match. Keep only the first
             // 64 keys in slash order here and return false to avoid a second list.
             let bank = std::cell::RefCell::new(BTreeMap::new());
@@ -564,10 +603,19 @@ fn resolve_vfs_sound_key(vfs: &fnv_vfs::Vfs, raw_path: &str) -> Result<String, S
                 }
                 false
             });
-            let candidates: Vec<_> = bank.into_inner().into_values().collect();
-            if !candidates.is_empty() {
+            let candidates: Vec<String> = bank.into_inner().into_values().collect();
+            let picked = (!candidates.is_empty()).then(|| {
                 let idx = next_folder_pick(prefix, candidates.len());
-                return Ok(candidates[idx].clone());
+                candidates[idx].clone()
+            });
+            if let Some(cache) = folder_cache.as_deref_mut() {
+                if !cache.contains_key(prefix) && cache.len() >= MAX_VFS_FOLDER_CURSORS {
+                    cache.clear();
+                }
+                cache.insert(prefix.clone(), candidates);
+            }
+            if let Some(key) = picked {
+                return Ok(key);
             }
         }
         return Err(format!(
@@ -659,7 +707,7 @@ fn load_pcm_handle_from_vfs(
 ) -> Result<(Handle<PcmSound>, String), String> {
     // Resolve folder banks and Data\/sound\ prefixes to a concrete file path
     // BEFORE checking cached_pcm so folder picks cycle naturally.
-    let vfs_key = resolve_vfs_sound_key(vfs, raw_path)?;
+    let vfs_key = resolve_vfs_sound_key_cached(vfs, raw_path, Some(&mut state.vfs_folder_cache))?;
     let cache_key = (String::new(), format!("vfs:{vfs_key}"));
     if let Some(handle) = state.cached_pcm.get(&cache_key) {
         return Ok((handle.clone(), vfs_key));
@@ -684,6 +732,13 @@ fn load_pcm_handle(
         let Some(game_data) = game_data else {
             return Err("VFS sound playback requires GameData".into());
         };
+        let same_vfs = state.vfs_folder_cache_owner.as_ref().is_some_and(|w| {
+            w.strong_count() > 0 && std::ptr::eq(w.as_ptr(), Arc::as_ptr(&game_data.vfs))
+        });
+        if !same_vfs {
+            state.vfs_folder_cache.clear();
+            state.vfs_folder_cache_owner = Some(Arc::downgrade(&game_data.vfs));
+        }
         return load_pcm_handle_from_vfs(state, &game_data.vfs, raw, pcm_assets);
     }
     let (cache_key, display_path) = match source {
@@ -752,6 +807,7 @@ struct AudioVolumeParams<'w> {
     sound_speed: Option<Res<'w, SoundSpeed>>,
     paused: Option<Res<'w, nvf_play::pause::Paused>>,
     play_state: Option<Res<'w, State<nvf_play::PlayState>>>,
+    intro: Option<Res<'w, nvf_play::intro::Intro>>,
 }
 
 type CodemodSoundQuery<'w, 's> = Query<
@@ -764,6 +820,7 @@ type CodemodSoundQuery<'w, 's> = Query<
         Option<&'static mut SoundAt>,
         Option<&'static SoundEntityId>,
         Has<nvf_play::audio_out::Retiring>,
+        Option<&'static CodemodSoundHold>,
     ),
     With<CodemodSoundTag>,
 >;
@@ -792,11 +849,14 @@ fn drive_codemod_audio(
     let reverb_enabled = vol.sfx_settings.as_deref().is_none_or(|s| s.reverb);
     let global_linear = vol.global_vol.as_deref().map_or(1.0, |g| g.volume.to_linear());
     let slow_speed = vol.sound_speed.as_deref().map_or(1.0, |s| s.0);
-    let held = vol.paused.as_deref().is_some_and(|p| p.0)
-        || vol
-            .play_state
-            .as_deref()
-            .is_some_and(|s| *s.get() != nvf_play::PlayState::Playing);
+    let film_keeps = vol.intro.as_deref().and_then(|i| i.film_keeps_world_sound());
+    let paused = vol.paused.as_deref().is_some_and(|p| p.0);
+    let play_state = vol.play_state.as_deref().map(|s| *s.get());
+    let loading = play_state == Some(nvf_play::PlayState::Loading);
+    let in_menu = play_state == Some(nvf_play::PlayState::Menu);
+    // Match ambient.rs / radio.rs: pause menu, film (unless PlayBink muteAudio 0), or
+    // Loading holds world audio. Dialogue leaves both world and 2D sounds playing.
+    let world_held = loading || nvf_play::intro::world_sound_held(paused, film_keeps);
     let listener_game = cam
         .single()
         .ok()
@@ -889,6 +949,10 @@ fn drive_codemod_audio(
                             } else {
                                 base_handle
                             };
+                            let hold = CodemodSoundHold {
+                                spatial: false,
+                                started_in_menu: in_menu,
+                            };
                             let entity = commands
                                 .spawn((
                                     AudioPlayer(handle),
@@ -896,12 +960,13 @@ fn drive_codemod_audio(
                                         mode: PlaybackMode::Despawn,
                                         volume: Volume::Linear((volume * sfx_vol).clamp(0.0, 4.0)),
                                         speed: pitch.clamp(0.1, 4.0),
-                                        paused: held,
+                                        paused: should_hold_sound(world_held, in_menu, hold),
                                         ..default()
                                     },
                                     SoundCategory::Effects,
                                     SoundEntityId(sound_id),
                                     CodemodSoundTag,
+                                    hold,
                                 ))
                                 .id();
                             if let Some(p) = audio_pipeline.as_deref_mut() {
@@ -1044,6 +1109,10 @@ fn drive_codemod_audio(
                             } else {
                                 base_handle
                             };
+                            let hold = CodemodSoundHold {
+                                spatial: true,
+                                started_in_menu: false,
+                            };
                             let entity = commands
                                 .spawn((
                                     AudioPlayer(handle),
@@ -1053,13 +1122,14 @@ fn drive_codemod_audio(
                                             (volume * sfx_vol * atten).clamp(0.0, 4.0),
                                         ),
                                         speed: pitch.clamp(0.1, 4.0),
-                                        paused: held,
+                                        paused: should_hold_sound(world_held, in_menu, hold),
                                         ..default()
                                     },
                                     SoundCategory::Effects,
                                     SoundEntityId(sound_id),
                                     SoundAt { at: pos, pan: controls.clone() },
                                     CodemodSoundTag,
+                                    hold,
                                 ))
                                 .id();
                             if let Some(p) = audio_pipeline.as_deref_mut() {
@@ -1192,6 +1262,10 @@ fn drive_codemod_audio(
                             } else {
                                 base_handle
                             };
+                            let hold = CodemodSoundHold {
+                                spatial: true,
+                                started_in_menu: false,
+                            };
                             let mut cmd = commands.spawn((
                                 AudioPlayer(handle),
                                 PlaybackSettings {
@@ -1204,12 +1278,13 @@ fn drive_codemod_audio(
                                         (volume * sfx_vol * atten).clamp(0.0, 4.0),
                                     ),
                                     speed: pitch.clamp(0.1, 4.0),
-                                    paused: held,
+                                    paused: should_hold_sound(world_held, in_menu, hold),
                                     ..default()
                                 },
                                 SoundCategory::Effects,
                                 SoundEntityId(sound_id),
                                 CodemodSoundTag,
+                                hold,
                             ));
                             if let Some(p) = pos {
                                 cmd.insert(SoundAt { at: p, pan: controls.clone() });
@@ -1352,7 +1427,7 @@ fn drive_codemod_audio(
         if let Some(target) = live.target_ref {
             live.pos = ref_position(sim.as_deref(), target);
         }
-        let Ok((mut settings, mut sink, control, mut sound_at, sound_entity_id, _retiring)) =
+        let Ok((mut settings, mut sink, control, mut sound_at, sound_entity_id, _retiring, _hold)) =
             sound_entities.get_mut(live.entity)
         else {
             // Entity may still be spawning (commands not yet flushed) or already despawned.
@@ -1448,17 +1523,20 @@ fn drive_codemod_audio(
         bridge.report_finished_handle(owner, token);
     }
 
-    // Hold all non-retiring code-mod sound sinks (and queued pending settings)
-    // while paused or outside PlayState::Playing so sounds never leak over menus.
-    for (mut settings, sink, _, _, _, retiring) in &mut sound_entities {
+    // Hold non-retiring code-mod sound sinks according to NVForever's audio pause rules:
+    // pause menu, film (unless muteAudio 0), and Loading hold world/2D sounds; Dialogue leaves
+    // them playing; Menu holds world (3D) and pre-menu 2D sounds while allowing 2D sounds
+    // started inside the mod's own menu to keep playing.
+    for (mut settings, sink, _, _, _, retiring, hold) in &mut sound_entities {
         if retiring {
             continue;
         }
-        if settings.paused != held {
-            settings.paused = held;
+        let entity_held = should_hold_sound(world_held, in_menu, hold.copied().unwrap_or_default());
+        if settings.paused != entity_held {
+            settings.paused = entity_held;
         }
         if let Some(sink) = sink {
-            match (held, sink.is_paused()) {
+            match (entity_held, sink.is_paused()) {
                 (true, false) => sink.pause(),
                 (false, true) => sink.play(),
                 _ => {}
@@ -1531,17 +1609,23 @@ fn drive_codemod_audio(
     }
 
     let dt = time.delta_secs();
-    if !held {
-        state.fading_stops.retain_mut(|(entity, remaining)| {
-            *remaining -= dt;
-            if *remaining <= 0.0 {
-                audio_out::stop_sound(&mut commands, *entity, StopReason::Script);
-                false
-            } else {
-                true
-            }
-        });
-    }
+    state.fading_stops.retain_mut(|(entity, remaining)| {
+        let entity_held = sound_entities.get(*entity).ok().is_some_and(
+            |(_, _, _, _, _, retiring, hold)| {
+                !retiring && should_hold_sound(world_held, in_menu, hold.copied().unwrap_or_default())
+            },
+        );
+        if entity_held {
+            return true;
+        }
+        *remaining -= dt;
+        if *remaining <= 0.0 {
+            audio_out::stop_sound(&mut commands, *entity, StopReason::Script);
+            false
+        } else {
+            true
+        }
+    });
     let music_vol = vol
         .music_settings
         .as_deref()
@@ -2119,6 +2203,13 @@ mod tests {
             ])
         );
         assert_eq!(state.cached_pcm.len(), 3);
+        assert_eq!(
+            state
+                .vfs_folder_cache
+                .get("sound\\fx\\bank\\")
+                .map(Vec::len),
+            Some(3)
+        );
         assert!(!state.cached_pcm.contains_key(&(String::new(), "vfs:sound\\fx\\bank\\".into())));
         assert!(!state.cached_pcm.contains_key(&(String::new(), "vfs:fx\\bank\\".into())));
 
@@ -2369,32 +2460,147 @@ mod tests {
             "fading_stops timer must advance once unpaused (got {after_resume})"
         );
 
-        // Non-playing state (PlayState::Menu) holds audio and freezes fading_stops too.
-        app.insert_resource(State::new(nvf_play::PlayState::Menu));
+        // Dialogue does NOT silence world (3D) or 2D sounds.
+        let tok_world = HandleToken::new(4).unwrap();
+        let tok_stop_held = HandleToken::new(6).unwrap();
+        app.world().resource::<Phase2aBridge>().apply_action(Phase2aAction::Command(
+            Phase2aCommand::PlaySound3d {
+                owner: m.clone(),
+                token: tok_world,
+                source: SoundSource::Asset(path.into()),
+                pos: [0.0, 0.0, 0.0],
+                volume: 1.0,
+                pitch: 1.0,
+                min_dist: 100.0,
+                max_dist: 1000.0,
+                category: None,
+                initial_decision: None,
+            },
+        ));
+        app.world().resource::<Phase2aBridge>().apply_action(Phase2aAction::Command(
+            Phase2aCommand::PlaySound2d {
+                owner: m.clone(),
+                token: tok_stop_held,
+                source: SoundSource::Asset(path.into()),
+                volume: 1.0,
+                pitch: 1.0,
+                category: None,
+                initial_decision: None,
+            },
+        ));
+        app.insert_resource(State::new(nvf_play::PlayState::Dialogue));
         std::thread::sleep(std::time::Duration::from_millis(15));
         app.update();
 
+        let world_entity = app.world().resource::<CodemodAudioState>().sounds
+            [&(m.clone(), tok_world)]
+            .entity;
+        let stop_held_entity = app.world().resource::<CodemodAudioState>().sounds
+            [&(m.clone(), tok_stop_held)]
+            .entity;
+        assert!(!app.world().get::<AudioSink>(live_entity).unwrap().is_paused());
+        assert!(!app.world().get::<AudioSink>(world_entity).unwrap().is_paused());
+        assert!(!app.world().get::<AudioSink>(stop_held_entity).unwrap().is_paused());
+        let after_dialogue = app.world().resource::<CodemodAudioState>().fading_stops[0].1;
+        assert!(
+            after_dialogue < after_resume,
+            "fading_stops timer must keep advancing in Dialogue"
+        );
+
+        // Pause menu holds world (3D) and 2D sounds, and stopping an actually-held sound
+        // resumes it for its declick fade while the rest stay paused.
+        app.insert_resource(nvf_play::pause::Paused(true));
+        app.update();
+        assert!(app.world().get::<AudioSink>(world_entity).unwrap().is_paused());
         assert!(app.world().get::<AudioSink>(live_entity).unwrap().is_paused());
+        assert!(app.world().get::<AudioSink>(stop_held_entity).unwrap().is_paused());
+        assert!(
+            !app.world()
+                .get::<AudioSink>(retiring_entity)
+                .unwrap()
+                .is_paused(),
+            "already-retiring sink must stay unpaused so its declick fade plays out"
+        );
+        app.world().resource::<Phase2aBridge>().apply_action(Phase2aAction::Command(
+            Phase2aCommand::StopSound {
+                owner: m.clone(),
+                token: tok_stop_held,
+            },
+        ));
+        app.update();
+        app.update();
         assert!(
             app.world()
-                .get::<AudioSink>(spawned_paused_entity)
+                .get::<nvf_play::audio_out::Retiring>(stop_held_entity)
+                .is_some(),
+            "stopping a held sound must mark it Retiring for declick fade"
+        );
+        assert!(
+            !app.world().get::<AudioSink>(stop_held_entity).unwrap().is_paused(),
+            "stopping a held sound must resume it for its declick fade while paused"
+        );
+        assert!(app.world().get::<AudioSink>(world_entity).unwrap().is_paused());
+        assert!(app.world().get::<AudioSink>(live_entity).unwrap().is_paused());
+
+        app.insert_resource(nvf_play::pause::Paused(false));
+        app.update();
+        assert!(!app.world().get::<AudioSink>(world_entity).unwrap().is_paused());
+        assert!(!app.world().get::<AudioSink>(live_entity).unwrap().is_paused());
+
+        // Capture timer immediately before entering Menu (after the final unpaused update).
+        let before_menu = app.world().resource::<CodemodAudioState>().fading_stops[0].1;
+
+        // In PlayState::Menu (e.g., mod terminal), world (3D) sounds and pre-menu 2D sounds
+        // are held, while a 2D sound started inside Menu is NOT held.
+        let tok_menu_2d = HandleToken::new(5).unwrap();
+        app.insert_resource(State::new(nvf_play::PlayState::Menu));
+        app.world().resource::<Phase2aBridge>().apply_action(Phase2aAction::Command(
+            Phase2aCommand::PlaySound2d {
+                owner: m.clone(),
+                token: tok_menu_2d,
+                source: SoundSource::Asset(path.into()),
+                volume: 1.0,
+                pitch: 1.0,
+                category: None,
+                initial_decision: None,
+            },
+        ));
+        std::thread::sleep(std::time::Duration::from_millis(15));
+        app.update();
+
+        let menu_2d_entity = app.world().resource::<CodemodAudioState>().sounds
+            [&(m.clone(), tok_menu_2d)]
+            .entity;
+        assert!(app.world().get::<AudioSink>(world_entity).unwrap().is_paused());
+        assert!(app.world().get::<AudioSink>(live_entity).unwrap().is_paused());
+        assert!(
+            !app.world()
+                .get::<AudioSink>(menu_2d_entity)
                 .unwrap()
-                .is_paused()
+                .is_paused(),
+            "2D sound started in a mod's own Menu must keep playing"
         );
         assert_eq!(
             app.world().resource::<CodemodAudioState>().fading_stops[0].1,
-            after_resume,
-            "fading_stops timer must freeze during PlayState::Menu"
+            before_menu,
+            "fading_stops timer for a held pre-menu sound must freeze during PlayState::Menu"
         );
 
-        // Returning to PlayState::Playing resumes audio cleanly.
+        // Returning to PlayState::Playing resumes world and pre-menu audio cleanly.
         app.insert_resource(State::new(nvf_play::PlayState::Playing));
         app.update();
 
+        assert!(!app.world().get::<AudioSink>(world_entity).unwrap().is_paused());
         assert!(!app.world().get::<AudioSink>(live_entity).unwrap().is_paused());
         assert!(
             !app.world()
                 .get::<AudioSink>(spawned_paused_entity)
+                .unwrap()
+                .is_paused()
+        );
+        assert!(
+            !app.world()
+                .get::<AudioSink>(menu_2d_entity)
                 .unwrap()
                 .is_paused()
         );
