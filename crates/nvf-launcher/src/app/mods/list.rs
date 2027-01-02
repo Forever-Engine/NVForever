@@ -757,6 +757,10 @@ impl App {
             *act = Some(ModAct::Backup);
             ui.close();
         }
+        if ui.add(theme::button(theme::Kind::Regular, "Information…")).on_hover_text("Inspect this mod's files, conflicts, notes, meta.ini, plugins, and compat status.").clicked() {
+            *act = Some(ModAct::Info(index));
+            ui.close();
+        }
         if ui.add(theme::button(theme::Kind::Regular, "Open in Explorer")).clicked() {
             *act = Some(ModAct::Open(index));
             ui.close();
@@ -917,6 +921,23 @@ impl App {
             }
             ModAct::Undo => self.undo_last_drag(),
             ModAct::SetSelected(on) => self.set_selected_mods(on),
+            ModAct::Info(index) => {
+                if let Some(name) = self.mod_rows.get(index).filter(|r| !r.separator).map(|r| r.name.clone()) {
+                    let note_draft = self.mod_note_path(&name).and_then(|p| std::fs::read_to_string(p).ok()).unwrap_or_default();
+                    let meta_lines = self
+                        .home
+                        .as_ref()
+                        .map(|h| super::views::read_meta_summary_pairs(&h.mods().join(&name)))
+                        .unwrap_or_default();
+                    self.mod_info = Some(super::views::ModInfoState {
+                        mod_name: name,
+                        tab: super::views::ModInfoTab::Files,
+                        file_filter: String::new(),
+                        note_draft,
+                        meta_lines,
+                    });
+                }
+            }
             ModAct::Backup => self.save_dated_backup(),
             ModAct::CheckScripts(_) => {}
         }

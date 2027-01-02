@@ -10,6 +10,7 @@ mod list;
 mod plugins;
 mod profiles;
 mod tabs;
+pub(super) mod views;
 
 pub(super) use filters::*;
 pub(super) use install::*;
@@ -213,7 +214,9 @@ impl App {
         });
         ui.separator();
         match self.right_tab {
+            TAB_DATA => self.data_tab(ui),
             TAB_CONFLICTS => self.conflicts_tab(ui),
+            TAB_PROBLEMS => self.problems_tab(ui),
             TAB_COMPAT => self.compat_tab(ui),
             TAB_SAVES => self.saves_tab(ui),
             TAB_LOG => self.log_tab(ui),

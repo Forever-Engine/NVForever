@@ -1102,6 +1102,335 @@ impl App {
         }
     }
 
+    pub(in crate::app) fn data_tab(&mut self, ui: &mut egui::Ui) {
+        // Poll off-thread opt-in BSA indexing job if running.
+        if let Some(job) = &self.data_bsa_job {
+            match job.rx.try_recv() {
+                Ok(entries) => {
+                    let gen = job.gen;
+                    self.data_bsa_job = None;
+                    if self.data_include_bsa {
+                        self.data_bsa_entries = entries;
+                        self.data_bsa_gen = Some(gen);
+                        self.data_entries_key = None;
+                    }
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => {
+                    ui.ctx().request_repaint_after(Duration::from_millis(80));
+                }
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    self.data_bsa_job = None;
+                }
+            }
+        }
+
+        ui.horizontal_wrapped(|ui| {
+            ui.label(RichText::new("Data").small().color(theme::p().accent_text))
+                .on_hover_text("Virtual merged file view across enabled mods, Overwrite, and optional BSA archives.");
+            ui.add(theme::text_line(&mut self.data_find).hint_text("Filter path or mod…").desired_width(180.0));
+            ui.checkbox(&mut self.data_conflicts_only, "Conflicts only");
+            let bsa_changed = ui
+                .checkbox(&mut self.data_include_bsa, "Include BSA archives")
+                .on_hover_text("Opt-in: indexes .bsa directory listings off-thread. Off by default for speed on large mod lists.")
+                .changed();
+            if bsa_changed {
+                if !self.data_include_bsa {
+                    if let Some(job) = self.data_bsa_job.take() {
+                        job.cancel.store(true, Ordering::Relaxed);
+                    }
+                    self.data_bsa_entries.clear();
+                    self.data_bsa_gen = None;
+                    self.data_entries_key = None;
+                } else {
+                    self.start_bsa_index_job();
+                }
+            }
+            if self.data_bsa_job.is_some() {
+                ui.label(RichText::new("Indexing BSAs…").small().color(theme::p().weak));
+            }
+        });
+
+        if self.data_include_bsa && self.data_bsa_job.is_none() && self.data_bsa_gen != Some(self.mod_mutation_gen) {
+            self.start_bsa_index_job();
+        }
+
+        let overwrite_len = self.overwrite_list.as_ref().map_or(0, Vec::len);
+        let key = (
+            self.mod_mutation_gen,
+            self.notes_gen,
+            self.data_include_bsa,
+            self.data_bsa_entries.len(),
+            overwrite_len,
+        );
+        if self.data_entries_key != Some(key) {
+            let empty_ov = Vec::new();
+            let ov = self.overwrite_list.as_deref().unwrap_or(&empty_ov);
+            let bsas = if self.data_include_bsa { self.data_bsa_entries.as_slice() } else { &[] };
+            self.data_entries_cache = super::views::build_data_entries(&self.mod_rows, &self.folder_files, ov, bsas);
+            self.data_entries_key = Some(key);
+        }
+
+        let matched = super::views::filter_data_entries(&self.data_entries_cache, &self.data_find, self.data_conflicts_only);
+        ui.label(RichText::new(format!("{} / {} files", matched.len(), self.data_entries_cache.len())).small().color(theme::p().weak));
+        ui.separator();
+
+        if matched.is_empty() {
+            ui.label(RichText::new("No matching virtual Data files.").small().color(theme::p().weak));
+            return;
+        }
+
+        let row_h = 19.0;
+        let mut jump_mod: Option<String> = None;
+        egui::ScrollArea::both().id_salt("data-tab-virtual").auto_shrink([false, false]).show_rows(
+            ui,
+            row_h,
+            matched.len(),
+            |ui, range| {
+                for pos in range {
+                    let entry = &self.data_entries_cache[matched[pos]];
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new(&entry.path).small().monospace());
+                        let src_col = if entry.from_bsa {
+                            theme::p().weak
+                        } else if entry.conflict_count > 0 {
+                            theme::p().winner
+                        } else {
+                            theme::p().accent_text
+                        };
+                        let label = if entry.conflict_count > 0 {
+                            format!("{} (+{} conflict{})", entry.winner, entry.conflict_count, if entry.conflict_count == 1 { "" } else { "s" })
+                        } else {
+                            entry.winner.clone()
+                        };
+                        if ui.add(theme::button(theme::Kind::Regular, RichText::new(label).small().color(src_col)).frame(false)).clicked()
+                            && !entry.from_bsa
+                            && entry.winner != "Overwrite"
+                        {
+                            jump_mod = Some(entry.winner.clone());
+                        }
+                    });
+                }
+            },
+        );
+        if let Some(name) = jump_mod {
+            self.jump_to_mod(&name);
+        }
+    }
+
+    fn start_bsa_index_job(&mut self) {
+        if let Some(job) = self.data_bsa_job.take() {
+            job.cancel.store(true, Ordering::Relaxed);
+        }
+        let mods_dir = self.home.as_ref().map(|h| h.mods());
+        let data_dir = self.game().map(|g| g.data);
+        let bsas = super::views::collect_bsa_paths(mods_dir.as_deref(), data_dir.as_deref(), &self.mod_rows, &self.folder_files);
+        self.data_bsa_job = Some(super::views::BsaIndexJob::spawn(bsas, self.mod_mutation_gen));
+    }
+
+    pub(in crate::app) fn problems_tab(&mut self, ui: &mut egui::Ui) {
+        let ov_count = self.overwrite_list.as_ref().map_or(0, Vec::len);
+        let key = (self.mod_mutation_gen, self.notes_gen, ov_count);
+        if self.problems_key != Some(key) {
+            let entries = self.mods.as_ref().map(|l| l.entries.as_slice()).unwrap_or(&[]);
+            let overlap_lines: Vec<String> = self.cached_overlaps.iter().map(|f| f.line()).collect();
+            self.problems_cache = super::views::collect_problems(
+                &self.mod_rows,
+                entries,
+                &self.master_checks,
+                &self.mod_missing,
+                &self.folder_warnings,
+                ov_count,
+                &overlap_lines,
+                &self.mod_compat,
+            );
+            self.problems_key = Some(key);
+        }
+
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(format!("Problems ({})", self.problems_cache.len())).small().color(theme::p().accent_text));
+            if ui.add(theme::button(theme::Kind::Regular, "Refresh").small()).clicked() {
+                self.problems_key = None;
+            }
+        });
+        ui.separator();
+
+        if self.problems_cache.is_empty() {
+            ui.label(RichText::new("No active problems detected.").small().color(theme::p().good));
+            return;
+        }
+
+        let mut action: Option<super::views::ProblemAction> = None;
+        egui::ScrollArea::vertical().id_salt("problems-list").auto_shrink([false, false]).show(ui, |ui| {
+            for item in &self.problems_cache {
+                let (badge, col) = match item.severity {
+                    super::views::ProblemSeverity::Error => ("[ERR]", theme::p().bad),
+                    super::views::ProblemSeverity::Warning => ("[WARN]", theme::p().gold),
+                    super::views::ProblemSeverity::Info => ("[INFO]", theme::p().weak),
+                };
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(RichText::new(badge).small().monospace().color(col));
+                    if ui.add(theme::button(theme::Kind::Regular, RichText::new(&item.title).strong()).frame(false)).clicked() {
+                        action = Some(item.action.clone());
+                    }
+                });
+                if !item.detail.is_empty() {
+                    ui.label(RichText::new(&item.detail).small().color(theme::p().weak));
+                }
+                ui.separator();
+            }
+        });
+
+        match action {
+            Some(super::views::ProblemAction::JumpToMod(name)) => self.jump_to_mod(&name),
+            Some(super::views::ProblemAction::JumpToPlugin(key)) => {
+                self.picked_plugin = Some(key);
+                self.right_tab = TAB_PLUGINS;
+            }
+            Some(super::views::ProblemAction::OpenOverwrite) => {
+                self.right_tab = TAB_OVERWRITE;
+                self.overwrite_list = None;
+            }
+            Some(super::views::ProblemAction::OpenCompat) => {
+                self.right_tab = TAB_COMPAT;
+            }
+            None => {}
+        }
+    }
+
+    pub(in crate::app) fn mod_info_window(&mut self, ctx: &egui::Context) {
+        let Some(mut state) = self.mod_info.take() else { return };
+        let mut open = true;
+        let mut save_note = false;
+        let mod_name = state.mod_name.clone();
+        egui::Window::new(format!("Mod Information — {mod_name}"))
+            .id(egui::Id::unique("mod-info-window"))
+            .open(&mut open)
+            .default_width(560.0)
+            .default_height(420.0)
+            .resizable(true)
+            .show(ctx, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    for (tab, label) in [
+                        (super::views::ModInfoTab::Files, "Files"),
+                        (super::views::ModInfoTab::Conflicts, "Conflicts"),
+                        (super::views::ModInfoTab::NotesMeta, "Notes & Meta"),
+                        (super::views::ModInfoTab::Plugins, "Plugins"),
+                        (super::views::ModInfoTab::Compat, "Compat"),
+                    ] {
+                        if ui.add(theme::selectable(theme::Kind::Tab, state.tab == tab, label)).clicked() {
+                            state.tab = tab;
+                        }
+                    }
+                });
+                ui.separator();
+                match state.tab {
+                    super::views::ModInfoTab::Files => {
+                        ui.horizontal(|ui| {
+                            ui.add(theme::text_line(&mut state.file_filter).hint_text("Filter files…").desired_width(220.0));
+                        });
+                        let files = self.folder_files.get(&mod_name).map(Vec::as_slice).unwrap_or(&[]);
+                        let q = state.file_filter.trim().to_ascii_lowercase();
+                        let shown: Vec<&String> = files.iter().filter(|f| q.is_empty() || f.to_ascii_lowercase().contains(&q)).collect();
+                        ui.label(RichText::new(format!("{} / {} loose files", shown.len(), files.len())).small().color(theme::p().weak));
+                        egui::ScrollArea::both().id_salt("mod-info-files").auto_shrink([false, false]).show_rows(
+                            ui,
+                            18.0,
+                            shown.len(),
+                            |ui, range| {
+                                for idx in range {
+                                    ui.label(RichText::new(shown[idx]).small().monospace());
+                                }
+                            },
+                        );
+                    }
+                    super::views::ModInfoTab::Conflicts => {
+                        let clashes = self.clashes.get(&mod_name).map(Vec::as_slice).unwrap_or(&[]);
+                        if clashes.is_empty() {
+                            ui.label(RichText::new("No loose-file conflicts with other enabled mods.").small().color(theme::p().weak));
+                        } else {
+                            egui::ScrollArea::vertical().id_salt("mod-info-conflicts").auto_shrink([false, false]).show(ui, |ui| {
+                                for clash in clashes {
+                                    let (label, col) = if clash.wins {
+                                        (format!("Wins over {} ({} files)", clash.other, clash.files.len()), theme::p().winner)
+                                    } else {
+                                        (format!("Loses to {} ({} files)", clash.other, clash.files.len()), theme::p().loser)
+                                    };
+                                    ui.label(RichText::new(label).small().strong().color(col));
+                                    for f in clash.files.iter().take(12) {
+                                        ui.label(RichText::new(format!("  {f}")).small().monospace().color(theme::p().weak));
+                                    }
+                                    if clash.files.len() > 12 {
+                                        ui.label(RichText::new(format!("  +{} more", clash.files.len() - 12)).small().color(theme::p().weak));
+                                    }
+                                }
+                            });
+                        }
+                    }
+                    super::views::ModInfoTab::NotesMeta => {
+                        if let Some(src) = self.mod_sources.get(&mod_name) {
+                            ui.label(RichText::new(format!("Install source: {src}")).small().color(theme::p().weak));
+                        }
+                        ui.label(RichText::new("Note:").small().strong());
+                        ui.add(theme::text_line(&mut state.note_draft).desired_width(f32::INFINITY));
+                        if ui.add_enabled(!self.mo2_read_only, theme::button(theme::Kind::Regular, "Save note")).clicked() {
+                            save_note = true;
+                        }
+                        ui.separator();
+                        ui.label(RichText::new("meta.ini [General] (read-only):").small().strong());
+                        if state.meta_lines.is_empty() {
+                            ui.label(RichText::new("No meta.ini [General] entries found.").small().color(theme::p().weak));
+                        } else {
+                            egui::ScrollArea::vertical().id_salt("mod-info-meta").max_height(140.0).show(ui, |ui| {
+                                for (k, v) in &state.meta_lines {
+                                    ui.label(RichText::new(format!("{k} = {v}")).small().monospace().color(theme::p().weak));
+                                }
+                            });
+                        }
+                    }
+                    super::views::ModInfoTab::Plugins => {
+                        let plugs = self.row_plugins.get(&mod_name).map(Vec::as_slice).unwrap_or(&[]);
+                        if plugs.is_empty() {
+                            ui.label(RichText::new("This mod provides no plugins (.esm/.esp).").small().color(theme::p().weak));
+                        } else {
+                            let active_set: HashSet<String> = self
+                                .mods
+                                .as_ref()
+                                .map(|l| l.entries.iter().filter(|e| e.active).map(|e| e.name.to_ascii_lowercase()).collect())
+                                .unwrap_or_default();
+                            for p in plugs {
+                                let on = active_set.contains(&p.to_ascii_lowercase());
+                                let badge = if on { "[ON]" } else { "[OFF]" };
+                                let col = if on { theme::p().good } else { theme::p().weak };
+                                ui.horizontal(|ui| {
+                                    ui.label(RichText::new(badge).small().monospace().color(col));
+                                    ui.label(RichText::new(p).small().monospace());
+                                });
+                            }
+                        }
+                    }
+                    super::views::ModInfoTab::Compat => {
+                        if let Some(a) = self.mod_compat.get(&mod_name) {
+                            ui.label(RichText::new(format!("Status: {}", super::views::compat_status_label(a.status))).strong());
+                            ui.label(RichText::new(&a.summary).small());
+                            for d in &a.details {
+                                ui.label(RichText::new(format!("• {d}")).small().color(theme::p().weak));
+                            }
+                        } else {
+                            ui.label(RichText::new("No compatibility assessment cached yet.").small().color(theme::p().weak));
+                        }
+                    }
+                }
+            });
+        if save_note {
+            self.mod_note_for = Some(mod_name);
+            self.mod_note = state.note_draft.clone();
+            self.save_mod_note();
+        }
+        if open {
+            self.mod_info = Some(state);
+        }
+    }
+
     pub(in crate::app) fn overwrite_dir(&self) -> Option<PathBuf> {
         let home = self.home.as_ref()?;
         let dir = home.root.join("overwrite");

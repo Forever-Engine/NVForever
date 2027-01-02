@@ -556,6 +556,22 @@ pub struct App {
     mod_selected: crate::mod_select::ModSelection,
     /// Plugins in the multi-select. Ctrl-click adds one.
     plugin_selected: HashSet<String>,
+    /// Data tab (`#7235` M5) filter, opt-in BSA toggle, background job, and cached entries.
+    data_find: String,
+    data_conflicts_only: bool,
+    data_include_bsa: bool,
+    data_bsa_entries: Vec<(String, String)>,
+    data_bsa_gen: Option<u64>,
+    data_bsa_job: Option<mods::views::BsaIndexJob>,
+    data_entries_cache: Vec<mods::views::DataEntry>,
+    data_entries_key: Option<(u64, u64, bool, usize, usize)>,
+    /// Problems tab (`#7235` M5) cached diagnostics.
+    problems_cache: Vec<mods::views::ProblemItem>,
+    problems_key: Option<(u64, u64, usize)>,
+    /// Mod Information window (`#7235` M5).
+    mod_info: Option<mods::views::ModInfoState>,
+    /// True when started against a read-only MO2 instance (`--mo2` / USVFS).
+    mo2_read_only: bool,
     /// Session-local composable filter state for the Mods list (`#7235` M4).
     mod_filters: mods::ModFilters,
     /// Play is asking because the mod list or the load order is unsaved.
@@ -790,10 +806,14 @@ const TAB_FAQ: u8 = 7;
 const TAB_RESOURCES: u8 = 8;
 const TAB_LOG: u8 = 9;
 const TAB_COMPAT: u8 = 10;
+const TAB_DATA: u8 = 11;
+const TAB_PROBLEMS: u8 = 12;
 /// Each tab: its id, label and tooltip, in the order shown.
 const MOD_TABS: &[(u8, &str, &str)] = &[
     (TAB_PLUGINS, "Plugins", "Load order. An ESM should sit above the plugins that need it."),
+    (TAB_DATA, "Data", "Virtual merged file tree across enabled mods, Overwrite, and optional BSAs."),
     (TAB_CONFLICTS, "Conflicts", "Which mod wins each file two enabled mods both have."),
+    (TAB_PROBLEMS, "Problems", "Aggregated warnings: missing masters, Overwrite files, missing folders, overlaps, and compat flags."),
     (TAB_COMPAT, "Compat", "Compatibility status, feature overlaps, and script checks."),
     (TAB_OVERWRITE, "Overwrite", "Files written outside any mod."),
     (TAB_LIBRARY, "Downloads", "Archives kept from installs."),
@@ -856,6 +876,8 @@ enum ModAct {
     FilterPlugins(usize),
     /// Enable or disable every mod in the multi-select.
     SetSelected(bool),
+    /// Show the Mod Information window for this row (`#7235` M5).
+    Info(usize),
     /// A dated copy of the mod list and the load order. Not a copy of the mod files.
     Backup,
 }
@@ -1232,6 +1254,18 @@ impl App {
             drag_undo: None,
             mod_selected: crate::mod_select::ModSelection::default(),
             plugin_selected: HashSet::new(),
+            data_find: String::new(),
+            data_conflicts_only: false,
+            data_include_bsa: false,
+            data_bsa_entries: Vec::new(),
+            data_bsa_gen: None,
+            data_bsa_job: None,
+            data_entries_cache: Vec::new(),
+            data_entries_key: None,
+            problems_cache: Vec::new(),
+            problems_key: None,
+            mod_info: None,
+            mo2_read_only: false,
             mod_filters: mods::ModFilters::default(),
             play_dirty_ask: false,
             profile_replace: None,
@@ -1373,6 +1407,7 @@ impl App {
         app.reload_ini();
         app.mod_table = crate::mods_table::ModTableState::from_ini(&app.ini_text);
         let mo2 = mods_warning::mo2_start(fnv_install::mo2::usvfs_loaded(), std::env::args_os().skip(1));
+        app.mo2_read_only = mo2;
         app.warning = mods_warning::Warning::new(&app.ini_text, Channel::this(), version(), mo2, app.shot.is_some());
         app.theme_test_open();
         // Before anything reads the mods folder: finish what an install cut off by a crash left.
@@ -2418,6 +2453,7 @@ impl eframe::App for App {
             self.backup_cut_window(ctx);
         }
         self.master_ask_window(ctx);
+        self.mod_info_window(ctx);
         if !pending || self.warning.waiting_for(mods_warning::Dialog::Tool) {
             self.tool_edit_window(ctx);
         }
@@ -4992,6 +5028,14 @@ impl App {
         self.mod_jump_target = None;
         self.compat_tab_filter = None;
         self.compat_tab_enabled_only = false;
+        self.mod_info = None;
+        if let Some(job) = self.data_bsa_job.take() {
+            job.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+        self.data_bsa_entries.clear();
+        self.data_bsa_gen = None;
+        self.data_entries_key = None;
+        self.problems_key = None;
         self.bump_mod_mutation();
         self.mods_dirty = true;
         self.start_mod_scan(false);
