@@ -118,6 +118,18 @@ fn crime_and_pickpocket_settings_read_a_change_on_their_next_read() {
     assert_eq!(g.pickpocket_rules().min_chance, 25.0);
 }
 
+#[test]
+fn a_bobby_pins_wear_reads_a_change_as_the_next_lock_opens() {
+    use crate::lockpick::Settings;
+    let (data, forms, refs) = fixture();
+    let mut g = Game::new(&data, World::new(&forms, &refs, SimConfig::default()), GameConfig { strict: true, ..GameConfig::default() });
+    // No master sets either; both are seeded.
+    assert_eq!(Settings::read(&g), Settings::default());
+    set(&mut g, "fPickBreakSecs", 3.0);
+    set(&mut g, "fLockpickBonusHealth", 0.5);
+    assert_eq!(Settings::read(&g), Settings { pin_seconds: 3.0, pin_bonus_per_point: 0.5, ..Settings::default() });
+}
+
 /// `World::setting_value` and `World::setting_f32` have a script's change; the form store's
 /// own settings are the load order's and do not (#9723). Game code that reads a value from
 /// the form store ignores mods, so it fails here.

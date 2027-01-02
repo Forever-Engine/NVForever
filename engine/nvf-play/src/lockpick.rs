@@ -183,9 +183,9 @@ pub struct LockpickScreen(pub Option<Session>);
 pub enum PinClip {
     /// `Forward`: a new pin goes in.
     In,
-    /// `Backward` then `Left`: the pin twists and its long piece (`Pin2`) flies off; the
+    /// `Left`: the pin, bent by its wear, snaps and its long piece (`Pin2`) flies off; the
     /// short piece stays in the keyhole until the next pin [hypothesis: by the sequences'
-    /// keys, the 0.97-s twist ends where the 0.47-s flight starts; observed: a short piece
+    /// keys, the flight starts where the bend, `Backward`, ends; observed: a short piece
     /// in the keyhole after a break on the owner's screenshot].
     Break,
     /// `Forward` played backwards: the pin is pulled out as the player leaves [design].
@@ -555,7 +555,7 @@ fn open(
             stats.opened += 1;
             let mut rng = ChaCha8Rng::seed_from_u64(seed(reference, now));
             // The player's tweak: a force chance that grows near the sweet spot [design: docs/design/tweaks.md].
-            let settings = Settings { force_near_bonus: rt.game.tweaks.lockpick_force_near_bonus, force_spares_lock: rt.game.tweaks.force_spares_lock, ..Settings::default() };
+            let settings = Settings { force_near_bonus: rt.game.tweaks.lockpick_force_near_bonus, force_spares_lock: rt.game.tweaks.force_spares_lock, ..Settings::read(&rt.game) };
             let mut game = Picking::new(level, skill, pins, unit(&mut rng), settings);
             // The player's tweak: the pin in the lock is as worn as the last one left
             // (kept in the save) [design: docs/design/tweaks.md].
