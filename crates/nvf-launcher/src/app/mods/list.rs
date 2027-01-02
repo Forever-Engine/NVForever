@@ -1,6 +1,7 @@
 //! Mods page left-pane mod list, row actions, separators, drag-and-drop, and list helpers (`#7235` X1b).
 
 use super::super::*;
+use super::productivity;
 
 /// A small warning triangle, painted, so no font has to carry the sign.
 pub(in crate::app) fn warn_mark(ui: &mut egui::Ui, colour: Color32) -> egui::Response {
@@ -227,9 +228,16 @@ impl App {
         self.ensure_row_cache();
         let mods_on = self.mod_rows.iter().filter(|r| !r.separator && r.on).count();
         let mods_all = self.mod_rows.iter().filter(|r| !r.separator).count();
+        let mut invert = false;
         ui.horizontal(|ui| {
             ui.label(RichText::new("Mod list").small().color(theme::p().accent_text)).on_hover_text("Right-click a mod. Double-click a separator to rename it.");
             ui.label(RichText::new(format!("{mods_on} on / {mods_all}")).small().color(theme::p().weak)).on_hover_text("Enabled mods, and every mod in the list.");
+            theme::menu_button(ui, "Selection", |ui| {
+                if ui.add(theme::button(theme::Kind::Regular, "Invert selection")).clicked() {
+                    invert = true;
+                    ui.close();
+                }
+            });
         });
         let all_tags = self.all_mod_tags_sorted();
         super::filters::render_filter_toolbar(ui, &mut self.mod_find, &mut self.find_focus, &mut self.mod_filters, &all_tags);
@@ -255,6 +263,7 @@ impl App {
             self.mod_filters.matches(&mod_find, row, &summary, note, row_tags, compat_status)
         });
         let display_indices = crate::mods_table::display_order(&self.mod_rows, &self.mod_row_cache, &visible, self.mod_table.sort);
+        self.select_visible(ui, &display_indices, invert);
         let jump_pos = self.mod_jump_target.take().and_then(|target| {
             display_indices.iter().position(|&idx| !self.mod_rows[idx].separator && self.mod_rows[idx].name.eq_ignore_ascii_case(&target))
         });
@@ -274,6 +283,7 @@ impl App {
         let mut clicked_row: Option<(usize, bool, bool)> = None;
         let mut right_clicked: Option<usize> = None;
         let mut menu: Option<ModAct> = None;
+        let mut action = None;
         let mut drag_started: Option<usize> = None;
         let mut list_origin_y: Option<f32> = None;
         let mut list_left_x: f32 = 0.0;
@@ -308,7 +318,14 @@ impl App {
                 let dragged = self.mod_drag == Some(i);
                 let shown = marked.as_deref() == Some(name.as_str());
                 let selected = self.mod_selected.contains(&name);
-                let fill = if dragged || shown || selected { theme::p().selected } else { theme::p().card };
+                let colour = self.mod_rows[i].colour.map(|[red, green, blue]| Color32::from_rgb(red, green, blue)).unwrap_or(theme::p().separator);
+                let fill = if dragged || shown || selected {
+                    theme::p().selected
+                } else if separator && row_data.colour.is_some() {
+                    theme::p().card.lerp_to_gamma(colour, 0.18)
+                } else {
+                    theme::p().card
+                };
                 let stroke = if dragged || shown || selected {
                     Stroke::new(1.0, if (shown || selected) && !dragged { theme::p().gold } else { theme::p().gold_dim })
                 } else {
@@ -345,14 +362,14 @@ impl App {
                                         ui.painter().line_segment([egui::pos2(grip.left() + 1.0, y), egui::pos2(grip.right() - 1.0, y)], Stroke::new(1.5, c));
                                     }
                                     if separator {
-                                        let colour = self.mod_rows[i].colour.map(|[red, green, blue]| Color32::from_rgb(red, green, blue)).unwrap_or(theme::p().separator);
                                         let group = summary.separator_group_count;
                                         mod_cell(ui, MOD_COL_BOX, |ui| {
                                             if fold_mark(ui, folded).clicked() {
                                                 row_fold_clicked = true;
                                             }
                                         });
-                                        let label = ui.add(egui::Label::new(RichText::new(format!("— {name}")).color(colour)).truncate());
+                                        let ink = if theme::contrast(colour, fill) >= 4.5 { colour } else { theme::p().text };
+                                        let label = ui.add(egui::Label::new(RichText::new(format!("— {name}")).color(ink)).truncate());
                                         label.on_hover_text("Separator. Not a mod. Double-click to rename it; drag it to move its group.");
                                         if group > 0 {
                                             let text = if folded { format!("{group} collapsed") } else { format!("{group} mods") };
@@ -480,6 +497,7 @@ impl App {
                 }
                 let resp = row_resp.response;
                 resp.container_context_menu(|ui| {
+                    productivity::menu(ui, &self.mod_rows, i, allow_drag, &mut action);
                     Self::mod_row_menu(ui, on, i, n, !shared.is_empty(), locked, separator, folded, fold_all_state, plugin_only, &shared, can_undo, &mut menu);
                 });
                 if resp.secondary_clicked() && !separator {
@@ -552,24 +570,20 @@ impl App {
                     ctx.request_repaint();
                     if !ctx.input(|inp| inp.pointer.any_down()) {
                         self.mod_drag = None;
-                        let prior = self.mod_rows.clone();
-                        let next = if prior.get(from).is_some_and(|r| r.separator) {
-                            move_group(&prior, from, gap)
+                        let next = if self.mod_rows.get(from).is_some_and(|r| r.separator) {
+                            move_group(&self.mod_rows, from, gap)
                         } else {
-                            reorder_mods(&prior, from, move_target(from, gap))
+                            reorder_mods(&self.mod_rows, from, move_target(from, gap))
                         };
-                        if next != prior {
-                            self.drag_undo = Some(prior);
-                            self.mod_rows = next;
-                            self.bump_mod_mutation();
-                            self.mods_dirty = true;
-                            self.recompute_clashes();
-                        }
+                        self.commit_mod_move(next);
                     }
                 }
             }
         } else {
             self.mod_drag = None;
+        }
+        if let Some((index, choice)) = action {
+            self.productivity_action(index, choice, allow_drag);
         }
         if let Some(act) = menu {
             match act {
@@ -719,7 +733,7 @@ impl App {
                 ui.close();
             }
             Self::fold_all_items(ui, fold_all, act);
-            if ui.add(theme::button(theme::Kind::Regular, "Colour…")).on_hover_text("This separator's own colour. Default is the page's gold.").clicked() {
+            if ui.add_enabled(!productivity::read_only(), theme::button(theme::Kind::Regular, "Colour…")).on_hover_text("This separator's own colour. Default is the page's gold.").clicked() {
                 *act = Some(ModAct::Colour(index));
                 ui.close();
             }
@@ -926,13 +940,14 @@ impl App {
         if from >= self.mod_rows.len() || to >= self.mod_rows.len() {
             return;
         }
-        let prior = self.mod_rows.clone();
-        let next = reorder_mods(&prior, from, to);
-        if next.iter().map(|r| &r.name).eq(prior.iter().map(|r| &r.name)) {
+        self.commit_mod_move(reorder_mods(&self.mod_rows, from, to));
+    }
+
+    pub(super) fn commit_mod_move(&mut self, next: Vec<ModRow>) {
+        if next == self.mod_rows {
             return;
         }
-        self.drag_undo = Some(prior);
-        self.mod_rows = next;
+        self.drag_undo = Some(std::mem::replace(&mut self.mod_rows, next));
         self.mod_drag = None;
         self.bump_mod_mutation();
         self.mods_dirty = true;
@@ -984,8 +999,7 @@ impl App {
         ui.horizontal(|ui| {
             ui.label(RichText::new(format!("Colour for {name}")).small().color(theme::p().weak));
             if ui.color_edit_button_srgb(&mut self.sep_colour_edit).changed() {
-                self.mod_rows[index].colour = Some(self.sep_colour_edit);
-                self.mods_dirty = true;
+                self.set_separator_color(index, Some(self.sep_colour_edit));
             }
             default = ui.add(theme::button(theme::Kind::Regular, "Default colour")).on_hover_text("Back to the page's gold.").clicked();
             if ui.add(theme::button(theme::Kind::Regular, "Close")).clicked() {
@@ -993,10 +1007,9 @@ impl App {
             }
         });
         if default {
-            self.mod_rows[index].colour = None;
+            self.set_separator_color(index, None);
             let [red, green, blue, _] = theme::p().separator.to_srgba_unmultiplied();
             self.sep_colour_edit = [red, green, blue];
-            self.mods_dirty = true;
         }
     }
 

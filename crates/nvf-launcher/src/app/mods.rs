@@ -9,6 +9,7 @@ mod jobs;
 mod list;
 mod plugins;
 mod profiles;
+pub(super) mod productivity;
 mod tabs;
 
 pub(super) use filters::*;

@@ -2929,6 +2929,7 @@ pub(crate) fn load_mod_rows(home: &EngineHome) -> Vec<ModRow> {
     let mut rows = fnv_install::mod_order::read_mod_order(&text);
     let locks = std::fs::read_to_string(home.root.join(HOME_LOCKS)).unwrap_or_default();
     fnv_install::mod_order::apply_side_file(&mut rows, &locks);
+    mods::productivity::load_colors(home, &mut rows);
     let mut order: Vec<ModRow> = Vec::new();
     for row in rows {
         if row.separator {
@@ -4943,6 +4944,9 @@ impl App {
                 }
             }
             rows.extend(placed);
+            if let Some(home) = &self.home {
+                mods::productivity::load_colors(home, &mut rows);
+            }
             self.mod_rows = rows;
         }
         let active = Self::profile_plugin_names(&plugins_text);
